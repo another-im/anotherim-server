@@ -6,7 +6,7 @@ ENGINE ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docke
 # and its SHA-256 (empty: the Dockerfile's default, 26.09-1's).
 EJABBERD_VERSION ?= 26.09-1
 EJABBERD_DEB_SHA256 ?=
-MOD_ANOTHER_PUSH_VERSION ?= 0.6.1
+MOD_ANOTHER_PUSH_VERSION ?= 0.6.2
 
 deb:
 	mkdir -p $(DIST)

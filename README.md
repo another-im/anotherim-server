@@ -103,7 +103,7 @@ default stays proof of work + random secret + FAST.
 ## Tests
 
 The modules' eunit suites run in the image build against ejabberd 26.09-1
-(`make test`): `mod_another_push_tests` (45 cases: routing, mutes, grace,
+(`make test`): `mod_another_push_tests` (47 cases: routing, mutes, grace,
 sealed summaries, Mnesia and SQL counts, two nodes) and
 `mod_carboncopy_self_tests`. `render.sh` checks a rendered configuration
 for unsubstituted placeholders and for every macro having a value.

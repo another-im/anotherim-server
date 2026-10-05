@@ -3,7 +3,7 @@
 # beams are compiled with that release's own erl and headers, and the package
 # depends on exactly that ejabberd version.
 #
-#   make deb EJABBERD_VERSION=26.09-1 MOD_ANOTHER_PUSH_VERSION=0.6.1
+#   make deb EJABBERD_VERSION=26.09-1 MOD_ANOTHER_PUSH_VERSION=0.6.2
 #
 # ProcessOne's apt repository keeps only its newest ejabberd (26.09-1 on
 # 2026-10-01), so an older one cannot be installed from it by version. The
@@ -19,7 +19,7 @@ FROM debian:bookworm-slim AS package
 
 ARG EJABBERD_VERSION=26.09-1
 ARG EJABBERD_DEB_SHA256=cff7b46d7a614f4c345c1cd7230b1d355a7c3e1f0062e6fbb514038177e4049c
-ARG MOD_ANOTHER_PUSH_VERSION=0.6.1
+ARG MOD_ANOTHER_PUSH_VERSION=0.6.2
 
 RUN set -eux; \
     apt-get update; \

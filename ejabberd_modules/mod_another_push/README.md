@@ -67,7 +67,8 @@ While the user is busy on one device, the account's other devices are not
 woken for messages, as Conversations does (`grace_period`, seconds,
 default `120`, `0` for none). Busy means the account sent, from any of its
 resources, a `chat` or `groupchat` message with a body or an OMEMO payload,
-or a XEP-0333 `<displayed/>` marker (reading counts as much as writing);
+a XEP-0333 `<displayed/>` marker, or a XEP-0490 read position (an IQ
+publishing to `urn:xmpp:mds:displayed:0`; reading counts as much as writing);
 the module notes it in the `user_send_packet` hook: when, which resource,
 and that session's push registration if it has one. For `grace_period`
 after it, a message push (the pending session, the archive, offline
@@ -280,7 +281,7 @@ package `ejabberd-mod-another-push` conflicts with and replaces
 
 ## Tests
 
-`test/mod_another_push_tests.erl` (45 cases) covers the pure parts: the
+`test/mod_another_push_tests.erl` (47 cases) covers the pure parts: the
 domain rule of the enable and disable IQs, the sealed envelope opened with
 the recipient's own key (X25519 + HKDF-SHA256 + AES-256-GCM, a fresh key and
 nonce each time), `maybe_encrypt_summary/2`'s refusals of a key that is not
@@ -310,8 +311,9 @@ the `user_send_packet` hook as a c2s process would and the pushes caught by
 a `push_send_notification` hook: a message held after an own sent message,
 counted neither then nor later, while a call and the keepalive's wake-up
 go; the period running out; the busy device's own registration kept and
-the last busy session winning; an own displayed marker (chat and room) and
-an own groupchat message starting it; another user's message, an own
+the last busy session winning; an own displayed marker (chat and room), an own
+XEP-0490 read position and an own groupchat message starting it (a publish
+to another node or a get not); another user's message, an own
 receipt, chat state, key transport, error, headline or presence, and an
 incoming push not starting it; `grace_period: 0`; and a session going
 pending in the period, its queued messages held and not seeded, a queued

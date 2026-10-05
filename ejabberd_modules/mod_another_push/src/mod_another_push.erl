@@ -103,6 +103,9 @@
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
 -define(NS_OMEMO_2, <<"urn:xmpp:omemo:2">>).
 -define(NS_CHAT_MARKERS, <<"urn:xmpp:chat-markers:0">>).
+%% XEP-0490 Message Displayed Synchronization: the PEP node a client
+%% publishes its read position to.
+-define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
 %% The sealed summary's own field: what the push is for (message | call).
 -define(KIND_FIELD, <<"kind">>).
 
@@ -288,6 +291,7 @@ mod_doc() ->
                      "one of them, as Conversations does: active means "
                      "sending a chat or groupchat message with a body or an "
                      "OMEMO payload, or a XEP-0333 <displayed/> marker, "
+                     "or publishing its read position (XEP-0490), "
                      "from any resource. Within the period an incoming "
                      "message wakes only the registration of the session "
                      "that was active last (none, when that session has no "
@@ -606,9 +610,10 @@ remove_user(LUser, LServer) ->
     delete_sessions(LUser, LServer, LookupFun, Mod).
 
 %% The account's own outgoing stanzas, from any of its resources: a
-%% message read or written there starts the grace period (grace_period).
+%% message read or written there, or a XEP-0490 read position published,
+%% starts the grace period (grace_period).
 -spec user_send_packet({stanza(), c2s_state()}) -> {stanza(), c2s_state()}.
-user_send_packet({#message{} = Pkt,
+user_send_packet({Pkt,
 		  #{jid := #jid{luser = LUser, lserver = LServer,
 				lresource = LResource}} = State} = Acc) ->
     case grace_ms(LServer) > 0 andalso is_activity(Pkt) of
@@ -1728,11 +1733,30 @@ grace_ms(LServer) ->
 now_ms() ->
     erlang:monotonic_time(millisecond).
 
-%% What starts the grace period: the user wrote or read a message there.
--spec is_activity(message()) -> boolean().
+%% What starts the grace period: the user wrote or read a message there,
+%% or published the read position (XEP-0490) from there.
+-spec is_activity(stanza()) -> boolean().
 is_activity(#message{type = Type} = Pkt) when Type == chat; Type == groupchat ->
     has_content(Pkt) orelse is_displayed_marker(Pkt);
+is_activity(#iq{type = set} = IQ) ->
+    is_mds_publish(IQ);
 is_activity(_) ->
+    false.
+
+%% An IQ set publishing to the XEP-0490 node, decoded or (as the c2s
+%% hands it over) its <pubsub/> still an xmlel.
+-spec is_mds_publish(iq()) -> boolean().
+is_mds_publish(#iq{sub_els = [#pubsub{publish = #ps_publish{node = ?NS_MDS}}]}) ->
+    true;
+is_mds_publish(#iq{sub_els = [#xmlel{name = <<"pubsub">>, attrs = Attrs,
+				     children = Children}]}) ->
+    fxml:get_attr_s(<<"xmlns">>, Attrs) =:= ?NS_PUBSUB andalso
+	lists:any(fun(#xmlel{name = <<"publish">>} = P) ->
+			  fxml:get_tag_attr_s(<<"node">>, P) =:= ?NS_MDS;
+		     (_) ->
+			  false
+		  end, Children);
+is_mds_publish(_) ->
     false.
 
 -spec is_displayed_marker(message()) -> boolean().

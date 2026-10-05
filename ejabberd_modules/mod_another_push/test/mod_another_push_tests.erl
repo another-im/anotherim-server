@@ -579,6 +579,34 @@ no_lists_as_before_test() ->
 
 -define(ALICE, {<<"alice">>, <<"example.org">>, <<"phone">>}).
 
+%% An IQ of From's to its own PEP, publishing to (or getting) Node, as
+%% the c2s hands it to user_send_packet: the <pubsub/> undecoded.
+mds_iq(From, Type, Node) ->
+    Child = case Type of set -> <<"publish">>; get -> <<"items">> end,
+    #iq{type = Type, id = <<"mds1">>, from = j(From),
+        sub_els = [el(<<"pubsub">>, <<"http://jabber.org/protocol/pubsub">>,
+                      [#xmlel{name = Child, attrs = [{<<"node">>, Node}],
+                              children = [#xmlel{name = <<"item">>}]}])]}.
+
+%% What counts as the user at a session (is_activity/1), XEP-0490's read
+%% position included: a set publishing to urn:xmpp:mds:displayed:0,
+%% undecoded or decoded; not a publish to another node, a get, a
+%% <pubsub/> in another namespace, or a presence.
+activity_test() ->
+    Mds = <<"urn:xmpp:mds:displayed:0">>,
+    ?assert(mod_another_push:is_activity(msg(?ME, ?PEER, <<"hi">>, []))),
+    ?assert(mod_another_push:is_activity(mds_iq(?ME, set, Mds))),
+    ?assert(mod_another_push:is_activity(
+              #iq{type = set, id = <<"mds2">>, from = j(?ME),
+                  sub_els = [#pubsub{publish = #ps_publish{node = Mds}}]})),
+    ?assertNot(mod_another_push:is_activity(mds_iq(?ME, set, <<"urn:xmpp:microblog:0">>))),
+    ?assertNot(mod_another_push:is_activity(mds_iq(?ME, get, Mds))),
+    ?assertNot(mod_another_push:is_activity(
+                 #iq{type = set, id = <<"mds3">>, from = j(?ME),
+                     sub_els = [el(<<"pubsub">>, <<"urn:example:not-pubsub">>,
+                                   [#xmlel{name = <<"publish">>, attrs = [{<<"node">>, Mds}]}])]})),
+    ?assertNot(mod_another_push:is_activity(#presence{from = j(?ME)})).
+
 %% A queue of 3 messages from alice and 2 from bob, between receipts, a
 %% call, a key transport and the account's own sent carbon: counted by
 %% sender, the calls and the rest not at all.
@@ -629,6 +657,7 @@ storage_test_() ->
                                {"grace: over after the period", fun grace_expires/0},
                                {"grace: the active device's own registration", fun grace_active_device/0},
                                {"grace: an own displayed marker", fun grace_displayed_marker/0},
+                               {"grace: an own XEP-0490 read position", fun grace_read_position/0},
                                {"grace: what does not start it", fun grace_not_started/0},
                                {"grace: grace_period 0", fun grace_disabled/0},
                                {"grace: a session going pending", fun grace_pending_session/0},
@@ -1016,6 +1045,20 @@ grace_displayed_marker() ->
     U = <<"grace4m">>, Phone = phone(<<"grace4m-phone">>),
     ok = send(H, U, <<"desktop">>, undefined,
               (msg({U, H, <<"desktop">>}, {<<"room">>, <<"conference.example.org">>, <<>>}, <<"hi all">>, []))#message{type = groupchat}),
+    ?assertEqual([], mod_another_push:grace_clients(U, H, [Phone], erlang:monotonic_time(millisecond))).
+
+%% Reading on another device as XEP-0490 says it: our own publish of the
+%% read position to urn:xmpp:mds:displayed:0, through the hook as the c2s
+%% hands it over (the <pubsub/> undecoded), starts the period.
+grace_read_position() ->
+    H = ?MNESIA_HOST, U = <<"grace4r">>,
+    Phone = phone(<<"grace4r-phone">>),
+    ?assertEqual([Phone], mod_another_push:grace_clients(U, H, [Phone], erlang:monotonic_time(millisecond))),
+    %% a publish to another node, and a get of the read position, do not
+    ok = send(H, U, <<"desktop">>, undefined, mds_iq({U, H, <<"desktop">>}, set, <<"urn:xmpp:microblog:0">>)),
+    ok = send(H, U, <<"desktop">>, undefined, mds_iq({U, H, <<"desktop">>}, get, <<"urn:xmpp:mds:displayed:0">>)),
+    ?assertEqual([Phone], mod_another_push:grace_clients(U, H, [Phone], erlang:monotonic_time(millisecond))),
+    ok = send(H, U, <<"desktop">>, undefined, mds_iq({U, H, <<"desktop">>}, set, <<"urn:xmpp:mds:displayed:0">>)),
     ?assertEqual([], mod_another_push:grace_clients(U, H, [Phone], erlang:monotonic_time(millisecond))).
 
 %% What does not start it: a message from another user (to us, or by

@@ -10,9 +10,10 @@ modules:
     # accepted for mod_push's configurations and changes nothing.
     notify_on: all
     # While the user writes or reads (a message with a body or an OMEMO
-    # payload, or a displayed marker) on one device, the account's other
-    # devices are not woken for messages for this many seconds; calls
-    # still ring. 0 turns it off. Kept per node, not across a cluster.
+    # payload, a displayed marker, or its XEP-0490 read position) on one
+    # device, the account's other devices are not woken for messages for
+    # this many seconds; calls still ring. 0 turns it off. Kept per node,
+    # not across a cluster.
     grace_period: 120
     # Registrations with these publish-options.pushModule values receive
     # only JMI <propose xmlns='urn:xmpp:jingle-message:0'/> notifications.
