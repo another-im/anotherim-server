@@ -17,6 +17,18 @@ encrypted message but your client doesn't support OMEMO"). Seen on
 another.im on 2026-09-28 with a Qt client and a Dino on the same account
 (superproject ROBOTS.md §10.150).
 
+## And announcements (2026-10-05)
+
+`announce/online` sends an announcement from the server's own domain to the
+full JID of every session the account has, hibernated ones included. As a
+chat or normal message each copy was then carbon-copied (`<received/>`) to
+every other session, so N sessions held N copies, and a hibernated session
+with push on pushed every one: three notices on a phone for one
+announcement. A message from the account's own server domain (no local
+part; `from_own_server/2`) now gets no `<received/>` carbon. A component's
+domain, a gateway's, is another server and keeps its carbons; so do
+contacts.
+
 ## What changes
 
 - `user_send_packet`: `self_target(From, To)` says `bare`, `{full, R}` or
@@ -28,6 +40,9 @@ another.im on 2026-09-28 with a Qt client and a Dino on the same account
 - `send_copies/5` takes that exclusion list; the received direction passes
   none.
 
-Nothing else moves. `test/mod_carboncopy_self_tests.erl` covers the rule;
+- `user_receive_packet`: `from_own_server(JID, From)` makes no `<received/>`
+  copies of a message from the account's own server domain.
+
+Nothing else moves. `test/mod_carboncopy_self_tests.erl` covers both rules;
 the copies themselves are the rig's to prove (Tacky's
 `message-int-self-message-arrives-once`).

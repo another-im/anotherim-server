@@ -44,6 +44,12 @@
 %%% is upstream's, unchanged; the module replaces mod_carboncopy in the
 %%% configuration (the hooks, the IQ handler and the disco features are the
 %%% same).
+%%%
+%%% And (2026-10-05) a message from the account's own server domain -- an
+%%% announcement, which announce/online sends to each session's full JID --
+%%% gets no <received/> carbon: every session has its own copy already, and
+%%% the carbons made N copies of it on each of N sessions (a hibernated
+%%% session pushed every one: three notices on a phone).
 %%%----------------------------------------------------------------------
 -module (mod_carboncopy_self).
 
@@ -62,8 +68,8 @@
 	 c2s_inline_features/3, c2s_handle_bind2_inline/1]).
 %% For debugging purposes
 -export([list/2]).
-%% The fork's rule, for its eunit suite
--export([self_target/2]).
+%% The fork's rules, for its eunit suite
+-export([self_target/2, from_own_server/2]).
 
 -include("logger.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
@@ -151,7 +157,12 @@ user_receive_packet({#message{meta = #{carbon_copy := true}}, _C2SState} = Acc) 
     %% message.
     {stop, Acc};
 user_receive_packet({#message{to = To} = Msg, #{jid := JID} = C2SState}) ->
-    {check_and_forward(JID, To, Msg, received, []), C2SState};
+    case from_own_server(JID, xmpp:get_from(Msg)) of
+	true ->
+	    {Msg, C2SState};
+	false ->
+	    {check_and_forward(JID, To, Msg, received, []), C2SState}
+    end;
 user_receive_packet(Acc) ->
     Acc.
 
@@ -199,6 +210,18 @@ c2s_handle_bind2_inline({#{user := U, server := S, resource := R} = State, Els, 
 %    - registered to the user_send_packet hook, to be called only once even for multicast
 %    - do not support "private" message mode, and do not modify the original packet in any way
 %    - we also replicate "read" notifications
+%% Whether a message the account receives is from its own server's domain
+%% (no local part): an announcement, which mod_announce's announce/online
+%% sends to every session's full JID. Each session already has its own copy,
+%% so a <received/> carbon of each to every other session only multiplied
+%% it -- N sessions held N copies, and a hibernated one pushed N times.
+%% A component's domain (a gateway's) is another server and keeps its carbons.
+-spec from_own_server(jid(), jid() | undefined) -> boolean().
+from_own_server(#jid{lserver = S}, #jid{luser = <<>>, lserver = S}) ->
+    true;
+from_own_server(_JID, _From) ->
+    false.
+
 %% Where a message from `From` is going in terms of the sender's own
 %% account: its own bare JID (`bare`), one of its own resources
 %% (`{full, Resource}`), or somewhere else (`none`).
