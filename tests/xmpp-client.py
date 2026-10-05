@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""A test client for anotherim-server with nothing but the standard library.
+
+Direct TLS (the c2s port 5223; the certificate is not checked, the test's is
+self-signed), SASL SCRAM-SHA-256 without channel binding (the server offers
+no PLAIN), a resource bound, carbons (XEP-0280) enabled and available
+presence sent, as a client that wants every copy would.
+
+  xmpp-client.py recv HOST PORT JID PASSWORD RESOURCES SECONDS
+      log in once per resource (comma-separated), then print every <message>
+      each session receives for SECONDS, one line per stanza:
+        <resource> <kind> from=<from> type=<type> body=<body>
+      where kind is `direct`, `received` or `sent` (a carbon, unwrapped).
+      Prints `ready` once every session is up.
+
+  xmpp-client.py send HOST PORT JID PASSWORD RESOURCE TO TYPE BODY
+      log in as RESOURCE and send one message, then wait a second so it is
+      routed before the stream closes. Prints `sent`.
+"""
+
+import base64, hashlib, hmac, os, socket, ssl, sys, threading, time
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape, quoteattr
+
+NS_CLIENT = "jabber:client"
+NS_SASL = "urn:ietf:params:xml:ns:xmpp-sasl"
+NS_CARBONS = "urn:xmpp:carbons:2"
+NS_FORWARD = "urn:xmpp:forward:0"
+
+
+def q(ns, tag):
+    return "{%s}%s" % (ns, tag)
+
+
+class Stream:
+    """One XML stream: write strings, read top-level elements one at a time."""
+
+    def __init__(self, host, port, domain):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        raw = socket.create_connection((host, port), timeout=30)
+        self.sock = ctx.wrap_socket(raw, server_hostname=domain)
+        self.domain = domain
+        self.open()
+
+    def open(self):
+        self.parser = ET.XMLPullParser(events=("start", "end"))
+        self.depth = 0
+        self.pending = []
+        self.write("<?xml version='1.0'?><stream:stream xmlns='jabber:client' "
+                   "xmlns:stream='http://etherx.jabber.org/streams' version='1.0' "
+                   "to=%s>" % quoteattr(self.domain))
+
+    def write(self, data):
+        self.sock.sendall(data.encode())
+
+    def read(self, timeout=30):
+        """The next top-level element of the stream, or None on timeout."""
+        deadline = time.time() + timeout
+        while not self.pending:
+            left = deadline - time.time()
+            if left <= 0:
+                return None
+            self.sock.settimeout(left)
+            try:
+                data = self.sock.recv(65536)
+            except (socket.timeout, TimeoutError):
+                return None
+            if not data:
+                raise EOFError("stream closed by the server")
+            self.parser.feed(data)
+            for event, el in self.parser.read_events():
+                if event == "start":
+                    self.depth += 1
+                else:
+                    self.depth -= 1
+                    if self.depth == 1:
+                        self.pending.append(el)
+        return self.pending.pop(0)
+
+    def expect(self, tag):
+        el = self.read()
+        if el is None or el.tag != tag:
+            raise RuntimeError("expected %s, got %s" % (tag, None if el is None else ET.tostring(el)))
+        return el
+
+    def close(self):
+        try:
+            self.write("</stream:stream>")
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def scram_sha256(stream, user, password):
+    nonce = base64.b64encode(os.urandom(18)).decode()
+    bare = "n=%s,r=%s" % (user.replace("=", "=3D").replace(",", "=2C"), nonce)
+    first = "n,," + bare
+    stream.write("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>"
+                 % (NS_SASL, base64.b64encode(first.encode()).decode()))
+    ch = stream.read()
+    if ch is None or ch.tag != q(NS_SASL, "challenge"):
+        raise RuntimeError("SCRAM: no challenge: %s" % (None if ch is None else ET.tostring(ch)))
+    server_first = base64.b64decode(ch.text or "").decode()
+    attrs = dict(kv.split("=", 1) for kv in server_first.split(","))
+    if not attrs["r"].startswith(nonce):
+        raise RuntimeError("SCRAM: the server's nonce does not extend ours")
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(attrs["s"]), int(attrs["i"]))
+    client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+    stored_key = hashlib.sha256(client_key).digest()
+    without_proof = "c=%s,r=%s" % (base64.b64encode(b"n,,").decode(), attrs["r"])
+    auth_message = ",".join([bare, server_first, without_proof]).encode()
+    signature = hmac.new(stored_key, auth_message, hashlib.sha256).digest()
+    proof = bytes(a ^ b for a, b in zip(client_key, signature))
+    final = without_proof + ",p=" + base64.b64encode(proof).decode()
+    stream.write("<response xmlns='%s'>%s</response>"
+                 % (NS_SASL, base64.b64encode(final.encode()).decode()))
+    ok = stream.read()
+    if ok is None or ok.tag != q(NS_SASL, "success"):
+        raise RuntimeError("SCRAM refused: %s" % (None if ok is None else ET.tostring(ok)))
+
+
+def login(host, port, jid, password, resource):
+    user, domain = jid.split("@", 1)
+    s = Stream(host, port, domain)
+    feats = s.expect("{http://etherx.jabber.org/streams}features")
+    mechs = [m.text for m in feats.iter(q(NS_SASL, "mechanism"))]
+    if "SCRAM-SHA-256" not in mechs:
+        raise RuntimeError("no SCRAM-SHA-256 offered: %s" % mechs)
+    scram_sha256(s, user, password)
+    s.open()
+    s.expect("{http://etherx.jabber.org/streams}features")
+    s.write("<iq type='set' id='bind'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>"
+            "<resource>%s</resource></bind></iq>" % escape(resource))
+    iq = s.expect(q(NS_CLIENT, "iq"))
+    if iq.get("type") != "result":
+        raise RuntimeError("bind refused: %s" % ET.tostring(iq))
+    s.write("<iq type='set' id='carbons'><enable xmlns='%s'/></iq>" % NS_CARBONS)
+    iq = s.expect(q(NS_CLIENT, "iq"))
+    if iq.get("type") != "result":
+        raise RuntimeError("carbons refused: %s" % ET.tostring(iq))
+    s.write("<presence/>")
+    return s
+
+
+def describe(resource, el):
+    """One line for a received <message/>, a carbon unwrapped."""
+    kind = "direct"
+    msg = el
+    for k in ("received", "sent"):
+        c = el.find(q(NS_CARBONS, k))
+        if c is not None:
+            fwd = c.find(q(NS_FORWARD, "forwarded"))
+            inner = fwd.find(q(NS_CLIENT, "message")) if fwd is not None else None
+            if inner is not None:
+                kind, msg = k, inner
+    body = msg.find(q(NS_CLIENT, "body"))
+    return "%s %s from=%s type=%s body=%s" % (
+        resource, kind, msg.get("from", ""), msg.get("type", "normal"),
+        (body.text or "").replace("\n", " ") if body is not None else "")
+
+
+def recv(host, port, jid, password, resources, seconds):
+    sessions = [(r, login(host, port, jid, password, r)) for r in resources.split(",")]
+    print("ready", flush=True)
+    lock = threading.Lock()
+    deadline = time.time() + float(seconds)
+
+    def pump(resource, s):
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                return
+            el = s.read(timeout=left)
+            if el is not None and el.tag == q(NS_CLIENT, "message"):
+                with lock:
+                    print(describe(resource, el), flush=True)
+
+    threads = [threading.Thread(target=pump, args=sr) for sr in sessions]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for _, s in sessions:
+        s.close()
+
+
+def send(host, port, jid, password, resource, to, type_, body):
+    s = login(host, port, jid, password, resource)
+    s.write("<message to=%s type=%s id=%s><body>%s</body></message>"
+            % (quoteattr(to), quoteattr(type_), quoteattr("t%d" % time.time_ns()), escape(body)))
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
+if __name__ == "__main__":
+    cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == "recv" and len(args) == 6:
+        recv(args[0], int(args[1]), *args[2:])
+    elif cmd == "send" and len(args) == 8:
+        send(args[0], int(args[1]), *args[2:])
+    else:
+        sys.exit(__doc__)

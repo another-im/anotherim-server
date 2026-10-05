@@ -3,12 +3,13 @@
 #
 #   make image                         localhost/anotherim-server:ejabberd (the modules compiled in, their eunit suites run)
 #   make test                          the same build, stopping at the test stage
+#   make test-carbons                  the image, started, with clients on it: tests/carbons.sh
 #   make render DOMAIN=chat.example    state/chat.example/{ejabberd.yml,ejabberd.env}
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem for a rehearsal
 #   make up DOMAIN=...                 start the container (podman or docker) on the host's ports
 #   make down DOMAIN=... | logs | status
 #   make push-deb                      ejabberd_modules/mod_another_push's Debian package -> dist/
-.PHONY: image test render certs-selfsigned up down logs status push-deb clean
+.PHONY: image test test-carbons render certs-selfsigned up down logs status push-deb clean
 ENGINE ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 IMAGE  ?= localhost/anotherim-server:ejabberd
 NAME   ?= anotherim-server-$(DOMAIN)
@@ -20,6 +21,12 @@ image:
 
 test:
 	$(ENGINE) build --target build -f ejabberd/Dockerfile .
+
+# A throwaway server on carbons.test and tests/xmpp-client.py in a Python
+# container on its network: what each of three sessions receives (the
+# script's header). IMAGE=<another build> runs it against that one.
+test-carbons: image
+	ENGINE=$(ENGINE) tests/carbons.sh $(IMAGE)
 
 render:
 	$(need_domain)
