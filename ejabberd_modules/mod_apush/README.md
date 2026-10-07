@@ -76,10 +76,10 @@ A JSON summary sealed to the device's key:
   `media` (`audio`, `video`).
 - a wake-up: `"kind": "wake"`.
 
-Sealed as `2 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
+Sealed as `1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 tag (16) || ciphertext`; the key is HKDF-SHA256 of the shared secret with
 a zero salt and `apush-v2` as info, and `apush-v2` is the associated data
-too. In the clear apushd gets only `apushKind`: `voip` for a call, `wake`
+too: libtacky's `tackycrypto::box_open apush-v2` opens it. In the clear apushd gets only `apushKind`: `voip` for a call, `wake`
 for a wake-up.
 
 ## Not kept across a cluster

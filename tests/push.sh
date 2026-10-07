@@ -98,7 +98,7 @@ for _ in $(seq 20); do
 done
 envelope=$("$ENGINE" logs "$NAME-apushd" 2>&1 | sed -n 's/.*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1/p' | tail -1)
 check "apushd got a sealed push" [ -n "$envelope" ]
-summary=$(erl "<<2, Eph:32/binary, N:12/binary, T:16/binary, C/binary>> = base64:decode(<<\"$envelope\">>),
+summary=$(erl "<<1, Eph:32/binary, N:12/binary, T:16/binary, C/binary>> = base64:decode(<<\"$envelope\">>),
     Sec = crypto:compute_key(ecdh, Eph, base64:decode(<<\"$priv\">>), x25519),
     Prk = crypto:mac(hmac, sha256, <<0:256>>, Sec),
     <<K:32/binary, _/binary>> = crypto:mac(hmac, sha256, Prk, <<\"apush-v2\", 1>>),

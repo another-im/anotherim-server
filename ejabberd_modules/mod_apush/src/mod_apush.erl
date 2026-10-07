@@ -35,7 +35,7 @@
 %%% The sealed summary is JSON, for example
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
 %%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
-%%% sealed as: 2 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
+%%% sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 %%% tag (16) || ciphertext, the key HKDF-SHA256 of the shared secret with
 %%% "apush-v2" as info and as associated data.
 -module(mod_apush).
@@ -652,7 +652,7 @@ seal(PublicKey, Plain) ->
     <<Key:32/binary, _/binary>> = crypto:mac(hmac, sha256, Prk, <<?INFO/binary, 1>>),
     Nonce = crypto:strong_rand_bytes(12),
     {Cipher, Tag} = crypto:crypto_one_time_aead(aes_256_gcm, Key, Nonce, Plain, ?INFO, true),
-    <<2, EphemeralPublic/binary, Nonce/binary, Tag/binary, Cipher/binary>>.
+    <<1, EphemeralPublic/binary, Nonce/binary, Tag/binary, Cipher/binary>>.
 
 %%--------------------------------------------------------------------
 %% Small things

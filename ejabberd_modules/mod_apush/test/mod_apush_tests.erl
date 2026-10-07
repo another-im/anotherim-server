@@ -84,7 +84,7 @@ key_field(Pub) -> {<<"apushEncryptionPublicKey">>, [base64:encode(Pub)]}.
 
 %% The device's side: open an envelope.
 open(B64, Priv) ->
-    <<2, Eph:32/binary, Nonce:12/binary, Tag:16/binary, Cipher/binary>> = base64:decode(B64),
+    <<1, Eph:32/binary, Nonce:12/binary, Tag:16/binary, Cipher/binary>> = base64:decode(B64),
     Secret = crypto:compute_key(ecdh, Eph, Priv, x25519),
     Prk = crypto:mac(hmac, sha256, <<0:256>>, Secret),
     <<Key:32/binary, _/binary>> = crypto:mac(hmac, sha256, Prk, <<"apush-v2", 1>>),
