@@ -181,6 +181,31 @@ back the key up apart from the volume (with Podman it reads as `podman
 unshare cat state/<domain>/tackygram/key`). Without it, every user links
 again.
 
+The image is tackygram's two executables on Debian's slim base:
+`tackygram`, the component with its own Tcl and libtacky inside, and
+`paperplaned`, the Telegram engine, which tackygram runs beside it; no Tcl
+is installed. Once ejabberd is up the gateway logs `connected as
+telegram.<domain>`, and ejabberd logs the permissions it grants it.
+
+To try it with no Telegram account or API credentials, run the gateway on
+its engine's fake Telegram, with a compose file of your own beside the
+others:
+
+```yaml
+# fake.yaml
+services:
+  tackygram:
+    command: [-data, /var/lib/tackygram, -engine-args, -fake]
+```
+
+```sh
+COMPOSE_FILE=compose.yaml:compose.tackygram.yaml:fake.yaml \
+    docker compose --env-file state/<domain>/compose.env up -d
+```
+
+The fake account links by QR code or by phone `+15550000000` with code
+`12345`, and its contact `@alice` answers every message with an echo.
+
 ### The admin
 
 `admin@<domain>` is the admin. To create the account:
