@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# A push end to end, on the compose deployment `make env` writes: ejabberd
+# with mod_apush, apushd in its network namespace with the settings
+# push/settings.sh made plus the demo module, and real clients
+# (tests/compose.push.yaml publishes nothing and has apushd log envelopes):
+#
+#   tests/push.sh      `make test-push`; IMAGE and APUSHD_IMAGE are the images to run
+#
+# ann puts bob in her roster as "Bob" and enables push with a device key,
+# then goes offline; bob writes to her; the envelope apushd receives is
+# opened with ann's key and must name Bob, and not hold the text. Also
+# checked: the component port listens on the loopback only, apushd connects
+# with the deployment's secret, and its Web Push key reaches the clients.
+# Exit status 0 when every check holds; KEEP=1 leaves the project running.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+COMPOSE=${COMPOSE:-$ENGINE compose}
+export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
+PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
+DOMAIN=push.test
+state=$root/state/$DOMAIN
+fail=0
+cd "$root"
+
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity \
+    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" >/dev/null 2>&1
+[ -f "$state/certs/server.pem" ] || make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
+# the demo module beside the deployment's own: it logs the envelope
+python3 - "$state/apushd/settings.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["pushModules"]["demo"] = {"type": "demo"}
+json.dump(s, open(sys.argv[1], "w"), indent=2)
+PY
+export COMPOSE_FILE=compose.yaml:tests/compose.push.yaml
+compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
+
+cleanup() {
+    if [ "${KEEP:-0}" = 1 ]; then
+        echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"
+    else
+        compose down -v >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+
+check() {   # check DESCRIPTION COMMAND...
+    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
+}
+
+compose up -d >/dev/null 2>&1
+for _ in $(seq 60); do
+    compose exec -T ejabberd ejabberdctl status >/dev/null 2>&1 && break
+    sleep 1
+done
+compose exec -T ejabberd ejabberdctl status >/dev/null || { echo "the server did not start"; compose logs --tail 20 ejabberd; exit 1; }
+for u in ann bob; do
+    compose exec -T ejabberd ejabberdctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
+done
+
+# 5347 = 0x14E3: on 127.0.0.1 (0100007F), on no other address, not on IPv6
+listeners=$(compose exec -T ejabberd sh -c 'cat /proc/net/tcp /proc/net/tcp6' | awk '$4 == "0A" && $2 ~ /:14E3$/ {print $2}')
+check "the component port listens on 127.0.0.1 only ($listeners)" [ "$listeners" = 0100007F:14E3 ]
+# apushd retries until ejabberd's component port is up
+for _ in $(seq 30); do
+    compose logs apushd 2>&1 | grep -q 'msg=connected' && break
+    sleep 1
+done
+check "apushd connected as push.$DOMAIN" sh -c "$COMPOSE --env-file '$state/compose.env' logs apushd 2>&1 | grep -q 'msg=connected'"
+
+# Erlang in ejabberd's container: the device's key, and opening an envelope
+erl() {
+    compose exec -T ejabberd sh -c 'cd /opt/ejabberd-26.09/bin && e=$(find .. -path "*/bin/erl" -type f | head -1) &&
+        b=$(find ../releases -name start_clean.boot | head -1) &&
+        "$e" -boot "${b%.boot}" -boot_var RELEASE_LIB ../lib -noshell -pa ../lib/*/ebin -eval "$0"' "$1"
+}
+read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
+    io:format("~s ~s~n", [base64:encode(P), base64:encode(S)]), halt().')
+
+client() {
+    "$ENGINE" run --rm --network "container:$(compose ps -q ejabberd 2>/dev/null)" -v "$here/xmpp-client.py:/c.py:ro,Z" \
+        "$PYTHON_IMAGE" python3 /c.py "$@"
+}
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo "apushEncryptionPublicKey=$pub" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "ann enabled push" grep -qxF enabled <<<"$out"
+check "apushd's Web Push key reaches her" grep -qxF "webpush key: yes" <<<"$out"
+client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "hello ann" >/dev/null
+
+for _ in $(seq 20); do
+    compose logs apushd 2>&1 | grep -q 'demo push envelope' && break
+    sleep 1
+done
+envelope=$(compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1/p' | tail -1)
+check "apushd got a sealed push" [ -n "$envelope" ]
+summary=$(erl "<<1, Eph:32/binary, N:12/binary, T:16/binary, C/binary>> = base64:decode(<<\"$envelope\">>),
+    Sec = crypto:compute_key(ecdh, Eph, base64:decode(<<\"$priv\">>), x25519),
+    Prk = crypto:mac(hmac, sha256, <<0:256>>, Sec),
+    <<K:32/binary, _/binary>> = crypto:mac(hmac, sha256, Prk, <<\"apush-v2\", 1>>),
+    io:format(\"~s~n\", [crypto:crypto_one_time_aead(aes_256_gcm, K, N, C, <<\"apush-v2\">>, T, false)]),
+    halt()." 2>/dev/null || true)
+echo "      the summary: $summary"
+check "it is a message from bob" grep -q "\"chat\":\"bob@$DOMAIN\"" <<<"$summary"
+check "it names him as ann's roster does" grep -q '"name":"Bob"' <<<"$summary"
+check "it is the first from him" grep -q '"count":1' <<<"$summary"
+check "it is for ann" grep -q "\"account\":\"ann@$DOMAIN\"" <<<"$summary"
+check "the message's text is not in it" bash -c '! grep -q "hello ann" <<<"$0"' "$summary"
+if [ "$fail" != 0 ]; then
+    echo "--- apushd:"; compose logs --tail 20 apushd 2>&1
+fi
+exit "$fail"

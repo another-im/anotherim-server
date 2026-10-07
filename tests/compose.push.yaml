@@ -1,0 +1,9 @@
+# tests/push.sh's additions to the deployment: nothing published on the
+# host (the test does not take this machine's ports), and apushd logging
+# the envelopes its demo module drops.
+services:
+  ejabberd:
+    ports: !reset []
+  apushd:
+    environment:
+      APUSHD_LOG: debug

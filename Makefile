@@ -6,7 +6,7 @@
 #   make image                         the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-certbot    live tests of the image (tests/; the push end to end is apushd's make test-e2e)
+#   make test-login | test-certbot | test-push    live tests of the image (tests/)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=certbot CERTBOT_EMAIL=you@example.org]
 #                                      state/<domain>/: settings.env, secrets.env (once), compose.env, apushd/
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7]
@@ -20,7 +20,7 @@
 # (the upload bucket, path style), CERTS (files, the default: PEM files you
 # put in state/<domain>/certs; or certbot) and, for push on iOS,
 # APNS_KEY_ID, APNS_TEAM_ID and IOS_BUNDLE (push/settings.sh).
-.PHONY: image publish test test-login test-certbot env dns certs-selfsigned up down logs status
+.PHONY: image publish test test-login test-certbot test-push env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -53,6 +53,10 @@ test-login: image
 # The compose deployment with certbot, against a test ACME server (Pebble).
 test-certbot: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/certbot.sh
+
+# A push end to end on the compose deployment: mod_apush, apushd, real clients.
+test-push: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push.sh
 
 # settings.env, compose.env and apushd's settings are rewritten every time;
 # secrets.env is made once (0600) with the two secrets the server makes for

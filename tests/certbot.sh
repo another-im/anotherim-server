@@ -14,6 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 COMPOSE=${COMPOSE:-$ENGINE compose}
+export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
 PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=certbot.test
 state=$root/state/$DOMAIN

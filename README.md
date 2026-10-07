@@ -215,6 +215,7 @@ It has been tried with RustFS and Garage. The bucket needs:
 make test           # the modules' tests, in the image build
 make test-login     # live: tokens, the password rule, the configuration
 make test-certbot   # live: the compose deployment with certbot, against Pebble
+make test-push      # live: a push end to end on the compose deployment
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -238,7 +239,15 @@ make test-certbot   # live: the compose deployment with certbot, against Pebble
   - ejabberd serves it without a restart;
   - apushd connects;
   - after a forced renewal, ejabberd serves the new certificate.
+- **`make test-push`** runs the compose deployment as `make env` writes it,
+  with apushd's demo module added beside the Web Push one and no ports
+  published. ann puts bob in her roster as "Bob" and enables push with a
+  device key, then goes offline, and bob writes to her. It checks:
+  - the component port listens on 127.0.0.1 only, and apushd connects with
+    the deployment's secret;
+  - apushd's Web Push key reaches a client through its disco;
+  - the envelope apushd receives opens with ann's key to a summary naming
+    Bob as her roster does, for ann, counting one, without the text.
 
 `tests/xmpp-client.py` is the live tests' client, written with Python's
-standard library only. A push end to end, the server's image with apushd's
-and real clients, is apushd's `make test-e2e`.
+standard library only.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The XMPP client of the live tests (login.sh), with nothing but the
+"""The XMPP client of the live tests (login.sh, push.sh), with nothing but the
 standard library: direct TLS (the certificate is not checked; the test's is
 self-signed) and SASL2 (XEP-0388) with Bind 2, by SCRAM-SHA-256 without
 channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
@@ -15,6 +15,16 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the STUN/TURN services (XEP-0215; all of them unless there are four),
       the number of ad-hoc commands on the domain. One `<what>: <values>`
       line each.
+
+  xmpp-client.py send HOST PORT JID PASSWORD TO BODY
+      log in and send one chat message, then wait a second so it is routed
+      before the stream closes. Prints `sent`.
+
+  xmpp-client.py push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
+      log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
+      PUSHJID/NODE with the FIELD=VALUE publish-options, and close the
+      stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
+      PUSHJID's disco#info carries a VAPID key.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -230,11 +240,45 @@ def services(host, port, jid, password):
     s.close()
 
 
+def send(host, port, jid, password, to, body):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s.write("<presence/><message to=%s type='chat' id=%s><body>%s</body></message>"
+            % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body)))
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
+def push(host, port, jid, password, contact, name, push_jid, node, *fields):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    roster = ask(s, "<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>"
+                 % (quoteattr(contact), quoteattr(name)), "roster", "set")
+    if outcome(roster) != "result":
+        raise RuntimeError("roster: %s" % outcome(roster))
+    form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
+                   for k, v in (f.split("=", 1) for f in fields))
+    enable = ask(s, "<enable xmlns='urn:xmpp:push:0' jid=%s node=%s><x xmlns='jabber:x:data' type='submit'>"
+                 "<field var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+                 "%s</x></enable>" % (quoteattr(push_jid), quoteattr(node), form), "push", "set")
+    if outcome(enable) != "result":
+        raise RuntimeError("enable: %s" % outcome(enable))
+    print("enabled", flush=True)
+    info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "info", to=push_jid)
+    key = [v.text for f in info.iter("{jabber:x:data}field") if f.get("var") == "vapid-public-key"
+           for v in f.iter("{jabber:x:data}value") if v.text]
+    print("webpush key: %s" % ("yes" if key else "no"), flush=True)
+    s.close()
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
         login_steps(args[0], int(args[1]), *args[2:])
     elif cmd == "services" and len(args) == 4:
         services(args[0], int(args[1]), *args[2:])
+    elif cmd == "send" and len(args) == 6:
+        send(args[0], int(args[1]), *args[2:])
+    elif cmd == "push" and len(args) >= 8:
+        push(args[0], int(args[1]), *args[2:])
     else:
         sys.exit(__doc__)
