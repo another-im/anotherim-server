@@ -1,48 +1,56 @@
 # mod_carboncopy_self
 
-ejabberd's `mod_carboncopy` (26.07 and 26.09, whose copies are identical; GPLv2, header kept) with one rule added:
-a chat message a resource sends **to the account's own bare JID** gets no
-`<sent/>` carbon. Loaded in place of `mod_carboncopy` (`ejabberd/ejabberd.yml.in`); the hooks, the `urn:xmpp:carbons:2` IQ handler and the
-disco features are upstream's.
+Two messages ejabberd's `mod_carboncopy` (XEP-0280) should not copy to the
+account's other sessions. A plugin for the release's own `mod_carboncopy`,
+which keeps doing the protocol; this module only marks the two messages
+`<private xmlns='urn:xmpp:carbons:2'/>` before `mod_carboncopy` sees them,
+and `mod_carboncopy` makes no carbon of a private message.
 
-## Why
+```yaml
+modules:
+  mod_carboncopy: {}
+  mod_carboncopy_self: {}
+```
 
-Upstream carbons every sent chat message to every other carbons-enabled
-resource, including one addressed to the sender's own bare JID -- which the
-router then delivers to those same resources directly. Each of them holds
-the identical stanza twice. A client that deduplicates by id hides it; Dino
-does not, and under OMEMO its second copy is one the ratchet has already
-moved past, so it shows the sender's fallback body ("I sent you an OMEMO
-encrypted message but your client doesn't support OMEMO"). Seen on
-another.im on 2026-09-28 with a Qt client and a Dino on the same account
-(superproject ROBOTS.md §10.150).
+## Which messages
 
-## And announcements (2026-10-05)
+- **A note to self**: a message the account sends to its own bare JID
+  gets no `<sent/>` carbon. The router delivers it to the account's
+  sessions anyway, so each of them held the same stanza twice; Dino showed
+  both, and under OMEMO the second was one its ratchet had moved past, so
+  it showed the sender's fallback body ("I sent you an OMEMO encrypted
+  message…"). Seen on another.im on 2026-09-28.
+- **An announcement**: a message from the account's own server domain (no
+  local part) gets no `<received/>` carbon. `announce/online` sends one to
+  every session, so the carbons gave N sessions N copies each, and a
+  hibernated session with push on pushed every one (2026-10-05). A
+  component's domain, a gateway's, is another server and keeps its
+  carbons; so do contacts.
 
-`announce/online` sends an announcement from the server's own domain to the
-full JID of every session the account has, hibernated ones included. As a
-chat or normal message each copy was then carbon-copied (`<received/>`) to
-every other session, so N sessions held N copies, and a hibernated session
-with push on pushed every one: three notices on a phone for one
-announcement. A message from the account's own server domain (no local
-part; `from_own_server/2`) now gets no `<received/>` carbon. A component's
-domain, a gateway's, is another server and keeps its carbons; so do
-contacts.
+## How
 
-## What changes
+At `user_send_packet` and `user_receive_packet` 80 the module adds the
+marker (and notes in the message's meta that it is ours); `mod_carboncopy`
+runs at 89 and skips the message; at 95 the module takes the marker off
+again, and at `store_mam_message` 50 too, since `mod_mam` archives at 88.
+So no client and no archive sees it, and a session below the top priority,
+which the router skips for a note to self, still gets its `<received/>`
+carbon from the sessions that got the note. A `<private/>` the client sent
+itself is left alone.
 
-- `user_send_packet`: `self_target(From, To)` says `bare`, `{full, R}` or
-  `none`. `bare` sends no `<sent/>` copies at all: every resource that would
-  have had one receives the message itself, and a resource below the top
-  priority, which the router skips, gets its `<received/>` carbon from the
-  resources that did receive it, exactly as before. `{full, R}` sends the
-  `<sent/>` copies as before except to `R`, which receives the message.
-- `send_copies/5` takes that exclusion list; the received direction passes
-  none.
+## Not done
 
-- `user_receive_packet`: `from_own_server(JID, From)` makes no `<received/>`
-  copies of a message from the account's own server domain.
+The fork of `mod_carboncopy` this module replaced had a third rule: a
+message to one of the account's own full JIDs got its `<sent/>` carbons
+except to that resource. The marker can only switch all of a message's
+carbons off, so that resource now holds the message twice, the message and
+its carbon. Our apps drop the second copy by its id.
 
-Nothing else moves. `test/mod_carboncopy_self_tests.erl` covers both rules;
-the copies themselves are the rig's to prove (Tacky's
-`message-int-self-message-arrives-once`).
+## Tests
+
+`test/mod_carboncopy_self_tests.erl`: the rules on their own, then the
+hook folds on an ejabberd started in the test node (the release's
+`mod_carboncopy` and `mod_mam`), with each session a process that reports
+what it receives. The image build runs them and fails below 99 % of the
+module's lines covered. `tests/carbons.sh` (`make test-carbons`) checks the
+same with real clients on the built image.

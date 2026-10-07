@@ -9,7 +9,8 @@
 ###   two modules of ours compiled in: mod_apush (a plugin for the stock
 ###   mod_push: what a device is woken for, sealed to its key, published to
 ###   the apushd daemon on the component port) and mod_carboncopy_self
-###   (XEP-0280 without the self-addressed <sent/> copy).
+###   (a plugin for the stock mod_carboncopy: no carbons of a message to
+###   one's own bare JID or of an announcement).
 ### * Registration: in band (XEP-0077) and only behind the proof of work --
 ###   the release's mod_register with captcha_protected and the top-level
 ###   captcha_pow (an XEP-0158 SHA-256 hashcash of @POW_DIFFICULTY@ hex
@@ -260,9 +261,10 @@ modules:
   mod_avatar: {}
   mod_blocking: {}
   mod_caps: {}
-  ## XEP-0280, the fork that carbons no message the sender addressed to its
-  ## own bare JID (ejabberd_modules/mod_carboncopy_self); replaces
-  ## mod_carboncopy, which is loaded nowhere.
+  ## XEP-0280; mod_carboncopy_self (ejabberd_modules/mod_carboncopy_self)
+  ## keeps it from carbon-copying a message to one's own bare JID and an
+  ## announcement from the server.
+  mod_carboncopy: {}
   mod_carboncopy_self: {}
   mod_client_state: {}
   mod_configure: {}

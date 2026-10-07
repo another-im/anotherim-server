@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The server, started, with real clients on it: mod_carboncopy_self's two
 # rules and the carbons around them, end to end (the eunit suite covers the
-# rules' predicates; this covers what a client receives).
+# hook folds; this covers what a client receives).
 #
 #   tests/carbons.sh [IMAGE]          `make test-carbons`; IMAGE defaults to the Makefile's
 #
@@ -18,7 +18,7 @@
 #      session pushed every one);
 #   2. a contact's message to ann's bare JID: once per session, no carbon;
 #   3. ann to her own bare JID from a fourth resource: once per session, no
-#      <sent/> carbon (the fork's first rule, 2026-09-28);
+#      <sent/> carbon (the note-to-self rule, 2026-09-28);
 #   4. ann to bob from a fourth resource: each of the three gets it once, as
 #      a <sent/> carbon -- carbons still work.
 #

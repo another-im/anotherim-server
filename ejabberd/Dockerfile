@@ -7,8 +7,9 @@
 #   mod_apush             a plugin for the release's own mod_push (XEP-0357):
 #                         what a device is woken for, sealed to its key,
 #                         published to apushd (ejabberd_modules/mod_apush)
-#   mod_carboncopy_self   mod_carboncopy with one rule: no <sent/> carbon of a
-#                         message to one's own bare JID
+#   mod_carboncopy_self   a plugin for the release's own mod_carboncopy
+#                         (XEP-0280): no carbon of a message to one's own
+#                         bare JID, nor of an announcement from the server
 #                         (ejabberd_modules/mod_carboncopy_self)
 #
 # In-band registration behind a proof of work needs no module of ours on
@@ -76,7 +77,7 @@ FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd_modules/mod_apush /build/mod_apush
 COPY ejabberd_modules/mod_carboncopy_self /build/mod_carboncopy_self
-COPY ejabberd/build-modules.sh /build/
+COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
  && echo "mod_apush and mod_carboncopy_self eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 

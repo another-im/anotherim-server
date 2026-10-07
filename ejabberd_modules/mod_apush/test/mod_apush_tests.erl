@@ -270,19 +270,10 @@ ejabberd_test_() ->
      end}.
 
 start_ejabberd() ->
-    Dir = "/tmp/apush-test-" ++ integer_to_list(erlang:unique_integer([positive])),
-    ok = filelib:ensure_path(Dir ++ "/mnesia"),
-    Config = Dir ++ "/ejabberd.yml",
-    {ok, Yml} = file:read_file(filename:join(filename:dirname(code:which(?MODULE)), "ejabberd_test.yml")),
-    ok = file:write_file(Config, binary:replace(Yml, <<"@DIR@">>, list_to_binary(Dir), [global])),
-    os:putenv("EJABBERD_CONFIG_PATH", Config),
-    os:putenv("EJABBERD_LOG_PATH", Dir ++ "/ejabberd.log"),
-    application:set_env(mnesia, dir, Dir ++ "/mnesia"),
-    {ok, _} = application:ensure_all_started(ejabberd),
-    Dir.
+    test_runner:start_ejabberd(?MODULE).
 
-stop_ejabberd(_Dir) ->
-    application:stop(ejabberd).
+stop_ejabberd(Dir) ->
+    test_runner:stop_ejabberd(Dir).
 
 %% Each test from no activity and no counts, as if the user had not been
 %% seen: what one test's user wrote must not hold the next test's pushes.

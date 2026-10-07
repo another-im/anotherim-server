@@ -23,9 +23,10 @@ anotherim-server/
                                  two secrets as macros from the environment)
     render.sh                    the template -> state/<domain>/ejabberd.yml, + ejabberd.env once
     build-modules.sh             compiles the modules and runs their suites (the Dockerfile's build stage)
+    test_runner.erl              runs the suites under cover; starts the ejabberd they test on
   ejabberd_modules/
     mod_apush/                   a plugin for mod_push: what a device is woken for, sealed to its key
-    mod_carboncopy_self/         XEP-0280 without the <sent/> carbon of a message to one's own bare JID
+    mod_carboncopy_self/         a plugin for mod_carboncopy: no carbon of a note to self or an announcement
   state/<domain>/                rendered configuration, secrets, certificates (not in git)
 ```
 
@@ -37,7 +38,7 @@ anotherim-server/
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST (XEP-0484, `mod_auth_fast`), SCRAM-SHA-256 and SCRAM-SHA-512 with channel binding as the only password mechanisms (`disable_sasl_mechanisms` drops PLAIN, DIGEST-MD5, SCRAM-SHA-1), passwords stored as those two hashes only, `mod_scram_upgrade` (XEP-0480). The first credential of an account is the random secret the client makes at registration and keeps in its keychain; every session after that is a FAST token per device. "No jid+password" cannot be literal (FAST needs a first credential, and RFC 6120 SASL1 cannot be switched off in ejabberd), but no human-typed password is ever needed or accepted in plain. |
 | **push** | The release's `mod_push` and `mod_push_keepalive` do XEP-0357; `mod_apush` hooks into them: a device is woken for an incoming message or call only, the summary (with the contact's or room's name from the user's roster and bookmarks) is sealed to the device's key, calls go to the registrations that take them, muted chats and mentions-only rooms are held, and a grace period holds the other devices while the user is active on one (`ejabberd_modules/mod_apush/README.md`). The App Server is `apushd`, an XEP-0114 component on 127.0.0.1:5347 (the loopback only) as `push.<domain>` with the `COMPONENT_SECRET` from `state/<domain>/ejabberd.env`. |
 | **calls** | ejabberd's own STUN/TURN on 3478 (udp and tcp, relay 49160-49199 udp), `mod_stun_disco` (XEP-0215) handing every client temporary TURN credentials. |
-| **carbons** | `mod_carboncopy_self` replaces `mod_carboncopy` (the Dino-under-OMEMO duplicate; its README). |
+| **carbons** | The release's `mod_carboncopy` does XEP-0280; `mod_carboncopy_self` hooks into it so that a message to one's own bare JID (the Dino-under-OMEMO duplicate) and an announcement from the server get no carbons (its README). |
 | **the rest** | stock: MAM on SQLite in the database volume (mnesia is not for an archive; PostgreSQL is a four-option change), MUC on `conference.<domain>`, PEP and bookmarks, avatars, blocking, stream management, client state, ping, vCard (no directory search), host-meta and the WebSocket on 5443, the admin API on the loopback's 5280. |
 | **not here, by decision** | FoundationDB, the Matrix, Telegram, mail and SIP gateways, billing, MUC3, the SSO broker and Keycloak (below), another-xmpp-server's upload module (below), PostgreSQL (the archive's SQLite becomes it past a few thousand users). |
 
@@ -102,9 +103,13 @@ default stays proof of work + random secret + FAST.
 The modules' eunit suites run in the image build against ejabberd 26.09-1
 (`make test`): `mod_apush_tests` (the rules on their own, then every path
 on an ejabberd started in the test node: enable, messages, names, rooms,
-calls, grace, a pending queue, the keepalive; the build fails below 99 % of
-`mod_apush`'s lines covered) and `mod_carboncopy_self_tests`. `render.sh` checks a rendered configuration
-for unsubstituted placeholders and for every macro having a value.
+calls, grace, a pending queue, the keepalive) and `mod_carboncopy_self_tests`
+(the rules, then the hook folds on an ejabberd with the release's
+`mod_carboncopy` and `mod_mam`: which sessions get which carbons, and that
+the marker never reaches a client or the archive); the build fails below
+99 % of either module's lines covered. `render.sh` checks a rendered
+configuration for unsubstituted placeholders and for every macro having a
+value.
 
 Checked by hand on 2026-10-05 with a rendered `smoke.test` (difficulty 4,
 a self-signed certificate) and another-xmpp-server's `rig/xmpp-probe.py`
