@@ -100,7 +100,7 @@ mod_options(_Host) ->
 
 mod_doc() ->
     #{desc => ["Decides what another.im's devices are woken for and seals what "
-	       "they are told; a plugin for mod_push (ejabberd_modules/mod_apush)."],
+	       "they are told; a plugin for mod_push (ejabberd/modules/mod_apush)."],
       opts => [{grace_period,
 		#{value => "Seconds",
 		  desc => "For this long after the user wrote or read a message on one "

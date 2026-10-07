@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compiles ejabberd_modules/* with the release's own erl and runs their
+# Compiles ejabberd/modules/* with the release's own erl and runs their
 # eunit suites under cover (at least 99 % of each module's lines; the
 # runner is test_runner.erl, beside this script). The Dockerfile's build
 # stage runs it; the modules are in /build/<name>, OTP's eunit in

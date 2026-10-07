@@ -101,7 +101,7 @@ mod_options(Host) ->
 
 mod_doc() ->
     #{desc => ["HTTP File Upload (XEP-0363) into an S3 bucket: presigned PUT "
-	       "URLs, no bytes through ejabberd (ejabberd_modules/mod_s3_upload)."],
+	       "URLs, no bytes through ejabberd (ejabberd/modules/mod_s3_upload)."],
       opts => [{bucket_url, #{value => "URL", desc => "The bucket, path style: 'https://files.example.org/upload/'."}},
 	       {download_url, #{value => "URL", desc => "Where the objects are read, when not at bucket_url."}},
 	       {region, #{value => "Region", desc => "The store's region; the default is 'us-east-1'."}},

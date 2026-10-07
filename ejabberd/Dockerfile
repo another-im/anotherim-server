@@ -6,9 +6,9 @@
 #
 #   mod_apush             a plugin for the release's own mod_push (XEP-0357):
 #                         what a device is woken for, sealed to its key,
-#                         published to apushd (ejabberd_modules/mod_apush)
+#                         published to apushd (ejabberd/modules/mod_apush)
 #   mod_s3_upload         HTTP File Upload (XEP-0363) as presigned PUTs into
-#                         an S3 bucket (ejabberd_modules/mod_s3_upload)
+#                         an S3 bucket (ejabberd/modules/mod_s3_upload)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -73,8 +73,8 @@ RUN set -eux; \
 # ---- build: the modules and their eunit suites
 FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
-COPY ejabberd_modules/mod_apush /build/mod_apush
-COPY ejabberd_modules/mod_s3_upload /build/mod_s3_upload
+COPY ejabberd/modules/mod_apush /build/mod_apush
+COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
  && echo "mod_apush and mod_s3_upload eunit passed against ejabberd 26.09-1" > /build/eunit-passed

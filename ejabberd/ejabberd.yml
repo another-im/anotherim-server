@@ -320,7 +320,7 @@ modules:
       storage:bookmarks:
         access_model: whitelist
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
-  ## (ejabberd_modules/mod_apush) decides what is pushed and seals it.
+  ## (ejabberd/modules/mod_apush) decides what is pushed and seals it.
   ## notify_on all, so that a call (no body) reaches mod_apush too; no body
   ## and no sender here, since mod_apush writes the whole summary.
   mod_push:
@@ -340,7 +340,7 @@ modules:
     access: register
   mod_roster:
     versioning: true
-  ## XEP-0363 on upload.<domain> (ejabberd_modules/mod_s3_upload): a slot
+  ## XEP-0363 on upload.<domain> (ejabberd/modules/mod_s3_upload): a slot
   ## is a PUT URL presigned for exactly the size asked and the GET URL; the
   ## bucket's store checks both, no byte passes through ejabberd. Its key
   ## is the two macros added by hand, given by whoever runs the store.

@@ -14,9 +14,9 @@ anotherim-server/
     ejabberd.yml           the configuration, carried by the image
     build-modules.sh       compiles the modules and runs their tests
     test_runner.erl        runs the tests under cover; starts the ejabberd they test on
-  ejabberd_modules/
-    mod_apush/             what a device is woken for, sealed to its key (a mod_push plugin)
-    mod_s3_upload/         file upload into an S3 bucket
+    modules/
+      mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
+      mod_s3_upload/       file upload into an S3 bucket
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -27,7 +27,7 @@ anotherim-server/
 |---|---|
 | **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
-| **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push: an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd_modules/mod_apush/README.md`. |
+| **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push: an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
