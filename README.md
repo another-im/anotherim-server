@@ -4,7 +4,8 @@ The XMPP server for the AnotherIM clients: ejabberd 26.09 (ProcessOne's
 release) with two modules of ours and one configuration for every
 deployment, run by compose (Docker or Podman) with the push daemon
 [apushd](https://dev.another.im/another-im/apushd) beside it and, if you
-like, certbot. The Makefile builds the image and writes a deployment's
+like, certbot and the Telegram gateway
+[tackygram](https://dev.another.im/another-im/tackygram). The Makefile builds the image and writes a deployment's
 environment and DNS zone.
 
 ```
@@ -12,8 +13,10 @@ anotherim-server/
   Makefile                 image, publish, tests, env, dns, certs-selfsigned, up/down/logs/status
   compose.yaml             ejabberd and apushd
   compose.certbot.yaml     certbot beside them, when CERTS=certbot
+  compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
   certbot/run.sh           certbot's service: get, renew, have ejabberd reload
   push/settings.sh         apushd's settings, from the keys there are
+  tackygram/settings.sh    the gateway's settings and its master key
   ejabberd/
     Dockerfile             ejabberd 26.09-1 on Debian trixie; the modules compiled with the
                            release's erl, their tests run in the build
@@ -35,6 +38,7 @@ anotherim-server/
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push: an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
+| **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
@@ -66,10 +70,12 @@ That is all `make up` does, so compose can be used the same way by hand.
 |---|---|---|
 | the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
+| tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
 
-Both are on the registry at dev.another.im: `make publish` pushes each from
+They are on the registry at dev.another.im: `make publish` pushes each from
 its own repository, after you log in to dev.another.im. A server pulls what
-it does not have. Other names are `IMAGE=` and `APUSHD_IMAGE=` at `make env`.
+it does not have. Other names are `IMAGE=`, `APUSHD_IMAGE=` and
+`TACKYGRAM_IMAGE=` at `make env`.
 
 ### Certificate
 
@@ -152,6 +158,29 @@ The clients find the Web Push key through apushd's disco, so nothing in the
 apps depends on it. apushd runs as nobody, so this directory is readable by
 every user of the host.
 
+### Telegram
+
+`make env ... TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...` adds the gateway
+(`compose.tackygram.yaml`); the API id and hash are an application's, from
+https://my.telegram.org. Like `CERTS=certbot`, `TACKYGRAM=1` is given at
+every `make env`, since compose.env is rewritten; the API id and hash are
+kept from the first time. The gateway runs in ejabberd's network namespace
+as the component `telegram.<domain>`, and users of the domain link their
+Telegram account through its ad-hoc commands (by QR code or phone number).
+ejabberd gives that name, and no other, the XEP-0356 privileges it needs:
+the linked contacts go into the user's roster with their presence, and what
+the user writes from Telegram's own apps comes back as carbons. Users of
+other servers cannot use it, so the name needs no DNS record.
+
+`state/<domain>/tackygram/` holds `env` (the gateway's domain, the
+component secret and the API credentials, 0600) and `key`, the master key
+the users' Telegram sessions are sealed under, made by the first `make env`
+with `TACKYGRAM=1` and handed to the container's user (0400). The sessions
+are in the compose volume `tackygram`, which opens nothing without the key:
+back the key up apart from the volume (with Podman it reads as `podman
+unshare cat state/<domain>/tackygram/key`). Without it, every user links
+again.
+
 ### The admin
 
 `admin@<domain>` is the admin. To create the account:
@@ -231,7 +260,10 @@ make test-push      # live: a push end to end on the compose deployment
     session may;
   - afterwards only the new password works, and not the old token;
   - the domain reached the services: MUC and upload in disco, the STUN/TURN
-    hosts, the admin's commands.
+    hosts, the admin's commands;
+  - the component `telegram.<domain>` gets the gateway's privileges
+    (roster both, message outgoing, presence roster), and another
+    component name gets none.
 - **`make test-certbot`** runs the compose deployment with `CERTS=certbot`
   against Pebble, Let's Encrypt's test server, with no ports published. It
   checks:

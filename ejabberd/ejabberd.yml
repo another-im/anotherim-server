@@ -43,7 +43,10 @@
 ###   mechanisms and no PLAIN.
 ### * Not here, by decision: a database other than mnesia (PostgreSQL for
 ###   mod_mam is the first thing to add past a few thousand users), the
-###   upload store itself (README.md "Uploads"), gateways.
+###   upload store itself (README.md "Uploads").
+### * Gateways: the Telegram gateway (tackygram) runs beside, as the
+###   component telegram.<domain>, with the XEP-0356 privileges
+###   mod_privilege grants that name alone.
 
 define_keyword:
   DOMAIN: XMPP_DOMAIN
@@ -126,11 +129,13 @@ listen:
     module: ejabberd_s2s_in
   -
     ## XEP-0114 components, on the loopback only: the apushd daemon, the
-    ## XEP-0357 app server the clients enable push at as push.<domain>. It
-    ## shares this container's network namespace, so nothing else can
-    ## reach the port, whatever is published or routed. The secret is for
-    ## any component name (a listener's `hosts` takes no keyword, so it
-    ## cannot say push.<domain> here); the loopback is what keeps it shut.
+    ## XEP-0357 app server the clients enable push at as push.<domain>, and
+    ## the Telegram gateway as telegram.<domain>. Both share this
+    ## container's network namespace, so nothing else can reach the port,
+    ## whatever is published or routed. The secret is for any component
+    ## name (a listener's `hosts` takes no keyword, so it cannot say
+    ## push.<domain> here), so apushd could also connect as the gateway
+    ## and get its privileges; the loopback is what keeps it shut.
     port: 5347
     ip: "127.0.0.1"
     module: ejabberd_service
@@ -199,6 +204,10 @@ acl:
   admin:
     user:
       - admin
+  ## the Telegram gateway (tackygram, compose.tackygram.yaml), the one
+  ## component mod_privilege below trusts
+  telegram_gateway:
+    server: "telegram.@DOMAIN@"
 
 access_rules:
   local:
@@ -216,6 +225,8 @@ access_rules:
     allow: local
   trusted_network:
     allow: loopback
+  telegram_gateway:
+    allow: telegram_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list.
   register:
@@ -316,6 +327,17 @@ modules:
   mod_ping: {}
   mod_privacy: {}
   mod_private: {}
+  ## XEP-0356 for the Telegram gateway: it puts a linked account's Telegram
+  ## contacts into the user's roster, sends their presence, and mirrors as
+  ## carbons what the user wrote from Telegram's own apps. Nothing is
+  ## granted while no component of that name is connected.
+  mod_privilege:
+    roster:
+      both: telegram_gateway
+    message:
+      outgoing: telegram_gateway
+    presence:
+      roster: telegram_gateway
   mod_pubsub:
     access_createnode: pubsub_createnode
     plugins:

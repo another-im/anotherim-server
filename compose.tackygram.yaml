@@ -1,0 +1,28 @@
+# The Telegram gateway, tackygram (https://dev.another.im/another-im/tackygram),
+# as the component telegram.<domain> (TACKYGRAM=1 at make env). It runs in
+# ejabberd's network namespace, as apushd does: it reaches the component
+# port on 127.0.0.1, and nothing reaches it. ejabberd grants that name the
+# XEP-0356 privileges it needs (mod_privilege in ejabberd/ejabberd.yml).
+#
+# The gateway's master key is state/<domain>/tackygram/key, made once by
+# tackygram/settings.sh and owned by the container's user; the users'
+# Telegram sessions are in the volume `tackygram`, sealed under that key,
+# so a copy of the volume alone opens nothing. Lose the key and every user
+# links their account again.
+services:
+  tackygram:
+    image: ${TACKYGRAM_IMAGE:?}
+    network_mode: service:ejabberd
+    depends_on: [ejabberd]
+    env_file:
+      # TACKYGRAM_DOMAIN, COMPONENT_SECRET, TG_API_ID, TG_API_HASH
+      - state/${DOMAIN:?}/tackygram/env
+    environment:
+      CREDENTIALS_DIRECTORY: /run/credentials
+    volumes:
+      - tackygram:/var/lib/tackygram
+      - ./state/${DOMAIN:?}/tackygram/key:/run/credentials/gateway-key:ro,Z
+    restart: unless-stopped
+
+volumes:
+  tackygram:

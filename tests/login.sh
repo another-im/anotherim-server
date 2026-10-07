@@ -9,7 +9,8 @@
 # that logged in with the password may; after the change only the new
 # password works, and the token no more. And that the configuration's @DOMAIN@ keyword reached the
 # services: the MUC and upload hosts in disco, the STUN/TURN hosts, the
-# admin's commands. Exit status 0 when every check holds; KEEP=1 leaves the
+# admin's commands; and that the component telegram.<domain>, the Telegram
+# gateway, is granted its XEP-0356 privileges and no other component is. Exit status 0 when every check holds; KEEP=1 leaves the
 # container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -72,4 +73,13 @@ check "the STUN/TURN services are the domain's, once" has "stun/turn hosts: $DOM
 admin=$(sed -n 's/^commands: //p' <<<"$out")
 ann=$(client services localhost 5223 "ann@$DOMAIN" new-secret-ann 2>&1 | sed -n 's/^commands: //p')
 check "admin@$DOMAIN is the admin ($admin commands, ann $ann)" [ "${admin:-0}" -gt "${ann:-0}" ]
+
+secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
+out=$(client component 127.0.0.1 5347 "telegram.$DOMAIN" "$secret" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "telegram.$DOMAIN gets the gateway's privileges" \
+    [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege message: outgoing privilege presence: roster privilege roster: both " ]
+out=$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "another component gets none" has "privilege: none"
 exit "$fail"

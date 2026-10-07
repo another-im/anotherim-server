@@ -1,5 +1,5 @@
-# anotherim-server: ejabberd 26.09 with the organisation's modules and the
-# push daemon beside it, run by compose (docker or podman). One image and
+# anotherim-server: ejabberd 26.09 with the organisation's modules, the
+# push daemon beside it and, when wanted, the Telegram gateway, run by compose (docker or podman). One image and
 # one configuration everywhere; a deployment is its environment, which
 # `make env` writes into state/<domain>/ (README.md).
 #
@@ -8,7 +8,9 @@
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-certbot | test-push    live tests of the image (tests/)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=certbot CERTBOT_EMAIL=you@example.org]
-#                                      state/<domain>/: settings.env, secrets.env (once), compose.env, apushd/
+#            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
+#                                      state/<domain>/: settings.env, secrets.env (once), compose.env, apushd/,
+#                                      tackygram/ with TACKYGRAM=1
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7]
 #                                      state/<domain>/dns.zone: the records the domain needs
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
@@ -19,18 +21,22 @@
 # hashcash), REGISTRATION_TIMEOUT (seconds per IP, or infinity), UPLOAD_URL
 # (the upload bucket, path style), CERTS (files, the default: PEM files you
 # put in state/<domain>/certs; or certbot) and, for push on iOS,
-# APNS_KEY_ID, APNS_TEAM_ID and IOS_BUNDLE (push/settings.sh).
+# APNS_KEY_ID, APNS_TEAM_ID and IOS_BUNDLE (push/settings.sh). TACKYGRAM=1
+# adds the Telegram gateway as telegram.<domain>, with TG_API_ID and
+# TG_API_HASH from https://my.telegram.org (tackygram/settings.sh).
 .PHONY: image publish test test-login test-certbot test-push env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
 IMAGE        ?= $(REGISTRY)/anotherim-server:latest
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 STATE   = $(CURDIR)/state/$(DOMAIN)
 POW_DIFFICULTY       ?= 6
 REGISTRATION_TIMEOUT ?= 600
 UPLOAD_URL           ?= https://upload.$(DOMAIN)/files/
 CERTS                ?= files
+TACKYGRAM            ?=
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
@@ -77,10 +83,11 @@ env:
 	    done > $(STATE)/secrets.env)
 	printf '%s\n' '# make env: compose'"'"'s variables for this deployment (rewritten by every make env)' \
 	    COMPOSE_PROJECT_NAME=anotherim-$(subst .,-,$(DOMAIN)) \
-	    COMPOSE_FILE=compose.yaml$(if $(filter certbot,$(CERTS)),:compose.certbot.yaml) \
-	    DOMAIN=$(DOMAIN) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) \
+	    COMPOSE_FILE=compose.yaml$(if $(filter certbot,$(CERTS)),:compose.certbot.yaml)$(if $(TACKYGRAM),:compose.tackygram.yaml) \
+	    DOMAIN=$(DOMAIN) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) $(if $(TACKYGRAM),TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE)) \
 	    CERTBOT_EMAIL=$(CERTBOT_EMAIL) $(if $(ACME_SERVER),ACME_SERVER=$(ACME_SERVER)) > $(STATE)/compose.env
 	push/settings.sh $(STATE) $(DOMAIN)
+	$(if $(TACKYGRAM),ENGINE=$(ENGINE) IMAGE=$(IMAGE) tackygram/settings.sh $(STATE) $(DOMAIN))
 	@grep -q '^EJABBERD_MACRO_S3_SECRET=.' $(STATE)/secrets.env || \
 	    echo "make env: no uploads until $(STATE)/secrets.env has EJABBERD_MACRO_S3_ACCESS_KEY= and EJABBERD_MACRO_S3_SECRET= (the store's key)"
 

@@ -25,6 +25,12 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       PUSHJID/NODE with the FIELD=VALUE publish-options, and close the
       stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
       PUSHJID's disco#info carries a VAPID key.
+
+  xmpp-client.py component HOST PORT NAME SECRET
+      connect as the XEP-0114 component NAME (plain TCP) and print
+      `handshake: ok` or `handshake: refused`, then one `privilege <access>:
+      <type>` line per XEP-0356 permission the server grants, or `privilege:
+      none` when none arrives within three seconds.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -270,6 +276,64 @@ def push(host, port, jid, password, contact, name, push_jid, node, *fields):
     s.close()
 
 
+def component(host, port, name, secret):
+    sock = socket.create_connection((host, port), timeout=30)
+    parser = ET.XMLPullParser(events=("start", "end"))
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    depth, sid, elements = 0, None, []
+
+    def pump(timeout):
+        nonlocal depth, sid
+        sock.settimeout(timeout)
+        try:
+            data = sock.recv(65536)
+        except (socket.timeout, TimeoutError):
+            return False
+        if not data:
+            raise EOFError("stream closed by the server")
+        parser.feed(data)
+        for event, el in parser.read_events():
+            if event == "start":
+                depth += 1
+                if depth == 1:
+                    sid = el.get("id")
+            else:
+                depth -= 1
+                if depth == 1:
+                    elements.append(el)
+        return True
+
+    while sid is None:
+        pump(30)
+    digest = hashlib.sha1((sid + secret).encode()).hexdigest()
+    sock.sendall(("<handshake>%s</handshake>" % digest).encode())
+    try:
+        while not elements:
+            pump(30)
+    except EOFError:
+        print("handshake: refused", flush=True)
+        return
+    if not elements.pop(0).tag.endswith("handshake"):
+        print("handshake: refused", flush=True)
+        return
+    print("handshake: ok", flush=True)
+    deadline, found = time.time() + 3, False
+    while time.time() < deadline:
+        for el in elements:
+            for perm in el.iter():
+                if perm.tag.endswith("}perm") and "privilege" in perm.tag and perm.get("type"):
+                    print("privilege %s: %s" % (perm.get("access"), perm.get("type")), flush=True)
+                    found = True
+        elements.clear()
+        if found:
+            break
+        pump(max(0.1, deadline - time.time()))
+    if not found:
+        print("privilege: none", flush=True)
+    sock.close()
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
@@ -278,6 +342,8 @@ if __name__ == "__main__":
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) == 6:
         send(args[0], int(args[1]), *args[2:])
+    elif cmd == "component" and len(args) == 4:
+        component(args[0], int(args[1]), *args[2:])
     elif cmd == "push" and len(args) >= 8:
         push(args[0], int(args[1]), *args[2:])
     else:
