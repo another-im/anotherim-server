@@ -39,12 +39,12 @@ check() {   # check DESCRIPTION COMMAND...
 }
 
 # The server
-"$root/ejabberd/render.sh" "$DOMAIN" 1 infinity 127.0.0.1 >/dev/null
+make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 \
+    POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity >/dev/null
 if [ ! -f "$state/certs/server.pem" ]; then
     make -C "$root" --no-print-directory certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 fi
-"$ENGINE" run -d --name "$NAME" --env-file "$state/ejabberd.env" \
-    -v "$state/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,Z" \
+"$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
     -v "$state/certs/server.pem:/opt/ejabberd/conf/server.pem:ro,Z" \
     "$IMAGE" >/dev/null
 for _ in $(seq 60); do
@@ -61,7 +61,7 @@ listeners=$("$ENGINE" exec "$NAME" sh -c 'cat /proc/net/tcp /proc/net/tcp6' | aw
 check "the component port listens on 127.0.0.1 only ($listeners)" [ "$listeners" = 0100007F:14E3 ]
 
 # apushd, in the server's network namespace, with the demo module
-secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/ejabberd.env")
+secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 cat > "$out/settings.json" <<EOF
 {"component": {"componentHostname": "push.$DOMAIN", "componentKey": "$secret",
                "serverHostname": "127.0.0.1", "serverPort": 5347},

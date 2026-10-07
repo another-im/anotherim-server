@@ -1,2 +1,3 @@
-# Rendered configurations, secrets and certificates, per domain (make render).
+# Per domain: settings.env, secrets.env, dns.zone, certificates (make env, make dns).
 state/
+__pycache__/

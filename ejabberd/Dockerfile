@@ -83,6 +83,9 @@ RUN /build/build-modules.sh \
 FROM base
 COPY --from=build /build/eunit-passed /opt/ejabberd-26.09/eunit-passed
 COPY --from=build /build/out/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/
+# The configuration: the same for every deployment, which differ only in the
+# environment's macros (ejabberd.yml's header).
+COPY --chown=ejabberd:ejabberd ejabberd/ejabberd.yml /opt/ejabberd/conf/ejabberd.yml
 RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_s3_upload.beam; \
