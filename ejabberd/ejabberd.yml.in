@@ -108,12 +108,14 @@ listen:
     ip: "::"
     module: ejabberd_s2s_in
   -
-    ## XEP-0114 components, inside the pod and never published: the
-    ## another-fpush daemon, the XEP-0357 app server the clients enable
-    ## push at (mod_another_push publishes to whatever JID a client named,
-    ## so push.@DOMAIN@ is the one they are told).
+    ## XEP-0114 components, on the loopback only: the another-fpush
+    ## daemon, the XEP-0357 app server the clients enable push at
+    ## (mod_another_push publishes to whatever JID a client named, so
+    ## push.@DOMAIN@ is the one they are told). It shares this container's
+    ## network namespace, so nothing else can reach the port, whatever is
+    ## published or routed, and the secret is not all that keeps it shut.
     port: 5347
-    ip: "::"
+    ip: "127.0.0.1"
     module: ejabberd_service
     access: all
     global_routes: false
