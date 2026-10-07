@@ -26,7 +26,9 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then
         echo "kept: containers $NAME and $NAME-apushd, files in $out"
     else
-        "$ENGINE" rm -f "$NAME-apushd" "$NAME" >/dev/null 2>&1 || true
+        # one at a time: apushd shares the server's network namespace
+        "$ENGINE" rm -f "$NAME-apushd" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
         rm -rf "$out"
     fi
 }

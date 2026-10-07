@@ -31,14 +31,14 @@ compile() {
         halt(case Ok of true -> 0; false -> 1 end)."
 }
 
-modules="/build/mod_apush/src/mod_apush.erl"
+modules="/build/mod_apush/src/mod_apush.erl /build/mod_s3_upload/src/mod_s3_upload.erl"
 # shellcheck disable=SC2086
 compile /build/out "" $modules
 # again with TEST (the modules' internals exported), the suites and the
 # runner; each suite's ejabberd configuration beside its beam
 # shellcheck disable=SC2086
 compile /build/testbeam "{d, 'TEST'}" $modules /build/test_runner.erl \
-    /build/mod_apush/test/*.erl
-cp /build/mod_apush/test/*.yml /build/testbeam/
+    /build/mod_*/test/*.erl
+cp /build/mod_*/test/*.yml /build/testbeam/
 run -pa /build/testbeam \
-    -eval "test_runner:run([mod_apush_tests], [{mod_apush, 99}])."
+    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests], [{mod_apush, 99}, {mod_s3_upload, 99}])."

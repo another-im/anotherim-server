@@ -28,13 +28,13 @@ test-push: image
 
 render:
 	$(need_domain)
-	ejabberd/render.sh $(DOMAIN) $(POW_DIFFICULTY) $(REGISTRATION_TIMEOUT) $(TURN_IP)
+	ejabberd/render.sh $(DOMAIN) $(POW_DIFFICULTY) $(REGISTRATION_TIMEOUT) $(TURN_IP) $(UPLOAD_URL)
 
 certs-selfsigned:
 	$(need_domain)
 	mkdir -p $(STATE)/certs
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:pubsub.$(DOMAIN),DNS:push.$(DOMAIN)" \
+	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:pubsub.$(DOMAIN),DNS:push.$(DOMAIN),DNS:upload.$(DOMAIN)" \
 	    -keyout $(STATE)/certs/key.pem -out $(STATE)/certs/cert.pem 2>/dev/null
 	cat $(STATE)/certs/cert.pem $(STATE)/certs/key.pem > $(STATE)/certs/server.pem
 	chmod 0644 $(STATE)/certs/server.pem

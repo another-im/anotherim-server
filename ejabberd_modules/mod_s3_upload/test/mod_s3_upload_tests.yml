@@ -1,0 +1,22 @@
+# The ejabberd mod_s3_upload_tests starts: the service on example.com for
+# its local users, a store that is never called (a slot is signed, not
+# sent anywhere). @DIR@ is the test's own directory.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+acl:
+  local:
+    user_regexp: ""
+access_rules:
+  local:
+    allow: local
+modules:
+  mod_disco: {}
+  mod_s3_upload:
+    bucket_url: "http://127.0.0.1:9000/upload"
+    access_key_id: key-id
+    access_key_secret: key-secret
+    max_size: 1000
+    name: Uploads
