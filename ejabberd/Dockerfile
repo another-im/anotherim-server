@@ -1,16 +1,12 @@
 # anotherim-server's ejabberd: ProcessOne's own release of ejabberd 26.09 --
 # the Debian package, which carries its Erlang/OTP 28 runtime, unpacked as it
-# is, no installer scripts -- on Debian trixie, with the organisation's two
-# modules compiled into the release with the release's own erl, which is the
+# is, no installer scripts -- on Debian trixie, with the organisation's
+# module compiled into the release with the release's own erl, which is the
 # only pairing BEAM files are safe in:
 #
 #   mod_apush             a plugin for the release's own mod_push (XEP-0357):
 #                         what a device is woken for, sealed to its key,
 #                         published to apushd (ejabberd_modules/mod_apush)
-#   mod_carboncopy_self   a plugin for the release's own mod_carboncopy
-#                         (XEP-0280): no carbon of a message to one's own
-#                         bare JID, nor of an announcement from the server
-#                         (ejabberd_modules/mod_carboncopy_self)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -76,18 +72,16 @@ RUN set -eux; \
 FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd_modules/mod_apush /build/mod_apush
-COPY ejabberd_modules/mod_carboncopy_self /build/mod_carboncopy_self
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
- && echo "mod_apush and mod_carboncopy_self eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+ && echo "mod_apush eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 
 # ---- the image
 FROM base
 COPY --from=build /build/eunit-passed /opt/ejabberd-26.09/eunit-passed
 COPY --from=build /build/out/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/
 RUN set -eux; \
-    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush.beam \
-         -a -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_carboncopy_self.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

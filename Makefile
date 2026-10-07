@@ -1,15 +1,14 @@
-# anotherim-server: ejabberd 26.09 with the organisation's two modules, as one
+# anotherim-server: ejabberd 26.09 with the organisation's module, as one
 # image and one rendered configuration, ready to start (README.md).
 #
 #   make image                         localhost/anotherim-server:ejabberd (the modules compiled in, their eunit suites run)
 #   make test                          the same build, stopping at the test stage
-#   make test-carbons                  the image, started, with clients on it: tests/carbons.sh
 #   make test-push                     the image and apushd's, a push end to end: tests/push.sh
 #   make render DOMAIN=chat.example    state/chat.example/{ejabberd.yml,ejabberd.env}
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem for a rehearsal
 #   make up DOMAIN=...                 start the container (podman or docker) on the host's ports
 #   make down DOMAIN=... | logs | status
-.PHONY: image test test-carbons test-push render certs-selfsigned up down logs status clean
+.PHONY: image test test-push render certs-selfsigned up down logs status clean
 ENGINE ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 IMAGE  ?= localhost/anotherim-server:ejabberd
 NAME   ?= anotherim-server-$(DOMAIN)
@@ -21,12 +20,6 @@ image:
 
 test:
 	$(ENGINE) build --target build -f ejabberd/Dockerfile .
-
-# A throwaway server on carbons.test and tests/xmpp-client.py in a Python
-# container on its network: what each of three sessions receives (the
-# script's header). IMAGE=<another build> runs it against that one.
-test-carbons: image
-	ENGINE=$(ENGINE) tests/carbons.sh $(IMAGE)
 
 # A push from bob to ann, offline, opened with her device's key: tests/push.sh.
 # APUSHD_IMAGE=<apushd's image> (its `make image`; localhost/apushd).
