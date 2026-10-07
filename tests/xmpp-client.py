@@ -1,50 +1,30 @@
 #!/usr/bin/env python3
-"""A test client for anotherim-server with nothing but the standard library.
-
-Direct TLS (the c2s port 5223; the certificate is not checked, the test's is
-self-signed), SASL SCRAM-SHA-256 without channel binding (the server offers
-no PLAIN), a resource bound, carbons (XEP-0280) enabled and available
-presence sent, as a client that wants every copy would.
-
-  xmpp-client.py recv HOST PORT JID PASSWORD RESOURCES SECONDS
-      log in once per resource (comma-separated), then print every <message>
-      each session receives for SECONDS, one line per stanza:
-        <resource> <kind> from=<from> type=<type> body=<body>
-      where kind is `direct`, `received` or `sent` (a carbon, unwrapped).
-      Prints `ready` once every session is up.
-
-  xmpp-client.py send HOST PORT JID PASSWORD RESOURCE TO TYPE BODY
-      log in as RESOURCE and send one message, then wait a second so it is
-      routed before the stream closes. Prints `sent`.
-
-  xmpp-client.py push HOST PORT JID PASSWORD RESOURCE CONTACT NAME PUSHJID NODE FIELD=VALUE...
-      log in as RESOURCE, put CONTACT in the roster as NAME, enable push
-      (XEP-0357) at PUSHJID/NODE with the FIELD=VALUE publish-options, and
-      close the stream. Prints `enabled`.
+"""The XMPP client of the live tests (login.sh), with nothing but the
+standard library: direct TLS (the certificate is not checked; the test's is
+self-signed) and SASL2 (XEP-0388) with Bind 2, by SCRAM-SHA-256 without
+channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
 
   xmpp-client.py login HOST PORT JID PASSWORD NEWPASSWORD
-      SASL2 (XEP-0388): SCRAM-SHA-256 asking for a FAST token (XEP-0484),
-      a login with the token, a password change (XEP-0077) from that
-      session and then from a password session, and which credentials
-      work after it. Prints one `<what>: <outcome>` line per step.
+      a password login asking for a FAST token, a login with the token, a
+      password change (XEP-0077) from that session and then from a password
+      session, and which credentials work after it. Prints one
+      `<what>: <outcome>` line per step.
 
   xmpp-client.py services HOST PORT JID PASSWORD
       what the account is offered: the domain's disco#items, the hosts of
-      the STUN/TURN services (XEP-0215), the number of ad-hoc commands on
-      the domain. One `<what>: <values>` line each.
+      the STUN/TURN services (XEP-0215; all of them unless there are four),
+      the number of ad-hoc commands on the domain. One `<what>: <values>`
+      line each.
 """
 
-import base64, hashlib, hmac, os, socket, ssl, sys, threading, time, uuid
+import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
 NS_CLIENT = "jabber:client"
-NS_SASL = "urn:ietf:params:xml:ns:xmpp-sasl"
 NS_SASL2 = "urn:xmpp:sasl:2"
 NS_FAST = "urn:xmpp:fast:0"
 NS_BIND2 = "urn:xmpp:bind:0"
-NS_CARBONS = "urn:xmpp:carbons:2"
-NS_FORWARD = "urn:xmpp:forward:0"
 
 
 def q(ns, tag):
@@ -140,19 +120,6 @@ def b64(s):
     return base64.b64encode(s if isinstance(s, bytes) else s.encode()).decode()
 
 
-def scram_sha256(stream, user, password):
-    scram = Scram(user, password)
-    stream.write("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>" % (NS_SASL, b64(scram.first)))
-    ch = stream.read()
-    if ch is None or ch.tag != q(NS_SASL, "challenge"):
-        raise RuntimeError("SCRAM: no challenge: %s" % (None if ch is None else ET.tostring(ch)))
-    final = scram.final(base64.b64decode(ch.text or "").decode())
-    stream.write("<response xmlns='%s'>%s</response>" % (NS_SASL, b64(final)))
-    ok = stream.read()
-    if ok is None or ok.tag != q(NS_SASL, "success"):
-        raise RuntimeError("SCRAM refused: %s" % (None if ok is None else ET.tostring(ok)))
-
-
 class Refused(Exception):
     pass
 
@@ -217,102 +184,6 @@ def outcome(iq):
                                if c.tag.startswith(stanzas) and c.tag != stanzas + "text")
 
 
-def login(host, port, jid, password, resource):
-    user, domain = jid.split("@", 1)
-    s = Stream(host, port, domain)
-    feats = s.expect("{http://etherx.jabber.org/streams}features")
-    mechs = [m.text for m in feats.iter(q(NS_SASL, "mechanism"))]
-    if "SCRAM-SHA-256" not in mechs:
-        raise RuntimeError("no SCRAM-SHA-256 offered: %s" % mechs)
-    scram_sha256(s, user, password)
-    s.open()
-    s.expect("{http://etherx.jabber.org/streams}features")
-    s.write("<iq type='set' id='bind'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>"
-            "<resource>%s</resource></bind></iq>" % escape(resource))
-    iq = s.expect(q(NS_CLIENT, "iq"))
-    if iq.get("type") != "result":
-        raise RuntimeError("bind refused: %s" % ET.tostring(iq))
-    s.write("<iq type='set' id='carbons'><enable xmlns='%s'/></iq>" % NS_CARBONS)
-    iq = s.expect(q(NS_CLIENT, "iq"))
-    if iq.get("type") != "result":
-        raise RuntimeError("carbons refused: %s" % ET.tostring(iq))
-    s.write("<presence/>")
-    return s
-
-
-def describe(resource, el):
-    """One line for a received <message/>, a carbon unwrapped."""
-    kind = "direct"
-    msg = el
-    for k in ("received", "sent"):
-        c = el.find(q(NS_CARBONS, k))
-        if c is not None:
-            fwd = c.find(q(NS_FORWARD, "forwarded"))
-            inner = fwd.find(q(NS_CLIENT, "message")) if fwd is not None else None
-            if inner is not None:
-                kind, msg = k, inner
-    body = msg.find(q(NS_CLIENT, "body"))
-    return "%s %s from=%s type=%s body=%s" % (
-        resource, kind, msg.get("from", ""), msg.get("type", "normal"),
-        (body.text or "").replace("\n", " ") if body is not None else "")
-
-
-def recv(host, port, jid, password, resources, seconds):
-    sessions = [(r, login(host, port, jid, password, r)) for r in resources.split(",")]
-    print("ready", flush=True)
-    lock = threading.Lock()
-    deadline = time.time() + float(seconds)
-
-    def pump(resource, s):
-        while True:
-            left = deadline - time.time()
-            if left <= 0:
-                return
-            el = s.read(timeout=left)
-            if el is not None and el.tag == q(NS_CLIENT, "message"):
-                with lock:
-                    print(describe(resource, el), flush=True)
-
-    threads = [threading.Thread(target=pump, args=sr) for sr in sessions]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    for _, s in sessions:
-        s.close()
-
-
-def send(host, port, jid, password, resource, to, type_, body):
-    s = login(host, port, jid, password, resource)
-    s.write("<message to=%s type=%s id=%s><body>%s</body></message>"
-            % (quoteattr(to), quoteattr(type_), quoteattr("t%d" % time.time_ns()), escape(body)))
-    time.sleep(1)
-    s.close()
-    print("sent", flush=True)
-
-
-def push(host, port, jid, password, resource, contact, name, push_jid, node, *fields):
-    s = login(host, port, jid, password, resource)
-    s.write("<iq type='set' id='roster'><query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query></iq>"
-            % (quoteattr(contact), quoteattr(name)))
-    form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
-                   for k, v in (f.split("=", 1) for f in fields))
-    s.write("<iq type='set' id='push'><enable xmlns='urn:xmpp:push:0' jid=%s node=%s>"
-            "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
-            "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></enable></iq>"
-            % (quoteattr(push_jid), quoteattr(node), form))
-    while True:
-        el = s.read()
-        if el is None:
-            raise RuntimeError("the stream ended before the enable was answered")
-        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "push":
-            if el.get("type") != "result":
-                raise RuntimeError("enable refused: %s" % ET.tostring(el))
-            break
-    s.close()
-    print("enabled", flush=True)
-
-
 def login_steps(host, port, jid, password, new_password):
     user, domain = jid.split("@", 1)
     agent = str(uuid.uuid4())
@@ -361,13 +232,7 @@ def services(host, port, jid, password):
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    if cmd == "recv" and len(args) == 6:
-        recv(args[0], int(args[1]), *args[2:])
-    elif cmd == "send" and len(args) == 8:
-        send(args[0], int(args[1]), *args[2:])
-    elif cmd == "push" and len(args) >= 9:
-        push(args[0], int(args[1]), *args[2:])
-    elif cmd == "login" and len(args) == 5:
+    if cmd == "login" and len(args) == 5:
         login_steps(args[0], int(args[1]), *args[2:])
     elif cmd == "services" and len(args) == 4:
         services(args[0], int(args[1]), *args[2:])

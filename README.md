@@ -1,13 +1,19 @@
 # anotherim-server
 
 The XMPP server for the AnotherIM clients: ejabberd 26.09 (ProcessOne's
-release) with two modules of ours, one configuration for every deployment,
-and a Makefile that builds the image, writes a deployment's environment and
-DNS zone, and starts the container.
+release) with two modules of ours and one configuration for every
+deployment, run by compose (Docker or Podman) with the push daemon
+[apushd](https://dev.another.im/another-im/apushd) beside it and, if you
+like, certbot. The Makefile builds the image and writes a deployment's
+environment and DNS zone.
 
 ```
 anotherim-server/
-  Makefile                 image, tests, env, dns, certs-selfsigned, up/down/logs/status
+  Makefile                 image, publish, tests, env, dns, certs-selfsigned, up/down/logs/status
+  compose.yaml             ejabberd and apushd
+  compose.certbot.yaml     certbot beside them, when CERTS=certbot
+  certbot/run.sh           certbot's service: get, renew, have ejabberd reload
+  push/settings.sh         apushd's settings, from the keys there are
   ejabberd/
     Dockerfile             ejabberd 26.09-1 on Debian trixie; the modules compiled with the
                            release's erl, their tests run in the build
@@ -38,17 +44,47 @@ archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
 ## Running a server
 
 ```sh
-make image                                                       # localhost/anotherim-server:ejabberd
-make env  DOMAIN=chat.example.org IP=203.0.113.7                 # state/<domain>/settings.env, and secrets.env once
-make dns  DOMAIN=chat.example.org IP=203.0.113.7 IP6=2001:db8::7 # state/<domain>/dns.zone
-make up   DOMAIN=chat.example.org IP=203.0.113.7                 # the container
-make status DOMAIN=chat.example.org
+make env  DOMAIN=chat.example.org IP=203.0.113.7 CERTS=certbot CERTBOT_EMAIL=you@example.org
+make dns  DOMAIN=chat.example.org IP=203.0.113.7 IP6=2001:db8::7
+make up   DOMAIN=chat.example.org
+make status DOMAIN=chat.example.org     # also: make logs, make down
 ```
 
+`make env` writes everything a deployment is into `state/<domain>/`. `make
+up` runs compose on it:
+
+```sh
+docker compose --env-file state/chat.example.org/compose.env up -d    # or podman compose
+```
+
+That is all `make up` does, so compose can be used the same way by hand.
 `IP` is the server's public IPv4 address: the TURN relay's, and the zone's.
-Put the domain's certificate (certbot's fullchain and private key in one
-file) at `state/<domain>/certs/server.pem`; `make certs-selfsigned` makes a
-throwaway one for trying things out.
+
+### Images
+
+| image | from | default |
+|---|---|---|
+| the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
+| apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
+
+Both are on the registry at dev.another.im: `make publish` pushes each from
+its own repository, after you log in to dev.another.im. A server pulls what
+it does not have. Other names are `IMAGE=` and `APUSHD_IMAGE=` at `make env`.
+
+### Certificate
+
+Two ways, chosen at `make env`:
+
+- **`CERTS=files`, the default.** Put PEM files in `state/<domain>/certs/`:
+  your own certificate (a wildcard one is fine) with its chain and key, in
+  one file or several, readable by everyone (0644), since ejabberd runs as
+  uid 9000. For a trial, `make certs-selfsigned DOMAIN=...` makes one.
+- **`CERTS=certbot`.** A certbot container beside ejabberd gets a Let's
+  Encrypt certificate for the domain and `conference.<domain>` over HTTP-01
+  on port 80, which then has to reach this host. It tries to renew twice a
+  day, and ejabberd reloads after each new certificate, with no restart.
+  `CERTBOT_EMAIL` is optional; it is where Let's Encrypt writes about
+  expiry.
 
 ### Configuration
 
@@ -67,6 +103,8 @@ throwaway one for trying things out.
 
 - `secrets.env` (0600), made once with the component and STUN secrets. The
   upload store's key is added to it by hand (see "Uploads").
+- `compose.env`, compose's own variables: the project's name, the compose
+  files, the domain and the images.
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options. A
@@ -86,30 +124,41 @@ The upload host points at the store.
 
 ### Ports
 
-`make up` publishes these on the host:
+Published on the host:
 
 - 5222 and 5223 for clients (STARTTLS and direct TLS);
 - 5269 for other servers;
 - 5443 for the WebSocket and the `.well-known` documents;
-- 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp.
+- 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
+- 80 for certbot, with `CERTS=certbot`.
 
 The component port 5347 and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
 
 ### Push
 
-Run apushd in the server container's network namespace
-(`--network container:anotherim-server-<domain>`) with:
+apushd runs in ejabberd's network namespace: it connects to the component
+port on 127.0.0.1, and nothing outside can reach it. Its settings are
+`state/<domain>/apushd/settings.json`, which `make env` writes with one push
+service per key it finds in that directory:
 
-- `push.<domain>` as its component JID;
-- 127.0.0.1:5347 as the server;
-- `EJABBERD_MACRO_COMPONENT_SECRET` from `state/<domain>/secrets.env` as the
-  secret.
+| push service | for | what it needs |
+|---|---|---|
+| Web Push | the web app, the installed PWA, Android over UnifiedPush | nothing: `make env` makes the VAPID key (`vapid.pem`) once |
+| APNs | iOS, alerts and PushKit calls | `apns.p8`, with `APNS_KEY_ID`, `APNS_TEAM_ID` and `IOS_BUNDLE` at `make env` |
+| FCM | Android over Firebase | `fcm.json`, the Firebase service account's key |
+
+The clients find the Web Push key through apushd's disco, so nothing in the
+apps depends on it. apushd runs as nobody, so this directory is readable by
+every user of the host.
 
 ### The admin
 
-`admin@<domain>` is the admin. To create the account, run
-`ejabberdctl register admin <domain> <password>` in the container.
+`admin@<domain>` is the admin. To create the account:
+
+```sh
+docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl register admin <domain> <password>
+```
 
 ## Login
 
@@ -163,9 +212,9 @@ It has been tried with RustFS and Garage. The bucket needs:
 ## Tests
 
 ```sh
-make test         # the modules' tests, in the image build
-make test-push    # live: a push end to end, with apushd's image
-make test-login   # live: tokens, the password rule, the configuration
+make test           # the modules' tests, in the image build
+make test-login     # live: tokens, the password rule, the configuration
+make test-certbot   # live: the compose deployment with certbot, against Pebble
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -175,10 +224,6 @@ make test-login   # live: tokens, the password rule, the configuration
     ejabberd.
   - `mod_s3_upload_tests` checks the signature against AWS's published
     example, keys and names, then disco, slots, limits and access.
-- **`make test-push`** starts the image with apushd beside it. It checks
-  that the component port is on the loopback only. Then an offline user's
-  push must arrive sealed and open, with her key, to the sender's name as
-  her roster has it, and without the message's text.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password
@@ -186,6 +231,14 @@ make test-login   # live: tokens, the password rule, the configuration
   - afterwards only the new password works, and not the old token;
   - the domain reached the services: MUC and upload in disco, the STUN/TURN
     hosts, the admin's commands.
+- **`make test-certbot`** runs the compose deployment with `CERTS=certbot`
+  against Pebble, Let's Encrypt's test server, with no ports published. It
+  checks:
+  - certbot gets a certificate for the domain and `conference`;
+  - ejabberd serves it without a restart;
+  - apushd connects;
+  - after a forced renewal, ejabberd serves the new certificate.
 
-The live tests use `tests/xmpp-client.py`, a client written with Python's
-standard library only.
+`tests/xmpp-client.py` is the live tests' client, written with Python's
+standard library only. A push end to end, the server's image with apushd's
+and real clients, is apushd's `make test-e2e`.

@@ -40,7 +40,7 @@ if [ ! -f "$state/certs/server.pem" ]; then
     make -C "$root" --no-print-directory certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 fi
 "$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
-    -v "$state/certs/server.pem:/opt/ejabberd/conf/server.pem:ro,Z" "$IMAGE" >/dev/null
+    -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$IMAGE" >/dev/null
 for _ in $(seq 60); do
     "$ENGINE" exec "$NAME" ejabberdctl status >/dev/null 2>&1 && break
     sleep 1

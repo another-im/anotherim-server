@@ -1,56 +1,68 @@
-# anotherim-server: ejabberd 26.09 with the organisation's modules, as one
-# image whose configuration is the same everywhere; a deployment is its
-# environment, written here (README.md).
+# anotherim-server: ejabberd 26.09 with the organisation's modules and the
+# push daemon beside it, run by compose (docker or podman). One image and
+# one configuration everywhere; a deployment is its environment, which
+# `make env` writes into state/<domain>/ (README.md).
 #
-#   make image                         localhost/anotherim-server:ejabberd (the modules compiled in, their eunit suites run)
-#   make test                          the same build, stopping at the test stage
-#   make test-push                     the image and apushd's, a push end to end: tests/push.sh
-#   make test-login                    FAST tokens and who may change the password: tests/login.sh
-#   make env DOMAIN=chat.example IP=203.0.113.7
-#                                      state/<domain>/settings.env, and secrets.env the first time
+#   make image                         the server's image (its eunit suites run in the build)
+#   make publish                       push it to the registry (apushd's image is apushd's repository's)
+#   make test                          the server's build, stopping at the test stage
+#   make test-login | test-certbot    live tests of the image (tests/; the push end to end is apushd's make test-e2e)
+#   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=certbot CERTBOT_EMAIL=you@example.org]
+#                                      state/<domain>/: settings.env, secrets.env (once), compose.env, apushd/
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7]
 #                                      state/<domain>/dns.zone: the records the domain needs
-#   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem for a rehearsal
-#   make up DOMAIN=... IP=...          start the container (podman or docker) on the host's ports
-#   make down DOMAIN=... | logs | status
+#   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
+#   make up | down | logs | status DOMAIN=...
 #
 # IP is the server's public IPv4 address: the TURN relay's, and the zone's.
 # Besides DOMAIN and IP: POW_DIFFICULTY (hex digits of the registration
-# hashcash), REGISTRATION_TIMEOUT (seconds per IP, or infinity) and
-# UPLOAD_URL (the upload bucket, path style).
-.PHONY: image test test-push test-login env dns certs-selfsigned up down logs status
-ENGINE ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
-IMAGE  ?= localhost/anotherim-server:ejabberd
-NAME   ?= anotherim-server-$(DOMAIN)
+# hashcash), REGISTRATION_TIMEOUT (seconds per IP, or infinity), UPLOAD_URL
+# (the upload bucket, path style), CERTS (files, the default: PEM files you
+# put in state/<domain>/certs; or certbot) and, for push on iOS,
+# APNS_KEY_ID, APNS_TEAM_ID and IOS_BUNDLE (push/settings.sh).
+.PHONY: image publish test test-login test-certbot env dns certs-selfsigned up down logs status
+ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
+COMPOSE  ?= $(ENGINE) compose
+REGISTRY ?= dev.another.im/another-im
+IMAGE        ?= $(REGISTRY)/anotherim-server:latest
+APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 STATE   = $(CURDIR)/state/$(DOMAIN)
 POW_DIFFICULTY       ?= 6
 REGISTRATION_TIMEOUT ?= 600
 UPLOAD_URL           ?= https://upload.$(DOMAIN)/files/
+CERTS                ?= files
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
+need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
+compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 
 image:
 	$(ENGINE) build -t $(IMAGE) -f ejabberd/Dockerfile .
 
+# `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
+publish:
+	$(ENGINE) push $(IMAGE)
+
 test:
 	$(ENGINE) build --target build -f ejabberd/Dockerfile .
-
-# A push from bob to ann, offline, opened with her device's key: tests/push.sh.
-# APUSHD_IMAGE=<apushd's image> (its `make image`; localhost/apushd).
-test-push: image
-	ENGINE=$(ENGINE) tests/push.sh $(IMAGE)
 
 # A login with a FAST token, and the password change it may not make.
 test-login: image
 	ENGINE=$(ENGINE) tests/login.sh $(IMAGE)
 
-# settings.env is rewritten every time; secrets.env is made once (0600) with
-# the two secrets the server makes for itself. The upload store's key is
-# added to it by hand: ejabberd refuses an empty macro.
+# The compose deployment with certbot, against a test ACME server (Pebble).
+test-certbot: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/certbot.sh
+
+# settings.env, compose.env and apushd's settings are rewritten every time;
+# secrets.env is made once (0600) with the two secrets the server makes for
+# itself. The upload store's key is added to it by hand: ejabberd refuses an
+# empty macro.
 env:
 	$(need_domain)
 	$(need_ip)
-	mkdir -p $(STATE)
+	$(if $(filter files certbot,$(CERTS)),,$(error CERTS is files or certbot))
+	mkdir -p $(STATE)/certs
 	printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
 	    EJABBERD_MACRO_XMPP_DOMAIN=$(DOMAIN) EJABBERD_MACRO_TURN_IP=$(IP) \
 	    EJABBERD_MACRO_POW_DIFFICULTY=$(POW_DIFFICULTY) \
@@ -59,6 +71,12 @@ env:
 	test -f $(STATE)/secrets.env || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do \
 	    echo "EJABBERD_MACRO_$$m=$$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)"; \
 	    done > $(STATE)/secrets.env)
+	printf '%s\n' '# make env: compose'"'"'s variables for this deployment (rewritten by every make env)' \
+	    COMPOSE_PROJECT_NAME=anotherim-$(subst .,-,$(DOMAIN)) \
+	    COMPOSE_FILE=compose.yaml$(if $(filter certbot,$(CERTS)),:compose.certbot.yaml) \
+	    DOMAIN=$(DOMAIN) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) \
+	    CERTBOT_EMAIL=$(CERTBOT_EMAIL) $(if $(ACME_SERVER),ACME_SERVER=$(ACME_SERVER)) > $(STATE)/compose.env
+	push/settings.sh $(STATE) $(DOMAIN)
 	@grep -q '^EJABBERD_MACRO_S3_SECRET=.' $(STATE)/secrets.env || \
 	    echo "make env: no uploads until $(STATE)/secrets.env has EJABBERD_MACRO_S3_ACCESS_KEY= and EJABBERD_MACRO_S3_SECRET= (the store's key)"
 
@@ -88,32 +106,29 @@ certs-selfsigned:
 	$(need_domain)
 	mkdir -p $(STATE)/certs
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:pubsub.$(DOMAIN),DNS:push.$(DOMAIN),DNS:upload.$(DOMAIN)" \
-	    -keyout $(STATE)/certs/key.pem -out $(STATE)/certs/cert.pem 2>/dev/null
-	cat $(STATE)/certs/cert.pem $(STATE)/certs/key.pem > $(STATE)/certs/server.pem
+	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN)" \
+	    -keyout $(STATE)/certs/key.tmp -out $(STATE)/certs/cert.tmp 2>/dev/null
+	cat $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp > $(STATE)/certs/server.pem
+	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
 	chmod 0644 $(STATE)/certs/server.pem
 
-# The ports: c2s 5222/5223, s2s 5269, the WebSocket and well-known 5443,
-# STUN/TURN 3478 udp+tcp and the relay range. 5347 (components) and 5280
-# (the API) stay inside: the push daemon joins this container's network
-# namespace (--network container:$(NAME)) or a pod.
-up: env
-	test -f $(STATE)/certs/server.pem || { echo "no $(STATE)/certs/server.pem: make certs-selfsigned DOMAIN=$(DOMAIN), or certbot's fullchain+privkey"; exit 1; }
-	$(ENGINE) run -d --name $(NAME) --env-file $(STATE)/settings.env --env-file $(STATE)/secrets.env \
-	    -v $(STATE)/certs/server.pem:/opt/ejabberd/conf/server.pem:ro,Z \
-	    -v $(NAME)-database:/opt/ejabberd/database:Z -v $(NAME)-logs:/opt/ejabberd/logs:Z \
-	    -p 5222:5222 -p 5223:5223 -p 5269:5269 -p 5443:5443 \
-	    -p 3478:3478/udp -p 3478:3478 -p 49160-49199:49160-49199/udp \
-	    $(IMAGE)
+up:
+	$(need_domain)
+	$(need_env)
+	$(compose) up -d
 
 down:
 	$(need_domain)
-	-$(ENGINE) rm -f $(NAME)
+	$(need_env)
+	$(compose) down
 
 logs:
 	$(need_domain)
-	$(ENGINE) logs -f $(NAME)
+	$(need_env)
+	$(compose) logs -f
 
 status:
 	$(need_domain)
-	$(ENGINE) exec $(NAME) ejabberdctl status
+	$(need_env)
+	$(compose) ps
+	$(compose) exec ejabberd ejabberdctl status

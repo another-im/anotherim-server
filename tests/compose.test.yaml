@@ -1,0 +1,15 @@
+# tests/certbot.sh's additions to the deployment: nothing published on the
+# host (the test does not take this machine's ports), and Pebble, the ACME
+# test server, in ejabberd's network namespace, passing every challenge.
+services:
+  ejabberd:
+    ports: !reset []
+  pebble:
+    image: ghcr.io/letsencrypt/pebble@sha256:5080492187bea12909c053d7a2b90a9e95104ef1c82381828e7823db71ce7e54
+    network_mode: service:ejabberd
+    depends_on: [ejabberd]
+    environment:
+      PEBBLE_VA_ALWAYS_VALID: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+  certbot:
+    depends_on: [ejabberd, pebble]

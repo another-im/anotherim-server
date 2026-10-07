@@ -1,0 +1,21 @@
+# Let's Encrypt for the domain and its MUC service, by certbot beside
+# ejabberd (certbot/run.sh): HTTP-01 on port 80, renewal twice a day, and
+# ejabberd told to reload after each new certificate. Port 80 must reach
+# this host for both names (make dns's records do that).
+services:
+  ejabberd:
+    ports:
+      - "80:80"                       # certbot's HTTP-01, in ejabberd's namespace
+  certbot:
+    image: ${CERTBOT_IMAGE:-docker.io/certbot/certbot:v5.8.0@sha256:398c47284a6d6782825be71685f677ef3a1e65b8b5c278a8b1e99f6da84b4eb9}
+    network_mode: service:ejabberd    # 127.0.0.1:5280 is ejabberd's API
+    depends_on: [ejabberd]
+    entrypoint: ["sh", "/run.sh"]
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      CERTBOT_EMAIL: ${CERTBOT_EMAIL:-}
+      ACME_SERVER: ${ACME_SERVER:-}   # another ACME directory; tests only
+    volumes:
+      - ./certbot/run.sh:/run.sh:ro,Z
+      - ./state/${DOMAIN:?}/certs:/etc/letsencrypt:z
+    restart: unless-stopped

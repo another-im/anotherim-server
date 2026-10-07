@@ -53,11 +53,13 @@ hosts:
 
 loglevel: info
 
-## The domain's certificate and key, one PEM, mounted by `make up` from
-## state/<domain>/certs/server.pem (certbot's fullchain + privkey, or
-## `make certs-selfsigned` for a rehearsal).
+## The certificate and key, from state/<domain>/certs: PEM files at its top
+## (`make certs-selfsigned`, or one of your own), or certbot's live/ when it
+## runs beside (compose.certbot.yaml). A pattern that matches nothing is a
+## warning, and a reload_config picks up what has appeared since.
 certfiles:
-  - /opt/ejabberd/conf/server.pem
+  - /opt/ejabberd/conf/certs/*.pem
+  - /opt/ejabberd/conf/certs/live/*/*.pem
 
 ## mnesia for what is small and replicates (accounts, rosters, vCards,
 ## offline, private storage, pubsub, rooms, the push registrations);
@@ -247,6 +249,9 @@ api_permissions:
     what:
       - status
       - connected_users_number
+      ## certbot's deploy hook, beside ejabberd (compose.certbot.yaml), after a
+      ## new certificate; the API listens on the container's loopback only
+      - reload_config
 
 shaper:
   normal:

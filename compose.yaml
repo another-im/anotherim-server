@@ -1,0 +1,43 @@
+# anotherim-server for one domain: ejabberd and apushd beside it. One
+# compose project per domain, its variables in state/<domain>/compose.env
+# (make env writes it):
+#
+#   docker compose --env-file state/<domain>/compose.env up -d    # or podman compose
+#
+# which is what `make up DOMAIN=<domain>` runs. compose.certbot.yaml adds
+# Let's Encrypt (CERTS=certbot at make env).
+services:
+  ejabberd:
+    image: ${IMAGE:?}
+    env_file:
+      - state/${DOMAIN:?}/settings.env
+      - state/${DOMAIN:?}/secrets.env
+    ports:
+      - "5222:5222"                   # clients, STARTTLS
+      - "5223:5223"                   # clients, direct TLS
+      - "5269:5269"                   # other servers
+      - "5443:5443"                   # the WebSocket, host-meta
+      - "3478:3478/udp"               # STUN and TURN
+      - "3478:3478/tcp"
+      - "49160-49199:49160-49199/udp" # the TURN relay
+    volumes:
+      - database:/opt/ejabberd/database
+      - logs:/opt/ejabberd/logs
+      # the certificate: PEM files at the top (self-signed, or one of your
+      # own), or certbot's live/ (compose.certbot.yaml)
+      - ./state/${DOMAIN:?}/certs:/opt/ejabberd/conf/certs:ro,z
+    restart: unless-stopped
+
+  # The push App Server, in ejabberd's network namespace: it reaches the
+  # component port on 127.0.0.1, and nothing reaches it.
+  apushd:
+    image: ${APUSHD_IMAGE:?}
+    network_mode: service:ejabberd
+    depends_on: [ejabberd]
+    volumes:
+      - ./state/${DOMAIN:?}/apushd:/etc/apushd:ro,Z
+    restart: unless-stopped
+
+volumes:
+  database:
+  logs:
