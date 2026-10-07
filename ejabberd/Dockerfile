@@ -4,9 +4,9 @@
 # modules compiled into the release with the release's own erl, which is the
 # only pairing BEAM files are safe in:
 #
-#   mod_another_push      XEP-0357 push that knows about calls, the fork of
-#                         mod_push that was mod_fpush; publishes to the
-#                         another-fpush daemon (ejabberd_modules/mod_another_push)
+#   mod_apush             a plugin for the release's own mod_push (XEP-0357):
+#                         what a device is woken for, sealed to its key,
+#                         published to apushd (ejabberd_modules/mod_apush)
 #   mod_carboncopy_self   mod_carboncopy with one rule: no <sent/> carbon of a
 #                         message to one's own bare JID
 #                         (ejabberd_modules/mod_carboncopy_self)
@@ -74,38 +74,18 @@ RUN set -eux; \
 # ---- build: the modules and their eunit suites
 FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
-COPY ejabberd_modules/mod_another_push/src /build/mod_another_push/src
-COPY ejabberd_modules/mod_another_push/test /build/mod_another_push/test
-COPY ejabberd_modules/mod_carboncopy_self/src /build/mod_carboncopy_self/src
-COPY ejabberd_modules/mod_carboncopy_self/test /build/mod_carboncopy_self/test
-RUN set -eux; \
-    root=/opt/ejabberd-26.09; \
-    ebin=$(find "$root/lib" -mindepth 1 -maxdepth 1 -type d -name 'ejabberd-*' -print -quit)/ebin; \
-    include=$(dirname "$ebin")/include; \
-    erl=$(find "$root" -path '*/bin/erl' -type f -print -quit); \
-    boot=$(find "$root/releases" -name start_clean.boot -type f -print -quit); boot=${boot%.boot}; \
-    test -d "$ebin" -a -d "$include" -a -n "$erl" -a -n "$boot"; \
-    mkdir -p /build/lib /build/out /build/testbeam; ln -s "$(ls -d /build/otp-lib/eunit-* | head -1)" /build/lib/eunit; \
-    # the modules, compiled with the release's erl against the release's
-    # ejabberd; the eunit suites beside them
-    srcs=$(ls /build/mod_another_push/src/*.erl /build/mod_carboncopy_self/src/*.erl | sed 's/^/"/;s/$/"/' | paste -sd,); \
-    (cd "$root/bin" && "$erl" -boot "$boot" -boot_var RELEASE_LIB ../lib -noshell -pa "$root/lib"/*/ebin \
-      -eval "Rs = [compile:file(S, [{i, \"$include\"}, report_errors, report_warnings, debug_info, {outdir, \"/build/out\"}]) || S <- [$srcs]], case lists:all(fun(R) -> is_tuple(R) andalso element(1, R) =:= ok end, Rs) of true -> halt(0); false -> io:format(\"~p~n\", [Rs]), halt(1) end."); \
-    tests=$(ls /build/mod_another_push/test/*.erl /build/mod_carboncopy_self/test/*.erl | sed 's/^/"/;s/$/"/' | paste -sd,); \
-    cp /build/mod_another_push/test/ejabberd_test.yml /build/testbeam/; \
-    # the push module's storage tests run a second node (Mnesia clustering): epmd first
-    "$(dirname "$erl")/epmd" -daemon; \
-    (cd "$root/bin" && "$erl" -boot "$boot" -boot_var RELEASE_LIB ../lib -noshell -pa "$root/lib"/*/ebin -pa /build/out -pa /build/testbeam -pa /build/lib/eunit/ebin \
-      -eval "Rs = [compile:file(S, [{i, \"$include\"}, {i, \"/build/mod_another_push\"}, {i, \"/build/lib\"}, report_errors, report_warnings, {outdir, \"/build/testbeam\"}]) || S <- [$tests]], true = lists:all(fun(R) -> is_tuple(R) andalso element(1, R) =:= ok end, Rs), case eunit:test([mod_another_push_tests, mod_carboncopy_self_tests], [verbose]) of ok -> halt(0); _ -> halt(1) end."); \
-    echo "mod_another_push and mod_carboncopy_self eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+COPY ejabberd_modules/mod_apush /build/mod_apush
+COPY ejabberd_modules/mod_carboncopy_self /build/mod_carboncopy_self
+COPY ejabberd/build-modules.sh /build/
+RUN /build/build-modules.sh \
+ && echo "mod_apush and mod_carboncopy_self eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 
 # ---- the image
 FROM base
 COPY --from=build /build/eunit-passed /opt/ejabberd-26.09/eunit-passed
 COPY --from=build /build/out/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/
 RUN set -eux; \
-    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_another_push.beam \
-         -a -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_another_push_keepalive.beam \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush.beam \
          -a -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_carboncopy_self.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,

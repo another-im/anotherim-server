@@ -1,0 +1,530 @@
+%%% mod_apush's tests: the rules on their own first, then the whole path on
+%%% an ejabberd started in this node (stock mod_push, mod_roster and
+%%% mod_pubsub, with mod_apush hooked in), each push caught where apushd
+%%% would get it.
+-module(mod_apush_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("xmpp/include/xmpp.hrl").
+-include("mod_roster.hrl").
+
+-define(HOST, <<"example.com">>).
+-define(NOGRACE, <<"nograce.example">>).
+-define(PUSH, <<"push.example.com">>).
+-define(ANN, <<"ann@example.com">>).
+-define(PHONE, <<"ann@example.com/phone">>).
+-define(LAPTOP, <<"ann@example.com/laptop">>).
+-define(BOB, <<"bob@example.com/home">>).
+-define(ROOM, <<"room@conference.example.com">>).
+-define(ROOM_CAROL, <<"room@conference.example.com/carol">>).
+-define(NOW, 1700000000).
+
+%%--------------------------------------------------------------------
+%% Building stanzas
+%%--------------------------------------------------------------------
+j(S) -> jid:decode(S).
+
+el(Name, NS, Attrs, Children) ->
+    #xmlel{name = Name, attrs = [{<<"xmlns">>, NS} | Attrs], children = Children}.
+
+msg(From, Body) -> msg(From, ?PHONE, chat, Body, []).
+
+msg(From, To, Type, Body, Els) ->
+    #message{id = <<"m-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
+	     type = Type, from = j(From), to = j(To),
+	     body = [#text{data = Body} || Body /= <<>>], sub_els = Els}.
+
+groupchat(Nick, Body, Els) ->
+    msg(<<?ROOM/binary, "/", Nick/binary>>, ?PHONE, groupchat, Body, Els).
+
+omemo(WithPayload) ->
+    el(<<"encrypted">>, <<"eu.siacs.conversations.axolotl">>, [],
+       [el(<<"header">>, <<"eu.siacs.conversations.axolotl">>, [], [])] ++
+	   [el(<<"payload">>, <<"eu.siacs.conversations.axolotl">>, [], [{xmlcdata, <<"x">>}]) || WithPayload]).
+
+propose(From) ->
+    msg(From, ?PHONE, chat, <<>>,
+	[el(<<"propose">>, <<"urn:xmpp:jingle-message:0">>, [{<<"id">>, <<"call-1">>}],
+	    [el(<<"description">>, <<"urn:xmpp:jingle:apps:rtp:1">>, [{<<"media">>, M}], [])
+	     || M <- [<<"video">>, <<"audio">>, <<"audio">>]])]).
+
+muc_user() -> el(<<"x">>, <<"http://jabber.org/protocol/muc#user">>, [], []).
+
+reference(Uri) -> reference(Uri, <<"mention">>).
+reference(Uri, Type) ->
+    el(<<"reference">>, <<"urn:xmpp:reference:0">>, [{<<"type">>, Type}, {<<"uri">>, Uri}], []).
+
+%% A carbon of Inner, as the user's own server wraps it.
+carbon(Dir, #message{} = Inner) ->
+    Wrapped = xmpp:encode(Inner, ?NS_CLIENT),
+    #message{type = chat, from = j(?ANN), to = j(?PHONE), meta = #{carbon_copy => true},
+	     sub_els = [el(Dir, <<"urn:xmpp:carbons:2">>, [],
+			   [el(<<"forwarded">>, <<"urn:xmpp:forward:0">>, [], [Wrapped])])]}.
+
+%% A MucSub event wrapping Inner, as mod_muc routes it (records, not XML).
+mucsub(#message{} = Inner) ->
+    #message{type = normal, from = j(?ROOM), to = j(?PHONE),
+	     sub_els = [#ps_event{items = #ps_items{node = <<"urn:xmpp:mucsub:nodes:messages">>,
+						    items = [#ps_item{id = <<"1">>, sub_els = [Inner]}]}}]}.
+
+form(Fields) ->
+    #xdata{type = submit, fields = [#xdata_field{var = V, values = Vs} || {V, Vs} <- Fields]}.
+
+%% A registration as mod_apush stores it for ann's phone.
+reg(Fields) -> reg(?PHONE, Fields).
+reg(From, Fields) ->
+    {ok, #push_enable{xdata = X}} =
+	mod_apush:bind(#push_enable{jid = j(?PUSH), node = <<"tok">>, xdata = form(Fields)}, j(From)),
+    X.
+
+keypair() ->
+    crypto:generate_key(ecdh, x25519).
+
+key_field(Pub) -> {<<"apushEncryptionPublicKey">>, [base64:encode(Pub)]}.
+
+%% The device's side: open an envelope.
+open(B64, Priv) ->
+    <<2, Eph:32/binary, Nonce:12/binary, Tag:16/binary, Cipher/binary>> = base64:decode(B64),
+    Secret = crypto:compute_key(ecdh, Eph, Priv, x25519),
+    Prk = crypto:mac(hmac, sha256, <<0:256>>, Secret),
+    <<Key:32/binary, _/binary>> = crypto:mac(hmac, sha256, Prk, <<"apush-v2", 1>>),
+    Plain = crypto:crypto_one_time_aead(aes_256_gcm, Key, Nonce, Cipher, <<"apush-v2">>, Tag, false),
+    json:decode(Plain).
+
+%% What apushd would read from a push: the notification's fields.
+notified(#iq{sub_els = [#pubsub{publish = #ps_publish{items = [#ps_item{sub_els = [N]}]}}]}) ->
+    #push_notification{xdata = #xdata{fields = Fields}} = N,
+    maps:from_list([{V, Vs} || #xdata_field{var = V, values = Vs} <- Fields]).
+
+options(#iq{sub_els = [#pubsub{publish_options = #xdata{fields = Fields}}]}) ->
+    [V || #xdata_field{var = V} <- Fields].
+
+summary(IQ, Priv) ->
+    #{<<"apushEncrypted">> := [Sealed]} = notified(IQ),
+    open(Sealed, Priv).
+
+%%--------------------------------------------------------------------
+%% The rules
+%%--------------------------------------------------------------------
+%% JIDs need stringprep's NIF, which the xmpp application loads.
+rules_test_() ->
+    {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
+     [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
+      fun filter/0, fun mentions/0, fun notification/0, fun small_things/0]}.
+
+bind() ->
+    {Pub, _} = keypair(),
+    X = reg([{<<"FORM_TYPE">>, [<<"http://jabber.org/protocol/pubsub#publish-options">>]},
+	     {<<"pushModule">>, [<<"anotherimIOS">>]}, key_field(Pub),
+	     %% what the client says about who it is, ignored
+	     {<<"apushAccount">>, [<<"eve@example.com">>]}, {<<"apushResource">>, [<<"x">>]},
+	     {<<"apushMuted">>, [<<"Bob@Example.COM">>, <<"carol@example.com 99">>, <<"bad@">>]},
+	     {<<"apushMentionsOnly">>, [<<"Room@Conference.example.com Ann">>]}]),
+    ?assertEqual(?ANN, mod_apush:field(<<"apushAccount">>, X)),
+    ?assertEqual(<<"phone">>, mod_apush:field(<<"apushResource">>, X)),
+    ?assertEqual([<<"bob@example.com">>, <<"carol@example.com 99">>], mod_apush:values(<<"apushMuted">>, X)),
+    ?assertEqual([<<"room@conference.example.com Ann">>], mod_apush:values(<<"apushMentionsOnly">>, X)),
+    ?assertEqual(<<"anotherimIOS">>, mod_apush:field(<<"pushModule">>, X)),
+    %% one account field, the server's
+    ?assertEqual([?ANN], mod_apush:values(<<"apushAccount">>, X)),
+    %% an enable without a form gets one
+    {ok, #push_enable{xdata = Bare}} = mod_apush:bind(#push_enable{jid = j(?PUSH), node = <<"t">>}, j(?LAPTOP)),
+    ?assertEqual([<<"apushAccount">>, <<"apushResource">>], [V || #xdata_field{var = V} <- Bare#xdata.fields]).
+
+bind_refuses() ->
+    Bind = fun(Fields) -> mod_apush:bind(#push_enable{jid = j(?PUSH), node = <<"t">>, xdata = form(Fields)}, j(?PHONE)) end,
+    ?assertMatch({error, _}, Bind([{<<"apushEncryptionPublicKey">>, [<<"not base64!">>]}])),
+    ?assertMatch({error, _}, Bind([{<<"apushEncryptionPublicKey">>, [base64:encode(<<1, 2, 3>>)]}])),
+    ?assertMatch({error, _}, Bind([{<<"apushCalls">>, [<<"sometimes">>]}])),
+    ?assertMatch({ok, _}, Bind([{<<"apushCalls">>, [<<"only">>]}])),
+    ?assertMatch({ok, _}, Bind([{<<"apushCalls">>, [<<"also">>]}])).
+
+list_limits() ->
+    Many = [<<"u", (integer_to_binary(N))/binary, "@example.com">> || N <- lists:seq(1, 1100)],
+    ?assertEqual(1000, length(mod_apush:values(<<"apushMuted">>, reg([{<<"apushMuted">>, Many}])))),
+    Long = <<(binary:copy(<<"a">>, 3100))/binary, "@example.com">>,
+    ?assertEqual([], mod_apush:values(<<"apushMuted">>, reg([{<<"apushMuted">>, [Long]}]))),
+    %% 128 KiB per list: about 140 values of 920 bytes fit, not 160
+    Big = [<<(binary:copy(<<"b">>, 900))/binary, (integer_to_binary(N))/binary, "@example.com">> || N <- lists:seq(1, 160)],
+    Kept = mod_apush:values(<<"apushMuted">>, reg([{<<"apushMuted">>, Big}])),
+    ?assert(length(Kept) < 160 andalso length(Kept) > 130),
+    %% a list with nothing valid is not kept
+    X = reg([{<<"apushMuted">>, [<<"@">>]}]),
+    ?assertEqual(false, lists:keymember(<<"apushMuted">>, #xdata_field.var, X#xdata.fields)).
+
+parse() ->
+    ?assertEqual({ok, <<"bob@example.com">>}, mod_apush:parse_muted(<<"Bob@Example.com">>)),
+    ?assertEqual({ok, <<"example.com">>}, mod_apush:parse_muted(<<"example.com">>)),
+    ?assertEqual({ok, <<"x@xn--mnchen-3ya.de">>}, mod_apush:parse_muted(<<"x@münchen.de"/utf8>>)),
+    ?assertEqual({ok, <<"bob@example.com 42">>}, mod_apush:parse_muted(<<"bob@example.com 42">>)),
+    [?assertEqual(error, mod_apush:parse_muted(V))
+     || V <- [<<"bob@example.com/res">>, <<"@example.com">>, <<"bob@">>, <<"bob@example.com soon">>,
+	      <<"bob@example.com ">>, <<"bob@example.com 123456789012345678901">>, <<"a b c">>]],
+    ?assertEqual({ok, <<"room@c.example.com Ann Smith">>}, mod_apush:parse_mentions(<<"room@c.example.com Ann Smith">>)),
+    [?assertEqual(error, mod_apush:parse_mentions(V))
+     || V <- [<<"room@c.example.com">>, <<"room@c.example.com ">>, <<"room@c/x Ann">>,
+	      <<"room@c.example.com ", 16#7F/utf8>>]].
+
+event() ->
+    Me = ?ANN,
+    ?assertMatch({message, _}, mod_apush:event(msg(?BOB, <<"hi">>), Me)),
+    ?assertMatch({message, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(true)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(false)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, <<>>), Me)),
+    ?assertMatch({call, _}, mod_apush:event(propose(?BOB), Me)),
+    ?assertMatch({skip, _}, mod_apush:event((msg(?BOB, <<"x">>))#message{type = error}, Me)),
+    %% what the account sent: from another of its devices, a sent carbon
+    ?assertMatch({skip, _}, mod_apush:event(msg(?LAPTOP, <<"note to self">>), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(carbon(<<"sent">>, msg(?LAPTOP, ?BOB, chat, <<"hi">>, [])), Me)),
+    ?assertMatch({message, #message{from = #jid{luser = <<"bob">>}}},
+		 mod_apush:event(carbon(<<"received">>, msg(?BOB, ?LAPTOP, chat, <<"hi">>, [])), Me)),
+    ?assertMatch({message, #message{type = groupchat}}, mod_apush:event(mucsub(groupchat(<<"carol">>, <<"hi">>, [])), Me)),
+    ?assertMatch({message, #message{type = normal}}, mod_apush:event((msg(?BOB, <<"hi">>))#message{type = normal}, Me)),
+    ?assertMatch({wake, none}, mod_apush:event(none, Me)),
+    ?assertMatch({skip, _}, mod_apush:event(#presence{}, Me)).
+
+filter() ->
+    Reg = reg([{<<"apushMuted">>, [<<"bob@example.com">>, <<"carol@example.com 1800000000">>,
+				   <<"dave@example.com 1600000000">>, ?ROOM]}]),
+    F = fun(M) -> mod_apush:filter(Reg, M, ?NOW) end,
+    ?assertNotEqual(push, F(msg(?BOB, <<"hi">>))),
+    ?assertNotEqual(push, F(msg(<<"carol@example.com/x">>, <<"hi">>))),	% until ahead
+    ?assertEqual(push, F(msg(<<"dave@example.com/x">>, <<"hi">>))),	% until passed
+    ?assertEqual(push, F(msg(<<"erin@example.com/x">>, <<"hi">>))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"hi">>, []))),
+    %% a private message from the muted room is its own chat
+    ?assertEqual(push, F(msg(?ROOM_CAROL, ?PHONE, chat, <<"psst">>, [muc_user()]))).
+
+mentions() ->
+    Reg = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
+    F = fun(M) -> mod_apush:filter(Reg, M, ?NOW) end,
+    ?assertEqual(push, F(groupchat(<<"carol">>, <<"hey @ann: look">>, []))),
+    ?assertEqual(push, F(groupchat(<<"carol">>, <<"Ann, hi">>, []))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"annabel is here">>, []))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"nothing for you">>, []))),
+    %% our own message coming back from the room
+    ?assertNotEqual(push, F(groupchat(<<"Ann">>, <<"Ann was here">>, []))),
+    %% references: to room/nick (encoded, with a query), to the account
+    ?assertEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/%41nn?message">>)]))),
+    ?assertEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<?ROOM/binary, "/Ann">>)]))),
+    ?assertEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ANN/binary>>)]))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/Bob">>)]))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:bob@example.com">>)]))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/Ann">>, <<"data">>)]))),
+    %% an encrypted message: its fallback body says nothing, a reference does
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"Ann: encrypted">>, [omemo(true)]))),
+    ?assertEqual(push, F(groupchat(<<"carol">>, <<"x">>, [omemo(true), reference(<<?ROOM/binary, "/Ann">>)]))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"Ann">>, [el(<<"openpgp">>, <<"urn:xmpp:openpgp:0">>, [], [])]))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"Ann">>, [el(<<"x">>, <<"jabber:x:encrypted">>, [], [])]))),
+    %% another room is not filtered
+    ?assertEqual(push, F(msg(<<"other@conference.example.com/z">>, ?PHONE, groupchat, <<"x">>, []))).
+
+notification() ->
+    {Pub, Priv} = keypair(),
+    Sealed = reg([key_field(Pub)]),
+    Summary = #{v => 2, kind => message, account => ?ANN, name => <<"Bøb"/utf8>>},
+    N = mod_apush:notification(Sealed, Summary),
+    [<<"urn:xmpp:push:summary">>] = mod_apush:values(<<"FORM_TYPE">>, N),
+    [Env] = mod_apush:values(<<"apushEncrypted">>, N),
+    ?assertMatch(#{<<"kind">> := <<"message">>, <<"name">> := <<"Bøb"/utf8>>}, open(Env, Priv)),
+    ?assertEqual([], mod_apush:values(<<"apushKind">>, N)),
+    ?assertEqual([<<"voip">>], mod_apush:values(<<"apushKind">>, mod_apush:notification(Sealed, Summary#{kind => call}))),
+    Clear = mod_apush:notification(reg([]), Summary#{kind => wake}),
+    ?assertEqual([], mod_apush:values(<<"apushEncrypted">>, Clear)),
+    ?assertEqual([<<"wake">>], mod_apush:values(<<"apushKind">>, Clear)),
+    %% apushd gets none of the registration's apush* fields
+    ?assertEqual([<<"pushModule">>], [V || #xdata_field{var = V} <- (mod_apush:public(reg([{<<"pushModule">>, [<<"m">>]}, key_field(Pub)])))#xdata.fields]).
+
+small_things() ->
+    ?assertEqual(#{a => 1}, mod_apush:with(b, <<>>, mod_apush:with(c, undefined, #{a => 1}))),
+    M = msg(?BOB, <<"x">>),
+    ?assertEqual({jid:tolower(j(?BOB)), M#message.id}, mod_apush:message_key(M)),
+    NoId = M#message{id = <<>>},
+    ?assertEqual(erlang:phash2(NoId), mod_apush:message_key(NoId)),
+    ?assertEqual(<<"bob@example.com">>, mod_apush:chat(M)),
+    ?assertEqual(?ROOM_CAROL, mod_apush:chat(msg(?ROOM_CAROL, ?PHONE, chat, <<"x">>, [muc_user()]))),
+    ?assertEqual(false, mod_apush:is_muc_private(msg(?ROOM, ?PHONE, chat, <<"x">>, [muc_user()]))),
+    ?assertEqual(false, mod_apush:is_el({xmlcdata, <<>>}, <<"x">>, <<"y">>)),
+    ?assertEqual(undefined, mod_apush:field(<<"nope">>, form([]))).
+
+%%--------------------------------------------------------------------
+%% On a running ejabberd
+%%--------------------------------------------------------------------
+ejabberd_test_() ->
+    {setup, fun start_ejabberd/0, fun stop_ejabberd/1,
+     fun(_) ->
+	     [{timeout, 30, {Name, fun() -> fresh(), F() end}}
+	      || {Name, F} <- [{"the module's options and life", fun lifecycle/0},
+			       {"enable, bound and stored by mod_push", fun enable_flow/0},
+			       {"a message, named from the roster, counted", fun message_flow/0},
+			       {"names: the roster, the sender's nick, none", fun names/0},
+			       {"a room: its bookmark's name and the nick", fun room_names/0},
+			       {"calls, and which registrations take them", fun calls/0},
+			       {"the grace period", fun grace/0},
+			       {"no grace period on nograce.example", fun no_grace/0},
+			       {"reading a chat starts its count over", fun read_position/0},
+			       {"a pending queue: the call in it, or nothing", fun pending/0},
+			       {"the keepalive's wake-up", fun keepalive/0},
+			       {"a registration from before mod_apush", fun old_registration/0},
+			       {"what is not an enable or an activity", fun other_stanzas/0}]]
+     end}.
+
+start_ejabberd() ->
+    Dir = "/tmp/apush-test-" ++ integer_to_list(erlang:unique_integer([positive])),
+    ok = filelib:ensure_path(Dir ++ "/mnesia"),
+    Config = Dir ++ "/ejabberd.yml",
+    {ok, Yml} = file:read_file(filename:join(filename:dirname(code:which(?MODULE)), "ejabberd_test.yml")),
+    ok = file:write_file(Config, binary:replace(Yml, <<"@DIR@">>, list_to_binary(Dir), [global])),
+    os:putenv("EJABBERD_CONFIG_PATH", Config),
+    os:putenv("EJABBERD_LOG_PATH", Dir ++ "/ejabberd.log"),
+    application:set_env(mnesia, dir, Dir ++ "/mnesia"),
+    {ok, _} = application:ensure_all_started(ejabberd),
+    Dir.
+
+stop_ejabberd(_Dir) ->
+    application:stop(ejabberd).
+
+%% Each test from no activity and no counts, as if the user had not been
+%% seen: what one test's user wrote must not hold the next test's pushes.
+fresh() ->
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_counts).
+
+%% A session for the full JID, as ejabberd_c2s would open it.
+session(Full) ->
+    #jid{luser = U, lserver = S, lresource = R} = j(Full),
+    ejabberd_sm:open_session({erlang:timestamp(), self()}, U, S, R, 0, []).
+
+%% Enables push for Full with Fields through mod_apush and mod_push, as a
+%% client's IQ goes; returns the stored registration's id.
+enable(Full, Fields) ->
+    session(Full),
+    #jid{lserver = S} = From = j(Full),
+    PushJID = j(<<"push.", S/binary>>),
+    Node = <<"tok-", Full/binary>>,
+    IQ = #iq{type = set, id = <<"e1">>, from = From, to = jid:remove_resource(From),
+	     sub_els = [xmpp:encode(#push_enable{jid = PushJID, node = Node, xdata = form(Fields)})]},
+    {Bound, _} = mod_apush:user_send_packet({IQ, #{jid => From}}),
+    #iq{type = result} = mod_push:process_iq(xmpp:decode_els(Bound)),
+    {ok, Clients} = mod_push_mnesia:lookup_sessions(From#jid.luser, S),
+    [Client] = [C || {_, _, N, _} = C <- Clients, N == Node],
+    Client.
+
+%% What mod_push sends to apushd for Pkt, through every registration of
+%% Clients: one IQ per push, nothing when all were dropped.
+pushes([{_, _, _, X} | _] = Clients, Pkt) ->
+    #jid{luser = U, lserver = S} = j(mod_apush:field(<<"apushAccount">>, X)),
+    notify(U, S, Clients, Pkt).
+
+%% mod_push:notify/5 with this process standing in for apushd: each test
+%% runs in a process of its own, so the route is this one's for the call.
+notify(U, S, Clients, Pkt) ->
+    Push = <<"push.", S/binary>>,
+    ok = ejabberd_router:register_route(Push, S),
+    mod_push:notify(U, S, Clients, Pkt, recv),
+    Got = collect(),
+    ejabberd_router:unregister_route(Push),
+    Got.
+
+collect() ->
+    receive
+	{route, #iq{type = set} = IQ} -> [IQ | collect()]
+    after 300 -> []
+    end.
+
+lifecycle() ->
+    ?assertMatch(#{desc := _, opts := [{grace_period, _}]}, mod_apush:mod_doc()),
+    ?assertEqual([{grace_period, 120}], mod_apush:mod_options(?HOST)),
+    ?assert(is_function(mod_apush:mod_opt_type(grace_period))),
+    ?assertEqual([{mod_push, hard}], mod_apush:depends(?HOST, [])),
+    ?assertEqual(ok, mod_apush:reload(?HOST, #{grace_period => 120}, #{grace_period => 120})),
+    ?assertEqual(ok, mod_apush:stop(<<"elsewhere">>)),
+    ?assertEqual(0, mod_apush:grace_ms(<<"not-a-host.example">>)),
+    ?assertEqual(120000, mod_apush:grace_ms(?HOST)).
+
+enable_flow() ->
+    {Pub, _} = keypair(),
+    {_, _, _, X} = enable(?PHONE, [{<<"pushModule">>, [<<"m">>]}, key_field(Pub),
+				   {<<"apushAccount">>, [<<"eve@example.com">>]}]),
+    ?assertEqual(?ANN, mod_apush:field(<<"apushAccount">>, X)),
+    %% a bad key: refused with an error to the client, nothing stored
+    From = j(<<"ann@example.com/tablet">>),
+    Bad = #iq{type = set, id = <<"e2">>, from = From, to = j(?ANN),
+	      sub_els = [xmpp:encode(#push_enable{jid = j(?PUSH), node = <<"t">>,
+						  xdata = form([{<<"apushEncryptionPublicKey">>, [<<"AAAA">>]}])})]},
+    ?assertMatch({drop, _}, mod_apush:user_send_packet({Bad, #{jid => From}})).
+
+message_flow() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [{<<"pushModule">>, [<<"anotherimIOS">>]}, key_field(Pub)]),
+    mod_roster:set_roster(#roster{usj = {<<"ann">>, ?HOST, {<<"bob">>, ?HOST, <<>>}}, us = {<<"ann">>, ?HOST},
+				  jid = {<<"bob">>, ?HOST, <<>>}, name = <<"Bob">>, subscription = both}),
+    M1 = (msg(?BOB, <<"hi">>))#message{sub_els = [#stanza_id{by = j(?ANN), id = <<"arch-1">>}]},
+    [IQ] = pushes([Phone], M1),
+    %% apushd gets the push module and nothing of ours
+    ?assertEqual([<<"pushModule">>], options(IQ)),
+    S1 = summary(IQ, Priv),
+    ?assertMatch(#{<<"v">> := 2, <<"kind">> := <<"message">>, <<"account">> := ?ANN,
+		   <<"chat">> := <<"bob@example.com">>, <<"name">> := <<"Bob">>, <<"count">> := 1,
+		   <<"archive_id">> := <<"arch-1">>}, S1),
+    ?assertEqual(M1#message.id, maps:get(<<"id">>, S1)),
+    %% the same message again (another path, another device) counts once
+    [Again] = pushes([Phone], M1),
+    ?assertMatch(#{<<"count">> := 1}, summary(Again, Priv)),
+    [IQ2] = pushes([Phone], msg(?BOB, <<"and again">>)),
+    ?assertMatch(#{<<"count">> := 2}, summary(IQ2, Priv)),
+    %% ann writes to bob from the phone: bob's count starts over
+    mod_apush:user_send_packet({msg(?PHONE, ?BOB, chat, <<"yes">>, []), #{jid => j(?PHONE)}}),
+    [IQ3] = pushes([Phone], msg(?BOB, <<"great">>)),
+    ?assertMatch(#{<<"count">> := 1}, summary(IQ3, Priv)),
+    %% a key transport, a receipt: no push
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [omemo(false)]))),
+    %% bob muted on this device: no push
+    Muted = enable(?PHONE, [key_field(Pub), {<<"apushMuted">>, [<<"bob@example.com">>]}]),
+    ?assertEqual([], pushes([Muted], msg(?BOB, <<"shh">>))).
+
+names() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    [Stranger] = pushes([Phone], msg(<<"zed@example.net/x">>, ?PHONE, chat, <<"hi">>,
+				     [el(<<"nick">>, <<"http://jabber.org/protocol/nick">>, [], [{xmlcdata, <<"Zed">>}])])),
+    ?assertMatch(#{<<"name">> := <<"Zed">>}, summary(Stranger, Priv)),
+    [Nameless] = pushes([Phone], msg(<<"yan@example.net/x">>, <<"hi">>)),
+    ?assertNot(maps:is_key(<<"name">>, summary(Nameless, Priv))),
+    %% without a key, nothing but the kind
+    Plain = enable(<<"ann@example.com/old">>, []),
+    [Clear] = pushes([Plain], msg(?BOB, <<"hi">>)),
+    ?assertEqual([<<"FORM_TYPE">>], maps:keys(notified(Clear))).
+
+room_names() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    Conference = el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [{<<"name">>, <<"The Room">>}], []),
+    {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>,
+					   j(?ANN), ?ROOM, [Conference]),
+    [Group] = pushes([Phone], groupchat(<<"carol">>, <<"hi all">>, [])),
+    ?assertMatch(#{<<"chat">> := ?ROOM, <<"name">> := <<"The Room">>, <<"nick">> := <<"carol">>},
+		 summary(Group, Priv)),
+    [Private] = pushes([Phone], msg(?ROOM_CAROL, ?PHONE, chat, <<"psst">>, [muc_user()])),
+    ?assertMatch(#{<<"chat">> := ?ROOM_CAROL, <<"name">> := <<"The Room">>},
+		 summary(Private, Priv)),
+    %% a room with no bookmark: the nick only
+    [Unknown] = pushes([Phone], msg(<<"other@conference.example.com/dan">>, ?PHONE, groupchat, <<"x">>, [])),
+    ?assertNot(maps:is_key(<<"name">>, summary(Unknown, Priv))),
+    %% bookmarks on a host without pubsub: no name, no crash
+    ?assertEqual(undefined, mod_apush:bookmark_name(?ANN, <<"no-such-host.example">>, j(?ROOM))).
+
+calls() ->
+    {Pub, Priv} = keypair(),
+    Alert = enable(?PHONE, [key_field(Pub)]),
+    PushKit = enable(<<"ann@example.com/voip">>, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}]),
+    Shared = enable(<<"ann@example.com/android">>, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
+    Ring = pushes([Alert, PushKit, Shared], propose(?BOB)),
+    ?assertEqual(2, length(Ring)),
+    [Call | _] = Ring,
+    ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<"call-1">>, <<"name">> := <<"Bob">>,
+		   <<"media">> := [<<"audio">>, <<"video">>]}, summary(Call, Priv)),
+    ?assertMatch(#{<<"apushKind">> := [<<"voip">>]}, notified(Call)),
+    %% a message: the alert and the shared registration, not PushKit
+    ?assertEqual(2, length(pushes([Alert, PushKit, Shared], msg(?BOB, <<"hi">>)))).
+
+grace() ->
+    {Pub, _} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    Laptop = enable(?LAPTOP, [key_field(Pub)]),
+    %% ann reads on the laptop (a <displayed/> marker to bob)
+    Displayed = msg(?LAPTOP, ?BOB, chat, <<>>, [el(<<"displayed">>, <<"urn:xmpp:chat-markers:0">>, [{<<"id">>, <<"m">>}], [])]),
+    mod_apush:user_send_packet({Displayed, #{jid => j(?LAPTOP)}}),
+    %% the phone is held, the laptop's own registration is not; a call rings
+    ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))),
+    Shared = enable(?PHONE, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
+    ?assertEqual(1, length(pushes([Shared], propose(?BOB)))),
+    %% a chat state is no activity, nor a headline
+    Tablet = <<"ann@example.com/tablet">>,
+    mod_apush:user_send_packet({msg(Tablet, ?BOB, chat, <<>>, [el(<<"active">>, <<"http://jabber.org/protocol/chatstates">>, [], [])]),
+				#{jid => j(Tablet)}}),
+    mod_apush:user_send_packet({msg(Tablet, ?BOB, headline, <<"news">>, []), #{jid => j(Tablet)}}),
+    ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))).
+
+no_grace() ->
+    Phone = enable(<<"ann@nograce.example/phone">>, []),
+    mod_apush:user_send_packet({msg(<<"ann@nograce.example/laptop">>, ?BOB, chat, <<"hi">>, []),
+				#{jid => j(<<"ann@nograce.example/laptop">>)}}),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"ann@nograce.example/phone">>, chat, <<"hi">>, [])))).
+
+read_position() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(<<"ann@example.com/reader">>, [key_field(Pub)]),
+    Carol = <<"carol@example.com/x">>,
+    [_] = pushes([Phone], msg(Carol, <<"1">>)),
+    [Two] = pushes([Phone], msg(Carol, <<"2">>)),
+    ?assertMatch(#{<<"count">> := 2}, summary(Two, Priv)),
+    %% a XEP-0490 read position for carol, published from another device
+    Reader = j(<<"ann@example.com/reader">>),
+    Mds = #iq{type = set, id = <<"r">>, from = Reader, to = j(?ANN),
+	      sub_els = [#xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+				children = [el(<<"publish">>, ?NS_PUBSUB, [{<<"node">>, <<"urn:xmpp:mds:displayed:0">>}],
+					       [el(<<"item">>, ?NS_PUBSUB, [{<<"id">>, <<"carol@example.com">>}], [])])]}]},
+    Acc = {Mds, #{jid => Reader}},
+    ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
+    timer:sleep(5),
+    [Fresh] = pushes([Phone], msg(Carol, <<"3">>)),
+    ?assertMatch(#{<<"count">> := 1}, summary(Fresh, Priv)).
+
+%% A session going pending, as ejabberd_c2s runs the hook: what is pushed
+%% is the call in the queue, else its message, else nothing.
+pending() ->
+    {Pub, Priv} = keypair(),
+    {ID, _, _, _} = Shared = enable(<<"ann@example.com/pending">>, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
+    Receipt = msg(?BOB, ?PHONE, chat, <<>>, [el(<<"received">>, <<"urn:xmpp:receipts">>, [], [])]),
+    Run = fun(Stanzas) ->
+		  Q = lists:foldl(fun({N, P}, Acc) -> p1_queue:in({N, erlang:timestamp(), P}, Acc) end,
+				  p1_queue:new(), lists:enumerate(Stanzas)),
+		  State = #{push_enabled => true, push_session_id => ID, mgmt_queue => Q,
+			    jid => j(<<"ann@example.com/pending">>)},
+		  ok = ejabberd_router:register_route(?PUSH, ?HOST),
+		  ejabberd_hooks:run_fold(c2s_session_pending, ?HOST, State, []),
+		  ?assertEqual(undefined, get(apush_queued)),
+		  Got = collect(),
+		  ejabberd_router:unregister_route(?PUSH),
+		  Got
+	  end,
+    [Call] = Run([Receipt, msg(?BOB, <<"first">>), propose(?BOB)]),
+    ?assertMatch(#{<<"kind">> := <<"call">>}, summary(Call, Priv)),
+    [Message] = Run([Receipt, msg(?BOB, ?PHONE, chat, <<>>, [omemo(true)])]),
+    ?assertMatch(#{<<"kind">> := <<"message">>}, summary(Message, Priv)),
+    ?assertEqual([], Run([Receipt])),
+    %% a session without push is left alone
+    ?assertEqual(#{}, mod_apush:c2s_session_pending(#{})),
+    _ = Shared.
+
+keepalive() ->
+    {Pub, Priv} = keypair(),
+    Alert = enable(?PHONE, [key_field(Pub)]),
+    PushKit = enable(<<"ann@example.com/voip">>, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}]),
+    [Wake] = pushes([Alert, PushKit], none),
+    ?assertMatch(#{<<"kind">> := <<"wake">>}, summary(Wake, Priv)),
+    ?assertMatch(#{<<"apushKind">> := [<<"wake">>]}, notified(Wake)).
+
+old_registration() ->
+    {_, _, _, _} = enable(?PHONE, []),
+    Node = <<"old-node">>,
+    {ok, Old} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH), Node, undefined),
+    ?assertEqual([], notify(<<"ann">>, ?HOST, [Old], msg(?BOB, <<"hi">>))),
+    {ok, Unbound} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH), <<"n2">>, form([])),
+    ?assertEqual([], notify(<<"ann">>, ?HOST, [Unbound], msg(?BOB, <<"hi">>))).
+
+other_stanzas() ->
+    From = j(?PHONE),
+    Get = #iq{type = get, id = <<"g">>, from = From, to = j(?ANN), sub_els = []},
+    ?assertEqual({Get, #{jid => From}}, mod_apush:user_send_packet({Get, #{jid => From}})),
+    Ping = #iq{type = set, id = <<"s">>, from = From, to = j(?ANN), sub_els = [#ping{}]},
+    ?assertEqual({Ping, #{jid => From}}, mod_apush:user_send_packet({Ping, #{jid => From}})),
+    %% a malformed enable and a malformed publish go on to whoever answers them
+    BadEnable = Ping#iq{sub_els = [el(<<"enable">>, <<"urn:xmpp:push:0">>, [{<<"jid">>, <<"@@">>}], [])]},
+    ?assertMatch({#iq{}, _}, mod_apush:user_send_packet({BadEnable, #{jid => From}})),
+    BadPublish = Ping#iq{sub_els = [el(<<"pubsub">>, ?NS_PUBSUB, [], [el(<<"publish">>, ?NS_PUBSUB, [], [])])]},
+    ?assertMatch({#iq{}, _}, mod_apush:user_send_packet({BadPublish, #{jid => From}})),
+    Presence = #presence{from = From},
+    ?assertEqual({Presence, #{}}, mod_apush:user_send_packet({Presence, #{}})),
+    ?assertEqual(drop, mod_apush:push_send_notification(#iq{sub_els = []}, none)).

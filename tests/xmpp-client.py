@@ -16,6 +16,11 @@ presence sent, as a client that wants every copy would.
   xmpp-client.py send HOST PORT JID PASSWORD RESOURCE TO TYPE BODY
       log in as RESOURCE and send one message, then wait a second so it is
       routed before the stream closes. Prints `sent`.
+
+  xmpp-client.py push HOST PORT JID PASSWORD RESOURCE CONTACT NAME PUSHJID NODE FIELD=VALUE...
+      log in as RESOURCE, put CONTACT in the roster as NAME, enable push
+      (XEP-0357) at PUSHJID/NODE with the FIELD=VALUE publish-options, and
+      close the stream. Prints `enabled`.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, threading, time
@@ -195,11 +200,35 @@ def send(host, port, jid, password, resource, to, type_, body):
     print("sent", flush=True)
 
 
+def push(host, port, jid, password, resource, contact, name, push_jid, node, *fields):
+    s = login(host, port, jid, password, resource)
+    s.write("<iq type='set' id='roster'><query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query></iq>"
+            % (quoteattr(contact), quoteattr(name)))
+    form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
+                   for k, v in (f.split("=", 1) for f in fields))
+    s.write("<iq type='set' id='push'><enable xmlns='urn:xmpp:push:0' jid=%s node=%s>"
+            "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
+            "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></enable></iq>"
+            % (quoteattr(push_jid), quoteattr(node), form))
+    while True:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("the stream ended before the enable was answered")
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "push":
+            if el.get("type") != "result":
+                raise RuntimeError("enable refused: %s" % ET.tostring(el))
+            break
+    s.close()
+    print("enabled", flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "recv" and len(args) == 6:
         recv(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) == 8:
         send(args[0], int(args[1]), *args[2:])
+    elif cmd == "push" and len(args) >= 9:
+        push(args[0], int(args[1]), *args[2:])
     else:
         sys.exit(__doc__)

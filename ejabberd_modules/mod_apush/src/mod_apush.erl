@@ -1,0 +1,673 @@
+%%% mod_apush: what another.im's devices are woken for, and what they are told.
+%%%
+%%% A plugin for ejabberd's own mod_push (XEP-0357), which keeps doing the
+%%% protocol: enable and disable, storing registrations, publishing to the
+%%% App Server (apushd) and dropping a registration the App Server refuses.
+%%% This module hooks in at three places:
+%%%
+%%%   user_send_packet        an enable is bound to the account that sent it,
+%%%                           and its lists checked, before mod_push stores
+%%%                           it; what the user reads or writes starts the
+%%%                           grace period and clears the chat's count
+%%%   c2s_session_pending     the stanza in the queue worth a push (a call
+%%%                           first), where mod_push would only find one
+%%%                           with a body
+%%%   push_send_notification  each push, per registration: dropped, or
+%%%                           rewritten to carry a summary sealed to the
+%%%                           device's key and nothing else
+%%%
+%%% The registration's form (the client's publish-options, kept by
+%%% mod_push) carries what the client asked for:
+%%%
+%%%   pushModule                for apushd: which push service
+%%%   apushEncryptionPublicKey  the device's X25519 key, base64; without
+%%%                             it a push says nothing but its kind
+%%%   apushCalls                "only" (iOS PushKit: calls and nothing
+%%%                             else), "also" (FCM, Web Push: messages and
+%%%                             calls), or absent (messages only)
+%%%   apushMuted                "<bare-jid>" or "<bare-jid> <unix-until>"
+%%%   apushMentionsOnly         "<room-bare-jid> <our-nick>"
+%%%
+%%% and what this module adds at enable, overwriting anything the client
+%%% put there: apushAccount and apushResource, who registered. Every apush*
+%%% field stays on the server: apushd gets the other fields only.
+%%%
+%%% The sealed summary is JSON, for example
+%%%   {"v":2,"kind":"message","account":"ann@example.org",
+%%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
+%%% sealed as: 2 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
+%%% tag (16) || ciphertext, the key HKDF-SHA256 of the shared secret with
+%%% "apush-v2" as info and as associated data.
+-module(mod_apush).
+-behaviour(gen_mod).
+
+-export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
+-export([user_send_packet/1, c2s_session_pending/1, c2s_session_pending_done/1,
+	 push_send_notification/2]).
+
+-include_lib("xmpp/include/xmpp.hrl").
+-include("logger.hrl").
+-include("mod_roster.hrl").
+-include("pubsub.hrl").
+
+-ifdef(TEST).
+-compile([export_all, nowarn_export_all]).
+-endif.
+
+-define(NS_JMI, <<"urn:xmpp:jingle-message:0">>).
+-define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
+-define(NS_OMEMO, [<<"eu.siacs.conversations.axolotl">>, <<"urn:xmpp:omemo:2">>]).
+-define(NS_MARKERS, <<"urn:xmpp:chat-markers:0">>).
+-define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
+-define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
+-define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
+-define(INFO, <<"apush-v2">>).
+
+%% The limits on the two lists, per list.
+-define(MAX_ENTRIES, 1000).
+-define(MAX_VALUE, 3071).
+-define(MAX_LIST, 128 * 1024).
+
+%% In-memory tables, per node (ets_cache, so ejabberd owns them).
+-define(GRACE, apush_grace).    % account -> {when (ms), resource}
+-define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
+-define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
+
+%%--------------------------------------------------------------------
+%% gen_mod
+%%--------------------------------------------------------------------
+start(Host, Opts) ->
+    init_tables(Host, Opts),
+    {ok, [{hook, user_send_packet, user_send_packet, 50},
+	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
+	  {hook, c2s_session_pending, c2s_session_pending_done, 60}, % after it
+	  {hook, push_send_notification, push_send_notification, 50}]}.
+
+stop(_Host) ->
+    ok.
+
+reload(Host, NewOpts, _OldOpts) ->
+    init_tables(Host, NewOpts).
+
+depends(_Host, _Opts) ->
+    [{mod_push, hard}].
+
+mod_opt_type(grace_period) ->
+    econf:non_neg_int().
+
+mod_options(_Host) ->
+    [{grace_period, 120}].
+
+mod_doc() ->
+    #{desc => ["Decides what another.im's devices are woken for and seals what "
+	       "they are told; a plugin for mod_push (ejabberd_modules/mod_apush)."],
+      opts => [{grace_period,
+		#{value => "Seconds",
+		  desc => "For this long after the user wrote or read a message on one "
+			  "of their devices, the others are not woken for messages. "
+			  "'0' turns it off. The default is '120'."}}]}.
+
+%% The tables are shared by the hosts; entries live as long as the longest
+%% grace period wants them (held/3 checks the host's own).
+init_tables(Host, Opts) ->
+    Others = [grace_ms(H) || H <- ejabberd_option:hosts(), H /= Host,
+			     gen_mod:is_loaded(H, ?MODULE)],
+    Grace = lists:max([1000, gen_mod:get_opt(grace_period, Opts) * 1000 | Others]),
+    ets_cache:new(?GRACE, [{max_size, infinity}, {life_time, Grace}, {cache_missed, false}]),
+    ets_cache:new(?COUNTS, [{max_size, 100000}, {life_time, timer:hours(24 * 7)},
+			    {cache_missed, false}]),
+    ok.
+
+grace_ms(Host) ->
+    try mod_apush_opt(Host, grace_period) * 1000 catch _:_ -> 0 end.
+
+mod_apush_opt(Host, Opt) ->
+    gen_mod:get_module_opt(Host, ?MODULE, Opt).
+
+%%--------------------------------------------------------------------
+%% What the user sends
+%%--------------------------------------------------------------------
+user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
+    case enable_request(IQ) of
+	#push_enable{} = Enable ->
+	    case bind(Enable, JID) of
+		{ok, Bound} ->
+		    {IQ#iq{sub_els = [Bound]}, State};
+		{error, Text} ->
+		    ejabberd_router:route(xmpp:make_error(IQ, xmpp:err_bad_request(Text, IQ#iq.lang))),
+		    {drop, State}
+	    end;
+	false ->
+	    note_activity(IQ, JID),
+	    Acc
+    end;
+user_send_packet({#message{} = Msg, #{jid := JID}} = Acc) ->
+    note_activity(Msg, JID),
+    Acc;
+user_send_packet(Acc) ->
+    Acc.
+
+enable_request(IQ) ->
+    try xmpp:try_subtag(IQ, #push_enable{}) catch _:_ -> false end.
+
+%% The enable as mod_push will store it: the account and resource that
+%% sent it, the lists in normal form and within their limits, the key and
+%% apushCalls checked.
+bind(#push_enable{xdata = XData0} = Enable, #jid{} = JID) ->
+    #xdata{fields = Fields0} = XData = case XData0 of
+					   undefined -> #xdata{type = submit, fields = []};
+					   _ -> XData0
+				       end,
+    Fields = [F || #xdata_field{var = V} = F <- Fields0,
+		   V /= <<"apushAccount">>, V /= <<"apushResource">>,
+		   V /= <<"apushMuted">>, V /= <<"apushMentionsOnly">>],
+    case {check_key(field(<<"apushEncryptionPublicKey">>, XData)),
+	  lists:member(field(<<"apushCalls">>, XData), [undefined, <<"only">>, <<"also">>])} of
+	{error, _} ->
+	    {error, <<"apushEncryptionPublicKey must be 32 bytes in base64">>};
+	{_, false} ->
+	    {error, <<"apushCalls must be \"only\" or \"also\"">>};
+	{ok, true} ->
+	    Lists = [list_field(V, Parse, values(V, XData))
+		     || {V, Parse} <- [{<<"apushMuted">>, fun parse_muted/1},
+				       {<<"apushMentionsOnly">>, fun parse_mentions/1}]],
+	    Own = [text_field(<<"apushAccount">>, key(JID)),
+		   text_field(<<"apushResource">>, JID#jid.lresource)],
+	    {ok, Enable#push_enable{xdata = XData#xdata{fields = Fields ++ lists:append(Lists) ++ Own}}}
+    end.
+
+check_key(undefined) ->
+    ok;
+check_key(B64) ->
+    case catch base64:decode(B64) of
+	<<_:32/binary>> -> ok;
+	_ -> error
+    end.
+
+list_field(_Var, _Parse, []) ->
+    [];
+list_field(Var, Parse, Values) ->
+    {Kept, _N, _Bytes} =
+	lists:foldl(
+	  fun(Value, {Acc, N, Bytes} = Same) ->
+		  case N < ?MAX_ENTRIES andalso byte_size(Value) =< ?MAX_VALUE
+		      andalso Parse(Value) of
+		      {ok, V} when Bytes + byte_size(V) =< ?MAX_LIST ->
+			  {[V | Acc], N + 1, Bytes + byte_size(V)};
+		      _ ->
+			  Same
+		  end
+	  end, {[], 0, 0}, Values),
+    [#xdata_field{var = Var, type = 'list-multi', values = lists:reverse(Kept)} || Kept /= []].
+
+text_field(Var, Value) ->
+    #xdata_field{var = Var, values = [Value]}.
+
+%% "<bare-jid>" or "<bare-jid> <until>", the until in unix seconds.
+parse_muted(Value) ->
+    case binary:split(Value, <<" ">>) of
+	[J] ->
+	    bare_key(J);
+	[J, Until] ->
+	    case {bare_key(J), parse_until(Until)} of
+		{{ok, Key}, {ok, U}} -> {ok, <<Key/binary, " ", (integer_to_binary(U))/binary>>};
+		_ -> error
+	    end
+    end.
+
+parse_until(Until) when byte_size(Until) > 0, byte_size(Until) =< 20 ->
+    case lists:all(fun(C) -> C >= $0 andalso C =< $9 end, binary_to_list(Until)) of
+	true -> {ok, binary_to_integer(Until)};
+	false -> error
+    end;
+parse_until(_) ->
+    error.
+
+%% "<room-bare-jid> <our-nick>"; the nick is all after the first space.
+parse_mentions(Value) ->
+    case binary:split(Value, <<" ">>) of
+	[Room, Nick0] ->
+	    case {bare_key(Room), catch jid:resourceprep(Nick0)} of
+		{{ok, Key}, Nick} when is_binary(Nick), Nick /= <<>> ->
+		    {ok, <<Key/binary, " ", Nick/binary>>};
+		_ ->
+		    error
+	    end;
+	_ ->
+	    error
+    end.
+
+%% A bare JID as the lists keep it and a sender is compared: lower case,
+%% the domain as an A-label, so that münchen.de and xn--mnchen-3ya.de are
+%% one. A full JID is not a bare one.
+bare_key(J) ->
+    try jid:decode(J) of
+	#jid{lresource = <<>>, lserver = S} = JID when S /= <<>> ->
+	    {ok, key(JID)};
+	_ ->
+	    error
+    catch _:_ ->
+	    error
+    end.
+
+key(#jid{luser = U, lserver = S}) ->
+    jid:encode({U, ascii(S), <<>>}).
+
+ascii(Domain) ->
+    case lists:all(fun(C) -> C < 128 end, binary_to_list(Domain)) of
+	true -> Domain;
+	false -> list_to_binary(idna:to_ascii(unicode:characters_to_list(Domain)))
+    end.
+
+%% Writing or reading a chat: the grace period starts on this resource,
+%% and the chat's count starts over.
+note_activity(Pkt, #jid{lserver = LServer, lresource = Resource} = JID) ->
+    case read_or_written(Pkt) of
+	[] ->
+	    ok;
+	Chats ->
+	    Account = key(JID),
+	    [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
+	    case grace_ms(LServer) of
+		0 -> ok;
+		_ -> ets_cache:update(?GRACE, Account, {ok, {now_ms(), Resource}}, fun() -> ok end)
+	    end,
+	    ok
+    end.
+
+%% The chats a stanza from the user reads or writes: a chat or groupchat
+%% message with something in it or a <displayed/> marker, to its chat; a
+%% XEP-0490 read position, to the chat its item names.
+read_or_written(#message{type = T, to = #jid{} = To} = Msg) when T == chat; T == groupchat ->
+    case has_content(Msg) orelse is_displayed(Msg) of
+	true -> [key(To)];
+	false -> []
+    end;
+read_or_written(#iq{type = set} = IQ) ->
+    try xmpp:try_subtag(IQ, #pubsub{}) of
+	#pubsub{publish = #ps_publish{node = ?NS_MDS, items = Items}} ->
+	    [K || #ps_item{id = Id} <- Items, {ok, K} <- [bare_key(Id)]];
+	_ ->
+	    []
+    catch _:_ ->
+	    []
+    end;
+read_or_written(_) ->
+    [].
+
+is_displayed(Msg) ->
+    lists:any(fun(#xmlel{name = <<"displayed">>} = El) -> xmlns(El) == ?NS_MARKERS;
+		 (_) -> false
+	      end, Msg#message.sub_els).
+
+%%--------------------------------------------------------------------
+%% A session going pending
+%%--------------------------------------------------------------------
+%% mod_push pushes for the first message with a body in the queue, or
+%% wakes the device with no stanza at all. What is picked here instead --
+%% a call if there is one, else a message worth a push, else nothing --
+%% is what push_send_notification/2 then sees.
+c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = State) ->
+    Account = key(JID),
+    Pick = case mod_stream_mgmt:queue_find(fun(P) -> element(1, event(P, Account)) == call end, Queue) of
+	       none -> mod_stream_mgmt:queue_find(fun(P) -> element(1, event(P, Account)) == message end, Queue);
+	       Call -> Call
+	   end,
+    put(?QUEUED, Pick),
+    State;
+c2s_session_pending(State) ->
+    State.
+
+c2s_session_pending_done(State) ->
+    erase(?QUEUED),
+    State.
+
+%%--------------------------------------------------------------------
+%% A push
+%%--------------------------------------------------------------------
+push_send_notification(#iq{from = #jid{lserver = LServer},
+			   sub_els = [#pubsub{publish = #ps_publish{items = [Item]} = Publish,
+					      publish_options = #xdata{} = Reg} = PubSub]} = IQ,
+		       Pkt0) ->
+    Account = field(<<"apushAccount">>, Reg),
+    Pkt = case get(?QUEUED) of
+	      undefined -> Pkt0;
+	      Queued -> Queued
+	  end,
+    case verdict(Account, LServer, Reg, Pkt) of
+	{push, Summary} ->
+	    Form = notification(Reg, Summary),
+	    Item1 = Item#ps_item{sub_els = [#push_notification{xdata = Form}]},
+	    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
+					   publish_options = public(Reg)}]};
+	{drop, Why} ->
+	    ?DEBUG("No push to ~ts (~ts): ~ts", [Account, field(<<"pushModule">>, Reg), Why]),
+	    drop
+    end;
+push_send_notification(_IQ, _Pkt) ->
+    ?DEBUG("No push: a registration made before mod_apush", []),
+    drop.
+
+%% Whether to push, and the summary if so. Account is the registration's
+%% apushAccount (its domain as an A-label), LServer the host pushing.
+verdict(undefined, _LServer, _Reg, _Pkt) ->
+    {drop, <<"the registration names no account">>};
+verdict(Account, LServer, Reg, Pkt) ->
+    Calls = field(<<"apushCalls">>, Reg),
+    FromQueue = get(?QUEUED) /= undefined,
+    case event(Pkt, Account) of
+	{skip, _} ->
+	    {drop, <<"nothing to wake for">>};
+	{call, _} when Calls == undefined ->
+	    {drop, <<"a call, and the registration takes no calls">>};
+	{call, Msg} ->
+	    {push, call_summary(Account, LServer, Msg)};
+	{_, _} when Calls == <<"only">> ->
+	    {drop, <<"not a call, and the registration takes only calls">>};
+	{wake, _} when FromQueue ->
+	    {drop, <<"the queue holds nothing to wake for">>};
+	{wake, _} ->
+	    {push, #{v => 2, kind => wake, account => Account}};
+	{message, Msg} ->
+	    case filter(Reg, Msg, erlang:system_time(second)) of
+		push ->
+		    case held(Account, field(<<"apushResource">>, Reg), LServer) of
+			true -> {drop, <<"grace period: the user is busy on another device">>};
+			false -> {push, message_summary(Account, LServer, Msg)}
+		    end;
+		Why ->
+		    {drop, Why}
+	    end
+    end.
+
+%% What a stanza wakes the device for: an incoming call (a XEP-0353
+%% <propose/>), an incoming message with a body or an OMEMO payload, or
+%% nothing (receipts, markers, chat states, key transports, errors, what
+%% the account sent itself). `none`, no stanza, is the keepalive's wake.
+event(none, _Account) ->
+    {wake, none};
+event(#message{} = Pkt, Account) ->
+    case unwrap(Pkt) of
+	#message{type = error} = Msg ->
+	    {skip, Msg};
+	#message{from = #jid{} = From, sub_els = Els} = Msg ->
+	    IsOwn = key(From) == Account,
+	    IsCall = lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, Els),
+	    if IsOwn -> {skip, Msg};
+	       IsCall -> {call, Msg};
+	       true ->
+		    case has_content(Msg) of
+			true -> {message, Msg};
+			false -> {skip, Msg}
+		    end
+	    end
+    end;
+event(Pkt, _Account) ->
+    {skip, Pkt}.
+
+unwrap(#message{} = Msg) ->
+    case misc:unwrap_carbon(Msg) of
+	#message{type = normal} = Inner ->
+	    case misc:unwrap_mucsub_message(Inner) of
+		#message{} = Event -> Event;
+		false -> Inner
+	    end;
+	Inner ->
+	    Inner
+    end.
+
+has_content(#message{body = Body, sub_els = Els}) ->
+    xmpp:get_text(Body) /= <<>> orelse
+	lists:any(fun(#xmlel{name = <<"encrypted">>, children = Children} = El) ->
+			  lists:member(xmlns(El), ?NS_OMEMO) andalso
+			      lists:keymember(<<"payload">>, #xmlel.name, Children);
+		     (_) ->
+			  false
+		  end, Els).
+
+%%--------------------------------------------------------------------
+%% Muted chats and mentions-only rooms
+%%--------------------------------------------------------------------
+%% `push`, or why not: a message from a chat in apushMuted (with no until,
+%% or one still ahead), or a groupchat message from a room in
+%% apushMentionsOnly that does not mention our nick. A room's private
+%% message is its own chat, never muted with the room. In a message the
+%% server cannot read (OMEMO, OpenPGP) only a mention reference in the
+%% clear counts.
+filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
+    Chat = key(From),
+    case not is_muc_private(Msg) andalso is_muted(Chat, values(<<"apushMuted">>, Reg), Now) of
+	true ->
+	    <<"the chat is muted">>;
+	false when Type == groupchat ->
+	    case [Nick || V <- values(<<"apushMentionsOnly">>, Reg),
+			  [K, Nick] <- [binary:split(V, <<" ">>)], K == Chat] of
+		[] ->
+		    push;
+		Nicks ->
+		    case mentions(Msg, Chat, Nicks, key(To)) of
+			true -> push;
+			false -> <<"a mentions-only room, and no mention">>
+		    end
+	    end;
+	false ->
+	    push
+    end.
+
+is_muted(Chat, Values, Now) ->
+    lists:any(fun(V) ->
+		      case binary:split(V, <<" ">>) of
+			  [Chat] -> true;
+			  [Chat, Until] -> binary_to_integer(Until) > Now;
+			  _ -> false
+		      end
+	      end, Values).
+
+%% A room's private message: not a groupchat, from an occupant, with the
+%% muc#user <x/> the room adds.
+is_muc_private(#message{type = groupchat}) ->
+    false;
+is_muc_private(#message{from = #jid{lresource = <<>>}}) ->
+    false;
+is_muc_private(#message{sub_els = Els}) ->
+    lists:any(fun(El) -> is_el(El, <<"x">>, ?NS_MUC_USER) end, Els).
+
+%% A mention of us: in a body we can read, one of our nicks not inside a
+%% word ("@ann:", "hi ann", not "annabel"); or a XEP-0372 mention
+%% reference to room/nick or to the account. Our own message coming back
+%% from the room is no mention.
+mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} = Msg,
+	 Room, Nicks, Account) ->
+    Text = case is_unreadable(Msg) of
+	       true -> <<>>;
+	       false -> xmpp:get_text(Body)
+	   end,
+    Uris = [fxml:get_tag_attr_s(<<"uri">>, El)
+	    || El <- Els, is_el(El, <<"reference">>, ?NS_REFERENCE),
+	       fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>],
+    not lists:member(Sender, Nicks) andalso
+	(lists:any(fun(Nick) -> text_mentions(Text, Nick) end, Nicks)
+	 orelse lists:any(fun(Uri) -> names_us(Uri, Room, Nicks, Account) end, Uris)).
+
+is_unreadable(#message{sub_els = Els}) ->
+    lists:any(fun(#xmlel{name = <<"encrypted">>}) -> true;
+		 (El) -> is_el(El, <<"openpgp">>, <<"urn:xmpp:openpgp:0">>) orelse
+			     is_el(El, <<"x">>, <<"jabber:x:encrypted">>)
+	      end, Els).
+
+text_mentions(<<>>, _Nick) ->
+    false;
+text_mentions(Text, Nick) ->
+    Pattern = <<"(?<![\\p{L}\\p{N}_])\\Q", Nick/binary, "\\E(?![\\p{L}\\p{N}_])">>,
+    re:run(Text, Pattern, [unicode, ucp, caseless, {capture, none}]) == match.
+
+%% A reference's uri: room@service/nick or the account's bare JID, with or
+%% without xmpp:, percent-encoded or not, a ?query dropped.
+names_us(Uri, Room, Nicks, Account) ->
+    Address = case Uri of
+		  <<"xmpp:", A/binary>> -> A;
+		  _ -> Uri
+	      end,
+    [Plain | _] = binary:split(Address, <<"?">>),
+    case binary:split(uri_string:percent_decode(Plain), <<"/">>) of
+	[Bare, Res] -> bare_key(Bare) == {ok, Room} andalso lists:member(catch jid:resourceprep(Res), Nicks);
+	[Bare] -> bare_key(Bare) == {ok, Account}
+    end.
+
+%%--------------------------------------------------------------------
+%% The grace period
+%%--------------------------------------------------------------------
+%% While the user writes or reads on one device, their others are not
+%% woken for messages: held when the account was active within the grace
+%% period on another resource than the one this registration is from.
+held(Account, Resource, LServer) ->
+    case {grace_ms(LServer), ets_cache:lookup(?GRACE, Account)} of
+	{0, _} -> false;
+	{Grace, {ok, {When, Busy}}} -> Busy /= Resource andalso now_ms() - When < Grace;
+	_ -> false
+    end.
+
+now_ms() ->
+    erlang:monotonic_time(millisecond).
+
+%%--------------------------------------------------------------------
+%% The summary
+%%--------------------------------------------------------------------
+message_summary(Account, LServer, #message{from = From, type = Type} = Msg) ->
+    Chat = chat(Msg),
+    Base = #{v => 2, kind => message, account => Account, chat => Chat,
+	     count => bump(Account, Chat, message_key(Msg))},
+    Named = case Type == groupchat orelse is_muc_private(Msg) of
+		true ->
+		    with(nick, From#jid.resource,
+			 with(name, bookmark_name(Account, LServer, jid:remove_resource(From)), Base));
+		false ->
+		    with(name, contact_name(Account, LServer, From, Msg), Base)
+	    end,
+    with(archive_id, archive_id(Msg, Account, Chat), with(id, Msg#message.id, Named)).
+
+call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
+    [Propose | _] = [El || El <- Els, is_el(El, <<"propose">>, ?NS_JMI)],
+    Media = lists:usort([M || #xmlel{name = <<"description">>} = D <- Propose#xmlel.children,
+			      xmlns(D) == ?NS_RTP,
+			      M <- [fxml:get_tag_attr_s(<<"media">>, D)], M /= <<>>]),
+    with(name, contact_name(Account, LServer, From, Msg),
+	 #{v => 2, kind => call, account => Account, chat => key(From),
+	   id => fxml:get_tag_attr_s(<<"id">>, Propose), media => Media}).
+
+with(_Key, Value, Map) when Value == <<>>; Value == undefined ->
+    Map;
+with(Key, Value, Map) ->
+    Map#{Key => Value}.
+
+%% A room's private message is its own chat, room@service/nick.
+chat(#message{from = From} = Msg) ->
+    case is_muc_private(Msg) of
+	true -> jid:encode(From);
+	false -> key(From)
+    end.
+
+%% The user's own name for the contact (their roster), else the name the
+%% sender gave (XEP-0172) in the message.
+contact_name(Account, LServer, From, Msg) ->
+    Bare = jid:tolower(jid:remove_resource(From)),
+    case lists:keyfind(Bare, #roster.jid, mod_roster:get_roster(user(Account), LServer)) of
+	#roster{name = Name} when Name /= <<>> ->
+	    Name;
+	_ ->
+	    case xmpp:get_subtag(Msg, #nick{}) of
+		#nick{name = Nick} -> Nick;
+		false -> undefined
+	    end
+    end.
+
+%% The room's name in the user's bookmarks (XEP-0402).
+bookmark_name(Account, LServer, Room) ->
+    try mod_pubsub:get_item({user(Account), LServer, <<>>}, ?NS_BOOKMARKS, jid:encode(Room)) of
+	#pubsub_item{payload = [#xmlel{} = Conference | _]} ->
+	    fxml:get_tag_attr_s(<<"name">>, Conference);
+	_ ->
+	    undefined
+    catch _:_ ->
+	    undefined
+    end.
+
+user(Account) ->
+    (jid:decode(Account))#jid.luser.
+
+%% The archive's id for the message: the <stanza-id/> our server (or the
+%% room) added.
+archive_id(Msg, Account, Chat) ->
+    case [Id || #stanza_id{by = By, id = Id} <- xmpp:get_subtags(Msg, #stanza_id{}),
+		key(By) == Account orelse key(By) == Chat] of
+	[Id | _] -> Id;
+	[] -> undefined
+    end.
+
+message_key(#message{id = <<>>} = Msg) -> erlang:phash2(Msg);
+message_key(#message{from = From, id = Id}) -> {jid:tolower(From), Id}.
+
+%% How many messages from the chat the user was told of since they last
+%% read or wrote there. Each message counts once, however many devices it
+%% is pushed to. Kept in memory on this node only.
+bump(Account, Chat, MsgKey) ->
+    New = case ets_cache:lookup(?COUNTS, {Account, Chat}) of
+	      {ok, {N, MsgKey}} -> {N, MsgKey};
+	      {ok, {N, _}} -> {N + 1, MsgKey};
+	      error -> {1, MsgKey}
+	  end,
+    ets_cache:update(?COUNTS, {Account, Chat}, {ok, New}, fun() -> ok end),
+    element(1, New).
+
+%% The notification apushd gets: the summary sealed to the device's key
+%% (nothing without one), and in the clear only the kind it needs to
+%% choose the push type: voip for a call, wake for a wake-up.
+notification(Reg, #{kind := Kind} = Summary) ->
+    Sealed = case field(<<"apushEncryptionPublicKey">>, Reg) of
+		 undefined -> [];
+		 Key -> [text_field(<<"apushEncrypted">>,
+				    base64:encode(seal(base64:decode(Key), iolist_to_binary(json:encode(Summary)))))]
+	     end,
+    Clear = case Kind of
+		call -> [text_field(<<"apushKind">>, <<"voip">>)];
+		wake -> [text_field(<<"apushKind">>, <<"wake">>)];
+		message -> []
+	    end,
+    #xdata{type = submit,
+	   fields = [#xdata_field{var = <<"FORM_TYPE">>, type = hidden,
+				  values = [<<"urn:xmpp:push:summary">>]} | Sealed ++ Clear]}.
+
+%% The publish-options apushd gets: the registration's, less every apush*
+%% field.
+public(#xdata{fields = Fields} = Reg) ->
+    Reg#xdata{fields = [F || #xdata_field{var = V} = F <- Fields, not is_ours(V)]}.
+
+is_ours(<<"apush", _/binary>>) -> true;
+is_ours(_) -> false.
+
+seal(PublicKey, Plain) ->
+    {EphemeralPublic, EphemeralPrivate} = crypto:generate_key(ecdh, x25519),
+    Secret = crypto:compute_key(ecdh, PublicKey, EphemeralPrivate, x25519),
+    Prk = crypto:mac(hmac, sha256, <<0:256>>, Secret),
+    <<Key:32/binary, _/binary>> = crypto:mac(hmac, sha256, Prk, <<?INFO/binary, 1>>),
+    Nonce = crypto:strong_rand_bytes(12),
+    {Cipher, Tag} = crypto:crypto_one_time_aead(aes_256_gcm, Key, Nonce, Plain, ?INFO, true),
+    <<2, EphemeralPublic/binary, Nonce/binary, Tag/binary, Cipher/binary>>.
+
+%%--------------------------------------------------------------------
+%% Small things
+%%--------------------------------------------------------------------
+field(Var, #xdata{} = X) ->
+    case values(Var, X) of
+	[V | _] -> V;
+	[] -> undefined
+    end.
+
+values(Var, #xdata{fields = Fields}) ->
+    lists:append([Vs || #xdata_field{var = V, values = Vs} <- Fields, V == Var]).
+
+xmlns(El) ->
+    fxml:get_tag_attr_s(<<"xmlns">>, El).
+
+is_el(#xmlel{name = Name} = El, Name, NS) -> xmlns(El) == NS;
+is_el(_, _, _) -> false.

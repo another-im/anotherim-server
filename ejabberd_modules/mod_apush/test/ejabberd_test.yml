@@ -1,0 +1,28 @@
+# The ejabberd mod_apush_tests starts: stock mod_push with mod_apush on
+# example.com, and on nograce.example with the grace period off. @DIR@ is
+# the test's own directory.
+hosts:
+  - example.com
+  - nograce.example
+loglevel: warning
+default_db: mnesia
+listen: []
+modules:
+  mod_roster: {}
+  mod_caps: {}
+  mod_disco: {}
+  mod_pubsub:
+    plugins: [flat, pep]
+  mod_push: {}
+  mod_apush: {}
+host_config:
+  nograce.example:
+    modules:
+      mod_roster: {}
+      mod_caps: {}
+      mod_disco: {}
+      mod_pubsub:
+        plugins: [flat, pep]
+      mod_push: {}
+      mod_apush:
+        grace_period: 0
