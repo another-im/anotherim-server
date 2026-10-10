@@ -24,7 +24,7 @@
 # APNS_KEY_ID, APNS_TEAM_ID and IOS_BUNDLE (push/settings.sh). TACKYGRAM=1
 # adds the Telegram gateway as telegram.<domain>, with TG_API_ID and
 # TG_API_HASH from https://my.telegram.org (tackygram/settings.sh).
-.PHONY: image publish test test-login test-certbot test-push env dns certs-selfsigned up down logs status
+.PHONY: image publish module-deb test test-login test-certbot test-push env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -51,6 +51,14 @@ publish:
 
 test:
 	$(ENGINE) build --target build -f ejabberd/Dockerfile .
+
+# mod_apush as dist/ejabberd-mod-apush_<version>_amd64.deb, for an ejabberd
+# installed from ProcessOne's 26.09-1 .deb that does not run this image: the
+# build stage's beam (compiled with the release's erl, eunit passed) beside
+# the release's own modules, depending on exactly ejabberd 26.09-1; the
+# configuration it needs is in the package's README (ejabberd/module-deb.sh).
+module-deb:
+	ejabberd/module-deb.sh $(ENGINE) dist
 
 # A login with a FAST token, and the password change it may not make.
 test-login: image
