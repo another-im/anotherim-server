@@ -6,11 +6,14 @@
 #
 #   tests/push.sh      `make test-push`; IMAGE and APUSHD_IMAGE are the images to run
 #
+# make env is given a made-up Firebase key (FCM_KEY), after one it must
+# refuse, and must put the FCM module in apushd's settings and keep it there.
 # ann puts bob in her roster as "Bob" and enables push with a device key,
 # then goes offline; bob writes to her; the envelope apushd receives is
 # opened with ann's key and must name Bob, and not hold the text. Also
 # checked: the component port listens on the loopback only, apushd connects
-# with the deployment's secret, and its Web Push key reaches the clients.
+# with the deployment's secret, and its Web Push key and FCM module's name
+# reach the clients.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,8 +27,41 @@ state=$root/state/$DOMAIN
 fail=0
 cd "$root"
 
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity \
-    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" >/dev/null 2>&1
+check() {   # check DESCRIPTION COMMAND...
+    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
+}
+make_env() {    # make_env [FCM_KEY=...]: make env for this deployment
+    make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity \
+        IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" "$@" >/dev/null 2>&1
+}
+fcm_module() { grep -q '"anotherimAndroid": {"type": "google"' "$state/apushd/settings.json"; }
+
+# A made-up Firebase key: a service account's fields around a fresh RSA key.
+# apushd loads it at start and calls Google only for a push to an FCM token,
+# which this test never registers.
+keys=$(mktemp -d)
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$keys/rsa.pem" 2>/dev/null
+python3 - "$keys" <<'PY'
+import json, sys
+d = sys.argv[1]
+sa = {"type": "service_account", "project_id": "push-test", "private_key_id": "0",
+      "private_key": open(d + "/rsa.pem").read(), "client_email": "apushd@push-test.iam.gserviceaccount.com",
+      "token_uri": "https://oauth2.googleapis.com/token"}
+json.dump(sa, open(d + "/fcm.json", "w"), indent=2)
+json.dump(dict(sa, type="authorized_user"), open(d + "/user.json", "w"), indent=2)
+PY
+mkdir -p "$state/apushd"
+rm -f "$state/apushd/fcm.json"
+refused=no
+make_env FCM_KEY="$keys/user.json" || { [ -e "$state/apushd/fcm.json" ] || refused=yes; }
+check "make env refuses an FCM_KEY that is not a service account's" [ "$refused" = yes ]
+make_env FCM_KEY="$keys/fcm.json"
+check "make env FCM_KEY= copies the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
+check "apushd's settings have the FCM module anotherimAndroid" fcm_module
+make_env
+check "a make env without FCM_KEY keeps the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
+check "and the module" fcm_module
+rm -rf "$keys"
 [ -f "$state/certs/server.pem" ] || make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 # the demo module beside the deployment's own: it logs the envelope
 python3 - "$state/apushd/settings.json" <<'PY'
@@ -45,10 +81,6 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
 
 compose up -d >/dev/null 2>&1
 for _ in $(seq 60); do
@@ -88,6 +120,7 @@ out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "pus
 echo "$out" | sed 's/^/      /'
 check "ann enabled push" grep -qxF enabled <<<"$out"
 check "apushd's Web Push key reaches her" grep -qxF "webpush key: yes" <<<"$out"
+check "and its FCM module's name (urn:another-im:fcm:0)" grep -qxF "fcm module: anotherimAndroid" <<<"$out"
 client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "hello ann" >/dev/null
 
 for _ in $(seq 20); do

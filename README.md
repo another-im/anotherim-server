@@ -152,10 +152,21 @@ service per key it finds in that directory:
 |---|---|---|
 | Web Push | the web app, the installed PWA, Android over UnifiedPush | nothing: `make env` makes the VAPID key (`vapid.pem`) once |
 | APNs | iOS, alerts and PushKit calls | `apns.p8`, with `APNS_KEY_ID`, `APNS_TEAM_ID` and `IOS_BUNDLE` at `make env` |
-| FCM | Android over Firebase | `fcm.json`, the Firebase service account's key |
+| FCM | Android over Firebase | `fcm.json`, the Firebase service account's key: `FCM_KEY=` at `make env` |
 
-The clients find the Web Push key through apushd's disco, so nothing in the
-apps depends on it. apushd runs as nobody, so this directory is readable by
+`make env ... FCM_KEY=/path/to/key.json` copies the key Firebase's console
+gives (Project settings, Service accounts, Generate new private key) to
+`apushd/fcm.json`, after checking that it is a service account's key (its
+`type` is `service_account`, with `project_id`, `client_email` and
+`private_key`); nothing of it is printed. It is given once: a later
+`make env` without `FCM_KEY` keeps the copy, and one with it replaces the
+copy. The module is `anotherimAndroid`. Removing `fcm.json` and running
+`make env` again turns FCM off.
+
+The clients find the Web Push key and the FCM module's name through
+apushd's disco (`urn:another-im:webpush:0` and `urn:another-im:fcm:0`), so
+nothing in the apps depends on them; an Android app on a server with no FCM
+module stays connected instead. apushd runs as nobody, so this directory is readable by
 every user of the host.
 
 ### Telegram
@@ -297,12 +308,16 @@ make test-push      # live: a push end to end on the compose deployment
   - apushd connects;
   - after a forced renewal, ejabberd serves the new certificate.
 - **`make test-push`** runs the compose deployment as `make env` writes it,
-  with apushd's demo module added beside the Web Push one and no ports
-  published. ann puts bob in her roster as "Bob" and enables push with a
+  with a made-up Firebase key given as `FCM_KEY` (apushd loads it, nothing
+  calls Google), apushd's demo module added beside the Web Push one and no
+  ports published. Before it starts, `make env` must refuse a key that is
+  not a service account's, keep the copied key when `FCM_KEY` is left out,
+  and list `anotherimAndroid` in apushd's settings. ann puts bob in her roster as "Bob" and enables push with a
   device key, then goes offline, and bob writes to her. It checks:
   - the component port listens on 127.0.0.1 only, and apushd connects with
     the deployment's secret;
-  - apushd's Web Push key reaches a client through its disco;
+  - apushd's Web Push key and its FCM module's name reach a client through
+    its disco (the latter needs an apushd with `urn:another-im:fcm:0`);
   - the envelope apushd receives opens with ann's key to a summary naming
     Bob as her roster does, for ann, counting one, without the text.
 

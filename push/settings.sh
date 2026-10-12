@@ -15,7 +15,11 @@
 #                (alerts, production and sandbox) and anotherimIOSVoipprod and
 #                anotherimIOSVoipdev (PushKit calls), the names the app asks for.
 #   fcm.json     Android over FCM: the Firebase service account's key, as the
-#                module anotherimAndroid.
+#                module anotherimAndroid. FCM_KEY=/path/to/key.json in the
+#                environment copies that file here, after checking it is a
+#                service account's key (its "type" and the fields apushd
+#                reads; nothing of it is printed); without FCM_KEY the one
+#                copied before is kept. Remove it to stop pushing through FCM.
 #
 # The daemon runs as nobody, so the directory and its files are readable
 # by every user of the host (0755, 0644): keep the host's other users out.
@@ -25,6 +29,18 @@ domain=${2:?usage: push/settings.sh state/<domain> <domain>}
 dir=$state/apushd
 mkdir -p "$dir"
 chmod 0755 "$state" "$dir"
+if [ -n "${FCM_KEY:-}" ]; then
+    [ -f "$FCM_KEY" ] && [ -r "$FCM_KEY" ] || { echo "push/settings.sh: FCM_KEY=$FCM_KEY: no such readable file" >&2; exit 1; }
+    for want in '"type"[[:space:]]*:[[:space:]]*"service_account"' '"project_id"[[:space:]]*:' \
+                '"client_email"[[:space:]]*:' '"private_key"[[:space:]]*:[[:space:]]*"-----BEGIN'; do
+        grep -q "$want" "$FCM_KEY" || {
+            echo "push/settings.sh: FCM_KEY=$FCM_KEY is not a Firebase service account's key (a JSON file with \"type\": \"service_account\", project_id, client_email and private_key)" >&2
+            exit 1
+        }
+    done
+    cp "$FCM_KEY" "$dir/fcm.json.tmp"
+    mv "$dir/fcm.json.tmp" "$dir/fcm.json"
+fi
 if [ ! -f "$dir/vapid.pem" ]; then
     openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$dir/vapid.pem"
 fi

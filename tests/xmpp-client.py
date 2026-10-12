@@ -24,7 +24,8 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
       PUSHJID/NODE with the FIELD=VALUE publish-options, and close the
       stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
-      PUSHJID's disco#info carries a VAPID key.
+      PUSHJID's disco#info carries a VAPID key, then `fcm module: NAME` (or
+      `none`): the module its urn:another-im:fcm:0 form names.
 
   xmpp-client.py component HOST PORT NAME SECRET
       connect as the XEP-0114 component NAME (plain TCP) and print
@@ -273,6 +274,13 @@ def push(host, port, jid, password, contact, name, push_jid, node, *fields):
     key = [v.text for f in info.iter("{jabber:x:data}field") if f.get("var") == "vapid-public-key"
            for v in f.iter("{jabber:x:data}value") if v.text]
     print("webpush key: %s" % ("yes" if key else "no"), flush=True)
+    fcm = [v.text for x in info.iter("{jabber:x:data}x")
+           if "urn:another-im:fcm:0" in [v.text for f in x.iter("{jabber:x:data}field") if f.get("var") == "FORM_TYPE"
+                                        for v in f.iter("{jabber:x:data}value")]
+           for f in x.iter("{jabber:x:data}field") if f.get("var") == "push-module"
+           for v in f.iter("{jabber:x:data}value") if v.text]
+    features = [f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature")]
+    print("fcm module: %s" % (fcm[0] if fcm and "urn:another-im:fcm:0" in features else "none"), flush=True)
     s.close()
 
 
