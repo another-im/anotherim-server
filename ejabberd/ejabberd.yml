@@ -359,6 +359,7 @@ modules:
     wake_on_timeout: true
   mod_apush:
     grace_period: 120
+    push_window: 20
   ## XEP-0077 behind the proof of work (captcha_pow above): the form carries
   ## an XEP-0158 SHA-256 field whose label is the hex suffix the client's
   ## digest must end with. The release's module since 26.09 (ours upstream).

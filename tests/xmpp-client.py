@@ -16,9 +16,9 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the number of ad-hoc commands on the domain. One `<what>: <values>`
       line each.
 
-  xmpp-client.py send HOST PORT JID PASSWORD TO BODY
-      log in and send one chat message, then wait a second so it is routed
-      before the stream closes. Prints `sent`.
+  xmpp-client.py send HOST PORT JID PASSWORD TO BODY...
+      log in and send one chat message per BODY, then wait a second so they
+      are routed before the stream closes. Prints `sent`.
 
   xmpp-client.py push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
       log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
@@ -247,10 +247,12 @@ def services(host, port, jid, password):
     s.close()
 
 
-def send(host, port, jid, password, to, body):
+def send(host, port, jid, password, to, *bodies):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
-    s.write("<presence/><message to=%s type='chat' id=%s><body>%s</body></message>"
-            % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body)))
+    s.write("<presence/>")
+    for body in bodies:
+        s.write("<message to=%s type='chat' id=%s><body>%s</body></message>"
+                % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body)))
     time.sleep(1)
     s.close()
     print("sent", flush=True)
@@ -348,7 +350,7 @@ if __name__ == "__main__":
         login_steps(args[0], int(args[1]), *args[2:])
     elif cmd == "services" and len(args) == 4:
         services(args[0], int(args[1]), *args[2:])
-    elif cmd == "send" and len(args) == 6:
+    elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) == 4:
         component(args[0], int(args[1]), *args[2:])

@@ -10,7 +10,10 @@
 # refuse, and must put the FCM module in apushd's settings and keep it there.
 # ann puts bob in her roster as "Bob" and enables push with a device key,
 # then goes offline; bob writes to her; the envelope apushd receives is
-# opened with ann's key and must name Bob, and not hold the text. Also
+# opened with ann's key and must name Bob, and not hold the text. Then
+# mod_apush's push window, set to 5 seconds for the test: three messages
+# from bob at once are one push at once (counting 2) and one 5 seconds
+# later (counting 4), and nothing after it. Also
 # checked: the component port listens on the loopback only, apushd connects
 # with the deployment's secret, and its Web Push key and FCM module's name
 # reach the clients.
@@ -91,6 +94,12 @@ compose exec -T ejabberd ejabberdctl status >/dev/null || { echo "the server did
 for u in ann bob; do
     compose exec -T ejabberd ejabberdctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
 done
+# a push window of 5 seconds instead of the configuration's 20, for the throttle's case
+window=5
+compose exec -T ejabberd sh -c "sed -i 's/^    push_window: 20\$/    push_window: $window/' conf/ejabberd.yml &&
+    grep -qx '    push_window: $window' conf/ejabberd.yml && ejabberdctl reload_config" >/dev/null
+check "mod_apush's push_window set to $window" \
+    sh -c "$COMPOSE --env-file '$state/compose.env' exec -T ejabberd grep -qx '    push_window: $window' conf/ejabberd.yml"
 
 # 5347 = 0x14E3: on 127.0.0.1 (0100007F), on no other address, not on IPv6
 listeners=$(compose exec -T ejabberd sh -c 'cat /proc/net/tcp /proc/net/tcp6' | awk '$4 == "0A" && $2 ~ /:14E3$/ {print $2}')
@@ -123,24 +132,50 @@ check "apushd's Web Push key reaches her" grep -qxF "webpush key: yes" <<<"$out"
 check "and its FCM module's name (urn:another-im:fcm:0)" grep -qxF "fcm module: anotherimAndroid" <<<"$out"
 client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "hello ann" >/dev/null
 
-for _ in $(seq 20); do
-    compose logs apushd 2>&1 | grep -q 'demo push envelope' && break
-    sleep 1
-done
-envelope=$(compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1/p' | tail -1)
-check "apushd got a sealed push" [ -n "$envelope" ]
-summary=$(erl "<<1, Eph:32/binary, N:12/binary, T:16/binary, C/binary>> = base64:decode(<<\"$envelope\">>),
+envelopes() {   # the envelopes apushd's demo module logged, one per line
+    compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1/p'
+}
+opened() {      # opened ENVELOPE: the summary in it, opened with ann's key
+    erl "<<1, Eph:32/binary, N:12/binary, T:16/binary, C/binary>> = base64:decode(<<\"$1\">>),
     Sec = crypto:compute_key(ecdh, Eph, base64:decode(<<\"$priv\">>), x25519),
     Prk = crypto:mac(hmac, sha256, <<0:256>>, Sec),
     <<K:32/binary, _/binary>> = crypto:mac(hmac, sha256, Prk, <<\"apush-v2\", 1>>),
     io:format(\"~s~n\", [crypto:crypto_one_time_aead(aes_256_gcm, K, N, C, <<\"apush-v2\">>, T, false)]),
-    halt()." 2>/dev/null || true)
+    halt()." 2>/dev/null || true
+}
+for _ in $(seq 20); do
+    compose logs apushd 2>&1 | grep -q 'demo push envelope' && break
+    sleep 1
+done
+envelope=$(envelopes | tail -1)
+check "apushd got a sealed push" [ -n "$envelope" ]
+summary=$(opened "$envelope")
 echo "      the summary: $summary"
 check "it is a message from bob" grep -q "\"chat\":\"bob@$DOMAIN\"" <<<"$summary"
 check "it names him as ann's roster does" grep -q '"name":"Bob"' <<<"$summary"
 check "it is the first from him" grep -q '"count":1' <<<"$summary"
 check "it is for ann" grep -q "\"account\":\"ann@$DOMAIN\"" <<<"$summary"
 check "the message's text is not in it" bash -c '! grep -q "hello ann" <<<"$0"' "$summary"
+
+# The push window: the first message's has closed with nothing held; a
+# burst of three is one push at once and the latest at the window's end.
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "one" "two" "three" >/dev/null
+sleep 1
+now=$(envelopes | wc -l)
+check "three messages at once: one push at once ($((now - before)))" [ "$((now - before))" = 1 ]
+check "counting two" grep -q '"count":2' <<<"$(opened "$(envelopes | tail -1)")"
+for _ in $(seq $((window + 10))); do
+    [ "$(envelopes | wc -l)" -gt "$now" ] && break
+    sleep 1
+done
+sleep $((window + 1))
+after=$(envelopes | wc -l)
+check "and one more at the window's end, and no other ($((after - now)))" [ "$((after - now))" = 1 ]
+trailing=$(opened "$(envelopes | tail -1)")
+echo "      the trailing summary: $trailing"
+check "the trailing push counts four" grep -q '"count":4' <<<"$trailing"
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1
 fi

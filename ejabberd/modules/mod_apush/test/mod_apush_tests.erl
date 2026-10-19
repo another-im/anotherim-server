@@ -10,6 +10,8 @@
 
 -define(HOST, <<"example.com">>).
 -define(NOGRACE, <<"nograce.example">>).
+-define(THROTTLE, <<"throttle.example">>).
+-define(T_PHONE, <<"ann@throttle.example/phone">>).
 -define(PUSH, <<"push.example.com">>).
 -define(ANN, <<"ann@example.com">>).
 -define(PHONE, <<"ann@example.com/phone">>).
@@ -266,7 +268,15 @@ ejabberd_test_() ->
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
 			       {"the keepalive's wake-up", fun keepalive/0},
 			       {"a registration from before mod_apush", fun old_registration/0},
-			       {"what is not an enable or an activity", fun other_stanzas/0}]]
+			       {"what is not an enable or an activity", fun other_stanzas/0},
+			       {"no window on example.com", fun no_window/0},
+			       {"a window: the first now, the latest at its end", fun window/0},
+			       {"a window per registration and chat", fun window_per_chat/0},
+			       {"reading the chat cancels the trailing push", fun window_read/0},
+			       {"the grace period at the window's end", fun window_grace/0},
+			       {"calls are never held", fun window_calls/0},
+			       {"a trailing push refused: the registration dropped", fun window_refused/0},
+			       {"the window's process", fun window_process/0}]]
      end}.
 
 start_ejabberd() ->
@@ -324,9 +334,13 @@ collect() ->
     end.
 
 lifecycle() ->
-    ?assertMatch(#{desc := _, opts := [{grace_period, _}]}, mod_apush:mod_doc()),
-    ?assertEqual([{grace_period, 120}], mod_apush:mod_options(?HOST)),
+    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}]}, mod_apush:mod_doc()),
+    ?assertEqual([{grace_period, 120}, {push_window, 20}], mod_apush:mod_options(?HOST)),
     ?assert(is_function(mod_apush:mod_opt_type(grace_period))),
+    ?assert(is_function(mod_apush:mod_opt_type(push_window))),
+    ?assertEqual(0, mod_apush:window_ms(?HOST)),
+    ?assertEqual(20000, mod_apush:window_ms(?NOGRACE)),
+    ?assertEqual(1000, mod_apush:window_ms(?THROTTLE)),
     ?assertEqual([{mod_push, hard}], mod_apush:depends(?HOST, [])),
     ?assertEqual(ok, mod_apush:reload(?HOST, #{grace_period => 120}, #{grace_period => 120})),
     ?assertEqual(ok, mod_apush:stop(<<"elsewhere">>)),
@@ -519,3 +533,177 @@ other_stanzas() ->
     Presence = #presence{from = From},
     ?assertEqual({Presence, #{}}, mod_apush:user_send_packet({Presence, #{}})),
     ?assertEqual(drop, mod_apush:push_send_notification(#iq{sub_els = []}, none)).
+
+%%--------------------------------------------------------------------
+%% The push window (throttle.example: a second)
+%%--------------------------------------------------------------------
+%% Runs F with this process standing in for apushd on Host for all of it,
+%% so that a trailing push, sent from elsewhere later, reaches it too.
+with_apushd(Host, F) ->
+    Push = <<"push.", Host/binary>>,
+    ok = ejabberd_router:register_route(Push, Host),
+    try F() after ejabberd_router:unregister_route(Push) end.
+
+%% mod_push's notify for one stanza; what reached apushd at once.
+push_now([{_, _, _, X} | _] = Clients, Pkt) ->
+    #jid{luser = U, lserver = S} = j(mod_apush:field(<<"apushAccount">>, X)),
+    mod_push:notify(U, S, Clients, Pkt, recv),
+    collect().
+
+%% What reaches apushd until the windows opened so far have closed.
+window_end() ->
+    collect(1500).
+
+collect(Ms) ->
+    receive
+	{route, #iq{type = set} = IQ} -> [IQ | collect(Ms)]
+    after Ms -> []
+    end.
+
+t_msg(From, Body) -> msg(From, ?T_PHONE, chat, Body, []).
+
+counts(IQs, Priv) ->
+    [maps:get(<<"count">>, summary(IQ, Priv)) || IQ <- IQs].
+
+no_window() ->
+    Phone = enable(?PHONE, []),
+    ?assertEqual(3, length(lists:append([pushes([Phone], msg(?BOB, B)) || B <- [<<"1">>, <<"2">>, <<"3">>]]))).
+
+window() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?T_PHONE, [key_field(Pub)]),
+    Bob = <<"bob@throttle.example/home">>,
+    with_apushd(?THROTTLE, fun() ->
+	%% the first at once, the next two held
+	[First] = push_now([Phone], t_msg(Bob, <<"1">>)),
+	?assertEqual([1], counts([First], Priv)),
+	?assertEqual([], push_now([Phone], t_msg(Bob, <<"2">>))),
+	Third = t_msg(Bob, <<"3">>),
+	?assertEqual([], push_now([Phone], Third)),
+	%% the window's end: the latest, with the count it has now
+	[Trailing] = window_end(),
+	?assertMatch(#{<<"count">> := 3, <<"chat">> := <<"bob@throttle.example">>},
+		     summary(Trailing, Priv)),
+	?assertEqual(Third#message.id, maps:get(<<"id">>, summary(Trailing, Priv))),
+	?assertEqual([<<"FORM_TYPE">>, <<"apushEncrypted">>], lists:sort(maps:keys(notified(Trailing)))),
+	%% the window ended with it: the next is at once again, and alone
+	[Fourth] = push_now([Phone], t_msg(Bob, <<"4">>)),
+	?assertEqual([4], counts([Fourth], Priv)),
+	?assertEqual([], window_end())
+    end).
+
+window_per_chat() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?T_PHONE, [key_field(Pub)]),
+    Tablet = enable(<<"ann@throttle.example/tablet">>, [key_field(Pub)]),
+    Bob = <<"bob@throttle.example/home">>,
+    Carol = <<"carol@throttle.example/x">>,
+    with_apushd(?THROTTLE, fun() ->
+	%% each registration has its own window
+	?assertEqual(2, length(push_now([Phone, Tablet], t_msg(Bob, <<"1">>)))),
+	%% and each chat
+	?assertEqual([1], counts(push_now([Phone], t_msg(Carol, <<"1">>)), Priv)),
+	?assertEqual([], push_now([Phone, Tablet], t_msg(Bob, <<"2">>))),
+	%% one trailing push per registration with something held
+	?assertEqual([2, 2], counts(window_end(), Priv))
+    end).
+
+window_read() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?T_PHONE, [key_field(Pub)]),
+    Bob = <<"bob@throttle.example/home">>,
+    with_apushd(?THROTTLE, fun() ->
+	[_] = push_now([Phone], t_msg(Bob, <<"1">>)),
+	?assertEqual([], push_now([Phone], t_msg(Bob, <<"2">>))),
+	%% ann writes to bob from the phone: nothing more of the window
+	mod_apush:user_send_packet({msg(?T_PHONE, <<"bob@throttle.example">>, chat, <<"yes">>, []),
+				    #{jid => j(?T_PHONE)}}),
+	timer:sleep(20),
+	%% a message after it opens a window of its own, counting from one
+	?assertEqual([1], counts(push_now([Phone], t_msg(Bob, <<"3">>)), Priv)),
+	?assertEqual([], window_end())
+    end).
+
+window_grace() ->
+    {Pub, _} = keypair(),
+    Phone = enable(?T_PHONE, [key_field(Pub)]),
+    Bob = <<"bob@throttle.example/home">>,
+    Laptop = <<"ann@throttle.example/laptop">>,
+    with_apushd(?THROTTLE, fun() ->
+	[_] = push_now([Phone], t_msg(Bob, <<"1">>)),
+	?assertEqual([], push_now([Phone], t_msg(Bob, <<"2">>))),
+	%% ann writes to carol on the laptop: the grace period, not bob's chat
+	mod_apush:user_send_packet({msg(Laptop, <<"carol@throttle.example">>, chat, <<"hi">>, []),
+				    #{jid => j(Laptop)}}),
+	?assertEqual([], window_end())
+    end).
+
+window_calls() ->
+    {Pub, Priv} = keypair(),
+    Shared = enable(?T_PHONE, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
+    Bob = <<"bob@throttle.example/home">>,
+    with_apushd(?THROTTLE, fun() ->
+	%% a call opens no window: the message after it goes out at once
+	[Call] = push_now([Shared], propose(Bob)),
+	?assertMatch(#{<<"kind">> := <<"call">>}, summary(Call, Priv)),
+	[_] = push_now([Shared], t_msg(Bob, <<"1">>)),
+	%% in the message's window a call still rings at once
+	[Ring] = push_now([Shared], propose(Bob)),
+	?assertMatch(#{<<"kind">> := <<"call">>}, summary(Ring, Priv)),
+	%% and a wake-up
+	[Wake] = push_now([Shared], none),
+	?assertMatch(#{<<"kind">> := <<"wake">>}, summary(Wake, Priv)),
+	?assertEqual([], window_end())
+    end).
+
+%% apushd refuses the trailing push: mod_push drops the registration, as
+%% for any push.
+window_refused() ->
+    {ID, _, _, _} = Phone = enable(<<"ann@throttle.example/refused">>, []),
+    Bob = <<"bob@throttle.example/home">>,
+    with_apushd(?THROTTLE, fun() ->
+	[_] = push_now([Phone], msg(Bob, <<"ann@throttle.example/refused">>, chat, <<"1">>, [])),
+	?assertEqual([], push_now([Phone], msg(Bob, <<"ann@throttle.example/refused">>, chat, <<"2">>, []))),
+	[Trailing] = window_end(),
+	ejabberd_router:route(xmpp:make_error(Trailing, xmpp:err_item_not_found())),
+	timer:sleep(200),
+	{ok, Left} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?THROTTLE),
+	?assertNot(lists:keymember(ID, 1, Left)),
+	%% a window held for a registration gone by its end: nothing sent
+	{_, _, _, _} = Again = enable(<<"ann@throttle.example/gone">>, []),
+	[_] = push_now([Again], msg(Bob, <<"ann@throttle.example/gone">>, chat, <<"1">>, [])),
+	?assertEqual([], push_now([Again], msg(Bob, <<"ann@throttle.example/gone">>, chat, <<"2">>, []))),
+	{GoneID, _, _, _} = Again,
+	ok = mod_push:delete_session(<<"ann">>, ?THROTTLE, GoneID),
+	?assertEqual([], window_end())
+    end).
+
+%% The process on its own: what it is not asked, its limit, and a hook
+%% that cannot reach it.
+window_process() ->
+    Proc = mod_apush:proc(?THROTTLE),
+    ?assertEqual({error, badarg}, gen_server:call(Proc, nonsense)),
+    gen_server:cast(Proc, nonsense),
+    Proc ! nonsense,
+    ?assert(is_process_alive(whereis(Proc))),
+    ?assertEqual(ok, mod_apush:terminate(normal, state)),
+    ?assertEqual({ok, state}, mod_apush:code_change(old, state, extra)),
+    %% a full table: sent, and no window opened
+    Tab = ets:new(full, [ordered_set]),
+    ets:insert(Tab, [{{N}, ref, none} || N <- lists:seq(1, 10000)]),
+    ?assertMatch({reply, send, _}, mod_apush:handle_call({message, key, pkt, 1000}, from, {?THROTTLE, Tab})),
+    ?assertEqual(10000, ets:info(Tab, size)),
+    ets:delete(Tab),
+    %% the process gone: sent
+    Pid = whereis(Proc),
+    unregister(Proc),
+    try
+	{Pub, _} = keypair(),
+	Phone = enable(?T_PHONE, [key_field(Pub)]),
+	with_apushd(?THROTTLE, fun() ->
+	    ?assertEqual(2, length(push_now([Phone], t_msg(<<"zed@throttle.example/z">>, <<"1">>))
+				   ++ push_now([Phone], t_msg(<<"zed@throttle.example/z">>, <<"2">>))))
+	end)
+    after
+	register(Proc, Pid)
+    end.

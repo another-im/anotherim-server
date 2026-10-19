@@ -12,9 +12,26 @@
 %%%   c2s_session_pending     the stanza in the queue worth a push (a call
 %%%                           first), where mod_push would only find one
 %%%                           with a body
-%%%   push_send_notification  each push, per registration: dropped, or
-%%%                           rewritten to carry a summary sealed to the
-%%%                           device's key and nothing else
+%%%   push_send_notification  each push, per registration: dropped, held
+%%%                           for the chat's window, or rewritten to carry
+%%%                           a summary sealed to the device's key and
+%%%                           nothing else
+%%%
+%%% A burst in one chat is one push and, at most, one more: per
+%%% registration and chat, the first message push goes out at once and
+%%% opens a window of push_window seconds; the message pushes after it in
+%%% the window are held, and when it closes, if any was held, the latest
+%%% goes out with the count it has then (the trailing push), and the window
+%%% ends. Reading or writing the chat (what clears its count) cancels the
+%%% trailing push and the window; so does the grace period, checked again
+%%% when the window closes. Calls and wake-ups are never held and open no
+%%% window. The windows are a process per host (an ets table it owns, at
+%%% most ?MAX_WINDOWS, each gone when it closes), in memory on this node
+%%% like the counts: a restart loses at most a window's trailing push. The
+%%% trailing push is sent as mod_push sends any: the registration looked up
+%%% again (gone, nothing is sent) and mod_push:notify/5, so it passes this
+%%% hook once more (marked, so it is not held again) and mod_push handles
+%%% the App Server's answer, dropping the registration on an error.
 %%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
@@ -40,10 +57,12 @@
 %%% "apush-v2" as info and as associated data.
 -module(mod_apush).
 -behaviour(gen_mod).
+-behaviour(gen_server).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, c2s_session_pending/1, c2s_session_pending_done/1,
 	 push_send_notification/2]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
@@ -72,18 +91,24 @@
 -define(GRACE, apush_grace).    % account -> {when (ms), resource}
 -define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
+-define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
+
+%% The most windows open at once per host; past it, pushes are not held.
+-define(MAX_WINDOWS, 10000).
 
 %%--------------------------------------------------------------------
 %% gen_mod
 %%--------------------------------------------------------------------
 start(Host, Opts) ->
     init_tables(Host, Opts),
+    {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 50},
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
 	  {hook, c2s_session_pending, c2s_session_pending_done, 60}, % after it
 	  {hook, push_send_notification, push_send_notification, 50}]}.
 
-stop(_Host) ->
+stop(Host) ->
+    gen_mod:stop_child(?MODULE, Host),
     ok.
 
 reload(Host, NewOpts, _OldOpts) ->
@@ -93,10 +118,12 @@ depends(_Host, _Opts) ->
     [{mod_push, hard}].
 
 mod_opt_type(grace_period) ->
+    econf:non_neg_int();
+mod_opt_type(push_window) ->
     econf:non_neg_int().
 
 mod_options(_Host) ->
-    [{grace_period, 120}].
+    [{grace_period, 120}, {push_window, 20}].
 
 mod_doc() ->
     #{desc => ["Decides what another.im's devices are woken for and seals what "
@@ -105,7 +132,14 @@ mod_doc() ->
 		#{value => "Seconds",
 		  desc => "For this long after the user wrote or read a message on one "
 			  "of their devices, the others are not woken for messages. "
-			  "'0' turns it off. The default is '120'."}}]}.
+			  "'0' turns it off. The default is '120'."}},
+	       {push_window,
+		#{value => "Seconds",
+		  desc => "After a message push, the next ones from the same chat to "
+			  "the same registration are held for this long, and the "
+			  "latest of them is pushed when it ends, unless the user "
+			  "read or wrote there meanwhile. Calls are never held. "
+			  "'0' turns it off. The default is '20'."}}]}.
 
 %% The tables are shared by the hosts; entries live as long as the longest
 %% grace period wants them (held/3 checks the host's own).
@@ -120,6 +154,9 @@ init_tables(Host, Opts) ->
 
 grace_ms(Host) ->
     try mod_apush_opt(Host, grace_period) * 1000 catch _:_ -> 0 end.
+
+window_ms(Host) ->
+    try mod_apush_opt(Host, push_window) * 1000 catch _:_ -> 0 end.
 
 mod_apush_opt(Host, Opt) ->
     gen_mod:get_module_opt(Host, ?MODULE, Opt).
@@ -268,6 +305,7 @@ note_activity(Pkt, #jid{lserver = LServer, lresource = Resource} = JID) ->
 	Chats ->
 	    Account = key(JID),
 	    [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
+	    [cancel(LServer, Account, Chat) || Chat <- Chats],
 	    case grace_ms(LServer) of
 		0 -> ok;
 		_ -> ets_cache:update(?GRACE, Account, {ok, {now_ms(), Resource}}, fun() -> ok end)
@@ -336,10 +374,17 @@ push_send_notification(#iq{from = #jid{lserver = LServer},
 	  end,
     case verdict(Account, LServer, Reg, Pkt) of
 	{push, Summary} ->
-	    Form = notification(Reg, Summary),
-	    Item1 = Item#ps_item{sub_els = [#push_notification{xdata = Form}]},
-	    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
-					   publish_options = public(Reg)}]};
+	    case throttle(LServer, IQ, Summary, Pkt) of
+		hold ->
+		    ?DEBUG("Push to ~ts (~ts) held: the chat's window is open",
+			   [Account, field(<<"pushModule">>, Reg)]),
+		    drop;
+		send ->
+		    Form = notification(Reg, Summary),
+		    Item1 = Item#ps_item{sub_els = [#push_notification{xdata = Form}]},
+		    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
+						   publish_options = public(Reg)}]}
+	    end;
 	{drop, Why} ->
 	    ?DEBUG("No push to ~ts (~ts): ~ts", [Account, field(<<"pushModule">>, Reg), Why]),
 	    drop
@@ -529,6 +574,111 @@ held(Account, Resource, LServer) ->
 
 now_ms() ->
     erlang:monotonic_time(millisecond).
+
+%%--------------------------------------------------------------------
+%% The window
+%%--------------------------------------------------------------------
+%% `send` or `hold`: a message push, unless it is the trailing one, asks
+%% the host's process; anything else, and everything when push_window is
+%% 0 or the process cannot answer, is sent. The window is the
+%% registration's (account, App Server, node) and the chat's.
+throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
+	 #{kind := message, account := Account, chat := Chat}, Pkt) ->
+    case {window_ms(LServer), get(?TRAILING)} of
+	{0, _} ->
+	    send;
+	{_, true} ->
+	    send;
+	{Ms, undefined} ->
+	    Key = {Account, Chat, jid:tolower(To), Node},
+	    try gen_server:call(proc(LServer), {message, Key, Pkt, Ms})
+	    catch exit:_ -> send
+	    end
+    end;
+throttle(_LServer, _IQ, _Summary, _Pkt) ->
+    send.
+
+%% The user read or wrote the chat: its windows close with nothing sent.
+%% Asked of the process only when it has one open.
+cancel(LServer, Account, Chat) ->
+    Proc = proc(LServer),
+    case catch ets:select_count(Proc, [{{{Account, Chat, '_', '_'}, '_', '_'}, [], [true]}]) of
+	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {read, Account, Chat});
+	_ -> ok
+    end.
+
+proc(Host) ->
+    gen_mod:get_module_proc(Host, ?MODULE).
+
+%% The host's process: an ordered set of {{Account, Chat, PushLJID, Node},
+%% Ref, Held}, Held the latest message held (or none), Ref the timer's,
+%% so that a closed window's timer does not close a newer one.
+init([Host, _Opts]) ->
+    Tab = ets:new(proc(Host), [named_table, protected, ordered_set, {read_concurrency, true}]),
+    {ok, {Host, Tab}}.
+
+handle_call({message, Key, Pkt, Ms}, _From, {_Host, Tab} = State) ->
+    Reply = case ets:lookup(Tab, Key) of
+		[{Key, Ref, _}] ->
+		    ets:insert(Tab, {Key, Ref, Pkt}),
+		    hold;
+		[] ->
+		    case ets:info(Tab, size) < ?MAX_WINDOWS of
+			true ->
+			    Ref = make_ref(),
+			    ets:insert(Tab, {Key, Ref, none}),
+			    erlang:send_after(Ms, self(), {close, Key, Ref});
+			false ->
+			    ok
+		    end,
+		    send
+	    end,
+    {reply, Reply, State};
+handle_call(Request, _From, State) ->
+    ?WARNING_MSG("Unexpected call: ~p", [Request]),
+    {reply, {error, badarg}, State}.
+
+handle_cast({read, Account, Chat}, {_Host, Tab} = State) ->
+    ets:match_delete(Tab, {{Account, Chat, '_', '_'}, '_', '_'}),
+    {noreply, State};
+handle_cast(Msg, State) ->
+    ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
+    {noreply, State}.
+
+handle_info({close, Key, Ref}, {Host, Tab} = State) ->
+    case ets:lookup(Tab, Key) of
+	[{Key, Ref, Held}] ->
+	    ets:delete(Tab, Key),
+	    Held /= none andalso spawn(fun() -> trailing(Host, Key, Held) end);
+	_ ->
+	    ok
+    end,
+    {noreply, State};
+handle_info(Info, State) ->
+    ?WARNING_MSG("Unexpected info: ~p", [Info]),
+    {noreply, State}.
+
+terminate(_Reason, _State) ->
+    ok.
+
+code_change(_OldVsn, State, _Extra) ->
+    {ok, State}.
+
+%% The trailing push, as mod_push sends any: to the registration as it is
+%% stored now (none if it was disabled or dropped meanwhile), through this
+%% hook again -- marked, so it is sent and opens no window, but still
+%% dropped if muted or within the grace period -- and mod_push's own
+%% handling of the answer.
+trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt) ->
+    LUser = user(Account),
+    Mod = gen_mod:db_mod(LServer, mod_push),
+    case Mod:lookup_sessions(LUser, LServer, PushLJID) of
+	{ok, Sessions} ->
+	    put(?TRAILING, true),
+	    mod_push:notify(LUser, LServer, [S || {_, _, N, _} = S <- Sessions, N == Node], Pkt, recv);
+	{error, _} = Err ->
+	    ?WARNING_MSG("No trailing push to ~ts: ~p", [Account, Err])
+    end.
 
 %%--------------------------------------------------------------------
 %% The summary

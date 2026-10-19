@@ -15,6 +15,7 @@ modules:
   mod_push_keepalive: {}
   mod_apush:
     grace_period: 120       # seconds; 0 turns it off
+    push_window: 20         # seconds; 0 turns it off
 ```
 
 ## What a client registers
@@ -56,6 +57,16 @@ seconds after the user wrote or read on one device (a message, a
 `<displayed/>` marker, a XEP-0490 read position), their other devices are
 not woken for messages. A call is never held.
 
+A burst is one push and at most one more: per registration and chat, the
+first message push goes out at once and opens a window of `push_window`
+seconds. The message pushes after it in the window are held; when the
+window closes, if any was, the latest goes out with the count it has then,
+and the window ends. Reading or writing the chat cancels that trailing
+push and the window, and so does the grace period when it applies by the
+time the window closes. Calls and wake-ups are never held and open no
+window. The trailing push is sent as `mod_push` sends any (to the
+registration as stored then; an error answer drops it).
+
 ## What a device is told
 
 A JSON summary sealed to the device's key:
@@ -84,9 +95,10 @@ for a wake-up.
 
 ## Not kept across a cluster
 
-The grace period and the counts are per node, in memory: a push from
-another node does not see the user's activity there, and a restart starts
-the counts over.
+The grace period, the counts and the push windows are per node, in
+memory: a push from another node does not see the user's activity there,
+and a restart starts the counts over and loses an open window's trailing
+push.
 
 ## Tests
 
