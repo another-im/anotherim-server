@@ -91,7 +91,13 @@ Sealed as `1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 tag (16) || ciphertext`; the key is HKDF-SHA256 of the shared secret with
 a zero salt and `apush-v2` as info, and `apush-v2` is the associated data
 too: libtacky's `tackycrypto::box_open apush-v2` opens it. In the clear apushd gets only `apushKind`: `voip` for a call, `wake`
-for a wake-up.
+for a wake-up, and on a message `apushCollapse`, the chat's tag, which
+apushd gives APNs as `apns-collapse-id` so that the chat's notification
+replaces the one before: base64url without padding of the first 16 bytes
+of HMAC-SHA256(the node's secret, account || 0 || chat), the chat as in
+the summary, the secret 32 random bytes made when the node starts the
+module. It names no chat; a restart only means one notification is not
+replaced.
 
 ## Not kept across a cluster
 

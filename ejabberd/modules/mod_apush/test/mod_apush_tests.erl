@@ -112,7 +112,7 @@ summary(IQ, Priv) ->
 rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
-      fun filter/0, fun mentions/0, fun notification/0, fun small_things/0]}.
+      fun filter/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0]}.
 
 bind() ->
     {Pub, _} = keypair(),
@@ -224,18 +224,46 @@ mentions() ->
 notification() ->
     {Pub, Priv} = keypair(),
     Sealed = reg([key_field(Pub)]),
-    Summary = #{v => 2, kind => message, account => ?ANN, name => <<"Bøb"/utf8>>},
+    Summary = #{v => 2, kind => message, account => ?ANN, chat => <<"bob@example.com">>,
+		name => <<"Bøb"/utf8>>},
     N = mod_apush:notification(Sealed, Summary),
     [<<"urn:xmpp:push:summary">>] = mod_apush:values(<<"FORM_TYPE">>, N),
     [Env] = mod_apush:values(<<"apushEncrypted">>, N),
     ?assertMatch(#{<<"kind">> := <<"message">>, <<"name">> := <<"Bøb"/utf8>>}, open(Env, Priv)),
     ?assertEqual([], mod_apush:values(<<"apushKind">>, N)),
-    ?assertEqual([<<"voip">>], mod_apush:values(<<"apushKind">>, mod_apush:notification(Sealed, Summary#{kind => call}))),
+    %% the chat's collapse tag: 16 bytes, base64url, stable for the chat
+    [Tag] = mod_apush:values(<<"apushCollapse">>, N),
+    ?assertEqual(22, byte_size(Tag)),
+    ?assertEqual(16, byte_size(base64:decode(Tag, #{mode => urlsafe, padding => false}))),
+    ?assertEqual([Tag], mod_apush:values(<<"apushCollapse">>, mod_apush:notification(reg([]), Summary))),
+    ?assertEqual(Tag, mod_apush:collapse(?ANN, <<"bob@example.com">>)),
+    Call = mod_apush:notification(Sealed, Summary#{kind => call}),
+    ?assertEqual([<<"voip">>], mod_apush:values(<<"apushKind">>, Call)),
+    ?assertEqual([], mod_apush:values(<<"apushCollapse">>, Call)),
     Clear = mod_apush:notification(reg([]), Summary#{kind => wake}),
     ?assertEqual([], mod_apush:values(<<"apushEncrypted">>, Clear)),
     ?assertEqual([<<"wake">>], mod_apush:values(<<"apushKind">>, Clear)),
+    ?assertEqual([], mod_apush:values(<<"apushCollapse">>, Clear)),
     %% apushd gets none of the registration's apush* fields
     ?assertEqual([<<"pushModule">>], [V || #xdata_field{var = V} <- (mod_apush:public(reg([{<<"pushModule">>, [<<"m">>]}, key_field(Pub)])))#xdata.fields]).
+
+%% The tag differs between chats and accounts and is HMAC-SHA256 under
+%% the node's secret, cut to 16 bytes: nothing of the chat in it.
+collapse() ->
+    Tag = mod_apush:collapse(?ANN, <<"bob@example.com">>),
+    ?assertEqual(Tag, mod_apush:collapse(?ANN, <<"bob@example.com">>)),
+    Others = [mod_apush:collapse(?ANN, <<"carol@example.com">>),
+	      mod_apush:collapse(?ANN, ?ROOM),
+	      mod_apush:collapse(?ANN, ?ROOM_CAROL),
+	      mod_apush:collapse(<<"eve@example.com">>, <<"bob@example.com">>),
+	      %% the 0 between the two: no other split gives the same tag
+	      mod_apush:collapse(<<"ann@example.combob">>, <<"@example.com">>)],
+    ?assertEqual(length(Others) + 1, length(lists:usort([Tag | Others]))),
+    Secret = persistent_term:get({mod_apush, collapse_secret}),
+    ?assertEqual(32, byte_size(Secret)),
+    ?assertEqual(Secret, mod_apush:collapse_secret()),
+    <<Expected:16/binary, _/binary>> = crypto:mac(hmac, sha256, Secret, <<?ANN/binary, 0, "bob@example.com">>),
+    ?assertEqual(Expected, base64:decode(Tag, #{mode => urlsafe, padding => false})).
 
 small_things() ->
     ?assertEqual(#{a => 1}, mod_apush:with(b, <<>>, mod_apush:with(c, undefined, #{a => 1}))),
@@ -396,10 +424,10 @@ names() ->
     ?assertMatch(#{<<"name">> := <<"Zed">>}, summary(Stranger, Priv)),
     [Nameless] = pushes([Phone], msg(<<"yan@example.net/x">>, <<"hi">>)),
     ?assertNot(maps:is_key(<<"name">>, summary(Nameless, Priv))),
-    %% without a key, nothing but the kind
+    %% without a key, nothing but the kind and the chat's collapse tag
     Plain = enable(<<"ann@example.com/old">>, []),
     [Clear] = pushes([Plain], msg(?BOB, <<"hi">>)),
-    ?assertEqual([<<"FORM_TYPE">>], maps:keys(notified(Clear))).
+    ?assertEqual([<<"FORM_TYPE">>, <<"apushCollapse">>], lists:sort(maps:keys(notified(Clear)))).
 
 room_names() ->
     {Pub, Priv} = keypair(),
@@ -430,6 +458,7 @@ calls() ->
     ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<"call-1">>, <<"name">> := <<"Bob">>,
 		   <<"media">> := [<<"audio">>, <<"video">>]}, summary(Call, Priv)),
     ?assertMatch(#{<<"apushKind">> := [<<"voip">>]}, notified(Call)),
+    ?assertNot(maps:is_key(<<"apushCollapse">>, notified(Call))),
     %% a message: the alert and the shared registration, not PushKit
     ?assertEqual(2, length(pushes([Alert, PushKit, Shared], msg(?BOB, <<"hi">>)))).
 
@@ -509,7 +538,8 @@ keepalive() ->
     PushKit = enable(<<"ann@example.com/voip">>, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}]),
     [Wake] = pushes([Alert, PushKit], none),
     ?assertMatch(#{<<"kind">> := <<"wake">>}, summary(Wake, Priv)),
-    ?assertMatch(#{<<"apushKind">> := [<<"wake">>]}, notified(Wake)).
+    ?assertMatch(#{<<"apushKind">> := [<<"wake">>]}, notified(Wake)),
+    ?assertNot(maps:is_key(<<"apushCollapse">>, notified(Wake))).
 
 old_registration() ->
     {_, _, _, _} = enable(?PHONE, []),
@@ -585,7 +615,10 @@ window() ->
 	?assertMatch(#{<<"count">> := 3, <<"chat">> := <<"bob@throttle.example">>},
 		     summary(Trailing, Priv)),
 	?assertEqual(Third#message.id, maps:get(<<"id">>, summary(Trailing, Priv))),
-	?assertEqual([<<"FORM_TYPE">>, <<"apushEncrypted">>], lists:sort(maps:keys(notified(Trailing)))),
+	?assertEqual([<<"FORM_TYPE">>, <<"apushCollapse">>, <<"apushEncrypted">>],
+		     lists:sort(maps:keys(notified(Trailing)))),
+	%% the trailing push replaces the first one's notification
+	?assertEqual(maps:get(<<"apushCollapse">>, notified(First)), maps:get(<<"apushCollapse">>, notified(Trailing))),
 	%% the window ended with it: the next is at once again, and alone
 	[Fourth] = push_now([Phone], t_msg(Bob, <<"4">>)),
 	?assertEqual([4], counts([Fourth], Priv)),

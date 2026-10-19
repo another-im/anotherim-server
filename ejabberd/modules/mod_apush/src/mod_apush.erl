@@ -49,6 +49,21 @@
 %%% put there: apushAccount and apushResource, who registered. Every apush*
 %%% field stays on the server: apushd gets the other fields only.
 %%%
+%%% What apushd gets in the notification's form:
+%%%
+%%%   apushEncrypted  the sealed summary (below); absent without a key
+%%%   apushKind       "voip" for a call, "wake" for a wake-up; absent for
+%%%                   a message
+%%%   apushCollapse   a message's only: the chat's tag, so that the
+%%%                   chat's notification replaces the one before it
+%%%                   (APNs' apns-collapse-id): base64url, no padding, of
+%%%                   the first 16 bytes of HMAC-SHA256(the node's secret,
+%%%                   account || 0 || chat), the chat as in the summary.
+%%%                   The secret is 32 random bytes made when the node
+%%%                   first starts the module (persistent_term), so the tag
+%%%                   names no chat; a restart only means one notification
+%%%                   is not replaced
+%%%
 %%% The sealed summary is JSON, for example
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
 %%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
@@ -81,6 +96,7 @@
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(INFO, <<"apush-v2">>).
+-define(SECRET, {?MODULE, collapse_secret}).
 
 %% The limits on the two lists, per list.
 -define(MAX_ENTRIES, 1000).
@@ -101,6 +117,7 @@
 %%--------------------------------------------------------------------
 start(Host, Opts) ->
     init_tables(Host, Opts),
+    collapse_secret(),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 50},
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
@@ -771,7 +788,8 @@ bump(Account, Chat, MsgKey) ->
 
 %% The notification apushd gets: the summary sealed to the device's key
 %% (nothing without one), and in the clear only the kind it needs to
-%% choose the push type: voip for a call, wake for a wake-up.
+%% choose the push type, voip for a call, wake for a wake-up, and for a
+%% message the chat's collapse tag.
 notification(Reg, #{kind := Kind} = Summary) ->
     Sealed = case field(<<"apushEncryptionPublicKey">>, Reg) of
 		 undefined -> [];
@@ -781,11 +799,29 @@ notification(Reg, #{kind := Kind} = Summary) ->
     Clear = case Kind of
 		call -> [text_field(<<"apushKind">>, <<"voip">>)];
 		wake -> [text_field(<<"apushKind">>, <<"wake">>)];
-		message -> []
+		message -> [text_field(<<"apushCollapse">>,
+				       collapse(maps:get(account, Summary), maps:get(chat, Summary)))]
 	    end,
     #xdata{type = submit,
 	   fields = [#xdata_field{var = <<"FORM_TYPE">>, type = hidden,
 				  values = [<<"urn:xmpp:push:summary">>]} | Sealed ++ Clear]}.
+
+%% The chat's collapse tag: the same for the account's chat as long as the
+%% node runs, and saying nothing of either.
+collapse(Account, Chat) ->
+    <<Tag:16/binary, _/binary>> = crypto:mac(hmac, sha256, collapse_secret(),
+					     <<Account/binary, 0, Chat/binary>>),
+    base64:encode(Tag, #{mode => urlsafe, padding => false}).
+
+collapse_secret() ->
+    case persistent_term:get(?SECRET, undefined) of
+	undefined ->
+	    Secret = crypto:strong_rand_bytes(32),
+	    persistent_term:put(?SECRET, Secret),
+	    Secret;
+	Secret ->
+	    Secret
+    end.
 
 %% The publish-options apushd gets: the registration's, less every apush*
 %% field.
