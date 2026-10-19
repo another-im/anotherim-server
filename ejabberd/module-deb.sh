@@ -39,7 +39,8 @@ mod_apush $VERSION -- another.im push for ejabberd 26.09 (ProcessOne .deb)
 A plugin for the release'"'"'s own mod_push (XEP-0357): it decides what a
 device is woken for (no receipts, markers, chat states or our own messages;
 muted chats and mentions-only rooms held back; a grace period after the user
-read or wrote on another device), seals the summary to the device'"'"'s key,
+read or wrote on another device; a burst in one chat held to one push and
+one more after push_window), seals the summary to the device'"'"'s key,
 and publishes it to the push service the client registered (apushd).
 
 In /opt/ejabberd/conf/ejabberd.yml, under modules: change the stock
@@ -56,6 +57,7 @@ and add mod_apush:
     wake_on_timeout: true
   mod_apush:
     grace_period: 120      # seconds; 0 turns it off
+    push_window: 20        # seconds; 0 turns it off
 
 then: ejabberdctl reload_config   (or restart ejabberd)
 
