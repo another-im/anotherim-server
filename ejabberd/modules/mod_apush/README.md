@@ -51,11 +51,34 @@ session goes pending, its queue is searched for a call first, then a
 message; a queue with neither wakes nothing.
 
 A message is held when its chat is muted, when it comes from a
-mentions-only room and does not mention us (in a body the server can read,
-or a XEP-0372 reference), or during the grace period: for `grace_period`
-seconds after the user wrote or read on one device (a message, a
-`<displayed/>` marker, a XEP-0490 read position), their other devices are
-not woken for messages. A call is never held.
+mentions-only room and does not mention us, or during the grace period:
+for `grace_period` seconds after the user wrote or read on one device (a
+message, a `<displayed/>` marker, a XEP-0490 read position), their other
+devices are not woken for messages. A call is never held.
+
+A room's message mentions us when it has, and we did not send it:
+
+- our nick in a body the server can read, not inside a word (`@ann:`,
+  `hi ann`, not `annabel`) -- in a mentions-only room, the only place the
+  module knows our nick from;
+- a XEP-0372 `<reference type='mention'/>` whose `uri` is `room/our-nick`
+  (a mentions-only room) or the account's bare JID;
+- a XEP-0513 `<mention xmlns='urn:xmpp:mentions:0'/>` with `occupantid`
+  our XEP-0421 occupant id in the room, `jid` the account's JID, or
+  `mentions='urn:xmpp:mentions:0#channel'` (everyone). The occupant id is
+  recomputed as `mod_muc` makes it, from the room's salt (read from the
+  room's process, kept 10 minutes per room), so it matches only in this
+  server's own rooms; a room it cannot reach is no match. A `<mention/>`
+  with `<noping/>` never counts, nor one with `<active/>` (a push is for a
+  user who is not active), nor the groups by role, affiliation, hats,
+  space or server (`#moderators`, `#member`, `#hats`, `#space`,
+  `#server`, ...).
+
+The mentions sit outside the body, so in an OMEMO room only the
+references and `<mention/>`s can match. Our own message (one of our nicks
+as sender, or our occupant id stamped on it by the room) is never a
+mention. A mentions-only room pushes its mentions only; a room on every
+message pushes all of them, the mentions flagged in the summary.
 
 A burst is one push and at most one more: per registration and chat, the
 first message push goes out at once and opens a window of `push_window`
@@ -64,8 +87,12 @@ window closes, if any was, the latest goes out with the count it has then,
 and the window ends. Reading or writing the chat cancels that trailing
 push and the window, and so does the grace period when it applies by the
 time the window closes. Calls and wake-ups are never held and open no
-window. The trailing push is sent as `mod_push` sends any (to the
-registration as stored then; an error answer drops it).
+window, and nor is a room's message that mentions us: it goes out at
+once with its `mention` flag, opening the window or keeping the open one,
+and stands for what was held so far (its count includes them), so the
+trailing push is still the latest message's. The trailing push is sent
+as `mod_push` sends any (to the registration as stored then; an error
+answer drops it).
 
 ## What a device is told
 
@@ -83,6 +110,9 @@ A JSON summary sealed to the device's key:
 - `chat`: a room's private message is its own chat, `room@service/nick`.
 - `count`: messages from that chat the user was told of since they last
   wrote or read there. Kept in memory on each node.
+- `mention`: `true` on a room's message that mentions us (above), in a
+  mentions-only room or one on every message; absent otherwise, never
+  `false`. The apps ring for it where a room's other pushes are silent.
 - a call: `"kind": "call"`, the caller's `chat` and `name`, its `id` and
   `media` (`audio`, `video`).
 - a wake-up: `"kind": "wake"`.
@@ -101,8 +131,8 @@ replaced.
 
 ## Not kept across a cluster
 
-The grace period, the counts and the push windows are per node, in
-memory: a push from another node does not see the user's activity there,
+The grace period, the counts, the push windows and the rooms' salts are
+per node, in memory: a push from another node does not see the user's activity there,
 and a restart starts the counts over and loses an open window's trailing
 push.
 

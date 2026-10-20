@@ -22,7 +22,8 @@
 %%% opens a window of push_window seconds; the message pushes after it in
 %%% the window are held, and when it closes, if any was held, the latest
 %%% goes out with the count it has then (the trailing push), and the window
-%%% ends. Reading or writing the chat (what clears its count) cancels the
+%%% ends. A room's mention of us is never held: it goes out at once, opens
+%%% the window or keeps the open one, and stands for what was held so far. Reading or writing the chat (what clears its count) cancels the
 %%% trailing push and the window; so does the grace period, checked again
 %%% when the window closes. Calls and wake-ups are never held and open no
 %%% window. The windows are a process per host (an ets table it owns, at
@@ -49,6 +50,17 @@
 %%% put there: apushAccount and apushResource, who registered. Every apush*
 %%% field stays on the server: apushd gets the other fields only.
 %%%
+%%% A room's message is a mention of us when it names our nick in a body
+%%% the server can read, carries a XEP-0372 mention reference to room/nick
+%%% or to the account, or a XEP-0513 <mention/> (urn:xmpp:mentions:0) with
+%%% our XEP-0421 occupant id in the room (ejabberd's own rooms only: the id
+%%% is recomputed from the room's salt), our bare JID, or the group
+%%% urn:xmpp:mentions:0#channel (everyone); a <mention/> with <noping/> or
+%%% <active/> never counts (a push is for a user who is not active), nor
+%%% do the role, affiliation, hats, space and server groups. Our own
+%%% message is never a mention. A mentions-only room pushes mentions only;
+%%% a room on every message pushes all, its mentions flagged.
+%%%
 %%% What apushd gets in the notification's form:
 %%%
 %%%   apushEncrypted  the sealed summary (below); absent without a key
@@ -67,7 +79,8 @@
 %%% The sealed summary is JSON, for example
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
 %%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
-%%% sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
+%%% and a room's message that mentions us carries "mention":true (absent
+%%% otherwise); sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 %%% tag (16) || ciphertext, the key HKDF-SHA256 of the shared secret with
 %%% "apush-v2" as info and as associated data.
 -module(mod_apush).
@@ -82,7 +95,9 @@
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 -include("mod_roster.hrl").
--include("pubsub.hrl").
+%% The room's #state{} (its salt); not pubsub.hrl beside it, since both
+%% define the type affiliation() (bookmark_name/3 matches the item's tuple).
+-include("mod_muc_room.hrl").
 
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
@@ -95,6 +110,7 @@
 -define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
+-define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
 -define(INFO, <<"apush-v2">>).
 -define(SECRET, {?MODULE, collapse_secret}).
 
@@ -106,6 +122,7 @@
 %% In-memory tables, per node (ets_cache, so ejabberd owns them).
 -define(GRACE, apush_grace).    % account -> {when (ms), resource}
 -define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
+-define(ROOMS, apush_rooms).    % room -> {its JID as the room encodes it, salt}
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
 -define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
 
@@ -167,6 +184,8 @@ init_tables(Host, Opts) ->
     ets_cache:new(?GRACE, [{max_size, infinity}, {life_time, Grace}, {cache_missed, false}]),
     ets_cache:new(?COUNTS, [{max_size, 100000}, {life_time, timer:hours(24 * 7)},
 			    {cache_missed, false}]),
+    ets_cache:new(?ROOMS, [{max_size, 10000}, {life_time, timer:minutes(10)},
+			   {cache_missed, false}]),
     ok.
 
 grace_ms(Host) ->
@@ -432,10 +451,10 @@ verdict(Account, LServer, Reg, Pkt) ->
 	    {push, #{v => 2, kind => wake, account => Account}};
 	{message, Msg} ->
 	    case filter(Reg, Msg, erlang:system_time(second)) of
-		push ->
+		Push when Push == push; Push == mention ->
 		    case held(Account, field(<<"apushResource">>, Reg), LServer) of
 			true -> {drop, <<"grace period: the user is busy on another device">>};
-			false -> {push, message_summary(Account, LServer, Msg)}
+			false -> {push, message_summary(Account, LServer, Msg, Push == mention)}
 		    end;
 		Why ->
 		    {drop, Why}
@@ -490,27 +509,26 @@ has_content(#message{body = Body, sub_els = Els}) ->
 %%--------------------------------------------------------------------
 %% Muted chats and mentions-only rooms
 %%--------------------------------------------------------------------
-%% `push`, or why not: a message from a chat in apushMuted (with no until,
-%% or one still ahead), or a groupchat message from a room in
-%% apushMentionsOnly that does not mention our nick. A room's private
-%% message is its own chat, never muted with the room. In a message the
-%% server cannot read (OMEMO, OpenPGP) only a mention reference in the
-%% clear counts.
+%% `push`, `mention` (a groupchat message that mentions us: pushed, and
+%% flagged so), or why not: a message from a chat in apushMuted (with no
+%% until, or one still ahead), or a groupchat message from a room in
+%% apushMentionsOnly that does not mention us. A room's private message
+%% is its own chat, never muted with the room. In a message the server
+%% cannot read (OMEMO, OpenPGP) only a mention in the clear counts. A room
+%% on every message has no nick of ours here, so there only the mentions
+%% that name the account or its occupant id are found.
 filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
     Chat = key(From),
     case not is_muc_private(Msg) andalso is_muted(Chat, values(<<"apushMuted">>, Reg), Now) of
 	true ->
 	    <<"the chat is muted">>;
 	false when Type == groupchat ->
-	    case [Nick || V <- values(<<"apushMentionsOnly">>, Reg),
-			  [K, Nick] <- [binary:split(V, <<" ">>)], K == Chat] of
-		[] ->
-		    push;
-		Nicks ->
-		    case mentions(Msg, Chat, Nicks, key(To)) of
-			true -> push;
-			false -> <<"a mentions-only room, and no mention">>
-		    end
+	    Nicks = [Nick || V <- values(<<"apushMentionsOnly">>, Reg),
+			     [K, Nick] <- [binary:split(V, <<" ">>)], K == Chat],
+	    case {mentions(Msg, Chat, Nicks, key(To)), Nicks} of
+		{true, _} -> mention;
+		{false, []} -> push;
+		{false, _} -> <<"a mentions-only room, and no mention">>
 	    end;
 	false ->
 	    push
@@ -535,9 +553,10 @@ is_muc_private(#message{sub_els = Els}) ->
     lists:any(fun(El) -> is_el(El, <<"x">>, ?NS_MUC_USER) end, Els).
 
 %% A mention of us: in a body we can read, one of our nicks not inside a
-%% word ("@ann:", "hi ann", not "annabel"); or a XEP-0372 mention
-%% reference to room/nick or to the account. Our own message coming back
-%% from the room is no mention.
+%% word ("@ann:", "hi ann", not "annabel"); a XEP-0372 mention reference
+%% to room/nick or to the account; or a XEP-0513 <mention/>. Our own
+%% message coming back from the room is no mention: sent by one of our
+%% nicks, or stamped with our occupant id.
 mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} = Msg,
 	 Room, Nicks, Account) ->
     Text = case is_unreadable(Msg) of
@@ -549,7 +568,9 @@ mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} =
 	       fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>],
     not lists:member(Sender, Nicks) andalso
 	(lists:any(fun(Nick) -> text_mentions(Text, Nick) end, Nicks)
-	 orelse lists:any(fun(Uri) -> names_us(Uri, Room, Nicks, Account) end, Uris)).
+	 orelse lists:any(fun(Uri) -> names_us(Uri, Room, Nicks, Account) end, Uris)
+	 orelse lists:any(fun(El) -> explicit_mention(El, Msg, Room, Account) end, Els))
+	andalso not is_own(Msg, Room, Account).
 
 is_unreadable(#message{sub_els = Els}) ->
     lists:any(fun(#xmlel{name = <<"encrypted">>}) -> true;
@@ -576,6 +597,70 @@ names_us(Uri, Room, Nicks, Account) ->
 	[Bare] -> bare_key(Bare) == {ok, Account}
     end.
 
+%% A XEP-0513 <mention/> of us: by our occupant id in the room, by our
+%% bare JID, or the whole room (#channel). One with <noping/> (the sender
+%% asks not to notify) or <active/> (only who is active now, and a push is
+%% for a user who is not) never is; the groups by role, affiliation, hats,
+%% space or server are not followed.
+explicit_mention(#xmlel{children = Children} = El, Msg, Room, Account) ->
+    Attr = fun(Name) -> fxml:get_tag_attr_s(Name, El) end,
+    is_el(El, <<"mention">>, ?NS_MENTIONS)
+	andalso not lists:any(fun is_modifier/1, Children)
+	andalso (Attr(<<"mentions">>) == <<?NS_MENTIONS/binary, "#channel">>
+		 orelse jid_key(Attr(<<"jid">>)) == {ok, Account}
+		 orelse (Attr(<<"occupantid">>) /= <<>>
+			 andalso Attr(<<"occupantid">>) == occupant_id(Room, Msg, Account)));
+explicit_mention(_El, _Msg, _Room, _Account) ->
+    false.
+
+is_modifier(#xmlel{name = Name} = El) when Name == <<"noping">>; Name == <<"active">> ->
+    lists:member(xmlns(El), [<<>>, ?NS_MENTIONS]);
+is_modifier(_) ->
+    false.
+
+%% A JID's bare part as the lists keep it, a full JID too.
+jid_key(J) ->
+    try {ok, key(jid:decode(J))} catch _:_ -> error end.
+
+%% The room stamped our own XEP-0421 occupant id on the message.
+is_own(Msg, Room, Account) ->
+    case xmpp:get_subtag(Msg, #occupant_id{}) of
+	#occupant_id{id = Id} -> Id == occupant_id(Room, Msg, Account);
+	false -> false
+    end.
+
+%% Our XEP-0421 occupant id in Room, as mod_muc_room computes it: the hash
+%% of the room's salt, its JID and our bare JID (the one the room sends
+%% to), the same for an occupant, a pending session and a MucSub
+%% subscriber. `undefined` for a room this server does not run or cannot
+%% reach.
+occupant_id(Room, #message{to = To}, Account) ->
+    Bare = case To of
+	       #jid{} -> jid:encode(jid:remove_resource(To));
+	       _ -> Account
+	   end,
+    case room_salt(Room) of
+	{ok, {RoomJID, Salt}} ->
+	    misc:term_to_base64(crypto:hash(sha256, <<Salt/binary, ":", RoomJID/binary, ":", Bare/binary>>));
+	error ->
+	    undefined
+    end.
+
+%% The room's JID and salt, from the room's process (mod_muc_admin finds
+%% it, waking a hibernated room), kept ten minutes; a room not found is
+%% asked again next time.
+room_salt(Room) ->
+    try ets_cache:lookup(?ROOMS, Room, fun() -> fetch_salt(Room) end)
+    catch _:_ -> error
+    end.
+
+fetch_salt(Room) ->
+    #jid{luser = Name, lserver = Service} = jid:decode(Room),
+    case mod_muc_room:get_state(mod_muc_admin:get_room_pid(Name, Service)) of
+	{ok, #state{jid = RoomJID, salt = Salt}} -> {ok, {jid:encode(RoomJID), Salt}};
+	{error, _} -> error
+    end.
+
 %%--------------------------------------------------------------------
 %% The grace period
 %%--------------------------------------------------------------------
@@ -598,9 +683,13 @@ now_ms() ->
 %% `send` or `hold`: a message push, unless it is the trailing one, asks
 %% the host's process; anything else, and everything when push_window is
 %% 0 or the process cannot answer, is sent. The window is the
-%% registration's (account, App Server, node) and the chat's.
+%% registration's (account, App Server, node) and the chat's. A mention
+%% is never held: it is sent and opens the window, or, in an open one,
+%% keeps it and takes the place of what was held (its push counts that
+%% too), so the trailing push is still the latest message's and the
+%% mention flag rides its own push.
 throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
-	 #{kind := message, account := Account, chat := Chat}, Pkt) ->
+	 #{kind := message, account := Account, chat := Chat} = Summary, Pkt) ->
     case {window_ms(LServer), get(?TRAILING)} of
 	{0, _} ->
 	    send;
@@ -608,7 +697,11 @@ throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = N
 	    send;
 	{Ms, undefined} ->
 	    Key = {Account, Chat, jid:tolower(To), Node},
-	    try gen_server:call(proc(LServer), {message, Key, Pkt, Ms})
+	    What = case Summary of
+		       #{mention := true} -> mention;
+		       _ -> message
+		   end,
+	    try gen_server:call(proc(LServer), {What, Key, Pkt, Ms})
 	    catch exit:_ -> send
 	    end
     end;
@@ -634,8 +727,11 @@ init([Host, _Opts]) ->
     Tab = ets:new(proc(Host), [named_table, protected, ordered_set, {read_concurrency, true}]),
     {ok, {Host, Tab}}.
 
-handle_call({message, Key, Pkt, Ms}, _From, {_Host, Tab} = State) ->
+handle_call({What, Key, Pkt, Ms}, _From, {_Host, Tab} = State) when What == message; What == mention ->
     Reply = case ets:lookup(Tab, Key) of
+		[{Key, Ref, _}] when What == mention ->
+		    ets:insert(Tab, {Key, Ref, none}),
+		    send;
 		[{Key, Ref, _}] ->
 		    ets:insert(Tab, {Key, Ref, Pkt}),
 		    hold;
@@ -700,10 +796,14 @@ trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt) ->
 %%--------------------------------------------------------------------
 %% The summary
 %%--------------------------------------------------------------------
-message_summary(Account, LServer, #message{from = From, type = Type} = Msg) ->
+message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Mention) ->
     Chat = chat(Msg),
-    Base = #{v => 2, kind => message, account => Account, chat => Chat,
-	     count => bump(Account, Chat, message_key(Msg))},
+    Base0 = #{v => 2, kind => message, account => Account, chat => Chat,
+	      count => bump(Account, Chat, message_key(Msg))},
+    Base = case Mention of
+	       true -> Base0#{mention => true};
+	       false -> Base0
+	   end,
     Named = case Type == groupchat orelse is_muc_private(Msg) of
 		true ->
 		    with(nick, From#jid.resource,
@@ -748,10 +848,12 @@ contact_name(Account, LServer, From, Msg) ->
 	    end
     end.
 
-%% The room's name in the user's bookmarks (XEP-0402).
+%% The room's name in the user's bookmarks (XEP-0402). The item is
+%% pubsub.hrl's #pubsub_item{itemid, nodeidx, creation, modification,
+%% payload}, matched as its tuple (see the includes above).
 bookmark_name(Account, LServer, Room) ->
     try mod_pubsub:get_item({user(Account), LServer, <<>>}, ?NS_BOOKMARKS, jid:encode(Room)) of
-	#pubsub_item{payload = [#xmlel{} = Conference | _]} ->
+	{pubsub_item, _ItemId, _NodeIdx, _Creation, _Modification, [#xmlel{} = Conference | _]} ->
 	    fxml:get_tag_attr_s(<<"name">>, Conference);
 	_ ->
 	    undefined

@@ -349,7 +349,11 @@ modules:
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed and seals it.
   ## notify_on all, so that a call (no body) reaches mod_apush too; no body
-  ## and no sender here, since mod_apush writes the whole summary.
+  ## and no sender here, since mod_apush writes the whole summary. A room's
+  ## message that mentions the user (nick, XEP-0372 reference, or XEP-0513
+  ## mention by occupant id, JID or #channel; the occupant id recomputed
+  ## from mod_muc's room salt) is pushed from a mentions-only room, flagged
+  ## "mention" in the summary, and never held by push_window.
   mod_push:
     notify_on: all
     include_body: false

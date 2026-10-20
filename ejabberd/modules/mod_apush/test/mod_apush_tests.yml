@@ -18,6 +18,7 @@ modules:
   mod_push: {}
   mod_apush:
     push_window: 0
+  mod_muc: {}
 host_config:
   nograce.example:
     modules:

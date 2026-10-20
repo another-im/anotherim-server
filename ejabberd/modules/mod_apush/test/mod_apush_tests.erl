@@ -7,6 +7,7 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 -include("mod_roster.hrl").
+-include("mod_muc_room.hrl").
 
 -define(HOST, <<"example.com">>).
 -define(NOGRACE, <<"nograce.example">>).
@@ -51,6 +52,14 @@ propose(From) ->
 	     || M <- [<<"video">>, <<"audio">>, <<"audio">>]])]).
 
 muc_user() -> el(<<"x">>, <<"http://jabber.org/protocol/muc#user">>, [], []).
+
+%% A XEP-0513 mention: Attrs as {Name, Value}, Modifiers the child names.
+mention(Attrs) -> mention(Attrs, []).
+mention(Attrs, Modifiers) ->
+    el(<<"mention">>, <<"urn:xmpp:mentions:0">>, Attrs,
+       [#xmlel{name = M, attrs = [], children = []} || M <- Modifiers]).
+
+channel() -> mention([{<<"mentions">>, <<"urn:xmpp:mentions:0#channel">>}]).
 
 reference(Uri) -> reference(Uri, <<"mention">>).
 reference(Uri, Type) ->
@@ -200,26 +209,50 @@ filter() ->
 mentions() ->
     Reg = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
     F = fun(M) -> mod_apush:filter(Reg, M, ?NOW) end,
-    ?assertEqual(push, F(groupchat(<<"carol">>, <<"hey @ann: look">>, []))),
-    ?assertEqual(push, F(groupchat(<<"carol">>, <<"Ann, hi">>, []))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"hey @ann: look">>, []))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"Ann, hi">>, []))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"annabel is here">>, []))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"nothing for you">>, []))),
     %% our own message coming back from the room
     ?assertNotEqual(push, F(groupchat(<<"Ann">>, <<"Ann was here">>, []))),
     %% references: to room/nick (encoded, with a query), to the account
-    ?assertEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/%41nn?message">>)]))),
-    ?assertEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<?ROOM/binary, "/Ann">>)]))),
-    ?assertEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ANN/binary>>)]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/%41nn?message">>)]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [reference(<<?ROOM/binary, "/Ann">>)]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ANN/binary>>)]))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/Bob">>)]))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:bob@example.com">>)]))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/Ann">>, <<"data">>)]))),
     %% an encrypted message: its fallback body says nothing, a reference does
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"Ann: encrypted">>, [omemo(true)]))),
-    ?assertEqual(push, F(groupchat(<<"carol">>, <<"x">>, [omemo(true), reference(<<?ROOM/binary, "/Ann">>)]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"x">>, [omemo(true), reference(<<?ROOM/binary, "/Ann">>)]))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"Ann">>, [el(<<"openpgp">>, <<"urn:xmpp:openpgp:0">>, [], [])]))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"Ann">>, [el(<<"x">>, <<"jabber:x:encrypted">>, [], [])]))),
-    %% another room is not filtered
-    ?assertEqual(push, F(msg(<<"other@conference.example.com/z">>, ?PHONE, groupchat, <<"x">>, []))).
+    %% XEP-0513: our JID (bare or full), the whole room; not another's,
+    %% not a role's group, not with <noping/> or <active/>
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [mention([{<<"jid">>, ?ANN}])]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [mention([{<<"jid">>, ?LAPTOP}])]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"all">>, [channel()]))),
+    ?assertNotEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [mention([{<<"jid">>, <<"bob@example.com">>}])]))),
+    ?assertNotEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [mention([{<<"jid">>, <<"@@">>}])]))),
+    ?assertNotEqual(mention, F(groupchat(<<"carol">>, <<"mods">>, [mention([{<<"mentions">>, <<"urn:xmpp:mentions:0#moderators">>}])]))),
+    ?assertNotEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [mention([{<<"jid">>, ?ANN}], [<<"noping">>])]))),
+    ?assertNotEqual(mention, F(groupchat(<<"carol">>, <<"here">>, [mention([{<<"mentions">>, <<"urn:xmpp:mentions:0#channel">>}], [<<"active">>])]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"all">>, [mention([{<<"mentions">>, <<"urn:xmpp:mentions:0#channel">>}], [<<"other">>])]))),
+    %% an occupant id, with no room to ask: no match
+    ?assertNotEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [mention([{<<"occupantid">>, <<"abc">>}])]))),
+    ?assertEqual(undefined, mod_apush:occupant_id(?ROOM, #message{}, ?ANN)),
+    %% an OMEMO room: the body says nothing, an explicit mention does
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"Ann">>, [omemo(true), mention([{<<"jid">>, ?ANN}])]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"x">>, [omemo(true), channel()]))),
+    %% our own @all is no mention
+    ?assertNotEqual(mention, F(groupchat(<<"Ann">>, <<"all">>, [channel()]))),
+    %% another room is not filtered, and its mentions are found too
+    ?assertEqual(push, F(msg(<<"other@conference.example.com/z">>, ?PHONE, groupchat, <<"x">>, []))),
+    ?assertEqual(mention, F(msg(<<"other@conference.example.com/z">>, ?PHONE, groupchat, <<"x">>, [channel()]))),
+    ?assertEqual(mention, F(msg(<<"other@conference.example.com/z">>, ?PHONE, groupchat, <<"x">>,
+				[reference(<<"xmpp:", ?ANN/binary>>)]))),
+    %% a chat is never a mention
+    ?assertEqual(push, F(msg(?BOB, ?PHONE, chat, <<"x">>, [channel()]))).
 
 notification() ->
     {Pub, Priv} = keypair(),
@@ -289,6 +322,7 @@ ejabberd_test_() ->
 			       {"a message, named from the roster, counted", fun message_flow/0},
 			       {"names: the roster, the sender's nick, none", fun names/0},
 			       {"a room: its bookmark's name and the nick", fun room_names/0},
+			       {"XEP-0513 mentions by the room's occupant id", fun occupant_mentions/0},
 			       {"calls, and which registrations take them", fun calls/0},
 			       {"the grace period", fun grace/0},
 			       {"no grace period on nograce.example", fun no_grace/0},
@@ -300,6 +334,7 @@ ejabberd_test_() ->
 			       {"no window on example.com", fun no_window/0},
 			       {"a window: the first now, the latest at its end", fun window/0},
 			       {"a window per registration and chat", fun window_per_chat/0},
+			       {"a mention is never held", fun window_mention/0},
 			       {"reading the chat cancels the trailing push", fun window_read/0},
 			       {"the grace period at the window's end", fun window_grace/0},
 			       {"calls are never held", fun window_calls/0},
@@ -317,7 +352,8 @@ stop_ejabberd(Dir) ->
 %% seen: what one test's user wrote must not hold the next test's pushes.
 fresh() ->
     ets_cache:clear(apush_grace),
-    ets_cache:clear(apush_counts).
+    ets_cache:clear(apush_counts),
+    ets_cache:clear(apush_rooms).
 
 %% A session for the full JID, as ejabberd_c2s would open it.
 session(Full) ->
@@ -446,6 +482,64 @@ room_names() ->
     ?assertNot(maps:is_key(<<"name">>, summary(Unknown, Priv))),
     %% bookmarks on a host without pubsub: no name, no crash
     ?assertEqual(undefined, mod_apush:bookmark_name(?ANN, <<"no-such-host.example">>, j(?ROOM))).
+
+%% A room on mod_muc that ann joins: the occupant id the room gave her is
+%% the one mod_apush computes, and a mention by it is flagged in the
+%% summary, pushed from a mentions-only room even when encrypted.
+occupant_mentions() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    Laptop = enable(?LAPTOP, [key_field(Pub), {<<"apushMentionsOnly">>, [<<"talk@conference.example.com Ann">>]}]),
+    Room = <<"talk@conference.example.com">>,
+    ejabberd_router:route(#presence{from = j(?PHONE), to = j(<<Room/binary, "/Ann">>), sub_els = [#muc{}]}),
+    Id = room_occupant_id(<<"talk">>, ?PHONE, 50),
+    ?assertNotEqual(<<>>, Id),
+    ?assertEqual(Id, mod_apush:occupant_id(Room, #message{to = j(?PHONE)}, ?ANN)),
+    ?assertEqual(Id, mod_apush:occupant_id(Room, #message{to = j(?LAPTOP)}, ?ANN)),	% cached, per bare JID
+    In = fun(To, Els) -> msg(<<Room/binary, "/carol">>, To, groupchat, <<"x">>, Els) end,
+    Ours = mention([{<<"occupantid">>, Id}]),
+    Theirs = mention([{<<"occupantid">>, <<"someone-else">>}]),
+    %% a room on every message: pushed either way, the mention flagged
+    [Flagged] = pushes([Phone], In(?PHONE, [Ours])),
+    ?assertMatch(#{<<"mention">> := true, <<"chat">> := Room}, summary(Flagged, Priv)),
+    [Plain] = pushes([Phone], In(?PHONE, [Theirs])),
+    ?assertNot(maps:is_key(<<"mention">>, summary(Plain, Priv))),
+    [Silent] = pushes([Phone], In(?PHONE, [mention([{<<"occupantid">>, Id}], [<<"noping">>])])),
+    ?assertNot(maps:is_key(<<"mention">>, summary(Silent, Priv))),
+    %% our own @all, stamped with our occupant id by the room
+    [Own] = pushes([Phone], msg(<<Room/binary, "/Ann2">>, ?PHONE, groupchat, <<"all">>,
+				[#occupant_id{id = Id}, channel()])),
+    ?assertNot(maps:is_key(<<"mention">>, summary(Own, Priv))),
+    [Other] = pushes([Phone], msg(<<Room/binary, "/carol">>, ?PHONE, groupchat, <<"all">>,
+				  [channel(), #occupant_id{id = <<"carol's">>}])),
+    ?assertMatch(#{<<"mention">> := true}, summary(Other, Priv)),
+    %% the mentions-only room, OMEMO: only the explicit mention counts
+    [Encrypted] = pushes([Laptop], In(?LAPTOP, [omemo(true), Ours])),
+    ?assertMatch(#{<<"mention">> := true}, summary(Encrypted, Priv)),
+    ?assertEqual([], pushes([Laptop], In(?LAPTOP, [omemo(true)]))),
+    ?assertEqual([], pushes([Laptop], In(?LAPTOP, [omemo(true), Theirs]))),
+    %% a chat's push has no mention field
+    [Chat] = pushes([Phone], msg(?BOB, <<"hi">>)),
+    ?assertNot(maps:is_key(<<"mention">>, summary(Chat, Priv))),
+    %% a room this server does not have, or another server's: no id
+    ?assertEqual(undefined, mod_apush:occupant_id(<<"nope@conference.example.com">>, #message{to = j(?PHONE)}, ?ANN)),
+    ?assertEqual(undefined, mod_apush:occupant_id(<<"x@conference.example.net">>, #message{to = j(?PHONE)}, ?ANN)).
+
+%% The occupant id the room itself gave Full, once it has joined.
+room_occupant_id(_Name, _Full, 0) ->
+    error(no_occupant);
+room_occupant_id(Name, Full, Tries) ->
+    case mod_muc_admin:get_room_pid(Name, <<"conference.example.com">>) of
+	Pid when is_pid(Pid) ->
+	    {ok, #state{users = Users}} = mod_muc_room:get_state(Pid),
+	    case maps:find(jid:tolower(j(Full)), Users) of
+		{ok, #user{occupant_id = Id}} -> Id;
+		error -> timer:sleep(20), room_occupant_id(Name, Full, Tries - 1)
+	    end;
+	_ ->
+	    timer:sleep(20),
+	    room_occupant_id(Name, Full, Tries - 1)
+    end.
 
 calls() ->
     {Pub, Priv} = keypair(),
@@ -639,6 +733,37 @@ window_per_chat() ->
 	?assertEqual([], push_now([Phone, Tablet], t_msg(Bob, <<"2">>))),
 	%% one trailing push per registration with something held
 	?assertEqual([2, 2], counts(window_end(), Priv))
+    end).
+
+%% A room's mention goes out at once in an open window, flagged, and
+%% stands for what was held before it; what comes after it is held, and
+%% the trailing push is the latest message's, with no mention.
+window_mention() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?T_PHONE, [key_field(Pub)]),
+    Room = <<"room@conference.throttle.example">>,
+    In = fun(Body, Els) -> msg(<<Room/binary, "/carol">>, ?T_PHONE, groupchat, Body, Els) end,
+    Mention = fun(IQ) -> maps:get(<<"mention">>, summary(IQ, Priv), absent) end,
+    with_apushd(?THROTTLE, fun() ->
+	%% held, then a mention at once that counts it: nothing trails
+	[First] = push_now([Phone], In(<<"1">>, [])),
+	?assertEqual(absent, Mention(First)),
+	?assertEqual([], push_now([Phone], In(<<"2">>, []))),
+	[Flagged] = push_now([Phone], In(<<"3">>, [channel()])),
+	?assertMatch(#{<<"mention">> := true, <<"count">> := 3}, summary(Flagged, Priv)),
+	?assertEqual([], window_end()),
+	%% a mention opens the window as the first push does; another in it
+	%% is sent too; the plain one after them trails, the latest
+	[Opening] = push_now([Phone], In(<<"4">>, [mention([{<<"jid">>, <<"ann@throttle.example">>}])])),
+	?assertEqual(true, Mention(Opening)),
+	[Again] = push_now([Phone], In(<<"5">>, [channel()])),
+	?assertEqual(true, Mention(Again)),
+	Sixth = In(<<"6">>, []),
+	?assertEqual([], push_now([Phone], Sixth)),
+	[Trailing] = window_end(),
+	?assertMatch(#{<<"count">> := 6}, summary(Trailing, Priv)),
+	?assertEqual(Sixth#message.id, maps:get(<<"id">>, summary(Trailing, Priv))),
+	?assertEqual(absent, Mention(Trailing))
     end).
 
 window_read() ->
