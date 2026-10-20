@@ -6,7 +6,8 @@
 # eunit suite, and this packs that stage's output, so the package and the
 # image cannot drift apart.
 #
-# The beam goes beside the release's own modules
+# The beams (mod_apush and its helper mod_apush_muc, which reads a room's
+# salt for the XEP-0421 occupant ids) go beside the release's own modules
 # (/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin), which is on the code path
 # without any configuration; the package depends on exactly ejabberd
 # 26.09-1, since a beam is compiled against one release and its Erlang, and
@@ -32,7 +33,9 @@ mkdir -p "$here/$out"
     -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 pkg=/tmp/pkg
 mkdir -p "$pkg/DEBIAN" "$pkg$RELEASE_DIR" "$pkg/usr/share/doc/ejabberd-mod-apush"
-install -m 0644 /build/out/mod_apush.beam "$pkg$RELEASE_DIR/mod_apush.beam"
+for beam in mod_apush mod_apush_muc; do
+    install -m 0644 "/build/out/$beam.beam" "$pkg$RELEASE_DIR/$beam.beam"
+done
 cat > "$pkg/usr/share/doc/ejabberd-mod-apush/README" <<EOF
 mod_apush $VERSION -- another.im push for ejabberd 26.09 (ProcessOne .deb)
 

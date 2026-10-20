@@ -95,9 +95,7 @@
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 -include("mod_roster.hrl").
-%% The room's #state{} (its salt); not pubsub.hrl beside it, since both
-%% define the type affiliation() (bookmark_name/3 matches the item's tuple).
--include("mod_muc_room.hrl").
+-include("pubsub.hrl").
 
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
@@ -629,11 +627,11 @@ is_own(Msg, Room, Account) ->
 	false -> false
     end.
 
-%% Our XEP-0421 occupant id in Room, as mod_muc_room computes it: the hash
-%% of the room's salt, its JID and our bare JID (the one the room sends
-%% to), the same for an occupant, a pending session and a MucSub
-%% subscriber. `undefined` for a room this server does not run or cannot
-%% reach.
+%% Our XEP-0421 occupant id in Room, as mod_muc_room computes it
+%% (mod_apush_muc): the hash of the room's salt, its JID and our bare JID
+%% (the one the room sends to), the same for an occupant, a pending
+%% session and a MucSub subscriber. `undefined` for a room this server
+%% does not run or cannot reach.
 occupant_id(Room, #message{to = To}, Account) ->
     Bare = case To of
 	       #jid{} -> jid:encode(jid:remove_resource(To));
@@ -641,24 +639,16 @@ occupant_id(Room, #message{to = To}, Account) ->
 	   end,
     case room_salt(Room) of
 	{ok, {RoomJID, Salt}} ->
-	    misc:term_to_base64(crypto:hash(sha256, <<Salt/binary, ":", RoomJID/binary, ":", Bare/binary>>));
+	    mod_apush_muc:occupant_id(RoomJID, Salt, Bare);
 	error ->
 	    undefined
     end.
 
-%% The room's JID and salt, from the room's process (mod_muc_admin finds
-%% it, waking a hibernated room), kept ten minutes; a room not found is
-%% asked again next time.
+%% The room's JID and salt (mod_apush_muc), kept ten minutes; a room not
+%% found is asked again next time.
 room_salt(Room) ->
-    try ets_cache:lookup(?ROOMS, Room, fun() -> fetch_salt(Room) end)
+    try ets_cache:lookup(?ROOMS, Room, fun() -> mod_apush_muc:room_salt(Room) end)
     catch _:_ -> error
-    end.
-
-fetch_salt(Room) ->
-    #jid{luser = Name, lserver = Service} = jid:decode(Room),
-    case mod_muc_room:get_state(mod_muc_admin:get_room_pid(Name, Service)) of
-	{ok, #state{jid = RoomJID, salt = Salt}} -> {ok, {jid:encode(RoomJID), Salt}};
-	{error, _} -> error
     end.
 
 %%--------------------------------------------------------------------
@@ -848,12 +838,10 @@ contact_name(Account, LServer, From, Msg) ->
 	    end
     end.
 
-%% The room's name in the user's bookmarks (XEP-0402). The item is
-%% pubsub.hrl's #pubsub_item{itemid, nodeidx, creation, modification,
-%% payload}, matched as its tuple (see the includes above).
+%% The room's name in the user's bookmarks (XEP-0402).
 bookmark_name(Account, LServer, Room) ->
     try mod_pubsub:get_item({user(Account), LServer, <<>>}, ?NS_BOOKMARKS, jid:encode(Room)) of
-	{pubsub_item, _ItemId, _NodeIdx, _Creation, _Modification, [#xmlel{} = Conference | _]} ->
+	#pubsub_item{payload = [#xmlel{} = Conference | _]} ->
 	    fxml:get_tag_attr_s(<<"name">>, Conference);
 	_ ->
 	    undefined

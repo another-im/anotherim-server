@@ -6,7 +6,8 @@
 #
 #   mod_apush             a plugin for the release's own mod_push (XEP-0357):
 #                         what a device is woken for, sealed to its key,
-#                         published to apushd (ejabberd/modules/mod_apush)
+#                         published to apushd (ejabberd/modules/mod_apush),
+#                         with mod_apush_muc reading a room's salt
 #   mod_s3_upload         HTTP File Upload (XEP-0363) as presigned PUTs into
 #                         an S3 bucket (ejabberd/modules/mod_s3_upload)
 #
@@ -88,6 +89,7 @@ COPY --from=build /build/out/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/
 COPY --chown=ejabberd:ejabberd ejabberd/ejabberd.yml /opt/ejabberd/conf/ejabberd.yml
 RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush_muc.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_s3_upload.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,

@@ -67,7 +67,8 @@ A room's message mentions us when it has, and we did not send it:
   our XEP-0421 occupant id in the room, `jid` the account's JID, or
   `mentions='urn:xmpp:mentions:0#channel'` (everyone). The occupant id is
   recomputed as `mod_muc` makes it, from the room's salt (read from the
-  room's process, kept 10 minutes per room), so it matches only in this
+  room's process by `mod_apush_muc`, a beam shipped beside `mod_apush`'s,
+  and kept 10 minutes per room), so it matches only in this
   server's own rooms; a room it cannot reach is no match. A `<mention/>`
   with `<noping/>` never counts, nor one with `<active/>` (a push is for a
   user who is not active), nor the groups by role, affiliation, hats,

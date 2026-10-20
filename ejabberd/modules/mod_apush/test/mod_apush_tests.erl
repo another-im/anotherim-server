@@ -496,6 +496,9 @@ occupant_mentions() ->
     ?assertNotEqual(<<>>, Id),
     ?assertEqual(Id, mod_apush:occupant_id(Room, #message{to = j(?PHONE)}, ?ANN)),
     ?assertEqual(Id, mod_apush:occupant_id(Room, #message{to = j(?LAPTOP)}, ?ANN)),	% cached, per bare JID
+    {ok, {RoomJID, Salt}} = mod_apush_muc:room_salt(Room),
+    ?assertEqual(Id, mod_apush_muc:occupant_id(RoomJID, Salt, ?ANN)),
+    ?assertEqual(error, mod_apush_muc:room_salt(<<"nope@conference.example.com">>)),
     In = fun(To, Els) -> msg(<<Room/binary, "/carol">>, To, groupchat, <<"x">>, Els) end,
     Ours = mention([{<<"occupantid">>, Id}]),
     Theirs = mention([{<<"occupantid">>, <<"someone-else">>}]),
