@@ -319,7 +319,13 @@ make test-push      # live: a push end to end on the compose deployment
   - apushd's Web Push key and its FCM module's name reach a client through
     its disco (the latter needs an apushd with `urn:another-im:fcm:0`);
   - the envelope apushd receives opens with ann's key to a summary naming
-    Bob as her roster does, for ann, counting one, without the text.
+    Bob as her roster does, for ann, counting one, without the text;
+  - the push window (5 seconds here): three messages at once are one push
+    counting two and one more at the window's end counting four;
+  - a mentions-only room ann is subscribed to (MucSub), her occupant id
+    from its self-presence: bob's plain message there is no push, his
+    XEP-0513 mention of her occupant id is one, its summary saying
+    `"mention": true`.
 
 `tests/xmpp-client.py` is the live tests' client, written with Python's
 standard library only.

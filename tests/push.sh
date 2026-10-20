@@ -13,7 +13,11 @@
 # opened with ann's key and must name Bob, and not hold the text. Then
 # mod_apush's push window, set to 5 seconds for the test: three messages
 # from bob at once are one push at once (counting 2) and one 5 seconds
-# later (counting 4), and nothing after it. Also
+# later (counting 4), and nothing after it. Then a room: ann subscribes to
+# it (MucSub) with her occupant id from its self-presence and puts it on
+# mentions-only; bob's plain message there is no push, his message with a
+# XEP-0513 mention of her occupant id is one, its summary saying mention.
+# Also
 # checked: the component port listens on the loopback only, apushd connects
 # with the deployment's secret, and its Web Push key and FCM module's name
 # reach the clients.
@@ -176,6 +180,33 @@ check "and one more at the window's end, and no other ($((after - now)))" [ "$((
 trailing=$(opened "$(envelopes | tail -1)")
 echo "      the trailing summary: $trailing"
 check "the trailing push counts four" grep -q '"count":4' <<<"$trailing"
+
+# A mentions-only room: a plain message is no push, a XEP-0513 mention of
+# ann's occupant id is one, flagged.
+room=talk@conference.$DOMAIN
+out=$(client room localhost 5223 "ann@$DOMAIN" secret-ann "$room" Ann 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+occupant=$(sed -n 's/^occupant id: //p' <<<"$out")
+check "ann is subscribed to $room, her occupant id known" \
+    bash -c '[ -n "$0" ] && [ "$0" != none ] && grep -qxF subscribed <<<"$1"' "$occupant" "$out"
+client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo "apushEncryptionPublicKey=$pub" "apushMentionsOnly=$room Ann" >/dev/null 2>&1
+before=$(envelopes | wc -l)
+client groupchat localhost 5223 "bob@$DOMAIN" secret-bob "$room" bob "nothing here" >/dev/null
+sleep 3
+check "a plain message in the mentions-only room: no push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(envelopes | wc -l)" = "$before" ]
+client groupchat localhost 5223 "bob@$DOMAIN" secret-bob "$room" bob "look" "$occupant" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+check "a XEP-0513 mention of her occupant id: one push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+mentioned=$(opened "$(envelopes | tail -1)")
+echo "      the mention's summary: $mentioned"
+check "it is the room's, flagged mention" \
+    bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1
 fi

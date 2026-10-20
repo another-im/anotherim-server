@@ -18,7 +18,11 @@ modules:
   mod_push: {}
   mod_apush:
     push_window: 0
-  mod_muc: {}
+  mod_offline: {}
+  mod_muc:
+    default_room_options:
+      persistent: true
+      allow_subscription: true
 host_config:
   nograce.example:
     modules:

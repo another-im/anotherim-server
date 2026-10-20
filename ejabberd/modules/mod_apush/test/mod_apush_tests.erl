@@ -493,12 +493,19 @@ occupant_mentions() ->
     Room = <<"talk@conference.example.com">>,
     ejabberd_router:route(#presence{from = j(?PHONE), to = j(<<Room/binary, "/Ann">>), sub_els = [#muc{}]}),
     Id = room_occupant_id(<<"talk">>, ?PHONE, 50),
+    %% unlocked as an instant room, so that others may join
+    ejabberd_router:route(#iq{type = set, id = <<"instant">>, from = j(?PHONE), to = j(Room),
+			      sub_els = [#muc_owner{config = #xdata{type = submit}}]}),
     ?assertNotEqual(<<>>, Id),
     ?assertEqual(Id, mod_apush:occupant_id(Room, #message{to = j(?PHONE)}, ?ANN)),
     ?assertEqual(Id, mod_apush:occupant_id(Room, #message{to = j(?LAPTOP)}, ?ANN)),	% cached, per bare JID
     {ok, {RoomJID, Salt}} = mod_apush_muc:room_salt(Room),
     ?assertEqual(Id, mod_apush_muc:occupant_id(RoomJID, Salt, ?ANN)),
     ?assertEqual(error, mod_apush_muc:room_salt(<<"nope@conference.example.com">>)),
+    %% inside the room's process: the salt stored with the room
+    Pid = mod_muc_admin:get_room_pid(<<"talk">>, <<"conference.example.com">>),
+    ?assertEqual({ok, {RoomJID, Salt}}, in_room(Pid, fun() -> mod_apush_muc:room_salt(Room) end)),
+    ?assertEqual(error, in_room(Pid, fun() -> mod_apush_muc:stored_salt(<<"nope">>, <<"conference.example.com">>) end)),
     In = fun(To, Els) -> msg(<<Room/binary, "/carol">>, To, groupchat, <<"x">>, Els) end,
     Ours = mention([{<<"occupantid">>, Id}]),
     Theirs = mention([{<<"occupantid">>, <<"someone-else">>}]),
@@ -524,9 +531,40 @@ occupant_mentions() ->
     %% a chat's push has no mention field
     [Chat] = pushes([Phone], msg(?BOB, <<"hi">>)),
     ?assertNot(maps:is_key(<<"mention">>, summary(Chat, Priv))),
+    %% dan, a MucSub subscriber gone offline on mentions-only: the room
+    %% decides his push in its own process, from the stored salt
+    Dan = <<"dan@example.com/phone">>,
+    ok = ejabberd_auth:try_register(<<"dan">>, ?HOST, <<"secret">>),	% else what is sent to him bounces
+    DanReg = enable(Dan, [key_field(Pub), {<<"apushMentionsOnly">>, [<<Room/binary, " Dan">>]}]),
+    {ok, _} = mod_muc_room:subscribe(Pid, j(Dan), <<"Dan">>, [<<"urn:xmpp:mucsub:nodes:messages">>]),
+    ok = ejabberd_sm:close_session(ejabberd_sm:get_session_sid(<<"dan">>, ?HOST, <<"phone">>), <<"dan">>, ?HOST, <<"phone">>),
+    session(?BOB),	% else the room's presence to bob bounces, and he is out
+    ejabberd_router:route(#presence{from = j(?BOB), to = j(<<Room/binary, "/bob">>), sub_els = [#muc{}]}),
+    DanId = mod_apush_muc:occupant_id(RoomJID, Salt, <<"dan@example.com">>),
+    ets_cache:clear(apush_rooms),	% the salt is looked up in the room's process
+    ok = ejabberd_router:register_route(?PUSH, ?HOST),
+    ToRoom = fun(Els) -> ejabberd_router:route(#message{type = groupchat, id = <<"r", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
+							 from = j(?BOB), to = j(Room), body = [#text{data = <<"x">>}], sub_els = Els}),
+			  collect() end,
+    First = ToRoom([]),
+    ?assertEqual([], [IQ || IQ <- First, is_for(IQ, DanReg)]),
+    [ForDan] = [IQ || IQ <- ToRoom([mention([{<<"occupantid">>, DanId}])]), is_for(IQ, DanReg)],
+    ejabberd_router:unregister_route(?PUSH),
+    ?assertMatch(#{<<"mention">> := true, <<"chat">> := Room, <<"account">> := <<"dan@example.com">>}, summary(ForDan, Priv)),
     %% a room this server does not have, or another server's: no id
     ?assertEqual(undefined, mod_apush:occupant_id(<<"nope@conference.example.com">>, #message{to = j(?PHONE)}, ?ANN)),
     ?assertEqual(undefined, mod_apush:occupant_id(<<"x@conference.example.net">>, #message{to = j(?PHONE)}, ?ANN)).
+
+%% Runs F in the room's process (as a hook run there does) and returns
+%% what it gave.
+in_room(Pid, F) ->
+    Self = self(),
+    sys:replace_state(Pid, fun(S) -> Self ! {in_room, F()}, S end),
+    receive {in_room, R} -> R after 5000 -> error(in_room) end.
+
+%% Whether a push went to the registration Reg (its node).
+is_for(#iq{sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, {_, _, Node, _}) -> true;
+is_for(_, _) -> false.
 
 %% The occupant id the room itself gave Full, once it has joined.
 room_occupant_id(_Name, _Full, 0) ->

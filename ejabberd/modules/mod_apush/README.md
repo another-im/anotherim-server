@@ -69,7 +69,10 @@ A room's message mentions us when it has, and we did not send it:
   recomputed as `mod_muc` makes it, from the room's salt (read from the
   room's process by `mod_apush_muc`, a beam shipped beside `mod_apush`'s,
   and kept 10 minutes per room), so it matches only in this
-  server's own rooms; a room it cannot reach is no match. A `<mention/>`
+  server's own rooms; a room it cannot reach is no match. A push for an
+  offline MucSub subscriber is decided in the room's own process, which
+  cannot ask itself: there the salt is the one stored with the room, so
+  in a temporary room such a subscriber's occupant id does not match. A `<mention/>`
   with `<noping/>` never counts, nor one with `<active/>` (a push is for a
   user who is not active), nor the groups by role, affiliation, hats,
   space or server (`#moderators`, `#member`, `#hats`, `#space`,

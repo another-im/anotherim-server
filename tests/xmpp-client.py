@@ -27,6 +27,16 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       PUSHJID's disco#info carries a VAPID key, then `fcm module: NAME` (or
       `none`): the module its urn:another-im:fcm:0 form names.
 
+  xmpp-client.py room HOST PORT JID PASSWORD ROOM NICK
+      log in, join ROOM as NICK (creating it as an instant room if it is
+      new), subscribe to its messages (ejabberd's MucSub), and close
+      the stream. Prints `occupant id: ID`, the XEP-0421 id the room's
+      self-presence carries, then `subscribed`.
+
+  xmpp-client.py groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
+      log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
+      OCCUPANTID when given, wait a second and close. Prints `sent`.
+
   xmpp-client.py component HOST PORT NAME SECRET
       connect as the XEP-0114 component NAME (plain TCP) and print
       `handshake: ok` or `handshake: refused`, then one `privilege <access>:
@@ -258,6 +268,53 @@ def send(host, port, jid, password, to, *bodies):
     print("sent", flush=True)
 
 
+NS_MUC = "http://jabber.org/protocol/muc"
+
+
+def join(s, room, nick):
+    """Joins ROOM as NICK; returns the self-presence."""
+    s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room + "/" + nick), NS_MUC))
+    while True:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no self-presence from %s" % room)
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room + "/" + nick:
+            if el.get("type") == "error":
+                raise RuntimeError("join: %s" % ET.tostring(el).decode())
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                return el
+
+
+def room(host, port, jid, password, room_jid, nick):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    self_presence = join(s, room_jid, nick)
+    if any(st.get("code") == "201" for st in self_presence.iter("{%s#user}status" % NS_MUC)):
+        made = ask(s, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
+                   "instant", "set", room_jid)
+        if outcome(made) != "result":
+            raise RuntimeError("instant room: %s" % outcome(made))
+    ids = [o.get("id") for o in self_presence.iter("{urn:xmpp:occupant-id:0}occupant-id")]
+    print("occupant id: %s" % (ids[0] if ids else "none"), flush=True)
+    sub = ask(s, "<subscribe xmlns='urn:xmpp:mucsub:0' nick=%s><event node='urn:xmpp:mucsub:nodes:messages'/>"
+              "</subscribe>" % quoteattr(nick), "sub", "set", room_jid)
+    if outcome(sub) != "result":
+        raise RuntimeError("subscribe: %s" % outcome(sub))
+    print("subscribed", flush=True)
+    s.close()
+
+
+def groupchat(host, port, jid, password, room_jid, nick, body, occupant_id=None):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    join(s, room_jid, nick)
+    mention = ("<mention xmlns='urn:xmpp:mentions:0' occupantid=%s/>" % quoteattr(occupant_id)
+               if occupant_id else "")
+    s.write("<message to=%s type='groupchat' id=%s><body>%s</body>%s</message>"
+            % (quoteattr(room_jid), quoteattr("g%d" % time.time_ns()), escape(body), mention))
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
 def push(host, port, jid, password, contact, name, push_jid, node, *fields):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     roster = ask(s, "<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>"
@@ -352,6 +409,10 @@ if __name__ == "__main__":
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
+    elif cmd == "room" and len(args) == 6:
+        room(args[0], int(args[1]), *args[2:])
+    elif cmd == "groupchat" and len(args) in (7, 8):
+        groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) == 4:
         component(args[0], int(args[1]), *args[2:])
     elif cmd == "push" and len(args) >= 8:
