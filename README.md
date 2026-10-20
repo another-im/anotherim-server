@@ -185,8 +185,27 @@ name, and no other component, may ask `upload.<domain>` for a slot: the
 stickers users get from Telegram go there (see "Uploads"). Users of
 other servers cannot use it, so the name needs no DNS record.
 
+Voice calls go through the gateway too: a Telegram contact rings the
+user's devices over Jingle, and the user calls Telegram users from their
+contact. The gateway's engine is one end of the media towards the devices
+(ICE over UDP, DTLS-SRTP), so the host opens what it listens on:
+
+| what | default | set at `make env` with |
+|---|---|---|
+| UDP ports, published one to one on ejabberd's service (the gateway shares its network namespace) | `50000-50099` | `TACKYGRAM_CALL_PORTS=min-max` |
+| the public address put in the gateway's candidates | `IP`, as for TURN | `TACKYGRAM_CALL_IP=` (comma-separated), at every `make env` |
+| the STUN server it asks for its reflexive address | `stun:<domain>:3478`, ejabberd's own listener | `TACKYGRAM_CALL_STUN=` (a URL, or empty for none) |
+
+Open that UDP range in the firewall to wherever the users' clients are,
+beside 3478 and the TURN relay's 49160-49199, which serve the clients
+that cannot reach it directly. A call takes a port or two, so the range
+bounds the calls at once. The Telegram side of a call goes out to
+Telegram over UDP and needs nothing opened. The range and the STUN server
+are kept from one `make env` to the next; `compose.env` gets the range for
+the ports.
+
 `state/<domain>/tackygram/` holds `env` (the gateway's domain, the
-component secret and the API credentials, 0600) and `key`, the master key
+component secret, the API credentials and the calls' settings, 0600) and `key`, the master key
 the users' Telegram sessions are sealed under, made by the first `make env`
 with `TACKYGRAM=1` and handed to the container's user (0400). The sessions
 are in the compose volume `tackygram`, which opens nothing without the key:

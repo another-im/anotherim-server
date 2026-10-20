@@ -8,7 +8,8 @@
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-certbot | test-push    live tests of the image (tests/)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=certbot CERTBOT_EMAIL=you@example.org]
-#            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [FCM_KEY=firebase-key.json]
+#            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=... TACKYGRAM_CALL_PORTS=... TACKYGRAM_CALL_IP=...
+#             TACKYGRAM_CALL_STUN=...] [FCM_KEY=firebase-key.json]
 #                                      state/<domain>/: settings.env, secrets.env (once), compose.env, apushd/,
 #                                      tackygram/ with TACKYGRAM=1
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7]
@@ -24,7 +25,9 @@
 # APNS_TEAM_ID and IOS_BUNDLE, and for push on Android over FCM FCM_KEY, the
 # Firebase service account's key, copied once and kept (push/settings.sh).
 # TACKYGRAM=1 adds the Telegram gateway as telegram.<domain>, with TG_API_ID and
-# TG_API_HASH from https://my.telegram.org (tackygram/settings.sh).
+# TG_API_HASH from https://my.telegram.org, and the calls' UDP ports, public
+# address and STUN server, TACKYGRAM_CALL_PORTS (50000-50099), _IP (IP) and
+# _STUN (ejabberd's own), the range and STUN kept (tackygram/settings.sh).
 .PHONY: image publish module-deb test test-login test-certbot test-push env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
@@ -97,7 +100,8 @@ env:
 	    DOMAIN=$(DOMAIN) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) $(if $(TACKYGRAM),TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE)) \
 	    CERTBOT_EMAIL=$(CERTBOT_EMAIL) $(if $(ACME_SERVER),ACME_SERVER=$(ACME_SERVER)) > $(STATE)/compose.env
 	FCM_KEY='$(FCM_KEY)' push/settings.sh $(STATE) $(DOMAIN)
-	$(if $(TACKYGRAM),ENGINE=$(ENGINE) IMAGE=$(IMAGE) tackygram/settings.sh $(STATE) $(DOMAIN))
+	$(if $(TACKYGRAM),ENGINE=$(ENGINE) IMAGE=$(IMAGE) IP=$(IP) tackygram/settings.sh $(STATE) $(DOMAIN))
+	$(if $(TACKYGRAM),grep '^TACKYGRAM_CALL_PORTS=' $(STATE)/tackygram/env >> $(STATE)/compose.env)
 	@grep -q '^EJABBERD_MACRO_S3_SECRET=.' $(STATE)/secrets.env || \
 	    echo "make env: no uploads until $(STATE)/secrets.env has EJABBERD_MACRO_S3_ACCESS_KEY= and EJABBERD_MACRO_S3_SECRET= (the store's key)"
 

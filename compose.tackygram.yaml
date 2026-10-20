@@ -9,13 +9,24 @@
 # Telegram sessions are in the volume `tackygram`, sealed under that key,
 # so a copy of the volume alone opens nothing. Lose the key and every user
 # links their account again.
+#
+# Calls: the engine is one end of the media towards the users' devices
+# (ICE-UDP, DTLS-SRTP), on the UDP range TACKYGRAM_CALL_PORTS, which is
+# published one to one on ejabberd, whose network namespace the gateway
+# shares, and announced at TACKYGRAM_CALL_IP (and through
+# TACKYGRAM_CALL_STUN's server); make env writes the range into compose.env
+# too, and the three into the gateway's env. Telegram's side goes out only.
 services:
+  ejabberd:
+    ports:
+      - "${TACKYGRAM_CALL_PORTS:?}:${TACKYGRAM_CALL_PORTS:?}/udp" # the gateway's calls
   tackygram:
     image: ${TACKYGRAM_IMAGE:?}
     network_mode: service:ejabberd
     depends_on: [ejabberd]
     env_file:
-      # TACKYGRAM_DOMAIN, COMPONENT_SECRET, TG_API_ID, TG_API_HASH
+      # TACKYGRAM_DOMAIN, COMPONENT_SECRET, TG_API_ID, TG_API_HASH,
+      # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN
       - state/${DOMAIN:?}/tackygram/env
     environment:
       CREDENTIALS_DIRECTORY: /run/credentials
