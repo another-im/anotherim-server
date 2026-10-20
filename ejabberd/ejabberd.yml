@@ -227,6 +227,11 @@ access_rules:
     allow: loopback
   telegram_gateway:
     allow: telegram_gateway
+  ## XEP-0363 slots: the local users, and the Telegram gateway's JIDs
+  ## (<id>@telegram.<domain>), which put the stickers they send there
+  upload:
+    - allow: local
+    - allow: telegram_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list.
   register:
@@ -375,8 +380,10 @@ modules:
   ## XEP-0363 on upload.<domain> (ejabberd/modules/mod_s3_upload): a slot
   ## is a PUT URL presigned for exactly the size asked and the GET URL; the
   ## bucket's store checks both, no byte passes through ejabberd. Its key
-  ## is the two macros added by hand, given by whoever runs the store.
+  ## is the two macros added by hand, given by whoever runs the store. The
+  ## access rule upload lets the Telegram gateway ask too.
   mod_s3_upload:
+    access: upload
     bucket_url: UPLOAD_URL
     access_key_id: S3_ACCESS_KEY
     access_key_secret: S3_SECRET

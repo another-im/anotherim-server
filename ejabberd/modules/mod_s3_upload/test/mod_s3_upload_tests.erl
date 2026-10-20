@@ -116,6 +116,7 @@ ejabberd_test_() ->
 			       {"a slot", fun slot/0},
 			       {"too large", fun too_large/0},
 			       {"not a local user", fun forbidden/0},
+			       {"the Telegram gateway's JIDs", fun gateway/0},
 			       {"what is not a slot request", fun other_requests/0},
 			       {"reload moves the service", fun reload/0}]]
      end}.
@@ -184,6 +185,29 @@ forbidden() ->
     after 2000 -> error(timeout)
     end,
     ejabberd_router:unregister_route(Eve).
+
+%% The access rule ejabberd.yml gives the module lets the Telegram gateway
+%% (the component telegram.<domain>) ask for a slot as one of its peers,
+%% and no other component.
+gateway() ->
+    Request = #upload_request_0{filename = <<"sticker.webp">>, size = 999,
+				'content-type' = <<"image/webp">>, xmlns = ?NS_HTTP_UPLOAD_0},
+    Ask = fun(Domain, Id) ->
+		  ok = ejabberd_router:register_route(Domain, ?HOST),
+		  From = jid:make(<<"1001">>, Domain, <<>>),
+		  ejabberd_router:route(#iq{type = get, id = Id, from = From, to = j(?SERVICE),
+					    sub_els = [Request]}),
+		  receive {route, #iq{id = Id} = IQ} ->
+			  ejabberd_router:unregister_route(Domain),
+			  IQ
+		  after 2000 -> error(timeout)
+		  end
+	  end,
+    #iq{type = result} = Slot = xmpp:decode_els(Ask(<<"telegram.example.com">>, <<"g1">>)),
+    #iq{sub_els = [#upload_slot_0{get = Get}]} = Slot,
+    ?assertMatch(<<"http://127.0.0.1:9000/upload/", _:32/binary, "/sticker.webp">>, Get),
+    ?assertMatch(#stanza_error{reason = 'forbidden'},
+		 xmpp:get_error(Ask(<<"irc.example.com">>, <<"g2">>))).
 
 other_requests() ->
     Err = fun(#iq{type = error} = IQ) -> (xmpp:get_error(IQ))#stanza_error.reason end,

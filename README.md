@@ -180,7 +180,9 @@ as the component `telegram.<domain>`, and users of the domain link their
 Telegram account through its ad-hoc commands (by QR code or phone number).
 ejabberd gives that name, and no other, the XEP-0356 privileges it needs:
 the linked contacts go into the user's roster with their presence, and what
-the user writes from Telegram's own apps comes back as carbons. Users of
+the user writes from Telegram's own apps comes back as carbons. The same
+name, and no other component, may ask `upload.<domain>` for a slot: the
+stickers users get from Telegram go there (see "Uploads"). Users of
 other servers cannot use it, so the name needs no DNS record.
 
 `state/<domain>/tackygram/` holds `env` (the gateway's domain, the
@@ -258,7 +260,10 @@ A client asks `upload.<domain>` for a slot and gets two URLs:
 
 The file never passes through ejabberd. Its key is 128 random bits followed
 by the file's name; nothing in it names the uploader. The limit is 100 MiB,
-for local users.
+for local users and for the Telegram gateway, which puts there the stickers
+its users get, asking as the peer's JID (`<id>@telegram.<domain>`): the
+access rule `upload` in ejabberd.yml grants the ACL `telegram_gateway`
+beside `local`.
 
 The store is any S3 service with a bucket at `UPLOAD_URL`, reached over
 HTTPS with the `Host` header passed through unchanged, since it is signed.
@@ -289,7 +294,8 @@ make test-push      # live: a push end to end on the compose deployment
   - `mod_apush_tests` checks the rules, then every path on a running
     ejabberd.
   - `mod_s3_upload_tests` checks the signature against AWS's published
-    example, keys and names, then disco, slots, limits and access.
+    example, keys and names, then disco, slots, limits and access (the
+    Telegram gateway's JIDs get a slot, another component's do not).
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password
