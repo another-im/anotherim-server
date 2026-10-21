@@ -6,8 +6,8 @@
 #   make image                         the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-certbot | test-push    live tests of the image (tests/)
-#   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=certbot CERTBOT_EMAIL=you@example.org]
+#   make test-login | test-acme | test-push    live tests of the image (tests/)
+#   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=... TACKYGRAM_CALL_PORTS=... TACKYGRAM_CALL_IP=...
 #             TACKYGRAM_CALL_STUN=...] [FCM_KEY=firebase-key.json]
 #                                      state/<domain>/: settings.env, secrets.env (once), compose.env, apushd/,
@@ -15,20 +15,21 @@
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7]
 #                                      state/<domain>/dns.zone: the records the domain needs
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
-#   make up | down | logs | status DOMAIN=...
+#   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #
 # IP is the server's public IPv4 address: the TURN relay's, and the zone's.
 # Besides DOMAIN and IP: POW_DIFFICULTY (hex digits of the registration
 # hashcash), REGISTRATION_TIMEOUT (seconds per IP, or infinity), UPLOAD_URL
 # (the upload bucket, path style), CERTS (files, the default: PEM files you
-# put in state/<domain>/certs; or certbot), for push on iOS APNS_KEY_ID,
+# put in state/<domain>/certs; or acme: Let's Encrypt by ejabberd itself, its
+# directory ACME_URL), for push on iOS APNS_KEY_ID,
 # APNS_TEAM_ID and IOS_BUNDLE, and for push on Android over FCM FCM_KEY, the
 # Firebase service account's key, copied once and kept (push/settings.sh).
 # TACKYGRAM=1 adds the Telegram gateway as telegram.<domain>, with TG_API_ID and
 # TG_API_HASH from https://my.telegram.org, and the calls' UDP ports, public
 # address and STUN server, TACKYGRAM_CALL_PORTS (50000-50099), _IP (IP) and
 # _STUN (ejabberd's own), the range and STUN kept (tackygram/settings.sh).
-.PHONY: image publish module-deb test test-login test-certbot test-push env dns certs-selfsigned up down logs status
+.PHONY: image publish module-deb test test-login test-acme test-push env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -40,6 +41,7 @@ POW_DIFFICULTY       ?= 6
 REGISTRATION_TIMEOUT ?= 600
 UPLOAD_URL           ?= https://upload.$(DOMAIN)/files/
 CERTS                ?= files
+ACME_URL             ?= https://acme-v02.api.letsencrypt.org/directory
 TACKYGRAM            ?=
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
@@ -68,9 +70,9 @@ module-deb:
 test-login: image
 	ENGINE=$(ENGINE) tests/login.sh $(IMAGE)
 
-# The compose deployment with certbot, against a test ACME server (Pebble).
-test-certbot: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/certbot.sh
+# The compose deployment with CERTS=acme, against a test ACME server (step-ca).
+test-acme: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/acme.sh
 
 # A push end to end on the compose deployment: mod_apush, apushd, real clients.
 test-push: image
@@ -84,21 +86,21 @@ test-push: image
 env:
 	$(need_domain)
 	$(need_ip)
-	$(if $(filter files certbot,$(CERTS)),,$(error CERTS is files or certbot))
+	$(if $(filter files acme,$(CERTS)),,$(error CERTS is files or acme))
 	mkdir -p $(STATE)/certs
 	printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
 	    EJABBERD_MACRO_XMPP_DOMAIN=$(DOMAIN) EJABBERD_MACRO_TURN_IP=$(IP) \
 	    EJABBERD_MACRO_POW_DIFFICULTY=$(POW_DIFFICULTY) \
 	    EJABBERD_MACRO_REGISTRATION_TIMEOUT=$(REGISTRATION_TIMEOUT) \
-	    EJABBERD_MACRO_UPLOAD_URL=$(UPLOAD_URL) > $(STATE)/settings.env
+	    EJABBERD_MACRO_UPLOAD_URL=$(UPLOAD_URL) EJABBERD_MACRO_ACME_URL=$(ACME_URL) > $(STATE)/settings.env
 	test -f $(STATE)/secrets.env || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do \
 	    echo "EJABBERD_MACRO_$$m=$$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)"; \
 	    done > $(STATE)/secrets.env)
 	printf '%s\n' '# make env: compose'"'"'s variables for this deployment (rewritten by every make env)' \
 	    COMPOSE_PROJECT_NAME=anotherim-$(subst .,-,$(DOMAIN)) \
-	    COMPOSE_FILE=compose.yaml$(if $(filter certbot,$(CERTS)),:compose.certbot.yaml)$(if $(TACKYGRAM),:compose.tackygram.yaml) \
-	    DOMAIN=$(DOMAIN) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) $(if $(TACKYGRAM),TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE)) \
-	    CERTBOT_EMAIL=$(CERTBOT_EMAIL) $(if $(ACME_SERVER),ACME_SERVER=$(ACME_SERVER)) > $(STATE)/compose.env
+	    COMPOSE_FILE=compose.yaml$(if $(filter acme,$(CERTS)),:compose.acme.yaml)$(if $(TACKYGRAM),:compose.tackygram.yaml) \
+	    DOMAIN=$(DOMAIN) CERTS=$(CERTS) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) \
+	    $(if $(TACKYGRAM),TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE)) > $(STATE)/compose.env
 	FCM_KEY='$(FCM_KEY)' push/settings.sh $(STATE) $(DOMAIN)
 	$(if $(TACKYGRAM),ENGINE=$(ENGINE) IMAGE=$(IMAGE) IP=$(IP) tackygram/settings.sh $(STATE) $(DOMAIN))
 	$(if $(TACKYGRAM),grep '^TACKYGRAM_CALL_PORTS=' $(STATE)/tackygram/env >> $(STATE)/compose.env)
@@ -137,10 +139,20 @@ certs-selfsigned:
 	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
 	chmod 0644 $(STATE)/certs/server.pem
 
+# With CERTS=acme, once ejabberd has started: the certificate for the domain
+# and conference.<domain>, asked for when ejabberd holds none (a fresh
+# database volume); it is kept there and ejabberd renews it.
 up:
 	$(need_domain)
 	$(need_env)
 	$(compose) up -d
+	@if grep -qx CERTS=acme $(STATE)/compose.env; then \
+	    $(compose) exec -T ejabberd ejabberdctl started && \
+	    if $(compose) exec -T ejabberd ejabberdctl list_certificates | grep -q .; then :; else \
+	        echo "make up: asking Let's Encrypt for $(DOMAIN) and conference.$(DOMAIN)"; \
+	        $(compose) exec -T ejabberd ejabberdctl request_certificate $(DOMAIN),conference.$(DOMAIN); \
+	    fi; \
+	fi
 
 down:
 	$(need_domain)

@@ -1,15 +1,34 @@
-# tests/certbot.sh's additions to the deployment: nothing published on the
-# host (the test does not take this machine's ports), and Pebble, the ACME
-# test server, in ejabberd's network namespace, passing every challenge.
+# tests/acme.sh's additions to the deployment: nothing published on the
+# host (the test does not take this machine's ports), and a test ACME
+# server in ejabberd's network namespace: smallstep's step-ca, initialised
+# by the test in the volume STEP_VOLUME with an ACME provisioner that issues
+# for a week and a minute, so ejabberd renews a minute after each
+# certificate, and challtestsrv as its DNS, answering 127.0.0.1 for every
+# name, so its HTTP-01 requests reach ejabberd's ACME listener on 8080.
+# ejabberd trusts step-ca's HTTPS by its root alone, mounted as the
+# system's CA bundle. (Pebble refuses ejabberd's ACME client, which sends
+# no User-Agent, and the client refuses Pebble's media types and terms.)
 services:
   ejabberd:
     ports: !reset []
-  pebble:
-    image: ghcr.io/letsencrypt/pebble@sha256:5080492187bea12909c053d7a2b90a9e95104ef1c82381828e7823db71ce7e54
+    volumes:
+      - ${STEP_ROOT:?}:/etc/ssl/certs/ca-certificates.crt:ro,z
+  challtestsrv:
+    image: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
     network_mode: service:ejabberd
     depends_on: [ejabberd]
-    environment:
-      PEBBLE_VA_ALWAYS_VALID: "1"
-      PEBBLE_WFE_NONCEREJECT: "0"
-  certbot:
-    depends_on: [ejabberd, pebble]
+    command: ["-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "", "-dnsserver", ":8053"]
+  step-ca:
+    image: docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+    network_mode: service:ejabberd
+    depends_on: [ejabberd, challtestsrv]
+    command: ["step-ca", "--password-file", "/home/step/secrets/password",
+              "--insecure", "--acme-http-port", "8080", "--resolver", "127.0.0.1:8053",
+              "/home/step/config/ca.json"]
+    volumes:
+      - step:/home/step
+
+volumes:
+  step:
+    external: true
+    name: ${STEP_VOLUME:?}

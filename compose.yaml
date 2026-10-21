@@ -4,8 +4,9 @@
 #
 #   docker compose --env-file state/<domain>/compose.env up -d    # or podman compose
 #
-# which is what `make up DOMAIN=<domain>` runs. compose.certbot.yaml adds
-# Let's Encrypt (CERTS=certbot at make env).
+# which is what `make up DOMAIN=<domain>` runs (with CERTS=acme it then asks
+# ejabberd for the certificate). compose.acme.yaml publishes port 80 for
+# Let's Encrypt (CERTS=acme at make env).
 services:
   ejabberd:
     image: ${IMAGE:?}
@@ -23,8 +24,8 @@ services:
     volumes:
       - database:/opt/ejabberd/database
       - logs:/opt/ejabberd/logs
-      # the certificate: PEM files at the top (self-signed, or one of your
-      # own), or certbot's live/ (compose.certbot.yaml)
+      # the certificate: PEM files (self-signed, or one of your own); empty
+      # with CERTS=acme, whose certificate is in the database volume
       - ./state/${DOMAIN:?}/certs:/opt/ejabberd/conf/certs:ro,z
     restart: unless-stopped
 

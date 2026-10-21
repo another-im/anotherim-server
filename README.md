@@ -4,7 +4,7 @@ The XMPP server for the AnotherIM clients: ejabberd 26.09 (ProcessOne's
 release) with two modules of ours and one configuration for every
 deployment, run by compose (Docker or Podman) with the push daemon
 [apushd](https://dev.another.im/another-im/apushd) beside it and, if you
-like, certbot and the Telegram gateway
+like, the Telegram gateway
 [tackygram](https://dev.another.im/another-im/tackygram). The Makefile builds the image and writes a deployment's
 environment and DNS zone.
 
@@ -12,9 +12,8 @@ environment and DNS zone.
 anotherim-server/
   Makefile                 image, publish, tests, env, dns, certs-selfsigned, up/down/logs/status
   compose.yaml             ejabberd and apushd
-  compose.certbot.yaml     certbot beside them, when CERTS=certbot
+  compose.acme.yaml        port 80 for ejabberd's own Let's Encrypt, when CERTS=acme
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
-  certbot/run.sh           certbot's service: get, renew, have ejabberd reload
   push/settings.sh         apushd's settings, from the keys there are
   tackygram/settings.sh    the gateway's settings and its master key
   ejabberd/
@@ -48,7 +47,7 @@ archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
 ## Running a server
 
 ```sh
-make env  DOMAIN=chat.example.org IP=203.0.113.7 CERTS=certbot CERTBOT_EMAIL=you@example.org
+make env  DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
 make dns  DOMAIN=chat.example.org IP=203.0.113.7 IP6=2001:db8::7
 make up   DOMAIN=chat.example.org
 make status DOMAIN=chat.example.org     # also: make logs, make down
@@ -61,7 +60,8 @@ up` runs compose on it:
 docker compose --env-file state/chat.example.org/compose.env up -d    # or podman compose
 ```
 
-That is all `make up` does, so compose can be used the same way by hand.
+That is all `make up` does, but for asking for the certificate once with
+`CERTS=acme` (below), so compose can be used the same way by hand.
 `IP` is the server's public IPv4 address: the TURN relay's, and the zone's.
 
 ### Images
@@ -85,12 +85,18 @@ Two ways, chosen at `make env`:
   your own certificate (a wildcard one is fine) with its chain and key, in
   one file or several, readable by everyone (0644), since ejabberd runs as
   uid 9000. For a trial, `make certs-selfsigned DOMAIN=...` makes one.
-- **`CERTS=certbot`.** A certbot container beside ejabberd gets a Let's
-  Encrypt certificate for the domain and `conference.<domain>` over HTTP-01
-  on port 80, which then has to reach this host. It tries to renew twice a
-  day, and ejabberd reloads after each new certificate, with no restart.
-  `CERTBOT_EMAIL` is optional; it is where Let's Encrypt writes about
-  expiry.
+- **`CERTS=acme`.** ejabberd gets a Let's Encrypt certificate itself, for
+  the domain and `conference.<domain>`, over HTTP-01 on port 80, which then
+  has to reach this host for both names (`make dns`'s records). `make up`
+  asks for it once ejabberd has started, when ejabberd holds none, and
+  stops with ejabberd's error if it fails; run it again once DNS and port
+  80 are right. The certificate and the ACME account key are kept in the
+  `database` volume, beside mnesia's files, and ejabberd renews the
+  certificate in place a week before it expires, with no restart and no
+  other container. It asks for those two names only, not for every name
+  it routes (`acme: auto` would add `pubsub.`, `upload.` and the
+  components, which have no address here). `ACME_URL` at `make env` names
+  another ACME directory; Let's Encrypt's is the default.
 
 ### Configuration
 
@@ -106,6 +112,7 @@ Two ways, chosen at `make env`:
   | `POW_DIFFICULTY` | hashcash hex digits; 6 is a few seconds for a client | 6 |
   | `REGISTRATION_TIMEOUT` | seconds between registrations per IP, or `infinity` | 600 |
   | `UPLOAD_URL` | the upload bucket, path style | `https://upload.<domain>/files/` |
+  | `ACME_URL` | the ACME directory, with `CERTS=acme` | Let's Encrypt's |
 
 - `secrets.env` (0600), made once with the component and STUN secrets. The
   upload store's key is added to it by hand (see "Uploads").
@@ -136,7 +143,8 @@ Published on the host:
 - 5269 for other servers;
 - 5443 for the WebSocket and the `.well-known` documents;
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
-- 80 for certbot, with `CERTS=certbot`.
+- 80 for the ACME challenges, with `CERTS=acme` (ejabberd's 8080 in the
+  container: its uid may not bind 80 in a rootless one).
 
 The component port 5347 and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
@@ -173,7 +181,7 @@ every user of the host.
 
 `make env ... TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...` adds the gateway
 (`compose.tackygram.yaml`); the API id and hash are an application's, from
-https://my.telegram.org. Like `CERTS=certbot`, `TACKYGRAM=1` is given at
+https://my.telegram.org. Like `CERTS=acme`, `TACKYGRAM=1` is given at
 every `make env`, since compose.env is rewritten; the API id and hash are
 kept from the first time. The gateway runs in ejabberd's network namespace
 as the component `telegram.<domain>`, and users of the domain link their
@@ -303,7 +311,7 @@ It has been tried with RustFS and Garage. The bucket needs:
 ```sh
 make test           # the modules' tests, in the image build
 make test-login     # live: tokens, the password rule, the configuration
-make test-certbot   # live: the compose deployment with certbot, against Pebble
+make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
 ```
 
@@ -325,13 +333,21 @@ make test-push      # live: a push end to end on the compose deployment
   - the component `telegram.<domain>` gets the gateway's privileges
     (roster both, message outgoing, presence roster), and another
     component name gets none.
-- **`make test-certbot`** runs the compose deployment with `CERTS=certbot`
-  against Pebble, Let's Encrypt's test server, with no ports published. It
-  checks:
-  - certbot gets a certificate for the domain and `conference`;
-  - ejabberd serves it without a restart;
+- **`make test-acme`** runs the compose deployment with `CERTS=acme`
+  through `make up`, against smallstep's step-ca as the ACME server (with
+  challtestsrv as its DNS) and no ports published. step-ca validates over
+  HTTP-01 on ejabberd's own listener and issues for a week and a minute.
+  Pebble, Let's Encrypt's test server, cannot stand in: it refuses
+  ejabberd's ACME client, which sends no User-Agent, and the client
+  refuses Pebble's `charset` media types and its `data:` terms of service;
+  Let's Encrypt itself does neither. It checks:
+  - `make up` asks for the certificate, and ejabberd holds it for the
+    domain and `conference`;
+  - ejabberd serves it for both names without a restart;
+  - a second `make up` asks for nothing;
   - apushd connects;
-  - after a forced renewal, ejabberd serves the new certificate.
+  - a minute later ejabberd has renewed it by itself and serves the new
+    one.
 - **`make test-push`** runs the compose deployment as `make env` writes it,
   with a made-up Firebase key given as `FCM_KEY` (apushd loads it, nothing
   calls Google), apushd's demo module added beside the Web Push one and no

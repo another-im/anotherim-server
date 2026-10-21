@@ -10,6 +10,7 @@
 ###   POW_DIFFICULTY        the registration hashcash, in hex digits
 ###   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
 ###   UPLOAD_URL            the upload bucket, path style
+###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
 ###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
 ###   S3_ACCESS_KEY, S3_SECRET         the upload store's key, added by hand
 ###
@@ -57,12 +58,12 @@ hosts:
 loglevel: info
 
 ## The certificate and key, from state/<domain>/certs: PEM files at its top
-## (`make certs-selfsigned`, or one of your own), or certbot's live/ when it
-## runs beside (compose.certbot.yaml). A pattern that matches nothing is a
-## warning, and a reload_config picks up what has appeared since.
+## (`make certs-selfsigned`, or one of your own). With CERTS=acme the
+## directory is empty and the certificate is ejabberd's own (acme below). A
+## pattern that matches nothing is a warning, and a reload_config picks up
+## what has appeared since.
 certfiles:
   - /opt/ejabberd/conf/certs/*.pem
-  - /opt/ejabberd/conf/certs/live/*/*.pem
 
 ## mnesia for what is small and replicates (accounts, rosters, vCards,
 ## offline, private storage, pubsub, rooms, the push registrations);
@@ -101,8 +102,19 @@ registration_timeout: REGISTRATION_TIMEOUT
 oauth_access: all
 oauth_expire: 3600
 
-## The certificate is mounted (certfiles above), not requested here.
+## Let's Encrypt, by ejabberd itself, with CERTS=acme: `make up` asks once
+## for the domain and conference.<domain> (ejabberdctl request_certificate),
+## over HTTP-01 on the 8080 listener below, which compose.acme.yaml
+## publishes as the host's port 80. The certificate and the account key are
+## kept in the database volume (acme/ beside mnesia's files), and ejabberd
+## renews it in place a week before it expires, retrying a day and an hour
+## before, with no restart. Not auto: auto asks for every name ejabberd
+## routes, pubsub.<domain>, upload.<domain> (the store's host) and the
+## connected components among them, which have no address here, and an
+## order fails whole when one name does.
 acme:
+  ca_url: ACME_URL
+  cert_type: ec
   auto: false
 
 listen:
@@ -155,6 +167,15 @@ listen:
       /.well-known/host-meta: mod_host_meta
       /.well-known/host-meta.json: mod_host_meta
       /invite: mod_invites_http
+  -
+    ## The ACME HTTP-01 challenges (acme above), plain HTTP: the host's port
+    ## 80 with CERTS=acme (compose.acme.yaml), unpublished otherwise. 8080
+    ## because ejabberd's uid may not bind 80 in a rootless container.
+    port: 8080
+    ip: "::"
+    module: ejabberd_http
+    request_handlers:
+      /.well-known/acme-challenge: ejabberd_acme
   -
     ## The admin API, on the loopback only (ejabberdctl is the other way in).
     port: 5280
@@ -265,9 +286,6 @@ api_permissions:
     what:
       - status
       - connected_users_number
-      ## certbot's deploy hook, beside ejabberd (compose.certbot.yaml), after a
-      ## new certificate; the API listens on the container's loopback only
-      - reload_config
 
 shaper:
   normal:
