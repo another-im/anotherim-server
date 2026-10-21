@@ -43,6 +43,7 @@ anotherim-server/
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
+| **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
@@ -115,7 +116,7 @@ Two ways, chosen at `make env`:
   | variable | | default |
   |---|---|---|
   | `DOMAIN` | the XMPP domain | required |
-  | `IP` | the TURN relay's address | required |
+  | `IP` | the server's public IPv4 address: the TURN relay's, and the streamhost the bytestreams proxy names | required |
   | `POW_DIFFICULTY` | hashcash hex digits; 6 is a few seconds for a client | 6 |
   | `REGISTRATION_TIMEOUT` | seconds between registrations per IP, or `infinity` | 600 |
   | `UPLOAD_URL` | the upload bucket, path style | `https://upload.<domain>/files/` |
@@ -147,7 +148,11 @@ secret for any component name. It listens on 127.0.0.1 only.
 - SRV for servers (`_xmpp-server._tcp` 5269, also for `conference`);
 - SRV for calls (`_stun` and `_turn`, udp and tcp, 3478).
 
-The upload host points at the store.
+The upload host points at the store. `proxy.<domain>`, the bytestreams
+proxy, needs no record: a client asks it over XMPP, and its answer gives
+the server's `IP` and port 7777, which the client connects to by address.
+`make dns` lists it as a comment, A/AAAA records to add only if you like
+the name to resolve.
 
 ### Ports
 
@@ -157,6 +162,9 @@ Published on the host:
 - 5269 for other servers;
 - 5443 for the WebSocket and the `.well-known` documents;
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
+- 7777 tcp for the SOCKS5 bytestreams proxy (file transfers between peers
+  that cannot connect to each other); open it in the firewall to wherever
+  the users' clients are, on the address `IP` names;
 - 80 for the ACME challenges, with `CERTS=acme` (ejabberd's 8080 in the
   container: its uid may not bind 80 in a rootless one).
 
@@ -455,6 +463,12 @@ make test-push      # live: a push end to end on the compose deployment
   - afterwards only the new password works, and not the old token;
   - the domain reached the services: MUC and upload in disco, the STUN/TURN
     hosts, the admin's commands;
+  - `proxy.<domain>` in the domain's disco#items with the identity
+    proxy/bytestreams, its streamhost the deployment's `IP` (made a
+    TEST-NET address here, not the container's) and port 7777, refused
+    `forbidden` to a component of another domain; and two clients, ann and
+    bob, connect to it as SOCKS5, ann activates the stream and bob receives
+    what she sends through it;
   - the component `telegram.<domain>` gets the gateway's privileges
     (roster both, message outgoing, presence roster), and another
     component name gets none;

@@ -44,7 +44,19 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       <type>` line per XEP-0356 permission the server grants, or `privilege:
       none` when none arrives within three seconds. With SERVICE, then
       search the people directory there as NAME, a searcher of another
-      domain, and print `find FIELD: ...` as people does.
+      domain, and print `find FIELD: ...` as people does; with SERVICE and
+      `streamhost:`, ask the bytestreams proxy SERVICE for its streamhost
+      instead and print `streamhost: ...` as proxy65 does.
+
+  xmpp-client.py proxy65 HOST PORT PROXY JID PASSWORD TARGET TARGETPASSWORD
+      the XEP-0065 proxy PROXY: JID's disco#info of it, printed as
+      `proxy: <category>/<type> <features>`, and the streamhost it gives,
+      `streamhost: JID HOST PORT` (or `streamhost: error <condition>`);
+      then JID and TARGET both log in and connect to that port as SOCKS5
+      -- at HOST, not at the address the proxy names, which a test's
+      container need not reach -- JID activates the stream for TARGET's
+      full JID, `activate: result`, and sends 64 KiB through it, which
+      TARGET reads back: `relayed: 65536 bytes, the same`.
 
   xmpp-client.py people HOST PORT JID PASSWORD SERVICE STEP...
       log in and talk to the people directory SERVICE, one line per STEP:
@@ -418,15 +430,21 @@ def component(host, port, name, secret, service=None, search=None):
         print("privilege: none", flush=True)
     if service:
         field, value = search.split(":", 1)
-        sock.sendall(("<iq type='set' id='c1' from=%s to=%s>%s</iq>"
-                      % (quoteattr(name), quoteattr(service), search_form(field, value))).encode())
+        payload = (search_form(field, value) if field != "streamhost"
+                   else "<query xmlns='%s'/>" % NS_BYTESTREAMS)
+        sock.sendall(("<iq type='%s' id='c1' from=%s to=%s>%s</iq>"
+                      % ("get" if field == "streamhost" else "set", quoteattr(name), quoteattr(service),
+                         payload)).encode())
         deadline, answer = time.time() + 10, None
         while answer is None and time.time() < deadline:
             answer = next((el for el in elements if el.tag.endswith("}iq") and el.get("id") == "c1"), None)
             elements.clear()
             if answer is None:
                 pump(max(0.1, deadline - time.time()))
-        print(found_line(field, answer) if answer is not None else "find %s: no answer" % field, flush=True)
+        if field == "streamhost":
+            print(streamhost_line(answer) if answer is not None else "streamhost: no answer", flush=True)
+        else:
+            print(found_line(field, answer) if answer is not None else "find %s: no answer" % field, flush=True)
     sock.close()
 
 
@@ -483,6 +501,79 @@ def people(host, port, jid, password, service, *steps):
     s.close()
 
 
+NS_BYTESTREAMS = "http://jabber.org/protocol/bytestreams"
+
+
+def streamhost_line(r):
+    """`streamhost: JID HOST PORT` for each streamhost, or the error."""
+    if r.get("type") != "result":
+        return "streamhost: %s" % outcome(r)
+    return "streamhost: %s" % " ".join("%s %s %s" % (h.get("jid"), h.get("host"), h.get("port"))
+                                       for h in r.iter("{%s}streamhost" % NS_BYTESTREAMS))
+
+
+def socks5_connect(host, port, dst):
+    """A SOCKS5 CONNECT to the domain name DST (XEP-0065's hash), no auth."""
+    sock = socket.create_connection((host, port), timeout=30)
+    sock.sendall(b"\x05\x01\x00")
+    if recv_exactly(sock, 2) != b"\x05\x00":
+        raise RuntimeError("SOCKS5: no method accepted")
+    sock.sendall(b"\x05\x01\x00\x03" + bytes([len(dst)]) + dst + b"\x00\x00")
+    reply = recv_exactly(sock, 5)
+    if reply[:2] != b"\x05\x00":
+        raise RuntimeError("SOCKS5: CONNECT refused, %r" % reply)
+    recv_exactly(sock, reply[4] + 2)   # the rest of the bound address, and the port
+    return sock
+
+
+def recv_exactly(sock, n):
+    data = b""
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            raise EOFError("SOCKS5: closed after %d of %d bytes" % (len(data), n))
+        data += chunk
+    return data
+
+
+def proxy65(host, port, proxy, jid, password, target, target_password):
+    s, ok = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "x1", to=proxy)
+    ident = info.find(".//{http://jabber.org/protocol/disco#info}identity")
+    feats = sorted(f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature"))
+    print("proxy: %s/%s %s" % (ident.get("category") if ident is not None else "-",
+                               ident.get("type") if ident is not None else "-", " ".join(feats)), flush=True)
+    r = ask(s, "<query xmlns='%s'/>" % NS_BYTESTREAMS, "x2", to=proxy)
+    print(streamhost_line(r), flush=True)
+    hosts = list(r.iter("{%s}streamhost" % NS_BYTESTREAMS))
+    if not hosts:
+        return
+    proxy_jid, proxy_port = hosts[0].get("jid"), int(hosts[0].get("port"))
+    t, t_ok = sasl2_password(host, port, target, target_password, str(uuid.uuid4()))
+    full = ok.findtext(q(NS_SASL2, "authorization-identifier"))
+    t_full = t_ok.findtext(q(NS_SASL2, "authorization-identifier"))
+    sid = uuid.uuid4().hex
+    dst = hashlib.sha1((sid + full + t_full).encode()).hexdigest().encode()
+    t_sock = socks5_connect(host, proxy_port, dst)     # the target first, as XEP-0065 has it
+    i_sock = socks5_connect(host, proxy_port, dst)
+    r = ask(s, "<query xmlns='%s' sid='%s'><activate>%s</activate></query>"
+            % (NS_BYTESTREAMS, sid, escape(t_full)), "x3", "set", proxy_jid)
+    print("activate: %s" % outcome(r), flush=True)
+    if r.get("type") == "result":
+        data = os.urandom(65536)
+        i_sock.sendall(data)
+        try:
+            got = recv_exactly(t_sock, len(data))
+        except (EOFError, OSError) as e:
+            print("relayed: %s" % e, flush=True)
+        else:
+            print("relayed: %d bytes, %s" % (len(got), "the same" if got == data else "different"), flush=True)
+    i_sock.close()
+    t_sock.close()
+    t.close()
+    s.close()
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
@@ -497,6 +588,8 @@ if __name__ == "__main__":
         groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) in (4, 6):
         component(args[0], int(args[1]), *args[2:])
+    elif cmd == "proxy65" and len(args) == 7:
+        proxy65(args[0], int(args[1]), *args[2:])
     elif cmd == "people" and len(args) >= 6:
         people(args[0], int(args[1]), *args[2:])
     elif cmd == "push" and len(args) >= 8:

@@ -6,7 +6,8 @@
 ###
 ###   XMPP_DOMAIN           the one virtual host; also the keyword @DOMAIN@,
 ###                         which ejabberd expands in module options
-###   TURN_IP               the TURN relay's public IPv4 address
+###   TURN_IP               the server's public IPv4 address: the TURN relay's,
+###                         and the one the bytestreams proxy gives as its own
 ###   POW_DIFFICULTY        the registration hashcash, in hex digits
 ###   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
 ###   UPLOAD_URL            the upload bucket, path style
@@ -53,6 +54,10 @@
 ###   name, phone number or personal code, opt-in. It needs no module and no
 ###   privilege here; mod_disco lists it among the domain's items while it
 ###   is connected, as it lists every component.
+### * File transfer relay: mod_proxy65 (XEP-0065 SOCKS5 bytestreams) as
+###   proxy.<domain> on port 7777, for the local users, so a Jingle file
+###   transfer over the SOCKS5 transport (XEP-0260) still goes when the two
+###   peers cannot reach each other.
 
 define_keyword:
   DOMAIN: XMPP_DOMAIN
@@ -114,8 +119,8 @@ oauth_expire: 3600
 ## kept in the database volume (acme/ beside mnesia's files), and ejabberd
 ## renews it in place a week before it expires, retrying a day and an hour
 ## before, with no restart. Not auto: auto asks for every name ejabberd
-## routes, pubsub.<domain>, upload.<domain> (the store's host) and the
-## connected components among them, which have no address here, and an
+## routes, pubsub.<domain>, proxy.<domain>, upload.<domain> (the store's
+## host) and the connected components among them, which have no address here, and an
 ## order fails whole when one name does.
 acme:
   ca_url: ACME_URL
@@ -302,6 +307,10 @@ shaper:
     rate: 3000
     burst_size: 20000
   fast: 100000
+  ## a SOCKS5 bytestream through mod_proxy65, in bytes per second: 2 MiB/s
+  ## for each transfer, so a 100 MiB file (the upload limit) takes under a
+  ## minute and a few at once do not fill a small server's uplink
+  proxy_rate: 2097152
 
 shaper_rules:
   max_user_sessions: 10
@@ -312,6 +321,9 @@ shaper_rules:
     none: admin
     normal: all
   s2s_shaper: fast
+  proxy65_shaper:
+    none: admin
+    proxy_rate: all
 
 modules:
   mod_adhoc: {}
@@ -378,6 +390,25 @@ modules:
       outgoing: telegram_gateway
     presence:
       roster: telegram_gateway
+  ## XEP-0065 SOCKS5 bytestreams on proxy.<domain>: the relay a Jingle file
+  ## transfer's SOCKS5 transport (XEP-0260) falls back on when the peers
+  ## cannot connect to each other. Its own TCP listener on 7777 (ejabberd's
+  ## default port), bound on every address in the container (`ip`) and
+  ## published by compose. The streamhost the proxy names in its answer is
+  ## `hostname` when set, else `ip` as text, which here would be "::", so
+  ## hostname is TURN_IP, the server's public address: the clients connect
+  ## to it by address, and proxy.<domain> needs no DNS record. Only the
+  ## local users may ask for it and activate a stream; each stream is held
+  ## to proxy65_shaper (2 MiB/s, the admin unshaped) and a user to ten at
+  ## once.
+  mod_proxy65:
+    host: "proxy.@DOMAIN@"
+    ip: "::"
+    port: 7777
+    hostname: TURN_IP
+    access: local
+    shaper: proxy65_shaper
+    max_connections: 10
   mod_pubsub:
     access_createnode: pubsub_createnode
     plugins:

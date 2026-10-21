@@ -22,7 +22,8 @@
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #
-# IP is the server's public IPv4 address: the TURN relay's, and the zone's.
+# IP is the server's public IPv4 address: the TURN relay's, the bytestreams
+# proxy's streamhost, and the zone's.
 # CERTS is files (the default: PEM files you put in state/<domain>/certs) or
 # acme (Let's Encrypt by ejabberd itself). TACKYGRAM=1 adds the Telegram
 # gateway as telegram.<domain>, DIRECTORY=1 the people directory as
@@ -119,6 +120,8 @@ dns:
 	    _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
 	    _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
 	    _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478; \
+	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
+	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
 	  echo '; uploads: $(or $(UPLOAD_URL),https://upload.$(DOMAIN)/files/) is the store'"'"'s, not this server'"'"'s; its host points there'; \
 	} > $(STATE)/dns.zone
 	@cat $(STATE)/dns.zone

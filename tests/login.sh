@@ -11,6 +11,11 @@
 # services: the MUC and upload hosts in disco, the STUN/TURN hosts, the
 # admin's commands; and that the component telegram.<domain>, the Telegram
 # gateway, is granted its XEP-0356 privileges and no other component is.
+# And the bytestreams proxy: proxy.<domain> in the domain's items as
+# proxy/bytestreams, its streamhost the deployment's IP (a TEST-NET address
+# here, so it cannot be the container's own) and 7777, refused to a
+# component of another domain, and a stream between two users activated and
+# carried through it.
 # And, when the image DIRECTORY_IMAGE is there (make directory-image), the
 # people directory as people.<domain> beside the server, with the env make
 # env DIRECTORY=1 writes: listed in disco, found by name, phone number and
@@ -25,6 +30,7 @@ ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo dock
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
 PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=login.test
+IP=192.0.2.7    # make env's IP: what the bytestreams proxy names (TEST-NET-1)
 NAME=anotherim-server-login-test-$$
 state=$root/state/$DOMAIN
 fail=0
@@ -45,7 +51,7 @@ has() {     # has LINE: the client's output holds it
 }
 
 directory_env() {   # directory_env SETTING...: make env for the test domain, with the directory
-    make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
+    make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
         REGISTRATION_TIMEOUT=infinity DIRECTORY=1 "$@" >/dev/null
 }
 directory_env DIRECTORY_COUNTRY_CODE=372 DIRECTORY_LOCAL_ONLY=1 DIRECTORY_SELF_PHONE=1 DIRECTORY_SELF_CODE=1
@@ -81,6 +87,7 @@ out=$(client services localhost 5223 "admin@$DOMAIN" secret-admin 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "disco names the MUC and upload services under the domain" \
     grep -q "^items: .*conference.$DOMAIN.* upload.$DOMAIN" <<<"$out"
+check "and the bytestreams proxy, proxy.$DOMAIN" grep -q "^items: .* proxy.$DOMAIN " <<<"$out"
 check "the STUN/TURN services are the domain's, once" has "stun/turn hosts: $DOMAIN"
 admin=$(sed -n 's/^commands: //p' <<<"$out")
 ann=$(client services localhost 5223 "ann@$DOMAIN" new-secret-ann 2>&1 | sed -n 's/^commands: //p')
@@ -95,12 +102,21 @@ out=$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "another component gets none" has "privilege: none"
 
+"$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
+out=$(client proxy65 localhost 5223 "proxy.$DOMAIN" "ann@$DOMAIN" new-secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
+out+=$'\n'$(client component 127.0.0.1 5347 elsewhere.test "$secret" "proxy.$DOMAIN" streamhost: 2>&1 | grep '^streamhost' || true)
+echo "$out" | sed 's/^/      /'
+check "proxy.$DOMAIN is a proxy/bytestreams" grep -q "^proxy: proxy/bytestreams .*http://jabber.org/protocol/bytestreams" <<<"$out"
+check "its streamhost is the deployment's IP, port 7777" grep -q "^streamhost: proxy.$DOMAIN/[^ ]* $IP 7777\$" <<<"$out"
+check "ann activates a stream to bob through it" has "activate: result"
+check "and bob gets what she sends" has "relayed: 65536 bytes, the same"
+check "a component of another domain may not use it" has "streamhost: error forbidden"
+
 DIRECTORY_IMAGE=${DIRECTORY_IMAGE:-dev.another.im/another-im/people-directory:latest}
 if ! "$ENGINE" image inspect "$DIRECTORY_IMAGE" >/dev/null 2>&1; then
     echo "skip  the people directory: no image $DIRECTORY_IMAGE (make directory-image)"
     exit "$fail"
 fi
-"$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
 directory() {   # (re)start the directory with state/<domain>/directory/env, its store kept
     "$ENGINE" rm -f "$NAME-directory" >/dev/null 2>&1 || true
     "$ENGINE" run -d --name "$NAME-directory" --network "container:$NAME" \

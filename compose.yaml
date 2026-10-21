@@ -21,6 +21,7 @@ services:
       - "3478:3478/udp"               # STUN and TURN
       - "3478:3478/tcp"
       - "49160-49199:49160-49199/udp" # the TURN relay
+      - "7777:7777"                   # the SOCKS5 bytestreams proxy (file transfers)
     volumes:
       - database:/opt/ejabberd/database
       - logs:/opt/ejabberd/logs
