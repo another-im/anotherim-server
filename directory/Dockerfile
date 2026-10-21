@@ -5,10 +5,10 @@
 # directory-image) with no media backend (the directory makes no calls) and
 # runs it on Debian's slim base, the C library it was linked against.
 #
-# LIBTACKY_REF is libtacky's develop at d0dbc0b6 (not on the forge yet) until
-# libtacky tags v1.1.0-beta1, which the release pins instead. LIBTACKY_GIT is
-# where it is fetched from; another clone of libtacky will do (make
-# directory-image LIBTACKY_GIT=... LIBTACKY_REF=...).
+# LIBTACKY_REF is the libtacky release it is built from, v1.1.0-beta1 (the
+# directory's namespace urn:tacky:directory:0 and its options since then).
+# LIBTACKY_GIT is where it is fetched from; another clone of libtacky will do
+# (make directory-image LIBTACKY_GIT=... LIBTACKY_REF=...).
 #
 # The store is the volume /var/lib/directory (people.db, plain SQLite: the
 # README's "People directory"); the component's domain and secret and the
@@ -19,7 +19,7 @@
 # a registry from stdin into the same file.
 FROM docker.io/library/debian:trixie-slim AS build
 ARG LIBTACKY_GIT=https://dev.another.im/another-im/libtacky.git
-ARG LIBTACKY_REF=d0dbc0b6e94e04125591510fd2eb860626a62d1a
+ARG LIBTACKY_REF=v1.1.0-beta1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         build-essential pkg-config cmake ninja-build git curl ca-certificates \
