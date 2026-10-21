@@ -48,6 +48,11 @@
 ### * Gateways: the Telegram gateway (tackygram) runs beside, as the
 ###   component telegram.<domain>, with the XEP-0356 privileges
 ###   mod_privilege grants that name alone.
+### * The people directory (DIRECTORY=1 at make env) runs beside as the
+###   component people.<domain> (libtacky's `tackyd directory`): search by
+###   name, phone number or personal code, opt-in. It needs no module and no
+###   privilege here; mod_disco lists it among the domain's items while it
+###   is connected, as it lists every component.
 
 define_keyword:
   DOMAIN: XMPP_DOMAIN
@@ -141,8 +146,9 @@ listen:
     module: ejabberd_s2s_in
   -
     ## XEP-0114 components, on the loopback only: the apushd daemon, the
-    ## XEP-0357 app server the clients enable push at as push.<domain>, and
-    ## the Telegram gateway as telegram.<domain>. Both share this
+    ## XEP-0357 app server the clients enable push at as push.<domain>, the
+    ## Telegram gateway as telegram.<domain> and the people directory as
+    ## people.<domain>. All share this
     ## container's network namespace, so nothing else can reach the port,
     ## whatever is published or routed. The secret is for any component
     ## name (a listener's `hosts` takes no keyword, so it cannot say

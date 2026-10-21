@@ -37,11 +37,24 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
       OCCUPANTID when given, wait a second and close. Prints `sent`.
 
-  xmpp-client.py component HOST PORT NAME SECRET
+  xmpp-client.py component HOST PORT NAME SECRET [SERVICE FIELD:VALUE]
       connect as the XEP-0114 component NAME (plain TCP) and print
       `handshake: ok` or `handshake: refused`, then one `privilege <access>:
       <type>` line per XEP-0356 permission the server grants, or `privilege:
-      none` when none arrives within three seconds.
+      none` when none arrives within three seconds. With SERVICE, then
+      search the people directory there as NAME, a searcher of another
+      domain, and print `find FIELD: ...` as people does.
+
+  xmpp-client.py people HOST PORT JID PASSWORD SERVICE STEP...
+      log in and talk to the people directory SERVICE, one line per STEP:
+      `list:NAME:PHONE:CODE` (the listing iq, urn:tacky:directory:0; an
+      empty part is left out) prints `list: result` or `list: error
+      <condition>`; `find:FIELD:VALUE` (a XEP-0055 form search on name,
+      phone or code) prints `find FIELD: <jid>...` (none: nothing after the
+      colon), with `+ phone/code` when a result carries either, or `find
+      FIELD: error <condition>`; `unlist` prints `unlist: result` or
+      `unlist: error <condition>`; `info` prints `info: <category>/<type>
+      <features>` from disco#info.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -206,7 +219,7 @@ def outcome(iq):
     if iq.get("type") == "result":
         return "result"
     stanzas = "{urn:ietf:params:xml:ns:xmpp-stanzas}"
-    err = iq.find(q(NS_CLIENT, "error"))
+    err = next(c for c in iq if c.tag.endswith("}error"))
     return "error " + " ".join(c.tag[len(stanzas):] for c in err
                                if c.tag.startswith(stanzas) and c.tag != stanzas + "text")
 
@@ -343,7 +356,7 @@ def push(host, port, jid, password, contact, name, push_jid, node, *fields):
     s.close()
 
 
-def component(host, port, name, secret):
+def component(host, port, name, secret, service=None, search=None):
     sock = socket.create_connection((host, port), timeout=30)
     parser = ET.XMLPullParser(events=("start", "end"))
     sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
@@ -398,7 +411,71 @@ def component(host, port, name, secret):
         pump(max(0.1, deadline - time.time()))
     if not found:
         print("privilege: none", flush=True)
+    if service:
+        field, value = search.split(":", 1)
+        sock.sendall(("<iq type='set' id='c1' from=%s to=%s>%s</iq>"
+                      % (quoteattr(name), quoteattr(service), search_form(field, value))).encode())
+        deadline, answer = time.time() + 10, None
+        while answer is None and time.time() < deadline:
+            answer = next((el for el in elements if el.tag.endswith("}iq") and el.get("id") == "c1"), None)
+            elements.clear()
+            if answer is None:
+                pump(max(0.1, deadline - time.time()))
+        print(found_line(field, answer) if answer is not None else "find %s: no answer" % field, flush=True)
     sock.close()
+
+
+NS_DIR = "urn:tacky:directory:0"
+NS_SEARCH = "jabber:iq:search"
+NS_DATA = "jabber:x:data"
+
+
+def search_form(field, value):
+    """A XEP-0055 search, a submitted form with one FIELD."""
+    return ("<query xmlns='%s'><x xmlns='%s' type='submit'>"
+            "<field var='FORM_TYPE'><value>%s</value></field>"
+            "<field var=%s><value>%s</value></field></x></query>"
+            % (NS_SEARCH, NS_DATA, NS_SEARCH, quoteattr(field), escape(value)))
+
+
+def found_line(field, r):
+    """`find FIELD: <jid>...`, `+ phone/code` when a row carries either, or the error."""
+    if r.get("type") != "result":
+        return "find %s: %s" % (field, outcome(r))
+    jids, extra = [], False
+    for item in r.iter("{%s}item" % NS_DATA):
+        for f in item.iter("{%s}field" % NS_DATA):
+            if f.get("var") == "jid":
+                jids.append(f.findtext("{%s}value" % NS_DATA))
+            elif f.get("var") in ("phone", "code"):
+                extra = True
+    return "find %s: %s%s" % (field, " ".join(jids), " + phone/code" if extra else "")
+
+
+def people(host, port, jid, password, service, *steps):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    for n, step in enumerate(steps):
+        id_ = "p%d" % n
+        if step == "info":
+            info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", id_, to=service)
+            ident = info.find(".//{http://jabber.org/protocol/disco#info}identity")
+            feats = sorted(f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature"))
+            print("info: %s/%s %s" % (ident.get("category") if ident is not None else "-",
+                                      ident.get("type") if ident is not None else "-", " ".join(feats)), flush=True)
+        elif step == "unlist":
+            print("unlist: %s" % outcome(ask(s, "<unlist xmlns='%s'/>" % NS_DIR, id_, "set", service)), flush=True)
+        elif step.startswith("list:"):
+            _, name, phone, code = step.split(":", 3)
+            inner = "".join("<%s>%s</%s>" % (k, escape(v), k)
+                            for k, v in (("name", name), ("phone", phone), ("code", code)) if v)
+            print("list: %s" % outcome(ask(s, "<listing xmlns='%s'>%s</listing>" % (NS_DIR, inner),
+                                           id_, "set", service)), flush=True)
+        elif step.startswith("find:"):
+            _, field, value = step.split(":", 2)
+            print(found_line(field, ask(s, search_form(field, value), id_, "set", service)), flush=True)
+        else:
+            sys.exit("people: unknown step %s" % step)
+    s.close()
 
 
 if __name__ == "__main__":
@@ -413,8 +490,10 @@ if __name__ == "__main__":
         room(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):
         groupchat(args[0], int(args[1]), *args[2:])
-    elif cmd == "component" and len(args) == 4:
+    elif cmd == "component" and len(args) in (4, 6):
         component(args[0], int(args[1]), *args[2:])
+    elif cmd == "people" and len(args) >= 6:
+        people(args[0], int(args[1]), *args[2:])
     elif cmd == "push" and len(args) >= 8:
         push(args[0], int(args[1]), *args[2:])
     else:

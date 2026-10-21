@@ -5,7 +5,8 @@ release) with two modules of ours and one configuration for every
 deployment, run by compose (Docker or Podman) with the push daemon
 [apushd](https://dev.another.im/another-im/apushd) beside it and, if you
 like, the Telegram gateway
-[tackygram](https://dev.another.im/another-im/tackygram). The Makefile builds the image and writes a deployment's
+[tackygram](https://dev.another.im/another-im/tackygram) and the people
+directory. The Makefile builds the image and writes a deployment's
 environment and DNS zone.
 
 ```
@@ -14,6 +15,8 @@ anotherim-server/
   compose.yaml             ejabberd and apushd
   compose.acme.yaml        port 80 for ejabberd's own Let's Encrypt, when CERTS=acme
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
+  compose.directory.yaml   the people directory beside them, when DIRECTORY=1
+  directory/Dockerfile     the people directory's image: libtacky's tackyd, built from its source
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
     Dockerfile             ejabberd 26.09-1 on Debian trixie; the modules compiled with the
@@ -39,6 +42,7 @@ anotherim-server/
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
+| **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
@@ -72,11 +76,13 @@ That is all `make up` does, but for asking for the certificate once with
 | the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
+| the people directory, with `DIRECTORY=1` | `make directory-image` here | `dev.another.im/another-im/people-directory:latest` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
-its own repository, after you log in to dev.another.im. A server pulls what
-it does not have. Other names are `IMAGE=`, `APUSHD_IMAGE=` and
-`TACKYGRAM_IMAGE=` at `make env`.
+its own repository (the directory's is `make directory-publish` here),
+after you log in to dev.another.im. A server pulls what it does not have.
+Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=` and
+`DIRECTORY_IMAGE=` at `make env`.
 
 ### Certificate
 
@@ -121,7 +127,8 @@ Two ways, chosen at `make env`:
   files, the domain and the images.
 
 Beside them are `apushd/` (Push, below) and, with `TACKYGRAM=1`,
-`tackygram/` (Telegram, below). All of it is written by `env.sh`, which
+`tackygram/` (Telegram, below), with `DIRECTORY=1` `directory/` (People
+directory, below). All of it is written by `env.sh`, which
 `make env` runs and whose header lists every file and setting. It checks
 what it is given before it writes anything, so a refused `make env`
 changes nothing, and running it again keeps the secrets and keys.
@@ -297,6 +304,68 @@ The packs' files are ordinary uploads, so a lifecycle rule that expires
 the upload bucket's files (see "Uploads") empties the catalogue's packs
 with them.
 
+### People directory
+
+`make env ... DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372` adds the people
+directory (`compose.directory.yaml`), libtacky's `tackyd directory` as the
+component `people.<domain>` in ejabberd's network namespace, on the
+loopback component port with the component secret. ejabberd lists it among
+the domain's disco items while it is connected; a client finds it there as
+a `directory`/`user` service with `jabber:iq:search`. Like `TACKYGRAM=1`,
+`DIRECTORY=1` is given at every `make env`; `env.sh` writes
+`state/<domain>/directory/env` (0600), and each setting below is the one
+given, else the one written last time, else libtacky's default:
+
+| setting | | default |
+|---|---|---|
+| `DIRECTORY_COUNTRY_CODE` | the country of a phone number written without one, 1-3 digits | none: such a number is taken as international |
+| `DIRECTORY_LOCAL_ONLY` | `1`: only this server's users may search; `0`: users of every federated server too | `1` |
+| `DIRECTORY_SELF_PHONE` | `1`: a user may list a phone number of their own; `0`: only the one the registry gave them | `1` |
+| `DIRECTORY_SELF_CODE` | the same for the personal code | `1` |
+
+- **Search** (XEP-0055, a data form): `name` (each word starts a word of
+  the listed name, case aside; the longest word at least two letters),
+  `phone` (exact, after normalising to `+` and digits; a number written
+  without a country code is taken in `DIRECTORY_COUNTRY_CODE`, so `+372
+  5123 4567`, `37251234567` and `5123 4567` are one number), `code` (the
+  personal code, exact). The answer gives the address and the name, never
+  the phone or the code; 30 rows at most, nothing for an empty query.
+  Searches are limited per minute to 30 per user, 90 per server and 300 in
+  all, beyond which the answer is `resource-constraint`; other limits are
+  the program's options, given as the service's command in a compose
+  override (`command: [run, -rate, "60", -domain-rate, "300"]`).
+- **Opt-in.** Nobody is listed until they list themselves: an iq
+  `<listing xmlns='urn:tacky:directory:0'>` with `<name/>`, `<phone/>` and
+  `<code/>` (what is left out is not listed), or the ad-hoc command `list`
+  on `people.<domain>`; `<unlist/>` or the command `unlist` removes the
+  entry. Only users of this domain list, and only themselves. A personal
+  code or a registry's phone number someone else holds is refused. A
+  self-listed phone or code is a claim nobody checked; with a registry,
+  `DIRECTORY_SELF_PHONE=0` and `DIRECTORY_SELF_CODE=0` take both from it
+  alone.
+- **A registry.** For a provisioned population (the state-messenger case),
+  load a CSV of `jid,name,phone,code` into the running directory:
+
+  ```sh
+  make directory-import DOMAIN=chat.example.org CSV=registry.csv
+  ```
+
+  The rows are provisioned: their owners cannot change or remove the name,
+  the code or a phone the registry gave, but may add a phone where it gave
+  none. One bad line fails the whole import, every bad line named.
+
+The store is the compose volume `directory`, a plain SQLite file
+(`people.db`): names, phone numbers and personal codes are **not
+encrypted at rest**, so treat the volume as the server's own data. The
+directory logs counts only, never what was searched or listed. libtacky's
+`tacky/xmpp/directory/README.md` has the wire in full.
+
+libtacky has no image, so `make directory-image` makes one here
+(`directory/Dockerfile`): it builds libtacky's `tackyd` from its source at
+`LIBTACKY_REF`, with no media backend, and puts it on Debian's slim base.
+`LIBTACKY_REF=` and `LIBTACKY_GIT=` (another clone) at `make
+directory-image` build another libtacky.
+
 ### The admin
 
 `admin@<domain>` is the admin. To create the account:
@@ -388,7 +457,17 @@ make test-push      # live: a push end to end on the compose deployment
     hosts, the admin's commands;
   - the component `telegram.<domain>` gets the gateway's privileges
     (roster both, message outgoing, presence roster), and another
-    component name gets none.
+    component name gets none;
+  - when the directory's image is there (`make directory-image`), the
+    directory beside the server with the env `make env DIRECTORY=1`
+    writes: `people.<domain>` in disco as a directory, ann lists herself,
+    bob finds her by name, by phone without its country code and by code
+    (her address only), a one-letter name is refused `not-acceptable`,
+    bob's listing with her code `conflict`, a search from another domain
+    `forbidden`; then, after `make env DIRECTORY_LOCAL_ONLY=0
+    DIRECTORY_SELF_CODE=0` and a restart on the same store, that search
+    finds her and bob's own code is refused `not-allowed`; once she
+    unlists nobody finds her. Without the image it says `skip`.
 - **`make test-acme`** runs the compose deployment with `CERTS=acme`
   through `make up`, against smallstep's step-ca as the ACME server (with
   challtestsrv as its DNS) and no ports published. step-ca validates over

@@ -1,17 +1,22 @@
 # anotherim-server: ejabberd 26.09 with the organisation's modules, the push
-# daemon beside it and, when wanted, the Telegram gateway, run by compose
+# daemon beside it and, when wanted, the Telegram gateway and the people
+# directory, run by compose
 # (docker or podman). One image and one configuration everywhere; a
 # deployment is its environment, which `make env` writes into
 # state/<domain>/ (README.md).
 #
 #   make image                         the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
+#   make directory-image | directory-publish    the people directory's image, libtacky's
+#                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-acme | test-push    live tests of the image (tests/)
 #   make module-deb                    mod_apush as a .deb for ProcessOne's ejabberd 26.09-1
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
-#            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
+#            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #                                      state/<domain>/, by env.sh, which lists every setting
+#   make directory-import DOMAIN=... CSV=registry.csv
+#                                      a registry (jid,name,phone,code) into the running directory
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7]
 #                                      state/<domain>/dns.zone: the records the domain needs
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
@@ -20,17 +25,20 @@
 # IP is the server's public IPv4 address: the TURN relay's, and the zone's.
 # CERTS is files (the default: PEM files you put in state/<domain>/certs) or
 # acme (Let's Encrypt by ejabberd itself). TACKYGRAM=1 adds the Telegram
-# gateway as telegram.<domain>. The other settings (POW_DIFFICULTY,
-# REGISTRATION_TIMEOUT, UPLOAD_URL, ACME_URL, the iOS and Android push keys,
-# the gateway's API credentials and calls) are given the same way and are
-# described in env.sh and the README.
-.PHONY: image publish module-deb test test-login test-acme test-push env dns certs-selfsigned up down logs status
+# gateway as telegram.<domain>, DIRECTORY=1 the people directory as
+# people.<domain>. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
+# UPLOAD_URL, ACME_URL, the iOS and Android push keys, the gateway's API
+# credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
+# DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
+# are described in env.sh and the README.
+.PHONY: image publish directory-image directory-publish directory-import module-deb test test-login test-acme test-push env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
 IMAGE        ?= $(REGISTRY)/anotherim-server:latest
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
+DIRECTORY_IMAGE ?= $(REGISTRY)/people-directory:latest
 STATE   = $(CURDIR)/state/$(DOMAIN)
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
@@ -44,6 +52,22 @@ image:
 publish:
 	$(ENGINE) push $(IMAGE)
 
+# The people directory's image builds libtacky's tackyd from its source:
+# LIBTACKY_REF and LIBTACKY_GIT, when given, replace directory/Dockerfile's.
+directory-image:
+	$(ENGINE) build -t $(DIRECTORY_IMAGE) $(if $(LIBTACKY_REF),--build-arg LIBTACKY_REF=$(LIBTACKY_REF)) \
+	    $(if $(LIBTACKY_GIT),--build-arg LIBTACKY_GIT=$(LIBTACKY_GIT)) directory
+
+directory-publish:
+	$(ENGINE) push $(DIRECTORY_IMAGE)
+
+# A registry into the running directory, all or nothing (README.md, "People directory").
+directory-import:
+	$(need_domain)
+	$(need_env)
+	$(if $(CSV),,$(error CSV=<the registry, jid,name,phone,code> is required))
+	$(compose) exec -T directory tackyd directory import - < $(CSV)
+
 test:
 	$(ENGINE) build --target build -f ejabberd/Dockerfile .
 
@@ -55,9 +79,10 @@ test:
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
 
-# A login with a FAST token, and the password change it may not make.
+# A login with a FAST token, and the password change it may not make; and
+# the people directory when DIRECTORY_IMAGE is there (make directory-image).
 test-login: image
-	ENGINE=$(ENGINE) tests/login.sh $(IMAGE)
+	ENGINE=$(ENGINE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) tests/login.sh $(IMAGE)
 
 # The compose deployment with CERTS=acme, against a test ACME server (step-ca).
 test-acme: image
@@ -72,8 +97,9 @@ test-push: image
 env:
 	$(need_domain)
 	$(need_ip)
-	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) ENGINE=$(ENGINE) IMAGE=$(IMAGE) \
-	    APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) ./env.sh
+	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DIRECTORY=$(DIRECTORY) ENGINE=$(ENGINE) \
+	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's: the host and the
 # MUC service, the SRV records clients, servers and calls look up.

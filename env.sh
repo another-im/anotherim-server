@@ -1,7 +1,7 @@
 #!/bin/sh
 # make env: everything a deployment is, in state/<domain>/ (README.md,
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
-# ENGINE and the images; the other settings come from the environment
+# DIRECTORY, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
 # before anything is written, and a second run keeps the secrets and keys.
 #
@@ -18,19 +18,30 @@
 #     env            0600, rewritten: the gateway's domain, the component secret,
 #                    TG_API_ID, TG_API_HASH and the calls' settings
 #     key            the master key, made once, 0400 owned by the container's user
+#   directory/       0700, with DIRECTORY=1:
+#     env            0600, rewritten: people.<domain>, the component secret and
+#                    DIRECTORY_COUNTRY_CODE   the country of a number written without
+#                                             one, 1-3 digits (default none)
+#                    DIRECTORY_LOCAL_ONLY     1: only this server's users search (default),
+#                                             0: every federated server's too
+#                    DIRECTORY_SELF_PHONE     1: users list their own phone (default),
+#                                             0: a phone only from the registry import
+#                    DIRECTORY_SELF_CODE      the same for the personal code
 #
 # TG_API_ID, TG_API_HASH, TACKYGRAM_CALL_PORTS and TACKYGRAM_CALL_STUN are
 # the environment's when given (empty too), else kept from tackygram/env,
-# else their defaults; TACKYGRAM_CALL_IP is the environment's, else IP.
+# else their defaults; TACKYGRAM_CALL_IP is the environment's, else IP. The
+# directory's four settings follow the same rule with directory/env.
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
-CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-}
+CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DIRECTORY=${DIRECTORY:-}
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
+[ -z "$DIRECTORY" ] || : "${DIRECTORY_IMAGE:?}"
 state=$(cd "$(dirname "$0")" && pwd)/state/$DOMAIN
 die() { echo "make env: $*" >&2; exit 1; }
-keep() {    # keep NAME DEFAULT: the environment's, else tackygram/env's, else DEFAULT
-    printenv "$1" || { grep -q "^$1=" "$state/tackygram/env" 2>/dev/null &&
-        sed -n "s/^$1=//p" "$state/tackygram/env"; } || echo "$2"
+keep() {    # keep FILE NAME DEFAULT: the environment's, else state/<domain>/FILE's, else DEFAULT
+    printenv "$2" || { grep -q "^$2=" "$state/$1" 2>/dev/null &&
+        sed -n "s/^$2=//p" "$state/$1"; } || echo "$3"
 }
 
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
@@ -46,11 +57,22 @@ if [ -f "$state/apushd/apns.p8" ]; then
     : "${APNS_KEY_ID:?apushd/apns.p8 is there: APNS_KEY_ID is needed}" "${APNS_TEAM_ID:?and APNS_TEAM_ID}" "${IOS_BUNDLE:?and IOS_BUNDLE}"
 fi
 if [ -n "$TACKYGRAM" ]; then
-    api_id=$(keep TG_API_ID '') api_hash=$(keep TG_API_HASH '')
-    call_ports=$(keep TACKYGRAM_CALL_PORTS 50000-50099)
-    call_stun=$(keep TACKYGRAM_CALL_STUN "stun:$DOMAIN:3478")   # ejabberd's own
+    api_id=$(keep tackygram/env TG_API_ID '') api_hash=$(keep tackygram/env TG_API_HASH '')
+    call_ports=$(keep tackygram/env TACKYGRAM_CALL_PORTS 50000-50099)
+    call_stun=$(keep tackygram/env TACKYGRAM_CALL_STUN "stun:$DOMAIN:3478")   # ejabberd's own
     call_ip=${TACKYGRAM_CALL_IP:-$IP}
     case $call_ports in [0-9]*-[0-9]*) ;; *) die "TACKYGRAM_CALL_PORTS is a range, min-max, not '$call_ports'" ;; esac
+fi
+if [ -n "$DIRECTORY" ]; then   # libtacky's defaults (its tacky/xmpp/directory/README.md)
+    country=$(keep directory/env DIRECTORY_COUNTRY_CODE '') country=${country#+}
+    local_only=$(keep directory/env DIRECTORY_LOCAL_ONLY 1)
+    self_phone=$(keep directory/env DIRECTORY_SELF_PHONE 1)
+    self_code=$(keep directory/env DIRECTORY_SELF_CODE 1)
+    case $country in ''|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;;
+        *) die "DIRECTORY_COUNTRY_CODE is one to three digits, not '$country'" ;; esac
+    for v in LOCAL_ONLY=$local_only SELF_PHONE=$self_phone SELF_CODE=$self_code; do
+        case ${v#*=} in 0|1) ;; *) die "DIRECTORY_${v%%=*} is 0 or 1, not '${v#*=}'" ;; esac
+    done
 fi
 
 # ejabberd
@@ -71,6 +93,7 @@ secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 files=compose.yaml
 [ "$CERTS" = acme ] && files=$files:compose.acme.yaml
 [ -n "$TACKYGRAM" ] && files=$files:compose.tackygram.yaml
+[ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"
@@ -83,6 +106,7 @@ files=compose.yaml
         echo "TACKYGRAM_IMAGE=$TACKYGRAM_IMAGE"
         echo "TACKYGRAM_CALL_PORTS=$call_ports"
     fi
+    [ -z "$DIRECTORY" ] || echo "DIRECTORY_IMAGE=$DIRECTORY_IMAGE"
 } > "$state/compose.env"
 
 # apushd: the component, Web Push always, iOS and FCM when their keys are there
@@ -138,6 +162,20 @@ if [ -n "$TACKYGRAM" ]; then
     fi
     echo "make env: Telegram: telegram.$DOMAIN, calls on udp $call_ports at $call_ip$([ -n "$api_id" ] && [ -n "$api_hash" ] ||
         echo "; no Telegram API credentials yet: make env ... TACKYGRAM=1 TG_API_ID= TG_API_HASH=")" >&2
+fi
+
+# the people directory: its env
+if [ -n "$DIRECTORY" ]; then
+    dir=$state/directory
+    mkdir -p "$dir"
+    chmod 0700 "$dir"
+    (umask 077; printf '%s\n' '# make env: the people directory (rewritten by every make env DIRECTORY=1)' \
+        "DIRECTORY_DOMAIN=people.$DOMAIN" "COMPONENT_SECRET=$secret" \
+        "DIRECTORY_COUNTRY_CODE=$country" "DIRECTORY_LOCAL_ONLY=$local_only" \
+        "DIRECTORY_SELF_PHONE=$self_phone" "DIRECTORY_SELF_CODE=$self_code" > "$dir/env.tmp")
+    mv "$dir/env.tmp" "$dir/env"
+    echo "make env: people directory: people.$DOMAIN, country code ${country:-none}," \
+        "local only $local_only, self phone $self_phone, self code $self_code" >&2
 fi
 
 grep -q '^EJABBERD_MACRO_S3_SECRET=.' "$state/secrets.env" ||
