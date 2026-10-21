@@ -10,6 +10,9 @@
 #                         with mod_apush_muc reading a room's salt
 #   mod_s3_upload         HTTP File Upload (XEP-0363) as presigned PUTs into
 #                         an S3 bucket (ejabberd/modules/mod_s3_upload)
+#   mod_component_iq      a component's own iqs to the domain's services
+#                         (pubsub, upload) not dropped by mod_privilege
+#                         (processone/ejabberd#4472)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -76,9 +79,10 @@ FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd/modules/mod_apush /build/mod_apush
 COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
+COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
- && echo "mod_apush and mod_s3_upload eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+ && echo "mod_apush, mod_s3_upload and mod_component_iq eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 
 # ---- the image
 FROM base
@@ -91,6 +95,7 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush_muc.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_s3_upload.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_component_iq.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

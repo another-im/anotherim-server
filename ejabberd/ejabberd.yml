@@ -242,8 +242,12 @@ access_rules:
     allow: admin
   muc_create:
     allow: local
+  ## pubsub nodes: the local users (PEP, and the admin's sticker packs in
+  ## the catalogue), and the Telegram gateway, which creates the sticker
+  ## catalogue's node on pubsub.<domain> when it imports the first set
   pubsub_createnode:
-    allow: local
+    - allow: local
+    - allow: telegram_gateway
   trusted_network:
     allow: loopback
   telegram_gateway:
@@ -317,6 +321,13 @@ modules:
   ## the two (libtacky's test_omemo_client.tcl, under OMEMO too).
   mod_carboncopy: {}
   mod_client_state: {}
+  ## mod_privilege (below) drops every iq a component sends to a bare JID
+  ## that is not this host, wrapped or not (processone/ejabberd#4472):
+  ## the Telegram gateway's slots on upload.<domain> and its sticker
+  ## packs on pubsub.<domain> among them. This module of ours
+  ## (ejabberd/modules/mod_component_iq) lets an iq that wraps no
+  ## XEP-0356 <privileged_iq/> go as it is.
+  mod_component_iq: {}
   mod_configure: {}
   mod_disco: {}
   mod_host_meta:

@@ -24,6 +24,7 @@ anotherim-server/
     modules/
       mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
       mod_s3_upload/       file upload into an S3 bucket
+      mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -37,6 +38,7 @@ anotherim-server/
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push: an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
+| **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
@@ -195,7 +197,13 @@ ejabberd gives that name, and no other, the XEP-0356 privileges it needs:
 the linked contacts go into the user's roster with their presence, and what
 the user writes from Telegram's own apps comes back as carbons. The same
 name, and no other component, may ask `upload.<domain>` for a slot: the
-stickers users get from Telegram go there (see "Uploads"). Users of
+stickers users get from Telegram go there (see "Uploads"). ejabberd's
+mod_privilege drops every iq a component sends to a bare JID that is not
+the domain itself, such as `upload.<domain>` and `pubsub.<domain>`
+(processone/ejabberd#4472, open); `mod_component_iq`, ours, lets those
+that wrap no privileged iq go as they are. It may also
+create and publish on `pubsub.<domain>`, where its users import Telegram
+sticker sets into the sticker catalogue (see "Sticker packs"). Users of
 other servers cannot use it, so the name needs no DNS record.
 
 Voice calls go through the gateway too: a Telegram contact rings the
@@ -250,6 +258,44 @@ COMPOSE_FILE=compose.yaml:compose.tackygram.yaml:fake.yaml \
 
 The fake account links by QR code or by phone `+15550000000` with code
 `12345`, and its contact `@alice` answers every message with an echo.
+
+### Sticker packs
+
+XEP-0449 has no registry of public sticker packs, so the server keeps its
+own: the **sticker catalogue**, node `urn:xmpp:stickers:0` on the pubsub
+service `pubsub.<domain>` (`access_model` open, `persist_items`,
+`max_items` max, `publish_model` publishers). Each item is a pack; every
+client reads the node with plain XEP-0060 and adds a pack from it by its
+URI, `xmpp:pubsub.<domain>?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=<id>`
+(anotherim's Stickers page, "All stickers", lists it). Two kinds of pack go
+there:
+
+- **The admin's.** libtacky's `tackyd stickers publish -acc admin@<domain>
+  -password … -dir DIR -name NAME [-summary TEXT]` makes a pack of the
+  images in DIR (each put into `upload.<domain>`), publishes it on the
+  catalogue, creating the node when it is not there, and prints its URI.
+  Run it from any machine with libtacky's `tackyd` that reaches the
+  server.
+- **Telegram sets.** The gateway's ad-hoc command "Import Telegram sticker
+  pack" (node `import-stickers` on `telegram.<domain>`) takes a set's short
+  name or its `t.me/addstickers/<name>` link from a linked user, puts the
+  set's static stickers (at most 120; animated ones are skipped) into
+  `upload.<domain>` and publishes the pack, answering with its URI; a set
+  imported once answers at once, and from then on that set's stickers from
+  Telegram name their pack, so a tap on one offers it. Nothing is imported
+  unasked.
+
+Whoever creates the node owns it, and only the owner and its publishers
+may publish. When the gateway creates it, it makes `admin@<domain>` a
+publisher too (tackygram's `-catalogue-publishers`); when the admin's
+`tackyd` creates it first, the admin makes `telegram.<domain>` a publisher
+of the node (XEP-0060 §8.9, from any client that edits affiliations), or
+the gateway's imports are refused. `pubsub_createnode` in ejabberd.yml
+lets local users and the gateway create nodes.
+
+The packs' files are ordinary uploads, so a lifecycle rule that expires
+the upload bucket's files (see "Uploads") empties the catalogue's packs
+with them.
 
 ### The admin
 
@@ -309,7 +355,8 @@ It has been tried with RustFS and Garage. The bucket needs:
   encrypted.
 - **A CORS rule** allowing GET, PUT and HEAD from any origin, for the web
   client.
-- **A lifecycle rule,** if files should expire.
+- **A lifecycle rule,** if files should expire; not with sticker packs
+  in the catalogue, whose files are uploads too.
 
 ## Tests
 
@@ -321,13 +368,17 @@ make test-push      # live: a push end to end on the compose deployment
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
-  the image builds, and fail the build below 99 % of either module's lines
+  the image builds, and fail the build below 99 % of any module's lines
   covered.
   - `mod_apush_tests` checks the rules, then every path on a running
     ejabberd.
   - `mod_s3_upload_tests` checks the signature against AWS's published
     example, keys and names, then disco, slots, limits and access (the
     Telegram gateway's JIDs get a slot, another component's do not).
+  - `mod_component_iq_tests` shows mod_privilege alone dropping the
+    gateway's create on `pubsub.<domain>`, then the module letting it, a
+    slot request to `upload.<domain>` and a disco of the domain through
+    unchanged while a wrapped privileged iq is still mod_privilege's.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password

@@ -6,8 +6,10 @@
 # eunit suite, and this packs that stage's output, so the package and the
 # image cannot drift apart.
 #
-# The beams (mod_apush and its helper mod_apush_muc, which reads a room's
-# salt for the XEP-0421 occupant ids) go beside the release's own modules
+# The beams (mod_apush, its helper mod_apush_muc, which reads a room's
+# salt for the XEP-0421 occupant ids, and mod_component_iq, which lets a
+# component's own iqs reach pubsub.<domain> and upload.<domain> under
+# mod_privilege) go beside the release's own modules
 # (/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin), which is on the code path
 # without any configuration; the package depends on exactly ejabberd
 # 26.09-1, since a beam is compiled against one release and its Erlang, and
@@ -33,7 +35,7 @@ mkdir -p "$here/$out"
     -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 pkg=/tmp/pkg
 mkdir -p "$pkg/DEBIAN" "$pkg$RELEASE_DIR" "$pkg/usr/share/doc/ejabberd-mod-apush"
-for beam in mod_apush mod_apush_muc; do
+for beam in mod_apush mod_apush_muc mod_component_iq; do
     install -m 0644 "/build/out/$beam.beam" "$pkg$RELEASE_DIR/$beam.beam"
 done
 cat > "$pkg/usr/share/doc/ejabberd-mod-apush/README" <<EOF
@@ -61,6 +63,12 @@ and add mod_apush:
   mod_apush:
     grace_period: 120      # seconds; 0 turns it off
     push_window: 20        # seconds; 0 turns it off
+
+and, where the Telegram gateway runs under mod_privilege, so that its own
+iqs to the domain'"'"'s services (an upload slot for a sticker, a pack on
+pubsub.<domain>) are not dropped unanswered (ejabberd 26.09, issue #4472):
+
+  mod_component_iq: {}
 
 then: ejabberdctl reload_config   (or restart ejabberd)
 
