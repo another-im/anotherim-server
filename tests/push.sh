@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A push end to end, on the compose deployment `make env` writes: ejabberd
 # with mod_apush, apushd in its network namespace with the settings
-# push/settings.sh made plus the demo module, and real clients
+# make env made plus the demo module, and real clients
 # (tests/compose.push.yaml publishes nothing and has apushd log envelopes):
 #
 #   tests/push.sh      `make test-push`; IMAGE and APUSHD_IMAGE are the images to run

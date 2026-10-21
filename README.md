@@ -14,8 +14,7 @@ anotherim-server/
   compose.yaml             ejabberd and apushd
   compose.acme.yaml        port 80 for ejabberd's own Let's Encrypt, when CERTS=acme
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
-  push/settings.sh         apushd's settings, from the keys there are
-  tackygram/settings.sh    the gateway's settings and its master key
+  env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
     Dockerfile             ejabberd 26.09-1 on Debian trixie; the modules compiled with the
                            release's erl, their tests run in the build
@@ -118,6 +117,12 @@ Two ways, chosen at `make env`:
   upload store's key is added to it by hand (see "Uploads").
 - `compose.env`, compose's own variables: the project's name, the compose
   files, the domain and the images.
+
+Beside them are `apushd/` (Push, below) and, with `TACKYGRAM=1`,
+`tackygram/` (Telegram, below). All of it is written by `env.sh`, which
+`make env` runs and whose header lists every file and setting. It checks
+what it is given before it writes anything, so a refused `make env`
+changes nothing, and running it again keeps the secrets and keys.
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options. A

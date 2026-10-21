@@ -5,7 +5,7 @@
 # XEP-0356 privileges it needs (mod_privilege in ejabberd/ejabberd.yml).
 #
 # The gateway's master key is state/<domain>/tackygram/key, made once by
-# tackygram/settings.sh and owned by the container's user; the users'
+# make env (env.sh) and owned by the container's user; the users'
 # Telegram sessions are in the volume `tackygram`, sealed under that key,
 # so a copy of the volume alone opens nothing. Lose the key and every user
 # links their account again.

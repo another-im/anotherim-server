@@ -65,7 +65,7 @@ and add mod_apush:
 then: ejabberdctl reload_config   (or restart ejabberd)
 
 The push service (apushd) connects as an XEP-0114 component (push.<domain>);
-see anotherim-server/compose.yaml and push/settings.sh.
+see anotherim-server/compose.yaml and env.sh.
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.

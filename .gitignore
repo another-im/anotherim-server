@@ -1,4 +1,4 @@
-# Per domain: settings.env, secrets.env, dns.zone, certificates (make env, make dns).
+# Per domain, everything make env, make dns and make certs-selfsigned write, secrets and keys included.
 state/
 __pycache__/
 dist/
