@@ -88,6 +88,11 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# A run killed (a timeout, a closed terminal) runs no EXIT trap of its own:
+# leave through exit so it does, and the containers go.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 compose up -d >/dev/null 2>&1
 for _ in $(seq 60); do

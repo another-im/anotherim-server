@@ -38,6 +38,11 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# A run killed (a timeout, a closed terminal) runs no EXIT trap of its own:
+# leave through exit so it does, and the containers go.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1

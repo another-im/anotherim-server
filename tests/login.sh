@@ -42,6 +42,11 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# A run killed (a timeout, a closed terminal) runs no EXIT trap of its own:
+# leave through exit so it does, and the containers go.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 check() {   # check DESCRIPTION COMMAND...
     if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
