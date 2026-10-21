@@ -186,7 +186,7 @@ copy. The module is `anotherimAndroid`. Removing `fcm.json` and running
 `make env` again turns FCM off.
 
 The clients find the Web Push key and the FCM module's name through
-apushd's disco (`urn:another-im:webpush:0` and `urn:another-im:fcm:0`), so
+apushd's disco (`urn:tacky:push:webpush:0` and `urn:tacky:push:fcm:0`), so
 nothing in the apps depends on them; an Android app on a server with no FCM
 module stays connected instead. apushd runs as nobody, so this directory is readable by
 every user of the host.
@@ -493,7 +493,8 @@ make test-push      # live: a push end to end on the compose deployment
   - the component port listens on 127.0.0.1 only, and apushd connects with
     the deployment's secret;
   - apushd's Web Push key and its FCM module's name reach a client through
-    its disco (the latter needs an apushd with `urn:another-im:fcm:0`);
+    its disco (an apushd with `urn:tacky:push:webpush:0` and
+    `urn:tacky:push:fcm:0`);
   - the envelope apushd receives opens with ann's key to a summary naming
     Bob as her roster does, for ann, counting one, without the text;
   - the push window (5 seconds here): three messages at once are one push

@@ -132,8 +132,8 @@ out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "pus
     pushModule=demo "apushEncryptionPublicKey=$pub" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "ann enabled push" grep -qxF enabled <<<"$out"
-check "apushd's Web Push key reaches her" grep -qxF "webpush key: yes" <<<"$out"
-check "and its FCM module's name (urn:another-im:fcm:0)" grep -qxF "fcm module: anotherimAndroid" <<<"$out"
+check "apushd's Web Push key (urn:tacky:push:webpush:0) reaches her" grep -qxF "webpush key: yes" <<<"$out"
+check "and its FCM module's name (urn:tacky:push:fcm:0)" grep -qxF "fcm module: anotherimAndroid" <<<"$out"
 client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "hello ann" >/dev/null
 
 envelopes() {   # the envelopes apushd's demo module logged, one per line

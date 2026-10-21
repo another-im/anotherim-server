@@ -24,8 +24,9 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
       PUSHJID/NODE with the FIELD=VALUE publish-options, and close the
       stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
-      PUSHJID's disco#info carries a VAPID key, then `fcm module: NAME` (or
-      `none`): the module its urn:another-im:fcm:0 form names.
+      PUSHJID's disco#info carries a VAPID key in its urn:tacky:push:webpush:0
+      form, then `fcm module: NAME` (or `none`): the module its
+      urn:tacky:push:fcm:0 form names.
 
   xmpp-client.py room HOST PORT JID PASSWORD ROOM NICK
       log in, join ROOM as NICK (creating it as an instant room if it is
@@ -65,6 +66,8 @@ NS_CLIENT = "jabber:client"
 NS_SASL2 = "urn:xmpp:sasl:2"
 NS_FAST = "urn:xmpp:fast:0"
 NS_BIND2 = "urn:xmpp:bind:0"
+NS_PUSH_WEBPUSH = "urn:tacky:push:webpush:0"   # apushd's
+NS_PUSH_FCM = "urn:tacky:push:fcm:0"
 
 
 def q(ns, tag):
@@ -343,16 +346,18 @@ def push(host, port, jid, password, contact, name, push_jid, node, *fields):
         raise RuntimeError("enable: %s" % outcome(enable))
     print("enabled", flush=True)
     info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "info", to=push_jid)
-    key = [v.text for f in info.iter("{jabber:x:data}field") if f.get("var") == "vapid-public-key"
-           for v in f.iter("{jabber:x:data}value") if v.text]
-    print("webpush key: %s" % ("yes" if key else "no"), flush=True)
-    fcm = [v.text for x in info.iter("{jabber:x:data}x")
-           if "urn:another-im:fcm:0" in [v.text for f in x.iter("{jabber:x:data}field") if f.get("var") == "FORM_TYPE"
-                                        for v in f.iter("{jabber:x:data}value")]
-           for f in x.iter("{jabber:x:data}field") if f.get("var") == "push-module"
-           for v in f.iter("{jabber:x:data}value") if v.text]
     features = [f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature")]
-    print("fcm module: %s" % (fcm[0] if fcm and "urn:another-im:fcm:0" in features else "none"), flush=True)
+
+    def form(form_type, var):   # the values of VAR in the XEP-0128 form FORM_TYPE, if the feature is there
+        return [v.text for x in info.iter("{jabber:x:data}x")
+                if form_type in [v.text for f in x.iter("{jabber:x:data}field") if f.get("var") == "FORM_TYPE"
+                                 for v in f.iter("{jabber:x:data}value")]
+                for f in x.iter("{jabber:x:data}field") if f.get("var") == var
+                for v in f.iter("{jabber:x:data}value") if v.text] if form_type in features else []
+    key = form(NS_PUSH_WEBPUSH, "vapid-public-key")
+    print("webpush key: %s" % ("yes" if key else "no"), flush=True)
+    fcm = form(NS_PUSH_FCM, "push-module")
+    print("fcm module: %s" % (fcm[0] if fcm else "none"), flush=True)
     s.close()
 
 
