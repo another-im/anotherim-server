@@ -37,7 +37,10 @@ fail=0
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-directory, volume $NAME-directory"; else
-        "$ENGINE" rm -f "$NAME-directory" "$NAME" >/dev/null 2>&1 || true
+        # The directory first, in a call of its own: it shares the server's
+        # network, and podman refuses to remove a container another depends on.
+        "$ENGINE" rm -f "$NAME-directory" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
         "$ENGINE" volume rm -f "$NAME-directory" >/dev/null 2>&1 || true
     fi
 }
