@@ -11,7 +11,7 @@
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-acme | test-push    live tests of the image (tests/)
-#   make module-deb                    mod_apush as a .deb for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc) and mod_component_iq as two .debs for ProcessOne's ejabberd 26.09-1
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #                                      state/<domain>/, by env.sh, which lists every setting
@@ -72,11 +72,12 @@ directory-import:
 test:
 	$(ENGINE) build --target build -f ejabberd/Dockerfile .
 
-# mod_apush as dist/ejabberd-mod-apush_<version>_amd64.deb, for an ejabberd
-# installed from ProcessOne's 26.09-1 .deb that does not run this image: the
-# build stage's beam (compiled with the release's erl, eunit passed) beside
+# The modules as .debs under dist/, for an ejabberd installed from
+# ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
+# (mod_apush with mod_apush_muc) and ejabberd-mod-component-iq, each the
+# build stage's beams (compiled with the release's erl, eunit passed) beside
 # the release's own modules, depending on exactly ejabberd 26.09-1; the
-# configuration it needs is in the package's README (ejabberd/module-deb.sh).
+# configuration each needs is in its README (ejabberd/module-deb.sh).
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
 
