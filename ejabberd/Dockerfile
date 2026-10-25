@@ -24,7 +24,8 @@
 #
 # The layout is ProcessOne's container image's: /opt/ejabberd-26.09 the
 # release, /opt/ejabberd the home (conf, database, logs, .erlang.cookie),
-# user ejabberd with uid and gid 9000, `tini -- ejabberdctl foreground`,
+# user ejabberd with uid and gid 9000, `tini -- ejabberdctl foreground`
+# (through entrypoint.sh, which makes a container stop ejabberd's own),
 # ERLANG_NODE=ejabberd@localhost, SPOOL_DIR pinned to /opt/ejabberd/database
 # itself so a mounted volume is the mnesia directory.
 #
@@ -99,6 +100,7 @@ COPY --from=build /build/matrix-gw.sha256 /opt/ejabberd-26.09/matrix-gw.sha256
 # The configuration: the same for every deployment, which differ only in the
 # environment's macros (ejabberd.yml's header).
 COPY --chown=ejabberd:ejabberd ejabberd/ejabberd.yml /opt/ejabberd/conf/ejabberd.yml
+COPY ejabberd/entrypoint.sh /usr/local/bin/ejabberd-entrypoint
 RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush_muc.beam; \
@@ -112,5 +114,5 @@ RUN set -eux; \
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 USER ejabberd
 WORKDIR /opt/ejabberd
-ENTRYPOINT ["/usr/bin/tini", "--", "ejabberdctl"]
+ENTRYPOINT ["/usr/bin/tini", "--", "ejabberd-entrypoint"]
 CMD ["foreground"]
