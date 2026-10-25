@@ -240,6 +240,10 @@ acl:
   ## component mod_privilege below trusts
   telegram_gateway:
     server: "telegram.@DOMAIN@"
+  ## the Matrix gateway's own JID (mod_matrix_gw's host), which asks
+  ## upload.<domain> for a slot for each file it brings from Matrix
+  matrix_gateway:
+    server: "matrix.@DOMAIN@"
 
 access_rules:
   local:
@@ -263,11 +267,13 @@ access_rules:
     allow: loopback
   telegram_gateway:
     allow: telegram_gateway
-  ## XEP-0363 slots: the local users, and the Telegram gateway's JIDs
-  ## (<id>@telegram.<domain>), which put the stickers they send there
+  ## XEP-0363 slots: the local users, the Telegram gateway's JIDs
+  ## (<id>@telegram.<domain>), which put the stickers they send there, and
+  ## the Matrix gateway, which puts there the files it fetches from Matrix
   upload:
     - allow: local
     - allow: telegram_gateway
+    - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list.
   register:
