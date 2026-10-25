@@ -272,3 +272,36 @@ until it is made again.
   verified, `/event` scans every room, `get_missing_events` stops at 20.
 - The rig has no second homeserver (continuwuity) and no libtacky driver
   yet (the end-to-end package brings it).
+
+## Matrix calls
+
+1:1 calls between a Matrix user and a user here use the Matrix VoIP
+module's room events (`m.call.invite`, `m.call.answer`, `m.call.candidates`,
+`m.call.select_answer`, `m.call.negotiate`, `m.call.reject`, `m.call.hangup`,
+`m.call.sdp_stream_metadata_changed`), carried unchanged in a direct chat
+(`src/mod_matrix_gw_call.erl`). The gateway reads none of their JSON: the
+device's call driver does.
+
+- **Matrix to XMPP**: every `m.call.*` event of a direct room reaches the
+  local user as
+  `<message type='chat' from='bob%example.org@matrix.example.com' to='ann@example.com'>`
+  with `<event xmlns='urn:tacky:matrix-e2e:0' type='m.call.invite' id='$event'
+  room='!room:example.org' sender='@bob:example.org' ts='…'>` holding the
+  event's content as JSON, and upstream's `<x xmlns='p1:matrix' room_id='…'/>`.
+  Her own events are not echoed back; events in multi-user rooms are not
+  forwarded (1:1 calls only).
+- **XMPP to Matrix**: a `<message>` from a local user to `u%srv@<gateway>`
+  carrying such an `<event/>` adds the event `{type, content, sender}` to
+  the direct room with that user, creating the room first exactly as a
+  first text message does. Another `<event/>` type is refused with
+  `not-acceptable`, content that is not a JSON object with `bad-request`;
+  a sender of another server is ignored.
+- **Discovery**: the gateway's disco#info and that of each Matrix user's
+  JID carry `urn:tacky:matrix-e2e:0#calls`; a client offers calls in a
+  Matrix chat only then.
+- **Push**: mod_apush treats a forwarded `m.call.invite` as a XEP-0353
+  `<propose/>`: an apush registration that takes calls gets an `apushKind
+  voip` push whose `media` comes from the offer SDP's `m=` lines and whose
+  `id` is the `call_id`. Other clients' registrations get whatever stock
+  mod_push sends for the message. In an encrypted direct chat the invite
+  is inside `m.room.encrypted` and is pushed as a message.
