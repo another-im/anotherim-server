@@ -138,9 +138,12 @@ bind() ->
     ?assertEqual(<<"anotherimIOS">>, mod_apush:field(<<"pushModule">>, X)),
     %% one account field, the server's
     ?assertEqual([?ANN], mod_apush:values(<<"apushAccount">>, X)),
-    %% an enable without a form gets one
-    {ok, #push_enable{xdata = Bare}} = mod_apush:bind(#push_enable{jid = j(?PUSH), node = <<"t">>}, j(?LAPTOP)),
-    ?assertEqual([<<"apushAccount">>, <<"apushResource">>], [V || #xdata_field{var = V} <- Bare#xdata.fields]).
+    %% what makes a registration apush: a field only an apush client sets
+    [?assert(mod_apush:is_apush(form([F]))) || F <- [key_field(Pub), {<<"apushCalls">>, [<<"also">>]},
+						     {<<"apushMuted">>, []}, {<<"apushMentionsOnly">>, []}]],
+    [?assertNot(mod_apush:is_apush(F)) || F <- [undefined, form([]), form([{<<"secret">>, [<<"s">>]}]),
+						form([{<<"pushModule">>, [<<"monalProdiOS">>]}]),
+						form([{<<"apushAccount">>, [?ANN]}, {<<"apushResource">>, [<<"r">>]}])]].
 
 bind_refuses() ->
     Bind = fun(Fields) -> mod_apush:bind(#push_enable{jid = j(?PUSH), node = <<"t">>, xdata = form(Fields)}, j(?PHONE)) end,
@@ -330,6 +333,8 @@ ejabberd_test_() ->
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
 			       {"the keepalive's wake-up", fun keepalive/0},
 			       {"a registration from before mod_apush", fun old_registration/0},
+			       {"another client's registration: mod_push's own", fun third_party/0},
+			       {"another client's registration: no window", fun third_party_window/0},
 			       {"what is not an enable or an activity", fun other_stanzas/0},
 			       {"no window on example.com", fun no_window/0},
 			       {"a window: the first now, the latest at its end", fun window/0},
@@ -461,7 +466,7 @@ names() ->
     [Nameless] = pushes([Phone], msg(<<"yan@example.net/x">>, <<"hi">>)),
     ?assertNot(maps:is_key(<<"name">>, summary(Nameless, Priv))),
     %% without a key, nothing but the kind and the chat's collapse tag
-    Plain = enable(<<"ann@example.com/old">>, []),
+    Plain = enable(<<"ann@example.com/old">>, [{<<"apushCalls">>, [<<"also">>]}]),
     [Clear] = pushes([Plain], msg(?BOB, <<"hi">>)),
     ?assertEqual([<<"FORM_TYPE">>, <<"apushCollapse">>], lists:sort(maps:keys(notified(Clear)))).
 
@@ -616,7 +621,7 @@ grace() ->
     ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))).
 
 no_grace() ->
-    Phone = enable(<<"ann@nograce.example/phone">>, []),
+    Phone = enable(<<"ann@nograce.example/phone">>, [{<<"apushCalls">>, [<<"also">>]}]),
     mod_apush:user_send_packet({msg(<<"ann@nograce.example/laptop">>, ?BOB, chat, <<"hi">>, []),
 				#{jid => j(<<"ann@nograce.example/laptop">>)}}),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"ann@nograce.example/phone">>, chat, <<"hi">>, [])))).
@@ -676,13 +681,84 @@ keepalive() ->
     ?assertMatch(#{<<"apushKind">> := [<<"wake">>]}, notified(Wake)),
     ?assertNot(maps:is_key(<<"apushCollapse">>, notified(Wake))).
 
+%% An apush registration stored before mod_apush bound it names no
+%% account: nothing is pushed to it.
 old_registration() ->
-    {_, _, _, _} = enable(?PHONE, []),
-    Node = <<"old-node">>,
-    {ok, Old} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH), Node, undefined),
-    ?assertEqual([], notify(<<"ann">>, ?HOST, [Old], msg(?BOB, <<"hi">>))),
-    {ok, Unbound} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH), <<"n2">>, form([])),
-    ?assertEqual([], notify(<<"ann">>, ?HOST, [Unbound], msg(?BOB, <<"hi">>))).
+    {Pub, _} = keypair(),
+    {ok, Old} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH), <<"old-node">>,
+					      form([key_field(Pub)])),
+    ?assertEqual([], notify(<<"ann">>, ?HOST, [Old], msg(?BOB, <<"hi">>))).
+
+%% Another client's registration (Conversations: a `secret` only; one with
+%% no form at all; Monal: its own pushModule) is mod_push's alone: stored
+%% as sent, and every push as mod_push makes it, the call and the
+%% keepalive's wake-up too, with no grace period, mute or window. mod_push
+%% here has its defaults: notify_on all, a summary with the body "New
+%% message" and no sender.
+third_party() ->
+    Secret = form([{<<"FORM_TYPE">>, [<<"http://jabber.org/protocol/pubsub#publish-options">>]},
+		   {<<"secret">>, [<<"s3cr3t">>]}]),
+    Conversations = third_party_enable(<<"ann@example.com/conversations">>, Secret),
+    ?assertMatch({_, _, _, Secret}, Conversations),
+    NoForm = third_party_enable(<<"ann@example.com/noform">>, undefined),
+    ?assertMatch({_, _, _, undefined}, NoForm),
+    Module = form([{<<"pushModule">>, [<<"monalProdiOS">>]}, {<<"apushAccount">>, [<<"eve@example.com">>]}]),
+    Monal = third_party_enable(<<"ann@example.com/monal">>, Module),
+    ?assertMatch({_, _, _, Module}, Monal),
+    Theirs = [Conversations, NoForm, Monal],
+    %% a call: each rings, an empty notification, the publish-options as sent
+    Ring = notify(<<"ann">>, ?HOST, Theirs, propose(?BOB)),
+    ?assertEqual(3, length(Ring)),
+    [?assertMatch(#iq{sub_els = [#pubsub{publish = #ps_publish{items = [#ps_item{sub_els = [#push_notification{xdata = undefined}]}]}}]}, IQ)
+     || IQ <- Ring],
+    ?assertEqual(lists:sort([Secret, undefined, Module]),
+		 lists:sort([X || #iq{sub_els = [#pubsub{publish_options = X}]} <- Ring])),
+    %% a message: the standard summary, nothing of ours
+    Hi = notify(<<"ann">>, ?HOST, Theirs, msg(?BOB, <<"hi">>)),
+    ?assertEqual(3, length(Hi)),
+    [?assertEqual(#{<<"FORM_TYPE">> => [<<"urn:xmpp:push:summary">>],
+		    <<"last-message-body">> => [<<"New message">>]}, notified(IQ)) || IQ <- Hi],
+    %% the grace period is apush's: not here
+    mod_apush:user_send_packet({msg(?LAPTOP, ?BOB, chat, <<"hi">>, []), #{jid => j(?LAPTOP)}}),
+    ?assertEqual(3, length(notify(<<"ann">>, ?HOST, Theirs, msg(?BOB, <<"again">>)))),
+    %% the keepalive's wake-up, as mod_push sends it
+    ?assertEqual(3, length(notify(<<"ann">>, ?HOST, Theirs, none))),
+    %% beside them an apush registration is decided as before
+    {Pub, Priv} = keypair(),
+    Alert = enable(?PHONE, [key_field(Pub)]),
+    Pushed = notify(<<"ann">>, ?HOST, [Alert | Theirs], propose(?BOB)),
+    ?assertEqual(3, length(Pushed)),
+    ?assertNot(lists:any(fun(IQ) -> is_for(IQ, Alert) end, Pushed)),	% the alert takes no calls
+    ets_cache:clear(apush_grace),
+    [Sealed] = [IQ || IQ <- notify(<<"ann">>, ?HOST, [Alert | Theirs], msg(?BOB, <<"hi">>)), is_for(IQ, Alert)],
+    ?assertMatch(#{<<"kind">> := <<"message">>}, summary(Sealed, Priv)).
+
+%% throttle.example's window is apush's: every message to another client's
+%% registration is pushed.
+third_party_window() ->
+    Theirs = third_party_enable(?T_PHONE, form([{<<"secret">>, [<<"s">>]}])),
+    Bob = <<"bob@throttle.example/home">>,
+    with_apushd(?THROTTLE, fun() ->
+	Pushed = [begin mod_push:notify(<<"ann">>, ?THROTTLE, [Theirs], t_msg(Bob, B), recv), collect() end
+		  || B <- [<<"1">>, <<"2">>, <<"3">>]],
+	?assertEqual(3, length(lists:append(Pushed))),
+	?assertEqual([], window_end())
+    end).
+
+%% enable/2 with the form as given (undefined: none), which mod_apush
+%% leaves as the client sent it.
+third_party_enable(Full, XData) ->
+    session(Full),
+    #jid{lserver = S} = From = j(Full),
+    Node = <<"tok-", Full/binary>>,
+    IQ = #iq{type = set, id = <<"e3">>, from = From, to = jid:remove_resource(From),
+	     sub_els = [xmpp:encode(#push_enable{jid = j(<<"push.", S/binary>>), node = Node, xdata = XData})]},
+    Acc = {IQ, #{jid => From}},
+    ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
+    #iq{type = result} = mod_push:process_iq(xmpp:decode_els(IQ)),
+    {ok, Clients} = mod_push_mnesia:lookup_sessions(From#jid.luser, S),
+    [Client] = [C || {_, _, N, _} = C <- Clients, N == Node],
+    Client.
 
 other_stanzas() ->
     From = j(?PHONE),
@@ -697,7 +773,9 @@ other_stanzas() ->
     ?assertMatch({#iq{}, _}, mod_apush:user_send_packet({BadPublish, #{jid => From}})),
     Presence = #presence{from = From},
     ?assertEqual({Presence, #{}}, mod_apush:user_send_packet({Presence, #{}})),
-    ?assertEqual(drop, mod_apush:push_send_notification(#iq{sub_els = []}, none)).
+    %% a push mod_push did not make, or one another hook dropped: as it came
+    ?assertEqual(#iq{sub_els = []}, mod_apush:push_send_notification(#iq{sub_els = []}, none)),
+    ?assertEqual(drop, mod_apush:push_send_notification(drop, none)).
 
 %%--------------------------------------------------------------------
 %% The push window (throttle.example: a second)
@@ -731,7 +809,7 @@ counts(IQs, Priv) ->
     [maps:get(<<"count">>, summary(IQ, Priv)) || IQ <- IQs].
 
 no_window() ->
-    Phone = enable(?PHONE, []),
+    Phone = enable(?PHONE, [{<<"apushCalls">>, [<<"also">>]}]),
     ?assertEqual(3, length(lists:append([pushes([Phone], msg(?BOB, B)) || B <- [<<"1">>, <<"2">>, <<"3">>]]))).
 
 window() ->
@@ -858,7 +936,7 @@ window_calls() ->
 %% apushd refuses the trailing push: mod_push drops the registration, as
 %% for any push.
 window_refused() ->
-    {ID, _, _, _} = Phone = enable(<<"ann@throttle.example/refused">>, []),
+    {ID, _, _, _} = Phone = enable(<<"ann@throttle.example/refused">>, [{<<"apushCalls">>, [<<"also">>]}]),
     Bob = <<"bob@throttle.example/home">>,
     with_apushd(?THROTTLE, fun() ->
 	[_] = push_now([Phone], msg(Bob, <<"ann@throttle.example/refused">>, chat, <<"1">>, [])),
@@ -869,7 +947,7 @@ window_refused() ->
 	{ok, Left} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?THROTTLE),
 	?assertNot(lists:keymember(ID, 1, Left)),
 	%% a window held for a registration gone by its end: nothing sent
-	{_, _, _, _} = Again = enable(<<"ann@throttle.example/gone">>, []),
+	{_, _, _, _} = Again = enable(<<"ann@throttle.example/gone">>, [{<<"apushCalls">>, [<<"also">>]}]),
 	[_] = push_now([Again], msg(Bob, <<"ann@throttle.example/gone">>, chat, <<"1">>, [])),
 	?assertEqual([], push_now([Again], msg(Bob, <<"ann@throttle.example/gone">>, chat, <<"2">>, []))),
 	{GoneID, _, _, _} = Again,

@@ -3,9 +3,17 @@
 %%% A plugin for ejabberd's own mod_push (XEP-0357), which keeps doing the
 %%% protocol: enable and disable, storing registrations, publishing to the
 %%% App Server (apushd) and dropping a registration the App Server refuses.
+%%% It touches apush registrations only: an enable whose publish-options
+%%% carry a field only another.im's clients set (apushEncryptionPublicKey,
+%%% apushCalls, apushMuted or apushMentionsOnly; each of them sends a key
+%%% or apushCalls). Any other registration -- Conversations', Monal's,
+%%% Siskin's, Cheogram's, with only a `secret` or no form at all -- is
+%%% mod_push's alone: stored as the client sent it and pushed as mod_push
+%%% makes the push, with no rule of this module, no rewrite, no hold and no
+%%% window. pushModule alone makes none apush: Monal sends it too.
 %%% This module hooks in at three places:
 %%%
-%%%   user_send_packet        an enable is bound to the account that sent it,
+%%%   user_send_packet        an apush enable is bound to the account that sent it,
 %%%                           and its lists checked, before mod_push stores
 %%%                           it; what the user reads or writes starts the
 %%%                           grace period and clears the chat's count
@@ -46,7 +54,8 @@
 %%%   apushMuted                "<bare-jid>" or "<bare-jid> <unix-until>"
 %%%   apushMentionsOnly         "<room-bare-jid> <our-nick>"
 %%%
-%%% and what this module adds at enable, overwriting anything the client
+%%% (an apush registration is one with any of the last four) and what
+%%% this module adds at enable, overwriting anything the client
 %%% put there: apushAccount and apushResource, who registered. Every apush*
 %%% field stays on the server: apushd gets the other fields only.
 %%%
@@ -110,6 +119,9 @@
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
 -define(INFO, <<"apush-v2">>).
+%% The fields only an apush client sets: any of them makes a registration apush.
+-define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
+			<<"apushMuted">>, <<"apushMentionsOnly">>]).
 -define(SECRET, {?MODULE, collapse_secret}).
 
 %% The limits on the two lists, per list.
@@ -200,13 +212,10 @@ mod_apush_opt(Host, Opt) ->
 %%--------------------------------------------------------------------
 user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
     case enable_request(IQ) of
-	#push_enable{} = Enable ->
-	    case bind(Enable, JID) of
-		{ok, Bound} ->
-		    {IQ#iq{sub_els = [Bound]}, State};
-		{error, Text} ->
-		    ejabberd_router:route(xmpp:make_error(IQ, xmpp:err_bad_request(Text, IQ#iq.lang))),
-		    {drop, State}
+	#push_enable{xdata = XData} = Enable ->
+	    case is_apush(XData) of
+		true -> bind_enable(IQ, Enable, JID, State);
+		false -> Acc
 	    end;
 	false ->
 	    note_activity(IQ, JID),
@@ -221,14 +230,26 @@ user_send_packet(Acc) ->
 enable_request(IQ) ->
     try xmpp:try_subtag(IQ, #push_enable{}) catch _:_ -> false end.
 
-%% The enable as mod_push will store it: the account and resource that
-%% sent it, the lists in normal form and within their limits, the key and
-%% apushCalls checked.
-bind(#push_enable{xdata = XData0} = Enable, #jid{} = JID) ->
-    #xdata{fields = Fields0} = XData = case XData0 of
-					   undefined -> #xdata{type = submit, fields = []};
-					   _ -> XData0
-				       end,
+%% Whether a registration's form, as enabled or as mod_push stored it, is
+%% apush's: it has a field only an apush client sets.
+is_apush(#xdata{fields = Fields}) ->
+    lists:any(fun(#xdata_field{var = V}) -> lists:member(V, ?CLIENT_FIELDS) end, Fields);
+is_apush(_) ->
+    false.
+
+bind_enable(IQ, Enable, JID, State) ->
+    case bind(Enable, JID) of
+	{ok, Bound} ->
+	    {IQ#iq{sub_els = [Bound]}, State};
+	{error, Text} ->
+	    ejabberd_router:route(xmpp:make_error(IQ, xmpp:err_bad_request(Text, IQ#iq.lang))),
+	    {drop, State}
+    end.
+
+%% An apush enable as mod_push will store it: the account and resource
+%% that sent it, the lists in normal form and within their limits, the key
+%% and apushCalls checked.
+bind(#push_enable{xdata = #xdata{fields = Fields0} = XData} = Enable, #jid{} = JID) ->
     Fields = [F || #xdata_field{var = V} = F <- Fields0,
 		   V /= <<"apushAccount">>, V /= <<"apushResource">>,
 		   V /= <<"apushMuted">>, V /= <<"apushMentionsOnly">>],
@@ -397,10 +418,20 @@ c2s_session_pending_done(State) ->
 %%--------------------------------------------------------------------
 %% A push
 %%--------------------------------------------------------------------
-push_send_notification(#iq{from = #jid{lserver = LServer},
-			   sub_els = [#pubsub{publish = #ps_publish{items = [Item]} = Publish,
-					      publish_options = #xdata{} = Reg} = PubSub]} = IQ,
-		       Pkt0) ->
+%% An apush registration's push is decided and rewritten here; any other
+%% goes out as mod_push made it.
+push_send_notification(#iq{sub_els = [#pubsub{publish_options = Reg}]} = IQ, Pkt) ->
+    case is_apush(Reg) of
+	true -> apush_notification(IQ, Pkt);
+	false -> IQ
+    end;
+push_send_notification(Acc, _Pkt) ->
+    Acc.
+
+apush_notification(#iq{from = #jid{lserver = LServer},
+		       sub_els = [#pubsub{publish = #ps_publish{items = [Item]} = Publish,
+					  publish_options = Reg} = PubSub]} = IQ,
+		   Pkt0) ->
     Account = field(<<"apushAccount">>, Reg),
     Pkt = case get(?QUEUED) of
 	      undefined -> Pkt0;
@@ -422,13 +453,11 @@ push_send_notification(#iq{from = #jid{lserver = LServer},
 	{drop, Why} ->
 	    ?DEBUG("No push to ~ts (~ts): ~ts", [Account, field(<<"pushModule">>, Reg), Why]),
 	    drop
-    end;
-push_send_notification(_IQ, _Pkt) ->
-    ?DEBUG("No push: a registration made before mod_apush", []),
-    drop.
+    end.
 
 %% Whether to push, and the summary if so. Account is the registration's
-%% apushAccount (its domain as an A-label), LServer the host pushing.
+%% apushAccount (its domain as an A-label; none on an apush registration
+%% stored before mod_apush ran), LServer the host pushing.
 verdict(undefined, _LServer, _Reg, _Pkt) ->
     {drop, <<"the registration names no account">>};
 verdict(Account, LServer, Reg, Pkt) ->

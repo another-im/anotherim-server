@@ -20,10 +20,14 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and send one chat message per BODY, then wait a second so they
       are routed before the stream closes. Prints `sent`.
 
+  xmpp-client.py call HOST PORT JID PASSWORD TO
+      log in and call TO: a XEP-0353 <propose/> for audio, with a store
+      hint, then wait a second. Prints `called`.
+
   xmpp-client.py push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
       log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
-      PUSHJID/NODE with the FIELD=VALUE publish-options, and close the
-      stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
+      PUSHJID/NODE with the FIELD=VALUE publish-options (a single `-`: an
+      enable with no form at all), and close the stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
       PUSHJID's disco#info carries a VAPID key in its urn:tacky:push:webpush:0
       form, then `fcm module: NAME` (or `none`): the module its
       urn:tacky:push:fcm:0 form names.
@@ -37,6 +41,13 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   xmpp-client.py groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
       log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
       OCCUPANTID when given, wait a second and close. Prints `sent`.
+
+  xmpp-client.py appserver HOST PORT NAME SECRET SECONDS
+      a XEP-0357 App Server as the XEP-0114 component NAME, for SECONDS:
+      prints `ready` once connected, then one line per publish, answered
+      with a result, `publish NODE options: F=V,... notification: F=V,...`
+      (`none` for an absent form); any other iq get is answered with an
+      empty disco#info.
 
   xmpp-client.py component HOST PORT NAME SECRET [SERVICE FIELD:VALUE]
       connect as the XEP-0114 component NAME (plain TCP) and print
@@ -343,6 +354,18 @@ def groupchat(host, port, jid, password, room_jid, nick, body, occupant_id=None)
     print("sent", flush=True)
 
 
+def call(host, port, jid, password, to):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s.write("<presence/>")
+    s.write("<message to=%s type='chat' id=%s><propose xmlns='urn:xmpp:jingle-message:0' id=%s>"
+            "<description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/></propose>"
+            "<store xmlns='urn:xmpp:hints'/></message>"
+            % (quoteattr(to), quoteattr("c%d" % time.time_ns()), quoteattr(str(uuid.uuid4()))))
+    time.sleep(1)
+    s.close()
+    print("called", flush=True)
+
+
 def push(host, port, jid, password, contact, name, push_jid, node, *fields):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     roster = ask(s, "<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>"
@@ -350,10 +373,12 @@ def push(host, port, jid, password, contact, name, push_jid, node, *fields):
     if outcome(roster) != "result":
         raise RuntimeError("roster: %s" % outcome(roster))
     form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
-                   for k, v in (f.split("=", 1) for f in fields))
-    enable = ask(s, "<enable xmlns='urn:xmpp:push:0' jid=%s node=%s><x xmlns='jabber:x:data' type='submit'>"
-                 "<field var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
-                 "%s</x></enable>" % (quoteattr(push_jid), quoteattr(node), form), "push", "set")
+                   for k, v in (f.split("=", 1) for f in fields if f != "-"))
+    x = ("" if list(fields) == ["-"] else
+         "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
+         "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x>" % form)
+    enable = ask(s, "<enable xmlns='urn:xmpp:push:0' jid=%s node=%s>%s</enable>"
+                 % (quoteattr(push_jid), quoteattr(node), x), "push", "set")
     if outcome(enable) != "result":
         raise RuntimeError("enable: %s" % outcome(enable))
     print("enabled", flush=True)
@@ -371,6 +396,69 @@ def push(host, port, jid, password, contact, name, push_jid, node, *fields):
     fcm = form(NS_PUSH_FCM, "push-module")
     print("fcm module: %s" % (fcm[0] if fcm else "none"), flush=True)
     s.close()
+
+
+def appserver(host, port, name, secret, seconds):
+    sock = socket.create_connection((host, port), timeout=30)
+    parser = ET.XMLPullParser(events=("start", "end"))
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    depth, sid, elements = 0, None, []
+
+    def pump(timeout):
+        nonlocal depth, sid
+        sock.settimeout(timeout)
+        try:
+            data = sock.recv(65536)
+        except (socket.timeout, TimeoutError):
+            return
+        if not data:
+            raise EOFError("stream closed by the server")
+        parser.feed(data)
+        for event, el in parser.read_events():
+            if event == "start":
+                depth += 1
+                if depth == 1:
+                    sid = el.get("id")
+            else:
+                depth -= 1
+                if depth == 1:
+                    elements.append(el)
+
+    def fields(x):      # `F=V,...` of a data form, `none` without one
+        if x is None:
+            return "none"
+        return ",".join("%s=%s" % (f.get("var"), "|".join(v.text or "" for v in f.iter("{jabber:x:data}value")))
+                        for f in x.iter("{jabber:x:data}field"))
+
+    while sid is None:
+        pump(30)
+    sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((sid + secret).encode()).hexdigest()).encode())
+    while not elements:
+        pump(30)
+    if not elements.pop(0).tag.endswith("handshake"):
+        raise RuntimeError("handshake refused")
+    print("ready", flush=True)
+    deadline = time.time() + float(seconds)
+    while time.time() < deadline:
+        pump(max(0.1, deadline - time.time()))
+        for el in elements:
+            if not el.tag.endswith("}iq") or el.get("type") not in ("get", "set"):
+                continue
+            answer = "" if el.get("type") == "set" else "<query xmlns='http://jabber.org/protocol/disco#info'/>"
+            sock.sendall(("<iq type='result' id=%s from=%s to=%s>%s</iq>"
+                          % (quoteattr(el.get("id", "")), quoteattr(name), quoteattr(el.get("from", "")),
+                             answer)).encode())
+            publish = el.find(".//{http://jabber.org/protocol/pubsub}publish")
+            if publish is None:
+                continue
+            options = el.find(".//{http://jabber.org/protocol/pubsub}publish-options/{jabber:x:data}x")
+            notification = publish.find(".//{urn:xmpp:push:0}notification")
+            summary = notification.find("{jabber:x:data}x") if notification is not None else None
+            print("publish %s options: %s notification: %s"
+                  % (publish.get("node"), fields(options), fields(summary)), flush=True)
+        elements.clear()
+    sock.close()
 
 
 def component(host, port, name, secret, service=None, search=None):
@@ -592,6 +680,10 @@ if __name__ == "__main__":
         proxy65(args[0], int(args[1]), *args[2:])
     elif cmd == "people" and len(args) >= 6:
         people(args[0], int(args[1]), *args[2:])
+    elif cmd == "call" and len(args) == 5:
+        call(args[0], int(args[1]), *args[2:])
+    elif cmd == "appserver" and len(args) == 5:
+        appserver(args[0], int(args[1]), *args[2:])
     elif cmd == "push" and len(args) >= 8:
         push(args[0], int(args[1]), *args[2:])
     else:

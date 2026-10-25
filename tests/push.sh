@@ -17,7 +17,10 @@
 # it (MucSub) with her occupant id from its self-presence and puts it on
 # mentions-only; bob's plain message there is no push, his message with a
 # XEP-0513 mention of her occupant id is one, its summary saying mention.
-# Also
+# Then other clients' registrations, at a stand-in App Server: one with a
+# secret only (Conversations) and one with no form; bob's call and message
+# both reach each of them as mod_push makes the push, and ann's apush
+# registration gets the message alone, sealed as before. Also
 # checked: the component port listens on the loopback only, apushd connects
 # with the deployment's secret, and its Web Push key and FCM module's name
 # reach the clients.
@@ -212,6 +215,50 @@ mentioned=$(opened "$(envelopes | tail -1)")
 echo "      the mention's summary: $mentioned"
 check "it is the room's, flagged mention" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
+
+# Other clients' registrations are mod_push's alone: a Conversations-style
+# enable (publish-options with only a secret) and one with no form at all,
+# at a stand-in App Server (p2.<domain>, a component). bob calls ann, then
+# writes to her: each of the two gets both pushes as mod_push makes them,
+# the publish-options as sent and nothing of mod_apush's (with this
+# configuration's include_body and include_sender off, mod_push's
+# notification carries no form); ann's apush registration (no apushCalls)
+# gets the message, sealed as before, and not the call.
+secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
+p2log=$(mktemp)
+client appserver 127.0.0.1 5347 "p2.$DOMAIN" "$secret" 40 >"$p2log" 2>&1 &
+p2=$!
+for _ in $(seq 20); do grep -qxF ready "$p2log" && break; sleep 1; done
+check "a stand-in App Server connected as p2.$DOMAIN" grep -qxF ready "$p2log"
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "p2.$DOMAIN" conversations-1 \
+    secret=s3cr3t 2>&1 || true)
+check "ann enabled push at p2 with a secret only" grep -qxF enabled <<<"$out"
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "p2.$DOMAIN" noform-1 - 2>&1 || true)
+check "and with no form" grep -qxF enabled <<<"$out"
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client call localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" >/dev/null
+client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "hello again" >/dev/null
+for _ in $(seq 15); do
+    [ "$(grep -c '^publish ' "$p2log")" -ge 4 ] && [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+sleep 2
+sed 's/^/      /' "$p2log"
+check "the secret-only registration: the call and the message ($(grep -c '^publish conversations-1 ' "$p2log"))" \
+    [ "$(grep -cxF 'publish conversations-1 options: FORM_TYPE=http://jabber.org/protocol/pubsub#publish-options,secret=s3cr3t notification: none' "$p2log")" = 2 ]
+check "the form-less registration: the call and the message ($(grep -c '^publish noform-1 ' "$p2log"))" \
+    [ "$(grep -cxF 'publish noform-1 options: none notification: none' "$p2log")" = 2 ]
+check "nothing of mod_apush's reaches p2" bash -c '! grep -q apush "$0"' "$p2log"
+check "the apush registration: the message only ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+again=$(opened "$(envelopes | tail -1)")
+check "sealed as before, a message from bob" \
+    bash -c 'grep -q "\"kind\":\"message\"" <<<"$0" && grep -q "\"chat\":\"$1\"" <<<"$0"' "$again" "bob@$DOMAIN"
+kill "$p2" 2>/dev/null || true
+wait "$p2" 2>/dev/null || true
+rm -f "$p2log"
+
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1
 fi

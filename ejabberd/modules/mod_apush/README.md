@@ -6,6 +6,16 @@ storing registrations, publishing to the App Server, dropping a
 registration the App Server refuses), and `mod_apush` decides each push.
 The App Server is `apushd`.
 
+Only apush registrations are its: an enable whose publish-options carry
+`apushEncryptionPublicKey`, `apushCalls`, `apushMuted` or
+`apushMentionsOnly`, fields only another.im's clients set (each sends a
+key or `apushCalls`). Every other registration -- Conversations' with a
+`secret` only, Monal's with its own `pushModule`, one with no form at all
+-- is `mod_push`'s alone: stored as the client sent it, and every push to
+it (a call, a message, a receipt, the keepalive's wake-up) goes out as
+`mod_push` makes it, with none of the rules below, no rewrite, no grace
+period and no window. `pushModule` alone makes no registration apush.
+
 ```yaml
 modules:
   mod_push:
@@ -30,7 +40,7 @@ The enable's publish-options form:
 | `apushMuted` | list: `<bare-jid>` or `<bare-jid> <unix-until>` |
 | `apushMentionsOnly` | list: `<room-bare-jid> <our-nick>` |
 
-At enable the module adds `apushAccount` and `apushResource`, the
+At an apush enable the module adds `apushAccount` and `apushResource`, the
 account and resource that sent it, overwriting anything the client put
 there. A malformed key or `apushCalls` is refused with `bad-request`. The
 lists are normalised (lower case, IDN domains as A-labels) and cut to 1000
