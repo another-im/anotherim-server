@@ -64,7 +64,10 @@ A message is held when its chat is muted, when it comes from a
 mentions-only room and does not mention us, or during the grace period:
 for `grace_period` seconds after the user wrote or read on one device (a
 message, a `<displayed/>` marker, a XEP-0490 read position), their other
-devices are not woken for messages. A call is never held.
+devices are not woken for messages. A call is never held. A message
+`mod_schedule` releases for the user (sent as the user's bare JID at the
+time they chose) is no activity: it starts no grace period and keeps the
+chat's count.
 
 A room's message mentions us when it has, and we did not send it:
 
@@ -127,6 +130,13 @@ A JSON summary sealed to the device's key:
 - `mention`: `true` on a room's message that mentions us (above), in a
   mentions-only room or one on every message; absent otherwise, never
   `false`. The apps ring for it where a room's other pushes are silent.
+- `silent`: `true` on a message sent quietly, one carrying
+  `<silent xmlns='urn:tacky:silent:0'/>` (libtacky's
+  `docs/protocol/silent-0.md`) or XEP-0334's proposed `<no-notify
+  xmlns='urn:xmpp:hints'/>` beside its body or `<encrypted/>`; absent
+  otherwise. It is pushed all the same (counted, muted, held as any
+  message) and the device posts it with no sound, vibration or banner.
+  Nothing in the clear says so.
 - a call: `"kind": "call"`, the caller's `chat` and `name`, its `id` and
   `media` (`audio`, `video`).
 - a wake-up: `"kind": "wake"`.
