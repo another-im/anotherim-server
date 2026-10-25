@@ -1,0 +1,713 @@
+From 557bc71b1cbfe314c7ba8a70c693942d5b162a6b Mon Sep 17 00:00:00 2001
+From: "Paavel A." <pd@narayana.im>
+Date: Mon, 26 Oct 2026 00:57:01 +0200
+Subject: [PATCH 2/4] mod_matrix_gw: Find servers by the spec's discovery and
+ verify their TLS
+
+Requests went out through httpc with no ssl options and to the host and
+port found by .well-known or the deprecated _matrix._tcp SRV record
+alone; a server name with a port, an IP literal, a delegated name or
+_matrix-fed._tcp were not handled as the server-server API says, and
+the Host header and SNI were those of the resolved target.
+
+The new mod_matrix_gw_http does the discovery of the spec's "Resolving
+server names" (an IP literal or explicit port first, then
+/.well-known/matrix/server, then SRV _matrix-fed._tcp and _matrix._tcp,
+then port 8448), kept by mod_matrix_gw_s2s for a day per server, and
+builds the TLS options: verify_peer against the system's CA store, or
+the new option tls_cacertfile, with the name the certificate must carry
+checked as HTTPS does and sent as SNI; the Host header is the server
+name or the delegated name. A server that cannot be found or reached
+fails the transaction, which is retried as any failed one, instead of
+crashing the room process that sent it.
+
+mod_matrix_gw_s2s also refuses a request signed for another
+destination, fetches a server key again once its valid_until_ts has
+passed, checks that a key answer is for the server asked about, and
+gets a per-server EDU queue (queue_edu/3: at most 100 a transaction,
+retried as PDUs are) for the next change to use. mod_matrix_gw_http
+also has the spec's JSON error and answer helpers used there.
+
+Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+---
+ src/mod_matrix_gw.erl      |  47 +++++++--
+ src/mod_matrix_gw_http.erl | 186 +++++++++++++++++++++++++++++++++
+ src/mod_matrix_gw_opt.erl  |   6 ++
+ src/mod_matrix_gw_room.erl |  30 ++++--
+ src/mod_matrix_gw_s2s.erl  | 205 +++++++++++++++++++++++++++++++++++--
+ 5 files changed, 446 insertions(+), 28 deletions(-)
+ create mode 100644 src/mod_matrix_gw_http.erl
+
+diff --git a/src/mod_matrix_gw.erl b/src/mod_matrix_gw.erl
+index d55386de1..6d6861c4a 100644
+--- a/src/mod_matrix_gw.erl
++++ b/src/mod_matrix_gw.erl
+@@ -45,7 +45,7 @@
+          base64_decode/1, base64_encode/1,
+          prune_event/2, get_event_id/2, content_hash/1,
+          sign_event/3, sign_pruned_event/2, sign_json/2,
+-         send_request/8, s2s_out_bounce_packet/2, user_receive_packet/1,
++         send_request/8, send_request/9, s2s_out_bounce_packet/2, user_receive_packet/1,
+ 	 process_disco_info/1,
+ 	 process_disco_items/1,
+          route/1]).
+@@ -814,6 +814,20 @@ sign_json(Host, JSON) ->
+ 
+ send_request(Host, Method, MatrixServer, Path, Query, JSON,
+              HTTPOptions, Options) ->
++    %% found by the spec's discovery (mod_matrix_gw_http:resolve/3)
++    case mod_matrix_gw_s2s:get_destination(Host, MatrixServer) of
++        error ->
++            ?INFO_MSG("Matrix server ~s not found, ~s not sent", [MatrixServer, Path]),
++            {error, {no_destination, MatrixServer}};
++        Dest ->
++            send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
++                         HTTPOptions, Options)
++    end.
++
++%% A request to MatrixServer at Destination (its discovery's
++%% result), its certificate verified as that server's.
++send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
++             HTTPOptions, Options) ->
+     URI1 = iolist_to_binary(
+              lists:map(fun(P) -> [$/, uri_string:quote(P)] end, Path)),
+     URI =
+@@ -829,7 +843,7 @@ send_request(Host, Method, MatrixServer, Path, Query, JSON,
+                            end, Query), $&),
+                 <<URI1/binary, $?, URI2/binary>>
+         end,
+-    {MHost, MPort} = mod_matrix_gw_s2s:get_matrix_host_port(Host, MatrixServer),
++    #{host := MHost, port := MPort} = Dest,
+     URL = <<"https://", MHost/binary,
+             ":", (integer_to_binary(MPort))/binary,
+             URI/binary>>,
+@@ -840,7 +854,7 @@ send_request(Host, Method, MatrixServer, Path, Query, JSON,
+             post -> <<"POST">>
+         end,
+     Auth = make_auth_header(Host, MatrixServer, SMethod, URI, JSON),
+-    Headers = [{"Authorization", binary_to_list(Auth)}],
++    Headers = [{"Authorization", binary_to_list(Auth)} | mod_matrix_gw_s2s:host_header(Dest)],
+     Content =
+         case JSON of
+             none -> <<>>;
+@@ -857,9 +871,18 @@ send_request(Host, Method, MatrixServer, Path, Query, JSON,
+     HTTPRes =
+         httpc:request(Method,
+                       Request,
+-                      HTTPOptions,
++                      mod_matrix_gw_http:http_options(
++                        HTTPOptions, Dest, mod_matrix_gw_s2s:cacerts(Host)),
+                       Options),
+     ?DEBUG("httpc request res ~p", [HTTPRes]),
++    case HTTPRes of
++        {error, Reason} ->
++            %% an operator sees why a server cannot be reached
++            ?INFO_MSG("Matrix request ~s ~s to ~s failed: ~p",
++                      [SMethod, URI1, MatrixServer, Reason]);
++        _ ->
++            ok
++    end,
+     HTTPRes.
+ 
+ make_auth_header(Host, MatrixServer, Method, URI, Content) ->
+@@ -991,7 +1014,9 @@ mod_opt_type(matrix_id_as_jid) ->
+ mod_opt_type(notary_servers) ->
+     econf:list(econf:host());
+ mod_opt_type(leave_timeout) ->
+-    econf:non_neg_int().
++    econf:non_neg_int();
++mod_opt_type(tls_cacertfile) ->
++    econf:pem().
+ 
+ -spec mod_options(binary()) -> [{key, {binary(), binary()}} |
+                                 {atom(), any()}].
+@@ -1003,7 +1028,8 @@ mod_options(Host) ->
+      {key, {<<"">>, <<"">>}},
+      {matrix_id_as_jid, false},
+      {notary_servers, []},
+-     {leave_timeout, 0}].
++     {leave_timeout, 0},
++     {tls_cacertfile, undefined}].
+ 
+ mod_doc() ->
+     #{desc =>
+@@ -1070,6 +1096,13 @@ mod_doc() ->
+ 	   {leave_timeout,
+             #{value => "integer()",
+               desc =>
+-                  ?T("Delay in seconds between a user leaving a MUC room and sending 'leave' Matrix event.")}}
++                  ?T("Delay in seconds between a user leaving a MUC room and sending 'leave' Matrix event.")}},
++	   {tls_cacertfile,
++            #{value => ?T("Path"),
++              desc =>
++                  ?T("A PEM file of the CA certificates the other servers' "
++                     "certificates are verified against, instead of the "
++                     "system's store. Federation requests always verify the "
++                     "other server's certificate.")}}
+           ]
+      }.
+diff --git a/src/mod_matrix_gw_http.erl b/src/mod_matrix_gw_http.erl
+new file mode 100644
+index 000000000..3fef9674b
+--- /dev/null
++++ b/src/mod_matrix_gw_http.erl
+@@ -0,0 +1,186 @@
++%%%-------------------------------------------------------------------
++%%% File    : mod_matrix_gw_http.erl
++%%% Author  : Paavel A. <pd@narayana.im>
++%%% Purpose : The federation's HTTPS: server discovery, verified TLS, errors
++%%% Created : 25 Oct 2026 by Paavel A. <pd@narayana.im>
++%%%
++%%% The gateway of 26.09 called httpc with no ssl options, so OTP checked no
++%%% certificate of any server it federated with, and found a server by
++%%% .well-known and the deprecated _matrix._tcp SRV record alone. Here:
++%%%
++%%%   tls_options/2   verify_peer against the system's CA store (or the
++%%%                   module's tls_cacertfile), the server name checked as
++%%%                   HTTPS does, SNI
++%%%   resolve/3       the server-server API's discovery (spec 1.19, "Resolving
++%%%                   server names"): an IP literal or an explicit port as it
++%%%                   is; else /.well-known/matrix/server, then SRV
++%%%                   _matrix-fed._tcp and _matrix._tcp, then port 8448; with
++%%%                   the name the certificate must carry and the Host header
++%%%   json/2, error/3 the answers the API defines, JSON with errcode
++%%%
++%%%
++%%% ejabberd, Copyright (C) 2002-2026   ProcessOne
++%%%
++%%% This program is free software; you can redistribute it and/or
++%%% modify it under the terms of the GNU General Public License as
++%%% published by the Free Software Foundation; either version 2 of the
++%%% License, or (at your option) any later version.
++%%%
++%%% This program is distributed in the hope that it will be useful,
++%%% but WITHOUT ANY WARRANTY; without even the implied warranty of
++%%% MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++%%% General Public License for more details.
++%%%
++%%% You should have received a copy of the GNU General Public License along
++%%% with this program; if not, write to the Free Software Foundation, Inc.,
++%%% 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++%%%
++%%%-------------------------------------------------------------------
++-module(mod_matrix_gw_http).
++
++-export([tls_options/2, http_options/3, resolve/3, parse_server_name/1,
++         parse_well_known/1, json/2, error/3, cacerts/1]).
++
++-define(DEFAULT_PORT, 8448).
++
++-type destination() :: #{host := binary(), port := inet:port_number(), name := binary()}.
++-export_type([destination/0]).
++
++%% The ssl options for a request to a server whose certificate must name
++%% Name. CACerts: a list of DER certificates.
++-spec tls_options(binary(), [public_key:der_encoded()]) -> [ssl:tls_client_option()].
++tls_options(Name, CACerts) ->
++    SNI = case inet:parse_address(binary_to_list(strip_brackets(Name))) of
++              {ok, _} -> [{server_name_indication, disable}];
++              _ -> [{server_name_indication, binary_to_list(Name)}]
++          end,
++    [{verify, verify_peer},
++     {cacerts, CACerts},
++     {depth, 10},
++     {customize_hostname_check,
++      [{match_fun, public_key:pkix_verify_hostname_match_fun(https)}]} | SNI].
++
++%% httpc's HTTPOptions with the ssl options added for Destination.
++-spec http_options([tuple()], destination(), [public_key:der_encoded()]) -> [tuple()].
++http_options(HTTPOptions, #{name := Name}, CACerts) ->
++    [{ssl, tls_options(Name, CACerts)} | lists:keydelete(ssl, 1, HTTPOptions)].
++
++%% The CA certificates the gateway trusts: the module's tls_cacertfile when
++%% set, else the system's store.
++-spec cacerts(binary() | undefined) -> [public_key:der_encoded()].
++cacerts(File) when is_binary(File), File /= <<>> ->
++    {ok, PEM} = file:read_file(File),
++    [DER || {'Certificate', DER, not_encrypted} <- public_key:pem_decode(PEM)];
++cacerts(_) ->
++    try public_key:cacerts_get()
++    catch _:_ -> []
++    end.
++
++%% "host", "host:port", "1.2.3.4:port", "[::1]:port" as {Host, Port | default}.
++-spec parse_server_name(binary()) -> {binary(), inet:port_number() | default} | error.
++parse_server_name(<<$[, _/binary>> = Name) ->
++    case binary:split(Name, <<"]">>) of
++        [<<$[, Addr/binary>>, <<>>] -> {<<$[, Addr/binary, $]>>, default};
++        [<<$[, Addr/binary>>, <<$:, Port/binary>>] -> with_port(<<$[, Addr/binary, $]>>, Port);
++        _ -> error
++    end;
++parse_server_name(Name) ->
++    case binary:split(Name, <<":">>) of
++        [Host] when Host /= <<>> -> {Host, default};
++        [Host, Port] when Host /= <<>> -> with_port(Host, Port);
++        _ -> error
++    end.
++
++with_port(Host, Port) ->
++    case catch binary_to_integer(Port) of
++        P when is_integer(P), P > 0, P < 65536 -> {Host, P};
++        _ -> error
++    end.
++
++is_ip(Host) ->
++    case inet:parse_address(binary_to_list(strip_brackets(Host))) of
++        {ok, _} -> true;
++        _ -> false
++    end.
++
++strip_brackets(<<$[, Rest/binary>>) -> binary:part(Rest, 0, max(0, byte_size(Rest) - 1));
++strip_brackets(H) -> H.
++
++%% The m.server of a /.well-known/matrix/server body, or error.
++-spec parse_well_known(binary()) -> binary() | error.
++parse_well_known(Body) ->
++    try misc:json_decode(Body) of
++        #{<<"m.server">> := S} when is_binary(S), S /= <<>> ->
++            case parse_server_name(S) of
++                error -> error;
++                _ -> S
++            end;
++        _ -> error
++    catch _:_ -> error
++    end.
++
++%% Where ServerName's federation API is: WellKnown(Host) is the body of
++%% https://Host/.well-known/matrix/server or error; Srv(Name) the SRV
++%% records of Name as [{Prio, Weight, Port, Target}] or [].
++-spec resolve(binary(), fun((binary()) -> binary() | error),
++              fun((string()) -> [{integer(), integer(), inet:port_number(), string()}])) ->
++                     destination() | error.
++resolve(ServerName, WellKnown, Srv) ->
++    case parse_server_name(ServerName) of
++        error ->
++            error;
++        {Host, Port} when is_integer(Port) ->
++            #{host => Host, port => Port, name => Host};
++        {Host, default} ->
++            case is_ip(Host) of
++                true ->
++                    #{host => Host, port => ?DEFAULT_PORT, name => Host};
++                false ->
++                    case parse_well_known_body(WellKnown(Host)) of
++                        error ->
++                            srv_or_default(Host, Srv);
++                        Delegated ->
++                            case parse_server_name(Delegated) of
++                                {DHost, DPort} when is_integer(DPort) ->
++                                    #{host => DHost, port => DPort, name => DHost};
++                                {DHost, default} ->
++                                    case is_ip(DHost) of
++                                        true -> #{host => DHost, port => ?DEFAULT_PORT, name => DHost};
++                                        false -> srv_or_default(DHost, Srv)
++                                    end
++                            end
++                    end
++            end
++    end.
++
++parse_well_known_body(error) -> error;
++parse_well_known_body(Body) -> parse_well_known(Body).
++
++srv_or_default(Host, Srv) ->
++    Name = binary_to_list(Host),
++    case pick(Srv("_matrix-fed._tcp." ++ Name)) of
++        none ->
++            case pick(Srv("_matrix._tcp." ++ Name)) of
++                none -> #{host => Host, port => ?DEFAULT_PORT, name => Host};
++                {Target, Port} -> #{host => Target, port => Port, name => Host}
++            end;
++        {Target, Port} ->
++            #{host => Target, port => Port, name => Host}
++    end.
++
++pick(Records) ->
++    case lists:sort([{Prio, -Weight, Port, Target} || {Prio, Weight, Port, Target} <- Records,
++                                                      Target /= "."]) of
++        [{_, _, Port, Target} | _] -> {list_to_binary(Target), Port};
++        [] -> none
++    end.
++
++%% An answer of the API: Code with JSON.
++-spec json(integer(), map()) -> {integer(), [{binary(), binary()}], binary()}.
++json(Code, JSON) ->
++    {Code, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}], misc:json_encode(JSON)}.
++
++%% An error of the API: {"errcode": ErrCode, "error": Text}.
++-spec error(integer(), binary(), binary()) -> {integer(), [{binary(), binary()}], binary()}.
++error(Code, ErrCode, Text) ->
++    json(Code, #{<<"errcode">> => ErrCode, <<"error">> => Text}).
+diff --git a/src/mod_matrix_gw_opt.erl b/src/mod_matrix_gw_opt.erl
+index 974aafd48..afd0bb244 100644
+--- a/src/mod_matrix_gw_opt.erl
++++ b/src/mod_matrix_gw_opt.erl
+@@ -10,6 +10,7 @@
+ -export([matrix_domain/1]).
+ -export([matrix_id_as_jid/1]).
+ -export([notary_servers/1]).
++-export([tls_cacertfile/1]).
+ 
+ -spec host(gen_mod:opts() | global | binary()) -> binary().
+ host(Opts) when is_map(Opts) ->
+@@ -53,3 +54,8 @@ notary_servers(Opts) when is_map(Opts) ->
+ notary_servers(Host) ->
+     gen_mod:get_module_opt(Host, mod_matrix_gw, notary_servers).
+ 
++-spec tls_cacertfile(gen_mod:opts() | global | binary()) -> binary() | undefined.
++tls_cacertfile(Opts) when is_map(Opts) ->
++    gen_mod:get_opt(tls_cacertfile, Opts);
++tls_cacertfile(Host) ->
++    gen_mod:get_module_opt(Host, mod_matrix_gw, tls_cacertfile).
+diff --git a/src/mod_matrix_gw_room.erl b/src/mod_matrix_gw_room.erl
+index 6ec5fccba..b1dd125ec 100644
+--- a/src/mod_matrix_gw_room.erl
++++ b/src/mod_matrix_gw_room.erl
+@@ -3372,17 +3372,25 @@ send_txn(TxnID, Events, Server, Count, Queue, Data) ->
+                 ?DEBUG("send_txn_res ~p", [{RequestID, Res}]),
+                 Self ! {send_txn_res, RequestID, TxnID, Server, Res}
+         end,
+-    {ok, RequestID} =
+-        mod_matrix_gw:send_request(
+-          Host, put, Server,
+-          [<<"_matrix">>, <<"federation">>,
+-           <<"v1">>, <<"send">>,
+-           TxnID],
+-          [],
+-          Body,
+-          [{timeout, 5000}],
+-          [{sync, false},
+-           {receiver, Receiver}]),
++    %% a server that cannot be reached now fails the transaction
++    %% (retried as any failed one), not the event that made it
++    RequestID =
++        case catch mod_matrix_gw:send_request(
++                     Host, put, Server,
++                     [<<"_matrix">>, <<"federation">>,
++                      <<"v1">>, <<"send">>,
++                      TxnID],
++                     [],
++                     Body,
++                     [{timeout, 5000}, {connect_timeout, 5000}],
++                     [{sync, false},
++                      {receiver, Receiver}]) of
++            {ok, RID} ->
++                RID;
++            Err ->
++                Self ! {send_txn_res, undefined, TxnID, Server, Err},
++                undefined
++        end,
+     Data#data{outgoing_txns =
+                   maps:put(Server, {{RequestID, TxnID, Events, Count}, Queue},
+                            Data#data.outgoing_txns)}.
+diff --git a/src/mod_matrix_gw_s2s.erl b/src/mod_matrix_gw_s2s.erl
+index 9118edc43..7dc352264 100644
+--- a/src/mod_matrix_gw_s2s.erl
++++ b/src/mod_matrix_gw_s2s.erl
+@@ -28,10 +28,12 @@
+ %% API
+ -export([start_link/2, supervisor/1, create_db/0,
+          get_connection/2, check_auth/5, check_signature/3,
+-         get_matrix_host_port/2]).
++         get_matrix_host_port/2, get_destination/2, queue_edu/3,
++         cacerts/1]).
+ 
+ %% gen_statem callbacks
+ -export([init/1, terminate/3, code_change/4, callback_mode/0]).
++-export([host_header/1]).
+ -export([handle_event/4]).
+ 
+ -include("logger.hrl").
+@@ -56,10 +58,25 @@
+         {host :: binary(),
+          matrix_server :: binary(),
+          matrix_host_port :: {binary(), integer()} | undefined,
++         %% where the server is (mod_matrix_gw_http:resolve/3)
++         %% and until when that holds; the EDUs waiting for a transaction
++         %% and the one in flight {RequestID, TxnID, EDUs, Tries}
++         destination :: {mod_matrix_gw_http:destination(), integer()} | undefined,
++         edu_queue = [] :: [map()],
++         edu_txn :: {any(), binary(), [map()], integer()} | undefined,
+          keys = #{},
+          state :: #pending{} | #wait{}}).
+ 
+ -define(KEYS_REQUEST_TIMEOUT, 600000).
++%% a server's discovery is kept a day (the spec's default for a
++%% .well-known without cache headers), an hour when it found nothing
++-define(DESTINATION_TTL, timer:hours(24)).
++-define(DESTINATION_ERROR_TTL, timer:hours(1)).
++%% EDUs: at most 100 in a transaction (the spec's limit), five tries each
++%% transaction, 30 seconds apart, as the rooms retry their PDUs
++-define(MAX_EDUS, 100).
++-define(MAX_EDU_TRIES, 5).
++-define(EDU_RETRY, 30000).
+ 
+ %%%===================================================================
+ %%% API
+@@ -125,17 +142,48 @@ get_key(Host, MatrixServer, KeyID) ->
+     end.
+ 
+ get_matrix_host_port(Host, MatrixServer) ->
++    case get_destination(Host, MatrixServer) of
++        #{host := H, port := P} -> {H, P};
++        Error -> Error
++    end.
++
++%% Where MatrixServer's federation API is, with the name its
++%% certificate must carry (mod_matrix_gw_http:resolve/3), or error.
++-spec get_destination(binary(), binary()) -> mod_matrix_gw_http:destination() | error.
++get_destination(Host, MatrixServer) ->
+     case mod_matrix_gw_opt:matrix_domain(Host) of
+         MatrixServer ->
+             error;
+         _ ->
+             case get_connection(Host, MatrixServer) of
+                 {ok, S2SPid} ->
+-                    gen_statem:call(S2SPid, get_matrix_host_port);
+-                Error -> Error
++                    try gen_statem:call(S2SPid, get_destination, 30000)
++                    catch exit:_ -> error
++                    end;
++                _ -> error
+             end
+     end.
+ 
++%% An EDU for MatrixServer, sent in a transaction of its own
++%% with whatever else is queued for that server (at most 100 EDUs),
++%% retried as the rooms' PDUs are.
++-spec queue_edu(binary(), binary(), map()) -> ok.
++queue_edu(Host, MatrixServer, EDU) ->
++    case mod_matrix_gw_opt:matrix_domain(Host) of
++        MatrixServer ->
++            ok;
++        _ ->
++            case get_connection(Host, MatrixServer) of
++                {ok, S2SPid} -> gen_statem:cast(S2SPid, {queue_edu, EDU});
++                _ -> ok
++            end
++    end.
++
++%% The CA certificates federation requests are verified against.
++-spec cacerts(binary()) -> [public_key:der_encoded()].
++cacerts(Host) ->
++    mod_matrix_gw_http:cacerts(mod_matrix_gw_opt:tls_cacertfile(Host)).
++
+ 
+ %process_query(Host, MatrixServer, AuthParams, Query, JSON, Request) ->
+ %    case get_connection(Host, MatrixServer) of
+@@ -149,13 +197,19 @@ get_matrix_host_port(Host, MatrixServer) ->
+ %    end.
+ 
+ check_auth(Host, MatrixServer, AuthParams, Content, Request) ->
++    Destination = mod_matrix_gw_opt:matrix_domain(Host),
+     case get_connection(Host, MatrixServer) of
++        {ok, _} when map_get(<<"destination">>, AuthParams) /= Destination,
++                     is_map_key(<<"destination">>, AuthParams) ->
++            %% a request signed for another server is not ours
++            ?WARNING_MSG("Request from ~s for another destination: ~p",
++                         [MatrixServer, maps:get(<<"destination">>, AuthParams)]),
++            false;
+         {ok, S2SPid} ->
+             #{<<"key">> := KeyID} = AuthParams,
++            Now = erlang:system_time(millisecond),
+             case catch gen_statem:call(S2SPid, {get_key, KeyID}) of
+-                {ok, VerifyKey, _ValidUntil} ->
+-                    %% TODO: check ValidUntil
+-                    Destination = mod_matrix_gw_opt:matrix_domain(Host),
++                {ok, VerifyKey, ValidUntil} when ValidUntil >= Now ->
+                     #{<<"sig">> := Sig} = AuthParams,
+                     JSON = #{<<"method">> => atom_to_binary(Request#request.method, latin1),
+                              <<"uri">> => Request#request.raw_path,
+@@ -261,6 +315,28 @@ init([Host, MatrixServer]) ->
+                           gen_statem:handle_event_result().
+ %handle_event({call, From}, _Msg, State, Data) ->
+ %    {next_state, State, Data, [{reply, From, ok}]}.
++handle_event({call, From}, get_destination, _State, Data) ->
++    {Dest, Data2} = local_destination(Data),
++    {keep_state, Data2, [{reply, From, Dest}]};
++handle_event(cast, {queue_edu, EDU}, _State, Data) ->
++    {keep_state, maybe_send_edus(Data#data{edu_queue = Data#data.edu_queue ++ [EDU]})};
++handle_event(info, {edu_txn_res, RequestID, Res}, _State,
++             #data{edu_txn = {RequestID, TxnID, EDUs, Tries}} = Data) ->
++    case Res of
++        {{_, 200, _}, _, _} ->
++            {keep_state, maybe_send_edus(Data#data{edu_txn = undefined})};
++        _ when Tries < ?MAX_EDU_TRIES ->
++            ?DEBUG("EDU transaction ~s to ~s failed (~p), retrying",
++                   [TxnID, Data#data.matrix_server, Res]),
++            erlang:send_after(?EDU_RETRY, self(), resend_edus),
++            {keep_state, Data#data{edu_txn = {undefined, TxnID, EDUs, Tries}}};
++        _ ->
++            ?INFO_MSG("EDU transaction ~s to ~s dropped after ~B tries: ~p",
++                      [TxnID, Data#data.matrix_server, Tries, Res]),
++            {keep_state, maybe_send_edus(Data#data{edu_txn = undefined})}
++    end;
++handle_event(info, resend_edus, _State, #data{edu_txn = {undefined, TxnID, EDUs, Tries}} = Data) ->
++    {keep_state, send_edu_txn(TxnID, EDUs, Tries + 1, Data)};
+ handle_event({call, From}, get_matrix_host_port, _State, Data) ->
+     case Data#data.matrix_host_port of
+         undefined ->
+@@ -271,9 +347,28 @@ handle_event({call, From}, get_matrix_host_port, _State, Data) ->
+             {keep_state_and_data, [{reply, From, Result}]}
+     end;
+ handle_event({call, From}, {get_key, KeyID}, State, Data) ->
++    Now = erlang:system_time(millisecond),
+     case maps:find(KeyID, Data#data.keys) of
+-        {ok, {Key, ValidUntil}} ->
++        {ok, {Key, ValidUntil}} when ValidUntil >= Now ->
+             {keep_state, Data, [{reply, From, {ok, Key, ValidUntil}}]};
++        {ok, {Key, ValidUntil}} ->
++            %% the key's valid_until_ts has passed (26.09's
++            %% TODO). An event signed before then still verifies with it,
++            %% a request does not: fetch the server's keys again, unless a
++            %% fetch is under way or the last one, under a minute ago,
++            %% brought nothing newer
++            case Data#data.state of
++                #pending{key_queue = KeyQueue} = St ->
++                    {next_state, State,
++                     Data#data{state = St#pending{key_queue = [{From, KeyID} | KeyQueue]}}, []};
++                #wait{last = Last} when Last + 60000 > Now ->
++                    {keep_state, Data, [{reply, From, {ok, Key, ValidUntil}}]};
++                #wait{} ->
++                    Data2 = request_keys(Data#data.matrix_server, Data),
++                    #pending{key_queue = KeyQueue} = St = Data2#data.state,
++                    {next_state, State,
++                     Data2#data{state = St#pending{key_queue = [{From, KeyID} | KeyQueue]}}, []}
++            end;
+         error ->
+             case Data#data.state of
+                 #pending{key_queue = KeyQueue} = St ->
+@@ -324,6 +419,9 @@ handle_event(cast, {key_reply, RequestID, HTTPResult}, State,
+                         end,
+                     ?DEBUG("keys ~p~n", [JSON]),
+                     #{<<"verify_keys">> := VerifyKeys} = JSON,
++                    %% the keys are the server's we asked about
++                    #{<<"server_name">> := ServerName} = JSON,
++                    ServerName = Data#data.matrix_server,
+                     {KeyID, KeyData, _} = maps:next(maps:iterator(VerifyKeys)),
+                     #{<<"key">> := SKey} = KeyData,
+                     VerifyKey = mod_matrix_gw:base64_decode(SKey),
+@@ -455,6 +553,80 @@ callback_mode() ->
+ %%% Internal functions
+ %%%===================================================================
+ 
++%% The discovery of mod_matrix_gw_http:resolve/3, its
++%% .well-known fetched over verified TLS and SRV looked up for
++%% _matrix-fed._tcp then _matrix._tcp.
++resolve_destination(Host, MatrixServer) ->
++    CACerts = cacerts(Host),
++    WellKnown =
++        fun(Name) ->
++                URL = <<"https://", Name/binary, "/.well-known/matrix/server">>,
++                case httpc:request(get, {URL, []},
++                                   [{timeout, 5000}, {connect_timeout, 5000},
++                                    {ssl, mod_matrix_gw_http:tls_options(Name, CACerts)}],
++                                   [{sync, true}, {body_format, binary}]) of
++                    {ok, {{_, 200, _}, _Headers, Body}} -> Body;
++                    _ -> error
++                end
++        end,
++    Srv =
++        fun(Name) ->
++                case inet_res:getbyname(Name, srv, 5000) of
++                    {ok, {hostent, _, _, _, _, Records}} -> Records;
++                    _ -> []
++                end
++        end,
++    Res = mod_matrix_gw_http:resolve(MatrixServer, WellKnown, Srv),
++    ?DEBUG("~s is at ~p", [MatrixServer, Res]),
++    Res.
++
++maybe_send_edus(#data{edu_txn = undefined, edu_queue = [_ | _] = Queue} = Data) ->
++    {EDUs, Rest} = lists:split(min(?MAX_EDUS, length(Queue)), Queue),
++    send_edu_txn(p1_rand:get_string(), EDUs, 1, Data#data{edu_queue = Rest});
++maybe_send_edus(Data) ->
++    Data.
++
++send_edu_txn(TxnID, EDUs, Tries, Data) ->
++    Host = Data#data.host,
++    Body = #{<<"origin">> => mod_matrix_gw_opt:matrix_domain(Host),
++             <<"origin_server_ts">> => erlang:system_time(millisecond),
++             <<"pdus">> => [],
++             <<"edus">> => EDUs},
++    Self = self(),
++    Receiver = fun({RequestID, Res}) -> Self ! {edu_txn_res, RequestID, Res} end,
++    %% the destination from this process's own cache: send_request/8 would
++    %% ask this very process for it
++    {Dest, Data1} = local_destination(Data),
++    case catch send_with(Dest,
++                 Host, put, Data#data.matrix_server,
++                 [<<"_matrix">>, <<"federation">>, <<"v1">>, <<"send">>, TxnID],
++                 [], Body, [{timeout, 5000}, {connect_timeout, 5000}],
++                 [{sync, false}, {receiver, Receiver}]) of
++        {ok, RequestID} ->
++            Data1#data{edu_txn = {RequestID, TxnID, EDUs, Tries}};
++        Err ->
++            ?DEBUG("EDU transaction to ~s not sent: ~p", [Data#data.matrix_server, Err]),
++            Self ! {edu_txn_res, undefined, Err},
++            Data1#data{edu_txn = {undefined, TxnID, EDUs, Tries}}
++    end.
++
++send_with(error, _Host, _Method, MatrixServer, _Path, _Query, _JSON, _HTTPOptions, _Options) ->
++    {error, {no_destination, MatrixServer}};
++send_with(Dest, Host, Method, MatrixServer, Path, Query, JSON, HTTPOptions, Options) ->
++    mod_matrix_gw:send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
++                               HTTPOptions, Options).
++
++local_destination(Data) ->
++    Now = erlang:system_time(millisecond),
++    case Data#data.destination of
++        {Dest, Until} when Until > Now ->
++            {Dest, Data};
++        _ ->
++            Dest = resolve_destination(Data#data.host, Data#data.matrix_server),
++            TTL = case Dest of error -> ?DESTINATION_ERROR_TTL; _ -> ?DESTINATION_TTL end,
++            {Dest, Data#data{destination = {Dest, Now + TTL}}}
++    end.
++
+ do_get_matrix_host_port(MatrixServer) ->
+     case binary:split(MatrixServer, <<":">>) of
+         [Addr] ->
+@@ -543,6 +715,11 @@ h_addr_list_to_host_ports(AddrList) ->
+     end.
+ 
+ 
++%% The Host header a request carries when the server is reached
++%% at another name than its own (an SRV target).
++host_header(#{host := Name, name := Name}) -> [];
++host_header(#{name := Name}) -> [{"Host", binary_to_list(Name)}].
++
+ check_signature(JSON, SignatureName, KeyID, VerifyKey) ->
+     try
+         #{<<"signatures">> := Signatures} = JSON,
+@@ -558,7 +735,13 @@ check_signature(JSON, SignatureName, KeyID, VerifyKey) ->
+     end.
+ 
+ request_keys(Via, Data) ->
+-    {MHost, MPort} = do_get_matrix_host_port(Via),
++    %% found by the spec's discovery, over verified TLS
++    Dest =
++        case resolve_destination(Data#data.host, Via) of
++            error -> #{host => Via, port => 8448, name => Via};
++            D -> D
++        end,
++    #{host := MHost, port := MPort} = Dest,
+     URL =
+         case Data#data.matrix_server of
+             Via ->
+@@ -572,8 +755,10 @@ request_keys(Via, Data) ->
+         end,
+     Self = self(),
+     {ok, RequestID} =
+-        httpc:request(get, {URL, []},
+-                      [{timeout, 5000}],
++        httpc:request(get, {URL, host_header(Dest)},
++                      mod_matrix_gw_http:http_options(
++                        [{timeout, 5000}, {connect_timeout, 5000}], Dest,
++                        cacerts(Data#data.host)),
+                       [{sync, false},
+                        {receiver,
+                         fun({RequestId, Result}) ->
+-- 
+2.55.0
+

@@ -26,6 +26,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
 | `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
 | `test/mod_matrix_gw_tests.erl` | eunit, run by the image's build stage (`make test`) |
+| `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
 The rig that tests federation itself is `tests/matrix.sh` (`make
 test-matrix`, below).
@@ -230,6 +231,31 @@ crash, each with a direct chat and a room in use.
 `MATRIX_ONLY="2 5"` runs those blocks, `KEEP=1` leaves the rig up,
 `VERBOSE=1` shows every driver's output; podman needs its service
 (`podman system service --time=0`) for compose.
+
+## The patch series for ProcessOne
+
+`upstream/` has the fork's changes as four patches for ProcessOne's
+ejabberd (`git am upstream/*.patch` on master, beaaed620 of 2026-10-22, or
+on the 26.09.1 tag, whose `mod_matrix_gw*` files are the same), each one
+compiling on its own against 26.09-1:
+
+1. `matrix_domain` validated with `econf:domain()`;
+2. server discovery and verified TLS (`mod_matrix_gw_http`,
+   `tls_cacertfile`), the destination check, `valid_until_ts`, the EDU
+   queue, an unreachable server failing the transaction;
+3. the federation API (the `/send` answer and EDUs, JSON errors, profile,
+   devices, `/state`, `/query/directory`, `make_leave`/`send_leave`, soft
+   failure) and the XMPP side (`mod_matrix_gw_xmpp`: ids, corrections,
+   reactions, typing, receipts, the MUC join with history and subject);
+4. rooms kept across a restart (`mod_matrix_gw_store`) and a shutdown that
+   is no leave.
+
+The series is the fork's code as of its making, with the fork's version
+name (`-tacky`, the build stamp) and its "the fork:" comments taken out
+and ejabberd's licence header on the new files; the eunit suite and the
+rig are this repository's and not part of it. The user offers it upstream;
+nothing here submits it. A later change to the fork is not in the series
+until it is made again.
 
 ## Not done here
 
