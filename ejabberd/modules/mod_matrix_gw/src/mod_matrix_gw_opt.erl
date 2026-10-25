@@ -11,6 +11,7 @@
 -export([matrix_id_as_jid/1]).
 -export([notary_servers/1]).
 -export([tls_cacertfile/1]).
+-export([upload_url/1, media_max_bytes/1, media_max_entries/1]).
 
 -spec host(gen_mod:opts() | global | binary()) -> binary().
 host(Opts) when is_map(Opts) ->
@@ -62,3 +63,24 @@ tls_cacertfile(Opts) when is_map(Opts) ->
     gen_mod:get_opt(tls_cacertfile, Opts);
 tls_cacertfile(Host) ->
     gen_mod:get_module_opt(Host, mod_matrix_gw, tls_cacertfile).
+
+%% The fork's media options (mod_matrix_gw_media): the store's base URL
+%% (undefined: mod_s3_upload's), the largest file carried, and how many of
+%% our files the gateway names.
+-spec upload_url(gen_mod:opts() | global | binary()) -> binary() | undefined.
+upload_url(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(upload_url, Opts);
+upload_url(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, upload_url).
+
+-spec media_max_bytes(gen_mod:opts() | global | binary()) -> pos_integer().
+media_max_bytes(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(media_max_bytes, Opts);
+media_max_bytes(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, media_max_bytes).
+
+-spec media_max_entries(gen_mod:opts() | global | binary()) -> pos_integer().
+media_max_entries(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(media_max_entries, Opts);
+media_max_entries(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, media_max_entries).

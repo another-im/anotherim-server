@@ -170,7 +170,7 @@ inbound_test_() ->
     [?_assertEqual({text, <<"hi">>}, I(M(#{<<"msgtype">> => <<"m.text">>, <<"body">> => <<"hi">>}))),
      ?_assertEqual({text, <<"note">>}, I(M(#{<<"msgtype">> => <<"m.notice">>, <<"body">> => <<"note">>}))),
      ?_assertEqual({text, <<"/me waves">>}, I(M(#{<<"msgtype">> => <<"m.emote">>, <<"body">> => <<"waves">>}))),
-     ?_assertEqual({text, <<"a.png (mxc://s/x)">>},
+     ?_assertEqual({media, #{<<"msgtype">> => <<"m.image">>, <<"body">> => <<"a.png">>, <<"url">> => <<"mxc://s/x">>}},
                    I(M(#{<<"msgtype">> => <<"m.image">>, <<"body">> => <<"a.png">>, <<"url">> => <<"mxc://s/x">>}))),
      ?_assertEqual(ignore, I(M(#{<<"msgtype">> => <<"m.image">>, <<"body">> => <<"a.png">>}))),
      ?_assertEqual(ignore, I(M(#{<<"msgtype">> => <<"m.location">>, <<"body">> => <<"here">>}))),
