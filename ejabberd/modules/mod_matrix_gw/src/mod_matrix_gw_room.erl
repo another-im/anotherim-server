@@ -558,7 +558,17 @@ process_edus(Host, Origin, EDUs) ->
                                 ?DEBUG("EDU from ~s about another server's user: ~p",
                                        [Origin, Item])
                         end
-                end, mod_matrix_gw_xmpp:parse_edu(EDU))
+                end,
+                case mod_matrix_gw_xmpp:parse_edu(EDU) of
+                    [] ->
+                        %% m.presence (not mapped, by decision), a type of
+                        %% the end-to-end work, or one unknown
+                        ?DEBUG("EDU from ~s ignored: ~p",
+                               [Origin, catch maps:get(<<"edu_type">>, EDU)]),
+                        [];
+                    Items ->
+                        Items
+                end)
       end, EDUs).
 
 %% The fork: brings back the rooms mod_matrix_gw_store keeps, at start.
@@ -645,9 +655,11 @@ handle_event({call, From}, {auth_and_store_external_events, EventList}, _State, 
             {keep_state, Data, [{reply, From, {error, Reason}},
                                 {next_event, internal, update_client}]}
     end;
-handle_event({call, From}, {resolve_auth_store_event, Event}, _State, Data) ->
+handle_event({call, From}, {resolve_auth_store_event, Event}, State, Data) ->
+    handle_event({call, From}, {resolve_auth_store_event, Event, false}, State, Data);
+handle_event({call, From}, {resolve_auth_store_event, Event, SoftFailCheck}, _State, Data) ->
     try
-        Data2 = do_resolve_auth_store_event(Event, Data),
+        Data2 = do_resolve_auth_store_event(Event, SoftFailCheck, Data),
         {keep_state, Data2, [{reply, From, ok},
                              {next_event, internal, update_client}]}
     catch
@@ -1007,7 +1019,12 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
 handle_event(cast, {leave, UserJID}, _State, Data) ->
     Host = Data#data.host,
     {LUser, LServer, LResource} = jid:tolower(UserJID),
+    %% the fork: the server shutting down closes the sessions; the rooms
+    %% keep their members, who have RESTORE_GRACE to come back after it
+    Stopping = mod_matrix_gw:is_stopping(),
     case Data#data.kind of
+        _ when Stopping ->
+            {keep_state_and_data, []};
         #multi{users = #{{LUser, LServer} := {online, #{LResource := #multi_user{room_jid = LeftRoomJID}} = Resources}} = Users} ->
             %% the fork: the leaving occupant's own unavailable presence
             %% (XEP-0045 §7.14), which upstream never sent
@@ -1174,7 +1191,11 @@ handle_event(info, {resend_txn, Server}, _State, Data) ->
     end;
 handle_event(info, {timeout, TimerRef, {leave, LUser, LServer}}, State, Data) ->
     Host = Data#data.host,
+    %% the fork: no leave of a server shutting down (the leave cast's rule)
+    Stopping = mod_matrix_gw:is_stopping(),
     case Data#data.kind of
+        _ when Stopping ->
+            {next_state, State, Data, []};
         #multi{users = #{{LUser, LServer} := {offline, TimerRef}} = Users} ->
             Users2 = maps:remove({LUser, LServer}, Users),
             Kind = (Data#data.kind)#multi{users = Users2},
@@ -2239,6 +2260,10 @@ find_event(Pid, EventID) ->
 resolve_auth_store_event(Pid, Event) ->
     gen_statem:call(Pid, {resolve_auth_store_event, Event}).
 
+%% the fork: the event a /send carries, checked for soft failure too
+resolve_auth_store_new_event(Pid, Event) ->
+    gen_statem:call(Pid, {resolve_auth_store_event, Event, true}).
+
 process_pdu(Host, Origin, PDU) ->
     %% TODO: error handling
     #{<<"room_id">> := RoomID} = PDU,
@@ -2282,7 +2307,7 @@ process_pdu(Host, Origin, PDU) ->
                                                        MissingEventsRes),
                             ok
                     end,
-                    resolve_auth_store_event(Pid, Event),
+                    resolve_auth_store_new_event(Pid, Event),
                     {ok, Event#event.id};
                 false ->
                     {error, <<"Signature check failed">>}
@@ -2483,7 +2508,7 @@ get_event_prev_state_map(Event, Data) ->
           end, Event#event.prev_events),
     resolve_state_maps(StateMaps, Data).
 
-do_resolve_auth_store_event(Event, Data) ->
+do_resolve_auth_store_event(Event, SoftFailCheck, Data) ->
     StateMap = get_event_prev_state_map(Event, Data),
     StateMap2 =
         case Event#event.state_key of
@@ -2499,7 +2524,7 @@ do_resolve_auth_store_event(Event, Data) ->
             %% an event that passes against its own auth events and state but
             %% not against the room's current state is kept in the graph but
             %% neither shown nor made a forward extremity
-            case soft_failed(Event2, Data) of
+            case SoftFailCheck andalso soft_failed(Event2, Data) of
                 true ->
                     ?INFO_MSG("soft-failed event ~s in ~s from ~s",
                               [Event2#event.id, Data#data.room_id, Event2#event.sender]),
@@ -3267,7 +3292,9 @@ notify_event_matrix(#event{sender = Sender} = Event,
                                               send_new_txn([Event], Server, DataAcc)
                                       end;
                                   _ ->
-                                      Data
+                                      %% the fork: the accumulator (upstream
+                                      %% returned the room's data as it was)
+                                      DataAcc
                               end
                       end
               end, Data, RemoteServers);
@@ -4580,6 +4607,8 @@ notify_edu(Item, Data) ->
 
 %% Whether a remote event fails the auth rules against the room's current
 %% state (its auth events taken from that state instead of its own).
+soft_failed(#event{type = ?ROOM_CREATE}, _Data) ->
+    false;
 soft_failed(#event{sender = Sender, json = JSON} = Event, Data) ->
     Local = mod_matrix_gw_opt:matrix_domain(Data#data.host),
     case catch mod_matrix_gw:get_id_domain_exn(Sender) of

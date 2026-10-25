@@ -250,7 +250,9 @@ ejabberd_test_() ->
               || {Name, F} <- [{"the store keeps, loads and forgets a room", fun store/0},
                                {"the options: matrix_domain may be a configured vhost", fun options/0},
                                {"the federation answers of the fork", fun answers/0},
-                               {"a stored direct room comes back as it was", fun restore/0}]]
+                               {"a stored direct room comes back as it was", fun restore/0},
+                               {"a session closed for system-shutdown is the server stopping",
+                                fun shutdown/0}]]
      end}.
 
 store() ->
@@ -372,3 +374,17 @@ restore() ->
     ?assertEqual(undefined, mod_matrix_gw_room:get_known_room_version(#{<<"room_id">> => <<"!none:x">>})),
     ?assertMatch(#room_version{}, mod_matrix_gw_room:get_known_room_version(#{<<"room_id">> => RoomID})),
     ?assertEqual(undefined, mod_matrix_gw_room:get_known_room_version(#{})).
+
+shutdown() ->
+    %% ejabberdctl stop closes every session (system-shutdown) a second
+    %% before ejabberd_stopping runs: such a close is no leave either
+    persistent_term:erase({mod_matrix_gw, stopping}),
+    Timeout = #{stop_reason => {stream, {out, #stream_error{reason = 'connection-timeout'}}}},
+    ?assertEqual(Timeout, mod_matrix_gw:c2s_terminated(Timeout, normal)),
+    ?assertEqual(#{}, mod_matrix_gw:c2s_terminated(#{}, normal)),
+    ?assertNot(mod_matrix_gw:is_stopping()),
+    Shutdown = #{stop_reason => {stream, {out, #stream_error{reason = 'system-shutdown'}}}},
+    ?assertEqual(Shutdown, mod_matrix_gw:c2s_terminated(Shutdown, normal)),
+    ?assert(mod_matrix_gw:is_stopping()),
+    persistent_term:erase({mod_matrix_gw, stopping}),
+    ?assertNot(mod_matrix_gw:is_stopping()).

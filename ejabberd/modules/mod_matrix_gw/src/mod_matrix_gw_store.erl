@@ -54,11 +54,18 @@ create_db() ->
        {attributes, record_info(fields, matrix_room_event)}]),
     ok.
 
-%% The room's version, kind and forward extremities.
+%% The room's version, kind and forward extremities. This and every state
+%% event (a join, a leave) is synced to disk at once (a room is saved so
+%% once, or when its kind changes; state events are few): mnesia flushes its
+%% log only every few seconds and dets its buffers when it pleases, so a
+%% room joined just before a crash would come back without the join, or not
+%% at all. A message is not synced: losing the last of them only makes the
+%% next event's prev_events older.
 -spec save_meta(binary(), binary(), kind(), [binary()]) -> ok.
 save_meta(RoomID, Version, Kind, Latest) ->
     mnesia:dirty_write(#matrix_room_meta{room_id = RoomID, version = Version,
-                                         kind = Kind, latest = lists:sort(Latest)}).
+                                         kind = Kind, latest = lists:sort(Latest)}),
+    sync().
 
 %% Events as {EventID, JSON, StateMap | undefined}.
 -spec save_events(binary(), [{binary(), map(), map() | undefined}], [binary()]) -> ok.
@@ -71,6 +78,10 @@ save_events(RoomID, Events, Latest) ->
     case mnesia:dirty_read(matrix_room_meta, RoomID) of
         [Meta] -> mnesia:dirty_write(Meta#matrix_room_meta{latest = lists:sort(Latest)});
         [] -> ok
+    end,
+    case lists:any(fun({_, JSON, _}) -> is_map_key(<<"state_key">>, JSON) end, Events) of
+        true -> sync();
+        false -> ok
     end.
 
 -spec delete_events(binary(), [binary()]) -> ok.
@@ -105,4 +116,10 @@ delete(RoomID) ->
              matrix_room_event,
              [{#matrix_room_event{key = '$1', _ = '_'},
                [{'=:=', {element, 1, '$1'}, {const, RoomID}}], ['$1']}]),
-    lists:foreach(fun(K) -> mnesia:dirty_delete(matrix_room_event, K) end, Keys).
+    lists:foreach(fun(K) -> mnesia:dirty_delete(matrix_room_event, K) end, Keys),
+    sync().
+
+sync() ->
+    _ = mnesia:sync_log(),
+    _ = catch dets:sync(matrix_room_event),
+    ok.
