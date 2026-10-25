@@ -1,0 +1,108 @@
+%%%-------------------------------------------------------------------
+%%% File    : mod_matrix_gw_store.erl
+%%% Purpose : What a Matrix room of the gateway keeps across a restart
+%%%
+%%% The fork's own file (anotherim-server, ejabberd/modules/mod_matrix_gw).
+%%% Upstream's gateway keeps everything in its room processes and in
+%%% ram_copies tables, so a restart forgets every room and every direct
+%%% chat: the next PDU of a room is refused ("Room doesn't exist") and the
+%%% next message from XMPP to a Matrix user makes a new direct room. Here,
+%%% in mnesia disc_copies, each room's
+%%%
+%%%   matrix_room_meta   the room version, what the room is to the gateway
+%%%                      (a direct chat between a local and a remote user,
+%%%                      or a multi-user room) and its forward extremities
+%%%   matrix_room_event  the events a room process needs to go on from
+%%%                      there: every state event it has stored (which
+%%%                      holds every auth chain) and the forward
+%%%                      extremities with their state maps
+%%%
+%%% Message events are not kept once they stop being extremities: history
+%%% after a restart is the XMPP archive's (direct chats) or a backfill
+%%% (rooms). The room module decides what to save; this one only stores,
+%%% loads and forgets.
+%%%-------------------------------------------------------------------
+-module(mod_matrix_gw_store).
+
+-export([create_db/0, save_meta/4, save_events/3, delete_events/2,
+         load/1, rooms/0, delete/1]).
+
+-record(matrix_room_meta,
+        {room_id :: binary(),
+         version :: binary(),
+         kind :: kind(),
+         latest = [] :: [binary()]}).
+
+-record(matrix_room_event,
+        {key :: {binary(), binary()},
+         json :: map(),
+         state_map :: map() | undefined}).
+
+-type kind() :: {direct, {binary(), binary()}, binary(), atom()} | multi.
+-export_type([kind/0]).
+
+create_db() ->
+    ejabberd_mnesia:create(
+      ?MODULE, matrix_room_meta,
+      [{disc_copies, [node()]},
+       {type, set},
+       {attributes, record_info(fields, matrix_room_meta)}]),
+    ejabberd_mnesia:create(
+      ?MODULE, matrix_room_event,
+      [{disc_only_copies, [node()]},
+       {type, set},
+       {attributes, record_info(fields, matrix_room_event)}]),
+    ok.
+
+%% The room's version, kind and forward extremities.
+-spec save_meta(binary(), binary(), kind(), [binary()]) -> ok.
+save_meta(RoomID, Version, Kind, Latest) ->
+    mnesia:dirty_write(#matrix_room_meta{room_id = RoomID, version = Version,
+                                         kind = Kind, latest = lists:sort(Latest)}).
+
+%% Events as {EventID, JSON, StateMap | undefined}.
+-spec save_events(binary(), [{binary(), map(), map() | undefined}], [binary()]) -> ok.
+save_events(RoomID, Events, Latest) ->
+    lists:foreach(
+      fun({EventID, JSON, StateMap}) ->
+              mnesia:dirty_write(#matrix_room_event{key = {RoomID, EventID}, json = JSON,
+                                                    state_map = StateMap})
+      end, Events),
+    case mnesia:dirty_read(matrix_room_meta, RoomID) of
+        [Meta] -> mnesia:dirty_write(Meta#matrix_room_meta{latest = lists:sort(Latest)});
+        [] -> ok
+    end.
+
+-spec delete_events(binary(), [binary()]) -> ok.
+delete_events(RoomID, EventIDs) ->
+    lists:foreach(fun(EventID) -> mnesia:dirty_delete(matrix_room_event, {RoomID, EventID}) end,
+                  EventIDs).
+
+%% Everything kept of a room, or error.
+-spec load(binary()) -> {ok, #{version := binary(), kind := kind(), latest := [binary()],
+                               events := [{binary(), map(), map() | undefined}]}} | error.
+load(RoomID) ->
+    case mnesia:dirty_read(matrix_room_meta, RoomID) of
+        [#matrix_room_meta{version = Version, kind = Kind, latest = Latest}] ->
+            Events = mnesia:dirty_select(
+                       matrix_room_event,
+                       [{#matrix_room_event{key = {RoomID, '$1'}, json = '$2', state_map = '$3'},
+                         [], [{{'$1', '$2', '$3'}}]}]),
+            {ok, #{version => Version, kind => Kind, latest => Latest, events => Events}};
+        [] ->
+            error
+    end.
+
+-spec rooms() -> [binary()].
+rooms() ->
+    mnesia:dirty_all_keys(matrix_room_meta).
+
+%% Forgets the room: the gateway's users have left it.
+-spec delete(binary()) -> ok.
+delete(RoomID) ->
+    mnesia:dirty_delete(matrix_room_meta, RoomID),
+    Keys = mnesia:dirty_select(
+             matrix_room_event,
+             [{#matrix_room_event{key = '$1', _ = '_'},
+               [{'=:=', {element, 1, '$1'}, {const, RoomID}}], ['$1']}]),
+    lists:foreach(fun(K) -> mnesia:dirty_delete(matrix_room_event, K) end, Keys).

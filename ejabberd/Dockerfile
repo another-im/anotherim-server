@@ -13,6 +13,9 @@
 #   mod_component_iq      a component's own iqs to the domain's services
 #                         (pubsub, upload) not dropped by mod_privilege
 #                         (processone/ejabberd#4472)
+#   mod_matrix_gw         our fork of the release's Matrix gateway, under
+#                         upstream's module names: its beams replace the
+#                         release's own in ebin (ejabberd/modules/mod_matrix_gw)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -80,14 +83,19 @@ COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd/modules/mod_apush /build/mod_apush
 COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
+COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
-RUN /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload and mod_component_iq eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+# the fork's last commit, for its federation/v1/version (the Makefile's)
+ARG MATRIX_GW_STAMP=unknown
+RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
+ && echo "mod_apush, mod_s3_upload, mod_component_iq and mod_matrix_gw eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
 FROM base
 COPY --from=build /build/eunit-passed /opt/ejabberd-26.09/eunit-passed
 COPY --from=build /build/out/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/
+COPY --from=build /build/matrix-gw.sha256 /opt/ejabberd-26.09/matrix-gw.sha256
 # The configuration: the same for every deployment, which differ only in the
 # environment's macros (ejabberd.yml's header).
 COPY --chown=ejabberd:ejabberd ejabberd/ejabberd.yml /opt/ejabberd/conf/ejabberd.yml
@@ -96,6 +104,8 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_apush_muc.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_s3_upload.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_component_iq.beam; \
+    # the fork's beams are the ones in ebin, the release's replaced
+    (cd /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin && sha256sum -c --quiet /opt/ejabberd-26.09/matrix-gw.sha256); \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

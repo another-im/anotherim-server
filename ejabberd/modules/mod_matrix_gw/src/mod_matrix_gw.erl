@@ -45,7 +45,7 @@
          base64_decode/1, base64_encode/1,
          prune_event/2, get_event_id/2, content_hash/1,
          sign_event/3, sign_pruned_event/2, sign_json/2,
-         send_request/8, s2s_out_bounce_packet/2, user_receive_packet/1,
+         send_request/8, send_request/9, s2s_out_bounce_packet/2, user_receive_packet/1,
 	 process_disco_info/1,
 	 process_disco_items/1,
          route/1]).
@@ -58,6 +58,12 @@
 -include("mod_matrix_gw.hrl").
 
 -define(MAX_REQUEST_SIZE, 1000000).
+
+%% The fork's version, as federation/v1/version gives it: the build stamps
+%% the fork's last commit (build-modules.sh, MATRIX_GW_STAMP).
+-ifndef(MATRIX_GW_VERSION).
+-define(MATRIX_GW_VERSION, "0.1+unknown").
+-endif.
 
 -define(CORS_HEADERS,
         [{<<"Access-Control-Allow-Origin">>, <<"*">>},
@@ -85,8 +91,8 @@ process([<<"key">>, <<"v2">>, <<"server">> | _],
      misc:json_encode(SJSON)};
 process([<<"federation">>, <<"v1">>, <<"version">>],
         #request{method = 'GET', host = _Host} = _Request) ->
-    JSON = #{<<"server">> => #{<<"name">> => <<"ejabberd/mod_matrix_gw">>,
-                               <<"version">> => <<"0.1">>}},
+    JSON = #{<<"server">> => #{<<"name">> => <<"ejabberd/mod_matrix_gw-tacky">>,
+                               <<"version">> => <<?MATRIX_GW_VERSION>>}},
     {200, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}],
      misc:json_encode(JSON)};
 process([<<"federation">>, <<"v1">>, <<"query">>, <<"profile">>],
@@ -102,11 +108,28 @@ process([<<"federation">>, <<"v1">>, <<"query">>, <<"profile">>],
                 end,
             case Field of
                 error ->
-                    {400, [], <<"400 Bad Request: bad 'field' parameter">>};
+                    mod_matrix_gw_http:error(400, <<"M_INVALID_PARAM">>, <<"bad 'field' parameter">>);
                 _ ->
                     case preprocess_federation_request(Request) of
                         {ok, _JSON, _Origin} ->
-                            {200, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}], <<"{}">>};
+                            %% the fork: the user's vCard nickname (or full
+                            %% name) as displayname; no avatar in v1
+                            Host = ejabberd_config:get_myname(),
+                            case local_user(Host, UserID) of
+                                {ok, LUser} ->
+                                    Profile = case display_name(LUser, Host) of
+                                                  <<>> -> #{};
+                                                  Name -> #{<<"displayname">> => Name}
+                                              end,
+                                    mod_matrix_gw_http:json(
+                                      200, case Field of
+                                               all -> Profile;
+                                               displayname -> Profile;
+                                               avatar_url -> #{}
+                                           end);
+                                error ->
+                                    mod_matrix_gw_http:error(404, <<"M_NOT_FOUND">>, <<"no such user">>)
+                            end;
                         {result, HTTPResult} ->
                             HTTPResult
                     end
@@ -118,10 +141,11 @@ process([<<"federation">>, <<"v1">>, <<"user">>, <<"devices">>, UserID],
         #request{method = 'GET', host = _Host} = Request) ->
     case preprocess_federation_request(Request) of
         {ok, _JSON, _Origin} ->
-            Res = #{<<"devices">> =>
-                        [#{<<"device_id">> => <<"ejabberd/mod_matrix_gw">>,
-                           <<"keys">> => []}],
-                    <<"stream_id">> => 1,
+            %% the fork: the spec's shape, and no made-up device: a user
+            %% here has no Matrix device until end-to-end encryption
+            %% gives it one
+            Res = #{<<"devices">> => [],
+                    <<"stream_id">> => 0,
                     <<"user_id">> => UserID},
             {200, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}], misc:json_encode(Res)};
         {result, HTTPResult} ->
@@ -182,7 +206,10 @@ process([<<"federation">>, <<"v2">>, <<"invite">>, RoomID, EventID],
                             {400, [], <<"400 Bad Request: signature check failed">>}
                     end;
                 false ->
-                    {400, [], <<"400 Bad Request: unsupported room version">>}
+                    mod_matrix_gw_http:json(
+                      400, #{<<"errcode">> => <<"M_INCOMPATIBLE_ROOM_VERSION">>,
+                             <<"error">> => <<"unsupported room version">>,
+                             <<"room_version">> => RoomVer})
             end;
         {ok, _JSON, _Origin} ->
             {400, [], <<"400 Bad Request: invalid format">>};
@@ -194,21 +221,34 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
     case preprocess_federation_request(Request) of
         {ok, #{<<"origin">> := Origin,
                <<"pdus">> := PDUs} = JSON,
-         Origin} ->
+         Origin} when is_list(PDUs) ->
             ?DEBUG("send request ~p~n", [JSON]),
             Host = ejabberd_config:get_myname(),
-            Res = lists:map(
+            %% the fork: a PDU that cannot be processed is an error of its
+            %% own, never the whole transaction's (nor a crash)
+            Res = lists:flatmap(
                     fun(PDU) ->
-                            case mod_matrix_gw_room:process_pdu(Host, Origin, PDU) of
-                                {ok, EventID} -> {EventID, #{}};
-                                {error, Error} ->
-                                    {get_event_id(PDU, mod_matrix_gw_room:binary_to_room_version(<<"9">>)),
-                                     #{<<"error">> => Error}}
+                            try mod_matrix_gw_room:process_pdu(Host, Origin, PDU) of
+                                {ok, EventID} -> [{EventID, #{}}];
+                                {error, Error} -> pdu_error(PDU, Error)
+                            catch
+                                Class:Reason:ST ->
+                                    ?INFO_MSG("failed to process a PDU from ~s: ~p",
+                                              [Origin, {Class, Reason}]),
+                                    ?DEBUG("failed PDU ~p: ~p", [PDU, ST]),
+                                    pdu_error(PDU, <<"failed to process the PDU">>)
                             end
                     end, PDUs),
+            %% the fork: EDUs (upstream read none): typing and receipts
+            case JSON of
+                #{<<"edus">> := EDUs} when is_list(EDUs) ->
+                    catch mod_matrix_gw_room:process_edus(Host, Origin, EDUs);
+                _ ->
+                    ok
+            end,
             ?DEBUG("send res ~p~n", [Res]),
-            {200, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}],
-             misc:json_encode(maps:from_list(Res))};
+            %% the fork: the spec's answer is {"pdus": {EventID: Result}}
+            mod_matrix_gw_http:json(200, #{<<"pdus">> => maps:from_list(Res)});
         {ok, _JSON, _Origin} ->
             {400, [], <<"400 Bad Request: invalid format">>};
         {result, HTTPResult} ->
@@ -410,9 +450,137 @@ process([<<"federation">>, <<"v2">>, <<"send_join">>, RoomID, EventID],
 %     [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>} |
 %      ?CORS_HEADERS] ++ Headers,
 %     jiffy:encode(JSON)};
+%% The fork: the room's state at an event, in full (upstream served the
+%% ids alone).
+process([<<"federation">>, <<"v1">>, <<"state">>, RoomID],
+        #request{method = 'GET'} = Request) ->
+    case proplists:get_value(<<"event_id">>, Request#request.q) of
+        EventID when is_binary(EventID) ->
+            case preprocess_federation_request(Request) of
+                {ok, _JSON, Origin} ->
+                    Host = ejabberd_config:get_myname(),
+                    case mod_matrix_gw_room:get_state(Host, Origin, RoomID, EventID) of
+                        {ok, AuthChain, PDUs} ->
+                            mod_matrix_gw_http:json(200, #{<<"auth_chain">> => AuthChain,
+                                                           <<"pdus">> => PDUs});
+                        {error, not_allowed} ->
+                            mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"origin not in room">>);
+                        {error, _} ->
+                            mod_matrix_gw_http:error(404, <<"M_NOT_FOUND">>, <<"no such room or event">>)
+                    end;
+                {result, HTTPResult} ->
+                    HTTPResult
+            end;
+        undefined ->
+            mod_matrix_gw_http:error(400, <<"M_MISSING_PARAM">>, <<"missing 'event_id' parameter">>)
+    end;
+%% The fork: this gateway publishes no room aliases.
+process([<<"federation">>, <<"v1">>, <<"query">>, <<"directory">>],
+        #request{method = 'GET'} = Request) ->
+    case preprocess_federation_request(Request) of
+        {ok, _JSON, _Origin} ->
+            mod_matrix_gw_http:error(404, <<"M_NOT_FOUND">>, <<"no such room alias">>);
+        {result, HTTPResult} ->
+            HTTPResult
+    end;
+%% The fork: a remote user leaving a room this gateway is in, in two steps
+%% as for joining.
+process([<<"federation">>, <<"v1">>, <<"make_leave">>, RoomID, UserID],
+        #request{method = 'GET'} = Request) ->
+    case preprocess_federation_request(Request) of
+        {ok, _JSON, Origin} ->
+            Host = ejabberd_config:get_myname(),
+            case catch get_id_domain_exn(UserID) of
+                Origin ->
+                    case mod_matrix_gw_room:make_leave(Host, RoomID, UserID) of
+                        {ok, Res} ->
+                            mod_matrix_gw_http:json(200, Res);
+                        {error, room_not_found} ->
+                            mod_matrix_gw_http:error(404, <<"M_NOT_FOUND">>, <<"Unknown room">>);
+                        {error, _} ->
+                            mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"You cannot leave this room">>)
+                    end;
+                _ ->
+                    mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"User not from origin">>)
+            end;
+        {result, HTTPResult} ->
+            HTTPResult
+    end;
+process([<<"federation">>, <<"v2">>, <<"send_leave">>, RoomID, EventID],
+        #request{method = 'PUT'} = Request) ->
+    case preprocess_federation_request(Request) of
+        {ok, #{<<"content">> := #{<<"membership">> := <<"leave">>},
+               <<"room_id">> := RoomID,
+               <<"sender">> := Sender,
+               <<"state_key">> := Sender,
+               <<"type">> := <<"m.room.member">>} = JSON, Origin} ->
+            Host = ejabberd_config:get_myname(),
+            case catch get_id_domain_exn(Sender) of
+                Origin ->
+                    case catch mod_matrix_gw_room:process_pdu(Host, Origin, JSON) of
+                        {ok, EventID} ->
+                            ?INFO_MSG("send_leave: ~s left ~s", [Sender, RoomID]),
+                            mod_matrix_gw_http:json(200, #{});
+                        {ok, _} ->
+                            mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"Bad event id">>);
+                        _ ->
+                            mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"The leave was refused">>)
+                    end;
+                _ ->
+                    mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"User not from origin">>)
+            end;
+        {ok, _JSON, _Origin} ->
+            mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"Invalid event format">>);
+        {result, HTTPResult} ->
+            HTTPResult
+    end;
 process(Path, Request) ->
     ?DEBUG("matrix 404: ~p~n~p~n", [Path, Request]),
-    ejabberd_web:error(not_found).
+    %% the fork: the spec's answer to an endpoint not served
+    mod_matrix_gw_http:error(404, <<"M_UNRECOGNIZED">>, <<"Unrecognized request">>).
+
+%% The fork: the entry of a PDU /send could not take, under its event id
+%% (computed with its room's version when the room is known; none when the
+%% PDU is too broken for one).
+pdu_error(PDU, Error) ->
+    try
+        RoomVersion =
+            case mod_matrix_gw_room:get_known_room_version(PDU) of
+                #room_version{} = V -> V;
+                _ -> mod_matrix_gw_room:binary_to_room_version(<<"9">>)
+            end,
+        [{get_event_id(PDU, RoomVersion), #{<<"error">> => Error}}]
+    catch _:_ ->
+            []
+    end.
+
+%% The fork: the local part of a user of this server's Matrix domain who
+%% exists here, or error.
+local_user(Host, UserID) ->
+    MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
+    case mod_matrix_gw_room:parse_user_id(UserID) of
+        {ok, U, MatrixServer} ->
+            case jid:nodeprep(U) of
+                LUser when is_binary(LUser), LUser /= <<>> ->
+                    case ejabberd_auth:user_exists(LUser, Host) of
+                        true -> {ok, LUser};
+                        false -> error
+                    end;
+                _ -> error
+            end;
+        _ -> error
+    end.
+
+%% The fork: what a user is called, from the vCard: NICKNAME, else FN.
+display_name(LUser, Host) ->
+    case catch mod_vcard:get_vcard(LUser, Host) of
+        [#xmlel{} = VCard | _] ->
+            case fxml:get_path_s(VCard, [{elem, <<"NICKNAME">>}, cdata]) of
+                <<>> -> fxml:get_path_s(VCard, [{elem, <<"FN">>}, cdata]);
+                Nick -> Nick
+            end;
+        _ -> <<>>
+    end.
 
 preprocess_federation_request(Request) ->
     preprocess_federation_request(Request, true).
@@ -444,7 +612,7 @@ preprocess_federation_request(Request, _DoSignCheck) ->
                             ?DEBUG("json ~p~n", [JSON]),
                             case JSON of
                                 error ->
-                                    {result, {400, [], <<"400 Bad Request: invalid JSON">>}};
+                                    {result, mod_matrix_gw_http:error(400, <<"M_NOT_JSON">>, <<"invalid JSON">>)};
                                 %JSON when not DoSignCheck ->
                                 %    {ok, JSON, MatrixServer};
                                 JSON ->
@@ -458,17 +626,17 @@ preprocess_federation_request(Request, _DoSignCheck) ->
                                             {ok, JSON, MatrixServer};
                                         false ->
                                             ?DEBUG("auth failed~n", []),
-                                            {result, {401, [], <<"401 Unauthorized">>}}
+                                            {result, mod_matrix_gw_http:error(401, <<"M_UNAUTHORIZED">>, <<"bad signature">>)}
                                     end
                             end;
                         true ->
-                            {result, {400, [], <<"400 Bad Request: size limit">>}}
+                            {result, mod_matrix_gw_http:error(413, <<"M_TOO_LARGE">>, <<"request too large">>)}
                     end;
                 _ ->
-                    {result, {400, [], <<"400 Bad Request: bad 'Authorization' header">>}}
+                    {result, mod_matrix_gw_http:error(401, <<"M_UNAUTHORIZED">>, <<"bad 'Authorization' header">>)}
             end;
         undefined ->
-            {result, {400, [], <<"400 Bad Request: no 'Authorization' header">>}}
+            {result, mod_matrix_gw_http:error(401, <<"M_UNAUTHORIZED">>, <<"no 'Authorization' header">>)}
     end.
 
 recv_data(#request{length = Len, data = Trail,
@@ -518,6 +686,10 @@ init([Host]) ->
     process_flag(trap_exit, true),
     mod_matrix_gw_s2s:create_db(),
     mod_matrix_gw_room:create_db(),
+    %% the fork: rooms and direct chats kept across a restart, brought
+    %% back once the module is up
+    mod_matrix_gw_store:create_db(),
+    self() ! restore_rooms,
     %mod_matrix_gw_c2s:create_db(),
     Opts = gen_mod:get_module_opts(Host, ?MODULE),
     MyHost = gen_mod:get_opt(host, Opts),
@@ -540,6 +712,9 @@ handle_cast(Msg, State) ->
     {noreply, State}.
 
 -spec handle_info(term(), state()) -> {noreply, state()}.
+handle_info(restore_rooms, State) ->
+    mod_matrix_gw_room:restore_rooms(State#state.server_host),
+    {noreply, State};
 handle_info(Info, State) ->
     ?WARNING_MSG("Unexpected info: ~p", [Info]),
     {noreply, State}.
@@ -814,6 +989,20 @@ sign_json(Host, JSON) ->
 
 send_request(Host, Method, MatrixServer, Path, Query, JSON,
              HTTPOptions, Options) ->
+    %% the fork: found by the spec's discovery (mod_matrix_gw_http:resolve/3)
+    case mod_matrix_gw_s2s:get_destination(Host, MatrixServer) of
+        error ->
+            ?INFO_MSG("Matrix server ~s not found, ~s not sent", [MatrixServer, Path]),
+            {error, {no_destination, MatrixServer}};
+        Dest ->
+            send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
+                         HTTPOptions, Options)
+    end.
+
+%% The fork: a request to MatrixServer at Destination (its discovery's
+%% result), its certificate verified as that server's.
+send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
+             HTTPOptions, Options) ->
     URI1 = iolist_to_binary(
              lists:map(fun(P) -> [$/, uri_string:quote(P)] end, Path)),
     URI =
@@ -829,7 +1018,7 @@ send_request(Host, Method, MatrixServer, Path, Query, JSON,
                            end, Query), $&),
                 <<URI1/binary, $?, URI2/binary>>
         end,
-    {MHost, MPort} = mod_matrix_gw_s2s:get_matrix_host_port(Host, MatrixServer),
+    #{host := MHost, port := MPort} = Dest,
     URL = <<"https://", MHost/binary,
             ":", (integer_to_binary(MPort))/binary,
             URI/binary>>,
@@ -840,7 +1029,7 @@ send_request(Host, Method, MatrixServer, Path, Query, JSON,
             post -> <<"POST">>
         end,
     Auth = make_auth_header(Host, MatrixServer, SMethod, URI, JSON),
-    Headers = [{"Authorization", binary_to_list(Auth)}],
+    Headers = [{"Authorization", binary_to_list(Auth)} | mod_matrix_gw_s2s:host_header(Dest)],
     Content =
         case JSON of
             none -> <<>>;
@@ -857,9 +1046,18 @@ send_request(Host, Method, MatrixServer, Path, Query, JSON,
     HTTPRes =
         httpc:request(Method,
                       Request,
-                      HTTPOptions,
+                      mod_matrix_gw_http:http_options(
+                        HTTPOptions, Dest, mod_matrix_gw_s2s:cacerts(Host)),
                       Options),
     ?DEBUG("httpc request res ~p", [HTTPRes]),
+    case HTTPRes of
+        {error, Reason} ->
+            %% the fork: an operator sees why a server cannot be reached
+            ?INFO_MSG("Matrix request ~s ~s to ~s failed: ~p",
+                      [SMethod, URI1, MatrixServer, Reason]);
+        _ ->
+            ok
+    end,
     HTTPRes.
 
 make_auth_header(Host, MatrixServer, Method, URI, Content) ->
@@ -973,7 +1171,11 @@ depends(_Host, _Opts) ->
 mod_opt_type(host) ->
     econf:host();
 mod_opt_type(matrix_domain) ->
-    econf:host();
+    %% econf:domain(), not econf:host(): host() refuses a name ejabberd
+    %% already routes (route_conflict), so the XMPP domain itself, the
+    %% server name this gateway is meant to carry, could only be had as the
+    %% default @HOST@ and never written out.
+    econf:domain();
 mod_opt_type(key_name) ->
     econf:binary();
 mod_opt_type(key) ->
@@ -987,7 +1189,9 @@ mod_opt_type(matrix_id_as_jid) ->
 mod_opt_type(notary_servers) ->
     econf:list(econf:host());
 mod_opt_type(leave_timeout) ->
-    econf:non_neg_int().
+    econf:non_neg_int();
+mod_opt_type(tls_cacertfile) ->
+    econf:pem().
 
 -spec mod_options(binary()) -> [{key, {binary(), binary()}} |
                                 {atom(), any()}].
@@ -999,7 +1203,8 @@ mod_options(Host) ->
      {key, {<<"">>, <<"">>}},
      {matrix_id_as_jid, false},
      {notary_servers, []},
-     {leave_timeout, 0}].
+     {leave_timeout, 0},
+     {tls_cacertfile, undefined}].
 
 mod_doc() ->
     #{desc =>
@@ -1066,6 +1271,13 @@ mod_doc() ->
 	   {leave_timeout,
             #{value => "integer()",
               desc =>
-                  ?T("Delay in seconds between a user leaving a MUC room and sending 'leave' Matrix event.")}}
+                  ?T("Delay in seconds between a user leaving a MUC room and sending 'leave' Matrix event.")}},
+	   {tls_cacertfile,
+            #{value => ?T("Path"),
+              desc =>
+                  ?T("A PEM file of the CA certificates the other servers' "
+                     "certificates are verified against, instead of the "
+                     "system's store. Federation requests always verify the "
+                     "other server's certificate.")}}
           ]
      }.
