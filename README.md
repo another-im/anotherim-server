@@ -148,6 +148,11 @@ secret for any component name. It listens on 127.0.0.1 only.
 - SRV for servers (`_xmpp-server._tcp` 5269, also for `conference`);
 - SRV for calls (`_stun` and `_turn`, udp and tcp, 3478).
 
+Matrix federation needs no record of its own: other homeservers reach the
+gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
+open 8448 on the domain delegates with `/.well-known/matrix/server`
+instead, ejabberd/modules/mod_matrix_gw/README.md).
+
 The upload host points at the store. `proxy.<domain>`, the bytestreams
 proxy, needs no record: a client asks it over XMPP, and its answer gives
 the server's `IP` and port 7777, which the client connects to by address.
@@ -161,6 +166,8 @@ Published on the host:
 - 5222 and 5223 for clients (STARTTLS and direct TLS);
 - 5269 for other servers;
 - 5443 for the WebSocket and the `.well-known` documents;
+- 8448 for Matrix federation (the Matrix gateway, our fork of
+  `mod_matrix_gw`: ejabberd/modules/mod_matrix_gw/README.md);
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
 - 7777 tcp for the SOCKS5 bytestreams proxy (file transfers between peers
   that cannot connect to each other); open it in the firewall to wherever
@@ -442,6 +449,8 @@ make test           # the modules' tests, in the image build
 make test-login     # live: tokens, the password rule, the configuration
 make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
+make test-matrix    # live: Matrix federation with a Synapse, both ways
+make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -456,6 +465,13 @@ make test-push      # live: a push end to end on the compose deployment
     gateway's create on `pubsub.<domain>`, then the module letting it, a
     slot request to `upload.<domain>` and a disco of the domain through
     unchanged while a wrapped privileged iq is still mod_privilege's.
+  - `mod_matrix_gw_tests` checks the Matrix gateway fork's own files
+    (discovery, TLS options, the translations, the store; 90 % of their
+    lines, upstream's bulk being the rig's), then its answers and a room
+    brought back on a running ejabberd.
+- **`make test-matrix`** and **`make test-matrix-deb`**: the Matrix
+  gateway's federation rig against Synapse and its Debian package on the
+  release, both described in ejabberd/modules/mod_matrix_gw/README.md.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password

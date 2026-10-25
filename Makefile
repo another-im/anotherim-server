@@ -10,8 +10,8 @@
 #   make directory-image | directory-publish    the people directory's image, libtacky's
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-acme | test-push    live tests of the image (tests/)
-#   make module-deb                    mod_apush (+mod_apush_muc) and mod_component_iq as two .debs for ProcessOne's ejabberd 26.09-1
+#   make test-login | test-acme | test-push | test-matrix    live tests of the image (tests/)
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq and the Matrix gateway fork as three .debs for ProcessOne's ejabberd 26.09-1
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #                                      state/<domain>/, by env.sh, which lists every setting
@@ -32,7 +32,7 @@
 # credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test test-login test-acme test-push env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test test-login test-acme test-push test-matrix test-matrix-deb env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -41,13 +41,17 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 DIRECTORY_IMAGE ?= $(REGISTRY)/people-directory:latest
 STATE   = $(CURDIR)/state/$(DOMAIN)
+# The Matrix gateway fork's version stamp: its last commit (+dirty when its
+# files are changed and not committed), in federation/v1/version.
+MATRIX_GW_STAMP := $(shell git log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null)$(shell git diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
+BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown)
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 
 image:
-	$(ENGINE) build -t $(IMAGE) -f ejabberd/Dockerfile .
+	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f ejabberd/Dockerfile .
 
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
@@ -70,16 +74,23 @@ directory-import:
 	$(compose) exec -T directory tackyd directory import - < $(CSV)
 
 test:
-	$(ENGINE) build --target build -f ejabberd/Dockerfile .
+	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
 
 # The modules as .debs under dist/, for an ejabberd installed from
 # ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
-# (mod_apush with mod_apush_muc) and ejabberd-mod-component-iq, each the
-# build stage's beams (compiled with the release's erl, eunit passed) beside
-# the release's own modules, depending on exactly ejabberd 26.09-1; the
-# configuration each needs is in its README (ejabberd/module-deb.sh).
+# (mod_apush with mod_apush_muc), ejabberd-mod-component-iq and
+# ejabberd-mod-matrix-gw, each the build stage's beams (compiled with the
+# release's erl, eunit passed) beside the release's own modules (the Matrix
+# gateway's in a directory of its own, first on the code path by -pa),
+# depending on exactly ejabberd 26.09-1; the configuration each needs is in
+# its README (ejabberd/module-deb.sh). make test-matrix-deb installs the
+# Matrix gateway's on the release as ProcessOne ships it and asks it its
+# federation version.
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
+
+test-matrix-deb: module-deb
+	ENGINE=$(ENGINE) tests/matrix-deb.sh dist
 
 # A login with a FAST token, and the password change it may not make; and
 # the people directory when DIRECTORY_IMAGE is there (make directory-image).
@@ -93,6 +104,11 @@ test-acme: image
 # A push end to end on the compose deployment: mod_apush, apushd, real clients.
 test-push: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push.sh
+
+# Matrix federation through the gateway fork (mod_matrix_gw), against a
+# Synapse under a test CA, both sides driven by the rig's clients (tests/matrix/).
+test-matrix: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) tests/matrix.sh
 
 # Everything a deployment is, in state/<domain>/; secrets and keys are made
 # once and kept (env.sh). Settings given on make's command line reach it.

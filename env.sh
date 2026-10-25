@@ -6,8 +6,10 @@
 # before anything is written, and a second run keeps the secrets and keys.
 #
 #   settings.env     ejabberd's macros (rewritten)
-#   secrets.env      0600, the component and STUN secrets, made once; the
-#                    upload store's key is added by hand
+#   secrets.env      0600, the component and STUN secrets and the Matrix
+#                    federation's signing key, made once (the key added to
+#                    an older file that lacks it); the upload store's key is
+#                    added by hand
 #   compose.env      compose's variables: the project, its files, the images (rewritten)
 #   apushd/          the push daemon's, readable by all (it runs as nobody):
 #     settings.json  rewritten: the component and one module per key there is
@@ -87,6 +89,10 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
 [ -f "$state/secrets.env" ] || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do
     echo "EJABBERD_MACRO_$m=$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)"
     done > "$state/secrets.env")
+# the Matrix federation's ed25519 key: a 32-byte seed in base64, never
+# changed once made (the federation caches it by its name, anotherim)
+grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$state/secrets.env" ||
+    echo "EJABBERD_MACRO_MATRIX_KEY=$(head -c 32 /dev/urandom | base64)" >> "$state/secrets.env"
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 
 # compose
