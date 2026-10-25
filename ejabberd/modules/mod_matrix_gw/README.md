@@ -305,3 +305,12 @@ device's call driver does.
   `id` is the `call_id`. Other clients' registrations get whatever stock
   mod_push sends for the message. In an encrypted direct chat the invite
   is inside `m.room.encrypted` and is pushed as a message.
+- **The rig**: `tests/matrix/calls.sh` (sourced by `tests/matrix.sh` after
+  `scenarios.sh`; `MATRIX_ONLY=calls` alone) runs a call each way against
+  the rig's Synapse in an unencrypted direct chat: erin's invite, select_answer
+  and hangup reach ann as the `<event/>`, ann's answer and candidates reach
+  erin's room as hers, ann's invite to frank makes the direct room and his
+  reject comes back, and the two refusals. `mxcall.py` and `xmppcall.py`
+  are `mx.py` and `xmpp.py` with an `event` step and the call's id in
+  their lines. The events carry a call's fields, no media: the clients'
+  media (Element, the app) is not part of the rig.

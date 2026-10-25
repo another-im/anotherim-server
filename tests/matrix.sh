@@ -115,6 +115,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 [ "${RIG_ONLY:-0}" = 1 ] && { KEEP=1; echo "rig up"; exit 0; }
 
 . "$here/matrix/scenarios.sh"
+. "$here/matrix/calls.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1
