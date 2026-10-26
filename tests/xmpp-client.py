@@ -23,7 +23,8 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   xmpp-client.py kinds HOST PORT JID PASSWORD TO
       log in and send TO an album in the desktop's XEP-0447 form (a
       body-less announcement, two source attachments, a caption), a poll
-      vote, a poll results correction and a live location's move. Prints
+      vote, a poll results correction, a live location's move and an
+      OMEMO message with urn:tacky:push-hint:0's <no-push/>. Prints
       `sent`.
   xmpp-client.py quiet HOST PORT JID PASSWORD TO BODY
       as send, one chat message sent quietly: with urn:tacky:silent:0's
@@ -347,7 +348,8 @@ def send(host, port, jid, password, to, *bodies, extra=""):
 def kinds(host, port, jid, password, to):
     """An album in the desktop's XEP-0447 form (the body-less announcement,
     two source attachments, a caption), a poll's vote and results
-    correction, and a live location's move: what mod_apush pushes once, as
+    correction, a live location's move and an OMEMO vote with the no-push
+    hint beside its envelope: what mod_apush pushes once, as
     the announcement. Prints `sent`."""
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     s.write("<presence/>")
@@ -374,6 +376,11 @@ def kinds(host, port, jid, password, to):
         "<body>geo:52.5164,13.3777</body><replace xmlns='urn:xmpp:message-correct:0' id='geo-1'/>"
         "<geoloc xmlns='http://jabber.org/protocol/geoloc'><lat>52.5164</lat><lon>13.3777</lon></geoloc>"
         "<live xmlns='urn:tacky:live-location:0' until='2030-01-01T00:00:00Z'/>",
+        # a vote under OMEMO: its elements are in the payload, the sender's
+        # urn:tacky:push-hint:0 <no-push/> beside the envelope
+        "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'><key rid='2'>a2V5</key>"
+        "<iv>aXZpdml2aXZpdml2</iv></header><payload>cGF5bG9hZA==</payload></encrypted>"
+        "<no-push xmlns='urn:tacky:push-hint:0' kind='vote'/><store xmlns='urn:xmpp:hints'/>",
     ]
     for i, extra in enumerate(stanzas):
         s.write("<message to=%s type='chat' id=%s>%s</message>"

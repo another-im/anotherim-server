@@ -121,7 +121,7 @@ summary(IQ, Priv) ->
 rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
-      fun quiet_kinds/0, fun filter/0, fun captions/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0]}.
+      fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0]}.
 
 bind() ->
     {Pub, _} = keypair(),
@@ -218,6 +218,43 @@ vote() ->
        [#xmlel{name = <<"choice">>, attrs = [], children = [{xmlcdata, <<"1">>}]}]).
 geoloc() -> el(<<"geoloc">>, <<"http://jabber.org/protocol/geoloc">>, [], []).
 live(Attrs) -> el(<<"live">>, <<"urn:tacky:live-location:0">>, Attrs, []).
+no_push(Kind) -> el(<<"no-push">>, <<"urn:tacky:push-hint:0">>, [{<<"kind">>, Kind}], []).
+reply(To) -> el(<<"reply">>, <<"urn:xmpp:reply:0">>, [{<<"to">>, To}, {<<"id">>, <<"r1">>}], []).
+
+%% The sender's no-push hint, any kind, in the clear or beside OMEMO: no
+%% push, but a reply to the account still is one, and a room's message
+%% goes on to the filter (a mention, a reply to our nick).
+no_push_hint() ->
+    Me = ?ANN,
+    E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
+    ?assertEqual(skip, E(<<>>, [omemo(true), no_push(<<"vote">>)])),
+    ?assertEqual(skip, E(<<"x">>, [no_push(<<"anything">>)])),
+    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, <<"urn:tacky:push-hint:0">>, [], [])])),
+    ?assertEqual(skip, E(<<"x">>, [no_push(<<"caption">>), reply(<<"carol@example.com">>)])),
+    ?assertEqual(message, E(<<"x">>, [no_push(<<"caption">>), reply(?ANN)])),
+    ?assertEqual(message, E(<<"x">>, [no_push(<<"caption">>), reply(?LAPTOP)])),
+    ?assertEqual(message, E(<<"x">>, [el(<<"no-push">>, <<"urn:example">>, [], [])])),
+    ?assertMatch({message, _}, mod_apush:event(groupchat(<<"carol">>, <<>>, [omemo(true), no_push(<<"vote">>)]), Me)),
+    ?assertMatch({message, _}, mod_apush:event(msg(?ROOM_CAROL, ?PHONE, chat, <<"x">>, [muc_user(), no_push(<<"vote">>)]), Me)),
+    %% the filter: a room's hinted message only as a mention or a reply to us
+    Hint = no_push(<<"caption">>),
+    F = fun(Reg, M) -> mod_apush:filter(Reg, M, ?NOW) end,
+    Rooms = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
+    ?assertNotEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint]))),
+    ?assertEqual(mention, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reference(<<"xmpp:", ?ANN/binary>>)]))),
+    ?assertEqual(mention, F(Rooms, groupchat(<<"carol">>, <<"Ann, look">>, [Hint]))),
+    ?assertEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reply(?ANN)]))),
+    ?assertNotEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reply(<<?ROOM/binary, "/Ann">>)]))),
+    %% a private message of the mentions-only room, replying to our nick there
+    Pm = fun(Els) -> msg(?ROOM_CAROL, ?PHONE, chat, <<"x">>, [muc_user(), Hint | Els]) end,
+    ?assertEqual(push, F(Rooms, Pm([reply(<<?ROOM/binary, "/Ann">>)]))),
+    ?assertNotEqual(push, F(Rooms, Pm([reply(<<?ROOM/binary, "/Bob">>)]))),
+    ?assertNotEqual(push, F(Rooms, Pm([]))),
+    %% a caption replying to us
+    ?assertEqual(push, F(reg([]), msg(?BOB, ?PHONE, chat, <<"x">>, [attach_to(<<"A">>), sfs_fallback(), reply(?ANN)]))),
+    %% a bad reply is none
+    ?assertEqual([], mod_apush:reply_to(msg(?BOB, ?PHONE, chat, <<"x">>, [reply(<<"@@">>)]))),
+    ?assertNotEqual(push, F(reg([]), msg(?BOB, ?PHONE, chat, <<"x">>, [Hint]))).
 
 quiet_kinds() ->
     Me = ?ANN,
@@ -742,8 +779,12 @@ quiet_flow() ->
     [Geo] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"geo:1,2">>, [geoloc(), live([])])),
     ?assertMatch(#{<<"count">> := 3}, summary(Geo, Priv)),
     ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<"geo:1.1,2">>, [replace(<<"L">>), geoloc(), live([])]))),
+    %% the hint: an OMEMO vote none, a hinted reply to her one
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [omemo(true), no_push(<<"vote">>)]))),
+    [Reply] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [omemo(true), no_push(<<"caption">>), reply(?ANN)])),
+    ?assertMatch(#{<<"count">> := 4}, summary(Reply, Priv)),
     [Text] = pushes([Phone], msg(?BOB, <<"and you?">>)),
-    ?assertMatch(#{<<"count">> := 4}, summary(Text, Priv)).
+    ?assertMatch(#{<<"count">> := 5}, summary(Text, Priv)).
 
 %% mod_schedule releases a message as the user's bare JID through
 %% user_send_packet, marked tacky_scheduled: no grace period starts (it
@@ -809,6 +850,12 @@ pending() ->
     [Message] = Run([Receipt, msg(?BOB, ?PHONE, chat, <<>>, [omemo(true)])]),
     ?assertMatch(#{<<"kind">> := <<"message">>}, summary(Message, Priv)),
     ?assertEqual([], Run([Receipt])),
+    %% a room's hinted message only when nothing else is there: the other
+    %% is pushed; alone it is picked, and dropped by the filter
+    Hinted = groupchat(<<"carol">>, <<>>, [omemo(true), no_push(<<"vote">>)]),
+    [Later] = Run([Hinted, msg(?BOB, <<"later">>)]),
+    ?assertMatch(#{<<"chat">> := <<"bob@example.com">>}, summary(Later, Priv)),
+    ?assertEqual([], Run([Receipt, Hinted])),
     %% a session without push is left alone
     ?assertEqual(#{}, mod_apush:c2s_session_pending(#{})),
     _ = Shared.

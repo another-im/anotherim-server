@@ -68,7 +68,14 @@ location (`<live xmlns='urn:tacky:live-location:0'/>` or a `<geoloc/>`).
 A caption (`<attach-to/>` with XEP-0428's whole-body fallback for
 `urn:xmpp:sfs:0`) is held like a muted chat's message unless it mentions
 us: its album or file was pushed. What only an OMEMO payload carries
-cannot be seen and is pushed as any message. When a
+cannot be seen and is pushed as any message, unless the sender marks it:
+a message with `<no-push xmlns='urn:tacky:push-hint:0'/>` as a direct
+child (any `kind`; libtacky's `docs/protocol/push-hint-0.md`, put beside
+an OMEMO envelope too) is never pushed nor counted, and is picked from a
+pending queue only when no other message is there. A caption or a hinted
+message still pushes when it mentions us or is a XEP-0461 reply to us (to
+the account, or in a room to our nick there, which is known for
+mentions-only rooms only). When a
 session goes pending, its queue is searched for a call first, then a
 message; a queue with neither wakes nothing.
 

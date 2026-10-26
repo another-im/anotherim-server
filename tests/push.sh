@@ -20,7 +20,8 @@
 # Then bob writes to her quietly (urn:tacky:silent:0's <silent/>): still one
 # push, its sealed summary saying "silent": true, which the plain one before
 # did not. Then an album in the desktop's XEP-0447 form, a poll's vote and
-# results and a live location's move: one push, for the album's
+# results, a live location's move and an OMEMO vote with the no-push hint
+# (urn:tacky:push-hint:0) beside its envelope: one push, for the album's
 # announcement, and none at the window's end.
 # Then other clients' registrations, at a stand-in App Server: one with a
 # secret only (Conversations) and one with no form; bob's call and message
@@ -241,7 +242,8 @@ check "it is bob's, flagged silent, without its text" \
 check "apushd saw nothing of it in the clear" bash -c '! grep -qi silent <<<"$0"' "$(compose logs apushd 2>&1)"
 
 # An album (the body-less announcement, two source attachments, a caption),
-# a poll's vote and results correction and a live location's move (the
+# a poll's vote and results correction, a live location's move and an
+# OMEMO-wrapped vote carrying <no-push xmlns='urn:tacky:push-hint:0'/> (the
 # user, 2026-10-26: one push per album; votes, results and moves none):
 # one push, the announcement's, and nothing held for the window's end.
 sleep $((window + 1))
@@ -252,7 +254,7 @@ for _ in $(seq 10); do
     sleep 1
 done
 sleep $((window + 2))
-check "an album, a vote, poll results, a live-location move: one push ($(($(envelopes | wc -l) - before)))" \
+check "an album, a vote, poll results, a live-location move, an OMEMO vote with the hint: one push ($(($(envelopes | wc -l) - before)))" \
     [ "$(($(envelopes | wc -l) - before))" = 1 ]
 album=$(opened "$(envelopes | sed -n "$((before + 1))p")")
 echo "      the album's summary: $album"
