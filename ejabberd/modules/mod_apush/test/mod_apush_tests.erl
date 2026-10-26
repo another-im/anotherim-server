@@ -244,7 +244,7 @@ no_push_hint() ->
     ?assertNotEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint]))),
     ?assertEqual(mention, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reference(<<"xmpp:", ?ANN/binary>>)]))),
     ?assertEqual(mention, F(Rooms, groupchat(<<"carol">>, <<"Ann, look">>, [Hint]))),
-    ?assertEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reply(?ANN)]))),
+    ?assertEqual(mention, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reply(?ANN)]))),
     ?assertNotEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reply(<<?ROOM/binary, "/Ann">>)]))),
     %% a private message of the mentions-only room, replying to our nick there
     Pm = fun(Els) -> msg(?ROOM_CAROL, ?PHONE, chat, <<"x">>, [muc_user(), Hint | Els]) end,
@@ -361,6 +361,14 @@ mentions() ->
     ?assertEqual(mention, F(msg(<<"other@conference.example.com/z">>, ?PHONE, groupchat, <<"x">>, [channel()]))),
     ?assertEqual(mention, F(msg(<<"other@conference.example.com/z">>, ?PHONE, groupchat, <<"x">>,
 				[reference(<<"xmpp:", ?ANN/binary>>)]))),
+    %% a reply to our message (its author room/nick, or the account), even
+    %% encrypted; not one to another's, nor our own reply to ourselves
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"right">>, [reply(<<?ROOM/binary, "/Ann">>)]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"right">>, [reply(?ANN)]))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"x">>, [omemo(true), reply(<<?ROOM/binary, "/Ann">>)]))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"right">>, [reply(<<?ROOM/binary, "/Bob">>)]))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"right">>, [reply(<<>>)]))),
+    ?assertNotEqual(push, F(groupchat(<<"Ann">>, <<"and also">>, [reply(<<?ROOM/binary, "/Ann">>)]))),
     %% a chat is never a mention
     ?assertEqual(push, F(msg(?BOB, ?PHONE, chat, <<"x">>, [channel()]))).
 

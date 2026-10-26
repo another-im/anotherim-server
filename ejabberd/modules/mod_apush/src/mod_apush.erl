@@ -120,9 +120,12 @@
 %%% is recomputed from the room's salt), our bare JID, or the group
 %%% urn:xmpp:mentions:0#channel (everyone); a <mention/> with <noping/> or
 %%% <active/> never counts (a push is for a user who is not active), nor
-%%% do the role, affiliation, hats, space and server groups. Our own
-%%% message is never a mention. A mentions-only room pushes mentions only;
-%%% a room on every message pushes all, its mentions flagged.
+%%% do the role, affiliation, hats, space and server groups. A XEP-0461
+%%% reply to a message of ours is one too, in every room (the user's ruling
+%%% of 2026-10-26, as Telegram alerts a reply even in a muted chat): its
+%%% <reply/> names the author room/nick, one of our nicks, or the account.
+%%% Our own message is never a mention. A mentions-only room pushes
+%%% mentions only; a room on every message pushes all, its mentions flagged.
 %%%
 %%% Some messages are archived but wake no one, one push per thing the
 %%% user sees: an album (XEP-0447 in the desktop's form) is pushed for its
@@ -1126,7 +1129,8 @@ is_muc_private(#message{sub_els = Els}) ->
 
 %% A mention of us: in a body we can read, one of our nicks not inside a
 %% word ("@ann:", "hi ann", not "annabel"); a XEP-0372 mention reference
-%% to room/nick or to the account; or a XEP-0513 <mention/>. Our own
+%% to room/nick or to the account; a XEP-0513 <mention/>; or a XEP-0461
+%% reply whose author (its `to`) is room/nick or the account. Our own
 %% message coming back from the room is no mention: sent by one of our
 %% nicks, or stamped with our occupant id.
 mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} = Msg,
@@ -1137,7 +1141,9 @@ mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} =
 	   end,
     Uris = [fxml:get_tag_attr_s(<<"uri">>, El)
 	    || El <- Els, is_el(El, <<"reference">>, ?NS_REFERENCE),
-	       fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>],
+	       fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>]
+	++ [To || El <- Els, is_el(El, <<"reply">>, ?NS_REPLY),
+		  To <- [fxml:get_tag_attr_s(<<"to">>, El)], To /= <<>>],
     not lists:member(Sender, Nicks) andalso
 	(lists:any(fun(Nick) -> text_mentions(Text, Nick) end, Nicks)
 	 orelse lists:any(fun(Uri) -> names_us(Uri, Room, Nicks, Account) end, Uris)
@@ -1156,8 +1162,9 @@ text_mentions(Text, Nick) ->
     Pattern = <<"(?<![\\p{L}\\p{N}_])\\Q", Nick/binary, "\\E(?![\\p{L}\\p{N}_])">>,
     re:run(Text, Pattern, [unicode, ucp, caseless, {capture, none}]) == match.
 
-%% A reference's uri: room@service/nick or the account's bare JID, with or
-%% without xmpp:, percent-encoded or not, a ?query dropped.
+%% A reference's uri, or a reply's author: room@service/nick or the
+%% account's bare JID, with or without xmpp:, percent-encoded or not, a
+%% ?query dropped.
 names_us(Uri, Room, Nicks, Account) ->
     Address = case Uri of
 		  <<"xmpp:", A/binary>> -> A;
