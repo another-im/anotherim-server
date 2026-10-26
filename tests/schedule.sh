@@ -148,18 +148,15 @@ check "nothing failed" lacks "changed failed hello"
 # Due while the server is down: sent when it is back.
 out=$(client schedule localhost 5223 "ann@$DOMAIN" secret-ann "submit:boot:bob@$DOMAIN:12:after the restart" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
-# ejabberdctl stop, not the engine's: a SIGTERM to the container ends
-# ejabberd without closing its Mnesia and dets files (the image's
-# entrypoint; seen as "not properly closed" at the next start), and the
-# item just written can be lost with them.
-"$ENGINE" exec "$NAME" ejabberdctl stop >/dev/null 2>&1 || true
-"$ENGINE" wait "$NAME" >/dev/null 2>&1 || true
+"$ENGINE" stop -t 30 "$NAME" >/dev/null
 sleep 15
 "$ENGINE" start "$NAME" >/dev/null
 started
 sleep 2
 out=$(client recv localhost 5223 "bob@$DOMAIN" secret-bob 3 2>&1 || true)
 echo "$out" | sed 's/^/      /'
+check "the stop closed Mnesia and dets cleanly (no repair at the start)" \
+    sh -c "! $ENGINE logs $NAME 2>&1 | grep -q 'not properly closed'"
 check "a message due while the server was stopped goes when it starts" \
     has "archived ann@$DOMAIN after the restart"
 out=$(client schedule localhost 5223 "ann@$DOMAIN" secret-ann list "mam:bob@$DOMAIN" 2>&1 || true)

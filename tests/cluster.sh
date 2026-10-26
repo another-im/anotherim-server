@@ -49,17 +49,22 @@ if [ ! -f "$state/certs/server.pem" ]; then
 fi
 "$ENGINE" network create "$NAME" >/dev/null
 
-# node X: the container $NAME-X, host node-X, ejabberd@node-X, the shared
-# cookie written before ejabberd starts
+# node X: the container $NAME-X, host node-X, ejabberd@node-X (an
+# ejabberdctl.cfg of its own, which every ejabberdctl in the container
+# reads, the image's entry point's too) and the shared cookie, both written
+# before the image's entry point starts ejabberd
 create() {
     "$ENGINE" run -d --name "$NAME-$1" --hostname "node-$1" --network "$NAME" --network-alias "node-$1" \
         --env-file "$state/settings.env" --env-file "$state/secrets.env" \
+        -e EJABBERDCTL_CONFIG_PATH=/opt/ejabberd/node.cfg \
         -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" --entrypoint /bin/sh "$IMAGE" -c \
-        "umask 077; echo '$cookie' > /opt/ejabberd/.erlang.cookie; exec /usr/bin/tini -- ejabberdctl --node ejabberd@node-$1 foreground" >/dev/null
+        "umask 077; echo '$cookie' > /opt/ejabberd/.erlang.cookie
+         printf 'SPOOL_DIR=/opt/ejabberd/database\nERLANG_NODE=ejabberd@node-$1\n' > /opt/ejabberd/node.cfg
+         exec /usr/bin/tini -- ejabberd-entrypoint foreground" >/dev/null
 }
 ctl() {     # ctl X COMMAND...: ejabberdctl on node X
     local n=$1; shift
-    "$ENGINE" exec "$NAME-$n" ejabberdctl --node "ejabberd@node-$n" "$@"
+    "$ENGINE" exec "$NAME-$n" ejabberdctl "$@"
 }
 started() {
     for _ in $(seq 90); do
@@ -82,11 +87,10 @@ sent() {    # sent TEXT: how many times ann's archives, on both nodes, hold TEXT
     done
     echo $total
 }
-down() {    # down X...: ejabberdctl stop on each, and the containers gone
+down() {    # down X...: the containers stopped (ejabberd's own shutdown, by the entry point)
     local n
-    for n in "$@"; do ctl "$n" stop >/dev/null 2>&1 & done
+    for n in "$@"; do "$ENGINE" stop -t 30 "$NAME-$n" >/dev/null & done
     wait
-    for n in "$@"; do "$ENGINE" wait "$NAME-$n" >/dev/null 2>&1 || true; done
 }
 offline() { # bob's offline messages, as node X counts them
     ctl "$1" get_offline_count bob $DOMAIN 2>/dev/null | tr -d '[:space:]'
@@ -151,4 +155,6 @@ out=$(client a recv localhost 5223 "bob@$DOMAIN" secret-bob 3 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 out=$(client a schedule localhost 5223 "ann@$DOMAIN" secret-ann list 2>&1 || true)
 check "nothing is left held" grep -qx "list: 0" <<<"$out"
+check "every stop closed Mnesia and dets cleanly (no repair at a start)" \
+    sh -c "! { $ENGINE logs $NAME-a; $ENGINE logs $NAME-b; } 2>&1 | grep -q 'not properly closed'"
 exit "$fail"
