@@ -19,7 +19,9 @@
 # XEP-0513 mention of her occupant id is one, its summary saying mention.
 # Then bob writes to her quietly (urn:tacky:silent:0's <silent/>): still one
 # push, its sealed summary saying "silent": true, which the plain one before
-# did not.
+# did not. Then an album in the desktop's XEP-0447 form, a poll's vote and
+# results and a live location's move: one push, for the album's
+# announcement, and none at the window's end.
 # Then other clients' registrations, at a stand-in App Server: one with a
 # secret only (Conversations) and one with no form; bob's call and message
 # both reach each of them as mod_push makes the push, and ann's apush
@@ -237,6 +239,25 @@ echo "      the quiet message's summary: $quietly"
 check "it is bob's, flagged silent, without its text" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"silent\":true" <<<"$0" && ! grep -q "good night" <<<"$0"' "$quietly" "bob@$DOMAIN"
 check "apushd saw nothing of it in the clear" bash -c '! grep -qi silent <<<"$0"' "$(compose logs apushd 2>&1)"
+
+# An album (the body-less announcement, two source attachments, a caption),
+# a poll's vote and results correction and a live location's move (the
+# user, 2026-10-26: one push per album; votes, results and moves none):
+# one push, the announcement's, and nothing held for the window's end.
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client kinds localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+sleep $((window + 2))
+check "an album, a vote, poll results, a live-location move: one push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+album=$(opened "$(envelopes | sed -n "$((before + 1))p")")
+echo "      the album's summary: $album"
+check "it is bob's message, the announcement" \
+    bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"kind\":\"message\"" <<<"$0" && grep -q "\"id\":\"album-1\"" <<<"$0"' "$album" "bob@$DOMAIN"
 
 # Other clients' registrations are mod_push's alone: a Conversations-style
 # enable (publish-options with only a secret) and one with no form at all,
