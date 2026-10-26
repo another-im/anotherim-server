@@ -41,6 +41,7 @@
 -behaviour(gen_server).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
+-export([ejabberd_started/0]).
 -export([process_iq/1, decode_iq_subel/1, disco_features/5, disco_info/5, sm_receive_packet/1, remove_user/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -86,6 +87,7 @@ start(Host, Opts) ->
 
 start_store(Host, Opts) ->
     init_store(Host),
+    ejabberd_hooks:add(ejabberd_started, ?MODULE, ejabberd_started, 50),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{iq_handler, ejabberd_local, ?NS, process_iq},
 	  {hook, disco_local_features, disco_features, 50},
@@ -696,10 +698,30 @@ proc(Host) ->
 poke(Host) ->
     gen_server:cast(proc(Host), fire).
 
+%% What fell due while the server was down goes out late, at once -- but
+%% only once ejabberd has started: during its start the modules after
+%% this one (and this one's own hooks, which catch the errors) are not in
+%% place yet, and a release then could be routed past them. So at boot the
+%% process waits for the ejabberd_started hook (or a minute), and a module
+%% started on a running server looks at once.
 init([Host, _Opts]) ->
-    %% what fell due while the server was down goes now, late
-    self() ! fire,
+    self() ! startup,
     {ok, {Host, undefined}}.
+
+ejabberd_started() ->
+    [poke(Host) || Host <- ejabberd_option:hosts(), gen_mod:is_loaded(Host, ?MODULE)],
+    ok.
+
+startup(true, State) ->
+    fire(State);
+startup(false, {Host, _}) ->
+    {Host, erlang:send_after(60000, self(), fire)}.
+
+%% ejabberd has started (asked while it starts, the answer may wait for it).
+is_running() ->
+    try lists:keymember(ejabberd, 1, application:which_applications(1000))
+    catch _:_ -> false
+    end.
 
 handle_call(Request, _From, State) ->
     ?WARNING_MSG("Unexpected call: ~p", [Request]),
@@ -711,6 +733,8 @@ handle_cast(Msg, State) ->
     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
     {noreply, State}.
 
+handle_info(startup, State) ->
+    {noreply, startup(is_running(), State)};
 handle_info(fire, State) ->
     {noreply, fire(State)};
 handle_info(Info, State) ->

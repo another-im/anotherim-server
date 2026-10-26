@@ -90,7 +90,9 @@ module does not use it). Items survive restarts. One process per vhost
 keeps a timer for the earliest item (at most ten minutes ahead), set
 again at every submit and change, and releases what is due in `at` order,
 when it starts too: what fell due while the server was down goes late, at
-once. Released items are kept ten minutes for their errors, then
+once, as soon as ejabberd has finished starting (the `ejabberd_started`
+hook; before that the modules after this one, and this one's own hooks,
+are not all in place). Released items are kept ten minutes for their errors, then
 forgotten. An account removed takes its items with it.
 
 Not for a cluster: each node's process would release the vhost's items

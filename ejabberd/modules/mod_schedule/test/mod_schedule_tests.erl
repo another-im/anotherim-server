@@ -165,6 +165,7 @@ ejabberd_test_() ->
 			       {"an account removed", fun remove_user/0},
 			       {"the store failing, a stored stanza unreadable", fun store_failures/0},
 			       {"no SQLite or PostgreSQL: nothing", fun no_sql/0},
+			       {"releases at start wait for ejabberd", fun startup/0},
 			       {"the process", fun process/0}]]
      end}.
 
@@ -726,6 +727,26 @@ no_sql() ->
     ?assertEqual(undefined, whereis(mod_schedule:proc(NoSQL))),
     ?assertEqual({ok, []}, mod_schedule:start(NoSQL, #{})),
     ?assertEqual(ok, mod_schedule:stop(NoSQL)).
+
+%% At boot the process waits for ejabberd_started (or a minute); on a
+%% running server it looks at once.
+startup() ->
+    session(?BOB_HOME),
+    Proc = mod_schedule:proc(?HOST),
+    ?assert(mod_schedule:is_running()),
+    Id = id_of(submit(?BOB, 3600, <<"at start">>)),
+    {updated, 1} = sql(<<"update schedule set at_us=", (integer_to_binary(now_us() - 1000))/binary,
+			 " where id='", Id/binary, "'">>),
+    collect(),
+    %% the hook pokes every host that runs the module
+    ?assertEqual(ok, mod_schedule:ejabberd_started()),
+    ?assertEqual([<<"at start">>], [xmpp:get_text(B) || #message{body = B} <- to_bob(collect())]),
+    %% (the boot's own branch, ejabberd not running yet, ran when the suite
+    %% started ejabberd: the process waited for this hook)
+    ?assert(is_process_alive(whereis(Proc))),
+    {?HOST, Ref} = mod_schedule:startup(false, {?HOST, undefined}),
+    Left = erlang:cancel_timer(Ref),
+    ?assert(Left > 59000 andalso Left =< 60000).
 
 process() ->
     Proc = mod_schedule:proc(?HOST),
