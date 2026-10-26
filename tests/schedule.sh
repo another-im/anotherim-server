@@ -148,7 +148,12 @@ check "nothing failed" lacks "changed failed hello"
 # Due while the server is down: sent when it is back.
 out=$(client schedule localhost 5223 "ann@$DOMAIN" secret-ann "submit:boot:bob@$DOMAIN:12:after the restart" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
-"$ENGINE" stop -t 20 "$NAME" >/dev/null
+# ejabberdctl stop, not the engine's: a SIGTERM to the container ends
+# ejabberd without closing its Mnesia and dets files (the image's
+# entrypoint; seen as "not properly closed" at the next start), and the
+# item just written can be lost with them.
+"$ENGINE" exec "$NAME" ejabberdctl stop >/dev/null 2>&1 || true
+"$ENGINE" wait "$NAME" >/dev/null 2>&1 || true
 sleep 15
 "$ENGINE" start "$NAME" >/dev/null
 started

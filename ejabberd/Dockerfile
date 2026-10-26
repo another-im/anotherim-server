@@ -14,8 +14,8 @@
 #                         (pubsub, upload) not dropped by mod_privilege
 #                         (processone/ejabberd#4472)
 #   mod_schedule          a message held and sent later as the user
-#                         (urn:tacky:schedule:0), in the SQL database
-#                         (ejabberd/modules/mod_schedule)
+#                         (urn:tacky:schedule:0), in Mnesia (or SQL), once
+#                         over a cluster (ejabberd/modules/mod_schedule)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -101,6 +101,8 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_s3_upload.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_component_iq.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_mnesia.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_sql.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

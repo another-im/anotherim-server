@@ -7,9 +7,9 @@ scheduler. Telegram contacts are scheduled by the Telegram gateway in
 Telegram itself, never here.
 
 ```yaml
-sql_type: sqlite                # or pgsql: the table lives in SQL
 modules:
   mod_schedule:
+    db_type: mnesia             # default_db's; sql for SQLite or PostgreSQL
     max_horizon: 31536000       # seconds ahead (a year)
     max_per_chat: 100
     max_total: 500
@@ -76,31 +76,51 @@ The silent marker (`urn:tacky:silent:0`) and everything else in the
 message go as submitted; OMEMO payloads are held as they are and never
 re-encrypted.
 
-## Storage and the timer
+## Storage, the timer and a cluster
 
-Without `sql_type: sqlite` or `pgsql` for the host (unset, ejabberd's
-default is odbc) the module logs an error at start and does nothing: no
-disco feature, so no client offers scheduling, and no SQL connection is
-tried (an odbc pool with nothing behind it would hold ejabberd's start).
+Two backends, chosen by `db_type` as ejabberd's own modules are (the
+default is `default_db`, so Mnesia unless that says otherwise):
 
-One SQL table, `schedule`, which the module makes when it is missing
-(SQLite and PostgreSQL; with `sql_schema_multihost`, ejabberd's own schema
-update makes nothing for a module while the users are not in SQL, so the
-module does not use it). Items survive restarts. One process per vhost
-keeps a timer for the earliest item (at most ten minutes ahead), set
-again at every submit and change, and releases what is due in `at` order,
-when it starts too: what fell due while the server was down goes late, at
-once, as soon as ejabberd has finished starting (the `ejabberd_started`
+- `mod_schedule_mnesia`: one table, `schedule`, made through
+  `ejabberd_mnesia` like ejabberd's own: `disc_copies` on every node that
+  runs the module, so on a cluster (`ejabberdctl join_cluster`) every node
+  holds every item, and the limits are counted from the whole table.
+  Nothing to configure.
+- `mod_schedule_sql`: one SQL table, `schedule`, which the module makes
+  when it is missing (SQLite and PostgreSQL; with `sql_schema_multihost`,
+  ejabberd's own schema update makes nothing for a module while the users
+  are not in SQL, so the module does not use it). With `db_type: sql` and
+  no `sql_type: sqlite` or `pgsql` (unset, ejabberd's default is odbc) the
+  module logs an error at start and does nothing: no disco feature, so no
+  client offers scheduling, and no SQL connection is tried (an odbc pool
+  with nothing behind it would hold ejabberd's start).
+
+Items survive restarts. On each node one process per vhost keeps a timer
+for the earliest item (at most a minute ahead), set again at every submit
+and change, and releases what is due in `at` order, at its start too:
+what fell due while the server, or the whole cluster, was down goes late,
+at once, as soon as ejabberd has finished starting (the `ejabberd_started`
 hook; before that the modules after this one, and this one's own hooks,
-are not all in place). Released items are kept ten minutes for their errors, then
-forgotten. An account removed takes its items with it.
+are not all in place).
 
-Not for a cluster: each node's process would release the vhost's items
-(the claim in SQL keeps each to one send, but the timers are per node).
+Every node's process looks, so each item is claimed before it is sent: in
+a Mnesia transaction (or one conditional SQL UPDATE), `scheduled` and due
+to `releasing` with the node and the time; the node that wins sends it,
+then marks it `released`. However many nodes look at once, it goes once.
+A node that dies between its claim and that mark leaves the item
+`releasing`; a minute later another node's timer takes it again (it may
+then go twice, if the first had routed it just before it died). The
+release is routed by `ejabberd_router`, so it reaches the recipient's and
+the user's sessions on whatever node they are. Released items are kept
+ten minutes for their errors, then forgotten. An account removed takes
+its items with it.
 
 ## Tests
 
-`test/mod_schedule_tests.erl` on an ejabberd started in the test node with
-SQLite, carbons, MAM, blocking and offline storage; the image build runs
-it and fails below 99 % of the module's lines. `make test-schedule` runs
+`test/mod_schedule_tests.erl` (Mnesia) and `test/mod_schedule_sql_tests.erl`
+(SQLite), the same tests (`mod_schedule_tests.hrl`) on an ejabberd started
+in the test node with carbons, MAM, blocking and offline storage, the claim
+raced by twenty processes among them; the image build runs them and fails
+below 99 % of each module's lines. `make test-cluster` runs two nodes of
+the image as one cluster (`tests/cluster.sh`). `make test-schedule` runs
 the image with real clients (`tests/schedule.sh`).

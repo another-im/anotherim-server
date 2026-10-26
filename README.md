@@ -40,7 +40,7 @@ anotherim-server/
 | **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`urn:tacky:silent:0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
-| **scheduled messages** | `mod_schedule` (`urn:tacky:schedule:0`): a user's message held in SQL and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
+| **scheduled messages** | `mod_schedule` (`urn:tacky:schedule:0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
@@ -446,6 +446,7 @@ make test-acme      # live: the compose deployment with CERTS=acme, against step
 make test-push      # live: a push end to end on the compose deployment
 make test-schedule  # live: scheduled messages, a restart in between
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
+make test-cluster   # live: mod_schedule on two nodes joined as one cluster
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -460,8 +461,10 @@ make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
     gateway's create on `pubsub.<domain>`, then the module letting it, a
     slot request to `upload.<domain>` and a disco of the domain through
     unchanged while a wrapped privileged iq is still mod_privilege's.
-  - `mod_schedule_tests`, on SQLite with carbons, MAM, blocking and offline
-    storage: disco, every request and refusal, the release (bare JID,
+  - `mod_schedule_tests` (Mnesia, the default) and `mod_schedule_sql_tests`
+    (`db_type: sql` on SQLite), the same cases on each backend, with
+    carbons, MAM, blocking and offline storage: the claim raced by twenty
+    processes (one wins; a releasing item taken again only once stale), disco, every request and refusal, the release (bare JID,
     carbons to every resource, the archive, the silent marker kept), rooms
     (MUC/Sub subscribers only, released into the room's archive and its
     subscribers' events, a room left meanwhile failing the item), errors
@@ -564,12 +567,20 @@ make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
   ejabberd-mod-schedule, for a server on ProcessOne's own ejabberd 26.09-1
   .deb) and installs them beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
-  configuration (for mod_schedule: `sql_type: sqlite` and its file). It
-  checks each installs and depends on exactly 26.09-1, ejabberd starts
-  and each module is loaded, mod_schedule made its table and works there
-  (the feature, a message released, the carbon, bob's archive, the
-  Telegram redirect through `@HOST@`), and without the SQL lines ejabberd
-  still starts while mod_schedule logs what it needs and offers nothing.
+  configuration (no database to set up). It checks each installs and
+  depends on exactly 26.09-1, ejabberd starts and each module is loaded,
+  and mod_schedule works there on Mnesia (the feature, a message
+  released, the carbon, bob's archive, the Telegram redirect through
+  `@HOST@`).
+- **`make test-cluster`** runs two containers of the image as the nodes
+  `ejabberd@node-a` and `ejabberd@node-b` on one network, B joined to A
+  with `ejabberdctl join_cluster`. It checks the schedule table has a disc
+  copy on both; an item submitted on A is listed on B; with A stopped
+  before its time, B sends it; with both up an item goes once; and an item
+  due while the whole cluster was down goes once when both start again at
+  the same moment. Once is counted in bob's offline store (Mnesia, the
+  cluster's) and in ann's archives (each node's own SQLite here: a double
+  send would show twice).
 
 `tests/xmpp-client.py` is the live tests' client, written with Python's
 standard library only.

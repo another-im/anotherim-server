@@ -2,8 +2,8 @@
 %%% (urn:tacky:schedule:0, libtacky's docs/protocol/schedule-0.md).
 %%%
 %%% A local user submits a <message/> with the time it is to go; the server
-%%% keeps it in SQL (the server's SQLite beside the archive, or whatever
-%%% sql_type says) and at that time sends it as the user: `from` the user's
+%%% keeps it (Mnesia by default, replicated over a cluster; SQL with
+%%% db_type sql) and at that time sends it as the user: `from` the user's
 %%% bare JID, through the user_send_packet hooks a client's own send runs
 %%% (so mod_mam archives it with a stanza-id and mod_carboncopy gives every
 %%% resource a sent carbon) and then routed. The user lists, changes,
@@ -25,13 +25,16 @@
 %%% user's bare JID for a message released in the last ten minutes makes
 %%% the item `failed`), remove_user (an account's items go with it).
 %%%
-%%% One process per vhost keeps a timer for the earliest item (at most ten
-%%% minutes ahead, when it also forgets the released items past the error
-%%% window) and releases what is due in `at` order, at its start too, so
-%%% what fell due while the server was down goes late, at once. One node
-%%% per vhost: on a cluster each node's process would release the same
-%%% items, the claim (an update from scheduled to released) keeping each
-%%% to one send.
+%%% One process per vhost on each node keeps a timer for the earliest item
+%%% (at most a minute ahead, when it also forgets the released items past
+%%% the error window) and releases what is due in `at` order, once ejabberd
+%%% has started too, so what fell due while the server (or the whole
+%%% cluster) was down goes late, at once. On a cluster every node's process
+%%% looks; each item is claimed in the store first (scheduled to releasing,
+%%% atomically), so one node sends it. A node that dies while it sends
+%%% leaves it releasing; after ?RECLAIM_US another node takes it again. The
+%%% store is the backend's: mod_schedule_mnesia (the default) or
+%%% mod_schedule_sql.
 %%%
 %%% A recipient at a domain in pass_through (the Telegram gateway, which
 %%% schedules in Telegram itself) is never held here: the submit is
@@ -47,7 +50,7 @@
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
--include("ejabberd_sql_pt.hrl").
+
 
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
@@ -63,30 +66,36 @@
 -define(NEAR_US, 10000000).
 %% An error for a message released this long ago or less makes it failed.
 -define(FAIL_WINDOW_US, 600000000).
-%% The timer wakes at least this often (and forgets released items then).
--define(MAX_WAIT_MS, 600000).
+%% The timer wakes at least this often (and forgets released items then):
+%% on a cluster, how late an item may go when the node that was to send it
+%% at its time is gone.
+-define(MAX_WAIT_MS, 60000).
+%% An item claimed (releasing) this long ago by a node that did not finish
+%% is taken again.
+-define(RECLAIM_US, 60000000).
 %% Released per query when many are due at once.
 -define(BATCH, 100).
 
 %%--------------------------------------------------------------------
 %% gen_mod
 %%--------------------------------------------------------------------
-%% Without SQLite or PostgreSQL (sql_type unset is odbc, whose connection
-%% would block ejabberd's start while it retries) the module does nothing:
-%% no disco feature, so no client offers scheduling, and an error in the
-%% log saying what to configure.
+%% With db_type sql and no SQLite or PostgreSQL (sql_type unset is odbc,
+%% whose connection would block ejabberd's start while it retries) the
+%% module does nothing: no disco feature, so no client offers scheduling,
+%% and an error in the log saying what to configure.
 start(Host, Opts) ->
-    case lists:member(ejabberd_option:sql_type(Host), [sqlite, pgsql]) of
+    Mod = gen_mod:db_mod(Opts, ?MODULE),
+    case Mod /= mod_schedule_sql orelse lists:member(ejabberd_option:sql_type(Host), [sqlite, pgsql]) of
 	true ->
-	    start_store(Host, Opts);
+	    start_store(Mod, Host, Opts);
 	false ->
-	    ?ERROR_MSG("mod_schedule needs sql_type sqlite or pgsql on ~ts (it is ~p): "
+	    ?ERROR_MSG("mod_schedule with db_type sql needs sql_type sqlite or pgsql on ~ts (it is ~p): "
 		       "it does nothing until then", [Host, ejabberd_option:sql_type(Host)]),
 	    {ok, []}
     end.
 
-start_store(Host, Opts) ->
-    init_store(Host),
+start_store(Mod, Host, Opts) ->
+    Mod:init(Host, Opts),
     ejabberd_hooks:add(ejabberd_started, ?MODULE, ejabberd_started, 50),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{iq_handler, ejabberd_local, ?NS, process_iq},
@@ -112,64 +121,31 @@ mod_opt_type(max_horizon) -> econf:pos_int();
 mod_opt_type(max_per_chat) -> econf:pos_int();
 mod_opt_type(max_total) -> econf:pos_int();
 mod_opt_type(max_bytes) -> econf:pos_int();
-mod_opt_type(pass_through) -> econf:list(econf:domain()).
+mod_opt_type(pass_through) -> econf:list(econf:domain());
+mod_opt_type(db_type) -> econf:db_type(?MODULE).
 
-mod_options(_Host) ->
+mod_options(Host) ->
     [{max_horizon, 365 * 86400}, {max_per_chat, 100}, {max_total, 500},
-     {max_bytes, 262144}, {pass_through, []}].
+     {max_bytes, 262144}, {pass_through, []},
+     {db_type, ejabberd_config:default_db(Host, ?MODULE)}].
 
 mod_doc() ->
     #{desc => ["Holds a user's message and sends it later as the user "
-	       "(urn:tacky:schedule:0; ejabberd/modules/mod_schedule). SQL only."],
+	       "(urn:tacky:schedule:0; ejabberd/modules/mod_schedule)."],
       opts => [{max_horizon, #{value => "Seconds", desc => "How far ahead a message may be scheduled. The default is 365 days."}},
 	       {max_per_chat, #{value => "Number", desc => "Items a user may hold for one chat. The default is '100'."}},
 	       {max_total, #{value => "Number", desc => "Items a user may hold in all. The default is '500'."}},
 	       {max_bytes, #{value => "Bytes", desc => "The largest message, serialised. The default is '262144'."}},
 	       {pass_through, #{value => "[Domain]", desc => "Gateways that schedule themselves: a message for one "
-				"is answered 'redirect' to it. The default is none."}}]}.
+				"is answered 'redirect' to it. The default is none."}},
+	       {db_type, #{value => "mnesia | sql", desc => "Where the items are kept: Mnesia (replicated "
+			   "over a cluster) or SQL (SQLite or PostgreSQL). The default is default_db's."}}]}.
 
 opt(Host, Opt) ->
     gen_mod:get_module_opt(Host, ?MODULE, Opt).
 
-%% The table, made when it is not there. Not ejabberd_sql_schema's
-%% update_schema: with sql_schema_multihost and an authentication other
-%% than SQL (here: mnesia) it creates nothing, the stock tables coming from
-%% the database's schema file instead. SQLite and PostgreSQL; the
-%% server_host column is there with either schema (empty with the
-%% single-host one, whose queries never name it).
-init_store(Host) ->
-    case ejabberd_sql:sql_query(
-	   Host, fun(DBType, _Version) ->
-			 [ejabberd_sql:sql_query_t(Q) || Q <- ddl(DBType)],
-			 DBType
-		 end) of
-	DBType when DBType == sqlite; DBType == pgsql ->
-	    ok;
-	Other ->
-	    ?ERROR_MSG("mod_schedule needs SQLite or PostgreSQL on ~ts: ~p", [Host, Other]),
-	    error
-    end.
-
-ddl(DBType) when DBType == sqlite; DBType == pgsql ->
-    [<<"CREATE TABLE IF NOT EXISTS schedule ("
-       " id text NOT NULL,"
-       " username text NOT NULL,"
-       " server_host text NOT NULL DEFAULT '',"
-       " peer text NOT NULL,"
-       " msgid text NOT NULL,"
-       " at_us bigint NOT NULL,"
-       " silent integer NOT NULL DEFAULT 0,"
-       " status text NOT NULL,"
-       " fail_reason text NOT NULL DEFAULT '',"
-       " fail_text text NOT NULL DEFAULT '',"
-       " released_us bigint NOT NULL DEFAULT 0,"
-       " xml text NOT NULL,"
-       " created_us bigint NOT NULL)">>,
-     <<"CREATE UNIQUE INDEX IF NOT EXISTS i_schedule_sh_username_id ON schedule (server_host, username, id)">>,
-     <<"CREATE INDEX IF NOT EXISTS i_schedule_sh_username_peer ON schedule (server_host, username, peer)">>,
-     <<"CREATE INDEX IF NOT EXISTS i_schedule_sh_at ON schedule (server_host, at_us)">>];
-ddl(_) ->
-    [].
+mod(Host) ->
+    gen_mod:db_mod(Host, ?MODULE).
 
 %%--------------------------------------------------------------------
 %% Disco: the feature and the limits on the vhost
@@ -231,42 +207,16 @@ submit(#iq{from = From, to = #jid{lserver = Host}, lang = Lang} = IQ, El) ->
     Type == <<"groupchat">> andalso room_ok(LUser, Host, jid:decode(Peer), Lang),
     Now = now_us(),
     check(Host, M, At, Now, Lang),
-    count_ok(count(LUser, Host, Peer), max_per_chat, Host, Lang),
-    count_ok(count(LUser, Host, all), max_total, Host, Lang),
+    count_ok(store((mod(Host)):count(LUser, Host, Peer)), max_per_chat, Host, Lang),
+    count_ok(store((mod(Host)):count(LUser, Host, all)), max_total, Host, Lang),
     Id = new_id(),
     When = effective(At, Now),
-    insert(Host, Id, LUser, Peer, M, When, Now),
+    #{msgid := MsgId, silent := Silent, xml := Xml} = M,
+    store((mod(Host)):insert(Host, #{id => Id, user => LUser, peer => Peer, msgid => MsgId, at => When,
+				     silent => Silent, xml => Xml, created => Now})),
     changed(Host, LUser, Peer, Id, <<"added">>, []),
     poke(Host),
     xmpp:make_iq_result(IQ, el(<<"scheduled">>, [{<<"id">>, Id}, {<<"at">>, encode_at(When)}], [])).
-
-insert(LServer, Id, LUser, Peer, #{msgid := MsgId, silent := Silent, xml := Xml}, At, Now) ->
-    S = bool_int(Silent),
-    Status = <<"scheduled">>,
-    Empty = <<>>,
-    Zero = 0,
-    case ejabberd_sql:sql_query(
-	   LServer,
-	   ?SQL_INSERT("schedule",
-		       ["id=%(Id)s",
-			"username=%(LUser)s",
-			"server_host=%(LServer)s",
-			"peer=%(Peer)s",
-			"msgid=%(MsgId)s",
-			"at_us=%(At)d",
-			"silent=%(S)d",
-			"status=%(Status)s",
-			"fail_reason=%(Empty)s",
-			"fail_text=%(Empty)s",
-			"released_us=%(Zero)d",
-			"xml=%(Xml)s",
-			"created_us=%(Now)d"])) of
-	{updated, 1} ->
-	    ok;
-	Err ->
-	    ?ERROR_MSG("Cannot store a scheduled message of ~ts@~ts: ~p", [LUser, LServer, Err]),
-	    throw({error, xmpp:err_internal_server_error()})
-    end.
 
 list(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = Lang} = IQ, El) ->
     With = case fxml:get_tag_attr(<<"with">>, El) of
@@ -274,7 +224,7 @@ list(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = Lang} = I
 	       {value, W} -> bare(W, Lang)
 	   end,
     Bare = jid:make(LUser, Host),
-    Items = [item(Row, With /= all, Bare) || Row <- rows(LUser, Host, With)],
+    Items = [item(Row, With /= all, Bare) || Row <- store((mod(Host)):items(LUser, Host, With))],
     xmpp:make_iq_result(IQ, el(<<"list">>, [], Items)).
 
 replace(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = Lang} = IQ, El) ->
@@ -304,13 +254,7 @@ replace(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = Lang} 
 	end,
     check(Host, M, At, Now, Lang),
     When = effective(At, Now),
-    #{msgid := MsgId, silent := Silent, xml := Xml} = M,
-    S = bool_int(Silent),
-    written(ejabberd_sql:sql_query(
-	   Host,
-	   ?SQL("update schedule set msgid=%(MsgId)s, silent=%(S)d, xml=%(Xml)s, at_us=%(When)d, "
-		"status='scheduled', fail_reason='', fail_text='' "
-		"where username=%(LUser)s and %(Host)H and id=%(Id)s and status<>'released'")), Lang),
+    written((mod(Host)):change(LUser, Host, Id, (maps:with([msgid, silent, xml], M))#{at => When}), Lang),
     changed(Host, LUser, Peer, Id, <<"changed">>, []),
     poke(Host),
     xmpp:make_iq_result(IQ).
@@ -318,10 +262,7 @@ replace(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = Lang} 
 cancel(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = Lang} = IQ, El) ->
     Id = id(El, Lang),
     #{peer := Peer} = find(LUser, Host, Id, Lang),
-    written(ejabberd_sql:sql_query(
-	      Host,
-	      ?SQL("delete from schedule where username=%(LUser)s and %(Host)H "
-		   "and id=%(Id)s and status<>'released'")), Lang),
+    written((mod(Host)):delete(LUser, Host, Id), Lang),
     changed(Host, LUser, Peer, Id, <<"cancelled">>, []),
     xmpp:make_iq_result(IQ).
 
@@ -329,10 +270,7 @@ release_now(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = La
     Id = id(El, Lang),
     find(LUser, Host, Id, Lang),
     Now = now_us(),
-    written(ejabberd_sql:sql_query(
-	      Host,
-	      ?SQL("update schedule set at_us=%(Now)d, status='scheduled', fail_reason='', fail_text='' "
-		   "where username=%(LUser)s and %(Host)H and id=%(Id)s and status<>'released'")), Lang),
+    written((mod(Host)):change(LUser, Host, Id, #{at => Now}), Lang),
     poke(Host),
     xmpp:make_iq_result(IQ).
 
@@ -525,9 +463,17 @@ id(El, Lang) ->
 new_id() ->
     str:to_hexlist(crypto:strong_rand_bytes(12)).
 
-%% One row changed, or the item went meanwhile (released or cancelled).
-written({updated, 1}, _Lang) -> ok;
-written(_, Lang) -> throw({error, not_found(Lang)}).
+%% One item changed, or it went meanwhile (released or cancelled).
+written(ok, _Lang) -> ok;
+written(notfound, Lang) -> throw({error, not_found(Lang)});
+written(Err, _Lang) -> store(Err).
+
+%% What the store answered, or internal-server-error.
+store(ok) -> ok;
+store({ok, Value}) -> Value;
+store({error, Reason}) ->
+    ?ERROR_MSG("mod_schedule's store failed: ~p", [Reason]),
+    throw({error, xmpp:err_internal_server_error()}).
 
 not_found(Lang) ->
     xmpp:err_item_not_found(<<"No such scheduled message">>, Lang).
@@ -535,62 +481,19 @@ not_found(Lang) ->
 %%--------------------------------------------------------------------
 %% The store
 %%--------------------------------------------------------------------
-%% The user's items that are not released, all or one chat's, in at order.
-rows(LUser, LServer, all) ->
-    select(ejabberd_sql:sql_query(
-	     LServer,
-	     ?SQL("select @(id)s, @(peer)s, @(at_us)d, @(silent)d, @(status)s, @(fail_reason)s, "
-		  "@(fail_text)s, @(xml)s from schedule where username=%(LUser)s and %(LServer)H "
-		  "and status<>'released' order by at_us")));
-rows(LUser, LServer, Peer) ->
-    select(ejabberd_sql:sql_query(
-	     LServer,
-	     ?SQL("select @(id)s, @(peer)s, @(at_us)d, @(silent)d, @(status)s, @(fail_reason)s, "
-		  "@(fail_text)s, @(xml)s from schedule where username=%(LUser)s and %(LServer)H "
-		  "and peer=%(Peer)s and status<>'released' order by at_us"))).
-
-select({selected, Rows}) ->
-    [#{id => Id, peer => Peer, at => At, silent => Silent == 1, status => Status,
-       reason => Reason, text => Text, xml => Xml}
-     || {Id, Peer, At, Silent, Status, Reason, Text, Xml} <- Rows];
-select(Err) ->
-    ?ERROR_MSG("Cannot read scheduled messages: ~p", [Err]),
-    throw({error, xmpp:err_internal_server_error()}).
-
-%% One item of the user's that is not released yet, or item-not-found.
+%% One item of the user's waiting (scheduled or failed), or item-not-found.
 find(LUser, LServer, Id, Lang) ->
-    case select(ejabberd_sql:sql_query(
-		  LServer,
-		  ?SQL("select @(id)s, @(peer)s, @(at_us)d, @(silent)d, @(status)s, @(fail_reason)s, "
-		       "@(fail_text)s, @(xml)s from schedule where username=%(LUser)s and %(LServer)H "
-		       "and id=%(Id)s and status<>'released'"))) of
-	[#{xml := Xml} = Row] ->
+    case (mod(LServer)):get(LUser, LServer, Id) of
+	{ok, #{xml := Xml} = Row} ->
 	    Row#{msgid => fxml:get_tag_attr_s(<<"id">>, parse_xml(Xml))};
-	[] ->
-	    throw({error, not_found(Lang)})
+	notfound ->
+	    throw({error, not_found(Lang)});
+	Err ->
+	    store(Err)
     end.
 
-count(LUser, LServer, all) ->
-    count(ejabberd_sql:sql_query(
-	    LServer,
-	    ?SQL("select @(count(*))d from schedule where username=%(LUser)s and %(LServer)H "
-		 "and status<>'released'")));
-count(LUser, LServer, Peer) ->
-    count(ejabberd_sql:sql_query(
-	    LServer,
-	    ?SQL("select @(count(*))d from schedule where username=%(LUser)s and %(LServer)H "
-		 "and peer=%(Peer)s and status<>'released'"))).
-
-count({selected, [{N}]}) ->
-    N;
-count(Err) ->
-    ?ERROR_MSG("Cannot count scheduled messages: ~p", [Err]),
-    throw({error, xmpp:err_internal_server_error()}).
-
 remove_user(LUser, LServer) ->
-    ejabberd_sql:sql_query(
-      LServer,
-      ?SQL("delete from schedule where username=%(LUser)s and %(LServer)H")),
+    (mod(LServer)):remove_user(LUser, LServer),
     ok.
 
 item(#{id := Id, peer := Peer, at := At, silent := Silent, status := Status,
@@ -636,15 +539,12 @@ sm_receive_packet(#message{type = error, id = Id, from = #jid{} = From,
 			   to = #jid{luser = LUser, lserver = LServer, lresource = <<>>}} = Pkt)
   when LUser /= <<>>, Id /= <<>> ->
     Since = now_us() - ?FAIL_WINDOW_US,
-    case ejabberd_sql:sql_query(
-	   LServer,
-	   ?SQL("select @(id)s, @(peer)s from schedule where username=%(LUser)s and %(LServer)H "
-		"and msgid=%(Id)s and status='released' and released_us>=%(Since)d")) of
-	{selected, Rows} ->
+    case catch (mod(LServer)):released(LUser, LServer, Id, Since) of
+	{ok, Rows} ->
 	    case [{SId, Peer} || {SId, Peer} <- Rows, is_from_chat(From, Peer)] of
 		[{SId, Peer} | _] ->
 		    {Reason, Text} = error_of(Pkt),
-		    fail(LServer, LUser, SId, Peer, Reason, Text, <<"released">>);
+		    fail(LServer, LUser, SId, Peer, Reason, Text, [<<"releasing">>, <<"released">>]);
 		[] ->
 		    ok
 	    end;
@@ -675,13 +575,11 @@ error_of(Pkt) ->
 	    {<<"undefined-condition">>, <<>>}
     end.
 
-%% The item failed: kept in the list as such, and told.
+%% The item failed: kept in the list as such, and told. From: the
+%% statuses it may fail from (releasing, released).
 fail(LServer, LUser, Id, Peer, Reason, Text, From) ->
-    case ejabberd_sql:sql_query(
-	   LServer,
-	   ?SQL("update schedule set status='failed', fail_reason=%(Reason)s, fail_text=%(Text)s "
-		"where username=%(LUser)s and %(LServer)H and id=%(Id)s and status=%(From)s")) of
-	{updated, 1} ->
+    case (mod(LServer)):set_status(LUser, LServer, Id, From, <<"failed">>, Reason, Text) of
+	ok ->
 	    changed(LServer, LUser, Peer, Id, <<"failed">>, [{<<"reason">>, Reason}]);
 	_ ->
 	    ok
@@ -754,14 +652,9 @@ fire({Host, Timer}) ->
     {Host, erlang:send_after(wait_ms(Host), self(), fire)}.
 
 wait_ms(Host) ->
-    case ejabberd_sql:sql_query(
-	   Host,
-	   ?SQL("select @(at_us)d from schedule where %(Host)H and status='scheduled' "
-		"order by at_us limit 1")) of
-	{selected, [{At}]} ->
-	    max(0, min(?MAX_WAIT_MS, ceil_ms(At - now_us())));
-	_ ->
-	    ?MAX_WAIT_MS
+    case (mod(Host)):next_wake(Host, ?RECLAIM_US) of
+	{ok, At} -> max(0, min(?MAX_WAIT_MS, ceil_ms(At - now_us())));
+	none -> ?MAX_WAIT_MS
     end.
 
 ceil_ms(Us) when Us =< 0 -> 0;
@@ -770,19 +663,14 @@ ceil_ms(Us) -> (Us + 999) div 1000.
 %% Everything due, in at order, a batch at a time.
 release_due(Host) ->
     Now = now_us(),
-    Limit = ?BATCH,
-    case ejabberd_sql:sql_query(
-	   Host,
-	   ?SQL("select @(id)s, @(username)s, @(peer)s, @(xml)s from schedule "
-		"where %(Host)H and status='scheduled' and at_us<=%(Now)d "
-		"order by at_us limit %(Limit)d")) of
-	{selected, Rows} ->
-	    [safe_release(Host, LUser, Id, Peer, Xml) || {Id, LUser, Peer, Xml} <- Rows],
-	    length(Rows) == Limit andalso release_due(Host),
-	    ok;
-	Err ->
-	    ?ERROR_MSG("Cannot read due scheduled messages on ~ts: ~p", [Host, Err])
-    end.
+    release_rows(Host, (mod(Host)):due(Host, Now, Now - ?RECLAIM_US, ?BATCH)).
+
+release_rows(Host, {ok, Rows}) ->
+    [safe_release(Host, LUser, Id, Peer, Xml) || {Id, LUser, Peer, Xml} <- Rows],
+    length(Rows) == ?BATCH andalso release_due(Host),
+    ok;
+release_rows(Host, Err) ->
+    ?ERROR_MSG("Cannot read due scheduled messages on ~ts: ~p", [Host, Err]).
 
 %% One item that cannot be sent (its stored stanza unreadable, a hook
 %% failing) is failed, and the others still go.
@@ -791,19 +679,18 @@ safe_release(Host, LUser, Id, Peer, Xml) ->
     catch Class:Reason:Stack ->
 	    ?ERROR_MSG("Cannot release scheduled message ~ts of ~ts@~ts: ~ts",
 		       [Id, LUser, Host, misc:format_exception(2, Class, Reason, Stack)]),
-	    fail(Host, LUser, Id, Peer, <<"internal-server-error">>, <<>>, <<"released">>)
+	    fail(Host, LUser, Id, Peer, <<"internal-server-error">>, <<>>, [<<"releasing">>])
     end.
 
-%% The release of one item, claimed first so it goes once: from the user's
-%% bare JID, unless the user blocked the recipient meanwhile, through the
-%% user_send_packet hooks (mod_mam, mod_carboncopy, ...) and routed.
+%% The release of one item, claimed first so it goes once (on a cluster,
+%% whichever node claims it): from the user's bare JID, unless the user
+%% blocked the recipient meanwhile, through the user_send_packet hooks
+%% (mod_mam, mod_carboncopy, ...) and routed, ejabberd_router taking it to
+%% the recipient's session on whatever node; then released.
 release(Host, LUser, Id, Peer, Xml) ->
     Now = now_us(),
-    case ejabberd_sql:sql_query(
-	   Host,
-	   ?SQL("update schedule set status='released', released_us=%(Now)d "
-		"where username=%(LUser)s and %(Host)H and id=%(Id)s and status='scheduled'")) of
-	{updated, 1} ->
+    case (mod(Host)):claim(LUser, Host, Id, Now, Now - ?RECLAIM_US) of
+	true ->
 	    Bare = jid:make(LUser, Host),
 	    State = #{jid => Bare, lserver => Host, tacky_scheduled => true},
 	    Msg = (xmpp:decode(parse_xml(Xml), ?NS_CLIENT, []))#message{from = Bare},
@@ -814,23 +701,23 @@ release(Host, LUser, Id, Peer, Xml) ->
 			    %% told first: an error the route brings back at
 			    %% once is told as failed after it
 			    changed(Host, LUser, Peer, Id, <<"released">>, []),
-			    ejabberd_router:route(Out);
+			    ejabberd_router:route(Out),
+			    %% failed meanwhile (an error came back at once): stays so
+			    (mod(Host)):set_status(LUser, Host, Id, [<<"releasing">>], <<"released">>, <<>>, <<>>),
+			    ok;
 			_ ->
-			    fail(Host, LUser, Id, Peer, <<"not-acceptable">>, <<>>, <<"released">>)
+			    fail(Host, LUser, Id, Peer, <<"not-acceptable">>, <<>>, [<<"releasing">>])
 		    end;
 		_ ->
-		    fail(Host, LUser, Id, Peer, <<"blocked">>, <<>>, <<"released">>)
+		    fail(Host, LUser, Id, Peer, <<"blocked">>, <<>>, [<<"releasing">>])
 	    end;
-	_ ->
+	false ->
 	    ok
     end.
 
 %% Released items past the error window are forgotten.
 sweep(Host) ->
-    Before = now_us() - ?FAIL_WINDOW_US,
-    ejabberd_sql:sql_query(
-      Host,
-      ?SQL("delete from schedule where %(Host)H and status='released' and released_us<%(Before)d")).
+    (mod(Host)):sweep(Host, now_us() - ?FAIL_WINDOW_US).
 
 %%--------------------------------------------------------------------
 %% Small things
@@ -838,8 +725,7 @@ sweep(Host) ->
 now_us() ->
     erlang:system_time(microsecond).
 
-bool_int(true) -> 1;
-bool_int(false) -> 0.
+
 
 el(Name, Attrs, Children) ->
     #xmlel{name = Name, attrs = [{<<"xmlns">>, ?NS} | Attrs], children = Children}.

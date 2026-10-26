@@ -10,8 +10,9 @@
 #   ejabberd-mod-component-iq   mod_component_iq, which lets a component's
 #                               own iqs reach pubsub.<domain> and
 #                               upload.<domain> under mod_privilege
-#   ejabberd-mod-schedule       mod_schedule, scheduled messages
-#                               (urn:tacky:schedule:0); needs SQL
+#   ejabberd-mod-schedule       mod_schedule with its Mnesia and SQL
+#                               backends, scheduled messages
+#                               (urn:tacky:schedule:0)
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -144,21 +145,19 @@ sent now from any device; every change is told to all of them. In rooms
 only where the user is a MUC/Sub subscriber (mod_muc'"'"'s
 allow_subscription). The domain'"'"'s disco#info lists the feature.
 
-IT NEEDS SQL. The held messages are kept in one SQL table, "schedule",
-which the module makes itself (SQLite or PostgreSQL; not MySQL).
-ProcessOne'"'"'s default configuration has no SQL at all: add at the top
-level of /opt/ejabberd/conf/ejabberd.yml (not under modules:)
+No database to set up: the held messages are kept in Mnesia, like
+ejabberd'"'"'s own offline messages, in one table, "schedule", which the
+module makes at its first start. On a cluster the table is on every node
+that runs the module (disc_copies, as ejabberd'"'"'s tables are copied when
+a node joins with ejabberdctl join_cluster), every node'"'"'s timer looks,
+and each message is claimed in a Mnesia transaction before it is sent, so
+it goes once; a node that dies while it sends one leaves it to another
+after a minute, and what fell due while the whole cluster was down goes
+when the first node starts. Install the package on every node.
 
-  sql_type: sqlite
-  sql_database: /opt/ejabberd/database/ejabberd.sqlite
-
-This gives the server an SQLite file and moves nothing else there:
-accounts, rosters, the archive and every other module stay in mnesia
-unless a module is told db_type: sql. A server already on PostgreSQL
-(sql_type: pgsql and its connection options) needs nothing more. Without
-it (sql_type unset is odbc) the module logs "mod_schedule needs sql_type
-sqlite or pgsql" at start and does nothing: the domain does not list the
-feature, so no app offers scheduling; ejabberd itself runs as before.
+A server that keeps its modules in SQL can keep this one there too, with
+db_type: sql under mod_schedule (SQLite or PostgreSQL, sql_type set; the
+table is made the same way).
 
 Then, under modules:
 
@@ -176,10 +175,8 @@ mod_carboncopy, mod_offline and mod_privacy (all in ProcessOne'"'"'s
 default configuration): the module starts after them and releases
 through them.
 
-then restart ejabberd (systemctl restart ejabberd): a new sql_type is not
-taken by reload_config.
-
-One node per host: on a cluster each node would release the same items.
+then ejabberdctl reload_config, or restart ejabberd (systemctl restart
+ejabberd), on each node.
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
@@ -196,6 +193,6 @@ pack ejabberd-mod-component-iq "$COMPONENT_IQ_VERSION" "Description: a privilege
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.component-iq mod_component_iq
 pack ejabberd-mod-schedule "$SCHEDULE_VERSION" "Description: scheduled messages for ejabberd (mod_schedule)
  Holds a user'"'"'s message and sends it later as the user, into the archive and
- the carbons (urn:tacky:schedule:0, another.im). Needs sql_type sqlite or
- pgsql. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.schedule mod_schedule
+ the carbons (urn:tacky:schedule:0, another.im); kept in Mnesia, sent once over
+ a cluster. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.schedule mod_schedule mod_schedule_mnesia mod_schedule_sql
 '

@@ -1,8 +1,9 @@
 # The ejabberd mod_schedule_tests starts: one host, SQLite in the test's
-# own directory (@DIR@) for the schedule and the archive, carbons, blocking,
-# offline storage, MUC with MAM and mod_schedule with small limits and the Telegram
-# gateway's domain passed through; and nosql.example, whose sql_type is the
-# default odbc, where the module does nothing.
+# own directory (@DIR@) for the archive, carbons, blocking, offline
+# storage, MUC with MAM and mod_schedule on its default Mnesia backend
+# with small limits and the Telegram gateway's domain passed through; and
+# nosql.example, whose sql_type is ejabberd's default odbc, where Mnesia
+# serves all the same.
 hosts:
   - example.com
   - nosql.example
