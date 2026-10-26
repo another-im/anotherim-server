@@ -1,0 +1,45 @@
+# The ejabberd mod_schedule_tests starts: one host, SQLite in the test's
+# own directory (@DIR@) for the archive, carbons, blocking, offline
+# storage, MUC with MAM and mod_schedule on its default Mnesia backend
+# with small limits and the Telegram gateway's domain passed through; and
+# nosql.example, whose sql_type is ejabberd's default odbc, where Mnesia
+# serves all the same.
+hosts:
+  - example.com
+  - nosql.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+listen: []
+modules:
+  mod_roster: {}
+  mod_disco: {}
+  mod_carboncopy: {}
+  mod_privacy: {}
+  mod_blocking: {}
+  mod_offline: {}
+  mod_mam:
+    db_type: sql
+    default: always
+  mod_muc:
+    default_room_options:
+      persistent: true
+      allow_subscription: true
+      mam: true
+  mod_muc_admin: {}
+  mod_schedule:
+    max_horizon: 86400
+    max_per_chat: 3
+    max_total: 5
+    max_bytes: 2048
+    pass_through:
+      - telegram.example.com
+host_config:
+  nosql.example:
+    sql_type: odbc
+    modules:
+      mod_disco: {}
+      mod_schedule: {}

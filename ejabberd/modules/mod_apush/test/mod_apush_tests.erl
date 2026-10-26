@@ -327,7 +327,9 @@ ejabberd_test_() ->
 			       {"a room: its bookmark's name and the nick", fun room_names/0},
 			       {"XEP-0513 mentions by the room's occupant id", fun occupant_mentions/0},
 			       {"calls, and which registrations take them", fun calls/0},
+			       {"a silent message: pushed, flagged silent", fun silent/0},
 			       {"the grace period", fun grace/0},
+			       {"a scheduled release is no activity", fun scheduled_release/0},
 			       {"no grace period on nograce.example", fun no_grace/0},
 			       {"reading a chat starts its count over", fun read_position/0},
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
@@ -619,6 +621,53 @@ grace() ->
 				#{jid => j(Tablet)}}),
     mod_apush:user_send_packet({msg(Tablet, ?BOB, headline, <<"news">>, []), #{jid => j(Tablet)}}),
     ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))).
+
+%% A message sent quietly (urn:tacky:silent:0, or XEP-0334's proposed
+%% <no-notify/>) is pushed as any, its summary saying "silent": true; a
+%% mention in a room stays a mention and is silent too. Nothing in the
+%% clear says so.
+silent() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    Silent = el(<<"silent">>, <<"urn:tacky:silent:0">>, [], []),
+    NoNotify = el(<<"no-notify">>, <<"urn:xmpp:hints">>, [], []),
+    [Quiet] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [Silent])),
+    ?assertMatch(#{<<"kind">> := <<"message">>, <<"silent">> := true}, summary(Quiet, Priv)),
+    ?assertEqual([<<"FORM_TYPE">>, <<"apushCollapse">>, <<"apushEncrypted">>],
+		 lists:sort(maps:keys(notified(Quiet)))),
+    [Hint] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [NoNotify])),
+    ?assertMatch(#{<<"silent">> := true}, summary(Hint, Priv)),
+    %% OMEMO: the marker beside the <encrypted/>
+    [Enc] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [omemo(true), Silent])),
+    ?assertMatch(#{<<"silent">> := true}, summary(Enc, Priv)),
+    [Loud] = pushes([Phone], msg(?BOB, <<"day">>)),
+    ?assertNot(maps:is_key(<<"silent">>, summary(Loud, Priv))),
+    %% the marker in another namespace, or inside something, is not it
+    [Other] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"urn:example">>, [], [])])),
+    ?assertNot(maps:is_key(<<"silent">>, summary(Other, Priv))),
+    %% a room's mention, sent quietly: both flags
+    Room = enable(<<"ann@example.com/rooms">>, [key_field(Pub), {<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
+    [Mention] = pushes([Room], groupchat(<<"carol">>, <<"Ann, tomorrow">>, [Silent])),
+    ?assertMatch(#{<<"mention">> := true, <<"silent">> := true}, summary(Mention, Priv)),
+    %% a muted chat stays muted
+    Muted = enable(<<"ann@example.com/muted">>, [key_field(Pub), {<<"apushMuted">>, [<<"bob@example.com">>]}]),
+    ?assertEqual([], pushes([Muted], msg(?BOB, ?PHONE, chat, <<"night">>, [Silent]))).
+
+%% mod_schedule releases a message as the user's bare JID through
+%% user_send_packet, marked tacky_scheduled: no grace period starts (it
+%% would hold every device's pushes) and the chat's count is kept.
+scheduled_release() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    [_] = pushes([Phone], msg(?BOB, <<"1">>)),
+    Release = (msg(?ANN, ?BOB, chat, <<"good morning">>, []))#message{from = j(?ANN)},
+    Acc = {Release, #{jid => j(?ANN), lserver => ?HOST, tacky_scheduled => true}},
+    ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
+    [Two] = pushes([Phone], msg(?BOB, <<"2">>)),
+    ?assertMatch(#{<<"count">> := 2}, summary(Two, Priv)),
+    %% the same message from a device of hers would hold the phone
+    mod_apush:user_send_packet({msg(?LAPTOP, ?BOB, chat, <<"yes">>, []), #{jid => j(?LAPTOP)}}),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"3">>))).
 
 no_grace() ->
     Phone = enable(<<"ann@nograce.example/phone">>, [{<<"apushCalls">>, [<<"also">>]}]),

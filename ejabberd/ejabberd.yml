@@ -20,11 +20,12 @@
 ###
 ### What this server is (README.md):
 ###
-### * One virtual host. ejabberd 26.09 (ProcessOne's release) with two
+### * One virtual host. ejabberd 26.09 (ProcessOne's release) with the
 ###   modules of ours compiled in: mod_apush (a plugin for the stock
 ###   mod_push: what a device is woken for, sealed to its key, published to
-###   the apushd daemon on the component port) and mod_s3_upload (XEP-0363
-###   as presigned PUTs into an S3 bucket run elsewhere).
+###   the apushd daemon on the component port), mod_s3_upload (XEP-0363
+###   as presigned PUTs into an S3 bucket run elsewhere), mod_component_iq
+###   and mod_schedule (a message sent later as the user).
 ### * Registration: in band (XEP-0077) and only behind the proof of work --
 ###   the release's mod_register with captcha_protected and the top-level
 ###   captcha_pow (an XEP-0158 SHA-256 hashcash; the clients' register.tcl
@@ -76,8 +77,9 @@ certfiles:
   - /opt/ejabberd/conf/certs/*.pem
 
 ## mnesia for what is small and replicates (accounts, rosters, vCards,
-## offline, private storage, pubsub, rooms, the push registrations);
-## SQLite in the database volume for the message archive, which mnesia is
+## offline, private storage, pubsub, rooms, the push registrations, the
+## scheduled messages); SQLite in the database volume for the message
+## archive, which mnesia is
 ## not for (its 2 GB limit and the corruption at it; ejabberd warns so at
 ## every start). PostgreSQL replaces the SQLite past a few thousand users:
 ## sql_type pgsql and the four connection options, nothing else changes.
@@ -456,6 +458,22 @@ modules:
     access_key_secret: S3_SECRET
     max_size: 104857600
   mod_s2s_bidi: {}
+  ## Scheduled messages (urn:tacky:schedule:0, ejabberd/modules/mod_schedule):
+  ## a user's message held in mnesia (default_db; replicated, and sent
+  ## once, over a cluster) and sent at its time as the user, into their
+  ## archive and their devices' carbons. Telegram's
+  ## limits: a year ahead, 100 per chat, 500 per account, 256 KiB each.
+  ## A message for the Telegram gateway's contacts is never held here: the
+  ## gateway schedules it in Telegram itself, and a submit for one is
+  ## answered redirect to telegram.<domain> (a name only the gateway takes,
+  ## whether or not it runs).
+  mod_schedule:
+    max_horizon: 31536000
+    max_per_chat: 100
+    max_total: 500
+    max_bytes: 262144
+    pass_through:
+      - "telegram.@DOMAIN@"
   ## XEP-0480: a client that still holds an older hash's credential is moved
   ## to the two stored hashes on login.
   mod_scram_upgrade:

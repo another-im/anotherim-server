@@ -2,7 +2,7 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Two packages, one per concern:
+# image. Three packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
@@ -10,6 +10,9 @@
 #   ejabberd-mod-component-iq   mod_component_iq, which lets a component's
 #                               own iqs reach pubsub.<domain> and
 #                               upload.<domain> under mod_privilege
+#   ejabberd-mod-schedule       mod_schedule with its Mnesia and SQL
+#                               backends, scheduled messages
+#                               (urn:tacky:schedule:0)
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -40,10 +43,12 @@ version() {
 }
 apush_version=$(version ejabberd/modules/mod_apush)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
+schedule_version=$(version ejabberd/modules/mod_schedule)
 
 "$engine" build --target build -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
+    -e SCHEDULE_VERSION="$schedule_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out
 pack() {
@@ -129,6 +134,54 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
+cat > /tmp/README.schedule <<EOF
+mod_schedule $SCHEDULE_VERSION -- scheduled messages for ejabberd 26.09 (ProcessOne .deb)
+
+A user'"'"'s message held by the server and sent at the time they chose, as
+the user (urn:tacky:schedule:0, the another.im apps'"'"' "Schedule message"):
+from the user'"'"'s bare JID, into their archive (mod_mam) and as a sent carbon
+to each of their devices (mod_carboncopy). Listed, changed, cancelled or
+sent now from any device; every change is told to all of them. In rooms
+only where the user is a MUC/Sub subscriber (mod_muc'"'"'s
+allow_subscription). The domain'"'"'s disco#info lists the feature.
+
+No database to set up: the held messages are kept in Mnesia, like
+ejabberd'"'"'s own offline messages, in one table, "schedule", which the
+module makes at its first start. On a cluster the table is on every node
+that runs the module (disc_copies, as ejabberd'"'"'s tables are copied when
+a node joins with ejabberdctl join_cluster), every node'"'"'s timer looks,
+and each message is claimed in a Mnesia transaction before it is sent, so
+it goes once; a node that dies while it sends one leaves it to another
+after a minute, and what fell due while the whole cluster was down goes
+when the first node starts. Install the package on every node.
+
+A server that keeps its modules in SQL can keep this one there too, with
+db_type: sql under mod_schedule (SQLite or PostgreSQL, sql_type set; the
+table is made the same way).
+
+Then, under modules:
+
+  mod_schedule:
+    max_horizon: 31536000   # seconds ahead: a year
+    max_per_chat: 100
+    max_total: 500
+    max_bytes: 262144       # the submitted message, serialised
+    pass_through:           # gateways that schedule themselves: a message
+      - "telegram.@HOST@"   # for one is redirected there, never held here
+
+pass_through names the Telegram gateway (tackygram) as it connects to this
+server; keep the line even without the gateway. Keep mod_mam,
+mod_carboncopy, mod_offline and mod_privacy (all in ProcessOne'"'"'s
+default configuration): the module starts after them and releases
+through them.
+
+then ejabberdctl reload_config, or restart ejabberd (systemctl restart
+ejabberd), on each node.
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with
@@ -138,4 +191,8 @@ pack ejabberd-mod-component-iq "$COMPONENT_IQ_VERSION" "Description: a privilege
  Lets an iq a component trusted by mod_privilege sends to pubsub.<domain> or
  upload.<domain> through instead of being dropped (processone/ejabberd#4472).
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.component-iq mod_component_iq
+pack ejabberd-mod-schedule "$SCHEDULE_VERSION" "Description: scheduled messages for ejabberd (mod_schedule)
+ Holds a user'"'"'s message and sends it later as the user, into the archive and
+ the carbons (urn:tacky:schedule:0, another.im); kept in Mnesia, sent once over
+ a cluster. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.schedule mod_schedule mod_schedule_mnesia mod_schedule_sql
 '

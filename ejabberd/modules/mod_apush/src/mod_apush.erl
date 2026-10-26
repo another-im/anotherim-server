@@ -17,6 +17,9 @@
 %%%                           and its lists checked, before mod_push stores
 %%%                           it; what the user reads or writes starts the
 %%%                           grace period and clears the chat's count
+%%%                           (not a message mod_schedule releases for the
+%%%                           user: a 03:00 release is not the user busy on
+%%%                           a device)
 %%%   c2s_session_pending     the stanza in the queue worth a push (a call
 %%%                           first), where mod_push would only find one
 %%%                           with a body
@@ -88,8 +91,10 @@
 %%% The sealed summary is JSON, for example
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
 %%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
-%%% and a room's message that mentions us carries "mention":true (absent
-%%% otherwise); sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
+%%% and a room's message that mentions us carries "mention":true, one sent
+%%% quietly (urn:tacky:silent:0's <silent/>, or XEP-0334's proposed
+%%% <no-notify/>) "silent":true (each absent otherwise; the device posts a
+%%% silent one with no sound and no banner, pushed all the same); sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 %%% tag (16) || ciphertext, the key HKDF-SHA256 of the shared secret with
 %%% "apush-v2" as info and as associated data.
 -module(mod_apush).
@@ -118,6 +123,7 @@
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
+-define(NS_SILENT, <<"urn:tacky:silent:0">>).
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
@@ -221,6 +227,8 @@ user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
 	    note_activity(IQ, JID),
 	    Acc
     end;
+user_send_packet({#message{}, #{tacky_scheduled := true}} = Acc) ->
+    Acc;
 user_send_packet({#message{} = Msg, #{jid := JID}} = Acc) ->
     note_activity(Msg, JID),
     Acc;
@@ -819,9 +827,13 @@ message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Ment
     Chat = chat(Msg),
     Base0 = #{v => 2, kind => message, account => Account, chat => Chat,
 	      count => bump(Account, Chat, message_key(Msg))},
-    Base = case Mention of
-	       true -> Base0#{mention => true};
-	       false -> Base0
+    Base1 = case Mention of
+		true -> Base0#{mention => true};
+		false -> Base0
+	    end,
+    Base = case is_silent(Msg) of
+	       true -> Base1#{silent => true};
+	       false -> Base1
 	   end,
     Named = case Type == groupchat orelse is_muc_private(Msg) of
 		true ->
@@ -831,6 +843,13 @@ message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Ment
 		    with(name, contact_name(Account, LServer, From, Msg), Base)
 	    end,
     with(archive_id, archive_id(Msg, Account, Chat), with(id, Msg#message.id, Named)).
+
+%% Sent quietly: the marker of urn:tacky:silent:0 (or XEP-0334's proposed
+%% <no-notify/>) on the message itself, outside any encryption.
+is_silent(#message{sub_els = Els}) ->
+    lists:any(fun(El) -> is_el(El, <<"silent">>, ?NS_SILENT) orelse
+			     is_el(El, <<"no-notify">>, ?NS_HINTS)
+	      end, Els).
 
 call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
     [Propose | _] = [El || El <- Els, is_el(El, <<"propose">>, ?NS_JMI)],
