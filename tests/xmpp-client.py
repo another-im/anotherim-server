@@ -20,6 +20,16 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and send one chat message per BODY, then wait a second so they
       are routed before the stream closes. Prints `sent`.
 
+  xmpp-client.py kinds HOST PORT JID PASSWORD TO
+      log in and send TO an album in the desktop's XEP-0447 form (a
+      body-less announcement, two source attachments, a caption), a poll
+      vote, a poll results correction, a live location's move and an
+      OMEMO message with urn:tacky:push-hint:0's <no-push/>. Prints
+      `sent`.
+  xmpp-client.py quiet HOST PORT JID PASSWORD TO BODY
+      as send, one chat message sent quietly: with urn:tacky:silent:0's
+      <silent/> beside the body. Prints `sent`.
+
   xmpp-client.py call HOST PORT JID PASSWORD TO
       log in and call TO: a XEP-0353 <propose/> for audio, with a store
       hint, then wait a second. Prints `called`.
@@ -324,15 +334,66 @@ def services(host, port, jid, password):
     s.close()
 
 
-def send(host, port, jid, password, to, *bodies):
+def send(host, port, jid, password, to, *bodies, extra=""):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     s.write("<presence/>")
     for body in bodies:
-        s.write("<message to=%s type='chat' id=%s><body>%s</body></message>"
-                % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body)))
+        s.write("<message to=%s type='chat' id=%s><body>%s</body>%s</message>"
+                % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body), extra))
     time.sleep(1)
     s.close()
     print("sent", flush=True)
+
+
+def kinds(host, port, jid, password, to):
+    """An album in the desktop's XEP-0447 form (the body-less announcement,
+    two source attachments, a caption), a poll's vote and results
+    correction, a live location's move and an OMEMO vote with the no-push
+    hint beside its envelope: what mod_apush pushes once, as
+    the announcement. Prints `sent`."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s.write("<presence/>")
+    url = "https://upload.example/%s.jpg"
+    share = ("<file-sharing xmlns='urn:xmpp:sfs:0' id='%s'><file xmlns='urn:xmpp:file:metadata:0'>"
+             "<media-type>image/jpeg</media-type><name>%s.jpg</name><size>1</size>"
+             "<hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</hash>"
+             "</file></file-sharing>")
+    stanzas = [
+        "<store xmlns='urn:xmpp:hints'/>" + share % ("f1", "a") + share % ("f2", "b"),
+    ] + [
+        "<body>%s</body><x xmlns='jabber:x:oob'><url>%s</url></x>"
+        "<attach-to xmlns='urn:xmpp:message-attaching:1' id='album-1'/>"
+        "<sources xmlns='urn:xmpp:sfs:0' id='%s'><url-data xmlns='http://jabber.org/protocol/url-data' target='%s'/></sources>"
+        "<store xmlns='urn:xmpp:hints'/>" % (url % f, url % f, f, url % f) for f in ("f1", "f2")
+    ] + [
+        "<body>holidays</body><attach-to xmlns='urn:xmpp:message-attaching:1' id='album-1'/>"
+        "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body/></fallback>",
+        "<vote xmlns='urn:tacky:poll:0' poll='poll-1'><choice>1</choice></vote><store xmlns='urn:xmpp:hints'/>",
+        "<body>Lunch?\n1. Pizza: 0\n2. Ramen: 1</body><replace xmlns='urn:xmpp:message-correct:0' id='poll-1'/>"
+        "<poll xmlns='urn:tacky:poll:0'><question>Lunch?</question><option id='0'>Pizza</option>"
+        "<option id='1'>Ramen</option><results total='1'><option id='0' voters='0'/><option id='1' voters='1'/>"
+        "</results></poll><fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:poll:0'/>",
+        "<body>geo:52.5164,13.3777</body><replace xmlns='urn:xmpp:message-correct:0' id='geo-1'/>"
+        "<geoloc xmlns='http://jabber.org/protocol/geoloc'><lat>52.5164</lat><lon>13.3777</lon></geoloc>"
+        "<live xmlns='urn:tacky:live-location:0' until='2030-01-01T00:00:00Z'/>",
+        # a vote under OMEMO: its elements are in the payload, the sender's
+        # urn:tacky:push-hint:0 <no-push/> beside the envelope
+        "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'><key rid='2'>a2V5</key>"
+        "<iv>aXZpdml2aXZpdml2</iv></header><payload>cGF5bG9hZA==</payload></encrypted>"
+        "<no-push xmlns='urn:tacky:push-hint:0' kind='vote'/><store xmlns='urn:xmpp:hints'/>",
+    ]
+    for i, extra in enumerate(stanzas):
+        s.write("<message to=%s type='chat' id=%s>%s</message>"
+                % (quoteattr(to), quoteattr("album-1" if i == 0 else "k%d" % time.time_ns()), extra))
+        time.sleep(0.3)
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
+def quiet(host, port, jid, password, to, body):
+    """A message sent quietly (urn:tacky:silent:0, libtacky's docs/protocol/silent-0.md)."""
+    send(host, port, jid, password, to, body, extra="<silent xmlns='urn:tacky:silent:0'/>")
 
 
 NS_MUC = "http://jabber.org/protocol/muc"
@@ -889,6 +950,10 @@ if __name__ == "__main__":
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
+    elif cmd == "kinds" and len(args) == 5:
+        kinds(args[0], int(args[1]), *args[2:])
+    elif cmd == "quiet" and len(args) == 6:
+        quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):

@@ -17,6 +17,12 @@
 # it (MucSub) with her occupant id from its self-presence and puts it on
 # mentions-only; bob's plain message there is no push, his message with a
 # XEP-0513 mention of her occupant id is one, its summary saying mention.
+# Then bob writes to her quietly (urn:tacky:silent:0's <silent/>): still one
+# push, its sealed summary saying "silent": true, which the plain one before
+# did not. Then an album in the desktop's XEP-0447 form, a poll's vote and
+# results, a live location's move and an OMEMO vote with the no-push hint
+# (urn:tacky:push-hint:0) beside its envelope: one push, for the album's
+# announcement, and none at the window's end.
 # Then other clients' registrations, at a stand-in App Server: one with a
 # secret only (Conversations) and one with no form; bob's call and message
 # both reach each of them as mod_push makes the push, and ann's apush
@@ -168,6 +174,7 @@ check "it names him as ann's roster does" grep -q '"name":"Bob"' <<<"$summary"
 check "it is the first from him" grep -q '"count":1' <<<"$summary"
 check "it is for ann" grep -q "\"account\":\"ann@$DOMAIN\"" <<<"$summary"
 check "the message's text is not in it" bash -c '! grep -q "hello ann" <<<"$0"' "$summary"
+check "and it says nothing of silent" bash -c '! grep -q "\"silent\"" <<<"$0"' "$summary"
 
 # The push window: the first message's has closed with nothing held; a
 # burst of three is one push at once and the latest at the window's end.
@@ -215,6 +222,44 @@ mentioned=$(opened "$(envelopes | tail -1)")
 echo "      the mention's summary: $mentioned"
 check "it is the room's, flagged mention" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
+
+# A message sent quietly: pushed all the same (the design of 2026-10-26:
+# a quiet notification, not none), the sealed summary saying so for the
+# device to post it without sound; nothing of it in the clear.
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client quiet localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "good night" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+check "a message sent quietly: one push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+quietly=$(opened "$(envelopes | tail -1)")
+echo "      the quiet message's summary: $quietly"
+check "it is bob's, flagged silent, without its text" \
+    bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"silent\":true" <<<"$0" && ! grep -q "good night" <<<"$0"' "$quietly" "bob@$DOMAIN"
+check "apushd saw nothing of it in the clear" bash -c '! grep -qi silent <<<"$0"' "$(compose logs apushd 2>&1)"
+
+# An album (the body-less announcement, two source attachments, a caption),
+# a poll's vote and results correction, a live location's move and an
+# OMEMO-wrapped vote carrying <no-push xmlns='urn:tacky:push-hint:0'/> (the
+# user, 2026-10-26: one push per album; votes, results and moves none):
+# one push, the announcement's, and nothing held for the window's end.
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client kinds localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+sleep $((window + 2))
+check "an album, a vote, poll results, a live-location move, an OMEMO vote with the hint: one push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+album=$(opened "$(envelopes | sed -n "$((before + 1))p")")
+echo "      the album's summary: $album"
+check "it is bob's message, the announcement" \
+    bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"kind\":\"message\"" <<<"$0" && grep -q "\"id\":\"album-1\"" <<<"$0"' "$album" "bob@$DOMAIN"
 
 # Other clients' registrations are mod_push's alone: a Conversations-style
 # enable (publish-options with only a secret) and one with no form at all,

@@ -73,6 +73,24 @@
 %%% message is never a mention. A mentions-only room pushes mentions only;
 %%% a room on every message pushes all, its mentions flagged.
 %%%
+%%% Some messages are archived but wake no one, one push per thing the
+%%% user sees: an album (XEP-0447 in the desktop's form) is pushed for its
+%%% body-less announcement, never for its per-file source attachments
+%%% (<sources/> with XEP-0367's <attach-to/>), and its caption, or a
+%%% file's (<attach-to/> with XEP-0428's whole-body fallback for
+%%% urn:xmpp:sfs:0), only when it mentions us; a poll vote
+%%% (urn:tacky:poll:0 <vote/>), a correction bringing a poll's <results/>
+%%% and a correction moving a live location (urn:tacky:live-location:0
+%%% <live/>, or a <geoloc/>) never are. All by elements in the clear: what
+%%% only an OMEMO payload carries is pushed as any message, unless the
+%%% sender says so: a message with urn:tacky:push-hint:0's <no-push/> as a
+%%% direct child (any kind; libtacky's docs/protocol/push-hint-0.md) is
+%%% no push either, the same shapes' hint beside an OMEMO envelope. A
+%%% caption or a hinted message still is one when it mentions us or is a
+%%% XEP-0461 reply to us (to the account; in a room to our nick there,
+%%% known for mentions-only rooms only); a pending queue's hinted message
+%%% is picked only when no other message is there.
+%%%
 %%% What apushd gets in the notification's form:
 %%%
 %%%   apushEncrypted  the sealed summary (below); absent without a key
@@ -124,6 +142,15 @@
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
 -define(NS_SILENT, <<"urn:tacky:silent:0">>).
+-define(NS_SFS, <<"urn:xmpp:sfs:0">>).
+-define(NS_ATTACHING, <<"urn:xmpp:message-attaching:1">>).
+-define(NS_FALLBACK, <<"urn:xmpp:fallback:0">>).
+-define(NS_CORRECT, <<"urn:xmpp:message-correct:0">>).
+-define(NS_POLL, <<"urn:tacky:poll:0">>).
+-define(NS_LIVE, <<"urn:tacky:live-location:0">>).
+-define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
+-define(NS_PUSH_HINT, <<"urn:tacky:push-hint:0">>).
+-define(NS_REPLY, <<"urn:xmpp:reply:0">>).
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
@@ -410,8 +437,19 @@ is_displayed(Msg) ->
 %% is what push_send_notification/2 then sees.
 c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = State) ->
     Account = key(JID),
-    Pick = case mod_stream_mgmt:queue_find(fun(P) -> element(1, event(P, Account)) == call end, Queue) of
-	       none -> mod_stream_mgmt:queue_find(fun(P) -> element(1, event(P, Account)) == message end, Queue);
+    Find = fun(F) -> mod_stream_mgmt:queue_find(F, Queue) end,
+    Pick = case Find(fun(P) -> element(1, event(P, Account)) == call end) of
+	       none ->
+		   %% a message with the no-push hint (one of a room's that may
+		   %% still mention us) only when there is no other
+		   case Find(fun(P) -> case event(P, Account) of
+					   {message, M} -> not is_no_push(M);
+					   _ -> false
+				       end
+			     end) of
+		       none -> Find(fun(P) -> element(1, event(P, Account)) == message end);
+		       Msg -> Msg
+		   end;
 	       Call -> Call
 	   end,
     put(?QUEUED, Pick),
@@ -512,7 +550,8 @@ event(#message{} = Pkt, Account) ->
 	    if IsOwn -> {skip, Msg};
 	       IsCall -> {call, Msg};
 	       true ->
-		    case has_content(Msg) of
+		    case has_content(Msg) andalso not is_quiet_kind(Msg) andalso
+			(not is_no_push(Msg) orelse may_concern(Msg, Account)) of
 			true -> {message, Msg};
 			false -> {skip, Msg}
 		    end
@@ -533,13 +572,79 @@ unwrap(#message{} = Msg) ->
     end.
 
 has_content(#message{body = Body, sub_els = Els}) ->
-    xmpp:get_text(Body) /= <<>> orelse
+    xmpp:get_text(Body) /= <<>> orelse is_album(Els) orelse
 	lists:any(fun(#xmlel{name = <<"encrypted">>, children = Children} = El) ->
 			  lists:member(xmlns(El), ?NS_OMEMO) andalso
 			      lists:keymember(<<"payload">>, #xmlel.name, Children);
 		     (_) ->
 			  false
 		  end, Els).
+
+%% An album's announcement (XEP-0447 in the desktop's form): no body, the
+%% files' <file-sharing/> without sources yet. It is the album's push.
+is_album(Els) ->
+    lists:any(fun(El) -> is_el(El, <<"file-sharing">>, ?NS_SFS) end, top(Els)).
+
+%% What is archived but wakes no one, by its elements in the clear: an
+%% album's per-file source attachment (XEP-0447 <sources/> with
+%% XEP-0367's <attach-to/>; the announcement was pushed), a poll vote
+%% (urn:tacky:poll:0 <vote/>), and a XEP-0308 correction that only moves
+%% a live location (urn:tacky:live-location:0 <live/>, or a new
+%% <geoloc/>) or brings a poll's results.
+is_quiet_kind(#message{sub_els = Els0}) ->
+    Els = top(Els0),
+    Has = fun(Name, NS) -> lists:any(fun(El) -> is_el(El, Name, NS) end, Els) end,
+    (Has(<<"attach-to">>, ?NS_ATTACHING) andalso Has(<<"sources">>, ?NS_SFS))
+	orelse Has(<<"vote">>, ?NS_POLL)
+	orelse (Has(<<"replace">>, ?NS_CORRECT)
+		andalso (Has(<<"live">>, ?NS_LIVE) orelse Has(<<"geoloc">>, ?NS_GEOLOC)
+			 orelse lists:any(fun is_poll_results/1, Els))).
+
+is_poll_results(El) ->
+    is_el(El, <<"poll">>, ?NS_POLL) andalso fxml:get_subtag(El, <<"results">>) /= false.
+
+%% An album's or a file's caption: <attach-to/> with XEP-0428's fallback
+%% for the whole body under urn:xmpp:sfs:0, and no sources. The album or
+%% file it is attached to was pushed; a mention in it still is.
+is_caption(#message{sub_els = Els0}) ->
+    Els = top(Els0),
+    lists:any(fun(El) -> is_el(El, <<"attach-to">>, ?NS_ATTACHING) end, Els) andalso
+	lists:any(fun(El) -> is_el(El, <<"fallback">>, ?NS_FALLBACK) andalso
+				 fxml:get_tag_attr_s(<<"for">>, El) == ?NS_SFS
+		  end, Els).
+
+%% The sender's hint that a message is no push (urn:tacky:push-hint:0's
+%% <no-push/>, libtacky's docs/protocol/push-hint-0.md, any kind): a
+%% direct child, outside any encryption.
+is_no_push(#message{sub_els = Els}) ->
+    lists:any(fun(El) -> is_el(El, <<"no-push">>, ?NS_PUSH_HINT) end, top(Els)).
+
+%% Whether a message with the hint may still be for us: a room's (or its
+%% private message), which may mention us or reply to us (the filter,
+%% with the registration's nicks, decides), or a reply to the account.
+may_concern(#message{type = groupchat}, _Account) ->
+    true;
+may_concern(Msg, Account) ->
+    is_muc_private(Msg) orelse lists:member(Account, reply_to(Msg)).
+
+%% The XEP-0461 <reply/>'s to: [bare JID, full JID], [] for none.
+reply_to(#message{sub_els = Els}) ->
+    case [fxml:get_tag_attr_s(<<"to">>, El) || El <- top(Els), is_el(El, <<"reply">>, ?NS_REPLY)] of
+	[To | _] ->
+	    try jid:decode(To) of
+		#jid{} = J -> [key(J), jid:encode(jid:tolower(J))]
+	    catch _:_ -> []
+	    end;
+	[] ->
+	    []
+    end.
+
+%% The message's own children as XML, any a hook decoded encoded again.
+top(Els) ->
+    [case El of
+	 #xmlel{} -> El;
+	 _ -> try xmpp:encode(El) catch _:_ -> El end
+     end || El <- Els].
 
 %%--------------------------------------------------------------------
 %% Muted chats and mentions-only rooms
@@ -562,11 +667,35 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 			     [K, Nick] <- [binary:split(V, <<" ">>)], K == Chat],
 	    case {mentions(Msg, Chat, Nicks, key(To)), Nicks} of
 		{true, _} -> mention;
-		{false, []} -> push;
+		{false, _} when Nicks == [] -> not_quiet(Msg, Chat, Nicks, key(To));
 		{false, _} -> <<"a mentions-only room, and no mention">>
 	    end;
 	false ->
-	    push
+	    Room = case is_muc_private(Msg) of
+		       true -> key(From);
+		       false -> none
+		   end,
+	    Nicks = [Nick || V <- values(<<"apushMentionsOnly">>, Reg),
+			     [K, Nick] <- [binary:split(V, <<" ">>)], K == Room],
+	    not_quiet(Msg, Room, Nicks, key(To))
+    end.
+
+%% A caption, or a message with the no-push hint, is pushed only as a
+%% reply to us: to the account, or in a room to one of our nicks there
+%% (known for a mentions-only room only). A mention was found before.
+not_quiet(Msg, Room, Nicks, Account) ->
+    Hint = is_no_push(Msg),
+    case Hint orelse is_caption(Msg) of
+	false ->
+	    push;
+	true ->
+	    Ours = [Account | [jid:encode(jid:tolower(jid:replace_resource(jid:decode(Room), N)))
+			       || Room /= none, N <- Nicks]],
+	    case lists:any(fun(J) -> lists:member(J, Ours) end, reply_to(Msg)) of
+		true -> push;
+		false when Hint -> <<"the sender's no-push hint">>;
+		false -> <<"a caption: its album or file was pushed">>
+	    end
     end.
 
 is_muted(Chat, Values, Now) ->
