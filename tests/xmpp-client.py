@@ -20,6 +20,10 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and send one chat message per BODY, then wait a second so they
       are routed before the stream closes. Prints `sent`.
 
+  xmpp-client.py quiet HOST PORT JID PASSWORD TO BODY
+      as send, one chat message sent quietly: with urn:tacky:silent:0's
+      <silent/> beside the body. Prints `sent`.
+
   xmpp-client.py call HOST PORT JID PASSWORD TO
       log in and call TO: a XEP-0353 <propose/> for audio, with a store
       hint, then wait a second. Prints `called`.
@@ -324,15 +328,20 @@ def services(host, port, jid, password):
     s.close()
 
 
-def send(host, port, jid, password, to, *bodies):
+def send(host, port, jid, password, to, *bodies, extra=""):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     s.write("<presence/>")
     for body in bodies:
-        s.write("<message to=%s type='chat' id=%s><body>%s</body></message>"
-                % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body)))
+        s.write("<message to=%s type='chat' id=%s><body>%s</body>%s</message>"
+                % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body), extra))
     time.sleep(1)
     s.close()
     print("sent", flush=True)
+
+
+def quiet(host, port, jid, password, to, body):
+    """A message sent quietly (urn:tacky:silent:0, libtacky's docs/protocol/silent-0.md)."""
+    send(host, port, jid, password, to, body, extra="<silent xmlns='urn:tacky:silent:0'/>")
 
 
 NS_MUC = "http://jabber.org/protocol/muc"
@@ -889,6 +898,8 @@ if __name__ == "__main__":
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
+    elif cmd == "quiet" and len(args) == 6:
+        quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):
