@@ -17,6 +17,9 @@
 # it (MucSub) with her occupant id from its self-presence and puts it on
 # mentions-only; bob's plain message there is no push, his message with a
 # XEP-0513 mention of her occupant id is one, its summary saying mention.
+# Then bob writes to her quietly (urn:tacky:silent:0's <silent/>): still one
+# push, its sealed summary saying "silent": true, which the plain one before
+# did not.
 # Then other clients' registrations, at a stand-in App Server: one with a
 # secret only (Conversations) and one with no form; bob's call and message
 # both reach each of them as mod_push makes the push, and ann's apush
@@ -168,6 +171,7 @@ check "it names him as ann's roster does" grep -q '"name":"Bob"' <<<"$summary"
 check "it is the first from him" grep -q '"count":1' <<<"$summary"
 check "it is for ann" grep -q "\"account\":\"ann@$DOMAIN\"" <<<"$summary"
 check "the message's text is not in it" bash -c '! grep -q "hello ann" <<<"$0"' "$summary"
+check "and it says nothing of silent" bash -c '! grep -q "\"silent\"" <<<"$0"' "$summary"
 
 # The push window: the first message's has closed with nothing held; a
 # burst of three is one push at once and the latest at the window's end.
@@ -215,6 +219,24 @@ mentioned=$(opened "$(envelopes | tail -1)")
 echo "      the mention's summary: $mentioned"
 check "it is the room's, flagged mention" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
+
+# A message sent quietly: pushed all the same (the design of 2026-10-26:
+# a quiet notification, not none), the sealed summary saying so for the
+# device to post it without sound; nothing of it in the clear.
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client quiet localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "good night" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+check "a message sent quietly: one push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+quietly=$(opened "$(envelopes | tail -1)")
+echo "      the quiet message's summary: $quietly"
+check "it is bob's, flagged silent, without its text" \
+    bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"silent\":true" <<<"$0" && ! grep -q "good night" <<<"$0"' "$quietly" "bob@$DOMAIN"
+check "apushd saw nothing of it in the clear" bash -c '! grep -qi silent <<<"$0"' "$(compose logs apushd 2>&1)"
 
 # Other clients' registrations are mod_push's alone: a Conversations-style
 # enable (publish-options with only a secret) and one with no form at all,
