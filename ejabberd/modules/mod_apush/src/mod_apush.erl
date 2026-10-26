@@ -73,6 +73,17 @@
 %%% message is never a mention. A mentions-only room pushes mentions only;
 %%% a room on every message pushes all, its mentions flagged.
 %%%
+%%% Some messages are archived but wake no one, one push per thing the
+%%% user sees: an album (XEP-0447 in the desktop's form) is pushed for its
+%%% body-less announcement, never for its per-file source attachments
+%%% (<sources/> with XEP-0367's <attach-to/>), and its caption, or a
+%%% file's (<attach-to/> with XEP-0428's whole-body fallback for
+%%% urn:xmpp:sfs:0), only when it mentions us; a poll vote
+%%% (urn:tacky:poll:0 <vote/>), a correction bringing a poll's <results/>
+%%% and a correction moving a live location (urn:tacky:live-location:0
+%%% <live/>, or a <geoloc/>) never are. All by elements in the clear: what
+%%% only an OMEMO payload carries is pushed as any message.
+%%%
 %%% What apushd gets in the notification's form:
 %%%
 %%%   apushEncrypted  the sealed summary (below); absent without a key
@@ -124,6 +135,13 @@
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
 -define(NS_SILENT, <<"urn:tacky:silent:0">>).
+-define(NS_SFS, <<"urn:xmpp:sfs:0">>).
+-define(NS_ATTACHING, <<"urn:xmpp:message-attaching:1">>).
+-define(NS_FALLBACK, <<"urn:xmpp:fallback:0">>).
+-define(NS_CORRECT, <<"urn:xmpp:message-correct:0">>).
+-define(NS_POLL, <<"urn:tacky:poll:0">>).
+-define(NS_LIVE, <<"urn:tacky:live-location:0">>).
+-define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
@@ -512,7 +530,7 @@ event(#message{} = Pkt, Account) ->
 	    if IsOwn -> {skip, Msg};
 	       IsCall -> {call, Msg};
 	       true ->
-		    case has_content(Msg) of
+		    case has_content(Msg) andalso not is_quiet_kind(Msg) of
 			true -> {message, Msg};
 			false -> {skip, Msg}
 		    end
@@ -533,13 +551,53 @@ unwrap(#message{} = Msg) ->
     end.
 
 has_content(#message{body = Body, sub_els = Els}) ->
-    xmpp:get_text(Body) /= <<>> orelse
+    xmpp:get_text(Body) /= <<>> orelse is_album(Els) orelse
 	lists:any(fun(#xmlel{name = <<"encrypted">>, children = Children} = El) ->
 			  lists:member(xmlns(El), ?NS_OMEMO) andalso
 			      lists:keymember(<<"payload">>, #xmlel.name, Children);
 		     (_) ->
 			  false
 		  end, Els).
+
+%% An album's announcement (XEP-0447 in the desktop's form): no body, the
+%% files' <file-sharing/> without sources yet. It is the album's push.
+is_album(Els) ->
+    lists:any(fun(El) -> is_el(El, <<"file-sharing">>, ?NS_SFS) end, top(Els)).
+
+%% What is archived but wakes no one, by its elements in the clear: an
+%% album's per-file source attachment (XEP-0447 <sources/> with
+%% XEP-0367's <attach-to/>; the announcement was pushed), a poll vote
+%% (urn:tacky:poll:0 <vote/>), and a XEP-0308 correction that only moves
+%% a live location (urn:tacky:live-location:0 <live/>, or a new
+%% <geoloc/>) or brings a poll's results.
+is_quiet_kind(#message{sub_els = Els0}) ->
+    Els = top(Els0),
+    Has = fun(Name, NS) -> lists:any(fun(El) -> is_el(El, Name, NS) end, Els) end,
+    (Has(<<"attach-to">>, ?NS_ATTACHING) andalso Has(<<"sources">>, ?NS_SFS))
+	orelse Has(<<"vote">>, ?NS_POLL)
+	orelse (Has(<<"replace">>, ?NS_CORRECT)
+		andalso (Has(<<"live">>, ?NS_LIVE) orelse Has(<<"geoloc">>, ?NS_GEOLOC)
+			 orelse lists:any(fun is_poll_results/1, Els))).
+
+is_poll_results(El) ->
+    is_el(El, <<"poll">>, ?NS_POLL) andalso fxml:get_subtag(El, <<"results">>) /= false.
+
+%% An album's or a file's caption: <attach-to/> with XEP-0428's fallback
+%% for the whole body under urn:xmpp:sfs:0, and no sources. The album or
+%% file it is attached to was pushed; a mention in it still is.
+is_caption(#message{sub_els = Els0}) ->
+    Els = top(Els0),
+    lists:any(fun(El) -> is_el(El, <<"attach-to">>, ?NS_ATTACHING) end, Els) andalso
+	lists:any(fun(El) -> is_el(El, <<"fallback">>, ?NS_FALLBACK) andalso
+				 fxml:get_tag_attr_s(<<"for">>, El) == ?NS_SFS
+		  end, Els).
+
+%% The message's own children as XML, any a hook decoded encoded again.
+top(Els) ->
+    [case El of
+	 #xmlel{} -> El;
+	 _ -> try xmpp:encode(El) catch _:_ -> El end
+     end || El <- Els].
 
 %%--------------------------------------------------------------------
 %% Muted chats and mentions-only rooms
@@ -562,11 +620,17 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 			     [K, Nick] <- [binary:split(V, <<" ">>)], K == Chat],
 	    case {mentions(Msg, Chat, Nicks, key(To)), Nicks} of
 		{true, _} -> mention;
-		{false, []} -> push;
+		{false, _} when Nicks == [] -> not_caption(Msg);
 		{false, _} -> <<"a mentions-only room, and no mention">>
 	    end;
 	false ->
-	    push
+	    not_caption(Msg)
+    end.
+
+not_caption(Msg) ->
+    case is_caption(Msg) of
+	true -> <<"a caption: its album or file was pushed">>;
+	false -> push
     end.
 
 is_muted(Chat, Values, Now) ->

@@ -49,14 +49,26 @@ apushd.
 
 ## What wakes a device
 
-- an incoming message with a body or an OMEMO payload: a message;
+- an incoming message with a body or an OMEMO payload, or an album's
+  body-less announcement (XEP-0447 `<file-sharing/>` without sources yet):
+  a message;
 - an incoming XEP-0353 `<propose/>`: a call, to registrations with
   `apushCalls`;
 - the keepalive's wake-up before a session times out: a wake-up, to every
   registration but PushKit's.
 
 Nothing else: receipts, markers, chat states, key transports, errors,
-anything the account sent itself (a sent carbon, a note to self). When a
+anything the account sent itself (a sent carbon, a note to self). Nor what
+is archived but is no new thing to see, one push per album, poll or
+location, by its elements in the clear: an album's per-file source
+attachment (`<sources xmlns='urn:xmpp:sfs:0'/>` with XEP-0367's
+`<attach-to/>`), a poll vote (`<vote xmlns='urn:tacky:poll:0'/>`), a
+XEP-0308 correction bringing a poll's `<results/>`, and one moving a live
+location (`<live xmlns='urn:tacky:live-location:0'/>` or a `<geoloc/>`).
+A caption (`<attach-to/>` with XEP-0428's whole-body fallback for
+`urn:xmpp:sfs:0`) is held like a muted chat's message unless it mentions
+us: its album or file was pushed. What only an OMEMO payload carries
+cannot be seen and is pushed as any message. When a
 session goes pending, its queue is searched for a call first, then a
 message; a queue with neither wakes nothing.
 

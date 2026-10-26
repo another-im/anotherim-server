@@ -121,7 +121,7 @@ summary(IQ, Priv) ->
 rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
-      fun filter/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0]}.
+      fun quiet_kinds/0, fun filter/0, fun captions/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0]}.
 
 bind() ->
     {Pub, _} = keypair(),
@@ -196,6 +196,75 @@ event() ->
     ?assertMatch({message, #message{type = normal}}, mod_apush:event((msg(?BOB, <<"hi">>))#message{type = normal}, Me)),
     ?assertMatch({wake, none}, mod_apush:event(none, Me)),
     ?assertMatch({skip, _}, mod_apush:event(#presence{}, Me)).
+
+%% Album announcements, sources and captions (XEP-0447 in the desktop's
+%% form), poll votes and results, live-location moves.
+sfs_share(Id) ->
+    el(<<"file-sharing">>, <<"urn:xmpp:sfs:0">>, [{<<"id">>, Id}],
+       [el(<<"file">>, <<"urn:xmpp:file:metadata:0">>, [], [])]).
+attach_to(Id) -> el(<<"attach-to">>, <<"urn:xmpp:message-attaching:1">>, [{<<"id">>, Id}], []).
+sources(Id) -> el(<<"sources">>, <<"urn:xmpp:sfs:0">>, [{<<"id">>, Id}], []).
+sfs_fallback() ->
+    el(<<"fallback">>, <<"urn:xmpp:fallback:0">>, [{<<"for">>, <<"urn:xmpp:sfs:0">>}],
+       [#xmlel{name = <<"body">>, attrs = [], children = []}]).
+oob(Url) -> el(<<"x">>, <<"jabber:x:oob">>, [], [#xmlel{name = <<"url">>, attrs = [], children = [{xmlcdata, Url}]}]).
+replace(Id) -> el(<<"replace">>, <<"urn:xmpp:message-correct:0">>, [{<<"id">>, Id}], []).
+poll(Results) ->
+    el(<<"poll">>, <<"urn:tacky:poll:0">>, [{<<"multiple">>, <<"1">>}],
+       [#xmlel{name = <<"question">>, attrs = [], children = [{xmlcdata, <<"Lunch?">>}]}] ++
+	   [#xmlel{name = <<"results">>, attrs = [{<<"total">>, <<"7">>}], children = []} || Results]).
+vote() ->
+    el(<<"vote">>, <<"urn:tacky:poll:0">>, [{<<"poll">>, <<"P">>}],
+       [#xmlel{name = <<"choice">>, attrs = [], children = [{xmlcdata, <<"1">>}]}]).
+geoloc() -> el(<<"geoloc">>, <<"http://jabber.org/protocol/geoloc">>, [], []).
+live(Attrs) -> el(<<"live">>, <<"urn:tacky:live-location:0">>, Attrs, []).
+
+quiet_kinds() ->
+    Me = ?ANN,
+    E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
+    Url = <<"https://up.example.com/a.jpg">>,
+    %% an album: the body-less announcement is its push, the sources are not
+    ?assertEqual(message, E(<<>>, [sfs_share(<<"F1">>), sfs_share(<<"F2">>)])),
+    ?assertEqual(skip, E(Url, [oob(Url), attach_to(<<"A">>), sources(<<"F1">>)])),
+    ?assertEqual(skip, E(Url, [oob(Url), attach_to(<<"A">>), sources(<<"F1">>), sfs_fallback()])),
+    %% late sources in a room, as a MucSub event
+    ?assertMatch({skip, _}, mod_apush:event(mucsub(groupchat(<<"carol">>, Url, [attach_to(<<"A">>), sources(<<"F1">>)])), Me)),
+    %% only both together: a single file with inline sources, a sources without attach-to
+    ?assertEqual(message, E(Url, [oob(Url), sfs_share(<<"F">>), sfs_fallback()])),
+    ?assertEqual(message, E(Url, [sources(<<"F1">>)])),
+    %% a vote, with or without a body
+    ?assertEqual(skip, E(<<>>, [vote()])),
+    ?assertEqual(skip, E(<<"voted">>, [vote()])),
+    %% a poll is pushed, and so is its correction that closes it; its results are not
+    ?assertEqual(message, E(<<"Lunch?">>, [poll(false)])),
+    ?assertEqual(message, E(<<"Lunch? (closed)">>, [replace(<<"P">>), poll(false)])),
+    ?assertEqual(skip, E(<<"Lunch?
+1. Pizza: 2">>, [replace(<<"P">>), poll(true)])),
+    ?assertEqual(message, E(<<"Lunch?">>, [poll(true)])),
+    %% a live location: the first message pushed, its moves and its stop not
+    Until = {<<"until">>, <<"2026-10-26T18:00:00Z">>},
+    ?assertEqual(message, E(<<"geo:1,2">>, [geoloc(), live([Until])])),
+    ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), geoloc(), live([Until])])),
+    ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), geoloc()])),
+    ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), live([Until, {<<"stopped">>, <<"1">>}])])),
+    %% an ordinary correction is pushed as before; the elements in another namespace are nothing
+    ?assertEqual(message, E(<<"fixed">>, [replace(<<"X">>)])),
+    ?assertEqual(message, E(<<"x">>, [el(<<"vote">>, <<"urn:example">>, [], [])])),
+    ?assertEqual(message, E(<<"x">>, [replace(<<"X">>), el(<<"live">>, <<"urn:example">>, [], [])])),
+    %% OMEMO: what the payload carries is not seen; a vote beside it is
+    ?assertEqual(message, E(<<>>, [omemo(true)])),
+    ?assertEqual(skip, E(<<>>, [omemo(true), vote()])).
+
+%% A caption (attach-to with the whole-body sfs fallback) is no push of its
+%% own: its album or file was pushed. A mention in it still is.
+captions() ->
+    Caption = [attach_to(<<"A">>), sfs_fallback()],
+    ?assertNotEqual(push, mod_apush:filter(reg([]), msg(?BOB, ?PHONE, chat, <<"Holidays">>, Caption), ?NOW)),
+    ?assertEqual(push, mod_apush:filter(reg([]), msg(?BOB, ?PHONE, chat, <<"Holidays">>, [attach_to(<<"A">>)]), ?NOW)),
+    ?assertNotEqual(push, mod_apush:filter(reg([]), groupchat(<<"carol">>, <<"Holidays">>, Caption), ?NOW)),
+    Rooms = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
+    ?assertEqual(mention, mod_apush:filter(Rooms, groupchat(<<"carol">>, <<"Ann, look">>, Caption), ?NOW)),
+    ?assertEqual(mention, mod_apush:filter(reg([]), groupchat(<<"carol">>, <<"x">>, [reference(<<"xmpp:ann@example.com">>) | Caption]), ?NOW)).
 
 filter() ->
     Reg = reg([{<<"apushMuted">>, [<<"bob@example.com">>, <<"carol@example.com 1800000000">>,
@@ -328,6 +397,7 @@ ejabberd_test_() ->
 			       {"XEP-0513 mentions by the room's occupant id", fun occupant_mentions/0},
 			       {"calls, and which registrations take them", fun calls/0},
 			       {"a silent message: pushed, flagged silent", fun silent/0},
+			       {"an album, a poll, a live location: one push each", fun quiet_flow/0},
 			       {"the grace period", fun grace/0},
 			       {"a scheduled release is no activity", fun scheduled_release/0},
 			       {"no grace period on nograce.example", fun no_grace/0},
@@ -652,6 +722,28 @@ silent() ->
     %% a muted chat stays muted
     Muted = enable(<<"ann@example.com/muted">>, [key_field(Pub), {<<"apushMuted">>, [<<"bob@example.com">>]}]),
     ?assertEqual([], pushes([Muted], msg(?BOB, ?PHONE, chat, <<"night">>, [Silent]))).
+
+%% The whole path: an album is one push (its announcement), counted once;
+%% its sources and caption, a poll's votes and results and a live
+%% location's moves are none and leave the count as it is.
+quiet_flow() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    Url = <<"https://up.example.com/a.jpg">>,
+    [Album] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [sfs_share(<<"F1">>), sfs_share(<<"F2">>)])),
+    ?assertMatch(#{<<"kind">> := <<"message">>, <<"count">> := 1}, summary(Album, Priv)),
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, Url, [oob(Url), attach_to(<<"A">>), sources(<<"F1">>)]))),
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, Url, [oob(Url), attach_to(<<"A">>), sources(<<"F2">>)]))),
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<"Holidays">>, [attach_to(<<"A">>), sfs_fallback()]))),
+    [Poll] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"Lunch?">>, [poll(false)])),
+    ?assertMatch(#{<<"count">> := 2}, summary(Poll, Priv)),
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [vote()]))),
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<"Lunch?">>, [replace(<<"P">>), poll(true)]))),
+    [Geo] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"geo:1,2">>, [geoloc(), live([])])),
+    ?assertMatch(#{<<"count">> := 3}, summary(Geo, Priv)),
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<"geo:1.1,2">>, [replace(<<"L">>), geoloc(), live([])]))),
+    [Text] = pushes([Phone], msg(?BOB, <<"and you?">>)),
+    ?assertMatch(#{<<"count">> := 4}, summary(Text, Priv)).
 
 %% mod_schedule releases a message as the user's bare JID through
 %% user_send_packet, marked tacky_scheduled: no grace period starts (it
