@@ -78,6 +78,11 @@ re-encrypted.
 
 ## Storage and the timer
 
+Without `sql_type: sqlite` or `pgsql` for the host (unset, ejabberd's
+default is odbc) the module logs an error at start and does nothing: no
+disco feature, so no client offers scheduling, and no SQL connection is
+tried (an odbc pool with nothing behind it would hold ejabberd's start).
+
 One SQL table, `schedule`, which the module makes when it is missing
 (SQLite and PostgreSQL; with `sql_schema_multihost`, ejabberd's own schema
 update makes nothing for a module while the users are not in SQL, so the

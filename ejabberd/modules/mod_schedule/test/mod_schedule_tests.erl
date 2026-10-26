@@ -164,6 +164,7 @@ ejabberd_test_() ->
 			       {"released items are forgotten", fun sweep/0},
 			       {"an account removed", fun remove_user/0},
 			       {"the store failing, a stored stanza unreadable", fun store_failures/0},
+			       {"no SQLite or PostgreSQL: nothing", fun no_sql/0},
 			       {"the process", fun process/0}]]
      end}.
 
@@ -713,6 +714,18 @@ store_failures() ->
     ?assertEqual([], to_bob(Got2)),
     ?assertEqual([{?ANN, <<"failed">>, ?BOB, Dropped, <<"not-acceptable">>}],
 		 [H || {_, <<"failed">>, _, _, _} = H <- headlines(Got2)]).
+
+%% nosql.example has sql_type odbc (the default): the module is loaded and
+%% does nothing, no feature, no process, no table asked for.
+no_sql() ->
+    NoSQL = <<"nosql.example">>,
+    ?assert(gen_mod:is_loaded(NoSQL, mod_schedule)),
+    IQ = #iq{type = get, id = <<"d">>, from = j(<<"ann@nosql.example/x">>), to = j(NoSQL), sub_els = [#disco_info{}]},
+    #iq{type = result, sub_els = [#disco_info{features = Features}]} = mod_disco:process_local_iq_info(IQ),
+    ?assertNot(lists:member(?NS, Features)),
+    ?assertEqual(undefined, whereis(mod_schedule:proc(NoSQL))),
+    ?assertEqual({ok, []}, mod_schedule:start(NoSQL, #{})),
+    ?assertEqual(ok, mod_schedule:stop(NoSQL)).
 
 process() ->
     Proc = mod_schedule:proc(?HOST),

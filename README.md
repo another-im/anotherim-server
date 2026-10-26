@@ -445,6 +445,7 @@ make test-login     # live: tokens, the password rule, the configuration
 make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
 make test-schedule  # live: scheduled messages, a restart in between
+make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -557,6 +558,18 @@ make test-schedule  # live: scheduled messages, a restart in between
     released into it (the room's archive, her device's MucSub event), and
     one to a room she is not subscribed to is refused `not-allowed` at
     once.
+
+- **`make test-module-deb`** builds the three module packages (`make
+  module-deb`: ejabberd-mod-apush, ejabberd-mod-component-iq and
+  ejabberd-mod-schedule, for a server on ProcessOne's own ejabberd 26.09-1
+  .deb) and installs them beside that .deb, installed with apt on Debian
+  trixie, then adds what their READMEs ask to the package's default
+  configuration (for mod_schedule: `sql_type: sqlite` and its file). It
+  checks each installs and depends on exactly 26.09-1, ejabberd starts
+  and each module is loaded, mod_schedule made its table and works there
+  (the feature, a message released, the carbon, bob's archive, the
+  Telegram redirect through `@HOST@`), and without the SQL lines ejabberd
+  still starts while mod_schedule logs what it needs and offers nothing.
 
 `tests/xmpp-client.py` is the live tests' client, written with Python's
 standard library only.

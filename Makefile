@@ -11,7 +11,8 @@
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-acme | test-push | test-schedule    live tests of the image (tests/)
-#   make module-deb                    mod_apush (+mod_apush_muc) and mod_component_iq as two .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq and mod_schedule as three .debs for ProcessOne's ejabberd 26.09-1
+#   make test-module-deb               live: the three .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #                                      state/<domain>/, by env.sh, which lists every setting
@@ -32,7 +33,7 @@
 # credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test test-login test-acme test-push test-schedule env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test test-login test-acme test-push test-schedule env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -80,6 +81,10 @@ test:
 # configuration each needs is in its README (ejabberd/module-deb.sh).
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
+
+# The .debs of make module-deb beside ProcessOne's own ejabberd .deb (tests/module-deb.sh).
+test-module-deb: module-deb
+	ENGINE=$(ENGINE) tests/module-deb.sh
 
 # A login with a FAST token, and the password change it may not make; and
 # the people directory when DIRECTORY_IMAGE is there (make directory-image).

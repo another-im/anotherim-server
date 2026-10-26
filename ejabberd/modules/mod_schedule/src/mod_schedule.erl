@@ -70,7 +70,21 @@
 %%--------------------------------------------------------------------
 %% gen_mod
 %%--------------------------------------------------------------------
+%% Without SQLite or PostgreSQL (sql_type unset is odbc, whose connection
+%% would block ejabberd's start while it retries) the module does nothing:
+%% no disco feature, so no client offers scheduling, and an error in the
+%% log saying what to configure.
 start(Host, Opts) ->
+    case lists:member(ejabberd_option:sql_type(Host), [sqlite, pgsql]) of
+	true ->
+	    start_store(Host, Opts);
+	false ->
+	    ?ERROR_MSG("mod_schedule needs sql_type sqlite or pgsql on ~ts (it is ~p): "
+		       "it does nothing until then", [Host, ejabberd_option:sql_type(Host)]),
+	    {ok, []}
+    end.
+
+start_store(Host, Opts) ->
     init_store(Host),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{iq_handler, ejabberd_local, ?NS, process_iq},
