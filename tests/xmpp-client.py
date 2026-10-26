@@ -87,16 +87,19 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       `disco` prints `disco: <feature yes|no> <limit>=<value>...`;
       `submit:NAME:TO:SECONDS:BODY[:silent]` (a chat message SECONDS from
       now, negative for the past) prints `submit NAME: result` or `submit
-      NAME: error <conditions>` (the stanza's and the app's, sorted); `list` and `list:WITH`
+      NAME: error <conditions>` (the stanza's and the app's, sorted), and
+      `roomsubmit:NAME:ROOM:SECONDS:BODY` the same for a groupchat message
+      (`roomsubmit NAME: ...`); `list` and `list:WITH`
       print `list: <n>` and one `item NAME to=... status=... error=...
       silent=... body=...` per item (the body only with WITH); `replace:
       NAME:SECONDS[:BODY]`, `cancel:NAME` and `release:NAME` print `<step>
       NAME: result` or the error; `wait:SECONDS` reads the stream that long
       and prints, as they came since the last wait, `changed WHAT NAME
       [REASON]` for each headline, `carbon TO BODY [silent]` for each sent
-      carbon and `message FROM BODY` for any other message with a body;
-      `mam:WITH` prints `mam: BODY|BODY...`, the archive's messages with
-      WITH. Other test runs see the same items under `?<id>`.
+      carbon, `mucsub ROOM BODY` for each MucSub message event and `message
+      FROM BODY` for any other message with a body; `mam:WITH` prints `mam:
+      BODY|BODY...`, the archive's messages with WITH, and `roommam:ROOM`
+      `roommam: BODY|...`, the room's archive. Other test runs see the same items under `?<id>`.
 
   xmpp-client.py recv HOST PORT JID PASSWORD SECONDS
       log in with presence and print `message FROM BODY [silent]` for each
@@ -776,22 +779,23 @@ def schedule(host, port, jid, password, *steps):
                 if fields.get("FORM_TYPE") == [NS_SCHEDULE]:
                     limits = ["%s=%s" % (k, v[0]) for k, v in fields.items() if k != "FORM_TYPE"]
             print("disco: %s %s" % ("yes" if NS_SCHEDULE in features else "no", " ".join(limits)), flush=True)
-        elif kind == "submit":
+        elif kind in ("submit", "roomsubmit"):
             parts = rest.split(":")
             nm, to, secs = parts[:3]
             flags = ["silent"] if len(parts) > 4 and parts[-1] == "silent" else []
             body = ":".join(parts[3:len(parts) - len(flags)])
             mid = str(uuid.uuid4())
-            msg = ("<message xmlns='jabber:client' to=%s type='chat' id=%s><origin-id xmlns='urn:xmpp:sid:0' id=%s/>"
+            msg = ("<message xmlns='jabber:client' to=%s type='%s' id=%s><origin-id xmlns='urn:xmpp:sid:0' id=%s/>"
                    "<body>%s</body>%s<store xmlns='urn:xmpp:hints'/></message>"
-                   % (quoteattr(to), quoteattr(mid), quoteattr(mid), escape(body),
+                   % (quoteattr(to), "groupchat" if kind == "roomsubmit" else "chat", quoteattr(mid),
+                      quoteattr(mid), escape(body),
                       "<silent xmlns='%s'/>" % NS_SILENT if flags == ["silent"] else ""))
             r = c.ask("<schedule xmlns='%s' at='%s'><forwarded xmlns='%s'>%s</forwarded></schedule>"
                       % (NS_SCHEDULE, iso(secs), NS_FORWARD, msg), "set")
             sch = r.find(q(NS_SCHEDULE, "scheduled"))
             if sch is not None:
                 names[nm], ids[sch.get("id")] = sch.get("id"), nm
-            print("submit %s: %s" % (nm, error_line(r)), flush=True)
+            print("%s %s: %s" % (kind, nm, error_line(r)), flush=True)
         elif kind == "list":
             r = c.ask("<list xmlns='%s'%s/>" % (NS_SCHEDULE, " with=%s" % quoteattr(rest) if rest else ""))
             items = list(r.iter(q(NS_SCHEDULE, "item")))
@@ -822,7 +826,11 @@ def schedule(host, port, jid, password, *steps):
                     continue
                 ch = el.find(q(NS_SCHEDULE, "changed"))
                 sent = el.find(q(NS_CARBONS, "sent"))
-                if ch is not None:
+                event = el.find(".//{http://jabber.org/protocol/pubsub#event}items[@node='urn:xmpp:mucsub:nodes:messages']")
+                if event is not None:
+                    for m in event.iter(q(NS_CLIENT, "message")):
+                        print("mucsub %s %s" % (el.get("from"), message_line(m)), flush=True)
+                elif ch is not None:
                     print("changed %s %s%s" % (ch.get("what"), name(ch.get("id")),
                                                " " + ch.get("reason") if ch.get("reason") else ""), flush=True)
                 elif sent is not None:
@@ -831,13 +839,13 @@ def schedule(host, port, jid, password, *steps):
                 elif el.find(q(NS_CLIENT, "body")) is not None:
                     print("message %s %s" % (el.get("from"), message_line(el)), flush=True)
             c.events.clear()
-        elif kind == "mam":
+        elif kind in ("mam", "roommam"):
             c.n += 1
             qid = "mam%d" % c.n
+            with_ = ("<field var='with'><value>%s</value></field>" % escape(rest)) if kind == "mam" else ""
             r = c.ask("<query xmlns='%s' queryid='%s'><x xmlns='jabber:x:data' type='submit'>"
-                      "<field var='FORM_TYPE' type='hidden'><value>%s</value></field>"
-                      "<field var='with'><value>%s</value></field></x></query>"
-                      % (NS_MAM, qid, NS_MAM, escape(rest)), "set", jid.split("/")[0])
+                      "<field var='FORM_TYPE' type='hidden'><value>%s</value></field>%s</x></query>"
+                      % (NS_MAM, qid, NS_MAM, with_), "set", rest if kind == "roommam" else jid.split("/")[0])
             bodies, keep = [], []
             for el in c.events:
                 res = el.find(q(NS_MAM, "result"))
@@ -847,7 +855,7 @@ def schedule(host, port, jid, password, *steps):
                 else:
                     keep.append(el)
             c.events = keep
-            print("mam: %s" % ("|".join(bodies) if outcome(r) == "result" else outcome(r)), flush=True)
+            print("%s: %s" % (kind, "|".join(bodies) if outcome(r) == "result" else outcome(r)), flush=True)
         else:
             raise RuntimeError("unknown step %s" % step)
     c.s.close()

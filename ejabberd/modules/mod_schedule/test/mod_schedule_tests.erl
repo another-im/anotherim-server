@@ -155,6 +155,7 @@ ejabberd_test_() ->
 			       {"the limits", fun limits/0},
 			       {"what a submit refuses", fun bad_requests/0},
 			       {"who may ask, and what", fun requests/0},
+			       {"rooms: MUC/Sub subscribers only", fun rooms/0},
 			       {"an error after the release: failed", fun failure/0},
 			       {"errors that are not the chat's", fun other_errors/0},
 			       {"a blocked recipient: failed", fun blocked/0},
@@ -412,9 +413,9 @@ bad_requests() ->
     Ok(With([{<<"to">>, ?CAROL}])),
     fresh(),
     ?assertEqual({'bad-request', []}, err(ask(set, Sched([forwarded([Payload(el(<<"encrypted">>, <<"urn:example">>, [], []))])])))),
-    Room = With(lists:keystore(<<"to">>, 1, GC, {<<"to">>, <<"room@conference.example.com">>})),
+    Room = With(lists:keystore(<<"to">>, 1, GC, {<<"to">>, <<"room@conference.example.net">>})),
     Ok(Room),
-    [Item] = list(<<"room@conference.example.com">>),
+    [Item] = list(<<"room@conference.example.net">>),
     ?assertEqual(<<"groupchat">>, attr(<<"type">>, Item)),
     %% no type: normal; no id: the origin-id's
     Plain = #xmlel{name = <<"message">>, attrs = [{<<"to">>, ?BOB}], children = [origin(<<"o-1">>), body(<<"x">>)]},
@@ -477,6 +478,53 @@ failure() ->
     [F2] = list(?BOB),
     ?assertEqual({<<"failed">>, <<"recipient-unavailable">>, <<"Not now">>},
 		 {attr(<<"status">>, F2), attr(<<"error">>, F2), attr(<<"text">>, F2)}).
+
+%% A room of this server: scheduled only by a MUC/Sub subscriber, released
+%% into the room (its archive, the subscribers' events, ann's devices
+%% among them); one she left meanwhile refuses it and the item fails.
+%% Another server's room is taken (rooms() in bad_requests/0).
+rooms() ->
+    session(?PHONE),
+    session(?LAPTOP),
+    Service = <<"conference.example.com">>,
+    Room = <<"room@", Service/binary>>,
+    [catch mod_muc_admin:destroy_room(N, Service) || N <- [<<"room">>, <<"other">>]],
+    ok = mod_muc_admin:create_room(<<"room">>, Service, ?HOST),
+    ok = mod_muc_admin:create_room(<<"other">>, Service, ?HOST),
+    [_] = mod_muc_admin:subscribe_room(?ANN, <<"ann">>, Room, <<"urn:xmpp:mucsub:nodes:messages">>),
+    [_] = mod_muc_admin:subscribe_room(?BOB, <<"bob">>, Room, <<"urn:xmpp:mucsub:nodes:messages">>),
+    GC = fun(To, Body) ->
+		 M = message(To, Body),
+		 M#xmlel{attrs = lists:keystore(<<"type">>, 1, M#xmlel.attrs, {<<"type">>, <<"groupchat">>})}
+	 end,
+    collect(),
+    %% not subscribed, no such room: refused at once
+    ?assertEqual({'not-allowed', []}, err(ask(set, schedule(3600, GC(<<"other@", Service/binary>>, <<"x">>))))),
+    ?assertEqual({'not-allowed', []}, err(ask(set, schedule(3600, GC(<<"nowhere@", Service/binary>>, <<"x">>))))),
+    ?assertEqual({'not-allowed', []}, err(ask(<<"carol@example.com/x">>, set, schedule(3600, GC(Room, <<"x">>))))),
+    %% subscribed: released into the room
+    Id = id_of(ask(set, schedule(0, GC(Room, <<"to the room">>)))),
+    Got = collect(),
+    Wire = [fxml:element_to_binary(xmpp:encode(M)) || #message{from = #jid{luser = <<"room">>}} = M <- Got],
+    %% the room's MucSub event, for each of ann's devices (bob is offline)
+    ?assertEqual(2, length([W || W <- Wire, binary:match(W, <<"to the room">>) /= nomatch,
+				 binary:match(W, <<"urn:xmpp:mucsub:nodes:messages">>) /= nomatch])),
+    ?assertEqual([<<"added">>, <<"released">>], lists:usort(whats(Got, ?ANN))),
+    ?assertEqual([], [H || {_, <<"failed">>, _, _, _} = H <- headlines(Got)]),
+    {selected, _, InRoom} = sql(<<"select username, txt from archive where txt='to the room'">>),
+    ?assertEqual([[Room, <<"to the room">>]], InRoom),
+    ?assertEqual([[Id, <<"released">>]], rows()),
+    %% she leaves the room before its time: the room refuses, the item fails
+    Later = id_of(ask(set, schedule(3600, GC(Room, <<"too late">>)))),
+    ok = mod_muc_admin:unsubscribe_room(?ANN, Room),
+    collect(),
+    ?assertMatch(#iq{type = result}, ask(set, sel(<<"release">>, [{<<"id">>, Later}], []))),
+    Got2 = collect(),
+    [{_, <<"failed">>, Room, Later, _Reason}] = lists:usort([H || {_, <<"failed">>, _, _, _} = H <- headlines(Got2)]),
+    [Failed] = list(Room),
+    ?assertEqual(<<"failed">>, attr(<<"status">>, Failed)),
+    {selected, _, []} = sql(<<"select txt from archive where txt='too late'">>),
+    [mod_muc_admin:destroy_room(N, Service) || N <- [<<"room">>, <<"other">>]].
 
 msgid(Id) ->
     {selected, _, [[M]]} = sql(<<"select msgid from schedule where id='", Id/binary, "'">>),

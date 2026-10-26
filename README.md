@@ -461,7 +461,9 @@ make test-schedule  # live: scheduled messages, a restart in between
     unchanged while a wrapped privileged iq is still mod_privilege's.
   - `mod_schedule_tests`, on SQLite with carbons, MAM, blocking and offline
     storage: disco, every request and refusal, the release (bare JID,
-    carbons to every resource, the archive, the silent marker kept), errors
+    carbons to every resource, the archive, the silent marker kept), rooms
+    (MUC/Sub subscribers only, released into the room's archive and its
+    subscribers' events, a room left meanwhile failing the item), errors
     coming back making an item failed (and others' not), a blocked
     recipient, an item due while the module was stopped, the timer set
     again by a submit, many due at once in order, a stored stanza that
@@ -550,7 +552,11 @@ make test-schedule  # live: scheduled messages, a restart in between
   - bob, catching up from his archive, has the four from ann's bare JID
     and not the cancelled one;
   - a message due while the server is stopped goes when it starts again,
-    into both archives.
+    into both archives;
+  - a groupchat message to a room ann is a MUC/Sub subscriber of is
+    released into it (the room's archive, her device's MucSub event), and
+    one to a room she is not subscribed to is refused `not-allowed` at
+    once.
 
 `tests/xmpp-client.py` is the live tests' client, written with Python's
 standard library only.

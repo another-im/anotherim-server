@@ -42,8 +42,10 @@ Errors: `bad-request` (a malformed request or message), `not-acceptable`
 with `<too-far/>`, `resource-constraint` with `<too-many/>`,
 `policy-violation` with `<too-large/>` (each in the namespace),
 `item-not-found` (not the user's, or released already), `redirect` to
-`xmpp:<gateway>` for a recipient at a `pass_through` domain, `forbidden`
-for anyone but the host's own users.
+`xmpp:<gateway>` for a recipient at a `pass_through` domain, `not-allowed`
+for a groupchat message to a room of this server's MUC where the user is
+not a MUC/Sub subscriber (or that does not exist), `forbidden` for anyone
+but the host's own users.
 
 Every change (`added`, `changed`, `cancelled`, `released`, `failed` with a
 `reason`) is told to the user's online resources by a headline from the
@@ -63,7 +65,12 @@ checked: a recipient blocked meanwhile makes the item `failed` with
 bare JID, a room's occupant, or its domain) with the id of a message
 released in the last ten minutes makes the item `failed` with the error's
 condition and text. A room takes a message from a bare JID only from a
-MUC/Sub subscriber, so clients offer it only there.
+MUC/Sub subscriber, so clients offer it only there, and a submit for one
+of this server's rooms is refused `not-allowed` unless the user is one
+(another server's room cannot be asked: its error at the release makes
+the item failed). Released, it is the room's message as any: in the
+room's archive, and a MucSub event to every subscriber, the user's own
+devices included.
 
 The silent marker (`urn:tacky:silent:0`) and everything else in the
 message go as submitted; OMEMO payloads are held as they are and never

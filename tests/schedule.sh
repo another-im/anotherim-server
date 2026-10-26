@@ -16,7 +16,10 @@
 # the server's error and stays listed; bob, logging in, gets the released
 # ones (and not the cancelled one) from ann's bare JID, catching up from
 # his archive. Then a message due
-# while the server is stopped goes out when it starts again. Exit status 0
+# while the server is stopped goes out when it starts again. In rooms: a
+# message to a room ann is a MUC/Sub subscriber of is released into it (its
+# archive, her device's MucSub event), one to a room she is not subscribed
+# to is refused not-allowed at once. Exit status 0
 # when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -123,6 +126,24 @@ check "bob gets the four from ann's bare JID" \
     [ "$(grep -c "^archived ann@$DOMAIN " <<<"$out")" = 4 ]
 check "the silent one silent" has "archived ann@$DOMAIN shh silent"
 check "and not the cancelled one" lacks "never"
+
+# Rooms: ann is a MUC/Sub subscriber of one room and not of another.
+out=$(client room localhost 5223 "ann@$DOMAIN" secret-ann "room@conference.$DOMAIN" ann 2>&1 || true)
+out+=$'\n'$(client room localhost 5223 "bob@$DOMAIN" secret-bob "other@conference.$DOMAIN" bob 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "ann subscribes to a room, bob makes another" [ "$(grep -c '^subscribed$' <<<"$out")" = 2 ]
+out=$(client schedule localhost 5223 "ann@$DOMAIN" secret-ann \
+    "roomsubmit:hello:room@conference.$DOMAIN:0:hello room" \
+    "roomsubmit:theirs:other@conference.$DOMAIN:3600:not my room" \
+    wait:3 \
+    "roommam:room@conference.$DOMAIN" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "a room ann is subscribed to takes her scheduled message" has "roomsubmit hello: result"
+check "one she is not subscribed to refuses it at once" has "roomsubmit theirs: error not-allowed"
+check "it is released into the room" has "changed released hello"
+check "her device sees it as the room's MucSub event" has "mucsub room@conference.$DOMAIN hello room"
+check "the room's archive keeps it" grep -q "^roommam: .*hello room" <<<"$out"
+check "nothing failed" lacks "changed failed hello"
 
 # Due while the server is down: sent when it is back.
 out=$(client schedule localhost 5223 "ann@$DOMAIN" secret-ann "submit:boot:bob@$DOMAIN:12:after the restart" 2>&1 || true)

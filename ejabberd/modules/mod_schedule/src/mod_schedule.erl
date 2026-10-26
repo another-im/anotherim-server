@@ -210,8 +210,9 @@ process_iq(#iq{lang = Lang} = IQ) ->
 submit(#iq{from = From, to = #jid{lserver = Host}, lang = Lang} = IQ, El) ->
     #jid{luser = LUser} = From,
     At = parse_at(fxml:get_tag_attr_s(<<"at">>, El), Lang),
-    #{peer := Peer, to_domain := Domain} = M = message(El, Lang),
+    #{peer := Peer, to_domain := Domain, type := Type} = M = message(El, Lang),
     pass_through(Host, Domain, Lang),
+    Type == <<"groupchat">> andalso room_ok(LUser, Host, jid:decode(Peer), Lang),
     Now = now_us(),
     check(Host, M, At, Now, Lang),
     count_ok(count(LUser, Host, Peer), max_per_chat, Host, Lang),
@@ -414,6 +415,44 @@ pass_through(Host, Domain, Lang) ->
 					    <<"This gateway schedules its own messages">>, Lang)});
 	false ->
 	    ok
+    end.
+
+%% A room of this server's MUC takes the release, a groupchat message from
+%% the user's bare JID, only from a MUC/Sub subscriber (mod_muc_room's
+%% is_subscriber), so a submit for one where the user is not is refused
+%% now rather than failing at its time. Another server's room cannot be
+%% asked: its error comes back at the release and the item fails.
+room_ok(LUser, Host, #jid{luser = Name, lserver = Service}, Lang) ->
+    Subscribers = case local_muc(Service) of
+		      false ->
+			  any;
+		      ServerHost ->
+			  case mod_muc:unhibernate_room(ServerHost, Service, Name) of
+			      {ok, Pid} ->
+				  case mod_muc_room:get_subscribers(Pid) of
+				      {ok, JIDs} -> [jid:tolower(jid:remove_resource(J)) || J <- JIDs];
+				      _ -> []
+				  end;
+			      _ ->
+				  []
+			  end
+		  end,
+    case Subscribers == any orelse lists:member({LUser, Host, <<>>}, Subscribers) of
+	true ->
+	    true;
+	false ->
+	    throw({error, xmpp:err_not_allowed(<<"Only a MUC/Sub subscriber of the room may schedule there">>, Lang)})
+    end.
+
+%% The vhost whose mod_muc serves Service, or false.
+local_muc(Service) ->
+    try ejabberd_router:host_of_route(Service) of
+	ServerHost ->
+	    gen_mod:is_loaded(ServerHost, mod_muc)
+		andalso lists:member(Service, gen_mod:get_module_opt_hosts(ServerHost, mod_muc))
+		andalso ServerHost
+    catch _:_ ->
+	    false
     end.
 
 %% The size and the horizon.
