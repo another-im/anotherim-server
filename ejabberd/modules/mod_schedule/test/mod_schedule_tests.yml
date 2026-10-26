@@ -1,0 +1,34 @@
+# The ejabberd mod_schedule_tests starts: one host, SQLite in the test's
+# own directory (@DIR@) for the schedule and the archive, carbons, blocking,
+# offline storage and mod_schedule with small limits and the Telegram
+# gateway's domain passed through.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+listen: []
+modules:
+  mod_roster: {}
+  mod_disco: {}
+  mod_carboncopy: {}
+  mod_privacy: {}
+  mod_blocking: {}
+  mod_offline: {}
+  mod_mam:
+    db_type: sql
+    default: always
+  mod_muc:
+    default_room_options:
+      persistent: true
+      allow_subscription: true
+  mod_schedule:
+    max_horizon: 86400
+    max_per_chat: 3
+    max_total: 5
+    max_bytes: 2048
+    pass_through:
+      - telegram.example.com

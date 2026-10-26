@@ -79,6 +79,31 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       FIELD: error <condition>`; `unlist` prints `unlist: result` or
       `unlist: error <condition>`; `info` prints `info: <category>/<type>
       <features>` from disco#info.
+
+  xmpp-client.py schedule HOST PORT JID PASSWORD STEP...
+      log in with presence and carbons, and talk to the domain's scheduler
+      (urn:tacky:schedule:0, mod_schedule), one line per STEP; items are
+      named by the test, NAME standing for the id the server gave:
+      `disco` prints `disco: <feature yes|no> <limit>=<value>...`;
+      `submit:NAME:TO:SECONDS:BODY[:silent]` (a chat message SECONDS from
+      now, negative for the past) prints `submit NAME: result` or `submit
+      NAME: error <conditions>` (the stanza's and the app's, sorted); `list` and `list:WITH`
+      print `list: <n>` and one `item NAME to=... status=... error=...
+      silent=... body=...` per item (the body only with WITH); `replace:
+      NAME:SECONDS[:BODY]`, `cancel:NAME` and `release:NAME` print `<step>
+      NAME: result` or the error; `wait:SECONDS` reads the stream that long
+      and prints, as they came since the last wait, `changed WHAT NAME
+      [REASON]` for each headline, `carbon TO BODY [silent]` for each sent
+      carbon and `message FROM BODY` for any other message with a body;
+      `mam:WITH` prints `mam: BODY|BODY...`, the archive's messages with
+      WITH. Other test runs see the same items under `?<id>`.
+
+  xmpp-client.py recv HOST PORT JID PASSWORD SECONDS
+      log in with presence and print `message FROM BODY [silent]` for each
+      message with a body that arrives within SECONDS, then catch up from
+      the archive as a client does (ejabberd sends a SASL2 session that has
+      MAM no offline messages) and print `archived FROM BODY [silent]` for
+      each message with a body there, then `done`.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -661,6 +686,192 @@ def proxy65(host, port, proxy, jid, password, target, target_password):
     t.close()
     s.close()
 
+NS_SCHEDULE = "urn:tacky:schedule:0"
+NS_SILENT = "urn:tacky:silent:0"
+NS_FORWARD = "urn:xmpp:forward:0"
+NS_CARBONS = "urn:xmpp:carbons:2"
+NS_MAM = "urn:xmpp:mam:2"
+
+
+def iso(seconds):
+    """XEP-0082 UTC, SECONDS from now."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + float(seconds)))
+
+
+def error_line(iq):
+    """`result`, or `error <condition> [<app condition>]`."""
+    if iq.get("type") == "result":
+        return "result"
+    err = next(c for c in iq if c.tag.endswith("}error"))
+    names = sorted(c.tag.split("}")[1] for c in err if not c.tag.endswith("}text"))
+    return "error " + " ".join(names)
+
+
+class Session:
+    """A logged-in stream that keeps what arrives while waiting for an iq."""
+
+    def __init__(self, host, port, jid, password):
+        self.s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+        self.jid, self.domain = jid, jid.split("@", 1)[1]
+        self.events, self.n = [], 0
+
+    def ask(self, payload, type_="get", to=None):
+        self.n += 1
+        id_ = "s%d" % self.n
+        self.s.write("<iq type='%s' id='%s' to=%s>%s</iq>" % (type_, id_, quoteattr(to or self.domain), payload))
+        while True:
+            el = self.s.read()
+            if el is None:
+                raise RuntimeError("no answer to %s" % id_)
+            if el.tag == q(NS_CLIENT, "iq") and el.get("id") == id_:
+                return el
+            self.events.append(el)
+
+    def drain(self, seconds):
+        deadline = time.time() + float(seconds)
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                return
+            el = self.s.read(left)
+            if el is not None:
+                self.events.append(el)
+
+
+def message_line(m):
+    body = m.find(q(NS_CLIENT, "body"))
+    silent = " silent" if m.find(q(NS_SILENT, "silent")) is not None else ""
+    return (body.text if body is not None else "") + silent
+
+
+def schedule(host, port, jid, password, *steps):
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    c.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", jid.split("/")[0])
+    names, ids = {}, {}     # name -> id, id -> name
+
+    def name(id_):
+        return ids.get(id_, "?" + id_)
+
+    def item_line(it, with_body):
+        fwd = it.find(q(NS_FORWARD, "forwarded"))
+        body = ""
+        if with_body and fwd is not None:
+            m = fwd.find(q(NS_CLIENT, "message"))
+            b = m.find(q(NS_CLIENT, "body")) if m is not None else None
+            body = " body=%s from=%s" % (b.text if b is not None else "", m.get("from") if m is not None else "")
+        return "item %s to=%s status=%s error=%s silent=%s%s" % (
+            name(it.get("id")), it.get("to"), it.get("status", "scheduled"), it.get("error", "-"),
+            it.get("silent", "false"), body)
+
+    for step in steps:
+        kind, _, rest = step.partition(":")
+        if kind == "disco":
+            info = c.ask("<query xmlns='http://jabber.org/protocol/disco#info'/>")
+            features = [f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature")]
+            limits = []
+            for x in info.iter("{jabber:x:data}x"):
+                fields = {f.get("var"): [v.text for v in f.iter("{jabber:x:data}value")]
+                          for f in x.iter("{jabber:x:data}field")}
+                if fields.get("FORM_TYPE") == [NS_SCHEDULE]:
+                    limits = ["%s=%s" % (k, v[0]) for k, v in fields.items() if k != "FORM_TYPE"]
+            print("disco: %s %s" % ("yes" if NS_SCHEDULE in features else "no", " ".join(limits)), flush=True)
+        elif kind == "submit":
+            parts = rest.split(":")
+            nm, to, secs = parts[:3]
+            flags = ["silent"] if len(parts) > 4 and parts[-1] == "silent" else []
+            body = ":".join(parts[3:len(parts) - len(flags)])
+            mid = str(uuid.uuid4())
+            msg = ("<message xmlns='jabber:client' to=%s type='chat' id=%s><origin-id xmlns='urn:xmpp:sid:0' id=%s/>"
+                   "<body>%s</body>%s<store xmlns='urn:xmpp:hints'/></message>"
+                   % (quoteattr(to), quoteattr(mid), quoteattr(mid), escape(body),
+                      "<silent xmlns='%s'/>" % NS_SILENT if flags == ["silent"] else ""))
+            r = c.ask("<schedule xmlns='%s' at='%s'><forwarded xmlns='%s'>%s</forwarded></schedule>"
+                      % (NS_SCHEDULE, iso(secs), NS_FORWARD, msg), "set")
+            sch = r.find(q(NS_SCHEDULE, "scheduled"))
+            if sch is not None:
+                names[nm], ids[sch.get("id")] = sch.get("id"), nm
+            print("submit %s: %s" % (nm, error_line(r)), flush=True)
+        elif kind == "list":
+            r = c.ask("<list xmlns='%s'%s/>" % (NS_SCHEDULE, " with=%s" % quoteattr(rest) if rest else ""))
+            items = list(r.iter(q(NS_SCHEDULE, "item")))
+            print("list: %d" % len(items), flush=True)
+            for it in items:
+                print(item_line(it, bool(rest)), flush=True)
+        elif kind in ("replace", "cancel", "release"):
+            nm, _, more = rest.partition(":")
+            attrs = " id=%s" % quoteattr(names.get(nm, nm))
+            inner = ""
+            if kind == "replace":
+                secs, _, body = more.partition(":")
+                attrs += " at='%s'" % iso(secs)
+                if body:
+                    lst = c.ask("<list xmlns='%s'/>" % NS_SCHEDULE)
+                    it = next(i for i in lst.iter(q(NS_SCHEDULE, "item")) if i.get("id") == names[nm])
+                    full = c.ask("<list xmlns='%s' with=%s/>" % (NS_SCHEDULE, quoteattr(it.get("to"))))
+                    old = next(i for i in full.iter(q(NS_SCHEDULE, "item")) if i.get("id") == names[nm])
+                    m = old.find(q(NS_FORWARD, "forwarded")).find(q(NS_CLIENT, "message"))
+                    m.find(q(NS_CLIENT, "body")).text = body
+                    inner = "<forwarded xmlns='%s'>%s</forwarded>" % (NS_FORWARD, ET.tostring(m).decode())
+            r = c.ask("<%s xmlns='%s'%s>%s</%s>" % (kind, NS_SCHEDULE, attrs, inner, kind), "set")
+            print("%s %s: %s" % (kind, nm, error_line(r)), flush=True)
+        elif kind == "wait":
+            c.drain(rest)
+            for el in c.events:
+                if el.tag != q(NS_CLIENT, "message"):
+                    continue
+                ch = el.find(q(NS_SCHEDULE, "changed"))
+                sent = el.find(q(NS_CARBONS, "sent"))
+                if ch is not None:
+                    print("changed %s %s%s" % (ch.get("what"), name(ch.get("id")),
+                                               " " + ch.get("reason") if ch.get("reason") else ""), flush=True)
+                elif sent is not None:
+                    m = sent.find(q(NS_FORWARD, "forwarded")).find(q(NS_CLIENT, "message"))
+                    print("carbon %s %s from=%s" % (m.get("to"), message_line(m), m.get("from")), flush=True)
+                elif el.find(q(NS_CLIENT, "body")) is not None:
+                    print("message %s %s" % (el.get("from"), message_line(el)), flush=True)
+            c.events.clear()
+        elif kind == "mam":
+            c.n += 1
+            qid = "mam%d" % c.n
+            r = c.ask("<query xmlns='%s' queryid='%s'><x xmlns='jabber:x:data' type='submit'>"
+                      "<field var='FORM_TYPE' type='hidden'><value>%s</value></field>"
+                      "<field var='with'><value>%s</value></field></x></query>"
+                      % (NS_MAM, qid, NS_MAM, escape(rest)), "set", jid.split("/")[0])
+            bodies, keep = [], []
+            for el in c.events:
+                res = el.find(q(NS_MAM, "result"))
+                if res is not None and res.get("queryid") == qid:
+                    m = res.find(q(NS_FORWARD, "forwarded")).find(q(NS_CLIENT, "message"))
+                    bodies.append(message_line(m))
+                else:
+                    keep.append(el)
+            c.events = keep
+            print("mam: %s" % ("|".join(bodies) if outcome(r) == "result" else outcome(r)), flush=True)
+        else:
+            raise RuntimeError("unknown step %s" % step)
+    c.s.close()
+
+
+def recv(host, port, jid, password, seconds):
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    c.drain(seconds)
+    for el in c.events:
+        if el.tag == q(NS_CLIENT, "message") and el.find(q(NS_CLIENT, "body")) is not None:
+            print("message %s %s" % (el.get("from"), message_line(el)), flush=True)
+    c.events.clear()
+    r = c.ask("<query xmlns='%s' queryid='catchup'/>" % NS_MAM, "set", jid.split("/")[0])
+    for el in c.events:
+        res = el.find(q(NS_MAM, "result"))
+        if res is not None and res.get("queryid") == "catchup":
+            m = res.find(q(NS_FORWARD, "forwarded")).find(q(NS_CLIENT, "message"))
+            if m.find(q(NS_CLIENT, "body")) is not None:
+                print("archived %s %s" % (m.get("from"), message_line(m)), flush=True)
+    print("done" if outcome(r) == "result" else "mam: " + outcome(r), flush=True)
+    c.s.close()
+
+
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
@@ -686,5 +897,9 @@ if __name__ == "__main__":
         appserver(args[0], int(args[1]), *args[2:])
     elif cmd == "push" and len(args) >= 8:
         push(args[0], int(args[1]), *args[2:])
+    elif cmd == "schedule" and len(args) >= 5:
+        schedule(args[0], int(args[1]), *args[2:])
+    elif cmd == "recv" and len(args) == 5:
+        recv(args[0], int(args[1]), *args[2:])
     else:
         sys.exit(__doc__)

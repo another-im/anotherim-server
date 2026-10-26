@@ -1,0 +1,92 @@
+# mod_schedule
+
+A message sent later: the user's own server holds it and sends it as the
+user at the time they chose. The protocol is `urn:tacky:schedule:0`
+(libtacky's `docs/protocol/schedule-0.md`); this module is its server
+scheduler. Telegram contacts are scheduled by the Telegram gateway in
+Telegram itself, never here.
+
+```yaml
+sql_type: sqlite                # or pgsql: the table lives in SQL
+modules:
+  mod_schedule:
+    max_horizon: 31536000       # seconds ahead (a year)
+    max_per_chat: 100
+    max_total: 500
+    max_bytes: 262144           # the submitted <message/>, serialised
+    pass_through:
+      - "telegram.@DOMAIN@"     # gateways that schedule themselves
+```
+
+## What a client does
+
+All `<iq/>`s go from the user's full JID to the domain, which lists
+`urn:tacky:schedule:0` in its disco#info with the four limits as an
+XEP-0128 form.
+
+- `<schedule at='…'><forwarded><message/></forwarded></schedule>` (set):
+  the message as it is to go, with `to`, a `type` of `chat`, `normal` or
+  `groupchat` (a room's bare JID), an XEP-0359 `<origin-id/>` and a body,
+  an OMEMO or OpenPGP payload, or an attachment (XEP-0066, XEP-0447).
+  Answered `<scheduled id='S' at='…'/>`. An `at` less than 10 seconds
+  ahead, or past, is sent at once.
+- `<list with='bare-jid'?/>` (get): the user's items in `at` order, each
+  `<item id to type at origin-id silent? status='failed'? error? text?>`,
+  with its `<forwarded/>` message only when `with` names the chat.
+- `<replace id at?><forwarded/>?</replace>`, `<cancel id/>`, `<release
+  id/>` (set): change the time or the message (same `to` and `type`),
+  delete, send now. A failed item is back to scheduled when replaced, and
+  sent again when released.
+
+Errors: `bad-request` (a malformed request or message), `not-acceptable`
+with `<too-far/>`, `resource-constraint` with `<too-many/>`,
+`policy-violation` with `<too-large/>` (each in the namespace),
+`item-not-found` (not the user's, or released already), `redirect` to
+`xmpp:<gateway>` for a recipient at a `pass_through` domain, `forbidden`
+for anyone but the host's own users.
+
+Every change (`added`, `changed`, `cancelled`, `released`, `failed` with a
+`reason`) is told to the user's online resources by a headline from the
+domain: `<changed xmlns='urn:tacky:schedule:0' with='chat' id='S'
+what='…'/>`.
+
+## The release
+
+The stored `<message/>` goes with `from` the user's bare JID (whatever the
+client put there is dropped), no `<delay/>`, through the same
+`user_send_packet` hooks a client's own send runs: `mod_mam` archives it
+with a stanza-id, `mod_carboncopy` sends every resource of the user a
+sent carbon, `mod_apush` sees it marked `tacky_scheduled` and does not
+take it for the user being busy. First the user's privacy lists are
+checked: a recipient blocked meanwhile makes the item `failed` with
+`blocked`. An error returned to the user's bare JID from the chat (its
+bare JID, a room's occupant, or its domain) with the id of a message
+released in the last ten minutes makes the item `failed` with the error's
+condition and text. A room takes a message from a bare JID only from a
+MUC/Sub subscriber, so clients offer it only there.
+
+The silent marker (`urn:tacky:silent:0`) and everything else in the
+message go as submitted; OMEMO payloads are held as they are and never
+re-encrypted.
+
+## Storage and the timer
+
+One SQL table, `schedule`, which the module makes when it is missing
+(SQLite and PostgreSQL; with `sql_schema_multihost`, ejabberd's own schema
+update makes nothing for a module while the users are not in SQL, so the
+module does not use it). Items survive restarts. One process per vhost
+keeps a timer for the earliest item (at most ten minutes ahead), set
+again at every submit and change, and releases what is due in `at` order,
+when it starts too: what fell due while the server was down goes late, at
+once. Released items are kept ten minutes for their errors, then
+forgotten. An account removed takes its items with it.
+
+Not for a cluster: each node's process would release the vhost's items
+(the claim in SQL keeps each to one send, but the timers are per node).
+
+## Tests
+
+`test/mod_schedule_tests.erl` on an ejabberd started in the test node with
+SQLite, carbons, MAM, blocking and offline storage; the image build runs
+it and fails below 99 % of the module's lines. `make test-schedule` runs
+the image with real clients (`tests/schedule.sh`).

@@ -28,6 +28,7 @@ anotherim-server/
       mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
       mod_s3_upload/       file upload into an S3 bucket
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
+      mod_schedule/        a message held and sent later as the user (urn:tacky:schedule:0)
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -39,6 +40,7 @@ anotherim-server/
 | **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`urn:tacky:silent:0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
+| **scheduled messages** | `mod_schedule` (`urn:tacky:schedule:0`): a user's message held in SQL and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
@@ -442,6 +444,7 @@ make test           # the modules' tests, in the image build
 make test-login     # live: tokens, the password rule, the configuration
 make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
+make test-schedule  # live: scheduled messages, a restart in between
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -456,6 +459,13 @@ make test-push      # live: a push end to end on the compose deployment
     gateway's create on `pubsub.<domain>`, then the module letting it, a
     slot request to `upload.<domain>` and a disco of the domain through
     unchanged while a wrapped privileged iq is still mod_privilege's.
+  - `mod_schedule_tests`, on SQLite with carbons, MAM, blocking and offline
+    storage: disco, every request and refusal, the release (bare JID,
+    carbons to every resource, the archive, the silent marker kept), errors
+    coming back making an item failed (and others' not), a blocked
+    recipient, an item due while the module was stopped, the timer set
+    again by a submit, many due at once in order, a stored stanza that
+    cannot be read, an account removed.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password
@@ -523,6 +533,24 @@ make test-push      # live: a push end to end on the compose deployment
     `mod_push` makes the push, the publish-options as sent and nothing of
     `mod_apush`'s, while ann's apush registration gets the message alone,
     sealed as before.
+
+- **`make test-schedule`** runs the image as `make env` writes it, ann and
+  bob registered, bob offline. It checks:
+  - the domain advertises `urn:tacky:schedule:0` with its limits;
+  - ann schedules six messages, five to bob; one for
+    `telegram.<domain>` is redirected to the gateway (the configuration's
+    `@DOMAIN@` reached `pass_through`), one past a year is `too-far`;
+  - bob's chat lists the five in time order as from ann's bare JID, the
+    silent one silent; a change of time and text, a cancel and a send now
+    are answered, and every change reaches her as a `<changed/>` headline;
+  - each release reaches her as a sent carbon from her bare JID (the
+    silent one with its marker, the edited one with the new text) and her
+    archive keeps the four; one to an account that does not exist comes
+    back `failed` with `service-unavailable` and stays listed;
+  - bob, catching up from his archive, has the four from ann's bare JID
+    and not the cancelled one;
+  - a message due while the server is stopped goes when it starts again,
+    into both archives.
 
 `tests/xmpp-client.py` is the live tests' client, written with Python's
 standard library only.
