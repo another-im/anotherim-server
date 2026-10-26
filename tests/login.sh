@@ -105,7 +105,7 @@ secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 out=$(client component 127.0.0.1 5347 "telegram.$DOMAIN" "$secret" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "telegram.$DOMAIN gets the gateway's privileges" \
-    [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq urn:xmpp:blocking: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
+    [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege iq urn:xmpp:blocking: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
 out=$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "another component gets none" has "privilege: none"

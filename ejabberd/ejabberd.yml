@@ -410,7 +410,9 @@ modules:
   ## contacts into the user's roster, sends their presence, and mirrors as
   ## carbons what the user wrote from Telegram's own apps. Its iq grant on
   ## XEP-0191 (urn:xmpp:blocking) keeps the user's server blocklist and
-  ## their Telegram blocklist the same, both ways (tackygram 0.3.8). Nothing
+  ## their Telegram blocklist the same, both ways (tackygram 0.3.8); its iq
+  ## grant on pubsub lets it write, on the user's behalf, the user's
+  ## Telegram groups into their PEP as XEP-0402 bookmarks (tackygram 0.4). Nothing
   ## is granted while no component of that name is connected.
   mod_privilege:
     roster:
@@ -421,6 +423,8 @@ modules:
       roster: telegram_gateway
     iq:
       urn:xmpp:blocking:
+        both: telegram_gateway
+      http://jabber.org/protocol/pubsub:
         both: telegram_gateway
   ## XEP-0065 SOCKS5 bytestreams on proxy.<domain>: the relay a Jingle file
   ## transfer's SOCKS5 transport (XEP-0260) falls back on when the peers

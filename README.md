@@ -213,10 +213,13 @@ kept from the first time. The gateway runs in ejabberd's network namespace
 as the component `telegram.<domain>`, and users of the domain link their
 Telegram account through its ad-hoc commands (by QR code or phone number).
 ejabberd gives that name, and no other, the XEP-0356 privileges it needs:
-the linked contacts go into the user's roster with their presence, and what
-the user writes from Telegram's own apps comes back as carbons, and the
-user's XEP-0191 blocklist on the server and their Telegram blocklist are
-kept the same both ways (an iq privilege on `urn:xmpp:blocking`). The same
+the linked contacts go into the user's roster with their presence, what
+the user writes from Telegram's own apps comes back as carbons, the user's
+XEP-0191 blocklist on the server and their Telegram blocklist are kept the
+same both ways (an iq privilege on `urn:xmpp:blocking`), and through pubsub
+iqs on the user's behalf (an iq privilege on
+`http://jabber.org/protocol/pubsub`) the user's Telegram groups appear as
+bookmarks (XEP-0402) in their PEP. The same
 name, and no other component, may ask `upload.<domain>` for a slot: the
 stickers users get from Telegram go there (see "Uploads"). ejabberd's
 mod_privilege drops every iq a component sends to a bare JID that is not
@@ -501,7 +504,7 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     what she sends through it;
   - the component `telegram.<domain>` gets the gateway's privileges
     (roster both, message outgoing, presence roster, iq both on
-    `urn:xmpp:blocking`), and another
+    `urn:xmpp:blocking` and `http://jabber.org/protocol/pubsub`), and another
     component name gets none;
   - when the directory's image is there (`make directory-image`), the
     directory beside the server with the env `make env DIRECTORY=1`
