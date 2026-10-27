@@ -98,7 +98,7 @@ and add mod_apush:
     include_body: false
     include_sender: false
   mod_push_keepalive:
-    resume_timeout: 72h
+    resume_timeout: 24h
     wake_on_timeout: true
   mod_apush:
     grace_period: 120      # seconds; 0 turns it off
