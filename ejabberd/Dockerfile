@@ -16,6 +16,10 @@
 #   mod_schedule          a message held and sent later as the user
 #                         (urn:tacky:schedule:0), in Mnesia (or SQL), once
 #                         over a cluster (ejabberd/modules/mod_schedule)
+#   mod_client_access     XEP-0494 Client Access Management for the user's
+#                         own account: sessions (live, hibernated), FAST
+#                         tokens and push registrations listed and revoked
+#                         (ejabberd/modules/mod_client_access)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -85,9 +89,10 @@ COPY ejabberd/modules/mod_apush /build/mod_apush
 COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/modules/mod_schedule /build/mod_schedule
+COPY ejabberd/modules/mod_client_access /build/mod_client_access
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq and mod_schedule eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule and mod_client_access eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 
 # ---- the image
 FROM base
@@ -105,6 +110,7 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_mnesia.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_sql.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

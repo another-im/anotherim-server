@@ -1,0 +1,22 @@
+# The ejabberd mod_client_access_tests starts: example.com with FAST
+# tokens, push and mod_client_access remembering addresses; forget.example
+# with neither FAST nor push, remembering nothing (keep_for 0).
+hosts:
+  - example.com
+  - forget.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+listen: []
+modules:
+  mod_disco: {}
+  mod_auth_fast: {}
+  mod_push: {}
+  mod_client_access:
+    store_ip: true
+host_config:
+  forget.example:
+    modules:
+      mod_disco: {}
+      mod_client_access:
+        keep_for: 0

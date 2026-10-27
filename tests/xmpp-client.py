@@ -117,6 +117,24 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the archive as a client does (ejabberd sends a SASL2 session that has
       MAM no offline messages) and print `archived FROM BODY [silent]` for
       each message with a body there, then `done`.
+
+  xmpp-client.py cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
+      XEP-0494 client access management (urn:xmpp:cam:0, mod_client_access)
+      as JID's clients see it, each a SASL2 user agent naming its device:
+      `phone` signs in asking for a FAST token with XEP-0198 resumption and
+      loses its connection (hibernated), `tablet` signs in for a token and
+      closes its stream, `desk` stays connected, `laptop` stays connected
+      with push enabled and asks. Prints `disco: yes|no` (the account's
+      disco#info lists the namespace), then for each list `list: <n>` and
+      one `client DEVICE type=… connected=… auth=a,b permission=… state=…
+      ip=yes|no push=<n> resource=yes|no` per client (DEVICE `-` for none);
+      `revoke DEVICE: result|error <condition>` per revoke (phone, tablet,
+      desk, an unknown id), `phone token: accepted|refused …`, `phone
+      resume: resumed|failed|none` (a password login asking to resume the
+      hibernated session), `tablet token: …`, `desk: stream error
+      <condition>|open`, `other list: <outcome>` and `other revoke:
+      <outcome>` (OTHERJID asking for JID's), and last `laptop token: …`
+      (the asking client's own token still good).
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -228,17 +246,20 @@ class Refused(Exception):
     pass
 
 
-def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent):
-    """One SASL2 authentication with Bind 2 inline; returns (stream,
-    <success/>), or raises Refused with the <failure/>'s condition."""
+def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, device=None, bind_extra=""):
+    """One SASL2 authentication with Bind 2 inline (BIND_EXTRA inside its
+    <bind/>, e.g. an XEP-0198 <enable/>); DEVICE names the user agent's
+    device. Returns (stream, <success/>), or raises Refused with the
+    <failure/>'s condition."""
     domain = jid.split("@", 1)[1]
     # ejabberd offers SASL2 to a stream that says whose it is
     s = Stream(host, port, domain, jid)
     s.expect("{http://etherx.jabber.org/streams}features")
     s.write("<authenticate xmlns='%s' mechanism='%s'><initial-response>%s</initial-response>"
-            "<user-agent id='%s'><software>xmpp-client.py</software></user-agent>%s"
-            "<bind xmlns='%s'><tag>test</tag></bind></authenticate>"
-            % (NS_SASL2, mechanism, b64(initial), user_agent, inline, NS_BIND2))
+            "<user-agent id='%s'><software>xmpp-client.py</software>%s</user-agent>%s"
+            "<bind xmlns='%s'><tag>test</tag>%s</bind></authenticate>"
+            % (NS_SASL2, mechanism, b64(initial), user_agent,
+               "<device>%s</device>" % escape(device) if device else "", inline, NS_BIND2, bind_extra))
     while True:
         el = s.read()
         if el is None:
@@ -253,18 +274,18 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent):
             raise Refused(" ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text")) or ET.tostring(el).decode())
 
 
-def sasl2_password(host, port, jid, password, user_agent, want_token=False):
+def sasl2_password(host, port, jid, password, user_agent, want_token=False, device=None, inline="", bind_extra=""):
     scram = Scram(jid.split("@", 1)[0], password)
-    inline = "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>" % NS_FAST if want_token else ""
-    return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent)
+    inline += "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>" % NS_FAST if want_token else ""
+    return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent, device, bind_extra)
 
 
-def sasl2_token(host, port, jid, token, user_agent):
+def sasl2_token(host, port, jid, token, user_agent, device=None):
     """HT-SHA-256-NONE: the user, NUL, HMAC-SHA-256 of "Initiator" keyed with
     the token."""
     user = jid.split("@", 1)[0]
     initial = user.encode() + b"\0" + hmac.new(token.encode(), b"Initiator", hashlib.sha256).digest()
-    return sasl2(host, port, jid, "HT-SHA-256-NONE", initial, None, "<fast xmlns='%s'/>" % NS_FAST, user_agent)
+    return sasl2(host, port, jid, "HT-SHA-256-NONE", initial, None, "<fast xmlns='%s'/>" % NS_FAST, user_agent, device)
 
 
 def ask(s, payload, id_, type_="get", to=""):
@@ -941,6 +962,123 @@ def recv(host, port, jid, password, seconds):
     c.s.close()
 
 
+NS_CAM = "urn:xmpp:cam:0"
+NS_CAM_TACKY = "urn:tacky:client-access:0"
+NS_SM = "urn:xmpp:sm:3"
+
+
+def cam(host, port, jid, password, other, other_password):
+    bare = jid
+    agents = {d: str(uuid.uuid4()) for d in ("phone", "tablet", "desk", "laptop")}
+    tokens = {}
+
+    def login(device, **kw):
+        s, ok = sasl2_password(host, port, jid, password, agents[device], device=device, **kw)
+        t = ok.find(q(NS_FAST, "token"))
+        if t is not None:
+            tokens[device] = t.get("token")
+        return s, ok
+
+    def token_login(device):
+        try:
+            s, _ = sasl2_token(host, port, jid, tokens[device], agents[device], device=device)
+            s.close()
+            return "accepted"
+        except Refused as e:
+            return "refused %s" % e
+
+    phone, ok = login("phone", want_token=True, bind_extra="<enable xmlns='%s' resume='true'/>" % NS_SM)
+    enabled = ok.find(".//" + q(NS_SM, "enabled"))
+    previd = enabled.get("id") if enabled is not None else ""
+    # the connection lost, no </stream>: the session waits for resumption
+    phone.sock.shutdown(socket.SHUT_RDWR)
+    phone.sock.close()
+    tablet, _ = login("tablet", want_token=True)
+    tablet.close()
+    desk, _ = login("desk")
+    desk.write("<presence/>")
+    laptop, _ = login("laptop", want_token=True)
+    laptop.write("<presence/>")
+    push = ask(laptop, "<enable xmlns='urn:xmpp:push:0' jid='push.%s' node='laptop-node'/>" % jid.split("@")[1],
+               "push", "set")
+    if outcome(push) != "result":
+        raise RuntimeError("push enable: %s" % outcome(push))
+    time.sleep(2)
+
+    info = ask(laptop, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "disco", to=bare)
+    feats = [f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature")]
+    print("disco: %s" % ("yes" if NS_CAM in feats else "no"), flush=True)
+
+    n = [0]
+
+    def listing():
+        n[0] += 1
+        r = ask(laptop, "<list xmlns='%s'/>" % NS_CAM, "l%d" % n[0])
+        if r.get("type") != "result":
+            print("list: %s" % outcome(r), flush=True)
+            return {}
+        clients = list(r.iter(q(NS_CAM, "client")))
+        print("list: %d" % len(clients), flush=True)
+        ids = {}
+        for c in clients:
+            device = c.findtext("%s/%s" % (q(NS_CAM, "user-agent"), q(NS_CAM, "device"))) or "-"
+            sessions = c.findall(q(NS_CAM_TACKY, "session"))
+            auth = [a.tag.split("}")[1] for a in c.find(q(NS_CAM, "auth"))]
+            print("client %s type=%s connected=%s auth=%s permission=%s state=%s ip=%s push=%d resource=%s"
+                  % (device, c.get("type"), c.get("connected"), ",".join(auth) or "-",
+                     c.find(q(NS_CAM, "permission")).get("status"),
+                     ",".join(x.get("state") for x in sessions) or "-",
+                     "yes" if any(x.get("ip") for x in sessions) else "no",
+                     len(c.findall(q(NS_CAM_TACKY, "push"))),
+                     "yes" if any(x.get("resource") for x in sessions) else "no"), flush=True)
+            ids.setdefault(device, c.get("id"))
+        return ids
+
+    def revoke(name, id_):
+        n[0] += 1
+        r = ask(laptop, "<revoke xmlns='%s' id=%s/>" % (NS_CAM, quoteattr(id_)), "r%d" % n[0], "set")
+        print("revoke %s: %s" % (name, outcome(r)), flush=True)
+
+    ids = listing()
+    revoke("phone", ids.get("phone", "none"))
+    time.sleep(1)
+    print("phone token: %s" % token_login("phone"), flush=True)
+    try:
+        s, ok = sasl2_password(host, port, jid, password, agents["phone"], device="phone",
+                               inline="<resume xmlns='%s' previd=%s h='0'/>" % (NS_SM, quoteattr(previd)))
+        state = ("resumed" if ok.find(".//" + q(NS_SM, "resumed")) is not None else
+                 "failed" if ok.find(".//" + q(NS_SM, "failed")) is not None else "none")
+        s.close()
+    except Refused as e:
+        state = "refused %s" % e
+    print("phone resume: %s" % state, flush=True)
+    revoke("tablet", ids.get("tablet", "none"))
+    print("tablet token: %s" % token_login("tablet"), flush=True)
+    revoke("desk", ids.get("desk", "none"))
+    end = "open"
+    try:
+        while True:
+            el = desk.read(5)
+            if el is None:
+                break
+            if el.tag == "{http://etherx.jabber.org/streams}error":
+                end = "stream error " + " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+                break
+    except EOFError:
+        end = "closed"
+    print("desk: %s" % end, flush=True)
+    revoke("unknown", "cnothing")
+    time.sleep(1)
+    listing()
+
+    o, _ = sasl2_password(host, port, other, other_password, str(uuid.uuid4()))
+    print("other list: %s" % outcome(ask(o, "<list xmlns='%s'/>" % NS_CAM, "o1", to=bare)), flush=True)
+    print("other revoke: %s" % outcome(ask(o, "<revoke xmlns='%s' id=%s/>" % (NS_CAM, quoteattr(ids.get("laptop", "x"))),
+                                         "o2", "set", to=bare)), flush=True)
+    o.close()
+    laptop.close()
+    print("laptop token: %s" % token_login("laptop"), flush=True)
+
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
@@ -972,6 +1110,8 @@ if __name__ == "__main__":
         push(args[0], int(args[1]), *args[2:])
     elif cmd == "schedule" and len(args) >= 5:
         schedule(args[0], int(args[1]), *args[2:])
+    elif cmd == "cam" and len(args) == 6:
+        cam(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
     else:

@@ -340,6 +340,14 @@ modules:
   ## devices directly and again as a <sent/> carbon, and the clients fold
   ## the two (libtacky's test_omemo_client.tcl, under OMEMO too).
   mod_carboncopy: {}
+  ## XEP-0494 client access management (ejabberd/modules/mod_client_access):
+  ## a user lists what has access to their own account -- live and
+  ## hibernated sessions, clients holding a FAST token, push registrations
+  ## -- and revokes one: its tokens and push registrations deleted, its
+  ## sessions ended, so only the password lets it back in. A client is
+  ## remembered for 30 days after it was last seen (keep_for); the address
+  ## of one not connected is not kept (store_ip).
+  mod_client_access: {}
   mod_client_state: {}
   ## mod_privilege (below) drops every iq a component sends to a bare JID
   ## that is not this host, wrapped or not (processone/ejabberd#4472):

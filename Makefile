@@ -10,10 +10,11 @@
 #   make directory-image | directory-publish    the people directory's image, libtacky's
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-acme | test-push | test-schedule    live tests of the image (tests/)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq and mod_schedule as three .debs for ProcessOne's ejabberd 26.09-1
+#   make test-login | test-acme | test-push | test-schedule | test-client-access
+#                                      live tests of the image (tests/)
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule and mod_client_access as four .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
-#   make test-module-deb               live: the three .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
+#   make test-module-deb               live: the four .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #                                      state/<domain>/, by env.sh, which lists every setting
@@ -34,7 +35,7 @@
 # credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test test-login test-acme test-push test-schedule test-cluster env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test test-login test-acme test-push test-schedule test-cluster test-client-access env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -103,6 +104,10 @@ test-push: image
 # Scheduled messages end to end: mod_schedule with real clients, a restart in between.
 test-schedule: image
 	ENGINE=$(ENGINE) tests/schedule.sh $(IMAGE)
+
+# XEP-0494 client access management end to end: mod_client_access with real clients.
+test-client-access: image
+	ENGINE=$(ENGINE) tests/client-access.sh $(IMAGE)
 
 # Two nodes of the image as one ejabberd cluster: mod_schedule sends each item once.
 test-cluster: image

@@ -29,6 +29,7 @@ anotherim-server/
       mod_s3_upload/       file upload into an S3 bucket
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
       mod_schedule/        a message held and sent later as the user (urn:tacky:schedule:0)
+      mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -41,6 +42,7 @@ anotherim-server/
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`urn:tacky:silent:0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **scheduled messages** | `mod_schedule` (`urn:tacky:schedule:0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
+| **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
@@ -447,6 +449,7 @@ make test-push      # live: a push end to end on the compose deployment
 make test-schedule  # live: scheduled messages, a restart in between
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-cluster   # live: mod_schedule on two nodes joined as one cluster
+make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -472,6 +475,14 @@ make test-cluster   # live: mod_schedule on two nodes joined as one cluster
     recipient, an item due while the module was stopped, the timer set
     again by a submit, many due at once in order, a stored stanza that
     cannot be read, an account removed.
+  - `mod_client_access_tests` plays c2s processes against ejabberd_sm,
+    mod_auth_fast's and mod_push's stores: a SASL2 client online,
+    hibernated and resumed (one client throughout), FAST tokens of a known
+    agent and of one never seen, push registrations of a client and a
+    stray one, the revoke of a hibernated, a live and the asking session
+    (answered first) with their tokens and registrations, strays revoked,
+    the refusals, the owner only, what is remembered and for how long, a
+    host remembering nothing, the caps node.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password
@@ -562,16 +573,33 @@ make test-cluster   # live: mod_schedule on two nodes joined as one cluster
     one to a room she is not subscribed to is refused `not-allowed` at
     once.
 
-- **`make test-module-deb`** builds the three module packages (`make
-  module-deb`: ejabberd-mod-apush, ejabberd-mod-component-iq and
-  ejabberd-mod-schedule, for a server on ProcessOne's own ejabberd 26.09-1
+- **`make test-module-deb`** builds the four module packages (`make
+  module-deb`: ejabberd-mod-apush, ejabberd-mod-component-iq,
+  ejabberd-mod-schedule and ejabberd-mod-client-access, for a server on ProcessOne's own ejabberd 26.09-1
   .deb) and installs them beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
   configuration (no database to set up). It checks each installs and
   depends on exactly 26.09-1, ejabberd starts and each module is loaded,
   and mod_schedule works there on Mnesia (the feature, a message
   released, the carbon, bob's archive, the Telegram redirect through
-  `@HOST@`).
+  `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as
+  its README says): the hibernated phone with its token listed, revoked
+  (no token, no resumption), a live session's stream ended, bob refused.
+- **`make test-client-access`** runs the image as `make env` writes it,
+  ann's devices each a SASL2 user agent naming its device. It checks:
+  - her account's disco#info lists `urn:xmpp:cam:0` to her;
+  - her laptop lists four clients: the phone hibernated (its connection
+    lost under XEP-0198) and still connected, with a FAST token; the
+    tablet not connected, with a token; the desk and the laptop online,
+    the laptop with its push registration; live sessions with address
+    and resource;
+  - revoking the phone ends its token (refused) and its hibernation (a
+    password login asking to resume it is told `failed`); revoking the
+    tablet its token; revoking the desk ends its stream with a
+    `policy-violation` stream error; an unknown id is `item-not-found`;
+  - the list after holds the laptop and the phone's new password login;
+  - bob may neither list nor revoke her clients; the laptop's own token
+    still works.
 - **`make test-cluster`** runs two containers of the image as the nodes
   `ejabberd@node-a` and `ejabberd@node-b` on one network, B joined to A
   with `ejabberdctl join_cluster`. It checks the schedule table has a disc
