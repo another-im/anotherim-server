@@ -1,0 +1,597 @@
+%%% mod_client_access: XEP-0494 Client Access Management (urn:xmpp:cam:0,
+%%% version 0.1.0 of 2024-09-17) for the user's own account: what has
+%%% access to it, and ending that access.
+%%%
+%%%   iq get <list xmlns='urn:xmpp:cam:0'/>   (to the account's bare JID)
+%%%     -> <clients><client id type connected>
+%%%          <first-seen/>? <last-seen/>? <auth>…</auth> <permission status/>
+%%%          <user-agent><software/>?<device/>?<uri/>?</user-agent>?
+%%%          <session xmlns='urn:tacky:client-access:0' resource ip? state since conn?/>*
+%%%          <push xmlns='urn:tacky:client-access:0' service/>*
+%%%        </client>…</clients>
+%%%   iq set <revoke xmlns='urn:xmpp:cam:0' id='…'/>   -> empty result
+%%%
+%%% A client is, in order of what is known of it:
+%%%   - a SASL2 (XEP-0388) user agent: its <user-agent id/> names one
+%%%     installation, so its sessions, its FAST tokens (XEP-0484, the
+%%%     release's mod_auth_fast, which keys them by the id's SHA-256) and
+%%%     the push registrations its sessions made are one client, id
+%%%     "c" + a hash of the account and the agent id's SHA-256;
+%%%   - a session without a user agent (legacy SASL): only while it lives,
+%%%     id "s" + a hash of its resource and its session's time;
+%%%   - FAST tokens no session of this module has seen (issued before it
+%%%     ran; Mnesia's mod_auth_fast only): their agent hash's "c" id;
+%%%   - a push registration (XEP-0357, mod_push's, mod_apush's alike) no
+%%%     listed client made: id "p" + a hash of the registration.
+%%%
+%%% A user agent's clients are remembered (one Mnesia record per account,
+%%% replicated over a cluster) for keep_for after they were last seen: the
+%%% software and device names the agent gave, the caps node (XEP-0115) its
+%%% first presence carried, first and last seen, how it signed in
+%%% (password, grant), its push registrations, its last resource and, only
+%%% with store_ip, its last address. A live session's address is
+%%% ejabberd's own session record's and is always listed.
+%%%
+%%% Revoke deletes the client's FAST tokens, its push registrations and
+%%% what is remembered of it, answers, and then ends its sessions: a live
+%%% one gets a <policy-violation/> stream error, a hibernated one (XEP-0198,
+%%% waiting for resumption) is ended without being resumable. So it can
+%%% come back only by signing in with the password again. The XEP answers
+%%% a client that signed in with the password `password-reset-required`
+%%% instead (only a password change keeps it out); this module ends its
+%%% session all the same and answers success, which is what an "End
+%%% session" button means. The README says so.
+%%%
+%%% Only the account's owner is answered: an iq from anyone else is
+%%% refused forbidden. The account's disco#info, asked by the owner,
+%%% lists urn:xmpp:cam:0.
+-module(mod_client_access).
+-behaviour(gen_mod).
+-protocol({xep, 494, '0.1.0', '26.09', "complete", "own account only"}).
+
+-export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
+-export([process_iq/1, decode_iq_subel/1, disco_sm_features/5, remove_user/2]).
+-export([c2s_handle_recv/3, c2s_auth_result/3, c2s_session_opened/1, c2s_copy_session/2,
+	 c2s_session_resumed/1, c2s_session_pending/1, c2s_self_presence/1,
+	 c2s_handle_cast/2, c2s_handle_info/2, c2s_terminated/2]).
+
+-include_lib("xmpp/include/xmpp.hrl").
+-include("logger.hrl").
+
+-ifdef(TEST).
+-compile([export_all, nowarn_export_all]).
+-endif.
+
+-define(NS, <<"urn:xmpp:cam:0">>).
+-define(NS_TACKY, <<"urn:tacky:client-access:0">>).
+%% mod_auth_fast's key of a user agent per mechanism: the letter, then
+%% the agent id's SHA-256 (its ua_hash/2).
+-define(FAST_PREFIXES, [<<"N">>, <<"U">>, <<"E">>, <<"P">>]).
+
+-record(client_access, {us = {<<>>, <<>>} :: {binary(), binary()},
+			clients = #{} :: #{binary() => map()}}).
+
+%%--------------------------------------------------------------------
+%% gen_mod
+%%--------------------------------------------------------------------
+start(_Host, _Opts) ->
+    ejabberd_mnesia:create(?MODULE, client_access,
+			   [{disc_copies, [node()]},
+			    {attributes, record_info(fields, client_access)}]),
+    {ok, [{iq_handler, ejabberd_sm, ?NS, process_iq},
+	  {hook, disco_sm_features, disco_sm_features, 50},
+	  {hook, c2s_handle_recv, c2s_handle_recv, 50},
+	  {hook, c2s_auth_result, c2s_auth_result, 50},
+	  {hook, c2s_session_opened, c2s_session_opened, 50},
+	  {hook, c2s_copy_session, c2s_copy_session, 50},
+	  {hook, c2s_session_resumed, c2s_session_resumed, 50},
+	  {hook, c2s_session_pending, c2s_session_pending, 50},
+	  {hook, c2s_self_presence, c2s_self_presence, 50},
+	  %% before mod_push's (50), which ends the chain for its enable
+	  {hook, c2s_handle_cast, c2s_handle_cast, 40},
+	  {hook, c2s_handle_info, c2s_handle_info, 50},
+	  {hook, c2s_terminated, c2s_terminated, 50},
+	  {hook, remove_user, remove_user, 50}]}.
+
+stop(_Host) ->
+    ok.
+
+reload(_Host, _NewOpts, _OldOpts) ->
+    ok.
+
+depends(_Host, _Opts) ->
+    [{mod_auth_fast, soft}, {mod_push, soft}].
+
+mod_opt_type(keep_for) -> econf:either(econf:int(0, 0), econf:timeout(second));
+mod_opt_type(store_ip) -> econf:bool().
+
+mod_options(_Host) ->
+    [{keep_for, 30 * 86400 * 1000}, {store_ip, false}].
+
+mod_doc() ->
+    #{desc => ["XEP-0494 Client Access Management for the user's own account: "
+	       "sessions, FAST tokens and push registrations listed and revoked "
+	       "(ejabberd/modules/mod_client_access)."],
+      opts => [{keep_for, #{value => "timeout()",
+			    desc => "How long a client is remembered after it was last seen. "
+				    "The default is 30 days, mod_auth_fast's token lifetime; 0 remembers nothing."}},
+	       {store_ip, #{value => "true | false",
+			    desc => "Whether a remembered client keeps the address it last came from. "
+				    "A live session's is listed either way. The default is false."}}]}.
+
+keep_for(Host) ->
+    gen_mod:get_module_opt(Host, ?MODULE, keep_for) div 1000.
+
+store_ip(Host) ->
+    gen_mod:get_module_opt(Host, ?MODULE, store_ip).
+
+%%--------------------------------------------------------------------
+%% The account's disco#info, for its owner
+%%--------------------------------------------------------------------
+disco_sm_features({error, _} = Acc, _From, _To, _Node, _Lang) ->
+    Acc;
+disco_sm_features(Acc, #jid{luser = U, lserver = S}, #jid{luser = U, lserver = S}, <<>>, _Lang) ->
+    Features = case Acc of
+		   {result, Fs} -> Fs;
+		   empty -> []
+	       end,
+    {result, [?NS | Features]};
+disco_sm_features(Acc, _From, _To, _Node, _Lang) ->
+    Acc.
+
+%%--------------------------------------------------------------------
+%% The requests
+%%--------------------------------------------------------------------
+%% The xmpp codec knows nothing of urn:xmpp:cam:0; gen_iq_handler would
+%% answer bad-request itself.
+decode_iq_subel(El) ->
+    El.
+
+process_iq(#iq{from = #jid{luser = U, lserver = S}, to = #jid{luser = U, lserver = S},
+	       type = Type, sub_els = [El], lang = Lang} = IQ) when U /= <<>> ->
+    case {Type, El} of
+	{get, #xmlel{name = <<"list">>}} ->
+	    xmpp:make_iq_result(IQ, render(clients(U, S)));
+	{set, #xmlel{name = <<"revoke">>}} ->
+	    case fxml:get_tag_attr_s(<<"id">>, El) of
+		<<>> ->
+		    xmpp:make_error(IQ, xmpp:err_bad_request(<<"The revoke names no client">>, Lang));
+		Id ->
+		    revoke(IQ, U, S, Id)
+	    end;
+	_ ->
+	    xmpp:make_error(IQ, xmpp:err_bad_request(<<"Unknown request">>, Lang))
+    end;
+process_iq(#iq{lang = Lang} = IQ) ->
+    xmpp:make_error(IQ, xmpp:err_forbidden(<<"Only the account's owner manages its clients">>, Lang)).
+
+revoke(#iq{lang = Lang} = IQ, U, S, Id) ->
+    case [C || #{id := I} = C <- clients(U, S), I == Id] of
+	[] ->
+	    xmpp:make_error(IQ, xmpp:err_item_not_found(<<"No such client">>, Lang));
+	[#{ua := Sha, push := Push, sessions := Sessions}] ->
+	    Sha /= undefined andalso del_fast(U, S, Sha),
+	    [mod_push:delete_session(U, S, PushId) || {PushId, _} <- Push],
+	    forget(U, S, Id),
+	    ?INFO_MSG("~ts@~ts revoked client ~ts (~B session(s), ~B push registration(s))",
+		      [U, S, Id, length(Sessions), length(Push)]),
+	    %% the answer first: the asking session may be one of them
+	    ejabberd_router:route(xmpp:make_iq_result(IQ)),
+	    [ejabberd_cluster:send(Pid, {cam_revoke, Lang}) || #{pid := Pid} <- Sessions],
+	    ignore
+    end.
+
+%%--------------------------------------------------------------------
+%% What has access: the clients, as maps
+%%--------------------------------------------------------------------
+%% #{id, type, connected, first, last, auth, software, device, uri, ua,
+%%   sessions => [#{resource, ip, state, since, conn, pid, push_id}],
+%%   push => [{PushId, Service}], fast}
+clients(U, S) ->
+    Now = now_s(),
+    Stored = stored(U, S, Now),
+    Live = lists:foldl(fun(Session, Acc) -> add_session(U, S, Session, Stored, Acc) end,
+		       [], ejabberd_sm:get_user_info(U, S)),
+    LiveIds = [Id || #{id := Id} <- Live],
+    Remembered = [entry(Id, C, []) || {Id, C} <- lists:keysort(1, maps:to_list(Stored)),
+				       not lists:member(Id, LiveIds)],
+    Known = Live ++ Remembered,
+    WithFast = [C#{fast => Sha /= undefined andalso has_fast(U, S, Sha)} || #{ua := Sha} = C <- Known],
+    KnownShas = [Sha || #{ua := Sha} <- Known, Sha /= undefined],
+    Orphans = [(entry(client_id(U, S, Sha), #{ua => Sha, first => Created}, []))#{fast => true}
+	       || {Sha, Created} <- fast_orphans(U, S, Now), not lists:member(Sha, KnownShas)],
+    All = attach_push(pushes(U, S), WithFast ++ Orphans, U, S),
+    [finish(C, Now) || C <- All].
+
+%% One live session of ejabberd_sm:get_user_info/2.
+add_session(U, S, {Resource, Info}, Stored, Acc) ->
+    {Ts, Pid} = {proplists:get_value(ts, Info), proplists:get_value(pid, Info)},
+    Cam = case proplists:get_value(cam, Info) of
+	      #{id := _} = C -> C;
+	      _ -> #{id => session_id(U, S, Resource, Ts), ua => undefined, auth => [],
+		     since => ts_s(Ts)}
+	  end,
+    Session = #{resource => Resource,
+		ip => proplists:get_value(ip, Info),
+		conn => proplists:get_value(conn, Info),
+		state => case proplists:get_value(cam_pending, Info) of
+			     undefined -> online;
+			     _ -> hibernated
+			 end,
+		pending => proplists:get_value(cam_pending, Info),
+		since => maps:get(since, Cam),
+		pid => Pid,
+		push_id => proplists:get_value(push_id, Info)},
+    Id = maps:get(id, Cam),
+    case lists:partition(fun(#{id := I}) -> I == Id end, Acc) of
+	{[Entry], Rest} ->
+	    [Entry#{sessions => maps:get(sessions, Entry) ++ [Session]} | Rest];
+	{[], _} ->
+	    Known = maps:filter(fun(_, V) -> V /= undefined end, maps:with([ua, software, device, uri], Cam)),
+	    Base = maps:merge(maps:get(Id, Stored, #{}), Known),
+	    Auth = lists:usort(maps:get(auth, Base, []) ++ maps:get(auth, Cam, [])),
+	    Acc ++ [entry(Id, Base#{auth => Auth, first => min_first(Base, Cam)}, [Session])]
+    end.
+
+min_first(Stored, #{since := Since}) ->
+    min(maps:get(first, Stored, Since), Since).
+
+entry(Id, C, Sessions) ->
+    #{id => Id, ua => maps:get(ua, C, undefined),
+      software => maps:get(software, C, undefined), device => maps:get(device, C, undefined),
+      uri => maps:get(uri, C, undefined), auth => maps:get(auth, C, []),
+      first => maps:get(first, C, undefined), last => maps:get(last, C, undefined),
+      ip => maps:get(ip, C, undefined), push_ids => maps:get(push, C, []),
+      sessions => Sessions, push => [], fast => false}.
+
+%% Each registration to the client whose session made it (the session's
+%% push_id, mod_push's), else to the remembered client that made it, else
+%% a client of its own.
+attach_push(Pushes, Clients, U, S) ->
+    lists:foldl(
+      fun({PushId, _} = P, Acc) ->
+	      Owner = fun(#{sessions := Ss, push_ids := Ids}) ->
+			      lists:any(fun(#{push_id := I}) -> I == PushId end, Ss)
+				  orelse lists:member(PushId, Ids)
+		      end,
+	      case lists:splitwith(fun(C) -> not Owner(C) end, Acc) of
+		  {Before, [C | After]} ->
+		      Before ++ [C#{push => maps:get(push, C) ++ [P]} | After];
+		  {_, []} ->
+		      Acc ++ [(entry(push_id(U, S, PushId), #{first => ts_s(PushId)}, []))#{push => [P]}]
+	      end
+      end, Clients, Pushes).
+
+%% type, connected, last, permission
+finish(#{sessions := Sessions, auth := Auth, fast := Fast, push := Push} = C, Now) ->
+    Connected = Sessions /= [],
+    Last = case Sessions of
+	       [] -> maps:get(last, C);
+	       _ -> case lists:all(fun(#{state := St}) -> St == hibernated end, Sessions) of
+			true -> lists:max([P || #{pending := P} <- Sessions]);
+			false -> Now
+		    end
+	   end,
+    Auth1 = [fast || Fast] ++ Auth,
+    Permission = if Connected; Fast -> unrestricted;
+		    Auth1 == [] andalso Push /= [] -> restricted;
+		    true -> case lists:member(password, Auth1) of
+				true -> unrestricted;
+				false when Auth1 == [grant] -> normal;
+				false -> unrestricted
+			    end
+		 end,
+    C#{type => case Connected of true -> session; false -> access end,
+       connected => Connected, last => Last, auth => Auth1, permission => Permission}.
+
+%%--------------------------------------------------------------------
+%% Rendering
+%%--------------------------------------------------------------------
+render(Clients) ->
+    #xmlel{name = <<"clients">>, attrs = [{<<"xmlns">>, ?NS}],
+	   children = [client_el(C) || C <- Clients]}.
+
+client_el(#{id := Id, type := Type, connected := Connected, auth := Auth,
+	    permission := Permission, sessions := Sessions, push := Push} = C) ->
+    Time = fun(_, undefined) -> [];
+	      (Name, T) -> [#xmlel{name = Name, children = [{xmlcdata, rfc3339(T)}]}]
+	   end,
+    Text = fun(_, undefined) -> [];
+	      (Name, V) -> [#xmlel{name = Name, children = [{xmlcdata, V}]}]
+	   end,
+    Agent = Text(<<"software">>, maps:get(software, C)) ++ Text(<<"uri">>, maps:get(uri, C))
+	++ Text(<<"device">>, maps:get(device, C)),
+    #xmlel{name = <<"client">>,
+	   attrs = [{<<"connected">>, atom_to_binary(Connected)}, {<<"id">>, Id},
+		    {<<"type">>, atom_to_binary(Type)}],
+	   children = Time(<<"first-seen">>, maps:get(first, C))
+	   ++ Time(<<"last-seen">>, maps:get(last, C))
+	   ++ [#xmlel{name = <<"auth">>, children = [#xmlel{name = atom_to_binary(A)} || A <- Auth]},
+	       #xmlel{name = <<"permission">>, attrs = [{<<"status">>, atom_to_binary(Permission)}]}]
+	   ++ [#xmlel{name = <<"user-agent">>, children = Agent} || Agent /= []]
+	   ++ [session_el(Ss) || Ss <- Sessions]
+	   ++ [#xmlel{name = <<"push">>, attrs = [{<<"xmlns">>, ?NS_TACKY}, {<<"service">>, Service}]}
+	       || {_, Service} <- Push]
+	   ++ [#xmlel{name = <<"last-address">>, attrs = [{<<"xmlns">>, ?NS_TACKY},
+							   {<<"ip">>, maps:get(ip, C)}]}
+	       || Sessions == [], maps:get(ip, C) /= undefined]}.
+
+session_el(#{resource := R, ip := IP, state := State, since := Since, conn := Conn}) ->
+    #xmlel{name = <<"session">>,
+	   attrs = [{<<"xmlns">>, ?NS_TACKY}, {<<"resource">>, R}]
+	   ++ [{<<"ip">>, ip(IP)} || ip(IP) /= undefined]
+	   ++ [{<<"state">>, atom_to_binary(State)}, {<<"since">>, rfc3339(Since)}]
+	   ++ [{<<"conn">>, atom_to_binary(Conn)} || is_atom(Conn), Conn /= undefined]}.
+
+ip({{0, 0, 0, 0, 0, 16#ffff, AB, CD}, _}) ->
+    ip({{AB bsr 8, AB band 255, CD bsr 8, CD band 255}, 0});
+ip({Addr, _Port}) when is_tuple(Addr) ->
+    list_to_binary(inet:ntoa(Addr));
+ip(_) ->
+    undefined.
+
+rfc3339(Seconds) ->
+    list_to_binary(calendar:system_time_to_rfc3339(Seconds, [{offset, "Z"}])).
+
+%%--------------------------------------------------------------------
+%% The session's side: what it is, told to ejabberd_sm's record
+%%--------------------------------------------------------------------
+%% A SASL2 <authenticate/>'s user agent, before the authentication.
+c2s_handle_recv(State, _El, #sasl2_authenticate{user_agent = #sasl2_user_agent{software = Sw, device = Dev}}) ->
+    State#{cam_agent => {Sw, Dev}};
+c2s_handle_recv(State, _El, _Pkt) ->
+    State.
+
+%% How it signed in, and the agent's id (both gone from the state after
+%% SASL2's success).
+c2s_auth_result(State, true, _User) ->
+    State#{cam_auth => {auth_kind(maps:get(sasl_mech, State, <<>>)), maps:get(sasl2_ua_id, State, undefined)}};
+c2s_auth_result(State, _Result, _User) ->
+    State.
+
+%% FAST is shown from the tokens there are, never from history.
+auth_kind(<<"HT-", _/binary>>) -> [];
+auth_kind(<<"X-OAUTH2">>) -> [grant];
+auth_kind(<<"OAUTHBEARER">>) -> [grant];
+auth_kind(<<"EXTERNAL">>) -> [];
+auth_kind(<<"ANONYMOUS">>) -> [];
+auth_kind(<<>>) -> [];
+auth_kind(_) -> [password].
+
+c2s_session_opened(#{jid := #jid{luser = U, lserver = S, lresource = R}, sid := {Ts, _}} = State) ->
+    {Auth, UA} = maps:get(cam_auth, State, {[], undefined}),
+    {Sw, Dev} = maps:get(cam_agent, State, {undefined, undefined}),
+    Sha = case UA of
+	      undefined -> undefined;
+	      _ -> crypto:hash(sha256, UA)
+	  end,
+    Id = case Sha of
+	     undefined -> session_id(U, S, R, Ts);
+	     _ -> client_id(U, S, Sha)
+	 end,
+    Cam = #{id => Id, ua => Sha, software => nonempty(Sw), device => nonempty(Dev),
+	    uri => undefined, auth => Auth, since => now_s()},
+    State1 = maps:without([cam_agent, cam_auth], State#{cam => Cam}),
+    remember(State1, true),
+    publish(State1);
+c2s_session_opened(State) ->
+    State.
+
+c2s_copy_session(State, #{cam := Cam}) ->
+    State#{cam => Cam};
+c2s_copy_session(State, _OldState) ->
+    State.
+
+c2s_session_resumed(#{cam := _} = State) ->
+    remember(State, false),
+    publish(State);
+c2s_session_resumed(State) ->
+    State.
+
+c2s_session_pending(#{cam := _, jid := JID} = State) ->
+    {U, S, R} = jid:tolower(JID),
+    ejabberd_sm:set_user_info(U, S, R, cam_pending, now_s()),
+    remember(State, false),
+    State;
+c2s_session_pending(State) ->
+    State.
+
+%% The caps node (XEP-0115) of its presence, when the agent named no software.
+c2s_self_presence({Pres, #{cam := #{uri := undefined} = Cam} = State}) ->
+    case xmpp:get_subtag(Pres, #caps{}) of
+	#caps{node = Node} when Node /= <<>> ->
+	    State1 = State#{cam => Cam#{uri => Node}},
+	    remember(State1, false),
+	    {Pres, publish(State1)};
+	_ ->
+	    {Pres, State}
+    end;
+c2s_self_presence(Acc) ->
+    Acc.
+
+%% mod_push's enable: the registration is this client's.
+c2s_handle_cast(#{cam := #{id := Id, ua := Sha}, jid := JID} = State, {push_enable, PushId})
+  when Sha /= undefined ->
+    #jid{luser = U, lserver = S} = JID,
+    update(U, S, Id, fun(C) -> C#{push => lists:usort([PushId | maps:get(push, C, [])])} end),
+    State;
+c2s_handle_cast(State, _Msg) ->
+    State.
+
+%% Revoked: a hibernated session ends as if its resumption had timed out
+%% (mod_stream_mgmt's own way), a live one with a stream error, which
+%% mod_stream_mgmt never turns into a hibernation.
+c2s_handle_info(#{mgmt_state := pending, mod := Mod} = State, {cam_revoke, Lang}) ->
+    Err = xmpp:serr_policy_violation(<<"Access revoked by the account's owner">>, Lang),
+    Mod:stop_async(self()),
+    {stop, State#{mgmt_state => timeout, stop_reason => {stream, {out, Err}}, cam_revoked => true}};
+c2s_handle_info(#{mod := Mod} = State, {cam_revoke, Lang}) ->
+    Err = xmpp:serr_policy_violation(<<"Access revoked by the account's owner">>, Lang),
+    {stop, Mod:send(State#{cam_revoked => true}, Err)};
+c2s_handle_info(State, _Info) ->
+    State.
+
+%% Last seen; not for the old process of a resumed session (the new one
+%% goes on) nor for a revoked one (forgotten).
+c2s_terminated(#{cam_revoked := true} = State, _Reason) ->
+    State;
+c2s_terminated(#{mgmt_state := resumed} = State, _Reason) ->
+    State;
+c2s_terminated(#{cam := _} = State, _Reason) ->
+    remember(State, false),
+    State;
+c2s_terminated(State, _Reason) ->
+    State.
+
+publish(#{cam := Cam, jid := JID} = State) ->
+    {U, S, R} = jid:tolower(JID),
+    ejabberd_sm:set_user_info(U, S, R, cam, Cam),
+    State.
+
+nonempty(<<>>) -> undefined;
+nonempty(V) -> V.
+
+%%--------------------------------------------------------------------
+%% What is remembered of user agents
+%%--------------------------------------------------------------------
+%% A session's client seen now: written (New) or only brought up to date
+%% when it is still remembered.
+remember(#{cam := #{ua := undefined}}, _New) ->
+    ok;
+remember(#{cam := #{id := Id} = Cam, jid := #jid{luser = U, lserver = S, lresource = R}} = State, New) ->
+    Now = now_s(),
+    IP = case store_ip(S) of
+	     true -> ip(maps:get(ip, State, undefined));
+	     false -> undefined
+	 end,
+    Fun = fun(C) ->
+		  Known = maps:filter(fun(_, V) -> V /= undefined end,
+				      maps:with([ua, software, device, uri], Cam)),
+		  C1 = maps:merge(C, Known),
+		  C1#{first => maps:get(first, C, Now), last => Now, resource => R,
+		      auth => lists:usort(maps:get(auth, C, []) ++ maps:get(auth, Cam, [])),
+		      ip => IP}
+	  end,
+    case New of
+	true -> upsert(U, S, Id, Fun);
+	false -> update(U, S, Id, Fun)
+    end.
+
+upsert(U, S, Id, Fun) ->
+    change(U, S, fun(Clients) -> Clients#{Id => Fun(maps:get(Id, Clients, #{}))} end).
+
+update(U, S, Id, Fun) ->
+    change(U, S, fun(#{Id := C} = Clients) -> Clients#{Id => Fun(C)};
+		    (Clients) -> Clients
+		 end).
+
+forget(U, S, Id) ->
+    change(U, S, fun(Clients) -> maps:remove(Id, Clients) end).
+
+%% Fun over the account's clients, those past keep_for dropped; nothing is
+%% written with keep_for 0.
+change(U, S, Fun) ->
+    case keep_for(S) of
+	0 -> ok;
+	Keep ->
+	    Oldest = now_s() - Keep,
+	    F = fun() ->
+			Clients = case mnesia:read(client_access, {U, S}, write) of
+				      [#client_access{clients = Cs}] -> Cs;
+				      [] -> #{}
+				  end,
+			Kept = maps:filter(fun(_, C) -> maps:get(last, C, 0) >= Oldest end, Fun(Clients)),
+			case map_size(Kept) of
+			    0 -> mnesia:delete({client_access, {U, S}});
+			    _ -> mnesia:write(#client_access{us = {U, S}, clients = Kept})
+			end
+		end,
+	    case mnesia:transaction(F) of
+		{atomic, _} -> ok;
+		{aborted, Reason} ->
+		    ?ERROR_MSG("mod_client_access: cannot store ~ts@~ts's clients: ~p", [U, S, Reason]),
+		    {error, Reason}
+	    end
+    end.
+
+stored(U, S, Now) ->
+    case keep_for(S) of
+	0 -> #{};
+	Keep ->
+	    case mnesia:dirty_read(client_access, {U, S}) of
+		[#client_access{clients = Cs}] ->
+		    maps:filter(fun(_, C) -> maps:get(last, C, 0) >= Now - Keep end, Cs);
+		[] -> #{}
+	    end
+    end.
+
+remove_user(User, Server) ->
+    U = jid:nodeprep(User),
+    S = jid:nameprep(Server),
+    mnesia:dirty_delete(client_access, {U, S}),
+    ok.
+
+%%--------------------------------------------------------------------
+%% FAST tokens (mod_auth_fast's store, whichever backend)
+%%--------------------------------------------------------------------
+fast_mod(S) ->
+    case gen_mod:is_loaded(S, mod_auth_fast) of
+	true -> gen_mod:db_mod(S, mod_auth_fast);
+	false -> undefined
+    end.
+
+has_fast(U, S, Sha) ->
+    case fast_mod(S) of
+	undefined -> false;
+	Mod -> lists:any(fun(P) -> Mod:get_tokens(S, U, <<P/binary, Sha/binary>>) /= [] end, ?FAST_PREFIXES)
+    end.
+
+del_fast(U, S, Sha) ->
+    case fast_mod(S) of
+	undefined -> ok;
+	Mod -> [Mod:del_token(S, U, <<P/binary, Sha/binary>>, T) || P <- ?FAST_PREFIXES, T <- [current, next]],
+	       ok
+    end.
+
+%% Tokens of agents not known here, as {Sha, CreatedAt}: Mnesia's store
+%% can be read by account; SQL's is not looked through.
+fast_orphans(U, S, Now) ->
+    case fast_mod(S) of
+	mod_auth_fast_mnesia ->
+	    Rows = mnesia:dirty_select(mod_auth_fast, [{{mod_auth_fast, {S, U, '$1'}, '_', '$2', '$3'},
+							 [], [{{'$1', '$2', '$3'}}]}]),
+	    Found = [{Sha, Created} || {<<_, $:, _, Sha:32/binary>>, Created, Expires} <- Rows, Expires > Now],
+	    [{Sha, lists:min([C || {H, C} <- Found, H == Sha])} || Sha <- lists:usort([H || {H, _} <- Found])];
+	_ ->
+	    []
+    end.
+
+%%--------------------------------------------------------------------
+%% Push registrations (mod_push's store, mod_apush's among them)
+%%--------------------------------------------------------------------
+pushes(U, S) ->
+    case gen_mod:is_loaded(S, mod_push) of
+	true ->
+	    case (gen_mod:db_mod(S, mod_push)):lookup_sessions(U, S) of
+		{ok, Sessions} ->
+		    [{PushId, jid:encode(PushJID)} || {PushId, PushJID, _Node, _XData} <- lists:sort(Sessions)];
+		_ -> []
+	    end;
+	false -> []
+    end.
+
+%%--------------------------------------------------------------------
+%% Ids and times
+%%--------------------------------------------------------------------
+client_id(U, S, Sha) -> <<"c", (hash([U, 0, S, 0, Sha]))/binary>>.
+session_id(U, S, R, Ts) -> <<"s", (hash([U, 0, S, 0, R, 0, term_to_binary(Ts)]))/binary>>.
+push_id(U, S, PushId) -> <<"p", (hash([U, 0, S, 0, term_to_binary(PushId)]))/binary>>.
+
+hash(Data) ->
+    <<H:9/binary, _/binary>> = crypto:hash(sha256, Data),
+    base64:encode(H, #{mode => urlsafe, padding => false}).
+
+now_s() -> erlang:system_time(second).
+
+ts_s({Mega, Sec, _}) -> Mega * 1000000 + Sec;
+ts_s(_) -> now_s().

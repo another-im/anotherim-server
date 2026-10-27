@@ -2,7 +2,7 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Three packages, one per concern:
+# image. Four packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
@@ -13,6 +13,9 @@
 #   ejabberd-mod-schedule       mod_schedule with its Mnesia and SQL
 #                               backends, scheduled messages
 #                               (urn:tacky:schedule:0)
+#   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
+#                               management: a user's sessions, FAST tokens
+#                               and push registrations listed and revoked
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -44,11 +47,12 @@ version() {
 apush_version=$(version ejabberd/modules/mod_apush)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
+client_access_version=$(version ejabberd/modules/mod_client_access)
 
 "$engine" build --target build -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
-    -e SCHEDULE_VERSION="$schedule_version" \
+    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out
 pack() {
@@ -182,6 +186,42 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
+cat > /tmp/README.client-access <<EOF
+mod_client_access $CLIENT_ACCESS_VERSION -- XEP-0494 client access management for ejabberd 26.09 (ProcessOne .deb)
+
+A user sees what has access to their own account and ends it (XEP-0494,
+urn:xmpp:cam:0; the another.im apps'"'"' "End session"): every live
+session (its device and software as its SASL2 user agent named them, its
+address, since when), sessions waiting for XEP-0198 resumption
+("hibernated"), clients holding a FAST token (XEP-0484, mod_auth_fast) and
+push registrations (XEP-0357, mod_push). Revoking one deletes its FAST
+tokens and push registrations and ends its sessions, a hibernated one
+without resumption, so it can come back only with the password. Only
+the account'"'"'s owner is answered; the account'"'"'s disco#info lists
+the feature to its owner.
+
+A client is remembered in Mnesia (one small table, "client_access", made at
+the module'"'"'s first start, copied to every node of a cluster) for
+keep_for after it was last seen, so one not connected is still listed;
+the address of one not connected is kept only with store_ip. A live
+session'"'"'s address is ejabberd'"'"'s own session record'"'"'s and is
+always listed. Install the package on every node.
+
+In /opt/ejabberd/conf/ejabberd.yml, under modules (mod_auth_fast is not in
+ProcessOne'"'"'s default configuration; without it there are no FAST
+tokens to list or revoke):
+
+  mod_auth_fast: {}
+  mod_client_access:
+    keep_for: 30days        # 0 remembers nothing past the session
+    store_ip: false
+
+then: ejabberdctl reload_config   (or restart ejabberd), on each node.
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with
@@ -195,4 +235,8 @@ pack ejabberd-mod-schedule "$SCHEDULE_VERSION" "Description: scheduled messages 
  Holds a user'"'"'s message and sends it later as the user, into the archive and
  the carbons (urn:tacky:schedule:0, another.im); kept in Mnesia, sent once over
  a cluster. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.schedule mod_schedule mod_schedule_mnesia mod_schedule_sql
+pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 client access management for ejabberd (mod_client_access)
+ Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
+ registrations to the user, and revokes one: tokens and registrations deleted,
+ sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
 '
