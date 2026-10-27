@@ -117,6 +117,15 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the archive as a client does (ejabberd sends a SASL2 session that has
       MAM no offline messages) and print `archived FROM BODY [silent]` for
       each message with a body there, then `done`.
+
+  xmpp-client.py idle HOST PORT JID PASSWORD answer|mute|mute-sm SECONDS
+      log in, send presence and print `present <unix time>`; `answer` then
+      answers the server's XEP-0199 pings for SECONDS (`pinged <time>`
+      each) and prints `open`; `mute` reads for three seconds, prints
+      `mute` and holds the connection without reading for SECONDS, then
+      prints `closed by the server` or `open`; `mute-sm` the same with
+      stream management and resumption asked for in Bind 2 (max 30
+      seconds), printing `sm: enabled max=N` first.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -127,6 +136,8 @@ NS_CLIENT = "jabber:client"
 NS_SASL2 = "urn:xmpp:sasl:2"
 NS_FAST = "urn:xmpp:fast:0"
 NS_BIND2 = "urn:xmpp:bind:0"
+NS_SM = "urn:xmpp:sm:3"
+NS_PING = "urn:xmpp:ping"
 NS_PUSH_WEBPUSH = "urn:tacky:push:webpush:0"   # apushd's
 NS_PUSH_FCM = "urn:tacky:push:fcm:0"
 
@@ -228,17 +239,18 @@ class Refused(Exception):
     pass
 
 
-def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent):
-    """One SASL2 authentication with Bind 2 inline; returns (stream,
-    <success/>), or raises Refused with the <failure/>'s condition."""
+def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, bind_inline=""):
+    """One SASL2 authentication with Bind 2 inline (BIND_INLINE inside its
+    <bind/>); returns (stream, <success/>), or raises Refused with the
+    <failure/>'s condition."""
     domain = jid.split("@", 1)[1]
     # ejabberd offers SASL2 to a stream that says whose it is
     s = Stream(host, port, domain, jid)
     s.expect("{http://etherx.jabber.org/streams}features")
     s.write("<authenticate xmlns='%s' mechanism='%s'><initial-response>%s</initial-response>"
             "<user-agent id='%s'><software>xmpp-client.py</software></user-agent>%s"
-            "<bind xmlns='%s'><tag>test</tag></bind></authenticate>"
-            % (NS_SASL2, mechanism, b64(initial), user_agent, inline, NS_BIND2))
+            "<bind xmlns='%s'><tag>test</tag>%s</bind></authenticate>"
+            % (NS_SASL2, mechanism, b64(initial), user_agent, inline, NS_BIND2, bind_inline))
     while True:
         el = s.read()
         if el is None:
@@ -253,10 +265,10 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent):
             raise Refused(" ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text")) or ET.tostring(el).decode())
 
 
-def sasl2_password(host, port, jid, password, user_agent, want_token=False):
+def sasl2_password(host, port, jid, password, user_agent, want_token=False, bind_inline=""):
     scram = Scram(jid.split("@", 1)[0], password)
     inline = "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>" % NS_FAST if want_token else ""
-    return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent)
+    return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent, bind_inline)
 
 
 def sasl2_token(host, port, jid, token, user_agent):
@@ -941,6 +953,55 @@ def recv(host, port, jid, password, seconds):
     c.s.close()
 
 
+def idle(host, port, jid, password, mode, seconds):
+    """A client that logs in, sends its presence and then idles: `answer`
+    answers the server's pings (and, with stream management, its <r/>);
+    `mute` and `mute-sm` (stream management with resumption, max 30 s) stop
+    reading after three seconds and hold the connection open, as a
+    connection whose other end is gone does."""
+    sm = mode == "mute-sm"
+    enable = "<enable xmlns='%s' resume='true' max='30'/>" % NS_SM if sm else ""
+    s, ok = sasl2_password(host, port, jid, password, str(uuid.uuid4()), bind_inline=enable)
+    if sm:
+        en = ok.find(".//" + q(NS_SM, "enabled"))
+        print("sm: %s" % ("enabled max=%s" % en.get("max") if en is not None and en.get("resume") in ("true", "1")
+                          else "not enabled"), flush=True)
+    s.write("<presence/>")
+    print("present %d" % int(time.time()), flush=True)
+    h = 0
+
+    def answer(until):
+        nonlocal h
+        while True:
+            left = until - time.time()
+            if left <= 0:
+                return
+            el = s.read(left)
+            if el is None:
+                continue
+            if el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+                h += 1
+            if el.tag == q(NS_SM, "r"):
+                s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+            elif el.tag == q(NS_CLIENT, "iq") and el.get("type") == "get" and el.find(q(NS_PING, "ping")) is not None:
+                s.write("<iq type='result' id=%s to=%s/>" % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
+                print("pinged %d" % int(time.time()), flush=True)
+
+    if mode == "answer":
+        answer(time.time() + float(seconds))
+        print("open", flush=True)
+        s.close()
+        return
+    answer(time.time() + 3)
+    print("mute", flush=True)
+    time.sleep(float(seconds))
+    try:
+        while s.read(2) is not None:
+            pass
+        print("open", flush=True)
+    except (EOFError, OSError):
+        print("closed by the server", flush=True)
+
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
@@ -974,5 +1035,7 @@ if __name__ == "__main__":
         schedule(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
+    elif cmd == "idle" and len(args) == 6 and args[4] in ("answer", "mute", "mute-sm"):
+        idle(args[0], int(args[1]), *args[2:])
     else:
         sys.exit(__doc__)
