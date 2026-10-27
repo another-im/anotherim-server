@@ -214,7 +214,9 @@ as the component `telegram.<domain>`, and users of the domain link their
 Telegram account through its ad-hoc commands (by QR code or phone number).
 ejabberd gives that name, and no other, the XEP-0356 privileges it needs:
 the linked contacts go into the user's roster with their presence, and what
-the user writes from Telegram's own apps comes back as carbons. The same
+the user writes from Telegram's own apps comes back as carbons, and the
+user's XEP-0191 blocklist on the server and their Telegram blocklist are
+kept the same both ways (an iq privilege on `urn:xmpp:blocking`). The same
 name, and no other component, may ask `upload.<domain>` for a slot: the
 stickers users get from Telegram go there (see "Uploads"). ejabberd's
 mod_privilege drops every iq a component sends to a bare JID that is not
@@ -497,7 +499,8 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     bob, connect to it as SOCKS5, ann activates the stream and bob receives
     what she sends through it;
   - the component `telegram.<domain>` gets the gateway's privileges
-    (roster both, message outgoing, presence roster), and another
+    (roster both, message outgoing, presence roster, iq both on
+    `urn:xmpp:blocking`), and another
     component name gets none;
   - when the directory's image is there (`make directory-image`), the
     directory beside the server with the env `make env DIRECTORY=1`

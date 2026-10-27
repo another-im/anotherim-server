@@ -406,8 +406,10 @@ modules:
   mod_private: {}
   ## XEP-0356 for the Telegram gateway: it puts a linked account's Telegram
   ## contacts into the user's roster, sends their presence, and mirrors as
-  ## carbons what the user wrote from Telegram's own apps. Nothing is
-  ## granted while no component of that name is connected.
+  ## carbons what the user wrote from Telegram's own apps. Its iq grant on
+  ## XEP-0191 (urn:xmpp:blocking) keeps the user's server blocklist and
+  ## their Telegram blocklist the same, both ways (tackygram 0.3.8). Nothing
+  ## is granted while no component of that name is connected.
   mod_privilege:
     roster:
       both: telegram_gateway
@@ -415,6 +417,9 @@ modules:
       outgoing: telegram_gateway
     presence:
       roster: telegram_gateway
+    iq:
+      urn:xmpp:blocking:
+        both: telegram_gateway
   ## XEP-0065 SOCKS5 bytestreams on proxy.<domain>: the relay a Jingle file
   ## transfer's SOCKS5 transport (XEP-0260) falls back on when the peers
   ## cannot connect to each other. Its own TCP listener on 7777 (ejabberd's

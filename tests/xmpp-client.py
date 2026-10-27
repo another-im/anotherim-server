@@ -62,8 +62,11 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   xmpp-client.py component HOST PORT NAME SECRET [SERVICE FIELD:VALUE]
       connect as the XEP-0114 component NAME (plain TCP) and print
       `handshake: ok` or `handshake: refused`, then one `privilege <access>:
-      <type>` line per XEP-0356 permission the server grants, or `privilege:
-      none` when none arrives within three seconds. With SERVICE, then
+      <type>` line per XEP-0356 permission the server grants (`privilege iq
+      <namespace>: <type>` per iq namespace), or `privilege: none` when none
+      is granted within three seconds. A permission of type `none` is no
+      grant: with an iq grant configured, ejabberd sends every component a
+      <privilege/>, all `none` for one it grants nothing. With SERVICE, then
       search the people directory there as NAME, a searcher of another
       domain, and print `find FIELD: ...` as people does; with SERVICE and
       `streamhost:`, ask the bytestreams proxy SERVICE for its streamhost
@@ -627,8 +630,11 @@ def component(host, port, name, secret, service=None, search=None):
     while time.time() < deadline:
         for el in elements:
             for perm in el.iter():
-                if perm.tag.endswith("}perm") and "privilege" in perm.tag and perm.get("type"):
+                if perm.tag.endswith("}perm") and "privilege" in perm.tag and perm.get("type", "none") != "none":
                     print("privilege %s: %s" % (perm.get("access"), perm.get("type")), flush=True)
+                    found = True
+                elif perm.tag.endswith("}namespace") and "privilege" in perm.tag and perm.get("type", "none") != "none":
+                    print("privilege iq %s: %s" % (perm.get("ns"), perm.get("type")), flush=True)
                     found = True
         elements.clear()
         if found:
