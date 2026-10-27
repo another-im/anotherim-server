@@ -451,9 +451,16 @@ modules:
   ## mod_ping above) is held for resumption up to resume_timeout instead
   ## of mod_stream_mgmt's five minutes, and its presence stays meanwhile;
   ## the first incoming message (a push) brings it back to five minutes.
-  ## wake_on_timeout: a wake-up push two minutes before it ends.
+  ## wake_on_timeout: a wake-up push two minutes before it ends. 24 hours,
+  ## not the module's 72: a dead or suspended device shows online for a
+  ## day at most, and an idle iPhone gets one background wake a day (our
+  ## Android and web apps ignore or never get a wake). Nothing needs the
+  ## hold to last: calls and messages to a session that has ended are
+  ## still pushed (mod_push's offline and archive hooks, through
+  ## mod_apush), and the app logs in again with FAST and catches up from
+  ## the archive.
   mod_push_keepalive:
-    resume_timeout: 72h
+    resume_timeout: 24h
     wake_on_timeout: true
   mod_apush:
     grace_period: 120
