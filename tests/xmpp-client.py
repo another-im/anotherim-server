@@ -129,6 +129,18 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       prints `closed by the server` or `open`; `mute-sm` the same with
       stream management and resumption asked for in Bind 2 (max 30
       seconds), printing `sm: enabled max=N` first.
+  xmpp-client.py phone HOST PORT JID PASSWORD PUSHJID NODE MODE SECONDS FIELD=VALUE...
+      a phone the system stops talking for: log in with XEP-0198 resumption
+      asked for in Bind 2 (max 300 seconds; MODE `nosm` without), enable
+      push at PUSHJID NODE with the FIELD=VALUE publish-options, send
+      presence, with MODE `csi` also XEP-0352 <inactive/>, answer the
+      server for three seconds, print `mute <unix time>` and then hold the
+      connection without reading or writing for SECONDS, as a socket of an
+      app the system froze or cut off does. MODE `sm` is the same without
+      the <inactive/>, MODE `noenable` the same without the push enable
+      (a session of an account whose registration another session made);
+      MODE `healthy` never goes quiet: it answers the server for SECONDS,
+      printing `message <unix time>` for each message, then `done`.
   xmpp-client.py cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
       XEP-0494 client access management (urn:xmpp:cam:0, mod_client_access)
       as JID's clients see it, each a SASL2 user agent naming its device:
@@ -1028,6 +1040,63 @@ def idle(host, port, jid, password, mode, seconds):
         print("closed by the server", flush=True)
 
 
+def phone(host, port, jid, password, push_jid, node, mode, seconds, *fields):
+    """See `phone` above: a push-enabled session whose other end goes quiet."""
+    sm = mode != "nosm"
+    enable = "<enable xmlns='%s' resume='true' max='300'/>" % NS_SM if sm else ""
+    s, ok = sasl2_password(host, port, jid, password, str(uuid.uuid4()), bind_extra=enable)
+    if sm:
+        en = ok.find(".//" + q(NS_SM, "enabled"))
+        print("sm: %s" % ("enabled" if en is not None and en.get("resume") in ("true", "1") else "not enabled"), flush=True)
+    h = 0
+
+    def handle(el):     # count a stanza, answer an <r/>; the element back
+        nonlocal h
+        if el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+            h += 1
+        if el.tag == q(NS_SM, "r"):
+            s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        return el
+
+    form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
+                   for k, v in (f.split("=", 1) for f in fields))
+    s.write("<iq type='get' id='push'><ping xmlns='urn:xmpp:ping'/></iq>" if mode == "noenable" else
+            "<iq type='set' id='push'><enable xmlns='urn:xmpp:push:0' jid=%s node=%s>"
+            "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
+            "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></enable></iq>"
+            % (quoteattr(push_jid), quoteattr(node), form))
+    while True:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no answer to the push enable")
+        handle(el)
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "push":
+            print("push: %s" % outcome(el), flush=True)
+            break
+    s.write("<presence/>")
+    if mode == "csi":
+        s.write("<inactive xmlns='urn:xmpp:csi:0'/>")
+    until = time.time() + 3
+    while time.time() < until:
+        el = s.read(max(0.1, until - time.time()))
+        if el is not None:
+            handle(el)
+    if sm:
+        s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+    print("mute %d" % int(time.time()), flush=True)
+    if mode == "healthy":
+        until = time.time() + float(seconds)
+        while time.time() < until:
+            el = s.read(max(0.1, until - time.time()))
+            if el is not None:
+                handle(el)
+                if el.tag == q(NS_CLIENT, "message"):
+                    print("message %d" % int(time.time()), flush=True)
+    else:
+        time.sleep(float(seconds))
+    print("done", flush=True)
+
+
 NS_CAM = "urn:xmpp:cam:0"
 NS_CAM_TACKY = "urn:tacky:client-access:0"
 
@@ -1179,6 +1248,8 @@ if __name__ == "__main__":
         cam(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
+    elif cmd == "phone" and len(args) >= 8 and args[6] in ("sm", "csi", "nosm", "noenable", "healthy"):
+        phone(args[0], int(args[1]), *args[2:])
     elif cmd == "idle" and len(args) == 6 and args[4] in ("answer", "mute", "mute-sm"):
         idle(args[0], int(args[1]), *args[2:])
     else:

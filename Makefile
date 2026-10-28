@@ -10,7 +10,7 @@
 #   make directory-image | directory-publish    the people directory's image, libtacky's
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-acme | test-push | test-schedule | test-ping | test-client-access
+#   make test-login | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access
 #                                      live tests of the image (tests/)
 #   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule and mod_client_access as four .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
@@ -35,7 +35,7 @@
 # credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test test-login test-acme test-push test-schedule test-ping test-cluster test-client-access env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-cluster test-client-access env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -100,6 +100,11 @@ test-acme: image
 # A push end to end on the compose deployment: mod_apush, apushd, real clients.
 test-push: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push.sh
+
+# Pushes to a phone whose connection went quiet without a goodbye (stream
+# management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.
+test-push-dead: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-dead.sh
 
 # Scheduled messages end to end: mod_schedule with real clients, a restart in between.
 test-schedule: image
