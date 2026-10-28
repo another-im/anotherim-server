@@ -26,6 +26,8 @@ modules:
   mod_apush:
     grace_period: 120       # seconds; 0 turns it off
     push_window: 20         # seconds; 0 turns it off
+    unacked_message: 5      # seconds; 0 turns it off
+    unacked_call: 2         # seconds; 0 turns it off
 ```
 
 ## What a client registers
@@ -77,7 +79,32 @@ message still pushes when it mentions us or is a XEP-0461 reply to us (to
 the account, or in a room to our nick there, which is known for
 mentions-only rooms only). When a
 session goes pending, its queue is searched for a call first, then a
-message; a queue with neither wakes nothing.
+message (not one pushed already, below); a queue with neither wakes
+nothing.
+
+A message or call sent to a session with stream management that the
+client has not acknowledged `unacked_message` seconds later (a call
+`unacked_call`) is pushed, the session left as it is: a phone's app the
+system froze or cut off keeps a connection that looks open until
+stream management's `ack_timeout` or `mod_ping` end it, and `mod_push`
+pushes only for a session held for resumption. A client that is fine
+acknowledges at once; a push it gets anyway the app drops by the
+summary's `id`. One check per session, due at the earliest stanza's
+time and covering every stanza sent up to the newest; what it pushed is
+not pushed again by a later check nor when the session goes pending. It
+goes to the session's own registration when the session enabled push,
+else to the account's registrations no online session made (except for a
+chat message `mod_mam` archived: `mod_push`'s archive hook pushed those),
+apush registrations only and under all the rules here. Not the account's
+own messages, carbons either way, nor a room's echo of our message;
+nothing for a session without stream management.
+
+A push to a service under one of the server's hosts (`push.<domain>`)
+that is not connected -- apushd restarting -- is dropped, for every
+registration, apush or not: routed, ejabberd answers it with
+`remote-server-not-found` (`cancel`), and `mod_push` deletes the
+registration for that, leaving the device without pushes until its app
+enables them again. A remote service, over s2s, is left alone.
 
 A message is held when its chat is muted, when it comes from a
 mentions-only room and does not mention us, or during the grace period:

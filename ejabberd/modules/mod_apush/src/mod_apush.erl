@@ -11,7 +11,7 @@
 %%% mod_push's alone: stored as the client sent it and pushed as mod_push
 %%% makes the push, with no rule of this module, no rewrite, no hold and no
 %%% window. pushModule alone makes none apush: Monal sends it too.
-%%% This module hooks in at three places:
+%%% This module hooks in at these places:
 %%%
 %%%   user_send_packet        an apush enable is bound to the account that sent it,
 %%%                           and its lists checked, before mod_push stores
@@ -20,13 +20,26 @@
 %%%                           (not a message mod_schedule releases for the
 %%%                           user: a 03:00 release is not the user busy on
 %%%                           a device)
+%%%   c2s_handle_send,        a message or call sent to a session with stream
+%%%   c2s_handle_info         management that the client has not acknowledged
+%%%                           unacked_message (unacked_call) seconds later is
+%%%                           pushed, the session left as it is: a phone's
+%%%                           app the system froze or cut off keeps a
+%%%                           connection that looks open until ack_timeout
+%%%                           or mod_ping end it; the summary's id lets the
+%%%                           app drop the notice when it showed the message
 %%%   c2s_session_pending     the stanza in the queue worth a push (a call
 %%%                           first), where mod_push would only find one
 %%%                           with a body
 %%%   push_send_notification  each push, per registration: dropped, held
 %%%                           for the chat's window, or rewritten to carry
 %%%                           a summary sealed to the device's key and
-%%%                           nothing else
+%%%                           nothing else; and any registration's push
+%%%                           (not only apush) to a service under one of
+%%%                           this server's hosts that is not connected
+%%%                           (apushd restarting) is dropped, kept: routed,
+%%%                           it would come back as an error, on which
+%%%                           mod_push deletes the registration
 %%%
 %%% A burst in one chat is one push and, at most, one more: per
 %%% registration and chat, the first message push goes out at once and
@@ -120,8 +133,8 @@
 -behaviour(gen_server).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([user_send_packet/1, c2s_session_pending/1, c2s_session_pending_done/1,
-	 push_send_notification/2]).
+-export([user_send_packet/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
+	 c2s_session_pending_done/1, push_send_notification/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -180,6 +193,8 @@ start(Host, Opts) ->
     collapse_secret(),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 50},
+	  {hook, c2s_handle_send, c2s_handle_send, 60},              % after mod_stream_mgmt counted it
+	  {hook, c2s_handle_info, c2s_handle_info, 40},
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
 	  {hook, c2s_session_pending, c2s_session_pending_done, 60}, % after it
 	  {hook, push_send_notification, push_send_notification, 50}]}.
@@ -197,10 +212,14 @@ depends(_Host, _Opts) ->
 mod_opt_type(grace_period) ->
     econf:non_neg_int();
 mod_opt_type(push_window) ->
+    econf:non_neg_int();
+mod_opt_type(unacked_message) ->
+    econf:non_neg_int();
+mod_opt_type(unacked_call) ->
     econf:non_neg_int().
 
 mod_options(_Host) ->
-    [{grace_period, 120}, {push_window, 20}].
+    [{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2}].
 
 mod_doc() ->
     #{desc => ["Decides what another.im's devices are woken for and seals what "
@@ -216,7 +235,15 @@ mod_doc() ->
 			  "the same registration are held for this long, and the "
 			  "latest of them is pushed when it ends, unless the user "
 			  "read or wrote there meanwhile. Calls are never held. "
-			  "'0' turns it off. The default is '20'."}}]}.
+			  "'0' turns it off. The default is '20'."}},
+	       {unacked_message,
+		#{value => "Seconds",
+		  desc => "A message sent to a session with stream management that "
+			  "the client has not acknowledged this long after is pushed, "
+			  "the session left as it is. '0' turns it off. The default is '5'."}},
+	       {unacked_call,
+		#{value => "Seconds",
+		  desc => "The same for a call. The default is '2'."}}]}.
 
 %% The tables are shared by the hosts; entries live as long as the longest
 %% grace period wants them (held/3 checks the host's own).
@@ -429,15 +456,146 @@ is_displayed(Msg) ->
 	      end, Msg#message.sub_els).
 
 %%--------------------------------------------------------------------
+%% A stanza not acknowledged
+%%--------------------------------------------------------------------
+%% A message or call sent to a session with stream management is checked
+%% unacked_message (unacked_call) seconds later: if the client has not
+%% acknowledged it by then (it is still in the session's queue), it is
+%% pushed, the session left as it is. A phone's app the system froze or
+%% cut off keeps a connection that looks open until ack_timeout or
+%% mod_ping end it; a client that is fine acknowledges at once, and a push
+%% it gets anyway is dropped by the app (the summary's id). One check per
+%% session, armed at the earliest due and covering every stanza sent up to
+%% the newest; the stanzas pushed are remembered by their number, so that
+%% neither a later check nor the session's going pending pushes them
+%% again. Pushed to the session's own registration when it enabled push,
+%% else to the account's that no online session made (mod_push's archive
+%% hook pushed those already for an archived chat message); apush
+%% registrations only, under every rule of push_send_notification/2. Not
+%% what the account sent itself, a carbon either way, nor a room's echo of
+%% our own message. A session without stream management, or held for
+%% resumption (mod_push's), is not checked.
+c2s_handle_send(#{mgmt_state := active, mgmt_stanzas_out := N, jid := JID,
+		  lserver := LServer} = State, #message{} = Pkt, ok) ->
+    case unacked_ms(LServer, ack_kind(Pkt, JID)) of
+	0 -> State;
+	Ms -> arm(State, N, Ms)
+    end;
+c2s_handle_send(State, _Pkt, _Result) ->
+    State.
+
+c2s_handle_info(#{apush_ack := {N, _, TRef}} = State, {timeout, TRef, apush_ack}) ->
+    {stop, unacked(maps:remove(apush_ack, State), N)};
+c2s_handle_info(State, {timeout, _, apush_ack}) ->
+    {stop, State};
+c2s_handle_info(State, _Info) ->
+    State.
+
+%% `call`, `message` or `none`: what a stanza to the session is worth
+%% checking for.
+ack_kind(#message{meta = Meta} = Pkt, JID) ->
+    Account = key(JID),
+    IsEcho = case Meta of
+		 #{muc_sender_real_jid := Sender} -> key(Sender) == Account;
+		 _ -> false
+	     end,
+    case not IsEcho andalso misc:unwrap_carbon(Pkt) == Pkt andalso event(Pkt, Account) of
+	{Kind, _} when Kind == call; Kind == message -> Kind;
+	_ -> none
+    end.
+
+unacked_ms(_Host, none) -> 0;
+unacked_ms(Host, call) -> opt_ms(Host, unacked_call);
+unacked_ms(Host, message) -> opt_ms(Host, unacked_message).
+
+opt_ms(Host, Opt) ->
+    try mod_apush_opt(Host, Opt) * 1000 catch _:_ -> 0 end.
+
+%% The check covers stanza N and those before it; due at the earliest of
+%% the armed one's and this one's.
+arm(State, N, Ms) ->
+    Due = now_ms() + Ms,
+    case State of
+	#{apush_ack := {_, Armed, TRef}} when Armed =< Due ->
+	    State#{apush_ack => {N, Armed, TRef}};
+	#{apush_ack := {_, _, TRef}} ->
+	    misc:cancel_timer(TRef),
+	    State#{apush_ack => {N, Due, erlang:start_timer(Ms, self(), apush_ack)}};
+	_ ->
+	    State#{apush_ack => {N, Due, erlang:start_timer(Ms, self(), apush_ack)}}
+    end.
+
+%% The check: what is still unacknowledged up to N and worth a push, not
+%% pushed before, in the order sent.
+unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
+    Done = maps:get(apush_pushed, State, -1),
+    Due = [P || {Num, _, P} <- p1_queue:to_list(Queue), Num =< N, Num > Done,
+		ack_kind(P, JID) /= none],
+    case Due of
+	[] ->
+	    State;
+	_ ->
+	    #jid{luser = LUser, lserver = LServer} = JID,
+	    case registrations(State) of
+		[] -> ok;
+		Clients ->
+		    ?DEBUG("~B stanza(s) to ~ts not acknowledged: pushed", [length(Due), jid:encode(JID)]),
+		    [mod_push:notify(LUser, LServer, clients(Clients, P), P, recv) || P <- Due]
+	    end,
+	    State#{apush_pushed => N}
+    end;
+unacked(State, _N) ->
+    State.
+
+%% {own, [Client]} for a session that enabled push, else {free, Clients}:
+%% the account's registrations no online session made. apush ones only.
+registrations(#{jid := #jid{luser = LUser, lserver = LServer}} = State) ->
+    Mod = gen_mod:db_mod(LServer, mod_push),
+    Clients = case State of
+		  #{push_session_id := ID} ->
+		      case Mod:lookup_session(LUser, LServer, ID) of
+			  {ok, Client} -> {own, [Client]};
+			  _ -> {own, []}
+		      end;
+		  _ ->
+		      Online = [ID || {_, Info} <- ejabberd_sm:get_user_info(LUser, LServer),
+				      {push_id, ID} <- Info],
+		      {free, [C || {ok, All} <- [Mod:lookup_sessions(LUser, LServer)],
+				   {Id, _, _, _} = C <- All, not lists:member(Id, Online)]}
+	      end,
+    case Clients of
+	{Whose, Cs} ->
+	    case [C || {_, _, _, X} = C <- Cs, is_apush(X)] of
+		[] -> [];
+		Apush -> {Whose, Apush}
+	    end
+    end.
+
+%% A chat message mod_mam archived was pushed to the free registrations
+%% by mod_push's archive hook already.
+clients({own, Cs}, _Pkt) -> Cs;
+clients({free, _}, #message{type = chat, meta = #{mam_archived := true}}) -> [];
+clients({free, Cs}, _Pkt) -> Cs.
+
+%%--------------------------------------------------------------------
 %% A session going pending
 %%--------------------------------------------------------------------
 %% mod_push pushes for the first message with a body in the queue, or
 %% wakes the device with no stanza at all. What is picked here instead --
 %% a call if there is one, else a message worth a push, else nothing --
-%% is what push_send_notification/2 then sees.
+%% is what push_send_notification/2 then sees. What was pushed already
+%% (not acknowledged, above) is not picked again.
 c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = State) ->
     Account = key(JID),
-    Find = fun(F) -> mod_stream_mgmt:queue_find(F, Queue) end,
+    Done = maps:get(apush_pushed, State, -1),
+    Left = [P || {Num, _, P} <- p1_queue:to_list(Queue), Num > Done,
+		 not xmpp:get_meta(P, mod_push_notified, false)],
+    Find = fun(F) ->
+		   case lists:search(F, Left) of
+		       {value, P} -> P;
+		       false -> none
+		   end
+	   end,
     Pick = case Find(fun(P) -> element(1, event(P, Account)) == call end) of
 	       none ->
 		   %% a message with the no-push hint (one of a room's that may
@@ -465,14 +623,34 @@ c2s_session_pending_done(State) ->
 %% A push
 %%--------------------------------------------------------------------
 %% An apush registration's push is decided and rewritten here; any other
-%% goes out as mod_push made it.
-push_send_notification(#iq{sub_els = [#pubsub{publish_options = Reg}]} = IQ, Pkt) ->
-    case is_apush(Reg) of
-	true -> apush_notification(IQ, Pkt);
-	false -> IQ
+%% goes out as mod_push made it. Any push to a service of this server's
+%% that is not connected is dropped: routed, it is answered with an
+%% error, and mod_push would delete the registration for it.
+push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publish_options = Reg}]} = IQ,
+		       Pkt) ->
+    case is_away(Service) of
+	true ->
+	    ?INFO_MSG("No push through ~ts: it is not connected (the registration is kept)", [Service]),
+	    drop;
+	false ->
+	    case is_apush(Reg) of
+		true -> apush_notification(IQ, Pkt);
+		false -> IQ
+	    end
     end;
 push_send_notification(Acc, _Pkt) ->
     Acc.
+
+%% A service under one of this server's hosts (push.<domain>, a component)
+%% with no route now. A remote one goes over s2s and is left alone.
+is_away(Service) ->
+    lists:any(fun(Host) -> Service == Host orelse is_subdomain(Service, Host) end,
+	      ejabberd_option:hosts())
+	andalso not ejabberd_router:is_my_route(Service).
+
+is_subdomain(Service, Host) ->
+    Size = byte_size(Service) - byte_size(Host) - 1,
+    Size > 0 andalso binary:part(Service, Size, byte_size(Host) + 1) == <<$., Host/binary>>.
 
 apush_notification(#iq{from = #jid{lserver = LServer},
 		       sub_els = [#pubsub{publish = #ps_publish{items = [Item]} = Publish,

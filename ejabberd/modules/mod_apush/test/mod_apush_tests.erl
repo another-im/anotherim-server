@@ -440,6 +440,9 @@ ejabberd_test_() ->
 			       {"no grace period on nograce.example", fun no_grace/0},
 			       {"reading a chat starts its count over", fun read_position/0},
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
+			       {"a stanza not acknowledged: pushed", fun unacked/0},
+			       {"not acknowledged, push never enabled: the account's", fun unacked_free/0},
+			       {"a push service not connected: dropped, the registration kept", fun away/0},
 			       {"the keepalive's wake-up", fun keepalive/0},
 			       {"a registration from before mod_apush", fun old_registration/0},
 			       {"another client's registration: mod_push's own", fun third_party/0},
@@ -512,8 +515,12 @@ collect() ->
     end.
 
 lifecycle() ->
-    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}]}, mod_apush:mod_doc()),
-    ?assertEqual([{grace_period, 120}, {push_window, 20}], mod_apush:mod_options(?HOST)),
+    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}, {unacked_message, _}, {unacked_call, _}]},
+		 mod_apush:mod_doc()),
+    ?assertEqual([{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2}],
+		 mod_apush:mod_options(?HOST)),
+    ?assert(is_function(mod_apush:mod_opt_type(unacked_message))),
+    ?assert(is_function(mod_apush:mod_opt_type(unacked_call))),
     ?assert(is_function(mod_apush:mod_opt_type(grace_period))),
     ?assert(is_function(mod_apush:mod_opt_type(push_window))),
     ?assertEqual(0, mod_apush:window_ms(?HOST)),
@@ -836,8 +843,12 @@ pending() ->
     Run = fun(Stanzas) ->
 		  Q = lists:foldl(fun({N, P}, Acc) -> p1_queue:in({N, erlang:timestamp(), P}, Acc) end,
 				  p1_queue:new(), lists:enumerate(Stanzas)),
-		  State = #{push_enabled => true, push_session_id => ID, mgmt_queue => Q,
-			    jid => j(<<"ann@example.com/pending">>)},
+		  State0 = #{push_enabled => true, push_session_id => ID, mgmt_queue => Q,
+			     jid => j(<<"ann@example.com/pending">>)},
+		  State = case get(apush_test_done) of
+			      undefined -> State0;
+			      Done -> State0#{apush_pushed => Done}
+			  end,
 		  ok = ejabberd_router:register_route(?PUSH, ?HOST),
 		  ejabberd_hooks:run_fold(c2s_session_pending, ?HOST, State, []),
 		  ?assertEqual(undefined, get(apush_queued)),
@@ -856,9 +867,158 @@ pending() ->
     [Later] = Run([Hinted, msg(?BOB, <<"later">>)]),
     ?assertMatch(#{<<"chat">> := <<"bob@example.com">>}, summary(Later, Priv)),
     ?assertEqual([], Run([Receipt, Hinted])),
+    %% what was pushed already (marked by a later mod_push, or not
+    %% acknowledged and pushed here) is not again
+    Pushed = xmpp:put_meta(msg(?BOB, <<"seen">>), mod_push_notified, true),
+    ?assertEqual([], Run([Receipt, Pushed])),
+    put(apush_test_done, 2),
+    ?assertEqual([], Run([Receipt, msg(?BOB, <<"unacked">>)])),
+    erase(apush_test_done),
     %% a session without push is left alone
     ?assertEqual(#{}, mod_apush:c2s_session_pending(#{})),
     _ = Shared.
+
+%% A message or call to a session with stream management, not
+%% acknowledged when the check comes: pushed, once; acknowledged, or not
+%% worth a push, nothing. The check is run here by hand, its timer
+%% cancelled.
+unacked() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/sm">>,
+    {ID, _, _, _} = enable(Full, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
+    To = fun(M) -> M#message{to = j(Full)} end,
+    Base = #{mgmt_state => active, mgmt_stanzas_out => 0, mgmt_queue => p1_queue:new(),
+	     jid => j(Full), lserver => ?HOST, push_session_id => ID},
+    %% what mod_stream_mgmt does before this hook: number and queue it
+    Send = fun(St, Pkt) ->
+		   N = maps:get(mgmt_stanzas_out, St) + 1,
+		   St1 = St#{mgmt_stanzas_out => N,
+			     mgmt_queue => p1_queue:in({N, erlang:timestamp(), Pkt}, maps:get(mgmt_queue, St))},
+		   mod_apush:c2s_handle_send(St1, Pkt, ok)
+	   end,
+    Check = fun(St) ->
+		    {N, _, TRef} = maps:get(apush_ack, St),
+		    erlang:cancel_timer(TRef),
+		    ok = ejabberd_router:register_route(?PUSH, ?HOST),
+		    {stop, St1} = mod_apush:c2s_handle_info(St, {timeout, TRef, apush_ack}),
+		    Got = collect(),
+		    ejabberd_router:unregister_route(?PUSH),
+		    ?assertNot(maps:is_key(apush_ack, St1)),
+		    {N, St1, Got}
+	    end,
+    Hi = To(msg(?BOB, <<"hi">>)),
+    S1 = Send(Base, Hi),
+    {1, _, TRef1} = maps:get(apush_ack, S1),
+    Left = erlang:read_timer(TRef1),
+    ?assert(Left > 4000 andalso Left =< 5000),
+    {1, S2, [IQ]} = Check(S1),
+    ?assertMatch(#{<<"kind">> := <<"message">>, <<"chat">> := <<"bob@example.com">>}, summary(IQ, Priv)),
+    ?assertEqual(Hi#message.id, maps:get(<<"id">>, summary(IQ, Priv))),
+    ?assertEqual(1, maps:get(apush_pushed, S2)),
+    %% a second message: only it is pushed, the first was
+    S3 = Send(S2, To(msg(?BOB, <<"two">>))),
+    {2, S4, [IQ2]} = Check(S3),
+    ?assertMatch(#{<<"count">> := 2}, summary(IQ2, Priv)),
+    %% acknowledged (mod_stream_mgmt dropped it from the queue): nothing
+    S5 = Send(S4#{mgmt_queue => p1_queue:new()}, To(msg(?BOB, <<"three">>))),
+    {3, S6, []} = Check(S5#{mgmt_queue => p1_queue:new()}),
+    %% a call is checked sooner: the armed message check is moved up
+    S7 = Send(S6, To(msg(?BOB, <<"four">>))),
+    {_, Due7, TRef7} = maps:get(apush_ack, S7),
+    S8 = Send(S7, To(propose(?BOB))),
+    {5, Due8, TRef8} = maps:get(apush_ack, S8),
+    ?assert(Due8 < Due7),
+    ?assertEqual(false, erlang:read_timer(TRef7)),
+    ?assert(erlang:read_timer(TRef8) =< 2000),
+    %% and a message after it keeps the call's earlier check, covering both
+    S9 = Send(S8, To(msg(?BOB, <<"five">>))),
+    ?assertMatch({6, Due8, TRef8}, maps:get(apush_ack, S9)),
+    {6, S10, Got} = Check(S9),
+    ?assertEqual([<<"message">>, <<"call">>, <<"message">>],
+		 [maps:get(<<"kind">>, summary(G, Priv)) || G <- Got]),
+    %% not checked: a receipt, our own message, carbons, a room's echo of
+    %% ours, a failed send, a held session, a session without stream
+    %% management, a presence
+    Receipt = To(msg(?BOB, ?PHONE, chat, <<>>, [el(<<"received">>, <<"urn:xmpp:receipts">>, [], [])])),
+    Echo = (To(groupchat(<<"ann">>, <<"mine">>, [])))#message{meta = #{muc_sender_real_jid => j(?LAPTOP)}},
+    [?assertNot(maps:is_key(apush_ack, Send(S10, P)))
+     || P <- [Receipt, To(msg(?LAPTOP, <<"note to self">>)), Echo,
+	      carbon(<<"sent">>, msg(?LAPTOP, ?BOB, chat, <<"x">>, [])),
+	      carbon(<<"received">>, msg(?BOB, ?LAPTOP, chat, <<"x">>, []))]],
+    ?assertEqual(S10, mod_apush:c2s_handle_send(S10, Hi, {error, closed})),
+    ?assertEqual(S10#{mgmt_state => pending}, mod_apush:c2s_handle_send(S10#{mgmt_state => pending}, Hi, ok)),
+    ?assertEqual(#{}, mod_apush:c2s_handle_send(#{}, Hi, ok)),
+    ?assertEqual(S10, mod_apush:c2s_handle_send(S10, #presence{}, ok)),
+    %% a room's message from another occupant is
+    Carol = (To(groupchat(<<"carol">>, <<"hello">>, [])))#message{meta = #{muc_sender_real_jid => j(<<"carol@example.com/x">>)}},
+    {7, S11, [_]} = Check(Send(S10, Carol)),
+    %% the check held for resumption by then: mod_push's, nothing here
+    S12 = Send(S11, To(msg(?BOB, <<"six">>))),
+    {8, _, []} = Check(S12#{mgmt_state => pending}),
+    %% a late or foreign timer, other messages
+    ?assertEqual({stop, S11}, mod_apush:c2s_handle_info(S11, {timeout, make_ref(), apush_ack})),
+    ?assertEqual(S11, mod_apush:c2s_handle_info(S11, something)),
+    %% a host without the module checks nothing
+    ?assertEqual(0, mod_apush:unacked_ms(<<"not-a-host.example">>, message)),
+    ?assertEqual(0, mod_apush:unacked_ms(?HOST, none)),
+    %% the session's registration gone, or another client's: nothing
+    {8, _, []} = Check(Send(S11#{push_session_id => {0, 0, 0}}, To(msg(?BOB, <<"seven">>)))),
+    {TID, _, _, _} = third_party_enable(<<"ann@example.com/sm-other">>, form([{<<"secret">>, [<<"s">>]}])),
+    {8, _, []} = Check(Send(S11#{push_session_id => TID}, To(msg(?BOB, <<"seven">>)))).
+
+%% A session that never enabled push: the account's registrations that no
+%% online session made, except for a chat message mod_mam archived (its
+%% archive hook pushed them already).
+unacked_free() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@nograce.example/calls">>,
+    Bob = <<"bob@nograce.example/home">>,
+    Push = <<"push.nograce.example">>,
+    {ok, Old} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?NOGRACE),
+    [ok = mod_push_mnesia:delete_session(<<"ann">>, ?NOGRACE, I) || {I, _, _, _} <- Old],
+    X = reg(<<"ann@nograce.example/messages">>, [key_field(Pub)]),
+    {ok, _} = mod_push_mnesia:store_session(<<"ann">>, ?NOGRACE, erlang:timestamp(), j(Push), <<"free">>, X),
+    State = #{mgmt_state => active, mgmt_stanzas_out => 1, jid => j(Full), lserver => ?NOGRACE},
+    Run = fun(Pkt) ->
+		  Q = p1_queue:in({1, erlang:timestamp(), Pkt}, p1_queue:new()),
+		  ok = ejabberd_router:register_route(Push, ?NOGRACE),
+		  mod_apush:unacked(State#{mgmt_queue => Q}, 1),
+		  Got = collect(),
+		  ejabberd_router:unregister_route(Push),
+		  Got
+	  end,
+    M = msg(Bob, Full, chat, <<"hi">>, []),
+    [IQ] = Run(M),
+    ?assertMatch(#{<<"account">> := <<"ann@nograce.example">>}, summary(IQ, Priv)),
+    ?assertEqual([], Run(xmpp:put_meta(M, mam_archived, true))),
+    ?assertMatch([_], Run(xmpp:put_meta(msg(<<"room@conference.nograce.example/bob">>, Full, groupchat, <<"hi">>, []),
+					mam_archived, true))),
+    %% a registration whose session is online is that session's
+    {_, _, _, _} = enable(<<"ann@nograce.example/online">>, [key_field(Pub)]),
+    ?assertMatch([_], Run(msg(<<"carol@nograce.example/x">>, Full, chat, <<"again">>, []))).
+
+%% push.<host> not connected (apushd restarting): the push is dropped, an
+%% apush registration's and another client's alike, and both are kept; a
+%% service elsewhere (over s2s) is not this module's to judge.
+away() ->
+    {Pub, _} = keypair(),
+    {ID, _, _, _} = Alert = enable(<<"ann@example.com/away">>, [key_field(Pub)]),
+    {TID, _, _, _} = Theirs = third_party_enable(<<"ann@example.com/away-other">>, form([{<<"secret">>, [<<"s">>]}])),
+    mod_push:notify(<<"ann">>, ?HOST, [Alert, Theirs], msg(?BOB, <<"hi">>), recv),
+    ?assertEqual([], collect()),
+    timer:sleep(200),
+    {ok, Left} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?HOST),
+    ?assert(lists:keymember(ID, 1, Left)),
+    ?assert(lists:keymember(TID, 1, Left)),
+    ?assert(mod_apush:is_away(?PUSH)),
+    ?assertNot(mod_apush:is_away(?HOST)),
+    ?assertNot(mod_apush:is_away(<<"p2.siacs.eu">>)),
+    ?assertNot(mod_apush:is_away(<<"pushexample.com">>)),
+    ok = ejabberd_router:register_route(?PUSH, ?HOST),
+    ?assertNot(mod_apush:is_away(?PUSH)),
+    ejabberd_router:unregister_route(?PUSH),
+    ?assertEqual(drop, mod_apush:push_send_notification(
+			 #iq{type = set, to = j(?PUSH), sub_els = [#pubsub{publish_options = undefined}]}, none)).
 
 keepalive() ->
     {Pub, Priv} = keypair(),
