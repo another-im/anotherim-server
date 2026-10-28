@@ -390,13 +390,15 @@ modules:
   ## sent no stanza for ping_interval is pinged; one that does not answer
   ## within ping_ack_timeout has its connection closed, so a half-open
   ## TCP connection (a laptop gone to sleep, a program killed, a lost
-  ## network) is noticed within two and a half minutes instead of when the
-  ## kernel's keepalive gives up, hours later, and the client is offline.
-  ## A client with stream management is asked for an <r/> acknowledgement
-  ## instead of the ping, and mod_stream_mgmt's ack_timeout (60 seconds)
-  ## applies: its connection is closed after three minutes and its session
-  ## held for resumption (mod_stream_mgmt below; mod_push_keepalive with
-  ## push enabled), presence kept, before it is offline.
+  ## network, a phone's app the system froze or cut off) is noticed within
+  ## two and a half minutes instead of when the kernel's keepalive gives
+  ## up, hours later, and the client is offline. A client with stream
+  ## management is asked for an <r/> acknowledgement instead of the ping,
+  ## and mod_stream_mgmt's ack_timeout (15 seconds, below) applies: its
+  ## connection is closed after 135 seconds and its session held for
+  ## resumption (mod_push_keepalive with push enabled), presence kept. A
+  ## message to it meanwhile is pushed when it is not acknowledged within
+  ## mod_apush's unacked_message.
   mod_ping:
     send_pings: true
     ping_interval: 120
@@ -455,7 +457,14 @@ modules:
   ## message that mentions the user (nick, XEP-0372 reference, or XEP-0513
   ## mention by occupant id, JID or #channel; the occupant id recomputed
   ## from mod_muc's room salt) is pushed from a mentions-only room, flagged
-  ## "mention" in the summary, and never held by push_window.
+  ## "mention" in the summary, and never held by push_window. A message
+  ## (call) sent to a session with stream management that the client has
+  ## not acknowledged after unacked_message (unacked_call) seconds is
+  ## pushed, the session left online: a phone's app the system froze or
+  ## cut off keeps a connection that looks open (the summary's message id
+  ## lets the app drop a notice the live session already showed). A push
+  ## to push.<domain> while apushd is not connected is dropped and the
+  ## registration kept.
   mod_push:
     notify_on: all
     include_body: false
@@ -478,6 +487,8 @@ modules:
   mod_apush:
     grace_period: 120
     push_window: 20
+    unacked_message: 5
+    unacked_call: 2
   ## XEP-0077 behind the proof of work (captcha_pow above): the form carries
   ## an XEP-0158 SHA-256 field whose label is the hex suffix the client's
   ## digest must end with. The release's module since 26.09 (ours upstream).
@@ -524,9 +535,15 @@ modules:
   ## A dropped connection's session is held for resumption for five
   ## minutes (resume_timeout's default; a client may ask for less), its
   ## presence kept; then it ends and its unacknowledged messages go to
-  ## offline storage when no other resource is online.
+  ## offline storage when no other resource is online. A stanza sent to a
+  ## client asks for an acknowledgement (<r/>); one not given within
+  ## ack_timeout (15 seconds, not the default 60) closes the connection
+  ## and holds the session, which mod_push then pushes for at once
+  ## (mod_apush has pushed what was not acknowledged within its
+  ## unacked_message by then).
   mod_stream_mgmt:
     resend_on_timeout: if_offline
+    ack_timeout: 15
   ## XEP-0215: every client gets the STUN/TURN listener above with temporary
   ## TURN credentials minted from this secret (the macro STUN_SECRET from
   ## the env file).

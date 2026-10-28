@@ -49,7 +49,7 @@ anotherim-server/
 | **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
-| **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 60 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
+| **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 15 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
 Everything but the archive is in mnesia. Past a few thousand users the
 archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
@@ -448,6 +448,7 @@ make test           # the modules' tests, in the image build
 make test-login     # live: tokens, the password rule, the configuration
 make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
+make test-push-dead # live: pushes to phones whose connection went quiet, and to an apushd away
 make test-schedule  # live: scheduled messages, a restart in between
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-cluster   # live: mod_schedule on two nodes joined as one cluster
@@ -554,6 +555,25 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     `mod_apush`'s, while ann's apush registration gets the message alone,
     sealed as before.
 
+- **`make test-push-dead`** runs the same deployment. Six phones log in
+  with stream management, five enable push; all but one then go quiet
+  without a goodbye (they stop reading and writing, as a backgrounded
+  Android app's socket does), and bob writes to each; each push's delay
+  is printed. It checks: the answering phone's message is acknowledged
+  and never pushed; a quiet phone's is pushed 5 seconds after it came
+  (mod_apush's `unacked_message`), the session still online, with or
+  without XEP-0352 `<inactive/>`, and not again when the session is held
+  later; a message 170 seconds after going quiet is pushed at once
+  (mod_ping's `<r/>` and `ack_timeout` held the session by then); without
+  stream management a message into the dead socket is not pushed, and the
+  next one, after mod_ping ended the session, at once; a session that never
+  enabled push, its account's registration made by a session that has
+  ended, is pushed at once, once. Then apushd is stopped: a push meanwhile
+  drops no registration, and the next push after apushd is back arrives.
+  With `MEASURE=1 WAIT=100` it only prints the timings, for an older image
+  (master 819f3b7's: 60 seconds for a quiet phone's message, the
+  dead-socket messages and the push while apushd was away lost with the
+  registration).
 - **`make test-schedule`** runs the image as `make env` writes it, ann and
   bob registered, bob offline. It checks:
   - the domain advertises `urn:tacky:schedule:0` with its limits;
