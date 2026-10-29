@@ -18,10 +18,10 @@
 #           unacked_message (5 s), the session still online
 #   csi     the same after XEP-0352 <inactive/>; pushed once, not again
 #           when its session is held for resumption later
-#   idle    as sm, the message 170 s after it went quiet: mod_ping's <r/>
+#   idle    as sm, the message 190 s after it went quiet: mod_ping's <r/>
 #           and ack_timeout held the session by then, so pushed at once
 #   nosm    no stream management; a message 5 s after it went quiet, one
-#           170 s after: the first goes into the dead socket and is never
+#           190 s after: the first goes into the dead socket and is never
 #           pushed while mod_ping has not ended the session, the second, to
 #           a session ended, is at once
 #   split   its registration made by a session that has ended (it enabled
@@ -35,7 +35,7 @@
 # registration on such an answer); once apushd is back, the next message is
 # pushed. Each push's delay is printed (`timing <case> <seconds>`), and
 # checked against the deployment's ejabberd.yml (mod_ping 120/32,
-# mod_stream_mgmt ack_timeout 15, mod_apush unacked_message 5). About five
+# mod_stream_mgmt ack_timeout 60 by default, mod_apush unacked_message 5). About five
 # minutes. Exit status 0 when
 # every check holds; KEEP=1 leaves the project running; MEASURE=1 prints
 # the timings and checks nothing (for an older image; WAIT=100 then waits
@@ -50,7 +50,7 @@ PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=pushdead.test
 state=$root/state/$DOMAIN
 fail=0
-LATE=170     # seconds after going quiet of the idle and second nosm message
+LATE=190     # seconds after going quiet of the idle and second nosm message
 WAIT=${WAIT:-20}    # seconds waited for their pushes (more for an older configuration)
 cd "$root"
 

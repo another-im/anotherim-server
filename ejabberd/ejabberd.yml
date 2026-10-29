@@ -394,8 +394,8 @@ modules:
   ## two and a half minutes instead of when the kernel's keepalive gives
   ## up, hours later, and the client is offline. A client with stream
   ## management is asked for an <r/> acknowledgement instead of the ping,
-  ## and mod_stream_mgmt's ack_timeout (15 seconds, below) applies: its
-  ## connection is closed after 135 seconds and its session held for
+  ## and mod_stream_mgmt's ack_timeout (its default 60 seconds) applies: its
+  ## connection is closed after 180 seconds and its session held for
   ## resumption (mod_push_keepalive with push enabled), presence kept. A
   ## message to it meanwhile is pushed when it is not acknowledged within
   ## mod_apush's unacked_message.
@@ -537,13 +537,13 @@ modules:
   ## presence kept; then it ends and its unacknowledged messages go to
   ## offline storage when no other resource is online. A stanza sent to a
   ## client asks for an acknowledgement (<r/>); one not given within
-  ## ack_timeout (15 seconds, not the default 60) closes the connection
-  ## and holds the session, which mod_push then pushes for at once
-  ## (mod_apush has pushed what was not acknowledged within its
-  ## unacked_message by then).
+  ## ack_timeout (the default 60 seconds; a shorter one cut sessions on a
+  ## congested uplink, a big upload) closes the connection and holds the
+  ## session, which mod_push then pushes for at once. mod_apush has pushed
+  ## what was not acknowledged within its unacked_message long before, so
+  ## pushes stay fast without a short ack_timeout.
   mod_stream_mgmt:
     resend_on_timeout: if_offline
-    ack_timeout: 15
   ## XEP-0215: every client gets the STUN/TURN listener above with temporary
   ## TURN credentials minted from this secret (the macro STUN_SECRET from
   ## the env file).
