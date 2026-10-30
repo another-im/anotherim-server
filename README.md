@@ -464,6 +464,20 @@ carries the BEAM files over the release's own. No configuration changes:
 pull request to processone/ejabberd; once a release has it, the patches
 directory goes.
 
+A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
+same two beams from `make module-deb` as the package
+`ejabberd-patch-captcha-pow`, built from the image's build stage, so the
+package and the image carry byte-identical files. It installs them into the
+release's ebin and moves the release's own aside with `dpkg-divert` (to
+`<name>.beam.distrib`, which the code loader never reads); removing the
+package puts them back. While it is installed, a reinstall of ejabberd
+26.09-1 leaves the patched beams in place; it depends on exactly 26.09-1,
+so before moving to another ejabberd release remove it (`apt remove
+ejabberd-patch-captcha-pow`) and, until upstream carries the change,
+rebuild it for that release. The code is loaded at start: restart ejabberd
+(`systemctl restart ejabberd`) after installing or removing it. No
+configuration: `captcha_pow` is what it reads.
+
 ## Tests
 
 ```sh
@@ -605,10 +619,11 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     one to a room she is not subscribed to is refused `not-allowed` at
     once.
 
-- **`make test-module-deb`** builds the four module packages (`make
-  module-deb`: ejabberd-mod-apush, ejabberd-mod-component-iq,
-  ejabberd-mod-schedule and ejabberd-mod-client-access, for a server on ProcessOne's own ejabberd 26.09-1
-  .deb) and installs them beside that .deb, installed with apt on Debian
+- **`make test-module-deb`** builds the four module packages and the
+  patch package (`make module-deb`: ejabberd-mod-apush,
+  ejabberd-mod-component-iq, ejabberd-mod-schedule,
+  ejabberd-mod-client-access and ejabberd-patch-captcha-pow, for a server
+  on ProcessOne's own ejabberd 26.09-1 .deb) and installs them beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
   configuration (no database to set up). It checks each installs and
   depends on exactly 26.09-1, ejabberd starts and each module is loaded,
@@ -617,6 +632,12 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
   `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as
   its README says): the hibernated phone with its token listed, revoked
   (no token, no resumption), a live session's stream ended, bob refused.
+  For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
+  release's two beams diverted, the patched one surviving a reinstall of
+  ejabberd 26.09-1, ann making a captcha-protected room and bob's join
+  challenged with the proof of work alone, solved, accepted by the room
+  and bob in (`xmpp-client.py powroom`), and the release's beams back after
+  `dpkg -r`.
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
   - her account's disco#info lists `urn:xmpp:cam:0` to her;

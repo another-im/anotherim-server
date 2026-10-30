@@ -77,7 +77,9 @@ test:
 
 # The modules as .debs under dist/, for an ejabberd installed from
 # ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
-# (mod_apush with mod_apush_muc) and ejabberd-mod-component-iq, each the
+# (mod_apush with mod_apush_muc), ejabberd-mod-component-iq, -schedule,
+# -client-access and ejabberd-patch-captcha-pow (the patched ejabberd_captcha
+# and mod_register_web over the release's, by dpkg-divert), each the
 # build stage's beams (compiled with the release's erl, eunit passed) beside
 # the release's own modules, depending on exactly ejabberd 26.09-1; the
 # configuration each needs is in its README (ejabberd/module-deb.sh).

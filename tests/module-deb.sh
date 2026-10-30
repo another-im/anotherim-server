@@ -16,7 +16,11 @@
 # released, she is told and gets the sent carbon, and bob, catching up from
 # his archive, has it from her bare JID; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
-# stream ended, while bob may not ask for hers. Exit status
+# stream ended, while bob may not ask for hers; ejabberd-patch-captcha-pow
+# diverts the release's ejabberd_captcha and mod_register_web, its beams
+# (the image's own) survive a reinstall of ejabberd 26.09-1, a captcha_pow
+# server with no captcha_cmd offers rooms the captcha_protected option, and
+# removing the package brings the release's beams back. Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +36,7 @@ NAME=anotherim-server-module-deb-test-$$
 fail=0
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
-      "$root"/dist/ejabberd-mod-client-access_*.deb)
+      "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-patch-captcha-pow_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
 done
@@ -63,12 +67,22 @@ in_box "apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get i
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/ejabberd.deb >/dev/null 2>&1"
 check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -qx 'Version: 26.09-1'"
 
-out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*'" || true)
+out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
 for p in apush component-iq schedule client-access; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
+check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
+check "the release's two beams are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.beam\\.distrib by ejabberd-patch-captcha-pow')\" = 2 ] \
+        && test -f $ebin/ejabberd_captcha.beam.distrib -a -f $ebin/mod_register_web.beam.distrib"
+patched() {   # the patched ejabberd_captcha is the one in the ebin
+    in_box "grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam"
+}
+check "the patched ejabberd_captcha is in place" patched
+in_box "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall /tmp/ejabberd.deb >/dev/null 2>&1"
+check "a reinstall of ejabberd 26.09-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_component_iq.beam -a -f $ebin/mod_schedule.beam \
         -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam"
@@ -77,7 +91,7 @@ check "the schedule README has the module's block and no SQL to set up" \
         && grep -q '^  mod_schedule:' \$r && grep -q 'telegram.@HOST@' \$r && grep -q '^mod_schedule 0~' \$r \
         && ! grep -q '^  sql_type' \$r"
 check "each depends on exactly ejabberd 26.09-1" \
-    in_box "for d in /dist/ejabberd-mod-*.deb; do [ \"\$(dpkg-deb -f \$d Depends)\" = 'ejabberd (= 26.09-1)' ] || exit 1; done"
+    in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do [ \"\$(dpkg-deb -f \$d Depends)\" = 'ejabberd (= 26.09-1)' ] || exit 1; done"
 
 # The configuration: the package's own default, its host made $DOMAIN, the
 # READMEs' lines added (the modules at the end of modules:, which is the
@@ -89,6 +103,7 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
         '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
         '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' >> \$c
+    printf '%s\n' 'captcha_pow: 1' >> \$c
     ! grep -q '^sql_type' \$c"
 in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl start' >/dev/null 2>&1 || true"
 started=no
@@ -133,5 +148,21 @@ check "the phone revoked: no token, no resumption" \
 check "the desk revoked, its stream ended" has "desk: stream error policy-violation"
 check "bob may not list hers" has "other list: error forbidden"
 check "the laptop's token untouched" has "laptop token: accepted"
+
+# captcha_pow alone (the package's own default config has no captcha_cmd):
+# ann makes a captcha-protected room, bob's join is challenged with the
+# proof of work alone, solved and answered to the room, and he is in
+out=$(client powroom localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob "pow@conference.$DOMAIN" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "with captcha_pow alone a room can be made captcha-protected" has "option: yes"
+check "a join is challenged with the proof of work alone" has "challenge: FORM_TYPE,from,challenge,sid,SHA-256"
+check "the solved proof is accepted by the room" has "answer: result"
+check "and bob is in" has "joined: yes"
+
+ctl stop >/dev/null 2>&1 || true
+in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
+check "removing the patch package brings the release's beams back" \
+    in_box "! grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam && test -f $ebin/mod_register_web.beam \
+        && ! test -e $ebin/ejabberd_captcha.beam.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
 
 exit "$fail"

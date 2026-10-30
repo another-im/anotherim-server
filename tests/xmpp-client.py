@@ -48,6 +48,15 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the stream. Prints `occupant id: ID`, the XEP-0421 id the room's
       self-presence carries, then `subscribed`.
 
+  xmpp-client.py powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM
+      OWNER makes ROOM (instant) and turns its captcha_protected option on;
+      JOINER joins and is challenged (XEP-0158): the challenge's fields,
+      the proof of work solved (hex sha256 of the form's from value and a
+      counter ending with the SHA-256 field's label) and answered to the
+      room with SHA-256 alone, then the join's outcome. Prints `option:
+      yes` or `no`, `challenge: FIELD,...`, `answer: result` (or the
+      error), `joined: yes` or `no`.
+
   xmpp-client.py groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
       log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
       OCCUPANTID when given, wait a second and close. Prints `sent`.
@@ -463,6 +472,60 @@ def room(host, port, jid, password, room_jid, nick):
         raise RuntimeError("subscribe: %s" % outcome(sub))
     print("subscribed", flush=True)
     s.close()
+
+
+def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid):
+    o, _ = sasl2_password(host, port, owner, owner_password, str(uuid.uuid4()))
+    join(o, room_jid, "owner")
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
+        "instant", "set", room_jid)
+    got = ask(o, "<query xmlns='%s#owner'/>" % NS_MUC, "cfg", "get", room_jid)
+    xd = "{jabber:x:data}"
+    names = [f.get("var") for f in got.iter(xd + "field")]
+    var = next((v for v in names if v and v.endswith("captcha_protected")), None)
+    print("option: %s" % ("yes" if var else "no"), flush=True)
+    if not var:
+        return
+    fs = "<field var='FORM_TYPE'><value>%s#roomconfig</value></field>" % NS_MUC
+    fs += "<field var=%s><value>1</value></field>" % quoteattr(var)
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % (NS_MUC, fs),
+        "set", "set", room_jid)
+    s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
+    s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
+    form = None
+    while form is None:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no challenge")
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            print("challenge: none (%s)" % (el.get("type") or "joined"), flush=True)
+            return
+        if el.tag == q(NS_CLIENT, "message"):
+            form = next(el.iter(xd + "x"), None)
+    fields = {f.get("var"): f for f in form.iter(xd + "field")}
+    print("challenge: %s" % ",".join(v for v in fields if v), flush=True)
+    value = lambda v: fields[v].findtext(xd + "value") or ""
+    label = fields["SHA-256"].get("label")
+    prefix = value("from")
+    n = 0
+    while not hashlib.sha256(("%s%d" % (prefix, n)).encode()).hexdigest().endswith(label):
+        n += 1
+    answer = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(v), escape(x)) for v, x in
+                     [("FORM_TYPE", "urn:xmpp:captcha"), ("from", prefix), ("challenge", value("challenge")),
+                      ("sid", value("sid")), ("SHA-256", "%s%d" % (prefix, n))])
+    r = ask(s, "<captcha xmlns='urn:xmpp:captcha'><x xmlns='jabber:x:data' type='submit'>%s</x></captcha>" % answer,
+            "pow", "set", room_jid)
+    print("answer: %s" % outcome(r), flush=True)
+    joined = "no"
+    while True:
+        el = s.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                joined = "yes"
+            break
+    print("joined: %s" % joined, flush=True)
 
 
 def groupchat(host, port, jid, password, room_jid, nick, body, occupant_id=None):
@@ -1159,6 +1222,8 @@ if __name__ == "__main__":
         quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])
+    elif cmd == "powroom" and len(args) == 7:
+        powroom(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):
         groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) in (4, 6):
