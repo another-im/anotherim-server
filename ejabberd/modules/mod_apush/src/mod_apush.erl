@@ -502,7 +502,10 @@ ack_kind(#message{meta = Meta} = Pkt, JID) ->
     case not IsEcho andalso misc:unwrap_carbon(Pkt) == Pkt andalso event(Pkt, Account) of
 	{Kind, _} when Kind == call; Kind == message -> Kind;
 	_ -> none
-    end.
+    end;
+%% the queue holds every stanza sent: iq results and presences too
+ack_kind(_Pkt, _JID) ->
+    none.
 
 unacked_ms(_Host, none) -> 0;
 unacked_ms(Host, call) -> opt_ms(Host, unacked_call);

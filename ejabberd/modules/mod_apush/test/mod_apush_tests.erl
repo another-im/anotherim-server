@@ -949,12 +949,17 @@ unacked() ->
     ?assertEqual(S10#{mgmt_state => pending}, mod_apush:c2s_handle_send(S10#{mgmt_state => pending}, Hi, ok)),
     ?assertEqual(#{}, mod_apush:c2s_handle_send(#{}, Hi, ok)),
     ?assertEqual(S10, mod_apush:c2s_handle_send(S10, #presence{}, ok)),
-    %% a room's message from another occupant is
+    %% a room's message from another occupant is, with a presence and an
+    %% iq result before it in the queue (mod_stream_mgmt queues every
+    %% stanza sent) passed over
     Carol = (To(groupchat(<<"carol">>, <<"hello">>, [])))#message{meta = #{muc_sender_real_jid => j(<<"carol@example.com/x">>)}},
-    {7, S11, [_]} = Check(Send(S10, Carol)),
+    S10b = Send(Send(S10, #presence{from = j(?BOB), to = j(Full)}),
+		#iq{type = result, id = <<"185">>, from = j(?BOB), to = j(Full)}),
+    ?assertNot(maps:is_key(apush_ack, S10b)),
+    {9, S11, [_]} = Check(Send(S10b, Carol)),
     %% the check held for resumption by then: mod_push's, nothing here
     S12 = Send(S11, To(msg(?BOB, <<"six">>))),
-    {8, _, []} = Check(S12#{mgmt_state => pending}),
+    {10, _, []} = Check(S12#{mgmt_state => pending}),
     %% a late or foreign timer, other messages
     ?assertEqual({stop, S11}, mod_apush:c2s_handle_info(S11, {timeout, make_ref(), apush_ack})),
     ?assertEqual(S11, mod_apush:c2s_handle_info(S11, something)),
@@ -962,9 +967,9 @@ unacked() ->
     ?assertEqual(0, mod_apush:unacked_ms(<<"not-a-host.example">>, message)),
     ?assertEqual(0, mod_apush:unacked_ms(?HOST, none)),
     %% the session's registration gone, or another client's: nothing
-    {8, _, []} = Check(Send(S11#{push_session_id => {0, 0, 0}}, To(msg(?BOB, <<"seven">>)))),
+    {10, _, []} = Check(Send(S11#{push_session_id => {0, 0, 0}}, To(msg(?BOB, <<"seven">>)))),
     {TID, _, _, _} = third_party_enable(<<"ann@example.com/sm-other">>, form([{<<"secret">>, [<<"s">>]}])),
-    {8, _, []} = Check(Send(S11#{push_session_id => TID}, To(msg(?BOB, <<"seven">>)))).
+    {10, _, []} = Check(Send(S11#{push_session_id => TID}, To(msg(?BOB, <<"seven">>)))).
 
 %% A session that never enabled push: the account's registrations that no
 %% online session made, except for a chat message mod_mam archived (its
