@@ -25,6 +25,11 @@
 # 26.09: the release's mod_register with `captcha_protected: true` and the
 # top-level `captcha_pow: <difficulty>` is the XEP-0158 hashcash that was
 # another-xmpp-server's mod_register_pow (processone/ejabberd#4594, ours).
+# A captcha_protected room's join challenge carries the same proof of work
+# only with ejabberd/patches/ejabberd-captcha-pow-challenges.patch: the
+# build stage applies ejabberd/patches/*.patch to the 26.09 source, compiles
+# the files they touch with the rest and the image carries their BEAM files
+# over the release's own (a candidate for an upstream pull request).
 #
 # The layout is ProcessOne's container image's: /opt/ejabberd-26.09 the
 # release, /opt/ejabberd the home (conf, database, logs, .erlang.cookie),
@@ -90,9 +95,27 @@ COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
+# ejabberd's own source of the release, for the files ejabberd/patches/
+# change: those files, patched, into /build/patched
+ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/refs/tags/26.09.tar.gz
+ARG EJABBERD_SRC_SHA256=2853a0ccafc0343ba47a3a848267fd9971c521d594a29c4caa8114bc511f10ab
+COPY ejabberd/patches /build/patches
+RUN set -eux; \
+    apt-get update -q; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends patch; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /build/src /build/patched; cd /build/src; \
+    curl -fsSL -o ejabberd.tar.gz "$EJABBERD_SRC_URL"; \
+    echo "$EJABBERD_SRC_SHA256  ejabberd.tar.gz" | sha256sum -c -; \
+    tar xzf ejabberd.tar.gz --strip-components=1; \
+    for p in /build/patches/*.patch; do patch -p1 --no-backup-if-mismatch < "$p"; done; \
+    for f in $(sed -n 's|^+++ b/src/||p' /build/patches/*.patch | sort -u); do \
+        cp "src/$f" /build/patched/; \
+    done; \
+    ls /build/patched/*.erl
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule and mod_client_access eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access and the patched ejabberd_captcha eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 
 # ---- the image
 FROM base
@@ -111,6 +134,7 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_mnesia.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_sql.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam; \
+    grep -q 'solve the proof of work' /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_captcha.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.
