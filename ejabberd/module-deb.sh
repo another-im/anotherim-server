@@ -88,7 +88,10 @@ device is woken for (no receipts, markers, chat states or our own messages;
 muted chats and mentions-only rooms held back; a grace period after the user
 read or wrote on another device; a burst in one chat held to one push and
 one more after push_window), seals the summary to the device'"'"'s key,
-and publishes it to the push service the client registered (apushd).
+and publishes it to the push service the client registered (apushd). It
+keeps the registrations clean: a new token from the same install replaces
+the old one, a registration no session enabled for stale_after days is
+deleted daily, and a non-apush enable at push.<domain> is refused.
 mod_apush_muc, beside it, reads a room'"'"'s occupant-id salt for the
 mentions mod_apush flags; it needs no configuration of its own.
 
@@ -107,8 +110,13 @@ and add mod_apush:
   mod_apush:
     grace_period: 120      # seconds; 0 turns it off
     push_window: 20        # seconds; 0 turns it off
+    unacked_message: 5     # seconds; 0 turns it off
+    unacked_call: 2        # seconds; 0 turns it off
+    stale_after: 30        # days; 0 turns it off
 
-then: ejabberdctl reload_config   (or restart ejabberd)
+then: systemctl restart ejabberd   (a first install or an upgrade of the
+module adds hooks and a process only a module start registers; a change
+of the options alone takes ejabberdctl reload_config)
 
 The push service (apushd) connects as an XEP-0114 component (push.<domain>);
 see anotherim-server/compose.yaml and env.sh.

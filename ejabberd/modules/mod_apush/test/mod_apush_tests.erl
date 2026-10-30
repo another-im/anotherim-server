@@ -14,6 +14,7 @@
 -define(THROTTLE, <<"throttle.example">>).
 -define(T_PHONE, <<"ann@throttle.example/phone">>).
 -define(PUSH, <<"push.example.com">>).
+-define(THEIRS, <<"push.elsewhere.example">>).   % another client's own App Server
 -define(ANN, <<"ann@example.com">>).
 -define(PHONE, <<"ann@example.com/phone">>).
 -define(LAPTOP, <<"ann@example.com/laptop">>).
@@ -445,6 +446,9 @@ ejabberd_test_() ->
 			       {"a push service not connected: dropped, the registration kept", fun away/0},
 			       {"the keepalive's wake-up", fun keepalive/0},
 			       {"a registration from before mod_apush", fun old_registration/0},
+			       {"a new token from the same install replaces the old", fun replace/0},
+			       {"no apush fields at push.<domain>: refused, dropped", fun legacy/0},
+			       {"the sweep of stale registrations", fun stale/0},
 			       {"another client's registration: mod_push's own", fun third_party/0},
 			       {"another client's registration: no window", fun third_party_window/0},
 			       {"what is not an enable or an activity", fun other_stanzas/0},
@@ -480,16 +484,18 @@ session(Full) ->
 %% Enables push for Full with Fields through mod_apush and mod_push, as a
 %% client's IQ goes; returns the stored registration's id.
 enable(Full, Fields) ->
+    enable(Full, <<"tok-", Full/binary>>, Fields).
+
+enable(Full, Node, Fields) ->
     session(Full),
     #jid{lserver = S} = From = j(Full),
     PushJID = j(<<"push.", S/binary>>),
-    Node = <<"tok-", Full/binary>>,
     IQ = #iq{type = set, id = <<"e1">>, from = From, to = jid:remove_resource(From),
 	     sub_els = [xmpp:encode(#push_enable{jid = PushJID, node = Node, xdata = form(Fields)})]},
     {Bound, _} = mod_apush:user_send_packet({IQ, #{jid => From}}),
     #iq{type = result} = mod_push:process_iq(xmpp:decode_els(Bound)),
     {ok, Clients} = mod_push_mnesia:lookup_sessions(From#jid.luser, S),
-    [Client] = [C || {_, _, N, _} = C <- Clients, N == Node],
+    [Client] = [C || {_, P, N, _} = C <- Clients, N == Node, P == jid:tolower(PushJID)],
     Client.
 
 %% What mod_push sends to apushd for Pkt, through every registration of
@@ -503,9 +509,11 @@ pushes([{_, _, _, X} | _] = Clients, Pkt) ->
 notify(U, S, Clients, Pkt) ->
     Push = <<"push.", S/binary>>,
     ok = ejabberd_router:register_route(Push, S),
+    ok = ejabberd_router:register_route(?THEIRS, S),
     mod_push:notify(U, S, Clients, Pkt, recv),
     Got = collect(),
     ejabberd_router:unregister_route(Push),
+    ejabberd_router:unregister_route(?THEIRS),
     Got.
 
 collect() ->
@@ -515,10 +523,13 @@ collect() ->
     end.
 
 lifecycle() ->
-    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}, {unacked_message, _}, {unacked_call, _}]},
+    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}, {unacked_message, _},
+				       {unacked_call, _}, {stale_after, _}]},
 		 mod_apush:mod_doc()),
-    ?assertEqual([{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2}],
+    ?assertEqual([{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+		  {stale_after, 30}],
 		 mod_apush:mod_options(?HOST)),
+    ?assert(is_function(mod_apush:mod_opt_type(stale_after))),
     ?assert(is_function(mod_apush:mod_opt_type(unacked_message))),
     ?assert(is_function(mod_apush:mod_opt_type(unacked_call))),
     ?assert(is_function(mod_apush:mod_opt_type(grace_period))),
@@ -1008,7 +1019,8 @@ unacked_free() ->
 away() ->
     {Pub, _} = keypair(),
     {ID, _, _, _} = Alert = enable(<<"ann@example.com/away">>, [key_field(Pub)]),
-    {TID, _, _, _} = Theirs = third_party_enable(<<"ann@example.com/away-other">>, form([{<<"secret">>, [<<"s">>]}])),
+    {ok, {TID, _, _, _} = Theirs} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH),
+							   <<"away-other">>, form([{<<"secret">>, [<<"s">>]}])),
     mod_push:notify(<<"ann">>, ?HOST, [Alert, Theirs], msg(?BOB, <<"hi">>), recv),
     ?assertEqual([], collect()),
     timer:sleep(200),
@@ -1041,6 +1053,108 @@ old_registration() ->
     {ok, Old} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH), <<"old-node">>,
 					      form([key_field(Pub)])),
     ?assertEqual([], notify(<<"ann">>, ?HOST, [Old], msg(?BOB, <<"hi">>))).
+
+%% An apush enable replaces the same install's earlier registration at
+%% the App Server: the account's with the same resource and module under
+%% another node. Another module (PushKit beside APNs), another device, no
+%% module, or another client's at its own App Server: left.
+replace() ->
+    {Pub, _} = keypair(),
+    Phone = <<"ann@example.com/replace-phone">>,
+    Laptop = <<"ann@example.com/replace-laptop">>,
+    M = {<<"pushModule">>, [<<"anotherimAndroid">>]},
+    All = fun() -> {ok, Cs} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?HOST), Cs end,
+    Nodes = fun() -> lists:sort([N || {_, _, <<"rep-", _/binary>> = N, _} <- All()]) end,
+    enable(Phone, <<"rep-1">>, [M, key_field(Pub)]),
+    enable(Phone, <<"rep-2">>, [M, key_field(Pub)]),
+    ?assertEqual([<<"rep-2">>], Nodes()),
+    %% the same node again: mod_push's own replacement
+    enable(Phone, <<"rep-2">>, [M, key_field(Pub)]),
+    ?assertEqual([<<"rep-2">>], Nodes()),
+    enable(Phone, <<"rep-3">>, [{<<"pushModule">>, [<<"anotherimIOSVoip">>]}, key_field(Pub),
+			       {<<"apushCalls">>, [<<"only">>]}]),
+    enable(Laptop, <<"rep-4">>, [M, key_field(Pub)]),
+    enable(Phone, <<"rep-5">>, [key_field(Pub)]),
+    enable(Phone, <<"rep-6">>, [key_field(Pub)]),
+    ?assertEqual([<<"rep-2">>, <<"rep-3">>, <<"rep-4">>, <<"rep-5">>, <<"rep-6">>], Nodes()),
+    {TID, _, _, _} = third_party_enable(Phone, form([{<<"secret">>, [<<"s">>]}])),
+    enable(Phone, <<"rep-7">>, [M, key_field(Pub)]),
+    ?assertEqual([<<"rep-3">>, <<"rep-4">>, <<"rep-5">>, <<"rep-6">>, <<"rep-7">>], Nodes()),
+    ?assert(lists:keymember(TID, 1, All())).
+
+%% At this server's own push service a registration without apush fields
+%% is refused at enable (a client from before the fields; apushd could do
+%% nothing with it but wake the device for every stanza), and one stored
+%% before this is pushed nothing and kept for the sweep. At another App
+%% Server, a component of this server's too, such an enable is another
+%% client's business (third_party).
+legacy() ->
+    Full = <<"ann@example.com/legacy">>,
+    session(Full),
+    From = j(Full),
+    Secret = form([{<<"secret">>, [<<"s">>]}]),
+    IQ = #iq{type = set, id = <<"e4">>, from = From, to = j(?ANN),
+	     sub_els = [xmpp:encode(#push_enable{jid = j(?PUSH), node = <<"legacy">>, xdata = Secret})]},
+    ?assertMatch({drop, _}, mod_apush:user_send_packet({IQ, #{jid => From}})),
+    receive
+	{route, #iq{type = error, id = <<"e4">>} = Err} ->
+	    ?assertMatch(#stanza_error{reason = 'bad-request'}, xmpp:get_error(Err))
+    after 1000 ->
+	    ?assert(false)
+    end,
+    NoForm = IQ#iq{id = <<"e5">>, sub_els = [xmpp:encode(#push_enable{jid = j(?PUSH), node = <<"legacy">>})]},
+    ?assertMatch({drop, _}, mod_apush:user_send_packet({NoForm, #{jid => From}})),
+    {ok, {ID, _, _, _} = Old} = mod_push_mnesia:store_session(<<"ann">>, ?HOST, erlang:timestamp(), j(?PUSH),
+							<<"legacy-old">>, Secret),
+    ?assertEqual([], notify(<<"ann">>, ?HOST, [Old], msg(?BOB, <<"hi">>))),
+    ?assertEqual([], notify(<<"ann">>, ?HOST, [Old], propose(?BOB))),
+    ?assertEqual([], notify(<<"ann">>, ?HOST, [Old], none)),
+    {ok, Left} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?HOST),
+    ?assert(lists:keymember(ID, 1, Left)),
+    ?assert(mod_apush:is_push_service(j(?PUSH))),
+    ?assert(mod_apush:is_push_service(?PUSH)),
+    ?assertNot(mod_apush:is_push_service(?HOST)),
+    ?assertNot(mod_apush:is_push_service(<<"p2.example.com">>)),
+    ?assertNot(mod_apush:is_push_service(?THEIRS)),
+    ?assertNot(mod_apush:is_push_service(<<"pushexample.com">>)),
+    ?assertNot(mod_apush:is_push_service(undefined)).
+
+%% Once a day, every registration no session has enabled for stale_after
+%% days goes: any client's, every host's (as delete_old_push_sessions);
+%% a host with 0 (throttle.example) sweeps nothing itself.
+stale() ->
+    {Pub, _} = keypair(),
+    Old = fun(Host, Node) ->
+		  TS = misc:usec_to_now(erlang:system_time(microsecond) - 31 * 24 * 60 * 60 * 1000000),
+		  {ok, {ID, _, _, _}} = mod_push_mnesia:store_session(<<"ann">>, Host, TS, j(<<"push.", Host/binary>>),
+								     Node, form([key_field(Pub)])),
+		  ID
+	  end,
+    Has = fun(Host, ID) ->
+		  {ok, Cs} = mod_push_mnesia:lookup_sessions(<<"ann">>, Host),
+		  lists:keymember(ID, 1, Cs)
+	  end,
+    {FID, _, _, _} = enable(<<"ann@example.com/stale">>, [key_field(Pub)]),
+    O1 = Old(?HOST, <<"stale-1">>),
+    O2 = Old(?THROTTLE, <<"stale-2">>),
+    ?assertEqual(0, mod_apush:stale_days(?THROTTLE)),
+    ?assertEqual(ok, mod_apush:sweep(?THROTTLE)),
+    ?assert(Has(?HOST, O1)),
+    ?assert(Has(?THROTTLE, O2)),
+    ?assertEqual(30, mod_apush:stale_days(?HOST)),
+    ?assertEqual(ok, mod_apush:sweep(?HOST)),
+    ?assertNot(Has(?HOST, O1)),
+    ?assertNot(Has(?THROTTLE, O2)),
+    ?assert(Has(?HOST, FID)),
+    %% the host process's daily timer
+    O3 = Old(?HOST, <<"stale-3">>),
+    Proc = gen_mod:get_module_proc(?HOST, mod_apush),
+    Proc ! sweep,
+    sys:get_state(Proc),
+    ?assertNot(Has(?HOST, O3)),
+    ?assert(Has(?HOST, FID)),
+    ?assertEqual(0, mod_apush:stale_days(<<"not-a-host.example">>)),
+    ?assertEqual(ok, mod_apush:sweep(<<"not-a-host.example">>)).
 
 %% Another client's registration (Conversations: a `secret` only; one with
 %% no form at all; Monal: its own pushModule) is mod_push's alone: stored
@@ -1098,19 +1212,19 @@ third_party_window() ->
 	?assertEqual([], window_end())
     end).
 
-%% enable/2 with the form as given (undefined: none), which mod_apush
-%% leaves as the client sent it.
+%% enable/2 with the form as given (undefined: none) at the client's own
+%% App Server, which mod_apush leaves as the client sent it.
 third_party_enable(Full, XData) ->
     session(Full),
     #jid{lserver = S} = From = j(Full),
     Node = <<"tok-", Full/binary>>,
     IQ = #iq{type = set, id = <<"e3">>, from = From, to = jid:remove_resource(From),
-	     sub_els = [xmpp:encode(#push_enable{jid = j(<<"push.", S/binary>>), node = Node, xdata = XData})]},
+	     sub_els = [xmpp:encode(#push_enable{jid = j(?THEIRS), node = Node, xdata = XData})]},
     Acc = {IQ, #{jid => From}},
     ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
     #iq{type = result} = mod_push:process_iq(xmpp:decode_els(IQ)),
     {ok, Clients} = mod_push_mnesia:lookup_sessions(From#jid.luser, S),
-    [Client] = [C || {_, _, N, _} = C <- Clients, N == Node],
+    [Client] = [C || {_, P, N, _} = C <- Clients, N == Node, P == jid:tolower(j(?THEIRS))],
     Client.
 
 other_stanzas() ->
@@ -1138,7 +1252,11 @@ other_stanzas() ->
 with_apushd(Host, F) ->
     Push = <<"push.", Host/binary>>,
     ok = ejabberd_router:register_route(Push, Host),
-    try F() after ejabberd_router:unregister_route(Push) end.
+    ok = ejabberd_router:register_route(?THEIRS, Host),
+    try F() after
+	ejabberd_router:unregister_route(Push),
+	ejabberd_router:unregister_route(?THEIRS)
+    end.
 
 %% mod_push's notify for one stanza; what reached apushd at once.
 push_now([{_, _, _, X} | _] = Clients, Pkt) ->

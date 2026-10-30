@@ -10,12 +10,32 @@
 %%% Siskin's, Cheogram's, with only a `secret` or no form at all -- is
 %%% mod_push's alone: stored as the client sent it and pushed as mod_push
 %%% makes the push, with no rule of this module, no rewrite, no hold and no
-%%% window. pushModule alone makes none apush: Monal sends it too.
+%%% window. pushModule alone makes none apush: Monal sends it too. Except
+%%% at this server's own push service (push.<domain>, apushd), which takes
+%%% apush registrations only: an enable there without apush fields (a
+%%% build from before them) is refused with bad-request, and one stored
+%%% before that is pushed nothing -- apushd could only wake the device for
+%%% every stanza, receipts and all, with nothing to show.
+%%%
+%%% Registrations pile up unless something removes them: a reinstall or a
+%%% new token (FCM rotates them; a UnifiedPush endpoint is new per
+%%% install) leaves the old one behind, a client that is gone never
+%%% disables, and the App Server reports a token dead only when the push
+%%% service says so. So an apush enable replaces the same install's earlier
+%%% registration under another node (the account's, at the same App
+%%% Server, with the same apushResource and pushModule), and once a day
+%%% the host's process sweeps every registration no session has enabled
+%%% for stale_after days, through mod_push's delete_old_push_sessions:
+%%% mod_push stores a registration under the timestamp of the session
+%%% enabling it, and the clients enable on every connect, so a
+%%% registration older than that is one no device has refreshed since.
 %%% This module hooks in at these places:
 %%%
 %%%   user_send_packet        an apush enable is bound to the account that sent it,
 %%%                           and its lists checked, before mod_push stores
-%%%                           it; what the user reads or writes starts the
+%%%                           it, the same install's earlier registration
+%%%                           replaced; a non-apush enable at push.<domain>
+%%%                           is refused; what the user reads or writes starts the
 %%%                           grace period and clears the chat's count
 %%%                           (not a message mod_schedule releases for the
 %%%                           user: a 03:00 release is not the user busy on
@@ -39,7 +59,9 @@
 %%%                           this server's hosts that is not connected
 %%%                           (apushd restarting) is dropped, kept: routed,
 %%%                           it would come back as an error, on which
-%%%                           mod_push deletes the registration
+%%%                           mod_push deletes the registration; and a
+%%%                           non-apush registration's push to such a
+%%%                           service is dropped too (the sweep gets it)
 %%%
 %%% A burst in one chat is one push and, at most, one more: per
 %%% registration and chat, the first message push goes out at once and
@@ -135,6 +157,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, push_send_notification/2]).
+-export([sweep/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -184,6 +207,10 @@
 
 %% The most windows open at once per host; past it, pushes are not held.
 -define(MAX_WINDOWS, 10000).
+%% The sweep of stale registrations: an hour after the host's process
+%% starts, then daily.
+-define(SWEEP_FIRST, timer:hours(1)).
+-define(SWEEP_EVERY, timer:hours(24)).
 
 %%--------------------------------------------------------------------
 %% gen_mod
@@ -216,10 +243,13 @@ mod_opt_type(push_window) ->
 mod_opt_type(unacked_message) ->
     econf:non_neg_int();
 mod_opt_type(unacked_call) ->
+    econf:non_neg_int();
+mod_opt_type(stale_after) ->
     econf:non_neg_int().
 
 mod_options(_Host) ->
-    [{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2}].
+    [{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+     {stale_after, 30}].
 
 mod_doc() ->
     #{desc => ["Decides what another.im's devices are woken for and seals what "
@@ -243,7 +273,14 @@ mod_doc() ->
 			  "the session left as it is. '0' turns it off. The default is '5'."}},
 	       {unacked_call,
 		#{value => "Seconds",
-		  desc => "The same for a call. The default is '2'."}}]}.
+		  desc => "The same for a call. The default is '2'."}},
+	       {stale_after,
+		#{value => "Days",
+		  desc => "Once a day, every push registration (any client's, every "
+			  "host's) that no session has enabled for this many days is "
+			  "deleted, as 'delete_old_push_sessions' does: a registration "
+			  "is stored under the session enabling it, and the clients "
+			  "enable on every connect. '0' turns it off. The default is '30'."}}]}.
 
 %% The tables are shared by the hosts; entries live as long as the longest
 %% grace period wants them (held/3 checks the host's own).
@@ -272,10 +309,16 @@ mod_apush_opt(Host, Opt) ->
 %%--------------------------------------------------------------------
 user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
     case enable_request(IQ) of
-	#push_enable{xdata = XData} = Enable ->
-	    case is_apush(XData) of
-		true -> bind_enable(IQ, Enable, JID, State);
-		false -> Acc
+	#push_enable{jid = PushJID, xdata = XData} = Enable ->
+	    case {is_apush(XData), is_push_service(PushJID)} of
+		{true, _} ->
+		    bind_enable(IQ, Enable, JID, State);
+		{false, true} ->
+		    ?INFO_MSG("Refusing ~ts's push registration at ~ts: not an apush one",
+			      [jid:encode(JID), jid:encode(PushJID)]),
+		    refuse(IQ, State, <<"this push service takes apush registrations only">>);
+		{false, false} ->
+		    Acc
 	    end;
 	false ->
 	    note_activity(IQ, JID),
@@ -299,13 +342,46 @@ is_apush(#xdata{fields = Fields}) ->
 is_apush(_) ->
     false.
 
-bind_enable(IQ, Enable, JID, State) ->
+bind_enable(IQ, #push_enable{jid = PushJID, node = Node} = Enable, JID, State) ->
     case bind(Enable, JID) of
-	{ok, Bound} ->
-	    {IQ#iq{sub_els = [Bound]}, State};
+	{ok, #push_enable{xdata = Bound} = Enable1} ->
+	    replace(JID, PushJID, Node, field(<<"pushModule">>, Bound)),
+	    {IQ#iq{sub_els = [Enable1]}, State};
 	{error, Text} ->
-	    ejabberd_router:route(xmpp:make_error(IQ, xmpp:err_bad_request(Text, IQ#iq.lang))),
-	    {drop, State}
+	    refuse(IQ, State, Text)
+    end.
+
+refuse(IQ, State, Text) ->
+    ejabberd_router:route(xmpp:make_error(IQ, xmpp:err_bad_request(Text, IQ#iq.lang))),
+    {drop, State}.
+
+%% The same install's earlier registrations at the App Server go: the
+%% account's apush ones with this resource and module under another node.
+%% The client's token changed and it enabled the new one; the old would
+%% stay until found dead or swept. Under the same node mod_push replaces
+%% it itself. Nothing without a module: there is no telling the tokens apart.
+replace(_JID, _PushJID, _Node, undefined) ->
+    ok;
+replace(#jid{luser = LUser, lserver = LServer, lresource = Resource} = JID, PushJID, Node, Module) ->
+    Mod = gen_mod:db_mod(LServer, mod_push),
+    case Mod:lookup_sessions(LUser, LServer, jid:tolower(PushJID)) of
+	{ok, Clients} ->
+	    lists:foreach(
+	      fun({ID, _, N, X}) when N /= Node ->
+		      case is_apush(X) andalso field(<<"apushResource">>, X) == Resource
+			  andalso field(<<"pushModule">>, X) == Module of
+			  true ->
+			      ?INFO_MSG("Replacing ~ts's ~ts registration at ~ts: a new token",
+					[jid:encode(JID), Module, jid:encode(PushJID)]),
+			      mod_push:delete_session(LUser, LServer, ID);
+			  false ->
+			      ok
+		      end;
+		 (_) ->
+		      ok
+	      end, Clients);
+	_ ->
+	    ok
     end.
 
 %% An apush enable as mod_push will store it: the account and resource
@@ -636,9 +712,14 @@ push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publ
 	    ?INFO_MSG("No push through ~ts: it is not connected (the registration is kept)", [Service]),
 	    drop;
 	false ->
-	    case is_apush(Reg) of
-		true -> apush_notification(IQ, Pkt);
-		false -> IQ
+	    case {is_apush(Reg), is_push_service(Service)} of
+		{true, _} ->
+		    apush_notification(IQ, Pkt);
+		{false, true} ->
+		    ?DEBUG("No push through ~ts: not an apush registration", [Service]),
+		    drop;
+		{false, false} ->
+		    IQ
 	    end
     end;
 push_send_notification(Acc, _Pkt) ->
@@ -647,9 +728,21 @@ push_send_notification(Acc, _Pkt) ->
 %% A service under one of this server's hosts (push.<domain>, a component)
 %% with no route now. A remote one goes over s2s and is left alone.
 is_away(Service) ->
+    is_our_service(Service) andalso not ejabberd_router:is_my_route(Service).
+
+%% A service under one of this server's hosts.
+is_our_service(Service) ->
     lists:any(fun(Host) -> Service == Host orelse is_subdomain(Service, Host) end,
-	      ejabberd_option:hosts())
-	andalso not ejabberd_router:is_my_route(Service).
+	      ejabberd_option:hosts()).
+
+%% This server's own push service, apushd: push.<domain> and nothing else,
+%% so that another App Server run as a component here is left alone.
+is_push_service(#jid{lserver = Service}) ->
+    is_push_service(Service);
+is_push_service(Service) when is_binary(Service) ->
+    lists:any(fun(Host) -> Service == <<"push.", Host/binary>> end, ejabberd_option:hosts());
+is_push_service(_) ->
+    false.
 
 is_subdomain(Service, Host) ->
     Size = byte_size(Service) - byte_size(Host) - 1,
@@ -1062,6 +1155,7 @@ proc(Host) ->
 %% so that a closed window's timer does not close a newer one.
 init([Host, _Opts]) ->
     Tab = ets:new(proc(Host), [named_table, protected, ordered_set, {read_concurrency, true}]),
+    erlang:send_after(?SWEEP_FIRST, self(), sweep),
     {ok, {Host, Tab}}.
 
 handle_call({What, Key, Pkt, Ms}, _From, {_Host, Tab} = State) when What == message; What == mention ->
@@ -1104,6 +1198,10 @@ handle_info({close, Key, Ref}, {Host, Tab} = State) ->
 	    ok
     end,
     {noreply, State};
+handle_info(sweep, {Host, _Tab} = State) ->
+    sweep(Host),
+    erlang:send_after(?SWEEP_EVERY, self(), sweep),
+    {noreply, State};
 handle_info(Info, State) ->
     ?WARNING_MSG("Unexpected info: ~p", [Info]),
     {noreply, State}.
@@ -1113,6 +1211,18 @@ terminate(_Reason, _State) ->
 
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
+
+%% The sweep: every registration no session has enabled for stale_after
+%% days goes, through mod_push's delete_old_push_sessions -- any client's,
+%% every host's, as the command does; a host with 0 sweeps nothing.
+sweep(Host) ->
+    case stale_days(Host) of
+	0 -> ok;
+	Days -> mod_push:delete_old_sessions(Days)
+    end.
+
+stale_days(Host) ->
+    try mod_apush_opt(Host, stale_after) catch _:_ -> 0 end.
 
 %% The trailing push, as mod_push sends any: to the registration as it is
 %% stored now (none if it was disabled or dropped meanwhile), through this

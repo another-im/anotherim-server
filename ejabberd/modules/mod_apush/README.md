@@ -15,6 +15,11 @@ key or `apushCalls`). Every other registration -- Conversations' with a
 it (a call, a message, a receipt, the keepalive's wake-up) goes out as
 `mod_push` makes it, with none of the rules below, no rewrite, no grace
 period and no window. `pushModule` alone makes no registration apush.
+Except at this server's own push service (`push.<domain>`, apushd), which
+takes apush registrations only: an enable there without apush fields (an
+app from before them) is refused with `bad-request`, and one stored
+before that is pushed nothing. apushd could only wake such a device for
+every stanza, receipts and all, with nothing to show.
 
 ```yaml
 modules:
@@ -28,6 +33,7 @@ modules:
     push_window: 20         # seconds; 0 turns it off
     unacked_message: 5      # seconds; 0 turns it off
     unacked_call: 2         # seconds; 0 turns it off
+    stale_after: 30         # days; 0 turns it off
 ```
 
 ## What a client registers
@@ -156,6 +162,30 @@ and stands for what was held so far (its count includes them), so the
 trailing push is still the latest message's. The trailing push is sent
 as `mod_push` sends any (to the registration as stored then; an error
 answer drops it).
+
+## Registrations that pile up
+
+Nothing in XEP-0357 removes a registration a client has forgotten: a
+reinstall or a wiped profile leaves the old token behind, a new token
+(FCM rotates them; a UnifiedPush endpoint is new per install) is enabled
+beside the old one, and the App Server reports a token dead only when the
+push service says so, never for a PushKit token that takes calls only or a
+UnifiedPush endpoint its server still accepts. Two things keep the table
+clean:
+
+- An apush enable replaces the same install's earlier registration: the
+  account's at the same App Server with the same `apushResource` and
+  `pushModule` under another node is deleted (under the same node,
+  `mod_push` replaces it itself). Without a `pushModule` nothing is
+  replaced.
+- Once a day (an hour after the module starts, then every 24 hours) the
+  host's process deletes every registration that no session has enabled
+  for `stale_after` days, exactly as `ejabberdctl delete_old_push_sessions`
+  would: `mod_push` stores a registration under the timestamp of the
+  session enabling it, and the clients enable on every connect, so one
+  older than that is one no device has refreshed since. Any client's and
+  every host's go, as the command does. A phone silent for that long gets
+  push again at its next launch.
 
 ## What a device is told
 

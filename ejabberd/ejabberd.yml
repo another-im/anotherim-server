@@ -484,11 +484,18 @@ modules:
   mod_push_keepalive:
     resume_timeout: 24h
     wake_on_timeout: true
+  ## stale_after: once a day, registrations no session has enabled for
+  ## this many days go (any client's, as delete_old_push_sessions): a
+  ## reinstall or a new token leaves the old one behind, and the clients
+  ## enable on every connect. An enable from the same install and module
+  ## replaces its earlier token at once; a non-apush enable at push.<domain>
+  ## is refused.
   mod_apush:
     grace_period: 120
     push_window: 20
     unacked_message: 5
     unacked_call: 2
+    stale_after: 30
   ## XEP-0077 behind the proof of work (captcha_pow above): the form carries
   ## an XEP-0158 SHA-256 field whose label is the hex suffix the client's
   ## digest must end with. The release's module since 26.09 (ours upstream).
