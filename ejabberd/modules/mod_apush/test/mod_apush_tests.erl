@@ -460,7 +460,9 @@ ejabberd_test_() ->
 			       {"the grace period at the window's end", fun window_grace/0},
 			       {"calls are never held", fun window_calls/0},
 			       {"a trailing push refused: the registration dropped", fun window_refused/0},
-			       {"the window's process", fun window_process/0}]]
+			       {"the window's process", fun window_process/0},
+			       {"one session's two registrations: each push to its own", fun one_session/0},
+			       {"one session's second registration: its window, its refusal", fun one_session_window/0}]]
      end}.
 
 start_ejabberd() ->
@@ -476,10 +478,12 @@ fresh() ->
     ets_cache:clear(apush_counts),
     ets_cache:clear(apush_rooms).
 
-%% A session for the full JID, as ejabberd_c2s would open it.
+%% A session for the full JID, as ejabberd_c2s would open it; its id.
 session(Full) ->
     #jid{luser = U, lserver = S, lresource = R} = j(Full),
-    ejabberd_sm:open_session({erlang:timestamp(), self()}, U, S, R, 0, []).
+    ID = erlang:timestamp(),
+    ejabberd_sm:open_session({ID, self()}, U, S, R, 0, []),
+    ID.
 
 %% Enables push for Full with Fields through mod_apush and mod_push, as a
 %% client's IQ goes; returns the stored registration's id.
@@ -1455,3 +1459,149 @@ window_process() ->
     after
 	register(Proc, Pid)
     end.
+
+%%--------------------------------------------------------------------
+%% Two registrations of one session
+%%--------------------------------------------------------------------
+%% An enable or a disable from Full's session as it is, the way the iOS
+%% app sends its two (libtacky enables every target of a device in one
+%% session): through mod_apush, then mod_push unless mod_apush answered
+%% it. The answer's type.
+push_iq(Full, El) ->
+    From = j(Full),
+    IQ = #iq{type = set, id = <<"s1">>, from = From, to = jid:remove_resource(From),
+	     sub_els = [xmpp:encode(El)]},
+    case mod_apush:user_send_packet({IQ, #{jid => From}}) of
+	{drop, _} ->
+	    receive {route, #iq{id = <<"s1">>, type = T}} -> T
+	    after 1000 -> timeout
+	    end;
+	{Passed, _} ->
+	    (mod_push:process_iq(xmpp:decode_els(Passed)))#iq.type
+    end.
+
+enable_in(Full, Node, Fields) ->
+    #jid{lserver = S} = j(Full),
+    push_iq(Full, #push_enable{jid = j(<<"push.", S/binary>>), node = Node, xdata = form(Fields)}).
+
+disable_in(Full, Node) ->
+    #jid{lserver = S} = j(Full),
+    push_iq(Full, #push_disable{jid = j(<<"push.", S/binary>>), node = Node}).
+
+%% A stanza to Full's session while it is pending, as ejabberd_c2s hands
+%% it on to mod_push, which pushes through the session's own registration
+%% (by its push id): what reached apushd.
+to_pending(Full, ID, Pkt) ->
+    #jid{lserver = S} = From = j(Full),
+    State = #{jid => From, push_enabled => true, push_session_id => ID, mgmt_state => pending},
+    with_apushd(S, fun() ->
+	ejabberd_hooks:run_fold(c2s_handle_send, S, State, [Pkt, ok]),
+	collect()
+    end).
+
+%% The same, with no session: mod_push's archive and offline paths, which
+%% push through every registration of the account; here those of session ID.
+to_offline(Full, ID, Pkt) ->
+    #jid{luser = U, lserver = S} = j(Full),
+    {ok, Clients} = mod_push_mnesia:lookup_sessions(U, S),
+    with_apushd(S, fun() ->
+	mod_push:notify(U, S, [C || {T, _, _, _} = C <- Clients, T == ID], Pkt, recv),
+	collect()
+    end).
+
+tokens(IQs) ->
+    lists:sort([N || #iq{sub_els = [#pubsub{publish = #ps_publish{node = N}}]} <- IQs]).
+
+%% The iOS app's two registrations, the alert token's and PushKit's, from
+%% one session. mod_push keeps one registration a session, by the
+%% session's id, through which a pending session is pushed: the second is
+%% mod_apush's, beside the first, and whatever goes to the first goes to
+%% it too, each taking what it takes.
+one_session() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/iphone">>,
+    Alert = [{<<"pushModule">>, [<<"alert">>]}, key_field(Pub)],
+    PushKit = [{<<"pushModule">>, [<<"voip">>]}, key_field(Pub), {<<"apushCalls">>, [<<"only">>]}],
+    Hi = msg(?BOB, Full, chat, <<"hi">>, []),
+    ID = session(Full),
+    ?assertEqual(result, enable_in(Full, <<"alert">>, Alert)),
+    ?assertEqual(result, enable_in(Full, <<"pushkit">>, PushKit)),
+    ?assertEqual([<<"alert">>], tokens(to_pending(Full, ID, Hi))),
+    [Call] = to_pending(Full, ID, propose(?BOB)),
+    ?assertEqual([<<"pushkit">>], tokens([Call])),
+    ?assertMatch(#{<<"kind">> := <<"call">>}, summary(Call, Priv)),
+    ?assertEqual([<<"voip">>], options_value(<<"pushModule">>, Call)),
+    %% mod_push's cache gone (an hour on, a restart): the same
+    ets_cache:clear(push_cache),
+    ?assertEqual([<<"alert">>], tokens(to_pending(Full, ID, Hi))),
+    ?assertEqual([<<"pushkit">>], tokens(to_pending(Full, ID, propose(?BOB)))),
+    %% the archive's and the offline path: one push each, no more
+    ?assertEqual([<<"alert">>], tokens(to_offline(Full, ID, Hi))),
+    ?assertEqual([<<"pushkit">>], tokens(to_offline(Full, ID, propose(?BOB)))),
+    %% each enabled again (the mute lists changed, a new launch): both kept
+    ?assertEqual(result, enable_in(Full, <<"alert">>, [{<<"apushMuted">>, [<<"carol@example.com">>]} | Alert])),
+    ?assertEqual([<<"pushkit">>], tokens(to_pending(Full, ID, propose(?BOB)))),
+    ?assertEqual(result, enable_in(Full, <<"pushkit">>, PushKit)),
+    ?assertEqual([<<"alert">>], tokens(to_pending(Full, ID, Hi))),
+    ?assertEqual([<<"pushkit">>], tokens(to_pending(Full, ID, propose(?BOB)))),
+    %% PushKit's token disabled: the alert's stays
+    ?assertEqual(result, disable_in(Full, <<"pushkit">>)),
+    ?assertEqual([], to_pending(Full, ID, propose(?BOB))),
+    ?assertEqual([<<"alert">>], tokens(to_pending(Full, ID, Hi))),
+    %% a fresh session, PushKit's first this time: the alert's the second,
+    %% and nothing left of the session before
+    ID2 = session(Full),
+    ?assertEqual(result, enable_in(Full, <<"pushkit">>, PushKit)),
+    ?assertEqual(result, enable_in(Full, <<"alert">>, Alert)),
+    ?assertEqual([<<"alert">>], tokens(to_pending(Full, ID2, Hi))),
+    ?assertEqual([<<"pushkit">>], tokens(to_pending(Full, ID2, propose(?BOB)))),
+    ?assertEqual([], to_offline(Full, ID, Hi)),
+    ?assertEqual([<<"alert">>], tokens(to_offline(Full, ID2, Hi))),
+    %% what is not kept here is mod_push's: a node it does not know, an
+    %% enable with no session
+    ?assertEqual(error, disable_in(Full, <<"unknown">>)),
+    ?assertEqual(error, enable_in(<<"ann@example.com/gone">>, <<"gone">>, Alert)),
+    %% the account removed: all of it
+    ejabberd_hooks:run(remove_user, ?HOST, [<<"ann">>, ?HOST]),
+    ?assertEqual([], to_pending(Full, ID2, Hi)),
+    ?assertEqual([], mod_apush:siblings(<<"ann">>, ?HOST)).
+
+options_value(Var, #iq{sub_els = [#pubsub{publish_options = X}]}) ->
+    mod_apush:values(Var, X).
+
+%% The second registration has a window of its own (throttle.example: a
+%% second), its trailing push sent to it; refused by apushd, it is
+%% dropped, and the first kept.
+one_session_window() ->
+    {Pub, _} = keypair(),
+    Full = <<"ann@throttle.example/iphone">>,
+    Bob = <<"bob@throttle.example/home">>,
+    ID = session(Full),
+    ?assertEqual(result, enable_in(Full, <<"pushkit">>, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}])),
+    ?assertEqual(result, enable_in(Full, <<"alert">>, [key_field(Pub)])),
+    with_apushd(?THROTTLE, fun() ->
+	State = #{jid => j(Full), push_enabled => true, push_session_id => ID, mgmt_state => pending},
+	Send = fun(Pkt) -> ejabberd_hooks:run_fold(c2s_handle_send, ?THROTTLE, State, [Pkt, ok]), collect() end,
+	?assertEqual([<<"alert">>], tokens(Send(msg(Bob, Full, chat, <<"1">>, [])))),
+	?assertEqual([], Send(msg(Bob, Full, chat, <<"2">>, []))),
+	[Trailing] = window_end(),
+	?assertEqual([<<"alert">>], tokens([Trailing])),
+	ejabberd_router:route(xmpp:make_error(Trailing, xmpp:err_item_not_found())),
+	timer:sleep(200),
+	?assertEqual([], mod_apush:siblings(<<"ann">>, ?THROTTLE)),
+	?assertEqual([], Send(msg(Bob, Full, chat, <<"3">>, []))),
+	{ok, Left} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?THROTTLE),
+	?assertEqual([<<"pushkit">>], [N || {T, _, N, _} <- Left, T == ID]),
+	%% refused for a while (wait): kept
+	?assertEqual(result, enable_in(Full, <<"alert">>, [key_field(Pub)])),
+	[First] = Send(msg(Bob, Full, chat, <<"4">>, [])),
+	ejabberd_router:route(xmpp:make_error(First, xmpp:err_resource_constraint())),
+	timer:sleep(200),
+	?assertMatch([_], mod_apush:siblings(<<"ann">>, ?THROTTLE)),
+	%% taken: kept
+	[Taken] = Send(msg(<<"zed@throttle.example/z">>, Full, chat, <<"5">>, [])),
+	ejabberd_router:route(xmpp:make_iq_result(Taken)),
+	timer:sleep(200),
+	?assertMatch([_], mod_apush:siblings(<<"ann">>, ?THROTTLE)),
+	?assertEqual([], window_end())
+    end).
