@@ -45,6 +45,22 @@
 %%% hook once more (marked, so it is not held again) and mod_push handles
 %%% the App Server's answer, dropping the registration on an error.
 %%%
+%%% mod_push keeps one registration a session: it is stored under the
+%%% session's id, which a pending session pushes through (one, from a
+%%% cache, and a lookup that fails on two), which the archive's path
+%%% leaves out while the session is there, and by which an App Server's
+%%% refusal or another enable of the node deletes it. The iOS app has two
+%%% in one session, the alert token's and PushKit's (libtacky enables a
+%%% device's targets together), so an apush enable in a session that
+%%% already has an apush registration of another node with the same App
+%%% Server is not mod_push's: this module keeps it (in Mnesia, a sibling
+%%% of the session's), answers it, and pushes it whenever mod_push pushes
+%%% the session's own -- in all of mod_push's paths alike -- decided as a
+%%% registration of its own (its window, its calls); refused by the App
+%%% Server for good, it goes alone. A disable of its node is answered here
+%%% too. Another enable of the session's own keeps them; the next session's
+%%% enables make them again, whichever comes first.
+%%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
 %%%
@@ -120,7 +136,7 @@
 -behaviour(gen_server).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([user_send_packet/1, c2s_session_pending/1, c2s_session_pending_done/1,
+-export([user_send_packet/1, c2s_session_pending/1, c2s_session_pending_done/1, remove_user/2,
 	 push_send_notification/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -168,6 +184,12 @@
 -define(ROOMS, apush_rooms).    % room -> {its JID as the room encodes it, salt}
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
 -define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
+-define(SIBLING, apush_sibling_push). % process dictionary: sending a sibling's push
+
+%% A registration of a session that has one of mod_push's already: kept
+%% here, under the account ({LUser, LServer}), pushed with Primary's (the
+%% session's own, by its node), Id the session's.
+-record(apush_sibling, {us, id, primary, node, service, xdata}).
 
 %% The most windows open at once per host; past it, pushes are not held.
 -define(MAX_WINDOWS, 10000).
@@ -177,12 +199,16 @@
 %%--------------------------------------------------------------------
 start(Host, Opts) ->
     init_tables(Host, Opts),
+    ejabberd_mnesia:create(?MODULE, apush_sibling,
+			   [{disc_copies, [node()]}, {type, bag},
+			    {attributes, record_info(fields, apush_sibling)}]),
     collapse_secret(),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 50},
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
 	  {hook, c2s_session_pending, c2s_session_pending_done, 60}, % after it
-	  {hook, push_send_notification, push_send_notification, 50}]}.
+	  {hook, push_send_notification, push_send_notification, 50},
+	  {hook, remove_user, remove_user, 50}]}.
 
 stop(Host) ->
     gen_mod:stop_child(?MODULE, Host),
@@ -244,10 +270,15 @@ mod_apush_opt(Host, Opt) ->
 %% What the user sends
 %%--------------------------------------------------------------------
 user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
-    case enable_request(IQ) of
+    case push_request(IQ) of
 	#push_enable{xdata = XData} = Enable ->
 	    case is_apush(XData) of
 		true -> bind_enable(IQ, Enable, JID, State);
+		false -> Acc
+	    end;
+	#push_disable{} = Disable ->
+	    case disable_sibling(Disable, JID) of
+		true -> answer(IQ, State);
 		false -> Acc
 	    end;
 	false ->
@@ -262,8 +293,13 @@ user_send_packet({#message{} = Msg, #{jid := JID}} = Acc) ->
 user_send_packet(Acc) ->
     Acc.
 
-enable_request(IQ) ->
-    try xmpp:try_subtag(IQ, #push_enable{}) catch _:_ -> false end.
+push_request(IQ) ->
+    try xmpp:try_subtag(IQ, #push_enable{}) of
+	false -> xmpp:try_subtag(IQ, #push_disable{});
+	Enable -> Enable
+    catch _:_ ->
+	    false
+    end.
 
 %% Whether a registration's form, as enabled or as mod_push stored it, is
 %% apush's: it has a field only an apush client sets.
@@ -275,7 +311,10 @@ is_apush(_) ->
 bind_enable(IQ, Enable, JID, State) ->
     case bind(Enable, JID) of
 	{ok, Bound} ->
-	    {IQ#iq{sub_els = [Bound]}, State};
+	    case enable_sibling(Bound, JID) of
+		true -> answer(IQ, State);
+		false -> {IQ#iq{sub_els = [Bound]}, State}
+	    end;
 	{error, Text} ->
 	    ejabberd_router:route(xmpp:make_error(IQ, xmpp:err_bad_request(Text, IQ#iq.lang))),
 	    {drop, State}
@@ -302,6 +341,59 @@ bind(#push_enable{xdata = #xdata{fields = Fields0} = XData} = Enable, #jid{} = J
 		   text_field(<<"apushResource">>, JID#jid.lresource)],
 	    {ok, Enable#push_enable{xdata = XData#xdata{fields = Fields ++ lists:append(Lists) ++ Own}}}
     end.
+
+%% An enable or a disable done here: answered, and kept from mod_push.
+answer(IQ, State) ->
+    ejabberd_router:route(xmpp:make_iq_result(IQ)),
+    {drop, State}.
+
+%% An apush enable in a session that has an apush registration of another
+%% node with this App Server is kept as its sibling (true), the node's
+%% registrations of other sessions deleted, as mod_push deletes them for
+%% its own. Any other is mod_push's (false). Either way what was kept of
+%% the node goes, and what was kept beside it in an earlier session.
+enable_sibling(#push_enable{jid = PushJID, node = Node, xdata = X},
+	       #jid{luser = U, lserver = S, lresource = R}) ->
+    Service = jid:tolower(PushJID),
+    Rows = case (gen_mod:db_mod(S, mod_push)):lookup_sessions(U, S) of {ok, Rs} -> Rs; _ -> [] end,
+    Own = case ejabberd_sm:get_session_sid(U, S, R) of
+	      {Sid, _} -> [{N, Sid} || {T, P, N, RX} <- Rows, T == Sid, P == Service, is_apush(RX)];
+	      none -> []
+	  end,
+    Stale = fun(#apush_sibling{node = N, primary = P, id = I}) ->
+		    N == Node orelse (P == Node andalso not lists:keymember(I, 2, Own))
+	    end,
+    case Own /= [] andalso not lists:keymember(Node, 1, Own) of
+	true ->
+	    [{Primary, ID} | _] = Own,
+	    [mod_push:delete_session(U, S, T) || {T, _, N, _} <- Rows, N == Node],
+	    update_siblings({U, S}, Stale, [#apush_sibling{us = {U, S}, id = ID, primary = Primary, node = Node,
+							   service = Service, xdata = X}]);
+	false ->
+	    update_siblings({U, S}, Stale, []),
+	    false
+    end.
+
+%% A disable of a sibling's node: forgotten (true). Any other is mod_push's.
+disable_sibling(#push_disable{jid = PushJID, node = Node}, #jid{luser = U, lserver = S}) ->
+    Service = jid:tolower(PushJID),
+    Ours = fun(#apush_sibling{node = N, service = P}) -> N == Node andalso P == Service end,
+    lists:any(Ours, siblings(U, S)) andalso update_siblings({U, S}, Ours, []).
+
+siblings(LUser, LServer) ->
+    mnesia:dirty_read(apush_sibling, {LUser, LServer}).
+
+%% The account's siblings but those Drop picks, and New beside them: true.
+update_siblings(US, Drop, New) ->
+    {atomic, ok} = mnesia:transaction(
+		     fun() ->
+			     [mnesia:delete_object(O) || O <- mnesia:read(apush_sibling, US), Drop(O)],
+			     lists:foreach(fun mnesia:write/1, New)
+		     end),
+    true.
+
+remove_user(LUser, LServer) ->
+    mnesia:dirty_delete(apush_sibling, {LUser, LServer}).
 
 check_key(undefined) ->
     ok;
@@ -468,11 +560,50 @@ c2s_session_pending_done(State) ->
 %% goes out as mod_push made it.
 push_send_notification(#iq{sub_els = [#pubsub{publish_options = Reg}]} = IQ, Pkt) ->
     case is_apush(Reg) of
-	true -> apush_notification(IQ, Pkt);
-	false -> IQ
+	true ->
+	    push_siblings(IQ, Pkt),
+	    apush_notification(IQ, Pkt);
+	false ->
+	    IQ
     end;
 push_send_notification(Acc, _Pkt) ->
     Acc.
+
+%% A push to a session's own registration goes to its siblings too, each
+%% decided as a registration of its own; not a trailing push (each has its
+%% window) and not a sibling's.
+push_siblings(#iq{from = #jid{lserver = LServer}, to = To,
+		  sub_els = [#pubsub{publish = #ps_publish{node = Node}, publish_options = Reg}]}, Pkt) ->
+    case {get(?TRAILING), get(?SIBLING), field(<<"apushAccount">>, Reg)} of
+	{undefined, undefined, Account} when Account /= undefined ->
+	    Service = jid:tolower(To),
+	    [push_sibling(LServer, Sib, Pkt)
+	     || #apush_sibling{primary = P, service = S} = Sib <- siblings(user(Account), LServer),
+		P == Node, S == Service];
+	_ ->
+	    ok
+    end.
+
+%% A sibling's push, as mod_push sends one: through this hook (marked)
+%% and to the App Server, whose refusal drops the sibling alone.
+push_sibling(LServer, #apush_sibling{node = Node, service = Service, xdata = X} = Sib, Pkt) ->
+    put(?SIBLING, true),
+    try mod_push:notify(LServer, Service, Node, X, Pkt, recv, fun(Answer) -> sibling_answer(Sib, Answer) end)
+    after erase(?SIBLING)
+    end.
+
+%% As mod_push takes an answer: an error but a wait drops the registration.
+sibling_answer(#apush_sibling{us = {U, S}, node = Node} = Sib, #iq{type = error} = Answer) ->
+    case xmpp:get_error(Answer) of
+	#stanza_error{type = wait} ->
+	    ok;
+	_ ->
+	    ?WARNING_MSG("~ts refused a push for ~ts@~ts (~ts), dropping the registration",
+			 [jid:encode(Answer#iq.from), U, S, Node]),
+	    update_siblings({U, S}, fun(O) -> O == Sib end, [])
+    end;
+sibling_answer(_Sib, _Answer) ->
+    ok.
 
 apush_notification(#iq{from = #jid{lserver = LServer},
 		       sub_els = [#pubsub{publish = #ps_publish{items = [Item]} = Publish,
@@ -944,7 +1075,10 @@ trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt) ->
     case Mod:lookup_sessions(LUser, LServer, PushLJID) of
 	{ok, Sessions} ->
 	    put(?TRAILING, true),
-	    mod_push:notify(LUser, LServer, [S || {_, _, N, _} = S <- Sessions, N == Node], Pkt, recv);
+	    mod_push:notify(LUser, LServer, [S || {_, _, N, _} = S <- Sessions, N == Node], Pkt, recv),
+	    [push_sibling(LServer, Sib, Pkt)
+	     || #apush_sibling{node = N, service = P} = Sib <- siblings(LUser, LServer),
+		N == Node, P == PushLJID];
 	{error, _} = Err ->
 	    ?WARNING_MSG("No trailing push to ~ts: ~p", [Account, Err])
     end.

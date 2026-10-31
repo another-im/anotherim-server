@@ -47,6 +47,25 @@ lists are normalised (lower case, IDN domains as A-labels) and cut to 1000
 values of at most 3071 bytes, 128 KiB per list. No `apush*` field reaches
 apushd.
 
+### Two registrations in one session
+
+`mod_push` keeps one registration a session, stored under the session's
+id: a pending session is pushed through it alone (from a cache, and a
+lookup that fails on two), the archive's path leaves the session's out
+while it is there, and an App Server's refusal or another enable of the
+node deletes by that id. The iOS app registers two in one session, the
+alert token's and PushKit's (libtacky enables a device's targets
+together), so a second apush enable of another node with the same App
+Server in a session that has one is kept by `mod_apush` (Mnesia,
+`apush_sibling`, disc copies) and answered by it, never reaching
+`mod_push`. Every push `mod_push` sends to the session's registration --
+pending, archive, offline, the keepalive's wake-up -- goes to it too,
+decided as a registration of its own (its calls, its window); a refusal
+other than `wait` drops it alone. A disable of its node is answered here.
+Enabling the session's own again keeps it; the next session's enables
+make the pair again, in whichever order they come, and drop what the
+session before left. `mod_client_access` does not list it.
+
 ## What wakes a device
 
 - an incoming message with a body or an OMEMO payload, or an album's
