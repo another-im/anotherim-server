@@ -140,6 +140,7 @@ class Session:
                                   store_path=self.dir, config=cfg)
         self.failed = False
         self.td = []    # to-device events not yet taken by a SAS step
+        self.synced = False
 
     def save(self):
         with open(self.path, "w") as f:
@@ -160,6 +161,7 @@ class Session:
             self.save()
         if c.should_upload_keys:
             await c.keys_upload()
+        await self.sync_once(0)
 
     async def http(self, method, path, body=None):
         async with aiohttp.ClientSession() as h:
@@ -223,7 +225,12 @@ class Session:
 
     async def sync_once(self, timeout_ms):
         c = self.client
-        r = await c.sync(timeout=timeout_ms, since=self.st.get("since"),
+        # the first sync of a run asks the full state: nio keeps no rooms
+        # across runs, only the crypto store, so its rooms (members,
+        # encryption) are learnt again; the timeline still starts at since
+        full = not self.synced
+        self.synced = True
+        r = await c.sync(timeout=0 if full else timeout_ms, since=self.st.get("since"), full_state=full,
                          sync_filter={"room": {"timeline": {"limit": 100}}})
         if not hasattr(r, "next_batch"):
             print("sync error %s" % r, file=sys.stderr)
