@@ -186,6 +186,12 @@ proc until {seconds script} {
 
 proc C {} { tacky client $::Acc }
 
+# "@user:server:A:B" as {@user:server A B}: an MXID holds a colon.
+proc mxidSplit {text} {
+    set p [split $text :]
+    list [join [lrange $p 0 1] :] {*}[lrange $p 2 end]
+}
+
 proc chatOf {ref} {
     if {$ref eq "room"} { return $::Room }
     return $ref
@@ -544,13 +550,13 @@ proc runStep {step} {
             return 1
         }
         trust {
-            lassign [split $rest :] mxid dev t
+            lassign [mxidSplit $rest] mxid dev t
             tacky matrix trust -acc $::Acc -mxid $mxid -device $dev -trust $t
             out "trust $mxid $dev $t"
             return 1
         }
         verify {
-            lassign [split $rest :] mxid dev
+            lassign [mxidSplit $rest] mxid dev
             set a [list -acc $::Acc -mxid $mxid]
             if {$dev ne ""} { lappend a -device $dev }
             if {[catch {tacky matrix verify_user {*}$a} v]} { out "verify error $v"; return 0 }

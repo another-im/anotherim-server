@@ -83,6 +83,12 @@ ENC = {"type": "m.room.encryption", "state_key": "",
        "content": {"algorithm": "m.megolm.v1.aes-sha2"}}
 
 
+def mxid_split(text):
+    """'@user:server:REST' as ('@user:server', 'REST'): an MXID holds a colon."""
+    parts = text.split(":")
+    return ":".join(parts[:2]), ":".join(parts[2:])
+
+
 def canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
@@ -710,7 +716,7 @@ async def step(s, line):
     elif cmd == "xsign":
         await xsign(s)
     elif cmd == "blacklist":
-        mxid, _, dev = rest.partition(":")
+        mxid, dev = mxid_split(rest)
         await s.sync_once(0)
         if c.should_query_keys:
             await c.keys_query()
@@ -722,13 +728,14 @@ async def step(s, line):
         c.blacklist_device(d)
         print("blacklisted %s" % dev)
     elif cmd == "unblacklist":
-        mxid, _, dev = rest.partition(":")
+        mxid, dev = mxid_split(rest)
         d = c.device_store[mxid].get(dev) if mxid in c.device_store.users else None
         if d is not None:
             c.unblacklist_device(d)
         print("unblacklisted %s" % dev)
     elif cmd == "withheld":
-        ref, mxid, dev = rest.split(":", 2)
+        ref, _, more = rest.partition(":")
+        mxid, dev = mxid_split(more)
         room_id = s.room(ref)
         sess = c.olm.outbound_group_sessions.get(room_id)
         if sess is None:
@@ -746,9 +753,10 @@ async def step(s, line):
         if not ok:
             s.failed = True
     elif cmd == "sas-request":
-        parts = rest.split(":")
-        ok = await sas_run(s, "requester", float(parts[2]), len(parts) > 3 and parts[3] == "mismatch",
-                           peer=parts[0], peer_dev=parts[1])
+        peer, more = mxid_split(rest)
+        parts = more.split(":")
+        ok = await sas_run(s, "requester", float(parts[1]), len(parts) > 2 and parts[2] == "mismatch",
+                           peer=peer, peer_dev=parts[0])
         if not ok:
             s.failed = True
     elif cmd == "sleep":
