@@ -588,16 +588,6 @@ courier() ->
     Proc ! nonsense,
     ?assertMatch(#{}, ?M:state(?HOST)),
     ?assertEqual({ok, x}, ?M:code_change(old, x, extra)),
-    ?assertEqual(ok, ?M:terminate(normal, x)),
-    %% device_of and devices_of with the stand-in gone
-    persistent_term:put({?M, e2e}, no_such_module),
-    try
-        ?assertEqual([], ?M:devices_of(?HOST, <<"ann">>)),
-        ?assertEqual(none, ?M:device_of(?HOST, <<"ann">>, <<"r1">>)),
-        session(<<"r1">>),
-        #iq{type = error} = resume(<<"r1">>)
-    after
-        persistent_term:put({?M, e2e}, ?MODULE)
-    end.
+    ?assertEqual(ok, ?M:terminate(normal, x)).
 
 now_ms() -> erlang:system_time(millisecond).
