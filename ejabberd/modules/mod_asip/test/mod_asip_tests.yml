@@ -1,0 +1,37 @@
+# The ejabberd mod_asip_tests starts: example.com storing passwords
+# SCRAM'ed (as production does) with auth_method [asip, mnesia], the
+# release's own mod_sip and mod_asip listing tackysip and pbx (and an entry
+# of another host, ignored); bare.example with mod_asip but neither mod_sip
+# nor asip in auth_method (its errors logged). A SIP listener (TCP) and a
+# c2s one, both plain, on the loopback.
+hosts:
+  - example.com
+  - bare.example
+loglevel: warning
+default_db: mnesia
+auth_method: [asip, mnesia]
+auth_password_format: scram
+listen:
+  -
+    port: 15060
+    ip: "127.0.0.1"
+    module: ejabberd_sip
+  -
+    port: 15222
+    ip: "127.0.0.1"
+    module: ejabberd_c2s
+host_config:
+  example.com:
+    modules:
+      mod_sip: {}
+      mod_asip:
+        accounts:
+          "TackySIP@example.com": "sip-secret"
+          "pbx@example.com": "pbx-secret"
+          "x@bare.example": "not-here"
+  bare.example:
+    auth_method: [mnesia]
+    modules:
+      mod_asip:
+        accounts:
+          "y@bare.example": "y-secret"

@@ -85,6 +85,10 @@ certfiles:
 ## sql_type pgsql and the four connection options, nothing else changes.
 default_db: mnesia
 auth_method: mnesia
+## With SIP (the listener and mod_sip/mod_asip below, off): asip FIRST, the
+## SIP-only accounts mod_asip lists, whose plaintext passwords the
+## release's mod_sip needs and the SCRAM'ed store cannot give.
+# auth_method: [asip, mnesia]
 sql_type: sqlite
 sql_database: /opt/ejabberd/database/ejabberd.sqlite
 sql_schema_multihost: true
@@ -224,12 +228,13 @@ listen:
     turn_max_port: 49199
     auth_type: user
     auth_realm: XMPP_DOMAIN
-  ## SIP (mod_sip below, off): the registrar and proxy tackysip (the XMPP
-  ## component bridging calls to SIP) and the FreeSWITCH PBX both register
-  ## with, as tackysip@<domain> and pbx@<domain>, over TLS with the
-  ## domain's certificate; each one's INVITEs reach the other down the
-  ## connection it registered over (RFC 5626 outbound), so ejabberd never
-  ## dials out. Publish 5061 when this is turned on.
+  ## SIP (mod_sip and mod_asip below, off): the release's registrar and
+  ## proxy, which tackysip (the XMPP component bridging calls to SIP) and
+  ## the FreeSWITCH PBX both register with, as tackysip@<domain> and
+  ## pbx@<domain>, over TLS with the domain's certificate; each one's
+  ## INVITEs reach the other down the connection it registered over (RFC
+  ## 5626 outbound), so ejabberd never dials out. Publish 5061 when this is
+  ## turned on.
   # -
   #   port: 5061
   #   ip: "::"
@@ -550,20 +555,22 @@ modules:
       - sha256
       - sha512
   mod_shared_roster: {}
-  ## SIP (ejabberd/modules/mod_sip: the release's mod_sip with access and
-  ## sip_credentials), off; with the ejabberd_sip listener above. Only
-  ## the accounts the access rule allows may register or send through the
-  ## proxy (top level: acl sip_users with user: [tackysip, pbx], and
-  ## access_rules sip_users: allow: sip_users). Their SIP passwords are
-  ## their own, not their XMPP ones (stored SCRAM'ed here, which SIP digest
-  ## cannot use): "HA1:" and MD5("user:<domain>:password") in hex, the
-  ## realm being the domain, e.g.
-  ## printf '%s' 'tackysip:another.im:PASSWORD' | md5sum
+  ## SIP, off; with the ejabberd_sip listener and auth_method above.
+  ## mod_sip is the release's: record_route and via carry the port and the
+  ## transport its peers reach it on. mod_asip (ejabberd/modules/mod_asip)
+  ## lists the only accounts that can pass mod_sip's digest, each with its
+  ## SIP password (a long random secret, as COMPONENT_SECRET is; the names
+  ## must not be XMPP accounts, and they cannot log in to XMPP).
   # mod_sip:
-  #   access: sip_users
-  #   sip_credentials:
-  #     "tackysip@another.im": "HA1:..."
-  #     "pbx@another.im": "HA1:..."
+  #   record_route: "sip:another.im:5061;transport=tls;lr"
+  #   routes:
+  #     - "sip:another.im:5061;transport=tls;lr"
+  #   via:
+  #     - tls://another.im:5061
+  # mod_asip:
+  #   accounts:
+  #     "tackysip@another.im": "..."
+  #     "pbx@another.im": "..."
   ## A dropped connection's session is held for resumption for five
   ## minutes (resume_timeout's default; a client may ask for less), its
   ## presence kept; then it ends and its unacknowledged messages go to

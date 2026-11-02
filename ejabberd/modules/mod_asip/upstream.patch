@@ -35,6 +35,10 @@ src/mod_sip_proxy.erl); apply with `git apply` or `patch -p1`.
 
 mod_sip_opt.erl is what `make options` writes for the two options.
 
+(anotherim-server ships none of this: it runs the release's mod_sip with
+mod_asip beside it, SIP-only accounts given to mod_sip by an auth backend;
+see README.md beside this patch for what remains until these are taken.)
+
 diff -ru a/src/mod_sip.erl b/src/mod_sip.erl
 --- a/src/mod_sip.erl
 +++ b/src/mod_sip.erl

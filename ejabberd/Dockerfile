@@ -20,14 +20,9 @@
 #                         own account: sessions (live, hibernated), FAST
 #                         tokens and push registrations listed and revoked
 #                         (ejabberd/modules/mod_client_access)
-#   mod_sip               the release's own mod_sip, mod_sip_opt and
-#                         mod_sip_proxy with per-account SIP credentials
-#                         independent of the SCRAM'ed XMPP passwords, an
-#                         access rule, self-checking nonces and in-dialog
-#                         requests on the proxy's signed Route, and a fork
-#                         that survives a dead branch
-#                         (ejabberd/modules/mod_sip); their beams replace
-#                         the release's
+#   mod_asip              SIP-only accounts for the release's own mod_sip
+#                         under SCRAM'ed passwords, with their auth backend
+#                         ejabberd_auth_asip (ejabberd/modules/mod_asip)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -98,10 +93,10 @@ COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
-COPY ejabberd/modules/mod_sip /build/mod_sip
+COPY ejabberd/modules/mod_asip /build/mod_asip
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access and mod_sip eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access and mod_asip eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 
 # ---- the image
 FROM base
@@ -120,9 +115,8 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_mnesia.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_sql.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam; \
-    grep -q sip_credentials /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip.beam; \
-    grep -q sip_credentials /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip_opt.beam; \
-    grep -q is_signed_dialog_request /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip_proxy.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_asip.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_auth_asip.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.
