@@ -205,6 +205,7 @@ ejabberd_test_() ->
                                {"mint: one mxc per URL, the store's only, the table bounded", fun mint/0},
                                {"the federation's download and thumbnail", fun federation/0},
                                {"the legacy endpoints: redirect, proxy, other servers", fun legacy/0},
+                               {"S5: the legacy proxy within the slots and its bound", fun s5_proxy/0},
                                {"a remote file: the answers a fetch takes", fun fetch/0},
                                {"a remote file into the store through a real slot", fun upload/0},
                                {"resolve: ours, cached, unreachable", fun resolve/0},
@@ -790,4 +791,44 @@ plain() ->
     receive
         {route, #message{id = <<"$routed">>, body = [#text{data = Got}]}} -> ?assertEqual(URL, Got)
     after 5000 -> error(not_routed)
+    end.
+
+%% AUDIT2 S5: the unauthenticated endpoint reads a file only in a fetch
+%% slot and only up to its bound; a file known to be larger is not read.
+s5_proxy() ->
+    Limit = fun(Name, V) -> persistent_term:put({mod_matrix_gw_s2s, limit, Name}, V) end,
+    {Img, ImgURL} = own(<<"s5.png">>, <<"image/png">>),
+    L = fun(ID) ->
+                Path = [<<"media">>, <<"v3">>, <<"download">>, ?HOST, ID],
+                mod_matrix_gw:process(Path, req(Path, []))
+        end,
+    ?assertMatch({200, _, <<"bytes of /upload/o/s5.png">>}, L(Img)),
+    try
+        %% every slot (4 with media_max_bytes 1000) held: busy, nothing read
+        Self = self(),
+        Holders = [spawn(fun() ->
+                                 mod_matrix_gw_media:with_slot(4, 0, fun() -> Self ! held, receive go -> ok end end)
+                         end) || _ <- [1, 2, 3, 4]],
+        [receive held -> ok after 1000 -> error(not_held) end || _ <- Holders],
+        Limit(proxy_wait, 200),
+        ?assertEqual({503, <<"M_LIMIT_EXCEEDED">>}, errcode(L(Img))),
+        [H ! go || H <- Holders],
+        timer:sleep(100),
+        ?assertMatch({200, _, _}, L(Img)),
+        %% the proxy's bound below media_max_bytes: too large
+        Limit(proxy_max, 10),
+        ?assertEqual({502, <<"M_TOO_LARGE">>}, errcode(L(Img))),
+        %% a size known to be over it: refused without a request (the
+        %% store has no such object: a read would be M_UNKNOWN)
+        {ok, <<"mxc://example.com/", Big/binary>>} =
+            mod_matrix_gw_media:mint(?HOST, <<?STORE_URL/binary, "absent/big.png">>, #{size => 11}),
+        ?assertEqual({502, <<"M_TOO_LARGE">>}, errcode(L(Big))),
+        %% a client that follows a redirect still gets the store's URL
+        ?assertEqual({307, [{<<"Location">>, ImgURL}], <<>>},
+                     begin
+                         Path = [<<"media">>, <<"v3">>, <<"download">>, ?HOST, Img],
+                         mod_matrix_gw:process(Path, req(Path, [{<<"allow_redirect">>, <<"true">>}]))
+                     end)
+    after
+        [persistent_term:erase({mod_matrix_gw_s2s, limit, N}) || N <- [proxy_wait, proxy_max]]
     end.
