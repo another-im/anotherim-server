@@ -34,10 +34,12 @@ services:
 
   client:
     image: ${CLIENT_IMAGE:?}
-    command: ["sleep", "infinity"]
+    # the media block's upload store (tests/matrix/store.py), which keeps
+    # the container up
+    command: ["python3", "/rig/store.py", "9000"]
     networks:
       default:
-        aliases: [slow.test]   # a server that takes connections and never answers (matrix.sh)
+        aliases: [slow.test, store.test]   # slow: a server that takes connections and never answers (matrix.sh)
     volumes:
       - ./matrix:/rig:ro,z
       - ./xmpp-client.py:/rig-xmpp-client.py:ro,z

@@ -305,6 +305,9 @@ while True: held.append(s.accept())
     run alive2 mx bob send:dm:still-alive-2
     wait
     check "7 after all that the direct chat still works" has "$tmp/annalive2" "body=still-alive-2"
+    # the gateway's request to badname.test may wait behind the s2s queue's
+    # others (slow.test's timeouts): its log line is waited for, up to a minute
     check "7 TLS: a server whose certificate does not carry its name is refused" \
-        sh -c "$COMPOSE logs ejabberd 2>&1 | grep -E 'badname.test' | grep -Eqi 'hostname|tls_alert|bad_cert|handshake'"
+        sh -c "for _ in \$(seq 30); do $COMPOSE logs ejabberd 2>&1 | grep -E 'badname.test' |
+            grep -Eqi 'hostname|tls_alert|bad_cert|handshake' && exit 0; sleep 2; done; exit 1"
 fi

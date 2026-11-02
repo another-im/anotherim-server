@@ -38,6 +38,9 @@
 #     answer, /user/devices has the spec's shape
 #  7. robustness: a malformed PDU, an unknown room version, a body over the
 #     limit: an error answer each, and the rooms still work
+# then tests/matrix/calls.sh (MATRIX_ONLY=calls: 1:1 calls) and
+# tests/matrix/media.sh (block 8, MATRIX_ONLY=media too: files both ways
+# through the rig's upload store, tests/matrix/store.py as store.test:9000)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -68,7 +71,7 @@ fed() { compose exec -T synapse python3 /conf/fed.py "$@"; }
 
 # the deployment and the CA, made once per state directory
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" >/dev/null 2>&1
+    REGISTRATION_TIMEOUT=infinity UPLOAD_URL=http://store.test:9000/files/ IMAGE="$IMAGE" >/dev/null 2>&1
 ca=$MATRIX_CA
 if [ ! -f "$ca/ca.crt" ]; then
     mkdir -p "$ca"
@@ -128,6 +131,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 
 . "$here/matrix/scenarios.sh"
 . "$here/matrix/calls.sh"
+. "$here/matrix/media.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1

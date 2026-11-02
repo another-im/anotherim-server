@@ -29,13 +29,23 @@ kept until an expect step takes it or the session ends.
                             `count N` (or the number seen, and exits 1)
   dump:SECONDS              read for SECONDS and print every line
   sleep:SECONDS             read (and keep) for SECONDS
+  upload:NAME               a small PNG (random pixels) put in the store
+                            through a XEP-0363 slot of upload.another.test;
+                            prints `uploaded URL SHA256 SIZE`
+  share:TO:URL:NAME:MIME:SIZE
+                            a XEP-0447 share (with XEP-0446 metadata and the
+                            XEP-0066 fallback) of URL (`last`: the last
+                            upload, with its own size); prints `sent ID`
+  fetch:URL                 GET URL (`last-seen`: the oob URL of the last
+                            expect's line); prints `fetched SHA256 SIZE`
 
 Lines: `message type=T from=F id=I [body=B] [replace=ID] [reactions=ID:E,..]
-[chatstate=S] [displayed=ID] [subject=S] [invite=FROM] [delay] [matrix-room=R]`,
+[chatstate=S] [displayed=ID] [subject=S] [invite=FROM] [delay] [matrix-room=R]
+[oob=URL] [sfs=MIME,NAME,SIZE]`,
 `presence from=F [type=T] [affiliation=A role=R] [codes=C,..]`, `iq ...`.
 """
 
-import importlib.util, re, sys, time, uuid
+import hashlib, importlib.util, os, re, struct, sys, time, urllib.request, uuid, zlib
 from xml.sax.saxutils import escape, quoteattr
 
 spec = importlib.util.spec_from_file_location("xc", "/rig-xmpp-client.py")
@@ -76,6 +86,13 @@ def render(el):
         x = el.find("{p1:matrix}x")
         if x is not None:
             parts.append("matrix-room=%s" % x.get("room_id"))
+        u = el.find("{jabber:x:oob}x/{jabber:x:oob}url")
+        if u is not None:
+            parts.append("oob=%s" % (u.text or ""))
+        f = el.find("{urn:xmpp:sfs:0}file-sharing/{urn:xmpp:file:metadata:0}file")
+        if f is not None:
+            parts.append("sfs=%s" % ",".join(f.findtext("{urn:xmpp:file:metadata:0}%s" % k) or ""
+                                             for k in ("media-type", "name", "size")))
         return " ".join(parts)
     if tag == "presence":
         parts = ["presence", "from=%s" % el.get("from")]
@@ -105,6 +122,8 @@ class Session:
         self.lines = []
         self.last = None
         self.seen = None
+        self.seen_line = None   # the last expect's line
+        self.upload = None      # the last upload's (URL, SIZE)
         self.failed = False     # an expect or count that did not hold
 
     def pump(self, seconds):
@@ -220,6 +239,7 @@ def step(se, line):
                 return
             m = re.search(r" id=(\S+)", found[0])
             se.seen = m.group(1) if m else None
+            se.seen_line = found[0]
             print(found[0])
         else:
             print("count %d" % len(found))
@@ -232,9 +252,59 @@ def step(se, line):
         se.lines = []
     elif cmd == "sleep":
         se.pump(float(rest))
+    elif cmd == "upload":
+        data = png()
+        r = xc.ask(se.s, "<request xmlns='urn:xmpp:http:upload:0' filename=%s size='%d' content-type='image/png'/>"
+                   % (quoteattr(rest), len(data)), "up%d" % time.time_ns(), "get", "upload." + HOST)
+        slot = r.find("{urn:xmpp:http:upload:0}slot")
+        if slot is None:
+            print("upload %s" % xc.outcome(r))
+            se.failed = True
+            return
+        put = slot.find("{urn:xmpp:http:upload:0}put")
+        get = slot.find("{urn:xmpp:http:upload:0}get").get("url")
+        req = urllib.request.Request(put.get("url"), data=data, method="PUT",
+                                     headers=dict([("Content-Type", "image/png")] +
+                                                  [(h.get("name"), h.text or "") for h in put]))
+        urllib.request.urlopen(req, timeout=30).read()
+        se.upload = (get, len(data))
+        print("uploaded %s %s %d" % (get, hashlib.sha256(data).hexdigest(), len(data)))
+    elif cmd == "share":
+        to, more = rest.split(":", 1)
+        url, name, mime, size = more.rsplit(":", 3)
+        if url == "last":
+            url, size = se.upload[0], str(se.upload[1])
+        meta = "".join("<%s>%s</%s>" % (k, escape(v), k) for k, v in
+                       (("media-type", mime), ("name", name), ("size", size)))
+        se.last = se.message(to, "chat", "<body>%s</body><file-sharing xmlns='urn:xmpp:sfs:0'>"
+                             "<file xmlns='urn:xmpp:file:metadata:0'>%s</file><sources>"
+                             "<url-data xmlns='http://jabber.org/protocol/url-data' target=%s/></sources>"
+                             "</file-sharing><x xmlns='jabber:x:oob'><url>%s</url></x>"
+                             % (escape(url), meta, quoteattr(url), escape(url)))
+        print("sent %s" % se.last)
+    elif cmd == "fetch":
+        url = rest
+        if url == "last-seen":
+            m = re.search(r" oob=(\S+)", se.seen_line or "")
+            url = m.group(1) if m else ""
+        try:
+            data = urllib.request.urlopen(url, timeout=30).read()
+            print("fetched %s %d" % (hashlib.sha256(data).hexdigest(), len(data)))
+        except Exception as e:
+            print("fetch %s: %s" % (url, e))
+            se.failed = True
     else:
         raise SystemExit("unknown step %s" % line)
     sys.stdout.flush()
+
+
+def png(side=8):
+    """A small PNG of random pixels, a real image for the servers that look."""
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    rows = b"".join(b"\0" + os.urandom(side * 3) for _ in range(side))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def main():
