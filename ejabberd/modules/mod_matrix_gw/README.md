@@ -117,12 +117,13 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | XMPP | Matrix | |
 |---|---|---|
 | `<message type='chat'>` with a body to `u%srv@matrix.<domain>` | `m.room.message` `m.text` in the direct room (made with the first message, `is_direct` invite) | both ways; the XMPP id of a message from Matrix is its event id, the event of a message from XMPP carries its XMPP id (`net.process-one.xmpp-id`, upstream's key) |
-| XEP-0308 `<replace id/>` | `m.replace` relation | both ways, in rooms too |
+| XEP-0308 `<replace id/>` | `m.replace` relation | both ways, in rooms too; a local user's XMPP id is found past the room's memory (a restart, its last 1,000 ids) in `matrix_sent`, hers or another local member's of the room |
 | XEP-0444 `<reactions id/>` | `m.reaction` annotations, one per key; a key taken back is a redaction of its `m.reaction` | both ways; in a room a reaction names the stanza-id, which is the event id |
 | XEP-0085 `<composing/>` / another state | `m.typing` EDU, typing true / false | both ways, rooms too |
 | XEP-0333 `<displayed id/>` | `m.receipt` `m.read` | both ways in direct chats; in rooms XMPP to Matrix only (MUC has no read markers of others); a message from Matrix is `<markable/>` |
 | MUC join (presence), `<history maxstanzas/ since/ seconds/>` | `make_join` / `send_join` | occupants, own presence (110), up to 100 last messages (from `/backfill` pages on the first join), the subject (`m.room.topic`) |
-| MUC leave (unavailable) | `m.room.member` leave after `leave_timeout` | the occupant gets its own unavailable presence |
+| MUC leave (unavailable) | `m.room.member` leave at once; when her session ended (no leave of hers), after `leave_timeout` (ten minutes) unless she is back | the occupant gets its own unavailable presence |
+| a groupchat message the room's rules refuse | | an error stanza from the room: `not-acceptable` to one who is no occupant (kicked, never let in), `forbidden` otherwise; a private message to an occupant is `feature-not-implemented`, a reaction or marker naming nothing here `item-not-found`, an iq with no child or several `bad-request`, a MUC join of a direct chat's JID `not-acceptable` |
 | mediated MUC invite, XEP-0249 invite | an invite to a room | both ways (below, "Rooms") |
 | the rest of a room | members, power levels, name, topic, avatar, redactions, aliases | below, "Rooms" |
 | | `m.notice`, `m.emote` (`/me ...`), `m.server_notice`, any msgtype with a body (its `body`; `formatted_body`, the HTML, is dropped) | Matrix to XMPP; XEP-0393 styling from XMPP goes as the body's text |
@@ -134,7 +135,7 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | XEP-0184 `<request/>`, XEP-0333 `<markable/>` | the other server's `/send` answer | direct chats: once the other server takes the event (no error for it in the answer), the sender gets `<received/>` of each kind it asked, from the Matrix user; rooms reflect the message itself (XEP-0045) |
 | XEP-0359 `<stanza-id by='matrix.<domain>'/>` | the event id | on every message of a direct chat from Matrix, as on a room's |
 | XEP-0334 hints | | everything a user sends crosses (`<no-store/>`, `<no-copy/>` change nothing on the Matrix side) |
-| vCard (`NICKNAME`, else `FN`; `PHOTO`) | `query/profile` `displayname`, `avatar_url` | ours: the photo is put into the store once per picture (XEP-0363 slot) and named by an `mxc` of ours, which the federation downloads; a direct room's join the gateway makes carries both |
+| vCard (`NICKNAME`, else `FN`; `PHOTO`) | `query/profile` `displayname`, `avatar_url` | ours: the photo is put into the store once per picture (XEP-0363 slot) and named by an `mxc` of ours, which the federation downloads; a direct room's join the gateway makes carries the name, and the avatar once its `mxc` was minted (a photo never put into the store yet goes with the next join; Synapse asks `query/profile` anyway) |
 | vcard-temp get on `u%srv@matrix.<domain>`, XEP-0172 `<nick/>`, XEP-0153 | the Matrix user's `query/profile` (kept an hour) | the vCard has `FN`, `NICKNAME` and the avatar as `PHOTO` (fetched through the media module); a direct chat's message names its sender in `<nick/>` (her `m.room.member`, else the cache); a subscription to the JID is accepted and a probe answered with an unavailable presence carrying the photo's hash and `<nick/>`: the contact shows offline, by the ruling below |
 | XEP-0447 share (XEP-0446 metadata), XEP-0066 | `m.image`, `m.video`, `m.audio`, `m.file` (an `mxc://`) | both ways through the server's upload store (root README, "Matrix files"); an EncryptedFile goes to the device as its `<event/>` |
 | `<event type='m.call.*'/>` in a direct chat | the VoIP module's `m.call.*` | both ways (below, "Matrix calls"); `m.call.invite` rings a phone through mod_apush |
@@ -152,8 +153,15 @@ message event is dropped once it stops being an extremity. At start every
 kept room's process comes back: a direct chat continues in its room (the
 direct lookup is rebuilt), a room takes its next event; a local member of a
 room gets ten minutes (or `leave_timeout`, if longer) to join again by
-presence before the gateway leaves the room for her. History after a
-restart is the XMPP archive's (direct chats) or a new backfill (rooms).
+presence before the gateway leaves the room for her, as she gets
+`leave_timeout` (ten minutes by default) when her own session ends. History
+after a restart is the XMPP archive's (direct chats) or a new backfill
+(rooms: the first join of a resource after the restart fetches the room's
+last messages again, from a server in the room). The XMPP ids of what local
+users sent are in `matrix_sent` (disc), so a correction, a reaction, a
+marker, `<redact/>` or a XEP-0425 moderation of a message from before the
+restart still names its event, and a redaction from Matrix of it retracts
+it under its XMPP id.
 
 A shutdown is no leave: the sessions ejabberd closes when it stops (with
 the `system-shutdown` stream error, which `ejabberdctl stop` sends a second
@@ -176,7 +184,8 @@ backup`. `disc_copies` unless said:
 | `matrix_media`, `matrix_media_remote` | media | our files' `mxc` ids; the files fetched from Matrix and their copies' URLs |
 | `matrix_device`, `matrix_otk`, `matrix_xsign`, `matrix_user_stream`, `matrix_remote_user`, `matrix_room_share` | e2e | the local devices' public keys, one-time and fallback keys, cross-signing keys, device-list stream ids, the remote users' keys (a cache), who shares a room with whom |
 | `matrix_todevice`, `matrix_todevice_seq` | todevice | each device's queue and its counter (losing the counter makes a device drop items as seen) |
-| `matrix_sent`, `matrix_sent_log`, `matrix_sent_seq` | event | the event ids of what local users sent, by XMPP id |
+| `matrix_sent`, `matrix_sent_log`, `matrix_sent_seq` | event | the event ids of what local users sent, by XMPP id (indexed by event id too) |
+| `matrix_edu_retry` | s2s | the EDU transactions a server did not take in their tries, held until it does |
 | `matrix_room_alias` | muc | the aliases of the rooms made here |
 | `matrix_local_avatar` | profile | our users' avatars as `mxc` ids |
 
@@ -394,6 +403,20 @@ same `message_id` again within five minutes is dropped. The devices and
 their resources are `mod_matrix_gw_e2e`'s (`devices_of/2`), the one-time-key
 count of `<resume/>` too (`otk_count/3`).
 
+The EDU queue (`mod_matrix_gw_s2s`, one per remote server): EDUs go in
+transactions of up to 100, each tried five times 30 s apart (a request may
+take a minute; a server whose discovery failed is looked up again before
+the next try). A transaction out of tries keeps what is not `m.typing` or
+`m.receipt` (those are of the moment) in `matrix_edu_retry` (disc, at most
+1,000 transactions a server, the oldest dropped with a warning): sent again
+under its own transaction id after a minute, then two, four, up to a day,
+and at once after any transaction to that server gets through; a new
+connection to the server (after an idle stop or a restart) sends what was
+held. Room keys (`m.direct_to_device`) so reach a server that was down;
+the gateway logs the outage once and the server's return once, the device
+is told nothing. In a `/send` the to-device EDUs are handed on before the
+PDUs (the key before the event it opens), typing and receipts after.
+
 ## Against a hostile server or user (the audit, 2026-11-02)
 
 - Requests: an origin that is no server name is refused unchecked; an
@@ -428,9 +451,12 @@ count of `<resume/>` too (`otk_count/3`).
 - Rooms: a direct chat only for local users (a remote XMPP user cannot open
   or take over one); member lists, the owner form and the room vCard only
   for members (admin lists for moderators); no event over the spec's 64 KiB
-  (`<too-large/>`); a redaction of an event the gateway does not know is
-  forwarded as its `<event/>` without a XEP-0424 retraction; the room
-  avatar read back at most 1 MiB over verified TLS.
+  (`<too-large/>`); a redaction of an event the gateway does not know
+  (nor `matrix_sent`: a local user's) is forwarded as its `<event/>`
+  without a XEP-0424 retraction, and only when the redactor's power reaches
+  the room's `redact` level (the half of the rule that needs no target),
+  else dropped with an INFO line (AUDIT2-L L4); the room avatar read back
+  at most 1 MiB over verified TLS.
 - Queues: an item a device refuses three times is dropped with a warning.
 - mod_apush: an `m.call.invite` rings only when it comes from the Matrix
   gateway's host and not in a groupchat.
@@ -458,6 +484,13 @@ count of `<resume/>` too (`otk_count/3`).
   verified, `/event` scans every room, `get_missing_events` stops at 20.
 - The rig has no second homeserver (continuwuity) and no second XMPP
   domain (A2 and A8 are proven in eunit only).
+- Left from the second audit (2026-11-02, AUDIT2-L): L9, `/send` answers
+  success for a PDU the room refused to store (`process_pdu/3`'s, the
+  security lane's function); L7's other half is the direct invite's row
+  written only after the join succeeds (AUDIT2-S S14). A reaction from
+  before a restart is not taken back by an XMPP reaction set without it
+  (the reactions the room keeps are its memory's). A room's history after
+  a restart is fetched again at the first join (L12), text only as always.
 - Left from the audit (2026-11-02, AUDIT-A/B, Low or needing a design):
   A20, an `m.call.invite` inside an encrypted direct chat is
   `m.room.encrypted` to the gateway and pushes as a message, not a call
@@ -621,13 +654,17 @@ holds no key.
   chat encrypted from its start, or adds the state event; `forbidden` by
   power, `not-acceptable` for another algorithm; answers `<room-info/>`),
   `<redact event reason?/>` (set: her own event or redact power, else
-  `forbidden`; `item-not-found`; answers `<sent event/>`).
+  `forbidden`; an event the room no longer holds is hers by `matrix_sent`,
+  or anyone's for one with the redact power (the auth rules need no
+  target), else `item-not-found`; answers `<sent event/>`).
 - **`<event-id id='XMPP-ID'/>`** (get, to `G`): `<event-id event room/>`
   from `matrix_sent` {{user, xmpp_id}, event_id, room} (mnesia
   `disc_copies`, with `matrix_sent_log` and `matrix_sent_seq` for the
   bound), written for every event a local user sends with an XMPP id, at
   most 10,000 per user, the oldest dropped.
-- **Discovery**: room JIDs carry `urn:tacky:matrix-e2e:0` in disco#info.
+- **Discovery**: room JIDs carry `urn:tacky:matrix-e2e:0` in disco#info
+  (identity `conference/text`); a Matrix user's JID `u%srv@G` answers the
+  identity `gateway/matrix`, without the MUC feature.
 - **The rig**: `tests/matrix/e2erooms.sh` (`MATRIX_ONLY=e2e`): gwen on
   Synapse with matrix-nio's encryption on (`mxe2e.py`) makes an encrypted
   direct chat with ann and an encrypted room `#enc:synapse.test`; ann
@@ -643,11 +680,21 @@ A Matrix room is a MUC room at `!<hex>%<server>@matrix.<domain>` or
 `src/mod_matrix_gw_room.erl` holds the room's state), XEP-0045 both ways,
 no MIX, no MUC-Sub:
 
+- **A direct chat that gains a third member is a room.** When someone
+  invites a third user into a direct chat and she joins, the gateway turns
+  it into a multi-user room: its `matrix_direct` row goes (the local
+  user's next message to the peer makes a new direct chat), she stays a
+  member (no leave timer until she has joined it on the XMPP side and left
+  it), and she gets a XEP-0045 mediated invite to the room's JID from the
+  peer, "<third> joined your chat with <peer>; it goes on as this room".
+  From then on the room's messages are groupchat of that JID.
+
 - **Occupants.** Every `m.room.member` change is the occupants' presence:
   a join, a leave, a kick (unavailable, status 307, the actor and the
   reason), a ban (301, affiliation outcast), a display name change (the
   presence again with XEP-0172 `<nick/>`). The nick stays `user:server`
-  (upstream's, stable); every presence and groupchat message carries the
+  (upstream's, stable; a join under another nick gets status 210 in its
+  own presence); every presence and groupchat message carries the
   real JID in its item (the room is not anonymous) and a XEP-0421
   `<occupant-id/>`, a hash of the room and the user id. A member's
   `avatar_url` is not carried (no hash without fetching every member's
@@ -660,7 +707,8 @@ no MIX, no MUC-Sub:
   of every member whose affiliation or role it changes.
 - **Admin requests** (XEP-0045 §8-§10) of a local member are her Matrix
   events: role none = kick, affiliation outcast = ban, affiliation none of
-  an outcast = unban (of an invitee: the invite withdrawn), affiliation
+  an outcast = unban (of an invitee: the invite withdrawn, whatever her
+  level), affiliation
   member of a non-member = invite, role moderator / affiliation admin /
   owner = her power level raised to the kick level / the state default /
   100, role participant or affiliation member/none of a raised user = back
