@@ -251,7 +251,10 @@ mod_asip is esip'"'"'s callback module: the release'"'"'s mod_sip must NOT be
 loaded beside it (an error is logged at start when it is).
 
 In /opt/ejabberd/conf/ejabberd.yml, a listener (TLS with the host'"'"'s
-certificate; the PBX connects over IPv4: esip parses no IPv6 literal):
+certificate, TLS only: over UDP every request is refused unless allow_udp;
+the PBX connects over IPv4: esip parses no IPv6 literal). Firewall it to
+the PBX'"'"'s address (esip caps neither connections nor idle time); a
+warning is logged for a listener that is not TLS or is on every address:
 
   listen:
     -
@@ -268,10 +271,13 @@ and, under modules:
     # access: local                   who of the host'"'"'s users may call and be called
     # contact: "sip:<host>:5061;transport=tls"   where the PBX sends in-dialog requests
     # host: "sip.@HOST@"              the numbers'"'"' domain
-    # name: Phone, gather_ms: 1500, ring_timeout: 60, nonce_ttl: 300
+    # name: Phone, gather_ms: 1500, ring_timeout: 60 (at most 120), nonce_ttl: 300
+    # allow_udp: false
 
-then: systemctl restart ejabberd. Users of other hosts never may use the
-gateway. The host'"'"'s name must resolve to ejabberd for the PBX (or set
+then: systemctl restart ejabberd. One node: the calls and the PBX'"'"'s
+registrations are the node'"'"'s own (no cluster). The configuration (and a
+crash report of the module'"'"'s start) holds peer_password: keep them
+private. Users of other hosts never may use the gateway, nor learn of it. The host'"'"'s name must resolve to ejabberd for the PBX (or set
 contact). The PBX'"'"'s profile facing ejabberd runs auth-calls false with an
 inbound ACL of ejabberd'"'"'s address, its gateway caller-id-in-from false,
 and a public ext-rtp-ip for the media.

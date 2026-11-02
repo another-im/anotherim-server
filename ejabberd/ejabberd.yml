@@ -228,7 +228,10 @@ listen:
   ## FreeSWITCH PBX registers with as pbx@<domain> over TLS with the
   ## domain's certificate; the calls both ways go down that connection, so
   ## ejabberd never dials out. Over IPv4 (esip parses no IPv6 literal).
-  ## Publish 5061 when this is turned on.
+  ## Publish 5061 to the PBX's address only when this is turned on (a
+  ## firewall rule, or ip: a private address): esip caps neither the
+  ## connections nor how long one idles. TLS only; mod_asip warns of a
+  ## listener that is not, or is open on every address.
   # -
   #   port: 5061
   #   ip: "0.0.0.0"
@@ -558,6 +561,7 @@ modules:
   ## Only users of this host may use it, those `access` (default local)
   ## lets through. Its Contact names the domain and the listener's port,
   ## which must resolve to this server for the PBX (`contact` otherwise).
+  ## One node only (its calls and registrations are the node's own).
   # mod_asip:
   #   peer: pbx
   #   peer_password: "..."
