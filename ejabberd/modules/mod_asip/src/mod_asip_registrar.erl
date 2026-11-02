@@ -207,7 +207,6 @@ check_nonce(Nonce, LServer) ->
 %%%===================================================================
 init([]) ->
     process_flag(trap_exit, true),
-    update_table(),
     ejabberd_mnesia:create(?MODULE, asip_session,
 			   [{ram_copies, [node()]},
 			    {type, bag},
@@ -261,12 +260,10 @@ error_response(Req, Why) ->
     {Status, Reason} = make_status(Why),
     (response(Req, Status, []))#sip{reason = Reason}.
 
-socket_alive(#sip_socket{type = udp}) ->
-    true;
-socket_alive(#sip_socket{pid = Pid}) when is_pid(Pid), node(Pid) == node() ->
-    is_process_alive(Pid);
-socket_alive(_) ->
-    true.
+%% (The table is this node's own, so are the connections; a UDP binding's
+%% process is the listener's.)
+socket_alive(#sip_socket{pid = Pid}) ->
+    is_process_alive(Pid).
 
 register_session(US, SIPSocket, CallID, CSeq, IsOutboundSupported,
 		 ContactsWithExpires) ->
@@ -368,7 +365,6 @@ to_integer(Bin, Min, Max) ->
 
 call(Msg) ->
     case catch gen_server:call(?MODULE, Msg, ?CALL_TIMEOUT) of
-	{'EXIT', {timeout, _}} -> {error, timeout};
 	{'EXIT', Why} -> {error, Why};
 	Reply -> Reply
     end.
@@ -421,7 +417,6 @@ cmp_uri(_, _) ->
 
 make_status(notfound) -> {404, esip:reason(404)};
 make_status(cseq_out_of_order) -> {500, <<"CSeq is Out of Order">>};
-make_status(timeout) -> {408, esip:reason(408)};
 make_status(too_many_sessions) -> {503, <<"Too Many Registered Sessions">>};
 make_status(_) -> {500, esip:reason(500)}.
 
@@ -442,14 +437,6 @@ need_ob_hdrs(Contacts, IsOutboundSupported) ->
 
 flow_timeout(#sip_socket{type = udp}) -> ?FLOW_TIMEOUT_UDP;
 flow_timeout(_) -> ?FLOW_TIMEOUT_TCP.
-
-update_table() ->
-    Fields = record_info(fields, asip_session),
-    case catch mnesia:table_info(asip_session, attributes) of
-	Fields -> ok;
-	[_|_] -> mnesia:delete_table(asip_session);
-	{'EXIT', _} -> ok
-    end.
 
 set_monitor_and_timer(#asip_session{socket = #sip_socket{type = Type, pid = Pid} = SIPSock,
 				    conn_mref = MRef,

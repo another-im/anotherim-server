@@ -672,7 +672,7 @@ request(#sip{hdrs = Hdrs, method = Method, uri = URI} = Req, SIPSock, TrID) ->
 	   end,
     Unsupported = esip:get_hdrs('require', Hdrs) -- [<<"path">>, <<"outbound">>],
     case {Method, is_my_host(Host)} of
-	{_, _} when Unsupported /= [], Method /= <<"CANCEL">> ->
+	{_, _} when Unsupported /= [] ->
 	    make_response(Req, 420, [{'unsupported', Unsupported}]);
 	{_, _} when Method /= <<"OPTIONS">> ->
 	    case esip:get_hdr('max-forwards', Hdrs) of
@@ -723,10 +723,9 @@ from_peer(#sip{hdrs = Hdrs, method = Method} = Req, SIPSock, TrID, Host) ->
     IsPeer = (InDialog orelse (jid:nodeprep(FUser) == Peer andalso nameprep(FHost) == Host))
 	andalso mod_asip_registrar:is_peer_socket(SIPSock, {Peer, Host}),
     CallID = esip:get_hdr('call-id', Hdrs),
+    %% (A CANCEL never comes here: esip answers one of nothing 481.)
     if not IsPeer ->
 	    make_response(Req, 403, []);
-       Method == <<"CANCEL">> ->
-	    make_response(Req, 481, []);
        Method /= <<"INVITE">> ->
 	    case esip:has_param(<<"tag">>, ToParams) of
 		true -> mod_asip_call:sip_request(CallID, Req, SIPSock, TrID);
@@ -771,10 +770,7 @@ invite(Req, SIPSock, TrID, Host, Callee) ->
 	{ok, JID} ->
 	    case mod_asip_call:start_in(Host, Req, SIPSock, TrID, JID, caller_of(Req)) of
 		{ok, TU} -> TU;
-		{error, Status} when is_integer(Status) -> make_response(Req, Status, []);
-		{error, Why} ->
-		    ?ERROR_MSG("mod_asip: an INVITE's call did not start: ~p", [Why]),
-		    make_response(Req, 500, [])
+		{error, Status} -> make_response(Req, Status, [])
 	    end
     end.
 
@@ -811,8 +807,6 @@ allow() ->
     [<<"INVITE">>, <<"ACK">>, <<"CANCEL">>, <<"BYE">>, <<"OPTIONS">>, <<"INFO">>, <<"UPDATE">>,
      <<"REGISTER">>].
 
-is_my_host(error) ->
-    false;
 is_my_host(Host) ->
     gen_mod:is_loaded(Host, ?MODULE).
 

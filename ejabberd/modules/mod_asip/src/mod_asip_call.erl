@@ -173,8 +173,7 @@ start_in(Host, Req, Sock, TrID, Callee, Caller) ->
 start(Args) ->
     case supervisor:start_child(?SUP, [Args]) of
 	{ok, Pid} -> {ok, Pid};
-	{error, {shutdown, Why}} -> {error, Why};
-	{error, Why} -> {error, Why}
+	{error, {shutdown, Why}} -> {error, Why}
     end.
 
 %% The call of the user's (a bare or full JID) with that sid.
@@ -435,8 +434,6 @@ handle_event({timeout, retransmit}, I, _, #data{acked = false, t = T} = D) ->
 	false ->
 	    {keep_state_and_data, [{{timeout, retransmit}, lists:nth(I + 1, Schedule), I + 1}]}
     end;
-handle_event({timeout, retransmit}, _, _, _) ->
-    keep_state_and_data;
 
 %%% --- SIP: our INVITE's responses (out) ------------------------------------
 
@@ -457,46 +454,36 @@ handle_event(info, {sip_response, #sip{status = S} = Resp, Sock, TrID}, State, #
     end;
 handle_event(info, {sip_response, _, _, stray}, _, _) ->
     keep_state_and_data;
-handle_event(info, {sip_response, #sip{status = S}, _, TrID}, inviting, D) when S < 200 ->
-    case maps:is_key(TrID, D#data.branches) of
-	false ->
-	    keep_state_and_data;
+handle_event(info, {sip_response, #sip{status = S}, _, _}, inviting, D) when S < 200 ->
+    %% Timer B ran to the first provisional; Timer C runs from it.
+    D1 = D#data{provisional = true},
+    Actions = case D#data.provisional of
+		  false -> [{state_timeout, map_get(timer_c, D#data.t), timer_c}];
+		  true -> []
+	      end,
+    case S > 100 andalso not D#data.rang of
 	true ->
-	    D1 = D#data{provisional = true},
-	    Actions = case D#data.provisional of
-			  false -> [{state_timeout, map_get(timer_c, D#data.t), timer_c}];
-			  true -> []
-		      end,
-	    case S > 100 andalso not D#data.rang of
-		true ->
-		    request(jingle_el(<<"session-info">>, D, [], [info_ringing()]), D),
-		    {keep_state, D1#data{rang = true}, Actions};
-		false ->
-		    {keep_state, D1, Actions}
-	    end
+	    request(jingle_el(<<"session-info">>, D, [], [info_ringing()]), D),
+	    {keep_state, D1#data{rang = true}, Actions};
+	false ->
+	    {keep_state, D1, Actions}
     end;
 handle_event(info, {sip_response, #sip{status = S}, _, _}, _, _) when S < 200 ->
     keep_state_and_data;
 handle_event(info, {sip_response, Resp, _Sock, TrID}, State, #data{dir = out} = D) ->
     %% A final failure of a branch ({error, _}: its transport or esip's
-    %% own timeout), ACKed by esip.
-    case maps:is_key(TrID, D#data.branches) of
-	false ->
-	    keep_state_and_data;
-	true ->
-	    Failure = case Resp of
-			  #sip{} -> Resp;
-			  {error, Why} ->
-			      {Status, Reason} = esip:error_status(Why),
-			      #sip{type = response, status = Status, reason = Reason}
-		      end,
-	    D1 = D#data{failures = [Failure | D#data.failures]},
-	    case Failure#sip.status >= 600 of
-		true -> [esip:cancel(T) || T <- maps:keys(D#data.branches), T /= TrID];
-		false -> ok
-	    end,
-	    after_final(TrID, State, D1)
-    end;
+    %% own Timer B), ACKed by esip; a 6xx ends the others.
+    Failure = case Resp of
+		  #sip{} -> Resp;
+		  {error, Why} ->
+		      {Status, Reason} = esip:error_status(Why),
+		      #sip{type = response, status = Status, reason = Reason}
+	      end,
+    case Failure#sip.status >= 600 of
+	true -> [esip:cancel(T) || T <- maps:keys(D#data.branches), T /= TrID];
+	false -> ok
+    end,
+    after_final(TrID, State, D#data{failures = [Failure | D#data.failures]});
 
 %%% --- SIP: the inbound INVITE's transaction and dialog ---------------------
 
@@ -558,8 +545,6 @@ handle_event(info, {'DOWN', MRef, process, _, _}, State, D) ->
 		    {keep_state, D#data{mons = Mons}}
 	    end
     end;
-handle_event(info, {'EXIT', _, _}, _, _) ->
-    keep_state_and_data;
 handle_event(EventType, Event, State, _D) ->
     ?DEBUG("mod_asip_call: ~p ~p in ~p ignored", [EventType, Event, State]),
     keep_state_and_data.
@@ -623,7 +608,7 @@ on_jingle(<<"session-accept">>, IQ, El, proceeded, #data{dir = in, jingle = true
 			{error, CheckWhy} ->
 			    ?INFO_MSG("mod_asip: call ~ts: session-accept refused: ~ts", [Sid, log(CheckWhy)]),
 			    iq_error(IQ, xmpp:err_not_acceptable()),
-			    end_call('unsupported-applications', text(CheckWhy), respond(488, [], <<>>, D));
+			    end_call('unsupported-applications', CheckWhy, respond(488, [], <<>>, D));
 			ok ->
 			    reply(IQ),
 			    D1 = collect(candidates_in(El), D#data{sdp = Parsed}),
@@ -671,7 +656,7 @@ description_ok(El, Sdp, Parsed) ->
 	ok ->
 	    case mod_asip_sdp:check(Parsed) of
 		ok -> ok;
-		{error, Why} -> {error, text(Why)}
+		{error, Why} -> {error, Why}
 	    end;
 	Err ->
 	    Err
@@ -726,21 +711,15 @@ mid_of(El) ->
 take(From, D) ->
     D1 = D#data{device = From},
     {ok, Offer} = mod_asip_sdp:parse(D#data.req#sip.body),
-    case sdp_to_jingle(Offer, true) of
-	{error, Why} ->
-	    ?WARNING_MSG("mod_asip: call ~ts: the PBX's offer does not convert: ~ts", [D#data.sid, log(Why)]),
-	    end_call('failed-application', <<"The PBX's description does not convert.">>,
-		     respond(488, [], <<>>, D1));
-	{ok, Jingle} ->
-	    Initiate = set_attrs(mod_asip_jingle:without_candidates(Jingle),
-				 [{<<"action">>, <<"session-initiate">>}, {<<"sid">>, D#data.sid},
-				  {<<"initiator">>, number_full(D)}]),
-	    D2 = D1#data{jingle = true, mid = mid_of(Jingle)},
-	    request(Initiate, D2, <<"session-initiate">>),
-	    trickle(Offer, D2),
-	    %% The ring timer becomes the wait for the device's answer.
-	    {next_state, proceeded, D2, [{state_timeout, ring_ms(D#data.host), setup}]}
-    end.
+    Jingle = sdp_to_jingle(Offer, true),
+    Initiate = set_attrs(mod_asip_jingle:without_candidates(Jingle),
+			 [{<<"action">>, <<"session-initiate">>}, {<<"sid">>, D#data.sid},
+			  {<<"initiator">>, number_full(D)}]),
+    D2 = D1#data{jingle = true, mid = mid_of(Jingle)},
+    request(Initiate, D2, <<"session-initiate">>),
+    trickle(Offer, D2),
+    %% The ring timer becomes the wait for the device's answer.
+    {next_state, proceeded, D2, [{state_timeout, ring_ms(D#data.host), setup}]}.
 
 %% The PBX's candidates (of its parsed SDP), one transport-info each,
 %% with its ICE credentials (XEP-0176 5.3), once its description went to
@@ -750,7 +729,7 @@ trickle(Parsed, D) ->
     lists:foreach(
       fun({Mid, Ufrag, Pwd, Line}) ->
 	      Name = case D#data.mid of <<>> -> Mid; M -> M end,
-	      case transport_of(mod_asip_jingle:candidate_from_sdp(Line, Ufrag, Pwd), Ufrag, Pwd) of
+	      case mod_asip_jingle:candidate_from_sdp(Line, Ufrag, Pwd) of
 		  #xmlel{} = Tr ->
 		      Content = #xmlel{name = <<"content">>,
 				       attrs = [{<<"creator">>, <<"initiator">>}, {<<"name">>, Name}],
@@ -760,14 +739,6 @@ trickle(Parsed, D) ->
 		      ok
 	      end
       end, mod_asip_sdp:candidates(Parsed)).
-
-transport_of(#xmlel{name = <<"transport">>} = Tr, _, _) ->
-    Tr;
-transport_of(#xmlel{name = <<"candidate">>} = C, Ufrag, Pwd) ->
-    #xmlel{name = <<"transport">>, attrs = [{<<"xmlns">>, ?NS_ICE}, {<<"ufrag">>, Ufrag}, {<<"pwd">>, Pwd}],
-	   children = [C]};
-transport_of(_, _, _) ->
-    error.
 
 %% The device's description, its candidates in, to the PBX: the INVITE
 %% (out) or the 200 (in).
@@ -820,20 +791,15 @@ invite(Sdp, D) ->
     D1 = D#data{callid = CallID, ltag = LTag, lcseq = CSeq, local = Local, remote = Remote,
 		invite = Invite, local_sdp = Sdp},
     Peer = {mod_asip_opt:peer(Host), Host},
-    D2 = lists:foldl(
-	   fun({Sock, _Contact}, Acc) ->
-		   Req = Invite#sip{hdrs = [{'via', [via(Sock)]} | Invite#sip.hdrs]
-				    ++ [{'contact', [contact(Sock, LUser)]}]},
-		   case esip:request(Sock, Req, {?MODULE, tu_out, [self()]}) of
-		       {ok, TrID} ->
-			   monitor_sock(Sock, {branch, TrID},
-					Acc#data{branches = maps:put(TrID, Sock, Acc#data.branches)});
-		       {error, Why} ->
-			   ?INFO_MSG("mod_asip: call ~ts: a binding of the PBX refused the INVITE: ~p",
-				     [Acc#data.sid, Why]),
-			   Acc
-		   end
-	   end, D1, mod_asip_registrar:find_sockets(Peer)),
+    TU = {?MODULE, tu_out, [self()]},
+    Branches = [{TrID, Sock} || {Sock, _Contact} <- mod_asip_registrar:find_sockets(Peer),
+				{ok, TrID} <- [esip:request(Sock, Invite#sip{hdrs = [{'via', [via(Sock)]} | Invite#sip.hdrs]
+								     ++ [{'contact', [contact(Sock, LUser)]}]},
+							     TU)]],
+    D2 = lists:foldl(fun({TrID, Sock}, Acc) ->
+			     monitor_sock(Sock, {branch, TrID},
+					  Acc#data{branches = maps:put(TrID, Sock, Acc#data.branches)})
+		     end, D1, Branches),
     case maps:size(D2#data.branches) of
 	0 ->
 	    ?INFO_MSG("mod_asip: call ~ts: the PBX cannot be reached", [D#data.sid]),
@@ -850,20 +816,11 @@ answered(Resp, Sock, D) ->
     D2 = D1#data{remote_sdp = Resp#sip.body},
     %% A PBX that does not echo the offer's a=mid (or names it otherwise)
     %% is answered on the offer's content.
-    Converted = case mod_asip_sdp:parse(Resp#sip.body) of
-		    {ok, Parsed} ->
-			case mod_asip_sdp:check(Parsed) of
-			    ok ->
-				WithMid = with_mid(Parsed, D#data.mid),
-				case sdp_to_jingle(WithMid, false) of
-				    {ok, J} -> {ok, J, WithMid};
-				    Err -> Err
-				end;
-			    Err ->
-				Err
-			end;
-		    Err ->
-			Err
+    Converted = maybe
+		    {ok, Parsed} ?= mod_asip_sdp:parse(Resp#sip.body),
+		    ok ?= mod_asip_sdp:check(Parsed),
+		    WithMid = mod_asip_sdp:with_mid(Parsed, D#data.mid),
+		    {ok, sdp_to_jingle(WithMid, false), WithMid}
 		end,
     case Converted of
 	{error, Why1} ->
@@ -931,10 +888,7 @@ after_final(TrID, State, D) ->
     end.
 
 failed(#sip{status = Status, reason = Reason}, D) ->
-    Text = case Reason of
-	       undefined -> esip:reason(Status);
-	       _ -> Reason
-	   end,
+    Text = Reason,
     ?INFO_MSG("mod_asip: call ~ts: SIP ~B ~ts", [D#data.sid, Status, log(Text)]),
     case Status of
 	S when S == 486; S == 600 -> end_call(busy, <<>>, D);
@@ -1076,43 +1030,21 @@ ice_credentials(Sdp) ->
 %%% SIP: both
 %%%===================================================================
 in_dialog_request(Method, CSeq, D) ->
-    RTag = case D#data.rtag of
-	       <<>> -> [];
-	       T -> [{<<"tag">>, T}]
-	   end,
     {RN, RU, RP} = D#data.remote,
     #sip{type = request, method = Method, uri = D#data.target,
 	 hdrs = [{'via', [via(D#data.sock)]}, {'max-forwards', 70}]
 	 ++ [{'route', [{<<>>, U, []}]} || U <- D#data.routes]
 	 ++ [{'from', with_tag(D#data.local, D#data.ltag)},
-	     {'to', {RN, RU, RP ++ RTag}},
+	     {'to', {RN, RU, RP ++ [{<<"tag">>, D#data.rtag}]}},
 	     {'call-id', D#data.callid},
 	     {'cseq', CSeq}]}.
 
-%% BYE in the call's dialog, on its connection, else on another of the
-%% PBX's (a call outlives the connection it was set up on when the PBX
-%% comes back on another).
+%% BYE in the call's dialog, on its connection.
 send_bye(D) ->
-    Sock = case live(D#data.sock) of
-	       true -> D#data.sock;
-	       false ->
-		   case mod_asip_registrar:find_sockets({mod_asip_opt:peer(D#data.host), D#data.host}) of
-		       [{S, _} | _] -> S;
-		       [] -> undefined
-		   end
-	   end,
     CSeq = D#data.lcseq + 1,
-    D1 = D#data{lcseq = CSeq, sock = Sock},
-    case Sock of
-	undefined ->
-	    ?INFO_MSG("mod_asip: call ~ts: the PBX cannot be reached for the BYE", [D#data.sid]);
-	_ ->
-	    esip:request(Sock, in_dialog_request(<<"BYE">>, CSeq, D1), undefined)
-    end,
+    D1 = D#data{lcseq = CSeq},
+    esip:request(D#data.sock, in_dialog_request(<<"BYE">>, CSeq, D1), undefined),
     D1.
-
-live(#sip_socket{pid = Pid}) when is_pid(Pid) -> is_process_alive(Pid);
-live(_) -> false.
 
 %% The SIP side of a call the XMPP side gave up on (a final Status to an
 %% inbound INVITE not answered yet, then CANCEL or BYE as reached).
@@ -1126,9 +1058,8 @@ sip_hangup(#data{dir = out, winner = undefined} = D) ->
     cancel_branches(D);
 sip_hangup(#data{dir = out} = D) ->
     send_bye(D);
-sip_hangup(#data{dir = in, final = 0} = D) ->
-    respond(480, [], <<>>, D);
-sip_hangup(#data{dir = in, final = F} = D) when F >= 300 ->
+sip_hangup(#data{dir = in, final = F} = D) when F == 0; F >= 300 ->
+    %% Not answered (its callers answer it first), or refused: no dialog.
     D;
 sip_hangup(#data{dir = in, acked = false} = D) ->
     %% Our 2xx is not ACKed yet: the BYE goes once it is, or at its
@@ -1283,54 +1214,36 @@ set_attrs(#xmlel{attrs = Attrs} = El, New) ->
 %% The device's description as SDP: {ok, Binary, Parsed} | {error, Why}.
 %% Initiator: whether the device is the session's initiator.
 jingle_to_sdp(El, Initiator) ->
-    case mod_asip_jingle:to_sdp(El, #{initiator => Initiator}) of
-	{ok, Sdp} ->
-	    case mod_asip_sdp:parse(Sdp) of
-		{ok, Parsed} -> {ok, Sdp, Parsed};
-		{error, Why} -> {error, Why}
-	    end;
-	{error, Why} ->
-	    {error, Why}
+    maybe
+	{ok, Sdp} ?= mod_asip_jingle:to_sdp(El, #{initiator => Initiator}),
+	{ok, Parsed} ?= mod_asip_sdp:parse(Sdp),
+	{ok, Sdp, Parsed}
     end.
 
-%% The PBX's SDP as a <jingle/>; Initiator: whether the PBX initiated.
+%% The PBX's SDP (checked) as a <jingle/>; Initiator: whether the PBX
+%% initiated.
 sdp_to_jingle(Sdp, Initiator) ->
-    try mod_asip_jingle:from_sdp(Sdp, #{creator => <<"initiator">>, initiator => Initiator}) of
-	{ok, #xmlel{} = J} -> {ok, J};
-	{error, Why} -> {error, Why}
-    catch _:Why -> {error, Why}
-    end.
-
-%% The PBX's answer on the offer's content (none: as it is).
-with_mid(Sdp, <<>>) -> Sdp;
-with_mid(Sdp, Mid) -> mod_asip_sdp:with_mid(Sdp, Mid).
+    {ok, J} = mod_asip_jingle:from_sdp(Sdp, #{creator => <<"initiator">>, initiator => Initiator}),
+    J.
 
 %% ok, or why the gateway cannot take an SDP.
 sdp_check(Sdp) ->
-    case mod_asip_sdp:parse(Sdp) of
-	{ok, Parsed} ->
-	    case mod_asip_sdp:check(Parsed) of
-		ok -> ok;
-		{error, Why} -> text(Why)
-	    end;
-	{error, Why} ->
-	    text(Why)
+    maybe
+	{ok, Parsed} ?= mod_asip_sdp:parse(Sdp),
+	ok ?= mod_asip_sdp:check(Parsed)
+    else
+	{error, Why} -> Why
     end.
 
-text(Why) when is_binary(Why) -> Why;
-text(Why) when is_atom(Why) -> atom_to_binary(Why);
-text(Why) -> iolist_to_binary(io_lib:format("~p", [Why])).
-
 log(Text) ->
-    mod_asip:log_text(text(Text)).
+    mod_asip:log_text(Text).
 
 %%%===================================================================
 %%% Small things
 %%%===================================================================
 ukey(#jid{luser = U, lserver = S}) -> {U, S}.
 
-same(#jid{} = A, #jid{} = B) -> jid:tolower(A) == jid:tolower(B);
-same(_, _) -> false.
+same(#jid{} = A, #jid{} = B) -> jid:tolower(A) == jid:tolower(B).
 
 ring_ms(Host) -> mod_asip_opt:ring_timeout(Host).
 
@@ -1363,8 +1276,6 @@ host_port(#sip_socket{addr = {IP, Port}}) ->
 	   end,
     {Host, Port}.
 
-via(undefined) ->
-    #via{transport = <<"TCP">>, host = <<"invalid">>, params = [{<<"branch">>, esip:make_branch()}]};
 via(Sock) ->
     {T, _} = transport(Sock),
     {Host, Port} = host_port(Sock),
