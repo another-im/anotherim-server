@@ -838,7 +838,15 @@ l2_restart() ->
     ?assertMatch(#{<<"type">> := <<"m.room.redaction">>, <<"redacts">> := First}, last_json(Pid2)),
     %% an id nobody sent: still nothing
     [E] = exchange((iq(set, el(<<"redact">>, [{<<"event">>, <<"nothing">>}], [])))#iq{to = j(peer(<<"rex">>))}),
-    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)).
+    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)),
+    %% AUDIT2-L L14: a MUC join of the direct chat's room JID: not-acceptable
+    [<<$!, Local/binary>>, Server] = binary:split(RoomID, <<":">>),
+    RoomJID = <<"!", (integer_to_binary(binary:decode_unsigned(Local), 16))/binary, "%",
+                Server/binary, "@", ?GW/binary>>,
+    Join = [P || #presence{} = P <- exchange(#presence{from = j(?ANN_RES), to = j(<<RoomJID/binary, "/ann">>),
+                                                       type = available})],
+    ?assertMatch([#presence{type = error}], Join),
+    ?assertMatch(#stanza_error{reason = 'not-acceptable'}, xmpp:get_error(hd(Join))).
 
 %% AUDIT2-L L4: in the room of room_forwarded/0, hank taken to power 0:
 %% his redaction of an event the gateway does not know reaches nobody;
