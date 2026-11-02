@@ -59,6 +59,10 @@
 -include("mod_matrix_gw.hrl").
 
 -define(MAX_REQUEST_SIZE, 1000000).
+%% the fork (AUDIT-A A5, A12): invites one origin may send a minute, EDUs
+%% of the end-to-end kinds (device lists, to-device) a second
+-define(INVITES_PER_MINUTE, 30).
+-define(E2E_EDUS_PER_SECOND, 100).
 
 %% The fork's version, as federation/v1/version gives it: the build stamps
 %% the fork's last commit (build-modules.sh, MATRIX_GW_STAMP).
@@ -164,8 +168,9 @@ process([<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"query">>],
 process([<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"claim">>],
         #request{method = 'POST'} = Request) ->
     case preprocess_federation_request(Request) of
-        {ok, #{<<"one_time_keys">> := _} = JSON, _Origin} ->
-            {Code, Res} = mod_matrix_gw_e2e:keys_claim(ejabberd_config:get_myname(), JSON),
+        {ok, #{<<"one_time_keys">> := _} = JSON, Origin} ->
+            %% the fork (AUDIT-A A6): within the origin's claims a minute
+            {Code, Res} = mod_matrix_gw_e2e:keys_claim(ejabberd_config:get_myname(), Origin, JSON),
             mod_matrix_gw_http:json(Code, Res);
         {ok, _JSON, _Origin} ->
             mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"one_time_keys missing">>);
@@ -182,10 +187,19 @@ process([<<"federation">>, <<"v2">>, <<"invite">>, RoomID, EventID],
                                 <<"state_key">> := UserID} = Event,
                <<"room_version">> := RoomVer} = JSON,
          Origin} ->
-            case mod_matrix_gw_room:binary_to_room_version(RoomVer) of
-                #room_version{} = RoomVersion ->
-                    %% TODO: check type and userid
-                    Host = ejabberd_config:get_myname(),
+            Host = ejabberd_config:get_myname(),
+            case {mod_matrix_gw_room:binary_to_room_version(RoomVer),
+                  invite_check(Host, Origin, RoomID, Event)} of
+                {false, _} ->
+                    mod_matrix_gw_http:json(
+                      400, #{<<"errcode">> => <<"M_INCOMPATIBLE_ROOM_VERSION">>,
+                             <<"error">> => <<"unsupported room version">>,
+                             <<"room_version">> => RoomVer});
+                {_, {error, Code, ErrCode, Text}} ->
+                    ?INFO_MSG("Matrix gateway: an invite from ~s for ~p refused: ~s",
+                              [Origin, UserID, Text]),
+                    mod_matrix_gw_http:error(Code, ErrCode, Text);
+                {#room_version{} = RoomVersion, ok} ->
                     PrunedEvent = prune_event(Event, RoomVersion),
                     %?DEBUG("invite ~p~n", [{RoomID, EventID, Event, RoomVer, catch mod_matrix_gw_s2s:check_signature(Host, PrunedEvent, RoomVersion), get_pruned_event_id(PrunedEvent)}]),
                     case mod_matrix_gw_s2s:check_signature(Host, PrunedEvent, RoomVersion) of
@@ -212,12 +226,7 @@ process([<<"federation">>, <<"v2">>, <<"invite">>, RoomID, EventID],
                             end;
                         false ->
                             {400, [], <<"400 Bad Request: signature check failed">>}
-                    end;
-                false ->
-                    mod_matrix_gw_http:json(
-                      400, #{<<"errcode">> => <<"M_INCOMPATIBLE_ROOM_VERSION">>,
-                             <<"error">> => <<"unsupported room version">>,
-                             <<"room_version">> => RoomVer})
+                    end
             end;
         {ok, _JSON, _Origin} ->
             {400, [], <<"400 Bad Request: invalid format">>};
@@ -294,9 +303,10 @@ process([<<"federation">>, <<"v1">>, <<"backfill">>, RoomID],
                     Host = ejabberd_config:get_myname(),
                     PDUs1 = mod_matrix_gw_room:get_missing_events(
                               Host, Origin, RoomID, [], LatestEvents, Limit, 0),
+                    %% the fork (AUDIT-A A13): to a server joined to the room
                     PDUs2 = lists:flatmap(
                               fun(EventID) ->
-                                      case mod_matrix_gw_room:get_event(Host, RoomID, EventID) of
+                                      case catch mod_matrix_gw_room:get_event(Host, Origin, RoomID, EventID) of
                                           {ok, PDU} ->
                                               [PDU];
                                           _ ->
@@ -347,13 +357,15 @@ process([<<"federation">>, <<"v1">>, <<"state_ids">>, RoomID],
 process([<<"federation">>, <<"v1">>, <<"event">>, EventID],
         #request{method = 'GET', host = _Host} = Request) ->
     case preprocess_federation_request(Request) of
-        {ok, _JSON, _Origin} ->
+        {ok, _JSON, Origin} ->
             Host = ejabberd_config:get_myname(),
             %% TODO: very inefficient, replace with an SQL call
+            %% the fork (AUDIT-A A13): from the rooms the origin is joined
+            %% to only, a room that does not answer skipped
             PDU =
                 lists:foldl(
                   fun(RoomID, undefined) ->
-                          case mod_matrix_gw_room:get_event(Host, RoomID, EventID) of
+                          case catch mod_matrix_gw_room:get_event(Host, Origin, RoomID, EventID) of
                               {ok, PDU} ->
                                   PDU;
                               _ ->
@@ -578,6 +590,53 @@ pdu_error(PDU, Error) ->
         [{get_event_id(PDU, RoomVersion), #{<<"error">> => Error}}]
     catch _:_ ->
             []
+    end.
+
+%% The fork (AUDIT-A A5): what /v2/invite takes: a membership event
+%% inviting a user of ours who exists, sent by a user of the origin, at most
+%% ?INVITES_PER_MINUTE a minute from one origin; a direct chat's invite
+%% names a room the gateway does not have (or the chat it has with that
+%% sender already), so that no invite takes over a room's process.
+invite_check(Host, Origin, RoomID, #{<<"sender">> := Sender, <<"state_key">> := UserID} = Event) ->
+    Content = maps:get(<<"content">>, Event, #{}),
+    case {maps:get(<<"type">>, Event, none), Content} of
+        {<<"m.room.member">>, #{<<"membership">> := <<"invite">>}} ->
+            case catch get_id_domain_exn(Sender) of
+                Origin ->
+                    case local_user(Host, UserID) of
+                        {ok, LUser} ->
+                            case mod_matrix_gw_s2s:rate({invite, Origin},
+                                                        mod_matrix_gw_s2s:limit(invites, ?INVITES_PER_MINUTE),
+                                                        60000, 1) of
+                                true ->
+                                    case Content of
+                                        #{<<"is_direct">> := true} ->
+                                            direct_invite_check(Host, LUser, Sender, RoomID);
+                                        _ ->
+                                            ok
+                                    end;
+                                false ->
+                                    {error, 429, <<"M_LIMIT_EXCEEDED">>, <<"too many invites">>}
+                            end;
+                        error ->
+                            {error, 404, <<"M_NOT_FOUND">>, <<"no such user">>}
+                    end;
+                _ ->
+                    {error, 403, <<"M_FORBIDDEN">>, <<"sender not from origin">>}
+            end;
+        _ ->
+            {error, 400, <<"M_BAD_JSON">>, <<"not an invite">>}
+    end.
+
+direct_invite_check(Host, LUser, Sender, RoomID) ->
+    case mnesia:dirty_read(matrix_room, RoomID) of
+        [] ->
+            ok;
+        _ ->
+            case mnesia:dirty_read(matrix_direct, {{LUser, Host}, Sender}) of
+                [{matrix_direct, _, RoomID}] -> ok;
+                _ -> {error, 403, <<"M_FORBIDDEN">>, <<"the room is known here">>}
+            end
     end.
 
 %% The fork: the local part of a user of this server's Matrix domain who
@@ -1439,13 +1498,37 @@ dispatch_edus(Host, Origin, EDUs) ->
     Rooms = [EDU || EDU <- EDUs, dispatch_edu(Host, Origin, EDU) == pass],
     mod_matrix_gw_room:process_edus(Host, Origin, Rooms).
 
-%% ok: taken; pass: the rooms'
+%% ok: taken; pass: the rooms'. The end-to-end kinds within
+%% ?E2E_EDUS_PER_SECOND a second from one origin (AUDIT-A A12), the rest
+%% dropped with a line in the log once a minute.
 dispatch_edu(Host, Origin, #{<<"edu_type">> := Type} = EDU)
   when Type == <<"m.device_list_update">>; Type == <<"m.signing_key_update">> ->
-    mod_matrix_gw_e2e:inbound_edu(Host, Origin, EDU),
+    case e2e_edu_allowed(Origin, Type) of
+        true -> mod_matrix_gw_e2e:inbound_edu(Host, Origin, EDU);
+        false -> ok
+    end,
     ok;
-dispatch_edu(Host, Origin, #{<<"edu_type">> := <<"m.direct_to_device">>} = EDU) ->
-    mod_matrix_gw_todevice:inbound_edu(Host, Origin, EDU),
+dispatch_edu(Host, Origin, #{<<"edu_type">> := <<"m.direct_to_device">> = Type} = EDU) ->
+    case e2e_edu_allowed(Origin, Type) of
+        true -> mod_matrix_gw_todevice:inbound_edu(Host, Origin, EDU);
+        false -> ok
+    end,
     ok;
 dispatch_edu(_Host, _Origin, _EDU) ->
     pass.
+
+e2e_edu_allowed(Origin, Type) ->
+    Max = mod_matrix_gw_s2s:limit(e2e_edus, ?E2E_EDUS_PER_SECOND),
+    case mod_matrix_gw_s2s:rate({e2e_edus, Origin}, Max, 1000, 1) of
+        true ->
+            true;
+        false ->
+            case mod_matrix_gw_s2s:rate({e2e_edus_logged, Origin}, 1, 60000, 1) of
+                true ->
+                    ?WARNING_MSG("Matrix gateway: over ~B end-to-end EDUs a second from ~s: "
+                                 "dropped (~s the latest)", [Max, Origin, Type]);
+                false ->
+                    ok
+            end,
+            false
+    end.

@@ -30,7 +30,7 @@
 -export([start_link/2, supervisor/1, create_db/0,
          get_room_pid/2, join_direct/5, process_pdu/3,
          get_missing_events/7, get_state_ids/4,
-         get_rooms_list/0, get_event/3,
+         get_rooms_list/0, get_event/3, get_event/4,
          make_join/4, send_join/5,
          create_new_room/3, room_add_event/3,
          binary_to_room_version/1,
@@ -603,6 +603,16 @@ get_event(Host, RoomID, EventID) ->
             {error, room_not_found}
     end.
 
+%% The fork (AUDIT-A A13): an event for the federation, only to a server
+%% joined to its room (as /get_missing_events and /state_ids have it).
+get_event(Host, Origin, RoomID, EventID) ->
+    case get_existing_room_pid(Host, RoomID) of
+        {ok, Pid} ->
+            gen_statem:call(Pid, {get_event, Origin, EventID});
+        {error, _} ->
+            {error, room_not_found}
+    end.
+
 make_join(Host, RoomID, UserID, Params) ->
     case get_existing_room_pid(Host, RoomID) of
         {ok, Pid} ->
@@ -848,6 +858,18 @@ handle_event({call, From},
             ?INFO_MSG("failed get_event: ~p", [{Class, Reason, ST}]),
             {keep_state, Data, [{reply, From, {error, Reason}}]}
     end;
+handle_event({call, From}, {get_event, Origin, EventID}, _State, Data) ->
+    Reply =
+        case is_server_joined(Origin, Data) of
+            true ->
+                case maps:find(EventID, Data#data.events) of
+                    {ok, Event} -> {ok, Event#event.json};
+                    _ -> {error, event_not_found}
+                end;
+            false ->
+                {error, not_allowed}
+        end,
+    {keep_state_and_data, [{reply, From, Reply}]};
 handle_event({call, From},
              {make_join, UserID, Params},
              _State, Data) ->
@@ -918,7 +940,7 @@ handle_event({call, From}, {make_leave, UserID}, _State, Data) ->
                 {error, Reason}
         end,
     {keep_state_and_data, [{reply, From, Reply}]};
-handle_event(cast, {join_direct, MatrixServer, RoomID, Sender, UserID}, State, Data) ->
+handle_event(cast, {join_direct, MatrixServer, RoomID, Sender, UserID}, _State, Data) ->
     Host = Data#data.host,
     %% TODO: check if there is another solution to "You are not invited to this room" and not receiving the first messages in the room
     timer:sleep(1000),
@@ -946,7 +968,7 @@ handle_event(cast, {join_direct, MatrixServer, RoomID, Sender, UserID}, State, D
                             case binary_to_room_version(SRoomVersion) of
                                 false ->
                                     ?DEBUG("unsupported room version on make_join: ~p", [MakeJoinRes]),
-                                    {keep_state, Data, []};
+                                    join_direct_failed(UserJID, Sender, RoomID);
                                 #room_version{} = RoomVersion ->
                                     Origin = mod_matrix_gw_opt:matrix_domain(Host),
                                     %% the fork (content): her name and avatar
@@ -988,15 +1010,15 @@ handle_event(cast, {join_direct, MatrixServer, RoomID, Sender, UserID}, State, D
                             end;
                         _JSON ->
                             ?DEBUG("received bad JSON on make_join: ~p", [MakeJoinRes]),
-                            {next_state, State, Data, []}
+                            join_direct_failed(UserJID, Sender, RoomID)
                     catch
                         _:_ ->
                             ?DEBUG("received bad JSON on make_join: ~p", [MakeJoinRes]),
-                            {next_state, State, Data, []}
+                            join_direct_failed(UserJID, Sender, RoomID)
                     end;
                 _ ->
                     ?DEBUG("failed make_join: ~p", [MakeJoinRes]),
-                    {next_state, State, Data, []}
+                    join_direct_failed(UserJID, Sender, RoomID)
             end;
         UserJID ->
             ?INFO_MSG("bad join user id: ~p", [{UserID, UserJID}]),
@@ -1535,6 +1557,14 @@ callback_mode() ->
 
 get_event_exn(EventID, Data) ->
     maps:get(EventID, Data#data.events).
+
+%% The fork (AUDIT-A A5): a direct chat whose join failed is no room: its
+%% process ends (no idle process per invite) and its lookup goes.
+join_direct_failed(UserJID, Sender, RoomID) ->
+    mnesia:dirty_delete_object(
+      #matrix_direct{local_remote = {{UserJID#jid.luser, UserJID#jid.lserver}, Sender},
+                     room_id = RoomID}),
+    {stop, normal}.
 
 process_send_join_res(MatrixServer, SendJoinRes, RoomVersion, Data) ->
     case SendJoinRes of
@@ -2542,9 +2572,11 @@ process_pdu(Host, Origin, PDU) ->
     case get_existing_room_pid(Host, RoomID) of
         {ok, Pid} ->
             RoomVersion = get_room_version(Pid),
-            Event = json_to_event(PDU, RoomVersion),
-            case check_event_signature(Host, Event) of
-                true ->
+            %% the fork (AUDIT-A A3): the content hash checked too (the
+            %% spec's checks on receipt of a PDU, step 3): content that does
+            %% not match it is replaced by the redacted event's
+            case check_event_sig_and_hash(Host, json_to_event(PDU, RoomVersion)) of
+                {ok, Event} ->
                     ?DEBUG("process pdu: ~p~n", [PDU]),
                     {SeenEvents, MissedEvents} =
                          partition_missed_events(Pid, Event#event.prev_events),
@@ -2581,7 +2613,7 @@ process_pdu(Host, Origin, PDU) ->
                     end,
                     resolve_auth_store_new_event(Pid, Event),
                     {ok, Event#event.id};
-                false ->
+                {error, _} ->
                     {error, <<"Signature check failed">>}
             end;
         {error, not_found} ->
