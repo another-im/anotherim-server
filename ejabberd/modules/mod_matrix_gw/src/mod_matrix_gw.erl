@@ -673,7 +673,10 @@ start(Host, _Opts) ->
     case mod_matrix_gw_sup:start(Host) of
 	{ok, _} ->
             {ok, [{hook, s2s_out_bounce_packet, s2s_out_bounce_packet, 50},
-                  {hook, user_receive_packet, user_receive_packet, 50}]};
+                  {hook, user_receive_packet, user_receive_packet, 50},
+                  %% the fork: a device online gets its queue (mod_matrix_gw_todevice)
+                  {hook, set_presence_hook, mod_matrix_gw_todevice, set_presence_hook, 50},
+                  {hook, unset_presence_hook, mod_matrix_gw_todevice, unset_presence_hook, 50}]};
 	Err ->
 	    Err
     end.
@@ -701,6 +704,8 @@ init([Host]) ->
     mod_matrix_gw_store:create_db(),
     %% the fork: our files' mxc ids and the remote files fetched
     mod_matrix_gw_media:create_db(),
+    %% the fork: each device's queue (to-device messages, key counts)
+    mod_matrix_gw_todevice:create_db(),
     self() ! restore_rooms,
     %% the fork: a server shutting down closes every session, which would
     %% make every local user leave every Matrix room; it is no leave.
@@ -1175,6 +1180,11 @@ is_stopping() ->
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = <<"media-", _/binary>>}]} = IQ) ->
     mod_matrix_gw_media:route_iq(IQ);
+%% the fork: <resume/> and <to-device/> (mod_matrix_gw_todevice)
+route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+          sub_els = [#xmlel{name = Name}]} = IQ)
+  when Name == <<"resume">>; Name == <<"to-device">> ->
+    mod_matrix_gw_todevice:route_iq(IQ);
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
     ejabberd_router:process_iq(IQ);
 route(Pkt) ->
@@ -1247,7 +1257,9 @@ mod_opt_type(upload_url) ->
 mod_opt_type(media_max_bytes) ->
     econf:pos_int();
 mod_opt_type(media_max_entries) ->
-    econf:pos_int().
+    econf:pos_int();
+mod_opt_type(todevice_max) ->
+    econf:pos_int(unlimited).
 
 -spec mod_options(binary()) -> [{key, {binary(), binary()}} |
                                 {atom(), any()}].
@@ -1263,7 +1275,8 @@ mod_options(Host) ->
      {tls_cacertfile, undefined},
      {upload_url, undefined},
      {media_max_bytes, 104857600},
-     {media_max_entries, 100000}].
+     {media_max_entries, 100000},
+     {todevice_max, unlimited}].
 
 mod_doc() ->
     #{desc =>
@@ -1356,7 +1369,15 @@ mod_doc() ->
               desc =>
                   ?T("How many of the local users' files have an mxc:// "
                      "id; past it the oldest are forgotten. The default is "
-                     "100000.")}}
+                     "100000.")}},
+	   {todevice_max,
+            #{value => "integer() | unlimited",
+              desc =>
+                  ?T("How many items (to-device messages, device list "
+                     "changes, key counts) the gateway keeps for one device "
+                     "of a local user until the device takes them; past it "
+                     "the oldest are dropped and a warning is logged once an "
+                     "hour. The default is 'unlimited'.")}}
           ]
      }.
 
@@ -1371,5 +1392,8 @@ dispatch_edus(Host, Origin, EDUs) ->
     mod_matrix_gw_room:process_edus(Host, Origin, Rooms).
 
 %% ok: taken; pass: the rooms'
+dispatch_edu(Host, Origin, #{<<"edu_type">> := <<"m.direct_to_device">>} = EDU) ->
+    mod_matrix_gw_todevice:inbound_edu(Host, Origin, EDU),
+    ok;
 dispatch_edu(_Host, _Origin, _EDU) ->
     pass.
