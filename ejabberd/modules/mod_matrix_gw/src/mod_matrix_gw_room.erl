@@ -43,6 +43,8 @@
          get_known_room_version/1, restore_rooms/1]).
 %% the fork: Matrix calls (mod_matrix_gw_call)
 -export([send_direct/4]).
+%% the fork (rooms): /query/directory
+-export([directory/2]).
 
 %% gen_statem callbacks
 -export([init/1, terminate/3, code_change/4, callback_mode/0]).
@@ -85,7 +87,11 @@
          room_jid :: jid(),
          %% the fork: the MUC history the resource asked for when joining
          %% (<history maxstanzas/>), until it is sent with the subject
-         history = 20 :: non_neg_integer() | sent}).
+         history = 20 :: non_neg_integer() | sent,
+         %% the fork (rooms): <history since/seconds/> as a time in ms, and
+         %% whether the join created the room (status 201)
+         since = 0 :: integer(),
+         created = false :: boolean()}).
 
 -record(multi,
         {users :: #{{binary(), binary()} =>
@@ -114,7 +120,10 @@
          reactions = #{},
          backlog = [],
          typing = #{},
-         stored_meta}).
+         stored_meta,
+         %% the fork (rooms): the room's avatar as its vCard has it,
+         %% {MXC, SHA1, Mime, Bytes}, or {fetching, MXC}
+         avatar}).
 
 -define(ROOM_CREATE, <<"m.room.create">>).
 -define(ROOM_MEMBER, <<"m.room.member">>).
@@ -125,6 +134,10 @@
 -define(ROOM_HISTORY_VISIBILITY, <<"m.room.history_visibility">>).
 -define(ROOM_TOPIC, <<"m.room.topic">>).
 -define(ROOM_ALIASES, <<"m.room.aliases">>).
+%% the fork (rooms)
+-define(ROOM_NAME, <<"m.room.name">>).
+-define(ROOM_AVATAR, <<"m.room.avatar">>).
+-define(ROOM_CANONICAL_ALIAS, <<"m.room.canonical_alias">>).
 
 -define(CREATOR_PL, (1 bsl 53)).
 
@@ -139,7 +152,7 @@
 %% of a room brought back after a restart has to come back before the
 %% gateway leaves the room for her (at least the leave_timeout option)
 -define(MAX_XMPP_IDS, 1000).
--define(MAX_BACKLOG, 50).
+-define(MAX_BACKLOG, 100).
 -define(DEFAULT_HISTORY, 20).
 -define(RESTORE_GRACE, 600).
 -define(ROOM_REDACTION, <<"m.room.redaction">>).
@@ -247,11 +260,19 @@ route(#presence{from = From, to = #jid{luser = <<C, _/binary>>} = To,
                     ok
             end;
         error ->
-            Lang = xmpp:get_lang(Packet),
-            Txt = <<"bad or non-existing room id">>,
-            Err = xmpp:err_not_acceptable(Txt, Lang),
-            ejabberd_router:route_error(Packet, Err),
-            ok
+            %% the fork (rooms): a local user joining #name%<our domain>
+            %% that does not exist creates it
+            MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
+            case {Type, From#jid.lserver, mod_matrix_gw_muc:local_alias(To#jid.luser, MatrixServer)} of
+                {available, Host, {ok, Alias}} ->
+                    create_room(Host, From, Packet, Alias);
+                _ ->
+                    Lang = xmpp:get_lang(Packet),
+                    Txt = <<"bad or non-existing room id">>,
+                    Err = xmpp:err_not_acceptable(Txt, Lang),
+                    ejabberd_router:route_error(Packet, Err),
+                    ok
+            end
     end;
 %% the fork: a message carrying a urn:tacky:matrix-e2e:0 <event/> is
 %% mod_matrix_gw_call's; any other comes back once, marked, for the
@@ -262,6 +283,20 @@ route(#message{to = To, meta = Meta} = Pkt)
     case mod_matrix_gw_call:route_event(Pkt, Host, user_id_from_jid(To, Host)) of
         pass -> route(Pkt#message{meta = Meta#{matrix_e2e_event => pass}});
         ok -> ok
+    end;
+%% the fork (rooms): a subject change from an occupant (a groupchat
+%% message with a subject and no body) is the room's m.room.topic
+route(#message{from = From, to = #jid{luser = <<C, _/binary>>} = To,
+               type = groupchat, subject = [_ | _] = Subject, body = Body} = Pkt)
+  when C == $!;
+       C == $# ->
+    case xmpp:get_text(Body) of
+        <<>> ->
+            with_room(To, Pkt, fun(Pid) ->
+                                       gen_statem:cast(Pid, {subject, From, xmpp:get_text(Subject), Pkt})
+                               end);
+        _ ->
+            route(Pkt#message{subject = []})
     end;
 %% the fork: a groupchat message is whatever mod_matrix_gw_xmpp:classify/1
 %% finds in it (a body, a correction, reactions, a chat state), not only a
@@ -290,11 +325,27 @@ route(#message{from = From, to = #jid{luser = <<C, _/binary>>} = To,
     end;
 route(#message{type = error}) ->
     ok;
-route(#message{to = #jid{luser = <<C, _/binary>>}})
+route(#message{from = From, to = #jid{luser = <<C, _/binary>>} = To} = Pkt)
   when C == $!;
        C == $# ->
-    %% the fork: a private message to an occupant, which Matrix has not
-    ok;
+    %% the fork (rooms): mediated invites (XEP-0045 §7.8.2); a private
+    %% message to an occupant, which Matrix has not, goes nowhere
+    case mod_matrix_gw_muc:invites(Pkt) of
+        [] -> ok;
+        Invites -> with_room(To, Pkt, fun(Pid) -> gen_statem:cast(Pid, {invite, From, Invites, Pkt}) end)
+    end;
+%% the fork (rooms): a direct invite (XEP-0249) of a Matrix user to a
+%% Matrix room is the room's invite; any other message comes back once,
+%% marked, for the clause below
+route(#message{from = From, to = To, meta = Meta} = Pkt)
+  when not is_map_key(matrix_direct_invite, Meta) ->
+    case mod_matrix_gw_muc:direct_invite(Pkt) of
+        {#jid{luser = <<C, _/binary>>} = RoomJID, Reason} when C == $!; C == $# ->
+            with_room(RoomJID, Pkt,
+                      fun(Pid) -> gen_statem:cast(Pid, {invite, From, [{To, Reason}], Pkt}) end);
+        _ ->
+            route(Pkt#message{meta = Meta#{matrix_direct_invite => pass}})
+    end;
 route(#message{from = From, to = To, id = MsgID} = Pkt) ->
     Host = ejabberd_config:get_myname(),
     case user_id_from_jid(To, Host) of
@@ -338,6 +389,21 @@ route(#message{from = From, to = To, id = MsgID} = Pkt) ->
     end;
 route(#iq{type = Type}) when Type == error; Type == result ->
     ok;
+%% the fork (rooms): an iq to a room the gateway is in is the room
+%% process's (disco#info, admin and owner requests, vCard, moderation);
+%% any other comes back once, marked, for the clause below
+route(#iq{to = #jid{luser = <<C, _/binary>>, lresource = <<>>} = To, meta = Meta} = IQ)
+  when (C == $! orelse C == $#), not is_map_key(matrix_room_iq, Meta) ->
+    Host = ejabberd_config:get_myname(),
+    case catch room_id_from_xmpp(Host, To#jid.luser) of
+        {ok, RoomID, _} ->
+            case get_existing_room_pid(Host, RoomID) of
+                {ok, Pid} -> gen_statem:cast(Pid, {room_iq, IQ});
+                _ -> route(IQ#iq{meta = Meta#{matrix_room_iq => pass}})
+            end;
+        _ ->
+            route(IQ#iq{meta = Meta#{matrix_room_iq => pass}})
+    end;
 route(#iq{type = Type, lang = Lang, sub_els = [_]} = IQ0) ->
     try xmpp:decode_els(IQ0) of
         #iq{sub_els = [SubEl]} = IQ ->
@@ -911,7 +977,7 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                              <<"sender">> => UserID,
                              <<"state_key">> => UserID,
                              <<"type">> => ?ROOM_MEMBER},
-                    History = requested_history(Packet),
+                    {History, Since} = requested_history(Packet),
                     Users = Kind#multi.users,
                     Resources =
                         case Users of
@@ -932,7 +998,8 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                                                 Resources#{LResource =>
                                                                #multi_user{join_ts = JoinTS,
                                                                            room_jid = RoomJID,
-                                                                           history = History}}}}}},
+                                                                           history = History,
+                                                                           since = Since}}}}}},
                     %% the fork: a user the room already has as a member (her
                     %% other resource is in, or the room came back after a
                     %% restart) joins with no new Matrix event
@@ -940,7 +1007,9 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                         true ->
                             {keep_state, send_join_info(UserJID, UserID, RoomJID, Data2), []};
                         false ->
-                            {keep_state, Data2, [{next_event, cast, {add_event, JSON}}]}
+                            %% the fork (rooms): a join the room refuses
+                            %% (not invited, banned) is the presence's error
+                            join_member(UserJID, JSON, Packet, Data, Data2)
                     end;
                 error ->
                     ?INFO_MSG("bad join user id: ~p", [UserJID]),
@@ -1010,9 +1079,8 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                                                             #multi{users =
                                                                        #{{LUser, LServer} =>
                                                                              {online,
-                                                                              #{LResource => #multi_user{join_ts = JoinTS,
-                                                                                                         room_jid = RoomJID,
-                                                                                                         history = requested_history(Packet)}}}}},
+                                                                              #{LResource => (multi_user(Packet))#multi_user{join_ts = JoinTS,
+                                                                                                                             room_jid = RoomJID}}}}},
                                                         room_version = RoomVersion})
                                             end;
                                         _JSON ->
@@ -1148,6 +1216,76 @@ handle_event(cast, {edu, Item}, _State, Data) ->
             ?INFO_MSG("failed EDU ~p: ~p", [Item, {Class, Reason, ST}])
     end,
     keep_state_and_data;
+%% the fork (rooms): an iq to the room (room_iq/2)
+handle_event(cast, {room_iq, IQ}, _State, Data) ->
+    {Reply, Data2} =
+        try room_iq(IQ, Data)
+        catch Class:Reason:ST ->
+                ?INFO_MSG("failed iq in ~s: ~p", [Data#data.room_id, {Class, Reason, ST}]),
+                {xmpp:make_error(IQ, xmpp:err_internal_server_error()), Data}
+        end,
+    case Reply of
+        noreply -> ok;
+        _ -> ejabberd_router:route(Reply)
+    end,
+    {keep_state, Data2, [{next_event, internal, update_client}]};
+%% the fork (rooms): a subject from an occupant is the room's topic
+handle_event(cast, {subject, From, Topic, Pkt}, _State, Data) ->
+    Res = case room_user(From, Data) of
+              {ok, UserID} -> local_add(state_json(?ROOM_TOPIC, UserID, #{<<"topic">> => Topic}), Data);
+              Err -> Err
+          end,
+    case Res of
+        {ok, Data2} ->
+            {keep_state, Data2, [{next_event, internal, update_client}]};
+        {error, Why} ->
+            ejabberd_router:route_error(Pkt, xmpp_error(Why)),
+            keep_state_and_data
+    end;
+%% the fork (rooms): invites of an occupant (mediated, XEP-0045 §7.8.2, or
+%% direct, XEP-0249) as m.room.member invites
+handle_event(cast, {invite, From, Invites, Pkt}, _State, Data) ->
+    Host = Data#data.host,
+    Res = case room_user(From, Data) of
+              {ok, UserID} ->
+                  local_adds([member_json(UserID, Invitee, <<"invite">>, Reason)
+                              || {JID, Reason} <- Invites,
+                                 {ok, Invitee} <- [user_id_from_jid(JID, Host)]], Data);
+              Err ->
+                  Err
+          end,
+    case Res of
+        {ok, Data2} ->
+            {keep_state, Data2, [{next_event, internal, update_client}]};
+        {error, Why} ->
+            ejabberd_router:route_error(Pkt, xmpp_error(Why)),
+            keep_state_and_data
+    end;
+%% the fork (rooms): a room made for a local user's join of an alias of
+%% ours (create_room/4): version 10, invite only, she its owner
+handle_event(cast, {create_multi, UserJID, Packet, Alias}, _State, #data{kind = undefined} = Data) ->
+    Host = Data#data.host,
+    {ok, UserID} = user_id_from_jid(UserJID, Host),
+    Version = <<"10">>,
+    {LUser, LServer, LResource} = jid:tolower(UserJID),
+    RoomJID = jid:remove_resource(xmpp:get_to(Packet)),
+    MU = (multi_user(Packet))#multi_user{join_ts = erlang:system_time(millisecond),
+                                         room_jid = RoomJID, created = true},
+    Data2 = Data#data{room_version = binary_to_room_version(Version),
+                      kind = #multi{users = #{{LUser, LServer} => {online, #{LResource => MU}}}}},
+    case local_adds(mod_matrix_gw_muc:create_events(UserID, Alias, Version, <<>>), Data2) of
+        {ok, Data3} ->
+            ?INFO_MSG("Matrix room ~s made for ~s as ~s", [Data#data.room_id, UserID, Alias]),
+            {keep_state, Data3, [{next_event, internal, update_client}]};
+        {error, Why} ->
+            ?INFO_MSG("Matrix room ~s not made: ~p", [Alias, Why]),
+            mod_matrix_gw_muc:alias_forget(Data#data.room_id),
+            ejabberd_router:route_error(Packet, xmpp:err_internal_server_error()),
+            {stop, normal}
+    end;
+handle_event(cast, {create_multi, _UserJID, Packet, _Alias}, _State, _Data) ->
+    ejabberd_router:route_error(Packet, xmpp:err_conflict()),
+    keep_state_and_data;
 handle_event(cast, Msg, State, Data) ->
     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
     {next_state, State, Data, []};
@@ -1251,6 +1389,9 @@ handle_event(info, {timeout, TimerRef, {leave, LUser, LServer}}, State, Data) ->
         _ ->
             {next_state, State, Data, []}
     end;
+%% the fork (rooms): the room's avatar read (fetch_avatar/2)
+handle_event(info, {avatar_fetched, MXC, Result}, _State, Data) ->
+    {keep_state, avatar_fetched(MXC, Result, Data)};
 handle_event(info, Info, State, Data) ->
     ?WARNING_MSG("Unexpected info: ~p", [Info]),
     {next_state, State, Data, []}.
@@ -3255,6 +3396,8 @@ check_event_content_hash(Event) ->
     end.
 
 notify_event(Event, Data) ->
+    %% the fork (rooms): a local user's invite of a remote user to a room
+    maybe_send_invite(Event, Data),
     Data2 = notify_event_matrix(Event, Data),
     notify_event_xmpp(Event, Data2).
 
@@ -3401,7 +3544,10 @@ notify_event_xmpp(
                                                to = UserJID,
                                                type = groupchat,
                                                body = Body,
-                                               sub_els = [#stanza_id{by = RoomJID, id = Event#event.id} | Els]
+                                               sub_els = [#stanza_id{by = RoomJID, id = Event#event.id},
+                                                          %% the fork (rooms): XEP-0421
+                                                          mod_matrix_gw_muc:occupant_id_el(
+                                                            Data#data.room_id, Sender) | Els]
                                               },
                                 route_payload(maybe_delay(Msg, Event, RoomJID), Data);
                            (_, _, _) -> ok
@@ -3413,125 +3559,67 @@ notify_event_xmpp(
         _ ->
             Data
     end;
-%% the fork: the joining resource's occupant list goes to that resource
-%% (upstream sent it to the bare JID, so to every resource of the user),
-%% and its history before the subject (XEP-0045 §7.2), once
+%% the fork (rooms): a membership change is the occupants' presence
+%% (mod_matrix_gw_muc:membership_change/4): a join (to the joining
+%% resource its occupant list, its own presence with 110, its history and
+%% the subject, XEP-0045 §7.2; upstream sent the list to every resource of
+%% the user), a name change, a leave, a kick (307) or a ban (301) with its
+%% actor and reason, an invite by a local user of a local user (a mediated
+%% invite); the room's power levels changing a member's affiliation or
+%% role, its topic (the subject), name and avatar (status 104)
 notify_event_xmpp(
-  #event{type = ?ROOM_MEMBER, sender = Sender,
-         json = #{<<"content">> := #{<<"membership">> := <<"join">>},
-                  <<"origin_server_ts">> := OriginTS}} = Event,
-  #data{kind = #multi{users = Users} = Kind} = Data) ->
-    case user_id_to_jid(Sender, Data) of
-        #jid{} = SenderJID ->
-            <<$@, SenderUser/binary>> = Sender,
-            {SLUser, SLServer, _} = jid:tolower(SenderJID),
-            Users2 =
-                maps:map(
-                  fun({LUser, LServer}, {online, Resources}) ->
-                          {online,
-                           maps:map(
-                             fun(LResource, #multi_user{join_ts = JoinTS,
-                                                        room_jid = RoomJID} = MU)
-                                   when JoinTS =< OriginTS ->
-                                     UserJID = jid:make(LUser, LServer, LResource),
-                                     IsSelfPresence = {LUser, LServer} == {SLUser, SLServer},
-                                     case IsSelfPresence of
-                                         true ->
-                                             send_initial_presences(
-                                               UserJID, RoomJID, Event, Data);
-                                         false ->
-                                             ok
-                                     end,
-                                     From = jid:replace_resource(RoomJID, SenderUser),
-                                     Item = get_user_muc_item(
-                                              Sender, Event#event.state_map, Data),
-                                     Status = case IsSelfPresence of
-                                                  true -> [110];
-                                                  false -> []
-                                              end,
-                                     ejabberd_router:route(
-                                       #presence{from = From,
-                                                 to = UserJID,
-                                                 type = available,
-                                                 sub_els = [#muc_user{items = [Item],
-                                                                      status_codes = Status}]}),
-                                     case {IsSelfPresence, MU#multi_user.history} of
-                                         {true, N} when is_integer(N) ->
-                                             send_history(UserJID, RoomJID, N, JoinTS, Data),
-                                             send_subject(UserJID, RoomJID, Event#event.state_map, Data),
-                                             MU#multi_user{history = sent};
-                                         _ ->
-                                             MU
-                                     end;
-                                (_, MU) ->
-                                     MU
-                             end, Resources)};
-                     (_, V) ->
-                          V
-                  end, Users),
-            Data#data{kind = Kind#multi{users = Users2}};
-        error ->
-            Data
-    end;
-notify_event_xmpp(
-  #event{type = ?ROOM_MEMBER,
-         state_key = StateKey,
-         json = #{<<"content">> := #{<<"membership">> := Membership},
-                  <<"origin_server_ts">> := OriginTS}},
-  #data{kind = #multi{users = Users}} = Data)
-  when Membership == <<"leave">>;
-       Membership == <<"ban">> ->
-    case StateKey of
-        <<$@, RUser/binary>> ->
-            maps:fold(
-              fun({LUser, LServer}, {online, Resources}, ok) ->
-                      maps:fold(
-                        fun(LResource, #multi_user{join_ts = JoinTS,
-                                                   room_jid = RoomJID}, ok)
-                              when JoinTS =< OriginTS ->
-                                From = jid:replace_resource(RoomJID, RUser),
-                                UserJID = jid:make(LUser, LServer, LResource),
-                                Item = #muc_item{affiliation = none,
-                                                 role = none},
-                                Pres = #presence{from = From,
-                                                 to = UserJID,
-                                                 type = unavailable,
-                                                 sub_els = [#muc_user{items = [Item]}]
-                                                },
-                                ejabberd_router:route(Pres);
-                           (_, _, _) -> ok
-                        end, ok, Resources);
-                 (_, _, ok) ->
-                      ok
-              end, ok, Users),
-            case user_id_to_jid(StateKey, Data) of
-                #jid{} = RJID ->
-                    US = {RJID#jid.luser, RJID#jid.lserver},
-                    case Users of
-                        #{US := {online, Resources}} ->
-                            JoinTS =
-                                maps:fold(
-                                  fun(_, #multi_user{join_ts = TS}, Acc) ->
-                                          max(Acc, TS)
-                                  end, 0, Resources),
-                            if
-                                JoinTS =< OriginTS ->
-                                    Users2 = maps:remove(US, Users),
-                                    Data#data{
-                                      kind = (Data#data.kind)#multi{
-                                               users = Users2}};
-                                true ->
-                                    Data
-                            end;
-                        _ ->
-                            Data
-                    end;
-                error ->
-                    Data
-            end;
+  #event{type = ?ROOM_MEMBER, sender = Sender, state_key = StateKey,
+         json = #{<<"content">> := Content}} = Event,
+  #data{kind = #multi{}} = Data) when is_binary(StateKey), is_map(Content) ->
+    case mod_matrix_gw_muc:membership_change(prev_member_content(Event, Data), Content,
+                                             Sender, StateKey) of
+        join ->
+            notify_join(Event, Data);
+        profile ->
+            notify_occupant(StateKey, Event, Data),
+            Data;
+        Gone when Gone == leave; Gone == kick; Gone == ban ->
+            notify_gone(Gone, Event, Data);
+        invite ->
+            notify_invite(Event, Data),
+            Data;
         _ ->
             Data
     end;
+notify_event_xmpp(#event{type = ?ROOM_POWER_LEVELS, state_key = <<"">>} = Event,
+                  #data{kind = #multi{}} = Data) ->
+    notify_power_levels(Event, Data),
+    Data;
+notify_event_xmpp(#event{type = ?ROOM_TOPIC, state_key = <<"">>, sender = Sender,
+                         json = #{<<"content">> := Content}} = Event,
+                  #data{kind = #multi{}} = Data) ->
+    Topic = case Content of
+                #{<<"topic">> := T} when is_binary(T) -> T;
+                _ -> <<"">>
+            end,
+    for_occupants(
+      Event, Data,
+      fun(UserJID, RoomJID, _Self) ->
+              ejabberd_router:route(
+                #message{id = Event#event.id, from = jid:replace_resource(RoomJID, mod_matrix_gw_muc:nick(Sender)),
+                         to = UserJID, type = groupchat, subject = [#text{data = Topic}],
+                         sub_els = [mod_matrix_gw_muc:occupant_id_el(Data#data.room_id, Sender)]})
+      end),
+    Data;
+notify_event_xmpp(#event{type = ?ROOM_NAME, state_key = <<"">>} = Event,
+                  #data{kind = #multi{}} = Data) ->
+    for_occupants(Event, Data,
+                  fun(UserJID, RoomJID, _) ->
+                          ejabberd_router:route(mod_matrix_gw_muc:status_message(RoomJID, UserJID, [104]))
+                  end),
+    Data;
+notify_event_xmpp(#event{type = ?ROOM_AVATAR, state_key = <<"">>} = Event,
+                  #data{kind = #multi{}} = Data) ->
+    for_occupants(Event, Data,
+                  fun(UserJID, RoomJID, _) ->
+                          ejabberd_router:route(mod_matrix_gw_muc:status_message(RoomJID, UserJID, [104]))
+                  end),
+    fetch_avatar(Event#event.state_map, Data);
 %% the fork: m.call.* in a direct room, forwarded to the local user as the
 %% urn:tacky:matrix-e2e:0 <event/> (mod_matrix_gw_call); none in a room
 notify_event_xmpp(
@@ -3549,48 +3637,28 @@ notify_event_xmpp(_Event, Data) ->
 send_initial_presences(JID, RoomJID, Event, Data) ->
     ?DEBUG("send_initial_presences ~p", [{JID, Event}]),
     Self = Event#event.sender,
+    StateMap = Event#event.state_map,
     maps:fold(
-      fun({?ROOM_MEMBER, _}, EID, ok) ->
-              case maps:find(EID, Data#data.events) of
-                  {ok, #event{
-                          sender = <<$@, SenderUser/binary>> = Sender,
-                          json = #{<<"content">> :=
-                                       #{<<"membership">> := <<"join">>}}}}
-                    when Sender /= Self ->
-                      From = jid:replace_resource(RoomJID, SenderUser),
-                      Item =
-                          get_user_muc_item(
-                            Sender, Event#event.state_map, Data),
-                      Pres = #presence{from = From,
-                                       to = JID,
-                                       type = available,
-                                       sub_els = [#muc_user{items = [Item]}]
-                                      },
-                      ejabberd_router:route(Pres),
+      fun({?ROOM_MEMBER, UserID}, EID, ok) when UserID /= Self ->
+              case statemap_find({?ROOM_MEMBER, UserID}, #{{?ROOM_MEMBER, UserID} => EID}, Data) of
+                  {ok, #event{json = #{<<"content">> := #{<<"membership">> := <<"join">>}}}} ->
+                      ejabberd_router:route(occupant_presence(UserID, StateMap, RoomJID, JID, [], Data)),
                       ok;
                   _ ->
                       ok
               end;
          (_, _, ok) ->
               ok
-      end, ok, Event#event.state_map).
+      end, ok, StateMap).
 
+%% the fork (rooms): the item of a user in a room from its state, as
+%% mod_matrix_gw_muc:item/3 has it (upstream: moderator and admin from the
+%% ban level, else participant and member)
 get_user_muc_item(User, StateMap, Data) ->
-    SenderLevel = get_user_power_level(User, StateMap, Data),
-    BanLevel =
-        case statemap_find({?ROOM_POWER_LEVELS, <<"">>}, StateMap, Data) of
-            {ok, #event{json = #{<<"content">> := #{<<"ban">> := S}}}} ->
-                get_int(S);
-            _ -> 50
-        end,
-    if
-        SenderLevel >= BanLevel ->
-            #muc_item{affiliation = admin,
-                      role = moderator};
-        true ->
-            #muc_item{affiliation = member,
-                      role = participant}
-    end.
+    Levels = mod_matrix_gw_muc:levels(state_content(?ROOM_POWER_LEVELS, <<"">>, StateMap, Data)),
+    Membership = maps:get(<<"membership">>, state_content(?ROOM_MEMBER, User, StateMap, Data),
+                          <<"leave">>),
+    mod_matrix_gw_muc:item(Levels, get_user_power_level(User, StateMap, Data), Membership).
 
 
 send_new_txn(Events, Server, Data) ->
@@ -4046,7 +4114,12 @@ room_id_from_xmpp(Host, RID) ->
             case binary:split(Parts, <<"%">>) of
                 [R, S] ->
                     Alias = <<$#, R/binary, $:, S/binary>>,
-                    case resolve_alias(Host, S, Alias) of
+                    %% the fork (rooms): an alias of ours is in our table
+                    Resolved = case mod_matrix_gw_opt:matrix_domain(Host) of
+                                   S -> mod_matrix_gw_muc:alias_lookup(Alias);
+                                   _ -> resolve_alias(Host, S, Alias)
+                               end,
+                    case Resolved of
                         {ok, <<$!, _/binary>> = RoomID} ->
                             {ok, RoomID, S};
                         error ->
@@ -4265,6 +4338,8 @@ do_persist(Event, OldLatest, Kind, Data) ->
 %% The room is left: nothing of it is kept.
 forget(Data) ->
     catch mod_matrix_gw_store:delete(Data#data.room_id),
+    %% the fork (rooms): the aliases of a room made here go with it
+    catch mod_matrix_gw_muc:alias_forget(Data#data.room_id),
     ok.
 
 %%--------------------------------------------------------------------
@@ -4313,11 +4388,11 @@ track_event(#event{id = EventID, type = Type, sender = Sender, json = JSON} = Ev
                                                              <<"key">> => <<>>}}}},
                     notify_event_xmpp(Synthetic, Data3);
                 none ->
-                    %% a message redacted: its retraction is the end-to-end
-                    %% work's (matrix-e2ee-design.md §4.3)
-                    ?DEBUG("redaction ~s in ~s not carried to XMPP",
-                           [EventID, Data#data.room_id]),
-                    Data2
+                    %% a message redacted: in a room, its retraction
+                    %% (the fork, rooms: notify_redaction/2); a direct
+                    %% chat's is the end-to-end work's (matrix-e2ee-design.md §4.3)
+                    ?DEBUG("redaction ~s in ~s", [EventID, Data#data.room_id]),
+                    notify_redaction(Event, Data2)
             end;
         _ ->
             Data2
@@ -4383,25 +4458,36 @@ backfill_history(MatrixServer, #event{prev_events = Prev}, Data) ->
             Data
     end.
 
-%% <history maxstanzas/> of a MUC join, DEFAULT_HISTORY without one.
+%% <history/> of a MUC join (the fork, rooms: maxstanzas up to
+%% MAX_BACKLOG, since, seconds; mod_matrix_gw_muc:history_request/2),
+%% {DEFAULT_HISTORY, 0} without one.
 requested_history(Packet) ->
-    case catch xmpp:get_subtag(Packet, #muc{}) of
-        #muc{history = #muc_history{maxstanzas = N}} when is_integer(N), N >= 0 ->
-            min(N, ?MAX_BACKLOG);
-        _ ->
-            ?DEFAULT_HISTORY
-    end.
+    History = case catch xmpp:get_subtag(Packet, #muc{}) of
+                  #muc{history = #muc_history{} = H} -> H;
+                  _ -> undefined
+              end,
+    {N, Since} = mod_matrix_gw_muc:history_request(History, erlang:system_time(millisecond)),
+    {min(N, ?MAX_BACKLOG), Since}.
 
-send_history(UserJID, RoomJID, N, JoinTS, Data) ->
-    Entries = lists:sublist([E || {TS, _, _, _} = E <- Data#data.backlog, TS < JoinTS], N),
+multi_user(Packet) ->
+    {History, Since} = requested_history(Packet),
+    #multi_user{history = History, since = Since}.
+
+send_history(UserJID, RoomJID, MU, JoinTS, Data) ->
+    {N, Since} = case MU of
+                     #multi_user{history = H, since = S} -> {H, S};
+                     H when is_integer(H) -> {H, 0}
+                 end,
+    Entries = lists:sublist([E || {TS, _, _, _} = E <- Data#data.backlog, TS < JoinTS, TS >= Since], N),
     lists:foreach(
-      fun({TS, EventID, <<$@, Nick/binary>>, Body}) ->
+      fun({TS, EventID, <<$@, Nick/binary>> = Sender, Body}) ->
               Msg = #message{id = xmpp_id_of(EventID, Data),
                              from = jid:replace_resource(RoomJID, Nick),
                              to = UserJID,
                              type = groupchat,
                              body = [#text{data = Body}],
-                             sub_els = [#stanza_id{by = RoomJID, id = EventID}]},
+                             sub_els = [#stanza_id{by = RoomJID, id = EventID},
+                                        mod_matrix_gw_muc:occupant_id_el(Data#data.room_id, Sender)]},
               ejabberd_router:route(
                 misc:add_delay_info(Msg, RoomJID, misc:usec_to_now(TS * 1000)));
          (_) ->
@@ -4457,7 +4543,7 @@ send_join_info(UserJID, UserID, RoomJID, Data) ->
                                                                   history = N} = MU} = Rs}} ->
             case N of
                 sent -> ok;
-                _ -> send_history(UserJID, RoomJID, N, JoinTS, Data)
+                _ -> send_history(UserJID, RoomJID, MU, JoinTS, Data)
             end,
             send_subject(UserJID, RoomJID, StateMap, Data),
             Rs2 = Rs#{LResource => MU#multi_user{history = sent}},
@@ -4718,4 +4804,698 @@ soft_failed(#event{sender = Sender, json = JSON} = Event, Data) ->
             catch _:_ ->
                     false
             end
+    end.
+
+%%--------------------------------------------------------------------
+%% The fork (rooms): a Matrix room as a complete MUC room
+%% (mod_matrix_gw_muc has what does not need the room's state)
+%%--------------------------------------------------------------------
+
+%% The content of the state event {Type, Key} in StateMap, #{} without one.
+state_content(Type, Key, StateMap, Data) ->
+    case statemap_find({Type, Key}, StateMap, Data) of
+        {ok, #event{json = #{<<"content">> := C}}} when is_map(C) -> C;
+        _ -> #{}
+    end.
+
+%% The member's content before Event, #{} when she was none, undefined
+%% when the room cannot tell.
+prev_member_content(#event{state_key = StateKey} = Event, Data) ->
+    try get_event_prev_state_map(Event, Data) of
+        Prev -> state_content(?ROOM_MEMBER, StateKey, Prev, Data)
+    catch _:_ ->
+            undefined
+    end.
+
+%% The members whose membership in StateMap is join.
+joined_members(StateMap, Data) ->
+    [U || {?ROOM_MEMBER, U} <- maps:keys(StateMap),
+          maps:get(<<"membership">>, state_content(?ROOM_MEMBER, U, StateMap, Data), <<>>)
+              == <<"join">>].
+
+%% Fun(UserJID, RoomJID, {LUser, LServer}) for every resource in the room
+%% that joined before Event (the rule of upstream's message clause).
+for_occupants(#event{origin_server_ts = TS}, #data{kind = #multi{users = Users}}, Fun) ->
+    maps:foreach(
+      fun(US, {online, Resources}) ->
+              maps:foreach(
+                fun(LResource, #multi_user{join_ts = JoinTS, room_jid = RoomJID}) when JoinTS =< TS ->
+                        {LUser, LServer} = US,
+                        Fun(jid:make(LUser, LServer, LResource), RoomJID, US);
+                   (_, _) ->
+                        ok
+                end, Resources);
+         (_, _) ->
+              ok
+      end, Users);
+for_occupants(_, _, _) ->
+    ok.
+
+%% The bare JID of a local user id, {LUser, LServer}; none for another's.
+local_us(UserID, Data) ->
+    Host = Data#data.host,
+    case user_id_to_jid(UserID, Data) of
+        #jid{lserver = Host, luser = U} -> {U, Host};
+        _ -> none
+    end.
+
+%% An occupant's available presence: her item (with her JID: the room is
+%% not anonymous), XEP-0421 occupant-id and XEP-0172 display name.
+occupant_presence(UserID, StateMap, RoomJID, To, Codes, Data) ->
+    Item = get_user_muc_item(UserID, StateMap, Data),
+    JID = case user_id_to_jid(UserID, Data) of
+              #jid{} = J -> J;
+              error -> undefined
+          end,
+    Content = state_content(?ROOM_MEMBER, UserID, StateMap, Data),
+    #presence{from = jid:replace_resource(RoomJID, mod_matrix_gw_muc:nick(UserID)),
+              to = To, type = available,
+              sub_els = [#muc_user{items = [Item#muc_item{jid = JID}], status_codes = Codes},
+                         mod_matrix_gw_muc:occupant_id_el(Data#data.room_id, UserID)
+                         | mod_matrix_gw_muc:nick_el(maps:get(<<"displayname">>, Content, undefined))]}.
+
+%% A join: the occupants have the new occupant's presence; the joining
+%% user's resources their occupant list, own presence (110, and 201 when
+%% the join made the room), the room's avatar, history and subject, once.
+notify_join(#event{state_key = UserID, origin_server_ts = OriginTS,
+                   state_map = StateMap} = Event,
+            #data{kind = #multi{users = Users} = Kind} = Data) ->
+    Self = local_us(UserID, Data),
+    Users2 =
+        maps:map(
+          fun(US, {online, Resources}) ->
+                  {online,
+                   maps:map(
+                     fun(LResource, #multi_user{join_ts = JoinTS, room_jid = RoomJID} = MU)
+                           when JoinTS =< OriginTS ->
+                             {LUser, LServer} = US,
+                             UserJID = jid:make(LUser, LServer, LResource),
+                             case US of
+                                 Self ->
+                                     send_initial_presences(UserJID, RoomJID,
+                                                            Event#event{sender = UserID}, Data),
+                                     Codes = [110] ++ [201 || MU#multi_user.created],
+                                     ejabberd_router:route(
+                                       occupant_presence(UserID, StateMap, RoomJID, UserJID, Codes, Data)),
+                                     send_avatar_presence(UserJID, RoomJID, Data),
+                                     case MU#multi_user.history of
+                                         N when is_integer(N) ->
+                                             send_history(UserJID, RoomJID, MU, JoinTS, Data),
+                                             send_subject(UserJID, RoomJID, StateMap, Data),
+                                             MU#multi_user{history = sent};
+                                         sent ->
+                                             MU
+                                     end;
+                                 _ ->
+                                     ejabberd_router:route(
+                                       occupant_presence(UserID, StateMap, RoomJID, UserJID, [], Data)),
+                                     MU
+                             end;
+                        (_, MU) ->
+                             MU
+                     end, Resources)};
+             (_, V) ->
+                  V
+          end, Users),
+    fetch_avatar(StateMap, Data#data{kind = Kind#multi{users = Users2}}).
+
+%% An occupant's presence again (her name, avatar, affiliation or role
+%% changed).
+notify_occupant(UserID, #event{state_map = StateMap} = Event, Data) ->
+    Self = local_us(UserID, Data),
+    for_occupants(Event, Data,
+                  fun(UserJID, RoomJID, US) ->
+                          ejabberd_router:route(
+                            occupant_presence(UserID, StateMap, RoomJID, UserJID,
+                                              [110 || US == Self], Data))
+                  end).
+
+%% A member gone (leave, kick, ban): her unavailable presence to every
+%% occupant, with the codes of a kick or a ban, the actor and the reason;
+%% a local user made to go is out of the room, all her resources.
+notify_gone(Change, #event{sender = Sender, state_key = UserID, origin_server_ts = OriginTS,
+                           state_map = StateMap, json = #{<<"content">> := Content}} = Event,
+            #data{kind = #multi{users = Users}} = Data) ->
+    Self = local_us(UserID, Data),
+    Item0 = get_user_muc_item(UserID, StateMap, Data),
+    Item = (mod_matrix_gw_muc:change_item(Change, Item0, Sender, UserID, Content))#muc_item{
+             jid = case user_id_to_jid(UserID, Data) of #jid{} = J -> J; _ -> undefined end},
+    for_occupants(Event, Data,
+                  fun(UserJID, RoomJID, US) ->
+                          ejabberd_router:route(
+                            #presence{from = jid:replace_resource(RoomJID, mod_matrix_gw_muc:nick(UserID)),
+                                      to = UserJID, type = unavailable,
+                                      sub_els = [#muc_user{items = [Item],
+                                                           status_codes = mod_matrix_gw_muc:change_codes(
+                                                                            Change, US == Self)},
+                                                 mod_matrix_gw_muc:occupant_id_el(Data#data.room_id, UserID)]})
+                  end),
+    case Users of
+        #{Self := {online, Resources}} ->
+            JoinTS = maps:fold(fun(_, #multi_user{join_ts = TS}, Acc) -> max(Acc, TS) end, 0, Resources),
+            if
+                JoinTS =< OriginTS ->
+                    Data#data{kind = (Data#data.kind)#multi{users = maps:remove(Self, Users)}};
+                true ->
+                    Data
+            end;
+        _ ->
+            Data
+    end.
+
+%% A local user invited by a local user: a mediated invite (XEP-0045
+%% §7.8.2) from the room as the inviter joined it. A remote inviter's
+%% invite came through /invite already (send_muc_invite/7).
+notify_invite(#event{sender = Sender, state_key = UserID, json = #{<<"content">> := Content}},
+              #data{kind = #multi{users = Users}} = Data) ->
+    Host = Data#data.host,
+    case {local_us(Sender, Data), user_id_to_jid(UserID, Data)} of
+        {{_, _} = SenderUS, #jid{lserver = Host} = UserJID} ->
+            RoomJID = case Users of
+                          #{SenderUS := {online, Rs}} when map_size(Rs) > 0 ->
+                              [#multi_user{room_jid = R} | _] = maps:values(Rs),
+                              R;
+                          _ ->
+                              Data#data.room_jid
+                      end,
+            Reason = case maps:get(<<"reason">>, Content, <<>>) of R2 when is_binary(R2) -> R2; _ -> <<>> end,
+            ejabberd_router:route(
+              #message{id = p1_rand:get_string(), from = RoomJID, to = UserJID,
+                       sub_els = [#muc_user{invites = [#muc_invite{from = user_id_to_jid(Sender, Data),
+                                                                   reason = Reason}]}]});
+        _ ->
+            ok
+    end.
+
+%% New power levels: the presence of every member whose affiliation or
+%% role they change.
+notify_power_levels(#event{state_map = New} = Event, Data) ->
+    try get_event_prev_state_map(Event, Data) of
+        Prev ->
+            lists:foreach(
+              fun(UserID) ->
+                      case get_user_muc_item(UserID, Prev, Data) ==
+                          get_user_muc_item(UserID, New, Data) of
+                          true -> ok;
+                          false -> notify_occupant(UserID, Event, Data)
+                      end
+              end, joined_members(New, Data))
+    catch _:_ ->
+            ok
+    end.
+
+%% A local user's invite of a remote user: the invite goes to the
+%% invitee's server (/v2/invite) with the room's stripped state, beside
+%% the transaction to the servers in the room. The direct room's own
+%% invite is upstream's (notify_event_matrix/2).
+maybe_send_invite(#event{type = ?ROOM_MEMBER, sender = Sender, state_key = UserID,
+                         json = #{<<"content">> := #{<<"membership">> := <<"invite">>}}} = Event,
+                  #data{kind = #multi{}} = Data) ->
+    Host = Data#data.host,
+    MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
+    case {local_us(Sender, Data), catch mod_matrix_gw:get_id_domain_exn(UserID)} of
+        {{_, _}, Server} when is_binary(Server), Server /= MatrixServer ->
+            Keys = [{?ROOM_MEMBER, Sender} | mod_matrix_gw_muc:stripped_state_keys()],
+            Stripped =
+                [maps:with([<<"sender">>, <<"type">>, <<"state_key">>, <<"content">>], E#event.json)
+                 || K <- Keys, {ok, E} <- [statemap_find(K, Event#event.state_map, Data)]],
+            JSON = #{<<"event">> => Event#event.json,
+                     <<"room_version">> => (Data#data.room_version)#room_version.id,
+                     <<"invite_room_state">> => Stripped},
+            Res = mod_matrix_gw:send_request(
+                    Host, put, Server,
+                    [<<"_matrix">>, <<"federation">>, <<"v2">>, <<"invite">>,
+                     Data#data.room_id, Event#event.id],
+                    [], JSON, [{timeout, 10000}],
+                    [{sync, true}, {body_format, binary}]),
+            ?DEBUG("room invite of ~s: ~p", [UserID, Res]),
+            case Res of
+                {ok, {{_, 200, _}, _, _}} -> ok;
+                _ -> ?INFO_MSG("invite of ~s to ~s refused: ~p", [UserID, Data#data.room_id, Res])
+            end;
+        _ ->
+            ok
+    end;
+maybe_send_invite(_, _) ->
+    ok.
+
+%% A redaction in a room, for its occupants: the sender's own (XEP-0424)
+%% or a moderator's (XEP-0425), rendered by mod_matrix_gw_muc:retraction/4
+%% as a groupchat message of its own; nothing is deleted.
+notify_redaction(#event{id = EventID, sender = Redactor, json = JSON} = Event,
+                 #data{kind = #multi{}} = Data) ->
+    case redacts(JSON) of
+        <<>> ->
+            Data;
+        Target ->
+            Own = case maps:find(Target, Data#data.events) of
+                      {ok, #event{sender = Redactor}} -> true;
+                      {ok, #event{}} -> false;
+                      error ->
+                          StateMap = current_state_map(Data),
+                          Levels = mod_matrix_gw_muc:levels(
+                                     state_content(?ROOM_POWER_LEVELS, <<"">>, StateMap, Data)),
+                          not mod_matrix_gw_muc:can_redact(
+                                Levels, get_user_power_level(Redactor, StateMap, Data))
+                  end,
+            Reason = case maps:get(<<"content">>, JSON, #{}) of
+                         #{<<"reason">> := R} when is_binary(R) -> R;
+                         _ -> <<>>
+                     end,
+            Nick = mod_matrix_gw_muc:nick(Redactor),
+            Occupant = mod_matrix_gw_muc:occupant_id_el(Data#data.room_id, Redactor),
+            for_occupants(
+              Event, Data,
+              fun(UserJID, RoomJID, _) ->
+                      {From, By} = case Own of
+                                       true -> {jid:replace_resource(RoomJID, Nick), undefined};
+                                       false -> {RoomJID, jid:replace_resource(RoomJID, Nick)}
+                                   end,
+                      {Body, Els} = mod_matrix_gw_muc:retraction(Target, By, [Occupant], Reason),
+                      ejabberd_router:route(
+                        maybe_delay(#message{id = EventID, from = From, to = UserJID, type = groupchat,
+                                             body = [#text{data = Body}],
+                                             sub_els = Els ++ [#stanza_id{by = RoomJID, id = EventID}
+                                                               | [Occupant || Own]]},
+                                    Event, RoomJID))
+              end),
+            Data
+    end;
+notify_redaction(_Event, Data) ->
+    ?DEBUG("redaction not carried to XMPP in ~s", [Data#data.room_id]),
+    Data.
+
+%%--------------------------------------------------------------------
+%% From XMPP to a room
+%%--------------------------------------------------------------------
+
+%% Fun(Pid) with the process of the room RoomJID names, if the gateway is
+%% in it; else the stanza's error.
+with_room(#jid{luser = LUser}, Pkt, Fun) ->
+    Host = ejabberd_config:get_myname(),
+    case catch room_id_from_xmpp(Host, LUser) of
+        {ok, RoomID, _} ->
+            case get_existing_room_pid(Host, RoomID) of
+                {ok, Pid} -> Fun(Pid);
+                _ -> ejabberd_router:route_error(Pkt, xmpp:err_item_not_found())
+            end;
+        _ ->
+            ejabberd_router:route_error(Pkt, xmpp:err_item_not_found())
+    end.
+
+%% A room made for a local user's join of #name%<our domain>.
+create_room(Host, From, Packet, Alias) ->
+    RoomID = new_room_id(),
+    case get_room_pid(Host, RoomID) of
+        {ok, Pid} ->
+            mod_matrix_gw_muc:alias_set(Alias, RoomID),
+            gen_statem:cast(Pid, {create_multi, From, Packet, Alias});
+        {error, Reason} ->
+            ?INFO_MSG("no room for ~s: ~p", [Alias, Reason]),
+            ejabberd_router:route_error(Packet, xmpp:err_internal_server_error())
+    end.
+
+%% /query/directory: a room alias of ours, while the gateway is in the room.
+directory(Host, Alias) ->
+    case mod_matrix_gw_muc:alias_lookup(Alias) of
+        {ok, RoomID} ->
+            case get_existing_room_pid(Host, RoomID) of
+                {ok, _} -> {ok, RoomID, [mod_matrix_gw_opt:matrix_domain(Host)]};
+                _ -> error
+            end;
+        error ->
+            error
+    end.
+
+%% An event of a local user, checked by the room's auth rules before it is
+%% signed into the room (add_event/2), so the federation never sees one the
+%% rules refuse: {ok, Data2} or {error, forbidden}.
+local_add(JSON, Data) ->
+    try add_event(JSON, Data) of
+        {Data2, _Event} -> {ok, Data2}
+    catch
+        error:{event_auth_error, _} ->
+            {error, forbidden};
+        Class:Reason:ST ->
+            ?INFO_MSG("failed ~s in ~s: ~p", [maps:get(<<"type">>, JSON, <<>>), Data#data.room_id,
+                                              {Class, Reason, ST}]),
+            {error, internal}
+    end.
+
+local_adds([], Data) ->
+    {ok, Data};
+local_adds([JSON | JSONs], Data) ->
+    case local_add(JSON, Data) of
+        {ok, Data2} -> local_adds(JSONs, Data2);
+        Error -> Error
+    end.
+
+xmpp_error(forbidden) -> xmpp:err_forbidden();
+xmpp_error('not-acceptable') -> xmpp:err_not_acceptable();
+xmpp_error('feature-not-implemented') -> xmpp:err_feature_not_implemented();
+xmpp_error('item-not-found') -> xmpp:err_item_not_found();
+xmpp_error('jid-malformed') -> xmpp:err_jid_malformed();
+xmpp_error('bad-request') -> xmpp:err_bad_request();
+xmpp_error(_) -> xmpp:err_internal_server_error().
+
+%% The user id of a local member of the room From is a resource of.
+room_user(#jid{} = From, Data) ->
+    case user_id_from_jid(From, Data#data.host) of
+        {ok, UserID} when From#jid.lserver == Data#data.host ->
+            case is_joined_member(UserID, Data) of
+                true -> {ok, UserID};
+                false -> {error, forbidden}
+            end;
+        _ ->
+            {error, forbidden}
+    end.
+
+member_json(Sender, UserID, Membership, Reason) ->
+    #{<<"type">> => ?ROOM_MEMBER, <<"sender">> => Sender, <<"state_key">> => UserID,
+      <<"content">> => maps:merge(#{<<"membership">> => Membership},
+                                  case Reason of
+                                      <<>> -> #{};
+                                      _ -> #{<<"reason">> => Reason}
+                                  end)}.
+
+state_json(Type, Sender, Content) ->
+    #{<<"type">> => Type, <<"sender">> => Sender, <<"state_key">> => <<"">>,
+      <<"content">> => Content}.
+
+%% A join the room's rules refuse (not invited, banned): the presence's
+%% error, and the resource is not in the room.
+join_member(UserJID, JSON, Packet, Data0, Data) ->
+    case local_add(JSON, Data) of
+        {ok, Data2} ->
+            {keep_state, Data2, [{next_event, internal, update_client}]};
+        {error, Why} ->
+            #{<<"state_key">> := UserID} = JSON,
+            Membership = maps:get(<<"membership">>,
+                                  state_content(?ROOM_MEMBER, UserID, current_state_map(Data0), Data0),
+                                  <<"leave">>),
+            Err = case {Why, Membership} of
+                      {forbidden, <<"ban">>} -> xmpp:err_forbidden(<<"You are banned from this room">>, <<"en">>);
+                      {forbidden, _} -> xmpp:err_registration_required(<<"You are not invited to this room">>, <<"en">>);
+                      _ -> xmpp:err_internal_server_error()
+                  end,
+            ?DEBUG("join of ~s refused: ~p", [jid:encode(UserJID), Why]),
+            ejabberd_router:route_error(Packet, Err),
+            {keep_state, Data0, [{next_event, internal, update_client}]}
+    end.
+
+%% Iqs to the room JID: disco#info, the admin and owner requests of
+%% XEP-0045, the room's vCard, XEP-0425 moderation. An answer, or noreply
+%% when the answer comes later (the avatar being fetched).
+room_iq(#iq{type = set, from = From, sub_els = [#xmlel{} = El]} = IQ, Data)
+  when El#xmlel.name == <<"moderate">>; El#xmlel.name == <<"apply-to">> ->
+    case {mod_matrix_gw_muc:moderate_request(El), room_user(From, Data)} of
+        {{ok, ID, Reason}, {ok, UserID}} -> moderate(IQ, ID, Reason, UserID, Data);
+        {error, _} -> {xmpp:make_error(IQ, xmpp:err_bad_request()), Data};
+        {_, {error, Why}} -> {xmpp:make_error(IQ, xmpp_error(Why)), Data}
+    end;
+room_iq(#iq{type = Type, from = From, sub_els = [_]} = IQ0, Data) ->
+    try xmpp:decode_els(IQ0) of
+        #iq{sub_els = [SubEl]} = IQ ->
+            case {Type, SubEl} of
+                {get, #disco_info{node = <<>>}} ->
+                    {xmpp:make_iq_result(IQ, room_disco_info(IQ, Data)), Data};
+                {get, #disco_items{node = <<>>}} ->
+                    {xmpp:make_iq_result(IQ, #disco_items{}), Data};
+                {get, #muc_admin{items = [#muc_item{} = Item]}} ->
+                    {xmpp:make_iq_result(IQ, #muc_admin{items = admin_list(Item, Data)}), Data};
+                {set, #muc_admin{items = Items}} when Items /= [] ->
+                    with_user(IQ, From, Data, fun(UserID) -> admin_set(IQ, Items, UserID, Data) end);
+                {get, #muc_owner{config = undefined, destroy = undefined}} ->
+                    StateMap = current_state_map(Data),
+                    {xmpp:make_iq_result(
+                       IQ, #muc_owner{config = mod_matrix_gw_muc:config_form(
+                                                 room_name(StateMap, Data), room_topic(StateMap, Data))}),
+                     Data};
+                {set, #muc_owner{config = #xdata{} = X, destroy = undefined}} ->
+                    with_user(IQ, From, Data, fun(UserID) -> config_set(IQ, X, UserID, Data) end);
+                {get, #vcard_temp{}} ->
+                    room_vcard(IQ, Data);
+                _ ->
+                    {xmpp:make_error(IQ, xmpp:err_service_unavailable()), Data}
+            end
+    catch _:{xmpp_codec, Why} ->
+            {xmpp:make_error(IQ0, xmpp:err_bad_request(xmpp:io_format_error(Why), IQ0#iq.lang)), Data}
+    end;
+room_iq(IQ, Data) ->
+    {xmpp:make_error(IQ, xmpp:err_bad_request()), Data}.
+
+with_user(IQ, From, Data, Fun) ->
+    case room_user(From, Data) of
+        {ok, UserID} -> Fun(UserID);
+        {error, Why} -> {xmpp:make_error(IQ, xmpp_error(Why)), Data}
+    end.
+
+room_name(StateMap, Data) ->
+    case state_content(?ROOM_NAME, <<"">>, StateMap, Data) of
+        #{<<"name">> := N} when is_binary(N), N /= <<>> -> N;
+        _ ->
+            case state_content(?ROOM_CANONICAL_ALIAS, <<"">>, StateMap, Data) of
+                #{<<"alias">> := A} when is_binary(A) -> A;
+                _ -> <<>>
+            end
+    end.
+
+room_topic(StateMap, Data) ->
+    case state_content(?ROOM_TOPIC, <<"">>, StateMap, Data) of
+        #{<<"topic">> := T} when is_binary(T) -> T;
+        _ -> <<>>
+    end.
+
+room_disco_info(#iq{from = From, to = To}, Data) ->
+    StateMap = current_state_map(Data),
+    Levels = mod_matrix_gw_muc:levels(state_content(?ROOM_POWER_LEVELS, <<"">>, StateMap, Data)),
+    Moderate = case user_id_from_jid(From, Data#data.host) of
+                   {ok, UserID} ->
+                       mod_matrix_gw_muc:can_redact(
+                         Levels, get_user_power_level(UserID, StateMap, Data));
+                   _ ->
+                       false
+               end,
+    Avatar = case Data#data.avatar of
+                 {_, Hash, _, _} when is_binary(Hash) -> Hash;
+                 _ -> undefined
+             end,
+    mod_matrix_gw_muc:disco_info(
+      #{name => room_name(StateMap, Data), topic => room_topic(StateMap, Data),
+        join_rule => maps:get(<<"join_rule">>, state_content(?ROOM_JOIN_RULES, <<"">>, StateMap, Data),
+                              <<"invite">>),
+        occupants => length(joined_members(StateMap, Data)), moderate => Moderate,
+        avatar_hash => Avatar, features => mod_matrix_gw_call:disco_features(To)}).
+
+%% An affiliation or role list (XEP-0045 §9.5, §8.5, ...) from the state:
+%% its members and the users the power levels name.
+admin_list(#muc_item{affiliation = Aff, role = Role}, Data) ->
+    StateMap = current_state_map(Data),
+    PLUsers = maps:keys(maps:get(<<"users">>, state_content(?ROOM_POWER_LEVELS, <<"">>, StateMap, Data), #{})),
+    Users = lists:usort([U || {?ROOM_MEMBER, U} <- maps:keys(StateMap)] ++ PLUsers),
+    lists:filtermap(
+      fun(UserID) ->
+              Item = get_user_muc_item(UserID, StateMap, Data),
+              Match = case {Aff, Role} of
+                          {undefined, R} -> Item#muc_item.role == R andalso R /= none;
+                          {A, _} -> Item#muc_item.affiliation == A andalso A /= none
+                      end,
+              case {Match, user_id_to_jid(UserID, Data)} of
+                  {true, #jid{} = JID} ->
+                      {true, Item#muc_item{jid = JID, nick = mod_matrix_gw_muc:nick(UserID)}};
+                  _ ->
+                      false
+              end
+      end, Users).
+
+%% XEP-0045 admin requests as Matrix events of the requester: a kick, a ban
+%% or unban, an invite or a revoked one, a power level; the room's rules
+%% (the requester's power) decide, before anything reaches the federation.
+admin_set(IQ, Items, UserID, Data) ->
+    Host = Data#data.host,
+    Levels = mod_matrix_gw_muc:levels(
+               state_content(?ROOM_POWER_LEVELS, <<"">>, current_state_map(Data), Data)),
+    Res = lists:foldl(
+            fun(_, {error, _} = Err) ->
+                    Err;
+               (Item, {ok, D}) ->
+                    case mod_matrix_gw_muc:target_user_id(Item, fun(J) -> user_id_from_jid(J, Host) end) of
+                        {ok, Target} ->
+                            SM = current_state_map(D),
+                            Membership = maps:get(<<"membership">>,
+                                                  state_content(?ROOM_MEMBER, Target, SM, D), <<"leave">>),
+                            Level = get_user_power_level(Target, SM, D),
+                            case mod_matrix_gw_muc:admin_action(Item, Levels, Level, Membership) of
+                                {member, M, Reason} ->
+                                    local_add(member_json(UserID, Target, M, Reason), D);
+                                {level, L} ->
+                                    PL2 = mod_matrix_gw_muc:set_user_level(
+                                            state_content(?ROOM_POWER_LEVELS, <<"">>, SM, D), Target, L),
+                                    local_add(state_json(?ROOM_POWER_LEVELS, UserID, PL2), D);
+                                ok ->
+                                    {ok, D};
+                                {error, _} = Err ->
+                                    Err
+                            end;
+                        error ->
+                            {error, 'jid-malformed'}
+                    end
+            end, {ok, Data}, Items),
+    case Res of
+        {ok, Data2} -> {xmpp:make_iq_result(IQ), Data2};
+        {error, Why} -> {xmpp:make_error(IQ, xmpp_error(Why)), Data}
+    end.
+
+%% The configuration form submitted: the room's name and topic.
+config_set(IQ, X, UserID, Data) ->
+    StateMap = current_state_map(Data),
+    JSONs = lists:flatmap(
+              fun({name, Name}) ->
+                      case state_content(?ROOM_NAME, <<"">>, StateMap, Data) of
+                          #{<<"name">> := Name} -> [];
+                          _ -> [state_json(?ROOM_NAME, UserID, #{<<"name">> => Name})]
+                      end;
+                 ({topic, Topic}) ->
+                      case room_topic(StateMap, Data) of
+                          Topic -> [];
+                          _ -> [state_json(?ROOM_TOPIC, UserID, #{<<"topic">> => Topic})]
+                      end
+              end, mod_matrix_gw_muc:config_changes(X)),
+    case X of
+        #xdata{type = cancel} ->
+            {xmpp:make_iq_result(IQ), Data};
+        _ ->
+            case local_adds(JSONs, Data) of
+                {ok, Data2} -> {xmpp:make_iq_result(IQ), Data2};
+                {error, Why} -> {xmpp:make_error(IQ, xmpp_error(Why)), Data}
+            end
+    end.
+
+%% XEP-0425: a moderator's retraction of another's message (its stanza-id,
+%% the event id), or her own, as an m.room.redaction; redacting another's
+%% event takes the redact level (the event's own auth rules do not check
+%% it from room version 3 on, the servers applying it do).
+moderate(IQ, ID, Reason, UserID, Data) ->
+    case event_id_of(ID, Data) of
+        undefined ->
+            {xmpp:make_error(IQ, xmpp:err_item_not_found()), Data};
+        Target ->
+            StateMap = current_state_map(Data),
+            Levels = mod_matrix_gw_muc:levels(state_content(?ROOM_POWER_LEVELS, <<"">>, StateMap, Data)),
+            Allowed = case maps:find(Target, Data#data.events) of
+                          {ok, #event{sender = UserID}} -> true;
+                          _ -> mod_matrix_gw_muc:can_redact(
+                                 Levels, get_user_power_level(UserID, StateMap, Data))
+                      end,
+            Content = maps:merge(#{<<"redacts">> => Target},
+                                 case Reason of
+                                     <<>> -> #{};
+                                     _ -> #{<<"reason">> => Reason}
+                                 end),
+            case Allowed andalso local_add(#{<<"type">> => ?ROOM_REDACTION, <<"sender">> => UserID,
+                                             <<"redacts">> => Target, <<"content">> => Content}, Data) of
+                false -> {xmpp:make_error(IQ, xmpp:err_forbidden()), Data};
+                {ok, Data2} -> {xmpp:make_iq_result(IQ), Data2};
+                {error, Why} -> {xmpp:make_error(IQ, xmpp_error(Why)), Data}
+            end
+    end.
+
+%%--------------------------------------------------------------------
+%% The room's avatar (m.room.avatar), as its vCard and presence say it
+%% (XEP-0054 on the room JID, XEP-0153 hash, XEP-0486)
+%%--------------------------------------------------------------------
+
+room_avatar_mxc(Data) ->
+    room_avatar_mxc(current_state_map(Data), Data).
+
+room_avatar_mxc(StateMap, Data) ->
+    case state_content(?ROOM_AVATAR, <<"">>, StateMap, Data) of
+        #{<<"url">> := <<"mxc://", _/binary>> = MXC} -> MXC;
+        _ -> undefined
+    end.
+
+%% The vCard now, or once the avatar is fetched (noreply until then).
+room_vcard(IQ, Data) ->
+    Name = room_name(current_state_map(Data), Data),
+    case {room_avatar_mxc(Data), Data#data.avatar} of
+        {undefined, _} ->
+            {xmpp:make_iq_result(IQ, mod_matrix_gw_muc:room_vcard(Name, undefined, undefined)), Data};
+        {MXC, {MXC, _Hash, Mime, Bytes}} ->
+            {xmpp:make_iq_result(IQ, mod_matrix_gw_muc:room_vcard(Name, Mime, Bytes)), Data};
+        {MXC, {fetching, MXC, IQs}} ->
+            {noreply, Data#data{avatar = {fetching, MXC, [IQ | IQs]}}};
+        {_, _} ->
+            Data2 = fetch_avatar(Data),
+            case Data2#data.avatar of
+                {fetching, MXC2, IQs} -> {noreply, Data2#data{avatar = {fetching, MXC2, [IQ | IQs]}}};
+                _ -> {xmpp:make_iq_result(IQ, mod_matrix_gw_muc:room_vcard(Name, undefined, undefined)), Data2}
+            end
+    end.
+
+%% The avatar fetched into the store (mod_matrix_gw_media:resolve/3) and
+%% read from there by a process of its own; the room gets avatar_fetched.
+fetch_avatar(Data) ->
+    fetch_avatar(current_state_map(Data), Data).
+
+fetch_avatar(StateMap, Data) ->
+    case {room_avatar_mxc(StateMap, Data), Data#data.avatar} of
+        {undefined, _} ->
+            Data#data{avatar = undefined};
+        {MXC, {fetching, MXC, _}} ->
+            Data;
+        {MXC, {MXC, _, _, _}} ->
+            Data;
+        {MXC, _} ->
+            Self = self(),
+            Host = Data#data.host,
+            spawn(fun() -> Self ! {avatar_fetched, MXC, catch avatar_bytes(Host, MXC)} end),
+            Data#data{avatar = {fetching, MXC, []}}
+    end.
+
+avatar_bytes(Host, MXC) ->
+    {ok, #{url := URL} = Info} = mod_matrix_gw_media:resolve(Host, MXC, #{}),
+    {ok, {{_, 200, _}, _, Body}} =
+        httpc:request(get, {binary_to_list(URL), []}, [{timeout, 30000}, {connect_timeout, 10000}],
+                      [{body_format, binary}]),
+    true = byte_size(Body) =< 1048576,
+    {ok, maps:get(mime, Info, <<"image/png">>), Body}.
+
+avatar_fetched(MXC, Result, Data) ->
+    case Data#data.avatar of
+        {fetching, MXC, IQs} ->
+            Name = room_name(current_state_map(Data), Data),
+            {Avatar, VCard} =
+                case Result of
+                    {ok, Mime, Bytes} ->
+                        Hash = str:sha(Bytes),
+                        {{MXC, Hash, Mime, Bytes}, mod_matrix_gw_muc:room_vcard(Name, Mime, Bytes)};
+                    Err ->
+                        ?INFO_MSG("avatar ~s of ~s not fetched: ~p", [MXC, Data#data.room_id, Err]),
+                        {{MXC, undefined, undefined, undefined},
+                         mod_matrix_gw_muc:room_vcard(Name, undefined, undefined)}
+                end,
+            lists:foreach(fun(IQ) -> ejabberd_router:route(xmpp:make_iq_result(IQ, VCard)) end, IQs),
+            Data2 = Data#data{avatar = Avatar},
+            case Data2#data.kind of
+                #multi{} ->
+                    for_occupants(#event{origin_server_ts = erlang:system_time(millisecond)}, Data2,
+                                  fun(UserJID, RoomJID, _) ->
+                                          send_avatar_presence(UserJID, RoomJID, Data2)
+                                  end);
+                _ ->
+                    ok
+            end,
+            Data2;
+        _ ->
+            Data
+    end.
+
+%% The room's own presence with its avatar's hash, when it has one.
+send_avatar_presence(UserJID, RoomJID, Data) ->
+    case Data#data.avatar of
+        {_, Hash, _, _} when is_binary(Hash) ->
+            ejabberd_router:route(#presence{from = RoomJID, to = UserJID, type = available,
+                                            sub_els = [mod_matrix_gw_muc:avatar_update_el(Hash)]});
+        _ ->
+            ok
     end.
