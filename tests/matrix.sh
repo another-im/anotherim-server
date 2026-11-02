@@ -16,7 +16,7 @@
 #   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
 #                         bump its tag here when that file changes)
 #   SYNAPSE_IMAGE         the Synapse under test
-#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`)
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
 #
@@ -45,6 +45,9 @@
 # the gateway, Synapse fetching and claiming them, and kay's the other way)
 # and tests/matrix/todevice.sh (MATRIX_ONLY=todevice: a device's queue and
 # to-device messages both ways)
+# and tests/matrix/e2erooms.sh (MATRIX_ONLY=e2e: the end-to-end room events,
+# an encrypted direct chat and room with a matrix-nio E2E user, <sent/>,
+# <room-info/>, <encryption/>, <redact/>, <event-id/>, <not-encrypted/>)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -138,6 +141,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/media.sh"
 . "$here/matrix/e2ekeys.sh"
 . "$here/matrix/todevice.sh"
+. "$here/matrix/e2erooms.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1

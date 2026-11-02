@@ -13,6 +13,7 @@
 -export([tls_cacertfile/1]).
 -export([upload_url/1, media_max_bytes/1, media_max_entries/1]).
 -export([todevice_max/1]).
+-export([matrix_encrypt_dms/1]).
 
 -spec host(gen_mod:opts() | global | binary()) -> binary().
 host(Opts) when is_map(Opts) ->
@@ -88,3 +89,10 @@ todevice_max(Opts) when is_map(Opts) ->
     gen_mod:get_opt(todevice_max, Opts);
 todevice_max(Host) ->
     gen_mod:get_module_opt(Host, mod_matrix_gw, todevice_max).
+%% The fork's end-to-end option (mod_matrix_gw_event): a direct chat an
+%% <event/> creates is encrypted.
+-spec matrix_encrypt_dms(gen_mod:opts() | global | binary()) -> boolean().
+matrix_encrypt_dms(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(matrix_encrypt_dms, Opts);
+matrix_encrypt_dms(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, matrix_encrypt_dms).

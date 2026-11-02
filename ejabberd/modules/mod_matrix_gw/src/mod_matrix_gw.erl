@@ -716,6 +716,8 @@ init([Host]) ->
     mod_matrix_gw_e2e:create_db(),
     %% the fork: each device's queue (to-device messages, key counts)
     mod_matrix_gw_todevice:create_db(),
+    %% the fork: the events local users sent, by XMPP id (<event-id/>)
+    mod_matrix_gw_event:create_db(),
     self() ! restore_rooms,
     %% the fork: a server shutting down closes every session, which would
     %% make every local user leave every Matrix room; it is no leave.
@@ -1201,6 +1203,10 @@ route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = Name}]} = IQ)
   when Name == <<"resume">>; Name == <<"to-device">> ->
     mod_matrix_gw_todevice:route_iq(IQ);
+%% the fork: <event-id/> (mod_matrix_gw_event)
+route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+          sub_els = [#xmlel{name = <<"event-id">>}]} = IQ) ->
+    mod_matrix_gw_event:route_iq(IQ);
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
     ejabberd_router:process_iq(IQ);
 route(Pkt) ->
@@ -1276,7 +1282,9 @@ mod_opt_type(media_max_bytes) ->
 mod_opt_type(media_max_entries) ->
     econf:pos_int();
 mod_opt_type(todevice_max) ->
-    econf:pos_int(unlimited).
+    econf:pos_int(unlimited);
+mod_opt_type(matrix_encrypt_dms) ->
+    econf:bool().
 
 -spec mod_options(binary()) -> [{key, {binary(), binary()}} |
                                 {atom(), any()}].
@@ -1293,7 +1301,8 @@ mod_options(Host) ->
      {upload_url, undefined},
      {media_max_bytes, 104857600},
      {media_max_entries, 100000},
-     {todevice_max, unlimited}].
+     {todevice_max, unlimited},
+     {matrix_encrypt_dms, true}].
 
 mod_doc() ->
     #{desc =>
@@ -1394,7 +1403,16 @@ mod_doc() ->
                      "changes, key counts) the gateway keeps for one device "
                      "of a local user until the device takes them; past it "
                      "the oldest are dropped and a warning is logged once an "
-                     "hour. The default is 'unlimited'.")}}
+                     "hour. The default is 'unlimited'.")}},
+	   {matrix_encrypt_dms,
+            #{value => "true | false",
+              desc =>
+                  ?T("Whether a direct chat that a device's encrypted "
+                     "event (urn:tacky:matrix-e2e:0, m.room.encrypted) "
+                     "creates is encrypted (m.room.encryption among its "
+                     "first events). A chat a plain message or another "
+                     "event creates never is; one made by the device's "
+                     "<encryption/> always is. The default is 'true'.")}}
           ]
      }.
 

@@ -45,7 +45,7 @@ fields(Type, Sender) ->
 %%--------------------------------------------------------------------
 pure_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
-     [fun forward_element/0, fun forward_ignored/0, fun pdu/0, fun disco/0,
+     [fun forward_element/0, fun forward_ignored/0, fun disco/0,
       fun passed_and_ignored/0]}.
 
 %% Each m.call.* type becomes the <event/> of §2.5 with the content as JSON,
@@ -85,33 +85,25 @@ forward_ignored() ->
     ?assertEqual(ignore, mod_matrix_gw_call:forward_message(error, j(?ANN), F)),
     ?assertEqual(ok, mod_matrix_gw_call:forward(error, j(?ANN), F)).
 
-pdu() ->
-    ?assertEqual(#{<<"type">> => <<"m.call.answer">>, <<"content">> => #{<<"a">> => 1},
-                   <<"sender">> => ?ANN_ID},
-                 mod_matrix_gw_call:pdu(<<"m.call.answer">>, #{<<"a">> => 1}, ?ANN_ID)).
-
 disco() ->
     ?assertEqual([?CALLS], mod_matrix_gw_call:disco_features(j(?GW))),
     ?assertEqual([?CALLS], mod_matrix_gw_call:disco_features(j(<<"bob%remote.invalid@", ?GW/binary>>))),
     ?assertEqual([], mod_matrix_gw_call:disco_features(j(<<"!abc%remote.invalid@", ?GW/binary>>))),
     ?assertEqual([], mod_matrix_gw_call:disco_features(j(<<"#room%remote.invalid@", ?GW/binary>>))).
 
-%% What is not this module's goes on to the gateway's own clauses (`pass`);
-%% what is but cannot be sent is dropped (`ok`), as upstream drops it.
+%% A call event is a room event like any other (mod_matrix_gw_event): what
+%% is not one goes on to the gateway's own clauses (`pass`); one from
+%% another server is dropped, as upstream drops it.
 passed_and_ignored() ->
     To = <<"bob%remote.invalid@", ?GW/binary>>,
-    ToID = {ok, <<"@bob:remote.invalid">>},
-    R = fun(Msg) -> mod_matrix_gw_call:route_event(Msg, ?HOST, ToID) end,
+    R = fun(Msg) -> mod_matrix_gw_event:parse_message(Msg, ?HOST) end,
     Call = call_msg(?ANN_RES, To, <<"m.call.invite">>, <<"{}">>),
     Plain = #message{type = chat, from = j(?ANN_RES), to = j(To), body = [#text{data = <<"hi">>}]},
     ?assertEqual(pass, R(Plain)),
     ?assertEqual(pass, R(Plain#message{sub_els = [#xmlel{name = <<"event">>, attrs = [{<<"xmlns">>, <<"other">>}]}]})),
     ?assertEqual(pass, R(Call#message{type = error})),
-    ?assertEqual(pass, R(Call#message{to = j(<<"!abc%remote.invalid@", ?GW/binary>>)})),
-    %% from another server: ignored, as upstream ignores it
-    ?assertEqual(ok, R(Call#message{from = j(<<"eve@elsewhere.example/x">>)})),
-    %% to a JID that is no Matrix user
-    ?assertEqual(ok, mod_matrix_gw_call:route_event(Call, ?HOST, error)).
+    ?assertEqual({event, <<"m.call.invite">>, #{}}, R(Call)),
+    ?assertEqual(ignore, R(Call#message{from = j(<<"eve@elsewhere.example/x">>)})).
 
 %%--------------------------------------------------------------------
 %% On a running gateway
@@ -122,7 +114,7 @@ ejabberd_test_() ->
              [{timeout, 30, {Name, F}}
               || {Name, F} <- [{"a call into a new direct room, then the same room", fun new_and_existing/0},
                                {"the first text message still creates the room", fun text_creates/0},
-                               {"a non-call event: not-acceptable", fun refused/0},
+                               {"a state event type: not-acceptable", fun refused/0},
                                {"content that is no JSON object: bad-request", fun bad_json/0},
                                {"from another server: nothing", fun remote_sender/0},
                                {"a peer's call event is forwarded", fun forwarded/0},
@@ -207,8 +199,12 @@ new_and_existing() ->
     ?assertEqual(Chain, lists:droplast(Chain2)),
     ?assertMatch(#{<<"type">> := <<"m.call.hangup">>, <<"content">> := Hangup,
                    <<"sender">> := ?ANN_ID}, lists:last(Chain2)),
-    %% her own events are not sent back to her
-    ?assertEqual([], [M || #message{} = M <- received()]),
+    %% her own events are not sent back to her: what she gets is the
+    %% gateway's <sent/> for each, from the gateway
+    Got = [M || #message{} = M <- received()],
+    ?assertEqual([j(?GW), j(?GW)], [M#message.from || M <- Got]),
+    ?assertEqual([[<<"sent">>, <<"no-store">>], [<<"sent">>, <<"no-store">>]],
+                 [[N || #xmlel{name = N} <- M#message.sub_els] || M <- Got]),
     close(?ANN_RES).
 
 %% The body path, which shares the room creation now: unchanged.
@@ -235,9 +231,9 @@ error_of(Msg) ->
 refused() ->
     To = <<"dave%remote.invalid@", ?GW/binary>>,
     ?assertMatch(#stanza_error{reason = 'not-acceptable'},
-                 error_of(call_msg(?ANN_RES, To, <<"m.room.encrypted">>, <<"{}">>))),
+                 error_of(call_msg(?ANN_RES, To, <<"m.room.member">>, <<"{}">>))),
     ?assertMatch(#stanza_error{reason = 'not-acceptable'},
-                 error_of(call_msg(?ANN_RES, To, <<"m.callx">>, <<"{}">>))),
+                 error_of(call_msg(?ANN_RES, To, <<"m.room.power_levels">>, <<"{}">>))),
     ?assertEqual([], mnesia:dirty_read(matrix_direct, {{<<"ann">>, ?HOST}, <<"@dave:remote.invalid">>})).
 
 bad_json() ->

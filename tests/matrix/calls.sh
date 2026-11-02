@@ -1,7 +1,8 @@
 # tests/matrix.sh's Matrix 1:1 calls block, sourced after scenarios.sh (its
 # functions and variables: check, has, run, bg, compose, ANN, GW, tmp, want).
 # The calls cross the fork as the urn:tacky:matrix-e2e:0 <event/> of a
-# direct chat (mod_matrix_gw_call.erl, README "Matrix calls"); the gateway
+# direct chat (mod_matrix_gw_call.erl and mod_matrix_gw_event.erl, README
+# "Matrix calls"); the gateway
 # reads none of their JSON, so the events here carry a call's fields and no
 # real SDP. Matrix users erin and frank (mxcall.py), ann on XMPP
 # (xmppcall.py). MATRIX_ONLY=calls runs it alone.
@@ -52,8 +53,8 @@ if want calls; then
     check "calls frank's m.call.reject reaches ann" has "$tmp/ann2" "event=m.call.reject call_id=ac1"
 
     # what the gateway refuses
-    run ann3 xmc $ANN "event:$ERIN:m.room.message:{\"body\":\"no\"}" "expect:type=error from=$ERIN.* error=not-acceptable:15" \
+    run ann3 xmc $ANN "event:$ERIN:m.room.member:{\"membership\":\"join\"}" "expect:type=error from=$ERIN.* error=not-acceptable:15" \
         "event:$ERIN:m.call.hangup:not json" "expect:type=error from=$ERIN.* error=bad-request:15"
-    check "calls a non-call <event/> is refused with not-acceptable" has "$tmp/ann3" "error=not-acceptable"
+    check "calls a state <event/> (m.room.member) is refused with not-acceptable" has "$tmp/ann3" "error=not-acceptable"
     check "calls content that is not a JSON object is refused with bad-request" has "$tmp/ann3" "error=bad-request"
 fi
