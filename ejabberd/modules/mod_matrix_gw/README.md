@@ -25,6 +25,8 @@ joined and left by presence.
 | `src/mod_matrix_gw_http.erl` | the fork's: server discovery, verified TLS, the API's JSON answers |
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
 | `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
+| `src/mod_matrix_gw_content.erl` | the fork's: what a message carries besides its text (replies, mentions, places, polls, stickers, receipts), both ways, as functions of their input |
+| `src/mod_matrix_gw_profile.erl` | the fork's: names and avatars, ours to the federation and Matrix users' to XMPP (vCard, XEP-0153, XEP-0172) |
 | `test/mod_matrix_gw_tests.erl` | eunit, run by the image's build stage (`make test`) |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
@@ -108,7 +110,17 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | MUC join (presence), `<history maxstanzas/>` | `make_join` / `send_join` | occupants, own presence (110), the last messages (from `/backfill` on the first join), the subject (`m.room.topic`) |
 | MUC leave (unavailable) | `m.room.member` leave after `leave_timeout` | the occupant gets its own unavailable presence |
 | mediated MUC invite | an invite to a room | |
-| | `m.notice`, `m.emote` (`/me ...`), media (its name and `mxc://`) | Matrix to XMPP |
+| | `m.notice`, `m.emote` (`/me ...`), `m.server_notice`, any msgtype with a body (its `body`; `formatted_body`, the HTML, is dropped) | Matrix to XMPP; XEP-0393 styling from XMPP goes as the body's text |
+| XEP-0461 `<reply to id/>`, its XEP-0428 fallback | `m.relates_to` `m.in_reply_to` | both ways, chats and rooms (`mod_matrix_gw_content`); no fallback is sent to Matrix (spec v1.13) and a Matrix `> ` fallback is stripped; the XMPP side gets a `> ` quote of the message replied to (a fallback span) when the room knows it; `m.thread` is read as a reply to its parent, else its root (no thread XEP in this stack) |
+| XEP-0372 `<reference type='mention' uri='xmpp:…'/>`, XEP-0513 `<mention/>` | `m.mentions` `user_ids` (and `room`) | both ways; to XMPP each reference spans the pill's text, the MXID or its local part in the body; a reply mentions the sender of what it answers |
+| XEP-0080 `<geoloc/>`, a body that is a `geo:` URI alone | `m.location` (`geo_uri`, MSC3488's `location`) | both ways; to XMPP the body is the `geo:` URI with the `<geoloc/>` (description: the Matrix body); a live location (libtacky's live-location-0) is one `m.location` per message it sends with a `<geoloc/>`, its moves are not beacons (no MSC3489) |
+| `urn:fluux:poll:0` `<poll/>`, a XEP-0444 reaction with a poll's emoji, `<poll-closed/>` | MSC3381 `org.matrix.msc3381.poll.start` / `.response` / `.end` (the `m.poll.*` names read too) | both ways; a poll from XMPP has its emojis as answer ids; one from Matrix gets 1️⃣ … 🔟, then 🇦 … in answer order; a vote is the voter's reaction set, a response from Matrix becomes it; an end from Matrix is a `<poll-closed/>` with the tally of the votes the room saw (a single-answer poll counts a voter's last answer in option order) |
+| XEP-0449 `<sticker/>` beside a XEP-0447 share | `m.sticker` | both ways; the share's `<desc/>` is the sticker's body; to XMPP a share of the store's copy with `<sticker/>` (no pack: Matrix names none) and the XEP-0428 fallbacks |
+| XEP-0184 `<request/>`, XEP-0333 `<markable/>` | the other server's `/send` answer | direct chats: once the other server takes the event (no error for it in the answer), the sender gets `<received/>` of each kind it asked, from the Matrix user; rooms reflect the message itself (XEP-0045) |
+| XEP-0359 `<stanza-id by='matrix.<domain>'/>` | the event id | on every message of a direct chat from Matrix, as on a room's |
+| XEP-0334 hints | | everything a user sends crosses (`<no-store/>`, `<no-copy/>` change nothing on the Matrix side) |
+| vCard (`NICKNAME`, else `FN`; `PHOTO`) | `query/profile` `displayname`, `avatar_url` | ours: the photo is put into the store once per picture (XEP-0363 slot) and named by an `mxc` of ours, which the federation downloads; a direct room's join the gateway makes carries both |
+| vcard-temp get on `u%srv@matrix.<domain>`, XEP-0172 `<nick/>`, XEP-0153 | the Matrix user's `query/profile` (kept an hour) | the vCard has `FN`, `NICKNAME` and the avatar as `PHOTO` (fetched through the media module); a direct chat's message names its sender in `<nick/>` (her `m.room.member`, else the cache); a subscription to the JID is accepted and a probe answered with an unavailable presence carrying the photo's hash and `<nick/>`: the contact shows offline, by the ruling below |
 | | `m.room.redaction` of a message, `m.room.encrypted`, `m.presence` | not carried (end-to-end encryption and retractions are the next package's; presence is not mapped, by decision) |
 
 ## Kept across a restart
@@ -262,6 +274,14 @@ until it is made again.
 - End-to-end encryption (device keys, to-device, `m.room.encrypted`) and
   redactions as retractions: the next package (`mod_matrix_gw_e2e.erl`).
 - Media: names and `mxc://` addresses only; no media endpoints.
+- Content (`mod_matrix_gw_content`): a room's history on join (the backlog)
+  carries the text alone, no reply or mention elements; a redacted vote
+  takes back one of the voter's answers, not all; a poll's end from Matrix
+  counts the votes the room saw (a vote before the gateway joined is the
+  creator's to count); XEP-0153 rides on unavailable presence only, and a
+  Matrix user's avatar is read from the vCard (no XEP-0084 node is served
+  for `u%srv@…`); a local user's avatar is her vCard photo (mod_avatar
+  mirrors a XEP-0084 one there), not read from PEP itself.
 - `m.presence` is ignored both ways; read receipts and typing in rooms go
   Matrix to XMPP only (typing) or not at all (receipts).
 - The gateway publishes no room aliases (`/query/directory` answers

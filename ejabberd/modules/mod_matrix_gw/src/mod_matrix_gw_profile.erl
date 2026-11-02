@@ -217,6 +217,15 @@ fetch_profile_with(MXID, Get) ->
                     {ok, Profile};
                 Res ->
                     ?DEBUG("no profile of ~s: ~p", [MXID, Res]),
+                    %% a server that does not answer is asked again in
+                    %% five minutes, not at every message
+                    case cache_get(MXID) of
+                        error ->
+                            catch ets:insert(?CACHE, {MXID, erlang:system_time(millisecond) - ?TTL + 300000,
+                                                      #{}, undefined});
+                        _ ->
+                            ok
+                    end,
                     error
             end;
         _ ->

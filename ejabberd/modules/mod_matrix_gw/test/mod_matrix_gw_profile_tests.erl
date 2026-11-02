@@ -288,7 +288,7 @@ presence() ->
                   caught(fun(#presence{type = T, to = To}) -> T == unavailable andalso To == Ann;
                             (_) -> false end),
               ?assertMatch(#xmlel{children = [#xmlel{name = <<"photo">>, children = []}]}, X2),
-              ejabberd_router:route(#presence{type = probe, from = Ann, to = jid:make(<<"x%127.0.0.1\\3a1">>, ?GW)}),
+              ejabberd_router:route(#presence{type = probe, from = Ann, to = jid:make(<<"y%127.0.0.1\\3a1">>, ?GW)}),
               ?assertMatch(#presence{sub_els = []},
                            caught(fun(#presence{type = T, to = To}) -> T == unavailable andalso To == Ann;
                                      (_) -> false end)),
@@ -344,4 +344,8 @@ fetch() ->
     %% an error answer, or no answer
     ?assertEqual(error, ?P:fetch_profile_with(MXID, fun(_) -> {ok, {{"HTTP/1.1", 404, "x"}, [], <<"{}">>}} end)),
     ?assertEqual(error, ?P:fetch_profile_with(MXID, fun(_) -> {error, timeout} end)),
-    ?assertEqual(error, ?P:fetch_profile_with(<<"nocolon">>, fun(_) -> error(called) end)).
+    ?assertEqual(error, ?P:fetch_profile_with(<<"nocolon">>, fun(_) -> error(called) end)),
+    %% a user never fetched whose server fails: an empty profile, kept a while
+    ?assertEqual(error, ?P:fetch_profile_with(<<"@gus:far.example">>, fun(_) -> {error, timeout} end)),
+    ?assertMatch([{_, _, #{}, undefined}], ets:lookup(?CACHE, <<"@gus:far.example">>)),
+    ?assertEqual({ok, #{}}, ?P:remote_profile(?HOST, <<"@gus:far.example">>)).
