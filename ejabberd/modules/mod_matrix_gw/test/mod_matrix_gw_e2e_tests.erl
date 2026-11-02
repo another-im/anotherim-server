@@ -451,6 +451,18 @@ claim_atomic() ->
     ?assertEqual(10, length(R2)),
     ?assertEqual(5, length(lists:usort([K || K <- R2, K /= <<"signed_curve25519:f">>]))),
     ?assertEqual(5, length([K || K <- R2, K == <<"signed_curve25519:f">>])),
+    %% a one-time key and a fallback key under the same id (vodozemac's
+    %% first of each): two keys, the one-time one first
+    Two = <<"ned@example.com/two">>,
+    ?assertMatch(#xmlel{}, bind(Two, <<"NEDTWO">>)),
+    ?assertEqual(1, count(upload(Two, [{<<"device-keys">>, device_keys(NED, <<"NEDTWO">>, Ed)},
+                                       {<<"one-time-keys">>, #{<<"signed_curve25519:AAAA">> =>
+                                                                   key_object(NED, <<"NEDTWO">>, Ed, false)}},
+                                       {<<"fallback-keys">>, fallback(NED, <<"NEDTWO">>, Ed, <<"AAAA">>)}]))),
+    ?assertMatch({ok, <<"signed_curve25519:AAAA">>, #{<<"key">> := _} = O} when not is_map_key(<<"fallback">>, O),
+                 ?E2E:claim_local(?HOST, <<"ned">>, <<"NEDTWO">>)),
+    ?assertMatch({ok, <<"signed_curve25519:AAAA">>, #{<<"fallback">> := true}},
+                 ?E2E:claim_local(?HOST, <<"ned">>, <<"NEDTWO">>)),
     sunk().
 
 replaces() ->

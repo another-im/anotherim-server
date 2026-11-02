@@ -69,9 +69,10 @@
          created = 0 :: integer(),
          state = active :: active | deleted}).
 
-%% A one-time or fallback key: {US, DeviceId, "signed_curve25519:ID"}.
+%% A one-time or fallback key: {US, DeviceId, "signed_curve25519:ID",
+%% Fallback}.
 -record(matrix_otk,
-        {key :: {us(), binary(), binary()},
+        {key :: {us(), binary(), binary(), boolean()},
          us_dev :: {us(), binary()},
          object :: map(),
          fallback = false :: boolean()}).
@@ -525,22 +526,25 @@ upload(Host, LUser, DeviceID, Got, _Res) ->
                                     false
                             end,
                         Have = mnesia:index_read(matrix_otk, {US, DeviceID}, #matrix_otk.us_dev),
-                        HaveIDs = [K || #matrix_otk{key = {_, _, K}} <- Have],
-                        Room = max(0, ?MAX_OTKS - length([x || #matrix_otk{fallback = false} <- Have])),
+                        %% one-time and fallback key ids are counted apart
+                        %% (vodozemac gives the first of each the same id)
+                        HaveIDs = [K || #matrix_otk{key = {_, _, K, false}} <- Have],
+                        HaveFB = [K || #matrix_otk{key = {_, _, K, true}} <- Have],
+                        Room = max(0, ?MAX_OTKS - length(HaveIDs)),
                         New = [KO || {K, _} = KO <- lists:sort(OTKs), not lists:member(K, HaveIDs)],
                         {Taken, Dropped} = lists:split(min(Room, length(New)), New),
-                        [mnesia:write(#matrix_otk{key = {US, DeviceID, K}, us_dev = {US, DeviceID},
+                        [mnesia:write(#matrix_otk{key = {US, DeviceID, K, false}, us_dev = {US, DeviceID},
                                                   object = O}) || {K, O} <- Taken],
                         case FBs of
                             [] ->
                                 ok;
                             _ ->
                                 FBIDs = [K || {K, _} <- FBs],
-                                [mnesia:delete_object(O) || #matrix_otk{fallback = true, key = {_, _, K}} = O <- Have,
+                                [mnesia:delete_object(O) || #matrix_otk{key = {_, _, K, true}} = O <- Have,
                                                             not lists:member(K, FBIDs)],
-                                [mnesia:write(#matrix_otk{key = {US, DeviceID, K}, us_dev = {US, DeviceID},
+                                [mnesia:write(#matrix_otk{key = {US, DeviceID, K, true}, us_dev = {US, DeviceID},
                                                           object = O, fallback = true})
-                                 || {K, O} <- FBs, not lists:member(K, HaveIDs)]
+                                 || {K, O} <- FBs, not lists:member(K, HaveFB)]
                         end,
                         {Changed, length(Taken), length(Dropped)}
                 end,
@@ -929,12 +933,12 @@ claim_local(Host, LUser, DeviceID) ->
     F = fun() ->
                 Keys = mnesia:index_read(matrix_otk, {US, DeviceID}, #matrix_otk.us_dev),
                 case lists:keysort(#matrix_otk.key, [K || #matrix_otk{fallback = false} = K <- Keys]) of
-                    [#matrix_otk{key = {_, _, KeyID} = Key, object = Obj} | Rest] ->
+                    [#matrix_otk{key = {_, _, KeyID, _} = Key, object = Obj} | Rest] ->
                         mnesia:delete({matrix_otk, Key}),
                         {ok, KeyID, Obj, length(Rest), false};
                     [] ->
                         case [K || #matrix_otk{fallback = true} = K <- Keys] of
-                            [#matrix_otk{key = {_, _, KeyID}, object = Obj} | _] ->
+                            [#matrix_otk{key = {_, _, KeyID, _}, object = Obj} | _] ->
                                 {ok, KeyID, Obj, 0, true};
                             [] ->
                                 none
