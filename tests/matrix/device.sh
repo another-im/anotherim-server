@@ -38,7 +38,10 @@ if want device; then
     # same A B: both non-empty and equal
     same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
     and() { local a=$1 b=$2; has "$3" "$a" && has "$3" "$b"; }
-    lacks() { ! grep -Ev '^(timeout |  seen: )' "$1" | grep -Eq -- "$2"; }
+    # lacks FILE REGEX MUST: FILE has a line matching MUST (the driver saw
+    # what it was asked to) and none matching REGEX; an empty output (a
+    # driver that died) is a failure, not a pass
+    lacks() { has "$1" "$3" && ! grep -Ev '^(timeout |  seen: )' "$1" | grep -Eq -- "$2"; }
     last_e2e=${DEVICE_ONLY:+$(printf '%s\n' $DEVICE_ONLY | sort -n | tail -1)}
     upto() { [ -z "$last_e2e" ] || [ "$1" -le "$last_e2e" ]; }
     # dora, the device's account: an XMPP user of her own, whom the blocks
@@ -80,7 +83,7 @@ if want device; then
     ck 2 "dora answers, nina decrypts it (Megolm, dora's room key to her device by Olm through the gateway)" \
         has "$tmp/n2b" 'body=hi-nina-e2e .*enc=megolm'
     run d2c dev dora1 "expect:$NINA:dir=out .*body=hi-nina-e2e .*enc=matrix:30"
-    ck 2 "the device's row of its answer is matrix-encrypted and not failed" lacks "$tmp/d2c" 'status=failed|timeout'
+    ck 2 "the device's row of its answer is matrix-encrypted and not failed" lacks "$tmp/d2c" 'status=failed|timeout' 'body=hi-nina-e2e .*enc=matrix'
     # dora writes first to otto: the device asks the gateway for an encrypted DM
     run d2d dev dora1 "send:$OTTO:hello-otto-e2e"
     run o2 mxd otto accept:90 history:invited "expect:invited:m.room.encryption:30" "expect:invited:body=hello-otto-e2e .*enc=megolm:90"
@@ -130,7 +133,7 @@ if want device; then
     run n5 mxd nina sendn:dm:while-away:3
     run d5b dev dora2 up:120 "count:$NINA:body=while-away [0-9] .*enc=matrix:3:120"
     ck 5 "dora's second device, offline while nina wrote three, reads them all on return" has "$tmp/d5b" '^count 3$'
-    ck 5 "and none of them is left a placeholder" lacks "$tmp/d5b" 'unread=matrix_key'
+    ck 5 "and none of them is left a placeholder" lacks "$tmp/d5b" 'unread=matrix_key' '^count 3$'
     # nina blocks dora's second device: the key withheld from it alone
     run d5c dev dora1 down
     run n5c mxd nina "blacklist:$ANNM:$dev2" send:dm:not-for-dora2
@@ -212,10 +215,10 @@ if want device; then
     run p9 mxd paul "plaindm:$ANNM" "expect:plaindm:membership=join state_key=$ANNM:60" send:plaindm:plain-hello
     run d9 dev dora1 "expect:$PAUL:body=plain-hello:90" "state:$PAUL" "send:$PAUL:plain-back"
     ck 9 "paul's unencrypted DM reads on the device as plain text" and 'body=plain-hello' '^state encrypted=0' "$tmp/d9"
-    ck 9 "and the row is not a matrix-encrypted one" lacks "$tmp/d9" 'body=plain-hello .*enc=matrix'
+    ck 9 "and the row is not a matrix-encrypted one" lacks "$tmp/d9" 'body=plain-hello .*enc=matrix' 'body=plain-hello'
     run p9b mxd paul "expect:plaindm:m.room.message from=$ANNM body=plain-back:90"
     ck 9 "dora's answer in it is a plain m.text" and 'body=plain-back' . "$tmp/p9b"
-    ck 9 "not Megolm" lacks "$tmp/p9b" 'body=plain-back .*enc=megolm'
+    ck 9 "not Megolm" lacks "$tmp/p9b" 'body=plain-back .*enc=megolm' 'body=plain-back'
     fi
 
     if upto 10; then
