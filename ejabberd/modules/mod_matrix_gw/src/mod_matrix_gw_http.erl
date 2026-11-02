@@ -24,12 +24,19 @@
 %%%                   so that a second resolution cannot point elsewhere
 %%%                   (AUDIT-A A1: a Location to http://127.0.0.1:5280/api
 %%%                   ran ejabberd's admin API as the loopback's admin)
+%%%   request/5       httpc:request/4 with the answer's body bounded
+%%%                   (AUDIT2 S4): streamed to the caller and read up to a
+%%%                   byte bound within the request's timeout as a whole;
+%%%                   {error, too_large} past it; max_body/1 the bound of
+%%%                   each federation endpoint
 %%%-------------------------------------------------------------------
 -module(mod_matrix_gw_http).
 
 -export([tls_options/2, http_options/3, resolve/3, parse_server_name/1,
          parse_well_known/1, json/2, error/3, cacerts/1, safe_url/1, safe_url/2,
          public_address/1]).
+%% the fork (AUDIT2 S4): every federation answer read with a bound
+-export([request/5, max_body/1]).
 
 -define(DEFAULT_PORT, 8448).
 
@@ -298,3 +305,109 @@ public_address(_) ->
 
 v4(H, L) ->
     {H bsr 8, H band 255, L bsr 8, L band 255}.
+
+%%--------------------------------------------------------------------
+%% Bounded answers (AUDIT2 S4)
+%%--------------------------------------------------------------------
+
+%% The bound of the answer to a federation request on Path (the request's
+%% path, from "_matrix"): a room's state and a join's answer can be large,
+%% the events a gap asks for less, anything else (keys, profiles, an event,
+%% directory, invites, transactions) small.
+-spec max_body([binary()]) -> pos_integer().
+max_body([<<"_matrix">>, <<"federation">>, _, E | _])
+  when E == <<"send_join">>; E == <<"state">> ->
+    64 * 1024 * 1024;
+max_body([<<"_matrix">>, <<"federation">>, _, E | _])
+  when E == <<"get_missing_events">>; E == <<"backfill">>; E == <<"state_ids">> ->
+    16 * 1024 * 1024;
+max_body([<<"_matrix">>, <<"federation">>, _, <<"user">> | _]) ->
+    4 * 1024 * 1024;
+max_body(_) ->
+    1024 * 1024.
+
+%% httpc:request/4 with the body of the answer read up to Max bytes:
+%% {ok, {StatusLine, Headers, Body}} or {error, too_large | timeout |
+%% Reason} as httpc gives them (sync), or, with {sync, false} and a
+%% {receiver, Fun}, {ok, Ref} and Fun({Ref, Result}) once read. The
+%% request's {timeout, T} is the whole answer's (not a chunk's), 60 s
+%% when none is given. A 2xx body is streamed to the reader, which stops at
+%% Max; another status's body is bounded by httpc's max_body_size (an
+%% answer of no length and no chunks, ended by the connection's close,
+%% only by the timeout: httpc reads such a body whole).
+-spec request(atom(), tuple(), [tuple()], [tuple()], pos_integer()) -> {ok, term()} | {error, term()}.
+request(Method, Request, HTTPOptions, Options, Max) ->
+    case {proplists:get_value(sync, Options, true), proplists:get_value(receiver, Options)} of
+        {false, Receiver} when is_function(Receiver, 1) ->
+            Ref = make_ref(),
+            spawn(fun() -> Receiver({Ref, bounded(Method, Request, HTTPOptions, Options, Max)}) end),
+            {ok, Ref};
+        {false, _} ->
+            %% a caller that reads the stream itself (the media's collect)
+            httpc:request(Method, Request, HTTPOptions, Options);
+        _ ->
+            %% read in a process of its own: what httpc still sends after
+            %% a cancel goes nowhere, and the caller's heap holds only what
+            %% was kept
+            Self = self(),
+            {Pid, MRef} = spawn_monitor(fun() -> Self ! {self(), bounded(Method, Request, HTTPOptions, Options, Max)} end),
+            receive
+                {Pid, Res} ->
+                    erlang:demonitor(MRef, [flush]),
+                    case Res of
+                        {error, _} = Err -> Err;
+                        _ -> {ok, Res}
+                    end;
+                {'DOWN', MRef, process, Pid, Why} ->
+                    {error, Why}
+            end
+    end.
+
+bounded(Method, Request, HTTPOptions, Options, Max) ->
+    Timeout = case proplists:get_value(timeout, HTTPOptions, infinity) of
+                  T when is_integer(T) -> T;
+                  _ -> 60000
+              end,
+    Deadline = erlang:monotonic_time(millisecond) + Timeout,
+    Opts = [{sync, false}, {stream, self}, {body_format, binary}, {max_body_size, Max} |
+            [O || {K, _} = O <- Options,
+                  not lists:member(K, [sync, stream, body_format, receiver, max_body_size])]],
+    case catch httpc:request(Method, Request, HTTPOptions, Opts) of
+        {ok, ReqID} -> collect(ReqID, Max, Deadline, undefined, [], 0);
+        {error, _} = Err -> Err;
+        Other -> {error, Other}
+    end.
+
+collect(ReqID, Max, Deadline, Headers, Acc, Size) ->
+    receive
+        {http, {ReqID, stream_start, Hs}} ->
+            case catch list_to_integer(proplists:get_value("content-length", Hs, "")) of
+                N when is_integer(N), N > Max ->
+                    httpc:cancel_request(ReqID),
+                    {error, too_large};
+                _ ->
+                    collect(ReqID, Max, Deadline, Hs, Acc, Size)
+            end;
+        {http, {ReqID, stream, Bin}} ->
+            case Size + byte_size(Bin) of
+                S when S > Max ->
+                    httpc:cancel_request(ReqID),
+                    {error, too_large};
+                S ->
+                    collect(ReqID, Max, Deadline, Headers, [Bin | Acc], S)
+            end;
+        {http, {ReqID, stream_end, Hs}} ->
+            {{"HTTP/1.1", 200, "OK"}, case Headers of undefined -> Hs; _ -> Headers end,
+             iolist_to_binary(lists:reverse(Acc))};
+        {http, {ReqID, {error, body_too_big}}} ->
+            {error, too_large};
+        {http, {ReqID, {error, {body_too_long, _}}}} ->
+            {error, too_large};
+        {http, {ReqID, {error, Reason}}} ->
+            {error, Reason};
+        {http, {ReqID, {StatusLine, Hs, Body}}} ->
+            {StatusLine, Hs, iolist_to_binary(Body)}
+    after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
+            httpc:cancel_request(ReqID),
+            {error, timeout}
+    end.

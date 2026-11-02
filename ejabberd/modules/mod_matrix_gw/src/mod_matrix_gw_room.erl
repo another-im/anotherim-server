@@ -38,6 +38,9 @@
          send_muc_invite/7,
          escape/1, unescape/1,
          route/1]).
+-ifdef(TEST).
+-export([process_missing_events/6, json_to_event/2, history_sender/2]).
+-endif.
 %% the fork's
 -export([process_edus/3, get_state/4, make_leave/3,
          get_known_room_version/1, restore_rooms/1]).
@@ -138,6 +141,10 @@
 %% the spec's size limits of a PDU (canonical JSON) and of its ids
 -define(MAX_PDU, 65536).
 -define(MAX_PDU_ID, 255).
+%% the fork (AUDIT2 S2): the spec's bounds of a PDU's prev_events and
+%% auth_events (a local event names at most so many prev events too)
+-define(MAX_PREV_EVENTS, 20).
+-define(MAX_AUTH_EVENTS, 10).
 -define(ROOM_MEMBER, <<"m.room.member">>).
 -define(ROOM_JOIN_RULES, <<"m.room.join_rules">>).
 -define(ROOM_POWER_LEVELS, <<"m.room.power_levels">>).
@@ -255,7 +262,7 @@ route(#presence{from = From, to = #jid{luser = <<C, _/binary>>} = To,
   when C == $!;
        C == $# ->
     Host = ejabberd_config:get_myname(),
-    case room_id_from_xmpp(Host, To#jid.luser) of
+    case room_id_from_xmpp(Host, To#jid.luser, From) of
         {ok, RoomID, Via} ->
             case From#jid.lserver of
                 Host ->
@@ -335,7 +342,7 @@ route(#message{from = From, to = #jid{luser = <<C, _/binary>>} = To,
         [] ->
             ok;
         Actions ->
-            case room_id_from_xmpp(Host, To#jid.luser) of
+            case room_id_from_xmpp(Host, To#jid.luser, From) of
                 {ok, RoomID, _Via} when From#jid.lserver == Host ->
                     case get_existing_room_pid(Host, RoomID) of
                         {ok, Pid} ->
@@ -436,7 +443,7 @@ route(#iq{sub_els = [#xmlel{attrs = [_ | _]}]} = IQ)
 route(#iq{to = #jid{luser = <<C, _/binary>>, lresource = <<>>} = To, meta = Meta} = IQ)
   when (C == $! orelse C == $#), not is_map_key(matrix_room_iq, Meta) ->
     Host = ejabberd_config:get_myname(),
-    case catch room_id_from_xmpp(Host, To#jid.luser) of
+    case catch room_id_from_xmpp(Host, To#jid.luser, IQ#iq.from) of
         {ok, RoomID, _} ->
             case get_existing_room_pid(Host, RoomID) of
                 {ok, Pid} -> gen_statem:cast(Pid, {room_iq, IQ});
@@ -795,22 +802,31 @@ handle_event({call, From}, {set_latest_events, LE}, _State, Data) ->
 handle_event({call, From}, {find_event, EventID}, _State, Data) ->
     Res = maps:find(EventID, Data#data.events),
     {keep_state, Data, [{reply, From, Res}]};
+%% the fork (AUDIT2 S2): what a caller hands over never ends the room
+%% (a crash of a direct chat's process left the chat dead until a restart)
 handle_event({call, From}, {partition_missed_events, EventIDs}, _State, Data) ->
-    Res = lists:partition(
-            fun(EventID) ->
-                    maps:is_key(EventID, Data#data.events)
-            end, EventIDs),
+    Res = try lists:partition(
+                fun(EventID) ->
+                        maps:is_key(EventID, Data#data.events)
+                end, EventIDs)
+          catch _:_ -> {[], []}
+          end,
     {keep_state, Data, [{reply, From, Res}]};
 handle_event({call, From}, {partition_events_with_statemap, EventIDs}, _State, Data) ->
-    Res = lists:partition(
-            fun(EventID) ->
-                    case maps:find(EventID, Data#data.events) of
-                        {ok, #event{state_map = undefined}} -> false;
-                        {ok, _} -> true;
-                        error -> false
-                    end
-            end, EventIDs),
+    Res = try lists:partition(
+                fun(EventID) ->
+                        case maps:find(EventID, Data#data.events) of
+                            {ok, #event{state_map = undefined}} -> false;
+                            {ok, _} -> true;
+                            error -> false
+                        end
+                end, EventIDs)
+          catch _:_ -> {[], []}
+          end,
     {keep_state, Data, [{reply, From, Res}]};
+%% the fork (AUDIT2 S1): whether a server is in the room (process_pdu/3)
+handle_event({call, From}, {is_server_joined, Server}, _State, Data) ->
+    {keep_state_and_data, [{reply, From, catch is_server_joined(Server, Data)}]};
 handle_event({call, From}, {auth_and_store_external_events, EventList}, _State, Data) ->
     try
         Data2 = do_auth_and_store_external_events(EventList, Data),
@@ -1706,7 +1722,7 @@ process_send_join_res2(MatrixServer, AuthChain, Event, State, Data) ->
     %% history, before the join is stored and its presence sent
     Data2b =
         case Data2#data.kind of
-            #multi{} -> backfill_history(MatrixServer, Event, Data2);
+            #multi{} -> backfill_history(MatrixServer, Event2, Data2);
             _ -> Data2
         end,
     Data3 =
@@ -1754,6 +1770,21 @@ do_auth_and_store_external_events(EventList, Data) ->
           fun(E, Acc) ->
                   Ev = maps:get(E, Events),
                   case check_event_auth(Ev, Acc) of
+                      true when is_map(Ev#event.state_map) ->
+                          %% the fork (AUDIT2 S3): an event with the state
+                          %% at it (a missing prev event and its /state)
+                          %% becomes part of the room's graph as one /send
+                          %% brings: allowed by that state, soft-failed
+                          %% against the current one
+                          case auth_before(Ev, Ev#event.state_map, Acc) of
+                              true ->
+                                  case soft_failed(Ev, Acc) of
+                                      true -> Acc#data{events = (Acc#data.events)#{E => Ev}};
+                                      false -> store_event(Ev, Acc)
+                                  end;
+                              false ->
+                                  error({event_auth_error, E})
+                          end;
                       true ->
                           store_event(Ev, Acc);
                       false ->
@@ -2401,7 +2432,7 @@ get_int(S) when is_binary(S) -> binary_to_integer(S).
 fill_event(JSON, Data) ->
     Host = Data#data.host,
     MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
-    PrevEvents = sets:to_list(Data#data.latest_events),
+    PrevEvents = lists:sublist(sets:to_list(Data#data.latest_events), ?MAX_PREV_EVENTS),
     Depth =
         lists:max(
           [0 | lists:map(
@@ -2617,58 +2648,100 @@ resolve_auth_store_event(Pid, Event) ->
 resolve_auth_store_new_event(Pid, Event) ->
     gen_statem:call(Pid, {resolve_auth_store_event, Event, true}).
 
-process_pdu(Host, Origin, PDU) ->
-    %% TODO: error handling
-    #{<<"room_id">> := RoomID} = PDU,
+process_pdu(Host, Origin, #{<<"room_id">> := RoomID} = PDU) when is_binary(RoomID) ->
     case get_existing_room_pid(Host, RoomID) of
         {ok, Pid} ->
             RoomVersion = get_room_version(Pid),
-            %% the fork (AUDIT-A A3): the content hash checked too (the
-            %% spec's checks on receipt of a PDU, step 3): content that does
-            %% not match it is replaced by the redacted event's
-            case check_event_sig_and_hash(Host, json_to_event(PDU, RoomVersion)) of
-                {ok, Event} ->
-                    ?DEBUG("process pdu: ~p~n", [PDU]),
-                    {SeenEvents, MissedEvents} =
-                         partition_missed_events(Pid, Event#event.prev_events),
-                    ?DEBUG("seen/missed: ~p~n", [{SeenEvents, MissedEvents}]),
-                    case MissedEvents of
-                        [] ->
-                            ok;
-                        _ ->
-                            LatestEvents = get_latest_events(Pid),
-                            EarliestEvents =
-                                lists:foldl(
-                                  fun(E, Acc) ->
-                                          Acc#{E => []}
-                                  end, LatestEvents, SeenEvents),
-                            ?DEBUG("earliest ~p~n", [EarliestEvents]),
-                            MissingEventsQuery =
-                                #{<<"earliest_events">> => maps:keys(EarliestEvents),
-                                  <<"latest_events">> => [Event#event.id],
-                                  <<"limit">> => 10},
-                            MissingEventsRes =
-                                mod_matrix_gw:send_request(
-                                  Host, post, Origin,
-                                  [<<"_matrix">>, <<"federation">>, <<"v1">>,
-                                   <<"get_missing_events">>, RoomID],
-                                  [],
-                                  MissingEventsQuery,
-                                  [{timeout, 60000}],
-                                  [{sync, true},
-                                   {body_format, binary}]),
-                            ?DEBUG("missing res ~p~n", [MissingEventsRes]),
-                            process_missing_events_res(Host, Origin, Pid, RoomID, RoomVersion,
-                                                       MissingEventsRes),
-                            ok
-                    end,
-                    resolve_auth_store_new_event(Pid, Event),
-                    {ok, Event#event.id};
-                {error, _} ->
-                    {error, <<"Signature check failed">>}
+            %% the fork (AUDIT2 S2): a PDU of the wrong shape is refused
+            %% here, never handed to the room's process
+            try json_to_event(PDU, RoomVersion) of
+                Event0 ->
+                    %% the fork (AUDIT2 S1): the sender's server is the
+                    %% origin's or one in the room before any key of it is
+                    %% fetched
+                    case sender_allowed(Origin, Pid, Event0) of
+                        true ->
+                            process_pdu(Host, Origin, Pid, RoomID, RoomVersion, Event0);
+                        false ->
+                            ?INFO_MSG("a PDU from ~s of a sender of a server not in ~s, ~s: refused",
+                                      [Origin, RoomID, Event0#event.sender]),
+                            {error, <<"sender not of the origin nor of a server in the room">>}
+                    end
+            catch
+                throw:Why ->
+                    ?DEBUG("malformed PDU from ~s: ~p", [Origin, Why]),
+                    {error, <<"malformed PDU">>}
             end;
         {error, not_found} ->
             {error, <<"Room doesn't exist">>}
+    end;
+process_pdu(_Host, _Origin, _PDU) ->
+    {error, <<"malformed PDU">>}.
+
+process_pdu(Host, Origin, Pid, RoomID, RoomVersion, Event0) ->
+    %% the fork (AUDIT-A A3): the content hash checked too (the
+    %% spec's checks on receipt of a PDU, step 3): content that does
+    %% not match it is replaced by the redacted event's
+    case check_event_sig_and_hash(Host, Event0) of
+        {ok, Event} ->
+            ?DEBUG("process pdu: ~p~n", [Event#event.id]),
+            {SeenEvents, MissedEvents} =
+                 partition_missed_events(Pid, Event#event.prev_events),
+            ?DEBUG("seen/missed: ~p~n", [{SeenEvents, MissedEvents}]),
+            case MissedEvents of
+                [] ->
+                    ok;
+                _ ->
+                    LatestEvents = get_latest_events(Pid),
+                    EarliestEvents =
+                        lists:foldl(
+                          fun(E, Acc) ->
+                                  Acc#{E => []}
+                          end, LatestEvents, SeenEvents),
+                    ?DEBUG("earliest ~p~n", [EarliestEvents]),
+                    MissingEventsQuery =
+                        #{<<"earliest_events">> => maps:keys(EarliestEvents),
+                          <<"latest_events">> => [Event#event.id],
+                          <<"limit">> => 10},
+                    MissingEventsRes =
+                        mod_matrix_gw:send_request(
+                          Host, post, Origin,
+                          [<<"_matrix">>, <<"federation">>, <<"v1">>,
+                           <<"get_missing_events">>, RoomID],
+                          [],
+                          MissingEventsQuery,
+                          [{timeout, 60000}],
+                          [{sync, true},
+                           {body_format, binary}]),
+                    ?DEBUG("missing res ~p~n", [MissingEventsRes]),
+                    process_missing_events_res(Host, Origin, Pid, RoomID, RoomVersion,
+                                               MissingEventsRes),
+                    ok
+            end,
+            resolve_auth_store_new_event(Pid, Event),
+            {ok, Event#event.id};
+        {error, _} ->
+            {error, <<"Signature check failed">>}
+    end.
+
+%% The fork (AUDIT2 S1): whether a PDU Origin sent may be checked at all:
+%% its sender is of the origin, or of a server joined to the room, or it is
+%% the sender's own join or knock (a server new to the room, its join relayed
+%% by the server it joined through). Anything else would make the gateway
+%% fetch the keys of whatever server the PDU names.
+sender_allowed(Origin, Pid, #event{sender = Sender, type = Type, state_key = StateKey, json = JSON}) ->
+    case catch mod_matrix_gw:get_id_domain_exn(Sender) of
+        Origin ->
+            true;
+        Server when is_binary(Server) ->
+            case {Type, StateKey, maps:get(<<"content">>, JSON, #{})} of
+                {?ROOM_MEMBER, Sender, #{<<"membership">> := M}} when M == <<"join">>; M == <<"knock">> ->
+                    true;
+                _ ->
+                    (catch gen_statem:call(Pid, {is_server_joined, Server})) == true
+            end;
+        _ ->
+            false
     end.
 
 process_missing_events_res(Host, Origin, Pid, RoomID, RoomVersion,
@@ -2686,10 +2759,29 @@ process_missing_events_res(Host, Origin, Pid, RoomID, RoomVersion,
 process_missing_events_res(_Host, _Origin, _Pid, _RoomID, _RoomVersion, _) ->
     ok.
 
+%% The fork (AUDIT2 S2, S8): each returned event on its own: one of the
+%% wrong shape, of another room (S8: it would become an extremity no other
+%% server can fetch) or failing its signature is skipped, not the rest; the
+%% ones kept are authorised in the room's process as /send's are (S3,
+%% do_resolve_auth_store_event/3).
 process_missing_events(Host, Origin, Pid, RoomID, RoomVersion, JSONEvents) ->
-    Events = lists:map(fun(J) -> json_to_event(J, RoomVersion) end, JSONEvents),
+    Events = lists:flatmap(
+               fun(J) ->
+                       try json_to_event(J, RoomVersion) of
+                           #event{room_id = RoomID} = E ->
+                               [E];
+                           #event{id = EID, room_id = Other} ->
+                               ?INFO_MSG("a missing event ~s from ~s names the room ~p, not ~s: dropped",
+                                         [EID, Origin, Other, RoomID]),
+                               []
+                       catch
+                           throw:Why ->
+                               ?DEBUG("a malformed missing event from ~s: ~p", [Origin, Why]),
+                               []
+                       end
+               end, lists:sublist(JSONEvents, 20)),
     SortedEvents = lists:keysort(#event.depth, Events),
-    ?DEBUG("sevents ~p~n", [SortedEvents]),
+    ?DEBUG("sevents ~p~n", [[E#event.id || E <- SortedEvents]]),
     lists:foreach(
       fun(Event) ->
               case check_event_sig_and_hash(Host, Event) of
@@ -2705,15 +2797,22 @@ process_missing_events(Host, Origin, Pid, RoomID, RoomVersion, JSONEvents) ->
                           end,
                       case ShouldProcess of
                           true ->
-                              fetch_prev_statemaps(Host, Origin, Pid,
-                                                   RoomID, RoomVersion, Event),
-                              resolve_auth_store_event(Pid, Event),
+                              try
+                                  fetch_prev_statemaps(Host, Origin, Pid,
+                                                       RoomID, RoomVersion, Event),
+                                  resolve_auth_store_event(Pid, Event)
+                              catch
+                                  Class:Reason ->
+                                      ?INFO_MSG("a missing event ~s from ~s not taken: ~p",
+                                                [Event#event.id, Origin, {Class, Reason}])
+                              end,
                               ok;
                           false ->
                               ok
                       end;
                   {error, Reason} ->
-                      error(Reason)
+                      ?INFO_MSG("a missing event ~s from ~s not taken: ~p",
+                                [Event#event.id, Origin, Reason])
               end
       end, SortedEvents),
     ok.
@@ -2873,13 +2972,16 @@ do_resolve_auth_store_event(Event, SoftFailCheck, Data) ->
                 StateMap#{{Event#event.type, Event#event.state_key} => Event#event.id}
         end,
     Event2 = Event#event{state_map = StateMap2},
-    case check_event_auth(Event2, Data) of
+    case check_event_auth(Event2, Data) andalso auth_before(Event2, StateMap, Data) of
         true ->
             %% the fork: soft failure (server-server API, "Soft failure"):
             %% an event that passes against its own auth events and state but
             %% not against the room's current state is kept in the graph but
-            %% neither shown nor made a forward extremity
-            case SoftFailCheck andalso soft_failed(Event2, Data) of
+            %% neither shown nor made a forward extremity; (AUDIT2 S3)
+            %% whatever path brought a remote event (soft_failed/2 passes
+            %% the gateway's own)
+            _ = SoftFailCheck,
+            case soft_failed(Event2, Data) of
                 true ->
                     ?INFO_MSG("soft-failed event ~s in ~s from ~s",
                               [Event2#event.id, Data#data.room_id, Event2#event.sender]),
@@ -2890,6 +2992,48 @@ do_resolve_auth_store_event(Event, SoftFailCheck, Data) ->
         false ->
             error({event_auth_error, Event2#event.id})
     end.
+
+%% The fork (AUDIT2 S3): the spec's checks on receipt, step 5: a remote
+%% event passes the auth rules against the state before it (StateMap, the
+%% resolved state of its prev events, type and state key to event id), not
+%% only against the auth events its sender chose. The gateway's own events
+%% are its own room's doing.
+auth_before(#event{type = ?ROOM_CREATE}, _StateMap, _Data) ->
+    true;
+auth_before(#event{sender = Sender} = Event, StateMap, Data) ->
+    Local = mod_matrix_gw_opt:matrix_domain(Data#data.host),
+    case catch mod_matrix_gw:get_id_domain_exn(Sender) of
+        Local ->
+            true;
+        _ ->
+            case catch check_event_auth(Event, auth_state(Event, StateMap, Data), Data) of
+                true ->
+                    true;
+                _ ->
+                    ?INFO_MSG("event ~s in ~s from ~s refused: not allowed by the state before it",
+                              [Event#event.id, Data#data.room_id, Sender]),
+                    false
+            end
+    end.
+
+%% The events of State (type and state key to event id) the auth rules
+%% read for Event: its auth keys and the create event.
+auth_state(#event{json = JSON}, State, Data) ->
+    lists:foldl(
+      fun(Key, Acc) ->
+              case maps:find(Key, State) of
+                  {ok, #event{} = E} ->
+                      Acc#{Key => E};
+                  {ok, EID} ->
+                      case maps:find(EID, Data#data.events) of
+                          {ok, E} -> Acc#{Key => E};
+                          error -> Acc
+                      end;
+                  error ->
+                      Acc
+              end
+      end, #{},
+      [{?ROOM_CREATE, <<"">>} | compute_event_auth_keys(JSON, Data#data.room_version)]).
 
 resolve_state_maps([], _Data) ->
     #{};
@@ -3500,6 +3644,10 @@ supported_versions() ->
     [<<"4">>, <<"5">>, <<"6">>, <<"7">>, <<"8">>, <<"9">>,
      <<"10">>, <<"11">>, <<"org.matrix.hydra.11">>, <<"12">>].
 
+%% The fork (AUDIT2 S2): a PDU's fields of the types the spec gives them
+%% (the ids lists of binaries, at most ?MAX_PREV_EVENTS and
+%% ?MAX_AUTH_EVENTS, content an object, state_key a string when there is
+%% one), thrown out otherwise before any room process reads them.
 json_to_event(#{<<"type">> := Type,
                 <<"depth">> := Depth,
                 <<"auth_events">> := AuthEvents0,
@@ -3507,8 +3655,14 @@ json_to_event(#{<<"type">> := Type,
                 <<"prev_events">> := PrevEvents,
                 <<"origin_server_ts">> := OriginServerTS} = JSON, RoomVersion)
   when is_binary(Type),
-       is_integer(Depth),
-       is_list(AuthEvents0) ->
+       is_integer(Depth), Depth >= 0,
+       is_list(AuthEvents0), length(AuthEvents0) =< ?MAX_AUTH_EVENTS,
+       is_list(PrevEvents), length(PrevEvents) =< ?MAX_PREV_EVENTS,
+       is_binary(Sender),
+       is_integer(OriginServerTS) ->
+    lists:all(fun is_binary/1, AuthEvents0 ++ PrevEvents) orelse throw(bad_event_ids),
+    is_map(maps:get(<<"content">>, JSON, none)) orelse throw(bad_content),
+    is_binary(maps:get(<<"state_key">>, JSON, <<>>)) orelse throw(bad_state_key),
     EventID = mod_matrix_gw:get_event_id(JSON, RoomVersion),
     {RoomID, AuthEvents} =
         case RoomVersion#room_version.hydra of
@@ -3532,7 +3686,10 @@ json_to_event(#{<<"type">> := Type,
                         {RID, [CreateEvent | AuthEvents0]}
                 end;
             false ->
-                {maps:get(<<"room_id">>, JSON), AuthEvents0}
+                case maps:get(<<"room_id">>, JSON, undefined) of
+                    RID when is_binary(RID) -> {RID, AuthEvents0};
+                    _ -> throw(missed_room_id)
+                end
         end,
     StateKey = maps:get(<<"state_key">>, JSON, undefined),
     case RoomVersion#room_version.strict_canonicaljson of
@@ -3556,7 +3713,9 @@ json_to_event(#{<<"type">> := Type,
            sender = Sender,
            prev_events = PrevEvents,
            origin_server_ts = OriginServerTS,
-           json = JSON}.
+           json = JSON};
+json_to_event(_JSON, _RoomVersion) ->
+    throw(malformed_event).
 
 check_event_content_hash(Event) ->
     JSON = Event#event.json,
@@ -4209,33 +4368,31 @@ send_muc_invite(Host, Origin, RoomID, Sender, UserID, Event, IRS) ->
         {#jid{} = SenderJID, #jid{lserver = Host} = UserJID} ->
             process_pdu(Host, Origin, Event),
             ServiceHost = mod_matrix_gw_opt:host(Host),
-            Alias =
+            %% the fork (AUDIT2 S9): the room invited to is the signed
+            %% event's (its id, reached through the origin); the alias and
+            %% name of invite_room_state, which the inviting server alone
+            %% asserts, are only shown, as the invite's reason
+            Shown =
                 lists:foldl(
-                  fun(#{<<"type">> := <<"m.room.canonical_alias">>,
-                        <<"content">> := #{<<"alias">> := A}}, _)
-                        when is_binary(A) -> A;
+                  fun(#{<<"type">> := T, <<"content">> := C}, Acc) when is_map(C) ->
+                          case {T, C} of
+                              {<<"m.room.canonical_alias">>, #{<<"alias">> := A}} when is_binary(A) ->
+                                  Acc#{alias => A};
+                              {<<"m.room.name">>, #{<<"name">> := N}} when is_binary(N) ->
+                                  Acc#{name => N};
+                              _ ->
+                                  Acc
+                          end;
                      (_, Acc) -> Acc
-                  end, none, IRS),
-            {ok, EscRoomID} =
-                case Alias of
-                    <<$#, Parts/binary>> ->
-                        case binary:split(Parts, <<":">>) of
-                            [R, S] ->
-                                User = <<$#, R/binary, $%, S/binary>>,
-                                case jid:nodeprep(User) of
-                                    error ->
-                                        room_id_to_xmpp(RoomID, Origin);
-                                    _ ->
-                                        {ok, User}
-                                end;
-                            _ ->
-                                room_id_to_xmpp(RoomID, Origin)
-                        end;
-                    _ ->
-                        room_id_to_xmpp(RoomID, Origin)
-                end,
+                  end, #{}, if is_list(IRS) -> IRS; true -> [] end),
+            Reason = case [V || V <- [maps:get(name, Shown, none), maps:get(alias, Shown, none)],
+                                is_binary(V), byte_size(V) =< 255] of
+                         [] -> <<>>;
+                         Vs -> str:join(Vs, <<" ">>)
+                     end,
+            {ok, EscRoomID} = room_id_to_xmpp(RoomID, Origin),
             RoomJID = jid:make(EscRoomID, ServiceHost),
-            Invite = #muc_invite{to = undefined, from = SenderJID},
+            Invite = #muc_invite{to = undefined, from = SenderJID, reason = Reason},
             XUser = #muc_user{invites = [Invite]},
             Msg = #message{
                      from = RoomJID,
@@ -4314,6 +4471,29 @@ raw_room_id(Raws, Default, Known) ->
                 [] -> Default
             end
     end.
+
+%% The fork (AUDIT2 S1): for a JID of another server, a remote alias is
+%% looked up in the cache only: a stanza from anyone (s2s) to
+%% #x%<name>@G made the gateway connect to whatever <name> was.
+room_id_from_xmpp(Host, RID, #jid{lserver = Host}) ->
+    room_id_from_xmpp(Host, RID);
+room_id_from_xmpp(Host, <<$#, Parts/binary>> = RID, _From) ->
+    case binary:split(Parts, <<"%">>) of
+        [R, S] ->
+            case mod_matrix_gw_opt:matrix_domain(Host) of
+                S ->
+                    room_id_from_xmpp(Host, RID);
+                _ ->
+                    case ets_cache:lookup(?MATRIX_ROOM_ALIAS_CACHE, <<$#, R/binary, $:, S/binary>>) of
+                        {ok, <<$!, _/binary>> = RoomID} -> {ok, RoomID, S};
+                        _ -> error
+                    end
+            end;
+        _ ->
+            error
+    end;
+room_id_from_xmpp(Host, RID, _From) ->
+    room_id_from_xmpp(Host, RID).
 
 room_id_from_xmpp(Host, RID) ->
     case RID of
@@ -4684,8 +4864,13 @@ add_backlog(_, Data) ->
 %% put into the room's graph. The fork (rooms): pages of up to MAX_BACKLOG
 %% events (state events among them) back from the oldest of the last page,
 %% until MAX_BACKLOG messages or BACKFILL_PAGES pages.
-backfill_history(MatrixServer, #event{prev_events = Prev}, Data) ->
-    backfill_history(MatrixServer, Prev, ?BACKFILL_PAGES, #{}, Data).
+backfill_history(MatrixServer, #event{prev_events = Prev, state_map = SM}, Data) ->
+    %% the fork (AUDIT2 S3): the join's state (not stored yet), which the
+    %% history's senders are checked against (history_sender/2)
+    put(matrix_history_state, SM),
+    try backfill_history(MatrixServer, Prev, ?BACKFILL_PAGES, #{}, Data)
+    after erase(matrix_history_state)
+    end.
 
 backfill_history(_MatrixServer, [], _Pages, _Seen, Data) ->
     Data;
@@ -4714,6 +4899,10 @@ backfill_history(MatrixServer, From, Pages, Seen, Data) ->
                                       RoomID = D#data.room_id,
                                       RoomID = E#event.room_id,
                                       {ok, E2} = check_event_sig_and_hash(D#data.host, E),
+                                      %% the fork (AUDIT2 S3): shown only
+                                      %% from a sender the room knows and
+                                      %% has not banned
+                                      true = history_sender(E2, D),
                                       {add_backlog(E2, D), [E2 | Es]}
                                   catch _:_ ->
                                           {D, Es}
@@ -4737,6 +4926,31 @@ backfill_history(MatrixServer, From, Pages, Seen, Data) ->
         _ ->
             ?DEBUG("no backfill of ~s from ~s: ~p", [Data#data.room_id, MatrixServer, Res]),
             Data
+    end.
+
+%% The fork (AUDIT2 S3): whether a backfilled event may be shown as the
+%% history: its sender has a membership in the state the join brought
+%% (while the join backfills; else the room's current state) and it is not
+%% a ban. The state before an
+%% event of the history is not known here (its prev events are not in the
+%% graph); the current state at least keeps out a sender who was never in
+%% the room or was banned from it, while a member who left keeps the words
+%% said before.
+history_sender(#event{sender = Sender}, Data) ->
+    try case get(matrix_history_state) of
+            SM when is_map(SM) -> SM;
+            _ -> current_state_map(Data)
+        end of
+        #{{?ROOM_MEMBER, Sender} := EID} ->
+            case maps:find(EID, Data#data.events) of
+                {ok, #event{json = #{<<"content">> := #{<<"membership">> := <<"ban">>}}}} -> false;
+                {ok, _} -> true;
+                error -> false
+            end;
+        _ ->
+            false
+    catch _:_ ->
+            false
     end.
 
 %% <history/> of a MUC join (the fork, rooms: maxstanzas up to
@@ -6060,7 +6274,7 @@ maybe_send_invite(_, _) ->
 %% in it; else the stanza's error.
 with_room(#jid{luser = LUser}, Pkt, Fun) ->
     Host = ejabberd_config:get_myname(),
-    case catch room_id_from_xmpp(Host, LUser) of
+    case catch room_id_from_xmpp(Host, LUser, xmpp:get_from(Pkt)) of
         {ok, RoomID, _} ->
             case get_existing_room_pid(Host, RoomID) of
                 {ok, Pid} -> Fun(Pid);

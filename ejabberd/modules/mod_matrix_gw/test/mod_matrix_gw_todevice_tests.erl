@@ -13,7 +13,7 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
--export([devices_of/2, resource_of/3, otk_count/3, queue_edu/3]).
+-export([devices_of/2, resource_of/3, otk_count/3, queue_edu/3, room_share/2]).
 
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
@@ -42,6 +42,10 @@ resource_of(Host, User, Dev) ->
 
 otk_count(_Host, _User, _Dev) ->
     7.
+
+%% who shares a room with MXID: ann, unless the {?MODULE, shares} map says
+room_share(_Host, MXID) ->
+    maps:get(MXID, persistent_term:get({?MODULE, shares}, #{}), [<<"ann">>]).
 
 queue_edu(_Host, Server, EDU) ->
     persistent_term:get({?MODULE, pid}) ! {edu, Server, EDU},
@@ -129,6 +133,8 @@ ejabberd_test_() ->
                                {"<to-device/>: one EDU per server, our devices' rows", fun to_device_iq/0},
                                {"<to-device/>: too large, malformed, the txn deduplicated", fun to_device_refused/0},
                                {"m.direct_to_device from Matrix, * expanded", fun inbound/0},
+                               {"S6: inbound rows only for who shares a room, or wrote first", fun s6_share/0},
+                               {"S6: inbound rows and bytes within the origin's and the gateway's", fun s6_budget/0},
                                {"queue/4 to all devices", fun queue_all/0},
                                {"todevice_max and its warning", fun bound/0},
                                {"a restarted courier keeps the rows and serves", fun restart/0},
@@ -194,9 +200,9 @@ resume(Res) ->
     end.
 
 options() ->
-    ?assertEqual(unlimited, mod_matrix_gw_opt:todevice_max(?HOST)),
+    ?assertEqual(10000, mod_matrix_gw_opt:todevice_max(?HOST)),
     ?assertEqual(5, mod_matrix_gw_opt:todevice_max(#{todevice_max => 5})),
-    ?assertEqual(unlimited, proplists:get_value(todevice_max, mod_matrix_gw:mod_options(?HOST))),
+    ?assertEqual(10000, proplists:get_value(todevice_max, mod_matrix_gw:mod_options(?HOST))),
     ?assertEqual(3, (mod_matrix_gw:mod_opt_type(todevice_max))(3)),
     ?assertEqual(unlimited, (mod_matrix_gw:mod_opt_type(todevice_max))(unlimited)).
 
@@ -709,3 +715,87 @@ a15_drop() ->
     ?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(4)),
     ?assertEqual([Last + 1], seqs(<<"DEV1">>)),
     mnesia:clear_table(matrix_todevice).
+
+%% AUDIT2 S6: a to-device message from a Matrix user is a row only for a
+%% local user who shares a room or a direct chat with the sender, or one of
+%% whose devices wrote to the sender first.
+s6_share() ->
+    session(<<"r1">>),
+    set_devices(#{?ANN => [{<<"DEV1">>, <<"r1">>}, {<<"DEV2">>, <<"r2">>}]}),
+    persistent_term:put({?MODULE, shares}, #{<<"@zed:far.example">> => []}),
+    EDU = fun(ID) ->
+                  #{<<"edu_type">> => <<"m.direct_to_device">>,
+                    <<"content">> => #{<<"sender">> => <<"@zed:far.example">>, <<"type">> => <<"m.key.verification.request">>,
+                                       <<"message_id">> => ID,
+                                       <<"messages">> => #{<<"@ann:example.com">> => #{<<"*">> => #{<<"a">> => 1}}}}}
+          end,
+    try
+        ok = ?M:inbound_edu(?HOST, <<"far.example">>, EDU(<<"s6-1">>)),
+        ?assertEqual([], seqs(<<"DEV1">>)),
+        ?assertEqual([], seqs(<<"DEV2">>)),
+        %% ann's DEV1 writes to zed first: zed may answer
+        El = to_device_el(<<"m.key.verification.request">>, <<"s6-txn">>,
+                          [{<<"@zed:far.example">>, [{<<"Z1">>, <<"{\"x\":1}">>}]}]),
+        ?assertMatch(#iq{type = result}, send_to_device(El)),
+        _ = edus(),
+        ok = ?M:inbound_edu(?HOST, <<"far.example">>, EDU(<<"s6-2">>)),
+        ?assertEqual(1, length(seqs(<<"DEV1">>))),
+        ?assertEqual(1, length(seqs(<<"DEV2">>)))
+    after
+        persistent_term:erase({?MODULE, shares}),
+        ets:delete(?M:mem(?HOST), {peer, <<"ann">>, <<"@zed:far.example">>}),
+        mnesia:clear_table(matrix_todevice)
+    end.
+
+%% AUDIT2 S6/S7: rows (a `*` a row per device) and bytes a minute per
+%% origin and in all; a row over 64 KiB dropped.
+s6_budget() ->
+    set_devices(#{?ANN => [{<<"DEV1">>, <<"r1">>}, {<<"DEV2">>, <<"r2">>}]}),
+    EDU = fun(ID, Content) ->
+                  #{<<"edu_type">> => <<"m.direct_to_device">>,
+                    <<"content">> => #{<<"sender">> => <<"@bob:rows.example">>, <<"type">> => <<"m.dummy">>,
+                                       <<"message_id">> => ID,
+                                       <<"messages">> => #{<<"@ann:example.com">> => #{<<"*">> => Content}}}}
+          end,
+    Limit = fun(Name, V) -> persistent_term:put({mod_matrix_gw_s2s, limit, Name}, V) end,
+    Rate = fun(K) -> ets:delete(matrix_gw_rate, K) end,
+    [Rate(K) || K <- [{todevice_rows, <<"rows.example">>}, {todevice_bytes, <<"rows.example">>},
+                      todevice_rows_all, todevice_bytes_all]],
+    try
+        %% three rows a minute: the first EDU (two rows) in, the second
+        %% (two more) dropped whole
+        Limit(todevice_rows, 3),
+        ok = ?M:inbound_edu(?HOST, <<"rows.example">>, EDU(<<"b1">>, #{})),
+        ok = ?M:inbound_edu(?HOST, <<"rows.example">>, EDU(<<"b2">>, #{})),
+        ?assertEqual(1, length(seqs(<<"DEV1">>))),
+        ?assertEqual(1, length(seqs(<<"DEV2">>))),
+        persistent_term:erase({mod_matrix_gw_s2s, limit, todevice_rows}),
+        %% bytes: 2 x 30 bytes within 100, then over
+        Limit(todevice_bytes, 100),
+        Pad = #{<<"p">> => binary:copy(<<"x">>, 22)},
+        ok = ?M:inbound_edu(?HOST, <<"rows.example">>, EDU(<<"b3">>, Pad)),
+        ok = ?M:inbound_edu(?HOST, <<"rows.example">>, EDU(<<"b4">>, Pad)),
+        ?assertEqual(2, length(seqs(<<"DEV1">>))),
+        persistent_term:erase({mod_matrix_gw_s2s, limit, todevice_bytes}),
+        %% the gateway's rows, whatever the origin
+        Limit(todevice_rows_all, 1),
+        Rate(todevice_rows_all),
+        ok = ?M:inbound_edu(?HOST, <<"rows.example">>, EDU(<<"b5">>, #{})),
+        ?assertEqual(2, length(seqs(<<"DEV1">>))),
+        persistent_term:erase({mod_matrix_gw_s2s, limit, todevice_rows_all}),
+        Rate(todevice_rows_all),
+        %% a row over 64 KiB: dropped, the others kept
+        Big = #{<<"p">> => binary:copy(<<"x">>, 70000)},
+        ok = ?M:inbound_edu(?HOST, <<"rows.example">>,
+                            #{<<"edu_type">> => <<"m.direct_to_device">>,
+                              <<"content">> => #{<<"sender">> => <<"@bob:rows.example">>, <<"type">> => <<"m.dummy">>,
+                                                 <<"message_id">> => <<"b6">>,
+                                                 <<"messages">> => #{<<"@ann:example.com">> =>
+                                                                         #{<<"DEV1">> => Big, <<"DEV2">> => #{}}}}}),
+        ?assertEqual(2, length(seqs(<<"DEV1">>))),
+        ?assertEqual(3, length(seqs(<<"DEV2">>)))
+    after
+        [persistent_term:erase({mod_matrix_gw_s2s, limit, N})
+         || N <- [todevice_rows, todevice_bytes, todevice_rows_all]],
+        mnesia:clear_table(matrix_todevice)
+    end.

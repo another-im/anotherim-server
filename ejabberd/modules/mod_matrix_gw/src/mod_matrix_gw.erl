@@ -51,6 +51,10 @@
 	 process_disco_items/1,
          route/1]).
 
+-ifdef(TEST).
+-export([e2e_edu_allowed/2, claims_allowed/2]).
+-endif.
+
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 -include("ejabberd_http.hrl").
@@ -63,6 +67,15 @@
 %% of the end-to-end kinds (device lists, to-device) a second
 -define(INVITES_PER_MINUTE, 30).
 -define(E2E_EDUS_PER_SECOND, 100).
+%% the fork (AUDIT2 S7): beside the per-origin windows, whatever the
+%% origins (one operator is a new origin a minute under each name it
+%% delegates): invites a minute per local user and in all, end-to-end EDUs
+%% a second in all, claims of one local device's keys a minute and in all
+-define(INVITES_PER_USER, 30).
+-define(INVITES_ALL, 300).
+-define(E2E_EDUS_ALL, 1000).
+-define(CLAIMS_PER_DEVICE, 100).
+-define(CLAIMS_ALL, 1000).
 
 %% The fork's version, as federation/v1/version gives it: the build stamps
 %% the fork's last commit (build-modules.sh, MATRIX_GW_STAMP).
@@ -169,9 +182,21 @@ process([<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"claim">>],
         #request{method = 'POST'} = Request) ->
     case preprocess_federation_request(Request) of
         {ok, #{<<"one_time_keys">> := _} = JSON, Origin} ->
-            %% the fork (AUDIT-A A6): within the origin's claims a minute
-            {Code, Res} = mod_matrix_gw_e2e:keys_claim(ejabberd_config:get_myname(), Origin, JSON),
-            http_json(Code, Res);
+            %% the fork (AUDIT-A A6): within the origin's claims a minute;
+            %% (AUDIT2 S7) and within each local device's and the
+            %% gateway's, whatever the origins
+            Host = ejabberd_config:get_myname(),
+            case claims_allowed(Host, JSON) of
+                true ->
+                    {Code, Res} = mod_matrix_gw_e2e:keys_claim(Host, Origin, JSON),
+                    http_json(Code, Res);
+                false ->
+                    ?INFO_MSG("Matrix gateway: claims from ~s over the gateway's or a device's "
+                              "claims a minute: refused", [Origin]),
+                    http_json(429, #{<<"errcode">> => <<"M_LIMIT_EXCEEDED">>,
+                                     <<"error">> => <<"too many one-time key claims">>,
+                                     <<"retry_after_ms">> => 60000})
+            end;
         {ok, _JSON, _Origin} ->
             mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"one_time_keys missing">>);
         {result, HTTPResult} ->
@@ -605,9 +630,17 @@ invite_check(Host, Origin, RoomID, #{<<"sender">> := Sender, <<"state_key">> := 
                 Origin ->
                     case local_user(Host, UserID) of
                         {ok, LUser} ->
+                            %% (AUDIT2 S7) the origin's, the invited
+                            %% user's and the gateway's invites a minute
                             case mod_matrix_gw_s2s:rate({invite, Origin},
                                                         mod_matrix_gw_s2s:limit(invites, ?INVITES_PER_MINUTE),
-                                                        60000, 1) of
+                                                        60000, 1)
+                                andalso mod_matrix_gw_s2s:rate({invite_user, LUser},
+                                                               mod_matrix_gw_s2s:limit(invites_user, ?INVITES_PER_USER),
+                                                               60000, 1)
+                                andalso mod_matrix_gw_s2s:rate(invites_all,
+                                                               mod_matrix_gw_s2s:limit(invites_all, ?INVITES_ALL),
+                                                               60000, 1) of
                                 true ->
                                     case Content of
                                         #{<<"is_direct">> := true} ->
@@ -627,6 +660,22 @@ invite_check(Host, Origin, RoomID, #{<<"sender">> := Sender, <<"state_key">> := 
         _ ->
             {error, 400, <<"M_BAD_JSON">>, <<"not an invite">>}
     end.
+
+%% The fork (AUDIT2 S7): the claims of a /user/keys/claim within each of
+%% our devices' claims a minute and the gateway's.
+claims_allowed(Host, #{<<"one_time_keys">> := #{} = Asked}) ->
+    Domain = mod_matrix_gw_opt:matrix_domain(Host),
+    Devices = [{MXID, D} || MXID := #{} = Devs <- Asked,
+                            (catch get_id_domain_exn(MXID)) == Domain,
+                            D := _ <- Devs],
+    PerDevice = mod_matrix_gw_s2s:limit(claims_device, ?CLAIMS_PER_DEVICE),
+    Devices == []
+        orelse (mod_matrix_gw_s2s:rate(claims_all, mod_matrix_gw_s2s:limit(claims_all, ?CLAIMS_ALL),
+                                       60000, length(Devices))
+                andalso lists:all(fun(K) -> mod_matrix_gw_s2s:rate({claims_device, K}, PerDevice, 60000, 1) end,
+                                  Devices));
+claims_allowed(_Host, _JSON) ->
+    true.
 
 direct_invite_check(Host, LUser, Sender, RoomID) ->
     case mnesia:dirty_read(matrix_room, RoomID) of
@@ -1150,14 +1199,25 @@ send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
                 {URL, Headers, "application/json;charset=UTF-8", Content}
         end,
     ?DEBUG("httpc request ~p", [{Method, Request, HTTPOptions, Options}]),
+    %% the fork (AUDIT2 S4): the answer read up to a bound per endpoint
+    %% (mod_matrix_gw_http:max_body/1, or the caller's {max_body, N})
+    Max = proplists:get_value(max_body, Options, mod_matrix_gw_http:max_body(Path)),
     HTTPRes =
-        httpc:request(Method,
+        mod_matrix_gw_http:request(Method,
                       Request,
                       mod_matrix_gw_http:http_options(
                         HTTPOptions, Dest, mod_matrix_gw_s2s:cacerts(Host)),
-                      Options),
+                      proplists:delete(max_body, Options), Max),
     ?DEBUG("httpc request res ~p", [HTTPRes]),
     case HTTPRes of
+        {error, too_large} ->
+            case mod_matrix_gw_s2s:rate({too_large_logged, MatrixServer}, 1, 60000, 1) of
+                true ->
+                    ?WARNING_MSG("Matrix request ~s ~s to ~s: the answer is over ~B bytes, dropped",
+                                 [SMethod, URI1, MatrixServer, Max]);
+                false ->
+                    ok
+            end;
         {error, Reason} ->
             %% the fork: an operator sees why a server cannot be reached
             ?INFO_MSG("Matrix request ~s ~s to ~s failed: ~p",
@@ -1381,7 +1441,9 @@ mod_options(Host) ->
      {upload_url, undefined},
      {media_max_bytes, 104857600},
      {media_max_entries, 100000},
-     {todevice_max, unlimited},
+     %% the fork (AUDIT2 S6): finite, so that no server fills a device's
+     %% queue for good
+     {todevice_max, 10000},
      {matrix_encrypt_dms, true}].
 
 mod_doc() ->
@@ -1483,7 +1545,7 @@ mod_doc() ->
                      "changes, key counts) the gateway keeps for one device "
                      "of a local user until the device takes them; past it "
                      "the oldest are dropped and a warning is logged once an "
-                     "hour. The default is 'unlimited'.")}},
+                     "hour. The default is 10000.")}},
 	   {matrix_encrypt_dms,
             #{value => "true | false",
               desc =>
@@ -1527,7 +1589,10 @@ dispatch_edu(_Host, _Origin, _EDU) ->
 
 e2e_edu_allowed(Origin, Type) ->
     Max = mod_matrix_gw_s2s:limit(e2e_edus, ?E2E_EDUS_PER_SECOND),
-    case mod_matrix_gw_s2s:rate({e2e_edus, Origin}, Max, 1000, 1) of
+    %% (AUDIT2 S7) and the gateway's, whatever the origins
+    case mod_matrix_gw_s2s:rate({e2e_edus, Origin}, Max, 1000, 1)
+        andalso mod_matrix_gw_s2s:rate(e2e_edus_all, mod_matrix_gw_s2s:limit(e2e_edus_all, ?E2E_EDUS_ALL),
+                                       1000, 1) of
         true ->
             true;
         false ->

@@ -68,7 +68,7 @@ modules:
 | `notary_servers` | `[]` | upstream's |
 | `leave_timeout` | `0` | seconds between the last resource leaving a room and the Matrix leave |
 | `tls_cacertfile` | (the system's store) | the fork's: a PEM file of the CAs other servers' certificates are verified against (a test CA) |
-| `todevice_max` | `unlimited` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour |
+| `todevice_max` | `10000` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour (was `unlimited` before the second audit) |
 | `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the fork's: the store's base URL; only a file under it crosses to Matrix, and the files fetched from Matrix are put there through XEP-0363 slots the gateway asks `upload.<domain>` for (the ACL `matrix_gateway` in the access rule `upload`) |
 | `media_max_bytes` | `104857600` | the fork's: the largest file fetched from Matrix or served from the store; also how many fetches run at once (256 MiB / it, at most 4, at least 1) |
 | `media_max_entries` | `100000` | the fork's: how many of the users' files have an `mxc://` id, and how many fetched remote files are remembered; past it the oldest are forgotten |
@@ -434,6 +434,47 @@ count of `<resume/>` too (`otk_count/3`).
 - Queues: an item a device refuses three times is dropped with a warning.
 - mod_apush: an `m.call.invite` rings only when it comes from the Matrix
   gateway's host and not in a groupchat.
+- The second audit (AUDIT2, security):
+  - Connections: `mod_matrix_gw_s2s:get_connection/2` is the one gate,
+    whoever asks (a PDU's sender, an alias's server, a local query): a
+    server name, not refused a minute ago, within 1,200 new connections a
+    minute and 10,000 live ones (`{error, refused}` beyond, logged once a
+    minute). A `/send` PDU whose sender is neither of the origin nor of a
+    server joined to the room (nor the sender's own join or knock) is
+    refused before any key is fetched; a stanza of another XMPP server to
+    `#alias%<server>@…` reads the alias cache only.
+  - Answers: every federation answer is read through
+    `mod_matrix_gw_http:request/5`, streamed and bounded: 64 MiB
+    `send_join`/`state`, 16 MiB `get_missing_events`/`backfill`/`state_ids`,
+    4 MiB `/user/…`, 1 MiB the rest (keys, profiles, events, directory,
+    invites, transactions), 64 KiB `.well-known`; the timeout is the whole
+    answer's. (A non-2xx answer with neither a length nor chunks, ended by
+    the connection's close, is read whole by httpc until that timeout.)
+  - PDUs: every field of the type the spec gives it (at most 20 prev and
+    10 auth event ids, content an object, `state_key` a string) before a
+    room process sees it; a remote event, whatever brought it (`/send`, a
+    gap's missing events, a `/state` filler), passes the auth rules
+    against the state before it and is soft-failed against the current
+    state; a missing event of another room is dropped; the history a join
+    backfills shows only senders with a membership that is not a ban.
+  - `/v2/invite` names the room by the signed event's id (through the
+    origin); the `invite_room_state` alias and name are only the invite's
+    reason.
+  - The legacy `/_matrix/media/v3/download` reads a file only in one of
+    the fetches' slots (503 `M_LIMIT_EXCEEDED` after 10 s) and only up to
+    8 MiB (502 `M_TOO_LARGE`; `allow_redirect=true` still gets the store's
+    URL).
+  - Inbound `m.direct_to_device`: a row per targeted device (`*` counted
+    per device), at most 64 KiB a row, within 1,000 rows and 1 MiB a minute
+    from one origin and 20,000 rows and 16 MiB a minute in all (the EDU
+    dropped whole beyond, logged once a minute). The rule for who gets a
+    row: a local user who shares a room (joined or invited) or a direct
+    chat with the sender, or one of whose devices sent the sender a
+    to-device message in the last 24 hours (a verification or key request
+    across no shared room); anyone else's rows are not made.
+  - Beside the per-origin windows, global ones: invites 30 a minute per
+    local user and 300 in all, end-to-end EDUs 1,000 a second in all,
+    claims 100 a minute per local device and 1,000 in all.
 - The limits are `mod_matrix_gw_s2s:rate/4` (fixed windows in an ets table
   of the module's process) and constants of the media module, not
   options.
@@ -465,7 +506,8 @@ count of `<resume/>` too (`otk_count/3`).
   still gives its occupant count to anyone (public-room behaviour of
   XEP-0045); A7, a remote file is held in memory while it crosses (bounded
   by the fetch slots, not streamed into the PUT); A17, local queries may
-  contact any server (connections idle-stop after an hour, no allow-list);
+  contact any server (connections idle-stop after an hour, no allow-list;
+  since the second audit within the connection gate's budget);
   A21, one Matrix vhost per node (`ejabberd_config:get_myname/0` throughout);
   A22, a retired device id bound again starts over (M1's ruling; the device
   blocks a changed Ed25519 key); A23, after a cross-signing upload the

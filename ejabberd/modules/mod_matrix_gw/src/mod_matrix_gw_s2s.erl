@@ -90,6 +90,10 @@
 -define(NEW_ORIGINS, 300).
 -define(NEGATIVE_MS, 60000).
 -define(RATE_TAB, matrix_gw_rate).
+%% the fork (AUDIT2 S1): new connections a minute, whoever asks for them,
+%% and live connections at most
+-define(NEW_CONNECTIONS, 1200).
+-define(MAX_CONNECTIONS, 10000).
 -define(RATE_MAX_KEYS, 100000).
 
 %%%===================================================================
@@ -180,21 +184,63 @@ valid_server_name(Name) when is_binary(Name), byte_size(Name) =< 255 ->
 valid_server_name(_) ->
     false.
 
+%% The connection to MatrixServer, made when there is none. The fork
+%% (AUDIT2 S1): the one gate for every new connection, whoever asks (a PDU's
+%% sender, an alias's server, a local query): a server name only, not one
+%% refused a minute ago (negative/1), within ?NEW_CONNECTIONS new ones a
+%% minute and ?MAX_CONNECTIONS live ones; {error, refused} beyond, logged
+%% once a minute. The caller retries as it does for a server that does not
+%% answer (a room's transaction, an EDU's), or reports the server unreachable.
 get_connection(Host, MatrixServer) ->
     case mnesia:dirty_read(matrix_s2s, MatrixServer) of
 	[] ->
-	    try
-                Proc = gen_mod:get_module_proc_check(Host, mod_matrix_gw_s2s_sup),
-                supervisor:start_child(Proc, [Host, MatrixServer])
-            of
-		{ok, undefined} -> {error, ignored};
-		Res -> Res
-            catch
-                error:badarg ->
-                    {error, wrong_host}
-	    end;
+            case admit(MatrixServer) of
+                ok ->
+                    try
+                        Proc = gen_mod:get_module_proc_check(Host, mod_matrix_gw_s2s_sup),
+                        supervisor:start_child(Proc, [Host, MatrixServer])
+                    of
+                        {ok, undefined} -> {error, ignored};
+                        Res -> Res
+                    catch
+                        error:badarg ->
+                            {error, wrong_host}
+                    end;
+                {error, Why} ->
+                    case rate(connections_logged, 1, 60000, 1) of
+                        true ->
+                            ?WARNING_MSG("Matrix gateway: no connection made to ~p: ~s",
+                                         [MatrixServer, Why]);
+                        false ->
+                            ok
+                    end,
+                    {error, refused}
+            end;
         [#matrix_s2s{pid = Pid}] ->
             {ok, Pid}
+    end.
+
+admit(MatrixServer) ->
+    Now = erlang:monotonic_time(millisecond),
+    case valid_server_name(MatrixServer) of
+        false ->
+            {error, "not a server name"};
+        true ->
+            case catch ets:lookup(?RATE_TAB, {negative, MatrixServer}) of
+                [{_, Until, negative}] when Until > Now ->
+                    {error, "refused a moment ago"};
+                _ ->
+                    Live = try mnesia:table_info(matrix_s2s, size) catch _:_ -> 0 end,
+                    case Live >= limit(max_connections, ?MAX_CONNECTIONS) of
+                        true ->
+                            {error, "too many servers connected"};
+                        false ->
+                            case rate(new_connections, limit(new_connections, ?NEW_CONNECTIONS), 60000, 1) of
+                                true -> ok;
+                                false -> {error, "too many new servers a minute"}
+                            end
+                    end
+            end
     end.
 
 get_key(Host, MatrixServer, KeyID) ->
@@ -752,10 +798,11 @@ resolve_destination(Host, MatrixServer) ->
     WellKnown =
         fun(Name) ->
                 URL = <<"https://", Name/binary, "/.well-known/matrix/server">>,
-                case httpc:request(get, {URL, []},
+                %% the fork (AUDIT2 S4): 64 KiB at most
+                case mod_matrix_gw_http:request(get, {URL, []},
                                    [{timeout, 5000}, {connect_timeout, 5000},
                                     {ssl, mod_matrix_gw_http:tls_options(Name, CACerts)}],
-                                   [{sync, true}, {body_format, binary}]) of
+                                   [{sync, true}, {body_format, binary}], 65536) of
                     {ok, {{_, 200, _}, _Headers, Body}} -> Body;
                     _ -> error
                 end
@@ -945,8 +992,9 @@ request_keys(Via, Data) ->
                   "/_matrix/key/v2/query/", MatrixServer/binary>>
         end,
     Self = self(),
+    %% the fork (AUDIT2 S4): the keys' answer read up to 1 MiB
     {ok, RequestID} =
-        httpc:request(get, {URL, host_header(Dest)},
+        mod_matrix_gw_http:request(get, {URL, host_header(Dest)},
                       mod_matrix_gw_http:http_options(
                         [{timeout, 5000}, {connect_timeout, 5000}], Dest,
                         cacerts(Data#data.host)),
@@ -955,7 +1003,7 @@ request_keys(Via, Data) ->
                         fun({RequestId, Result}) ->
                                 gen_statem:cast(
                                   Self, {key_reply, RequestId, Result})
-                        end}]),
+                        end}], 1048576),
     case Data#data.state of
         #pending{request_id = OldReqID} = St ->
             case OldReqID of

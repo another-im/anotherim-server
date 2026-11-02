@@ -78,6 +78,30 @@ if want fedauth; then
     check "fedauth A3 nor the signed ones the forger replaced" sh -c "! grep -q 'fa-signed-$$' '$tmp/fa3x'"
     check "fedauth A3 a PDU as signed comes through" has "$tmp/fa3x" "body=fa-genuine-$$"
 
+    # AUDIT2 S1, S2 (fix/matrix-audit2-sec): a PDU naming a sender of a
+    # server that is neither the origin nor in the room fetches no key of
+    # it; a PDU whose prev_events is no list is an error of its own and the
+    # chat goes on
+    pdu2() {   # pdu2 SENDER PREV BODY TS
+        printf '{"room_id":"%s","sender":"%s","type":"m.room.message","content":{"msgtype":"m.text","body":"%s"},"depth":901,"prev_events":%s,"auth_events":[%s"%s","%s"],"origin":"synapse.test","origin_server_ts":%s}' \
+            "$dmroom" "$1" "$3" "$2" "$facreate" "$(faid m.room.power_levels -)" "$(faid m.room.member @bob:synapse.test)" "$4"
+    }
+    before=$(s2s_size)
+    now=$(date +%s000)
+    run fas1 fed pdu "$faver" "$(pdu2 @x:fa-s1-$$.invalid "[\"$anchor\"]" fa-s1-$$ "$now")"
+    sleep 2
+    after=$(s2s_size)
+    check "fedauth S1 a PDU of a sender of a server not in the room: an error of its own" \
+        has "$tmp/fas1" '^200 \{"pdus":\{"[^"]+":\{"error"'
+    check "fedauth S1 and no connection to that server (matrix_s2s ${before:-?} -> ${after:-?})" \
+        test -n "$before" -a "$before" = "$after"
+    rx fas2x "expect:body=fa-s2-after-$$:60" sleep:6
+    run fas2 fed pdu "$faver" "$(pdu2 @bob:synapse.test '"x"' fa-s2-$$ "$((now + 1))")"
+    run fas2b fed pdu "$faver" "$(pdu2 @bob:synapse.test "[\"$anchor\"]" fa-s2-after-$$ "$((now + 2))")"
+    wait
+    check "fedauth S2 prev_events not a list: an error of its own" has "$tmp/fas2" '^200 \{"pdus":\{"[^"]+":\{"error"'
+    check "fedauth S2 and the chat goes on" has "$tmp/fas2x" "body=fa-s2-after-$$"
+
     # A6: at most 100 one-time keys of our devices claimed a minute by one
     # server (a device that is not there costs one too: nothing is drained).
     # 210 claims: whatever minute they straddle, at most 200 are answered

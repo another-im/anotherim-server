@@ -58,6 +58,14 @@
 -define(WARN_EVERY, 3600000).
 -define(PURGE_EVERY, 60000).
 -define(MAX_REFUSALS, 3).
+%% the fork (AUDIT2 S6, S7): inbound to-device rows and bytes a minute, from
+%% one origin and for the whole gateway; how long a to-device message a
+%% local device sent opens the way back without a shared room
+-define(ORIGIN_ROWS, 1000).
+-define(ORIGIN_BYTES, 1048576).
+-define(ALL_ROWS, 20000).
+-define(ALL_BYTES, 16777216).
+-define(PEER_TTL, 86400000).
 
 -type us() :: {binary(), binary()}.
 -type item() :: {to_device, binary(), binary(), binary(), binary() | map()} |
@@ -415,7 +423,9 @@ send_to_device(Host, User, Dev, Type, Txn, Messages) ->
                       ok
               end
       end, Local),
-    %% theirs: one EDU per server
+    %% theirs: one EDU per server; each user written to may write back
+    %% across no shared room for a while (AUDIT2 S6)
+    [mark_peer(Host, User, MXID) || {{_, _, MXID}, _} <- Remote],
     ByServer = lists:foldl(
                  fun({{_, S, MXID}, Ds}, Acc) ->
                          Devs = maps:from_list(Ds),
@@ -467,7 +477,7 @@ inbound_edu(Host, Origin, #{<<"content">> := #{<<"sender">> := Sender, <<"type">
         {ok, _, S} when Origin == undefined; S == Origin ->
             case MsgID /= <<>> andalso seen(Host, {in, S, Sender, MsgID}, true) of
                 true -> ok;
-                false -> deliver_inbound(Host, Sender, Type, MsgID, Msgs)
+                false -> deliver_inbound(Host, Origin, Sender, Type, MsgID, Msgs)
             end;
         _ ->
             ?INFO_MSG("Matrix gateway: an m.direct_to_device from ~ts names the sender ~ts: dropped",
@@ -477,39 +487,121 @@ inbound_edu(_Host, Origin, _EDU) ->
     ?DEBUG("Matrix gateway: a malformed m.direct_to_device from ~ts", [Origin]),
     ok.
 
-deliver_inbound(Host, Sender, Type, MsgID, Msgs) ->
+%% The fork (AUDIT2 S6): the rows an EDU makes, each counted (a `*`
+%% is a row per device), within the origin's rows and bytes a minute and
+%% the gateway's (S7), each row at most ?MAX_JSON bytes; and only for a
+%% local user who shares a room or a direct chat with the sender (the
+%% e2e module's room_share/2) or one of whose devices sent the sender a
+%% to-device message in the last ?PEER_TTL (a verification or a key
+%% request across no room). Past a budget the whole EDU is dropped, logged
+%% once a minute per origin.
+deliver_inbound(Host, Origin, Sender, Type, MsgID, Msgs) ->
     Domain = mod_matrix_gw_opt:matrix_domain(Host),
-    maps:foreach(
-      fun(MXID, Devs) when is_map(Devs) ->
-              case mod_matrix_gw_room:parse_user_id(MXID) of
-                  {ok, U, Domain} ->
-                      LU = jid:nodeprep(U),
-                      Known = case LU of
-                                  error -> [];
-                                  _ -> devices_of(Host, LU)
-                              end,
-                      maps:foreach(
-                        fun(D, Content) when is_map(Content) ->
-                                Item = {to_device, Type, Sender, MsgID, Content},
-                                case D of
-                                    <<"*">> -> [queue(Host, LU, K, Item) || {K, _} <- Known];
-                                    _ ->
-                                        case lists:keymember(D, 1, Known) of
-                                            true -> queue(Host, LU, D, Item);
-                                            false -> ?DEBUG("Matrix to-device for ~ts's unknown device ~ts",
-                                                            [MXID, D])
-                                        end
-                                end;
-                           (_, _) ->
-                                ok
-                        end, Devs);
+    Sharing = sharing(Host, Sender),
+    Rows =
+        lists:flatmap(
+          fun({MXID, Devs}) when is_map(Devs) ->
+                  case mod_matrix_gw_room:parse_user_id(MXID) of
+                      {ok, U, Domain} ->
+                          case jid:nodeprep(U) of
+                              LU when is_binary(LU), LU /= <<>> ->
+                                  case lists:member(LU, Sharing) orelse peer(Host, LU, Sender) of
+                                      true ->
+                                          rows(Host, LU, MXID, Devs);
+                                      false ->
+                                          ?DEBUG("Matrix to-device from ~ts for ~ts, who shares no room with it",
+                                                 [Sender, MXID]),
+                                          []
+                                  end;
+                              _ ->
+                                  []
+                          end;
+                      _ ->
+                          ?DEBUG("Matrix to-device for ~ts, not a user of ours", [MXID]),
+                          []
+                  end;
+             (_) ->
+                  []
+          end, maps:to_list(Msgs)),
+    Bytes = lists:sum([byte_size(J) || {_, _, J} <- Rows]),
+    case inbound_budget(Origin, length(Rows), Bytes) of
+        ok ->
+            [queue(Host, LU, D, {to_device, Type, Sender, MsgID, J}) || {LU, D, J} <- Rows],
+            ok;
+        {over, What} ->
+            Key = case Origin of undefined -> Sender; _ -> Origin end,
+            case mod_matrix_gw_s2s:rate({todevice_logged, Key}, 1, 60000, 1) of
+                true ->
+                    ?WARNING_MSG("Matrix gateway: m.direct_to_device from ~ts over ~ts "
+                                 "(~B rows, ~B bytes): dropped", [Key, What, length(Rows), Bytes]);
+                false ->
+                    ok
+            end
+    end.
+
+%% User LU's rows of Devs (a device id or `*` to a content), the content
+%% as JSON, one of over ?MAX_JSON bytes left out.
+rows(Host, LU, MXID, Devs) ->
+    Known = devices_of(Host, LU),
+    lists:flatmap(
+      fun({D, Content}) when is_map(Content) ->
+              J = misc:json_encode(Content),
+              Targets = case D of
+                            <<"*">> -> [K || {K, _} <- Known];
+                            _ -> [D || lists:keymember(D, 1, Known)]
+                        end,
+              case {Targets, byte_size(J) > ?MAX_JSON} of
+                  {[], _} ->
+                      ?DEBUG("Matrix to-device for ~ts's unknown device ~ts", [MXID, D]),
+                      [];
+                  {_, true} ->
+                      ?DEBUG("Matrix to-device for ~ts's ~ts over ~B bytes: dropped", [MXID, D, ?MAX_JSON]),
+                      [];
                   _ ->
-                      ?DEBUG("Matrix to-device for ~ts, not a user of ours", [MXID])
+                      [{LU, T, J} || T <- Targets]
               end;
-         (_, _) ->
-              ok
-      end, Msgs),
+         (_) ->
+              []
+      end, maps:to_list(Devs)).
+
+%% The local users who share a room or a direct chat with Sender.
+sharing(Host, Sender) ->
+    try (e2e()):room_share(Host, Sender)
+    catch _:_ -> []
+    end.
+
+%% Whether a device of LU sent Sender a to-device message lately.
+peer(Host, LU, Sender) ->
+    Now = now_ms(),
+    case catch ets:lookup(mem(Host), {peer, LU, Sender}) of
+        [{_, T, peer}] -> Now - T < ?PEER_TTL;
+        _ -> false
+    end.
+
+mark_peer(Host, LU, MXID) ->
+    catch ets:insert(mem(Host), {{peer, LU, MXID}, now_ms(), peer}),
     ok.
+
+inbound_budget(Origin, Rows, Bytes) ->
+    L = fun(Name, Default) -> mod_matrix_gw_s2s:limit(Name, Default) end,
+    Per = case Origin of
+              undefined -> [];
+              _ -> [{{todevice_rows, Origin}, L(todevice_rows, ?ORIGIN_ROWS), Rows, "the origin's rows a minute"},
+                    {{todevice_bytes, Origin}, L(todevice_bytes, ?ORIGIN_BYTES), Bytes, "the origin's bytes a minute"}]
+          end,
+    All = [{todevice_rows_all, L(todevice_rows_all, ?ALL_ROWS), Rows, "the gateway's rows a minute"},
+           {todevice_bytes_all, L(todevice_bytes_all, ?ALL_BYTES), Bytes, "the gateway's bytes a minute"}],
+    budget(Per ++ All).
+
+%% Each bucket in turn; the first one over stops (what the earlier ones
+%% counted stays counted: the EDU was sent).
+budget([]) ->
+    ok;
+budget([{Key, Max, Cost, What} | Rest]) ->
+    case mod_matrix_gw_s2s:rate(Key, Max, 60000, Cost) of
+        true -> budget(Rest);
+        false -> {over, What}
+    end.
 
 %%--------------------------------------------------------------------
 %% The items on the wire
@@ -641,7 +733,8 @@ handle_info(online, #{host := Host} = State) ->
 handle_info(purge, #{host := Host} = State) ->
     Now = now_ms(),
     ets:select_delete(mem(Host), [{{'_', '$1', txn}, [{'<', '$1', Now - ?TXN_TTL}], [true]},
-                                  {{'_', '$1', warn}, [{'<', '$1', Now - ?WARN_EVERY}], [true]}]),
+                                  {{'_', '$1', warn}, [{'<', '$1', Now - ?WARN_EVERY}], [true]},
+                                  {{'_', '$1', peer}, [{'<', '$1', Now - ?PEER_TTL}], [true]}]),
     erlang:send_after(?PURGE_EVERY, self(), purge),
     {noreply, State};
 handle_info(_Info, State) ->
