@@ -32,7 +32,7 @@
 -module(mod_asip_sdp).
 
 -export([parse/1, encode/1, check/1, with_candidates/2, candidates/1,
-	 usable_address/1, usable_candidate/1, default_of/1,
+	 usable_address/1, usable_candidate/1, usable_candidate/2, default_of/1,
 	 lacks_candidates/1, ice_credentials/1, with_mid/2, attr/2]).
 
 -ifdef(TEST).
@@ -333,6 +333,21 @@ usable_candidate(Cand) ->
     case binary:split(Cand, <<" ">>, [global]) of
 	[_, _, _, _, Ip, _, <<"typ">>, _ | _] -> usable_address(Ip);
 	_ -> {error, <<"malformed">>}
+    end.
+
+%% ... and not at one of Own (inet addresses: the gateway's and the
+%% PBX's, which a device has no business aiming the PBX's checks at).
+-spec usable_candidate(binary(), [inet:ip_address()]) -> ok | {error, binary()}.
+usable_candidate(Cand, Own) ->
+    case usable_candidate(Cand) of
+	ok ->
+	    [_, _, _, _, Ip | _] = binary:split(Cand, <<" ">>, [global]),
+	    case lists:member(parse_ip(Ip), [parse_ip(list_to_binary(inet:ntoa(A))) || A <- Own]) of
+		true -> {error, <<"the gateway's or the PBX's own address">>};
+		false -> ok
+	    end;
+	Err ->
+	    Err
     end.
 
 %% A device chooses these, so the PBX's own loopback, the unspecified

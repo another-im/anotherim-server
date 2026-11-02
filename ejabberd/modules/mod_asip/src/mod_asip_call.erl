@@ -40,7 +40,8 @@
 %%%                                        in, again until the ACK (0.5 s,
 %%%                                        doubling, 31.5 s in all, then BYE)
 %%%   no answer in ring_timeout         -> <retract/>, 480
-%%%   no session-accept in ring_timeout -> session-terminate (timeout), 480
+%%%   no session-accept in the rest of  -> session-terminate (timeout), 480
+%%%   ring_timeout
 %%%   CANCEL                            -> <retract/> (or session-terminate), 487
 %%% Both: the device's session-terminate is CANCEL or BYE (or a final
 %%% answer to an inbound INVITE not answered yet); the PBX's BYE is
@@ -135,6 +136,7 @@
 	       req :: #sip{} | undefined,
 	       trid,
 	       final = 0 :: non_neg_integer(),
+	       ring_end = 0 :: integer(),
 	       resp2xx :: #sip{} | undefined,
 	       acked = false :: boolean(),
 	       bye_wanted = false :: boolean()}).
@@ -242,21 +244,25 @@ tu_out(Resp, Sock, TrID, Pid) ->
 
 %% The inbound INVITE's server transaction: a CANCEL (its answer is the
 %% INVITE's final one, 487), an ACK of the same branch, or {error, _}.
+%% (esip gives both the INVITE's connection: it matches them by the
+%% INVITE's branch, which only who saw the INVITE knows.) Every request
+%% of the PBX's within the dialog comes with the connection it came on:
+%% the call takes it only from the PBX (from_pbx/2).
 tu_in(#sip{type = request, method = <<"CANCEL">>} = Req, _Sock, _TrID, Pid) ->
     try gen_statem:call(Pid, {sip_cancel, Req}, 5000)
     catch exit:_ -> ok
     end;
-tu_in(#sip{type = request, method = <<"ACK">>} = Req, _Sock, _TrID, Pid) ->
-    gen_statem:cast(Pid, {sip_ack, Req});
+tu_in(#sip{type = request, method = <<"ACK">>} = Req, Sock, _TrID, Pid) ->
+    gen_statem:cast(Pid, {sip_ack, Req, Sock});
 tu_in(Other, _Sock, _TrID, Pid) ->
     gen_statem:cast(Pid, {sip_error, Other}).
 
 %% A request within the call's dialog: the ACK of our 2xx (no
 %% transaction), or one answered by the call.
-tu_dialog(#sip{type = request, method = <<"ACK">>} = Req, _Sock, _TrID, Pid) ->
-    gen_statem:cast(Pid, {sip_ack, Req});
-tu_dialog(#sip{type = request} = Req, _Sock, _TrID, Pid) ->
-    try gen_statem:call(Pid, {sip_request, Req}, 5000)
+tu_dialog(#sip{type = request, method = <<"ACK">>} = Req, Sock, _TrID, Pid) ->
+    gen_statem:cast(Pid, {sip_ack, Req, Sock});
+tu_dialog(#sip{type = request} = Req, Sock, _TrID, Pid) ->
+    try gen_statem:call(Pid, {sip_request, Req, Sock}, 5000)
     catch exit:_ -> esip:make_response(Req, #sip{type = response, status = 481}, esip:make_tag())
     end;
 tu_dialog(_Other, _Sock, _TrID, _Pid) ->
@@ -300,7 +306,8 @@ init({in, Host, Req, Sock, TrID, Callee, Caller}) ->
     Sid = binary:encode_hex(crypto:strong_rand_bytes(12), lowercase),
     D0 = #data{host = Host, service = mod_asip_opt:host(Host), dir = in, user = Callee,
 	       ukey = ukey(Callee), peer = Caller, sid = Sid, t = timers(),
-	       callid = CallID, sock = Sock, req = Req, trid = TrID, ltag = tag()},
+	       callid = CallID, sock = Sock, req = Req, trid = TrID, ltag = tag(),
+	       ring_end = erlang:monotonic_time(millisecond) + ring_ms(Host)},
     Why = case Req#sip.body of
 	      <<>> -> <<"no SDP offer">>;
 	      Body -> sdp_check(Body)
@@ -437,7 +444,8 @@ handle_event({timeout, retransmit}, I, _, #data{acked = false, t = T} = D) ->
 
 %%% --- SIP: our INVITE's responses (out) ------------------------------------
 
-handle_event(info, {sip_response, #sip{status = S} = Resp, Sock, TrID}, State, #data{dir = out} = D)
+handle_event(info, {sip_response, #sip{status = S, method = <<"INVITE">>} = Resp, Sock, TrID}, State,
+	     #data{dir = out} = D)
   when S >= 200, S < 300 ->
     Tags = {to_tag(Resp), esip:get_hdr('call-id', Resp#sip.hdrs)},
     case D of
@@ -496,10 +504,10 @@ handle_event({call, From}, {sip_cancel, Req}, State, #data{dir = in, final = 0} 
     reply_then(From, Resp#sip{method = <<"INVITE">>}, Next, D2, Req);
 handle_event({call, From}, {sip_cancel, _}, _, _) ->
     {keep_state_and_data, [{reply, From, ok}]};
-handle_event(cast, {sip_ack, Req}, State, #data{dir = in, acked = false} = D)
+handle_event(cast, {sip_ack, Req, Sock}, State, #data{dir = in, acked = false} = D)
   when D#data.final >= 200, D#data.final < 300 ->
     case esip:get_hdr('cseq', Req#sip.hdrs) == esip:get_hdr('cseq', (D#data.req)#sip.hdrs)
-	andalso tags(Req) == {D#data.ltag, D#data.rtag} of
+	andalso tags(Req) == {D#data.ltag, D#data.rtag} andalso from_pbx(Sock, D) of
 	false ->
 	    keep_state_and_data;
 	true when D#data.bye_wanted; State == closing ->
@@ -508,17 +516,25 @@ handle_event(cast, {sip_ack, Req}, State, #data{dir = in, acked = false} = D)
 	    ?INFO_MSG("mod_asip: call ~ts: up", [D#data.sid]),
 	    {next_state, active, D#data{acked = true}, [{{timeout, retransmit}, cancel}]}
     end;
-handle_event(cast, {sip_ack, _}, _, _) ->
+handle_event(cast, {sip_ack, _, _}, _, _) ->
     keep_state_and_data;
 handle_event(cast, {sip_error, _}, _, _) ->
     keep_state_and_data;
-handle_event({call, From}, {sip_request, Req}, State, D) ->
-    %% A request found by its Call-ID alone (no dialog of esip's) is ours
-    %% only with our tag and the PBX's (RFC 3261 12.2.2).
-    case tags(Req) == {D#data.ltag, D#data.rtag} of
-	true ->
+handle_event({call, From}, {sip_request, Req, Sock}, State, D) ->
+    %% Only from the PBX: on the dialog's own connection, or one the PBX
+    %% registered over (esip finds a dialog by its tags and Call-ID alone,
+    %% whoever sends them). A request found by its Call-ID alone (no
+    %% dialog of esip's) is ours only with our tag and the PBX's (RFC 3261
+    %% 12.2.2).
+    case {from_pbx(Sock, D), tags(Req) == {D#data.ltag, D#data.rtag}} of
+	{false, _} ->
+	    ?INFO_MSG("mod_asip: call ~ts: a ~ts not from the PBX's connection refused",
+		      [D#data.sid, log(Req#sip.method)]),
+	    {keep_state_and_data,
+	     [{reply, From, esip:make_response(Req, #sip{type = response, status = 403}, esip:make_tag())}]};
+	{true, true} ->
 	    in_dialog(From, Req, State, D);
-	false ->
+	{true, false} ->
 	    {keep_state_and_data,
 	     [{reply, From, esip:make_response(Req, #sip{type = response, status = 481}, esip:make_tag())}]}
     end;
@@ -583,7 +599,7 @@ on_jingle(<<"session-initiate">>, IQ, El, proceeded, #data{dir = out, jingle = f
 		    Next(D1);
 		ok ->
 		    reply(IQ),
-		    D1 = collect(candidates_in(El), D#data{jingle = true, sdp = Parsed, mid = mid_of(El)}),
+		    D1 = collect(candidates_in(El, D), D#data{jingle = true, sdp = Parsed, mid = mid_of(El)}),
 		    %% Every candidate the device trickles within gather_ms goes
 		    %% into the INVITE: the PBX does not trickle.
 		    {next_state, gathering, D1, [{state_timeout, gather_ms(D), gather}]}
@@ -611,7 +627,7 @@ on_jingle(<<"session-accept">>, IQ, El, proceeded, #data{dir = in, jingle = true
 			    end_call('unsupported-applications', CheckWhy, respond(488, [], <<>>, D));
 			ok ->
 			    reply(IQ),
-			    D1 = collect(candidates_in(El), D#data{sdp = Parsed}),
+			    D1 = collect(candidates_in(El, D), D#data{sdp = Parsed}),
 			    {next_state, gathering, D1, [{state_timeout, gather_ms(D), gather}]}
 		    end
 	    end
@@ -624,7 +640,7 @@ on_jingle(<<"transport-info">>, IQ, El, State, D) ->
     reply(IQ),
     case State of
 	gathering ->
-	    {keep_state, collect(candidates_in(El), D)};
+	    {keep_state, collect(candidates_in(El, D), D)};
 	_ ->
 	    %% The PBX does not trickle: what comes after the description
 	    %% went is of no use to it.
@@ -667,15 +683,24 @@ out_of_order() ->
     Err#stanza_error{sub_els = [#jingle_error{reason = 'out-of-order'}]}.
 
 %% A content's candidates as SDP candidate values: those SDP can carry, at
-%% addresses the PBX may be sent to.
-candidates_in(El) ->
+%% addresses the PBX may be sent to (not the gateway's own, nor the PBX's:
+%% a device would aim the PBX's checks at them).
+candidates_in(El, D) ->
+    Own = own_addresses(D),
     [Line || #xmlel{name = <<"content">>} = C <- El#xmlel.children,
 	     #xmlel{name = <<"transport">>} = T <- C#xmlel.children,
 	     fxml:get_tag_attr_s(<<"xmlns">>, T) == ?NS_ICE,
 	     #xmlel{name = <<"candidate">>} = Cand <- T#xmlel.children,
 	     {ok, Line0} <- [mod_asip_jingle:candidate_to_sdp(Cand)],
 	     Line <- [string:trim(Line0)],
-	     mod_asip_sdp:usable_candidate(Line) == ok].
+	     mod_asip_sdp:usable_candidate(Line, Own) == ok].
+
+%% The addresses of the PBX's connections at both ends: the listener's
+%% and the PBX's.
+own_addresses(#data{host = Host}) ->
+    lists:usort([A || {#sip_socket{addr = {L, _}, peer = {P, _}}, _}
+			  <- mod_asip_registrar:find_sockets({mod_asip_opt:peer(Host), Host}),
+		      A <- [L, P]]).
 
 collect(Cands, #data{cands = Have} = D) ->
     D#data{cands = collect(Cands, Have)};
@@ -717,8 +742,10 @@ take(From, D) ->
     D2 = D1#data{jingle = true, mid = mid_of(Jingle)},
     request(Initiate, D2, <<"session-initiate">>),
     trickle(Offer, D2),
-    %% The ring timer becomes the wait for the device's answer.
-    {next_state, proceeded, D2, [{state_timeout, ring_ms(D#data.host), setup}]}.
+    %% What is left of the ring timer becomes the wait for the device's
+    %% answer: the PBX has its final answer within ring_timeout.
+    Left = max(0, D#data.ring_end - erlang:monotonic_time(millisecond)),
+    {next_state, proceeded, D2, [{state_timeout, Left, setup}]}.
 
 %% The PBX's candidates (of its parsed SDP), one transport-info each,
 %% with its ICE credentials (XEP-0176 5.3), once its description went to
@@ -782,7 +809,10 @@ invite(Sdp, D) ->
 			  {'call-id', CallID},
 			  {'cseq', CSeq},
 			  {'allow', ?ALLOW},
-			  {'supported', [<<"timer">>]},
+			  %% No Supported: timer (RFC 4028 9): we send no
+			  %% refreshes, so a PBX that runs a session timer
+			  %% refreshes it itself (refresher=uas), and its
+			  %% re-INVITEs and UPDATEs are answered.
 			  {'content-type', {<<"application/sdp">>, []}},
 			  {<<"X-XMPP-From">>, jid:encode(D#data.user)}],
 		  body = Sdp},
@@ -959,16 +989,23 @@ response(Req, Status, Hdrs, Body, D) ->
     esip:make_response(Req, #sip{type = response, status = Status, hdrs = Extra ++ Hdrs ++ CT, body = Body},
 		       D#data.ltag).
 
-%% RFC 4028: the PBX's session timer taken as it is; the PBX refreshes.
+%% RFC 4028 9, our answer to the PBX's INVITE, re-INVITE or UPDATE: we
+%% never refresh, so the PBX does. Its session timer taken as it is with
+%% the refresher it named, or uac (the PBX) when it named none; a PBX
+%% that wants us to refresh (refresher=uas) is answered as by a UAS
+%% without the extension, no timer (7.2: no expiry, or the PBX refreshes
+%% on its own).
 session_timer(Req) ->
     Hdrs = Req#sip.hdrs,
     Supported = [esip:to_lower(S) || S <- esip:get_hdrs('supported', Hdrs)],
     case esip:get_hdr('session-expires', Hdrs) of
-	{Secs, _} when is_integer(Secs) ->
-	    case lists:member(<<"timer">>, Supported) of
-		true -> [{'session-expires', {Secs, [{<<"refresher">>, <<"uac">>}]}},
-			 {'require', [<<"timer">>]}, {'supported', [<<"timer">>]}];
-		false -> [{'supported', [<<"timer">>]}]
+	{Secs, Params} when is_integer(Secs) ->
+	    case {lists:member(<<"timer">>, Supported),
+		  esip:to_lower(esip:get_param(<<"refresher">>, Params))} of
+		{_, <<"uas">>} -> [];
+		{true, _} -> [{'session-expires', {Secs, [{<<"refresher">>, <<"uac">>}]}},
+			      {'require', [<<"timer">>]}, {'supported', [<<"timer">>]}];
+		{false, _} -> [{'supported', [<<"timer">>]}]
 	    end;
 	_ ->
 	    [{'supported', [<<"timer">>]}]
@@ -996,20 +1033,25 @@ in_dialog(From, #sip{method = Method} = Req, State, D) ->
 	    end;
 	<<"INVITE">> when State == active; State == answered ->
 	    %% A re-INVITE (hold, a session refresh, a new offer): answered
-	    %% with our description, unchanged.
-	    {keep_state_and_data,
-	     [{reply, From, Answer(200, session_timer(Req), D#data.local_sdp)}]};
+	    %% with our description (an offer when it brought none), or
+	    %% 488 when it would change what the device cannot be told.
+	    R = case reoffer(Req#sip.body, D) of
+		    {ok, Sdp} -> Answer(200, session_timer(Req), Sdp);
+		    error -> Answer(488, [], <<>>)
+		end,
+	    {keep_state_and_data, [{reply, From, R}]};
 	<<"INVITE">> ->
 	    {keep_state_and_data, [{reply, From, Answer(491, [], <<>>)}]};
 	<<"UPDATE">> ->
-	    %% A session refresh is 200; a description that would change the
-	    %% ICE credentials (an ICE restart we cannot pass on) is 488.
-	    R = case Req#sip.body of
-		    <<>> -> Answer(200, [], <<>>);
-		    Body ->
-			case ice_credentials(Body) == ice_credentials(D#data.remote_sdp) of
-			    true -> Answer(200, [], D#data.local_sdp);
-			    false -> Answer(488, [], <<>>)
+	    %% A session refresh is 200; an offer before our answer to the
+	    %% INVITE is 491 (RFC 3311 5.2); one later as a re-INVITE's.
+	    R = case {Req#sip.body, D} of
+		    {<<>>, _} -> Answer(200, session_timer(Req), <<>>);
+		    {_, #data{dir = in, final = 0}} -> Answer(491, [], <<>>);
+		    {Body, _} ->
+			case reoffer(Body, D) of
+			    {ok, Sdp} -> Answer(200, session_timer(Req), Sdp);
+			    error -> Answer(488, [], <<>>)
 			end
 		end,
 	    {keep_state_and_data, [{reply, From, R}]};
@@ -1019,11 +1061,43 @@ in_dialog(From, #sip{method = Method} = Req, State, D) ->
 	    {keep_state_and_data, [{reply, From, Answer(501, [{'allow', ?ALLOW}], <<>>)}]}
     end.
 
-ice_credentials(Sdp) ->
-    case mod_asip_sdp:parse(Sdp) of
-	{ok, Parsed} -> mod_asip_sdp:ice_credentials(Parsed);
-	Err -> Err
+%% Our answer to the PBX's offer within the call (RFC 3264 8): our
+%% description as it is, the DTLS role of the device's kept (RFC 5763 5:
+%% on a call out ours was the INVITE's offer, actpass, and the device took
+%% the role the PBX's answer left it); error (488) for an offer that would
+%% change the ICE credentials, the media or that role, none of which the
+%% device can be told. No offer: ours, as one.
+reoffer(<<>>, D) ->
+    {ok, D#data.local_sdp};
+reoffer(Offer, D) ->
+    maybe
+	{ok, New} ?= mod_asip_sdp:parse(Offer),
+	{ok, Old} = mod_asip_sdp:parse(D#data.remote_sdp),
+	true ?= {mod_asip_sdp:ice_credentials(New), media(New)}
+	    == {mod_asip_sdp:ice_credentials(Old), media(Old)},
+	answer_to(setup(New), setup(Old), D)
+    else
+	_ -> error
     end.
+
+answer_to(_, _, #data{dir = in} = D) ->
+    %% Ours is the device's answer already.
+    {ok, D#data.local_sdp};
+answer_to(Offered, Answered, D) ->
+    Device = case Answered of <<"passive">> -> <<"active">>; _ -> <<"passive">> end,
+    case Offered == Device of
+	true -> error;
+	false -> {ok, binary:replace(D#data.local_sdp, <<"a=setup:actpass">>, <<"a=setup:", Device/binary>>,
+				     [global])}
+    end.
+
+media(#{media := Media}) ->
+    [M || #{media := M} <- Media].
+
+%% The a=setup of an SDP's first m-section (where ours and FreeSWITCH's
+%% have it).
+setup(#{media := [#{lines := Lines} | _]}) ->
+    esip:to_lower(mod_asip_sdp:attr(<<"setup">>, Lines)).
 
 %%%===================================================================
 %%% SIP: both
@@ -1252,6 +1326,16 @@ gather_ms(D) -> mod_asip_opt:gather_ms(D#data.host).
 %% Call-ID it names the dialog to nobody who did not see it.
 tag() ->
     binary:encode_hex(crypto:strong_rand_bytes(8), lowercase).
+
+%% Whether a request of the call's came from the PBX: on the dialog's own
+%% connection, or on one the PBX registered over (a UDP listener's process
+%% is every datagram's: its peer address tells them apart).
+from_pbx(#sip_socket{pid = Pid, peer = Peer}, #data{sock = #sip_socket{pid = Pid, peer = Peer}}) ->
+    true;
+from_pbx(#sip_socket{} = Sock, #data{host = Host}) ->
+    mod_asip_registrar:is_peer_socket(Sock, {mod_asip_opt:peer(Host), Host});
+from_pbx(_, _) ->
+    false.
 
 %% A request's {To tag, From tag}: ours and the PBX's, in its dialog.
 tags(#sip{hdrs = Hdrs}) ->

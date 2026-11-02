@@ -155,6 +155,18 @@ unusable_2_test() ->
     ?assertEqual({error, <<"malformed">>}, mod_asip_sdp:usable_candidate(<<"1 1 udp 1 10.0.0.2 9 host x">>)),
     ?assertEqual(ok, mod_asip_sdp:usable_address(<<"[2001:db8::1]">>)).
 
+%% Not at the gateway's own address nor the PBX's (D11): a device would
+%% aim the PBX's checks at them; the operator's private network is fine.
+own_addresses_test() ->
+    C = fun(Ip) -> <<"1 1 udp 1 ", Ip/binary, " 9 typ host">> end,
+    Own = [{192,0,2,5}, {16#2001,16#db8,0,0,0,0,0,1}, {0,0,0,0,0,16#ffff,16#c633,16#6407}],
+    Refused = {error, <<"the gateway's or the PBX's own address">>},
+    ?assertEqual([Refused, Refused, Refused, Refused, ok, ok, {error, <<"loopback">>}],
+		 [mod_asip_sdp:usable_candidate(C(Ip), Own)
+		  || Ip <- [<<"192.0.2.5">>, <<"2001:db8::1">>, <<"198.51.100.7">>, <<"::ffff:192.0.2.5">>,
+			    <<"10.0.0.2">>, <<"2001:db8::2">>, <<"127.0.0.1">>]]),
+    ?assertEqual(ok, mod_asip_sdp:usable_candidate(C(<<"192.0.2.5">>), [])).
+
 %% sip.tcl's parseIp: the spellings it takes and those it does not
 parse_ip_test() ->
     P = fun mod_asip_sdp:parse_ip/1,

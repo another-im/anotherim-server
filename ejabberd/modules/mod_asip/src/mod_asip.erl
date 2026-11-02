@@ -26,7 +26,12 @@
 %%%     numbers, each number available as <number>@sip.<vhost>/sip with
 %%%     XEP-0115 caps.
 %%% Who may use it: the host's own users that the access rule `access`
-%%% (default local) lets through, on the sender's bare JID.
+%%% (default local) lets through, on the sender's bare JID; nobody else gets
+%%% anything but errors, disco and jabber:iq:gateway included.
+%%%
+%%% One node: the calls, the PBX's bindings and the numbers seen are this
+%%% node's own tables, so the gateway runs on a single ejabberd node (in a
+%%% cluster the device's session and the call may be on different nodes).
 %%%----------------------------------------------------------------------
 -module(mod_asip).
 -behaviour(gen_mod).
@@ -65,6 +70,8 @@
 			?NS_JMI]).
 %% The {user, number} pairs remembered for the numbers' presence.
 -define(SEEN_MAX, 4096).
+%% The longest ring_timeout: esip's server transaction lives 5 minutes.
+-define(RING_MAX, 120000).
 -define(JMI_ACTIONS, [<<"propose">>, <<"proceed">>, <<"ringing">>, <<"reject">>, <<"retract">>,
 		      <<"finish">>, <<"accept">>]).
 
@@ -116,7 +123,11 @@ depends(_Host, _Opts) ->
     [].
 
 %% What the gateway needs that is not its own: an ejabberd_sip listener,
-%% and the release's mod_sip absent (esip has one callback module).
+%% and the release's mod_sip absent (esip has one callback module); and
+%% what it warns of: a listener that is not TLS (the PBX's digest and every
+%% call's signalling in the clear, a REGISTER replayable), and one open on
+%% every address (only the PBX should reach it; esip caps neither the
+%% connections nor how long one may idle).
 check_setup(Host) ->
     case [H || H <- ejabberd_option:hosts(), gen_mod:is_loaded(H, mod_sip)] of
 	[] -> ok;
@@ -126,10 +137,30 @@ check_setup(Host) ->
     end,
     case [L || {_, ejabberd_sip, _} = L <- ejabberd_option:listen()] of
 	[] -> ?ERROR_MSG("mod_asip at ~ts: no ejabberd_sip listener: the PBX cannot register", [Host]);
-	_ -> ok
+	Ls -> lists:foreach(fun(L) -> check_listener(Host, L) end, Ls)
+    end.
+
+check_listener(Host, {{Port, IP, Transport}, _, Opts}) ->
+    case Transport == tcp andalso maps:get(tls, Opts, false) == true of
+	true -> ok;
+	false -> ?WARNING_MSG("mod_asip at ~ts: the ejabberd_sip listener on port ~B (~ts) is not TLS: the "
+			      "PBX's digest and the calls' signalling cross the network readable, a "
+			      "REGISTER may be replayed~ts; give the PBX a listener with tls: true",
+			      [Host, Port, Transport,
+			       case Transport of
+				   udp -> ", a source address forged (refused unless allow_udp)";
+				   tcp -> ""
+			       end])
+    end,
+    case IP == {0,0,0,0} orelse IP == {0,0,0,0,0,0,0,0} of
+	true -> ?WARNING_MSG("mod_asip at ~ts: the ejabberd_sip listener on port ~B listens on every "
+			     "address: firewall the port to the PBX's address, or bind it (ip:) to a "
+			     "private one", [Host, Port]);
+	false -> ok
     end.
 
 mod_opt_type(access) -> econf:acl();
+mod_opt_type(allow_udp) -> econf:bool();
 mod_opt_type(contact) ->
     %% (esip reads chat.example:5061 as a URI of the scheme chat.example)
     econf:and_then(econf:sip_uri(),
@@ -142,10 +173,17 @@ mod_opt_type(name) -> econf:binary();
 mod_opt_type(nonce_ttl) -> econf:timeout(second);
 mod_opt_type(peer) -> econf:user();
 mod_opt_type(peer_password) -> econf:non_empty(econf:binary());
-mod_opt_type(ring_timeout) -> econf:timeout(second).
+mod_opt_type(ring_timeout) ->
+    %% esip ends a server transaction after 5 minutes: our final answer to
+    %% the PBX's INVITE must come well before
+    econf:and_then(econf:timeout(second),
+		   fun(T) when T =< ?RING_MAX -> T;
+		      (_) -> econf:fail({invalid_syntax, "ring_timeout is at most 120 seconds"})
+		   end).
 
 mod_options(Host) ->
     [{access, local},
+     {allow_udp, false},
      {contact, undefined},
      {gather_ms, 1500},
      {host, <<"sip.", Host/binary>>},
@@ -161,11 +199,26 @@ mod_doc() ->
 	      "<number>@sip.<host> from any Jingle client, and the PBX, "
 	      "registered with ejabberd as the SIP account 'peer', calls them "
 	      "(every device rings, XEP-0353). Needs an 'ejabberd_sip' "
-	      "listener; replaces 'mod_sip', which must not be loaded.")],
+	      "listener with TLS, firewalled to the PBX; replaces 'mod_sip', "
+	      "which must not be loaded. One node: the calls and the PBX's "
+	      "registrations are the node's own, so the gateway runs on a "
+	      "single ejabberd node, not a cluster. The configuration holds "
+	      "'peer_password' in the clear, and so may a crash report of "
+	      "the module: keep both as private as a component's secret.")],
       opts =>
 	  [{access, #{value => ?T("AccessName"),
 		      desc => ?T("Who of the host's users may call and be called; users of "
 				       "other hosts never may. The default is 'local'.")}},
+	   {allow_udp, #{value => "true | false",
+			 desc => ?T("Whether requests over an 'ejabberd_sip' UDP listener are "
+				    "taken: a datagram's source address can be forged, so they "
+				    "are refused (403) unless this is 'true'. The default is "
+				    "'false'.")}},
+	   {contact, #{value => ?T("SIP URI"),
+		       desc => ?T("Where the PBX sends its requests within a call: the "
+				  "host, port and transport of the gateway's Contact and "
+				  "Via. The default is the host's name with the port and "
+				  "transport the PBX registered over.")}},
 	   {gather_ms, #{value => "pos_integer()",
 			 desc => ?T("How long a device's candidates are collected, in "
 				    "milliseconds, before its description goes to the PBX. "
@@ -182,9 +235,11 @@ mod_doc() ->
 	   {peer_password, #{value => ?T("Password"),
 			     desc => ?T("The PBX's SIP password (required).")}},
 	   {ring_timeout, #{value => "timeout()",
-			    desc => ?T("How long a call may ring, and how long a device that "
-				       "took a call may take to send its description. The default "
-				       "is '60' seconds.")}}],
+			    desc => ?T("How long a call may ring: a call from the PBX is "
+				       "answered (or refused) within it, the description of the "
+				       "device that took it included; a call out waits that "
+				       "long for the device's description. At most '120' "
+				       "seconds; the default is '60' seconds.")}}],
       example =>
 	  ["listen:",
 	   "  -",
@@ -225,6 +280,12 @@ handle_cast({reload, NewOpts, _OldOpts}, #state{server_host = Host, host = Old} 
 			       end),
 	    {noreply, State#state{host = New}}
     end;
+handle_cast({remember, Key}, #state{server_host = Host} = State) ->
+    seen_put(Host, Key),
+    {noreply, State};
+handle_cast({forget, Key}, #state{server_host = Host} = State) ->
+    seen_delete(Host, Key),
+    {noreply, State};
 handle_cast(Msg, State) ->
     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
     {noreply, State}.
@@ -285,24 +346,13 @@ do_route(#presence{from = From, to = To} = Pres) ->
 	false -> ok
     end.
 
-route_iq(get, ?NS_DISCO_INFO, IQ, El, _Host) ->
-    disco_info(IQ, El);
-route_iq(get, ?NS_DISCO_ITEMS, #iq{to = To} = IQ, El, _Host) ->
-    Node = fxml:get_tag_attr_s(<<"node">>, El),
-    case {To#jid.luser, Node} of
-	{<<>>, <<>>} -> reply(IQ, #disco_items{});
-	{U, <<>>} -> case is_phone_number(U) of
-			 true -> reply(IQ, #disco_items{});
-			 false -> iq_error(IQ, xmpp:err_item_not_found())
-		     end;
-	_ -> iq_error(IQ, xmpp:err_item_not_found())
+route_iq(get, NS, #iq{from = From} = IQ, El, Host) ->
+    %% Disco and the gateway's prompt too only to whom may use it (and to
+    %% the host itself, as mod_caps asks); the rest learn nothing of it.
+    case allowed(Host, From) orelse {From#jid.luser, From#jid.lserver} == {<<>>, Host} of
+	true -> route_get(NS, IQ, El);
+	false -> no_service(IQ)
     end;
-route_iq(get, ?NS_GATEWAY, IQ, _El, _Host) ->
-    reply(IQ, #xmlel{name = <<"query">>, attrs = [{<<"xmlns">>, ?NS_GATEWAY}],
-		     children = [#xmlel{name = <<"desc">>,
-					children = [{xmlcdata, <<"Enter the phone number to call: digits, "
-								 "with + for an international number.">>}]},
-				 #xmlel{name = <<"prompt">>, children = [{xmlcdata, <<"Phone number">>}]}]});
 route_iq(set, NS, #iq{from = From, to = To, lang = Lang} = IQ, El, Host)
   when NS == ?NS_GATEWAY; NS == ?NS_JINGLE ->
     case allowed(Host, From) of
@@ -322,8 +372,32 @@ route_iq(set, NS, #iq{from = From, to = To, lang = Lang} = IQ, El, Host)
 	true ->
 	    on_jingle(IQ, El)
     end;
-route_iq(_, _, #iq{lang = Lang} = IQ, _El, _Host) ->
+route_iq(_, _, IQ, _El, _Host) ->
+    no_service(IQ).
+
+no_service(#iq{lang = Lang} = IQ) ->
     iq_error(IQ, xmpp:err_service_unavailable(?T("No module is handling this query"), Lang)).
+
+route_get(?NS_DISCO_INFO, IQ, El) ->
+    disco_info(IQ, El);
+route_get(?NS_DISCO_ITEMS, #iq{to = To} = IQ, El) ->
+    Node = fxml:get_tag_attr_s(<<"node">>, El),
+    case {To#jid.luser, Node} of
+	{<<>>, <<>>} -> reply(IQ, #disco_items{});
+	{U, <<>>} -> case is_phone_number(U) of
+			 true -> reply(IQ, #disco_items{});
+			 false -> iq_error(IQ, xmpp:err_item_not_found())
+		     end;
+	_ -> iq_error(IQ, xmpp:err_item_not_found())
+    end;
+route_get(?NS_GATEWAY, IQ, _El) ->
+    reply(IQ, #xmlel{name = <<"query">>, attrs = [{<<"xmlns">>, ?NS_GATEWAY}],
+		     children = [#xmlel{name = <<"desc">>,
+					children = [{xmlcdata, <<"Enter the phone number to call: digits, "
+								 "with + for an international number.">>}]},
+				 #xmlel{name = <<"prompt">>, children = [{xmlcdata, <<"Phone number">>}]}]});
+route_get(_, IQ, _El) ->
+    no_service(IQ).
 
 %% iq set urn:xmpp:jingle:1 from an allowed user.
 on_jingle(#iq{from = From, to = To} = IQ, El) ->
@@ -484,20 +558,30 @@ send_number_presence(Number, Service, To) ->
 
 %%% The numbers each user subscribed to or probed, the oldest first,
 %%% SEEN_MAX pairs in all: their presence follows the gateway's domain
-%%% when it changes (a reload with another `host`).
+%%% when it changes (a reload with another `host`). The module's process
+%%% owns the two tables and alone writes them (the routers cast), so the
+%%% two never disagree.
 
 seen_tabs(Host) ->
     {gen_mod:get_module_proc(Host, mod_asip_seen), gen_mod:get_module_proc(Host, mod_asip_seen_order)}.
 
 seen_init(Host) ->
     {Seen, Order} = seen_tabs(Host),
-    ets:new(Seen, [named_table, public, set]),
-    ets:new(Order, [named_table, public, ordered_set]).
+    ets:new(Seen, [named_table, protected, set]),
+    ets:new(Order, [named_table, protected, ordered_set]).
 
 remember(Host, User, Number) ->
+    gen_server:cast(gen_mod:get_module_proc(Host, ?MODULE), {remember, seen_key(User, Number)}).
+
+forget(Host, User, Number) ->
+    gen_server:cast(gen_mod:get_module_proc(Host, ?MODULE), {forget, seen_key(User, Number)}).
+
+seen_key(User, Number) ->
+    {jid:remove_resource(jid:tolower(User)), Number}.
+
+seen_put(Host, Key) ->
     {Seen, Order} = seen_tabs(Host),
-    Key = {jid:remove_resource(jid:tolower(User)), Number},
-    forget(Host, User, Number),
+    seen_delete(Host, Key),
     Seq = erlang:unique_integer([monotonic]),
     ets:insert(Seen, {Key, Seq}),
     ets:insert(Order, {Seq, Key}),
@@ -510,9 +594,8 @@ remember(Host, User, Number) ->
 	    ok
     end.
 
-forget(Host, User, Number) ->
+seen_delete(Host, Key) ->
     {Seen, Order} = seen_tabs(Host),
-    Key = {jid:remove_resource(jid:tolower(User)), Number},
     case ets:lookup(Seen, Key) of
 	[{_, Seq}] -> ets:delete(Order, Seq), ets:delete(Seen, Key);
 	[] -> ok
@@ -682,7 +765,13 @@ request(#sip{hdrs = Hdrs, method = Method, uri = URI} = Req, SIPSock, TrID) ->
 	       false -> nameprep(URI#uri.host)
 	   end,
     Unsupported = esip:get_hdrs('require', Hdrs) -- [<<"path">>, <<"outbound">>],
+    UdpRefused = SIPSock#sip_socket.type == udp
+	andalso not (is_my_host(Host) andalso mod_asip_opt:allow_udp(Host)),
     case {Method, is_my_host(Host)} of
+	{_, _} when UdpRefused ->
+	    %% A datagram's source address proves nothing: the PBX's
+	    %% connection is TLS (or allow_udp says otherwise).
+	    make_response(Req, 403, []);
 	{_, _} when Unsupported /= [] ->
 	    make_response(Req, 420, [{'unsupported', Unsupported}]);
 	{_, _} when Method /= <<"OPTIONS">> ->

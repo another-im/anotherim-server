@@ -4,7 +4,8 @@
 # cam@other.example: ann, of the other host, is refused all the same), its
 # nonces good
 # for a second and one binding per account. Plain SIP listeners on the
-# loopback, TCP and UDP. Passwords stored SCRAM'ed, as in production.
+# loopback, TCP and UDP (example.com takes UDP, allow_udp; other.example
+# refuses it, the default). Passwords stored SCRAM'ed, as in production.
 hosts:
   - example.com
   - other.example
@@ -38,6 +39,7 @@ host_config:
     modules:
       mod_asip:
         peer_password: "pbx-secret"
+        allow_udp: true
   other.example:
     shaper_rules:
       max_user_sessions: 1

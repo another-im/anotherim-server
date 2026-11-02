@@ -49,7 +49,10 @@ ejabberd_test_() ->
 %%% options
 %%%===================================================================
 options() ->
-    ?assertMatch(#{desc := [_], opts := [_ | _], example := [_ | _]}, mod_asip:mod_doc()),
+    #{desc := [_], opts := DocOpts, example := [_ | _]} = mod_asip:mod_doc(),
+    %% every option documented
+    ?assertEqual(lists:sort([O || {O, _} <- mod_asip:mod_options(?HOST)] ++ [peer_password]),
+		 lists:sort([O || {O, _} <- DocOpts])),
     ?assertEqual([], mod_asip:depends(?HOST, #{})),
     Defaults = mod_asip:mod_options(?HOST),
     ?assert(lists:member(peer_password, Defaults)),
@@ -62,6 +65,11 @@ options() ->
     ?assertEqual({ok, <<"pbx">>}, V(peer, <<"PBX">>)),
     ?assertMatch({error, _, _}, V(peer, <<"a@b">>)),
     ?assertEqual({ok, 60000}, V(ring_timeout, 60)),
+    %% at most 120 s: esip's transaction of the PBX's INVITE lives 5 minutes
+    ?assertEqual({ok, 120000}, V(ring_timeout, 120)),
+    ?assertMatch({error, _, _}, V(ring_timeout, 121)),
+    ?assertEqual({ok, true}, V(allow_udp, true)),
+    ?assertMatch({error, _, _}, V(allow_udp, <<"maybe">>)),
     ?assertEqual({ok, 300000}, V(nonce_ttl, 300)),
     ?assertMatch({ok, _}, V(access, local)),
     ?assertEqual({ok, <<"Phone">>}, V(name, <<"Phone">>)),
@@ -73,15 +81,23 @@ options() ->
     %% every accessor, by host and by options
     Opts = gen_mod:get_module_opts(?OTHER, mod_asip),
     [?assertEqual(mod_asip_opt:F(?OTHER), mod_asip_opt:F(Opts))
-     || F <- [access, contact, gather_ms, host, name, nonce_ttl, peer, peer_password, ring_timeout]],
+     || F <- [access, allow_udp, contact, gather_ms, host, name, nonce_ttl, peer, peer_password, ring_timeout]],
+    ?assertNot(mod_asip_opt:allow_udp(?OTHER)),
+    ?assert(mod_asip_opt:allow_udp(?HOST)),
     ?assertEqual(<<"phone.other.example">>, mod_asip_opt:host(?OTHER)),
     ?assertEqual(<<"freeswitch">>, mod_asip_opt:peer(?OTHER)),
     ?assertEqual(1000, mod_asip_opt:nonce_ttl(?OTHER)),
     ?assertEqual(<<"pbx">>, mod_asip_opt:peer(?HOST)).
 
 %% The errors start and reload log for a host (caught by a logger handler
-%% of this suite's).
+%% of this suite's); warnings/1 the warnings.
 problems(Host) ->
+    [T || {error, T} <- logged(Host)].
+
+warnings(Host) ->
+    [T || {warning, T} <- logged(Host)].
+
+logged(Host) ->
     ok = logger:add_handler(mod_asip_tests, ?MODULE, #{config => self()}),
     try
 	Opts = gen_mod:get_module_opts(Host, mod_asip),
@@ -93,12 +109,12 @@ problems(Host) ->
     collect().
 
 collect() ->
-    receive {asip_error, Text} -> [Text | collect()]
+    receive {asip_log, Level, Text} -> [{Level, Text} | collect()]
     after 0 -> []
     end.
 
-log(#{level := error, msg := Msg}, #{config := Pid}) ->
-    Pid ! {asip_error, unicode:characters_to_binary(text(Msg))};
+log(#{level := Level, msg := Msg}, #{config := Pid}) when Level == error; Level == warning ->
+    Pid ! {asip_log, Level, unicode:characters_to_binary(text(Msg))};
 log(_, _) ->
     ok.
 
@@ -108,6 +124,20 @@ text({F, A}) -> io_lib:format(F, A).
 
 setup_checks() ->
     ?assertEqual([], problems(?HOST)),
+    %% the suite's listeners, TCP and UDP on the loopback: not TLS, each
+    %% said; bound to one address, nothing said of that
+    W = warnings(?HOST),
+    ?assertMatch([_, _], [T || T <- W, binary:match(T, <<"is not TLS">>) /= nomatch]),
+    ?assertMatch([_], [T || T <- W, binary:match(T, <<"refused unless allow_udp">>) /= nomatch]),
+    ?assertEqual([], [T || T <- W, binary:match(T, <<"every address">>) /= nomatch]),
+    %% a TLS listener on every address: firewall it
+    Listen0 = ejabberd_option:listen(),
+    ok = ejabberd_config:set_option(listen, [{{5061, {0,0,0,0,0,0,0,0}, tcp}, ejabberd_sip, #{tls => true}}]),
+    try
+	[Open] = warnings(?HOST),
+	?assertNotEqual(nomatch, binary:match(Open, <<"listens on every address">>))
+    after ok = ejabberd_config:set_option(listen, Listen0)
+    end,
     %% no ejabberd_sip listener
     Listen = ejabberd_option:listen(),
     ok = ejabberd_config:set_option(listen, []),
@@ -138,7 +168,9 @@ register_auth() ->
 		addr(<<"pbx">>, ?HOST), <<"c0">>, 1, [], <<>>)),
     #{<<"realm">> := ?HOST, <<"nonce">> := Nonce, <<"qop">> := <<"auth">>} = C = challenge_of(recv(S)),
     ?assertNot(maps:is_key(<<"stale">>, C)),
-    ?assertMatch([_, _], binary:split(Nonce, <<".">>)),
+    ?assertMatch([_, _, _], binary:split(Nonce, <<".">>, [global])),
+    %% each challenge its own nonce, in the same second too
+    ?assertNotEqual(mod_asip_registrar:make_nonce(?HOST, 1), mod_asip_registrar:make_nonce(?HOST, 1)),
     ?assertEqual(true, mod_asip_registrar:check_nonce(Nonce, ?HOST)),
     ?assertEqual(false, mod_asip_registrar:check_nonce(Nonce, ?OTHER)),
     ?assertEqual(false, mod_asip_registrar:check_nonce(<<"garbage">>, ?HOST)),
@@ -162,11 +194,58 @@ register_auth() ->
     %% the other host's peer, its own password
     ?assertMatch({#sip{status = 200}, _}, register(S, <<"freeswitch">>, <<"fs-secret">>, #{host => ?OTHER})),
     ?assertMatch({#sip{status = 401}, _}, register(S, <<"freeswitch">>, <<"pbx-secret">>, #{host => ?OTHER})),
+    %% a digest is taken once: the same REGISTER again (another
+    %% connection, as a replay) is challenged; the nonce again with a
+    %% higher nonce count (a client's next REGISTER) is taken
+    Fresh = mod_asip_registrar:make_nonce(?HOST, erlang:system_time(second)),
+    Signed = fun(Sock, NC, CSeq) ->
+		     req(Sock, <<"REGISTER">>, <<"sip:example.com">>, addr(<<"pbx">>, ?HOST, [{<<"tag">>, <<"rp">>}]),
+			 addr(<<"pbx">>, ?HOST), <<"replay">>, CSeq,
+			 [{'authorization', digest_nc(Fresh, NC)}], <<>>)
+	     end,
+    send(S, Signed(S, <<"00000001">>, 1)),
+    ?assertMatch(#sip{status = 200}, recv(S)),
+    Eve = connect(),
+    send(Eve, Signed(Eve, <<"00000001">>, 2)),
+    ?assertMatch(#sip{status = 401}, recv(Eve)),
+    gen_tcp:close(Eve),
+    send(S, Signed(S, <<"00000002">>, 3)),
+    ?assertMatch(#sip{status = 200}, recv(S)),
+    send(S, Signed(S, <<"00000002">>, 4)),
+    ?assertMatch(#sip{status = 401}, recv(S)),
+    %% a digest without a count (no qop): once only
+    Plain = mod_asip_registrar:make_nonce(?HOST, erlang:system_time(second)),
+    PlainReq = fun(CSeq) ->
+		       req(S, <<"REGISTER">>, <<"sip:example.com">>, addr(<<"pbx">>, ?HOST, [{<<"tag">>, <<"rq">>}]),
+			   addr(<<"pbx">>, ?HOST), <<"plain">>, CSeq, [{'authorization', digest_nc(Plain, none)}], <<>>)
+	       end,
+    send(S, PlainReq(1)),
+    ?assertMatch(#sip{status = 200}, recv(S)),
+    send(S, PlainReq(2)),
+    ?assertMatch(#sip{status = 401}, recv(S)),
     %% a nonce over nonce_ttl (a second there): challenged again, stale
     Old = mod_asip_registrar:make_nonce(?OTHER, erlang:system_time(second) - 5),
     {R2, _} = register(S, <<"freeswitch">>, <<"fs-secret">>, #{host => ?OTHER, nonce => Old}),
     ?assertMatch(#{<<"stale">> := <<"true">>}, challenge_of(R2)),
     gen_tcp:close(S).
+
+%% The peer's digest for Nonce with the nonce count NC (8 hex digits).
+digest_nc(Nonce, none) ->
+    %% RFC 2069's, no qop, no count
+    H = fun(D) -> binary:encode_hex(erlang:md5(D), lowercase) end,
+    Response = H([H(<<"pbx:example.com:pbx-secret">>), $:, Nonce, $:, H(<<"REGISTER:sip:example.com">>)]),
+    {<<"Digest">>, [{<<"username">>, esip:quote(<<"pbx">>)}, {<<"realm">>, esip:quote(?HOST)},
+		    {<<"nonce">>, esip:quote(Nonce)}, {<<"uri">>, esip:quote(<<"sip:example.com">>)},
+		    {<<"response">>, esip:quote(Response)}]};
+digest_nc(Nonce, NC) ->
+    H = fun(D) -> binary:encode_hex(erlang:md5(D), lowercase) end,
+    HA1 = H([<<"pbx:example.com:pbx-secret">>]),
+    HA2 = H([<<"REGISTER:sip:example.com">>]),
+    Response = H([HA1, $:, Nonce, $:, NC, $:, <<"c0">>, $:, <<"auth">>, $:, HA2]),
+    {<<"Digest">>, [{<<"username">>, esip:quote(<<"pbx">>)}, {<<"realm">>, esip:quote(?HOST)},
+		    {<<"nonce">>, esip:quote(Nonce)}, {<<"uri">>, esip:quote(<<"sip:example.com">>)},
+		    {<<"response">>, esip:quote(Response)}, {<<"qop">>, <<"auth">>},
+		    {<<"nc">>, NC}, {<<"cnonce">>, esip:quote(<<"c0">>)}]}.
 
 session(US) ->
     mnesia:dirty_read(asip_session, US).
@@ -190,6 +269,10 @@ register_bindings() ->
     {#sip{status = 423, hdrs = H3}, _} = register(S, <<"pbx">>, <<"pbx-secret">>, #{hdrs => [{'expires', 30}]}),
     ?assertEqual(60, esip:get_hdr('min-expires', H3)),
     ?assertMatch({#sip{status = 500}, _}, register(S, <<"pbx">>, <<"pbx-secret">>, #{call_id => CallID, cseq => 0})),
+    %% the same CSeq of the Call-ID again: refused too (RFC 3261 10.3 step 7)
+    {#sip{status = 200}, _} = register(S, <<"pbx">>, <<"pbx-secret">>, #{call_id => CallID, cseq => 10}),
+    ?assertMatch({#sip{status = 500, reason = <<"CSeq is Out of Order">>}, _},
+		 register(S, <<"pbx">>, <<"pbx-secret">>, #{call_id => CallID, cseq => 10})),
     %% a Contact with its own expires
     Contact = [{<<>>, #uri{user = <<"pbx">>, host = <<"127.0.0.1">>, port = mod_asip_test_lib:local_port(S),
 			   params = [{<<"transport">>, <<"tcp">>}]}, [{<<"expires">>, <<"120">>}]}],
@@ -330,7 +413,15 @@ disco() ->
 		features = SF} = result(iq_get(?PHONE, ?SIP, disco_info(<<>>))),
     ?assert(lists:member(<<"jabber:iq:gateway">>, SF)),
     #disco_info{identities = [#identity{name = <<"Other phone">>}]} =
-	result(iq_get(?PHONE, <<"phone.other.example">>, disco_info(<<>>))),
+	result(iq_get(<<"cam@other.example/m">>, <<"phone.other.example">>, disco_info(<<>>))),
+    %% only to whom may use it, and the host itself (mod_caps asks): a
+    %% remote user, another host's, one the rule refuses learn nothing
+    ?assertMatch(#disco_info{}, result(iq_get(?HOST, ?SIP, disco_info(<<>>)))),
+    [?assertEqual('service-unavailable', err_cond(iq_get(From, To, El)))
+     || {From, To} <- [{<<"eve@remote.test/m">>, ?SIP}, {<<"cam@other.example/m">>, ?SIP},
+		       {?PHONE, <<"phone.other.example">>}, {<<"dan@other.example/m">>, <<"phone.other.example">>},
+		       {<<"remote.test">>, ?SIP}],
+	El <- [disco_info(<<>>), disco_items(<<>>), gateway_el(none)]],
     ?assertEqual('item-not-found', err_cond(iq_get(?PHONE, ?SIP, disco_info(<<"x">>)))),
     %% a number: a phone with the Jingle features, by its caps node too
     Ver = mod_asip:caps_ver(),
@@ -517,17 +608,33 @@ filter(P) ->
 seen() ->
     Host = ?HOST,
     {Seen, Order} = mod_asip:seen_tabs(Host),
-    ets:delete_all_objects(Seen), ets:delete_all_objects(Order),
     Ann = jid:decode(<<"ann@example.com">>),
+    clear_seen(Host),
     %% remembered once each, the oldest dropped past 4096
-    [mod_asip:remember(Host, jid:decode(<<"u", (integer_to_binary(I))/binary, "@example.com">>), <<"123">>)
-     || I <- lists:seq(1, 4096)],
+    U = fun(I) -> jid:decode(<<"u", (integer_to_binary(I))/binary, "@example.com">>) end,
+    [mod_asip:remember(Host, U(I), <<"123">>) || I <- lists:seq(1, 4096)],
     mod_asip:remember(Host, Ann, ?NUMBER),
     mod_asip:remember(Host, Ann, ?NUMBER),
+    Proc = gen_mod:get_module_proc(Host, mod_asip),
+    _ = sys:get_state(Proc),
     ?assertEqual(4096, ets:info(Seen, size)),
     ?assertEqual(4096, ets:info(Order, size)),
     ?assertEqual([], ets:lookup(Seen, {{<<"u1">>, ?HOST, <<>>}, <<"123">>})),
-    ets:delete_all_objects(Seen), ets:delete_all_objects(Order),
+    %% routers at the cap at once, each evicting: the module's process
+    %% does it, one after the other; the two tables agree
+    Self = self(),
+    Racers = [spawn(fun() -> [mod_asip:remember(Host, U(I), N) || N <- [<<"456">>, <<"789">>]], Self ! {raced, self()} end)
+	      || I <- [5001, 5002]],
+    [receive {raced, R} -> ok end || R <- Racers],
+    _ = sys:get_state(Proc),
+    ?assertEqual(4096, ets:info(Seen, size)),
+    ?assertEqual(4096, ets:info(Order, size)),
+    ?assertEqual(lists:sort([{K, Q} || {Q, K} <- ets:tab2list(Order)]), lists:sort(ets:tab2list(Seen))),
+    [?assertMatch([_], ets:lookup(Seen, {{<<"u", I/binary>>, ?HOST, <<>>}, N}))
+     || I <- [<<"5001">>, <<"5002">>], N <- [<<"456">>, <<"789">>]],
+    %% the tables are the module's process's to write
+    ?assertError(badarg, ets:insert(Seen, {x, 1})),
+    clear_seen(Host),
     %% a reload with another domain: the numbers move
     Phone = device(?PHONE),
     pres(subscribe, ?PHONE, <<?NUMBER/binary, "@", ?SIP/binary>>),
@@ -546,6 +653,14 @@ seen() ->
     _ = presences(Phone),
     #iq{type = result} = iq_get(?PHONE, ?SIP, disco_info(<<>>)),
     stop_device(Phone).
+
+%% The numbers remembered forgotten (by the process owning them).
+clear_seen(Host) ->
+    Proc = gen_mod:get_module_proc(Host, mod_asip),
+    {Seen, _} = mod_asip:seen_tabs(Host),
+    [gen_server:cast(Proc, {forget, K}) || {K, _} <- ets:tab2list(Seen)],
+    _ = sys:get_state(Proc),
+    ok.
 
 helpers() ->
     [?assert(mod_asip:is_phone_number(N)) || N <- [<<"+3725551234">>, <<"112">>, <<"*21#">>, <<"##">>]],
@@ -639,9 +754,18 @@ register_more() ->
     #sip{status = 200} = element(1, register(S2, <<"pbx">>, <<"pbx-secret">>, #{call_id => <<"p">>})),
     ok = gen_tcp:send(S2, <<"\r\n\r\n">>),
     ?assertMatch({error, _}, gen_tcp:recv(S2, 0, 1000)),
-    %% the registrar gone: 500, and it comes back
+    %% the registrar gone: no digest can be checked for a replay, so none
+    %% is taken (401), and it comes back
     ok = supervisor:terminate_child(ejabberd_gen_mod_sup, mod_asip_registrar),
-    try ?assertMatch(#sip{status = 500}, Reg(#{call_id => <<"g">>}))
+    try
+	?assertMatch(#sip{status = 401}, Reg(#{call_id => <<"g">>})),
+	%% (and a REGISTER let through just before it went: 500)
+	?assertMatch(#sip{status = 500},
+		     mod_asip_registrar:request(req(S, <<"REGISTER">>, <<"sip:example.com">>,
+						    addr(<<"pbx">>, ?HOST, [{<<"tag">>, <<"g">>}]),
+						    addr(<<"pbx">>, ?HOST), <<"g2">>, 1, [], <<>>),
+						#sip_socket{type = tcp, addr = {{127,0,0,1}, 1},
+							    peer = {{127,0,0,1}, 2}}))
     after {ok, _} = supervisor:restart_child(ejabberd_gen_mod_sup, mod_asip_registrar)
     end,
     gen_tcp:close(S).
@@ -700,4 +824,14 @@ register_udp() ->
     [Sess] = session(US),
     mod_asip_registrar ! {timeout, element(8, Sess), US},
     wait(fun() -> session(US) == [] end),
+    %% other.example takes nothing over UDP (no allow_udp): a datagram's
+    %% source proves nothing; nor does a host that is no one's
+    FsAoR = addr(<<"freeswitch">>, ?OTHER),
+    udp_send(U, (Mk(3, []))#sip{uri = esip:decode_uri(<<"sip:other.example">>),
+			       hdrs = lists:keystore('to', 1, lists:keystore('from', 1, (Mk(3, []))#sip.hdrs,
+									     {'from', mod_asip_test_lib:with_tag(FsAoR, <<"u">>)}),
+						     {'to', FsAoR})}),
+    ?assertMatch(#sip{status = 403}, udp_recv(U)),
+    udp_send(U, (Mk(4, []))#sip{method = <<"OPTIONS">>, uri = esip:decode_uri(<<"sip:elsewhere.example">>)}),
+    ?assertMatch(#sip{status = 403}, udp_recv(U)),
     gen_udp:close(U).

@@ -13,9 +13,15 @@
 %%%     the XMPP passwords may stay SCRAM'ed and no XMPP account can
 %%%     register;
 %%%   - nonces prove themselves (upstream.patch beside this module):
-%%%     "<unix time>.<HMAC-SHA256(shared key, realm, time)>", refused when
-%%%     not minted here for the realm, challenged again with stale=true when
-%%%     older than `nonce_ttl` (the digest otherwise right);
+%%%     "<unix time>.<random>.<HMAC-SHA256(shared key, realm, time,
+%%%     random)>", refused when not minted here for the realm, challenged
+%%%     again with stale=true when older than `nonce_ttl` (the digest
+%%%     otherwise right);
+%%%   - a digest is taken once: the registrar remembers, for nonce_ttl,
+%%%     the highest nonce count each nonce was used with by the peer, and
+%%%     refuses one not higher (a REGISTER replayed, RFC 2617 3.2.2), and
+%%%     a REGISTER whose CSeq is not higher than its Call-ID's last (RFC
+%%%     3261 10.3 step 7);
 %%%   - its own Mnesia table (asip_session) and process, so it never meets
 %%%     mod_sip's.
 %%%
@@ -57,7 +63,9 @@
 		       conn_mref = make_ref() :: reference(),
 		       expires = 0 :: non_neg_integer()}).
 
--record(state, {}).
+%% nonces: {{User, Server}, Nonce} => {highest nonce count, when it is
+%% forgotten (monotonic ms)}.
+-record(state, {nonces = #{} :: #{{{binary(), binary()}, binary()} => {non_neg_integer(), integer()}}}).
 
 %%%===================================================================
 %%% API
@@ -162,11 +170,25 @@ check_auth(#sip{method = Method, hdrs = Hdrs, body = Body}, LServer) ->
 		     esip:unquote(esip:get_param(<<"realm">>, Params)) == LServer],
     case Matching of
 	[{_, Params} = Auth|_] when LUser == Peer ->
-	    esip:check_auth(Auth, Method, Body, mod_asip_opt:peer_password(LServer))
-		andalso check_nonce(esip:unquote(esip:get_param(<<"nonce">>, Params)), LServer);
+	    Nonce = esip:unquote(esip:get_param(<<"nonce">>, Params)),
+	    case esip:check_auth(Auth, Method, Body, mod_asip_opt:peer_password(LServer))
+		andalso check_nonce(Nonce, LServer) of
+		true -> first_use({LUser, LServer}, Nonce, nonce_count(Params), LServer);
+		Res -> Res
+	    end;
 	_ ->
 	    false
     end.
+
+%% The nonce count of a digest (8 hex digits; 0 without qop).
+nonce_count(Params) ->
+    try binary_to_integer(esip:unquote(esip:get_param(<<"nc">>, Params)), 16)
+    catch _:_ -> 0
+    end.
+
+%% true when the peer has not used Nonce with this count or a higher one.
+first_use(US, Nonce, NC, LServer) ->
+    call({nonce, {US, Nonce}, NC, mod_asip_opt:nonce_ttl(LServer)}) == true.
 
 %% A Digest challenge of the host's realm with a fresh nonce.
 challenge(LServer, Stale) ->
@@ -179,18 +201,19 @@ challenge(LServer, Stale) ->
 %% this server (any node of its cluster).
 make_nonce(LServer, Time) ->
     TS = integer_to_binary(Time),
-    <<TS/binary, $., (nonce_mac(LServer, TS))/binary>>.
+    R = binary:encode_hex(crypto:strong_rand_bytes(8), lowercase),
+    <<TS/binary, $., R/binary, $., (nonce_mac(LServer, TS, R))/binary>>.
 
-nonce_mac(LServer, TS) ->
+nonce_mac(LServer, TS, R) ->
     esip:hex_encode(crypto:mac(hmac, sha256, ejabberd_config:get_shared_key(),
-			       [<<"mod_asip nonce:">>, LServer, $:, TS])).
+			       [<<"mod_asip nonce:">>, LServer, $:, TS, $:, R])).
 
 %% true for a nonce minted here for LServer within nonce_ttl, stale for an
 %% older one, false for any other.
 check_nonce(Nonce, LServer) ->
     try
-	[TS, MAC] = binary:split(Nonce, <<".">>),
-	Expected = nonce_mac(LServer, TS),
+	[TS, R, MAC] = binary:split(Nonce, <<".">>, [global]),
+	Expected = nonce_mac(LServer, TS, R),
 	true = byte_size(MAC) == byte_size(Expected) andalso crypto:hash_equals(MAC, Expected),
 	Age = erlang:system_time(second) - binary_to_integer(TS),
 	TTL = mod_asip_opt:nonce_ttl(LServer) div 1000,
@@ -220,6 +243,17 @@ handle_call({delete, US, CallID, CSeq}, _From, State) ->
     {reply, delete_session(US, CallID, CSeq), State};
 handle_call({ping, SIPSocket}, _From, State) ->
     {reply, process_ping(SIPSocket), State};
+handle_call({nonce, Key, NC, TTL}, _From, #state{nonces = Nonces} = State) ->
+    Now = erlang:monotonic_time(millisecond),
+    Live = maps:filter(fun(_, {_, Until}) -> Until > Now end, Nonces),
+    case maps:find(Key, Live) of
+	{ok, {Seen, _}} when NC =< Seen ->
+	    {reply, false, State#state{nonces = Live}};
+	{ok, {_, Until}} ->
+	    {reply, true, State#state{nonces = Live#{Key => {NC, Until}}}};
+	error ->
+	    {reply, true, State#state{nonces = Live#{Key => {NC, Now + TTL}}}}
+    end;
 handle_call(Request, From, State) ->
     ?WARNING_MSG("Unexpected call from ~p: ~p", [From, Request]),
     {noreply, State}.
@@ -290,8 +324,8 @@ write_session([#asip_session{us = {U, S} = US}|_] = NewSessions,
 			      expires = Expires,
 			      cseq = CSeq} = Session, {Add, Del}) ->
 		    case find_session(Session, PrevSessions, IsOutboundSupported) of
-			{ok, normal, #asip_session{call_id = CallID, cseq = PrevCSeq}}
-			  when PrevCSeq > CSeq ->
+			{ok, _Type, #asip_session{call_id = CallID, cseq = PrevCSeq}}
+			  when PrevCSeq >= CSeq ->
 			    {error, cseq_out_of_order};
 			{ok, _Type, PrevSession} when Expires == 0 ->
 			    {Add, [PrevSession|Del]};
@@ -330,7 +364,7 @@ delete_session(US, CallID, CSeq) ->
 	[_|_] = Sessions ->
 	    case lists:all(
 		   fun(S) when S#asip_session.call_id == CallID,
-			       S#asip_session.cseq > CSeq ->
+			   S#asip_session.cseq >= CSeq ->
 			   false;
 		      (_) ->
 			   true

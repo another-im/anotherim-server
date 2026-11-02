@@ -4,6 +4,7 @@
 -module(mod_asip_opt).
 
 -export([access/1]).
+-export([allow_udp/1]).
 -export([contact/1]).
 -export([gather_ms/1]).
 -export([host/1]).
@@ -18,6 +19,12 @@ access(Opts) when is_map(Opts) ->
     gen_mod:get_opt(access, Opts);
 access(Host) ->
     gen_mod:get_module_opt(Host, mod_asip, access).
+
+-spec allow_udp(gen_mod:opts() | global | binary()) -> boolean().
+allow_udp(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(allow_udp, Opts);
+allow_udp(Host) ->
+    gen_mod:get_module_opt(Host, mod_asip, allow_udp).
 
 -spec contact(gen_mod:opts() | global | binary()) -> 'undefined' | esip:uri().
 contact(Opts) when is_map(Opts) ->

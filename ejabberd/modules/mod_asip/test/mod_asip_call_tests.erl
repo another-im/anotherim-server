@@ -90,6 +90,8 @@ ejabberd_test_() ->
 			       {"in: more of the PBX's requests, the ACK on the INVITE's branch", fun in_more/0},
 			       {"in: the connection drops while the BYE waits for the ACK", fun in_closing_lost/0},
 			       {"transports: TLS and IPv6", fun transports/0},
+			       {"in: requests of the call from a connection not the PBX's", fun in_strangers/0},
+			       {"in: the ring budget holds the device's description too", fun in_ring_budget/0},
 			       {"the module stops under live calls", fun module_stop/0}]]
      end}.
 
@@ -465,7 +467,13 @@ out_in_dialog() ->
     Dev = device(?PHONE),
     Sid = sid(),
     {Invite, Ok} = out_active(S, Dev, Sid),
+    %% our INVITE claims no session timer: a PBX running one refreshes
+    ?assertEqual([], esip:get_hdrs('supported', Invite#sip.hdrs)),
     Ours = Invite#sip.body,
+    %% our answers to the PBX's offers: the device took the passive role
+    %% (FreeSWITCH answered active), and keeps it
+    Passive = binary:replace(Ours, <<"a=setup:actpass">>, <<"a=setup:passive">>),
+    ?assertNotEqual(Ours, Passive),
     Answer = fixture("freeswitch-1.11-answer.sdp"),
     Req = fun(Method, CSeq, Hdrs, Body) ->
 		  send(S, in_dialog(S, Invite, Ok, Method, CSeq, Hdrs, Body)),
@@ -475,11 +483,13 @@ out_in_dialog() ->
     #sip{status = 200, body = Re, hdrs = ReHdrs} =
 	Req(<<"INVITE">>, 10, [{'session-expires', {1800, []}}, {'supported', [<<"timer">>]},
 			       {'content-type', {<<"application/sdp">>, []}}], Answer),
-    ?assertEqual(Ours, Re),
+    ?assertEqual(Passive, Re),
+    ?assertEqual(nomatch, binary:match(Re, <<"actpass">>)),
     ?assertMatch({1800, _}, esip:get_hdr('session-expires', ReHdrs)),
     ack_reinvite(S, Invite, Ok, 10),
     ?assertMatch(#sip{status = 200, body = <<>>}, Req(<<"UPDATE">>, 11, [], <<>>)),
-    ?assertMatch(#sip{status = 200}, Req(<<"UPDATE">>, 12, [{'content-type', {<<"application/sdp">>, []}}], Answer)),
+    ?assertMatch(#sip{status = 200, body = Passive},
+		 Req(<<"UPDATE">>, 12, [{'content-type', {<<"application/sdp">>, []}}], Answer)),
     Restart = binary:replace(Answer, <<"a=ice-ufrag:pcOGfpFQbsfwgqL3">>, <<"a=ice-ufrag:other">>),
     ?assertMatch(#sip{status = 488}, Req(<<"UPDATE">>, 13, [{'content-type', {<<"application/sdp">>, []}}], Restart)),
     ?assertMatch(#sip{status = 200}, Req(<<"INFO">>, 14, [], <<>>)),
@@ -491,6 +501,46 @@ out_in_dialog() ->
     Stray = in_dialog(S, Invite, Ok, <<"BYE">>, 18, [], <<>>),
     send(S, Stray#sip{hdrs = lists:keystore('to', 1, Stray#sip.hdrs, {'to', {N, U, [{<<"tag">>, <<"nosuch">>}]}})}),
     ?assertMatch(#sip{status = 481}, recv(S)),
+    %% more offers: actpass (the device keeps its role), none (ours, as an
+    %% offer); refused: the PBX's role turned (the device would have to
+    %% turn too), new ICE credentials, video, no SDP
+    SDP = [{'content-type', {<<"application/sdp">>, []}}],
+    Reinvite = fun(CSeq, Body) -> R = Req(<<"INVITE">>, CSeq, SDP, Body), ack_reinvite(S, Invite, Ok, CSeq), R end,
+    Setup = fun(Role) -> binary:replace(Answer, <<"a=setup:active">>, <<"a=setup:", Role/binary>>) end,
+    ?assertMatch(#sip{status = 200, body = Passive}, Reinvite(20, Setup(<<"actpass">>))),
+    ?assertMatch(#sip{status = 200, body = Ours}, Reinvite(21, <<>>)),
+    ?assertMatch(#sip{status = 488}, Reinvite(22, Setup(<<"passive">>))),
+    ?assertMatch(#sip{status = 488}, Reinvite(23, Restart)),
+    ?assertMatch(#sip{status = 488}, Reinvite(24, <<Answer/binary, "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n">>)),
+    ?assertMatch(#sip{status = 488}, Reinvite(25, <<"no sdp">>)),
+    %% session timers: the PBX refreshes (uac, named or not); asked to
+    %% refresh ourselves (uas), we answer without one
+    Timer = fun(CSeq, Params) ->
+		    #sip{status = 200, hdrs = H} =
+			Req(<<"UPDATE">>, CSeq, [{'session-expires', {90, Params}}, {'supported', [<<"timer">>]}], <<>>),
+		    {esip:get_hdr('session-expires', H), esip:get_hdrs('require', H)}
+	    end,
+    ?assertEqual({{90, [{<<"refresher">>, <<"uac">>}]}, [<<"timer">>]}, Timer(26, [{<<"refresher">>, <<"uac">>}])),
+    ?assertEqual({{90, [{<<"refresher">>, <<"uac">>}]}, [<<"timer">>]}, Timer(27, [])),
+    ?assertEqual({undefined, []}, Timer(28, [{<<"refresher">>, <<"UAS">>}])),
+    %% a 200 again, but of our BYE to some branch (UDP's late duplicate):
+    %% no ACK, no BYE for it
+    CallID = esip:get_hdr('call-id', Invite#sip.hdrs),
+    mod_asip_call:sip_response(CallID, #sip{type = response, status = 200, method = <<"BYE">>,
+					    hdrs = [{'to', {<<>>, U, [{<<"tag">>, <<"another">>}]}},
+						    {'call-id', CallID}, {'cseq', 9}]}, sock),
+    silent(S, 200),
+    %% the dialog's tags and Call-ID from a connection that is not the
+    %% PBX's: 403, the call goes on; from another of the PBX's: taken
+    S2 = mod_asip_test_lib:connect(),
+    send(S2, in_dialog(S2, Invite, Ok, <<"BYE">>, 30, [], <<>>)),
+    ?assertMatch(#sip{status = 403}, recv(S2)),
+    gen_tcp:close(S2),
+    ?assert(mod_asip_call:busy(jid:decode(?ANN))),
+    S3 = pbx(),
+    send(S3, in_dialog(S3, Invite, Ok, <<"INFO">>, 31, [], <<>>)),
+    ?assertMatch(#sip{status = 200}, recv(S3)),
+    gen_tcp:close(S3),
     quiet(Dev, 100),
     ?assertMatch(#iq{type = result},
 		 iq(?PHONE, <<?NUMBER_JID/binary, "/sip">>, jingle_el(<<"session-terminate">>, Sid, []))),
@@ -964,18 +1014,36 @@ in_in_dialog() ->
 		  send(S, mod_asip_test_lib:in_dialog_in(S, Invite, Resp, Method, CSeq, Hdrs, Body)),
 		  wait_for_status_any(S, Method)
 	  end,
-    %% early: a re-INVITE is 491
+    %% early: a re-INVITE is 491; so is an UPDATE's offer before our
+    %% answer (RFC 3311 5.2)
     ?assertMatch(#sip{status = 491}, Req(Ringing, <<"INVITE">>, 102, [], <<>>)),
+    ?assertMatch(#sip{status = 491}, Req(Ringing, <<"UPDATE">>, 103, [{'content-type', {<<"application/sdp">>, []}}],
+					 fixture("freeswitch-1.11-offer.sdp"))),
     ?assertMatch(#iq{type = result},
 		 iq(?PHONE, ?CALLER, device_jingle(<<"session-accept">>, Sid, [cand(<<"192.0.2.10">>)]))),
     #sip{status = 200, body = Ours} = Ok = recv(S),
     %% answered, not ACKed yet: the re-INVITE is answered
-    #sip{status = 200, body = Re} = Req(Ok, <<"INVITE">>, 103, [{'session-expires', {600, []}},
-							     {'supported', [<<"timer">>]}], <<>>),
+    #sip{status = 200, body = Re, hdrs = ReH} = Req(Ok, <<"INVITE">>, 104, [{'session-expires', {600, []}},
+									    {'supported', [<<"timer">>]}], <<>>),
     ?assertEqual(Ours, Re),
+    %% the PBX refreshes: refresher=uac, Require: timer
+    ?assertEqual({600, [{<<"refresher">>, <<"uac">>}]}, esip:get_hdr('session-expires', ReH)),
+    ?assertEqual([<<"timer">>], esip:get_hdrs('require', ReH)),
     ack(S, Invite, Ok),
-    ?assertMatch(#sip{status = 200}, Req(Ok, <<"INFO">>, 104, [], <<>>)),
-    ?assertMatch(#sip{status = 501}, Req(Ok, <<"NOTIFY">>, 105, [], <<>>)),
+    %% the PBX's offer again (its credentials, its media): our answer as
+    %% it is; with new credentials: 488
+    Offer = fixture("freeswitch-1.11-offer.sdp"),
+    SDP = [{'content-type', {<<"application/sdp">>, []}}],
+    ?assertMatch(#sip{status = 200, body = Ours}, Req(Ok, <<"UPDATE">>, 105, SDP, Offer)),
+    ?assertMatch(#sip{status = 488},
+		 Req(Ok, <<"UPDATE">>, 106, SDP, binary:replace(Offer, <<"zcXrjxvdCnJRnhOE">>, <<"other">>))),
+    %% asked to refresh ourselves: no timer in our answer
+    #sip{status = 200, hdrs = UasH} =
+	Req(Ok, <<"UPDATE">>, 107, [{'session-expires', {600, [{<<"refresher">>, <<"uas">>}]}},
+				    {'supported', [<<"timer">>]}], <<>>),
+    ?assertEqual(undefined, esip:get_hdr('session-expires', UasH)),
+    ?assertMatch(#sip{status = 200}, Req(Ok, <<"INFO">>, 108, [], <<>>)),
+    ?assertMatch(#sip{status = 501}, Req(Ok, <<"NOTIFY">>, 109, [], <<>>)),
     ?assertMatch(#iq{type = result}, iq(?PHONE, ?CALLER, jingle_el(<<"session-terminate">>, Sid, []))),
     #sip{method = <<"BYE">>} = recv(S),
     stop_device(Phone),
@@ -1058,9 +1126,11 @@ odd_paths() ->
     {ok, Pid} = mod_asip_call:lookup(jid:decode(?PHONE), Sid),
     Pid ! garbage,
     Pid ! {'DOWN', make_ref(), process, self(), gone},
-    gen_statem:cast(Pid, {sip_ack, fake_req(<<"ACK">>)}),
+    gen_statem:cast(Pid, {sip_ack, fake_req(<<"ACK">>), sock}),
     mod_asip_call:tu_in({error, timeout}, sock, trid, Pid),
     ?assertEqual(ok, gen_statem:call(Pid, {sip_cancel, fake_req(<<"CANCEL">>)})),
+    %% a request of the call's with no connection at all: not the PBX's
+    ?assertMatch(#sip{status = 403}, gen_statem:call(Pid, {sip_request, fake_req(<<"BYE">>), sock})),
     Pid ! {sip_response, #sip{type = response, status = 180}, sock, trid},
     ?assertEqual(proceeded, element(1, sys:get_state(Pid))),
     send_msg(?PHONE, ?NUMBER_JID, jmi_el(<<"retract">>, Sid)),
@@ -1321,3 +1391,56 @@ transports() ->
 	true = ets:update_element(ejabberd_modules, {mod_asip, ?HOST}, {3, Opts})
     end,
     stop_device(Dev).
+
+%% In-dialog requests carry the dialog's Call-ID and tags, which esip
+%% matches whoever sends them: the call takes them only from the PBX's
+%% connections (its own, or another the PBX registered over).
+in_strangers() ->
+    S = pbx(),
+    Phone = device(?PHONE),
+    {Invite, Ringing, Sid} = in_taken(S, Phone),
+    S2 = mod_asip_test_lib:connect(),
+    %% a BYE or an UPDATE of the early dialog: 403
+    send(S2, mod_asip_test_lib:in_dialog_in(S2, Invite, Ringing, <<"BYE">>, 102, [], <<>>)),
+    ?assertMatch(#sip{status = 403}, recv(S2)),
+    send(S2, mod_asip_test_lib:in_dialog_in(S2, Invite, Ringing, <<"INFO">>, 103, [], <<>>)),
+    ?assertMatch(#sip{status = 403}, recv(S2)),
+    silent(S, 200),
+    quiet(Phone, 100),
+    ?assertMatch(#iq{type = result},
+                 iq(?PHONE, ?CALLER, device_jingle(<<"session-accept">>, Sid, [cand(<<"192.0.2.10">>)]))),
+    #sip{status = 200} = Ok = recv(S),
+    %% its ACK from the stranger: not taken, our 200 goes on; the PBX's is
+    send(S2, (in_dialog_ack(S2, Invite, Ok))),
+    ?assertMatch(#sip{status = 200}, recv(S)),
+    ack(S, Invite, Ok),
+    wait_until(fun() -> {ok, P} = mod_asip_call:lookup(jid:decode(?PHONE), Sid),
+                        element(1, sys:get_state(P)) == active end),
+    %% the BYE of the answered call from the stranger: 403, the call goes on
+    send(S2, mod_asip_test_lib:in_dialog_in(S2, Invite, Ok, <<"BYE">>, 104, [], <<>>)),
+    ?assertMatch(#sip{status = 403}, recv(S2)),
+    ?assert(mod_asip_call:busy(jid:decode(?ANN))),
+    quiet(Phone, 100),
+    gen_tcp:close(S2),
+    send(S, mod_asip_test_lib:in_dialog_in(S, Invite, Ok, <<"BYE">>, 105, [], <<>>)),
+    wait_for_status(S, 200, <<"BYE">>),
+    expect_end(Phone, Sid, <<"success">>, <<"success">>),
+    stop_device(Phone),
+    gen_tcp:close(S).
+
+%% ring_timeout (1 s here) bounds the whole wait for our final answer: a
+%% device that takes the call late has what is left of it for its
+%% description, not ring_timeout again.
+in_ring_budget() ->
+    S = pbx(),
+    Phone = device(?PHONE),
+    {_, _, Sid} = in_invite(S, [Phone]),
+    timer:sleep(700),
+    T0 = erlang:monotonic_time(millisecond),
+    send_msg(?PHONE, ?CALLER, jmi_el(<<"proceed">>, Sid)),
+    {<<"session-initiate">>, _} = next_jingle(Phone),
+    ?assertMatch(#sip{status = 480}, recv(S)),
+    ?assert(erlang:monotonic_time(millisecond) - T0 < 600),
+    flush(),
+    stop_device(Phone),
+    gen_tcp:close(S).
