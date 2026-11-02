@@ -309,8 +309,13 @@ if want device; then
     run o14c mxd otto "leave:${room14:-invited}"
     run d14d dev dora1 sleep:8 "send:room:after-otto-left"
     run n14d mxd nina "expect:e2eroom:body=after-otto-left .*enc=megolm:90" "sessions:e2eroom:$ANNM"
+    # (AUDIT-B B26) compared with for-nina3's session, the one in use just
+    # before the leave: hello-room-e2e's had already rotated for nina's third
+    # device, so a comparison with it passed with no leave rotation at all.
     ck 14 "after otto leaves, dora's next message is under a new Megolm session" \
-        sh -c "s1=\$(sed -n 's/^session \([^ ]*\) [0-9]* hello-room-e2e.*/\1/p' '$tmp/n14d'); s2=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*after-otto-left$/\1/p' '$tmp/n14d'); [ -n \"\$s1\" ] && [ -n \"\$s2\" ] && [ \"\$s1\" != \"\$s2\" ]"
+        sh -c "s1=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*for-nina3$/\1/p' '$tmp/n14d'); s2=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*after-otto-left$/\1/p' '$tmp/n14d'); [ -n \"\$s1\" ] && [ -n \"\$s2\" ] && [ \"\$s1\" != \"\$s2\" ]"
+    run o14d mxd otto "expect:${room14:-invited}:body=after-otto-left .*enc=megolm:20"
+    ck 14 "and otto, gone, does not read it" lacks "$tmp/o14d" 'body=after-otto-left'
     fi
 
     if [ "$fail" != 0 ]; then
