@@ -57,10 +57,15 @@ if want audit2; then
     sleep 5
     compose start synapse >/dev/null 2>&1
     # its client API up again before bob's device syncs
-    for _ in $(seq 60); do mxt bob whoami >/dev/null 2>&1 && break; sleep 2; done
+    for _ in $(seq 60); do
+        compose exec -T client python3 -c 'import urllib.request; urllib.request.urlopen("http://synapse.test:8008/_matrix/client/versions", timeout=3)' \
+            >/dev/null 2>&1 && break
+        sleep 2
+    done
     run a1b mxt bob "expect-todevice:^todevice m.dummy from=@ann:another.test content=.*held-key:150"
     check "audit2 L1 bob's device gets it once his server is back" \
         has "$tmp/a1b" "^todevice m.dummy from=@ann:another.test content=.*held-key"
+    [ "${VERBOSE:-0}" = 1 ] && sed 's/^/  [a1b.err] /' "$tmp/a1b.err"
     check "audit2 L1 the gateway says the server takes EDUs again" logged 'takes EDUs again' 'synapse.test'
     erl 'persistent_term:erase({mod_matrix_gw_s2s, limit, edu_retry_ms}), persistent_term:erase({mod_matrix_gw_s2s, limit, edu_backoff_min}).' \
         >/dev/null 2>&1
