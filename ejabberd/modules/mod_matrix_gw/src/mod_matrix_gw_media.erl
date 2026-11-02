@@ -66,6 +66,10 @@
 -define(SLOTS, mod_matrix_gw_media_slots).
 %% Redirects followed after the first Location or 3xx.
 -define(MAX_HOPS, 1).
+%% the fork (AUDIT2 S5): the legacy endpoint's proxy: 8 MiB at most, a
+%% slot waited for 10 s at most
+-define(PROXY_MAX, 8388608).
+-define(PROXY_WAIT, 10000).
 -define(SLOT_TIMEOUT, 35000).
 
 -record(matrix_media,
@@ -695,15 +699,33 @@ own(ID, Kind) ->
         _ -> error
     end.
 
-%% The object's bytes, read from the store, under media_max_bytes.
-proxy(Host, #matrix_media{url = URL, name = Name, mime = Mime}) ->
-    case plain_get(Host, URL, mod_matrix_gw_opt:media_max_bytes(Host)) of
+%% The object's bytes, read from the store. The fork (AUDIT2 S5): the
+%% unauthenticated endpoint holds a file in memory only in one of the
+%% fetches' slots (with_slot/3, the same pool), waited for ?PROXY_WAIT at
+%% most (503 M_LIMIT_EXCEEDED then), and only up to ?PROXY_MAX bytes (and
+%% media_max_bytes): a larger file is 502 M_TOO_LARGE, never read; the
+%% client that may follow a redirect (allow_redirect=true) gets the store's
+%% URL for any size.
+proxy(Host, #matrix_media{url = URL, name = Name, mime = Mime, size = Size}) ->
+    MaxBytes = mod_matrix_gw_opt:media_max_bytes(Host),
+    Max = min(MaxBytes, mod_matrix_gw_s2s:limit(proxy_max, ?PROXY_MAX)),
+    Slots = max(1, min(?MAX_FETCHES, ?MEM_BUDGET div max(1, MaxBytes))),
+    Res = case Size of
+              N when is_integer(N), N > Max ->
+                  {error, too_large};
+              _ ->
+                  with_slot(Slots, mod_matrix_gw_s2s:limit(proxy_wait, ?PROXY_WAIT),
+                            fun() -> plain_get(Host, URL, Max) end)
+          end,
+    case Res of
         {ok, 200, _, Bytes} ->
             {200, [{<<"Content-Type">>, Mime},
                    {<<"Content-Disposition">>, disposition(Name)}], Bytes};
         {error, too_large} ->
             mod_matrix_gw_http:error(502, <<"M_TOO_LARGE">>, <<"the file is too large to proxy">>);
-        Res ->
+        {error, busy} ->
+            mod_matrix_gw_http:error(503, <<"M_LIMIT_EXCEEDED">>, <<"too many files being read, try again">>);
+        _ ->
             ?DEBUG("store answered ~p for ~s", [Res, URL]),
             mod_matrix_gw_http:error(502, <<"M_UNKNOWN">>, <<"the store did not answer">>)
     end.

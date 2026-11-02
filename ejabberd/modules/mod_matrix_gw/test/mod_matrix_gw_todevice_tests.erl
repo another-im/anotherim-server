@@ -13,7 +13,7 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
--export([devices_of/2, resource_of/3, otk_count/3, queue_edu/3]).
+-export([devices_of/2, resource_of/3, otk_count/3, queue_edu/3, room_share/2]).
 
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
@@ -42,6 +42,10 @@ resource_of(Host, User, Dev) ->
 
 otk_count(_Host, _User, _Dev) ->
     7.
+
+%% who shares a room with MXID: ann, unless the {?MODULE, shares} map says
+room_share(_Host, MXID) ->
+    maps:get(MXID, persistent_term:get({?MODULE, shares}, #{}), [<<"ann">>]).
 
 queue_edu(_Host, Server, EDU) ->
     persistent_term:get({?MODULE, pid}) ! {edu, Server, EDU},
@@ -194,9 +198,9 @@ resume(Res) ->
     end.
 
 options() ->
-    ?assertEqual(unlimited, mod_matrix_gw_opt:todevice_max(?HOST)),
+    ?assertEqual(10000, mod_matrix_gw_opt:todevice_max(?HOST)),
     ?assertEqual(5, mod_matrix_gw_opt:todevice_max(#{todevice_max => 5})),
-    ?assertEqual(unlimited, proplists:get_value(todevice_max, mod_matrix_gw:mod_options(?HOST))),
+    ?assertEqual(10000, proplists:get_value(todevice_max, mod_matrix_gw:mod_options(?HOST))),
     ?assertEqual(3, (mod_matrix_gw:mod_opt_type(todevice_max))(3)),
     ?assertEqual(unlimited, (mod_matrix_gw:mod_opt_type(todevice_max))(unlimited)).
 
