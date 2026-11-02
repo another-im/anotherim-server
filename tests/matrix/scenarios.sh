@@ -33,6 +33,19 @@ bg() { local n=$1; shift; "$@" > "$tmp/$n" 2> "$tmp/$n.err" & }
 hasid() { [ -n "$3" ] && has "$1" "$2$(re "$3")"; }
 # re TEXT: TEXT as a regex of itself (an event id starts with `$`)
 re() { printf '%s' "$1" | sed 's/[]$.*+?^(){}|[\\]/\\&/g'; }
+# logged REGEX REGEX2: ejabberd's own log file has a line matching REGEX
+# and REGEX2 (case-insensitive), polled for up to a minute. Not `compose
+# logs`: podman's journald driver drops lines when the rig (or a rig
+# beside it) is busy, and block 7's check failed that way in full runs.
+logged() {
+    local _
+    for _ in $(seq 30); do
+        compose exec -T ejabberd sh -c 'cat /opt/ejabberd/logs/ejabberd.log*' 2>/dev/null |
+            grep -E -- "$1" | grep -Eqi -- "$2" && return 0
+        sleep 2
+    done
+    return 1
+}
 # rx NAME STEP...: ann online in the background, receiving, before what she
 # is to receive is sent (a Bind 2 session gets nothing kept offline: its
 # client catches up from the archive)
@@ -249,7 +262,7 @@ if want 6; then
     run dave mx dave reject:30
     wait
     check "6 dave declines ann's invite: make_leave/send_leave through another.test" \
-        sh -c "$COMPOSE logs ejabberd 2>&1 | grep -q 'send_leave: @dave:synapse.test left'"
+        logged 'send_leave: @dave:synapse.test left' .
     # soft failure: carol, kicked, has her server send a message that names
     # the room as it was before the kick
     run sf mx bob create:sf
@@ -305,9 +318,6 @@ while True: held.append(s.accept())
     run alive2 mx bob send:dm:still-alive-2
     wait
     check "7 after all that the direct chat still works" has "$tmp/annalive2" "body=still-alive-2"
-    # the gateway's request to badname.test may wait behind the s2s queue's
-    # others (slow.test's timeouts): its log line is waited for, up to a minute
     check "7 TLS: a server whose certificate does not carry its name is refused" \
-        sh -c "for _ in \$(seq 30); do $COMPOSE logs ejabberd 2>&1 | grep -E 'badname.test' |
-            grep -Eqi 'hostname|tls_alert|bad_cert|handshake' && exit 0; sleep 2; done; exit 1"
+        logged 'badname.test' 'hostname|tls_alert|bad_cert|handshake'
 fi

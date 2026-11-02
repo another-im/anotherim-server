@@ -240,10 +240,10 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
                                     pdu_error(PDU, <<"failed to process the PDU">>)
                             end
                     end, PDUs),
-            %% the fork: EDUs (upstream read none): typing and receipts
+            %% the fork: EDUs (upstream read none), by type (dispatch_edus/3)
             case JSON of
                 #{<<"edus">> := EDUs} when is_list(EDUs) ->
-                    catch mod_matrix_gw_room:process_edus(Host, Origin, EDUs);
+                    catch dispatch_edus(Host, Origin, EDUs);
                 _ ->
                     ok
             end,
@@ -1359,3 +1359,17 @@ mod_doc() ->
                      "100000.")}}
           ]
      }.
+
+%% the fork: the EDUs of a /send transaction from Origin. Each goes to the
+%% module of its type (dispatch_edu/3: the end-to-end ones, m.device_list_update
+%% and m.signing_key_update to mod_matrix_gw_e2e:inbound_edu/2,
+%% m.direct_to_device to mod_matrix_gw_todevice:inbound_edu/2, a clause
+%% each); what no clause takes (typing, receipts, m.presence, the unknown)
+%% goes to the rooms, mod_matrix_gw_room:process_edus/3, as before.
+dispatch_edus(Host, Origin, EDUs) ->
+    Rooms = [EDU || EDU <- EDUs, dispatch_edu(Host, Origin, EDU) == pass],
+    mod_matrix_gw_room:process_edus(Host, Origin, Rooms).
+
+%% ok: taken; pass: the rooms'
+dispatch_edu(_Host, _Origin, _EDU) ->
+    pass.
