@@ -121,6 +121,7 @@ ejabberd_test_() ->
                                {"order kept, one in flight, result deletes", fun order/0},
                                {"an error stops the queue until <resume/>", fun error_stops/0},
                                {"not-mine: logged, the item kept", fun not_mine/0},
+                               {"B24: an item refused three times is dropped", fun refused_dropped/0},
                                {"no answer: stopped, resumed", fun timeout/0},
                                {"presence starts and stops the device", fun presence/0},
                                {"a replaced device's item on its resource's presence", fun replaced/0},
@@ -276,6 +277,30 @@ not_mine() ->
     timer:sleep(100),
     ?assertMatch(#{{?ANN, <<"DEV1">>} := {busy, _, _}}, ?M:state(?HOST)),
     ack(I2).
+
+%% AUDIT-B B24: the device refuses the head item at every <resume/>; the
+%% third refusal drops it and the next item goes on the next <resume/>.
+refused_dropped() ->
+    session(<<"r1">>),
+    ?M:queue(?HOST, <<"ann">>, <<"DEV1">>, {device_deleted, <<"OLD">>}),
+    ?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(2)),
+    [Head, Next] = seqs(<<"DEV1">>),
+    NotMine = (xmpp:err_not_acceptable())#stanza_error{sub_els = [el(<<"not-mine">>, [], [])]},
+    lists:foreach(
+      fun(Err) ->
+              resume(<<"r1">>),
+              I = next_iq(2000),
+              ?assertEqual(Head, seq(I)),
+              ejabberd_router:route(xmpp:make_error(I, Err)),
+              timer:sleep(100)
+      end, [NotMine, xmpp:err_service_unavailable(), NotMine]),
+    ?assertEqual([Next], seqs(<<"DEV1">>)),
+    resume(<<"r1">>),
+    I2 = next_iq(2000),
+    ?assertEqual(Next, seq(I2)),
+    ack(I2),
+    timer:sleep(100),
+    ?assertEqual([], seqs(<<"DEV1">>)).
 
 timeout() ->
     session(<<"r1">>),

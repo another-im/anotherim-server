@@ -785,7 +785,17 @@ matrix_calls() ->
     ?assertMatch(#{<<"media">> := []}, summary(List, Priv)),
     %% other m.call events wake no one, PushKit takes no message
     ?assertEqual([], pushes([Alert, PushKit, Shared], mx_event(<<"m.call.hangup">>, <<"{}">>))),
-    ?assertEqual([], pushes([PushKit], mx_event(<<"m.room.encrypted">>, <<"{}">>, <<"Encrypted message (Matrix)">>))).
+    ?assertEqual([], pushes([PushKit], mx_event(<<"m.room.encrypted">>, <<"{}">>, <<"Encrypted message (Matrix)">>))),
+    %% AUDIT-A A20: the element from anyone but the gateway, or in a room,
+    %% is no call: PushKit takes nothing, the alert sees a plain message
+    Invite = mx_invite([<<"audio">>]),
+    Forged = [Invite#message{from = j(F)} || F <- [?BOB, <<"bob%example.org@matrix.evil.example">>,
+						    <<"matrix.example.com.evil.example">>]],
+    [?assertEqual([], pushes([PushKit], F)) || F <- Forged],
+    [?assertMatch(#{<<"kind">> := <<"message">>}, summary(hd(pushes([Alert], F#message{body = [#text{data = <<"x">>}]})), Priv))
+     || F <- Forged],
+    InRoom = Invite#message{type = groupchat, from = j(<<"#r%example.org@matrix.example.com/bob:example.org">>)},
+    ?assertEqual([], pushes([PushKit], InRoom)).
 
 grace() ->
     {Pub, _} = keypair(),

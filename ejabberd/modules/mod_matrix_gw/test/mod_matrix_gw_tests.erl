@@ -91,6 +91,61 @@ resolve_test_() ->
                    R(<<"example.org">>, NoWK,
                      Srv([{"_matrix._tcp.example.org", [{0, 0, 9000, "old.example.org"}]}])))].
 
+%% AUDIT-A A1: what a URL a remote server names may be.
+safe_url_test_() ->
+    R = fun("cdn.example") -> [{93, 184, 216, 34}];
+           ("both.example") -> [{16#2606, 16#2800, 16#220, 1, 16#248, 16#1893, 16#25c8, 16#1946}, {93, 184, 216, 34}, {16#2606, 16#2800, 16#220, 1, 16#248, 16#1893, 16#25c8, 16#1946}];
+           ("v6.example") -> [{16#2606, 16#2800, 16#220, 1, 16#248, 16#1893, 16#25c8, 16#1946}];
+           ("lan.example") -> [{192, 168, 0, 10}];
+           ("crash.example") -> error(nxdomain);
+           (_) -> []
+        end,
+    S = fun(U) -> mod_matrix_gw_http:safe_url(U, R) end,
+    P = fun mod_matrix_gw_http:public_address/1,
+    [?_assertEqual({ok, #{url => "https://93.184.216.34/a/b?c=d", name => <<"cdn.example">>,
+                          host_header => "cdn.example"}}, S(<<"https://cdn.example/a/b?c=d#frag">>)),
+     ?_assertEqual({ok, #{url => "https://93.184.216.34:8443/x", name => <<"cdn.example">>,
+                          host_header => "cdn.example:8443"}}, S(<<"HTTPS://CDN.example:8443/x">>)),
+     ?_assertMatch({ok, #{url := "https://93.184.216.34/x"}}, S(<<"https://both.example/x">>)),
+     ?_assertMatch({ok, #{url := "https://[2606:2800:220:1:248:1893:25c8:1946]/x"}}, S(<<"https://v6.example/x">>)),
+     ?_assertMatch({ok, #{url := "https://[2606:2800:220:1:248:1893:25c8:1946]/", name := <<"2606:2800:220:1:248:1893:25c8:1946">>,
+                          host_header := "[2606:2800:220:1:248:1893:25c8:1946]"}},
+                   S(<<"https://[2606:2800:220:1:248:1893:25c8:1946]/">>)),
+     ?_assertEqual({ok, #{url => "https://8.8.8.8/", name => <<"8.8.8.8">>, host_header => "8.8.8.8"}},
+                   S(<<"https://8.8.8.8/">>)),
+     ?_assertEqual({error, not_https}, S(<<"http://cdn.example/">>)),
+     ?_assertEqual({error, not_https}, S(<<"ftp://cdn.example/">>)),
+     ?_assertEqual({error, bad_url}, S(<<"https://u:p@cdn.example/">>)),
+     ?_assertEqual({error, bad_url}, S(<<"no url">>)),
+     ?_assertEqual({error, bad_url}, S(<<"https://a b/">>)),
+     ?_assertEqual({error, bad_url}, S(not_a_binary)),
+     ?_assertEqual({error, unresolved}, S(<<"https://nowhere.example/">>)),
+     ?_assertEqual({error, unresolved}, S(<<"https://crash.example/">>)),
+     ?_assertEqual({error, {private, "192.168.0.10"}}, S(<<"https://lan.example/">>)),
+     ?_assertEqual({error, {private, "127.0.0.1"}}, S(<<"https://127.0.0.1:5280/api/x">>)),
+     ?_assertEqual({error, {private, "::1"}}, S(<<"https://[::1]/">>)),
+     ?_assertMatch({error, {private, _}}, S(<<"https://169.254.169.254/latest">>)),
+     ?_assertEqual({error, unresolved}, mod_matrix_gw_http:safe_url(<<"https://nothing.invalid/">>)),
+     ?_assertMatch({error, {private, _}}, mod_matrix_gw_http:safe_url(<<"https://localhost/">>)),
+     ?_assert(lists:all(P, [{93, 184, 216, 34}, {8, 8, 8, 8}, {100, 63, 0, 1}, {100, 128, 0, 1},
+                            {172, 15, 0, 1}, {172, 32, 0, 1}, {192, 0, 1, 1}, {198, 20, 0, 1},
+                            {2606, 0, 0, 0, 0, 0, 0, 1}, {16#2001, 16#4860, 0, 0, 0, 0, 0, 16#8888},
+                            {0, 0, 0, 0, 0, 16#ffff, 16#5db8, 16#d822}])),
+     ?_assertNot(lists:any(P, [{0, 0, 0, 0}, {10, 1, 2, 3}, {127, 0, 0, 1}, {100, 64, 0, 1},
+                               {169, 254, 169, 254}, {172, 16, 0, 1}, {172, 31, 255, 255},
+                               {192, 168, 1, 1}, {192, 0, 0, 8}, {192, 0, 2, 1}, {198, 18, 0, 1},
+                               {198, 51, 100, 1}, {203, 0, 113, 1}, {224, 0, 0, 1}, {240, 0, 0, 1},
+                               {255, 255, 255, 255},
+                               {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 1},
+                               {0, 0, 0, 0, 0, 0, 16#7f00, 1},
+                               {0, 0, 0, 0, 0, 16#ffff, 16#7f00, 1}, {0, 0, 0, 0, 0, 16#ffff, 16#a9fe, 16#a9fe},
+                               {16#64, 16#ff9b, 0, 0, 0, 0, 16#a00, 1}, {16#2002, 16#c0a8, 1, 0, 0, 0, 0, 1},
+                               {16#2001, 0, 0, 0, 0, 0, 0, 1}, {16#2001, 16#db8, 0, 0, 0, 0, 0, 1},
+                               {16#100, 0, 0, 0, 0, 0, 0, 1},
+                               {16#fc00, 0, 0, 0, 0, 0, 0, 1}, {16#fd12, 0, 0, 0, 0, 0, 0, 1},
+                               {16#fe80, 0, 0, 0, 0, 0, 0, 1}, {16#fec0, 0, 0, 0, 0, 0, 0, 1},
+                               {16#ff02, 0, 0, 0, 0, 0, 0, 1}, not_an_address]))].
+
 tls_options_test_() ->
     Opts = mod_matrix_gw_http:tls_options(<<"example.org">>, [<<"der">>]),
     IPOpts = mod_matrix_gw_http:tls_options(<<"[::1]">>, []),

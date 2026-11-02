@@ -284,6 +284,8 @@ ejabberd_test_() ->
                                {"<room-info/>, and nothing for a chat not made", fun room_info_iq/0},
                                {"plain content into the encrypted chat: <not-encrypted/>",
                                 fun not_encrypted_refused/0},
+                               {"A11: an event or message over 64 KiB refused; A2: another server's sender",
+                                fun too_large_and_foreign/0},
                                {"<redact/>: the redaction, the target pruned, the refusals",
                                 fun redact_iq/0},
                                {"<encryption/> makes or turns a chat encrypted", fun encryption_iq/0},
@@ -426,6 +428,49 @@ not_encrypted_refused() ->
     ?assertEqual([], [M || #message{type = error} = M <- exchange(State)]),
     ?assertEqual(Before, last_id(Pid)).
 
+%% AUDIT-A A11: an <event/> whose PDU would be over 65536 bytes is
+%% refused not-acceptable <too-large/> and adds nothing; a plain body as
+%% large bounces the same way. AUDIT-A A2: a message from another server's
+%% user makes no room and no matrix_direct row for anyone.
+too_large_and_foreign() ->
+    {_, Pid} = direct_pid(peer_id(<<"ivy">>)),
+    Before = last_id(Pid),
+    Big = json((megolm())#{<<"ciphertext">> => binary:copy(<<"A">>, 70000)}),
+    [Err] = [M || #message{type = error} = M
+                      <- exchange((msg(?ANN_RES, peer(<<"ivy">>), <<"m.room.encrypted">>, Big))#message{id = <<"big1">>})],
+    ?assertEqual(<<"big1">>, Err#message.id),
+    ?assertMatch(#stanza_error{reason = 'not-acceptable', sub_els = [#xmlel{name = <<"too-large">>}]},
+                 xmpp:get_error(Err)),
+    ?assertEqual(Before, last_id(Pid)),
+    %% just under: taken
+    Fits = json((megolm())#{<<"ciphertext">> => binary:copy(<<"A">>, 60000)}),
+    [Sent] = [M || #message{type = normal} = M
+                       <- exchange((msg(?ANN_RES, peer(<<"ivy">>), <<"m.room.encrypted">>, Fits))#message{id = <<"big2">>})],
+    ?assertEqual(<<"big2">>, attr(<<"id">>, hd(Sent#message.sub_els))),
+    %% a plain chat: the large body bounces, the small one goes
+    Plain = fun(ID, Body) -> #message{id = ID, type = chat, from = j(?ANN_RES), to = j(peer(<<"pia">>)),
+                                      body = [#text{data = Body}]} end,
+    _ = exchange(Plain(<<"small">>, <<"hi">>)),
+    {_, PPid} = direct_pid(peer_id(<<"pia">>)),
+    PBefore = last_id(PPid),
+    [PErr] = [M || #message{type = error} = M <- exchange(Plain(<<"big3">>, binary:copy(<<"b">>, 70000)))],
+    ?assertEqual(<<"big3">>, PErr#message.id),
+    ?assertMatch(#stanza_error{reason = 'not-acceptable', sub_els = [#xmlel{name = <<"too-large">>}]},
+                 xmpp:get_error(PErr)),
+    ?assertEqual(PBefore, last_id(PPid)),
+    %% A2: ann of another server writes to quinn: refused, no room, no row
+    Foreign = #message{id = <<"f1">>, type = chat, from = j(<<"ann@elsewhere.example/x">>),
+                       to = j(peer(<<"quinn">>)), body = [#text{data = <<"hi">>}]},
+    ok = mod_matrix_gw_room:route(Foreign),
+    timer:sleep(200),
+    ?assertEqual([], mnesia:dirty_read(matrix_direct, {{<<"ann">>, ?HOST}, peer_id(<<"quinn">>)})),
+    ?assertEqual([], mnesia:dirty_read(matrix_direct, {{<<"ann">>, <<"elsewhere.example">>}, peer_id(<<"quinn">>)})),
+    %% nor does it take over ann's own chat with ivy
+    {IvyRoom, _} = direct_pid(peer_id(<<"ivy">>)),
+    ok = mod_matrix_gw_room:route(Foreign#message{to = j(peer(<<"ivy">>))}),
+    timer:sleep(200),
+    ?assertMatch({IvyRoom, _}, direct_pid(peer_id(<<"ivy">>))).
+
 redact_iq() ->
     {_, Pid} = direct_pid(peer_id(<<"ivy">>)),
     Target = last_id(Pid),
@@ -551,11 +596,19 @@ peer_forwarded() ->
     ?assertEqual(2, length(Got)),
     [RR] = [M || M <- Got, lists:member(<<"event">>, names(M#message.sub_els))],
     ?assertNot(lists:member(<<"retract">>, names(RR#message.sub_els))),
-    %% a redaction of an event the room has not: forwarded as it is
+    %% a redaction of an event the room has not: its <event/> forwarded for
+    %% the device, but no XEP-0424 retraction (AUDIT-A A14: the target
+    %% could be any id the redactor names, ann's XMPP ids among them)
     Add(#{<<"type">> => <<"m.room.redaction">>, <<"sender">> => Hank, <<"redacts">> => <<"$gone">>,
           <<"content">> => #{<<"redacts">> => <<"$gone">>}}),
     [Gone] = [M || #message{} = M <- received()],
-    ?assert(lists:member(<<"retract">>, names(Gone#message.sub_els))),
+    ?assertNot(lists:member(<<"retract">>, names(Gone#message.sub_els))),
+    ?assert(lists:member(<<"event">>, names(Gone#message.sub_els))),
+    ?assertEqual([], Gone#message.body),
+    Add(#{<<"type">> => <<"m.room.redaction">>, <<"sender">> => Hank, <<"redacts">> => <<"x1">>,
+          <<"content">> => #{<<"redacts">> => <<"x1">>}}),
+    [ByXmppID] = [M || #message{} = M <- received()],
+    ?assertNot(lists:member(<<"retract">>, names(ByXmppID#message.sub_els))),
     %% the room turned encrypted by hank (a state change) and his
     %% verification request: forwarded
     Add(#{<<"type">> => <<"m.key.verification.request">>, <<"sender">> => Hank,

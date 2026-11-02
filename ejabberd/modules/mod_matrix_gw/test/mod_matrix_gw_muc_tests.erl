@@ -381,6 +381,24 @@ room() ->
     ?assertEqual([110], codes(BenSelf)),
     ?assertMatch([_], presences_from(<<"ann:example.com">>, for(?BEN, Got4))),
     ?assertMatch([_], presences_from(<<"ben:example.com">>, for(?ANN, Got4))),
+    %% AUDIT-A A8: the member list is the members', the other lists the
+    %% moderators'; the configuration form the members'; nothing of it, nor
+    %% the vCard, for another server (disco#info is anyone's)
+    Cy = <<"cy@example.com/pc">>,
+    session(Cy),
+    Forbidden = fun(#iq{type = error} = E) -> (xmpp:get_error(E))#stanza_error.reason end,
+    ?assertEqual(forbidden, Forbidden(iq(?BEN, get, #muc_admin{items = [#muc_item{affiliation = outcast}]}))),
+    ?assertEqual(forbidden, Forbidden(iq(?BEN, get, #muc_admin{items = [#muc_item{role = moderator}]}))),
+    ?assertMatch(#iq{type = result}, iq(?BEN, get, #muc_admin{items = [#muc_item{affiliation = member}]})),
+    ?assertMatch(#iq{type = result}, iq(?BEN, get, #muc_owner{})),
+    ?assertEqual(forbidden, Forbidden(iq(Cy, get, #muc_admin{items = [#muc_item{affiliation = member}]}))),
+    ?assertEqual(forbidden, Forbidden(iq(Cy, get, #muc_owner{}))),
+    ok = ejabberd_router:register_route(<<"other.example">>, ?HOST),
+    X = <<"x@other.example/r">>,
+    [?assertEqual(forbidden, Forbidden(iq(X, get, El)))
+     || El <- [#muc_admin{items = [#muc_item{affiliation = member}]}, #muc_owner{}, #vcard_temp{}]],
+    ?assertMatch(#iq{type = result}, iq(X, get, #disco_info{})),
+    ejabberd_router:unregister_route(<<"other.example">>),
     %% the subject: ann may set it, ben may not
     Got5 = route(#message{from = j(?ANN), to = j(?ROOM), type = groupchat,
                           subject = [#text{data = <<"New topic">>}]}),
