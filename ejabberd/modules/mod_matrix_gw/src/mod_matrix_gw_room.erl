@@ -1114,7 +1114,8 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                     %% restart) joins with no new Matrix event
                     case is_joined_member(UserID, Data) of
                         true ->
-                            {keep_state, send_join_info(UserJID, UserID, RoomJID, Data2), []};
+                            {keep_state, send_join_info(UserJID, UserID, RoomJID,
+                                                        restored_backfill(Data2)), []};
                         false ->
                             %% the fork (rooms): a join the room refuses
                             %% (not invited, banned) is the presence's error
@@ -4581,7 +4582,13 @@ restore(Data) ->
                                       stored_meta = {Version, Kind}},
                     ?INFO_MSG("Matrix room ~s restored with ~B events",
                               [Data#data.room_id, maps:size(Events)]),
-                    Data2#data{kind = restore_kind(Kind, Data2)};
+                    %% the fork (AUDIT2-L L12): a room's history is
+                    %% backfilled again at the first join after the restart
+                    Data3 = case Kind of
+                                multi -> Data2#data{content = (Data2#data.content)#{backfill => restored}};
+                                _ -> Data2
+                            end,
+                    Data3#data{kind = restore_kind(Kind, Data3)};
                 false ->
                     Data
             end;
@@ -4850,6 +4857,27 @@ backfill_history(MatrixServer, From, Pages, Seen, Data) ->
             ?DEBUG("no backfill of ~s from ~s: ~p", [Data#data.room_id, MatrixServer, Res]),
             Data
     end.
+
+%% The fork (AUDIT2-L L12): a room brought back after a restart has no
+%% messages of before it (the store keeps none): at the first join of a
+%% resource, its last messages again from a server in the room, back from
+%% the forward extremities, as a fresh join's.
+restored_backfill(#data{content = #{backfill := restored} = C} = Data) ->
+    Data1 = Data#data{content = maps:remove(backfill, C)},
+    case get_remote_servers(Data1) of
+        [Server | _] ->
+            try backfill_history(Server, sets:to_list(Data1#data.latest_events),
+                                 ?BACKFILL_PAGES, #{}, Data1)
+            catch Class:Reason ->
+                    ?DEBUG("no backfill of ~s after a restart: ~p",
+                           [Data#data.room_id, {Class, Reason}]),
+                    Data1
+            end;
+        [] ->
+            Data1
+    end;
+restored_backfill(Data) ->
+    Data.
 
 %% <history/> of a MUC join (the fork, rooms: maxstanzas up to
 %% MAX_BACKLOG, since, seconds; mod_matrix_gw_muc:history_request/2),

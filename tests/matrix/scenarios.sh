@@ -185,10 +185,13 @@ if want 4; then
         run gap mx bob send:party:party-gap "expect:party:membership=leave state_key=@ann:another.test:5"
         check "4 the restart is no leave of ann's from the room" sh -c "! grep -q '^m.room.member.*membership=leave' '$tmp/gap'"
         rx annp2 "join:$PARTY/ann:20" "expect:presence from=$PARTY/ann:another.test.*codes=110:30" \
-            "expect:type=groupchat .* body=party-gap delay:30" "expect:type=groupchat .* body=party-after:60" sleep:2
+            "expect:type=groupchat .* body=party-gap delay:30" "expect:type=groupchat .* body=party-on delay:30" \
+            "expect:type=groupchat .* body=party-after:60" sleep:2
         run bobp2 mx bob send:party:party-after "expect:party:membership=join state_key=@ann:another.test:5"
         wait
         check "4 the room took bob's message while ann was away (her history has it)" has "$tmp/annp2" "body=party-gap"
+        check "4 her history has bob's message from before the restart too (backfilled again)" \
+            has "$tmp/annp2" "body=party-on delay"
         check "4 ann is back in the room with no new join" sh -c "! grep -q '^m.room.member.*membership=join' '$tmp/bobp2'"
         check "4 and the room goes on" has "$tmp/annp2" "body=party-after"
     fi
