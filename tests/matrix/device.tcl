@@ -1,5 +1,5 @@
-# The libtacky device of the Matrix rig (tests/matrix.sh's e2e block,
-# tests/matrix/e2e.sh): ann's real device -- libtacky's backend in-process
+# The libtacky device of the Matrix rig (tests/matrix.sh's device block,
+# tests/matrix/device.sh): ann's real device -- libtacky's backend in-process
 # (tacky::driver over the checkout mounted at /src, the libtacky-build image)
 # with its Matrix module, the Olm/Megolm of tacky::olm and a store on disk --
 # signed in to another.test over the rig's network, against the fork of

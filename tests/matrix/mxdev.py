@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The Matrix side of the rig's end-to-end block (tests/matrix/e2e.sh): one
+"""The Matrix side of the rig's end-to-end block (tests/matrix/device.sh): one
 device of a synapse.test user, with matrix-nio's end-to-end encryption
 (Olm, Megolm, over vodozemac), against ann's libtacky device behind the
 gateway fork.
 
-  mxe2e.py PROFILE STEP...
+  mxdev.py PROFILE STEP...
 
 PROFILE is USER or USER@N: USER's local part on synapse.test (password
 `pw-USER`), N a device of theirs (bob and bob@2 are two devices of
@@ -12,7 +12,7 @@ PROFILE is USER or USER@N: USER's local part on synapse.test (password
 second device) and uploads the device's keys; the session -- the access
 token, the device, nio's crypto store (Olm account, sessions, Megolm
 sessions), the sync position, the rooms named so far and the events seen
-but not yet expected -- is kept in /tmp/mxe-PROFILE/, so a later run
+but not yet expected -- is kept in /tmp/mxdev-PROFILE/, so a later run
 carries on where the last one stopped. Steps are `:`-separated, the last
 field may hold colons; a ROOM is a name an earlier step gave (`dm`, a
 `room` step's NAME, `invited`) or a room id; an EVENT an event id, `last`
@@ -127,7 +127,7 @@ class Session:
         self.profile = profile
         self.user, _, self.n = profile.partition("@")
         self.mxid = "@%s:%s" % (self.user, SERVER)
-        self.dir = "/tmp/mxe-%s" % profile.replace("@", "-")
+        self.dir = "/tmp/mxdev-%s" % profile.replace("@", "-")
         os.makedirs(self.dir, exist_ok=True)
         self.path = os.path.join(self.dir, "session.json")
         try:

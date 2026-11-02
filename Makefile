@@ -90,7 +90,9 @@ test:
 # depending on exactly ejabberd 26.09-1; the configuration each needs is in
 # its README (ejabberd/module-deb.sh). make test-matrix-deb installs the
 # Matrix gateway's on the release as ProcessOne ships it and asks it its
-# federation version.
+# federation version, and with IMAGE given (make test-matrix-deb IMAGE=...)
+# runs the rig's block 1 and e2e scenario 1 on that image with the package
+# in place of its own beams.
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
 
@@ -99,7 +101,8 @@ test-module-deb: module-deb
 	ENGINE=$(ENGINE) tests/module-deb.sh
 
 test-matrix-deb: module-deb
-	ENGINE=$(ENGINE) tests/matrix-deb.sh dist
+	ENGINE=$(ENGINE) $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) \
+	    COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-rig) tests/matrix-deb.sh dist
 
 # A login with a FAST token, and the password change it may not make; and
 # the people directory when DIRECTORY_IMAGE is there (make directory-image).
