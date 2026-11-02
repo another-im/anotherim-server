@@ -269,7 +269,27 @@ disco_answers() ->
                                              sub_els = [Info]}),
     ?assert(lists:member(?CALLS, Gw#disco_info.features)),
     ?assert(lists:member(?CALLS, features(<<"bob%remote.invalid@", ?GW/binary>>))),
-    ?assertNot(lists:member(?CALLS, features(<<"!abc%remote.invalid@", ?GW/binary>>))).
+    ?assertNot(lists:member(?CALLS, features(<<"!abc%remote.invalid@", ?GW/binary>>))),
+    %% AUDIT2-L L11: a Matrix user's JID is gateway/matrix, no MUC; a room's
+    %% conference/text
+    ?assertEqual([#identity{category = <<"gateway">>, type = <<"matrix">>}],
+                 identities(<<"bob%remote.invalid@", ?GW/binary>>)),
+    ?assertNot(lists:member(<<"http://jabber.org/protocol/muc">>,
+                            features(<<"bob%remote.invalid@", ?GW/binary>>))),
+    ?assertEqual([#identity{category = <<"conference">>, type = <<"text">>}],
+                 identities(<<"!abc%remote.invalid@", ?GW/binary>>)).
+
+identities(To) ->
+    session(?ANN_RES),
+    ok = mod_matrix_gw_room:route(#iq{type = get, id = <<"d3">>, from = j(?ANN_RES), to = j(To),
+                                      sub_els = [xmpp:encode(#disco_info{node = <<>>})]}),
+    [#iq{sub_els = [El]}] = [IQ || #iq{type = result} = IQ <- received()],
+    close(?ANN_RES),
+    #disco_info{identities = Ids} = case El of
+                                        #xmlel{} -> xmpp:decode(El);
+                                        _ -> El
+                                    end,
+    Ids.
 
 %% The disco#info answer for To at the gateway, as a client gets it.
 features(To) ->

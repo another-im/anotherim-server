@@ -159,6 +159,8 @@ admin() ->
     ?assertEqual({member, <<"leave">>, <<>>}, A(#muc_item{affiliation = none}, 0, <<"ban">>)),
     ?assertEqual({level, default}, A(#muc_item{affiliation = none}, 50, <<"join">>)),
     ?assertEqual({member, <<"leave">>, <<>>}, A(#muc_item{affiliation = none}, 0, <<"invite">>)),
+    %% AUDIT2-L L17: an invited user with a level: the invite withdrawn
+    ?assertEqual({member, <<"leave">>, <<>>}, A(#muc_item{affiliation = none}, 50, <<"invite">>)),
     ?assertEqual(ok, A(#muc_item{affiliation = none}, 0, <<"leave">>)),
     ?assertEqual({level, default}, A(#muc_item{affiliation = member}, 50, <<"join">>)),
     ?assertEqual(ok, A(#muc_item{affiliation = member}, 0, <<"join">>)),
@@ -357,7 +359,8 @@ room() ->
     %% ann makes the room by joining it
     Got1 = join(?ANN, <<"ann">>, undefined),
     [Self] = presences_from(<<"ann:example.com">>, for(?ANN, Got1)),
-    ?assertEqual([110, 201], lists:sort(codes(Self))),
+    %% AUDIT2-L L13: the room's nick is not the one asked for: 210
+    ?assertEqual([110, 201, 210], lists:sort(codes(Self))),
     ?assertMatch(#muc_item{affiliation = owner, role = moderator}, item_of(Self)),
     ?assertEqual(jid:remove_resource(j(?ANN)), (item_of(Self))#muc_item.jid),
     ?assertMatch(#occupant_id{}, xmpp:get_subtag(Self, #occupant_id{})),
@@ -378,7 +381,7 @@ room() ->
     Got4 = join(?BEN, <<"ben">>, undefined),
     [BenSelf] = presences_from(<<"ben:example.com">>, for(?BEN, Got4)),
     ?assertMatch(#muc_item{affiliation = member, role = participant}, item_of(BenSelf)),
-    ?assertEqual([110], codes(BenSelf)),
+    ?assertEqual([110, 210], codes(BenSelf)),
     ?assertMatch([_], presences_from(<<"ann:example.com">>, for(?BEN, Got4))),
     ?assertMatch([_], presences_from(<<"ben:example.com">>, for(?ANN, Got4))),
     %% AUDIT-A A8: the member list is the members', the other lists the
@@ -505,6 +508,14 @@ room() ->
     ?assertMatch(#muc_item{actor = #muc_actor{nick = <<"ann:example.com">>}, reason = <<"bye">>},
                  item_of(Kicked)),
     ?assertMatch([#presence{type = unavailable}], presences_from(<<"ben:example.com">>, for(?ANN, Got16))),
+    %% AUDIT2-L L3: his client still shows the room; what he writes
+    %% bounces, not-acceptable (no occupant), and reaches nobody
+    Got16b = route(#message{id = <<"b3">>, from = j(?BEN), to = j(?ROOM), type = groupchat,
+                            body = [#text{data = <<"are you there?">>}]}),
+    [Bounce] = for(?BEN, Got16b),
+    ?assertMatch(#message{type = error, id = <<"b3">>}, Bounce),
+    ?assertMatch(#stanza_error{reason = 'not-acceptable'}, xmpp:get_error(Bounce)),
+    ?assertEqual([], for(?ANN, Got16b)),
     %% and cannot come back uninvited; then banned, listed, unbanned
     ?assertMatch([#presence{type = error}], for(?BEN, join(?BEN, <<"ben">>, undefined))),
     ?assertMatch(#iq{type = result},
@@ -527,10 +538,27 @@ room() ->
     %% what the room does not do
     ?assertMatch(#iq{type = error}, iq(?ANN, get, #muc_owner{destroy = #muc_destroy{}})),
     ?assertMatch(#iq{type = error}, iq(?ANN, set, #muc_admin{items = [#muc_item{nick = <<"x">>, role = none}]})),
-    %% a private message to an occupant goes nowhere, an invite to a room
-    %% the gateway is not in is item-not-found
+    %% a private message to an occupant is feature-not-implemented
+    %% (AUDIT2-L L14), an invite to a room the gateway is not in is
+    %% item-not-found
+    [PM] = route(#message{from = j(?ANN), to = occ(<<"ben:example.com">>), type = chat,
+                          body = [#text{data = <<"psst">>}]}),
+    ?assertMatch(#stanza_error{reason = 'feature-not-implemented'}, xmpp:get_error(PM)),
     ?assertEqual([], route(#message{from = j(?ANN), to = occ(<<"ben:example.com">>), type = chat,
-                                    body = [#text{data = <<"psst">>}]})),
+                                    sub_els = [#chatstate{type = composing}]})),
+    %% L14: a reaction or marker naming nothing here: item-not-found
+    [NoTarget] = for(?ANN, route(#message{id = <<"r9">>, from = j(?ANN), to = j(?ROOM), type = groupchat,
+                                          sub_els = [mod_matrix_gw_xmpp:reactions_el(<<"nothing">>, [<<"+1">>])]})),
+    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(NoTarget)),
+    ?assertMatch([#message{type = error}],
+                 for(?ANN, route(#message{id = <<"r10">>, from = j(?ANN), to = j(?ROOM), type = groupchat,
+                                          sub_els = [mod_matrix_gw_xmpp:displayed_el(<<"nothing">>)]}))),
+    %% L14: an iq with no child, or two, to a Matrix user: bad-request
+    [Bad] = route(#iq{id = <<"q0">>, type = get, from = j(?ANN), to = j(Bob), sub_els = []}),
+    ?assertMatch(#stanza_error{reason = 'bad-request'}, xmpp:get_error(Bad)),
+    [Bad2] = route(#iq{id = <<"q2">>, type = get, from = j(?ANN), to = j(Bob),
+                       sub_els = [#disco_info{}, #disco_items{}]}),
+    ?assertMatch(#stanza_error{reason = 'bad-request'}, xmpp:get_error(Bad2)),
     ?assertMatch([#message{type = error}],
                  route(#message{from = j(?ANN), to = j(<<"#nowhere%example.com@", ?GW/binary>>),
                                 sub_els = [#muc_user{invites = [#muc_invite{to = j(Bob)}]}]})).

@@ -292,7 +292,14 @@ ejabberd_test_() ->
                                {"the peer's events forwarded", fun peer_forwarded/0},
                                {"a room's events forwarded to its occupants", fun room_forwarded/0},
                                {"<event-id/> answers and refusals", fun event_id_iq/0},
-                               {"matrix_sent keeps at most its bound per user", fun sent_bound/0}]]
+                               {"matrix_sent keeps at most its bound per user", fun sent_bound/0},
+                               {"L2: after a restart, a correction, a reaction, <redact/> of an earlier message",
+                                fun l2_restart/0},
+                               {"L4: a redaction of an unknown event only from one with the power",
+                                fun l4_unknown_target/0},
+                               {"L5: a direct chat a third user joins is a room", fun l5_third_member/0},
+                               {"L6: a session's end is no Matrix leave for ten minutes", fun l6_leave_grace/0},
+                               {"L8: two first messages at once make one direct chat", fun l8_one_room/0}]]
      end}.
 
 session(Full) ->
@@ -483,9 +490,10 @@ redact_iq() ->
     %% the gateway's copy of the target is pruned
     [Pruned] = [M || M <- tuple_to_list(find(Pid, Target)), is_map(M), is_map_key(<<"prev_events">>, M)],
     ?assertEqual(#{}, maps:get(<<"content">>, Pruned)),
-    %% an event the room has not
-    [E] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, <<"$none">>}], []))),
-    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)),
+    %% an event the room has not, by one with the power to redact: a
+    %% redaction (AUDIT2-L L2: the auth rules need no target)
+    [RN] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, <<"$none">>}], []))),
+    ?assertMatch(#iq{type = result}, RN),
     %% bob's own event, and ann's power taken below the redact level: forbidden
     BobID = peer_id(<<"ivy">>),
     {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.member">>, <<"sender">> => BobID,
@@ -500,6 +508,9 @@ redact_iq() ->
                                                  <<"content">> => PL}}),
     [E2] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, BobEvent}], []))),
     ?assertMatch(#stanza_error{reason = 'forbidden'}, xmpp:get_error(E2)),
+    %% and an event the room has not, without that power: item-not-found
+    [E] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, <<"$none2">>}], []))),
+    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)),
     %% <encryption/> again: already so, the answer is the room-info
     [R3] = exchange(iq(set, el(<<"encryption">>, [{<<"algorithm">>, ?MEGOLM}], []))),
     ?assertMatch(#iq{type = result}, R3),
@@ -765,3 +776,208 @@ sent_bound() ->
     ?assertEqual(ok, mod_matrix_gw_event:record_sent(US, <<>>, <<"$x">>, <<"!r:s">>)),
     ?assertEqual(10000, length([K || {matrix_sent, {U, _} = K, _, _, _} <- ets:tab2list(matrix_sent),
                                      U == US])).
+
+%% The JSON of the room's last event.
+last_json(Pid) ->
+    [JSON] = [M || M <- tuple_to_list(find(Pid, last_id(Pid))), is_map(M),
+                   is_map_key(<<"prev_events">>, M)],
+    JSON.
+
+rex_msg(ID, Body, Els) ->
+    #message{id = ID, type = chat, from = j(?ANN_RES), to = j(peer(<<"rex">>)),
+             body = [#text{data = Body} || Body /= <<>>], sub_els = Els}.
+
+%% AUDIT2-L L2: ann's "meet at 5" from a plain client, then the room's
+%% process restarted (it comes back from the store, which keeps no
+%% messages, and with no id map): her correction is an m.replace of the
+%% old event, her reaction names it, her <redact/> of it is a redaction,
+%% and rex's redaction of it retracts it under her XMPP id.
+l2_restart() ->
+    [] = [M || #message{type = error} = M <- exchange(rex_msg(<<"l2a">>, <<"meet at 5">>, []))],
+    {RoomID, Pid} = direct_pid(peer_id(<<"rex">>)),
+    timer:sleep(100),
+    First = last_id(Pid),
+    _ = exchange(rex_msg(<<"l2b">>, <<"and bring tea">>, [])),
+    timer:sleep(100),
+    ?assertNotEqual(First, last_id(Pid)),
+    Rex = peer_id(<<"rex">>),
+    {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.member">>, <<"sender">> => Rex,
+                                                 <<"state_key">> => Rex,
+                                                 <<"content">> => #{<<"membership">> => <<"join">>}}}),
+    Ref = monitor(process, Pid),
+    exit(Pid, kill),
+    receive {'DOWN', Ref, _, _, _} -> ok end,
+    mnesia:dirty_delete(matrix_room, RoomID),
+    {RoomID, Pid2} = direct_pid(peer_id(<<"rex">>)),
+    ?assertNotEqual(Pid, Pid2),
+    ?assertEqual(error, gen_statem:call(Pid2, {find_event, First})),
+    %% the correction
+    _ = exchange(rex_msg(<<"l2c">>, <<"meet at 6">>, [mod_matrix_gw_xmpp:replace_el(<<"l2a">>)])),
+    timer:sleep(100),
+    ?assertMatch(#{<<"type">> := <<"m.room.message">>,
+                   <<"content">> := #{<<"m.relates_to">> := #{<<"rel_type">> := <<"m.replace">>,
+                                                              <<"event_id">> := First}}},
+                 last_json(Pid2)),
+    %% the reaction
+    _ = exchange(rex_msg(<<"l2d">>, <<>>, [mod_matrix_gw_xmpp:reactions_el(<<"l2a">>, [<<"+1">>])])),
+    timer:sleep(100),
+    ?assertMatch(#{<<"type">> := <<"m.reaction">>,
+                   <<"content">> := #{<<"m.relates_to">> := #{<<"event_id">> := First}}},
+                 last_json(Pid2)),
+    %% rex redacts it: the retraction names her XMPP id
+    session(?ANN_RES),
+    _ = received(),
+    {ok, _} = gen_statem:call(Pid2, {add_event, #{<<"type">> => <<"m.room.redaction">>, <<"sender">> => Rex,
+                                                  <<"redacts">> => First,
+                                                  <<"content">> => #{<<"redacts">> => First}}}),
+    [RedMsg] = [M || #message{} = M <- received()],
+    close(?ANN_RES),
+    [Retract] = [E || #xmlel{name = <<"retract">>} = E <- RedMsg#message.sub_els],
+    ?assertEqual(<<"l2a">>, attr(<<"id">>, Retract)),
+    %% AUDIT2-L L10: the peer's redaction of ann's message: XEP-0425, by him
+    [Moderated] = [E || #xmlel{name = <<"moderated">>} = E <- Retract#xmlel.children],
+    ?assertEqual(peer(<<"rex">>), attr(<<"by">>, Moderated)),
+    ?assertEqual(<<"This message has been moderated">>, xmpp:get_text(RedMsg#message.body)),
+    %% her own <redact/> of it (the room no longer holds it)
+    [R] = exchange((iq(set, el(<<"redact">>, [{<<"event">>, First}], [])))#iq{to = j(peer(<<"rex">>))}),
+    #iq{type = result, sub_els = [Sent]} = R,
+    ?assertEqual(last_id(Pid2), attr(<<"event">>, Sent)),
+    ?assertMatch(#{<<"type">> := <<"m.room.redaction">>, <<"redacts">> := First}, last_json(Pid2)),
+    %% an id nobody sent: still nothing
+    [E] = exchange((iq(set, el(<<"redact">>, [{<<"event">>, <<"nothing">>}], [])))#iq{to = j(peer(<<"rex">>))}),
+    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)),
+    %% AUDIT2-L L14: a MUC join of the direct chat's room JID: not-acceptable
+    [<<$!, Local/binary>>, Server] = binary:split(RoomID, <<":">>),
+    RoomJID = <<"!", (integer_to_binary(binary:decode_unsigned(Local), 16))/binary, "%",
+                Server/binary, "@", ?GW/binary>>,
+    Join = [P || #presence{} = P <- exchange(#presence{from = j(?ANN_RES), to = j(<<RoomJID/binary, "/ann">>),
+                                                       type = available})],
+    ?assertMatch([#presence{type = error}], Join),
+    ?assertMatch(#stanza_error{reason = 'not-acceptable'}, xmpp:get_error(hd(Join))).
+
+%% AUDIT2-L L4: in the room of room_forwarded/0, hank taken to power 0:
+%% his redaction of an event the gateway does not know reaches nobody;
+%% back at the redact level it goes on as the <event/> (no retraction).
+l4_unknown_target() ->
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, <<"!multi:example.com">>),
+    Hank = peer_id(<<"otto">>),
+    PL = fun(Level) ->
+                 {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.power_levels">>,
+                                                              <<"sender">> => ?ANN_ID, <<"state_key">> => <<>>,
+                                                              <<"content">> => #{<<"users">> => #{?ANN_ID => 100,
+                                                                                                  Hank => Level},
+                                                                                 <<"redact">> => 50}}},
+                                           5000)
+         end,
+    Redact = fun(Target) ->
+                     {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.redaction">>,
+                                                                  <<"sender">> => Hank, <<"redacts">> => Target,
+                                                                  <<"content">> => #{<<"redacts">> => Target}}},
+                                               5000)
+             end,
+    session(?ANN_RES),
+    PL(0),
+    _ = received(),
+    Redact(<<"$gone-l4">>),
+    ?assertEqual([], [M || #message{} = M <- received()]),
+    PL(50),
+    _ = received(),
+    Redact(<<"$gone-l4b">>),
+    [Gone] = [M || #message{} = M <- received()],
+    ?assert(lists:member(<<"event">>, names(Gone#message.sub_els))),
+    ?assertNot(lists:member(<<"retract">>, names(Gone#message.sub_els))),
+    close(?ANN_RES).
+
+%% AUDIT2-L L5: una joins ann's direct chat, invites tess, who joins: the
+%% chat is a room now; ann gets a mediated invite to the room's JID, the
+%% matrix_direct row is gone, and tess's message is no 1:1 chat from her.
+l5_third_member() ->
+    [] = [M || #message{type = error} = M
+                   <- exchange(#message{id = <<"u1">>, type = chat, from = j(?ANN_RES),
+                                        to = j(peer(<<"una">>)), body = [#text{data = <<"hi una">>}]})],
+    {RoomID, Pid} = direct_pid(peer_id(<<"una">>)),
+    Una = peer_id(<<"una">>),
+    Tess = peer_id(<<"tess">>),
+    Add = fun(J) -> {ok, ID} = gen_statem:call(Pid, {add_event, J}, 5000), ID end,
+    Member = fun(Sender, Key, M) -> #{<<"type">> => <<"m.room.member">>, <<"sender">> => Sender,
+                                      <<"state_key">> => Key, <<"content">> => #{<<"membership">> => M}} end,
+    session(?ANN_RES),
+    Add(Member(Una, Una, <<"join">>)),
+    Add(Member(Una, Tess, <<"invite">>)),
+    _ = received(),
+    ?assertMatch([_], mnesia:dirty_read(matrix_direct, {{<<"ann">>, ?HOST}, Una})),
+    Add(Member(Tess, Tess, <<"join">>)),
+    Got = received(),
+    [Inv] = [M || #message{} = M <- Got, xmpp:get_subtag(M, #muc_user{}) /= false],
+    #muc_user{invites = [#muc_invite{from = InvFrom}]} = xmpp:get_subtag(Inv, #muc_user{}),
+    ?assertEqual(j(peer(<<"una">>)), InvFrom),
+    ?assertEqual(<<"!">>, binary:part((Inv#message.from)#jid.luser, 0, 1)),
+    ?assertEqual([], mnesia:dirty_read(matrix_direct, {{<<"ann">>, ?HOST}, Una})),
+    ?assertEqual({ok, Pid}, mod_matrix_gw_room:get_room_pid(?HOST, RoomID)),
+    Add(#{<<"type">> => <<"m.room.message">>, <<"sender">> => Tess,
+          <<"content">> => #{<<"msgtype">> => <<"m.text">>, <<"body">> => <<"hi ann">>}}),
+    ?assertEqual([], [M || #message{type = chat} = M <- received()]),
+    %% ann joins the room's JID: tess's message is in its history
+    ok = mod_matrix_gw_room:route(#presence{from = j(?ANN_RES),
+                                            to = jid:replace_resource(Inv#message.from, <<"ann">>),
+                                            type = available}),
+    Joined = received(),
+    ?assert(lists:member(<<"hi ann">>, [xmpp:get_text(B) || #message{type = groupchat, body = B} <- Joined])),
+    close(?ANN_RES).
+
+%% AUDIT2-L L6: leave_timeout is ten minutes by default: ann's session
+%% gone (closed before the unavailable presence, as c2s does) leaves her a
+%% Matrix member of the room of room_forwarded/0, and she comes back with no
+%% new join; her leave of the room from a session that goes on is the
+%% Matrix leave at once.
+l6_leave_grace() ->
+    ?assertEqual(600, mod_matrix_gw_opt:leave_timeout(?HOST)),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, <<"!multi:example.com">>),
+    RoomJID = <<"!", (integer_to_binary(binary:decode_unsigned(<<"multi">>), 16))/binary,
+                "%example.com@", ?GW/binary>>,
+    Pres = fun(Type) -> #presence{from = j(?ANN_RES), to = j(<<RoomJID/binary, "/ann">>), type = Type} end,
+    Before = last_id(Pid),
+    session(?ANN_RES),
+    _ = received(),
+    close(?ANN_RES),
+    ok = mod_matrix_gw_room:route(Pres(unavailable)),
+    timer:sleep(300),
+    ?assertEqual(Before, last_id(Pid)),
+    session(?ANN_RES),
+    ok = mod_matrix_gw_room:route(Pres(available)),
+    Back = received(),
+    ?assertMatch([_ | _], [P || #presence{type = available} = P <- Back]),
+    ?assertEqual(Before, last_id(Pid)),
+    %% she leaves, her session going on: the leave at once, and the room,
+    %% with no local member left, is forgotten
+    Shares = fun() -> mnesia:dirty_index_read(matrix_room_share, <<"!multi:example.com">>, 3) end,
+    %% (a restored room's members are noted on their next change; noted here)
+    ok = mod_matrix_gw_event:membership(?HOST, <<"!multi:example.com">>, peer_id(<<"otto">>), <<"join">>),
+    ?assertMatch([_ | _], Shares()),
+    Ref = monitor(process, Pid),
+    ok = mod_matrix_gw_room:route(Pres(unavailable)),
+    receive {'DOWN', Ref, _, _, _} -> ok after 3000 -> error(no_leave) end,
+    close(?ANN_RES),
+    %% AUDIT2-L L15: the room forgotten, nobody shares it any more
+    ?assertEqual([], Shares()).
+
+%% AUDIT2-L L8: two messages to a new peer routed at once (a file and its
+%% caption, two resources) make one room with both in it.
+l8_one_room() ->
+    Rooms = length(mnesia:dirty_all_keys(matrix_room)),
+    M = fun(ID, Body) -> #message{id = ID, type = chat, from = j(?ANN_RES), to = j(peer(<<"vic">>)),
+                                  body = [#text{data = Body}]} end,
+    session(?ANN_RES),
+    Self = self(),
+    Two = spawn(fun() -> ok = mod_matrix_gw_room:route(M(<<"v2">>, <<"second">>)), Self ! two end),
+    ok = mod_matrix_gw_room:route(M(<<"v1">>, <<"first">>)),
+    receive two -> ok end,
+    _ = Two,
+    timer:sleep(300),
+    _ = received(),
+    close(?ANN_RES),
+    ?assertEqual(Rooms + 1, length(mnesia:dirty_all_keys(matrix_room))),
+    {_, Pid} = direct_pid(peer_id(<<"vic">>)),
+    Bodies = [maps:get(<<"body">>, maps:get(<<"content">>, E), none)
+              || E <- chain(Pid), maps:get(<<"type">>, E) == <<"m.room.message">>],
+    ?assertEqual([<<"first">>, <<"second">>], lists:sort(Bodies)).

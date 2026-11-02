@@ -54,7 +54,9 @@ ejabberd_test_() ->
              [persistent_term:erase({?S2S, limit, L}) || L <- [new_origins, invites, claims, idle_ms,
                                                               new_connections, max_connections,
                                                               claims_device, claims_all, invites_user,
-                                                              invites_all, e2e_edus_all]],
+                                                              invites_all, e2e_edus_all,
+                                                              edu_retry_ms, edu_backoff_min]],
+             persistent_term:erase({?S2S, edu_sender}),
              test_runner:stop_ejabberd(Dir)
      end,
      fun(_) ->
@@ -77,7 +79,8 @@ ejabberd_test_() ->
                                {"S4: answers read up to a bound", fun s4_bounded/0},
                                {"S7: claims per device and in all, invites per user, EDUs in all", fun s7_global/0},
                                {"S8: a missing event of another room is dropped", fun s8_room_id/0},
-                               {"S9: the invite names the signed event's room", fun s9_invite_jid/0}]]
+                               {"S9: the invite names the signed event's room", fun s9_invite_jid/0},
+                               {"L1: a to-device EDU outlives its tries and a restart", fun l1_edus_held/0}]]
      end}.
 
 reg(U) ->
@@ -781,3 +784,90 @@ s9_invite_jid() ->
     after
         ejabberd_sm:close_session(ejabberd_sm:get_session_sid(<<"ann">>, ?HOST, Res), <<"ann">>, ?HOST, Res)
     end.
+%% AUDIT2-L L1: the stand-in server fails Fails transactions, then takes
+%% them; every body it is offered goes to the test process.
+edu_sender(Fails) ->
+    Self = self(),
+    N = atomics:new(1, []),
+    persistent_term:put({?S2S, edu_sender},
+                        fun(Server, Body) ->
+                                I = atomics:add_get(N, 1, 1),
+                                Self ! {edu_body, Server, I, Body},
+                                case I =< Fails of
+                                    true -> {error, timeout};
+                                    false -> {{"HTTP/1.1", 200, "OK"}, [], <<"{}">>}
+                                end
+                        end).
+
+edu_bodies(Acc) ->
+    receive {edu_body, _, I, Body} -> edu_bodies([{I, Body} | Acc])
+    after 0 -> lists:reverse(Acc)
+    end.
+
+wait_edu(I) ->
+    receive {edu_body, _, I, Body} -> Body after 10000 -> error({no_try, I}) end.
+
+types(#{<<"edus">> := EDUs}) -> [T || #{<<"edu_type">> := T} <- EDUs].
+
+l1_edus_held() ->
+    Server = <<"l1.test">>,
+    persistent_term:put({?S2S, limit, edu_retry_ms}, 20),
+    persistent_term:put({?S2S, limit, edu_backoff_min}, 100),
+    ToDevice = #{<<"edu_type">> => <<"m.direct_to_device">>,
+                 <<"content">> => #{<<"sender">> => ?ANN, <<"type">> => <<"m.room.encrypted">>,
+                                    <<"message_id">> => <<"k1">>, <<"messages">> => #{}}},
+    Typing = #{<<"edu_type">> => <<"m.typing">>, <<"content">> => #{}},
+    try
+        %% five tries fail, the held one fails once more, then it goes
+        edu_sender(6),
+        {ok, Conn} = ?S2S:get_connection(?HOST, Server),
+        sys:suspend(Conn),
+        ok = ?S2S:queue_edu(?HOST, Server, ToDevice),
+        ok = ?S2S:queue_edu(?HOST, Server, Typing),
+        sys:resume(Conn),
+        ?assertEqual([<<"m.direct_to_device">>], types(wait_edu(1))),
+        [wait_edu(I) || I <- [2, 3, 4, 5]],
+        %% out of tries: held, the connection kept; the typing behind it,
+        %% sent while the server is known down, fails once and is dropped
+        ?assertEqual([<<"m.typing">>], types(wait_edu(6))),
+        timer:sleep(20),
+        ?assertMatch([_], ?S2S:held_edus(Server)),
+        ?assert(is_process_alive(Conn)),
+        Sent = wait_edu(7),
+        ?assertEqual([<<"m.direct_to_device">>], types(Sent)),
+        timer:sleep(100),
+        ?assertEqual([], ?S2S:held_edus(Server)),
+        ?assertEqual([], edu_bodies([])),
+        %% held over a restart of the connection: the next one sends it
+        edu_sender(1000),
+        ok = ?S2S:queue_edu(?HOST, Server, ToDevice),
+        [wait_edu(I) || I <- [1, 2, 3, 4, 5]],
+        timer:sleep(50),
+        ?assertMatch([_], ?S2S:held_edus(Server)),
+        [{_, _, Pid}] = mnesia:dirty_read(matrix_s2s, Server),
+        Ref = monitor(process, Pid),
+        exit(Pid, kill),
+        receive {'DOWN', Ref, _, _, _} -> ok end,
+        mnesia:dirty_delete(matrix_s2s, Server),
+        ?assertMatch([_], ?S2S:held_edus(Server)),
+        edu_bodies([]),
+        edu_sender(0),
+        {ok, _} = ?S2S:get_connection(?HOST, Server),
+        ?assertEqual([<<"m.direct_to_device">>], types(wait_edu(1))),
+        timer:sleep(100),
+        ?assertEqual([], ?S2S:held_edus(Server))
+    after
+        persistent_term:erase({?S2S, edu_sender}),
+        persistent_term:erase({?S2S, limit, edu_retry_ms}),
+        persistent_term:erase({?S2S, limit, edu_backoff_min})
+    end.
+
+%% AUDIT2-L L16: /send hands on its to-device EDUs before its PDUs, the
+%% rest after them.
+edu_order_test() ->
+    T = fun(Type) -> #{<<"edu_type">> => Type, <<"content">> => #{}} end,
+    ?assertEqual({[T(<<"m.direct_to_device">>), T(<<"m.direct_to_device">>)],
+                  [T(<<"m.typing">>), T(<<"m.receipt">>), #{}]},
+                 mod_matrix_gw_xmpp:edu_order([T(<<"m.typing">>), T(<<"m.direct_to_device">>),
+                                               T(<<"m.receipt">>), #{}, T(<<"m.direct_to_device">>)])),
+    ?assertEqual({[], []}, mod_matrix_gw_xmpp:edu_order(<<"x">>)).

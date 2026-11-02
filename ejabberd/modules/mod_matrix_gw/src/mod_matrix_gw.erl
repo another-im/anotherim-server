@@ -266,6 +266,11 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
          Origin} when is_list(PDUs) ->
             ?DEBUG("send request ~p~n", [JSON]),
             Host = ejabberd_config:get_myname(),
+            %% the fork (AUDIT2-L L16): the to-device EDUs (room keys) before
+            %% the PDUs, so that a Megolm event finds its key; the rest
+            %% (typing, receipts of these events) after them
+            {KeyEDUs, LaterEDUs} = mod_matrix_gw_xmpp:edu_order(maps:get(<<"edus">>, JSON, [])),
+            catch dispatch_edus(Host, Origin, KeyEDUs),
             %% the fork: a PDU that cannot be processed is an error of its
             %% own, never the whole transaction's (nor a crash)
             Res = lists:flatmap(
@@ -282,12 +287,7 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
                             end
                     end, PDUs),
             %% the fork: EDUs (upstream read none), by type (dispatch_edus/3)
-            case JSON of
-                #{<<"edus">> := EDUs} when is_list(EDUs) ->
-                    catch dispatch_edus(Host, Origin, EDUs);
-                _ ->
-                    ok
-            end,
+            catch dispatch_edus(Host, Origin, LaterEDUs),
             ?DEBUG("send res ~p~n", [Res]),
             %% the fork: the spec's answer is {"pdus": {EventID: Result}}
             mod_matrix_gw_http:json(200, #{<<"pdus">> => maps:from_list(Res)});
@@ -1436,7 +1436,9 @@ mod_options(Host) ->
      {key, {<<"">>, <<"">>}},
      {matrix_id_as_jid, false},
      {notary_servers, []},
-     {leave_timeout, 0},
+     %% the fork (AUDIT2-L L6): a session lost (a phone's stream
+     %% management expired) is ten minutes away, as a restart is
+     {leave_timeout, 600},
      {tls_cacertfile, undefined},
      {upload_url, undefined},
      {media_max_bytes, 104857600},
@@ -1511,7 +1513,11 @@ mod_doc() ->
 	   {leave_timeout,
             #{value => "integer()",
               desc =>
-                  ?T("Delay in seconds between a user leaving a MUC room and sending 'leave' Matrix event.")}},
+                  ?T("Delay in seconds between a user's last session in a room ending "
+                     "(her client gone, not her leave) and the 'leave' Matrix event; she "
+                     "keeps her membership if she comes back in time. A leave of the room "
+                     "from a session that goes on is the 'leave' at once. The default is 600 "
+                     "(the fork's).")}},
 	   {tls_cacertfile,
             #{value => ?T("Path"),
               desc =>

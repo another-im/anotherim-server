@@ -47,7 +47,7 @@
          retraction_els/3, encryption_content/0, encryption_event/1,
          sent_message/5, sent_el/1, room_info_el/1, room_iq/1,
          not_encrypted/1, not_encrypted_message/4, too_large/1,
-         record_sent/4, lookup_sent/2, route_iq/1,
+         record_sent/4, lookup_sent/2, sent_event/1, route_iq/1,
          disco_features/1, membership/4]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -84,8 +84,11 @@
                     state_key => binary()}.
 
 create_db() ->
+    %% the fork (AUDIT2-L L2): indexed by event id too, for the XMPP id
+    %% and the sender of an event the room no longer holds
     ejabberd_mnesia:create(?MODULE, matrix_sent,
                            [{disc_copies, [node()]}, {type, set},
+                            {index, [event_id]},
                             {attributes, record_info(fields, matrix_sent)}]),
     ejabberd_mnesia:create(?MODULE, matrix_sent_log,
                            [{disc_copies, [node()]}, {type, ordered_set},
@@ -450,6 +453,15 @@ lookup_sent(US, XmppID) ->
     case mnesia:dirty_read(matrix_sent, {US, XmppID}) of
         [#matrix_sent{event_id = E, room = R}] -> {ok, E, R};
         [] -> error
+    end.
+
+%% The local user who sent EventID from XMPP, the XMPP id and the room
+%% (AUDIT2-L L2: what a room that no longer holds the event knows of it).
+-spec sent_event(binary()) -> {ok, {binary(), binary()}, binary(), binary()} | error.
+sent_event(EventID) ->
+    case catch mnesia:dirty_index_read(matrix_sent, EventID, #matrix_sent.event_id) of
+        [#matrix_sent{key = {US, XmppID}, room = R} | _] -> {ok, US, XmppID, R};
+        _ -> error
     end.
 
 %% <event-id id='XMPP-ID'/> get on the gateway's JID, from a local user.

@@ -32,6 +32,8 @@
          cacerts/1]).
 %% the fork: the limits against a hostile server (AUDIT-A A4, A6, A18)
 -export([rate/4, limit/2, valid_server_name/1]).
+%% the fork: EDUs held for a server that was down (AUDIT2-L L1)
+-export([held_edus/1]).
 
 %% gen_statem callbacks
 -export([init/1, terminate/3, code_change/4, callback_mode/0]).
@@ -56,6 +58,14 @@
         {timer_ref :: reference(),
          last :: integer()}).
 
+%% the fork (AUDIT2-L L1): a transaction of EDUs a server did not take in
+%% its tries, kept (disc) to be sent again until it does; key = {Server,
+%% when it was held, a unique integer}, so a server's rows sort oldest first
+-record(matrix_edu_retry,
+        {key :: {binary(), integer(), integer()},
+         txn_id :: binary(),
+         edus :: [map()]}).
+
 -record(data,
         {host :: binary(),
          matrix_server :: binary(),
@@ -70,7 +80,14 @@
          %% the fork: the last call or EDU (a connection unused for
          %% idle_ms() stops, AUDIT-A A4)
          used = 0 :: integer(),
-         state :: #pending{} | #wait{}}).
+         state :: #pending{} | #wait{},
+         %% the fork (AUDIT2-L L1): the held transaction in flight (its
+         %% row's key) or none, the next back-off and whether the held rows
+         %% are due (a timer fired or a transaction got through)
+         edu_held = none :: none | {binary(), integer(), integer()},
+         edu_backoff = 0 :: non_neg_integer(),
+         edu_due = false :: boolean(),
+         edu_timer :: reference() | undefined}).
 
 -define(KEYS_REQUEST_TIMEOUT, 600000).
 %% the fork: a server's discovery is kept a day (the spec's default for a
@@ -82,6 +99,16 @@
 -define(MAX_EDUS, 100).
 -define(MAX_EDU_TRIES, 5).
 -define(EDU_RETRY, 30000).
+%% the fork (AUDIT2-L L1): what is not typing or a receipt is never dropped
+%% for failed tries: it is held (matrix_edu_retry) and sent again after a
+%% back-off doubling from a minute to a day, and at once after any
+%% transaction to that server gets through; at most ?MAX_HELD transactions
+%% a server (the oldest goes, with a warning). A request may take a minute,
+%% as the rooms' PDU transactions may.
+-define(EDU_TIMEOUT, 60000).
+-define(EDU_BACKOFF_MIN, 60000).
+-define(EDU_BACKOFF_MAX, 86400000).
+-define(MAX_HELD, 1000).
 %% the fork (AUDIT-A A4): a connection unused for an hour stops (its keys
 %% and discovery are fetched again when it is needed); at most 300 servers
 %% a minute get a connection from an unauthenticated request, and one whose
@@ -126,6 +153,12 @@ create_db() ->
       [{ram_copies, [node()]},
        {type, set},
        {attributes, record_info(fields, matrix_s2s)}]),
+    %% the fork (AUDIT2-L L1): EDU transactions held for a server
+    ejabberd_mnesia:create(
+      ?MODULE, matrix_edu_retry,
+      [{disc_copies, [node()]},
+       {type, ordered_set},
+       {attributes, record_info(fields, matrix_edu_retry)}]),
     %% the fork: the counters of rate/4, owned by the module's process
     %% (mod_matrix_gw's init/1 calls this)
     case ets:info(?RATE_TAB) of
@@ -494,6 +527,12 @@ init([Host, MatrixServer]) ->
     %% supervisor, which starts every connection, is not held by one
     %% server's discovery; and an unused connection stops
     idle_timer(),
+    %% the fork (AUDIT2-L L1): what was held for this server before (an
+    %% earlier connection, a restart) is sent soon
+    case held_edus(MatrixServer) of
+        [] -> ok;
+        _ -> erlang:send_after(1000, self(), retry_held_edus)
+    end,
     {ok, state_name,
      #data{host = Host,
            matrix_server = MatrixServer,
@@ -507,9 +546,12 @@ idle_ms() ->
 idle_timer() ->
     erlang:send_after(max(100, min(idle_ms() div 2, 600000)), self(), idle_check).
 
-%% Nothing queued, nothing in flight, nobody waiting for a key.
-unused(#data{edu_queue = [], edu_txn = undefined, state = #wait{}}) -> true;
-unused(#data{edu_queue = [], edu_txn = undefined, state = #pending{key_queue = []}}) -> true;
+%% Nothing queued, nothing in flight, nobody waiting for a key, nothing
+%% held (AUDIT2-L L1: the connection lives on to send it).
+unused(#data{edu_queue = [], edu_txn = undefined, state = #wait{}} = Data) ->
+    held_edus(Data#data.matrix_server) == [];
+unused(#data{edu_queue = [], edu_txn = undefined, state = #pending{key_queue = []}} = Data) ->
+    held_edus(Data#data.matrix_server) == [];
 unused(_) -> false.
 
 %%--------------------------------------------------------------------
@@ -561,19 +603,28 @@ handle_event1(info, {edu_txn_res, RequestID, Res}, _State,
              #data{edu_txn = {RequestID, TxnID, EDUs, Tries}} = Data) ->
     case Res of
         {{_, 200, _}, _, _} ->
-            {keep_state, maybe_send_edus(Data#data{edu_txn = undefined})};
-        _ when Tries < ?MAX_EDU_TRIES ->
+            {keep_state, maybe_send_edus(edu_txn_done(Data#data{edu_txn = undefined}))};
+        _ when Data#data.edu_held /= none ->
+            %% a held transaction failed again: kept, a longer wait
+            {keep_state, maybe_send_edus(edu_held_failed(TxnID, Res, Data#data{edu_txn = undefined}))};
+        _ when Tries < ?MAX_EDU_TRIES, Data#data.edu_backoff == 0 ->
             ?DEBUG("EDU transaction ~s to ~s failed (~p), retrying",
                    [TxnID, Data#data.matrix_server, Res]),
-            erlang:send_after(?EDU_RETRY, self(), resend_edus),
-            {keep_state, Data#data{edu_txn = {undefined, TxnID, EDUs, Tries}}};
+            %% the fork (AUDIT2-L L1): a failed discovery is tried again
+            %% before the next try, not served from its hour's cache
+            erlang:send_after(edu_retry_ms(), self(), resend_edus),
+            {keep_state, forget_failed_destination(
+                           Data#data{edu_txn = {undefined, TxnID, EDUs, Tries}})};
         _ ->
-            ?INFO_MSG("EDU transaction ~s to ~s dropped after ~B tries: ~p",
-                      [TxnID, Data#data.matrix_server, Tries, Res]),
-            {keep_state, maybe_send_edus(Data#data{edu_txn = undefined})}
+            %% the fork (AUDIT2-L L1): out of tries (or the server is known
+            %% to be down): held, not dropped
+            {keep_state, maybe_send_edus(hold_edus(TxnID, EDUs, Tries, Res,
+                                                   Data#data{edu_txn = undefined}))}
     end;
 handle_event1(info, resend_edus, _State, #data{edu_txn = {undefined, TxnID, EDUs, Tries}} = Data) ->
     {keep_state, send_edu_txn(TxnID, EDUs, Tries + 1, Data)};
+handle_event1(info, retry_held_edus, _State, Data) ->
+    {keep_state, maybe_send_edus(Data#data{edu_due = true, edu_timer = undefined})};
 handle_event1({call, From}, get_matrix_host_port, _State, Data) ->
     case Data#data.matrix_host_port of
         undefined ->
@@ -818,10 +869,115 @@ resolve_destination(Host, MatrixServer) ->
     ?DEBUG("~s is at ~p", [MatrixServer, Res]),
     Res.
 
+maybe_send_edus(#data{edu_txn = undefined, edu_due = true} = Data) ->
+    %% the fork (AUDIT2-L L1): the oldest held transaction first, under its
+    %% own id (a server that had taken it answers from its cache)
+    case held_edus(Data#data.matrix_server) of
+        [#matrix_edu_retry{key = Key, txn_id = TxnID, edus = EDUs} | _] ->
+            send_edu_txn(TxnID, EDUs, 1, Data#data{edu_held = Key});
+        [] ->
+            maybe_send_edus(Data#data{edu_due = false, edu_backoff = 0})
+    end;
 maybe_send_edus(#data{edu_txn = undefined, edu_queue = [_ | _] = Queue} = Data) ->
     {EDUs, Rest} = lists:split(min(?MAX_EDUS, length(Queue)), Queue),
     send_edu_txn(p1_rand:get_string(), EDUs, 1, Data#data{edu_queue = Rest});
 maybe_send_edus(Data) ->
+    Data.
+
+%% The fork (AUDIT2-L L1): EDU transactions held for MatrixServer, oldest
+%% first.
+-spec held_edus(binary()) -> [#matrix_edu_retry{}].
+held_edus(MatrixServer) ->
+    try mnesia:dirty_select(matrix_edu_retry,
+                            [{#matrix_edu_retry{key = {MatrixServer, '_', '_'}, _ = '_'}, [], ['$_']}])
+    catch _:_ -> []
+    end.
+
+edu_retry_ms() ->
+    limit(edu_retry_ms, ?EDU_RETRY).
+
+%% A transaction got through: a held one's row goes; whatever else is held
+%% for the server is due now (it answers again).
+edu_txn_done(#data{edu_held = none, edu_backoff = 0} = Data) ->
+    Data;
+edu_txn_done(#data{edu_held = Key} = Data) ->
+    case Key of
+        none -> ok;
+        _ -> mnesia:dirty_delete(matrix_edu_retry, Key)
+    end,
+    case held_edus(Data#data.matrix_server) of
+        [] ->
+            ?INFO_MSG("Matrix gateway: ~s takes EDUs again; every held one sent",
+                      [Data#data.matrix_server]),
+            Data#data{edu_held = none, edu_backoff = 0, edu_due = false};
+        _ ->
+            Data#data{edu_held = none, edu_due = true}
+    end.
+
+edu_held_failed(TxnID, Res, Data) ->
+    ?DEBUG("Held EDU transaction ~s to ~s failed again: ~p",
+           [TxnID, Data#data.matrix_server, Res]),
+    backoff(forget_failed_destination(Data#data{edu_held = none, edu_due = false})).
+
+%% Out of tries: typing and receipts are dropped (they are of the moment),
+%% the rest held. Logged once per outage (the device is told nothing).
+hold_edus(TxnID, EDUs, Tries, Res, Data) ->
+    Server = Data#data.matrix_server,
+    Keep = [E || E <- EDUs, not transient_edu(E)],
+    case Keep of
+        [] ->
+            ok;
+        _ ->
+            Now = erlang:system_time(microsecond),
+            mnesia:dirty_write(#matrix_edu_retry{key = {Server, Now, erlang:unique_integer([positive])},
+                                                 txn_id = TxnID, edus = Keep}),
+            Held = held_edus(Server),
+            case length(Held) - limit(max_held_edus, ?MAX_HELD) of
+                Over when Over > 0 ->
+                    ?WARNING_MSG("Matrix gateway: over ~B EDU transactions held for ~s; "
+                                 "the oldest ~B dropped",
+                                 [limit(max_held_edus, ?MAX_HELD), Server, Over]),
+                    [mnesia:dirty_delete(matrix_edu_retry, K)
+                     || #matrix_edu_retry{key = K} <- lists:sublist(Held, Over)];
+                _ ->
+                    ok
+            end
+    end,
+    case Data#data.edu_backoff of
+        0 ->
+            ?INFO_MSG("Matrix gateway: EDU transaction ~s to ~s failed ~B times (~p); "
+                      "~B EDUs held, sent again when ~s answers",
+                      [TxnID, Server, Tries, Res, length(Keep), Server]),
+            backoff(forget_failed_destination(Data));
+        _ ->
+            Data
+    end.
+
+transient_edu(#{<<"edu_type">> := T}) ->
+    T == <<"m.typing">> orelse T == <<"m.receipt">>;
+transient_edu(_) ->
+    false.
+
+%% The next wait for the held transactions: from a minute, doubling, at
+%% most a day.
+backoff(Data) ->
+    Min = limit(edu_backoff_min, ?EDU_BACKOFF_MIN),
+    Wait = case Data#data.edu_backoff of
+               0 -> Min;
+               B -> min(B * 2, ?EDU_BACKOFF_MAX)
+           end,
+    case Data#data.edu_timer of
+        undefined -> ok;
+        Old -> erlang:cancel_timer(Old)
+    end,
+    Data#data{edu_backoff = Wait,
+              edu_timer = erlang:send_after(Wait, self(), retry_held_edus)}.
+
+%% A discovery that found nothing is not kept for its hour when a
+%% transaction failed: the next try looks again.
+forget_failed_destination(#data{destination = {error, _}} = Data) ->
+    Data#data{destination = undefined};
+forget_failed_destination(Data) ->
     Data.
 
 send_edu_txn(TxnID, EDUs, Tries, Data) ->
@@ -833,12 +989,17 @@ send_edu_txn(TxnID, EDUs, Tries, Data) ->
     Self = self(),
     Receiver = fun({RequestID, Res}) -> Self ! {edu_txn_res, RequestID, Res} end,
     %% the destination from this process's own cache: send_request/8 would
-    %% ask this very process for it
-    {Dest, Data1} = local_destination(Data),
+    %% ask this very process for it. The fork: a suite stands in for the
+    %% remote server (persistent_term {mod_matrix_gw_s2s, edu_sender}, a
+    %% fun of the server and the body giving the answer)
+    {Dest, Data1} = case persistent_term:get({?MODULE, edu_sender}, undefined) of
+                        undefined -> local_destination(Data);
+                        _ -> {stand_in, Data}
+                    end,
     case catch send_with(Dest,
                  Host, put, Data#data.matrix_server,
                  [<<"_matrix">>, <<"federation">>, <<"v1">>, <<"send">>, TxnID],
-                 [], Body, [{timeout, 5000}, {connect_timeout, 5000}],
+                 [], Body, [{timeout, ?EDU_TIMEOUT}, {connect_timeout, 5000}],
                  [{sync, false}, {receiver, Receiver}]) of
         {ok, RequestID} ->
             Data1#data{edu_txn = {RequestID, TxnID, EDUs, Tries}};
@@ -850,6 +1011,11 @@ send_edu_txn(TxnID, EDUs, Tries, Data) ->
 
 send_with(error, _Host, _Method, MatrixServer, _Path, _Query, _JSON, _HTTPOptions, _Options) ->
     {error, {no_destination, MatrixServer}};
+send_with(stand_in, _Host, _Method, MatrixServer, _Path, _Query, JSON, _HTTPOptions, Options) ->
+    Ref = make_ref(),
+    Res = (persistent_term:get({?MODULE, edu_sender}))(MatrixServer, JSON),
+    (proplists:get_value(receiver, Options))({Ref, Res}),
+    {ok, Ref};
 send_with(Dest, Host, Method, MatrixServer, Path, Query, JSON, HTTPOptions, Options) ->
     mod_matrix_gw:send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
                                HTTPOptions, Options).

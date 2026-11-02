@@ -64,6 +64,9 @@
 # and tests/matrix/device.sh (MATRIX_ONLY=device: dora's real libtacky device,
 # tests/matrix/device.tcl, against nio's end-to-end encryption, the
 # scenarios of matrix-e2ee-design.md §7.3 and more)
+# and tests/matrix/audit2.sh (MATRIX_ONLY=audit2: the second audit's logic
+# fixes a rig shows: a correction and a reaction after a restart, a
+# to-device EDU held while synapse.test is down and delivered after)
 # and tests/matrix/fedauth.sh (MATRIX_ONLY=fedauth, last: a hostile server
 # stood in by fed.py: origins with no key, invites to refuse, a forged PDU
 # content, a one-time-key claim flood)
@@ -173,6 +176,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/rooms.sh"
 . "$here/matrix/content.sh"
 . "$here/matrix/device.sh"
+. "$here/matrix/audit2.sh"
 . "$here/matrix/fedauth.sh"
 
 if [ "$fail" != 0 ]; then

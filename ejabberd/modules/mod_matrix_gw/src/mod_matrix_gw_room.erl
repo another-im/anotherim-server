@@ -44,8 +44,6 @@
 %% the fork's
 -export([process_edus/3, get_state/4, make_leave/3,
          get_known_room_version/1, restore_rooms/1]).
-%% the fork: Matrix calls (mod_matrix_gw_call)
--export([send_direct/4]).
 %% the fork: the end-to-end room events (mod_matrix_gw_event)
 -export([members/1]).
 %% the fork (rooms): /query/directory
@@ -96,7 +94,10 @@
          %% the fork (rooms): <history since/seconds/> as a time in ms, and
          %% whether the join created the room (status 201)
          since = 0 :: integer(),
-         created = false :: boolean()}).
+         created = false :: boolean(),
+         %% the fork (AUDIT2-L L13): the nick the join asked for (the
+         %% room's is the user id's, status 210 when they differ)
+         nick = <<>> :: binary()}).
 
 -record(multi,
         {users :: #{{binary(), binary()} =>
@@ -360,8 +361,17 @@ route(#message{from = From, to = #jid{luser = <<C, _/binary>>} = To} = Pkt)
   when C == $!;
        C == $# ->
     %% the fork (rooms): mediated invites (XEP-0045 §7.8.2); a private
-    %% message to an occupant, which Matrix has not, goes nowhere
+    %% message to an occupant, which Matrix has not, is answered
+    %% feature-not-implemented (AUDIT2-L L14) when it has a body
     case mod_matrix_gw_muc:invites(Pkt) of
+        [] when To#jid.lresource /= <<>> ->
+            case xmpp:get_text(Pkt#message.body) of
+                <<>> -> ok;
+                _ -> ejabberd_router:route_error(
+                       Pkt, xmpp:err_feature_not_implemented(
+                              <<"Private messages are not supported in Matrix rooms">>,
+                              xmpp:get_lang(Pkt)))
+            end;
         [] -> ok;
         Invites -> with_room(To, Pkt, fun(Pid) -> gen_statem:cast(Pid, {invite, From, Invites, Pkt}) end)
     end;
@@ -398,7 +408,11 @@ route(#message{from = From, to = To, id = MsgID, lang = Lang} = Pkt) ->
                         {ok, Pid} ->
                             gen_statem:cast(Pid, {xmpp_actions, From, MsgID, Actions});
                         {error, _} ->
+                            %% AUDIT2-L L14: answered
                             ?INFO_MSG("no process for the direct room ~s of ~s", [RoomID, ToMatrixID]),
+                            ejabberd_router:route_error(
+                              Pkt, xmpp:err_recipient_unavailable(
+                                     <<"The chat is not available now">>, Lang)),
                             ok
                     end;
                 [_] ->
@@ -460,11 +474,19 @@ route(#iq{type = Type, lang = Lang, sub_els = [_]} = IQ0) ->
                     {set, _} ->
                         {error, xmpp:err_not_allowed()};
                     {get, #disco_info{node = <<>>}} ->
+                        %% the fork (AUDIT2-L L11): a Matrix user's JID is
+                        %% a gateway's contact (gateway/matrix), not a room
+                        {Identity, Muc} =
+                            case IQ#iq.to of
+                                #jid{luser = <<C, _/binary>>} when C == $!; C == $# ->
+                                    {#identity{category = <<"conference">>, type = <<"text">>},
+                                     [?NS_MUC]};
+                                _ ->
+                                    {#identity{category = <<"gateway">>, type = <<"matrix">>}, []}
+                            end,
                         {result,
-                         #disco_info{identities =
-                                         [#identity{category = <<"conference">>,
-                                                    type = <<"text">>}],
-                                     features = [?NS_MUC, ?NS_DISCO_INFO, ?NS_DISCO_ITEMS] ++
+                         #disco_info{identities = [Identity],
+                                     features = Muc ++ [?NS_DISCO_INFO, ?NS_DISCO_ITEMS] ++
                                          mod_matrix_gw_e2e:disco_features(IQ#iq.to) ++
                                          mod_matrix_gw_call:disco_features(IQ#iq.to) ++
                                          mod_matrix_gw_event:disco_features(IQ#iq.to)}};
@@ -489,39 +511,48 @@ route(#iq{type = Type, lang = Lang, sub_els = [_]} = IQ0) ->
 	    ejabberd_router:route_error(IQ0, Err),
 	    ok
     end;
+%% the fork (AUDIT2-L L14): an iq with no child or several (RFC 6120
+%% §8.2.3) is a bad request
+route(#iq{type = Type, lang = Lang} = IQ) when Type == get; Type == set ->
+    ejabberd_router:route_error(IQ, xmpp:err_bad_request(<<"One child element expected">>, Lang)),
+    ok;
 route(_) ->
     ok.
 
-%% the fork (Matrix calls, mod_matrix_gw_call): JSON, an event of the local
-%% user From, into the direct room with ToMatrixID, created first, as the
-%% first message creates it, when there is none
-send_direct(Host, #jid{lserver = S} = From, _ToMatrixID, _JSON) when S /= Host ->
-    %% the fork (AUDIT-A A2): only a local user's
-    ?INFO_MSG("a direct event of ~ts, not a local user, dropped", [jid:encode(From)]),
-    ok;
-send_direct(Host, From, ToMatrixID, #{<<"sender">> := FromMatrixID} = JSON) ->
-    Key = {{From#jid.luser, From#jid.lserver}, ToMatrixID},
-    case mnesia:dirty_read(matrix_direct, Key) of
-        [#matrix_direct{room_id = RoomID}] ->
-            case get_existing_room_pid(Host, RoomID) of
-                {ok, Pid} ->
-                    gen_statem:cast(Pid, {add_event, JSON});
-                {error, _} ->
-                    ?INFO_MSG("no process for the direct room ~s of ~s", [RoomID, ToMatrixID]),
-                    ok
-            end;
+%% the fork: upstream's room creation for a first message, lifted out of
+%% route/1; Events follow the creation events; the
+%% room's process, for the first message's actions (media's merge)
+%% The fork (AUDIT2-L L8): one at a time per local user and peer, and the
+%% matrix_direct row written before it returns, so that a second stanza
+%% routed before the first room's process took its {create} finds that
+%% room instead of making another; a live room found then is the answer.
+new_direct_room(Host, FromMatrixID, ToMatrixID, Events) ->
+    case user_id_to_jid(FromMatrixID, Host) of
+        #jid{luser = LUser, lserver = Host} ->
+            Key = {{LUser, Host}, ToMatrixID},
+            global:trans({{?MODULE, new_direct_room, Key}, self()},
+                         fun() ->
+                                 case mnesia:dirty_read(matrix_direct, Key) of
+                                     [#matrix_direct{room_id = Old}] ->
+                                         case get_existing_room_pid(Host, Old) of
+                                             {ok, Pid} -> {ok, Pid};
+                                             _ -> new_direct_room(Host, FromMatrixID, ToMatrixID,
+                                                                  Events, Key)
+                                         end;
+                                     [] ->
+                                         new_direct_room(Host, FromMatrixID, ToMatrixID, Events, Key)
+                                 end
+                         end, [node()]);
         _ ->
-            new_direct_room(Host, FromMatrixID, ToMatrixID, [JSON])
+            error
     end.
 
-%% the fork: upstream's room creation for a first message, lifted out of
-%% route/1 for send_direct/4 too; Events follow the creation events; the
-%% room's process, for the first message's actions (media's merge)
-new_direct_room(Host, FromMatrixID, ToMatrixID, Events) ->
+new_direct_room(Host, FromMatrixID, ToMatrixID, Events, Key) ->
     RoomID = new_room_id(),
     ?DEBUG("new room id ~p~n", [RoomID]),
     case get_room_pid(Host, RoomID) of
         {ok, Pid} ->
+            mnesia:dirty_write(#matrix_direct{local_remote = Key, room_id = RoomID}),
             MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
             gen_statem:cast(Pid, {create, MatrixServer, RoomID,
                                   FromMatrixID, ToMatrixID}),
@@ -1089,16 +1120,18 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                                     Users#{{LUser, LServer} =>
                                                {online,
                                                 Resources#{LResource =>
-                                                               #multi_user{join_ts = JoinTS,
-                                                                           room_jid = RoomJID,
-                                                                           history = History,
-                                                                           since = Since}}}}}},
+                                                               (multi_user(Packet))#multi_user{
+                                                                 join_ts = JoinTS,
+                                                                 room_jid = RoomJID,
+                                                                 history = History,
+                                                                 since = Since}}}}}},
                     %% the fork: a user the room already has as a member (her
                     %% other resource is in, or the room came back after a
                     %% restart) joins with no new Matrix event
                     case is_joined_member(UserID, Data) of
                         true ->
-                            {keep_state, send_join_info(UserJID, UserID, RoomJID, Data2), []};
+                            {keep_state, send_join_info(UserJID, UserID, RoomJID,
+                                                        restored_backfill(Data2)), []};
                         false ->
                             %% the fork (rooms): a join the room refuses
                             %% (not invited, banned) is the presence's error
@@ -1109,6 +1142,10 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                     {keep_state_and_data, []}
             end;
         #direct{} ->
+            %% the fork (AUDIT2-L L14): a direct chat is no room to join
+            ejabberd_router:route_error(
+              Packet, xmpp:err_not_acceptable(<<"This is a direct chat, not a room">>,
+                                              xmpp:get_lang(Packet))),
             {keep_state_and_data, []};
         _ ->
             Lang = xmpp:get_lang(Packet),
@@ -1238,7 +1275,17 @@ handle_event(cast, {leave, UserJID}, _State, Data) ->
             Resources2 = maps:remove(LResource, Resources),
             if
                 Resources2 == #{} ->
-                    LeaveTimeout = mod_matrix_gw_opt:leave_timeout(Host) * 1000,
+                    %% the fork (AUDIT2-L L6): a resource whose session is
+                    %% gone (c2s closes it before it sends the unavailable
+                    %% presence: stream management gave up, the phone was
+                    %% away) did not leave: leave_timeout (ten minutes by
+                    %% default, as after a restart) to come back; one whose
+                    %% session is still there left the room: at once
+                    LeaveTimeout =
+                        case ejabberd_sm:get_session_pid(LUser, LServer, LResource) of
+                            none -> mod_matrix_gw_opt:leave_timeout(Host) * 1000;
+                            _ -> 0
+                        end,
                     TimerRef = erlang:start_timer(LeaveTimeout, self(),
                                                   {leave, LUser, LServer}),
                     Users2 = Users#{{LUser, LServer} => {offline, TimerRef}},
@@ -1339,23 +1386,49 @@ handle_event(cast, {xmpp_actions, From, MsgID, Actions0}, _State, Data) ->
         end,
     case user_id_from_jid(From, Data#data.host) of
         {ok, UserID} ->
-            Data2 = lists:foldl(
-                      fun(Action, D) ->
-                              try xmpp_action(Action, UserID, MsgID, D)
-                              catch
-                                  error:{too_large, _} ->
-                                      %% AUDIT-A A11: the message bounces
-                                      ejabberd_router:route(
-                                        #message{id = MsgID, type = error, from = chat_jid(From, D),
-                                                 to = From, sub_els = [mod_matrix_gw_event:too_large(<<>>)]}),
-                                      D;
-                                  Class:Reason:ST ->
-                                      ?INFO_MSG("failed ~p in ~s: ~p",
-                                                [element(1, Action), D#data.room_id,
-                                                 {Class, Reason, ST}]),
-                                      D
-                              end
-                      end, Data, Actions),
+            {Data2, Refused} =
+                lists:foldl(
+                  fun(Action, {D, R}) ->
+                          try {xmpp_action(Action, UserID, MsgID, D), R}
+                          catch
+                              error:{too_large, _} ->
+                                  %% AUDIT-A A11: the message bounces
+                                  ejabberd_router:route(
+                                    #message{id = MsgID, type = error, from = chat_jid(From, D),
+                                             to = From, sub_els = [mod_matrix_gw_event:too_large(<<>>)]}),
+                                  {D, R};
+                              error:{event_auth_error, _} = Why ->
+                                  ?INFO_MSG("~p of ~s refused in ~s: ~p",
+                                            [element(1, Action), UserID, D#data.room_id, Why]),
+                                  {D, first_error(R, refused)};
+                              %% AUDIT2-L L14: a reaction or marker naming a
+                              %% message nobody here knows, a share of a
+                              %% file not in the store with no text
+                              error:{unknown_target, _} ->
+                                  {D, first_error(R, xmpp:err_item_not_found(
+                                                       <<"No such message in this chat">>, <<"en">>))};
+                              error:{not_shareable, _} ->
+                                  {D, first_error(R, xmpp:err_not_acceptable(
+                                                       <<"The file is not in this server's store">>,
+                                                       <<"en">>))};
+                              Class:Reason:ST ->
+                                  ?INFO_MSG("failed ~p in ~s: ~p",
+                                            [element(1, Action), D#data.room_id,
+                                             {Class, Reason, ST}]),
+                                  {D, R}
+                          end
+                  end, {Data, undefined}, Actions),
+            %% the fork (AUDIT2-L L3): what the room's rules refuse is
+            %% answered, once a stanza: not-acceptable to one who is not an
+            %% occupant of the room (XEP-0045 §7.4: kicked, never let in),
+            %% forbidden otherwise; so is what names nothing (L14)
+            case Refused of
+                undefined -> ok;
+                refused -> ejabberd_router:route(refused_message(From, MsgID, Data2));
+                Err -> ejabberd_router:route(#message{id = MsgID, type = error,
+                                                      from = chat_jid(From, Data2), to = From,
+                                                      sub_els = [Err]})
+            end,
             {keep_state, Data2, [{next_event, internal, update_client}]};
         error ->
             keep_state_and_data
@@ -4344,7 +4417,12 @@ update_client(#data{kind = #direct{client_state = established,
         true ->
             case lists:member(RemoteUserID, Users) of
                 true ->
-                    {ok, Data};
+                    %% the fork (AUDIT2-L L5): a third member makes the
+                    %% direct chat a room
+                    case Users -- [LocalUserID, RemoteUserID] of
+                        [] -> {ok, Data};
+                        Others -> {ok, direct_to_multi(Others, Data)}
+                    end;
                 false ->
                     {leave, remote_user_left, Data#data{kind = (Data#data.kind)#direct{client_state = leave}}}
             end;
@@ -4362,6 +4440,36 @@ update_client(#data{kind = #multi{users = Users}} = Data) ->
             {ok, Data}
     end.
 
+
+%% The fork (AUDIT2-L L5): a direct chat someone invited a third user into,
+%% who joined, is a room from then on: its matrix_direct row goes (the
+%% local user's next message to the peer makes a new direct chat), the
+%% room is a multi-user one with her as a member who has not joined it on
+%% the XMPP side (no leave timer: her Matrix membership stays until she
+%% leaves the room), and she gets a mediated invite to the room's JID from
+%% the peer. Her messages go to the room from then on.
+direct_to_multi(Others, #data{kind = #direct{local_user = JID, remote_user = Remote}} = Data) ->
+    {LUser, LServer} = {JID#jid.luser, JID#jid.lserver},
+    RoomID = Data#data.room_id,
+    mnesia:dirty_delete_object(#matrix_direct{local_remote = {{LUser, LServer}, Remote},
+                                              room_id = RoomID}),
+    ?INFO_MSG("Matrix direct chat ~s of ~s@~s with ~s gained ~p: a room now",
+              [RoomID, LUser, LServer, Remote, Others]),
+    Data2 = Data#data{kind = #multi{users = #{{LUser, LServer} => {offline, make_ref()}}}},
+    Inviter = case user_id_to_jid(Remote, Data) of
+                  #jid{} = J -> J;
+                  error -> undefined
+              end,
+    Names = str:join([mod_matrix_gw_muc:nick(O) || O <- Others], <<", ">>),
+    ejabberd_router:route(
+      #message{id = p1_rand:get_string(), from = Data#data.room_jid,
+               to = jid:make(LUser, LServer),
+               sub_els = [#muc_user{invites = [#muc_invite{
+                                                  from = Inviter,
+                                                  reason = <<Names/binary, " joined your chat with ",
+                                                             (mod_matrix_gw_muc:nick(Remote))/binary,
+                                                             "; it goes on as this room">>}]}]}),
+    persist(#event{id = <<>>}, Data2#data.latest_events, Data2).
 
 send_muc_invite(Host, Origin, RoomID, Sender, UserID, Event, IRS) ->
     case {user_id_to_jid(Sender, Host), user_id_to_jid(UserID, Host)} of
@@ -4654,7 +4762,13 @@ restore(Data) ->
                                       stored_meta = {Version, Kind}},
                     ?INFO_MSG("Matrix room ~s restored with ~B events",
                               [Data#data.room_id, maps:size(Events)]),
-                    Data2#data{kind = restore_kind(Kind, Data2)};
+                    %% the fork (AUDIT2-L L12): a room's history is
+                    %% backfilled again at the first join after the restart
+                    Data3 = case Kind of
+                                multi -> Data2#data{content = (Data2#data.content)#{backfill => restored}};
+                                _ -> Data2
+                            end,
+                    Data3#data{kind = restore_kind(Kind, Data3)};
                 false ->
                     Data
             end;
@@ -4743,6 +4857,11 @@ do_persist(Event, OldLatest, Kind, Data) ->
 %% The room is left: nothing of it is kept.
 forget(Data) ->
     catch mod_matrix_gw_store:delete(Data#data.room_id),
+    %% the fork (AUDIT2-L L15): nobody here shares the room with its
+    %% members any more (mod_matrix_gw_e2e's matrix_room_share rows go:
+    %% device-list changes stop going to their servers)
+    catch [mod_matrix_gw_event:membership(Data#data.host, Data#data.room_id, MXID, <<"leave">>)
+           || {MXID, _} <- state_members(current_state_map(Data), Data)],
     %% the fork (rooms): the aliases of a room made here go with it
     catch mod_matrix_gw_muc:alias_forget(Data#data.room_id),
     ok.
@@ -4952,6 +5071,27 @@ history_sender(#event{sender = Sender}, Data) ->
     catch _:_ ->
             false
     end.
+%% The fork (AUDIT2-L L12): a room brought back after a restart has no
+%% messages of before it (the store keeps none): at the first join of a
+%% resource, its last messages again from a server in the room, back from
+%% the forward extremities, as a fresh join's.
+restored_backfill(#data{content = #{backfill := restored} = C} = Data) ->
+    Data1 = Data#data{content = maps:remove(backfill, C)},
+    Own = mod_matrix_gw_opt:matrix_domain(Data#data.host),
+    case get_remote_servers(Data1) -- [Own] of
+        [Server | _] ->
+            try backfill_history(Server, sets:to_list(Data1#data.latest_events),
+                                 ?BACKFILL_PAGES, #{}, Data1)
+            catch Class:Reason ->
+                    ?DEBUG("no backfill of ~s after a restart: ~p",
+                           [Data#data.room_id, {Class, Reason}]),
+                    Data1
+            end;
+        [] ->
+            Data1
+    end;
+restored_backfill(Data) ->
+    Data.
 
 %% <history/> of a MUC join (the fork, rooms: maxstanzas up to
 %% MAX_BACKLOG, since, seconds; mod_matrix_gw_muc:history_request/2),
@@ -4966,7 +5106,18 @@ requested_history(Packet) ->
 
 multi_user(Packet) ->
     {History, Since} = requested_history(Packet),
-    #multi_user{history = History, since = Since}.
+    Nick = case xmpp:get_to(Packet) of
+               #jid{resource = R} -> R;
+               _ -> <<>>
+           end,
+    #multi_user{history = History, since = Since, nick = Nick}.
+
+%% XEP-0045 §7.2.9: a nick the room changed is status 210 in the joining
+%% resource's own presence.
+nick_codes(#multi_user{nick = Asked}, UserID) when Asked /= <<>> ->
+    [210 || Asked /= mod_matrix_gw_muc:nick(UserID)];
+nick_codes(_, _) ->
+    [].
 
 send_history(UserJID, RoomJID, MU, JoinTS, Data) ->
     {N, Since} = case MU of
@@ -5024,10 +5175,14 @@ send_join_info(UserJID, UserID, RoomJID, Data) ->
     StateMap = current_state_map(Data),
     Event = #event{sender = UserID, state_map = StateMap},
     send_initial_presences(UserJID, RoomJID, Event, Data),
-    ejabberd_router:route(occupant_presence(UserID, StateMap, RoomJID, UserJID, [110], Data)),
-    send_avatar_presence(UserJID, RoomJID, Data),
     {LUser, LServer, LResource} = jid:tolower(UserJID),
     #multi{users = Users} = Kind = Data#data.kind,
+    Codes = case Users of
+                #{{LUser, LServer} := {online, #{LResource := MU0}}} -> [110 | nick_codes(MU0, UserID)];
+                _ -> [110]
+            end,
+    ejabberd_router:route(occupant_presence(UserID, StateMap, RoomJID, UserJID, Codes, Data)),
+    send_avatar_presence(UserJID, RoomJID, Data),
     case Users of
         #{{LUser, LServer} := {online, #{LResource := #multi_user{join_ts = JoinTS,
                                                                   history = N} = MU} = Rs}} ->
@@ -5269,7 +5424,7 @@ route_payload(Msg, _Data) ->
 
 %% The id an event has on the XMPP side: the XMPP message's when it was
 %% sent from there, else the event id.
-xmpp_id_of(EventID, Data) ->
+xmpp_id_of1(EventID, Data) ->
     ByIds = fun() ->
                     maps:fold(fun(XmppID, {_, E}, _) when E == EventID -> XmppID;
                                  (_, _, Acc) -> Acc
@@ -5286,14 +5441,70 @@ xmpp_id_of(EventID, Data) ->
             ByIds()
     end.
 
+%% the fork (AUDIT2-L L2): an event the room's map has forgotten (a
+%% restart, past MAX_XMPP_IDS) by matrix_sent
+xmpp_id_of(EventID, Data) ->
+    case xmpp_id_of1(EventID, Data) of
+        EventID ->
+            RoomID = Data#data.room_id,
+            case mod_matrix_gw_event:sent_event(EventID) of
+                {ok, _, XmppID, RoomID} -> XmppID;
+                _ -> EventID
+            end;
+        XmppID ->
+            XmppID
+    end.
+
 %% The event an XMPP id names: one sent from XMPP, or an event id itself.
-event_id_of(ID, Data) ->
+%% The fork (AUDIT2-L L2): the room's map is a cache of the last ids; an
+%% older one, or one from before a restart, is in matrix_sent (disc), as
+%% UserID's own (a correction, her own retraction) or as another local
+%% member's of this room (a reaction, a marker, a moderation).
+event_id_of(ID, UserID, Data) ->
     case maps:find(ID, Data#data.xmpp_ids) of
         {ok, {_, EventID}} -> EventID;
         error ->
             case ID of
                 <<$$, _/binary>> -> ID;
-                _ -> undefined
+                _ -> sent_event_id(ID, UserID, Data)
+            end
+    end.
+
+sent_event_id(ID, UserID, Data) ->
+    Host = Data#data.host,
+    RoomID = Data#data.room_id,
+    Asker = case user_id_to_jid(UserID, Data) of
+                #jid{luser = U, lserver = Host} -> [{U, Host}];
+                _ -> []
+            end,
+    Users = Asker ++ [US || US <- local_users(Data), not lists:member(US, Asker)],
+    lists:foldl(
+      fun(_, EventID) when is_binary(EventID) -> EventID;
+         (US, undefined) ->
+              case mod_matrix_gw_event:lookup_sent(US, ID) of
+                  {ok, EventID, RoomID} -> EventID;
+                  _ -> undefined
+              end
+      end, undefined, Users).
+
+local_users(#data{kind = #direct{local_user = #jid{luser = U, lserver = S}}}) -> [{U, S}];
+local_users(#data{kind = #multi{users = Users}}) -> maps:keys(Users);
+local_users(_) -> [].
+
+%% The sender of an event of the room: the room's copy's, or (AUDIT2-L L2)
+%% the local user's who sent it from XMPP (matrix_sent) when the room no
+%% longer holds it; error when neither knows it.
+target_sender(EventID, Data) ->
+    case maps:find(EventID, Data#data.events) of
+        {ok, #event{sender = Sender}} ->
+            {ok, Sender};
+        error ->
+            RoomID = Data#data.room_id,
+            case mod_matrix_gw_event:sent_event(EventID) of
+                {ok, {LUser, LServer}, _, RoomID} ->
+                    user_id_from_jid(jid:make(LUser, LServer), Data#data.host);
+                _ ->
+                    error
             end
     end.
 
@@ -5324,14 +5535,14 @@ xmpp_action({media, URL, Meta, Text}, UserID, MsgID, Data) ->
         not_ours when Text /= <<>> ->
             xmpp_action({text, Text}, UserID, MsgID, Data);
         not_ours ->
-            Data
+            error({not_shareable, URL})
     end;
 %% the fork (content): a text with a reply, mentions, a place, a poll or a
 %% poll's close (mod_matrix_gw_content)
 xmpp_action({text, Text, Rel}, UserID, MsgID, Data) ->
     Host = Data#data.host,
     Rel2 = mod_matrix_gw_content:resolve_rel(
-             Rel, #{event => fun(ID) -> event_id_of(ID, Data) end,
+             Rel, #{event => fun(ID) -> event_id_of(ID, UserID, Data) end,
                     sender => fun(E) ->
                                       case maps:find(E, Data#data.events) of
                                           {ok, #event{sender = S}} -> S;
@@ -5355,7 +5566,7 @@ xmpp_action({receipt_request, From, Kinds}, _UserID, MsgID, #data{kind = #direct
 xmpp_action({receipt_request, _From, _Kinds}, _UserID, _MsgID, Data) ->
     Data;
 xmpp_action({edit, ID, Text}, UserID, MsgID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
             ?DEBUG("correction of an unknown message ~s, sent as a new one", [ID]),
             xmpp_action({text, Text}, UserID, MsgID, Data);
@@ -5364,10 +5575,10 @@ xmpp_action({edit, ID, Text}, UserID, MsgID, Data) ->
                      UserID, Data)
     end;
 xmpp_action({reactions, ID, Keys}, UserID, _MsgID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
-            ?DEBUG("reactions to an unknown message ~s dropped", [ID]),
-            Data;
+            ?DEBUG("reactions to an unknown message ~s refused", [ID]),
+            error({unknown_target, ID});
         Target ->
             %% the fork (content): on a poll, the answers' emojis are a
             %% vote (an m.poll.response when they changed), the rest
@@ -5408,9 +5619,9 @@ xmpp_action({typing, Typing}, UserID, _MsgID, Data) ->
             Data
     end;
 xmpp_action({displayed, ID}, UserID, _MsgID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
-            Data;
+            error({unknown_target, ID});
         EventID ->
             queue_edu(mod_matrix_gw_xmpp:receipt_edu(Data#data.room_id, UserID, EventID,
                                                      erlang:system_time(millisecond)), Data),
@@ -5691,6 +5902,23 @@ chat_jid(From, #data{kind = #multi{users = Users}} = Data) ->
 chat_jid(_From, Data) ->
     Data#data.room_jid.
 
+first_error(undefined, E) -> E;
+first_error(E, _) -> E.
+
+%% The error a refused message gets (AUDIT2-L L3).
+refused_message(From, MsgID, #data{kind = Kind} = Data) ->
+    {LUser, LServer, LResource} = jid:tolower(From),
+    Err = case Kind of
+              #multi{users = #{{LUser, LServer} := {online, #{LResource := _}}}} ->
+                  xmpp:err_forbidden(<<"The room's rules refuse your message">>, <<"en">>);
+              #multi{} ->
+                  xmpp:err_not_acceptable(<<"You are not an occupant of this room">>, <<"en">>);
+              _ ->
+                  xmpp:err_forbidden(<<"The room's rules refuse your message">>, <<"en">>)
+          end,
+    #message{id = MsgID, type = error, from = chat_jid(From, Data), to = From,
+             sub_els = [Err]}.
+
 %% Whether From's user is the local user of this direct room, or (a room)
 %% any local user: who may act on the room through it.
 owns_room(From, #data{kind = #direct{local_user = #jid{} = U}}) ->
@@ -5794,40 +6022,44 @@ e2e_iq(#iq{lang = Lang} = IQ, {encryption, Alg}, UserID, StateMap, Info, Data) -
             {xmpp:make_error(IQ, xmpp:err_not_acceptable(<<"unknown algorithm">>, Lang)), Data}
     end;
 e2e_iq(#iq{lang = Lang} = IQ, {redact, Target, Reason}, UserID, StateMap, _Info, Data) ->
-    case maps:find(Target, Data#data.events) of
-        {ok, #event{sender = TargetSender}} ->
-            RedactLevel =
-                case statemap_find({?ROOM_POWER_LEVELS, <<"">>}, StateMap, Data) of
-                    {ok, #event{json = #{<<"content">> := #{<<"redact">> := L}}}} -> get_int(L);
-                    _ -> 50
-                end,
-            Allowed = TargetSender == UserID orelse
-                get_user_power_level(UserID, StateMap, Data) >= RedactLevel,
-            case Allowed of
-                false ->
-                    {xmpp:make_error(IQ, xmpp:err_forbidden(
-                                           <<"not your message, and no power to redact">>, Lang)),
-                     Data};
-                true ->
-                    Content = case Reason of
-                                  <<>> -> mod_matrix_gw_xmpp:redaction_content(Target);
-                                  _ -> (mod_matrix_gw_xmpp:redaction_content(Target))#{<<"reason">> => Reason}
-                              end,
-                    try add_event(#{<<"type">> => ?ROOM_REDACTION, <<"sender">> => UserID,
-                                    <<"redacts">> => Target, <<"content">> => Content}, Data) of
-                        {Data2, Event} ->
-                            {xmpp:make_iq_result(IQ, mod_matrix_gw_event:sent_el(Event#event.id)),
-                             Data2}
-                    catch
-                        error:{event_auth_error, _} ->
-                            {xmpp:make_error(IQ, xmpp:err_forbidden(
-                                                   <<"the room's rules refuse it">>, Lang)),
-                             Data}
-                    end
-            end;
-        error ->
+    RedactLevel =
+        case statemap_find({?ROOM_POWER_LEVELS, <<"">>}, StateMap, Data) of
+            {ok, #event{json = #{<<"content">> := #{<<"redact">> := L}}}} -> get_int(L);
+            _ -> 50
+        end,
+    Power = get_user_power_level(UserID, StateMap, Data) >= RedactLevel,
+    %% the fork (AUDIT2-L L2): a target the room no longer holds is still
+    %% the user's own by matrix_sent, or anyone's for one who has the power
+    %% (the redaction's auth rules need no target)
+    Allowed = case {target_sender(Target, Data), Target} of
+                  {{ok, TargetSender}, _} -> TargetSender == UserID orelse Power;
+                  {error, <<$$, _/binary>>} when Power -> true;
+                  {error, _} -> unknown
+              end,
+    case Allowed of
+        unknown ->
             {xmpp:make_error(IQ, xmpp:err_item_not_found(<<"no such event in the room">>, Lang)),
-             Data}
+             Data};
+        false ->
+            {xmpp:make_error(IQ, xmpp:err_forbidden(
+                                   <<"not your message, and no power to redact">>, Lang)),
+             Data};
+        true ->
+            Content = case Reason of
+                          <<>> -> mod_matrix_gw_xmpp:redaction_content(Target);
+                          _ -> (mod_matrix_gw_xmpp:redaction_content(Target))#{<<"reason">> => Reason}
+                      end,
+            try add_event(#{<<"type">> => ?ROOM_REDACTION, <<"sender">> => UserID,
+                            <<"redacts">> => Target, <<"content">> => Content}, Data) of
+                {Data2, Event} ->
+                    {xmpp:make_iq_result(IQ, mod_matrix_gw_event:sent_el(Event#event.id)),
+                     Data2}
+            catch
+                error:{event_auth_error, _} ->
+                    {xmpp:make_error(IQ, xmpp:err_forbidden(
+                                           <<"the room's rules refuse it">>, Lang)),
+                     Data}
+            end
     end.
 
 %% The forwarded set (mod_matrix_gw_event:forwarded/3), before the
@@ -5886,10 +6118,13 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
     %% a redaction: the retraction of the message it takes back, unless the
     %% target is a reaction (whose new set the reactions' mapping sends) or
     %% the redactor may not take it back (the server applies no such one).
-    %% A target the room does not hold (older than the gateway's memory, or
-    %% an id the redactor made up, an XMPP id among them) cannot be checked:
-    %% its <event/> goes on for the device, which knows its rows' authors,
-    %% but no XEP-0424 retraction of anything (AUDIT-A A14, AUDIT-B B18)
+    %% A target the room no longer holds but a local user sent from XMPP is
+    %% hers (matrix_sent, AUDIT2-L L2). One nobody here knows (older than
+    %% the gateway's memory, or an id the redactor made up, an XMPP id among
+    %% them) goes on as its <event/> for the device, with no XEP-0424
+    %% retraction of anything (AUDIT-A A14, AUDIT-B B18), and only when
+    %% the redactor has the room's redact power: the half of the rule that
+    %% needs no target (AUDIT2-L L4; Synapse does the same without it)
     {Applies, TargetSender, IsReaction, Known} =
         case What of
             redaction ->
@@ -5897,12 +6132,23 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
                     {ok, #event{type = TT, sender = TS0} = Target} ->
                         {redaction_applies(Event, Target, Data), TS0, TT == ?REACTION, true};
                     error ->
-                        {true, undefined, false, false}
+                        case target_sender(Redacts, Data) of
+                            {ok, TS1} ->
+                                {redaction_applies(Event, #event{sender = TS1}, Data), TS1,
+                                 false, true};
+                            error ->
+                                {redactor_power(Event, Data), undefined, false, false}
+                        end
                 end;
             forward ->
                 {true, undefined, false, true}
         end,
     case Applies of
+        false when not Known ->
+            ?INFO_MSG("redaction ~s of ~s in ~s by ~s, who has no power to redact "
+                      "an event the gateway does not know: dropped",
+                      [EventID, Redacts, RoomID, Sender]),
+            Data;
         false ->
             ?DEBUG("redaction ~s of ~s in ~s does not apply", [EventID, Redacts, RoomID]),
             Data;
@@ -5924,10 +6170,18 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
                                 true ->
                                     Data;
                                 false ->
+                                    %% AUDIT2-L L10: the peer's redaction of
+                                    %% her message is XEP-0425's, by him (a
+                                    %% plain client applies XEP-0424 only
+                                    %% from the message's sender)
+                                    By = case Moderated of
+                                             true -> SenderJID;
+                                             false -> undefined
+                                         end,
                                     Msg = mod_matrix_gw_event:forward_message(
                                             #message{id = EventID, from = SenderJID, to = UserJID,
                                                      type = chat},
-                                            Fields, Retract(chat), undefined),
+                                            Fields, Retract(chat), By),
                                     ejabberd_router:route(maybe_delay(Msg, Event, SenderJID)),
                                     Data
                             end;
@@ -5981,7 +6235,11 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
 redaction_applies(#event{sender = Sender} = Redaction, #event{sender = TargetSender}, Data) ->
     SameServer = (catch mod_matrix_gw:get_id_domain_exn(Sender)) ==
         (catch mod_matrix_gw:get_id_domain_exn(TargetSender)),
-    SameServer orelse
+    SameServer orelse redactor_power(Redaction, Data).
+
+%% Whether the redactor's power reaches the room's `redact` level (in the
+%% state before the redaction, else the current one).
+redactor_power(#event{sender = Sender} = Redaction, Data) ->
         try
             StateMap = case Redaction#event.state_map of
                            SM when is_map(SM) -> SM;
@@ -6116,7 +6374,8 @@ notify_join(#event{state_key = UserID, origin_server_ts = OriginTS,
                                  Self ->
                                      send_initial_presences(UserJID, RoomJID,
                                                             Event#event{sender = UserID}, Data),
-                                     Codes = [110] ++ [201 || MU#multi_user.created],
+                                     Codes = [110] ++ [201 || MU#multi_user.created]
+                                         ++ nick_codes(MU, UserID),
                                      ejabberd_router:route(
                                        occupant_presence(UserID, StateMap, RoomJID, UserJID, Codes, Data)),
                                      send_avatar_presence(UserJID, RoomJID, Data),
@@ -6593,14 +6852,14 @@ config_set(IQ, X, UserID, Data) ->
 %% event takes the redact level (the event's own auth rules do not check
 %% it from room version 3 on, the servers applying it do).
 moderate(IQ, ID, Reason, UserID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
             {xmpp:make_error(IQ, xmpp:err_item_not_found()), Data};
         Target ->
             StateMap = current_state_map(Data),
             Levels = mod_matrix_gw_muc:levels(state_content(?ROOM_POWER_LEVELS, <<"">>, StateMap, Data)),
-            Allowed = case maps:find(Target, Data#data.events) of
-                          {ok, #event{sender = UserID}} -> true;
+            Allowed = case target_sender(Target, Data) of
+                          {ok, UserID} -> true;
                           _ -> mod_matrix_gw_muc:can_redact(
                                  Levels, get_user_power_level(UserID, StateMap, Data))
                       end,
