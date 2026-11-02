@@ -42,4 +42,27 @@ if want 8 || want media; then
     check "8 gina's m.image reaches ann as a share (XEP-0066, XEP-0447) of the store's copy" \
         has "$tmp/ann3" "oob=$(re "$STORE")"
     check "8 the store's copy is gina's bytes" test -n "$gsha" -a "$(sed -n 's/^fetched \([0-9a-f]*\) .*/\1/p' "$tmp/ann3")" = "$gsha"
+
+    # AUDIT-A A1: a hostile Matrix server (tests/matrix/evil.py as
+    # store.test:9444, under store.test's certificate) names the gateway's
+    # own admin API (http://127.0.0.1:5280/api/register) as its file's
+    # Location (and its status, which the loopback reads with no
+    # credentials), as the legacy endpoint's redirect, and an https address
+    # of the rig's private network; the gateway fetches none of them (a
+    # refusal logged, not-allowed to ann, no account made), and still
+    # follows a Location into the store (the control: the server was asked)
+    compose exec -T client sh -c 'nohup python3 /rig/evil.py 9444 /store.crt /store.key >/tmp/evil.log 2>&1 &'
+    sleep 2
+    xme() { compose exec -T client python3 /rig/xmppe2e.py "$@"; }
+    mf() { printf "iq:$GW:get:<media-fetch xmlns='urn:tacky:matrix-e2e:0' mxc='mxc://store.test:9444/%s'/>" "$1"; }
+    run ssrf xme $ANN "$(mf ssrf)" "$(mf ssrfread)" "$(mf ssrfold)" "$(mf private)" "$(mf store)"
+    check "8 A1: the admin API on the loopback (Location, legacy redirect) and a private https address: not-allowed" \
+        test "$(grep -c '^iq error not-allowed' "$tmp/ssrf")" = 4
+    check "8 A1: a Location into the store is still followed" \
+        has "$tmp/ssrf" "^iq result media-fetch .*url=https://store.test:9443/files/"
+    check "8 A1: the hostile server was asked for all five" \
+        test "$(compose exec -T client cat /tmp/evil.log | grep -c 'GET /_matrix/federation/v1/media/download/')" -ge 5
+    check "8 A1: the gateway logged its refusals" logged "refused to fetch from http://127.0.0.1" "remote server named"
+    noacct() { ! ctl registered_users another.test | grep -q pwned; }
+    check "8 A1: no account was made through the admin API" noacct
 fi
