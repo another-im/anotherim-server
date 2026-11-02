@@ -1722,7 +1722,7 @@ process_send_join_res2(MatrixServer, AuthChain, Event, State, Data) ->
     %% history, before the join is stored and its presence sent
     Data2b =
         case Data2#data.kind of
-            #multi{} -> backfill_history(MatrixServer, Event, Data2);
+            #multi{} -> backfill_history(MatrixServer, Event2, Data2);
             _ -> Data2
         end,
     Data3 =
@@ -4864,8 +4864,13 @@ add_backlog(_, Data) ->
 %% put into the room's graph. The fork (rooms): pages of up to MAX_BACKLOG
 %% events (state events among them) back from the oldest of the last page,
 %% until MAX_BACKLOG messages or BACKFILL_PAGES pages.
-backfill_history(MatrixServer, #event{prev_events = Prev}, Data) ->
-    backfill_history(MatrixServer, Prev, ?BACKFILL_PAGES, #{}, Data).
+backfill_history(MatrixServer, #event{prev_events = Prev, state_map = SM}, Data) ->
+    %% the fork (AUDIT2 S3): the join's state (not stored yet), which the
+    %% history's senders are checked against (history_sender/2)
+    put(matrix_history_state, SM),
+    try backfill_history(MatrixServer, Prev, ?BACKFILL_PAGES, #{}, Data)
+    after erase(matrix_history_state)
+    end.
 
 backfill_history(_MatrixServer, [], _Pages, _Seen, Data) ->
     Data;
@@ -4924,14 +4929,18 @@ backfill_history(MatrixServer, From, Pages, Seen, Data) ->
     end.
 
 %% The fork (AUDIT2 S3): whether a backfilled event may be shown as the
-%% history: its sender has a membership in the room's current state (the
-%% state the join brought) and it is not a ban. The state before an
+%% history: its sender has a membership in the state the join brought
+%% (while the join backfills; else the room's current state) and it is not
+%% a ban. The state before an
 %% event of the history is not known here (its prev events are not in the
 %% graph); the current state at least keeps out a sender who was never in
 %% the room or was banned from it, while a member who left keeps the words
 %% said before.
 history_sender(#event{sender = Sender}, Data) ->
-    try current_state_map(Data) of
+    try case get(matrix_history_state) of
+            SM when is_map(SM) -> SM;
+            _ -> current_state_map(Data)
+        end of
         #{{?ROOM_MEMBER, Sender} := EID} ->
             case maps:find(EID, Data#data.events) of
                 {ok, #event{json = #{<<"content">> := #{<<"membership">> := <<"ban">>}}}} -> false;
