@@ -116,6 +116,17 @@ registration_timeout: REGISTRATION_TIMEOUT
 
 ## ejabberd's own OAuth (X-OAUTH2 tokens for the API; not a login flow).
 oauth_access: all
+## With SIP (mod_asip below): the SIP-only accounts must get no OAuth token
+## with their SIP passwords (mod_asip logs an error for each one allowed):
+## an acl listing them, under acl:,
+##   sip_accounts:
+##     user:
+##       - "tackysip@another.im"
+##       - "pbx@another.im"
+## and instead of the line above:
+# oauth_access:
+#   - deny: sip_accounts
+#   - allow: all
 oauth_expire: 3600
 
 ## Let's Encrypt, by ejabberd itself, with CERTS=acme: `make up` asks once

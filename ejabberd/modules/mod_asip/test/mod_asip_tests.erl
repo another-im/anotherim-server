@@ -63,6 +63,16 @@ options() ->
     after
 	ok = ejabberd_config:set_option(listen, Listen)
     end,
+    %% oauth_access letting the listed accounts have tokens: one error each
+    ok = ejabberd_config:set_option({oauth_access, ?HOST}, all),
+    try
+	Errors = mod_asip_problems(?HOST),
+	?assertEqual(2, length(Errors)),
+	?assert(lists:all(fun(E) -> binary:match(E, <<"oauth_access: [deny: sip_accounts, allow: all]">>) /= nomatch end,
+			  Errors))
+    after
+	ok = ejabberd_config:set_option({oauth_access, ?HOST}, none)
+    end,
     %% asip after mnesia
     ok = ejabberd_config:set_option({auth_method, ?HOST}, [mnesia, asip]),
     try

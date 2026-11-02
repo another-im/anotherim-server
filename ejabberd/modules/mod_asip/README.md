@@ -61,6 +61,21 @@ modules:
   `mod_sip` is not configured, when there is no `ejabberd_sip` listener, when
   asip is missing from `auth_method` or is not first, and when a listed name
   is also an account of another backend.
+- **No OAuth tokens.** ejabberd's OAuth password grant checks the same
+  password, and 26.09 has no hook to refuse it for a JID, so keep the SIP
+  accounts out of `oauth_access` (start/2 logs an error naming each listed
+  account the rule allows):
+
+  ```yaml
+  acl:
+    sip_accounts:
+      user:
+        - "tackysip@another.im"
+        - "pbx@another.im"
+  oauth_access:
+    - deny: sip_accounts
+    - allow: all
+  ```
 - **No HA1.** `mod_sip` needs the plaintext password, so the accounts carry
   it.
 - **Reloads apply at once.** Nothing is cached, so a `reload_config` takes

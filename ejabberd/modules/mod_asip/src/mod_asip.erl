@@ -20,6 +20,11 @@
 %%% that takes it, mnesia; with asip after mnesia such a row would hide the
 %%% SIP password. start/2 logs an error for that order and for a listed name
 %%% that another backend has (asip first, that XMPP account is hidden).
+%%% ejabberd 26.09 has no hook on OAuth token issuance, and its password
+%%% grant checks ejabberd_auth:check_password/4, which this backend answers
+%%% from the same plaintext: start/2 logs an error for every listed account
+%%% the host's oauth_access allows, with the fix (an acl sip_accounts and
+%%% oauth_access: [deny: sip_accounts, allow: all]).
 %%%
 %%% It changes nothing in mod_sip, which is configured as usual, with the
 %%% ejabberd_sip listener; start/2 logs an error for whatever of the three
@@ -124,6 +129,11 @@ check_setup(Host, Opts) ->
     [?ERROR_MSG("mod_asip at ~ts: ~ts@~ts is also an account of another auth backend: "
 		"with asip first that account is hidden, after it the SIP password is", [Host, U, S])
      || {U, S} <- maps:keys(Accounts), S == Host, in_other_backend(U, S)],
+    [?ERROR_MSG("mod_asip at ~ts: ~ts@~ts may get OAuth tokens with its SIP password "
+		"(oauth_access allows it); list the SIP accounts in an acl, sip_accounts, "
+		"and set oauth_access: [deny: sip_accounts, allow: all]", [Host, U, S])
+     || {U, S} <- maps:keys(Accounts), S == Host,
+	acl:match_rule(S, ejabberd_option:oauth_access(S), jid:make(U, S)) == allow],
     ok.
 
 %% Whether another auth backend has U@S too; not known yet while ejabberd
