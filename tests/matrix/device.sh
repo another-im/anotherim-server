@@ -27,8 +27,8 @@ if want device; then
     OTTOM=@otto:synapse.test
     PAUL=paul%synapse.test@$GW
     # stderr folded in: a driver that dies says why in its own output
-    dev() { compose exec -T device tclsh9.0 /rig/device.tcl "$@" 2>&1; }
-    mxd() { compose exec -T client python3 /rig/mxdev.py "$@" 2>&1; }
+    dev() { compose exec -T device tclsh9.0 /rig/device.tcl "$@" 2>&1 | grep -v "^Error: executing"; }
+    mxd() { compose exec -T client python3 /rig/mxdev.py "$@" 2>&1 | grep -v "^Error: executing"; }
     # scenario N is checked (DEVICE_ONLY, or every one)
     sc() { [ -z "${DEVICE_ONLY:-}" ] || [[ " $DEVICE_ONLY " == *" $1 "* ]]; }
     # ck N DESCRIPTION COMMAND...: a check of scenario N

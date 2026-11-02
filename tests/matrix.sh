@@ -44,7 +44,7 @@
 #     limit: an error answer each, and the rooms still work
 # then tests/matrix/calls.sh (MATRIX_ONLY=calls: 1:1 calls),
 # tests/matrix/media.sh (block 8, MATRIX_ONLY=media too: files both ways
-# through the rig's upload store, tests/matrix/store.py as store.test:9000)
+# through the rig's upload store, tests/matrix/store.py as store.test:9443)
 # and tests/matrix/e2ekeys.sh (MATRIX_ONLY=e2e-keys: ann's devices' keys at
 # the gateway, Synapse fetching and claiming them, and kay's the other way)
 # and tests/matrix/todevice.sh (MATRIX_ONLY=todevice: a device's queue and
@@ -89,27 +89,32 @@ fed() { compose exec -T synapse python3 /conf/fed.py "$@"; }
 
 # the deployment and the CA, made once per state directory
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity UPLOAD_URL=http://store.test:9000/files/ IMAGE="$IMAGE" >/dev/null 2>&1
+    REGISTRATION_TIMEOUT=infinity UPLOAD_URL=https://store.test:9443/files/ IMAGE="$IMAGE" >/dev/null 2>&1
+leaf() {    # leaf NAME SAN...
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$2" \
+        -keyout "$ca/$1.key" -out "$ca/$1.csr" 2>/dev/null
+    # what a strict verifier (Python's, Go's) wants of a leaf
+    printf '%s\n' "subjectAltName=$(printf 'DNS:%s,' "${@:2}" | sed 's/,$//')" \
+        basicConstraints=CA:FALSE keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth,clientAuth \
+        subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$ca/$1.ext"
+    openssl x509 -req -in "$ca/$1.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial \
+        -days 3650 -extfile "$ca/$1.ext" -out "$ca/$1.crt" 2>/dev/null
+    rm -f "$ca/$1.csr" "$ca/$1.ext"
+}
 ca=$MATRIX_CA
 if [ ! -f "$ca/ca.crt" ]; then
     mkdir -p "$ca"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
         -subj "/CN=anotherim matrix rig CA" -addext basicConstraints=critical,CA:TRUE \
         -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$ca/ca.key" -out "$ca/ca.crt" 2>/dev/null
-    leaf() {    # leaf NAME SAN...
-        openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$2" \
-            -keyout "$ca/$1.key" -out "$ca/$1.csr" 2>/dev/null
-        # what a strict verifier (Python's, Go's) wants of a leaf
-        printf '%s\n' "subjectAltName=$(printf 'DNS:%s,' "${@:2}" | sed 's/,$//')" \
-            basicConstraints=CA:FALSE keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth,clientAuth \
-            subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$ca/$1.ext"
-        openssl x509 -req -in "$ca/$1.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial \
-            -days 3650 -extfile "$ca/$1.ext" -out "$ca/$1.crt" 2>/dev/null
-        rm -f "$ca/$1.csr" "$ca/$1.ext"
-    }
     leaf another another.test conference.another.test matrix.another.test
     leaf synapse synapse.test
     chmod 0644 "$ca"/*
+fi
+# the upload store's https (store.py), made apart for state made before it
+if [ ! -f "$ca/store.crt" ]; then
+    leaf store store.test
+    chmod 0644 "$ca"/store.*
 fi
 mkdir -p "$state/certs"
 cat "$ca/another.crt" "$ca/another.key" "$ca/ca.crt" > "$state/certs/server.pem"
