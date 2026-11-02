@@ -632,9 +632,7 @@ handle_event1(cast, {key_reply, RequestID, HTTPResult}, State,
                     %% every key it lists, and by the notary that answered
                     true = key_response_ok(
                              JSON, Data#data.matrix_server, Via,
-                             fun(NotaryKeyID) ->
-                                     catch get_key(Data#data.host, Via, NotaryKeyID)
-                             end),
+                             fun(NotaryKeyID) -> notary_key(Data#data.host, Via, NotaryKeyID) end),
                     #{<<"valid_until_ts">> := ValidUntil} = JSON,
                     ValidUntil2 =
                         min(ValidUntil,
@@ -876,6 +874,23 @@ key_response_ok(#{<<"verify_keys">> := VerifyKeys} = JSON, ServerName, Via, GetN
         end;
 key_response_ok(_, _, _, _) ->
     false.
+
+%% A notary's key, through the notary's own connection, waited for at most
+%% ten seconds (two notaries fetching each other's keys through each other
+%% must not wait for ever).
+notary_key(Host, Via, KeyID) ->
+    Conn = case mod_matrix_gw_opt:matrix_domain(Host) of
+               Via -> own;
+               _ -> catch get_connection(Host, Via)
+           end,
+    case Conn of
+        own ->
+            get_key(Host, Via, KeyID);
+        {ok, Pid} when Pid /= self() ->
+            catch gen_statem:call(Pid, {get_key, KeyID}, 10000);
+        _ ->
+            error
+    end.
 
 notary_signed(#{<<"signatures">> := #{} = Sigs} = JSON, Via, GetNotaryKey) ->
     case Sigs of
