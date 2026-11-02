@@ -44,12 +44,11 @@ cp /build/mod_*/test/*.yml /build/testbeam/
 # mod_asip's SDP fixtures (a browser's offer, FreeSWITCH's) beside its suites
 rm -rf /build/testbeam/asip-fixtures
 cp -R /build/mod_asip/test/fixtures /build/testbeam/asip-fixtures
-# mod_asip's modules each at its line: the pure translators at 100,
-# mod_asip_call below 99 (ejabberd/modules/mod_asip/README.md says why)
+# mod_asip's modules each at its line: the pure translators at 100, the
+# rest at the 99 of every module here
 asip_covered=$(for f in /build/mod_asip/src/*.erl; do
     m=$(basename "$f" .erl)
     case $m in
-        mod_asip_call) printf '{%s, 95},' "$m" ;;
         mod_asip_sdp|mod_asip_jingle) printf '{%s, 100},' "$m" ;;
         *) printf '{%s, 99},' "$m" ;;
     esac

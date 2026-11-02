@@ -33,6 +33,8 @@ ejabberd_test_() ->
 			       {"the setup checked at start and reload", fun setup_checks/0},
 			       {"REGISTER: the peer's digest, nonces", fun register_auth/0},
 			       {"REGISTER: bindings, expiry, flows", fun register_bindings/0},
+			       {"REGISTER: more bindings, the registrar gone", fun register_more/0},
+			       {"REGISTER: a flow over UDP", fun register_udp/0},
 			       {"SIP requests that are no call", fun sip_misc/0},
 			       {"disco and caps", fun disco/0},
 			       {"jabber:iq:gateway", fun gateway/0},
@@ -282,6 +284,12 @@ sip_misc() ->
 				  <<"c">>, 1, [], <<>>))#sip{method = <<"CANCEL">>})),
     ?assertEqual(481, Status(req(S, <<"BYE">>, <<"sip:ann@127.0.0.1">>, From,
 				 addr(<<"ann">>, ?HOST, [{<<"tag">>, <<"t">>}]), <<"b2">>, 1, [], <<>>))),
+    %% other.example's peer calls a user its access rule refuses: 403
+    {#sip{status = 200}, _} = register(S, <<"freeswitch">>, <<"fs-secret">>, #{host => ?OTHER}),
+    FsFrom = addr(<<"freeswitch">>, ?OTHER, [{<<"tag">>, <<"fs">>}]),
+    ?assertEqual(403, Status(req(S, <<"INVITE">>, <<"sip:bob@other.example">>, FsFrom, addr(<<"bob">>, ?OTHER),
+				 <<"fsi">>, 1, [{'content-type', {<<"application/sdp">>, []}}],
+				 mod_asip_test_lib:fixture("freeswitch-1.11-offer.sdp")))),
     %% an ACK of nothing: nothing
     send(S, req(S, <<"ACK">>, <<"sip:ann@127.0.0.1">>, From, addr(<<"ann">>, ?HOST, [{<<"tag">>, <<"t">>}]),
 		<<"a">>, 1, [], <<>>)),
@@ -574,3 +582,108 @@ module_processes() ->
     {ok, _} = gen_mod:start_module(?OTHER, mod_asip),
     ?assert(is_pid(whereis(mod_asip_registrar))),
     ?assert(is_pid(whereis(mod_asip_call_sup))).
+
+contact(S, Params) ->
+    {<<>>, #uri{user = <<"pbx">>, host = <<"127.0.0.1">>, port = mod_asip_test_lib:local_port(S),
+		params = [{<<"transport">>, <<"tcp">>}]}, Params}.
+
+contact_at(Port, Params) ->
+    {<<>>, #uri{user = <<"pbx">>, host = <<"127.0.0.1">>, port = Port, params = [{<<"transport">>, <<"tcp">>}]}, Params}.
+
+register_more() ->
+    US = {<<"pbx">>, ?HOST},
+    {atomic, ok} = mnesia:clear_table(asip_session),
+    S = connect(),
+    Reg = fun(Opts) -> element(1, register(S, <<"pbx">>, <<"pbx-secret">>, Opts)) end,
+    %% one contact, then that contact with expires 0: none left
+    #sip{status = 200} = Reg(#{call_id => <<"m1">>, cseq => 1, contact => [contact(S, [])]}),
+    #sip{status = 200} = Reg(#{call_id => <<"m1">>, cseq => 3, contact => [contact(S, [{<<"expires">>, <<"0">>}])]}),
+    ?assertEqual([], session(US)),
+    %% two, then one of them taken back: one left
+    #sip{status = 200} = Reg(#{call_id => <<"m2">>, cseq => 1, contact => [contact_at(2001, []), contact_at(2002, [])]}),
+    #sip{status = 200} = Reg(#{call_id => <<"m2">>, cseq => 3, contact => [contact_at(2001, [{<<"expires">>, <<"0">>}])]}),
+    ?assertMatch([_], session(US)),
+    %% a contact taken back that is not there, before one that is: 404
+    ?assertMatch(#sip{status = 404},
+		 Reg(#{call_id => <<"m3">>, contact => [contact_at(2009, [{<<"expires">>, <<"0">>}]), contact_at(2003, [])]})),
+    %% Contact * of an older CSeq of a binding's Call-ID: 500
+    ?assertMatch(#sip{status = 500}, Reg(#{call_id => <<"m2">>, cseq => 0, contact => <<"*">>, hdrs => [{'expires', 0}]})),
+    %% another flow of the same instance; a reg-id that is no number
+    Flow = fun(Id) -> contact(S, [{<<"+sip.instance">>, <<"\"<urn:uuid:2>\"">>}, {<<"reg-id">>, Id}]) end,
+    Out = [{'supported', [<<"outbound">>]}],
+    #sip{status = 200} = Reg(#{call_id => <<"f1">>, contact => [Flow(<<"1">>)], hdrs => Out}),
+    #sip{status = 200} = Reg(#{call_id => <<"f2">>, contact => [Flow(<<"2">>)], hdrs => Out}),
+    #sip{status = 200, hdrs = H} = Reg(#{call_id => <<"f3">>, contact => [Flow(<<"x">>)], hdrs => Out}),
+    ?assertEqual(undefined, esip:get_hdr('flow-timer', H)),
+    %% a timer of nothing there, a monitor of nothing
+    Before = session(US),
+    mod_asip_registrar ! {timeout, make_ref(), US},
+    mod_asip_registrar ! {'DOWN', make_ref(), process, self(), gone},
+    ?assertEqual(Before, session(US)),
+    %% a ping on a connection with bindings but no flow of its own...
+    S2 = connect(),
+    #sip{status = 200} = element(1, register(S2, <<"pbx">>, <<"pbx-secret">>, #{call_id => <<"p">>})),
+    ok = gen_tcp:send(S2, <<"\r\n\r\n">>),
+    ?assertMatch({error, _}, gen_tcp:recv(S2, 0, 1000)),
+    %% the registrar gone: 500, and it comes back
+    ok = supervisor:terminate_child(ejabberd_gen_mod_sup, mod_asip_registrar),
+    try ?assertMatch(#sip{status = 500}, Reg(#{call_id => <<"g">>}))
+    after {ok, _} = supervisor:restart_child(ejabberd_gen_mod_sup, mod_asip_registrar)
+    end,
+    gen_tcp:close(S).
+
+%%% SIP over UDP
+udp_send(U, Msg) ->
+    ok = gen_udp:send(U, {127,0,0,1}, 15060, esip:encode(Msg)).
+
+udp_recv(U) ->
+    {ok, {_, _, Data}} = gen_udp:recv(U, 0, 5000),
+    {ok, Msg} = esip:decode(Data),
+    case Msg of
+	#sip{type = response, status = 100} -> udp_recv(U);
+	_ -> Msg
+    end.
+
+register_udp() ->
+    US = {<<"pbx">>, ?HOST},
+    {atomic, ok} = mnesia:clear_table(asip_session),
+    {ok, U} = gen_udp:open(0, [binary, {active, false}, {ip, {127,0,0,1}}]),
+    {ok, Port} = inet:port(U),
+    AoR = addr(<<"pbx">>, ?HOST),
+    Mk = fun(CSeq, Hdrs) ->
+		 #sip{type = request, method = <<"REGISTER">>, uri = esip:decode_uri(<<"sip:example.com">>),
+		      hdrs = [{'via', [#via{transport = <<"UDP">>, host = <<"127.0.0.1">>, port = Port,
+					    params = [{<<"branch">>, mod_asip_test_lib:branch()}, {<<"rport">>, <<>>}]}]},
+			      {'max-forwards', 70}, {'from', mod_asip_test_lib:with_tag(AoR, <<"u">>)}, {'to', AoR},
+			      {'call-id', <<"udp">>}, {'cseq', CSeq}, {'supported', [<<"outbound">>]},
+			      {'contact', [{<<>>, #uri{user = <<"pbx">>, host = <<"127.0.0.1">>, port = Port},
+					    [{<<"+sip.instance">>, <<"\"<urn:uuid:3>\"">>}, {<<"reg-id">>, <<"1">>}]}]}
+			      | Hdrs]}
+	 end,
+    udp_send(U, Mk(1, [])),
+    #sip{status = 401, hdrs = H1} = udp_recv(U),
+    {_, Params} = esip:get_hdr('www-authenticate', H1),
+    Nonce = esip:unquote(esip:get_param(<<"nonce">>, Params)),
+    udp_send(U, Mk(2, [{'authorization', mod_asip_test_lib:digest(<<"pbx">>, ?HOST, Nonce, <<"pbx-secret">>,
+								 <<"REGISTER">>, <<"sip:example.com">>)}])),
+    #sip{status = 200, hdrs = H2} = udp_recv(U),
+    %% a flow over UDP: its keepalive is 29 s
+    ?assertEqual(29, esip:get_hdr('flow-timer', H2)),
+    %% a call out over it
+    Dev = device(?PHONE),
+    Sid = <<"udp-call">>,
+    send_msg(?PHONE, <<?NUMBER/binary, "@", ?SIP/binary>>, jmi_el(<<"propose">>, Sid)),
+    _ = next(Dev), _ = next(Dev),
+    ?assertMatch(#iq{type = result},
+		 iq(?PHONE, <<?NUMBER/binary, "@", ?SIP/binary, "/sip">>,
+		    mod_asip_test_lib:device_jingle(<<"session-initiate">>, Sid, [mod_asip_test_lib:cand(<<"192.0.2.10">>)]))),
+    #sip{method = <<"INVITE">>, hdrs = IH} = Invite = udp_recv(U),
+    ?assertMatch([#via{transport = <<"UDP">>} | _], esip:get_hdr('via', IH)),
+    udp_send(U, esip:make_response(Invite, #sip{type = response, status = 486}, <<"u">>)),
+    #sip{method = <<"ACK">>} = udp_recv(U),
+    wait(fun() -> not mod_asip_call:busy(jid:decode(?PHONE)) end),
+    stop_device(Dev),
+    [Sess] = session(US),
+    mod_asip_registrar ! {timeout, element(8, Sess), US},
+    wait(fun() -> session(US) == [] end),
+    gen_udp:close(U).

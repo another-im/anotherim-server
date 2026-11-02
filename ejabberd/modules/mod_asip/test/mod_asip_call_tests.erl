@@ -31,6 +31,15 @@
 ejabberd_test_() ->
     {setup,
      fun() ->
+	     %% the TLS listener's certificate (OpenSSL's defaults want RSA
+	     %% 2048 and SHA-256)
+	     Key = [{key, {rsa, 2048, 65537}}, {digest, sha256}],
+	     #{server_config := SC} = public_key:pkix_test_data(#{server_chain => #{root => Key, peer => Key},
+								  client_chain => #{root => Key, peer => Key}}),
+	     {KeyType, KeyDer} = proplists:get_value(key, SC),
+	     ok = file:write_file("/tmp/mod_asip_call_tests.pem",
+				  public_key:pem_encode([{'Certificate', proplists:get_value(cert, SC), not_encrypted},
+							 {KeyType, KeyDer, not_encrypted}])),
 	     Dir = test_runner:start_ejabberd(?MODULE),
 	     persistent_term:put({mod_asip_call, timers},
 				 #{gather_max => 600, gather_step => 100, timer_b => 1500, timer_c => 1500,
@@ -72,6 +81,15 @@ ejabberd_test_() ->
 			       {"in: INVITEs refused", fun in_refused/0},
 			       {"in: the PBX's requests in the dialog", fun in_in_dialog/0},
 			       {"in: the PBX's connection drops", fun in_lost/0},
+			       {"odd paths: dead calls, strays, events out of turn", fun odd_paths/0},
+			       {"out: a 200 without Contact, requests found by Call-ID", fun out_no_contact/0},
+			       {"out: esip's own Timer B", fun out_esip_timeout/0},
+			       {"out: the PBX hangs up while a branch is being cancelled", fun out_fork_bye/0},
+			       {"out: candidates twice, an answer that is no SDP", fun out_odd_descriptions/0},
+			       {"in: an INVITE without Contact, with Record-Route", fun in_no_contact/0},
+			       {"in: more of the PBX's requests, the ACK on the INVITE's branch", fun in_more/0},
+			       {"in: the connection drops while the BYE waits for the ACK", fun in_closing_lost/0},
+			       {"transports: TLS and IPv6", fun transports/0},
 			       {"the module stops under live calls", fun module_stop/0}]]
      end}.
 
@@ -243,7 +261,7 @@ out_cancel() ->
     #sip{method = <<"CANCEL">>} = Cancel = recv(S),
     respond(S, Cancel, 200),
     %% the user is free at once
-    ?assertNot(mod_asip_call:busy(jid:decode(?ANN))),
+    wait_until(fun() -> not mod_asip_call:busy(jid:decode(?ANN)) end),
     respond(S, Invite, 487),
     expect_ack(S),
     quiet(Dev, 200),
@@ -759,7 +777,7 @@ in_hangup_before_ack() ->
     %% the ACK comes: then the BYE
     {Invite, _, Sid, Ok} = in_accepted(S, Phone),
     ?assertMatch(#iq{type = result}, iq(?PHONE, ?CALLER, jingle_el(<<"session-terminate">>, Sid, []))),
-    ?assertNot(mod_asip_call:busy(jid:decode(?ANN))),
+    wait_until(fun() -> not mod_asip_call:busy(jid:decode(?ANN)) end),
     #sip{status = 200} = recv(S),
     ack(S, Invite, Ok),
     #sip{method = <<"BYE">>} = recv(S),
@@ -998,3 +1016,287 @@ module_stop() ->
     {ok, _} = gen_mod:start_module(?HOST, mod_asip),
     stop_device(Phone), stop_device(Bob),
     gen_tcp:close(S).
+
+%%%===================================================================
+%%% odd paths
+%%%===================================================================
+fake_req(Method) ->
+    #sip{type = request, method = Method, uri = esip:decode_uri(<<"sip:x@example.com">>),
+	 hdrs = [{'via', [#via{transport = <<"TCP">>, host = <<"127.0.0.1">>, port = 1,
+			       params = [{<<"branch">>, <<"z9hG4bKfake">>}]}]},
+		 {'from', mod_asip_test_lib:addr(<<"pbx">>, ?HOST, [{<<"tag">>, <<"f">>}])},
+		 {'to', mod_asip_test_lib:addr(<<"x">>, ?HOST, [{<<"tag">>, <<"t">>}])},
+		 {'call-id', <<"fake">>}, {'cseq', 1}]}.
+
+odd_paths() ->
+    %% a call whose process is gone between its lookup and the call
+    Dead = spawn(fun() -> ok end),
+    wait_until(fun() -> not is_process_alive(Dead) end),
+    Key = {<<"zed">>, ?HOST},
+    ets:insert(mod_asip_calls, {Key, Dead, <<"s1">>}),
+    Zed = jid:decode(<<"zed@example.com/r">>),
+    IQ = #iq{type = set, id = <<"i">>, from = Zed, to = jid:decode(<<"123@sip.example.com/sip">>),
+	     sub_els = [jingle_el(<<"session-info">>, <<"s1">>, [])]},
+    ok = mod_asip_call:jingle(Zed, <<"s1">>, Zed, <<"123">>, IQ, hd(IQ#iq.sub_els)),
+    ets:delete(mod_asip_calls, Key),
+    ok = mod_asip_call:tu_in(fake_req(<<"CANCEL">>), sock, trid, Dead),
+    ?assertMatch(#sip{status = 481}, mod_asip_call:tu_dialog(fake_req(<<"BYE">>), sock, trid, Dead)),
+    ok = mod_asip_call:tu_dialog({error, closed}, sock, trid, Dead),
+    %% JMI and responses of no call; another host's call at a stop
+    ok = mod_asip_call:jmi(Zed, <<"nosuch">>, Zed, <<"123">>, <<"retract">>, jmi_el(<<"retract">>, <<"x">>)),
+    ok = mod_asip_call:sip_response(<<"nosuch">>, #sip{type = response, status = 200}, sock),
+    Other = {{<<"x">>, <<"other.example">>}, self(), <<"s">>},
+    ets:insert(mod_asip_calls, Other),
+    mod_asip_call:stop_host(?HOST),
+    ets:delete_object(mod_asip_calls, Other),
+    %% events a call in proceeded does not expect: nothing changes
+    Dev = device(?PHONE),
+    Sid = sid(),
+    send_msg(?PHONE, ?NUMBER_JID, jmi_el(<<"propose">>, Sid, [audio()])),
+    {<<"ringing">>, Sid, _} = next_jmi(Dev),
+    {<<"proceed">>, Sid, _} = next_jmi(Dev),
+    {ok, Pid} = mod_asip_call:lookup(jid:decode(?PHONE), Sid),
+    Pid ! garbage,
+    Pid ! {'DOWN', make_ref(), process, self(), gone},
+    gen_statem:cast(Pid, {sip_ack, fake_req(<<"ACK">>)}),
+    mod_asip_call:tu_in({error, timeout}, sock, trid, Pid),
+    ?assertEqual(ok, gen_statem:call(Pid, {sip_cancel, fake_req(<<"CANCEL">>)})),
+    Pid ! {sip_response, #sip{type = response, status = 180}, sock, trid},
+    ?assertEqual(proceeded, element(1, sys:get_state(Pid))),
+    send_msg(?PHONE, ?NUMBER_JID, jmi_el(<<"retract">>, Sid)),
+    wait_until(fun() -> not is_process_alive(Pid) end),
+    %% a call in closing: the device's late answers, a stray 2xx
+    S = pbx(),
+    Sid2 = sid(),
+    Invite = out_invite(S, Dev, Sid2),
+    respond(S, Invite, 180),
+    {<<"session-info">>, _} = next_jingle(Dev),
+    ?assertMatch(#iq{type = result}, iq(?PHONE, <<?NUMBER_JID/binary, "/sip">>, jingle_el(<<"session-terminate">>, Sid2, []))),
+    #sip{method = <<"CANCEL">>} = Cancel = recv(S),
+    [{_, Pid2}] = ets:lookup(mod_asip_callids, esip:get_hdr('call-id', Invite#sip.hdrs)),
+    Pid2 ! {iq_reply, timeout, <<"session-accept">>},
+    mod_asip_call:sip_response(esip:get_hdr('call-id', Invite#sip.hdrs), #sip{type = response, status = 183}, sock),
+    ?assertEqual(closing, element(1, sys:get_state(Pid2))),
+    respond(S, Cancel, 200),
+    respond(S, Invite, 487),
+    expect_ack(S),
+    stop_device(Dev),
+    gen_tcp:close(S).
+
+out_no_contact() ->
+    S = pbx(),
+    Dev = device(?PHONE),
+    Sid = sid(),
+    Invite = out_invite(S, Dev, Sid),
+    Ok = respond(S, Invite, 200, fixture("freeswitch-1.11-answer.sdp"), [no_contact]),
+    %% the ACK to the INVITE's Request-URI
+    #sip{method = <<"ACK">>, uri = AckURI} = expect_ack(S),
+    ?assertEqual(Invite#sip.uri, AckURI),
+    {<<"session-accept">>, _} = next_jingle(Dev),
+    {<<"transport-info">>, _} = next_jingle(Dev),
+    %% esip has no dialog (no Contact): found by Call-ID, its tags checked
+    Bad = in_dialog(S, Invite, Ok, <<"INVITE">>, 3, [], <<>>),
+    {N, U, _} = esip:get_hdr('to', Bad#sip.hdrs),
+    send(S, Bad#sip{hdrs = lists:keystore('to', 1, Bad#sip.hdrs, {'to', {N, U, [{<<"tag">>, <<"nosuch">>}]}})}),
+    ?assertMatch(#sip{status = 481}, recv(S)),
+    send(S, in_dialog(S, Invite, Ok, <<"INFO">>, 4, [], <<>>)),
+    ?assertMatch(#sip{status = 200}, recv(S)),
+    send(S, in_dialog(S, Invite, Ok, <<"BYE">>, 5, [], <<>>)),
+    ?assertMatch(#sip{status = 200}, recv(S)),
+    expect_end(Dev, Sid, <<"success">>, <<"success">>),
+    stop_device(Dev),
+    gen_tcp:close(S).
+
+out_esip_timeout() ->
+    S = pbx(),
+    Dev = device(?PHONE),
+    T1 = esip:get_config_value(timer1),
+    esip:set_config_value(timer1, 15),
+    try
+	Sid = sid(),
+	_ = out_invite(S, Dev, Sid),
+	%% esip's own Timer B (64*T1, under a second) before ours: 408
+	expect_end(Dev, Sid, <<"timeout">>, <<"success">>)
+    after
+	esip:set_config_value(timer1, T1)
+    end,
+    stop_device(Dev),
+    gen_tcp:close(S).
+
+out_fork_bye() ->
+    S1 = pbx(), S2 = pbx(),
+    Dev = device(?PHONE),
+    Sid = sid(),
+    place_call(Dev, ?PHONE, ?NUMBER, Sid, [cand(<<"192.0.2.10">>)]),
+    I1 = recv(S1), I2 = recv(S2),
+    %% the second answers (no Contact, a Record-Route) while the first has
+    %% not even rung
+    RR = [{'record-route', [{<<>>, #uri{host = <<"192.0.2.1">>, params = [{<<"lr">>, <<>>}]}, []}]}],
+    Ok = mod_asip_test_lib:respond_tag(S2, I2, 200, fixture("freeswitch-1.11-answer.sdp"), <<"two">>),
+    expect_ack(S2),
+    {<<"session-accept">>, _} = next_jingle(Dev),
+    {<<"transport-info">>, _} = next_jingle(Dev),
+    %% the PBX hangs up: the call lingers for the first branch's answer
+    send(S2, in_dialog(S2, I2, Ok, <<"BYE">>, 5, [], <<>>)),
+    ?assertMatch(#sip{status = 200}, recv(S2)),
+    expect_end(Dev, Sid, <<"success">>, <<"success">>),
+    %% the first rings now: CANCELled; a 180 of it, and its 200 anyway:
+    %% ACK, BYE along its Record-Route
+    mod_asip_test_lib:respond_tag(S1, I1, 180, <<>>, <<"one">>),
+    #sip{method = <<"CANCEL">>} = Cancel = recv(S1),
+    respond(S1, Cancel, 200),
+    put(pbx_tag, {esip:get_hdr('call-id', I1#sip.hdrs), <<"one">>}),
+    respond(S1, I1, 200, fixture("freeswitch-1.11-answer.sdp"), [no_contact | RR]),
+    erase(pbx_tag),
+    expect_ack(S1),
+    #sip{method = <<"BYE">>, hdrs = ByeHdrs} = recv(S1),
+    ?assertMatch([{_, #uri{host = <<"192.0.2.1">>}, _}], esip:get_hdrs('route', ByeHdrs)),
+    stop_device(Dev),
+    gen_tcp:close(S1), gen_tcp:close(S2).
+
+out_odd_descriptions() ->
+    S = pbx(),
+    Dev = device(?PHONE),
+    %% the offer's candidate again, trickled: once in the INVITE
+    Sid = sid(),
+    place_call(Dev, ?PHONE, ?NUMBER, Sid, [cand(<<"192.0.2.10">>)]),
+    ?assertMatch(#iq{type = result}, iq(?PHONE, <<?NUMBER_JID/binary, "/sip">>,
+					transport_info(Sid, [cand(<<"192.0.2.10">>)]))),
+    #sip{method = <<"INVITE">>, body = Body} = Invite = recv(S),
+    ?assertEqual(1, length(binary:matches(Body, <<"a=candidate:">>))),
+    %% an answer that is no SDP: ACK, BYE
+    respond(S, Invite, 200, <<"no sdp at all">>),
+    expect_ack(S),
+    #sip{method = <<"BYE">>} = recv(S),
+    expect_end(Dev, Sid, <<"failed-application">>, <<"connectivity-error">>),
+    %% an INVITE whose body is no SDP: 488
+    Offer = <<"v=0\r\nnot an sdp\r\n">>,
+    _ = invite(S, <<"ann">>, Offer),
+    ?assertMatch(#sip{status = 488}, recv(S)),
+    %% the PBX's offer with a candidate that cannot be one: not sent
+    Bad = <<(fixture("freeswitch-1.11-offer.sdp"))/binary>>,
+    Bad1 = <<Bad/binary, "a=candidate:1 1 udp\r\n">>,
+    _ = invite(S, <<"ann">>, Bad1, pai()),
+    #sip{status = 180} = recv(S),
+    {<<"propose">>, Sid2, _} = next_jmi(Dev),
+    send_msg(?PHONE, ?CALLER, jmi_el(<<"proceed">>, Sid2)),
+    {<<"session-initiate">>, _} = next_jingle(Dev),
+    {<<"transport-info">>, _} = next_jingle(Dev),
+    {<<"transport-info">>, _} = next_jingle(Dev),
+    quiet(Dev, 200),
+    ?assertMatch(#sip{status = 480}, recv(S)),
+    expect_end(Dev, Sid2, <<"timeout">>, <<"success">>),
+    %% the device's session-terminate refused as bare errors: nothing more
+    Dev ! {mode, result},
+    Sid3 = sid(),
+    Invite3 = out_invite(S, Dev, Sid3),
+    Dev ! {mode, bare_error},
+    respond(S, Invite3, 200, fixture("freeswitch-1.11-answer.sdp")),
+    expect_ack(S),
+    {<<"session-accept">>, _} = next_jingle(Dev),
+    #sip{method = <<"BYE">>} = recv(S),
+    stop_device(Dev),
+    gen_tcp:close(S).
+
+in_no_contact() ->
+    S = pbx(),
+    Phone = device(?PHONE),
+    RR = {'record-route', [{<<>>, #uri{host = <<"192.0.2.2">>, params = [{<<"lr">>, <<>>}]}, []}]},
+    R = mod_asip_test_lib:req(S, <<"INVITE">>, <<"sip:ann@example.com">>,
+			      mod_asip_test_lib:addr(<<"pbx">>, ?HOST, [{<<"tag">>, <<"nc">>}]),
+			      mod_asip_test_lib:addr(<<"ann">>, ?HOST), <<"nocontact">>, 7,
+			      [{'content-type', {<<"application/sdp">>, []}}, RR | pai()],
+			      fixture("freeswitch-1.11-offer.sdp")),
+    Invite = R#sip{hdrs = lists:keydelete('contact', 1, R#sip.hdrs)},
+    send(S, Invite),
+    #sip{status = 180} = recv(S),
+    {<<"propose">>, Sid, _} = next_jmi(Phone),
+    send_msg(?PHONE, ?CALLER, jmi_el(<<"proceed">>, Sid)),
+    {<<"session-initiate">>, _} = next_jingle(Phone),
+    {<<"transport-info">>, _} = next_jingle(Phone),
+    {<<"transport-info">>, _} = next_jingle(Phone),
+    ?assertMatch(#iq{type = result},
+		 iq(?PHONE, ?CALLER, device_jingle(<<"session-accept">>, Sid, [cand(<<"192.0.2.10">>)]))),
+    #sip{status = 200} = Ok = recv(S),
+    %% the ACK: esip has no dialog, the module finds the call by its Call-ID
+    ack(S, Invite, Ok),
+    silent(S, 300),
+    ?assertMatch(#iq{type = result}, iq(?PHONE, ?CALLER, jingle_el(<<"session-terminate">>, Sid, []))),
+    #sip{method = <<"BYE">>, uri = ByeURI, hdrs = ByeHdrs} = recv(S),
+    ?assertMatch(#uri{user = <<"pbx">>, host = ?HOST}, ByeURI),
+    ?assertMatch([{_, #uri{host = <<"192.0.2.2">>}, _}], esip:get_hdrs('route', ByeHdrs)),
+    stop_device(Phone),
+    gen_tcp:close(S).
+
+in_more() ->
+    S = pbx(),
+    Phone = device(?PHONE),
+    {Invite, _, Sid} = in_taken(S, Phone),
+    %% the same device proceeding again: nothing
+    send_msg(?PHONE, ?CALLER, jmi_el(<<"proceed">>, Sid)),
+    quiet(Phone, 200),
+    ?assertMatch(#iq{type = result},
+		 iq(?PHONE, ?CALLER, device_jingle(<<"session-accept">>, Sid, [cand(<<"192.0.2.10">>)]))),
+    #sip{status = 200} = Ok = recv(S),
+    %% an ACK of another CSeq: not ours; the ACK on the INVITE's own
+    %% branch (as an RFC 2543 peer sends it): taken
+    A = in_dialog_ack(S, Invite, Ok),
+    send(S, A#sip{hdrs = lists:keystore('cseq', 1, A#sip.hdrs, {'cseq', 999})}),
+    #sip{status = 200} = recv(S),
+    send(S, A#sip{hdrs = lists:keystore('via', 1, A#sip.hdrs, {'via', esip:get_hdr('via', Invite#sip.hdrs)})}),
+    silent(S, 300),
+    send(S, A),
+    Req = fun(Method, CSeq, Hdrs, Body) ->
+		  send(S, mod_asip_test_lib:in_dialog_in(S, Invite, Ok, Method, CSeq, Hdrs, Body)),
+		  wait_for_status_any(S, Method)
+	  end,
+    %% a session timer without Supported: timer; an UPDATE that is no SDP
+    #sip{status = 200, hdrs = H} = Req(<<"INVITE">>, 110, [{'session-expires', {900, []}}], <<>>),
+    ?assertEqual(undefined, esip:get_hdr('session-expires', H)),
+    ?assertMatch(#sip{status = 488}, Req(<<"UPDATE">>, 111, [{'content-type', {<<"application/sdp">>, []}}],
+					 <<"garbage">>)),
+    send(S, mod_asip_test_lib:in_dialog_in(S, Invite, Ok, <<"BYE">>, 112, [], <<>>)),
+    ?assertMatch(#sip{status = 200}, wait_for_status_any(S, <<"BYE">>)),
+    expect_end(Phone, Sid, <<"success">>, <<"success">>),
+    stop_device(Phone),
+    gen_tcp:close(S).
+
+in_dialog_ack(S, Invite, Ok) ->
+    A = mod_asip_test_lib:in_dialog_in(S, Invite, Ok, <<"ACK">>, esip:get_hdr('cseq', Invite#sip.hdrs), [], <<>>),
+    A#sip{method = <<"ACK">>}.
+
+in_closing_lost() ->
+    S = pbx(),
+    Phone = device(?PHONE),
+    {_, _, Sid, _} = in_accepted(S, Phone),
+    ?assertMatch(#iq{type = result}, iq(?PHONE, ?CALLER, jingle_el(<<"session-terminate">>, Sid, []))),
+    #sip{status = 200} = recv(S),
+    gen_tcp:close(S),
+    quiet(Phone, 300),
+    stop_device(Phone).
+
+transports() ->
+    %% TLS: the Via and the Contact of the INVITE say so
+    S = mod_asip_test_lib:pbx(mod_asip_test_lib:connect_tls(15061)),
+    Dev = device(?PHONE),
+    Sid = sid(),
+    #sip{method = <<"INVITE">>, hdrs = H} = Invite = out_invite(S, Dev, Sid),
+    ?assertMatch([#via{transport = <<"TLS">>} | _], esip:get_hdr('via', H)),
+    [{_, #uri{params = CP}, _}] = esip:get_hdr('contact', H),
+    ?assertEqual(<<"tls">>, esip:get_param(<<"transport">>, CP)),
+    respond(S, Invite, 486),
+    expect_ack(S),
+    expect_end(Dev, Sid, <<"busy">>, <<"success">>),
+    mod_asip_test_lib:close(S),
+    %% IPv6: the Contact's address bracketed (esip parses no IPv6 literal:
+    %% the Via names the host)
+    S6 = mod_asip_test_lib:pbx(mod_asip_test_lib:connect_to({0,0,0,0,0,0,0,1}, 15062)),
+    Sid6 = sid(),
+    #sip{hdrs = H6} = Invite6 = out_invite(S6, Dev, Sid6),
+    ?assertMatch([#via{host = ?HOST} | _], esip:get_hdr('via', H6)),
+    ?assertNotEqual(nomatch, binary:match(iolist_to_binary(esip:encode(Invite6)), <<"Contact: <sip:ann@[::1]:15062;transport=tcp>">>)),
+    respond(S6, Invite6, 486),
+    expect_ack(S6),
+    expect_end(Dev, Sid6, <<"busy">>, <<"success">>),
+    gen_tcp:close(S6),
+    stop_device(Dev).

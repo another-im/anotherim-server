@@ -26,12 +26,37 @@ connect() ->
     put({buf, S}, <<>>),
     S.
 
+%% A connection over TLS (Port: the suite's TLS listener) or IPv6 (Addr).
+connect_tls(Port) ->
+    {ok, S} = ssl:connect({127,0,0,1}, Port, [binary, {active, false}, {verify, verify_none}]),
+    put({buf, S}, <<>>),
+    S.
+
+connect_to(Addr, Port) ->
+    {ok, S} = gen_tcp:connect(Addr, Port, [binary, {active, false}, {nodelay, true}]),
+    put({buf, S}, <<>>),
+    S.
+
+is_tls(S) -> is_tuple(S) andalso element(1, S) == sslsocket.
+
+tr_send(S, Data) ->
+    case is_tls(S) of true -> ssl:send(S, Data); false -> gen_tcp:send(S, Data) end.
+
+tr_recv(S, Ms) ->
+    case is_tls(S) of true -> ssl:recv(S, 0, Ms); false -> gen_tcp:recv(S, 0, Ms) end.
+
+close(S) ->
+    case is_tls(S) of true -> ssl:close(S); false -> gen_tcp:close(S) end.
+
+sockname(S) ->
+    case is_tls(S) of true -> ssl:sockname(S); false -> inet:sockname(S) end.
+
 local(S) ->
-    {ok, {_, Port}} = inet:sockname(S),
+    {ok, {_, Port}} = sockname(S),
     <<"127.0.0.1:", (integer_to_binary(Port))/binary>>.
 
 local_port(S) ->
-    {ok, {_, Port}} = inet:sockname(S),
+    {ok, {_, Port}} = sockname(S),
     Port.
 
 %% The next SIP message on S that is not a 100 Trying; timeout when none
@@ -65,7 +90,7 @@ recv_any(S, Ms) ->
     end.
 
 more(S, Ms) ->
-    case gen_tcp:recv(S, 0, Ms) of
+    case tr_recv(S, Ms) of
 	{ok, Data} ->
 	    put({buf, S}, <<(get({buf, S}))/binary, Data/binary>>),
 	    recv_any(S, Ms);
@@ -78,7 +103,7 @@ silent(S, Ms) ->
     ?assertEqual(timeout, recv(S, Ms)).
 
 send(S, #sip{} = Msg) ->
-    ok = gen_tcp:send(S, esip:encode(Msg)).
+    ok = tr_send(S, esip:encode(Msg)).
 
 hex(Data) ->
     binary:encode_hex(erlang:md5(Data), lowercase).
@@ -148,7 +173,9 @@ with_tag({N, U, P}, Tag) -> {N, U, P ++ [{<<"tag">>, Tag}]}.
 
 %% The PBX registered: its socket.
 pbx() ->
-    S = connect(),
+    pbx(connect()).
+
+pbx(S) ->
     {#sip{status = 200}, _} = register(S, <<"pbx">>, <<"pbx-secret">>),
     S.
 
@@ -158,14 +185,14 @@ respond(S, Req, Status) -> respond(S, Req, Status, <<>>).
 respond(S, Req, Status, Body) -> respond(S, Req, Status, Body, []).
 respond(S, Req, Status, Body, Hdrs) ->
     CT = case Body of <<>> -> []; _ -> [{'content-type', {<<"application/sdp">>, []}}] end,
-    Contact = case Status < 300 andalso Status > 100 of
+    Contact = case Status < 300 andalso Status > 100 andalso not lists:member(no_contact, Hdrs) of
 		  true -> [{'contact', [{<<>>, #uri{user = <<"pbx">>, host = <<"127.0.0.1">>,
 						    port = local_port(S),
 						    params = [{<<"transport">>, <<"tcp">>}]}, []}]}];
 		  false -> []
 	      end,
     Resp = esip:make_response(Req, #sip{type = response, status = Status,
-					hdrs = Contact ++ CT ++ Hdrs, body = Body},
+					hdrs = Contact ++ CT ++ (Hdrs -- [no_contact]), body = Body},
 			      maps:get(tag, get_tags(Req), <<"pbxtag">>)),
     send(S, Resp),
     Resp.
@@ -263,6 +290,8 @@ device_loop(Test, JID, SID, Mode) ->
 	    case Mode of
 		result -> ejabberd_router:route(xmpp:make_iq_result(IQ));
 		error -> ejabberd_router:route(xmpp:make_error(IQ, xmpp:err_bad_request()));
+		bare_error -> ejabberd_router:route(#iq{type = error, id = IQ#iq.id, from = IQ#iq.to,
+							to = IQ#iq.from});
 		noreply -> ok
 	    end,
 	    Test ! {dev, self(), element(2, M)},

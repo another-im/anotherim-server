@@ -1,7 +1,8 @@
 # The ejabberd mod_asip_call_tests starts: example.com with mod_asip (the
 # PBX registers as pbx with pbx-secret), short timeouts (gather_ms 200,
-# ring_timeout 1 s; the statem's own timers the suite shortens), and a
-# plain SIP/TCP listener on the loopback. Passwords stored SCRAM'ed, as in
+# ring_timeout 1 s; the statem's own timers the suite shortens), SIP
+# listeners on the loopback: plain TCP, TLS (a certificate the suite makes
+# before the start) and TCP on ::1. Passwords stored SCRAM'ed, as in
 # production: nothing of the gateway asks ejabberd_auth for one.
 hosts:
   - example.com
@@ -18,6 +19,16 @@ listen:
   -
     port: 15060
     ip: "127.0.0.1"
+    module: ejabberd_sip
+  -
+    port: 15061
+    ip: "127.0.0.1"
+    module: ejabberd_sip
+    tls: true
+    certfile: "/tmp/mod_asip_call_tests.pem"
+  -
+    port: 15062
+    ip: "::1"
     module: ejabberd_sip
 modules:
   mod_asip:

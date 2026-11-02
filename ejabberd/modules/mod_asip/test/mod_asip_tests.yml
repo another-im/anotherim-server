@@ -1,8 +1,8 @@
 # The ejabberd mod_asip_tests starts: example.com with mod_asip (peer pbx,
 # pbx-secret, the defaults otherwise), other.example with mod_asip under
 # another name, domain, peer and access rule (ann only), its nonces good
-# for a second and one binding per account. A plain SIP/TCP listener on
-# the loopback. Passwords stored SCRAM'ed, as in production.
+# for a second and one binding per account. Plain SIP listeners on the
+# loopback, TCP and UDP. Passwords stored SCRAM'ed, as in production.
 hosts:
   - example.com
   - other.example
@@ -23,6 +23,11 @@ listen:
   -
     port: 15060
     ip: "127.0.0.1"
+    module: ejabberd_sip
+  -
+    port: 15060
+    ip: "127.0.0.1"
+    transport: udp
     module: ejabberd_sip
 host_config:
   example.com:

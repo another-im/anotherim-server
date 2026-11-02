@@ -701,11 +701,10 @@ too_large(El, Sdp) ->
 	    ok
     end.
 
+%% (Both descriptions have one: to_sdp refuses a <jingle/> without, and
+%% a checked SDP has its audio m-section.)
 mid_of(El) ->
-    case [C || #xmlel{name = <<"content">>} = C <- El#xmlel.children] of
-	[C | _] -> fxml:get_tag_attr_s(<<"name">>, C);
-	[] -> <<>>
-    end.
+    fxml:get_tag_attr_s(<<"name">>, hd([C || #xmlel{name = <<"content">>} = C <- El#xmlel.children])).
 
 %% The device took the call from the PBX (in).
 take(From, D) ->
@@ -793,7 +792,7 @@ invite(Sdp, D) ->
     Peer = {mod_asip_opt:peer(Host), Host},
     TU = {?MODULE, tu_out, [self()]},
     Branches = [{TrID, Sock} || {Sock, _Contact} <- mod_asip_registrar:find_sockets(Peer),
-				{ok, TrID} <- [esip:request(Sock, Invite#sip{hdrs = [{'via', [via(Sock)]} | Invite#sip.hdrs]
+				{ok, TrID} <- [esip:request(Sock, Invite#sip{hdrs = [{'via', [via(Sock, Host)]} | Invite#sip.hdrs]
 								     ++ [{'contact', [contact(Sock, LUser)]}]},
 							     TU)]],
     D2 = lists:foldl(fun({TrID, Sock}, Acc) ->
@@ -850,7 +849,7 @@ uac_dialog(Resp, Sock, D) ->
 			     winner = {RTag, D#data.callid}}),
     Ack = in_dialog_request(<<"ACK">>, D1#data.lcseq, D1),
     esip:send(Sock, Ack),
-    Sent = (D#data.invite)#sip{hdrs = [{'via', [via(Sock)]} | (D#data.invite)#sip.hdrs]},
+    Sent = (D#data.invite)#sip{hdrs = [{'via', [via(Sock, D#data.host)]} | (D#data.invite)#sip.hdrs]},
     Dialog = case esip:open_dialog(Sent, Resp, uac, {?MODULE, tu_dialog, [self()]}) of
 		 {ok, DialogID} -> DialogID;
 		 _ -> undefined
@@ -1032,7 +1031,7 @@ ice_credentials(Sdp) ->
 in_dialog_request(Method, CSeq, D) ->
     {RN, RU, RP} = D#data.remote,
     #sip{type = request, method = Method, uri = D#data.target,
-	 hdrs = [{'via', [via(D#data.sock)]}, {'max-forwards', 70}]
+	 hdrs = [{'via', [via(D#data.sock, D#data.host)]}, {'max-forwards', 70}]
 	 ++ [{'route', [{<<>>, U, []}]} || U <- D#data.routes]
 	 ++ [{'from', with_tag(D#data.local, D#data.ltag)},
 	     {'to', {RN, RU, RP ++ [{<<"tag">>, D#data.rtag}]}},
@@ -1276,11 +1275,12 @@ host_port(#sip_socket{addr = {IP, Port}}) ->
 	   end,
     {Host, Port}.
 
-via(Sock) ->
+%% Our Via names the host, as mod_sip_proxy's does: a response comes back
+%% on the connection anyway, and esip (1.0.61) parses no IPv6 literal in a
+%% Via.
+via(Sock, Host) ->
     {T, _} = transport(Sock),
-    {Host, Port} = host_port(Sock),
-    #via{transport = T, host = Host, port = Port,
-	 params = [{<<"branch">>, esip:make_branch()}, {<<"rport">>, <<>>}]}.
+    #via{transport = T, host = Host, params = [{<<"branch">>, esip:make_branch()}, {<<"rport">>, <<>>}]}.
 
 contact(Sock, User) ->
     {_, T} = transport(Sock),
