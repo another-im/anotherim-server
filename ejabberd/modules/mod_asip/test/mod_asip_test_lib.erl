@@ -200,6 +200,17 @@ invite(S, RUser, Sdp, Hdrs) ->
     send(S, R),
     R.
 
+%% A response of the PBX's with the To tag Tag (a fork's branches differ).
+respond_tag(S, Req, Status, Body, Tag) ->
+    put(pbx_tag, {esip:get_hdr('call-id', Req#sip.hdrs), Tag}),
+    try respond(S, Req, Status, Body) after erase(pbx_tag) end.
+
+%% A request of the PBX's within the dialog of its own INVITE (Invite) and
+%% our answer to it (Resp).
+in_dialog_in(S, Invite, Resp, Method, CSeq, Hdrs, Body) ->
+    req(S, Method, <<"sip:ann@127.0.0.1">>, esip:get_hdr('from', Invite#sip.hdrs),
+	esip:get_hdr('to', Resp#sip.hdrs), esip:get_hdr('call-id', Invite#sip.hdrs), CSeq, Hdrs, Body).
+
 %% Our side's response to the PBX's request Req, after its 100.
 answer(S) ->
     recv(S).
