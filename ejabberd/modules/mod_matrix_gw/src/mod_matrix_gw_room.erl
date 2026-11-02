@@ -5343,17 +5343,22 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
                               maps:foreach(
                                 fun(LResource, #multi_user{join_ts = JoinTS, room_jid = RoomJID})
                                       when JoinTS =< TS ->
-                                        From = jid:replace_resource(RoomJID, Nick),
-                                        By = case Moderated of
-                                                 true -> From;
-                                                 false -> undefined
-                                             end,
+                                        %% a moderator's redaction comes from the
+                                        %% room itself (XEP-0425), By her
+                                        %% occupant JID; anything else from the
+                                        %% sender's occupant JID with her id
+                                        Occupant0 = jid:replace_resource(RoomJID, Nick),
+                                        {From, By, OccupantEl} =
+                                            case Moderated of
+                                                true -> {RoomJID, Occupant0, []};
+                                                false -> {Occupant0, undefined, [Occupant]}
+                                            end,
                                         Msg = mod_matrix_gw_event:forward_message(
                                                 #message{id = ID, from = From, type = groupchat,
                                                          to = jid:make(LUser, LServer, LResource),
                                                          sub_els = [#stanza_id{by = RoomJID,
-                                                                               id = EventID},
-                                                                    Occupant]},
+                                                                               id = EventID}
+                                                                    | OccupantEl]},
                                                 Fields,
                                                 (Retract(groupchat))#{occupant_els => [Occupant]},
                                                 By),

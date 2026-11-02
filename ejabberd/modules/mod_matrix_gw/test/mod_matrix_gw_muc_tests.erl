@@ -469,10 +469,13 @@ room() ->
     %% the vCard (no avatar)
     #iq{type = result, sub_els = [VC]} = iq(?ANN, get, #vcard_temp{}),
     ?assertMatch(#vcard_temp{fn = <<"Lounge">>, photo = undefined}, dec(VC)),
-    %% a second resource of ann's: the room's last messages, 2 of them
+    %% a second resource of ann's: the room's last messages, 2 asked; the
+    %% redacted ones (spam, oops) left the gateway's history with the
+    %% redaction (mod_matrix_gw_event's pruning, as the spec has a server
+    %% prune its copy; the clients that had them keep them)
     Got15 = join(?ANN2, <<"ann">>, #muc_history{maxstanzas = 2}),
     History = [M || #message{body = [_]} = M <- for(?ANN2, Got15)],
-    ?assertEqual([<<"oops">>, <<"mine">>], [xmpp:get_text(B) || #message{body = B} <- History]),
+    ?assertEqual([<<"mine">>], [xmpp:get_text(B) || #message{body = B} <- History]),
     ?assertMatch(#occupant_id{}, xmpp:get_subtag(hd(History), #occupant_id{})),
     %% ann kicks ben: he is out (307, with the actor)
     Got16 = route(#iq{id = <<"k1">>, type = set, from = j(?ANN), to = j(?ROOM),
