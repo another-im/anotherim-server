@@ -25,8 +25,8 @@
 %%%   - presence: the subscription handshake of the service and of the
 %%%     numbers, each number available as <number>@sip.<vhost>/sip with
 %%%     XEP-0115 caps.
-%%% Who may use it: the access rule `access` (default local), on the
-%%% sender's bare JID.
+%%% Who may use it: the host's own users that the access rule `access`
+%%% (default local) lets through, on the sender's bare JID.
 %%%----------------------------------------------------------------------
 -module(mod_asip).
 -behaviour(gen_mod).
@@ -130,6 +130,12 @@ check_setup(Host) ->
     end.
 
 mod_opt_type(access) -> econf:acl();
+mod_opt_type(contact) ->
+    %% (esip reads chat.example:5061 as a URI of the scheme chat.example)
+    econf:and_then(econf:sip_uri(),
+		   fun(#uri{scheme = <<"sip">>} = U) -> U;
+		      (U) -> econf:fail({bad_sip_uri, iolist_to_binary(esip:encode_uri(U))})
+		   end);
 mod_opt_type(gather_ms) -> econf:pos_int();
 mod_opt_type(host) -> econf:host();
 mod_opt_type(name) -> econf:binary();
@@ -140,6 +146,7 @@ mod_opt_type(ring_timeout) -> econf:timeout(second).
 
 mod_options(Host) ->
     [{access, local},
+     {contact, undefined},
      {gather_ms, 1500},
      {host, <<"sip.", Host/binary>>},
      {name, <<"Phone">>},
@@ -157,7 +164,8 @@ mod_doc() ->
 	      "listener; replaces 'mod_sip', which must not be loaded.")],
       opts =>
 	  [{access, #{value => ?T("AccessName"),
-		      desc => ?T("Who may call and be called. The default is 'local'.")}},
+		      desc => ?T("Who of the host's users may call and be called; users of "
+				       "other hosts never may. The default is 'local'.")}},
 	   {gather_ms, #{value => "pos_integer()",
 			 desc => ?T("How long a device's candidates are collected, in "
 				    "milliseconds, before its description goes to the PBX. "
@@ -517,8 +525,11 @@ seen_foreach(Host, F) ->
 
 %%% --- small XMPP things -----------------------------------------------------
 
-%% Only users the access rule lets through may use the gateway.
-allowed(Host, #jid{luser = U} = From) when U /= <<>> ->
+%% Only the host's own users may use its gateway, and of them those the
+%% access rule lets through: a user of another server or of another virtual
+%% host of this one never, whatever the rule (the default `local` matches
+%% every vhost's users).
+allowed(Host, #jid{luser = U, lserver = Host} = From) when U /= <<>> ->
     acl:match_rule(Host, mod_asip_opt:access(Host), jid:remove_resource(From)) == allow;
 allowed(_, _) ->
     false.

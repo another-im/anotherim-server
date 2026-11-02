@@ -1276,27 +1276,48 @@ in_closing_lost() ->
     stop_device(Phone).
 
 transports() ->
-    %% TLS: the Via and the Contact of the INVITE say so
+    %% TLS: the Via and the Contact of the INVITE say so, and name the host
+    %% and the listener's port (what the PBX dialled), never the socket's
+    %% address
     S = mod_asip_test_lib:pbx(mod_asip_test_lib:connect_tls(15061)),
     Dev = device(?PHONE),
     Sid = sid(),
     #sip{method = <<"INVITE">>, hdrs = H} = Invite = out_invite(S, Dev, Sid),
-    ?assertMatch([#via{transport = <<"TLS">>} | _], esip:get_hdr('via', H)),
-    [{_, #uri{params = CP}, _}] = esip:get_hdr('contact', H),
+    ?assertMatch([#via{transport = <<"TLS">>, host = ?HOST, port = 15061} | _], esip:get_hdr('via', H)),
+    [{_, #uri{user = <<"ann">>, host = ?HOST, port = 15061, params = CP}, _}] = esip:get_hdr('contact', H),
     ?assertEqual(<<"tls">>, esip:get_param(<<"transport">>, CP)),
     respond(S, Invite, 486),
     expect_ack(S),
     expect_end(Dev, Sid, <<"busy">>, <<"success">>),
     mod_asip_test_lib:close(S),
-    %% IPv6: the Contact's address bracketed (esip parses no IPv6 literal:
-    %% the Via names the host)
+    %% IPv6: the host's name, no address (esip parses no IPv6 literal)
     S6 = mod_asip_test_lib:pbx(mod_asip_test_lib:connect_to({0,0,0,0,0,0,0,1}, 15062)),
     Sid6 = sid(),
     #sip{hdrs = H6} = Invite6 = out_invite(S6, Dev, Sid6),
-    ?assertMatch([#via{host = ?HOST} | _], esip:get_hdr('via', H6)),
-    ?assertNotEqual(nomatch, binary:match(iolist_to_binary(esip:encode(Invite6)), <<"Contact: <sip:ann@[::1]:15062;transport=tcp>">>)),
+    ?assertMatch([#via{host = ?HOST, port = 15062} | _], esip:get_hdr('via', H6)),
+    ?assertNotEqual(nomatch, binary:match(iolist_to_binary(esip:encode(Invite6)),
+					  <<"Contact: <sip:ann@example.com:15062;transport=tcp>">>)),
     respond(S6, Invite6, 486),
     expect_ack(S6),
     expect_end(Dev, Sid6, <<"busy">>, <<"success">>),
     gen_tcp:close(S6),
+    %% the contact option: its host, port and transport (its user dropped)
+    %% in the Via and the Contact, whatever the connection
+    Opts = gen_mod:get_module_opts(?HOST, mod_asip),
+    true = ets:update_element(ejabberd_modules, {mod_asip, ?HOST},
+			      {3, Opts#{contact => esip:decode_uri(<<"sip:x@chat.example:5070;transport=tls">>)}}),
+    try
+	SC = mod_asip_test_lib:pbx(mod_asip_test_lib:connect_tls(15061)),
+	SidC = sid(),
+	#sip{hdrs = HC} = InviteC = out_invite(SC, Dev, SidC),
+	?assertMatch([#via{transport = <<"TLS">>, host = <<"chat.example">>, port = 5070} | _], esip:get_hdr('via', HC)),
+	?assertNotEqual(nomatch, binary:match(iolist_to_binary(esip:encode(InviteC)),
+					      <<"Contact: <sip:ann@chat.example:5070;transport=tls>">>)),
+	respond(SC, InviteC, 486),
+	expect_ack(SC),
+	expect_end(Dev, SidC, <<"busy">>, <<"success">>),
+	mod_asip_test_lib:close(SC)
+    after
+	true = ets:update_element(ejabberd_modules, {mod_asip, ?HOST}, {3, Opts})
+    end,
     stop_device(Dev).

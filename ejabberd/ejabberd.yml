@@ -555,6 +555,9 @@ modules:
   ## <peer>@<domain> with peer_password (a long random secret, as
   ## COMPONENT_SECRET is; no XMPP account). The release's mod_sip stays
   ## unloaded: esip takes one callback module, and that is mod_asip.
+  ## Only users of this host may use it, those `access` (default local)
+  ## lets through. Its Contact names the domain and the listener's port,
+  ## which must resolve to this server for the PBX (`contact` otherwise).
   # mod_asip:
   #   peer: pbx
   #   peer_password: "..."

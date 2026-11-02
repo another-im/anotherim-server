@@ -265,13 +265,16 @@ and, under modules:
   mod_asip:
     peer: pbx                         # the PBX registers as pbx@<host>
     peer_password: "a long random secret"
-    # access: local                   who may call and be called
+    # access: local                   who of the host'"'"'s users may call and be called
+    # contact: "sip:<host>:5061;transport=tls"   where the PBX sends in-dialog requests
     # host: "sip.@HOST@"              the numbers'"'"' domain
     # name: Phone, gather_ms: 1500, ring_timeout: 60, nonce_ttl: 300
 
-then: systemctl restart ejabberd. The PBX'"'"'s profile facing ejabberd runs
-auth-calls false with an inbound ACL of ejabberd'"'"'s address, and a public
-ext-rtp-ip for the media.
+then: systemctl restart ejabberd. Users of other hosts never may use the
+gateway. The host'"'"'s name must resolve to ejabberd for the PBX (or set
+contact). The PBX'"'"'s profile facing ejabberd runs auth-calls false with an
+inbound ACL of ejabberd'"'"'s address, its gateway caller-id-in-from false,
+and a public ext-rtp-ip for the media.
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.

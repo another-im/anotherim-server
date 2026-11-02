@@ -291,6 +291,9 @@ proc ::e2e::outAnswered {} {
     check "  the session-accept's ufrag is FreeSWITCH's 200's ($fsUfrag)" {"a=ice-ufrag:[attr $tr ufrag]" eq $fsUfrag} $fsUfrag
     set ack [lindex [::lane::of $callid out "ACK *"] 0]
     check "  our ACK of the 200 went" {$ack ne ""}
+    check "  our Contact and Via: the contact option (the domain, the listener's port, maddr), not the socket's address" {
+        [::lane::h $inv contact] eq "<sip:romeo@$d:$::lane::sipPort;transport=tls;maddr=127.0.0.1>"
+        && [string match "SIP/2.0/TLS $d:$::lane::sipPort;*" [::lane::h $inv via]]} [list [::lane::h $inv contact] [::lane::h $inv via]]
     ::lane::note "our Contact on the INVITE" [::lane::h $inv contact]
     ::lane::note "our Via on the INVITE" [::lane::h $inv via]
     ::lane::note "FreeSWITCH's Contact on its 200" [::lane::h $ok200 contact]
@@ -342,7 +345,9 @@ proc ::e2e::outPbxHangup {} {
     set bye [lindex [::lane::of $callid in "BYE *"] 0]
     set ok [lindex [::lane::of $callid out "SIP/2.0 200*"] 0]
     check "  FreeSWITCH's BYE reached mod_asip and was answered 200" {$bye ne "" && $ok ne ""} [list [::lane::f $bye head] [::lane::f $ok start]]
-    set ::lane::byeIn $bye
+    check "  sofia sent it to our Contact down the registered connection (no new one)" {
+        [string match "BYE sip:romeo@$::lane::domain:$::lane::sipPort;transport=tls;maddr=127.0.0.1 *" [::lane::f $bye start]]
+        && [::lane::f $bye peer] eq $::lane::regPeer} [list [::lane::f $bye start] [::lane::f $bye peer] $::lane::regPeer]
     ::lane::note "FreeSWITCH's BYE (in-dialog, of our call)" "Request-URI [::lane::f $bye start], from [::lane::f $bye peer] (the registration's: $::lane::regPeer), Route [::lane::hs $bye route]"
     clear
 }
@@ -449,6 +454,7 @@ proc ::e2e::inAnswered {} {
     waitChannels 0
     ::lane::settle
     set bye [lindex [::lane::of $incid in "BYE *"] 0]
+    check "  its BYE came down the registered connection" {[::lane::f $bye peer] eq $::lane::regPeer} [::lane::f $bye peer]
     ::lane::note "FreeSWITCH's BYE (in-dialog, of its call)" "Request-URI [::lane::f $bye start], from [::lane::f $bye peer] (the registration's: $::lane::regPeer)"
     clear
 }
@@ -544,7 +550,12 @@ proc ::e2e::run {} {
         if {$part ne "registration" && ![info exists ::lane::regPeer]} {
             set ::lane::regPeer [::lane::f [lindex [lmap m [::lane::messages] { if {[dict get $m dir] ne "in" || ![string match "REGISTER *" [dict get $m start]]} continue; set m }] end] peer]
         }
-        $part
+        # a part that stops is a failure; the next ones still run
+        if {[catch $part err]} {
+            puts "FAIL $part stopped: $err"
+            incr ::e2e::failures
+            clear
+        }
     }
     variable failures
     variable passes

@@ -66,10 +66,14 @@ options() ->
     ?assertMatch({ok, _}, V(access, local)),
     ?assertEqual({ok, <<"Phone">>}, V(name, <<"Phone">>)),
     ?assertMatch({ok, _}, V(host, <<"sip.example.com">>)),
+    ?assertMatch({ok, #uri{host = <<"chat.example">>, port = 5061}},
+		 V(contact, <<"sip:chat.example:5061;transport=tls">>)),
+    ?assertMatch({error, _, _}, V(contact, <<"chat.example:5061">>)),
+    ?assertEqual(undefined, mod_asip_opt:contact(?HOST)),
     %% every accessor, by host and by options
     Opts = gen_mod:get_module_opts(?OTHER, mod_asip),
     [?assertEqual(mod_asip_opt:F(?OTHER), mod_asip_opt:F(Opts))
-     || F <- [access, gather_ms, host, name, nonce_ttl, peer, peer_password, ring_timeout]],
+     || F <- [access, contact, gather_ms, host, name, nonce_ttl, peer, peer_password, ring_timeout]],
     ?assertEqual(<<"phone.other.example">>, mod_asip_opt:host(?OTHER)),
     ?assertEqual(<<"freeswitch">>, mod_asip_opt:peer(?OTHER)),
     ?assertEqual(1000, mod_asip_opt:nonce_ttl(?OTHER)),
@@ -360,9 +364,19 @@ gateway() ->
     ?assertEqual(<<"+3725551234@sip.example.com">>, fxml:get_path_s(R, [{elem, <<"prompt">>}, cdata])),
     ?assertEqual('not-acceptable', err_cond(iq(?PHONE, ?SIP, gateway_el(<<"call me">>)))),
     ?assertEqual('not-acceptable', err_cond(iq(?PHONE, ?SIP, gateway_el(none)))),
-    %% the access rule: bob may not use other.example's gateway
+    %% only the host's own users, and of them those its access rule lets
+    %% through: cam may use other.example's gateway; dan, of other.example
+    %% too, is refused by its rule; ann, whom the rule names, and bob are of
+    %% example.com and refused whatever the rule
+    ?assertMatch(#iq{type = result}, iq(<<"cam@other.example/m">>, <<"phone.other.example">>, gateway_el(<<"123">>))),
+    ?assertEqual('forbidden', err_cond(iq(<<"dan@other.example/m">>, <<"phone.other.example">>, gateway_el(<<"123">>)))),
+    ?assertEqual('forbidden', err_cond(iq(?PHONE, <<"phone.other.example">>, gateway_el(<<"123">>)))),
     ?assertEqual('forbidden', err_cond(iq(?BOB, <<"phone.other.example">>, gateway_el(<<"123">>)))),
-    ?assertMatch(#iq{type = result}, iq(?PHONE, <<"phone.other.example">>, gateway_el(<<"123">>))).
+    %% example.com's rule is the default local, which matches other.example's
+    %% users too: cam is refused there all the same, and so is a remote
+    %% server's user
+    ?assertEqual('forbidden', err_cond(iq(<<"cam@other.example/m">>, ?SIP, gateway_el(<<"123">>)))),
+    ?assertEqual('forbidden', err_cond(iq(<<"eve@remote.test/m">>, ?SIP, gateway_el(<<"123">>)))).
 
 stanzas() ->
     Bob = device(?BOB),

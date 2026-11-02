@@ -12,7 +12,8 @@
 #     on 127.0.0.1:XMPP_SIP_PORT (default XMPP_PORT + 39) with the rig's
 #     certificate (example.local and 127.0.0.1, signed by the rig's CA,
 #     SPOOF_SSL_CERT), and mod_asip (peer pbx, ASIP_PEER_PASSWORD, short
-#     timers for the lane, the access rule its default) -- and no mod_sip;
+#     timers for the lane, the access rule its default, and the option
+#     lines of ASIP_EXTRA_OPTS, separated by |) -- and no mod_sip;
 #   - loglevel info, and mod_asip at debug (log_modules_fully): every SIP
 #     message in and out is in the container's log, which the lane reads;
 #   - the container restarted, so the release loads the beams fresh, and
@@ -60,7 +61,7 @@ new=$(awk -v port="$port" -v domain="$domain" -v password="$password" -v extra="
     print "    host: \"sip.@HOST@\""
     print "    gather_ms: 500"
     print "    ring_timeout: 8"
-    n = split(extra, kv, ";")
+    n = split(extra, kv, "|")
     for (i = 1; i <= n; i++) if (kv[i] != "") print "    " kv[i]
   }' "$conf")
 # The file is bind-mounted: written over, not replaced.

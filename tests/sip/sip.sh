@@ -43,6 +43,11 @@ if [ "${1-}" != --inner ]; then
     export XMPP_HTTP_PORT="${XMPP_HTTP_PORT:-6780}"
     export XMPP_COMPONENT_PORT="${XMPP_COMPONENT_PORT:-6247}"
     export ASIP_PEER_PASSWORD="${ASIP_PEER_PASSWORD:-pbx-lane-secret}"
+    # mod_asip's Contact: the domain and the listener's port, as by default,
+    # with maddr, since sofia resolves a Contact's name by DNS only (not
+    # /etc/hosts) and the rig has none: what freeswitch.xml's gateway does
+    # for its proxy. A deployment whose domain resolves needs no contact.
+    export ASIP_EXTRA_OPTS="${ASIP_EXTRA_OPTS-contact: \"sip:example.local:$((XMPP_PORT + 39));transport=tls;maddr=127.0.0.1\"}"
     SIP_CONF=$(mktemp -d "${TMPDIR:-/tmp}/asip-lane.XXXXXX")
     SIP_FS="asip-lane-fs-$$"
     export SIP_CONF SIP_FS ENGINE

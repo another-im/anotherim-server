@@ -502,6 +502,19 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     dropped connections.
   - `mod_asip_sdp_tests` and `mod_asip_jingle_tests`: the translators, ports
     of tackysip's and libtacky's tests.
+- **`make test-sip`** (tests/sip/) runs mod_asip for real: libtacky's
+  ejabberd 26.09 rig with this tree's mod_asip beams and an `ejabberd_sip`
+  TLS listener, a real FreeSWITCH 1.11.3 (`tests/sip/freeswitch.xml`)
+  registering with it over TLS as `pbx@`, and scripted XMPP devices on
+  libtacky's `dist/tackyd` (`LIBTACKY`, default `../libtacky`). Calls out
+  answered, hung up either side, busy, a feature code declined, cancelled
+  while ringing; calls in ringing both devices, taken by one, answered, hung
+  up either side, rejected, timed out, cancelled, to nobody; one call per
+  user both ways; presence, disco, caps and `jabber:iq:gateway` of the
+  numbers. Both servers' SIP is read off their logs: the descriptions
+  arrive byte for byte, FreeSWITCH's in-dialog requests come down the
+  registered connection. One FreeSWITCH lane at a time per machine (the lock
+  `/tmp/tackysip-fs.lock`); about three minutes.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password

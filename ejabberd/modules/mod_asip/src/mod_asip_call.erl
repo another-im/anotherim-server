@@ -793,7 +793,7 @@ invite(Sdp, D) ->
     TU = {?MODULE, tu_out, [self()]},
     Branches = [{TrID, Sock} || {Sock, _Contact} <- mod_asip_registrar:find_sockets(Peer),
 				{ok, TrID} <- [esip:request(Sock, Invite#sip{hdrs = [{'via', [via(Sock, Host)]} | Invite#sip.hdrs]
-								     ++ [{'contact', [contact(Sock, LUser)]}]},
+								     ++ [{'contact', [contact(Sock, Host, LUser)]}]},
 							     TU)]],
     D2 = lists:foldl(fun({TrID, Sock}, Acc) ->
 			     monitor_sock(Sock, {branch, TrID},
@@ -949,7 +949,7 @@ respond(_, _, _, D) ->
 
 response(Req, Status, Hdrs, Body, D) ->
     Extra = case Status > 100 andalso Status < 300 andalso D#data.sock /= undefined of
-		true -> [{'contact', [contact(D#data.sock, D#data.user#jid.luser)]}, {'allow', ?ALLOW}];
+		true -> [{'contact', [contact(D#data.sock, D#data.host, D#data.user#jid.luser)]}, {'allow', ?ALLOW}];
 		false -> []
 	    end,
     CT = case Body of
@@ -1273,22 +1273,26 @@ transport(#sip_socket{type = tls}) -> {<<"TLS">>, <<"tls">>};
 transport(#sip_socket{type = tcp}) -> {<<"TCP">>, <<"tcp">>};
 transport(#sip_socket{type = udp}) -> {<<"UDP">>, <<"udp">>}.
 
-host_port(#sip_socket{addr = {IP, Port}}) ->
-    Host = case IP of
-	       {_, _, _, _} -> list_to_binary(inet:ntoa(IP));
-	       _ -> <<"[", (list_to_binary(inet:ntoa(IP)))/binary, "]">>
-	   end,
-    {Host, Port}.
+%% Our address in Contact and Via (no user): the `contact` option when
+%% set, else the host's name with the port the PBX's connection came in on
+%% (the listener's) and its transport. That is what the PBX dialled to
+%% register, so it can reach it and match it to the registered connection
+%% (sofia sends its in-dialog requests down that connection); the socket's
+%% own address may be a container's, or one behind NAT, and esip (1.0.61)
+%% parses no IPv6 literal in a Via or a URI.
+local_uri(#sip_socket{addr = {_, Port}} = Sock, Host) ->
+    case mod_asip_opt:contact(Host) of
+        undefined ->
+            {_, T} = transport(Sock),
+            #uri{host = Host, port = Port, params = [{<<"transport">>, T}]};
+        #uri{} = URI ->
+            URI#uri{user = <<>>}
+    end.
 
-%% Our Via names the host, as mod_sip_proxy's does: a response comes back
-%% on the connection anyway, and esip (1.0.61) parses no IPv6 literal in a
-%% Via.
 via(Sock, Host) ->
     {T, _} = transport(Sock),
-    #via{transport = T, host = Host, params = [{<<"branch">>, esip:make_branch()}, {<<"rport">>, <<>>}]}.
+    #uri{host = H, port = P} = local_uri(Sock, Host),
+    #via{transport = T, host = H, port = P, params = [{<<"branch">>, esip:make_branch()}, {<<"rport">>, <<>>}]}.
 
-contact(Sock, User) ->
-    {_, T} = transport(Sock),
-    {Host, Port} = host_port(Sock),
-    {<<>>, #uri{user = mod_asip:sip_escape(User), host = Host, port = Port,
-		params = [{<<"transport">>, T}]}, []}.
+contact(Sock, Host, User) ->
+    {<<>>, (local_uri(Sock, Host))#uri{user = mod_asip:sip_escape(User)}, []}.

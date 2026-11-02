@@ -4,6 +4,7 @@
 -module(mod_asip_opt).
 
 -export([access/1]).
+-export([contact/1]).
 -export([gather_ms/1]).
 -export([host/1]).
 -export([name/1]).
@@ -17,6 +18,12 @@ access(Opts) when is_map(Opts) ->
     gen_mod:get_opt(access, Opts);
 access(Host) ->
     gen_mod:get_module_opt(Host, mod_asip, access).
+
+-spec contact(gen_mod:opts() | global | binary()) -> 'undefined' | esip:uri().
+contact(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(contact, Opts);
+contact(Host) ->
+    gen_mod:get_module_opt(Host, mod_asip, contact).
 
 -spec gather_ms(gen_mod:opts() | global | binary()) -> pos_integer().
 gather_ms(Opts) when is_map(Opts) ->
