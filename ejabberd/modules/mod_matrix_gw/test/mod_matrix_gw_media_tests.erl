@@ -185,9 +185,11 @@ xmpp_side_test_() ->
                     <<"a (a file from Matrix that could not be fetched: too large for the gateway)">>,
                     <<"a (a file from Matrix that could not be fetched: its server did not answer)">>,
                     <<"a (a file from Matrix that could not be fetched: it could not be stored)">>,
-                    <<"a (a file from Matrix that could not be fetched: its server cannot be reached)">>],
+                    <<"a (a file from Matrix that could not be fetched: its server cannot be reached)">>,
+                    <<"a (a file from Matrix that could not be fetched: its server named a place the gateway does not fetch from)">>,
+                    <<"a (a file from Matrix that could not be fetched: the gateway is fetching too many files)">>],
                    [mod_matrix_gw_media:failure_body(<<"a">>, R)
-                    || R <- [not_found, too_large, timeout, upload, unreachable]])].
+                    || R <- [not_found, too_large, timeout, upload, unreachable, refused, busy]])].
 
 %%--------------------------------------------------------------------
 %% On an ejabberd with the gateway and the store
@@ -206,13 +208,16 @@ ejabberd_test_() ->
                                {"a remote file: the answers a fetch takes", fun fetch/0},
                                {"a remote file into the store through a real slot", fun upload/0},
                                {"resolve: ours, cached, unreachable", fun resolve/0},
+                               {"A7: fetch slots, the whole answer's deadline, the remote table's bound",
+                                fun bounds/0},
                                {"<media-id/>", fun media_id_iq/0},
                                {"<media-fetch/>", fun media_fetch_iq/0},
                                {"plain chats: a share to Matrix, an event to XMPP", fun plain/0}]]
      end}.
 
 %% The store: PUT keeps the bytes under the path, GET gives them back;
-%% /nolength answers 2000 bytes with no Content-Length.
+%% /nolength answers 2000 bytes with no Content-Length; /upload/slow trickles a
+%% byte every 200 ms (for 5 s at most) of the 900 it announces.
 store_start() ->
     Parent = self(),
     Pid = spawn(fun() ->
@@ -249,6 +254,11 @@ store_serve(S) ->
         {'PUT', _} ->
             ets:insert(?STORE, {Key, Body}),
             Reply(200, <<>>);
+        {'GET', <<"/upload/slow">>} ->
+            gen_tcp:send(S, <<"HTTP/1.1 200 OK\r\nContent-Length: 900\r\nConnection: close\r\n\r\n">>),
+            lists:foldl(fun(_, ok) -> timer:sleep(200), gen_tcp:send(S, <<"x">>);
+                           (_, Err) -> Err
+                        end, ok, lists:seq(1, 25));
         {'GET', <<"/nolength">>} ->
             gen_tcp:send(S, [<<"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n">>, binary:copy(<<"x">>, 2000)]);
         {'GET', _} ->
@@ -432,8 +442,16 @@ legacy() ->
 %% the test says; Upload records what it is given.
 http(Fed, Get) ->
     Self = self(),
-    #{federation => Fed, get => Get,
+    #{federation => Fed, get => Get, resolve => fun resolve_name/1,
       upload => fun(Name, Mime, Bytes) -> Self ! {uploaded, Name, Mime, Bytes}, {ok, <<"https://store/", Name/binary>>} end}.
+
+%% The names the fetch tests use, as DNS would answer them.
+resolve_name("cdn") -> [{93, 184, 216, 34}];
+resolve_name("cdn2") -> [{93, 184, 216, 35}, {16#2606, 16#2800, 16#220, 1, 16#248, 16#1893, 16#25c8, 16#1946}];
+resolve_name("internal.example") -> [{10, 0, 0, 1}];
+resolve_name("mixed.example") -> [{93, 184, 216, 34}, {127, 0, 0, 1}];
+resolve_name("v6local.example") -> [{16#fd00, 0, 0, 0, 0, 0, 0, 1}];
+resolve_name(_) -> [].
 
 multipart_answer(Part) ->
     Body = mod_matrix_gw_media:multipart(<<"bb">>, [{[], <<"{}">>}, Part]),
@@ -478,6 +496,58 @@ fetch() ->
                  F(<<"r1.example">>, <<"l2">>, #{}, http(Loc, fun(_) -> {ok, 404, [], <<>>} end))),
     ?assertEqual({error, timeout},
                  F(<<"r1.example">>, <<"l3">>, #{}, http(Loc, fun(_) -> {error, timeout} end))),
+    %% AUDIT-A A1: a Location anywhere but a public https address is not
+    %% fetched (the get fun is never called: NoGet would crash the fetch)
+    LocTo = fun(URL) -> fun(_, _) -> multipart_answer({[{<<"Location">>, URL}], <<>>}) end end,
+    [?assertEqual({error, refused}, F(<<"evil.example">>, <<"s", (integer_to_binary(N))/binary>>, #{},
+                                      http(LocTo(URL), NoGet)))
+     || {N, URL} <- lists:enumerate(
+                      [<<"http://127.0.0.1:5280/api/change_password?user=admin&host=example.com&newpass=x">>,
+                       <<"https://127.0.0.1:5280/api/x">>,
+                       <<"https://[::1]/x">>,
+                       <<"https://[::ffff:127.0.0.1]/x">>,
+                       <<"https://169.254.169.254/latest/meta-data/">>,
+                       <<"https://10.1.2.3/x">>,
+                       <<"https://192.168.1.1/x">>,
+                       <<"https://172.20.0.5/x">>,
+                       <<"https://100.64.0.1/x">>,
+                       <<"https://0.0.0.0/x">>,
+                       <<"https://224.0.0.1/x">>,
+                       <<"https://[fe80::1]/x">>,
+                       <<"https://internal.example/x">>,
+                       <<"https://mixed.example/x">>,
+                       <<"https://v6local.example/x">>,
+                       <<"https://nowhere.example/x">>,
+                       <<"https://user@cdn/x">>,
+                       <<"http://cdn/x">>,
+                       <<"file:///etc/passwd">>,
+                       <<"gopher://cdn/x">>,
+                       <<"not a url">>])],
+    %% a relative Location is the origin's own: no host, not followed
+    ?assertEqual({error, refused}, F(<<"evil.example">>, <<"rel">>, #{}, http(LocTo(<<"/x">>), NoGet))),
+    %% the store's own objects may be named, http or not (the operator's)
+    StoreGet = fun(<<"http://127.0.0.1:18363/upload/k/x.png">>) -> {ok, 200, [], <<"PNG">>} end,
+    ?assertMatch({ok, #{size := 3}},
+                 F(<<"r1.example">>, <<"st">>, #{},
+                   (http(LocTo(<<"http://127.0.0.1:18363/upload/k/x.png">>), StoreGet))#{store => ?STORE_URL})),
+    ?assertEqual({error, refused},
+                 F(<<"r1.example">>, <<"st2">>, #{},
+                   (http(LocTo(<<"http://127.0.0.1:18363/other/x.png">>), NoGet))#{store => ?STORE_URL})),
+    %% one redirect after the Location, checked again; not a second one
+    Hop = fun(<<"https://cdn/x">>) -> {ok, 302, [{<<"location">>, <<"https://cdn2/y">>}], <<>>};
+             (<<"https://cdn2/y">>) -> {ok, 200, [{<<"content-type">>, <<"video/mp4">>}], <<"MP4">>}
+          end,
+    ?assertMatch({ok, #{mime := <<"video/mp4">>}}, F(<<"r1.example">>, <<"h1">>, #{}, http(Loc, Hop))),
+    Relative = fun(<<"https://cdn/x">>) -> {ok, 301, [{<<"location">>, <<"/z">>}], <<>>};
+                  (<<"https://cdn/z">>) -> {ok, 200, [], <<"Z">>}
+               end,
+    ?assertMatch({ok, #{size := 1}}, F(<<"r1.example">>, <<"h2">>, #{}, http(Loc, Relative))),
+    HopIn = fun(<<"https://cdn/x">>) -> {ok, 307, [{<<"location">>, <<"http://127.0.0.1:5280/api/x">>}], <<>>} end,
+    ?assertEqual({error, refused}, F(<<"r1.example">>, <<"h3">>, #{}, http(Loc, HopIn))),
+    TwoHops = fun(<<"https://cdn/x">>) -> {ok, 302, [{<<"location">>, <<"https://cdn2/y">>}], <<>>};
+                 (<<"https://cdn2/y">>) -> {ok, 302, [{<<"location">>, <<"https://cdn/x">>}], <<>>}
+              end,
+    ?assertEqual({error, unreachable}, F(<<"r1.example">>, <<"h4">>, #{}, http(Loc, TwoHops))),
     %% an older server: the legacy endpoint, its redirect followed
     Old = fun([_, <<"federation">> | _], []) ->
                   {ok, 404, [], <<"{\"errcode\":\"M_UNRECOGNIZED\"}">>};
@@ -498,6 +568,13 @@ fetch() ->
     ?assertEqual({error, not_found}, F(<<"old.example">>, <<"o3">>, #{}, http(Old, NoGet))),
     ?assertEqual({error, unreachable}, F(<<"old.example">>, <<"o4">>, #{}, http(Old, NoGet))),
     ?assertEqual({error, unreachable}, F(<<"old.example">>, <<"o5">>, #{}, http(Old, NoGet))),
+    %% AUDIT-A A1: the legacy endpoint's redirect to the admin API
+    OldEvil = fun([_, <<"federation">> | _], []) ->
+                      {ok, 404, [], <<"{\"errcode\":\"M_UNRECOGNIZED\"}">>};
+                 ([<<"_matrix">>, <<"media">>, <<"v3">>, <<"download">>, _, _], _) ->
+                      {ok, 307, [{<<"location">>, <<"http://127.0.0.1:5280/api/register?user=x&host=example.com&password=y">>}], <<>>}
+              end,
+    ?assertEqual({error, refused}, F(<<"evil.example">>, <<"o6">>, #{}, http(OldEvil, NoGet))),
     %% the errors a server gives
     Answer = fun(Res) -> F(<<"r2.example">>, <<"e">>, #{}, http(fun(_, _) -> Res end, NoGet)) end,
     ?assertEqual({error, not_found}, Answer({ok, 404, [], <<"{\"errcode\":\"M_NOT_FOUND\"}">>})),
@@ -553,6 +630,56 @@ resolve() ->
                         <<"c.png">>, <<"image/png">>, 9, 0}),
     ?assertEqual({ok, #{url => <<"https://s/c1">>, name => <<"c.png">>, mime => <<"image/png">>, size => 9}},
                  mod_matrix_gw_media:resolve(?HOST, <<"mxc://far.example/c1">>, #{})).
+
+%% AUDIT-A A7: at most Slots fetches at once (the rest wait, then are
+%% busy); a fetch's answer within its deadline even when bytes keep coming;
+%% matrix_media_remote bounded by media_max_entries.
+bounds() ->
+    Self = self(),
+    Run = fun(N) ->
+                  spawn(fun() ->
+                                R = mod_matrix_gw_media:with_slot(
+                                      2, 5000,
+                                      fun() ->
+                                              Self ! {in, N, self()},
+                                              receive go -> ok end,
+                                              {done, N}
+                                      end),
+                                Self ! {result, N, R}
+                        end)
+          end,
+    [Run(N) || N <- [1, 2, 3]],
+    In = fun() -> receive {in, N, P} -> {N, P} after 1000 -> none end end,
+    {_, P1} = In(),
+    {_, P2} = In(),
+    ?assertEqual(none, In()),                   % the third waits
+    P1 ! go,
+    {N3, P3} = In(),                            % and gets the slot freed
+    P2 ! go, P3 ! go,
+    Results = lists:sort([receive {result, N, R} -> {N, R} after 2000 -> error(no_result) end
+                          || _ <- [1, 2, 3]]),
+    ?assertEqual([{1, {done, 1}}, {2, {done, 2}}, {3, {done, 3}}], Results),
+    ?assert(lists:member(N3, [1, 2, 3])),
+    %% no slot within the wait: busy, and a crash gives its slot back
+    Hold = spawn(fun() -> mod_matrix_gw_media:with_slot(1, 0, fun() -> Self ! held, receive go -> ok end end) end),
+    receive held -> ok after 1000 -> error(not_held) end,
+    ?assertEqual({error, busy}, mod_matrix_gw_media:with_slot(1, 300, fun() -> error(ran) end)),
+    Hold ! go,
+    timer:sleep(100),
+    ?assertError(boom, mod_matrix_gw_media:with_slot(1, 0, fun() -> error(boom) end)),
+    ?assertEqual(ok, mod_matrix_gw_media:with_slot(1, 0, fun() -> ok end)),
+    %% a trickle of bytes does not keep a fetch alive past its deadline
+    T0 = erlang:monotonic_time(millisecond),
+    ?assertEqual({error, timeout},
+                 mod_matrix_gw_media:plain_get(?HOST, <<?STORE_URL/binary, "slow">>, 1000, T0 + 1000)),
+    ?assert(erlang:monotonic_time(millisecond) - T0 < 3000),
+    timer:sleep(300),
+    %% the remote table holds media_max_entries (20) at most
+    [mnesia:dirty_write({matrix_media_remote, {<<"far.example">>, integer_to_binary(I)}, <<"https://s/r">>,
+                         <<"r">>, <<"m/t">>, 1, I}) || I <- lists:seq(1, 30)],
+    _ = mod_matrix_gw_media:fetch(?HOST, <<"127.0.0.1:1">>, <<"none">>, #{}),
+    ?assert(mnesia:table_info(matrix_media_remote, size) =< 20),
+    ?assertEqual([], mnesia:dirty_read(matrix_media_remote, {<<"far.example">>, <<"1">>})).
 
 %% Ann's session is this process: what the gateway answers her comes here.
 ask(From, Name, Attrs) ->

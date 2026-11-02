@@ -16,11 +16,20 @@
 %%%                   _matrix-fed._tcp and _matrix._tcp, then port 8448; with
 %%%                   the name the certificate must carry and the Host header
 %%%   json/2, error/3 the answers the API defines, JSON with errcode
+%%%   safe_url/1,2    whether a URL a remote party named (a media
+%%%                   Location, a legacy redirect) may be fetched: https
+%%%                   only, its name resolved and every address public
+%%%                   (no loopback, private, link-local, CGNAT, ULA,
+%%%                   multicast, reserved), with the address to connect to
+%%%                   so that a second resolution cannot point elsewhere
+%%%                   (AUDIT-A A1: a Location to http://127.0.0.1:5280/api
+%%%                   ran ejabberd's admin API as the loopback's admin)
 %%%-------------------------------------------------------------------
 -module(mod_matrix_gw_http).
 
 -export([tls_options/2, http_options/3, resolve/3, parse_server_name/1,
-         parse_well_known/1, json/2, error/3, cacerts/1]).
+         parse_well_known/1, json/2, error/3, cacerts/1, safe_url/1, safe_url/2,
+         public_address/1]).
 
 -define(DEFAULT_PORT, 8448).
 
@@ -165,3 +174,127 @@ json(Code, JSON) ->
 -spec error(integer(), binary(), binary()) -> {integer(), [{binary(), binary()}], binary()}.
 error(Code, ErrCode, Text) ->
     json(Code, #{<<"errcode">> => ErrCode, <<"error">> => Text}).
+
+%%--------------------------------------------------------------------
+%% URLs a remote party names
+%%--------------------------------------------------------------------
+
+%% Where a GET of URL, which a remote party named, may go: #{url} the same
+%% URL with the host replaced by the address it resolved to (so httpc
+%% connects there and nowhere else), #{name} the name the certificate must
+%% carry (SNI and the hostname check), #{host_header} the Host header. Or
+%% {error, Why}: not_https, bad_url, unresolved, {private, Address}.
+-spec safe_url(binary()) -> {ok, #{url := string(), name := binary(),
+                                   host_header := string()}} | {error, term()}.
+safe_url(URL) ->
+    safe_url(URL, fun default_resolve/1).
+
+%% Resolve(Name) -> [inet:ip_address()] (the tests stand it in).
+-spec safe_url(binary(), fun((string()) -> [inet:ip_address()])) ->
+          {ok, #{url := string(), name := binary(), host_header := string()}} | {error, term()}.
+safe_url(URL, Resolve) when is_binary(URL) ->
+    try uri_string:parse(URL) of
+        #{scheme := Scheme, host := Host} = U when is_binary(Scheme), is_binary(Host), Host /= <<>> ->
+            case {string:lowercase(Scheme), maps:is_key(userinfo, U)} of
+                {<<"https">>, false} ->
+                    safe_host(U, Resolve);
+                {<<"https">>, true} ->
+                    {error, bad_url};
+                _ ->
+                    {error, not_https}
+            end;
+        _ ->
+            {error, bad_url}
+    catch _:_ ->
+            {error, bad_url}
+    end;
+safe_url(_, _) ->
+    {error, bad_url}.
+
+safe_host(#{host := Host0} = U, Resolve) ->
+    Host = string:lowercase(strip_brackets(Host0)),
+    Addrs = case inet:parse_address(binary_to_list(Host)) of
+                {ok, Literal} -> [Literal];
+                _ ->
+                    try Resolve(binary_to_list(Host))
+                    catch _:_ -> []
+                    end
+            end,
+    case Addrs of
+        [] ->
+            {error, unresolved};
+        _ ->
+            case [A || A <- Addrs, not public_address(A)] of
+                [Bad | _] ->
+                    {error, {private, inet:ntoa(Bad)}};
+                [] ->
+                    %% IPv4 first: httpc's default profile connects over IPv4
+                    IP = hd([A || A <- Addrs, tuple_size(A) == 4] ++ Addrs),
+                    Port = maps:get(port, U, undefined),
+                    HostName = case binary:match(Host, <<":">>) of
+                                   nomatch -> Host;
+                                   _ -> <<"[", Host/binary, "]">>
+                               end,
+                    HostHeader = case Port of
+                                     undefined -> HostName;
+                                     _ -> <<HostName/binary, ":", (integer_to_binary(Port))/binary>>
+                                 end,
+                    U2 = maps:without([fragment], U#{scheme => <<"https">>, host => list_to_binary(inet:ntoa(IP))}),
+                    {ok, #{url => binary_to_list(uri_string:recompose(U2)),
+                           name => Host,
+                           host_header => binary_to_list(HostHeader)}}
+            end
+    end.
+
+default_resolve(Name) ->
+    V4 = case inet:getaddrs(Name, inet) of
+             {ok, A} -> A;
+             _ -> []
+         end,
+    V6 = case inet:getaddrs(Name, inet6) of
+             {ok, B} -> B;
+             _ -> []
+         end,
+    V4 ++ V6.
+
+%% Whether an address is a public unicast one (RFC 6890's special-purpose
+%% registries: none of this-network, loopback, private, CGNAT, link-local,
+%% IETF protocol assignments, documentation, benchmarking, multicast,
+%% reserved, broadcast; for IPv6 also ULA, link-local, the v4-mapped,
+%% NAT64 and 6to4 forms of such an IPv4 address, Teredo, ORCHID).
+-spec public_address(inet:ip_address()) -> boolean().
+public_address({A, B, C, _D}) ->
+    not (A == 0 orelse A == 10 orelse A == 127 orelse A >= 224
+         orelse (A == 100 andalso B >= 64 andalso B =< 127)
+         orelse (A == 169 andalso B == 254)
+         orelse (A == 172 andalso B >= 16 andalso B =< 31)
+         orelse (A == 192 andalso B == 168)
+         orelse (A == 192 andalso B == 0 andalso C == 0)
+         orelse (A == 192 andalso B == 0 andalso C == 2)
+         orelse (A == 198 andalso (B == 18 orelse B == 19))
+         orelse (A == 198 andalso B == 51 andalso C == 100)
+         orelse (A == 203 andalso B == 0 andalso C == 113));
+public_address({0, 0, 0, 0, 0, 16#ffff, H, L}) ->
+    public_address(v4(H, L));                   % ::ffff:a.b.c.d
+public_address({0, _, _, _, _, _, _, _}) ->
+    false;                                      % ::/16: ::, ::1, the old v4-compatible
+public_address({16#64, 16#ff9b, _, _, _, _, H, L}) ->
+    public_address(v4(H, L));                   % NAT64
+public_address({16#2002, H, L, _, _, _, _, _}) ->
+    public_address(v4(H, L));                   % 6to4
+public_address({16#2001, B, _, _, _, _, _, _}) when B < 16#200 ->
+    false;                                      % 2001::/23 IETF (Teredo, ORCHID, benchmarking)
+public_address({16#2001, 16#db8, _, _, _, _, _, _}) ->
+    false;                                      % documentation
+public_address({16#100, 0, 0, 0, _, _, _, _}) ->
+    false;                                      % discard-only
+public_address({A, _, _, _, _, _, _, _}) ->
+    not (A band 16#fe00 == 16#fc00              % ULA fc00::/7
+         orelse A band 16#ffc0 == 16#fe80       % link-local fe80::/10
+         orelse A band 16#ffc0 == 16#fec0       % site-local fec0::/10
+         orelse A band 16#ff00 == 16#ff00);     % multicast
+public_address(_) ->
+    false.
+
+v4(H, L) ->
+    {H bsr 8, H band 255, L bsr 8, L band 255}.
