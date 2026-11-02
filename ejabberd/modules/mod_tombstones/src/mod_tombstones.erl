@@ -1,0 +1,238 @@
+%%% mod_tombstones: a deleted account's username cannot be registered again.
+%%%
+%%% Whoever registers a name that was deleted inherits what the name still
+%%% owns elsewhere: a gateway's link made while it was another's, MUC
+%%% affiliations, entries in other people's rosters, bookmarks, OMEMO trust.
+%%% So when an account is removed (the remove_user hook, which every path
+%%% runs: XEP-0077 <remove/>, ejabberdctl unregister, the admin API,
+%%% mod_admin_extra's delete_old_users) the module keeps a tombstone for
+%%% user@host with the time, and ejabberd_auth:try_register, which every
+%%% registration goes through (in-band XEP-0077, invitations, the web
+%%% forms, ejabberdctl register, the admin API), is refused for that name by
+%%% the check_register_user hook. ejabberd turns that refusal into
+%%% not_allowed; on a client's stream (in-band registration, with or
+%%% without an invitation) the module makes the answer an XEP-0077
+%%% <conflict/> saying why: check_register_user marks the c2s process,
+%%% which sends the error right after (c2s_filter_send), and the mark is
+%%% gone with that send.
+%%%
+%%% A tombstone is kept for `expire` (infinity by default: the name never
+%%% comes back); past it the name is free and the tombstone is dropped
+%%% when it is next met. The operator lists tombstones and frees a name by
+%%% hand with two commands (ejabberdctl or the admin API):
+%%%
+%%%   list_tombstones HOST          the names, with when each was deleted
+%%%   remove_tombstone USER HOST    the name may be registered again
+%%%
+%%% The store is the backend's: mod_tombstones_mnesia (default_db's
+%%% default) or mod_tombstones_sql (SQLite or PostgreSQL).
+-module(mod_tombstones).
+-behaviour(gen_mod).
+
+-export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
+-export([remove_user/2, check_register_user/4, c2s_filter_send/1]).
+-export([list_tombstones/1, remove_tombstone/2]).
+
+-include_lib("xmpp/include/xmpp.hrl").
+-include("logger.hrl").
+-include("ejabberd_commands.hrl").
+
+-ifdef(TEST).
+-compile([export_all, nowarn_export_all]).
+-endif.
+
+-define(TEXT, <<"This username was used before and cannot be registered again">>).
+%% The c2s process's mark: its registration was refused for a tombstone.
+-define(MARK, mod_tombstones_refused).
+
+%%--------------------------------------------------------------------
+%% gen_mod
+%%--------------------------------------------------------------------
+%% With db_type sql and no SQLite or PostgreSQL the module does not start
+%% (and ejabberd, starting, stops): a server asked to keep tombstones that
+%% keeps none would let every deleted name be taken again unnoticed.
+start(Host, Opts) ->
+    Mod = gen_mod:db_mod(Opts, ?MODULE),
+    case Mod /= mod_tombstones_sql orelse lists:member(ejabberd_option:sql_type(Host), [sqlite, pgsql]) of
+	true ->
+	    case Mod:init(Host, Opts) of
+		ok ->
+		    {ok, [{commands, commands()},
+			  {hook, remove_user, remove_user, 50},
+			  {hook, check_register_user, check_register_user, 50},
+			  {hook, c2s_filter_send, c2s_filter_send, 50}]};
+		Err ->
+		    Err
+	    end;
+	false ->
+	    ?ERROR_MSG("mod_tombstones with db_type sql needs sql_type sqlite or pgsql on ~ts (it is ~p)",
+		       [Host, ejabberd_option:sql_type(Host)]),
+	    {error, sql_type}
+    end.
+
+stop(_Host) ->
+    ok.
+
+reload(_Host, _NewOpts, _OldOpts) ->
+    ok.
+
+depends(_Host, _Opts) ->
+    [].
+
+mod_opt_type(expire) -> econf:timeout(second, infinity);
+mod_opt_type(db_type) -> econf:db_type(?MODULE).
+
+mod_options(Host) ->
+    [{expire, infinity},
+     {db_type, ejabberd_config:default_db(Host, ?MODULE)}].
+
+mod_doc() ->
+    #{desc => ["Keeps a tombstone for every account removed, and refuses to register "
+	       "its username again (ejabberd/modules/mod_tombstones)."],
+      opts => [{expire, #{value => "timeout() | infinity",
+			  desc => "How long a deleted username stays taken. The default is 'infinity'."}},
+	       {db_type, #{value => "mnesia | sql",
+			   desc => "Where the tombstones are kept: Mnesia or SQL (SQLite or PostgreSQL). "
+				   "The default is default_db's."}}]}.
+
+mod(Host) ->
+    gen_mod:db_mod(Host, ?MODULE).
+
+%%--------------------------------------------------------------------
+%% The hooks
+%%--------------------------------------------------------------------
+%% An account removed: its tombstone, with the time (a name freed by hand
+%% and taken and deleted again gets a new one).
+remove_user(LUser, LServer) ->
+    case (mod(LServer)):store(LUser, LServer, now_s()) of
+	ok ->
+	    ?INFO_MSG("Tombstone kept for ~ts@~ts", [LUser, LServer]);
+	Err ->
+	    ?ERROR_MSG("Tombstone for ~ts@~ts not kept: ~p", [LUser, LServer, Err])
+    end,
+    ok.
+
+%% A registration: refused when the name has a live tombstone, and when
+%% the store cannot say (a deleted name must not slip through).
+check_register_user(false, _User, _Server, _Password) ->
+    false;
+check_register_user(true, User, Server, _Password) ->
+    LUser = jid:nodeprep(User),
+    LServer = jid:nameprep(Server),
+    case lookup(LUser, LServer) of
+	none ->
+	    true;
+	{ok, Time} ->
+	    ?INFO_MSG("Registration of ~ts@~ts refused: deleted at ~ts",
+		      [LUser, LServer, encode_time(Time)]),
+	    put(?MARK, true),
+	    {stop, false};
+	{error, Reason} ->
+	    ?ERROR_MSG("Registration of ~ts@~ts refused: the tombstones cannot be read: ~p",
+		       [LUser, LServer, Reason]),
+	    {stop, false}
+    end.
+
+%% What a client's stream sends: the not-allowed answering a registration
+%% check_register_user refused in this process becomes a conflict that
+%% says why. The mark goes with the next stanza sent, whatever it is.
+c2s_filter_send({Pkt, State} = Acc) ->
+    case erase(?MARK) of
+	true ->
+	    case Pkt of
+		#iq{type = error, lang = Lang} ->
+		    case xmpp:get_error(Pkt) of
+			#stanza_error{reason = 'not-allowed'} ->
+			    {Pkt#iq{sub_els = [xmpp:err_conflict(?TEXT, Lang)]}, State};
+			_ ->
+			    Acc
+		    end;
+		_ ->
+		    Acc
+	    end;
+	undefined ->
+	    Acc
+    end.
+
+%% A live tombstone's time; an expired one is dropped and is none.
+lookup(LUser, LServer) ->
+    case (mod(LServer)):lookup(LUser, LServer) of
+	{ok, Time} ->
+	    case is_live(LServer, Time) of
+		true ->
+		    {ok, Time};
+		false ->
+		    (mod(LServer)):delete(LUser, LServer),
+		    none
+	    end;
+	Other ->
+	    Other
+    end.
+
+is_live(LServer, Time) ->
+    case gen_mod:get_module_opt(LServer, ?MODULE, expire) of
+	infinity -> true;
+	Ms -> Time * 1000 + Ms > erlang:system_time(millisecond)
+    end.
+
+%%--------------------------------------------------------------------
+%% The commands
+%%--------------------------------------------------------------------
+commands() ->
+    [#ejabberd_commands{name = list_tombstones, tags = [accounts],
+			desc = "List the deleted usernames that cannot be registered again",
+			longdesc = "Each with the time its account was removed (UTC). "
+				   "Expired tombstones are not listed.",
+			module = ?MODULE, function = list_tombstones,
+			args = [{host, binary}],
+			args_desc = ["Server name"],
+			args_example = [<<"example.com">>],
+			result = {tombstones, {list, {tombstone, {tuple, [{user, string}, {deleted, string}]}}}},
+			result_example = [{<<"alice">>, <<"2026-11-02T12:00:00Z">>}],
+			result_desc = "The usernames and when they were deleted"},
+     #ejabberd_commands{name = remove_tombstone, tags = [accounts],
+			desc = "Let a deleted username be registered again",
+			module = ?MODULE, function = remove_tombstone,
+			args = [{user, binary}, {host, binary}],
+			args_desc = ["Username", "Server name"],
+			args_example = [<<"alice">>, <<"example.com">>],
+			result = {res, restuple},
+			result_example = {ok, <<"Tombstone of alice@example.com removed">>}}].
+
+list_tombstones(Host) ->
+    LServer = host(Host),
+    case (mod(LServer)):list(LServer) of
+	{ok, Rows} ->
+	    lists:sort([{LUser, encode_time(Time)} || {LUser, Time} <- Rows, lookup(LUser, LServer) /= none]);
+	{error, Reason} ->
+	    throw({error, iolist_to_binary(io_lib:format("The tombstones cannot be read: ~p", [Reason]))})
+    end.
+
+remove_tombstone(User, Host) ->
+    LServer = host(Host),
+    case jid:nodeprep(User) of
+	error ->
+	    {error, <<"Malformed username">>};
+	LUser ->
+	    Jid = <<LUser/binary, $@, LServer/binary>>,
+	    case (mod(LServer)):delete(LUser, LServer) of
+		ok -> {ok, <<"Tombstone of ", Jid/binary, " removed">>};
+		notfound -> {error, <<"No tombstone for ", Jid/binary>>};
+		{error, Reason} -> {error, iolist_to_binary(io_lib:format("The tombstones cannot be changed: ~p", [Reason]))}
+	    end
+    end.
+
+%% A host the module runs on, or the command's error.
+host(Host) ->
+    LServer = jid:nameprep(Host),
+    case is_binary(LServer) andalso gen_mod:is_loaded(LServer, ?MODULE) of
+	true -> LServer;
+	false -> throw({error, <<"mod_tombstones does not run on ", Host/binary>>})
+    end.
+
+%%--------------------------------------------------------------------
+now_s() ->
+    erlang:system_time(second).
+
+encode_time(Time) ->
+    list_to_binary(calendar:system_time_to_rfc3339(Time, [{unit, second}, {offset, "Z"}])).
