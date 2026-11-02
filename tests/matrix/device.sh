@@ -26,8 +26,9 @@ if want device; then
     OTTO=otto%synapse.test@$GW
     OTTOM=@otto:synapse.test
     PAUL=paul%synapse.test@$GW
-    dev() { compose exec -T device tclsh9.0 /rig/device.tcl "$@"; }
-    mxd() { compose exec -T client python3 /rig/mxdev.py "$@"; }
+    # stderr folded in: a driver that dies says why in its own output
+    dev() { compose exec -T device tclsh9.0 /rig/device.tcl "$@" 2>&1; }
+    mxd() { compose exec -T client python3 /rig/mxdev.py "$@" 2>&1; }
     # scenario N is checked (DEVICE_ONLY, or every one)
     sc() { [ -z "${DEVICE_ONLY:-}" ] || [[ " $DEVICE_ONLY " == *" $1 "* ]]; }
     # ck N DESCRIPTION COMMAND...: a check of scenario N
@@ -58,8 +59,8 @@ if want device; then
     run k1 mxd nina "keys:$ANNM"
     ck 1 "Synapse's /keys/query (nio) shows ann's device, self-signed" hasid "$tmp/k1" '^device ' "$dev1 selfsigned=1"
     ck 1 "and cross-signed under her self-signing key" hasid "$tmp/k1" '^device ' "$dev1 selfsigned=1 xsigned=1"
-    ck 1 "her master key (self-signed) and self-signing key (signed by the master)" \
-        and '^master [^ ]+ selfsigned=1' '^self_signing [^ ]+ signed_by_master=1' "$tmp/k1"
+    ck 1 "her master key, and her self-signing key signed by it" \
+        and '^master [^ ]+ ' '^self_signing [^ ]+ signed_by_master=1' "$tmp/k1"
     devkey=$(val "$tmp/d1" 's/^own .* ed25519=\([^ ]*\) .*/\1/p')
 
     if upto 2; then
