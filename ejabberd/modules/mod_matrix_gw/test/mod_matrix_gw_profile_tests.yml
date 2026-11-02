@@ -1,0 +1,36 @@
+# The ejabberd mod_matrix_gw_profile_tests starts: the Matrix gateway fork on
+# example.com, mod_vcard (the users' names and photos), and mod_s3_upload
+# whose bucket is the suite's own HTTP server on 127.0.0.1:18364 (the store
+# our avatars go into and remote ones are read from). @DIR@ is the test's
+# own directory.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+acl:
+  local:
+    user_regexp: ""
+  matrix_gateway:
+    server: "matrix.example.com"
+access_rules:
+  local:
+    allow: local
+  upload:
+    - allow: local
+    - allow: matrix_gateway
+modules:
+  mod_matrix_gw:
+    matrix_domain: example.com
+    key_name: test
+    key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    media_max_bytes: 1000
+    media_max_entries: 20
+  mod_s3_upload:
+    access: upload
+    bucket_url: "http://127.0.0.1:18364/upload"
+    access_key_id: key-id
+    access_key_secret: key-secret
+    max_size: 1000
+  mod_vcard:
+    db_type: mnesia

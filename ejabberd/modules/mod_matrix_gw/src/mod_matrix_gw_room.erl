@@ -114,7 +114,11 @@
          reactions = #{},
          backlog = [],
          typing = #{},
-         stored_meta}).
+         stored_meta,
+         %% the fork (content, mod_matrix_gw_content): the receipts asked
+         %% of messages sent from XMPP, #{receipts => #{XmppID => {Counter,
+         %% {From, Kinds}}}}
+         content = #{}}).
 
 -define(ROOM_CREATE, <<"m.room.create">>).
 -define(ROOM_MEMBER, <<"m.room.member">>).
@@ -144,6 +148,14 @@
 -define(RESTORE_GRACE, 600).
 -define(ROOM_REDACTION, <<"m.room.redaction">>).
 -define(REACTION, <<"m.reaction">>).
+%% the fork (content): event types besides m.room.message and m.reaction
+%% that reach the XMPP side (mod_matrix_gw_content:is_content_type/1)
+-define(IS_CONTENT(T), (T == <<"m.sticker">> orelse
+                        T == <<"org.matrix.msc3381.poll.start">> orelse
+                        T == <<"org.matrix.msc3381.poll.response">> orelse
+                        T == <<"org.matrix.msc3381.poll.end">> orelse
+                        T == <<"m.poll.start">> orelse T == <<"m.poll.response">> orelse
+                        T == <<"m.poll.end">>)).
 
 %%%===================================================================
 %%% API
@@ -413,7 +425,9 @@ new_direct_room(Host, FromMatrixID, ToMatrixID, Events) ->
                    <<"state_key">> => <<"">>,
                    <<"type">> => ?ROOM_CREATE},
                  #{<<"content">> =>
-                       #{<<"membership">> => <<"join">>},
+                       %% the fork (content): her name and avatar
+                       mod_matrix_gw_profile:member_content(
+                         Host, FromMatrixID, #{<<"membership">> => <<"join">>}),
                    <<"sender">> => FromMatrixID,
                    <<"state_key">> => FromMatrixID,
                    <<"type">> => ?ROOM_MEMBER},
@@ -849,8 +863,14 @@ handle_event(cast, {join_direct, MatrixServer, RoomID, Sender, UserID}, State, D
                                     {keep_state, Data, []};
                                 #room_version{} = RoomVersion ->
                                     Origin = mod_matrix_gw_opt:matrix_domain(Host),
+                                    %% the fork (content): her name and avatar
+                                    Event1 =
+                                        Event#{<<"content">> =>
+                                                   mod_matrix_gw_profile:member_content(
+                                                     Host, UserID,
+                                                     maps:get(<<"content">>, Event, #{}))},
                                     Event2 =
-                                        Event#{<<"origin">> => Origin,
+                                        Event1#{<<"origin">> => Origin,
                                                <<"origin_server_ts">> =>
                                                    erlang:system_time(millisecond)},
                                     CHash = mod_matrix_gw:content_hash(Event2),
@@ -1197,7 +1217,7 @@ handle_event(internal, update_client, _State, #data{kind = undefined}) ->
 handle_event(info, {send_txn_res, RequestID, TxnID, Server, Res}, _State, Data) ->
     ?DEBUG("send_txn_res ~p", [{RequestID, TxnID, Server, Res}]),
     case Data#data.outgoing_txns of
-        #{Server := {{RequestID, TxnID, _Events, Count}, Queue}} ->
+        #{Server := {{RequestID, TxnID, Events, Count}, Queue}} ->
             Done =
                 case Res of
                     {{_, 200, _}, _Headers, _Body} -> true;
@@ -1206,13 +1226,20 @@ handle_event(info, {send_txn_res, RequestID, TxnID, Server, Res}, _State, Data) 
                 end,
             case Done of
                 true ->
+                    %% the fork (content): XEP-0184/XEP-0333 receipts of
+                    %% the events the other server took
+                    Data1 =
+                        case Res of
+                            {{_, 200, _}, _, RBody} -> send_receipts(Events, RBody, Data);
+                            _ -> Data
+                        end,
                     Data2 =
                         case Queue of
                             [] ->
-                                Data#data{outgoing_txns =
-                                              maps:remove(Server, Data#data.outgoing_txns)};
+                                Data1#data{outgoing_txns =
+                                              maps:remove(Server, Data1#data.outgoing_txns)};
                             _ ->
-                                send_new_txn(lists:reverse(Queue), Server, Data)
+                                send_new_txn(lists:reverse(Queue), Server, Data1)
                         end,
                     {keep_state, Data2, []};
                 false ->
@@ -3350,7 +3377,7 @@ notify_event_matrix(#event{sender = Sender} = Event,
 notify_event_xmpp(
   #event{type = Type, sender = Sender} = Event,
   #data{kind = #direct{local_user = UserJID}} = Data)
-  when Type == ?ROOM_MESSAGE; Type == ?REACTION ->
+  when Type == ?ROOM_MESSAGE; Type == ?REACTION; ?IS_CONTENT(Type) ->
     case user_id_to_jid(Sender, Data) of
         #jid{} = SenderJID ->
             LSenderJID = jid:tolower(SenderJID),
@@ -3384,7 +3411,7 @@ notify_event_xmpp(
   #event{type = Type, sender = Sender,
          origin_server_ts = OriginTS} = Event,
   #data{kind = #multi{users = Users}} = Data)
-  when Type == ?ROOM_MESSAGE; Type == ?REACTION ->
+  when Type == ?ROOM_MESSAGE; Type == ?REACTION; ?IS_CONTENT(Type) ->
     case {Sender, xmpp_payload(Event, groupchat, Data)} of
         {<<$@, SenderUser/binary>>, {ID, Body, Els}} ->
             ?DEBUG("notify xmpp ~p", [Users]),
@@ -4298,6 +4325,25 @@ track_event(#event{id = EventID, type = Type, sender = Sender, json = JSON} = Ev
                 _ ->
                     Data2
             end;
+        %% the fork (content): a poll response is the voter's reactions
+        %% with the answers' emojis, in place of the ones it had
+        T when T == <<"org.matrix.msc3381.poll.response">>; T == <<"m.poll.response">> ->
+            case mod_matrix_gw_xmpp:inbound_message(JSON) of
+                {vote, Target, Answers} ->
+                    case poll_options_of(Target, Data2) of
+                        [] ->
+                            Data2;
+                        Options ->
+                            Key = {Sender, Target},
+                            Keys = maps:without([E || {_, E, _} <- Options],
+                                                maps:get(Key, Data2#data.reactions, #{})),
+                            Chosen = maps:from_list([{E, EventID} || {Id, E, _} <- Options,
+                                                                     lists:member(Id, Answers)]),
+                            Data2#data{reactions = (Data2#data.reactions)#{Key => maps:merge(Keys, Chosen)}}
+                    end;
+                _ ->
+                    Data2
+            end;
         ?ROOM_REDACTION ->
             case mod_matrix_gw_xmpp:remove_reaction(Data2#data.reactions, redacts(JSON)) of
                 {{Reactor, Target}, Reactions2} ->
@@ -4485,19 +4531,32 @@ send_self_unavailable(UserJID, RoomJID, Data) ->
 %% to its sender's resources); a correction or reaction names its target
 %% by the id the XMPP side knows it by (in groupchat, a reaction names the
 %% stanza-id, XEP-0444 §4.3).
-xmpp_payload(#event{id = EventID, type = Type, sender = Sender, json = JSON}, Mode, Data) ->
+xmpp_payload(#event{id = EventID, type = Type, sender = Sender, json = JSON} = Event, Mode, Data) ->
     ID = case {Mode, mod_matrix_gw_xmpp:xmpp_id(JSON)} of
              {groupchat, X} when X /= <<>> -> X;
              _ -> EventID
          end,
+    %% the fork (content): in a direct chat a message names its sender
+    %% (XEP-0172) and carries its event id as XEP-0359's stanza-id, as a
+    %% room's does
+    ChatEls = case Mode of
+                  chat -> [#stanza_id{by = jid:make(mod_matrix_gw_opt:host(Data#data.host)),
+                                      id = EventID} |
+                           [mod_matrix_gw_content:nick_el(N) || N <- [sender_name(Event, Data)],
+                                                                N /= <<>>]];
+                  groupchat -> []
+              end,
     case mod_matrix_gw_xmpp:inbound_message(JSON) of
-        {text, Body} when Mode == chat ->
-            {ID, [#text{data = Body}], [mod_matrix_gw_xmpp:markable_el()]};
         {text, Body} ->
-            {ID, [#text{data = Body}], []};
+            %% the fork (content): a reply, mentions, a place
+            %% (mod_matrix_gw_content:inbound_els/3)
+            {Body2, Extra} = mod_matrix_gw_content:inbound_els(
+                               maps:get(<<"content">>, JSON, #{}), Body, content_ctx(Mode, Data)),
+            {ID, [#text{data = Body2}],
+             Extra ++ [mod_matrix_gw_xmpp:markable_el() || Mode == chat] ++ ChatEls};
         {edit, Target, Body} ->
             {ID, [#text{data = Body}], [mod_matrix_gw_xmpp:replace_el(xmpp_id_of(Target, Data))]};
-        {reaction, Target, _Key} ->
+        {R, Target, _} when R == reaction; R == vote ->
             RefID = case Mode of
                         chat -> xmpp_id_of(Target, Data);
                         groupchat -> Target
@@ -4508,7 +4567,26 @@ xmpp_payload(#event{id = EventID, type = Type, sender = Sender, json = JSON}, Mo
         %% a file: its body is filled when it is in the store
         %% (route_payload/2); an EncryptedFile goes to the device as it is
         {media, Content} ->
-            {ID, {media, Content}, [mod_matrix_gw_xmpp:markable_el() || Mode == chat]};
+            {ID, {media, Content}, [mod_matrix_gw_xmpp:markable_el() || Mode == chat] ++ ChatEls};
+        {sticker, Content} ->
+            {ID, {media, Content}, [mod_matrix_gw_xmpp:markable_el() || Mode == chat] ++
+                 mod_matrix_gw_content:sticker_els() ++ ChatEls};
+        {poll, Poll} ->
+            Options = mod_matrix_gw_content:poll_options(Poll, mod_matrix_gw_xmpp:xmpp_id(JSON) /= <<>>),
+            {Body, Els} = mod_matrix_gw_content:poll_els(Poll, Options, <<>>),
+            {ID, [#text{data = Body}], Els ++ [mod_matrix_gw_xmpp:markable_el() || Mode == chat] ++ ChatEls};
+        {poll_end, Target} ->
+            case poll_of(Target, Data) of
+                {Poll, Options} ->
+                    Votes = [{nick_of(S), maps:keys(Ks)}
+                             || {{S, T}, Ks} <- maps:to_list(Data#data.reactions), T == Target],
+                    {Body, Els} = mod_matrix_gw_content:poll_closed_els(
+                                    Poll, Options, Votes, xmpp_id_of(Target, Data)),
+                    {ID, [#text{data = Body}], Els ++ ChatEls};
+                undefined ->
+                    ?DEBUG("end of an unknown poll ~s in ~s", [Target, Data#data.room_id]),
+                    ignore
+            end;
         {encrypted_media, Content} ->
             {ID, [#text{data = mod_matrix_gw_media:file_name(Content)}],
              [mod_matrix_gw_media:event_el(Type, EventID, Data#data.room_id, Sender,
@@ -4518,6 +4596,134 @@ xmpp_payload(#event{id = EventID, type = Type, sender = Sender, json = JSON}, Mo
             ?DEBUG("~s ~s in ~s not carried to XMPP", [Type, EventID, Data#data.room_id]),
             ignore
     end.
+
+%% the fork (content): what mod_matrix_gw_content:inbound_els/3 asks of the
+%% room: the id and sender of a message replied to, its text, the JID of a
+%% user mentioned
+content_ctx(Mode, Data) ->
+    Find = fun(E) -> maps:find(E, Data#data.events) end,
+    #{reply_id => fun(E) ->
+                          case Mode of
+                              chat -> xmpp_id_of(E, Data);
+                              groupchat -> E
+                          end
+                  end,
+      reply_to => fun(E) ->
+                          case Find(E) of
+                              {ok, #event{sender = <<$@, Nick/binary>>}} when Mode == groupchat ->
+                                  jid:encode(jid:replace_resource(Data#data.room_jid, Nick));
+                              {ok, #event{sender = S}} ->
+                                  case user_id_to_jid(S, Data) of
+                                      #jid{} = J -> jid:encode(J);
+                                      error -> <<>>
+                                  end;
+                              error ->
+                                  <<>>
+                          end
+                  end,
+      target_body => fun(E) ->
+                             case Find(E) of
+                                 {ok, #event{json = J}} ->
+                                     case mod_matrix_gw_xmpp:inbound_message(J) of
+                                         {text, B} -> mod_matrix_gw_content:strip_matrix_reply(B);
+                                         _ -> undefined
+                                     end;
+                                 error ->
+                                     undefined
+                             end
+                     end,
+      jid_of => fun(M) ->
+                        case user_id_to_jid(M, Data) of
+                            #jid{} = J -> jid:encode(J);
+                            error -> error
+                        end
+                end}.
+
+%% the fork (content): the display name of an event's sender, from its
+%% m.room.member in the state the event was sent in, else the profile
+%% cache (mod_matrix_gw_profile)
+sender_name(#event{sender = Sender, state_map = StateMap}, Data) ->
+    FromState =
+        case is_map(StateMap) andalso maps:find({?ROOM_MEMBER, Sender}, StateMap) of
+            {ok, EID} ->
+                case maps:find(EID, Data#data.events) of
+                    {ok, #event{json = #{<<"content">> := #{<<"displayname">> := N}}}}
+                      when is_binary(N) -> N;
+                    _ -> <<>>
+                end;
+            _ ->
+                <<>>
+        end,
+    case FromState of
+        <<>> -> mod_matrix_gw_profile:cached_name(Data#data.host, Sender);
+        _ -> FromState
+    end.
+
+nick_of(<<$@, Nick/binary>>) -> Nick;
+nick_of(MXID) -> MXID.
+
+%% the fork (content): a poll start of the room, {Poll, Options}, or
+%% undefined
+poll_of(EventID, Data) ->
+    case maps:find(EventID, Data#data.events) of
+        {ok, #event{json = JSON}} ->
+            case mod_matrix_gw_xmpp:inbound_message(JSON) of
+                {poll, Poll} ->
+                    {Poll, mod_matrix_gw_content:poll_options(
+                             Poll, mod_matrix_gw_xmpp:xmpp_id(JSON) /= <<>>)};
+                _ ->
+                    undefined
+            end;
+        error ->
+            undefined
+    end.
+
+poll_options_of(EventID, Data) ->
+    case poll_of(EventID, Data) of
+        {_, Options} -> Options;
+        undefined -> []
+    end.
+
+%% the fork (content): the receipts asked of the events the other server
+%% took (its /send answer names no error for them), sent from the Matrix
+%% user to the resource that sent the message
+send_receipts(Events, RBody, #data{kind = #direct{remote_user = Remote}, content = C} = Data)
+  when is_binary(Remote) ->
+    case maps:get(receipts, C, #{}) of
+        Receipts when map_size(Receipts) == 0 ->
+            Data;
+        Receipts ->
+            Failed = mod_matrix_gw_content:failed_pdus(RBody),
+            {Sent, Receipts2} =
+                lists:foldl(
+                  fun(#event{id = EID, json = JSON}, {Acc, Rs}) ->
+                          X = mod_matrix_gw_xmpp:xmpp_id(JSON),
+                          case maps:take(X, Rs) of
+                              {{_, {From, Kinds}}, Rs2} ->
+                                  case lists:member(EID, Failed) of
+                                      true -> {Acc, Rs2};
+                                      false -> {[{X, From, Kinds} | Acc], Rs2}
+                                  end;
+                              error ->
+                                  {Acc, Rs}
+                          end
+                  end, {[], Receipts}, Events),
+            case user_id_to_jid(Remote, Data) of
+                #jid{} = SenderJID ->
+                    lists:foreach(
+                      fun({X, From, Kinds}) ->
+                              ejabberd_router:route(
+                                #message{id = p1_rand:get_string(), from = SenderJID, to = From,
+                                         type = chat,
+                                         sub_els = mod_matrix_gw_content:receipt_els(X, Kinds)})
+                      end, lists:reverse(Sent));
+                error ->
+                    ok
+            end,
+            Data#data{content = C#{receipts => Receipts2}}
+    end;
+send_receipts(_Events, _RBody, Data) ->
+    Data.
 
 %% the fork: a message of xmpp_payload/3, a file's once it is in the store
 route_payload(#message{body = {media, Content}} = Msg, Data) ->
@@ -4569,6 +4775,11 @@ xmpp_action({text, Text}, UserID, MsgID, Data) ->
 %% a link elsewhere is the text it was
 xmpp_action({media, URL, Meta, Text}, UserID, MsgID, Data) ->
     case mod_matrix_gw_media:outbound_contents(Data#data.host, URL, Meta, Text, MsgID) of
+        %% the fork (content): a XEP-0449 sticker
+        {ok, [Media | _]} when is_map_key(sticker, Meta) ->
+            add_json(<<"m.sticker">>,
+                     mod_matrix_gw_content:sticker_content(Media, maps:get(desc, Meta, <<>>)),
+                     UserID, Data);
         {ok, Contents} ->
             lists:foldl(fun(C, D) -> add_json(?ROOM_MESSAGE, C, UserID, D) end, Data, Contents);
         not_ours when Text /= <<>> ->
@@ -4576,6 +4787,34 @@ xmpp_action({media, URL, Meta, Text}, UserID, MsgID, Data) ->
         not_ours ->
             Data
     end;
+%% the fork (content): a text with a reply, mentions, a place, a poll or a
+%% poll's close (mod_matrix_gw_content)
+xmpp_action({text, Text, Rel}, UserID, MsgID, Data) ->
+    Host = Data#data.host,
+    Rel2 = mod_matrix_gw_content:resolve_rel(
+             Rel, #{event => fun(ID) -> event_id_of(ID, Data) end,
+                    sender => fun(E) ->
+                                      case maps:find(E, Data#data.events) of
+                                          {ok, #event{sender = S}} -> S;
+                                          error -> undefined
+                                      end
+                              end,
+                    mxid => fun(U) -> mod_matrix_gw_content:mention_mxid(U, Host) end}),
+    {Type, Content} = mod_matrix_gw_content:outbound(Text, Rel2, MsgID),
+    add_json(Type, Content, UserID, Data);
+%% the fork (content): the receipts the sender asked for, sent once the
+%% other server takes the event (send_receipts/3); a room reflects its
+%% messages itself (XEP-0045)
+xmpp_action({receipt_request, From, Kinds}, _UserID, MsgID, #data{kind = #direct{}} = Data)
+  when MsgID /= <<>> ->
+    C = Data#data.content,
+    Receipts = mod_matrix_gw_xmpp:trim_ids(
+                 (maps:get(receipts, C, #{}))#{MsgID => {erlang:unique_integer([monotonic, positive]),
+                                                         {From, Kinds}}},
+                 ?MAX_XMPP_IDS),
+    Data#data{content = C#{receipts => Receipts}};
+xmpp_action({receipt_request, _From, _Kinds}, _UserID, _MsgID, Data) ->
+    Data;
 xmpp_action({edit, ID, Text}, UserID, MsgID, Data) ->
     case event_id_of(ID, Data) of
         undefined ->
@@ -4591,14 +4830,20 @@ xmpp_action({reactions, ID, Keys}, UserID, _MsgID, Data) ->
             ?DEBUG("reactions to an unknown message ~s dropped", [ID]),
             Data;
         Target ->
-            Had = maps:get({UserID, Target}, Data#data.reactions, #{}),
-            Added = [K || K <- lists:usort(Keys), not maps:is_key(K, Had)],
-            Gone = [E || {K, E} <- maps:to_list(Had), not lists:member(K, Keys)],
+            %% the fork (content): on a poll, the answers' emojis are a
+            %% vote (an m.poll.response when they changed), the rest
+            %% reactions
+            Options = poll_options_of(Target, Data),
+            {Keys1, Data1} = poll_vote(Target, Keys, Options, UserID, Data),
+            Had = maps:without([E || {_, E, _} <- Options],
+                               maps:get({UserID, Target}, Data1#data.reactions, #{})),
+            Added = [K || K <- lists:usort(Keys1), not maps:is_key(K, Had)],
+            Gone = [E || {K, E} <- maps:to_list(Had), not lists:member(K, Keys1)],
             Data2 = lists:foldl(
                       fun(K, D) ->
                               add_json(?REACTION, mod_matrix_gw_xmpp:reaction_content(Target, K),
                                        UserID, D)
-                      end, Data, Added),
+                      end, Data1, Added),
             lists:foldl(
               fun(E, D) ->
                       {D2, _} = add_event(#{<<"type">> => ?ROOM_REDACTION,
@@ -4631,6 +4876,20 @@ xmpp_action({displayed, ID}, UserID, _MsgID, Data) ->
             queue_edu(mod_matrix_gw_xmpp:receipt_edu(Data#data.room_id, UserID, EventID,
                                                      erlang:system_time(millisecond)), Data),
             Data
+    end.
+
+poll_vote(_Target, Keys, [], _UserID, Data) ->
+    {Keys, Data};
+poll_vote(Target, Keys, Options, UserID, Data) ->
+    {Votes, Others} = mod_matrix_gw_content:vote_split(Keys, Options),
+    Had = maps:get({UserID, Target}, Data#data.reactions, #{}),
+    HadVotes = [Id || {Id, E, _} <- Options, maps:is_key(E, Had)],
+    case lists:sort(Votes) == lists:sort(HadVotes) of
+        true ->
+            {Others, Data};
+        false ->
+            {Others, add_json(<<"org.matrix.msc3381.poll.response">>,
+                              mod_matrix_gw_content:response_content(Target, Votes), UserID, Data)}
     end.
 
 add_json(Type, Content, UserID, Data) ->

@@ -114,19 +114,18 @@ process([<<"federation">>, <<"v1">>, <<"query">>, <<"profile">>],
                     case preprocess_federation_request(Request) of
                         {ok, _JSON, _Origin} ->
                             %% the fork: the user's vCard nickname (or full
-                            %% name) as displayname; no avatar in v1
+                            %% name) as displayname, its photo as
+                            %% avatar_url (an mxc of ours,
+                            %% mod_matrix_gw_profile)
                             Host = ejabberd_config:get_myname(),
                             case local_user(Host, UserID) of
                                 {ok, LUser} ->
-                                    Profile = case display_name(LUser, Host) of
-                                                  <<>> -> #{};
-                                                  Name -> #{<<"displayname">> => Name}
-                                              end,
+                                    Profile = mod_matrix_gw_profile:local_profile(LUser, Host, block),
                                     mod_matrix_gw_http:json(
                                       200, case Field of
                                                all -> Profile;
-                                               displayname -> Profile;
-                                               avatar_url -> #{}
+                                               displayname -> maps:with([<<"displayname">>], Profile);
+                                               avatar_url -> maps:with([<<"avatar_url">>], Profile)
                                            end);
                                 error ->
                                     mod_matrix_gw_http:error(404, <<"M_NOT_FOUND">>, <<"no such user">>)
@@ -581,17 +580,6 @@ local_user(Host, UserID) ->
         _ -> error
     end.
 
-%% The fork: what a user is called, from the vCard: NICKNAME, else FN.
-display_name(LUser, Host) ->
-    case catch mod_vcard:get_vcard(LUser, Host) of
-        [#xmlel{} = VCard | _] ->
-            case fxml:get_path_s(VCard, [{elem, <<"NICKNAME">>}, cdata]) of
-                <<>> -> fxml:get_path_s(VCard, [{elem, <<"FN">>}, cdata]);
-                Nick -> Nick
-            end;
-        _ -> <<>>
-    end.
-
 preprocess_federation_request(Request) ->
     preprocess_federation_request(Request, true).
 
@@ -701,6 +689,8 @@ init([Host]) ->
     mod_matrix_gw_store:create_db(),
     %% the fork: our files' mxc ids and the remote files fetched
     mod_matrix_gw_media:create_db(),
+    %% the fork: our users' avatars as mxc ids, Matrix users' profiles
+    mod_matrix_gw_profile:create_db(),
     self() ! restore_rooms,
     %% the fork: a server shutting down closes every session, which would
     %% make every local user leave every Matrix room; it is no leave.
@@ -1177,6 +1167,18 @@ route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
     mod_matrix_gw_media:route_iq(IQ);
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
     ejabberd_router:process_iq(IQ);
+%% the fork: a Matrix user's vCard and presence (mod_matrix_gw_profile)
+route(#iq{type = get, to = #jid{luser = <<C, _/binary>>},
+          sub_els = [#xmlel{name = <<"vCard">>}]} = IQ)
+  when C /= $!, C /= $# ->
+    mod_matrix_gw_profile:route_iq(IQ);
+route(#iq{type = get, to = #jid{luser = <<C, _/binary>>},
+          sub_els = [#vcard_temp{}]} = IQ)
+  when C /= $!, C /= $# ->
+    mod_matrix_gw_profile:route_iq(IQ);
+route(#presence{to = #jid{luser = <<C, _/binary>>}} = Pkt)
+  when C /= $!, C /= $# ->
+    mod_matrix_gw_profile:route_presence(Pkt);
 route(Pkt) ->
     mod_matrix_gw_room:route(Pkt).
 

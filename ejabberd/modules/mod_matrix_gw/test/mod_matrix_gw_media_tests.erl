@@ -88,7 +88,7 @@ share_test_() ->
               [cdata(<<"media-type">>, <<"image/jpeg">>), cdata(<<"name">>, <<"cat.jpg">>),
                cdata(<<"size">>, <<"1234">>), cdata(<<"width">>, <<"640">>),
                cdata(<<"height">>, <<"480">>), cdata(<<"length">>, <<"x">>),
-               cdata(<<"desc">>, <<"ignored">>)]),
+               cdata(<<"desc">>, <<"a cat">>)]),
     Sources = #xmlel{name = <<"sources">>,
                      children = [el(<<"url-data">>, <<"http://jabber.org/protocol/url-data">>,
                                     [{<<"target">>, <<"https://s/upload/k/cat.jpg">>}], [])]},
@@ -97,8 +97,13 @@ share_test_() ->
      ?_assertEqual({URL, #{}}, S([#oob_x{url = URL}])),
      ?_assertEqual({<<"https://s/upload/k/cat.jpg">>,
                     #{mime => <<"image/jpeg">>, name => <<"cat.jpg">>, size => 1234,
-                      width => 640, height => 480}},
+                      width => 640, height => 480, desc => <<"a cat">>}},
                    S([OOB, SFS])),
+     %% libtacky's <dimensions/> (the content lane: a sticker's size)
+     ?_assertMatch({_, #{width := 512, height := 256}},
+                   S([el(<<"file-sharing">>, <<"urn:xmpp:sfs:0">>, [],
+                         [el(<<"file">>, <<"urn:xmpp:file:metadata:0">>, [],
+                             [cdata(<<"dimensions">>, <<"512x256">>)]), Sources])])),
      %% a share with no source is no share; the OOB beside it is
      ?_assertEqual({URL, #{}}, S([el(<<"file-sharing">>, <<"urn:xmpp:sfs:0">>, [], [File]), OOB])),
      ?_assertEqual({<<"https://s/upload/k/cat.jpg">>, #{}},
