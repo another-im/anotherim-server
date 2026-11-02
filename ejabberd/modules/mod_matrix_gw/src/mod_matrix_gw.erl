@@ -701,6 +701,8 @@ init([Host]) ->
     mod_matrix_gw_store:create_db(),
     %% the fork: our files' mxc ids and the remote files fetched
     mod_matrix_gw_media:create_db(),
+    %% the fork: the events local users sent, by XMPP id (<event-id/>)
+    mod_matrix_gw_event:create_db(),
     self() ! restore_rooms,
     %% the fork: a server shutting down closes every session, which would
     %% make every local user leave every Matrix room; it is no leave.
@@ -1175,6 +1177,10 @@ is_stopping() ->
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = <<"media-", _/binary>>}]} = IQ) ->
     mod_matrix_gw_media:route_iq(IQ);
+%% the fork: <event-id/> (mod_matrix_gw_event)
+route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+          sub_els = [#xmlel{name = <<"event-id">>}]} = IQ) ->
+    mod_matrix_gw_event:route_iq(IQ);
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
     ejabberd_router:process_iq(IQ);
 route(Pkt) ->
@@ -1247,7 +1253,9 @@ mod_opt_type(upload_url) ->
 mod_opt_type(media_max_bytes) ->
     econf:pos_int();
 mod_opt_type(media_max_entries) ->
-    econf:pos_int().
+    econf:pos_int();
+mod_opt_type(matrix_encrypt_dms) ->
+    econf:bool().
 
 -spec mod_options(binary()) -> [{key, {binary(), binary()}} |
                                 {atom(), any()}].
@@ -1263,7 +1271,8 @@ mod_options(Host) ->
      {tls_cacertfile, undefined},
      {upload_url, undefined},
      {media_max_bytes, 104857600},
-     {media_max_entries, 100000}].
+     {media_max_entries, 100000},
+     {matrix_encrypt_dms, true}].
 
 mod_doc() ->
     #{desc =>
@@ -1356,7 +1365,16 @@ mod_doc() ->
               desc =>
                   ?T("How many of the local users' files have an mxc:// "
                      "id; past it the oldest are forgotten. The default is "
-                     "100000.")}}
+                     "100000.")}},
+	   {matrix_encrypt_dms,
+            #{value => "true | false",
+              desc =>
+                  ?T("Whether a direct chat that a device's encrypted "
+                     "event (urn:tacky:matrix-e2e:0, m.room.encrypted) "
+                     "creates is encrypted (m.room.encryption among its "
+                     "first events). A chat a plain message or another "
+                     "event creates never is; one made by the device's "
+                     "<encryption/> always is. The default is 'true'.")}}
           ]
      }.
 
