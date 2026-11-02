@@ -56,6 +56,8 @@ if want audit2; then
     check "audit2 L1 out of tries, the EDUs are held, not dropped" logged 'EDUs held' 'synapse.test'
     sleep 5
     compose start synapse >/dev/null 2>&1
+    # its client API up again before bob's device syncs
+    for _ in $(seq 60); do mxt bob whoami >/dev/null 2>&1 && break; sleep 2; done
     run a1b mxt bob "expect-todevice:^todevice m.dummy from=@ann:another.test content=.*held-key:150"
     check "audit2 L1 bob's device gets it once his server is back" \
         has "$tmp/a1b" "^todevice m.dummy from=@ann:another.test content=.*held-key"

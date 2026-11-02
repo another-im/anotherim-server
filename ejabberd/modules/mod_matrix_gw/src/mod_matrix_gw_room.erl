@@ -4864,7 +4864,8 @@ backfill_history(MatrixServer, From, Pages, Seen, Data) ->
 %% the forward extremities, as a fresh join's.
 restored_backfill(#data{content = #{backfill := restored} = C} = Data) ->
     Data1 = Data#data{content = maps:remove(backfill, C)},
-    case get_remote_servers(Data1) of
+    Own = mod_matrix_gw_opt:matrix_domain(Data#data.host),
+    case get_remote_servers(Data1) -- [Own] of
         [Server | _] ->
             try backfill_history(Server, sets:to_list(Data1#data.latest_events),
                                  ?BACKFILL_PAGES, #{}, Data1)
