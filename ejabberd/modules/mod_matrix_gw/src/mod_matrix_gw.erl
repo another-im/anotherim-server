@@ -1150,14 +1150,25 @@ send_request(Host, Method, MatrixServer, Dest, Path, Query, JSON,
                 {URL, Headers, "application/json;charset=UTF-8", Content}
         end,
     ?DEBUG("httpc request ~p", [{Method, Request, HTTPOptions, Options}]),
+    %% the fork (AUDIT2 S4): the answer read up to a bound per endpoint
+    %% (mod_matrix_gw_http:max_body/1, or the caller's {max_body, N})
+    Max = proplists:get_value(max_body, Options, mod_matrix_gw_http:max_body(Path)),
     HTTPRes =
-        httpc:request(Method,
+        mod_matrix_gw_http:request(Method,
                       Request,
                       mod_matrix_gw_http:http_options(
                         HTTPOptions, Dest, mod_matrix_gw_s2s:cacerts(Host)),
-                      Options),
+                      proplists:delete(max_body, Options), Max),
     ?DEBUG("httpc request res ~p", [HTTPRes]),
     case HTTPRes of
+        {error, too_large} ->
+            case mod_matrix_gw_s2s:rate({too_large_logged, MatrixServer}, 1, 60000, 1) of
+                true ->
+                    ?WARNING_MSG("Matrix request ~s ~s to ~s: the answer is over ~B bytes, dropped",
+                                 [SMethod, URI1, MatrixServer, Max]);
+                false ->
+                    ok
+            end;
         {error, Reason} ->
             %% the fork: an operator sees why a server cannot be reached
             ?INFO_MSG("Matrix request ~s ~s to ~s failed: ~p",
