@@ -448,6 +448,41 @@ It has been tried with RustFS and Garage. The bucket needs:
 - **A lifecycle rule,** if files should expire; not with sticker packs
   in the catalogue, whose files are uploads too.
 
+### Matrix files
+
+The Matrix gateway (`mod_matrix_gw`, the fork in
+`ejabberd/modules/mod_matrix_gw`; its media are `mod_matrix_gw_media`)
+carries files both ways through this store and keeps no bytes itself:
+
+- **From Matrix.** A file in a Matrix chat is fetched once over the
+  federation (the signed `/_matrix/federation/v1/media/download`, the
+  older unauthenticated `/_matrix/media/v3/download` for servers that lack
+  it), put here through a slot the gateway asks for as its own JID
+  `matrix.<domain>` (the ACL `matrix_gateway` in the access rule `upload`),
+  and the XMPP side gets that link (XEP-0066 and XEP-0447). In an encrypted
+  chat the device asks the gateway for the copy and gets the ciphertext's
+  link; the key never leaves the device.
+- **To Matrix.** A share of a file here gets an `mxc://<domain>/<id>`, and
+  other servers fetching it are sent to the file's URL here (a `Location`
+  in the federation's answer, a 307 on the old endpoint when it allows
+  one, else the bytes read from the store). A link anywhere else is sent
+  as text.
+
+What the gateway keeps, in mnesia: for each file of ours, the id it named
+it by, its URL, name, type, size and when (`matrix_media`, at most
+`media_max_entries`, the oldest forgotten first); for each file it fetched,
+the remote server and id, the URL of the copy here, name, type, size and
+when (`matrix_media_remote`), so a file is fetched once however many ask.
+The copies are ordinary uploads to the store: its lifecycle rule applies.
+
+| `mod_matrix_gw` option | default | |
+|---|---|---|
+| `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the store's base URL: only a file under it crosses to Matrix |
+| `media_max_bytes` | `104857600` | the largest file fetched from Matrix or served from the store, as the store's own limit |
+| `media_max_entries` | `100000` | how many of the users' files have an `mxc://` id |
+
+None of them needs a line in ejabberd.yml here.
+
 ## Tests
 
 ```sh
