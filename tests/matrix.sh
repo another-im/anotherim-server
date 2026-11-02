@@ -16,7 +16,7 @@
 #   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
 #                         bump its tag here when that file changes)
 #   SYNAPSE_IMAGE         the Synapse under test
-#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `device`)
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
 #   TACKY_SRC             the libtacky checkout, built, whose device the device block
@@ -53,7 +53,13 @@
 # and tests/matrix/e2erooms.sh (MATRIX_ONLY=e2e: the end-to-end room events,
 # an encrypted direct chat and room with a matrix-nio E2E user, <sent/>,
 # <room-info/>, <encryption/>, <redact/>, <event-id/>, <not-encrypted/>)
-# and tests/matrix/device.sh (MATRIX_ONLY=device: ann's real libtacky device,
+# and tests/matrix/rooms.sh (MATRIX_ONLY=rooms: Matrix rooms as complete MUC
+# rooms both ways: members, roles, admin requests, subject and name, invites,
+# moderation, a room made from XMPP and its alias, typing, history)
+# and tests/matrix/content.sh (block 9, MATRIX_ONLY=content too: profiles
+# with avatars, a Matrix user's vCard and presence, replies, mentions,
+# places, polls, stickers, receipts, msgtypes)
+# and tests/matrix/device.sh (MATRIX_ONLY=device: dora's real libtacky device,
 # tests/matrix/device.tcl, against nio's end-to-end encryption, the
 # scenarios of matrix-e2ee-design.md §7.3 and more)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
@@ -159,6 +165,8 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/e2ekeys.sh"
 . "$here/matrix/todevice.sh"
 . "$here/matrix/e2erooms.sh"
+. "$here/matrix/rooms.sh"
+. "$here/matrix/content.sh"
 . "$here/matrix/device.sh"
 
 if [ "$fail" != 0 ]; then
