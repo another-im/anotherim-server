@@ -539,10 +539,17 @@ PDUs (the key before the event it opens), typing and receipts after.
   verified, `/event` scans every room, `get_missing_events` stops at 20.
 - The rig has no second homeserver (continuwuity) and no second XMPP
   domain (A2 and A8 are proven in eunit only).
-- Left from the second audit (2026-11-02, AUDIT2-L): L9, `/send` answers
-  success for a PDU the room refused to store (`process_pdu/3`'s, the
-  security lane's function); L7's other half is the direct invite's row
-  written only after the join succeeds (AUDIT2-S S14). A reaction from
+- Left from the second audit (2026-11-02, AUDIT2-S/L): S7's windows are
+  fixed ones (a burst at a window's edge gets twice the rate; global caps
+  beside them, no sliding windows or token buckets); S4's residual, a
+  non-2xx answer with neither a length nor chunks is read whole by httpc
+  until the request's timeout; S4 and S12 have no rig check (a hostile
+  HTTPS federation server, a non-member's typing: Synapse sends neither;
+  both proven in eunit); S3, `/state` outliers keep the spec's own
+  auth-events check only (they never become extremities or reach XMPP);
+  L9, `/send` answers success for a PDU the room refused to store; L7,
+  only the half a failed join's own row covers (the write-after-join is
+  S14); L5, a direct chat turned into a room is untested on the device. A reaction from
   before a restart is not taken back by an XMPP reaction set without it
   (the reactions the room keeps are its memory's). A room's history after
   a restart is fetched again at the first join (L12), text only as always.
@@ -562,8 +569,10 @@ PDUs (the key before the event it opens), typing and receipts after.
   `<not-mine/>` item stays queued until its device is forgotten; B22, a
   call invite's lifetime is not judged on the device (the gateway's delay
   marks old ones); B23, a `<sent/>` lost to a disconnect is not resent
-  (the device asks `<event-id/>`); B18's device half (a redaction's
-  applies-check on the device would need a wire marker).
+  (the device asks `<event-id/>`). B18's device half is done since the
+  second audit: `<room-info/>` carries `redact` and each `<member power/>`,
+  and libtacky applies a redaction only from the row's sender or a member
+  with the power.
 
 ## Matrix calls
 
