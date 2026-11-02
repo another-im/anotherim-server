@@ -57,6 +57,7 @@
 -define(TXN_TTL, 300000).
 -define(WARN_EVERY, 3600000).
 -define(PURGE_EVERY, 60000).
+-define(MAX_REFUSALS, 3).
 
 -type us() :: {binary(), binary()}.
 -type item() :: {to_device, binary(), binary(), binary(), binary() | map()} |
@@ -619,6 +620,24 @@ log_failure({User, Server}, Dev, Seq, #iq{} = Err) ->
         false ->
             ?INFO_MSG("Matrix gateway: ~ts@~ts's device ~ts refused item ~B: ~ts",
                       [User, Server, Dev, Seq, format_error(xmpp:get_error(Err))])
+    end,
+    refused({User, Server}, Dev, Seq).
+
+%% AUDIT-B B24: an item refused ?MAX_REFUSALS times (an error answer, not
+%% a timeout) is dropped, so it wedges the device's queue no longer.
+refused({_, Server} = US, Dev, Seq) ->
+    K = {refused, US, Dev, Seq},
+    N = try ets:update_counter(mem(Server), K, {2, 1}, {K, 0})
+        catch _:_ -> 0
+        end,
+    case N >= ?MAX_REFUSALS of
+        true ->
+            mnesia:dirty_delete(matrix_todevice, {US, Dev, Seq}),
+            catch ets:delete(mem(Server), K),
+            ?WARNING_MSG("Matrix gateway: ~ts@~ts's device ~ts refused item ~B ~B times: dropped",
+                         [element(1, US), Server, Dev, Seq, N]);
+        false ->
+            ok
     end.
 
 format_error(#stanza_error{reason = R}) when is_atom(R) -> atom_to_binary(R);
