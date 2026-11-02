@@ -1,7 +1,7 @@
-From 1f78d07e8e3609a2ba6f4ffdcd791aa0220f9fc1 Mon Sep 17 00:00:00 2001
+From 6fc18ca9b426f6dde31fa51ff625d02432d02bd6 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 2 Nov 2026 12:08:00 +0200
-Subject: [PATCH 8/8] mod_matrix_gw: End-to-end encryption through the gateway
+Subject: [PATCH 8/9] mod_matrix_gw: End-to-end encryption through the gateway
 
 The gateway reads no ciphertext and holds no private key: an XMPP
 account is one Matrix user, each of its client installations one Matrix

@@ -1,7 +1,7 @@
-From 602dda832f021d489319b92a11e7b393d74f62a4 Mon Sep 17 00:00:00 2001
+From 025fc851b5a0ea10d7e506eeee07cc8522cd3ed3 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 2 Nov 2026 12:05:00 +0200
-Subject: [PATCH 5/8] mod_matrix_gw: Carry files, images, audio and video both
+Subject: [PATCH 5/9] mod_matrix_gw: Carry files, images, audio and video both
  ways
 
 A file crossed as nothing (from Matrix) or as a bare link (from XMPP).

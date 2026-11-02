@@ -70,9 +70,12 @@ modules:
 | `tls_cacertfile` | (the system's store) | the fork's: a PEM file of the CAs other servers' certificates are verified against (a test CA) |
 | `todevice_max` | `unlimited` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour |
 | `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the fork's: the store's base URL; only a file under it crosses to Matrix, and the files fetched from Matrix are put there through XEP-0363 slots the gateway asks `upload.<domain>` for (the ACL `matrix_gateway` in the access rule `upload`) |
-| `media_max_bytes` | `104857600` | the fork's: the largest file fetched from Matrix or served from the store |
-| `media_max_entries` | `100000` | the fork's: how many of the users' files have an `mxc://` id; past it the oldest are forgotten |
+| `media_max_bytes` | `104857600` | the fork's: the largest file fetched from Matrix or served from the store; also how many fetches run at once (256 MiB / it, at most 4, at least 1) |
+| `media_max_entries` | `100000` | the fork's: how many of the users' files have an `mxc://` id, and how many fetched remote files are remembered; past it the oldest are forgotten |
 | `matrix_encrypt_dms` | `true` | the fork's: a direct chat a device's first `m.room.encrypted` `<event/>` makes is encrypted (`m.room.encryption` among its first events); one a plain message or another event makes never is, one `<encryption/>` makes always is |
+
+The audit's limits (rates per origin, fetch deadlines, sizes; "Against a
+hostile server or user" below) are constants, not options.
 
 The server name is the domain and federation listens on `<domain>:8448`,
 so no delegation is needed. A deployment whose apex cannot listen on 8448
@@ -309,7 +312,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as eight patches for ProcessOne's
+`upstream/` has the fork's changes as nine patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -332,17 +335,19 @@ against 26.09-1:
    carries (`mod_matrix_gw_content`, `mod_matrix_gw_profile`);
 8. end-to-end encryption through the gateway (`mod_matrix_gw_e2e`,
    `mod_matrix_gw_todevice`, `mod_matrix_gw_event`; `todevice_max`,
-   `matrix_encrypt_dms`).
+   `matrix_encrypt_dms`);
+9. the audit's hardening against a hostile server or user (below,
+   "Against a hostile server or user").
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
 and ejabberd's licence header on the new files; the eunit suites and the
-rig are this repository's and not part of it. 6 and 8 speak
+rig are this repository's and not part of it. 6, 8 and 9 speak
 `urn:tacky:matrix-e2e:0`, the another.im client's wire (libtacky's
 `docs/protocol/matrix-e2e-0.md`), which ProcessOne may not want; 1-5 and 7
-stand without it. Patches 5-8 were made from the fork's history (media on
+stand without it. Patches 5-9 were made from the fork's history (media on
 the federation fork, calls, rooms and content on that, the end-to-end
-work last) and the final code, merged onto 1-4 three ways; where 1-4's
+work, then the audit's fixes) and the final code, merged onto 1-4 three ways; where 1-4's
 hand-written comments met a later change, the later text was kept. The
 user offers it upstream; nothing here submits it. A later change to the
 fork is not in the series until it is made again.
@@ -389,7 +394,7 @@ same `message_id` again within five minutes is dropped. The devices and
 their resources are `mod_matrix_gw_e2e`'s (`devices_of/2`), the one-time-key
 count of `<resume/>` too (`otk_count/3`).
 
-## Against a hostile server (AUDIT-A, fix/matrix-audit-1)
+## Against a hostile server or user (the audit, 2026-11-02)
 
 - Requests: an origin that is no server name is refused unchecked; an
   unknown origin gets a connection (`mod_matrix_gw_s2s`, its key fetch)
@@ -411,8 +416,27 @@ count of `<resume/>` too (`otk_count/3`).
 - No account enumeration: `/user/devices` and `/user/keys/claim` answer for
   a user of our domain who is not here as for one without devices.
 - `<keys-query/>`: device names go only to their own user.
+- Remote files (`mod_matrix_gw_media`, `mod_matrix_gw_http:safe_url/1,2`):
+  a URL a remote server names (a media `Location`, a redirect, an avatar)
+  is fetched only over https from a name whose every address is public
+  (RFC 6890; v4-mapped, NAT64 and 6to4 forms of private addresses too),
+  connected to by the address checked (no rebinding), or from the store
+  (`upload_url`); anything else is refused (`not-allowed`, a warning with
+  scheme and host only). At most 4 fetches at once (fewer for a large
+  `media_max_bytes`), each with a 300 s deadline; `matrix_media_remote` is
+  bounded by `media_max_entries`.
+- Rooms: a direct chat only for local users (a remote XMPP user cannot open
+  or take over one); member lists, the owner form and the room vCard only
+  for members (admin lists for moderators); no event over the spec's 64 KiB
+  (`<too-large/>`); a redaction of an event the gateway does not know is
+  forwarded as its `<event/>` without a XEP-0424 retraction; the room
+  avatar read back at most 1 MiB over verified TLS.
+- Queues: an item a device refuses three times is dropped with a warning.
+- mod_apush: an `m.call.invite` rings only when it comes from the Matrix
+  gateway's host and not in a groupchat.
 - The limits are `mod_matrix_gw_s2s:rate/4` (fixed windows in an ets table
-  of the module's process), not options.
+  of the module's process) and constants of the media module, not
+  options.
 
 ## Not done here
 
@@ -432,7 +456,25 @@ count of `<resume/>` too (`otk_count/3`).
 - Upstream's remaining TODOs: `send_join` answers of a multi-user room are
   not signature-checked, `join_authorised_via_users_server` is not
   verified, `/event` scans every room, `get_missing_events` stops at 20.
-- The rig has no second homeserver (continuwuity).
+- The rig has no second homeserver (continuwuity) and no second XMPP
+  domain (A2 and A8 are proven in eunit only).
+- Left from the audit (2026-11-02, AUDIT-A/B, Low or needing a design):
+  A20, an `m.call.invite` inside an encrypted direct chat is
+  `m.room.encrypted` to the gateway and pushes as a message, not a call
+  (needs a hint from the gateway or the device); A8, a room's disco#info
+  still gives its occupant count to anyone (public-room behaviour of
+  XEP-0045); A7, a remote file is held in memory while it crosses (bounded
+  by the fetch slots, not streamed into the PUT); A17, local queries may
+  contact any server (connections idle-stop after an hour, no allow-list);
+  A21, one Matrix vhost per node (`ejabberd_config:get_myname/0` throughout);
+  A22, a retired device id bound again starts over (M1's ruling; the device
+  blocks a changed Ed25519 key); A23, after a cross-signing upload the
+  remote side resyncs once (no persisted last stream sent); A15, a
+  `<not-mine/>` item stays queued until its device is forgotten; B22, a
+  call invite's lifetime is not judged on the device (the gateway's delay
+  marks old ones); B23, a `<sent/>` lost to a disconnect is not resent
+  (the device asks `<event-id/>`); B18's device half (a redaction's
+  applies-check on the device would need a wire marker).
 
 ## Matrix calls
 
