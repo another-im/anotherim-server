@@ -53,6 +53,7 @@
 #   edit:CHAT:ROW:BODY    correct our own row
 #   react:CHAT:ROW:EMOJI  toggle a reaction
 #   state:CHAT            `state encrypted=0|1 room=ID direct=0|1 own_verified=0|1 members=N`
+#   encrypted:CHAT:SECONDS  wait until the device knows the chat encrypted
 #   members:CHAT          `member MXID MEMBERSHIP` per member
 #   devices:MXID          `device MXID ID trust=T xsigned=0|1 ed25519=K`
 #   trust:MXID:DEVICE:verified|unverified|blocked
@@ -552,6 +553,13 @@ proc runStep {step} {
                 [dict get $s encrypted] [dict get $s room_id] [dict get $s direct] [dict get $s own_verified] \
                 [llength [dict get $s members]] [dict get $s algorithm]]
             return 1
+        }
+        encrypted {
+            lassign [split $rest :] chat secs
+            set chat [chatOf $chat]
+            set ok [until $secs {![catch {tacky matrix state -acc $::Acc -jid $chat} st] && [dict get $st encrypted]}]
+            out "encrypted $ok"
+            return $ok
         }
         members {
             set chat [chatOf $rest]

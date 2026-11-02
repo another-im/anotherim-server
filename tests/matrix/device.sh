@@ -284,7 +284,7 @@ if want device; then
     run n14 mxd nina room:e2eroom "invite:e2eroom:$ANNM" "invite:e2eroom:$OTTOM"
     room14=$(val "$tmp/n14" 's/^room //p')
     run o14 mxd otto accept:60 history:invited
-    run d14 dev dora1 invites:90 sleep:5 "state:room" "members:room"
+    run d14 dev dora1 invites:90 encrypted:room:60 "state:room" "members:room"
     ck 14 "nina's invite to her encrypted room reaches dora's device (a MUC invite) and it joins" has "$tmp/d14" '^invited '
     ck 14 "the device sees the room encrypted, with its members" has "$tmp/d14" '^state encrypted=1 .*direct=0'
     run d14b dev dora1 "send:room:hello-room-e2e"
