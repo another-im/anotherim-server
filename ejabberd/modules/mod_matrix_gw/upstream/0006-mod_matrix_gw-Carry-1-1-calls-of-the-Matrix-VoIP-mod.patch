@@ -1,7 +1,8 @@
-From 8e72ad990b8836dce9f108a2f73ac3150e52a6a8 Mon Sep 17 00:00:00 2001
+From 923274952a47cbb87cf2cea8049557eec2122ba6 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 2 Nov 2026 12:06:00 +0200
-Subject: [PATCH 6/9] mod_matrix_gw: Carry 1:1 calls of the Matrix VoIP module
+Subject: [PATCH 06/10] mod_matrix_gw: Carry 1:1 calls of the Matrix VoIP
+ module
 
 Calls between a Matrix user and a user of the server use the VoIP
 module's room events (m.call.invite, answer, candidates, select_answer,

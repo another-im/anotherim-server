@@ -321,7 +321,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as nine patches for ProcessOne's
+`upstream/` has the fork's changes as ten patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -346,17 +346,21 @@ against 26.09-1:
    `mod_matrix_gw_todevice`, `mod_matrix_gw_event`; `todevice_max`,
    `matrix_encrypt_dms`);
 9. the audit's hardening against a hostile server or user (below,
-   "Against a hostile server or user").
+   "Against a hostile server or user");
+10. the second audit's: the connection gate, PDUs checked and authorised
+   against the state before them, bounded answers, held to-device EDUs,
+   xmpp ids on disc, every stanza answered, `<room-info/>`'s redact level
+   and powers (`leave_timeout` 600, `todevice_max` 10,000).
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
 and ejabberd's licence header on the new files; the eunit suites and the
-rig are this repository's and not part of it. 6, 8 and 9 speak
+rig are this repository's and not part of it. 6, 8, 9 and 10 speak
 `urn:tacky:matrix-e2e:0`, the another.im client's wire (libtacky's
 `docs/protocol/matrix-e2e-0.md`), which ProcessOne may not want; 1-5 and 7
-stand without it. Patches 5-9 were made from the fork's history (media on
+stand without it. Patches 5-10 were made from the fork's history (media on
 the federation fork, calls, rooms and content on that, the end-to-end
-work, then the audit's fixes) and the final code, merged onto 1-4 three ways; where 1-4's
+work, then each audit's fixes) and the final code, merged onto 1-4 three ways; where 1-4's
 hand-written comments met a later change, the later text was kept. The
 user offers it upstream; nothing here submits it. A later change to the
 fork is not in the series until it is made again.

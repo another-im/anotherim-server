@@ -1,7 +1,7 @@
-From d2a0496b62656ca561c2afba62bc566bf31deca5 Mon Sep 17 00:00:00 2001
+From 812a714edc3c5ac7aae1b1046bbc30e98b9a2a70 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 2 Nov 2026 12:09:00 +0200
-Subject: [PATCH 9/9] mod_matrix_gw: Hold against a hostile server or user
+Subject: [PATCH 09/10] mod_matrix_gw: Hold against a hostile server or user
 
 An audit of the gateway (2026-11-02) read it as a hostile homeserver,
 a hostile remote XMPP user and a misbehaving local client would. Fixed:
@@ -52,7 +52,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
  8 files changed, 1026 insertions(+), 175 deletions(-)
 
 diff --git a/src/mod_matrix_gw.erl b/src/mod_matrix_gw.erl
-index 27da3c1d2..f253030cc 100644
+index 27da3c1d2..6995a5ccb 100644
 --- a/src/mod_matrix_gw.erl
 +++ b/src/mod_matrix_gw.erl
 @@ -59,6 +59,10 @@
@@ -216,7 +216,7 @@ index 27da3c1d2..f253030cc 100644
  
 -%% ok: taken; pass: the rooms'
 +%% ok: taken; pass: the rooms'. The end-to-end kinds within
-+%% ?E2E_EDUS_PER_SECOND a second from one origin (AUDIT-A A12), the rest
++%% ?E2E_EDUS_PER_SECOND a second from one origin, the rest
 +%% dropped with a line in the log once a minute.
  dispatch_edu(Host, Origin, #{<<"edu_type">> := Type} = EDU)
    when Type == <<"m.device_list_update">>; Type == <<"m.signing_key_update">> ->
@@ -253,7 +253,7 @@ index 27da3c1d2..f253030cc 100644
 +            false
 +    end.
 diff --git a/src/mod_matrix_gw_e2e.erl b/src/mod_matrix_gw_e2e.erl
-index 9f7f00ef2..7b41570c0 100644
+index 9f7f00ef2..f1e48cf02 100644
 --- a/src/mod_matrix_gw_e2e.erl
 +++ b/src/mod_matrix_gw_e2e.erl
 @@ -58,7 +58,7 @@
@@ -392,8 +392,8 @@ index 9f7f00ef2..7b41570c0 100644
 -%% Users' keys for <keys-query/>: [{MXID, Stream, Fresh, Obj}].
 -query_users(Host, Users) ->
 +%% Users' keys for <keys-query/> by Asker (a local part): [{MXID, Stream,
-+%% Fresh, Obj}]. The device names for the asker's own devices only (AUDIT-A
-+%% A9: not another user's).
++%% Fresh, Obj}]. The device names for the asker's own devices only
++%% (not another user's).
 +query_users(Host, Asker, Users) ->
      Domain = mod_matrix_gw_opt:matrix_domain(Host),
      {Local, Remote} = lists:partition(fun(U) -> server_of(U) == Domain end, Users),
@@ -431,7 +431,7 @@ index 9f7f00ef2..7b41570c0 100644
 +%% Origin's claims within ?CLAIMS_PER_MINUTE keys of
 +%% our devices a minute (undefined: not counted), M_LIMIT_EXCEEDED past it
 +%% and nothing claimed; a user of our domain who is not here answered as
-+%% one without keys (AUDIT-A A24).
++%% one without keys.
 +-spec keys_claim(binary(), binary() | undefined, term()) -> {integer(), map()}.
 +keys_claim(Host, Origin, #{<<"one_time_keys">> := #{} = Asked}) ->
 +    Domain = mod_matrix_gw_opt:matrix_domain(Host),
@@ -475,7 +475,7 @@ index 9f7f00ef2..7b41570c0 100644
  %%--------------------------------------------------------------------
  %% Helpers
 diff --git a/src/mod_matrix_gw_event.erl b/src/mod_matrix_gw_event.erl
-index 8fa2a5cc2..7e24026a2 100644
+index 8fa2a5cc2..a0fe9cbbe 100644
 --- a/src/mod_matrix_gw_event.erl
 +++ b/src/mod_matrix_gw_event.erl
 @@ -65,7 +65,7 @@
@@ -492,7 +492,7 @@ index 8fa2a5cc2..7e24026a2 100644
                                         attrs = [{<<"xmlns">>, ?NS_E2E}]}]}.
  
 +%% The error an event (or a message) too large for a PDU comes back as
-+%% (AUDIT-A A11): not-acceptable with the namespace's <too-large/>, as a
++%% : not-acceptable with the namespace's <too-large/>, as a
 +%% <to-device/> over 64 KiB.
 +-spec too_large(binary()) -> stanza_error().
 +too_large(Lang) ->
@@ -504,7 +504,7 @@ index 8fa2a5cc2..7e24026a2 100644
  %% chat it was sent to.
  -spec not_encrypted_message(jid(), jid(), binary(), binary()) -> message().
 diff --git a/src/mod_matrix_gw_http.erl b/src/mod_matrix_gw_http.erl
-index 3fef9674b..f294a7a16 100644
+index 3fef9674b..980de2b44 100644
 --- a/src/mod_matrix_gw_http.erl
 +++ b/src/mod_matrix_gw_http.erl
 @@ -17,6 +17,14 @@
@@ -517,7 +517,7 @@ index 3fef9674b..f294a7a16 100644
 +%%%                   (no loopback, private, link-local, CGNAT, ULA,
 +%%%                   multicast, reserved), with the address to connect to
 +%%%                   so that a second resolution cannot point elsewhere
-+%%%                   (AUDIT-A A1: a Location to http://127.0.0.1:5280/api
++%%%                   (a Location to http://127.0.0.1:5280/api
 +%%%                   ran ejabberd's admin API as the loopback's admin)
  %%%
  %%%
@@ -661,7 +661,7 @@ index 3fef9674b..f294a7a16 100644
 +v4(H, L) ->
 +    {H bsr 8, H band 255, L bsr 8, L band 255}.
 diff --git a/src/mod_matrix_gw_media.erl b/src/mod_matrix_gw_media.erl
-index 9b6e389ac..f7831dc2c 100644
+index 9b6e389ac..25a296086 100644
 --- a/src/mod_matrix_gw_media.erl
 +++ b/src/mod_matrix_gw_media.erl
 @@ -20,7 +20,14 @@
@@ -698,7 +698,7 @@ index 9b6e389ac..f7831dc2c 100644
 +-define(FETCH_DEADLINE, 300000).
 +-define(SLOT_WAIT, 120000).
 +%% Fetches at once, and the bytes they may hold in memory together (each
-+%% may hold media_max_bytes): AUDIT-A A7.
++%% may hold media_max_bytes):.
 +-define(MAX_FETCHES, 4).
 +-define(MEM_BUDGET, 268435456).
 +-define(SLOTS, mod_matrix_gw_media_slots).
@@ -804,7 +804,7 @@ index 9b6e389ac..f7831dc2c 100644
 -follow(undefined, _Http) ->
 +%% A Location (or redirect) a remote server named, relative to Base: GET
 +%% only when it is in the store or at a public https address
-+%% (allowed/2, AUDIT-A A1), and a redirect from there followed the same
++%% (allowed/2), and a redirect from there followed the same
 +%% way Hops more times.
 +follow(undefined, _Http, _Base, _Hops) ->
      {error, bad_response};
@@ -899,7 +899,7 @@ index 9b6e389ac..f7831dc2c 100644
 +%% certificate verified when https; any other only when
 +%% mod_matrix_gw_http:safe_url/1 allows it (https, every address public),
 +%% then from the address it checked (no second resolution), the name in
-+%% the Host header and the certificate (AUDIT-A A1).
++%% the Host header and the certificate.
  plain_get(Host, URL, Max) ->
 -    TLS = case uri_string:parse(URL) of
 -              #{scheme := <<"https">>, host := H} ->
@@ -1011,7 +1011,7 @@ index 9b6e389ac..f7831dc2c 100644
            end,
      <<Name/binary, " (a file from Matrix that could not be fetched: ", Why/binary, ")">>.
 diff --git a/src/mod_matrix_gw_room.erl b/src/mod_matrix_gw_room.erl
-index c823db87e..993b3823f 100644
+index c823db87e..23ef5f7c4 100644
 --- a/src/mod_matrix_gw_room.erl
 +++ b/src/mod_matrix_gw_room.erl
 @@ -30,7 +30,7 @@
@@ -1171,7 +1171,7 @@ index c823db87e..993b3823f 100644
                                try xmpp_action(Action, UserID, MsgID, D)
                                catch
 +                                  error:{too_large, _} ->
-+                                      %% AUDIT-A A11: the message bounces
++                                      %% the message bounces
 +                                      ejabberd_router:route(
 +                                        #message{id = MsgID, type = error, from = chat_jid(From, D),
 +                                                 to = From, sub_els = [mod_matrix_gw_event:too_large(<<>>)]}),
@@ -1264,7 +1264,7 @@ index c823db87e..993b3823f 100644
 +    %% A target the room does not hold (older than the gateway's memory, or
 +    %% an id the redactor made up, an XMPP id among them) cannot be checked:
 +    %% its <event/> goes on for the device, which knows its rows' authors,
-+    %% but no XEP-0424 retraction of anything (AUDIT-A A14, AUDIT-B B18)
++    %% but no XEP-0424 retraction of anything
 +    {Applies, TargetSender, IsReaction, Known} =
          case What of
              redaction ->
@@ -1382,14 +1382,14 @@ index c823db87e..993b3823f 100644
  
  avatar_fetched(MXC, Result, Data) ->
 diff --git a/src/mod_matrix_gw_s2s.erl b/src/mod_matrix_gw_s2s.erl
-index 7dc352264..022ced555 100644
+index 7dc352264..79671bf50 100644
 --- a/src/mod_matrix_gw_s2s.erl
 +++ b/src/mod_matrix_gw_s2s.erl
 @@ -30,6 +30,8 @@
           get_connection/2, check_auth/5, check_signature/3,
           get_matrix_host_port/2, get_destination/2, queue_edu/3,
           cacerts/1]).
-+%% the limits against a hostile server (AUDIT-A A4, A6, A18)
++%% the limits against a hostile server
 +-export([rate/4, limit/2, valid_server_name/1]).
  
  %% gen_statem callbacks
@@ -1399,7 +1399,7 @@ index 7dc352264..022ced555 100644
           edu_txn :: {any(), binary(), [map()], integer()} | undefined,
           keys = #{},
 +         %% the last call or EDU (a connection unused for
-+         %% idle_ms() stops, AUDIT-A A4)
++         %% idle_ms() stops)
 +         used = 0 :: integer(),
           state :: #pending{} | #wait{}}).
  
@@ -1774,7 +1774,7 @@ index 7dc352264..022ced555 100644
      {next_state, State, Data, []}.
  
 diff --git a/src/mod_matrix_gw_todevice.erl b/src/mod_matrix_gw_todevice.erl
-index ffb396741..7e6e5aec0 100644
+index ffb396741..7f31d41af 100644
 --- a/src/mod_matrix_gw_todevice.erl
 +++ b/src/mod_matrix_gw_todevice.erl
 @@ -54,7 +54,7 @@
@@ -1801,7 +1801,7 @@ index ffb396741..7e6e5aec0 100644
 -%% served. User is the local part on the server Host.
 +%% served. User is the local part on the server Host. A devices_changed or
 +%% keys_count item is state, not a message: it takes the place of the
-+%% device's earlier ones of its kind (AUDIT-A A12), merged into it.
++%% device's earlier ones of its kind, merged into it.
  -spec queue(binary(), binary(), binary() | all, item()) -> ok.
  queue(Host, User, all, Item) ->
      lists:foreach(fun({Dev, _}) -> queue(Host, User, Dev, Item) end,
@@ -1850,7 +1850,7 @@ index ffb396741..7e6e5aec0 100644
 +    [P || #matrix_todevice{payload = P} <- lists:keysort(#matrix_todevice.key, Rows)].
 +
 +%% Every item of User's device Dev deleted: a device replaced on its own
-+%% resource (mod_matrix_gw_e2e's bind, AUDIT-A A15). Its seq counter stays,
++%% resource (mod_matrix_gw_e2e's bind). Its seq counter stays,
 +%% so that the id bound again never reuses a seq.
 +-spec drop(binary(), binary(), binary()) -> ok.
 +drop(Host, User, Dev) ->
@@ -1867,7 +1867,7 @@ index ffb396741..7e6e5aec0 100644
  
 +%% Run by the session going (its process): the courier, told which one,
 +%% leaves alone a device whose resource another session holds by now
-+%% (AUDIT-A A10: a replaced session's late hook).
++%% (a replaced session's late hook).
  -spec unset_presence_hook(binary(), binary(), binary(), binary()) -> any().
  unset_presence_hook(User, Server, Resource, _Status) ->
      LServer = jid:nameprep(Server),
@@ -1957,7 +1957,7 @@ index ffb396741..7e6e5aec0 100644
 +    end,
 +    refused({User, Server}, Dev, Seq).
 +
-+%% AUDIT-B B24: an item refused ?MAX_REFUSALS times (an error answer, not
++%% an item refused ?MAX_REFUSALS times (an error answer, not
 +%% a timeout) is dropped, so it wedges the device's queue no longer.
 +refused({_, Server} = US, Dev, Seq) ->
 +    K = {refused, US, Dev, Seq},

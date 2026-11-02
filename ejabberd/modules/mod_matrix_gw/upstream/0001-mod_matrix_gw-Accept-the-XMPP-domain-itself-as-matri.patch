@@ -1,7 +1,7 @@
-From 52fd575515bb9b154236a6c92cad98d26013dd37 Mon Sep 17 00:00:00 2001
+From 3ca14310393286185f56b5b47005c07f659c0495 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 26 Oct 2026 00:56:25 +0200
-Subject: [PATCH 1/9] mod_matrix_gw: Accept the XMPP domain itself as
+Subject: [PATCH 01/10] mod_matrix_gw: Accept the XMPP domain itself as
  matrix_domain
 
 The option was validated with econf:host(), which refuses any name

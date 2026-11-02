@@ -1,7 +1,7 @@
-From 9dbeb33202eb36b2ea8e67bf73528e80ba2ed1b7 Mon Sep 17 00:00:00 2001
+From f4bbcb78763e7d33a071cfe8cf038a6ca4b1f1d2 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 26 Oct 2026 00:57:01 +0200
-Subject: [PATCH 2/9] mod_matrix_gw: Find servers by the spec's discovery and
+Subject: [PATCH 02/10] mod_matrix_gw: Find servers by the spec's discovery and
  verify their TLS
 
 Requests went out through httpc with no ssl options and to the host and

@@ -1,7 +1,7 @@
-From 3b90d468db7a84f8c8b9c88549c65240f4b4dc1a Mon Sep 17 00:00:00 2001
+From 9da24232761d4f8a864af6e35e1505a7167d14ac Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 26 Oct 2026 00:58:53 +0200
-Subject: [PATCH 3/9] mod_matrix_gw: Follow the federation API and carry more
+Subject: [PATCH 03/10] mod_matrix_gw: Follow the federation API and carry more
  than text
 
 Federation API, as the server-server spec has it:

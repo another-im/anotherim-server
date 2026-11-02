@@ -1,8 +1,8 @@
-From 025fc851b5a0ea10d7e506eeee07cc8522cd3ed3 Mon Sep 17 00:00:00 2001
+From a68c60581c3b2b07fdadf6b7183109498c1c4f38 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 2 Nov 2026 12:05:00 +0200
-Subject: [PATCH 5/9] mod_matrix_gw: Carry files, images, audio and video both
- ways
+Subject: [PATCH 05/10] mod_matrix_gw: Carry files, images, audio and video
+ both ways
 
 A file crossed as nothing (from Matrix) or as a bare link (from XMPP).
 The gateway now carries them through the server's own XEP-0363 store,

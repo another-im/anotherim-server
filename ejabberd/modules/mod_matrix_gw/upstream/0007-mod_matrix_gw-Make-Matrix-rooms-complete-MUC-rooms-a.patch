@@ -1,7 +1,7 @@
-From 625fafaa477315aca979938c9407d9e0f1aba485 Mon Sep 17 00:00:00 2001
+From 21d72d3e4949b31afff4288c0a009d4345d6fdec Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 2 Nov 2026 12:07:00 +0200
-Subject: [PATCH 7/9] mod_matrix_gw: Make Matrix rooms complete MUC rooms and
+Subject: [PATCH 07/10] mod_matrix_gw: Make Matrix rooms complete MUC rooms and
  carry what a message holds
 
 Rooms (the new mod_matrix_gw_muc, pure functions the room process calls):
