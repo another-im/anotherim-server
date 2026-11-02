@@ -300,7 +300,7 @@ init({in, Host, Req, Sock, TrID, Callee, Caller}) ->
     Sid = binary:encode_hex(crypto:strong_rand_bytes(12), lowercase),
     D0 = #data{host = Host, service = mod_asip_opt:host(Host), dir = in, user = Callee,
 	       ukey = ukey(Callee), peer = Caller, sid = Sid, t = timers(),
-	       callid = CallID, sock = Sock, req = Req, trid = TrID, ltag = esip:make_tag()},
+	       callid = CallID, sock = Sock, req = Req, trid = TrID, ltag = tag()},
     Why = case Req#sip.body of
 	      <<>> -> <<"no SDP offer">>;
 	      Body -> sdp_check(Body)
@@ -770,7 +770,7 @@ gathered(#data{dir = in} = D) ->
 invite(Sdp, D) ->
     #data{host = Host, user = #jid{luser = LUser}, peer = Number} = D,
     CallID = <<(binary:encode_hex(crypto:strong_rand_bytes(8), lowercase))/binary, "@", Host/binary>>,
-    LTag = esip:make_tag(),
+    LTag = tag(),
     CSeq = 1 + rand:uniform(1000),
     URI = #uri{user = mod_asip:sip_escape(Number), host = Host},
     Local = {esip:quote(LUser), #uri{user = mod_asip:sip_escape(LUser), host = Host}, []},
@@ -1247,6 +1247,11 @@ same(#jid{} = A, #jid{} = B) -> jid:tolower(A) == jid:tolower(B).
 ring_ms(Host) -> mod_asip_opt:ring_timeout(Host).
 
 gather_ms(D) -> mod_asip_opt:gather_ms(D#data.host).
+
+%% Our tag of a dialog: random (esip's make_tag counts), so that with the
+%% Call-ID it names the dialog to nobody who did not see it.
+tag() ->
+    binary:encode_hex(crypto:strong_rand_bytes(8), lowercase).
 
 %% A request's {To tag, From tag}: ours and the PBX's, in its dialog.
 tags(#sip{hdrs = Hdrs}) ->
