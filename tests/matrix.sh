@@ -16,7 +16,7 @@
 #   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
 #                         bump its tag here when that file changes)
 #   SYNAPSE_IMAGE         the Synapse under test
-#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`)
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `rooms`)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
 #
@@ -41,6 +41,9 @@
 # then tests/matrix/calls.sh (MATRIX_ONLY=calls: 1:1 calls) and
 # tests/matrix/media.sh (block 8, MATRIX_ONLY=media too: files both ways
 # through the rig's upload store, tests/matrix/store.py as store.test:9000)
+# and tests/matrix/rooms.sh (MATRIX_ONLY=rooms: Matrix rooms as complete MUC
+# rooms both ways: members, roles, admin requests, subject and name, invites,
+# moderation, a room made from XMPP and its alias, typing, history)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -132,6 +135,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/scenarios.sh"
 . "$here/matrix/calls.sh"
 . "$here/matrix/media.sh"
+. "$here/matrix/rooms.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1

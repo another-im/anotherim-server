@@ -153,6 +153,7 @@
 %% gateway leaves the room for her (at least the leave_timeout option)
 -define(MAX_XMPP_IDS, 1000).
 -define(MAX_BACKLOG, 100).
+-define(BACKFILL_PAGES, 4).
 -define(DEFAULT_HISTORY, 20).
 -define(RESTORE_GRACE, 600).
 -define(ROOM_REDACTION, <<"m.room.redaction">>).
@@ -973,7 +974,7 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                 {ok, UserID} ->
                     JoinTS = erlang:system_time(millisecond),
                     JSON = #{<<"content">> =>
-                                 #{<<"membership">> => <<"join">>},
+                                 member_profile(Host, UserID, #{<<"membership">> => <<"join">>}),
                              <<"sender">> => UserID,
                              <<"state_key">> => UserID,
                              <<"type">> => ?ROOM_MEMBER},
@@ -1050,7 +1051,11 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                                                     Origin = mod_matrix_gw_opt:matrix_domain(Host),
                                                     Event2 =
                                                         Event#{<<"origin">> => Origin,
-                                                               <<"origin_server_ts">> => JoinTS},
+                                                               <<"origin_server_ts">> => JoinTS,
+                                                               %% the fork (rooms): her name and avatar
+                                                               <<"content">> =>
+                                                                   member_profile(Host, UserID,
+                                                                                  maps:get(<<"content">>, Event, #{}))},
                                                     CHash = mod_matrix_gw:content_hash(Event2),
                                                     Event3 =
                                                         Event2#{<<"hashes">> =>
@@ -1273,7 +1278,13 @@ handle_event(cast, {create_multi, UserJID, Packet, Alias}, _State, #data{kind = 
                                          room_jid = RoomJID, created = true},
     Data2 = Data#data{room_version = binary_to_room_version(Version),
                       kind = #multi{users = #{{LUser, LServer} => {online, #{LResource => MU}}}}},
-    case local_adds(mod_matrix_gw_muc:create_events(UserID, Alias, Version, <<>>), Data2) of
+    Events = [case E of
+                  #{<<"type">> := ?ROOM_MEMBER, <<"content">> := C} ->
+                      E#{<<"content">> => member_profile(Host, UserID, C)};
+                  _ ->
+                      E
+              end || E <- mod_matrix_gw_muc:create_events(UserID, Alias, Version, <<>>)],
+    case local_adds(Events, Data2) of
         {ok, Data3} ->
             ?INFO_MSG("Matrix room ~s made for ~s as ~s", [Data#data.room_id, UserID, Alias]),
             {keep_state, Data3, [{next_event, internal, update_client}]};
@@ -3561,7 +3572,9 @@ notify_event_xmpp(
         _ ->
             Data
     end;
-%% the fork (rooms): a membership change is the occupants' presence
+%% the fork (rooms): a membership change is the occupants' presence (an
+%% event with no state map, of a join's auth chain or state, is older than
+%% every occupant: nothing)
 %% (mod_matrix_gw_muc:membership_change/4): a join (to the joining
 %% resource its occupant list, its own presence with 110, its history and
 %% the subject, XEP-0045 §7.2; upstream sent the list to every resource of
@@ -3571,8 +3584,8 @@ notify_event_xmpp(
 %% role, its topic (the subject), name and avatar (status 104)
 notify_event_xmpp(
   #event{type = ?ROOM_MEMBER, sender = Sender, state_key = StateKey,
-         json = #{<<"content">> := Content}} = Event,
-  #data{kind = #multi{}} = Data) when is_binary(StateKey), is_map(Content) ->
+         json = #{<<"content">> := Content}, state_map = SM} = Event,
+  #data{kind = #multi{}} = Data) when is_binary(StateKey), is_map(Content), is_map(SM) ->
     case mod_matrix_gw_muc:membership_change(prev_member_content(Event, Data), Content,
                                              Sender, StateKey) of
         join ->
@@ -3588,13 +3601,13 @@ notify_event_xmpp(
         _ ->
             Data
     end;
-notify_event_xmpp(#event{type = ?ROOM_POWER_LEVELS, state_key = <<"">>} = Event,
-                  #data{kind = #multi{}} = Data) ->
+notify_event_xmpp(#event{type = ?ROOM_POWER_LEVELS, state_key = <<"">>, state_map = SM} = Event,
+                  #data{kind = #multi{}} = Data) when is_map(SM) ->
     notify_power_levels(Event, Data),
     Data;
 notify_event_xmpp(#event{type = ?ROOM_TOPIC, state_key = <<"">>, sender = Sender,
-                         json = #{<<"content">> := Content}} = Event,
-                  #data{kind = #multi{}} = Data) ->
+                         json = #{<<"content">> := Content}, state_map = SM} = Event,
+                  #data{kind = #multi{}} = Data) when is_map(SM) ->
     Topic = case Content of
                 #{<<"topic">> := T} when is_binary(T) -> T;
                 _ -> <<"">>
@@ -3608,15 +3621,15 @@ notify_event_xmpp(#event{type = ?ROOM_TOPIC, state_key = <<"">>, sender = Sender
                          sub_els = [mod_matrix_gw_muc:occupant_id_el(Data#data.room_id, Sender)]})
       end),
     Data;
-notify_event_xmpp(#event{type = ?ROOM_NAME, state_key = <<"">>} = Event,
-                  #data{kind = #multi{}} = Data) ->
+notify_event_xmpp(#event{type = ?ROOM_NAME, state_key = <<"">>, state_map = SM} = Event,
+                  #data{kind = #multi{}} = Data) when is_map(SM) ->
     for_occupants(Event, Data,
                   fun(UserJID, RoomJID, _) ->
                           ejabberd_router:route(mod_matrix_gw_muc:status_message(RoomJID, UserJID, [104]))
                   end),
     Data;
-notify_event_xmpp(#event{type = ?ROOM_AVATAR, state_key = <<"">>} = Event,
-                  #data{kind = #multi{}} = Data) ->
+notify_event_xmpp(#event{type = ?ROOM_AVATAR, state_key = <<"">>, state_map = SM} = Event,
+                  #data{kind = #multi{}} = Data) when is_map(SM) ->
     for_occupants(Event, Data,
                   fun(UserJID, RoomJID, _) ->
                           ejabberd_router:route(mod_matrix_gw_muc:status_message(RoomJID, UserJID, [104]))
@@ -4425,12 +4438,24 @@ add_backlog(_, Data) ->
 
 %% The room's last messages before the join, from the server we join
 %% through (/backfill), for the history of a room just joined: shown, not
-%% put into the room's graph.
+%% put into the room's graph. The fork (rooms): pages of up to MAX_BACKLOG
+%% events (state events among them) back from the oldest of the last page,
+%% until MAX_BACKLOG messages or BACKFILL_PAGES pages.
 backfill_history(MatrixServer, #event{prev_events = Prev}, Data) ->
+    backfill_history(MatrixServer, Prev, ?BACKFILL_PAGES, #{}, Data).
+
+backfill_history(_MatrixServer, [], _Pages, _Seen, Data) ->
+    Data;
+backfill_history(_MatrixServer, _From, 0, _Seen, Data) ->
+    Data;
+backfill_history(_MatrixServer, _From, _Pages, _Seen, Data)
+  when length(Data#data.backlog) >= ?MAX_BACKLOG ->
+    Data;
+backfill_history(MatrixServer, From, Pages, Seen, Data) ->
     Res = mod_matrix_gw:send_request(
             Data#data.host, get, MatrixServer,
             [<<"_matrix">>, <<"federation">>, <<"v1">>, <<"backfill">>, Data#data.room_id],
-            [{<<"limit">>, integer_to_binary(?MAX_BACKLOG)} | [{<<"v">>, E} || E <- Prev]],
+            [{<<"limit">>, integer_to_binary(?MAX_BACKLOG)} | [{<<"v">>, E} || E <- From]],
             none,
             [{connect_timeout, 5000}, {timeout, 10000}],
             [{sync, true}, {body_format, binary}]),
@@ -4438,18 +4463,29 @@ backfill_history(MatrixServer, #event{prev_events = Prev}, Data) ->
         {ok, {{_, 200, _}, _Headers, Body}} ->
             try misc:json_decode(Body) of
                 #{<<"pdus">> := PDUs} when is_list(PDUs) ->
-                    lists:foldl(
-                      fun(PDU, D) ->
-                              try
-                                  E = json_to_event(PDU, D#data.room_version),
-                                  RoomID = D#data.room_id,
-                                  RoomID = E#event.room_id,
-                                  {ok, E2} = check_event_sig_and_hash(D#data.host, E),
-                                  add_backlog(E2, D)
-                              catch _:_ ->
-                                      D
-                              end
-                      end, Data, PDUs);
+                    {Data2, Events} =
+                        lists:foldl(
+                          fun(PDU, {D, Es}) ->
+                                  try
+                                      E = json_to_event(PDU, D#data.room_version),
+                                      RoomID = D#data.room_id,
+                                      RoomID = E#event.room_id,
+                                      {ok, E2} = check_event_sig_and_hash(D#data.host, E),
+                                      {add_backlog(E2, D), [E2 | Es]}
+                                  catch _:_ ->
+                                          {D, Es}
+                                  end
+                          end, {Data, []}, PDUs),
+                    New = [E || E <- Events, not maps:is_key(E#event.id, Seen)],
+                    Seen2 = lists:foldl(fun(E, S) -> S#{E#event.id => true} end, Seen, New),
+                    %% the next page: back from the oldest events of this
+                    %% one, those whose previous events it does not have
+                    Next = lists:usort([P || E <- New, P <- E#event.prev_events,
+                                             not maps:is_key(P, Seen2)]),
+                    case New of
+                        [] -> Data2;
+                        _ -> backfill_history(MatrixServer, lists:sublist(Next, 20), Pages - 1, Seen2, Data2)
+                    end;
                 _ ->
                     Data
             catch _:_ ->
@@ -5500,4 +5536,11 @@ send_avatar_presence(UserJID, RoomJID, Data) ->
                                             sub_els = [mod_matrix_gw_muc:avatar_update_el(Hash)]});
         _ ->
             ok
+    end.
+
+%% A local user's m.room.member join content with her display name and
+%% avatar (M5's mod_matrix_gw_profile, when it is there).
+member_profile(Host, UserID, Content) ->
+    try mod_matrix_gw_profile:member_content(Host, UserID, Content)
+    catch error:undef -> Content
     end.
