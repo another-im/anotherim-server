@@ -1,7 +1,7 @@
-From 5c3ff6328c75569ca3730258116f9e5036978057 Mon Sep 17 00:00:00 2001
+From f0d1e9f588613e20a45056df8b7b24a012b59a05 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 26 Oct 2026 00:59:04 +0200
-Subject: [PATCH 4/4] mod_matrix_gw: Keep rooms across a restart
+Subject: [PATCH 4/8] mod_matrix_gw: Keep rooms across a restart
 
 Every room lived only in its process and in ram_copies tables, so a
 restart of ejabberd forgot them all: the next PDU of a room was refused,
@@ -564,5 +564,5 @@ index 000000000..0063b6b37
 +    _ = catch dets:sync(matrix_room_event),
 +    ok.
 -- 
-2.55.0
+2.56.0
 

@@ -1,7 +1,7 @@
-From 557bc71b1cbfe314c7ba8a70c693942d5b162a6b Mon Sep 17 00:00:00 2001
+From 3b9c20bfa98fff9df3129bfaf174661760b1dcf2 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 26 Oct 2026 00:57:01 +0200
-Subject: [PATCH 2/4] mod_matrix_gw: Find servers by the spec's discovery and
+Subject: [PATCH 2/8] mod_matrix_gw: Find servers by the spec's discovery and
  verify their TLS
 
 Requests went out through httpc with no ssl options and to the host and
@@ -709,5 +709,5 @@ index 9118edc43..7dc352264 100644
                         {receiver,
                          fun({RequestId, Result}) ->
 -- 
-2.55.0
+2.56.0
 

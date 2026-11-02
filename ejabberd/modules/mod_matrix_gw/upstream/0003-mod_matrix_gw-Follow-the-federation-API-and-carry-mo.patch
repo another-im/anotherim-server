@@ -1,7 +1,7 @@
-From a59b55aaac013689ba3f5e10d3dddc1e917563d5 Mon Sep 17 00:00:00 2001
+From b8cf4b21c739f4f72a7764508983ff2fa1b34798 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 26 Oct 2026 00:58:53 +0200
-Subject: [PATCH 3/4] mod_matrix_gw: Follow the federation API and carry more
+Subject: [PATCH 3/8] mod_matrix_gw: Follow the federation API and carry more
  than text
 
 Federation API, as the server-server spec has it:
@@ -1812,5 +1812,5 @@ index 000000000..bb9524fe7
 +no_store_el() ->
 +    #xmlel{name = <<"no-store">>, attrs = [{<<"xmlns">>, ?NS_HINTS}]}.
 -- 
-2.55.0
+2.56.0
 
