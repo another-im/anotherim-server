@@ -180,7 +180,7 @@ if want device; then
     run d7m dev dora1 "sas:requested:60" sas_accept "sas:cancelled:90"
     wait
     ck 7 "nina's request to dora's device is accepted (ready), the keys exchanged" has "$tmp/n7m" '^sas emoji='
-    ck 7 "a mismatch cancels with m.mismatched_sas on the device" has "$tmp/d7m" '^sas .*stage=cancelled .*reason=the_emoji_did_not_match'
+    ck 7 "a mismatch cancels with m.mismatched_sas on the device" has "$tmp/d7m" '^sas .*stage=cancelled .*reason=m.mismatched_sas'
     fi
 
     if upto 8; then

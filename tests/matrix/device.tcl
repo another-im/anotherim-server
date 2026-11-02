@@ -273,7 +273,7 @@ proc ownKeys {} {
 }
 
 proc sasLine {v} {
-    set emoji [join [lmap e [dict getdef $v emoji {}] { string tolower [string map {" " _} [dict get $e name]] }] ,]
+    set emoji [join [lmap e [dict getdef $v emoji {}] { dict get $e emoji }] ,]
     format "sas txn=%s stage=%s emoji=%s decimal=%s reason=%s mxid=%s device=%s" \
         [dict get $v txn] [dict get $v stage] $emoji [join [dict getdef $v decimal {}] ,] \
         [string map {" " _} [dict getdef $v reason ""]] [dict get $v mxid] [dict get $v device]

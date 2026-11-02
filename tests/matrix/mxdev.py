@@ -419,7 +419,7 @@ async def sas_run(s, role, seconds, mismatch, peer=None, peer_dev=None):
     est = sas.diffie_hellman(vodozemac.Curve25519PublicKey.from_base64(theirs))
     info = "|".join(["MATRIX_KEY_VERIFICATION_SAS", a_user, a_dev, a_key, b_user, b_dev, b_key, txn])
     b = est.bytes(info)
-    emoji = ",".join(NioSas.emoji[i][1].lower().replace(" ", "_") for i in b.emoji_indices)
+    emoji = ",".join(NioSas.emoji[i][0] for i in b.emoji_indices)
     print("sas emoji=%s decimal=%s" % (emoji, ",".join(str(d) for d in b.decimals)))
     if mismatch:
         await s.to_device("m.key.verification.cancel", peer, peer_dev,
