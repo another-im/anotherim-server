@@ -483,12 +483,21 @@ process([<<"federation">>, <<"v1">>, <<"state">>, RoomID],
         undefined ->
             mod_matrix_gw_http:error(400, <<"M_MISSING_PARAM">>, <<"missing 'event_id' parameter">>)
     end;
-%% The fork: this gateway publishes no room aliases.
+%% The fork: the aliases of the rooms made here (mod_matrix_gw_muc),
+%% while this server is in them.
 process([<<"federation">>, <<"v1">>, <<"query">>, <<"directory">>],
         #request{method = 'GET'} = Request) ->
     case preprocess_federation_request(Request) of
         {ok, _JSON, _Origin} ->
-            mod_matrix_gw_http:error(404, <<"M_NOT_FOUND">>, <<"no such room alias">>);
+            Host = ejabberd_config:get_myname(),
+            Alias = proplists:get_value(<<"room_alias">>, Request#request.q, <<>>),
+            case mod_matrix_gw_room:directory(Host, Alias) of
+                {ok, RoomID, Servers} ->
+                    mod_matrix_gw_http:json(200, #{<<"room_id">> => RoomID,
+                                                   <<"servers">> => Servers});
+                error ->
+                    mod_matrix_gw_http:error(404, <<"M_NOT_FOUND">>, <<"no such room alias">>)
+            end;
         {result, HTTPResult} ->
             HTTPResult
     end;
@@ -718,6 +727,8 @@ init([Host]) ->
     mod_matrix_gw_todevice:create_db(),
     %% the fork: the events local users sent, by XMPP id (<event-id/>)
     mod_matrix_gw_event:create_db(),
+    %% the fork: the aliases of the rooms made here
+    mod_matrix_gw_muc:create_db(),
     self() ! restore_rooms,
     %% the fork: a server shutting down closes every session, which would
     %% make every local user leave every Matrix room; it is no leave.

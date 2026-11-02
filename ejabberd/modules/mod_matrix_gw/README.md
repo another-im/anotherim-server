@@ -28,6 +28,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys of the local users' devices, served to the devices and the federation (below) |
 | `src/mod_matrix_gw_todevice.erl` | the fork's: each local device's queue (to-device messages, device list changes, key counts) delivered by iq, `<resume/>`, `<to-device/>`, `m.direct_to_device` both ways (below) |
 | `src/mod_matrix_gw_event.erl` | the fork's: room events on the end-to-end wire both ways, the room iqs, `matrix_sent` (below, "End-to-end room events") |
+| `src/mod_matrix_gw_muc.erl` | the fork's: a Matrix room as a complete MUC room (below, "Rooms"), and the aliases of the rooms made here |
 | `test/mod_matrix_gw_tests.erl` | eunit, run by the image's build stage (`make test`) |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
@@ -108,11 +109,12 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | `<message type='chat'>` with a body to `u%srv@matrix.<domain>` | `m.room.message` `m.text` in the direct room (made with the first message, `is_direct` invite) | both ways; the XMPP id of a message from Matrix is its event id, the event of a message from XMPP carries its XMPP id (`net.process-one.xmpp-id`, upstream's key) |
 | XEP-0308 `<replace id/>` | `m.replace` relation | both ways, in rooms too |
 | XEP-0444 `<reactions id/>` | `m.reaction` annotations, one per key; a key taken back is a redaction of its `m.reaction` | both ways; in a room a reaction names the stanza-id, which is the event id |
-| XEP-0085 `<composing/>` / another state | `m.typing` EDU, typing true / false | both ways (rooms: Matrix to XMPP) |
-| XEP-0333 `<displayed id/>` | `m.receipt` `m.read` | both ways, direct chats; a message from Matrix is `<markable/>` |
-| MUC join (presence), `<history maxstanzas/>` | `make_join` / `send_join` | occupants, own presence (110), the last messages (from `/backfill` on the first join), the subject (`m.room.topic`) |
+| XEP-0085 `<composing/>` / another state | `m.typing` EDU, typing true / false | both ways, rooms too |
+| XEP-0333 `<displayed id/>` | `m.receipt` `m.read` | both ways in direct chats; in rooms XMPP to Matrix only (MUC has no read markers of others); a message from Matrix is `<markable/>` |
+| MUC join (presence), `<history maxstanzas/ since/ seconds/>` | `make_join` / `send_join` | occupants, own presence (110), up to 100 last messages (from `/backfill` pages on the first join), the subject (`m.room.topic`) |
 | MUC leave (unavailable) | `m.room.member` leave after `leave_timeout` | the occupant gets its own unavailable presence |
-| mediated MUC invite | an invite to a room | |
+| mediated MUC invite, XEP-0249 invite | an invite to a room | both ways (below, "Rooms") |
+| the rest of a room | members, power levels, name, topic, avatar, redactions, aliases | below, "Rooms" |
 | | `m.notice`, `m.emote` (`/me ...`), media (its name and `mxc://`) | Matrix to XMPP |
 | `<event xmlns='urn:tacky:matrix-e2e:0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
 | | `m.presence` | not carried (not mapped, by decision) |
@@ -301,15 +303,11 @@ count of `<resume/>` too (`otk_count/3`).
 
 ## Not done here
 
-- End-to-end encryption's device keys and to-device messages: the e2e-keys
-  and e2e-todevice packages (`m.room.encrypted` and redactions as
-  retractions are done, "End-to-end room events" below).
-- Media: names and `mxc://` addresses only; no media endpoints.
-- `m.presence` is ignored both ways; read receipts and typing in rooms go
-  Matrix to XMPP only (typing) or not at all (receipts).
-- The gateway publishes no room aliases (`/query/directory` answers
-  `M_NOT_FOUND`), serves no `/publicRooms`, `/hierarchy`, `/event_auth`,
-  `/timestamp_to_event`, `/openid`, `/v1/send_join`, `/v1/invite`, knocks.
+- `m.presence` is ignored both ways; a read receipt in a room is not
+  shown on XMPP (MUC has no read markers of others).
+- The gateway publishes the aliases of the rooms made here only, serves
+  no `/publicRooms`, `/hierarchy`, `/event_auth`, `/timestamp_to_event`,
+  `/openid`, `/v1/send_join`, `/v1/invite`, knocks.
 - Upstream's remaining TODOs: `send_join` answers of a multi-user room are
   not signature-checked, `join_authorised_via_users_server` is not
   verified, `/event` scans every room, `get_missing_events` stops at 20.
@@ -476,3 +474,74 @@ holds no key.
   gets gwen's redaction with its retraction, redacts her own (Synapse
   serves it pruned), is refused `<not-encrypted/>` for a plain body, and
   makes a second direct chat encrypted with `<encryption/>`.
+## Rooms
+
+A Matrix room is a MUC room at `!<hex>%<server>@matrix.<domain>` or
+`#<alias>%<server>@matrix.<domain>` (`src/mod_matrix_gw_muc.erl` maps,
+`src/mod_matrix_gw_room.erl` holds the room's state), XEP-0045 both ways,
+no MIX, no MUC-Sub:
+
+- **Occupants.** Every `m.room.member` change is the occupants' presence:
+  a join, a leave, a kick (unavailable, status 307, the actor and the
+  reason), a ban (301, affiliation outcast), a display name change (the
+  presence again with XEP-0172 `<nick/>`). The nick stays `user:server`
+  (upstream's, stable); every presence and groupchat message carries the
+  real JID in its item (the room is not anonymous) and a XEP-0421
+  `<occupant-id/>`, a hash of the room and the user id. A member's
+  `avatar_url` is not carried (no hash without fetching every member's
+  picture).
+- **Affiliations and roles** come from the power levels: owner from 100 (a
+  room creator of version 12 is above), admin from the state default,
+  member for the rest of the members (an invited user too), outcast for a
+  ban; moderator from the kick level, visitor below the level to send a
+  message, participant otherwise. A power levels change sends the presence
+  of every member whose affiliation or role it changes.
+- **Admin requests** (XEP-0045 §8-§10) of a local member are her Matrix
+  events: role none = kick, affiliation outcast = ban, affiliation none of
+  an outcast = unban (of an invitee: the invite withdrawn), affiliation
+  member of a non-member = invite, role moderator / affiliation admin /
+  owner = her power level raised to the kick level / the state default /
+  100, role participant or affiliation member/none of a raised user = back
+  to the room's default. Affiliation and role lists are read from the
+  state. Every such event goes through the room's auth rules before it is
+  signed (`add_event/2`): what the rules refuse is the iq's `forbidden` and
+  never reaches the federation.
+- **Identity.** `m.room.name` is disco#info's identity name and
+  `muc#roomconfig_roomname`, `m.room.topic` the subject and
+  `muc#roominfo_description`; their changes are a subject message and
+  status 104. `m.room.join_rules` public is `muc_open`, anything else
+  `muc_membersonly`. `m.room.avatar` is the room's vCard (XEP-0054 on the
+  room JID; the picture fetched through the media module into the store and
+  read from there) and the XEP-0153 hash on the room's own presence
+  (XEP-0486), and `muc#roominfo_avatarhash`. From XMPP: a subject from an
+  occupant is `m.room.topic`, the configuration form (`muc#owner`) sets
+  `m.room.name` and the topic.
+- **Invites.** A mediated invite (XEP-0045 §7.8.2) to the room, or a direct
+  invite (XEP-0249) sent to a Matrix user's JID, is an `m.room.member`
+  invite; a remote invitee's server gets `/v2/invite` with the room's
+  stripped state. A local user invited by a local user gets a mediated
+  invite from the room; one invited from Matrix gets upstream's.
+- **Moderation.** XEP-0425 (`<moderate id/>` 1.0, and 0.2's `<apply-to/>`)
+  of a message by its stanza-id (the event id) is an `m.room.redaction`,
+  allowed for the message's sender or from the redact level. A redaction
+  from Matrix is a retraction message of its own, never a deletion:
+  XEP-0424 `<retract/>` from the sender for her own message, XEP-0425
+  `<retract><moderated by/></retract>` from the room for a moderator's,
+  both with a fallback body (`mod_matrix_gw_muc:retraction/4`).
+- **A room made from XMPP.** A local user's join of `#name%<our domain>@matrix.<domain>`
+  that does not exist makes a Matrix room of version 10, invite only,
+  history shared with members, with her as its owner (status 201 on her
+  presence) and `#name:<domain>` as its canonical alias, which
+  `/query/directory` answers while the gateway is in the room (a Matrix
+  user invited joins it by the alias). The alias goes with the room when
+  the last local member leaves it.
+- **Typing and receipts.** XEP-0085 chat states in the room are `m.typing`
+  both ways; a XEP-0333 `<displayed/>` of a stanza-id is the user's
+  `m.receipt` (so Matrix clients show where she read).
+- **History.** `<history/>` asks up to 100 messages (`maxstanzas`, `since`,
+  `seconds`); the first join of a room backfills up to 100 messages in
+  `/backfill` pages, each with its event id as stanza-id.
+
+The rig's block `rooms` (`tests/matrix/rooms.sh`, `MATRIX_ONLY=rooms`) runs
+each of these against Synapse; `test/mod_matrix_gw_muc_tests.erl` the
+mapping and a whole room made from XMPP on a running gateway.
