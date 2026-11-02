@@ -505,9 +505,11 @@ mem(Host) ->
 start_link(Host) ->
     gen_server:start_link({local, procname(Host)}, ?MODULE, [Host], []).
 
+-ifdef(TEST).
 %% The devices' states (for the tests).
 state(Host) ->
     gen_server:call(procname(Host), state).
+-endif.
 
 init([Host]) ->
     ets:new(mem(Host), [named_table, public, set]),
