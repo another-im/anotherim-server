@@ -310,6 +310,9 @@ proc start {} {
         -cache-dir [file join $dir cache] -tls-ca $ca -connect-host $domain \
         -media-backend remote -device-name "rig $Profile" -client-name "Matrix rig ($Profile)"
     tacky setting set -key messages_from_strangers -value 1
+    # The rig CA for HTTP too (the upload store's https): -tls-ca is the
+    # XMPP connections' trust, the setting the transfers' as well.
+    tacky setting set -key tls_ca_file -value $ca
     mockmedia::reset
     ::tacky::media open mock
     tacky listen conn <State> -acc $Acc onState
