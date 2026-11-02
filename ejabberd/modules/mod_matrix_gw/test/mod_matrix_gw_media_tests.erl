@@ -567,7 +567,12 @@ result(#iq{type = error} = IQ) ->
     (xmpp:get_error(IQ))#stanza_error.reason.
 
 media_id_iq() ->
-    ok = ejabberd_auth:try_register(<<"ann">>, ?HOST, <<"secret">>),
+    %% ann may be there already: the suites share one ejabberd (the calls
+    %% suite registers her too)
+    case ejabberd_auth:try_register(<<"ann">>, ?HOST, <<"secret">>) of
+        ok -> ok;
+        {error, exists} -> ok
+    end,
     Ann = <<"ann@example.com/phone">>,
     URL = <<?STORE_URL/binary, "iq/a.jpg">>,
     #{<<"mxc">> := MXC} = result(ask(Ann, <<"media-id">>, [{<<"url">>, URL}, {<<"name">>, <<"photo.jpg">>},

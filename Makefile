@@ -138,7 +138,7 @@ test-cluster: image
 # Matrix federation through the gateway fork (mod_matrix_gw), against a
 # Synapse under a test CA, both sides driven by the rig's clients (tests/matrix/).
 test-matrix: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) tests/matrix.sh
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-rig) tests/matrix.sh
 
 # Everything a deployment is, in state/<domain>/; secrets and keys are made
 # once and kept (env.sh). Settings given on make's command line reach it.

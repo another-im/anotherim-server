@@ -8,6 +8,18 @@
 #
 #   tests/matrix.sh     `make test-matrix`; IMAGE is the server's image
 #
+# Knobs (environment, make passes them through):
+#   IMAGE                 the server image under test
+#   COMPOSE_PROJECT_NAME  the compose project (default anotherim-matrix-rig);
+#                         rigs with different names run side by side, as
+#                         nothing is published on the host
+#   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
+#                         bump its tag here when that file changes)
+#   SYNAPSE_IMAGE         the Synapse under test
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`)
+#   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
+#   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
+#
 # Checked, each a line (the WP1 list of matrix-e2ee-design.md §4.2):
 #  1. the federation endpoints: key/v2/server signed by the configured key,
 #     version naming the fork, query/profile with ann's vCard nickname
@@ -40,7 +52,7 @@ DOMAIN=another.test
 state=$root/state/$DOMAIN
 fail=0
 export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca
-export COMPOSE_PROJECT_NAME=anotherim-matrix-rig COMPOSE_FILE=$here/compose.matrix.yaml
+export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOSE_FILE=$here/compose.matrix.yaml
 cd "$here"
 
 check() {   # check DESCRIPTION COMMAND...
