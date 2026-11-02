@@ -507,11 +507,37 @@ route(_) ->
 %% the fork: upstream's room creation for a first message, lifted out of
 %% route/1; Events follow the creation events; the
 %% room's process, for the first message's actions (media's merge)
+%% The fork (AUDIT2-L L8): one at a time per local user and peer, and the
+%% matrix_direct row written before it returns, so that a second stanza
+%% routed before the first room's process took its {create} finds that
+%% room instead of making another; a live room found then is the answer.
 new_direct_room(Host, FromMatrixID, ToMatrixID, Events) ->
+    case user_id_to_jid(FromMatrixID, Host) of
+        #jid{luser = LUser, lserver = Host} ->
+            Key = {{LUser, Host}, ToMatrixID},
+            global:trans({{?MODULE, new_direct_room, Key}, self()},
+                         fun() ->
+                                 case mnesia:dirty_read(matrix_direct, Key) of
+                                     [#matrix_direct{room_id = Old}] ->
+                                         case get_existing_room_pid(Host, Old) of
+                                             {ok, Pid} -> {ok, Pid};
+                                             _ -> new_direct_room(Host, FromMatrixID, ToMatrixID,
+                                                                  Events, Key)
+                                         end;
+                                     [] ->
+                                         new_direct_room(Host, FromMatrixID, ToMatrixID, Events, Key)
+                                 end
+                         end, [node()]);
+        _ ->
+            error
+    end.
+
+new_direct_room(Host, FromMatrixID, ToMatrixID, Events, Key) ->
     RoomID = new_room_id(),
     ?DEBUG("new room id ~p~n", [RoomID]),
     case get_room_pid(Host, RoomID) of
         {ok, Pid} ->
+            mnesia:dirty_write(#matrix_direct{local_remote = Key, room_id = RoomID}),
             MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
             gen_statem:cast(Pid, {create, MatrixServer, RoomID,
                                   FromMatrixID, ToMatrixID}),

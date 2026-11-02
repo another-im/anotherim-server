@@ -298,7 +298,8 @@ ejabberd_test_() ->
                                {"L4: a redaction of an unknown event only from one with the power",
                                 fun l4_unknown_target/0},
                                {"L5: a direct chat a third user joins is a room", fun l5_third_member/0},
-                               {"L6: a session's end is no Matrix leave for ten minutes", fun l6_leave_grace/0}]]
+                               {"L6: a session's end is no Matrix leave for ten minutes", fun l6_leave_grace/0},
+                               {"L8: two first messages at once make one direct chat", fun l8_one_room/0}]]
      end}.
 
 session(Full) ->
@@ -949,3 +950,24 @@ l6_leave_grace() ->
     ok = mod_matrix_gw_room:route(Pres(unavailable)),
     receive {'DOWN', Ref, _, _, _} -> ok after 3000 -> error(no_leave) end,
     close(?ANN_RES).
+
+%% AUDIT2-L L8: two messages to a new peer routed at once (a file and its
+%% caption, two resources) make one room with both in it.
+l8_one_room() ->
+    Rooms = length(mnesia:dirty_all_keys(matrix_room)),
+    M = fun(ID, Body) -> #message{id = ID, type = chat, from = j(?ANN_RES), to = j(peer(<<"vic">>)),
+                                  body = [#text{data = Body}]} end,
+    session(?ANN_RES),
+    Self = self(),
+    Two = spawn(fun() -> ok = mod_matrix_gw_room:route(M(<<"v2">>, <<"second">>)), Self ! two end),
+    ok = mod_matrix_gw_room:route(M(<<"v1">>, <<"first">>)),
+    receive two -> ok end,
+    _ = Two,
+    timer:sleep(300),
+    _ = received(),
+    close(?ANN_RES),
+    ?assertEqual(Rooms + 1, length(mnesia:dirty_all_keys(matrix_room))),
+    {_, Pid} = direct_pid(peer_id(<<"vic">>)),
+    Bodies = [maps:get(<<"body">>, maps:get(<<"content">>, E), none)
+              || E <- chain(Pid), maps:get(<<"type">>, E) == <<"m.room.message">>],
+    ?assertEqual([<<"first">>, <<"second">>], lists:sort(Bodies)).
