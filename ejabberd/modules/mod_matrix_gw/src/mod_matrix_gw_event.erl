@@ -46,7 +46,7 @@
          forwarded/3, event_el/2, plain_event_el/4, forward_message/4,
          retraction_els/3, encryption_content/0, encryption_event/1,
          sent_message/5, sent_el/1, room_info_el/1, room_iq/1,
-         not_encrypted/1, not_encrypted_message/4,
+         not_encrypted/1, not_encrypted_message/4, too_large/1,
          record_sent/4, lookup_sent/2, route_iq/1,
          disco_features/1, membership/4]).
 
@@ -197,6 +197,15 @@ sent_el(EventID) ->
 not_encrypted(Lang) ->
     Err = xmpp:err_not_acceptable(<<"the room is encrypted">>, Lang),
     Err#stanza_error{sub_els = [#xmlel{name = <<"not-encrypted">>,
+                                       attrs = [{<<"xmlns">>, ?NS_E2E}]}]}.
+
+%% The error an event (or a message) too large for a PDU comes back as
+%% (AUDIT-A A11): not-acceptable with the namespace's <too-large/>, as a
+%% <to-device/> over 64 KiB.
+-spec too_large(binary()) -> stanza_error().
+too_large(Lang) ->
+    Err = xmpp:err_not_acceptable(<<"Over the 64 KiB a Matrix event may have">>, Lang),
+    Err#stanza_error{sub_els = [#xmlel{name = <<"too-large">>,
                                        attrs = [{<<"xmlns">>, ?NS_E2E}]}]}.
 
 %% The error a plain message into an encrypted room comes back as, from the
