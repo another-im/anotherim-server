@@ -35,6 +35,10 @@
 	 candidate_from_sdp/3, without_candidates/1, wrap_transport/1,
 	 wrap_transport/3, unwrap_transport/1]).
 
+-ifdef(TEST).
+-export([candidate_value/1]).
+-endif.
+
 -define(NS_JINGLE, <<"urn:xmpp:jingle:1">>).
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
 -define(NS_DTLS, <<"urn:xmpp:jingle:apps:dtls:0">>).
