@@ -231,6 +231,18 @@ FreeSWITCH's side (the lane's `tests/sip/freeswitch.xml` is a working one):
 - **Session refreshes of its own**: no UPDATE or re-INVITE is ever sent;
   the PBX refreshes (see Calls).
 - **A cluster**: single node (see Deployment).
+- **An inactivity guard on an established call.** A PBX connection that
+  drops ends the call at once (connectivity-error); a live PBX that ends
+  its leg without a BYE leaves the user busy until the device hangs up.
+- **Bindings that know their connection is gone before it is**: a plain
+  (non-outbound) registration outlives its connection until it expires; a
+  dead connection's binding is skipped when forking, but a half-open one
+  (no FIN) is forked to until Timer B, while the live binding's answer
+  wins. Hence the PBX's short `expire-seconds`.
+- **The numbers' presence across a restart**: the table of numbers seen
+  (used only to move their presence on a `host` change) is the module
+  process's; after a restart a user's numbers are announced again on its
+  next probe.
 
 ## Tests
 
