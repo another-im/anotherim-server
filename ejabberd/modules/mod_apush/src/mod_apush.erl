@@ -954,10 +954,15 @@ event(#message{} = Pkt, Account) ->
     case unwrap(Pkt) of
 	#message{type = error} = Msg ->
 	    {skip, Msg};
-	#message{from = #jid{} = From, sub_els = Els} = Msg ->
+	#message{from = #jid{} = From, to = To, sub_els = Els} = Msg ->
 	    IsOwn = key(From) == Account,
-	    IsCall = lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) orelse
-					      is_matrix_invite(El) end, Els),
+	    %% a Matrix invite rings only in a direct chat, from the gateway
+	    %% (AUDIT-A A20: any JID could send the element)
+	    IsMatrixCall = Msg#message.type /= groupchat andalso
+		is_matrix_gateway(From, To) andalso
+		lists:any(fun is_matrix_invite/1, Els),
+	    IsCall = IsMatrixCall orelse
+		lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, Els),
 	    if IsOwn -> {skip, Msg};
 	       IsCall -> {call, Msg};
 	       true ->
@@ -1432,6 +1437,25 @@ call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
 is_matrix_invite(El) ->
     is_el(El, <<"event">>, ?NS_MATRIX_E2E) andalso
 	fxml:get_tag_attr_s(<<"type">>, El) == <<"m.call.invite">>.
+
+%% Whether From is the Matrix gateway of To's server: mod_matrix_gw's host
+%% when it runs there, else its default, matrix.<server> (no gateway, no
+%% stanza from that name: the domain is ours).
+is_matrix_gateway(#jid{lserver = From}, #jid{lserver = Server}) ->
+    Loaded = try gen_mod:is_loaded(Server, mod_matrix_gw)
+	     catch _:_ -> false
+	     end,
+    Gateway = case Loaded of
+		  true ->
+		      try gen_mod:get_module_opt(Server, mod_matrix_gw, host)
+		      catch _:_ -> undefined
+		      end;
+		  false ->
+		      <<"matrix.", Server/binary>>
+	      end,
+    From == Gateway;
+is_matrix_gateway(_, _) ->
+    false.
 
 %% The invite's call id (the call's id on the device too) and its media:
 %% the offer SDP's m= lines, audio and video, which are what a Jingle
