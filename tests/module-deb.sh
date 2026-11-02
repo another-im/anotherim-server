@@ -2,21 +2,23 @@
 # The module packages on the server they are for: ProcessOne's ejabberd
 # 26.09-1 .deb installed with apt on Debian trixie (as production runs it,
 # but with no systemd in the container: ejabberdctl starts it), then the
-# four .debs `make module-deb` built in dist/, then the configuration their
+# five .debs `make module-deb` built in dist/, then the configuration their
 # READMEs ask for added to the package's own default ejabberd.yml.
 #
 #   tests/module-deb.sh          `make test-module-deb` (after make module-deb)
 #
 # Checked: each package installs against the installed ejabberd and puts
 # its beams into the release's ebin, depending on exactly 26.09-1;
-# ejabberd starts with the four modules configured, each loaded
+# ejabberd starts with the five modules configured, each loaded
 # (ejabberdctl restart_module answers 0, "restarted"); and mod_schedule
 # works there on its default Mnesia backend with no database set up: the
 # domain advertises the feature, ann's message to bob scheduled for now is
 # released, she is told and gets the sent carbon, and bob, catching up from
 # his archive, has it from her bare JID; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
-# stream ended, while bob may not ask for hers. Exit status
+# stream ended, while bob may not ask for hers; and mod_tombstones: carol,
+# unregistered, may not be registered again, list_tombstones lists her,
+# remove_tombstone frees the name. Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +34,7 @@ NAME=anotherim-server-module-deb-test-$$
 fail=0
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
-      "$root"/dist/ejabberd-mod-client-access_*.deb)
+      "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
 done
@@ -65,13 +67,14 @@ check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush component-iq schedule client-access; do
+for p in apush component-iq schedule client-access tombstones; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_component_iq.beam -a -f $ebin/mod_schedule.beam \
-        -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam"
+        -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam \
+        -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam"
 check "the schedule README has the module's block and no SQL to set up" \
     in_box "dpkg-deb -x /dist/ejabberd-mod-schedule_*.deb /tmp/doc && r=/tmp/doc/usr/share/doc/ejabberd-mod-schedule/README \
         && grep -q '^  mod_schedule:' \$r && grep -q 'telegram.@HOST@' \$r && grep -q '^mod_schedule 0~' \$r \
@@ -88,7 +91,8 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
     printf '%s\n' '  mod_apush:' '    grace_period: 120' '    push_window: 20' '  mod_component_iq: {}' \
         '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
-        '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' >> \$c
+        '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
+        '  mod_tombstones: {}' >> \$c
     ! grep -q '^sql_type' \$c"
 in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl start' >/dev/null 2>&1 || true"
 started=no
@@ -96,15 +100,15 @@ for _ in $(seq 60); do
     if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
-check "ejabberd starts with the four modules configured" [ $started = yes ]
+check "ejabberd starts with the five modules configured" [ $started = yes ]
 [ $started = yes ] || { in_box "tail -30 /opt/ejabberd/logs/ejabberd.log" || true; exit 1; }
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_component_iq mod_schedule mod_client_access; do
+for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_tombstones; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|tombstones)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
@@ -133,5 +137,18 @@ check "the phone revoked: no token, no resumption" \
 check "the desk revoked, its stream ended" has "desk: stream error policy-violation"
 check "bob may not list hers" has "other list: error forbidden"
 check "the laptop's token untouched" has "laptop token: accepted"
+
+ctl register carol $DOMAIN secret-carol >/dev/null
+ctl unregister carol $DOMAIN >/dev/null
+out=$(ctl register carol $DOMAIN secret-carol 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "carol, unregistered, may not be registered again" grep -q "Can't register user carol@$DOMAIN .*Not allowed" <<<"$out"
+out=$(ctl list_tombstones $DOMAIN 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "list_tombstones lists her" grep -qE "^carol"$'\t'"20[0-9-]{8}T" <<<"$out"
+out=$(ctl remove_tombstone carol $DOMAIN 2>&1 || true)
+check "remove_tombstone frees the name" grep -qxF "Tombstone of carol@$DOMAIN removed" <<<"$out"
+out=$(ctl register carol $DOMAIN secret-carol 2>&1 || true)
+check "and she registers again" grep -q "successfully registered" <<<"$out"
 
 exit "$fail"

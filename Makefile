@@ -12,9 +12,9 @@
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-tombstones
 #                                      live tests of the image (tests/)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule and mod_client_access as four .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access and mod_tombstones as five .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
-#   make test-module-deb               live: the four .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
+#   make test-module-deb               live: the five .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #                                      state/<domain>/, by env.sh, which lists every setting

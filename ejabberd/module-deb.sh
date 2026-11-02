@@ -2,7 +2,7 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Four packages, one per concern:
+# image. Five packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
@@ -16,6 +16,9 @@
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
+#   ejabberd-mod-tombstones     mod_tombstones with its Mnesia and SQL
+#                               backends: a deleted account's username is
+#                               never registered again
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -48,11 +51,12 @@ apush_version=$(version ejabberd/modules/mod_apush)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
+tombstones_version=$(version ejabberd/modules/mod_tombstones)
 
 "$engine" build --target build -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
-    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" \
+    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e TOMBSTONES_VERSION="$tombstones_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out
 pack() {
@@ -230,6 +234,54 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
+cat > /tmp/README.tombstones <<EOF
+mod_tombstones $TOMBSTONES_VERSION -- deleted usernames never registered again, for ejabberd 26.09 (ProcessOne .deb)
+
+Whoever registers the username of a deleted account inherits what the name
+still owns elsewhere: a gateway'"'"'s link (the Telegram gateway'"'"'s, made
+while the gateway was down), room affiliations, entries in other people'"'"'s
+rosters, bookmarks, OMEMO trust. With this module the removal of an
+account, by any path (XEP-0077 <remove/> from a client, ejabberdctl
+unregister, the admin API, delete_old_users), leaves a tombstone for
+user@host with the time, and a registration of that name is refused:
+
+  in band (XEP-0077, with or without an invitation)
+                      a <conflict/> "This username was used before and
+                      cannot be registered again", after the proof of work
+  ejabberdctl register, the admin API
+                      "Can'"'"'t register user ...: Not allowed" (ejabberd'"'"'s
+                      own text); the server'"'"'s log says it was a tombstone
+  the web forms (mod_register_web, an invitation'"'"'s landing page)
+                      "Not allowed"
+
+The operator lists the tombstones and frees a name by hand:
+
+  ejabberdctl list_tombstones <host>        the names, each with when it was deleted
+  ejabberdctl remove_tombstone <user> <host>
+
+No database to set up: the tombstones are kept in Mnesia, in one table,
+"tombstone", which the module makes at its first start, on every node of
+a cluster. A server that keeps its modules in SQL can keep them there with
+db_type: sql (SQLite or PostgreSQL, sql_type set; the table "tombstones" is
+made the same way; with another sql_type the module does not start).
+Install the package on every node.
+
+In /opt/ejabberd/conf/ejabberd.yml, under modules:
+
+  mod_tombstones: {}
+
+or, for names that come back after a while,
+
+  mod_tombstones:
+    expire: 365days        # the default is infinity: never
+
+then: systemctl restart ejabberd   (or ejabberdctl reload_config), on each
+node. Accounts removed before the module ran have no tombstone.
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with
@@ -247,4 +299,9 @@ pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
  sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
+pack ejabberd-mod-tombstones "$TOMBSTONES_VERSION" "Description: deleted usernames never registered again, for ejabberd (mod_tombstones)
+ Keeps a tombstone for every account removed and refuses to register its
+ username again, so nobody inherits what a deleted name still owns elsewhere;
+ kept in Mnesia (or SQL). Built for ProcessOne'"'"'s ejabberd 26.09-1 package
+ (/opt/ejabberd-26.09)." /tmp/README.tombstones mod_tombstones mod_tombstones_mnesia mod_tombstones_sql
 '
