@@ -317,9 +317,11 @@ if want device; then
     # device, so a comparison with it passed with no leave rotation at all.
     ck 14 "after otto leaves, dora's next message is under a new Megolm session" \
         sh -c "s1=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*for-nina3$/\1/p' '$tmp/n14d'); s2=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*after-otto-left$/\1/p' '$tmp/n14d'); [ -n \"\$s1\" ] && [ -n \"\$s2\" ] && [ \"\$s1\" != \"\$s2\" ]"
-    # otto's devices step after the wait proves his driver ran (lacks' MUST)
-    run o14d mxd otto "expect:${room14:-invited}:body=after-otto-left .*enc=megolm:20" "devices:@otto:synapse.test"
-    ck 14 "and otto, gone, does not read it" lacks "$tmp/o14d" 'body=after-otto-left' '^device '
+    # his driver ran and waited the whole 20 s (its own `timeout` line, which
+    # has/lacks skip, is the proof) and saw no such message
+    run o14d mxd otto "expect:${room14:-invited}:body=after-otto-left .*enc=megolm:20"
+    ck 14 "and otto, gone, does not read it" \
+        sh -c "grep -q '^timeout body=after-otto-left' '$tmp/o14d' && ! grep -Ev '^(timeout |  seen: )' '$tmp/o14d' | grep -q 'body=after-otto-left'"
     fi
 
     if [ "$fail" != 0 ]; then
