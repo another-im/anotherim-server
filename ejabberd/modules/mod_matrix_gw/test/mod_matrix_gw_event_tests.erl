@@ -244,7 +244,14 @@ room_info() ->
              Base#{encryption => #{<<"algorithm">> => ?MEGOLM, <<"rotation_period_ms">> => -1,
                                    <<"rotation_period_msgs">> => <<"-3">>}}),
     ?assertEqual(<<"604800000">>, attr(<<"rotation_period_ms">>, Odd2)),
-    ?assertEqual(<<"100">>, attr(<<"rotation_period_msgs">>, Odd2)).
+    ?assertEqual(<<"100">>, attr(<<"rotation_period_msgs">>, Odd2)),
+    %% (AUDIT2 L4/B18) the redact level and the members' levels when given
+    Lv = mod_matrix_gw_event:room_info_el(Base#{encryption => undefined, redact => 50,
+                                                members => [{<<"@a:s">>, <<"join">>, 100}, {<<"@b:s">>, <<"join">>, 0}]}),
+    ?assertEqual(<<"50">>, attr(<<"redact">>, Lv)),
+    ?assertEqual([[{<<"id">>, <<"@a:s">>}, {<<"membership">>, <<"join">>}, {<<"power">>, <<"100">>}],
+                  [{<<"id">>, <<"@b:s">>}, {<<"membership">>, <<"join">>}, {<<"power">>, <<"0">>}]],
+                 [A || #xmlel{attrs = A} <- Lv#xmlel.children]).
 
 answers() ->
     S = mod_matrix_gw_event:sent_message(j(?GW), j(?ANN_RES), <<"x1">>, <<"$e">>, <<"!r:s">>),
@@ -393,9 +400,11 @@ room_info_iq() ->
     ?assertEqual(?MEGOLM, attr(<<"encryption">>, Info)),
     ?assertEqual(<<"1">>, attr(<<"direct">>, Info)),
     ?assertEqual(<<"100">>, attr(<<"power">>, Info)),
-    ?assertEqual([[{<<"id">>, ?ANN_ID}, {<<"membership">>, <<"join">>}],
-                  [{<<"id">>, peer_id(<<"ivy">>)}, {<<"membership">>, <<"invite">>}]],
+    %% (AUDIT2 L4/B18) each member's level and the redact level too
+    ?assertEqual([[{<<"id">>, ?ANN_ID}, {<<"membership">>, <<"join">>}, {<<"power">>, <<"100">>}],
+                  [{<<"id">>, peer_id(<<"ivy">>)}, {<<"membership">>, <<"invite">>}, {<<"power">>, <<"100">>}]],
                  [A || #xmlel{attrs = A} <- Info#xmlel.children]),
+    ?assertEqual(<<"50">>, attr(<<"redact">>, Info)),
     %% no chat with frank yet
     [E] = exchange((iq(get, el(<<"room-info">>, [], [])))#iq{to = j(peer(<<"mona">>))}),
     ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)),

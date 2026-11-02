@@ -629,7 +629,9 @@ holds no key.
   of the MUC history; clients keep what they have.
 - **Room iqs** to `u%srv@G` or the room JID, from a local member:
   `<room-info/>` (get: `id version encryption? rotation_period_ms
-  rotation_period_msgs direct power`, a `<member id membership/>` each;
+  rotation_period_msgs direct power redact`, a `<member id membership
+  power/>` each, `redact` and the members' levels for the device to judge
+  a forwarded redaction by, AUDIT2 L4/B18;
   `item-not-found` for a chat not made or a room she is not in),
   `<encryption algorithm='m.megolm.v1.aes-sha2'/>` (set: makes a direct
   chat encrypted from its start, or adds the state event; `forbidden` by

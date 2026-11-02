@@ -5584,7 +5584,12 @@ e2e_iq(#iq{from = From, lang = Lang} = IQ, Req, Data) ->
                        encryption => room_encryption(SM, D),
                        direct => is_record(D#data.kind, direct),
                        power => get_user_power_level(UserID, SM, D),
-                       members => state_members(SM, D)})
+                       %% (AUDIT2 L4/B18) what the device judges a
+                       %% redaction by: the level redact needs, each
+                       %% member's level
+                       redact => redact_level(SM, D),
+                       members => [{M, S, get_user_power_level(M, SM, D)}
+                                   || {M, S} <- state_members(SM, D)]})
            end,
     case Req of
         _ when not (Member == <<"join">> orelse Member == <<"invite">>) ->
@@ -5806,6 +5811,14 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
 %% Whether a redaction takes its target back: the redactor's power reaches
 %% the room's `redact` level, or it comes from the target sender's server
 %% (room versions 3 and later).
+%% The fork (AUDIT2 L4/B18): the power level m.room.redaction of another's
+%% event needs in the state StateMap (the spec's default 50).
+redact_level(StateMap, Data) ->
+    case statemap_find({?ROOM_POWER_LEVELS, <<"">>}, StateMap, Data) of
+        {ok, #event{json = #{<<"content">> := #{<<"redact">> := L}}}} -> get_int(L);
+        _ -> 50
+    end.
+
 redaction_applies(#event{sender = Sender} = Redaction, #event{sender = TargetSender}, Data) ->
     SameServer = (catch mod_matrix_gw:get_id_domain_exn(Sender)) ==
         (catch mod_matrix_gw:get_id_domain_exn(TargetSender)),
