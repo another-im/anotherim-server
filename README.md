@@ -30,6 +30,7 @@ anotherim-server/
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
       mod_schedule/        a message held and sent later as the user (urn:tacky:schedule:0)
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
+      mod_tombstones/      a deleted account's username never registered again
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -38,7 +39,7 @@ anotherim-server/
 
 | | |
 |---|---|
-| **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. |
+| **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. The username of a deleted account is never registered again (`mod_tombstones`, see "Deleted accounts" below). |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`urn:tacky:silent:0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **scheduled messages** | `mod_schedule` (`urn:tacky:schedule:0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
@@ -391,6 +392,41 @@ directory-image` build another libtacky.
 docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl register admin <domain> <password>
 ```
 
+### Deleted accounts
+
+Whoever registered the username of a deleted account would inherit what
+the name still owns elsewhere: the Telegram gateway's link (when the
+account was deleted while the gateway was down), room affiliations,
+entries in other people's rosters, bookmarks, OMEMO trust. So
+`mod_tombstones` (ours, `ejabberd/modules/mod_tombstones`) keeps a
+tombstone, in mnesia, for every account removed, by whatever path:
+XEP-0077 `<remove/>` from a client, `ejabberdctl unregister`, the admin
+API, `delete_old_users` (an `unregister` of a name that never existed
+leaves one too). A registration of a tombstoned name is refused, by
+whatever path:
+
+| path | answer |
+|---|---|
+| in band (XEP-0077), as the apps register | `<conflict/>` "This username was used before and cannot be registered again", after the proof of work |
+| in band with an invitation (XEP-0401, XEP-0445) | the same conflict; the invitation stays usable for another name |
+| `ejabberdctl register`, the admin API's `register` | "Can't register user …: Not allowed" (ejabberd's own text; the log says it was a tombstone) |
+| the web forms (an invitation's landing page on `/invite`) | "Not allowed" |
+
+The admin lists the tombstones and frees a name by hand:
+
+```sh
+docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl list_tombstones <domain>
+docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl remove_tombstone <user> <domain>
+```
+
+A tombstone is kept forever; `expire` under `mod_tombstones` (e.g.
+`365days`) would let names come back after that long. `db_type: sql`
+keeps them in SQL instead (SQLite or PostgreSQL; with another `sql_type`
+the module does not start). A server on ProcessOne's own .deb gets the
+module as the package ejabberd-mod-tombstones (`make module-deb`); its
+README has the one line to add under `modules:`. Accounts removed before
+the module ran have no tombstone.
+
 ## Login
 
 Nobody types a JID and a password.
@@ -456,6 +492,7 @@ make test-schedule  # live: scheduled messages, a restart in between
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-cluster   # live: mod_schedule on two nodes joined as one cluster
 make test-client-access  # live: XEP-0494, ann's clients listed and revoked
+make test-tombstones     # live: a deleted username refused, freed by hand, expired
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -489,6 +526,16 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     (answered first) with their tokens and registrations, strays revoked,
     the refusals, the owner only, what is remembered and for how long, a
     host remembering nothing, the caps node.
+  - `mod_tombstones_tests` (Mnesia, the default) and
+    `mod_tombstones_sql_tests` (`db_type: sql` on SQLite), the same cases
+    on each backend: a removed account's name refused (nodeprep'd, per
+    host) and others not, removals with and without the password and of a
+    name never registered, mod_register's in-band answer made the conflict
+    (and an invitation's internal-server-error), nothing else the stream
+    sends touched, `expire` (the expired listed no more and dropped), the
+    two commands directly and as ejabberdctl runs them, no start without
+    SQLite or PostgreSQL, and the store failing (a registration refused,
+    the commands' errors).
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password
@@ -599,9 +646,10 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     one to a room she is not subscribed to is refused `not-allowed` at
     once.
 
-- **`make test-module-deb`** builds the four module packages (`make
+- **`make test-module-deb`** builds the five module packages (`make
   module-deb`: ejabberd-mod-apush, ejabberd-mod-component-iq,
-  ejabberd-mod-schedule and ejabberd-mod-client-access, for a server on ProcessOne's own ejabberd 26.09-1
+  ejabberd-mod-schedule, ejabberd-mod-client-access and
+  ejabberd-mod-tombstones, for a server on ProcessOne's own ejabberd 26.09-1
   .deb) and installs them beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
   configuration (no database to set up). It checks each installs and
@@ -610,7 +658,21 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
   released, the carbon, bob's archive, the Telegram redirect through
   `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as
   its README says): the hibernated phone with its token listed, revoked
-  (no token, no resumption), a live session's stream ended, bob refused.
+  (no token, no resumption), a live session's stream ended, bob refused;
+  and mod_tombstones there: carol, unregistered, may not be registered
+  again, `list_tombstones` lists her, `remove_tombstone` frees the name.
+- **`make test-tombstones`** runs the image as `make env` writes it, the
+  clients registering in band behind the proof of work. It checks:
+  - ann registers, removes her account (XEP-0077) and is refused the name
+    again with the conflict saying why;
+  - bob, unregistered by ejabberdctl, is refused in band and by
+    `ejabberdctl register`;
+  - carol, removed, is refused through an invitation, which still serves
+    dave;
+  - `list_tombstones` lists the three with their times; `remove_tombstone`
+    frees bob, who registers again, and a second one says there is none;
+  - with `expire` made three seconds (`reload_config`), ann's name is free
+    once they are past, and nothing expired is listed.
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
   - her account's disco#info lists `urn:xmpp:cam:0` to her;
