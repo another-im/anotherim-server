@@ -458,3 +458,13 @@ l1_edus_held() ->
         persistent_term:erase({?S2S, limit, edu_retry_ms}),
         persistent_term:erase({?S2S, limit, edu_backoff_min})
     end.
+
+%% AUDIT2-L L16: /send hands on its to-device EDUs before its PDUs, the
+%% rest after them.
+edu_order_test() ->
+    T = fun(Type) -> #{<<"edu_type">> => Type, <<"content">> => #{}} end,
+    ?assertEqual({[T(<<"m.direct_to_device">>), T(<<"m.direct_to_device">>)],
+                  [T(<<"m.typing">>), T(<<"m.receipt">>), #{}]},
+                 mod_matrix_gw_xmpp:edu_order([T(<<"m.typing">>), T(<<"m.direct_to_device">>),
+                                               T(<<"m.receipt">>), #{}, T(<<"m.direct_to_device">>)])),
+    ?assertEqual({[], []}, mod_matrix_gw_xmpp:edu_order(<<"x">>)).
