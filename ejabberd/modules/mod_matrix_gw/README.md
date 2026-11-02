@@ -25,6 +25,9 @@ joined and left by presence.
 | `src/mod_matrix_gw_http.erl` | the fork's: server discovery, verified TLS, the API's JSON answers |
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
 | `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
+| `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys of the local users' devices, served to the devices and the federation (below) |
+| `src/mod_matrix_gw_todevice.erl` | the fork's: each local device's queue (to-device messages, device list changes, key counts) delivered by iq, `<resume/>`, `<to-device/>`, `m.direct_to_device` both ways (below) |
+| `src/mod_matrix_gw_event.erl` | the fork's: room events on the end-to-end wire both ways, the room iqs, `matrix_sent` (below, "End-to-end room events") |
 | `test/mod_matrix_gw_tests.erl` | eunit, run by the image's build stage (`make test`) |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
@@ -60,6 +63,8 @@ modules:
 | `notary_servers` | `[]` | upstream's |
 | `leave_timeout` | `0` | seconds between the last resource leaving a room and the Matrix leave |
 | `tls_cacertfile` | (the system's store) | the fork's: a PEM file of the CAs other servers' certificates are verified against (a test CA) |
+| `todevice_max` | `unlimited` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour |
+| `matrix_encrypt_dms` | `true` | the fork's: a direct chat a device's first `m.room.encrypted` `<event/>` makes is encrypted (`m.room.encryption` among its first events); one a plain message or another event makes never is, one `<encryption/>` makes always is |
 
 The server name is the domain and federation listens on `<domain>:8448`,
 so no delegation is needed. A deployment whose apex cannot listen on 8448
@@ -109,7 +114,8 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | MUC leave (unavailable) | `m.room.member` leave after `leave_timeout` | the occupant gets its own unavailable presence |
 | mediated MUC invite | an invite to a room | |
 | | `m.notice`, `m.emote` (`/me ...`), media (its name and `mxc://`) | Matrix to XMPP |
-| | `m.room.redaction` of a message, `m.room.encrypted`, `m.presence` | not carried (end-to-end encryption and retractions are the next package's; presence is not mapped, by decision) |
+| `<event xmlns='urn:tacky:matrix-e2e:0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
+| | `m.presence` | not carried (not mapped, by decision) |
 
 ## Kept across a restart
 
@@ -257,10 +263,47 @@ rig are this repository's and not part of it. The user offers it upstream;
 nothing here submits it. A later change to the fork is not in the series
 until it is made again.
 
+## The devices' queues (`mod_matrix_gw_todevice`)
+
+What is addressed to one device of a local user (libtacky's
+`urn:tacky:matrix-e2e:0`, "Gateway to device") is an iq set from the
+gateway's JID to the device's full JID, never a message: an iq to a
+resource that is gone fails at once, a message could be handed to another
+resource. The items wait in `matrix_todevice` (mnesia disc_copies,
+ordered_set, key `{{User, Host}, DeviceId, Seq}`); `matrix_todevice_seq`
+holds each device's counter, which never goes back, so the device's own
+dedup on `seq` holds across restarts. Every lane writes through
+`mod_matrix_gw_todevice:queue(Host, User, DeviceId | all, Item)`, Item one of
+`{to_device, Type, SenderMXID, MessageId, ContentJSON}`, `{devices_changed,
+[{MXID, StreamId}]}`, `{keys_count, Algorithm, Count, FallbackUsed}`,
+`{device_deleted, DeviceId}`; on the wire `<to-device seq type sender
+message_id device>JSON</to-device>`, `<devices-changed seq><user id
+stream_id/>…</devices-changed>`, `<keys-count seq algorithm count
+fallback_used='1'?/>`, `<device-deleted seq id/>`.
+
+A courier per host (a child of `mod_matrix_gw_sup`) serves each device:
+`<resume/>` from the device's resource (answered `<resume device queued
+count/>`) or that resource's available presence (`set_presence_hook`)
+starts it; one iq in flight, its result deletes the row and sends the next;
+an error or 30 s without an answer stops it until the next `<resume/>` or
+presence (a `<not-mine/>` is logged and the item kept: the binding will
+change); unavailable stops it. A restarted courier serves again the devices
+online with items. `<to-device type txn>` from a local device is one
+`m.direct_to_device` EDU per remote server (`message_id` = `txn`, through
+the s2s EDU queue) and rows for local users (`*` on our own user: every
+other device of the user); over 64 KiB of JSON is `not-acceptable`
+`<too-large/>`, and a `txn` seen in the last five minutes is answered and
+not sent again. `m.direct_to_device` from a `/send` whose sender is of the
+transaction's origin becomes a row per named local device (`*`: each); the
+same `message_id` again within five minutes is dropped. The devices and
+their resources are `mod_matrix_gw_e2e`'s (`devices_of/2`), the one-time-key
+count of `<resume/>` too (`otk_count/3`).
+
 ## Not done here
 
-- End-to-end encryption (device keys, to-device, `m.room.encrypted`) and
-  redactions as retractions: the next package (`mod_matrix_gw_e2e.erl`).
+- End-to-end encryption's device keys and to-device messages: the e2e-keys
+  and e2e-todevice packages (`m.room.encrypted` and redactions as
+  retractions are done, "End-to-end room events" below).
 - Media: names and `mxc://` addresses only; no media endpoints.
 - `m.presence` is ignored both ways; read receipts and typing in rooms go
   Matrix to XMPP only (typing) or not at all (receipts).
@@ -293,9 +336,10 @@ device's call driver does.
 - **XMPP to Matrix**: a `<message>` from a local user to `u%srv@<gateway>`
   carrying such an `<event/>` adds the event `{type, content, sender}` to
   the direct room with that user, creating the room first exactly as a
-  first text message does. Another `<event/>` type is refused with
-  `not-acceptable`, content that is not a JSON object with `bad-request`;
-  a sender of another server is ignored.
+  first text message does: a call event is a room event like any other
+  (below, "End-to-end room events"), answered `<sent/>`. A state type is
+  refused with `not-acceptable`, content that is not a JSON object with
+  `bad-request`; a sender of another server is ignored.
 - **Discovery**: the gateway's disco#info and that of each Matrix user's
   JID carry `urn:tacky:matrix-e2e:0#calls`; a client offers calls in a
   Matrix chat only then.
@@ -314,3 +358,121 @@ device's call driver does.
   are `mx.py` and `xmpp.py` with an `event` step and the call's id in
   their lines. The events carry a call's fields, no media: the clients'
   media (Element, the app) is not part of the rig.
+
+## End-to-end keys
+
+`src/mod_matrix_gw_e2e.erl` keeps the public keys of the local users'
+Matrix devices (every private key stays on the device) and speaks
+`urn:tacky:matrix-e2e:0` (libtacky's `docs/protocol/matrix-e2e-0.md`) with
+them: an XMPP account is the Matrix user `@<localpart>:<matrix_domain>`,
+each device (an installation) one Matrix device bound to its resource.
+
+- **The device's iqs** to the gateway's JID (from a local user's full JID;
+  `mod_matrix_gw`'s `route/1` hands them over by element name):
+  `<device id name replaces?/>` binds the device id to the resource
+  (`conflict` with `<bound-elsewhere resource/>` while another live
+  resource holds it; `replaces` retires the old device: `deleted: true` to
+  the federation, `<device-deleted/>` queued to it); `<keys-upload/>`
+  checks the DeviceKeys' own signature over canonical JSON and its user and
+  device, and the one-time and fallback keys' signatures by that device
+  (`not-acceptable` `<bad-signature/>`), keeps at most 100 one-time keys
+  and the latest fallback key, answers the count; `<signing-keys/>` takes
+  the master key and a self-signing key signed by it; `<keys-query/>` (at
+  most 50 users) answers ours from the tables and a remote user's from a
+  copy fetched with `/user/keys/query`, fresh for an hour or until an EDU
+  says it changed, `fresh='0'` when the server cannot be reached;
+  `<keys-claim/>` hands one one-time key out per device in a transaction,
+  else the fallback key (kept), else `<missing/>`, and claims remote keys
+  with `/user/keys/claim`, a request per server.
+- **The federation**: `GET /user/devices/{userId}`, `POST /user/keys/query`
+  and `POST /user/keys/claim` from the same tables (no device names, as
+  Synapse's default). `m.device_list_update` (a `stream_id` per user,
+  `prev_id` the last one) and `m.signing_key_update` go to every server the
+  user shares a room or a direct chat with; received ones mark the copy
+  stale and queue `<devices-changed/>` (`mod_matrix_gw_todevice`) to the
+  local devices that share a room with that user.
+- **Tables** (mnesia `disc_copies`): `matrix_device` (a user's devices:
+  resource, name, DeviceKeys; a replaced one kept until it was told),
+  `matrix_otk` (one-time and fallback keys, apart: vodozemac gives the
+  first of each the same id), `matrix_xsign`, `matrix_user_stream`,
+  `matrix_remote_user` (remote users' keys, at most 10,000, the least
+  recently served dropped), `matrix_room_share` (who is in which room, fed
+  by `membership/4`, which the rooms call on every `m.room.member` change;
+  the servers a user's changes go to and the local users sharing a room
+  with someone are read from it and from the direct chats).
+- **Discovery**: the gateway and its users' JIDs advertise
+  `urn:tacky:matrix-e2e:0` (rooms are the rooms' part).
+- Nothing is logged of key material: device ids, user ids, counts.
+- **The rig**: `tests/matrix/e2ekeys.sh` (`MATRIX_ONLY=e2e-keys`): ann's
+  devices (`xmppkeys.py`, keys made with vodozemac) register and upload,
+  Synapse fetches and claims them for kay (`mxkeys.py`, its client API),
+  follows her second device by `m.device_list_update` and gets her master
+  key; ann gets kay's keys and claims one over federation.
+## End-to-end room events
+
+The gateway half of `urn:tacky:matrix-e2e:0`'s room events
+(`matrix-e2ee-design.md` §2.4, §2.5; the device's side is libtacky's
+`docs/protocol/matrix-e2e-0.md`), in `src/mod_matrix_gw_event.erl` with
+one hook each in the room module's `route/1`, `notify_event/2`,
+`store_event/2` and `track_event/2`. The gateway reads no ciphertext and
+holds no key.
+
+- **XMPP to Matrix**: a local user's `<message>` with `<event
+  xmlns='urn:tacky:matrix-e2e:0' type='T'>JSON</event>` to `u%srv@G`
+  (chat) or a room JID (groupchat) is the room event `T` with that content,
+  for every message type (`m.room.encrypted`, `m.call.*`, `m.reaction`,
+  `m.key.verification.*`, an `m.room.message` with an EncryptedFile); a
+  state type (`m.room.*` other than message and encrypted) is
+  `not-acceptable`. The sender's full JID gets `<sent xmlns='urn:tacky:matrix-e2e:0'
+  id='XMPP-ID' event='$id' room='!r:srv'/>` from `G` once it is stored,
+  or the error (`forbidden` when the room's auth rules refuse it). A
+  direct chat that does not exist is made first (encrypted when the event
+  is `m.room.encrypted` and `matrix_encrypt_dms` is on).
+- **Encrypted rooms**: in a room whose state has `m.room.encryption`, a
+  body, a file, a correction or a reaction, and an `<event/>` of another
+  type than `m.room.encrypted`, come back `not-acceptable` with
+  `<not-encrypted xmlns='urn:tacky:matrix-e2e:0'/>`; typing and receipts
+  still cross.
+- **Matrix to XMPP**, the forwarded set, each as `<event type id room
+  sender ts>JSON</event>` beside upstream's `<x xmlns='p1:matrix'/>`:
+  `m.room.encrypted` (with XEP-0380 EME and the body "Encrypted message
+  (Matrix)"), `m.room.redaction` (`redacts` attribute; beside it XEP-0424's
+  `<retract/>` with the XEP-0428 fallback and the body "Message retracted"
+  for clients that read no `<event/>`, XEP-0425's `<moderated/>` when the
+  redactor is not the sender; none when the target is a reaction, whose new
+  set the reactions' mapping sends), `m.room.encryption`, `m.room.member`
+  in direct chats (its `state_key` also put into the JSON, where the device
+  reads it), `m.room.message` of msgtype `m.key.verification.request` and
+  `m.key.verification.*`. A plain text or correction keeps its body and
+  gains an empty `<event type='m.room.message' id room sender ts/>`, so a
+  redaction or an edit can name it. In a direct chat the user's own events
+  are not echoed (carbons serve her other devices); a room's come back as
+  the MUC echo, with her XMPP id. Unknown types are dropped (debug).
+- **Redactions never delete on the XMPP side**: a redaction that applies
+  (the redactor's power reaches `redact`, or it comes from the target
+  sender's server) prunes the gateway's own copy of the target (the
+  spec's redaction algorithm, in memory and in the store) and takes it out
+  of the MUC history; clients keep what they have.
+- **Room iqs** to `u%srv@G` or the room JID, from a local member:
+  `<room-info/>` (get: `id version encryption? rotation_period_ms
+  rotation_period_msgs direct power`, a `<member id membership/>` each;
+  `item-not-found` for a chat not made or a room she is not in),
+  `<encryption algorithm='m.megolm.v1.aes-sha2'/>` (set: makes a direct
+  chat encrypted from its start, or adds the state event; `forbidden` by
+  power, `not-acceptable` for another algorithm; answers `<room-info/>`),
+  `<redact event reason?/>` (set: her own event or redact power, else
+  `forbidden`; `item-not-found`; answers `<sent event/>`).
+- **`<event-id id='XMPP-ID'/>`** (get, to `G`): `<event-id event room/>`
+  from `matrix_sent` {{user, xmpp_id}, event_id, room} (mnesia
+  `disc_copies`, with `matrix_sent_log` and `matrix_sent_seq` for the
+  bound), written for every event a local user sends with an XMPP id, at
+  most 10,000 per user, the oldest dropped.
+- **Discovery**: room JIDs carry `urn:tacky:matrix-e2e:0` in disco#info.
+- **The rig**: `tests/matrix/e2erooms.sh` (`MATRIX_ONLY=e2e`): gwen on
+  Synapse with matrix-nio's encryption on (`mxe2e.py`) makes an encrypted
+  direct chat with ann and an encrypted room `#enc:synapse.test`; ann
+  (`xmppe2e.py`) gets her Megolm events with EME, sends Megolm-shaped JSON
+  that Synapse stores as `m.room.encrypted` from ann, reads `<room-info/>`,
+  gets gwen's redaction with its retraction, redacts her own (Synapse
+  serves it pruned), is refused `<not-encrypted/>` for a plain body, and
+  makes a second direct chat encrypted with `<encryption/>`.
