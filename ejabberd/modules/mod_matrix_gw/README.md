@@ -434,6 +434,20 @@ count of `<resume/>` too (`otk_count/3`).
 - Queues: an item a device refuses three times is dropped with a warning.
 - mod_apush: an `m.call.invite` rings only when it comes from the Matrix
   gateway's host and not in a groupchat.
+- The second audit's Lows (AUDIT2 S10-S17): the rate table, when full,
+  drops the windows and negative entries that are over, then the tenth
+  that ends first, never every window at once; a `/key/v2` answer is taken
+  only when every key in its `verify_keys` signed it, and a notary's only
+  with the notary's own signature too; typing and receipts only from a
+  user joined to the room; a direct chat joined from an invite becomes the
+  user's chat with its sender once the join is stored (a failed join
+  leaves the one she had); at most 20 active devices per account (a new
+  one past it retires the oldest unbound device, else the oldest whose
+  resource is offline, told as deleted); a failure logs its class and its
+  reason's name with ids only at INFO, the stack (arities, no arguments)
+  at DEBUG; a `/send_join` or `/send_leave` event whose sender, state_key,
+  `origin_server_ts`, depth or event lists are of the wrong type answers
+  400 `M_BAD_JSON`.
 - The limits are `mod_matrix_gw_s2s:rate/4` (fixed windows in an ets table
   of the module's process) and constants of the media module, not
   options.

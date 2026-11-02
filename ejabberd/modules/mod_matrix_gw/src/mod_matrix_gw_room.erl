@@ -45,6 +45,8 @@
 -export([send_direct/4]).
 %% the fork: the end-to-end room events (mod_matrix_gw_event)
 -export([members/1]).
+%% the fork (AUDIT2 S16): what a failure log line may carry
+-export([failure/3]).
 %% the fork (rooms): /query/directory
 -export([directory/2]).
 
@@ -817,7 +819,7 @@ handle_event({call, From}, {auth_and_store_external_events, EventList}, _State, 
         {keep_state, Data2, [{reply, From, ok}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed auth_and_store_external_events: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed auth_and_store_external_events: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, [{reply, From, {error, Reason}},
                                 {next_event, internal, update_client}]}
     end;
@@ -830,7 +832,7 @@ handle_event({call, From}, {resolve_auth_store_event, Event, SoftFailCheck}, _St
                              {next_event, internal, update_client}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed resolve_auth_store_event: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed resolve_auth_store_event: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, [{reply, From, {error, Reason}},
                                 {next_event, internal, update_client}]}
     end;
@@ -842,7 +844,7 @@ handle_event({call, From},
         {keep_state_and_data, [{reply, From, PDUs}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed get_missing_events: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed get_missing_events: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, [{reply, From, {error, Reason}}]}
     end;
 handle_event({call, From},
@@ -853,7 +855,7 @@ handle_event({call, From},
         {keep_state_and_data, [{reply, From, Reply}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed get_state_ids: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed get_state_ids: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, [{reply, From, {error, Reason}}]}
     end;
 handle_event({call, From},
@@ -870,7 +872,7 @@ handle_event({call, From},
         {keep_state_and_data, [{reply, From, Reply}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed get_event: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed get_event: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, [{reply, From, {error, Reason}}]}
     end;
 handle_event({call, From}, {get_event, Origin, EventID}, _State, Data) ->
@@ -914,7 +916,7 @@ handle_event({call, From},
         {keep_state_and_data, [{reply, From, Reply}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed make_join: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed make_join: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, [{reply, From, {error, Reason}}]}
     end;
 %% the fork: /state, the state before EventID as events
@@ -928,7 +930,7 @@ handle_event({call, From}, {get_state, Origin, EventID}, _State, Data) ->
                 Error
         catch
             Class:Reason:ST ->
-                ?INFO_MSG("failed get_state: ~p", [{Class, Reason, ST}]),
+                ?INFO_MSG("failed get_state: ~p", [failure(Class, Reason, ST)]),
                 {error, Reason}
         end,
     {keep_state_and_data, [{reply, From, Reply}]};
@@ -951,7 +953,7 @@ handle_event({call, From}, {make_leave, UserID}, _State, Data) ->
             end
         catch
             Class:Reason:ST ->
-                ?INFO_MSG("failed make_leave: ~p", [{Class, Reason, ST}]),
+                ?INFO_MSG("failed make_leave: ~p", [failure(Class, Reason, ST)]),
                 {error, Reason}
         end,
     {keep_state_and_data, [{reply, From, Reply}]};
@@ -961,9 +963,9 @@ handle_event(cast, {join_direct, MatrixServer, RoomID, Sender, UserID}, _State, 
     timer:sleep(1000),
     case user_id_to_jid(UserID, Data) of
         #jid{lserver = Host} = UserJID ->
-            mnesia:dirty_write(
-              #matrix_direct{local_remote = {{UserJID#jid.luser, UserJID#jid.lserver}, Sender},
-                             room_id = RoomID}),
+            %% (AUDIT2 S14) the matrix_direct row is written once the join
+            %% is stored (direct_joined/1): a join that fails leaves the
+            %% chat the user had with Sender as it was
             MakeJoinRes =
                 mod_matrix_gw:send_request(
                   Host, get, MatrixServer,
@@ -1275,7 +1277,7 @@ handle_event(cast, {add_event, JSON}, _State, Data) ->
         {keep_state, Data2, [{next_event, internal, update_client}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed add_event: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed add_event: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, []}
     end;
 handle_event({call, From}, {add_event, JSON}, _State, Data) ->
@@ -1285,7 +1287,7 @@ handle_event({call, From}, {add_event, JSON}, _State, Data) ->
                              {next_event, internal, update_client}]}
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed add_event: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed add_event: ~p", [failure(Class, Reason, ST)]),
             {keep_state, Data, []}
     end;
 %% the fork: a local user's <event/>, and the room iqs (mod_matrix_gw_event)
@@ -1297,7 +1299,7 @@ handle_event(cast, {e2e_iq, IQ, Req}, _State, Data) ->
         try e2e_iq(IQ, Req, Data)
         catch Class:Reason:ST ->
                 ?INFO_MSG("failed room iq ~p in ~s: ~p",
-                          [Req, Data#data.room_id, {Class, Reason, ST}]),
+                          [Req, Data#data.room_id, failure(Class, Reason, ST)]),
                 {xmpp:make_error(IQ, xmpp:err_internal_server_error()), Data}
         end,
     ejabberd_router:route(Reply),
@@ -1336,7 +1338,7 @@ handle_event(cast, {xmpp_actions, From, MsgID, Actions0}, _State, Data) ->
                                   Class:Reason:ST ->
                                       ?INFO_MSG("failed ~p in ~s: ~p",
                                                 [element(1, Action), D#data.room_id,
-                                                 {Class, Reason, ST}]),
+                                                 failure(Class, Reason, ST)]),
                                       D
                               end
                       end, Data, Actions),
@@ -1346,9 +1348,10 @@ handle_event(cast, {xmpp_actions, From, MsgID, Actions0}, _State, Data) ->
     end;
 %% the fork: a typing notice or read receipt from the federation
 handle_event(cast, {edu, Item}, _State, Data) ->
-    try notify_edu(Item, Data)
+    %% (AUDIT2 S12) of a user joined to this room only
+    try is_joined_member(element(3, Item), Data) andalso notify_edu(Item, Data)
     catch Class:Reason:ST ->
-            ?INFO_MSG("failed EDU ~p: ~p", [Item, {Class, Reason, ST}])
+            ?INFO_MSG("failed EDU ~p: ~p", [Item, failure(Class, Reason, ST)])
     end,
     keep_state_and_data;
 %% the fork (rooms): an iq to the room (room_iq/2)
@@ -1356,7 +1359,7 @@ handle_event(cast, {room_iq, IQ}, _State, Data) ->
     {Reply, Data2} =
         try room_iq(IQ, Data)
         catch Class:Reason:ST ->
-                ?INFO_MSG("failed iq in ~s: ~p", [Data#data.room_id, {Class, Reason, ST}]),
+                ?INFO_MSG("failed iq in ~s: ~p", [Data#data.room_id, failure(Class, Reason, ST)]),
                 {xmpp:make_error(IQ, xmpp:err_internal_server_error()), Data}
         end,
     case Reply of
@@ -1453,7 +1456,7 @@ handle_event(internal, update_client, _State,
         end
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed update_client: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed update_client: ~p", [failure(Class, Reason, ST)]),
             {keep_state_and_data, []}
     end;
 handle_event(internal, update_client, _State,
@@ -1468,7 +1471,7 @@ handle_event(internal, update_client, _State,
         end
     catch
         Class:Reason:ST ->
-            ?INFO_MSG("failed update_client: ~p", [{Class, Reason, ST}]),
+            ?INFO_MSG("failed update_client: ~p", [failure(Class, Reason, ST)]),
             {keep_state_and_data, []}
     end;
 handle_event(internal, update_client, _State, #data{kind = undefined}) ->
@@ -1604,6 +1607,16 @@ join_direct_failed(UserJID, Sender, RoomID) ->
                      room_id = RoomID}),
     {stop, normal}.
 
+%% The fork (AUDIT2 S14): a direct chat joined from the peer's invite is
+%% the chat of the local user with the peer from now on.
+direct_joined(#data{kind = #direct{local_user = #jid{luser = LUser, lserver = LServer},
+                                   remote_user = Remote},
+                    room_id = RoomID}) ->
+    mnesia:dirty_write(#matrix_direct{local_remote = {{LUser, LServer}, Remote},
+                                      room_id = RoomID});
+direct_joined(_) ->
+    ok.
+
 process_send_join_res(MatrixServer, SendJoinRes, RoomVersion, Data) ->
     case SendJoinRes of
         {ok, {{_, 200, _}, _Headers, Body}} ->
@@ -1664,6 +1677,7 @@ process_send_join_res(MatrixServer, SendJoinRes, RoomVersion, Data) ->
                                         Data2 = process_send_join_res2(
                                                   MatrixServer, AuthChain, Event, State,
                                                   Data),
+                                        direct_joined(Data2),
                                         {keep_state, Data2, []};
                                     _ ->
                                         ?DEBUG("bad auth create events: ~p, expected: ~p", [AuthCreateEvents, [CreateEventID]]),
@@ -1679,7 +1693,7 @@ process_send_join_res(MatrixServer, SendJoinRes, RoomVersion, Data) ->
                     ?INFO_MSG("failed signature check on event ~p", [EventID]),
                     {stop, normal, Data};
                 Class:Reason:ST ->
-                    ?INFO_MSG("failed send_join: ~p", [{Class, Reason, ST}]),
+                    ?INFO_MSG("failed send_join: ~p", [failure(Class, Reason, ST)]),
                     {stop, normal, Data}
             end;
         _ ->
@@ -2680,7 +2694,7 @@ process_missing_events_res(Host, Origin, Pid, RoomID, RoomVersion,
         end
     catch
         Class:Reason:ST ->
-            ?DEBUG("failed process_missing_events_res: ~p", [{Class, Reason, ST}]),
+            ?DEBUG("failed process_missing_events_res: ~p", [failure(Class, Reason, ST)]),
             ok
     end;
 process_missing_events_res(_Host, _Origin, _Pid, _RoomID, _RoomVersion, _) ->
@@ -2798,7 +2812,7 @@ request_room_state(Host, Origin, _Pid, RoomID, RoomVersion, Event) ->
                 end
             catch
                 Class:Reason:ST ->
-                    ?INFO_MSG("failed request_room_state: ~p", [{Class, Reason, ST}]),
+                    ?INFO_MSG("failed request_room_state: ~p", [failure(Class, Reason, ST)]),
                     {error, Reason}
             end;
         {ok, {{_, _Status, Reason}, _Headers, _Body}} ->
@@ -2839,7 +2853,7 @@ request_event(Host, Origin, _Pid, RoomID, RoomVersion, EventID) ->
                 end
             catch
                 Class:Reason:ST ->
-                    ?INFO_MSG("failed request_event: ~p", [{Class, Reason, ST}]),
+                    ?INFO_MSG("failed request_event: ~p", [failure(Class, Reason, ST)]),
                     {error, Reason}
             end;
         {ok, {{_, _Status, Reason}, _Headers, _Body}} ->
@@ -3573,7 +3587,7 @@ notify_event(Event, Data) ->
     %% (an invite of a join's state, with no state map, was sent long ago)
     try maybe_send_invite(Event, Data)
     catch Class:Reason:ST ->
-            ?INFO_MSG("invite not sent in ~s: ~p", [Data#data.room_id, {Class, Reason, ST}])
+            ?INFO_MSG("invite not sent in ~s: ~p", [Data#data.room_id, failure(Class, Reason, ST)])
     end,
     Data2 = notify_event_matrix(Event, Data),
     %% the fork (rooms): the event among the room's events already (its
@@ -4379,7 +4393,7 @@ resolve_alias(Host, Origin, Alias) ->
                           end
                       catch
                           Class:Reason:ST ->
-                              ?DEBUG("failed resolve_alias: ~p", [{Class, Reason, ST}]),
+                              ?DEBUG("failed resolve_alias: ~p", [failure(Class, Reason, ST)]),
                               {cache_with_timeout, error, ?MATRIX_ROOM_ALIAS_CACHE_ERROR_TIMEOUT}
                       end;
                   {ok, {{_, _Status, _Reason}, _Headers, _Body}} ->
@@ -4526,7 +4540,7 @@ persist(Event, OldLatest, Data) ->
             catch
                 Class:Reason:ST ->
                     ?WARNING_MSG("Matrix room ~s not saved: ~p",
-                                 [Data#data.room_id, {Class, Reason, ST}]),
+                                 [Data#data.room_id, failure(Class, Reason, ST)]),
                     Data
             end
     end.
@@ -4790,6 +4804,34 @@ current_state_map(Data) ->
                        #event{state_map = SM} <- [maps:get(EID, Data#data.events, undefined)],
                        is_map(SM)],
     resolve_state_maps(StateMaps, Data).
+
+%% The fork (AUDIT2 S16): a failure as an INFO line may show it: the class
+%% and the reason's name (an atom, or a tuple's tag with the ids, numbers
+%% and atoms beside it), never a term of the event (a badmatch or a
+%% case_clause carries the JSON: room content, ciphertext). The stack goes
+%% to DEBUG with each frame's arity in place of its arguments.
+-spec failure(atom(), term(), list()) -> {atom(), term()}.
+failure(Class, Reason, ST) ->
+    ?DEBUG("failure ~p:~p at ~p",
+           [Class, reason_name(Reason),
+            [case Frame of
+                 {M, F, A, _} when is_list(A) -> {M, F, length(A)};
+                 {M, F, A, _} -> {M, F, A};
+                 _ -> frame
+             end || Frame <- ST]]),
+    {Class, reason_name(Reason)}.
+
+reason_name(R) when is_atom(R); is_integer(R) ->
+    R;
+reason_name(R) when is_tuple(R), tuple_size(R) > 0, is_atom(element(1, R)) ->
+    list_to_tuple([element(1, R) | [case X of
+                                         _ when is_atom(X); is_integer(X) -> X;
+                                         <<C, _/binary>> when (C == $$ orelse C == $! orelse C == $@
+                                                               orelse C == $#), byte_size(X) =< 255 -> X;
+                                         _ -> '_'
+                                     end || X <- tl(tuple_to_list(R))]]);
+reason_name(_) ->
+    '_'.
 
 is_joined_member(UserID, Data) ->
     try current_state_map(Data) of
@@ -5518,7 +5560,7 @@ e2e_event(From, To, MsgID, Lang, Type, Content, Data) ->
                             Error(mod_matrix_gw_event:too_large(Lang));
                         Class:Reason:ST ->
                             ?INFO_MSG("failed <event/> ~s in ~s: ~p",
-                                      [Type, Data#data.room_id, {Class, Reason, ST}]),
+                                      [Type, Data#data.room_id, failure(Class, Reason, ST)]),
                             Error(xmpp:err_internal_server_error())
                     end
             end;
@@ -5648,7 +5690,7 @@ e2e_notify(#event{type = Type, state_key = StateKey, json = JSON} = Event, Data)
                     catch Class:Reason:ST ->
                             ?INFO_MSG("failed to forward ~s ~s in ~s: ~p",
                                       [Type, Event#event.id, Data#data.room_id,
-                                       {Class, Reason, ST}]),
+                                       failure(Class, Reason, ST)]),
                             Data
                     end
             end
@@ -6107,7 +6149,7 @@ local_add(JSON, Data) ->
             {error, 'not-acceptable'};
         Class:Reason:ST ->
             ?INFO_MSG("failed ~s in ~s: ~p", [maps:get(<<"type">>, JSON, <<>>), Data#data.room_id,
-                                              {Class, Reason, ST}]),
+                                              failure(Class, Reason, ST)]),
             {error, internal}
     end.
 

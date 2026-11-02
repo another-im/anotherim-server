@@ -250,9 +250,15 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
                                 {error, Error} -> pdu_error(PDU, Error)
                             catch
                                 Class:Reason:ST ->
-                                    ?INFO_MSG("failed to process a PDU from ~s: ~p",
-                                              [Origin, {Class, Reason}]),
-                                    ?DEBUG("failed PDU ~p: ~p", [PDU, ST]),
+                                    %% the fork (AUDIT2 S16): no term of the
+                                    %% PDU in the log, the stack at DEBUG
+                                    ?INFO_MSG("failed to process a PDU from ~s in ~p: ~p",
+                                              [Origin, case PDU of
+                                                           #{<<"room_id">> := R} when is_binary(R),
+                                                                                      byte_size(R) =< 255 -> R;
+                                                           _ -> none
+                                                       end,
+                                               mod_matrix_gw_room:failure(Class, Reason, ST)]),
                                     pdu_error(PDU, <<"failed to process the PDU">>)
                             end
                     end, PDUs),
@@ -436,9 +442,13 @@ process([<<"federation">>, <<"v2">>, <<"send_join">>, RoomID, EventID],
                <<"state_key">> := Sender,
                <<"type">> := <<"m.room.member">>} = JSON, Origin} ->
             Host = ejabberd_config:get_myname(),
-            case get_id_domain_exn(Sender) of
+            %% the fork (AUDIT2 S17): a member event of the wrong shape is
+            %% M_BAD_JSON, and nothing in its handling crashes the request
+            case member_pdu_ok(JSON) andalso (catch get_id_domain_exn(Sender)) of
+                Bad when Bad == false; element(1, Bad) == 'EXIT' ->
+                    mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"Invalid event format">>);
                 Origin ->
-                    case mod_matrix_gw_room:send_join(Host, Origin, RoomID, EventID, JSON) of
+                    try mod_matrix_gw_room:send_join(Host, Origin, RoomID, EventID, JSON) of
                         {error, Error} when is_binary(Error) ->
                             Res = #{<<"errcode">> => <<"M_BAD_REQUEST">>,
                                     <<"error">> => Error},
@@ -447,7 +457,14 @@ process([<<"federation">>, <<"v2">>, <<"send_join">>, RoomID, EventID],
                         {ok, Res} ->
                             ?DEBUG("send_join res: ~p~n", [Res]),
                             {200, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}],
-                             misc:json_encode(Res)}
+                             misc:json_encode(Res)};
+                        {error, _} ->
+                            mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"The join was refused">>)
+                    catch
+                        Class:Reason:ST ->
+                            ?INFO_MSG("failed send_join of ~s to ~s: ~p",
+                                      [Origin, RoomID, mod_matrix_gw_room:failure(Class, Reason, ST)]),
+                            mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"The event could not be processed">>)
                     end;
                 _ ->
                     Res = #{<<"errcode">> => <<"M_FORBIDDEN">>,
@@ -544,9 +561,12 @@ process([<<"federation">>, <<"v2">>, <<"send_leave">>, RoomID, EventID],
                <<"state_key">> := Sender,
                <<"type">> := <<"m.room.member">>} = JSON, Origin} ->
             Host = ejabberd_config:get_myname(),
-            case catch get_id_domain_exn(Sender) of
+            %% the fork (AUDIT2 S17): as /send_join
+            case member_pdu_ok(JSON) andalso (catch get_id_domain_exn(Sender)) of
+                Bad when Bad == false; element(1, Bad) == 'EXIT' ->
+                    mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"Invalid event format">>);
                 Origin ->
-                    case catch mod_matrix_gw_room:process_pdu(Host, Origin, JSON) of
+                    try mod_matrix_gw_room:process_pdu(Host, Origin, JSON) of
                         {ok, EventID} ->
                             ?INFO_MSG("send_leave: ~s left ~s", [Sender, RoomID]),
                             mod_matrix_gw_http:json(200, #{});
@@ -554,6 +574,11 @@ process([<<"federation">>, <<"v2">>, <<"send_leave">>, RoomID, EventID],
                             mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"Bad event id">>);
                         _ ->
                             mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"The leave was refused">>)
+                    catch
+                        Class:Reason:ST ->
+                            ?INFO_MSG("failed send_leave of ~s to ~s: ~p",
+                                      [Origin, RoomID, mod_matrix_gw_room:failure(Class, Reason, ST)]),
+                            mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"The event could not be processed">>)
                     end;
                 _ ->
                     mod_matrix_gw_http:error(403, <<"M_FORBIDDEN">>, <<"User not from origin">>)
@@ -576,6 +601,19 @@ process(Path, Request) ->
     ?DEBUG("matrix 404: ~p~n~p~n", [Path, Request]),
     %% the fork: the spec's answer to an endpoint not served
     mod_matrix_gw_http:error(404, <<"M_UNRECOGNIZED">>, <<"Unrecognized request">>).
+
+%% The fork (AUDIT2 S17): the fields of a /send_join or /send_leave member
+%% event the room reads before its checks, of the spec's types: sender and
+%% state_key strings (one user id), origin_server_ts an integer, content an
+%% object, and the event lists lists.
+member_pdu_ok(#{<<"sender">> := Sender, <<"state_key">> := Sender,
+                <<"origin_server_ts">> := TS, <<"content">> := Content} = JSON)
+  when is_binary(Sender), is_integer(TS), is_map(Content) ->
+    lists:all(fun(K) -> is_list(maps:get(K, JSON, [])) end,
+              [<<"prev_events">>, <<"auth_events">>]) andalso
+        is_integer(maps:get(<<"depth">>, JSON, 0));
+member_pdu_ok(_) ->
+    false.
 
 %% The fork: the entry of a PDU /send could not take, under its event id
 %% (computed with its room's version when the room is known; none when the
