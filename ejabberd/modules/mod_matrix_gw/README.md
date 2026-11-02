@@ -26,6 +26,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
 | `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
 | `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys of the local users' devices, served to the devices and the federation (below) |
+| `src/mod_matrix_gw_todevice.erl` | the fork's: each local device's queue (to-device messages, device list changes, key counts) delivered by iq, `<resume/>`, `<to-device/>`, `m.direct_to_device` both ways (below) |
 | `test/mod_matrix_gw_tests.erl` | eunit, run by the image's build stage (`make test`) |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
@@ -61,6 +62,7 @@ modules:
 | `notary_servers` | `[]` | upstream's |
 | `leave_timeout` | `0` | seconds between the last resource leaving a room and the Matrix leave |
 | `tls_cacertfile` | (the system's store) | the fork's: a PEM file of the CAs other servers' certificates are verified against (a test CA) |
+| `todevice_max` | `unlimited` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour |
 
 The server name is the domain and federation listens on `<domain>:8448`,
 so no delegation is needed. A deployment whose apex cannot listen on 8448
@@ -257,6 +259,42 @@ and ejabberd's licence header on the new files; the eunit suite and the
 rig are this repository's and not part of it. The user offers it upstream;
 nothing here submits it. A later change to the fork is not in the series
 until it is made again.
+
+## The devices' queues (`mod_matrix_gw_todevice`)
+
+What is addressed to one device of a local user (libtacky's
+`urn:tacky:matrix-e2e:0`, "Gateway to device") is an iq set from the
+gateway's JID to the device's full JID, never a message: an iq to a
+resource that is gone fails at once, a message could be handed to another
+resource. The items wait in `matrix_todevice` (mnesia disc_copies,
+ordered_set, key `{{User, Host}, DeviceId, Seq}`); `matrix_todevice_seq`
+holds each device's counter, which never goes back, so the device's own
+dedup on `seq` holds across restarts. Every lane writes through
+`mod_matrix_gw_todevice:queue(Host, User, DeviceId | all, Item)`, Item one of
+`{to_device, Type, SenderMXID, MessageId, ContentJSON}`, `{devices_changed,
+[{MXID, StreamId}]}`, `{keys_count, Algorithm, Count, FallbackUsed}`,
+`{device_deleted, DeviceId}`; on the wire `<to-device seq type sender
+message_id device>JSON</to-device>`, `<devices-changed seq><user id
+stream_id/>…</devices-changed>`, `<keys-count seq algorithm count
+fallback_used='1'?/>`, `<device-deleted seq id/>`.
+
+A courier per host (a child of `mod_matrix_gw_sup`) serves each device:
+`<resume/>` from the device's resource (answered `<resume device queued
+count/>`) or that resource's available presence (`set_presence_hook`)
+starts it; one iq in flight, its result deletes the row and sends the next;
+an error or 30 s without an answer stops it until the next `<resume/>` or
+presence (a `<not-mine/>` is logged and the item kept: the binding will
+change); unavailable stops it. A restarted courier serves again the devices
+online with items. `<to-device type txn>` from a local device is one
+`m.direct_to_device` EDU per remote server (`message_id` = `txn`, through
+the s2s EDU queue) and rows for local users (`*` on our own user: every
+other device of the user); over 64 KiB of JSON is `not-acceptable`
+`<too-large/>`, and a `txn` seen in the last five minutes is answered and
+not sent again. `m.direct_to_device` from a `/send` whose sender is of the
+transaction's origin becomes a row per named local device (`*`: each); the
+same `message_id` again within five minutes is dropped. The devices and
+their resources are `mod_matrix_gw_e2e`'s (`devices_of/2`), the one-time-key
+count of `<resume/>` too (`otk_count/3`).
 
 ## Not done here
 

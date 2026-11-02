@@ -38,6 +38,22 @@ kept until an expect step takes it or the session ends.
                             upload, with its own size); prints `sent ID`
   fetch:URL                 GET URL (`last-seen`: the oob URL of the last
                             expect's line); prints `fetched SHA256 SIZE`
+  device:ID                 registers this resource as the Matrix device ID
+                            with the gateway (urn:tacky:matrix-e2e:0
+                            <device/>); prints `device result user=MXID` or
+                            `device error COND`
+  resume                    <resume/> to the gateway; prints `resume
+                            device=D queued=N count=M` or `resume error COND`
+  todevice:TYPE:TXN:DEVICE:MXID JSON
+                            <to-device/> to the gateway, one message for
+                            MXID's DEVICE (a space before the JSON); prints `to-device result` or
+                            `to-device error COND`
+
+The gateway's queue items (an iq set from matrix.another.test whose child
+is in urn:tacky:matrix-e2e:0) are answered `result`, as a device answers
+them once stored, and rendered `item TAG seq=N [type=T] [sender=S]
+[device=D] [count=C] [id=I] [json=JSON]`; any other iq get or set is
+answered service-unavailable.
 
 Lines: `message type=T from=F id=I [body=B] [replace=ID] [reactions=ID:E,..]
 [chatstate=S] [displayed=ID] [subject=S] [invite=FROM] [delay] [matrix-room=R]
@@ -54,6 +70,8 @@ spec.loader.exec_module(xc)
 q, NS_CLIENT = xc.q, xc.NS_CLIENT
 HOST = "another.test"
 NS_MUC = "http://jabber.org/protocol/muc"
+NS_E2E = "urn:tacky:matrix-e2e:0"
+GW = "matrix." + HOST
 
 
 def render(el):
@@ -135,12 +153,43 @@ class Session:
             el = self.s.read(timeout=left)
             if el is None:
                 return
-            if el.tag == q(NS_CLIENT, "iq") and el.get("type") in ("get", "set"):
-                self.s.write("<iq type='error' id=%s to=%s><error type='cancel'>"
-                             "<service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
-                             % (quoteattr(el.get("id") or ""), quoteattr(el.get("from") or "")))
-                continue
-            self.lines.append(render(el))
+            self.handle(el)
+
+    def handle(self, el):
+        if el.tag == q(NS_CLIENT, "iq") and el.get("type") in ("get", "set"):
+            child = next(iter(el), None)
+            if (el.get("type") == "set" and el.get("from") == GW and child is not None
+                    and child.tag.startswith("{%s}" % NS_E2E)):
+                # a queue item of the gateway's: taken, answered
+                self.s.write("<iq type='result' id=%s to=%s/>" % (quoteattr(el.get("id") or ""), quoteattr(GW)))
+                parts = ["item", child.tag.split("}")[-1]]
+                for k in ("seq", "type", "sender", "message_id", "device", "algorithm", "count", "id"):
+                    if child.get(k) is not None:
+                        parts.append("%s=%s" % (k, child.get(k)))
+                parts += ["user=%s" % u.get("id") for u in child]
+                if (child.text or "").strip():
+                    parts.append("json=%s" % child.text.strip())
+                self.lines.append(" ".join(parts))
+                return
+            self.s.write("<iq type='error' id=%s to=%s><error type='cancel'>"
+                         "<service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
+                         % (quoteattr(el.get("id") or ""), quoteattr(el.get("from") or "")))
+            return
+        self.lines.append(render(el))
+
+    def ask(self, payload, type_="set", to=GW):
+        """An iq and its answer; what comes meanwhile is handled as pump does."""
+        id_ = "q%d" % time.time_ns()
+        self.s.write("<iq type='%s' id='%s' to=%s>%s</iq>" % (type_, id_, quoteattr(to), payload))
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            el = self.s.read(timeout=deadline - time.time())
+            if el is None:
+                break
+            if el.tag == q(NS_CLIENT, "iq") and el.get("id") == id_:
+                return el
+            self.handle(el)
+        raise RuntimeError("no answer to %s" % id_)
 
     def take(self, pat, n):
         found, keep = [], []
@@ -292,6 +341,30 @@ def step(se, line):
             print("fetched %s %d" % (hashlib.sha256(data).hexdigest(), len(data)))
         except Exception as e:
             print("fetch %s: %s" % (url, e))
+            se.failed = True
+    elif cmd == "device":
+        r = se.ask("<device xmlns='%s' id=%s name='rig'/>" % (NS_E2E, quoteattr(rest)))
+        d = r.find("{%s}device" % NS_E2E)
+        out = xc.outcome(r)
+        print("device %s%s" % (out, " user=%s" % d.get("user") if d is not None else ""))
+        if out != "result":
+            se.failed = True
+    elif cmd == "resume":
+        r = se.ask("<resume xmlns='%s'/>" % NS_E2E)
+        d = r.find("{%s}resume" % NS_E2E)
+        if d is None:
+            print("resume %s" % xc.outcome(r))
+            se.failed = True
+        else:
+            print("resume device=%s queued=%s count=%s" % (d.get("device"), d.get("queued"), d.get("count")))
+    elif cmd == "todevice":
+        typ, txn, dev, more = rest.split(":", 3)
+        mxid, _, js = more.partition(" ")
+        r = se.ask("<to-device xmlns='%s' type=%s txn=%s><user id=%s><device id=%s>%s</device></user></to-device>"
+                   % (NS_E2E, quoteattr(typ), quoteattr(txn), quoteattr(mxid), quoteattr(dev), escape(js)))
+        out = xc.outcome(r)
+        print("to-device %s" % out)
+        if out != "result":
             se.failed = True
     else:
         raise SystemExit("unknown step %s" % line)

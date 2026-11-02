@@ -716,9 +716,7 @@ tell_local(Host, LUser, Stream, Except) ->
 queue(Host, LUser, DeviceID, Item) ->
     case sink() of
         undefined ->
-            try mod_matrix_gw_todevice:queue(Host, LUser, DeviceID, Item)
-            catch error:undef -> ok
-            end;
+            mod_matrix_gw_todevice:queue(Host, LUser, DeviceID, Item);
         F ->
             F({queue, LUser, DeviceID, Item})
     end.

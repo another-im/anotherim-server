@@ -12,6 +12,7 @@
 -export([notary_servers/1]).
 -export([tls_cacertfile/1]).
 -export([upload_url/1, media_max_bytes/1, media_max_entries/1]).
+-export([todevice_max/1]).
 
 -spec host(gen_mod:opts() | global | binary()) -> binary().
 host(Opts) when is_map(Opts) ->
@@ -81,3 +82,9 @@ media_max_entries(Opts) when is_map(Opts) ->
     gen_mod:get_opt(media_max_entries, Opts);
 media_max_entries(Host) ->
     gen_mod:get_module_opt(Host, mod_matrix_gw, media_max_entries).
+
+-spec todevice_max(gen_mod:opts() | global | binary()) -> 'unlimited' | pos_integer().
+todevice_max(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(todevice_max, Opts);
+todevice_max(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, todevice_max).
