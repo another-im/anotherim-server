@@ -190,9 +190,10 @@ if want device; then
     ck 8 "nina's redaction retracts ann's row (m.room.redaction)" has "$tmp/d8b" "retracted=1"
     ck 8 "what it said is kept as its revision" has "$tmp/d8b" '^revision to-be-redacted$'
     ck 8 "no row is deleted" same "$rows8" "$(val "$tmp/d8b" 's/^nrows //p')"
-    run d8c dev ann1 "send:$NINA:ann-will-retract" sleep:5 "retract:$NINA:sent"
+    run d8c dev ann1 "send:$NINA:ann-will-retract"
     run n8c mxd nina "expect:dm:body=ann-will-retract .*enc=megolm:90"
     aev=$(val "$tmp/n8c" 's/.* id=\([^ ]*\)$/\1/p')
+    run d8d dev ann1 "retract:$NINA:sent"
     run n8d mxd nina "expect:dm:m.room.redaction from=$ANNM redacts=$(re "$aev"):90"
     ck 8 "ann's retraction is an m.room.redaction of her event on Synapse (<redact/>)" has "$tmp/n8d" "redacts=$(re "$aev")"
     fi
