@@ -133,24 +133,16 @@ check_register_user(true, User, Server, _Password) ->
 	    {stop, false}
     end.
 
-%% What a client's stream sends: the not-allowed answering a registration
+%% What a client's stream sends: the error answering a registration
 %% check_register_user refused in this process becomes a conflict that
-%% says why. The mark goes with the next stanza sent, whatever it is.
+%% says why (ejabberd's own is not-allowed, or with an invitation an
+%% internal-server-error, mod_invites mapping the not-allowed again). The
+%% mark goes with the next stanza sent, whatever it is.
 c2s_filter_send({Pkt, State} = Acc) ->
-    case erase(?MARK) of
-	true ->
-	    case Pkt of
-		#iq{type = error, lang = Lang} ->
-		    case xmpp:get_error(Pkt) of
-			#stanza_error{reason = 'not-allowed'} ->
-			    {Pkt#iq{sub_els = [xmpp:err_conflict(?TEXT, Lang)]}, State};
-			_ ->
-			    Acc
-		    end;
-		_ ->
-		    Acc
-	    end;
-	undefined ->
+    case {erase(?MARK), Pkt} of
+	{true, #iq{type = error, lang = Lang}} ->
+	    {Pkt#iq{sub_els = [xmpp:err_conflict(?TEXT, Lang)]}, State};
+	_ ->
 	    Acc
     end.
 
@@ -199,36 +191,48 @@ commands() ->
 			result = {res, restuple},
 			result_example = {ok, <<"Tombstone of alice@example.com removed">>}}].
 
+%% An error is ejabberd's extended one, {error, Kind, 1, Text}, which
+%% ejabberdctl prints as "Error: Kind: Text" (exit status 1) and the admin
+%% API answers with the text.
 list_tombstones(Host) ->
-    LServer = host(Host),
-    case (mod(LServer)):list(LServer) of
-	{ok, Rows} ->
-	    lists:sort([{LUser, encode_time(Time)} || {LUser, Time} <- Rows, lookup(LUser, LServer) /= none]);
-	{error, Reason} ->
-	    throw({error, iolist_to_binary(io_lib:format("The tombstones cannot be read: ~p", [Reason]))})
-    end.
+    with_host(
+      Host,
+      fun(LServer) ->
+	      case (mod(LServer)):list(LServer) of
+		  {ok, Rows} ->
+		      lists:sort([{LUser, encode_time(Time)}
+				  || {LUser, Time} <- Rows, lookup(LUser, LServer) /= none]);
+		  {error, Reason} ->
+		      cmd_error(db_failure, "The tombstones cannot be read: ~p", [Reason])
+	      end
+      end).
 
 remove_tombstone(User, Host) ->
-    LServer = host(Host),
-    case jid:nodeprep(User) of
-	error ->
-	    {error, <<"Malformed username">>};
-	LUser ->
-	    Jid = <<LUser/binary, $@, LServer/binary>>,
-	    case (mod(LServer)):delete(LUser, LServer) of
-		ok -> {ok, <<"Tombstone of ", Jid/binary, " removed">>};
-		notfound -> {error, <<"No tombstone for ", Jid/binary>>};
-		{error, Reason} -> {error, iolist_to_binary(io_lib:format("The tombstones cannot be changed: ~p", [Reason]))}
-	    end
-    end.
+    with_host(
+      Host,
+      fun(LServer) ->
+	      case jid:nodeprep(User) of
+		  error ->
+		      cmd_error(invalid_user, "Malformed username", []);
+		  LUser ->
+		      Jid = <<LUser/binary, $@, LServer/binary>>,
+		      case (mod(LServer)):delete(LUser, LServer) of
+			  ok -> {ok, <<"Tombstone of ", Jid/binary, " removed">>};
+			  notfound -> cmd_error(not_found, "No tombstone for ~ts", [Jid]);
+			  {error, Reason} -> cmd_error(db_failure, "The tombstones cannot be changed: ~p", [Reason])
+		      end
+	      end
+      end).
 
-%% A host the module runs on, or the command's error.
-host(Host) ->
+with_host(Host, F) ->
     LServer = jid:nameprep(Host),
     case is_binary(LServer) andalso gen_mod:is_loaded(LServer, ?MODULE) of
-	true -> LServer;
-	false -> throw({error, <<"mod_tombstones does not run on ", Host/binary>>})
+	true -> F(LServer);
+	false -> cmd_error(invalid_host, "mod_tombstones does not run on ~ts", [Host])
     end.
+
+cmd_error(Kind, Format, Args) ->
+    {error, Kind, 1, iolist_to_binary(io_lib:format(Format, Args))}.
 
 %%--------------------------------------------------------------------
 now_s() ->

@@ -21,8 +21,9 @@ store_down() ->
 	?assertEqual(ok, ejabberd_auth:remove_user(<<"ann">>, ?HOST)),
 	?assertEqual({error, not_allowed}, register(<<"bob">>)),
 	?assertEqual(undefined, get(mod_tombstones_refused)),
-	?assertThrow({error, <<"The tombstones cannot be read: ", _/binary>>}, mod_tombstones:list_tombstones(?HOST)),
-	?assertMatch({error, <<"The tombstones cannot be changed: ", _/binary>>},
+	?assertMatch({error, db_failure, 1, <<"The tombstones cannot be read: ", _/binary>>},
+		     mod_tombstones:list_tombstones(?HOST)),
+	?assertMatch({error, db_failure, 1, <<"The tombstones cannot be changed: ", _/binary>>},
 		     mod_tombstones:remove_tombstone(<<"ann">>, ?HOST))
     after
 	{updated, _} = sql(<<"alter table tombstones_away rename to tombstones">>)

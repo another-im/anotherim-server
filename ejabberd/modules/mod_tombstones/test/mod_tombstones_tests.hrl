@@ -113,7 +113,11 @@ filter() ->
 	 put(mod_tombstones_refused, true),
 	 ?assertEqual({Pkt, s}, mod_tombstones:c2s_filter_send({Pkt, s})),
 	 ?assertEqual(undefined, get(mod_tombstones_refused))
-     end || Pkt <- [#message{}, xmpp:make_iq_result(IQ), xmpp:make_error(IQ, xmpp:err_bad_request())]].
+     end || Pkt <- [#message{}, xmpp:make_iq_result(IQ)]],
+    %% the invitation's answer (mod_invites_register)
+    put(mod_tombstones_refused, true),
+    {Sent, s} = mod_tombstones:c2s_filter_send({xmpp:make_error(IQ, xmpp:err_internal_server_error()), s}),
+    ?assertEqual({'conflict', ?TEXT}, err(Sent)).
 
 expire() ->
     Now = erlang:system_time(second),
@@ -135,11 +139,12 @@ commands() ->
     ?assertEqual({ok, <<"Tombstone of ann@example.com removed">>}, mod_tombstones:remove_tombstone(<<"Ann">>, ?HOST)),
     ?assertEqual([], mod_tombstones:list_tombstones(?HOST)),
     ?assertEqual(ok, register(<<"ann">>)),
-    ?assertEqual({error, <<"No tombstone for ann@example.com">>}, mod_tombstones:remove_tombstone(<<"ann">>, ?HOST)),
-    ?assertEqual({error, <<"Malformed username">>}, mod_tombstones:remove_tombstone(<<"a@b">>, ?HOST)),
-    ?assertThrow({error, <<"mod_tombstones does not run on nosql.example">>},
+    ?assertEqual({error, not_found, 1, <<"No tombstone for ann@example.com">>},
+		 mod_tombstones:remove_tombstone(<<"ann">>, ?HOST)),
+    ?assertEqual({error, invalid_user, 1, <<"Malformed username">>}, mod_tombstones:remove_tombstone(<<"a@b">>, ?HOST)),
+    ?assertEqual({error, invalid_host, 1, <<"mod_tombstones does not run on nosql.example">>},
 		 mod_tombstones:list_tombstones(<<"nosql.example">>)),
-    ?assertThrow({error, _}, mod_tombstones:remove_tombstone(<<"ann">>, <<"bad host!">>)),
+    ?assertMatch({error, invalid_host, 1, _}, mod_tombstones:remove_tombstone(<<"ann">>, <<"bad host!">>)),
     %% as ejabberdctl and the admin API run them
     ok = ejabberd_auth:remove_user(<<"ann">>, ?HOST),
     ?assertMatch([{<<"ann">>, _}], ejabberd_commands:execute_command2(list_tombstones, [?HOST], #{caller_module => ejabberd_ctl}, 1000000)),
