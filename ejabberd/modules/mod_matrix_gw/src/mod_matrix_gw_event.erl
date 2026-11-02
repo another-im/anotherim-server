@@ -279,9 +279,8 @@ forward_message(#message{sub_els = Els0} = Msg, #{type := Type, room := RoomID} 
                                      #{<<"reason">> := R} when is_binary(R) -> R;
                                      _ -> <<>>
                                  end,
-                        {[#text{data = ?RETRACTED_BODY}],
-                         [Ev | retraction_els(Target, By, Reason)] ++
-                             [mod_matrix_gw_xmpp:store_el()]};
+                        {RBody, REls} = retraction(Target, By, Reason),
+                        {RBody, [Ev | REls]};
                     _ ->
                         {[], [Ev, mod_matrix_gw_xmpp:store_el()]}
                 end;
@@ -293,6 +292,20 @@ forward_message(#message{sub_els = Els0} = Msg, #{type := Type, room := RoomID} 
                 {[], [Ev, mod_matrix_gw_xmpp:store_el()]}
         end,
     Msg#message{body = Body, sub_els = Els0 ++ Els ++ [X]}.
+
+%% The body and elements of a retraction stanza: the rooms lane's renderer
+%% (mod_matrix_gw_muc:retraction/4, one for the sender's own XEP-0424 and a
+%% moderator's XEP-0425) once it is merged, retraction_els/3 until then.
+-spec retraction(binary(), jid() | undefined, binary()) -> {[text()], [xmlel()]}.
+retraction(Target, By, Reason) ->
+    try mod_matrix_gw_muc:retraction(Target, By, [], Reason) of
+        {Body, Els} when is_binary(Body) -> {[#text{data = Body}], Els};
+        {Body, Els} -> {Body, Els}
+    catch
+        error:undef ->
+            {[#text{data = ?RETRACTED_BODY}],
+             retraction_els(Target, By, Reason) ++ [mod_matrix_gw_xmpp:store_el()]}
+    end.
 
 %% The retraction of the message the XMPP side knows as Target: XEP-0424's
 %% <retract/> with the XEP-0428 fallback marker; with By (a moderator's
