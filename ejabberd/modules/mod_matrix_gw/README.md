@@ -285,13 +285,16 @@ The blocks after `scenarios.sh`'s seven, each a file sourced by
 client container as `store.test`), `e2e-keys`, `todevice`, `e2e` (the
 end-to-end keys, queues and room events, with matrix-nio's encryption on
 the Matrix side), `rooms` (complete MUC rooms), `9`/`content` (profiles,
-replies, mentions, places, polls, stickers, receipts) and `device`
+replies, mentions, places, polls, stickers, receipts), `device`
 (libtacky's real device against the gateway, compose profile `device`:
 `tests/matrix/device.tcl` runs dora's two installations in the
 libtacky-build image over a libtacky checkout, `TACKY_SRC`, with its
 `_build/ext`, `TACKY_EXT`; `mxdev.py` is matrix-nio with its encryption;
 `matrix-e2ee-design.md` §7.3's scenarios and files, a call and a room,
-`DEVICE_ONLY` picks scenarios). The store answers https on 9443 under the
+`DEVICE_ONLY` picks scenarios) and, last, `fedauth` (a hostile server:
+`fed.py` under origins with no key, invites to refuse, a PDU whose
+content was changed after it was signed, `pdu-forged`, and a claim flood,
+`times N`). The store answers https on 9443 under the
 rig CA (the `UPLOAD_URL`, as a real client refuses an http slot), which
 Synapse's own HTTP client trusts too for the gateway's `Location`.
 `make test-matrix-deb IMAGE=...` also runs block 1 and the device block's
@@ -368,7 +371,13 @@ count/>`) or that resource's available presence (`set_presence_hook`)
 starts it; one iq in flight, its result deletes the row and sends the next;
 an error or 30 s without an answer stops it until the next `<resume/>` or
 presence (a `<not-mine/>` is logged and the item kept: the binding will
-change); unavailable stops it. A restarted courier serves again the devices
+change), unless the device came back (presence or `<resume/>`) while the
+item was in flight: then the item is sent again; unavailable stops it, but
+not a replaced session's late hook when a newer session holds the
+resource. A `devices_changed` or `keys_count` item takes the place of the
+device's queued one of its kind (state, not messages: users at their
+highest stream, the latest count with `fallback_used` kept), and a device
+replaced on its own resource has its queue dropped (nobody to tell). A restarted courier serves again the devices
 online with items. `<to-device type txn>` from a local device is one
 `m.direct_to_device` EDU per remote server (`message_id` = `txn`, through
 the s2s EDU queue) and rows for local users (`*` on our own user: every
@@ -379,6 +388,31 @@ transaction's origin becomes a row per named local device (`*`: each); the
 same `message_id` again within five minutes is dropped. The devices and
 their resources are `mod_matrix_gw_e2e`'s (`devices_of/2`), the one-time-key
 count of `<resume/>` too (`otk_count/3`).
+
+## Against a hostile server (AUDIT-A, fix/matrix-audit-1)
+
+- Requests: an origin that is no server name is refused unchecked; an
+  unknown origin gets a connection (`mod_matrix_gw_s2s`, its key fetch)
+  only within 300 new servers a minute, a connection made for a request
+  that did not verify is stopped and that server left alone for a minute;
+  every connection unused for an hour with nothing queued stops. A failed
+  signature logs the method, path, origin and size, once a minute.
+- `/send`: a PDU's content hash is checked (content that does not match is
+  kept redacted, the spec's step 3); the end-to-end EDUs (device lists,
+  to-device) at most 100 a second from one origin.
+- `/v2/invite`: an `m.room.member` invite of a user here, sent by a user of
+  the origin, at most 30 a minute from one origin; a direct invite naming
+  a room the gateway has (other than that very chat) is refused, and a
+  direct chat whose `make_join` fails ends its room process.
+- `/user/keys/claim`: 100 keys of our devices a minute per origin
+  (`M_LIMIT_EXCEEDED`, 429); a `<keys-claim/>` names at most 100 keys and a
+  user claims at most 200 of our devices' keys a minute.
+- `/event`, `/backfill`: an event only to a server joined to its room.
+- No account enumeration: `/user/devices` and `/user/keys/claim` answer for
+  a user of our domain who is not here as for one without devices.
+- `<keys-query/>`: device names go only to their own user.
+- The limits are `mod_matrix_gw_s2s:rate/4` (fixed windows in an ets table
+  of the module's process), not options.
 
 ## Not done here
 
