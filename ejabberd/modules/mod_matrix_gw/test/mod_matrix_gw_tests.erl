@@ -173,7 +173,9 @@ inbound_test_() ->
      ?_assertEqual({media, #{<<"msgtype">> => <<"m.image">>, <<"body">> => <<"a.png">>, <<"url">> => <<"mxc://s/x">>}},
                    I(M(#{<<"msgtype">> => <<"m.image">>, <<"body">> => <<"a.png">>, <<"url">> => <<"mxc://s/x">>}))),
      ?_assertEqual(ignore, I(M(#{<<"msgtype">> => <<"m.image">>, <<"body">> => <<"a.png">>}))),
-     ?_assertEqual(ignore, I(M(#{<<"msgtype">> => <<"m.location">>, <<"body">> => <<"here">>}))),
+     %% the fork (content): every msgtype with a body shows it, m.location
+     %% too (mod_matrix_gw_content adds its <geoloc/>)
+     ?_assertEqual({text, <<"here">>}, I(M(#{<<"msgtype">> => <<"m.location">>, <<"body">> => <<"here">>}))),
      ?_assertEqual(ignore, I(M(#{<<"body">> => <<"no type">>}))),
      ?_assertEqual({edit, <<"$t">>, <<"new">>},
                    I(M(#{<<"msgtype">> => <<"m.text">>, <<"body">> => <<"* new">>,
