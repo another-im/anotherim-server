@@ -5055,7 +5055,7 @@ route_payload(Msg, _Data) ->
 
 %% The id an event has on the XMPP side: the XMPP message's when it was
 %% sent from there, else the event id.
-xmpp_id_of(EventID, Data) ->
+xmpp_id_of1(EventID, Data) ->
     ByIds = fun() ->
                     maps:fold(fun(XmppID, {_, E}, _) when E == EventID -> XmppID;
                                  (_, _, Acc) -> Acc
@@ -5072,14 +5072,70 @@ xmpp_id_of(EventID, Data) ->
             ByIds()
     end.
 
+%% the fork (AUDIT2-L L2): an event the room's map has forgotten (a
+%% restart, past MAX_XMPP_IDS) by matrix_sent
+xmpp_id_of(EventID, Data) ->
+    case xmpp_id_of1(EventID, Data) of
+        EventID ->
+            RoomID = Data#data.room_id,
+            case mod_matrix_gw_event:sent_event(EventID) of
+                {ok, _, XmppID, RoomID} -> XmppID;
+                _ -> EventID
+            end;
+        XmppID ->
+            XmppID
+    end.
+
 %% The event an XMPP id names: one sent from XMPP, or an event id itself.
-event_id_of(ID, Data) ->
+%% The fork (AUDIT2-L L2): the room's map is a cache of the last ids; an
+%% older one, or one from before a restart, is in matrix_sent (disc), as
+%% UserID's own (a correction, her own retraction) or as another local
+%% member's of this room (a reaction, a marker, a moderation).
+event_id_of(ID, UserID, Data) ->
     case maps:find(ID, Data#data.xmpp_ids) of
         {ok, {_, EventID}} -> EventID;
         error ->
             case ID of
                 <<$$, _/binary>> -> ID;
-                _ -> undefined
+                _ -> sent_event_id(ID, UserID, Data)
+            end
+    end.
+
+sent_event_id(ID, UserID, Data) ->
+    Host = Data#data.host,
+    RoomID = Data#data.room_id,
+    Asker = case user_id_to_jid(UserID, Data) of
+                #jid{luser = U, lserver = Host} -> [{U, Host}];
+                _ -> []
+            end,
+    Users = Asker ++ [US || US <- local_users(Data), not lists:member(US, Asker)],
+    lists:foldl(
+      fun(_, EventID) when is_binary(EventID) -> EventID;
+         (US, undefined) ->
+              case mod_matrix_gw_event:lookup_sent(US, ID) of
+                  {ok, EventID, RoomID} -> EventID;
+                  _ -> undefined
+              end
+      end, undefined, Users).
+
+local_users(#data{kind = #direct{local_user = #jid{luser = U, lserver = S}}}) -> [{U, S}];
+local_users(#data{kind = #multi{users = Users}}) -> maps:keys(Users);
+local_users(_) -> [].
+
+%% The sender of an event of the room: the room's copy's, or (AUDIT2-L L2)
+%% the local user's who sent it from XMPP (matrix_sent) when the room no
+%% longer holds it; error when neither knows it.
+target_sender(EventID, Data) ->
+    case maps:find(EventID, Data#data.events) of
+        {ok, #event{sender = Sender}} ->
+            {ok, Sender};
+        error ->
+            RoomID = Data#data.room_id,
+            case mod_matrix_gw_event:sent_event(EventID) of
+                {ok, {LUser, LServer}, _, RoomID} ->
+                    user_id_from_jid(jid:make(LUser, LServer), Data#data.host);
+                _ ->
+                    error
             end
     end.
 
@@ -5117,7 +5173,7 @@ xmpp_action({media, URL, Meta, Text}, UserID, MsgID, Data) ->
 xmpp_action({text, Text, Rel}, UserID, MsgID, Data) ->
     Host = Data#data.host,
     Rel2 = mod_matrix_gw_content:resolve_rel(
-             Rel, #{event => fun(ID) -> event_id_of(ID, Data) end,
+             Rel, #{event => fun(ID) -> event_id_of(ID, UserID, Data) end,
                     sender => fun(E) ->
                                       case maps:find(E, Data#data.events) of
                                           {ok, #event{sender = S}} -> S;
@@ -5141,7 +5197,7 @@ xmpp_action({receipt_request, From, Kinds}, _UserID, MsgID, #data{kind = #direct
 xmpp_action({receipt_request, _From, _Kinds}, _UserID, _MsgID, Data) ->
     Data;
 xmpp_action({edit, ID, Text}, UserID, MsgID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
             ?DEBUG("correction of an unknown message ~s, sent as a new one", [ID]),
             xmpp_action({text, Text}, UserID, MsgID, Data);
@@ -5150,7 +5206,7 @@ xmpp_action({edit, ID, Text}, UserID, MsgID, Data) ->
                      UserID, Data)
     end;
 xmpp_action({reactions, ID, Keys}, UserID, _MsgID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
             ?DEBUG("reactions to an unknown message ~s dropped", [ID]),
             Data;
@@ -5194,7 +5250,7 @@ xmpp_action({typing, Typing}, UserID, _MsgID, Data) ->
             Data
     end;
 xmpp_action({displayed, ID}, UserID, _MsgID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
             Data;
         EventID ->
@@ -5580,40 +5636,44 @@ e2e_iq(#iq{lang = Lang} = IQ, {encryption, Alg}, UserID, StateMap, Info, Data) -
             {xmpp:make_error(IQ, xmpp:err_not_acceptable(<<"unknown algorithm">>, Lang)), Data}
     end;
 e2e_iq(#iq{lang = Lang} = IQ, {redact, Target, Reason}, UserID, StateMap, _Info, Data) ->
-    case maps:find(Target, Data#data.events) of
-        {ok, #event{sender = TargetSender}} ->
-            RedactLevel =
-                case statemap_find({?ROOM_POWER_LEVELS, <<"">>}, StateMap, Data) of
-                    {ok, #event{json = #{<<"content">> := #{<<"redact">> := L}}}} -> get_int(L);
-                    _ -> 50
-                end,
-            Allowed = TargetSender == UserID orelse
-                get_user_power_level(UserID, StateMap, Data) >= RedactLevel,
-            case Allowed of
-                false ->
-                    {xmpp:make_error(IQ, xmpp:err_forbidden(
-                                           <<"not your message, and no power to redact">>, Lang)),
-                     Data};
-                true ->
-                    Content = case Reason of
-                                  <<>> -> mod_matrix_gw_xmpp:redaction_content(Target);
-                                  _ -> (mod_matrix_gw_xmpp:redaction_content(Target))#{<<"reason">> => Reason}
-                              end,
-                    try add_event(#{<<"type">> => ?ROOM_REDACTION, <<"sender">> => UserID,
-                                    <<"redacts">> => Target, <<"content">> => Content}, Data) of
-                        {Data2, Event} ->
-                            {xmpp:make_iq_result(IQ, mod_matrix_gw_event:sent_el(Event#event.id)),
-                             Data2}
-                    catch
-                        error:{event_auth_error, _} ->
-                            {xmpp:make_error(IQ, xmpp:err_forbidden(
-                                                   <<"the room's rules refuse it">>, Lang)),
-                             Data}
-                    end
-            end;
-        error ->
+    RedactLevel =
+        case statemap_find({?ROOM_POWER_LEVELS, <<"">>}, StateMap, Data) of
+            {ok, #event{json = #{<<"content">> := #{<<"redact">> := L}}}} -> get_int(L);
+            _ -> 50
+        end,
+    Power = get_user_power_level(UserID, StateMap, Data) >= RedactLevel,
+    %% the fork (AUDIT2-L L2): a target the room no longer holds is still
+    %% the user's own by matrix_sent, or anyone's for one who has the power
+    %% (the redaction's auth rules need no target)
+    Allowed = case {target_sender(Target, Data), Target} of
+                  {{ok, TargetSender}, _} -> TargetSender == UserID orelse Power;
+                  {error, <<$$, _/binary>>} when Power -> true;
+                  {error, _} -> unknown
+              end,
+    case Allowed of
+        unknown ->
             {xmpp:make_error(IQ, xmpp:err_item_not_found(<<"no such event in the room">>, Lang)),
-             Data}
+             Data};
+        false ->
+            {xmpp:make_error(IQ, xmpp:err_forbidden(
+                                   <<"not your message, and no power to redact">>, Lang)),
+             Data};
+        true ->
+            Content = case Reason of
+                          <<>> -> mod_matrix_gw_xmpp:redaction_content(Target);
+                          _ -> (mod_matrix_gw_xmpp:redaction_content(Target))#{<<"reason">> => Reason}
+                      end,
+            try add_event(#{<<"type">> => ?ROOM_REDACTION, <<"sender">> => UserID,
+                            <<"redacts">> => Target, <<"content">> => Content}, Data) of
+                {Data2, Event} ->
+                    {xmpp:make_iq_result(IQ, mod_matrix_gw_event:sent_el(Event#event.id)),
+                     Data2}
+            catch
+                error:{event_auth_error, _} ->
+                    {xmpp:make_error(IQ, xmpp:err_forbidden(
+                                           <<"the room's rules refuse it">>, Lang)),
+                     Data}
+            end
     end.
 
 %% The forwarded set (mod_matrix_gw_event:forwarded/3), before the
@@ -5672,10 +5732,13 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
     %% a redaction: the retraction of the message it takes back, unless the
     %% target is a reaction (whose new set the reactions' mapping sends) or
     %% the redactor may not take it back (the server applies no such one).
-    %% A target the room does not hold (older than the gateway's memory, or
-    %% an id the redactor made up, an XMPP id among them) cannot be checked:
-    %% its <event/> goes on for the device, which knows its rows' authors,
-    %% but no XEP-0424 retraction of anything (AUDIT-A A14, AUDIT-B B18)
+    %% A target the room no longer holds but a local user sent from XMPP is
+    %% hers (matrix_sent, AUDIT2-L L2). One nobody here knows (older than
+    %% the gateway's memory, or an id the redactor made up, an XMPP id among
+    %% them) goes on as its <event/> for the device, with no XEP-0424
+    %% retraction of anything (AUDIT-A A14, AUDIT-B B18), and only when
+    %% the redactor has the room's redact power: the half of the rule that
+    %% needs no target (AUDIT2-L L4; Synapse does the same without it)
     {Applies, TargetSender, IsReaction, Known} =
         case What of
             redaction ->
@@ -5683,12 +5746,23 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
                     {ok, #event{type = TT, sender = TS0} = Target} ->
                         {redaction_applies(Event, Target, Data), TS0, TT == ?REACTION, true};
                     error ->
-                        {true, undefined, false, false}
+                        case target_sender(Redacts, Data) of
+                            {ok, TS1} ->
+                                {redaction_applies(Event, #event{sender = TS1}, Data), TS1,
+                                 false, true};
+                            error ->
+                                {redactor_power(Event, Data), undefined, false, false}
+                        end
                 end;
             forward ->
                 {true, undefined, false, true}
         end,
     case Applies of
+        false when not Known ->
+            ?INFO_MSG("redaction ~s of ~s in ~s by ~s, who has no power to redact "
+                      "an event the gateway does not know: dropped",
+                      [EventID, Redacts, RoomID, Sender]),
+            Data;
         false ->
             ?DEBUG("redaction ~s of ~s in ~s does not apply", [EventID, Redacts, RoomID]),
             Data;
@@ -5767,7 +5841,11 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
 redaction_applies(#event{sender = Sender} = Redaction, #event{sender = TargetSender}, Data) ->
     SameServer = (catch mod_matrix_gw:get_id_domain_exn(Sender)) ==
         (catch mod_matrix_gw:get_id_domain_exn(TargetSender)),
-    SameServer orelse
+    SameServer orelse redactor_power(Redaction, Data).
+
+%% Whether the redactor's power reaches the room's `redact` level (in the
+%% state before the redaction, else the current one).
+redactor_power(#event{sender = Sender} = Redaction, Data) ->
         try
             StateMap = case Redaction#event.state_map of
                            SM when is_map(SM) -> SM;
@@ -6379,14 +6457,14 @@ config_set(IQ, X, UserID, Data) ->
 %% event takes the redact level (the event's own auth rules do not check
 %% it from room version 3 on, the servers applying it do).
 moderate(IQ, ID, Reason, UserID, Data) ->
-    case event_id_of(ID, Data) of
+    case event_id_of(ID, UserID, Data) of
         undefined ->
             {xmpp:make_error(IQ, xmpp:err_item_not_found()), Data};
         Target ->
             StateMap = current_state_map(Data),
             Levels = mod_matrix_gw_muc:levels(state_content(?ROOM_POWER_LEVELS, <<"">>, StateMap, Data)),
-            Allowed = case maps:find(Target, Data#data.events) of
-                          {ok, #event{sender = UserID}} -> true;
+            Allowed = case target_sender(Target, Data) of
+                          {ok, UserID} -> true;
                           _ -> mod_matrix_gw_muc:can_redact(
                                  Levels, get_user_power_level(UserID, StateMap, Data))
                       end,

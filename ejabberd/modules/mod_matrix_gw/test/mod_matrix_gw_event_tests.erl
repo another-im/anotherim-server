@@ -292,7 +292,11 @@ ejabberd_test_() ->
                                {"the peer's events forwarded", fun peer_forwarded/0},
                                {"a room's events forwarded to its occupants", fun room_forwarded/0},
                                {"<event-id/> answers and refusals", fun event_id_iq/0},
-                               {"matrix_sent keeps at most its bound per user", fun sent_bound/0}]]
+                               {"matrix_sent keeps at most its bound per user", fun sent_bound/0},
+                               {"L2: after a restart, a correction, a reaction, <redact/> of an earlier message",
+                                fun l2_restart/0},
+                               {"L4: a redaction of an unknown event only from one with the power",
+                                fun l4_unknown_target/0}]]
      end}.
 
 session(Full) ->
@@ -483,9 +487,10 @@ redact_iq() ->
     %% the gateway's copy of the target is pruned
     [Pruned] = [M || M <- tuple_to_list(find(Pid, Target)), is_map(M), is_map_key(<<"prev_events">>, M)],
     ?assertEqual(#{}, maps:get(<<"content">>, Pruned)),
-    %% an event the room has not
-    [E] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, <<"$none">>}], []))),
-    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)),
+    %% an event the room has not, by one with the power to redact: a
+    %% redaction (AUDIT2-L L2: the auth rules need no target)
+    [RN] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, <<"$none">>}], []))),
+    ?assertMatch(#iq{type = result}, RN),
     %% bob's own event, and ann's power taken below the redact level: forbidden
     BobID = peer_id(<<"ivy">>),
     {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.member">>, <<"sender">> => BobID,
@@ -500,6 +505,9 @@ redact_iq() ->
                                                  <<"content">> => PL}}),
     [E2] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, BobEvent}], []))),
     ?assertMatch(#stanza_error{reason = 'forbidden'}, xmpp:get_error(E2)),
+    %% and an event the room has not, without that power: item-not-found
+    [E] = exchange(iq(set, el(<<"redact">>, [{<<"event">>, <<"$none2">>}], []))),
+    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)),
     %% <encryption/> again: already so, the answer is the room-info
     [R3] = exchange(iq(set, el(<<"encryption">>, [{<<"algorithm">>, ?MEGOLM}], []))),
     ?assertMatch(#iq{type = result}, R3),
@@ -765,3 +773,102 @@ sent_bound() ->
     ?assertEqual(ok, mod_matrix_gw_event:record_sent(US, <<>>, <<"$x">>, <<"!r:s">>)),
     ?assertEqual(10000, length([K || {matrix_sent, {U, _} = K, _, _, _} <- ets:tab2list(matrix_sent),
                                      U == US])).
+
+%% The JSON of the room's last event.
+last_json(Pid) ->
+    [JSON] = [M || M <- tuple_to_list(find(Pid, last_id(Pid))), is_map(M),
+                   is_map_key(<<"prev_events">>, M)],
+    JSON.
+
+rex_msg(ID, Body, Els) ->
+    #message{id = ID, type = chat, from = j(?ANN_RES), to = j(peer(<<"rex">>)),
+             body = [#text{data = Body} || Body /= <<>>], sub_els = Els}.
+
+%% AUDIT2-L L2: ann's "meet at 5" from a plain client, then the room's
+%% process restarted (it comes back from the store, which keeps no
+%% messages, and with no id map): her correction is an m.replace of the
+%% old event, her reaction names it, her <redact/> of it is a redaction,
+%% and rex's redaction of it retracts it under her XMPP id.
+l2_restart() ->
+    [] = [M || #message{type = error} = M <- exchange(rex_msg(<<"l2a">>, <<"meet at 5">>, []))],
+    {RoomID, Pid} = direct_pid(peer_id(<<"rex">>)),
+    timer:sleep(100),
+    First = last_id(Pid),
+    _ = exchange(rex_msg(<<"l2b">>, <<"and bring tea">>, [])),
+    timer:sleep(100),
+    ?assertNotEqual(First, last_id(Pid)),
+    Rex = peer_id(<<"rex">>),
+    {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.member">>, <<"sender">> => Rex,
+                                                 <<"state_key">> => Rex,
+                                                 <<"content">> => #{<<"membership">> => <<"join">>}}}),
+    Ref = monitor(process, Pid),
+    exit(Pid, kill),
+    receive {'DOWN', Ref, _, _, _} -> ok end,
+    mnesia:dirty_delete(matrix_room, RoomID),
+    {RoomID, Pid2} = direct_pid(peer_id(<<"rex">>)),
+    ?assertNotEqual(Pid, Pid2),
+    ?assertEqual(error, gen_statem:call(Pid2, {find_event, First})),
+    %% the correction
+    _ = exchange(rex_msg(<<"l2c">>, <<"meet at 6">>, [mod_matrix_gw_xmpp:replace_el(<<"l2a">>)])),
+    timer:sleep(100),
+    ?assertMatch(#{<<"type">> := <<"m.room.message">>,
+                   <<"content">> := #{<<"m.relates_to">> := #{<<"rel_type">> := <<"m.replace">>,
+                                                              <<"event_id">> := First}}},
+                 last_json(Pid2)),
+    %% the reaction
+    _ = exchange(rex_msg(<<"l2d">>, <<>>, [mod_matrix_gw_xmpp:reactions_el(<<"l2a">>, [<<"+1">>])])),
+    timer:sleep(100),
+    ?assertMatch(#{<<"type">> := <<"m.reaction">>,
+                   <<"content">> := #{<<"m.relates_to">> := #{<<"event_id">> := First}}},
+                 last_json(Pid2)),
+    %% rex redacts it: the retraction names her XMPP id
+    session(?ANN_RES),
+    _ = received(),
+    {ok, _} = gen_statem:call(Pid2, {add_event, #{<<"type">> => <<"m.room.redaction">>, <<"sender">> => Rex,
+                                                  <<"redacts">> => First,
+                                                  <<"content">> => #{<<"redacts">> => First}}}),
+    [RedMsg] = [M || #message{} = M <- received()],
+    close(?ANN_RES),
+    [Retract] = [E || #xmlel{name = <<"retract">>} = E <- RedMsg#message.sub_els],
+    ?assertEqual(<<"l2a">>, attr(<<"id">>, Retract)),
+    %% her own <redact/> of it (the room no longer holds it)
+    [R] = exchange((iq(set, el(<<"redact">>, [{<<"event">>, First}], [])))#iq{to = j(peer(<<"rex">>))}),
+    #iq{type = result, sub_els = [Sent]} = R,
+    ?assertEqual(last_id(Pid2), attr(<<"event">>, Sent)),
+    ?assertMatch(#{<<"type">> := <<"m.room.redaction">>, <<"redacts">> := First}, last_json(Pid2)),
+    %% an id nobody sent: still nothing
+    [E] = exchange((iq(set, el(<<"redact">>, [{<<"event">>, <<"nothing">>}], [])))#iq{to = j(peer(<<"rex">>))}),
+    ?assertMatch(#stanza_error{reason = 'item-not-found'}, xmpp:get_error(E)).
+
+%% AUDIT2-L L4: in the room of room_forwarded/0, hank taken to power 0:
+%% his redaction of an event the gateway does not know reaches nobody;
+%% back at the redact level it goes on as the <event/> (no retraction).
+l4_unknown_target() ->
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, <<"!multi:example.com">>),
+    Hank = peer_id(<<"otto">>),
+    PL = fun(Level) ->
+                 {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.power_levels">>,
+                                                              <<"sender">> => ?ANN_ID, <<"state_key">> => <<>>,
+                                                              <<"content">> => #{<<"users">> => #{?ANN_ID => 100,
+                                                                                                  Hank => Level},
+                                                                                 <<"redact">> => 50}}},
+                                           5000)
+         end,
+    Redact = fun(Target) ->
+                     {ok, _} = gen_statem:call(Pid, {add_event, #{<<"type">> => <<"m.room.redaction">>,
+                                                                  <<"sender">> => Hank, <<"redacts">> => Target,
+                                                                  <<"content">> => #{<<"redacts">> => Target}}},
+                                               5000)
+             end,
+    session(?ANN_RES),
+    PL(0),
+    _ = received(),
+    Redact(<<"$gone-l4">>),
+    ?assertEqual([], [M || #message{} = M <- received()]),
+    PL(50),
+    _ = received(),
+    Redact(<<"$gone-l4b">>),
+    [Gone] = [M || #message{} = M <- received()],
+    ?assert(lists:member(<<"event">>, names(Gone#message.sub_els))),
+    ?assertNot(lists:member(<<"retract">>, names(Gone#message.sub_els))),
+    close(?ANN_RES).
