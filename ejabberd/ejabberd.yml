@@ -224,6 +224,17 @@ listen:
     turn_max_port: 49199
     auth_type: user
     auth_realm: XMPP_DOMAIN
+  ## SIP (mod_sip below, off): the registrar and proxy tackysip (the XMPP
+  ## component bridging calls to SIP) and the FreeSWITCH PBX both register
+  ## with, as tackysip@<domain> and pbx@<domain>, over TLS with the
+  ## domain's certificate; each one's INVITEs reach the other down the
+  ## connection it registered over (RFC 5626 outbound), so ejabberd never
+  ## dials out. Publish 5061 when this is turned on.
+  # -
+  #   port: 5061
+  #   ip: "::"
+  #   module: ejabberd_sip
+  #   tls: true
 
 s2s_use_starttls: required
 
@@ -539,6 +550,20 @@ modules:
       - sha256
       - sha512
   mod_shared_roster: {}
+  ## SIP (ejabberd/modules/mod_sip: the release's mod_sip with access and
+  ## sip_credentials), off; with the ejabberd_sip listener above. Only
+  ## the accounts the access rule allows may register or send through the
+  ## proxy (top level: acl sip_users with user: [tackysip, pbx], and
+  ## access_rules sip_users: allow: sip_users). Their SIP passwords are
+  ## their own, not their XMPP ones (stored SCRAM'ed here, which SIP digest
+  ## cannot use): "HA1:" and MD5("user:<domain>:password") in hex, the
+  ## realm being the domain, e.g.
+  ## printf '%s' 'tackysip:another.im:PASSWORD' | md5sum
+  # mod_sip:
+  #   access: sip_users
+  #   sip_credentials:
+  #     "tackysip@another.im": "HA1:..."
+  #     "pbx@another.im": "HA1:..."
   ## A dropped connection's session is held for resumption for five
   ## minutes (resume_timeout's default; a client may ask for less), its
   ## presence kept; then it ends and its unacknowledged messages go to

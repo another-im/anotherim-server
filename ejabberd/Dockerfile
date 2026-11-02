@@ -20,6 +20,11 @@
 #                         own account: sessions (live, hibernated), FAST
 #                         tokens and push registrations listed and revoked
 #                         (ejabberd/modules/mod_client_access)
+#   mod_sip               the release's own mod_sip (and mod_sip_opt) with
+#                         per-account SIP credentials independent of the
+#                         SCRAM'ed XMPP passwords and an access rule
+#                         (ejabberd/modules/mod_sip); its beams replace the
+#                         release's
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -90,9 +95,10 @@ COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
+COPY ejabberd/modules/mod_sip /build/mod_sip
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 RUN /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule and mod_client_access eunit passed against ejabberd 26.09-1" > /build/eunit-passed
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access and mod_sip eunit passed against ejabberd 26.09-1" > /build/eunit-passed
 
 # ---- the image
 FROM base
@@ -111,6 +117,8 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_mnesia.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_sql.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam; \
+    grep -q sip_credentials /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip.beam; \
+    grep -q sip_credentials /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip_opt.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

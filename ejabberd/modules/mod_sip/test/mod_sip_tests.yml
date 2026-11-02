@@ -1,0 +1,42 @@
+# The ejabberd mod_sip_tests starts: example.com storing passwords SCRAM'ed
+# (as production does), mod_sip there with access sip_users and SIP
+# credentials of its own (tackysip by HA1, pbx and eve by plaintext; eve
+# not in sip_users; an entry for plain.example, which example.com does not
+# consult); plain.example storing plaintext passwords, mod_sip with the
+# defaults (everyone, no credentials); nosip.example storing plaintext
+# passwords, without mod_sip: its users are external senders to the
+# other two.
+hosts:
+  - example.com
+  - plain.example
+  - nosip.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+auth_password_format: scram
+listen: []
+acl:
+  sip_users:
+    user:
+      - "tackysip@example.com"
+      - "pbx@example.com"
+access_rules:
+  sip_users:
+    allow: sip_users
+host_config:
+  example.com:
+    modules:
+      mod_sip:
+        access: sip_users
+        sip_credentials:
+          # MD5("tackysip:example.com:sip-secret"), in capitals
+          "TackySIP@example.com": "HA1:3550BAF729FB8E7C5812265D39BEE2A7"
+          "pbx@example.com": "pbx-secret"
+          "eve@example.com": "eve-secret"
+          "carl@plain.example": "not-this-one"
+  plain.example:
+    auth_password_format: plain
+    modules:
+      mod_sip: {}
+  nosip.example:
+    auth_password_format: plain
