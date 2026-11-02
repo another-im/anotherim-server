@@ -1376,7 +1376,9 @@ mod_options(Host) ->
      {key, {<<"">>, <<"">>}},
      {matrix_id_as_jid, false},
      {notary_servers, []},
-     {leave_timeout, 0},
+     %% the fork (AUDIT2-L L6): a session lost (a phone's stream
+     %% management expired) is ten minutes away, as a restart is
+     {leave_timeout, 600},
      {tls_cacertfile, undefined},
      {upload_url, undefined},
      {media_max_bytes, 104857600},
@@ -1449,7 +1451,11 @@ mod_doc() ->
 	   {leave_timeout,
             #{value => "integer()",
               desc =>
-                  ?T("Delay in seconds between a user leaving a MUC room and sending 'leave' Matrix event.")}},
+                  ?T("Delay in seconds between a user's last session in a room ending "
+                     "(her client gone, not her leave) and the 'leave' Matrix event; she "
+                     "keeps her membership if she comes back in time. A leave of the room "
+                     "from a session that goes on is the 'leave' at once. The default is 600 "
+                     "(the fork's).")}},
 	   {tls_cacertfile,
             #{value => ?T("Path"),
               desc =>

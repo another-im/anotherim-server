@@ -66,7 +66,7 @@ modules:
 | `key_name`, `key` | | the federation signing key; never change it once other servers have seen it |
 | `matrix_id_as_jid` | `false` | upstream's: `true` rewrites s2s bounces to the gateway |
 | `notary_servers` | `[]` | upstream's |
-| `leave_timeout` | `0` | seconds between the last resource leaving a room and the Matrix leave |
+| `leave_timeout` | `600` | seconds a member whose last session in a room ended (her client gone, not her leave) keeps her Matrix membership before the gateway leaves for her; a leave of the room from a session that goes on is the Matrix leave at once (the fork's: upstream waited this for both, 0 by default, so every lost phone session was a leave) |
 | `tls_cacertfile` | (the system's store) | the fork's: a PEM file of the CAs other servers' certificates are verified against (a test CA) |
 | `todevice_max` | `unlimited` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour |
 | `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the fork's: the store's base URL; only a file under it crosses to Matrix, and the files fetched from Matrix are put there through XEP-0363 slots the gateway asks `upload.<domain>` for (the ACL `matrix_gateway` in the access rule `upload`) |

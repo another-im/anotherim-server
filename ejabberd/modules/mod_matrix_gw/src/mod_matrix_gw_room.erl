@@ -1224,7 +1224,17 @@ handle_event(cast, {leave, UserJID}, _State, Data) ->
             Resources2 = maps:remove(LResource, Resources),
             if
                 Resources2 == #{} ->
-                    LeaveTimeout = mod_matrix_gw_opt:leave_timeout(Host) * 1000,
+                    %% the fork (AUDIT2-L L6): a resource whose session is
+                    %% gone (c2s closes it before it sends the unavailable
+                    %% presence: stream management gave up, the phone was
+                    %% away) did not leave: leave_timeout (ten minutes by
+                    %% default, as after a restart) to come back; one whose
+                    %% session is still there left the room: at once
+                    LeaveTimeout =
+                        case ejabberd_sm:get_session_pid(LUser, LServer, LResource) of
+                            none -> mod_matrix_gw_opt:leave_timeout(Host) * 1000;
+                            _ -> 0
+                        end,
                     TimerRef = erlang:start_timer(LeaveTimeout, self(),
                                                   {leave, LUser, LServer}),
                     Users2 = Users#{{LUser, LServer} => {offline, TimerRef}},

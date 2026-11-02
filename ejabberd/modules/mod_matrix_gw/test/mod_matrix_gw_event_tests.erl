@@ -297,7 +297,8 @@ ejabberd_test_() ->
                                 fun l2_restart/0},
                                {"L4: a redaction of an unknown event only from one with the power",
                                 fun l4_unknown_target/0},
-                               {"L5: a direct chat a third user joins is a room", fun l5_third_member/0}]]
+                               {"L5: a direct chat a third user joins is a room", fun l5_third_member/0},
+                               {"L6: a session's end is no Matrix leave for ten minutes", fun l6_leave_grace/0}]]
      end}.
 
 session(Full) ->
@@ -917,4 +918,34 @@ l5_third_member() ->
                                             type = available}),
     Joined = received(),
     ?assert(lists:member(<<"hi ann">>, [xmpp:get_text(B) || #message{type = groupchat, body = B} <- Joined])),
+    close(?ANN_RES).
+
+%% AUDIT2-L L6: leave_timeout is ten minutes by default: ann's session
+%% gone (closed before the unavailable presence, as c2s does) leaves her a
+%% Matrix member of the room of room_forwarded/0, and she comes back with no
+%% new join; her leave of the room from a session that goes on is the
+%% Matrix leave at once.
+l6_leave_grace() ->
+    ?assertEqual(600, mod_matrix_gw_opt:leave_timeout(?HOST)),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, <<"!multi:example.com">>),
+    RoomJID = <<"!", (integer_to_binary(binary:decode_unsigned(<<"multi">>), 16))/binary,
+                "%example.com@", ?GW/binary>>,
+    Pres = fun(Type) -> #presence{from = j(?ANN_RES), to = j(<<RoomJID/binary, "/ann">>), type = Type} end,
+    Before = last_id(Pid),
+    session(?ANN_RES),
+    _ = received(),
+    close(?ANN_RES),
+    ok = mod_matrix_gw_room:route(Pres(unavailable)),
+    timer:sleep(300),
+    ?assertEqual(Before, last_id(Pid)),
+    session(?ANN_RES),
+    ok = mod_matrix_gw_room:route(Pres(available)),
+    Back = received(),
+    ?assertMatch([_ | _], [P || #presence{type = available} = P <- Back]),
+    ?assertEqual(Before, last_id(Pid)),
+    %% she leaves, her session going on: the leave at once, and the room,
+    %% with no local member left, is forgotten
+    Ref = monitor(process, Pid),
+    ok = mod_matrix_gw_room:route(Pres(unavailable)),
+    receive {'DOWN', Ref, _, _, _} -> ok after 3000 -> error(no_leave) end,
     close(?ANN_RES).
