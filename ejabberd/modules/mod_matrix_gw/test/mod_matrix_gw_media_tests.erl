@@ -342,6 +342,9 @@ mint() ->
     ?assertEqual(<<"%ZZ">>, Name(<<"k3/%ZZ">>)),
     ?assertEqual(<<"file">>, Name(<<"k3/a b">>)),
     %% past media_max_entries (20) the oldest go: the first is forgotten
+    %% (a millisecond later than the ones above, or a tie of creation
+    %% times is broken by the random ids and the first may stay)
+    timer:sleep(2),
     [{ok, _} = mod_matrix_gw_media:mint(?HOST, <<?STORE_URL/binary, "b/", (integer_to_binary(N))/binary>>, #{})
      || N <- lists:seq(1, 25)],
     ?assert(mnesia:table_info(matrix_media, size) =< 20),
