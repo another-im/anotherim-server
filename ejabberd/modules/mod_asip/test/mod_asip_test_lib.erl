@@ -117,7 +117,10 @@ register(S, User, Password, Opts) ->
     Mk = fun(CSeq, Hdrs) ->
 		 R = req(S, <<"REGISTER">>, RURI, with_tag(AoR, <<"r1">>), AoR, CallID, CSeq,
 			 Hdrs ++ Extra, <<>>),
-		 R#sip{hdrs = lists:keystore('contact', 1, R#sip.hdrs, {'contact', Contact})}
+		 case Contact of
+		     [] -> R#sip{hdrs = lists:keydelete('contact', 1, R#sip.hdrs)};
+		     _ -> R#sip{hdrs = lists:keystore('contact', 1, R#sip.hdrs, {'contact', Contact})}
+		 end
 	 end,
     CSeq0 = maps:get(cseq, Opts, 1),
     send(S, Mk(CSeq0, [])),

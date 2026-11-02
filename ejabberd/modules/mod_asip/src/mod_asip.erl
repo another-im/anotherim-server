@@ -45,6 +45,10 @@
 -export([is_phone_number/1, sip_escape/1, sip_unescape/1, log_text/1, xml_safe/1,
 	 caller_of/1, normal_number/1, caps_ver/0]).
 
+-ifdef(TEST).
+-export([remember/3, seen_tabs/1]).
+-endif.
+
 -include("logger.hrl").
 -include("translate.hrl").
 -include_lib("xmpp/include/xmpp.hrl").

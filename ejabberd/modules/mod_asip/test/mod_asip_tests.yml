@@ -1,7 +1,8 @@
 # The ejabberd mod_asip_tests starts: example.com with mod_asip (peer pbx,
-# pbx-secret), other.example with mod_asip under another name and peer;
-# remote users are let in by no rule. A plain SIP/TCP listener on the
-# loopback.
+# pbx-secret, the defaults otherwise), other.example with mod_asip under
+# another name, domain, peer and access rule (ann only), its nonces good
+# for a second and one binding per account. A plain SIP/TCP listener on
+# the loopback. Passwords stored SCRAM'ed, as in production.
 hosts:
   - example.com
   - other.example
@@ -11,9 +12,13 @@ auth_password_format: scram
 acl:
   local:
     user_regexp: ""
+  ann:
+    user: "ann@example.com"
 access_rules:
   local:
     allow: local
+  phone_users:
+    allow: ann
 listen:
   -
     port: 15060
@@ -25,6 +30,8 @@ host_config:
       mod_asip:
         peer_password: "pbx-secret"
   other.example:
+    shaper_rules:
+      max_user_sessions: 1
     modules:
       mod_asip:
         host: "phone.@HOST@"
@@ -32,3 +39,4 @@ host_config:
         peer: freeswitch
         peer_password: "fs-secret"
         nonce_ttl: 1
+        access: phone_users
