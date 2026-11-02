@@ -267,8 +267,10 @@ pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 
 dest=$MATRIX_GW_DIR
 pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation for ejabberd, another.im'"'"'s fork of mod_matrix_gw
  ProcessOne'"'"'s Matrix gateway made to federate (spec-shaped answers, EDUs,
- verified TLS, rooms kept across restarts, edits, reactions, typing and
- receipts); its beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
+ verified TLS, rooms kept across restarts), with files, 1:1 calls, rooms as
+ complete MUC rooms, replies, mentions, polls and profiles, and end-to-end
+ encryption carried for the devices (keys, to-device, room events); its
+ beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.matrix-gw \
     $(cd /build/out && for b in mod_matrix_gw*.beam; do echo "${b%.beam}"; done)
 '

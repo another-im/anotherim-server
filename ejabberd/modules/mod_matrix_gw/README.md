@@ -25,13 +25,15 @@ joined and left by presence.
 | `src/mod_matrix_gw_http.erl` | the fork's: server discovery, verified TLS, the API's JSON answers |
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
 | `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
+| `src/mod_matrix_gw_media.erl` | the fork's: files, images, audio and video through the server's upload store (root README, "Matrix files") |
+| `src/mod_matrix_gw_call.erl` | the fork's: 1:1 calls, `m.call.*` of a direct chat to the local user (below, "Matrix calls") |
 | `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys of the local users' devices, served to the devices and the federation (below) |
 | `src/mod_matrix_gw_todevice.erl` | the fork's: each local device's queue (to-device messages, device list changes, key counts) delivered by iq, `<resume/>`, `<to-device/>`, `m.direct_to_device` both ways (below) |
 | `src/mod_matrix_gw_event.erl` | the fork's: room events on the end-to-end wire both ways, the room iqs, `matrix_sent` (below, "End-to-end room events") |
 | `src/mod_matrix_gw_muc.erl` | the fork's: a Matrix room as a complete MUC room (below, "Rooms"), and the aliases of the rooms made here |
 | `src/mod_matrix_gw_content.erl` | the fork's: what a message carries besides its text (replies, mentions, places, polls, stickers, receipts), both ways, as functions of their input |
 | `src/mod_matrix_gw_profile.erl` | the fork's: names and avatars, ours to the federation and Matrix users' to XMPP (vCard, XEP-0153, XEP-0172) |
-| `test/mod_matrix_gw_tests.erl` | eunit, run by the image's build stage (`make test`) |
+| `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
 The rig that tests federation itself is `tests/matrix.sh` (`make
@@ -67,6 +69,9 @@ modules:
 | `leave_timeout` | `0` | seconds between the last resource leaving a room and the Matrix leave |
 | `tls_cacertfile` | (the system's store) | the fork's: a PEM file of the CAs other servers' certificates are verified against (a test CA) |
 | `todevice_max` | `unlimited` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour |
+| `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the fork's: the store's base URL; only a file under it crosses to Matrix, and the files fetched from Matrix are put there through XEP-0363 slots the gateway asks `upload.<domain>` for (the ACL `matrix_gateway` in the access rule `upload`) |
+| `media_max_bytes` | `104857600` | the fork's: the largest file fetched from Matrix or served from the store |
+| `media_max_entries` | `100000` | the fork's: how many of the users' files have an `mxc://` id; past it the oldest are forgotten |
 | `matrix_encrypt_dms` | `true` | the fork's: a direct chat a device's first `m.room.encrypted` `<event/>` makes is encrypted (`m.room.encryption` among its first events); one a plain message or another event makes never is, one `<encryption/>` makes always is |
 
 The server name is the domain and federation listens on `<domain>:8448`,
@@ -128,6 +133,8 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | XEP-0334 hints | | everything a user sends crosses (`<no-store/>`, `<no-copy/>` change nothing on the Matrix side) |
 | vCard (`NICKNAME`, else `FN`; `PHOTO`) | `query/profile` `displayname`, `avatar_url` | ours: the photo is put into the store once per picture (XEP-0363 slot) and named by an `mxc` of ours, which the federation downloads; a direct room's join the gateway makes carries both |
 | vcard-temp get on `u%srv@matrix.<domain>`, XEP-0172 `<nick/>`, XEP-0153 | the Matrix user's `query/profile` (kept an hour) | the vCard has `FN`, `NICKNAME` and the avatar as `PHOTO` (fetched through the media module); a direct chat's message names its sender in `<nick/>` (her `m.room.member`, else the cache); a subscription to the JID is accepted and a probe answered with an unavailable presence carrying the photo's hash and `<nick/>`: the contact shows offline, by the ruling below |
+| XEP-0447 share (XEP-0446 metadata), XEP-0066 | `m.image`, `m.video`, `m.audio`, `m.file` (an `mxc://`) | both ways through the server's upload store (root README, "Matrix files"); an EncryptedFile goes to the device as its `<event/>` |
+| `<event type='m.call.*'/>` in a direct chat | the VoIP module's `m.call.*` | both ways (below, "Matrix calls"); `m.call.invite` rings a phone through mod_apush |
 | `<event xmlns='urn:tacky:matrix-e2e:0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
 | | `m.presence` | not carried (not mapped, by decision) |
 
@@ -153,6 +160,30 @@ kind and every state event (a join, a leave) are synced to disk as they are
 saved, so a crash (the VM killed) loses at most the last messages, which
 only makes the next event's `prev_events` older. The image's entry point
 (`ejabberd/entrypoint.sh`) turns a container stop into `ejabberdctl stop`.
+
+## What the gateway keeps (back these up)
+
+Every table is mnesia on the node (`/opt/ejabberd/database`, the image's
+volume): back up the whole directory, ejabberd stopped or with `ejabberdctl
+backup`. `disc_copies` unless said:
+
+| table | module | what |
+|---|---|---|
+| `matrix_room_meta`, `matrix_room_event` (`disc_only_copies`) | store | each room's version, kind, state events, extremities |
+| `matrix_media`, `matrix_media_remote` | media | our files' `mxc` ids; the files fetched from Matrix and their copies' URLs |
+| `matrix_device`, `matrix_otk`, `matrix_xsign`, `matrix_user_stream`, `matrix_remote_user`, `matrix_room_share` | e2e | the local devices' public keys, one-time and fallback keys, cross-signing keys, device-list stream ids, the remote users' keys (a cache), who shares a room with whom |
+| `matrix_todevice`, `matrix_todevice_seq` | todevice | each device's queue and its counter (losing the counter makes a device drop items as seen) |
+| `matrix_sent`, `matrix_sent_log`, `matrix_sent_seq` | event | the event ids of what local users sent, by XMPP id |
+| `matrix_room_alias` | muc | the aliases of the rooms made here |
+| `matrix_local_avatar` | profile | our users' avatars as `mxc` ids |
+
+`matrix_room`, `matrix_direct` and the s2s tables are `ram_copies`, rebuilt
+at start. The federation's signing key is `MATRIX_KEY` (`secrets.env`),
+never to be changed: back it up with the deployment's secrets. Losing the
+e2e tables makes every device re-register and re-upload its keys (it does
+so by itself) and the other servers see new device lists; losing the
+queues loses the to-device messages not yet delivered (room keys among
+them: a message may then stay unreadable until a key request).
 
 ## Diagnosis (2026-10-25)
 
@@ -248,16 +279,28 @@ check, numbered by the WP1 list of `matrix-e2ee-design.md` §4.2.
 Block 4 restarts ejabberd (`compose restart -t 30`: without `-t`, compose
 on podman kills the container at once) and then kills it outright, a
 crash, each with a direct chat and a room in use.
+The blocks after `scenarios.sh`'s seven, each a file sourced by
+`matrix.sh` and named for `MATRIX_ONLY`: `calls` (1:1 calls), `8`/`media`
+(files each way through the rig's own upload store, `store.py` in the
+client container as `store.test`), `e2e-keys`, `todevice`, `e2e` (the
+end-to-end keys, queues and room events, with matrix-nio's encryption on
+the Matrix side), `rooms` (complete MUC rooms), `9`/`content` (profiles,
+replies, mentions, places, polls, stickers, receipts) and `device`
+(libtacky's real device against the gateway, compose profile `device`).
 `MATRIX_ONLY="2 5"` runs those blocks, `KEEP=1` leaves the rig up,
-`VERBOSE=1` shows every driver's output; podman needs its service
-(`podman system service --time=0`) for compose.
+`VERBOSE=1` shows every driver's output, `COMPOSE_PROJECT_NAME` names the
+compose project so rigs run side by side (nothing is published on the
+host); podman needs its service (`podman system service --time=0`) for
+compose. A check that reads ejabberd's log reads the log file in the
+container (`logged` in `scenarios.sh`): podman's journald driver drops
+lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as four patches for ProcessOne's
-ejabberd (`git am upstream/*.patch` on master, beaaed620 of 2026-10-22, or
-on the 26.09.1 tag, whose `mod_matrix_gw*` files are the same), each one
-compiling on its own against 26.09-1:
+`upstream/` has the fork's changes as eight patches for ProcessOne's
+ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
+master of 2026-10-22, beaaed620, too), each one compiling on its own
+against 26.09-1:
 
 1. `matrix_domain` validated with `econf:domain()`;
 2. server discovery and verified TLS (`mod_matrix_gw_http`,
@@ -268,14 +311,29 @@ compiling on its own against 26.09-1:
    failure) and the XMPP side (`mod_matrix_gw_xmpp`: ids, corrections,
    reactions, typing, receipts, the MUC join with history and subject);
 4. rooms kept across a restart (`mod_matrix_gw_store`) and a shutdown that
-   is no leave.
+   is no leave;
+5. files both ways through the server's XEP-0363 store
+   (`mod_matrix_gw_media`; `upload_url`, `media_max_bytes`,
+   `media_max_entries`);
+6. 1:1 calls, the VoIP module's `m.call.*` (`mod_matrix_gw_call`);
+7. rooms as complete MUC rooms (`mod_matrix_gw_muc`) and what a message
+   carries (`mod_matrix_gw_content`, `mod_matrix_gw_profile`);
+8. end-to-end encryption through the gateway (`mod_matrix_gw_e2e`,
+   `mod_matrix_gw_todevice`, `mod_matrix_gw_event`; `todevice_max`,
+   `matrix_encrypt_dms`).
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
-and ejabberd's licence header on the new files; the eunit suite and the
-rig are this repository's and not part of it. The user offers it upstream;
-nothing here submits it. A later change to the fork is not in the series
-until it is made again.
+and ejabberd's licence header on the new files; the eunit suites and the
+rig are this repository's and not part of it. 6 and 8 speak
+`urn:tacky:matrix-e2e:0`, the another.im client's wire (libtacky's
+`docs/protocol/matrix-e2e-0.md`), which ProcessOne may not want; 1-5 and 7
+stand without it. Patches 5-8 were made from the fork's history (media on
+the federation fork, calls, rooms and content on that, the end-to-end
+work last) and the final code, merged onto 1-4 three ways; where 1-4's
+hand-written comments met a later change, the later text was kept. The
+user offers it upstream; nothing here submits it. A later change to the
+fork is not in the series until it is made again.
 
 ## The devices' queues (`mod_matrix_gw_todevice`)
 
