@@ -43,7 +43,10 @@ ejabberd_test_() ->
 			       {"each action answered", fun requests/0},
 			       {"what comes in from the socket", fun message_in/0},
 			       {"ACK, stateless", fun ack/0},
-			       {"the proxy, started and not", fun relay/0}]]
+			       {"the proxy, started and not", fun relay/0},
+			       {"nonces: minted here, fresh, stale", fun nonces/0},
+			       {"a dialog over TCP: in-dialog requests on the signed Route", fun dialog/0},
+			       {"a fork with a dead branch", fun fork/0}]]
      end}.
 
 %%% Requests
@@ -85,13 +88,14 @@ hexdigit(N) -> $a + N - 10.
 
 %% An RFC 2617 digest Authorization (or Proxy-Authorization) header,
 %% computed here, not by esip: Opts may give algorithm, qop, realm, user,
-%% type, body (auth-int).
+%% type, body (auth-int), nonce (by default one the server minted now).
 auth(Name, User, Password, Method, URI, Opts) ->
     Realm = proplists:get_value(realm, Opts, ?HOST),
     Algo = proplists:get_value(algorithm, Opts, <<>>),
     QOP = proplists:get_value(qop, Opts, <<"auth">>),
     Body = proplists:get_value(body, Opts, <<>>),
-    Nonce = <<"n0nce">>, CNonce = <<"cn0nce">>, NC = <<"00000001">>,
+    Nonce = proplists:get_value(nonce, Opts, mod_sip:make_nonce(Realm, erlang:system_time(second))),
+    CNonce = <<"cn0nce">>, NC = <<"00000001">>,
     HA1 = hex([User, $:, Realm, $:, Password]),
     A1 = case Algo of
 	     <<"MD5-sess">> -> hex([HA1, $:, Nonce, $:, CNonce]);
@@ -373,8 +377,15 @@ ack() ->
     ?assertEqual(ok, mod_sip:request(Ack(<<"eve@example.com">>, <<"eve-secret">>, <<"pbx@example.com">>), sock())).
 
 %% Out of the domain, to a port refusing (the proxy, a process of its own,
-%% finds so later).
+%% finds so later); and the proxy's callbacks with nothing to do.
 relay() ->
+    ?assertEqual({next_state, wait_for_request, st}, mod_sip_proxy:wait_for_request(other, st)),
+    ?assertEqual({next_state, wait_for_response, st}, mod_sip_proxy:wait_for_response(other, st)),
+    ?assertEqual({next_state, name, st}, mod_sip_proxy:handle_event(other, name, st)),
+    ?assertEqual({reply, ok, name, st}, mod_sip_proxy:handle_sync_event(other, self(), name, st)),
+    ?assertEqual({next_state, name, st}, mod_sip_proxy:handle_info(other, name, st)),
+    ?assertEqual(ok, mod_sip_proxy:terminate(normal, name, st)),
+    ?assertEqual({ok, name, st}, mod_sip_proxy:code_change(old, name, st, extra)),
     Req = invite(<<"tackysip@example.com">>, <<"sip-secret">>, <<"x@127.0.0.1:1;transport=tcp">>),
     ?assertMatch({mod_sip_proxy, route, [Pid]} when is_pid(Pid),
 		 mod_sip:request(Req, sock(), undefined)),
@@ -388,4 +399,311 @@ relay() ->
     after
 	catch unregister(mod_sip_proxy_sup),
 	{ok, _} = supervisor:restart_child(ejabberd_gen_mod_sup, mod_sip_proxy_sup)
+    end.
+
+%% The nonce: this server's, for this realm, within five minutes; one only
+%% too old is stale (the digest itself right), and is challenged again
+%% with stale=true.
+nonces() ->
+    Now = erlang:system_time(second),
+    Reg = fun(Password, Nonce) -> register_req(<<"pbx">>, ?HOST, Password, [{nonce, Nonce}]) end,
+    ?assert(check(Reg(<<"pbx-secret">>, mod_sip:make_nonce(?HOST, Now - 290)))),
+    ?assertEqual(stale, check(Reg(<<"pbx-secret">>, mod_sip:make_nonce(?HOST, Now - 301)))),
+    ?assertNot(check(Reg(<<"wrong">>, mod_sip:make_nonce(?HOST, Now - 301)))),
+    %% minted for another realm, in the future, forged, malformed, random
+    ?assertNot(check(Reg(<<"pbx-secret">>, mod_sip:make_nonce(?PLAIN, Now)))),
+    ?assertNot(check(Reg(<<"pbx-secret">>, mod_sip:make_nonce(?HOST, Now + 60)))),
+    [TS, MAC] = binary:split(mod_sip:make_nonce(?HOST, Now), <<".">>),
+    ?assertNot(check(Reg(<<"pbx-secret">>, <<(integer_to_binary(binary_to_integer(TS) - 1))/binary, ".", MAC/binary>>))),
+    ?assertNot(check(Reg(<<"pbx-secret">>, <<TS/binary, ".", MAC/binary, "00">>))),
+    ?assertNot(check(Reg(<<"pbx-secret">>, <<"x.", MAC/binary>>))),
+    ?assertNot(check(Reg(<<"pbx-secret">>, TS))),
+    ?assertNot(check(Reg(<<"pbx-secret">>, <<"0123456789abcdef0123456789abcdef01234567">>))),
+    %% the HA1 credential and the XMPP password's fallback likewise
+    ?assertEqual(stale, check(register_req(<<"tackysip">>, ?HOST, <<"sip-secret">>, [{nonce, mod_sip:make_nonce(?HOST, Now - 400)}]))),
+    ?assertEqual(stale, check(register_req(<<"carl">>, ?PLAIN, <<"carl-password">>, [{nonce, mod_sip:make_nonce(?PLAIN, Now - 400)}]))),
+    %% the challenges: a fresh nonce of the server's in each, stale=true
+    %% only for a stale one
+    A = fun(Req) -> mod_sip:action(Req, sock()) end,
+    R = fun(Req) -> mod_sip:request(Req, sock(), undefined) end,
+    StaleReg = Reg(<<"pbx-secret">>, mod_sip:make_nonce(?HOST, Now - 301)),
+    ?assertEqual({auth, ?HOST, stale}, A(StaleReg)),
+    #sip{status = 401, hdrs = H1} = R(StaleReg),
+    {<<"Digest">>, P1} = esip:get_hdr('www-authenticate', H1),
+    ?assertEqual(<<"true">>, esip:get_param(<<"stale">>, P1)),
+    ?assert(fresh(esip:unquote(esip:get_param(<<"nonce">>, P1)))),
+    #sip{status = 401, hdrs = H2} = R(Reg(<<"wrong">>, mod_sip:make_nonce(?HOST, Now))),
+    {<<"Digest">>, P2} = esip:get_hdr('www-authenticate', H2),
+    ?assertEqual(<<>>, esip:get_param(<<"stale">>, P2)),
+    ?assertEqual(<<"\"example.com\"">>, esip:get_param(<<"realm">>, P2)),
+    ?assert(fresh(esip:unquote(esip:get_param(<<"nonce">>, P2)))),
+    Old = [{nonce, mod_sip:make_nonce(?HOST, Now - 301)}],
+    StaleInvite = req(<<"INVITE">>, <<"sip:pbx@example.com">>, <<"tackysip@example.com">>, <<"pbx@example.com">>,
+		      [auth(<<"Proxy-Authorization">>, <<"tackysip">>, <<"sip-secret">>, <<"INVITE">>,
+			    <<"sip:pbx@example.com">>, Old)]),
+    ?assertEqual({proxy_auth, ?HOST, stale}, A(StaleInvite)),
+    #sip{status = 407, hdrs = H3} = R(StaleInvite),
+    {<<"Digest">>, P3} = esip:get_hdr('proxy-authenticate', H3),
+    ?assertEqual(<<"true">>, esip:get_param(<<"stale">>, P3)),
+    %% an external sender's (a user of nosip.example)
+    ?assertEqual({proxy_auth, ?HOST, stale},
+		 A(req(<<"INVITE">>, <<"sip:pbx@example.com">>, <<"dora@nosip.example">>, <<"pbx@example.com">>,
+		       [auth(<<"Proxy-Authorization">>, <<"dora">>, <<"dora-password">>, <<"INVITE">>,
+			     <<"sip:pbx@example.com">>, [{realm, <<"nosip.example">>},
+							 {nonce, mod_sip:make_nonce(<<"nosip.example">>, Now - 301)}])]))),
+    %% an ACK with a stale nonce and no signed Route: dropped
+    StaleAck = (StaleInvite)#sip{method = <<"ACK">>},
+    ?assertEqual(error, mod_sip:request(StaleAck, sock())).
+
+fresh(Nonce) ->
+    [TS, _] = binary:split(Nonce, <<".">>),
+    erlang:system_time(second) - binary_to_integer(TS) < 5 andalso
+	mod_sip:make_nonce(?HOST, binary_to_integer(TS)) == Nonce.
+
+%%% Over TCP, through the listener mod_sip_tests.yml opens: real
+%%% connections, the registrar's bindings, the proxy forking and
+%%% relaying.
+
+-define(PORT, 15060).
+
+%% A connection, its unread bytes in the process dictionary.
+connect() ->
+    {ok, S} = gen_tcp:connect({127,0,0,1}, ?PORT, [binary, {active, false}, {nodelay, true}]),
+    put({buf, S}, <<>>),
+    S.
+
+local(S) ->
+    {ok, {_, Port}} = inet:sockname(S),
+    <<"127.0.0.1:", (integer_to_binary(Port))/binary>>.
+
+send(S, #sip{} = Msg) ->
+    ok = gen_tcp:send(S, esip:encode(Msg));
+send(S, Bin) ->
+    ok = gen_tcp:send(S, Bin).
+
+%% The next message on S, or timeout.
+recv(S) ->
+    recv(S, 5000).
+recv(S, Timeout) ->
+    Buf = get({buf, S}),
+    case binary:split(Buf, <<"\r\n\r\n">>) of
+	[Head, Rest] ->
+	    Len = case re:run(Head, <<"(?im)^(?:content-length|l)\\s*:\\s*(\\d+)">>,
+			      [{capture, all_but_first, binary}]) of
+		      {match, [L]} -> binary_to_integer(L);
+		      nomatch -> 0
+		  end,
+	    case Rest of
+		<<Body:Len/binary, More/binary>> ->
+		    put({buf, S}, More),
+		    {ok, Msg} = esip:decode(<<Head/binary, "\r\n\r\n", Body/binary>>),
+		    Msg;
+		_ ->
+		    more(S, Timeout)
+	    end;
+	_ ->
+	    more(S, Timeout)
+    end.
+
+more(S, Timeout) ->
+    case gen_tcp:recv(S, 0, Timeout) of
+	{ok, Data} ->
+	    put({buf, S}, <<(get({buf, S}))/binary, Data/binary>>),
+	    recv(S, Timeout);
+	{error, Why} ->
+	    Why
+    end.
+
+%% The next message on S that is not a 100 Trying.
+recv_final(S) ->
+    case recv(S) of
+	#sip{type = response, status = 100} -> recv_final(S);
+	Msg -> Msg
+    end.
+
+%% A request as text: Method RURI, From (with its tag), To (with a tag
+%% when within a dialog), Call-ID, CSeq, more headers.
+text(S, Method, RURI, {From, FTag}, {To, TTag}, CallID, CSeq, Hdrs) ->
+    iolist_to_binary(
+      [Method, " ", RURI, " SIP/2.0\r\n",
+       "Via: SIP/2.0/TCP ", local(S), ";branch=z9hG4bK", integer_to_binary(erlang:unique_integer([positive])), "\r\n",
+       "Max-Forwards: 70\r\n",
+       "From: <sip:", From, ">;tag=", FTag, "\r\n",
+       "To: <sip:", To, ">", case TTag of <<>> -> []; _ -> [";tag=", TTag] end, "\r\n",
+       "Call-ID: ", CallID, "\r\n",
+       "CSeq: ", integer_to_binary(CSeq), " ", Method, "\r\n",
+       [[H, "\r\n"] || H <- Hdrs],
+       "Content-Length: 0\r\n\r\n"]).
+
+%% User@Host registered over S, its contact on S's local address.
+register_on(S, User, Host, Password) ->
+    URI = <<"sip:", Host/binary>>,
+    AoR = <<User/binary, "@", Host/binary>>,
+    send(S, text(S, <<"REGISTER">>, URI, {AoR, <<"r">>}, {AoR, <<>>},
+		 <<"reg-", (local(S))/binary>>, 1,
+		 [<<"Contact: <sip:", User/binary, "@", (local(S))/binary, ";transport=tcp>">>,
+		  auth(<<"Authorization">>, User, Password, <<"REGISTER">>, URI, [{realm, Host}])])),
+    #sip{type = response, status = 200} = recv_final(S).
+
+%% UA's answer to Req: Status, its To tag, its Contact on S.
+answer(S, #sip{hdrs = Hdrs} = Req, Status, Tag) ->
+    {_, ToURI, ToParams} = esip:get_hdr('to', Hdrs),
+    Hdrs1 = esip:set_hdr('to', {<<>>, ToURI, esip:set_param(<<"tag">>, Tag, ToParams)}, Hdrs),
+    Resp = esip:make_response(Req#sip{hdrs = Hdrs1},
+			      #sip{type = response, status = Status,
+				   hdrs = [{'contact', [{<<>>, #uri{user = ToURI#uri.user, host = <<"127.0.0.1">>,
+								   port = port(S)}, []}]}]}),
+    send(S, Resp).
+
+port(S) ->
+    {ok, {_, Port}} = inet:sockname(S),
+    Port.
+
+%% tackysip calls pbx: the INVITE authenticated, every in-dialog request
+%% after it on the Route the proxy signed, from either side, with no
+%% Proxy-Authorization; a Route signed for another dialog is challenged.
+dialog() ->
+    %% the bindings the tests before left, over no real connection, gone
+    {atomic, ok} = mnesia:clear_table(sip_session),
+    T = connect(), P = connect(),
+    register_on(T, <<"tackysip">>, ?HOST, <<"sip-secret">>),
+    register_on(P, <<"pbx">>, ?HOST, <<"pbx-secret">>),
+    CallID = <<"call-dialog">>,
+    Tack = <<"tackysip@example.com">>, Pbx = <<"pbx@example.com">>,
+    PbxURI = <<"sip:pbx@example.com">>,
+    send(T, text(T, <<"INVITE">>, PbxURI, {Tack, <<"tt">>}, {Pbx, <<>>}, CallID, 1,
+		 [<<"Contact: <sip:tackysip@", (local(T))/binary, ";transport=tcp>">>,
+		  auth(<<"Proxy-Authorization">>, <<"tackysip">>, <<"sip-secret">>, <<"INVITE">>, PbxURI, [])])),
+    #sip{type = request, method = <<"INVITE">>} = Invite = recv_final(P),
+    %% the proxy's own Record-Route, signed, and our Proxy-Authorization gone
+    [{_, RR, _}] = esip:get_hdrs('record-route', Invite#sip.hdrs),
+    ?assertMatch(#uri{host = ?HOST, user = <<_, _/binary>>}, RR),
+    ?assertEqual([], esip:get_hdrs('proxy-authorization', Invite#sip.hdrs)),
+    answer(P, Invite, 180, <<"pt">>),
+    #sip{type = response, status = 180} = recv_final(T),
+    answer(P, Invite, 200, <<"pt">>),
+    #sip{type = response, status = 200, hdrs = OkHdrs} = recv_final(T),
+    ?assertMatch([{_, RR, _}], esip:get_hdrs('record-route', OkHdrs)),
+    Route = <<"Route: <", (iolist_to_binary(esip:encode_uri(RR)))/binary, ">">>,
+    InDialog = fun(S, Method, {From, FTag}, {To, TTag}, CSeq, Hdrs) ->
+		       send(S, text(S, Method, <<"sip:", To/binary>>, {From, FTag}, {To, TTag}, CallID, CSeq,
+				    [Route | Hdrs]))
+	       end,
+    %% the caller's ACK
+    InDialog(T, <<"ACK">>, {Tack, <<"tt">>}, {Pbx, <<"pt">>}, 1, []),
+    #sip{type = request, method = <<"ACK">>} = recv(P),
+    %% the caller's INFO and re-INVITE, the callee's UPDATE and BYE: no
+    %% Proxy-Authorization, each relayed and answered
+    lists:foreach(
+      fun({From, To, Method, CSeq}) ->
+	      {S, Other} = case From of
+			       {Tack, _} -> {T, P};
+			       _ -> {P, T}
+			   end,
+	      InDialog(S, Method, From, To, CSeq, []),
+	      #sip{type = request, method = Method} = Req = recv_final(Other),
+	      {_, _, ToParams} = esip:get_hdr('to', Req#sip.hdrs),
+	      answer(Other, Req, 200, esip:get_param(<<"tag">>, ToParams)),
+	      ?assertMatch(#sip{type = response, status = 200}, recv_final(S))
+      end,
+      [{{Tack, <<"tt">>}, {Pbx, <<"pt">>}, <<"INFO">>, 2},
+       {{Tack, <<"tt">>}, {Pbx, <<"pt">>}, <<"INVITE">>, 3},
+       {{Pbx, <<"pt">>}, {Tack, <<"tt">>}, <<"UPDATE">>, 1},
+       {{Pbx, <<"pt">>}, {Tack, <<"tt">>}, <<"BYE">>, 2}]),
+    %% the same Route on another Call-ID, and on no dialog at all (no To
+    %% tag): challenged
+    send(T, text(T, <<"INFO">>, PbxURI, {Tack, <<"tt">>}, {Pbx, <<"pt">>}, <<"call-other">>, 1, [Route])),
+    ?assertMatch(#sip{type = response, status = 407}, recv_final(T)),
+    send(T, text(T, <<"INFO">>, PbxURI, {Tack, <<"tt">>}, {Pbx, <<>>}, CallID, 4, [Route])),
+    ?assertMatch(#sip{type = response, status = 407}, recv_final(T)),
+    %% a Route of another host's, one of ours not signed, none
+    send(T, text(T, <<"INFO">>, PbxURI, {Tack, <<"tt">>}, {Pbx, <<"pt">>}, CallID, 5,
+		 [<<"Route: <sip:", (RR#uri.user)/binary, "@elsewhere.example;lr>">>])),
+    ?assertMatch(#sip{type = response, status = 407}, recv_final(T)),
+    send(T, text(T, <<"INFO">>, PbxURI, {Tack, <<"tt">>}, {Pbx, <<"pt">>}, CallID, 6,
+		 [<<"Route: <sip:garbage@example.com;lr>">>])),
+    ?assertMatch(#sip{type = response, status = 407}, recv_final(T)),
+    send(T, text(T, <<"INFO">>, PbxURI, {Tack, <<"tt">>}, {Pbx, <<"pt">>}, CallID, 7, [])),
+    ?assertMatch(#sip{type = response, status = 407}, recv_final(T)),
+    %% an ACK outside the dialog (no To tag): the proxy's own check of the
+    %% signature lets it through, statelessly, as before; unsigned or not
+    %% our Route, dropped
+    send(T, text(T, <<"ACK">>, PbxURI, {Tack, <<"tt">>}, {Pbx, <<>>}, CallID, 1, [Route])),
+    #sip{type = request, method = <<"ACK">>} = recv(P),
+    Ack = fun(R) -> mod_sip:request(req(<<"ACK">>, PbxURI, Tack, Pbx, [R]), sock()) end,
+    ?assertEqual(error, Ack(<<"Route: <sip:garbage@example.com;lr>">>)),
+    ?assertEqual(error, Ack(<<"Route: <sip:x@elsewhere.example;lr>">>)),
+    gen_tcp:close(T), gen_tcp:close(P).
+
+%% pbx registered twice, one connection since gone: the INVITE reaches
+%% the live one; carl's only binding gone: the INVITE fails.
+fork() ->
+    T = connect(), P = connect(), P2 = connect(), C = connect(),
+    register_on(T, <<"tackysip">>, ?HOST, <<"sip-secret">>),
+    register_on(P, <<"pbx">>, ?HOST, <<"pbx-secret">>),
+    register_on(P2, <<"pbx">>, ?HOST, <<"pbx-secret">>),
+    %% and a third binding of pbx's over UDP
+    {ok, U} = gen_udp:open(0, [binary, {active, false}, {ip, {127,0,0,1}}]),
+    {ok, UPort} = inet:port(U),
+    ULocal = <<"127.0.0.1:", (integer_to_binary(UPort))/binary>>,
+    UReg = binary:replace(
+	     binary:replace(text(T, <<"REGISTER">>, <<"sip:example.com">>, {<<"pbx@example.com">>, <<"u">>},
+				 {<<"pbx@example.com">>, <<>>}, <<"reg-udp">>, 1,
+				 [<<"Contact: <sip:pbx@", ULocal/binary, ";transport=udp">>,
+				  auth(<<"Authorization">>, <<"pbx">>, <<"pbx-secret">>, <<"REGISTER">>,
+				       <<"sip:example.com">>, [])]),
+	       <<"SIP/2.0/TCP ", (local(T))/binary>>, <<"SIP/2.0/UDP ", ULocal/binary>>),
+	     <<"pbx@", (local(T))/binary>>, <<"pbx@", ULocal/binary>>),
+    ok = gen_udp:send(U, {127,0,0,1}, ?PORT, UReg),
+    ?assertMatch(#sip{type = response, status = 200}, udp_recv(U)),
+    register_on(C, <<"carl">>, ?PLAIN, <<"carl-password">>),
+    close(P2),
+    close(C),
+    ?assert(length(mod_sip_registrar:find_sockets(<<"pbx">>, ?HOST)) >= 2),
+    Tack = <<"tackysip@example.com">>,
+    Invite = fun(To, CallID) ->
+		     URI = <<"sip:", To/binary>>,
+		     send(T, text(T, <<"INVITE">>, URI, {Tack, <<"tf">>}, {To, <<>>}, CallID, 1,
+				  [<<"Contact: <sip:tackysip@", (local(T))/binary, ";transport=tcp>">>,
+				   auth(<<"Proxy-Authorization">>, <<"tackysip">>, <<"sip-secret">>, <<"INVITE">>, URI, [])]))
+	     end,
+    Invite(<<"pbx@example.com">>, <<"call-fork">>),
+    #sip{type = request, method = <<"INVITE">>} = Req = recv_final(P),
+    #sip{type = request, method = <<"INVITE">>} = UReq = udp_recv(U),
+    answer(P, Req, 486, <<"pf">>),
+    ok = gen_udp:send(U, {127,0,0,1}, ?PORT,
+		      esip:encode(esip:make_response(UReq, #sip{type = response, status = 603}, <<"uf">>))),
+    ?assertMatch(#sip{type = response, status = 603}, recv_final(T)),
+    #sip{type = request, method = <<"ACK">>} = recv(P),
+    gen_udp:close(U),
+    Invite(<<"carl@plain.example">>, <<"call-dead">>),
+    #sip{type = response, status = Status} = recv_final(T),
+    ?assert(Status >= 500),
+    gen_tcp:close(T), gen_tcp:close(P).
+
+%% S closed, and its connection's process on the server gone.
+close(S) ->
+    Port = port(S),
+    gen_tcp:close(S),
+    wait_gone(Port, 50).
+
+wait_gone(Port, 0) ->
+    error({still_there, Port});
+wait_gone(Port, N) ->
+    Alive = [Pid || #sip_socket{peer = {_, P}, pid = Pid} <- all_sockets(), P == Port, is_process_alive(Pid)],
+    case Alive of
+	[] -> ok;
+	_ -> timer:sleep(100), wait_gone(Port, N - 1)
+    end.
+
+all_sockets() ->
+    [Sock || {Sock, _} <- mod_sip_registrar:find_sockets(<<"pbx">>, ?HOST)
+		 ++ mod_sip_registrar:find_sockets(<<"carl">>, ?PLAIN)].
+
+udp_recv(U) ->
+    {ok, {_, _, Data}} = gen_udp:recv(U, 0, 5000),
+    {ok, Msg} = esip:decode(Data),
+    case Msg of
+	#sip{type = response, status = 100} -> udp_recv(U);
+	_ -> Msg
     end.

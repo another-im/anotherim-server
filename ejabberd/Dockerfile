@@ -20,11 +20,14 @@
 #                         own account: sessions (live, hibernated), FAST
 #                         tokens and push registrations listed and revoked
 #                         (ejabberd/modules/mod_client_access)
-#   mod_sip               the release's own mod_sip (and mod_sip_opt) with
-#                         per-account SIP credentials independent of the
-#                         SCRAM'ed XMPP passwords and an access rule
-#                         (ejabberd/modules/mod_sip); its beams replace the
-#                         release's
+#   mod_sip               the release's own mod_sip, mod_sip_opt and
+#                         mod_sip_proxy with per-account SIP credentials
+#                         independent of the SCRAM'ed XMPP passwords, an
+#                         access rule, self-checking nonces and in-dialog
+#                         requests on the proxy's signed Route, and a fork
+#                         that survives a dead branch
+#                         (ejabberd/modules/mod_sip); their beams replace
+#                         the release's
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -119,6 +122,7 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam; \
     grep -q sip_credentials /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip.beam; \
     grep -q sip_credentials /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip_opt.beam; \
+    grep -q is_signed_dialog_request /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_sip_proxy.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

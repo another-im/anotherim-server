@@ -30,6 +30,8 @@ anotherim-server/
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
       mod_schedule/        a message held and sent later as the user (urn:tacky:schedule:0)
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
+      mod_sip/             the release's mod_sip with SIP credentials of its own, an access rule,
+                           checked nonces, in-dialog requests on the signed Route, robust forks
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -48,6 +50,7 @@ anotherim-server/
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
+| **SIP** | Off unless configured: ejabberd's SIP registrar and proxy (`mod_sip`, patched in `ejabberd/modules/mod_sip`) for tackysip and the PBX, which register as two accounts of the domain and reach each other through the proxy. Their SIP passwords are their own (`sip_credentials`, an HA1 each), since the XMPP ones are stored SCRAM'ed, and an access rule keeps every other account out. The listener and module block are in `ejabberd.yml`, commented out. Details: `ejabberd/modules/mod_sip/README.md`. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 15 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
@@ -486,6 +489,15 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     (answered first) with their tokens and registrations, strays revoked,
     the refusals, the owner only, what is remembered and for how long, a
     host remembering nothing, the caps node.
+  - `mod_sip_tests` on three hosts (SCRAM'ed with SIP credentials and an
+    access rule, plaintext with the defaults, one without mod_sip): HA1 and
+    plaintext credentials over every digest variant, the XMPP password's
+    fallback, access on REGISTER and requests, nonces (another realm's,
+    forged, stale, in the future), each action answered; and over a real
+    TCP and UDP listener a call set up through the proxy with the in-dialog
+    requests of both sides on its signed Route, and a fork with a dead
+    branch. `mod_sip_proxy` is held to 84 % of its lines (its changes
+    covered whole; README of the module).
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password

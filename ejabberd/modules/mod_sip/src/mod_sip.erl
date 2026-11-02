@@ -1,4 +1,4 @@
-%%% anotherim-server: this is ejabberd 26.09's src/mod_sip.erl with two
+%%% anotherim-server: this is ejabberd 26.09's src/mod_sip.erl with these
 %%% changes, which upstream.patch (beside src/) offers to ProcessOne:
 %%%
 %%%   sip_credentials  a SIP digest credential per account, independent of
@@ -11,11 +11,24 @@
 %%%   access           an access rule (default all) an account must match to
 %%%                    REGISTER or to send an authenticated request as a
 %%%                    local sender; a refused one is answered 403.
+%%%   in-dialog        a local sender's request within a dialog set up
+%%%                    through this proxy, carrying the Record-Route it
+%%%                    signed (mod_sip_proxy:is_signed_dialog_request/2),
+%%%                    is let through without a Proxy-Authorization, as the
+%%%                    ACK always was: a BYE, re-INVITE, UPDATE or INFO
+%%%                    continues the dialog without a new challenge.
+%%%   nonces           the digest nonce is no longer random and forgotten
+%%%                    but "<unix time>.<HMAC-SHA256 of it and the realm
+%%%                    under the cluster's shared key>": one this server did
+%%%                    not mint is refused, one older than NONCE_LIFETIME is
+%%%                    challenged again with stale=true, so a captured
+%%%                    Authorization stops working after five minutes.
 %%%
-%%% Everything else is the release's own. The beam replaces the release's
-%%% mod_sip.beam (the image copies it over; module-deb.sh's package diverts
-%%% the release's file), so it must be rebuilt from the mod_sip.erl of any
-%%% other ejabberd release before it goes beside one.
+%%% Everything else is the release's own. The beams (this, mod_sip_opt and
+%%% mod_sip_proxy) replace the release's (the image copies them over;
+%%% module-deb.sh's package diverts the release's files), so they must be
+%%% rebuilt from the sources of any other ejabberd release before they go
+%%% beside one.
 %%%-------------------------------------------------------------------
 %%%-------------------------------------------------------------------
 %%% File    : mod_sip.erl
@@ -71,7 +84,7 @@ mod_doc() ->
 
 %% Exported for testing (GHSA-8j9p-hpfg-5cg3 security fixes)
 -ifdef(TEST).
--export([action/2, action_route/4, check_auth/3]).
+-export([action/2, action_route/4, check_auth/3, make_nonce/2]).
 -endif.
 
 -export([data_in/2, data_out/2, message_in/2,
@@ -81,6 +94,9 @@ mod_doc() ->
 
 -include_lib("esip/include/esip.hrl").
 -include_lib("xmpp/include/jid.hrl").
+
+%% How long a digest nonce is good for, in seconds.
+-define(NONCE_LIFETIME, 300).
 
 %%%===================================================================
 %%% API
@@ -152,6 +168,8 @@ request(#sip{method = <<"ACK">>} = Req, SIPSock) ->
 	    mod_sip_proxy:route(Req, LServer, [{authenticated, true}]);
 	{proxy_auth, LServer} ->
 	    mod_sip_proxy:route(Req, LServer, [{authenticated, false}]);
+	{proxy_auth, LServer, stale} ->
+	    mod_sip_proxy:route(Req, LServer, [{authenticated, false}]);
 	_ ->
 	    ok
     end;
@@ -189,14 +207,28 @@ request(Req, SIPSock, TrID, Action) ->
               #sip{status = 407,
                    type = response,
                    hdrs = [{'proxy-authenticate',
-                            make_auth_hdr(LServer)}]});
+                            make_auth_hdr(LServer, false)}]});
+        {proxy_auth, LServer, stale} ->
+            make_response(
+              Req,
+              #sip{status = 407,
+                   type = response,
+                   hdrs = [{'proxy-authenticate',
+                            make_auth_hdr(LServer, true)}]});
         {auth, LServer} ->
             make_response(
               Req,
               #sip{status = 401,
                    type = response,
                    hdrs = [{'www-authenticate',
-                            make_auth_hdr(LServer)}]});
+                            make_auth_hdr(LServer, false)}]});
+        {auth, LServer, stale} ->
+            make_response(
+              Req,
+              #sip{status = 401,
+                   type = response,
+                   hdrs = [{'www-authenticate',
+                            make_auth_hdr(LServer, true)}]});
         deny ->
             make_response(Req, #sip{status = 403,
                                     type = response});
@@ -247,7 +279,9 @@ action(#sip{method = <<"REGISTER">>, type = request, hdrs = Hdrs,
 					false -> deny
 				    end;
 				false ->
-				    {auth, jid:nameprep(ToURI#uri.host)}
+				    {auth, jid:nameprep(ToURI#uri.host)};
+				stale ->
+				    {auth, jid:nameprep(ToURI#uri.host), stale}
 			    end;
 			false ->
 			    deny
@@ -282,20 +316,19 @@ action(#sip{method = Method, hdrs = Hdrs, type = request} = Req, SIPSock) ->
 action_route(FromURI, ToURI, Req, SIPSock) ->
     case at_my_host(FromURI) of
         true ->
-            %% Local sender: require proxy-authorization
+            %% Local sender: require proxy-authorization, or, within a
+            %% dialog set up through this proxy, its signed Route
+            LServer = jid:nameprep(FromURI#uri.host),
             case check_auth(Req, 'proxy-authorization', SIPSock) of
                 true ->
-                    case {is_allowed(FromURI), at_my_host(ToURI)} of
-                        {false, _} ->
-                            deny;
-                        {true, true} ->
-                            find(ToURI);
-                        {true, false} ->
-                            LServer = jid:nameprep(FromURI#uri.host),
-                            {relay, LServer}
-                    end;
-                false ->
-                    {proxy_auth, FromURI#uri.host}
+                    route_local(FromURI, ToURI, LServer);
+                Res ->
+                    case mod_sip_proxy:is_signed_dialog_request(Req, LServer) of
+                        true ->
+                            route_local(FromURI, ToURI, LServer);
+                        false ->
+                            challenge(proxy_auth, FromURI#uri.host, Res)
+                    end
             end;
         false ->
             case at_my_host(ToURI) of
@@ -305,14 +338,30 @@ action_route(FromURI, ToURI, Req, SIPSock) ->
                     case check_auth(Req, 'proxy-authorization', SIPSock) of
                         true ->
                             find(ToURI);
-                        false ->
-                            {proxy_auth, ToURI#uri.host}
+                        Res ->
+                            challenge(proxy_auth, ToURI#uri.host, Res)
                     end;
                 false ->
                     deny
             end
     end.
 
+route_local(FromURI, ToURI, LServer) ->
+    case {is_allowed(FromURI), at_my_host(ToURI)} of
+	{false, _} ->
+	    deny;
+	{true, true} ->
+	    find(ToURI);
+	{true, false} ->
+	    {relay, LServer}
+    end.
+
+challenge(Type, Host, false) ->
+    {Type, Host};
+challenge(Type, Host, stale) ->
+    {Type, Host, stale}.
+
+%% true, false, or stale: the digest right but its nonce too old.
 check_auth(#sip{method = <<"CANCEL">>}, _, _SIPSock) ->
     true;
 check_auth(#sip{method = Method, hdrs = Hdrs, body = Body}, AuthHdr, _SIPSock) ->
@@ -332,15 +381,17 @@ check_auth(#sip{method = Method, hdrs = Hdrs, body = Body}, AuthHdr, _SIPSock) -
                    (LUser == esip:unquote(Username))
                        and (LServer == esip:unquote(Realm))
            end, esip:get_hdrs(AuthHdr, Hdrs)) of
-        [Auth|_] ->
-	    case sip_credential(LUser, LServer) of
-		{password, Password} ->
-		    esip:check_auth(Auth, Method, Body, Password);
-		{ha1, HA1} ->
-		    check_auth_ha1(Auth, Method, Body, HA1);
-		none ->
-		    check_auth_xmpp(Auth, Method, Body, LUser, LServer)
-	    end;
+        [{_, Params} = Auth|_] ->
+	    Digest = case sip_credential(LUser, LServer) of
+			 {password, Password} ->
+			     esip:check_auth(Auth, Method, Body, Password);
+			 {ha1, HA1} ->
+			     check_auth_ha1(Auth, Method, Body, HA1);
+			 none ->
+			     check_auth_xmpp(Auth, Method, Body, LUser, LServer)
+		     end,
+	    Digest andalso
+		check_nonce(esip:unquote(esip:get_param(<<"nonce">>, Params)), LServer);
         [] ->
             false
     end.
@@ -429,10 +480,38 @@ process(Req, _) ->
     make_response(Req, #sip{type = response, status = 405,
 			    hdrs = [{'allow', allow()}]}).
 
-make_auth_hdr(LServer) ->
+make_auth_hdr(LServer, Stale) ->
     {<<"Digest">>, [{<<"realm">>, esip:quote(LServer)},
                     {<<"qop">>, esip:quote(<<"auth">>)},
-                    {<<"nonce">>, esip:quote(esip:make_hexstr(20))}]}.
+                    {<<"nonce">>, esip:quote(make_nonce(LServer, erlang:system_time(second)))}
+		    | [{<<"stale">>, <<"true">>} || Stale]]}.
+
+%% A nonce that proves itself: when it was minted, and for which realm, by
+%% this server (any node of its cluster).
+make_nonce(LServer, Time) ->
+    TS = integer_to_binary(Time),
+    <<TS/binary, $., (nonce_mac(LServer, TS))/binary>>.
+
+nonce_mac(LServer, TS) ->
+    esip:hex_encode(crypto:mac(hmac, sha256, ejabberd_config:get_shared_key(),
+			       [<<"mod_sip nonce:">>, LServer, $:, TS])).
+
+%% true for a nonce minted here for LServer within NONCE_LIFETIME, stale
+%% for an older one, false for any other.
+check_nonce(Nonce, LServer) ->
+    try
+	[TS, MAC] = binary:split(Nonce, <<".">>),
+	Expected = nonce_mac(LServer, TS),
+	true = byte_size(MAC) == byte_size(Expected) andalso
+	    crypto:hash_equals(MAC, Expected),
+	Age = erlang:system_time(second) - binary_to_integer(TS),
+	if Age < 0 -> false;
+	   Age > ?NONCE_LIFETIME -> stale;
+	   true -> true
+	end
+    catch _:_ ->
+	    false
+    end.
 
 make_response(Req, Resp) ->
     esip:make_response(Req, Resp, esip:make_tag()).

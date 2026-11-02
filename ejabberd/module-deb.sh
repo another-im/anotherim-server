@@ -2,7 +2,7 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Four packages, one per concern:
+# image. Five packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
@@ -16,6 +16,11 @@
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
+#   ejabberd-mod-sip            the release's mod_sip, mod_sip_opt and
+#                               mod_sip_proxy with per-account SIP credentials
+#                               (independent of the SCRAM'ed XMPP passwords),
+#                               an access rule, self-checking nonces, in-dialog
+#                               requests on the signed Route, robust forks
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -24,7 +29,11 @@
 # which is on the code path without any configuration; each package depends
 # on exactly ejabberd 26.09-1, since a beam is compiled against one release
 # and its Erlang, and a newer ejabberd must not be installed under it
-# unnoticed. Each package's version is stamped from its own module's last
+# unnoticed. ejabberd-mod-sip's beams replace the release's own, which the
+# ejabberd package owns: its preinst diverts those three files with
+# dpkg-divert (to <module>.beam.distrib, a name the code server never
+# loads) and its postrm, on removal, puts them back.
+# Each package's version is stamped from its own module's last
 # commit, so a change to one does not renumber the other. The configuration
 # each needs is in its /usr/share/doc/<package>/README.
 #
@@ -48,13 +57,16 @@ apush_version=$(version ejabberd/modules/mod_apush)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
+sip_version=$(version ejabberd/modules/mod_sip)
 
 "$engine" build --target build -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
-    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" \
+    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e SIP_VERSION="$sip_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
-# pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out
+# pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out,
+# with /tmp/PACKAGE.preinst and /tmp/PACKAGE.postrm as its maintainer
+# scripts when they exist
 pack() {
     name=$1; ver=$2; summary=$3; readme=$4; shift 4
     pkg=/tmp/pkg-$name
@@ -62,6 +74,9 @@ pack() {
     mkdir -p "$pkg/DEBIAN" "$pkg$RELEASE_DIR" "$pkg/usr/share/doc/$name"
     for beam in "$@"; do install -m 0644 "/build/out/$beam.beam" "$pkg$RELEASE_DIR/$beam.beam"; done
     install -m 0644 "$readme" "$pkg/usr/share/doc/$name/README"
+    for script in preinst postrm; do
+        if [ -f "/tmp/$name.$script" ]; then install -m 0755 "/tmp/$name.$script" "$pkg/DEBIAN/$script"; fi
+    done
     size=$(du -sk "$pkg" | cut -f1)
     cat > "$pkg/DEBIAN/control" <<EOF
 Package: $name
@@ -230,6 +245,92 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
+cat > /tmp/README.sip <<EOF
+mod_sip $SIP_VERSION -- ejabberd 26.09'"'"'s SIP registrar and proxy with SIP credentials of their own (ProcessOne .deb)
+
+The release'"'"'s mod_sip (with mod_sip_opt and mod_sip_proxy) with two
+options more:
+
+  sip_credentials  an account'"'"'s SIP digest credential, independent of its
+                   XMPP password: "user@host" mapped to the SIP password in
+                   plaintext or "HA1:" and the 32 hex digits of
+                   MD5("user:realm:password"); the realm is the host. An
+                   account not listed is authenticated against its XMPP
+                   password as before, which needs that password stored in
+                   plaintext: under auth_password_format: scram it cannot
+                   use SIP at all.
+  access           the access rule (default all) an account must match to
+                   REGISTER or to send an authenticated request as a local
+                   sender through the proxy; a refused one is answered 403.
+
+and three changes without options: the digest nonce is checked (minted by
+this server, the realm'"'"'s, at most five minutes old: an older one is
+challenged again with stale=true), a request within a dialog set up through
+the proxy that carries the Record-Route it signed (a BYE, re-INVITE, UPDATE
+or INFO) needs no new Proxy-Authorization, as the ACK never did, and a fork
+skips a branch whose connection is gone instead of failing whole.
+
+This package replaces the release'"'"'s mod_sip.beam, mod_sip_opt.beam and
+mod_sip_proxy.beam: it diverts them (dpkg-divert --list shows it) to *.beam.distrib, which
+ejabberd never loads, and removing the package puts them back.
+
+In /opt/ejabberd/conf/ejabberd.yml, a listener (TLS with the host'"'"'s
+certificate):
+
+  listen:
+    -
+      port: 5061
+      ip: "::"
+      module: ejabberd_sip
+      tls: true
+
+an access rule:
+
+  acl:
+    sip_users:
+      user:
+        - tackysip
+        - pbx
+  access_rules:
+    sip_users:
+      allow: sip_users
+
+and, under modules (an HA1: printf %s "tackysip:example.com:PASSWORD" | md5sum):
+
+  mod_sip:
+    access: sip_users
+    sip_credentials:
+      "tackysip@example.com": "HA1:..."
+      "pbx@example.com": "HA1:..."
+
+then: systemctl restart ejabberd   (the module'"'"'s code is replaced; a change
+of the options alone takes ejabberdctl reload_config)
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+
+# the release'"'"'s own beams, owned by the ejabberd package, out of the way
+# on install and back on removal
+cat > /tmp/ejabberd-mod-sip.preinst <<EOF
+#!/bin/sh
+set -e
+if [ "\$1" = install ] || [ "\$1" = upgrade ]; then
+    for beam in mod_sip mod_sip_opt mod_sip_proxy; do
+        dpkg-divert --package ejabberd-mod-sip --add --rename --divert $RELEASE_DIR/\$beam.beam.distrib $RELEASE_DIR/\$beam.beam
+    done
+fi
+EOF
+cat > /tmp/ejabberd-mod-sip.postrm <<EOF
+#!/bin/sh
+set -e
+if [ "\$1" = remove ] || [ "\$1" = abort-install ] || [ "\$1" = disappear ]; then
+    for beam in mod_sip mod_sip_opt mod_sip_proxy; do
+        dpkg-divert --package ejabberd-mod-sip --remove --rename --divert $RELEASE_DIR/\$beam.beam.distrib $RELEASE_DIR/\$beam.beam
+    done
+fi
+EOF
+
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with
@@ -247,4 +348,10 @@ pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
  sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
+pack ejabberd-mod-sip "$SIP_VERSION" "Description: ejabberd'"'"'s SIP registrar and proxy with SIP credentials of their own (mod_sip)
+ The release'"'"'s mod_sip with per-account SIP digest credentials independent of
+ the XMPP passwords (which ejabberd stores SCRAM'"'"'ed) and an access rule on who
+ may use SIP, checked nonces, in-dialog requests on the signed Route, robust
+ forks; replaces (diverts) the release'"'"'s mod_sip, mod_sip_opt, mod_sip_proxy.
+ Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.sip mod_sip mod_sip_opt mod_sip_proxy
 '

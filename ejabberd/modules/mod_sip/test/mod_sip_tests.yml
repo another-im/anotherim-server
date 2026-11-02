@@ -14,7 +14,7 @@ loglevel: warning
 default_db: mnesia
 auth_method: mnesia
 auth_password_format: scram
-listen: []
+
 acl:
   sip_users:
     user:
@@ -40,3 +40,13 @@ host_config:
       mod_sip: {}
   nosip.example:
     auth_password_format: plain
+listen:
+  -
+    port: 15060
+    ip: "127.0.0.1"
+    module: ejabberd_sip
+  -
+    port: 15060
+    ip: "127.0.0.1"
+    transport: udp
+    module: ejabberd_sip
