@@ -16,7 +16,7 @@
 #   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
 #                         bump its tag here when that file changes)
 #   SYNAPSE_IMAGE         the Synapse under test
-#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`)
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`, `fedauth`)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
 #   TACKY_SRC             the libtacky checkout, built, whose device the device block
@@ -64,6 +64,9 @@
 # and tests/matrix/device.sh (MATRIX_ONLY=device: dora's real libtacky device,
 # tests/matrix/device.tcl, against nio's end-to-end encryption, the
 # scenarios of matrix-e2ee-design.md §7.3 and more)
+# and tests/matrix/fedauth.sh (MATRIX_ONLY=fedauth, last: a hostile server
+# stood in by fed.py: origins with no key, invites to refuse, a forged PDU
+# content, a one-time-key claim flood)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -170,6 +173,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/rooms.sh"
 . "$here/matrix/content.sh"
 . "$here/matrix/device.sh"
+. "$here/matrix/fedauth.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1

@@ -121,6 +121,8 @@ req(Server, Method, Path, Q, Body) ->
 
 call(Server, Method, Path, Q, Body) ->
     case mod_matrix_gw:process(Path, req(Server, Method, Path, Q, Body)) of
+        %% a status ejabberd_http has no phrase of its own for brings one
+        {Code, <<_, _/binary>>, _, <<"{", _/binary>> = B} -> {Code, misc:json_decode(B)};
         {Code, _, <<"{", _/binary>> = B} -> {Code, misc:json_decode(B)};
         {Code, _, B} -> {Code, B}
     end.

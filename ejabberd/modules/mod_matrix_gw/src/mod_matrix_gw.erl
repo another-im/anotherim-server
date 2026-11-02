@@ -171,7 +171,7 @@ process([<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"claim">>],
         {ok, #{<<"one_time_keys">> := _} = JSON, Origin} ->
             %% the fork (AUDIT-A A6): within the origin's claims a minute
             {Code, Res} = mod_matrix_gw_e2e:keys_claim(ejabberd_config:get_myname(), Origin, JSON),
-            mod_matrix_gw_http:json(Code, Res);
+            http_json(Code, Res);
         {ok, _JSON, _Origin} ->
             mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"one_time_keys missing">>);
         {result, HTTPResult} ->
@@ -198,7 +198,7 @@ process([<<"federation">>, <<"v2">>, <<"invite">>, RoomID, EventID],
                 {_, {error, Code, ErrCode, Text}} ->
                     ?INFO_MSG("Matrix gateway: an invite from ~s for ~p refused: ~s",
                               [Origin, UserID, Text]),
-                    mod_matrix_gw_http:error(Code, ErrCode, Text);
+                    http_json(Code, #{<<"errcode">> => ErrCode, <<"error">> => Text});
                 {#room_version{} = RoomVersion, ok} ->
                     PrunedEvent = prune_event(Event, RoomVersion),
                     %?DEBUG("invite ~p~n", [{RoomID, EventID, Event, RoomVer, catch mod_matrix_gw_s2s:check_signature(Host, PrunedEvent, RoomVersion), get_pruned_event_id(PrunedEvent)}]),
@@ -638,6 +638,14 @@ direct_invite_check(Host, LUser, Sender, RoomID) ->
                 _ -> {error, 403, <<"M_FORBIDDEN">>, <<"the room is known here">>}
             end
     end.
+
+%% The fork: an answer of JSON; ejabberd_http has no reason phrase of its
+%% own for 429 (M_LIMIT_EXCEEDED) and would close the connection unanswered.
+http_json(429, JSON) ->
+    {429, <<"Too Many Requests">>, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}],
+     misc:json_encode(JSON)};
+http_json(Code, JSON) ->
+    mod_matrix_gw_http:json(Code, JSON).
 
 %% The fork: the local part of a user of this server's Matrix domain who
 %% exists here, or error.
