@@ -37,7 +37,7 @@
 
 -behaviour(gen_server).
 
--export([create_db/0, start_link/1, procname/1, queue/4, route_iq/1,
+-export([create_db/0, start_link/1, procname/1, queue/4, drop/3, route_iq/1,
          inbound_edu/2, inbound_edu/3, set_presence_hook/4,
          unset_presence_hook/4, item_el/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2,
@@ -93,19 +93,63 @@ create_db() ->
 
 %% Item for User's device DeviceId (all: each device the user has), kept
 %% until the device answers it; delivered at once when the device is being
-%% served. User is the local part on the server Host.
+%% served. User is the local part on the server Host. A devices_changed or
+%% keys_count item is state, not a message: it takes the place of the
+%% device's earlier ones of its kind (AUDIT-A A12), merged into it.
 -spec queue(binary(), binary(), binary() | all, item()) -> ok.
 queue(Host, User, all, Item) ->
     lists:foreach(fun({Dev, _}) -> queue(Host, User, Dev, Item) end,
                   devices_of(Host, User));
 queue(Host, User, Dev, Item) ->
     US = {User, Host},
+    Payload = coalesce(US, Dev, normalize(Item)),
     Seq = mnesia:dirty_update_counter(matrix_todevice_seq, {US, Dev}, 1),
-    Payload = normalize(Item),
     mnesia:dirty_write(#matrix_todevice{key = {US, Dev, Seq}, kind = element(1, Payload),
                                         payload = Payload, ts = now_ms()}),
     bound(Host, US, Dev),
     gen_server:cast(procname(Host), {kick, US, Dev}).
+
+%% The device's queued items of Kind, deleted, merged into Item. One in
+%% flight is deleted too: the courier's answer for it then finds nothing to
+%% delete and sends the next, this one, so nothing is lost.
+coalesce(US, Dev, {devices_changed, Users}) ->
+    Old = take(US, Dev, devices_changed),
+    Merged = lists:foldl(
+               fun({devices_changed, Us}, Acc) ->
+                       lists:foldl(fun({M, S}, A) -> maps:update_with(M, fun(S0) -> newer(S0, S) end, S, A) end,
+                                   Acc, Us);
+                  (_, Acc) ->
+                       Acc
+               end, #{}, Old ++ [{devices_changed, Users}]),
+    {devices_changed, lists:sort(maps:to_list(Merged))};
+coalesce(US, Dev, {keys_count, Alg, Count, FallbackUsed}) ->
+    Old = take(US, Dev, keys_count),
+    {keys_count, Alg, Count,
+     FallbackUsed == true orelse lists:any(fun({keys_count, A, _, F}) -> A == Alg andalso F == true;
+                                              (_) -> false
+                                           end, Old)};
+coalesce(_US, _Dev, Item) ->
+    Item.
+
+%% max of two stream ids when both are numbers, else the later one
+newer(A, B) when is_integer(A), is_integer(B) -> max(A, B);
+newer(_, B) -> B.
+
+take(US, Dev, Kind) ->
+    Rows = mnesia:dirty_select(
+             matrix_todevice,
+             [{#matrix_todevice{key = {US, Dev, '_'}, kind = Kind, _ = '_'}, [], ['$_']}]),
+    [mnesia:dirty_delete(matrix_todevice, K) || #matrix_todevice{key = K} <- Rows],
+    [P || #matrix_todevice{payload = P} <- lists:keysort(#matrix_todevice.key, Rows)].
+
+%% Every item of User's device Dev deleted: a device replaced on its own
+%% resource (mod_matrix_gw_e2e's bind, AUDIT-A A15). Its seq counter stays,
+%% so that the id bound again never reuses a seq.
+-spec drop(binary(), binary(), binary()) -> ok.
+drop(Host, User, Dev) ->
+    US = {User, Host},
+    [mnesia:dirty_delete(matrix_todevice, {US, Dev, S}) || S <- items(US, Dev)],
+    ok.
 
 normalize({to_device, Type, Sender, MsgID, Content}) when is_map(Content) ->
     {to_device, Type, Sender, MsgID, misc:json_encode(Content)};
@@ -231,11 +275,14 @@ set_presence_hook(User, Server, Resource, _Presence) ->
     [gen_server:cast(procname(LServer), {start, US, D, Resource}) || D <- Own ++ Replaced],
     ok.
 
+%% Run by the session going (its process): the courier, told which one,
+%% leaves alone a device whose resource another session holds by now
+%% (AUDIT-A A10: a replaced session's late hook).
 -spec unset_presence_hook(binary(), binary(), binary(), binary()) -> any().
 unset_presence_hook(User, Server, Resource, _Status) ->
     LServer = jid:nameprep(Server),
     gen_server:cast(procname(LServer), {stop, {jid:nodeprep(User), LServer},
-                                        jid:resourceprep(Resource)}).
+                                        jid:resourceprep(Resource), self()}).
 
 %%--------------------------------------------------------------------
 %% The iqs to the gateway: <resume/> and <to-device/>
@@ -515,17 +562,21 @@ init([Host]) ->
     ets:new(mem(Host), [named_table, public, set]),
     erlang:send_after(?PURGE_EVERY, self(), purge),
     self() ! online,
-    {ok, #{host => Host, devs => #{}}}.
+    {ok, #{host => Host, devs => #{}, again => #{}}}.
 
 handle_call(state, _From, #{devs := Devs} = State) ->
     {reply, Devs, State};
 handle_call(_Request, _From, State) ->
     {reply, {error, badarg}, State}.
 
-handle_cast({start, US, Dev, Res}, #{devs := Devs} = State) ->
+handle_cast({start, US, Dev, Res}, #{devs := Devs, again := Again} = State) ->
     K = {US, Dev},
     case maps:get(K, Devs, stopped) of
-        {busy, _, Seq} -> {noreply, State#{devs := Devs#{K => {busy, Res, Seq}}}};
+        %% the fork (AUDIT-A A10): the device came (back) while an item is
+        %% in flight, maybe to a session that is gone: if that item fails,
+        %% it is sent again rather than the device stopped
+        {busy, _, Seq} -> {noreply, State#{devs := Devs#{K => {busy, Res, Seq}},
+                                           again := Again#{K => true}}};
         _ -> {noreply, next(K, Res, State)}
     end;
 handle_cast({kick, US, Dev}, #{devs := Devs} = State) ->
@@ -534,27 +585,39 @@ handle_cast({kick, US, Dev}, #{devs := Devs} = State) ->
         {idle, Res} -> {noreply, next(K, Res, State)};
         _ -> {noreply, State}
     end;
-handle_cast({stop, US, LRes}, #{devs := Devs} = State) ->
-    {noreply, State#{devs := maps:filter(
-                                fun({U, _}, S) when U == US -> jid:resourceprep(element(2, S)) /= LRes;
-                                   (_, _) -> true
-                                end, Devs)}};
+handle_cast({stop, {U, S} = US, LRes, Pid}, State) ->
+    case ejabberd_sm:get_session_pid(U, S, LRes) of
+        Other when is_pid(Other), Other /= Pid ->
+            %% another session holds the resource now: its device stays
+            {noreply, State};
+        _ ->
+            handle_cast({stop, US, LRes}, State)
+    end;
+handle_cast({stop, US, LRes}, #{devs := Devs, again := Again} = State) ->
+    Devs2 = maps:filter(fun({U, _}, St) when U == US -> jid:resourceprep(element(2, St)) /= LRes;
+                           (_, _) -> true
+                        end, Devs),
+    {noreply, State#{devs := Devs2, again := maps:with(maps:keys(Devs2), Again)}};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
-handle_info({iq_reply, Reply, {{US, Dev} = K, Seq}}, #{devs := Devs} = State) ->
+handle_info({iq_reply, Reply, {{US, Dev} = K, Seq}}, #{devs := Devs, again := Again} = State) ->
     Current = maps:get(K, Devs, stopped),
     case Reply of
         #iq{type = result} ->
             mnesia:dirty_delete(matrix_todevice, {US, Dev, Seq}),
             case Current of
-                {busy, Res, Seq} -> {noreply, next(K, Res, State)};
+                {busy, Res, Seq} -> {noreply, next(K, Res, State#{again := maps:remove(K, Again)})};
                 _ -> {noreply, State}
             end;
         _ ->
             log_failure(US, Dev, Seq, Reply),
             case Current of
-                {busy, _, Seq} -> {noreply, State#{devs := maps:remove(K, Devs)}};
+                {busy, Res, Seq} when is_map_key(K, Again) ->
+                    %% the device came back meanwhile: the item again, to it
+                    {noreply, next(K, Res, State#{again := maps:remove(K, Again)})};
+                {busy, _, Seq} ->
+                    {noreply, State#{devs := maps:remove(K, Devs)}};
                 _ -> {noreply, State}
             end
     end;

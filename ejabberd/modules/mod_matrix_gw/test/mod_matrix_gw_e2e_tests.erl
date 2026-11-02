@@ -112,7 +112,7 @@ ejabberd_test_() ->
      fun() ->
              Holder = holder(),
              Dir = test_runner:start_ejabberd(?MODULE),
-             [ok = reg(U) || U <- [<<"kim">>, <<"lee">>, <<"mia">>, <<"ned">>]],
+             [ok = reg(U) || U <- [<<"kim">>, <<"lee">>, <<"mia">>, <<"ned">>, <<"oli">>]],
              ?E2E:set_sink(fun(X) -> ets:insert(?SINK, {erlang:unique_integer([monotonic]), X}) end),
              {Dir, Holder}
      end,
@@ -132,6 +132,8 @@ ejabberd_test_() ->
                                {"<keys-claim/> of our own devices; fallback; missing", fun claim_local/0},
                                {"a claim is atomic: two claims, one key", fun claim_atomic/0},
                                {"replaces and <not-mine/>: the old device told and deleted", fun replaces/0},
+                               {"A15: a device replaced on its own resource: queue and row gone", fun a15_same_resource/0},
+                               {"A6: claims from one server within its minute's budget", fun a6_claim_rate/0},
                                {"the federation's endpoints", fun federation/0},
                                {"remote keys: fetched, cached, stale, failed, bounded", fun remote/0},
                                {"remote claims, a request per server", fun remote_claim/0},
@@ -383,6 +385,11 @@ query_local() ->
     ?assertEqual([<<"KIMPHONE">>], maps:keys(DKs)),
     ?assertEqual(#{<<"device_display_name">> => <<"phone">>}, maps:get(<<"unsigned">>, DK)),
     ?assertMatch({ok, _}, ?E2E:check_device_keys(DK, ?KIM, <<"KIMPHONE">>)),
+    %% A9: another user asking gets no device names
+    #{?KIM := {_, #{<<"device_keys">> := #{<<"KIMPHONE">> := DKOther}}}} =
+        users(query(<<"mia@example.com/q">>, [?KIM])),
+    ?assertNot(maps:is_key(<<"unsigned">>, DKOther)),
+    ?assertEqual(maps:without([<<"unsigned">>], DK), DKOther),
     %% more than 50 users
     ?assertEqual({'resource-constraint', []},
                  query(Laptop, [<<"@u", (integer_to_binary(I))/binary, ":example.com">> || I <- lists:seq(1, 51)])),
@@ -425,6 +432,18 @@ claim_local() ->
     ?assertMatch({ok, <<"signed_curve25519:fb2">>, _}, ?E2E:claim_local(?HOST, <<"kim">>, <<"KIMPHONE">>)),
     ?assertEqual(none, ?E2E:claim_local(?HOST, <<"kim">>, <<"KIMLAPTOP">>)),
     ?assertEqual({'not-allowed', []}, claim(<<"nobody@example.com/x">>, [])),
+    %% A16: at most 100 keys an iq, and our devices' keys within the
+    %% user's budget a minute (remote ones are their servers' to count)
+    ?assertEqual({'resource-constraint', []},
+                 claim(Laptop, [{?KIM, <<"D", (integer_to_binary(I))/binary>>, S} || I <- lists:seq(1, 101)])),
+    ets:delete(matrix_gw_rate, {claims_local, <<"kim">>, ?HOST}),
+    persistent_term:put({mod_matrix_gw_s2s, limit, local_claims}, 2),
+    try
+        ?assertEqual({'resource-constraint', []},
+                     claim(Laptop, [{?KIM, D, S} || D <- [<<"X1">>, <<"X2">>, <<"X3">>]]))
+    after
+        persistent_term:erase({mod_matrix_gw_s2s, limit, local_claims})
+    end,
     sunk().
 
 claim_atomic() ->
@@ -516,7 +535,9 @@ federation() ->
     [#{<<"keys">> := DK}] = maps:get(<<"devices">>, Devs),
     %% no device name over federation
     ?assertNot(maps:is_key(<<"unsigned">>, DK)),
-    ?assertMatch({404, #{<<"errcode">> := <<"M_NOT_FOUND">>}}, ?E2E:user_devices(?HOST, <<"@nobody:example.com">>)),
+    %% A24: one of our domain who is not here looks like one with no devices
+    ?assertMatch({200, #{<<"devices">> := [], <<"stream_id">> := 0}},
+                 ?E2E:user_devices(?HOST, <<"@nobody:example.com">>)),
     ?assertMatch({404, _}, ?E2E:user_devices(?HOST, ?BOB)),
     ?assertMatch({200, #{<<"devices">> := [], <<"stream_id">> := 0}},
                  ?E2E:user_devices(?HOST, <<"@mia:example.com">>)),
@@ -546,7 +567,63 @@ federation() ->
     ?assertEqual([<<"@ned:example.com">>], maps:keys(maps:get(<<"one_time_keys">>, C))),
     ?assertEqual(1, maps:size(maps:get(<<"@ned:example.com">>, maps:get(<<"one_time_keys">>, C)))),
     ?assertMatch([{queue, <<"ned">>, <<"NEDONE">>, {keys_count, _, 0, true}}], sunk()),
-    ?assertMatch({400, _}, ?E2E:keys_claim(?HOST, #{})).
+    ?assertMatch({400, _}, ?E2E:keys_claim(?HOST, #{})),
+    %% A24: a user of ours who is not here is answered as one without keys
+    {200, #{<<"one_time_keys">> := C2}} =
+        ?E2E:keys_claim(?HOST, #{<<"one_time_keys">> => #{<<"@nobody:example.com">> => #{<<"X">> => <<"signed_curve25519">>},
+                                                           ?BOB => #{<<"B">> => <<"signed_curve25519">>}}}),
+    ?assertEqual(#{<<"@nobody:example.com">> => #{}}, C2),
+    ?assertMatch({400, _}, ?E2E:keys_claim(?HOST, <<"o.test">>, #{})).
+
+a15_same_resource() ->
+    Full = <<"lee@example.com/same">>,
+    Ed = keypair(),
+    LEE = <<"@lee:example.com">>,
+    ?assertMatch(#xmlel{}, bind(Full, <<"LEEA">>)),
+    ?assertEqual(1, count(upload(Full, [{<<"device-keys">>, device_keys(LEE, <<"LEEA">>, Ed)},
+                                        {<<"one-time-keys">>, otks(LEE, <<"LEEA">>, Ed, "a", 1)}]))),
+    sunk(),
+    %% the installation on that resource takes another id, replacing its old
+    ?assertMatch(#xmlel{}, bind(Full, <<"LEEB">>, [{<<"replaces">>, <<"LEEA">>}])),
+    Out = sunk(),
+    %% nobody to tell: its queue dropped, no <device-deleted/> for it
+    ?assert(lists:member({drop, <<"lee">>, <<"LEEA">>}, Out)),
+    ?assertEqual([], [I || {queue, _, <<"LEEA">>, I} <- Out]),
+    %% the federation still hears of it
+    ?assertMatch([_], [C || {edu, <<"far.test">>, #{<<"content">> := #{<<"device_id">> := <<"LEEA">>,
+                                                                        <<"deleted">> := true} = C}} <- Out]),
+    %% and its row is gone, tombstone and all
+    ?assertEqual([], mnesia:dirty_read(matrix_device, {{<<"lee">>, ?HOST}, <<"LEEA">>})),
+    ?assertEqual(error, ?E2E:resource_of(?HOST, <<"lee">>, <<"LEEA">>)),
+    ?assertEqual(0, ?E2E:otk_count(?HOST, <<"lee">>, <<"LEEA">>)),
+    sunk().
+
+a6_claim_rate() ->
+    Full = <<"oli@example.com/o">>,
+    OLI = <<"@oli:example.com">>,
+    Ed = keypair(),
+    ?assertMatch(#xmlel{}, bind(Full, <<"OLIDEV">>)),
+    ?assertEqual(10, count(upload(Full, [{<<"device-keys">>, device_keys(OLI, <<"OLIDEV">>, Ed)},
+                                         {<<"one-time-keys">>, otks(OLI, <<"OLIDEV">>, Ed, "a", 10)}]))),
+    sunk(),
+    Ask = #{<<"one_time_keys">> => #{OLI => #{<<"OLIDEV">> => <<"signed_curve25519">>}}},
+    ets:delete(matrix_gw_rate, {claims, <<"o.test">>}),
+    persistent_term:put({mod_matrix_gw_s2s, limit, claims}, 3),
+    Res = try [?E2E:keys_claim(?HOST, <<"o.test">>, Ask) || _ <- lists:seq(1, 8)]
+          after persistent_term:erase({mod_matrix_gw_s2s, limit, claims})
+          end,
+    Ok = [R || {200, _} = R <- Res],
+    Refused = [R || {429, #{<<"errcode">> := <<"M_LIMIT_EXCEEDED">>}} = R <- Res],
+    %% (a minute's window may turn once meanwhile: at most twice the budget)
+    ?assert(length(Ok) =< 6),
+    ?assertEqual(8, length(Ok) + length(Refused)),
+    %% a refused claim takes no key and tells the device nothing
+    ?assertEqual(10 - length(Ok), ?E2E:otk_count(?HOST, <<"oli">>, <<"OLIDEV">>)),
+    ?assertEqual(length(Ok), length([K || {queue, <<"oli">>, _, {keys_count, _, _, _} = K} <- sunk()])),
+    %% another server has a budget of its own; the endpoint's arity two none
+    ?assertMatch({200, _}, ?E2E:keys_claim(?HOST, <<"p.test">>, Ask)),
+    ?assertMatch({200, _}, ?E2E:keys_claim(?HOST, Ask)),
+    sunk().
 
 %% Bob's server, as the suite stands it in: Fed(Server, Path, JSON) noted.
 bob_keys() ->
