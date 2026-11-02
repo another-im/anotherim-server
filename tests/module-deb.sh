@@ -17,10 +17,10 @@
 # his archive, has it from her bare JID; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
 # stream ended, while bob may not ask for hers; and, with passwords
-# stored SCRAM'ed and auth_method [asip, mnesia], the release's own mod_sip
-# (its beam the ejabberd package's) takes REGISTERs over SIP/TCP from the
-# accounts mod_asip lists (tackysip, pbx) and from no other (ann, her
-# right password SCRAM'ed: 401), while tackysip's XMPP login is refused.
+# stored SCRAM'ed, mod_asip's registrar takes the PBX's REGISTER over
+# SIP/TCP with the digest of peer_password (challenged for the domain's
+# realm; a wrong password 401) and no other account's (ann: 403), the
+# release's mod_sip not loaded.
 # Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
@@ -77,7 +77,8 @@ ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_component_iq.beam -a -f $ebin/mod_schedule.beam \
         -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam \
-        -a -f $ebin/mod_asip.beam -a -f $ebin/ejabberd_auth_asip.beam"
+        -a -f $ebin/mod_asip.beam -a -f $ebin/mod_asip_call.beam -a -f $ebin/mod_asip_registrar.beam \
+        -a -f $ebin/mod_asip_opt.beam -a -f $ebin/mod_asip_sdp.beam -a -f $ebin/mod_asip_jingle.beam"
 check "mod_sip's beams are still the ejabberd package's" \
     in_box "dpkg -S $ebin/mod_sip.beam $ebin/mod_sip_proxy.beam $ebin/mod_sip_registrar.beam | cut -d: -f1 | sort -u | grep -qx ejabberd"
 check "the schedule README has the module's block and no SQL to set up" \
@@ -100,8 +101,8 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
         '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
         '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
-        '  mod_sip: {}' '  mod_asip:' '    accounts:' '      \"tackysip@$DOMAIN\": \"sip-secret\"' \
-        '      \"pbx@$DOMAIN\": \"pbx-secret\"' 'auth_method: [asip, mnesia]' 'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
+        '  mod_asip:' '    peer_password: \"pbx-secret\"' \
+        'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     ! grep -q '^sql_type' \$c"
 in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl start' >/dev/null 2>&1 || true"
 started=no
@@ -114,7 +115,7 @@ check "ejabberd starts with the five modules configured" [ $started = yes ]
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_sip mod_asip; do
+for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_asip; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
 check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|asip)' /opt/ejabberd/logs/ejabberd.log"
@@ -151,18 +152,13 @@ sip() {
     "$ENGINE" run --rm --network "container:$NAME" -v "$here/sip-client.py:/s.py:ro,Z" \
         "$PYTHON_IMAGE" python3 /s.py register 127.0.0.1 5060 "$@" 2>&1 || true
 }
-out=$(sip tackysip $DOMAIN sip-secret); echo "$out" | sed 's/^/      /'
-check "SIP: tackysip challenged for the domain's realm" has "challenge: 401 realm=$DOMAIN"
-check "SIP: tackysip, listed, registers with mod_sip" has "register: 200"
 out=$(sip pbx $DOMAIN pbx-secret); echo "$out" | sed 's/^/      /'
-check "SIP: pbx, listed, registers" has "register: 200"
+check "SIP: the PBX challenged for the domain's realm" has "challenge: 401 realm=$DOMAIN"
+check "SIP: the PBX registers with mod_asip" has "register: 200"
 out=$(sip pbx $DOMAIN wrong); echo "$out" | sed 's/^/      /'
 check "SIP: not with a wrong password" has "register: 401"
 out=$(sip ann $DOMAIN secret-ann); echo "$out" | sed 's/^/      /'
-check "SIP: ann, not listed, her right password SCRAM'ed: refused" has "register: 401"
-out=$(client send localhost 5223 "tackysip@$DOMAIN" sip-secret "ann@$DOMAIN" hi 2>&1 || true)
-echo "$out" | sed 's/^/      /'
-check "XMPP: tackysip's login refused" [ "$(grep -c '^sent' <<<"$out")" = 0 ]
-check "XMPP: refused by mod_asip" in_box "grep -q 'Refusing an XMPP login of tackysip@$DOMAIN' /opt/ejabberd/logs/ejabberd.log"
+check "SIP: ann, an XMPP account and not the peer: refused" has "register: 403"
+check "mod_sip is not loaded" [ "$(ctl restart_module $DOMAIN mod_sip 2>/dev/null | tr -d '[:space:]')" != 0 ]
 
 exit "$fail"

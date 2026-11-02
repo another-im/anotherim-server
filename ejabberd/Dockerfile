@@ -20,9 +20,10 @@
 #                         own account: sessions (live, hibernated), FAST
 #                         tokens and push registrations listed and revoked
 #                         (ejabberd/modules/mod_client_access)
-#   mod_asip              SIP-only accounts for the release's own mod_sip
-#                         under SCRAM'ed passwords, with their auth backend
-#                         ejabberd_auth_asip (ejabberd/modules/mod_asip)
+#   mod_asip              the XMPP-to-SIP phone gateway: numbers as
+#                         <number>@sip.<domain>, the PBX registered with
+#                         ejabberd as its SIP peer (ejabberd/modules/mod_asip;
+#                         replaces the release's mod_sip, which stays unloaded)
 #
 # In-band registration behind a proof of work needs no module of ours on
 # 26.09: the release's mod_register with `captcha_protected: true` and the
@@ -115,8 +116,8 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_mnesia.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_sql.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam; \
-    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_asip.beam; \
-    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_auth_asip.beam; \
+    for m in mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle; do \
+        test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/$m.beam; done; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

@@ -85,10 +85,6 @@ certfiles:
 ## sql_type pgsql and the four connection options, nothing else changes.
 default_db: mnesia
 auth_method: mnesia
-## With SIP (the listener and mod_sip/mod_asip below, off): asip FIRST, the
-## SIP-only accounts mod_asip lists, whose plaintext passwords the
-## release's mod_sip needs and the SCRAM'ed store cannot give.
-# auth_method: [asip, mnesia]
 sql_type: sqlite
 sql_database: /opt/ejabberd/database/ejabberd.sqlite
 sql_schema_multihost: true
@@ -116,17 +112,6 @@ registration_timeout: REGISTRATION_TIMEOUT
 
 ## ejabberd's own OAuth (X-OAUTH2 tokens for the API; not a login flow).
 oauth_access: all
-## With SIP (mod_asip below): the SIP-only accounts must get no OAuth token
-## with their SIP passwords (mod_asip logs an error for each one allowed):
-## an acl listing them, under acl:,
-##   sip_accounts:
-##     user:
-##       - "tackysip@another.im"
-##       - "pbx@another.im"
-## and instead of the line above:
-# oauth_access:
-#   - deny: sip_accounts
-#   - allow: all
 oauth_expire: 3600
 
 ## Let's Encrypt, by ejabberd itself, with CERTS=acme: `make up` asks once
@@ -239,16 +224,14 @@ listen:
     turn_max_port: 49199
     auth_type: user
     auth_realm: XMPP_DOMAIN
-  ## SIP (mod_sip and mod_asip below, off): the release's registrar and
-  ## proxy, which tackysip (the XMPP component bridging calls to SIP) and
-  ## the FreeSWITCH PBX both register with, as tackysip@<domain> and
-  ## pbx@<domain>, over TLS with the domain's certificate; each one's
-  ## INVITEs reach the other down the connection it registered over (RFC
-  ## 5626 outbound), so ejabberd never dials out. Publish 5061 when this is
-  ## turned on.
+  ## SIP (mod_asip below, off): the phone gateway's registrar, which the
+  ## FreeSWITCH PBX registers with as pbx@<domain> over TLS with the
+  ## domain's certificate; the calls both ways go down that connection, so
+  ## ejabberd never dials out. Over IPv4 (esip parses no IPv6 literal).
+  ## Publish 5061 when this is turned on.
   # -
   #   port: 5061
-  #   ip: "::"
+  #   ip: "0.0.0.0"
   #   module: ejabberd_sip
   #   tls: true
 
@@ -566,22 +549,15 @@ modules:
       - sha256
       - sha512
   mod_shared_roster: {}
-  ## SIP, off; with the ejabberd_sip listener and auth_method above.
-  ## mod_sip is the release's: record_route and via carry the port and the
-  ## transport its peers reach it on. mod_asip (ejabberd/modules/mod_asip)
-  ## lists the only accounts that can pass mod_sip's digest, each with its
-  ## SIP password (a long random secret, as COMPONENT_SECRET is; the names
-  ## must not be XMPP accounts, and they cannot log in to XMPP).
-  # mod_sip:
-  #   record_route: "sip:another.im:5061;transport=tls;lr"
-  #   routes:
-  #     - "sip:another.im:5061;transport=tls;lr"
-  #   via:
-  #     - tls://another.im:5061
+  ## The phone gateway, off; with the ejabberd_sip listener above.
+  ## mod_asip (ejabberd/modules/mod_asip): the users call numbers as
+  ## <number>@sip.<domain> and the PBX calls them; the PBX registers as
+  ## <peer>@<domain> with peer_password (a long random secret, as
+  ## COMPONENT_SECRET is; no XMPP account). The release's mod_sip stays
+  ## unloaded: esip takes one callback module, and that is mod_asip.
   # mod_asip:
-  #   accounts:
-  #     "tackysip@another.im": "..."
-  #     "pbx@another.im": "..."
+  #   peer: pbx
+  #   peer_password: "..."
   ## A dropped connection's session is held for resumption for five
   ## minutes (resume_timeout's default; a client may ask for less), its
   ## presence kept; then it ends and its unacknowledged messages go to

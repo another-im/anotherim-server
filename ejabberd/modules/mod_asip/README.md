@@ -1,124 +1,132 @@
 # mod_asip
 
-SIP-only accounts for ejabberd 26.09's own `mod_sip`, beside it the way
-`mod_apush` sits beside `mod_push`. Two beams: `mod_asip` (the module) and
-`ejabberd_auth_asip` (an auth backend). `mod_sip` itself is the release's,
-unchanged.
+The XMPP-to-SIP phone gateway inside ejabberd. The users of a host call
+phone numbers as `<number>@sip.<host>` from any Jingle client
+(anotherim-js, Conversations, Dino, libtacky's calls module), and the PBX
+calls them, every device ringing (XEP-0353). The PBX (FreeSWITCH) registers
+with ejabberd as the SIP account `<peer>@<host>` over the `ejabberd_sip`
+listener, gets ordinary SIP INVITEs with the device's own WebRTC description
+(ICE-UDP, DTLS-SRTP, Opus) down that connection, and sends its own up it.
+Media runs between the device and the PBX; ejabberd carries signalling
+only. tackysip (the Tcl component, v0.2.0) is the behavioural
+specification; this module replaces it, its component and its SIP stack.
 
-What it is for: tackysip (the XMPP component that bridges calls to SIP) and
-the FreeSWITCH PBX register with `mod_sip`'s registrar as two accounts of the
-domain, `tackysip@<domain>` and `pbx@<domain>`, over TLS. The proxy carries
-each one's requests to the other down the connection it registered over
-(RFC 5626 outbound), so ejabberd never dials out.
+One module to configure, six beams:
 
-## Why
-
-`mod_sip` checks a SIP digest against `ejabberd_auth:get_password_s/2`,
-which needs a plaintext password. This server stores passwords SCRAM'ed
-(`auth_password_format: scram`), so `mod_sip` finds none and no account can
-use SIP ("Unable to authenticate ... against SCRAM'ed password").
-
-`mod_asip` lists the accounts that may use SIP, each with its SIP password
-in plaintext, the way a component's secret is in `ejabberd.yml`. The backend
-`asip` gives `mod_sip` those passwords. Every other account still fails
-`mod_sip`'s digest, so the list is also the access control. A listed account
-is for SIP only: an XMPP login of it, by any mechanism, is refused with
-`not-authorized`.
+| beam | what |
+|---|---|
+| `mod_asip` | the gen_mod; the route of `sip.<host>` (disco, caps, presence, `jabber:iq:gateway`, JMI, Jingle iqs); esip's callback module |
+| `mod_asip_call` | one gen_statem per call, either way: JMI and the Jingle session with the device, the SIP dialog with the PBX |
+| `mod_asip_registrar` | the registrar of the PBX, forked from ejabberd 26.09's `mod_sip_registrar` |
+| `mod_asip_opt` | the option accessors |
+| `mod_asip_sdp`, `mod_asip_jingle` | the pure translators: tackysip's `sdp.tcl` and libtacky's `jinglesdp.tcl` |
 
 ```yaml
-auth_method: [asip, mnesia]      # asip FIRST
-auth_password_format: scram
-
 listen:
   -
     port: 5061
-    ip: "::"
+    ip: "0.0.0.0"
     module: ejabberd_sip
     tls: true
 
 modules:
-  mod_sip:
-    record_route: "sip:another.im:5061;transport=tls;lr"
-    routes:
-      - "sip:another.im:5061;transport=tls;lr"
-    via:
-      - tls://another.im:5061
   mod_asip:
-    accounts:
-      "tackysip@another.im": "a long random secret"
-      "pbx@another.im": "another one"
+    peer: pbx                      # the PBX registers as pbx@<host>
+    peer_password: "a long random secret"
+    # access: local                who may call and be called
+    # host: "sip.@HOST@"           the numbers' domain
+    # name: Phone                  in service discovery
+    # gather_ms: 1500              a device's candidates collected this long
+    # ring_timeout: 60             ringing; and a device's description awaited
+    # nonce_ttl: 300               a digest nonce's life
 ```
 
-- **asip first.** ejabberd_auth asks the backends in `auth_method`'s order
-  and takes the first that knows a user. A password set for any name
-  (`ejabberdctl change_password`, an account created by hand) lands in the
-  first backend that accepts it, which is mnesia, never asip. With asip
-  first, such a row is hidden behind the SIP account. With asip after mnesia,
-  the row would hide the SIP password.
-- **The listed names are not XMPP accounts.** In-band registration of a
-  listed name is refused (`exists`).
-- **Setup errors are logged.** `start/2` and a reload log an error when
-  `mod_sip` is not configured, when there is no `ejabberd_sip` listener, when
-  asip is missing from `auth_method` or is not first, and when a listed name
-  is also an account of another backend.
-- **No OAuth tokens.** ejabberd's OAuth password grant checks the same
-  password, and 26.09 has no hook to refuse it for a JID, so keep the SIP
-  accounts out of `oauth_access` (start/2 logs an error naming each listed
-  account the rule allows):
+## Why it replaces mod_sip
 
-  ```yaml
-  acl:
-    sip_accounts:
-      user:
-        - "tackysip@another.im"
-        - "pbx@another.im"
-  oauth_access:
-    - deny: sip_accounts
-    - allow: all
-  ```
-- **No HA1.** `mod_sip` needs the plaintext password, so the accounts carry
-  it.
-- **Reloads apply at once.** Nothing is cached, so a `reload_config` takes
-  effect immediately.
+esip hands every SIP message of the node to one callback module. A gateway
+that is itself a SIP user agent inside ejabberd must be that module, so the
+release's `mod_sip` is not loaded beside it (an error is logged at start and
+reload when it is, and when there is no `ejabberd_sip` listener). The
+registrar is mod_asip's own:
 
-## mod_sip's own limits, and upstream.patch
+- only `<peer>@<host>` registers, with the digest of `peer_password`;
+  ejabberd_auth is never asked, so the XMPP passwords stay SCRAM'ed and no
+  XMPP account can register (403);
+- nonces prove themselves: `<unix time>.<HMAC-SHA256(shared key, realm,
+  time)>`, refused when not minted for the realm, challenged again with
+  `stale=true` past `nonce_ttl`;
+- bindings, expiry, 423, RFC 5626 flows (Flow-Timer 120 s over TCP/TLS,
+  29 s over UDP) and their CRLF keepalive are mod_sip_registrar's;
+- everything else from a connection the PBX did not register over is 403;
+  OPTIONS is 200 to anyone.
 
-`upstream.patch` holds five changes to `mod_sip`, `mod_sip_opt` and
-`mod_sip_proxy` against ejabberd 26.09, for pull requests to ProcessOne:
-- SIP credentials and an access rule.
-- Checked nonces.
-- In-dialog requests on the proxy's signed Route.
-- Forks past a dead branch.
+`upstream.patch` beside this file is the earlier work on `mod_sip` itself
+(credentials of their own, an access rule, checked nonces, in-dialog
+requests on the signed Route, forks past a dead branch), offered to
+ProcessOne; this module does not need it.
 
-None of them ship here. Until upstream takes them, three limits of the
-release's `mod_sip` remain:
+## Calls
 
-- **In-dialog requests are challenged.** A BYE, re-INVITE, UPDATE or INFO
-  inside a dialog gets a 407, which the peers answer with their credentials.
-  Only the ACK passes on the proxy's signed Route.
-- **Nonces are never checked.** A captured Authorization could be replayed;
-  the TLS link to the two peers is what bounds that.
-- **A stale binding breaks forks.** A binding left behind when a peer
-  reconnects from a new port makes a fork to that account fail until the
-  binding expires. The FreeSWITCH gateway should therefore register with a
-  short `expire-seconds` (e.g. 120).
+Out (a user calls a number): the device's `<propose/>` to
+`<number>@sip.<host>` is answered `<ringing/>` and `<proceed/>`; its
+session-initiate is converted to SDP, its candidates collected for
+`gather_ms` (and up to 5 s for a first usable one), and the INVITE goes to
+every live binding of the PBX (a fork), Request-URI `sip:<number>@<host>`
+(`#` as `%23`), From the user's localpart, `X-XMPP-From` the bare JID. A
+180/183 is a session-info `<ringing/>`, the 200 an ACK and a session-accept
+with the PBX's candidates as transport-info, a failure the session-terminate
+of its reason (486/600 busy, 603 decline, 408/480 timeout, 487 cancel, else
+general-error with the status). Timer B: 32 s to the first provisional;
+Timer C: 185 s after it, then CANCEL.
+
+In (the PBX calls a user): an INVITE on a registered connection of the
+peer, From `<peer>`, for `sip:<user>@<host>` or naming the user in
+`X-XMPP-To` (an account of the host the access rule lets be called; else
+404 or 403), the caller the number in P-Asserted-Identity, Remote-Party-ID
+or the From, else `unknown`. Every device of the user gets `<propose/>`
+from `<number>@sip.<host>/sip`, the PBX a 180; the first `<proceed/>` gets
+the session-initiate (later ones `<retract/>`), its session-accept the 200
+with its candidates written in, sent again until the ACK (0.5 s doubling,
+31.5 s in all, then BYE). `<reject/>` is 486 (busy) or 603; nobody in
+`ring_timeout` is 480; CANCEL is 487.
+
+Both ways: one call per user (a second is busy), audio only (video is
+`unsupported-applications` or 488), the device's session-terminate is CANCEL
+or BYE as reached, the PBX's BYE is session-terminate and `<finish/>`, a
+re-INVITE is answered with the description unchanged, an UPDATE that would
+change the ICE credentials is 488, a dropped PBX connection ends the call
+(connectivity-error). Every timer is one of the call process's own
+timeouts. tackysip's audits are cases of the suites: sender binding per full
+JID, sid checks, size caps (32 payload types, 16 KiB, 32 candidates),
+unusable candidates dropped, the setup deadline.
+
+## What it does not do
+
+- **IPv6 SIP.** esip 1.0.61 parses no IPv6 literal in a Via or a URI: the
+  PBX must reach ejabberd over IPv4. Our Via names the host (as
+  mod_sip_proxy's does).
+- **Digest towards the PBX.** The PBX's profile facing ejabberd runs
+  `auth-calls false` with an inbound ACL of ejabberd's address; a 401/407 to
+  our INVITE ends the call (general-error).
+- **Early media, trickle to the PBX, ICE restart, video, SIP INFO DTMF**:
+  as tackysip (its NOTES.md).
 
 ## Tests
 
-`test/mod_asip_tests.erl`, run with `mod_asip_tests.yml`. The setup:
-- Passwords are stored SCRAM'ed, with `auth_method: [asip, mnesia]`, the
-  release's `mod_sip` and a plain SIP and c2s listener.
-- bare.example runs `mod_asip` without `mod_sip` or asip, so its setup
-  errors are logged.
+Two suites, each on an ejabberd started in the test node:
 
-What it checks:
-- **The backend, through ejabberd_auth:** a listed name is not registered
-  again, and a password set for it changes nothing for SIP.
-- **REGISTERs over the SIP listener:** both listed accounts pass, a wrong
-  password does not, and a SCRAM'ed account with its right password does not.
-- **An INVITE** between the two listed accounts, through the proxy.
-- **XMPP logins over the c2s listener:** a listed account is refused, and
-  logs in once the module is stopped, so the hook is what refuses it.
-- **The option's validation and the setup errors.**
+- `mod_asip_tests` (`mod_asip_tests.yml`: two hosts, TCP and UDP SIP
+  listeners): options and accessors, setup errors, REGISTER (digest, nonces
+  minted, foreign, stale, bindings, expiry, 423, CSeq order, flows over TCP
+  and UDP and their keepalive, the registrar gone), SIP outside calls, disco
+  and caps, `jabber:iq:gateway`, presence of the service and the numbers,
+  bounces and the access rule, the numbers following a new `host`, helpers.
+- `mod_asip_call_tests` (`mod_asip_call_tests.yml`: TCP, TLS and IPv6 SIP
+  listeners, short timers): calls both ways between devices (processes with
+  ejabberd_sm sessions) and a PBX speaking SIP over the listener with
+  FreeSWITCH 1.11's offer and answer (`test/fixtures/`), every outcome and
+  timer above, forks, in-dialog requests, refusals, dropped connections, the
+  module stopped under live calls.
 
-`mod_asip` and `ejabberd_auth_asip` are covered at 100 %.
+`mod_asip`, `mod_asip_call`, `mod_asip_registrar` and `mod_asip_opt` are
+covered at 100 % (build-modules.sh holds them at 99), the translators at 100.

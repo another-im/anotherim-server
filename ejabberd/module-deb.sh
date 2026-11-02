@@ -16,9 +16,11 @@
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
-#   ejabberd-mod-asip           mod_asip with its auth backend ejabberd_auth_asip:
-#                               SIP-only accounts for the release's own mod_sip
-#                               under SCRAM'ed passwords
+#   ejabberd-mod-asip           mod_asip, the XMPP-to-SIP phone gateway inside
+#                               ejabberd (mod_asip_call, mod_asip_registrar,
+#                               mod_asip_opt, mod_asip_sdp, mod_asip_jingle):
+#                               numbers as <number>@sip.<domain>, the PBX
+#                               registered with ejabberd as its SIP peer
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -235,49 +237,41 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 EOF
 
 cat > /tmp/README.asip <<EOF
-mod_asip $ASIP_VERSION -- SIP-only accounts for ejabberd 26.09'"'"'s own mod_sip (ProcessOne .deb)
+mod_asip $ASIP_VERSION -- the XMPP-to-SIP phone gateway inside ejabberd 26.09 (ProcessOne .deb)
 
-The release'"'"'s mod_sip checks a SIP digest against a plaintext password,
-which a server storing passwords SCRAM'"'"'ed (auth_password_format: scram)
-does not have: no account can use SIP. mod_asip lists the accounts that
-may, each with its SIP password, and its auth backend ejabberd_auth_asip
-gives mod_sip those passwords. No other account passes mod_sip'"'"'s digest,
-and a listed account cannot log in to XMPP (not-authorized). mod_sip
-itself is the release'"'"'s, unchanged.
+The users of a host call phone numbers as <number>@sip.<host> from any
+Jingle client (XEP-0353, XEP-0166/0167/0176/0320), and the PBX calls them:
+the PBX (FreeSWITCH) registers with ejabberd as the SIP account <peer>@<host>
+with the digest of peer_password (never an XMPP account; the XMPP passwords
+may stay SCRAM'"'"'ed), gets ordinary SIP INVITEs carrying the device'"'"'s own
+WebRTC description down that connection, and sends its own up it. Media
+runs between the device and the PBX; ejabberd carries signalling only.
 
-In /opt/ejabberd/conf/ejabberd.yml: asip FIRST in auth_method (ejabberd
-asks the backends in order and takes the first that knows a user, so an
-account of a listed name in mnesia, ahead of asip, would hide its SIP
-password):
+mod_asip is esip'"'"'s callback module: the release'"'"'s mod_sip must NOT be
+loaded beside it (an error is logged at start when it is).
 
-  auth_method: [asip, mnesia]
-
-a listener (TLS with the host'"'"'s certificate):
+In /opt/ejabberd/conf/ejabberd.yml, a listener (TLS with the host'"'"'s
+certificate; the PBX connects over IPv4: esip parses no IPv6 literal):
 
   listen:
     -
       port: 5061
-      ip: "::"
+      ip: "0.0.0.0"
       module: ejabberd_sip
       tls: true
 
-and, under modules (the listed names must not be XMPP accounts):
+and, under modules:
 
-  mod_sip:
-    record_route: "sip:example.com:5061;transport=tls;lr"
-    routes:
-      - "sip:example.com:5061;transport=tls;lr"
-    via:
-      - tls://example.com:5061
   mod_asip:
-    accounts:
-      "tackysip@example.com": "a long random secret"
-      "pbx@example.com": "another one"
+    peer: pbx                         # the PBX registers as pbx@<host>
+    peer_password: "a long random secret"
+    # access: local                   who may call and be called
+    # host: "sip.@HOST@"              the numbers'"'"' domain
+    # name: Phone, gather_ms: 1500, ring_timeout: 60, nonce_ttl: 300
 
-then: systemctl restart ejabberd   (a change of the accounts alone takes
-ejabberdctl reload_config). Errors in the setup (no mod_sip, no
-ejabberd_sip listener, asip not first in auth_method, a listed name that is
-also an XMPP account) are logged at start.
+then: systemctl restart ejabberd. The PBX'"'"'s profile facing ejabberd runs
+auth-calls false with an inbound ACL of ejabberd'"'"'s address, and a public
+ext-rtp-ip for the media.
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
@@ -300,9 +294,9 @@ pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
  sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
-pack ejabberd-mod-asip "$ASIP_VERSION" "Description: SIP-only accounts for ejabberd'"'"'s mod_sip (mod_asip, ejabberd_auth_asip)
- Lists the accounts that may use the release'"'"'s mod_sip, each with its SIP
- password, and gives mod_sip those passwords through an auth backend, where
- SCRAM'"'"'ed passwords give it none; the listed accounts cannot log in to XMPP.
- Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.asip mod_asip ejabberd_auth_asip
+pack ejabberd-mod-asip "$ASIP_VERSION" "Description: the XMPP-to-SIP phone gateway inside ejabberd (mod_asip)
+ Users call phone numbers as <number>@sip.<host> from any Jingle client and
+ the PBX, registered with ejabberd as its SIP peer, calls them; replaces the
+ release'"'"'s mod_sip. Built for ProcessOne'"'"'s ejabberd 26.09-1 package
+ (/opt/ejabberd-26.09)." /tmp/README.asip mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle
 '

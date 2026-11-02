@@ -12,7 +12,7 @@
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access
 #                                      live tests of the image (tests/)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access and mod_asip (+ejabberd_auth_asip) as five .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access and mod_asip (+its five helper beams) as five .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
 #   make test-module-deb               live: the five .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
@@ -79,7 +79,7 @@ test:
 # ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
 # (mod_apush with mod_apush_muc), ejabberd-mod-component-iq,
 # ejabberd-mod-schedule, ejabberd-mod-client-access and ejabberd-mod-asip
-# (mod_asip with ejabberd_auth_asip), each the
+# (mod_asip with its call machine, registrar and translators), each the
 # build stage's beams (compiled with the release's erl, eunit passed) beside
 # the release's own modules, depending on exactly ejabberd 26.09-1; the
 # configuration each needs is in its README (ejabberd/module-deb.sh).
