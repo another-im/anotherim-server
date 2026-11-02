@@ -3399,7 +3399,9 @@ notify_event(Event, Data) ->
     %% the fork (rooms): a local user's invite of a remote user to a room
     maybe_send_invite(Event, Data),
     Data2 = notify_event_matrix(Event, Data),
-    notify_event_xmpp(Event, Data2).
+    %% the fork (rooms): the event among the room's events already (its
+    %% state map names it: a member's item reads her own join)
+    notify_event_xmpp(Event, Data2#data{events = (Data2#data.events)#{Event#event.id => Event}}).
 
 notify_event_matrix(
   #event{type = ?ROOM_MEMBER,
@@ -4529,13 +4531,8 @@ send_join_info(UserJID, UserID, RoomJID, Data) ->
     StateMap = current_state_map(Data),
     Event = #event{sender = UserID, state_map = StateMap},
     send_initial_presences(UserJID, RoomJID, Event, Data),
-    <<$@, Nick/binary>> = UserID,
-    ejabberd_router:route(
-      #presence{from = jid:replace_resource(RoomJID, Nick),
-                to = UserJID,
-                type = available,
-                sub_els = [#muc_user{items = [get_user_muc_item(UserID, StateMap, Data)],
-                                     status_codes = [110]}]}),
+    ejabberd_router:route(occupant_presence(UserID, StateMap, RoomJID, UserJID, [110], Data)),
+    send_avatar_presence(UserJID, RoomJID, Data),
     {LUser, LServer, LResource} = jid:tolower(UserJID),
     #multi{users = Users} = Kind = Data#data.kind,
     case Users of
@@ -5022,17 +5019,22 @@ maybe_send_invite(#event{type = ?ROOM_MEMBER, sender = Sender, state_key = UserI
             JSON = #{<<"event">> => Event#event.json,
                      <<"room_version">> => (Data#data.room_version)#room_version.id,
                      <<"invite_room_state">> => Stripped},
-            Res = mod_matrix_gw:send_request(
-                    Host, put, Server,
-                    [<<"_matrix">>, <<"federation">>, <<"v2">>, <<"invite">>,
-                     Data#data.room_id, Event#event.id],
-                    [], JSON, [{timeout, 10000}],
-                    [{sync, true}, {body_format, binary}]),
-            ?DEBUG("room invite of ~s: ~p", [UserID, Res]),
-            case Res of
-                {ok, {{_, 200, _}, _, _}} -> ok;
-                _ -> ?INFO_MSG("invite of ~s to ~s refused: ~p", [UserID, Data#data.room_id, Res])
-            end;
+            RoomID = Data#data.room_id,
+            %% not in the room's process: the invitee's server may be slow
+            %% or away, the room goes on
+            spawn(fun() ->
+                          Res = (catch mod_matrix_gw:send_request(
+                                         Host, put, Server,
+                                         [<<"_matrix">>, <<"federation">>, <<"v2">>, <<"invite">>,
+                                          RoomID, Event#event.id],
+                                         [], JSON, [{timeout, 10000}],
+                                         [{sync, true}, {body_format, binary}])),
+                          case Res of
+                              {ok, {{_, 200, _}, _, _}} -> ok;
+                              _ -> ?INFO_MSG("invite of ~s to ~s refused: ~p", [UserID, RoomID, Res])
+                          end
+                  end),
+            ok;
         _ ->
             ok
     end;
