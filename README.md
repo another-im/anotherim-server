@@ -30,6 +30,8 @@ anotherim-server/
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
       mod_schedule/        a message held and sent later as the user (urn:tacky:schedule:0)
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
+      mod_asip/            the XMPP-to-SIP phone gateway (numbers as <number>@sip.<domain>, the PBX
+                           registered as its SIP peer); upstream.patch, mod_sip's fixes offered to ProcessOne
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -48,6 +50,7 @@ anotherim-server/
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
+| **phone calls** | Off unless configured: `mod_asip`, the XMPP-to-SIP gateway inside ejabberd. Users call phone numbers as `<number>@sip.<domain>` from any Jingle client and the PBX (FreeSWITCH) calls them, every device ringing; the PBX registers with ejabberd's own registrar as `pbx@<domain>` with the module's `peer_password` (no XMPP account), and the calls both ways go down that connection. Media runs between the device and the PBX. It replaces the release's `mod_sip`, which stays unloaded. The listener and module blocks are in `ejabberd.yml`, commented out. Details: `ejabberd/modules/mod_asip/README.md`. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 15 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
@@ -489,6 +492,32 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     (answered first) with their tokens and registrations, strays revoked,
     the refusals, the owner only, what is remembered and for how long, a
     host remembering nothing, the caps node.
+  - `mod_asip_tests`: the gateway's options and setup errors, its
+    registrar over real TCP and UDP SIP listeners (the PBX's digest, HMAC
+    nonces and stale ones, bindings, expiry, flows and their keepalive),
+    disco and caps of the numbers, `jabber:iq:gateway`, presence, bounces
+    and the access rule.
+  - `mod_asip_call_tests`: calls both ways between devices with
+    ejabberd_sm sessions and a PBX speaking SIP over TCP, TLS and IPv6
+    listeners with FreeSWITCH's descriptions: answered, busy, declined,
+    cancelled, timed out (ring, setup, Timer B and C, the 2xx never
+    ACKed), forks, in-dialog requests, refused INVITEs and descriptions,
+    dropped connections.
+  - `mod_asip_sdp_tests` and `mod_asip_jingle_tests`: the translators, ports
+    of tackysip's and libtacky's tests.
+- **`make test-sip`** (tests/sip/) runs mod_asip for real: libtacky's
+  ejabberd 26.09 rig with this tree's mod_asip beams and an `ejabberd_sip`
+  TLS listener, a real FreeSWITCH 1.11.3 (`tests/sip/freeswitch.xml`)
+  registering with it over TLS as `pbx@`, and scripted XMPP devices on
+  libtacky's `dist/tackyd` (`LIBTACKY`, default `../libtacky`). Calls out
+  answered, hung up either side, busy, a feature code declined, cancelled
+  while ringing; calls in ringing both devices, taken by one, answered, hung
+  up either side, rejected, timed out, cancelled, to nobody; one call per
+  user both ways; presence, disco, caps and `jabber:iq:gateway` of the
+  numbers. Both servers' SIP is read off their logs: the descriptions
+  arrive byte for byte, FreeSWITCH's in-dialog requests come down the
+  registered connection. One FreeSWITCH lane at a time per machine (the lock
+  `/tmp/tackysip-fs.lock`); about three minutes.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password

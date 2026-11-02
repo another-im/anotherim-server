@@ -12,9 +12,11 @@
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access
 #                                      live tests of the image (tests/)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule and mod_client_access as four .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access and mod_asip (+its five helper beams) as five .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
-#   make test-module-deb               live: the four .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
+#   make test-sip                      live: mod_asip in ejabberd 26.09 with a real FreeSWITCH registered over
+#                                      TLS, calls both ways (tests/sip/; needs libtacky's dist/tackyd, LIBTACKY)
+#   make test-module-deb               live: the five .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #                                      state/<domain>/, by env.sh, which lists every setting
@@ -35,7 +37,7 @@
 # credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-cluster test-client-access env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-cluster test-client-access test-sip env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -77,7 +79,9 @@ test:
 
 # The modules as .debs under dist/, for an ejabberd installed from
 # ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
-# (mod_apush with mod_apush_muc) and ejabberd-mod-component-iq, each the
+# (mod_apush with mod_apush_muc), ejabberd-mod-component-iq,
+# ejabberd-mod-schedule, ejabberd-mod-client-access and ejabberd-mod-asip
+# (mod_asip with its call machine, registrar and translators), each the
 # build stage's beams (compiled with the release's erl, eunit passed) beside
 # the release's own modules, depending on exactly ejabberd 26.09-1; the
 # configuration each needs is in its README (ejabberd/module-deb.sh).
@@ -122,6 +126,16 @@ test-client-access: image
 # Two nodes of the image as one ejabberd cluster: mod_schedule sends each item once.
 test-cluster: image
 	ENGINE=$(ENGINE) tests/cluster.sh $(IMAGE)
+
+# The phone gateway end to end at the signalling level: libtacky's ejabberd
+# rig (the stock 26.09 image) with mod_asip's beams of this tree and an
+# ejabberd_sip TLS listener, a real FreeSWITCH 1.11 registering over TLS as
+# its PBX, and scripted XMPP devices calling numbers and called from it,
+# every outcome both ways (tests/sip/sip.sh). LIBTACKY is libtacky's built
+# checkout (default ../libtacky: its dist/tackyd runs the devices). One
+# FreeSWITCH lane at a time per machine (a lock in /tmp). ~3 min.
+test-sip:
+	ENGINE=$(ENGINE) $(if $(LIBTACKY),LIBTACKY=$(LIBTACKY)) tests/sip/sip.sh
 
 # Everything a deployment is, in state/<domain>/; secrets and keys are made
 # once and kept (env.sh). Settings given on make's command line reach it.

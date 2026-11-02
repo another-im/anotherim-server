@@ -224,6 +224,19 @@ listen:
     turn_max_port: 49199
     auth_type: user
     auth_realm: XMPP_DOMAIN
+  ## SIP (mod_asip below, off): the phone gateway's registrar, which the
+  ## FreeSWITCH PBX registers with as pbx@<domain> over TLS with the
+  ## domain's certificate; the calls both ways go down that connection, so
+  ## ejabberd never dials out. Over IPv4 (esip parses no IPv6 literal).
+  ## Publish 5061 to the PBX's address only when this is turned on (a
+  ## firewall rule, or ip: a private address): esip caps neither the
+  ## connections nor how long one idles. TLS only; mod_asip warns of a
+  ## listener that is not, or is open on every address.
+  # -
+  #   port: 5061
+  #   ip: "0.0.0.0"
+  #   module: ejabberd_sip
+  #   tls: true
 
 s2s_use_starttls: required
 
@@ -543,6 +556,19 @@ modules:
       - sha256
       - sha512
   mod_shared_roster: {}
+  ## The phone gateway, off; with the ejabberd_sip listener above.
+  ## mod_asip (ejabberd/modules/mod_asip): the users call numbers as
+  ## <number>@sip.<domain> and the PBX calls them; the PBX registers as
+  ## <peer>@<domain> with peer_password (a long random secret, as
+  ## COMPONENT_SECRET is; no XMPP account). The release's mod_sip stays
+  ## unloaded: esip takes one callback module, and that is mod_asip.
+  ## Only users of this host may use it, those `access` (default local)
+  ## lets through. Its Contact names the domain and the listener's port,
+  ## which must resolve to this server for the PBX (`contact` otherwise).
+  ## One node only (its calls and registrations are the node's own).
+  # mod_asip:
+  #   peer: pbx
+  #   peer_password: "..."
   ## A dropped connection's session is held for resumption for five
   ## minutes (resume_timeout's default; a client may ask for less), its
   ## presence kept; then it ends and its unacknowledged messages go to

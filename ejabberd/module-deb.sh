@@ -2,7 +2,7 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Four packages, one per concern:
+# image. Five packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
@@ -16,6 +16,11 @@
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
+#   ejabberd-mod-asip           mod_asip, the XMPP-to-SIP phone gateway inside
+#                               ejabberd (mod_asip_call, mod_asip_registrar,
+#                               mod_asip_opt, mod_asip_sdp, mod_asip_jingle):
+#                               numbers as <number>@sip.<domain>, the PBX
+#                               registered with ejabberd as its SIP peer
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -48,11 +53,12 @@ apush_version=$(version ejabberd/modules/mod_apush)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
+asip_version=$(version ejabberd/modules/mod_asip)
 
 "$engine" build --target build -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
-    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" \
+    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e ASIP_VERSION="$asip_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out
 pack() {
@@ -230,6 +236,56 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
+cat > /tmp/README.asip <<EOF
+mod_asip $ASIP_VERSION -- the XMPP-to-SIP phone gateway inside ejabberd 26.09 (ProcessOne .deb)
+
+The users of a host call phone numbers as <number>@sip.<host> from any
+Jingle client (XEP-0353, XEP-0166/0167/0176/0320), and the PBX calls them:
+the PBX (FreeSWITCH) registers with ejabberd as the SIP account <peer>@<host>
+with the digest of peer_password (never an XMPP account; the XMPP passwords
+may stay SCRAM'"'"'ed), gets ordinary SIP INVITEs carrying the device'"'"'s own
+WebRTC description down that connection, and sends its own up it. Media
+runs between the device and the PBX; ejabberd carries signalling only.
+
+mod_asip is esip'"'"'s callback module: the release'"'"'s mod_sip must NOT be
+loaded beside it (an error is logged at start when it is).
+
+In /opt/ejabberd/conf/ejabberd.yml, a listener (TLS with the host'"'"'s
+certificate, TLS only: over UDP every request is refused unless allow_udp;
+the PBX connects over IPv4: esip parses no IPv6 literal). Firewall it to
+the PBX'"'"'s address (esip caps neither connections nor idle time); a
+warning is logged for a listener that is not TLS or is on every address:
+
+  listen:
+    -
+      port: 5061
+      ip: "0.0.0.0"
+      module: ejabberd_sip
+      tls: true
+
+and, under modules:
+
+  mod_asip:
+    peer: pbx                         # the PBX registers as pbx@<host>
+    peer_password: "a long random secret"
+    # access: local                   who of the host'"'"'s users may call and be called
+    # contact: "sip:<host>:5061;transport=tls"   where the PBX sends in-dialog requests
+    # host: "sip.@HOST@"              the numbers'"'"' domain
+    # name: Phone, gather_ms: 1500, ring_timeout: 60 (at most 120), nonce_ttl: 300
+    # allow_udp: false
+
+then: systemctl restart ejabberd. One node: the calls and the PBX'"'"'s
+registrations are the node'"'"'s own (no cluster). The configuration (and a
+crash report of the module'"'"'s start) holds peer_password: keep them
+private. Users of other hosts never may use the gateway, nor learn of it. The host'"'"'s name must resolve to ejabberd for the PBX (or set
+contact). The PBX'"'"'s profile facing ejabberd runs auth-calls false with an
+inbound ACL of ejabberd'"'"'s address, its gateway caller-id-in-from false,
+and a public ext-rtp-ip for the media.
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with
@@ -247,4 +303,9 @@ pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
  sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
+pack ejabberd-mod-asip "$ASIP_VERSION" "Description: the XMPP-to-SIP phone gateway inside ejabberd (mod_asip)
+ Users call phone numbers as <number>@sip.<host> from any Jingle client and
+ the PBX, registered with ejabberd as its SIP peer, calls them; replaces the
+ release'"'"'s mod_sip. Built for ProcessOne'"'"'s ejabberd 26.09-1 package
+ (/opt/ejabberd-26.09)." /tmp/README.asip mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle
 '

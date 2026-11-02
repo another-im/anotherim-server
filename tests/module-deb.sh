@@ -2,21 +2,26 @@
 # The module packages on the server they are for: ProcessOne's ejabberd
 # 26.09-1 .deb installed with apt on Debian trixie (as production runs it,
 # but with no systemd in the container: ejabberdctl starts it), then the
-# four .debs `make module-deb` built in dist/, then the configuration their
+# five .debs `make module-deb` built in dist/, then the configuration their
 # READMEs ask for added to the package's own default ejabberd.yml.
 #
 #   tests/module-deb.sh          `make test-module-deb` (after make module-deb)
 #
 # Checked: each package installs against the installed ejabberd and puts
 # its beams into the release's ebin, depending on exactly 26.09-1;
-# ejabberd starts with the four modules configured, each loaded
+# ejabberd starts with the five modules configured, each loaded
 # (ejabberdctl restart_module answers 0, "restarted"); and mod_schedule
 # works there on its default Mnesia backend with no database set up: the
 # domain advertises the feature, ann's message to bob scheduled for now is
 # released, she is told and gets the sent carbon, and bob, catching up from
 # his archive, has it from her bare JID; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
-# stream ended, while bob may not ask for hers. Exit status
+# stream ended, while bob may not ask for hers; and, with passwords
+# stored SCRAM'ed, mod_asip's registrar takes the PBX's REGISTER over
+# SIP/TCP with the digest of peer_password (challenged for the domain's
+# realm; a wrong password 401) and no other account's (ann: 403), the
+# release's mod_sip not loaded.
+# Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +37,7 @@ NAME=anotherim-server-module-deb-test-$$
 fail=0
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
-      "$root"/dist/ejabberd-mod-client-access_*.deb)
+      "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-asip_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
 done
@@ -65,13 +70,17 @@ check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush component-iq schedule client-access; do
+for p in apush component-iq schedule client-access asip; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_component_iq.beam -a -f $ebin/mod_schedule.beam \
-        -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam"
+        -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam \
+        -a -f $ebin/mod_asip.beam -a -f $ebin/mod_asip_call.beam -a -f $ebin/mod_asip_registrar.beam \
+        -a -f $ebin/mod_asip_opt.beam -a -f $ebin/mod_asip_sdp.beam -a -f $ebin/mod_asip_jingle.beam"
+check "mod_sip's beams are still the ejabberd package's" \
+    in_box "dpkg -S $ebin/mod_sip.beam $ebin/mod_sip_proxy.beam $ebin/mod_sip_registrar.beam | cut -d: -f1 | sort -u | grep -qx ejabberd"
 check "the schedule README has the module's block and no SQL to set up" \
     in_box "dpkg-deb -x /dist/ejabberd-mod-schedule_*.deb /tmp/doc && r=/tmp/doc/usr/share/doc/ejabberd-mod-schedule/README \
         && grep -q '^  mod_schedule:' \$r && grep -q 'telegram.@HOST@' \$r && grep -q '^mod_schedule 0~' \$r \
@@ -81,14 +90,19 @@ check "each depends on exactly ejabberd 26.09-1" \
 
 # The configuration: the package's own default, its host made $DOMAIN, the
 # READMEs' lines added (the modules at the end of modules:, which is the
-# file's last section); no SQL.
+# file's last section; the SIP listener, plain TCP here, at the top of
+# listen:, and auth_method and the SCRAM'ed store, as production has it,
+# after the modules); no SQL.
 in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
     sed -i '/^hosts:/{n;s/^  - .*/  - $DOMAIN/}' \$c
+    sed -i 's/^listen:/listen:\n  -\n    port: 5060\n    ip: \"::\"\n    module: ejabberd_sip/' \$c
     sed -i 's/^  mod_push: {}/  mod_push:\n    notify_on: all\n    include_body: false\n    include_sender: false/' \$c
     printf '%s\n' '  mod_apush:' '    grace_period: 120' '    push_window: 20' '  mod_component_iq: {}' \
         '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
-        '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' >> \$c
+        '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
+        '  mod_asip:' '    peer_password: \"pbx-secret\"' \
+        'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     ! grep -q '^sql_type' \$c"
 in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl start' >/dev/null 2>&1 || true"
 started=no
@@ -96,15 +110,15 @@ for _ in $(seq 60); do
     if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
-check "ejabberd starts with the four modules configured" [ $started = yes ]
+check "ejabberd starts with the five modules configured" [ $started = yes ]
 [ $started = yes ] || { in_box "tail -30 /opt/ejabberd/logs/ejabberd.log" || true; exit 1; }
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_component_iq mod_schedule mod_client_access; do
+for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_asip; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|asip)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
@@ -133,5 +147,18 @@ check "the phone revoked: no token, no resumption" \
 check "the desk revoked, its stream ended" has "desk: stream error policy-violation"
 check "bob may not list hers" has "other list: error forbidden"
 check "the laptop's token untouched" has "laptop token: accepted"
+
+sip() {
+    "$ENGINE" run --rm --network "container:$NAME" -v "$here/sip-client.py:/s.py:ro,Z" \
+        "$PYTHON_IMAGE" python3 /s.py register 127.0.0.1 5060 "$@" 2>&1 || true
+}
+out=$(sip pbx $DOMAIN pbx-secret); echo "$out" | sed 's/^/      /'
+check "SIP: the PBX challenged for the domain's realm" has "challenge: 401 realm=$DOMAIN"
+check "SIP: the PBX registers with mod_asip" has "register: 200"
+out=$(sip pbx $DOMAIN wrong); echo "$out" | sed 's/^/      /'
+check "SIP: not with a wrong password" has "register: 401"
+out=$(sip ann $DOMAIN secret-ann); echo "$out" | sed 's/^/      /'
+check "SIP: ann, an XMPP account and not the peer: refused" has "register: 403"
+check "mod_sip is not loaded" [ "$(ctl restart_module $DOMAIN mod_sip 2>/dev/null | tr -d '[:space:]')" != 0 ]
 
 exit "$fail"

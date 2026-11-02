@@ -1,0 +1,618 @@
+mod_sip: SIP credentials of their own, an access rule, checked nonces,
+in-dialog requests on the signed Route, forks that survive a dead branch
+
+Against ejabberd 26.09 (src/mod_sip.erl, src/mod_sip_opt.erl,
+src/mod_sip_proxy.erl); apply with `git apply` or `patch -p1`.
+
+1. sip_credentials (new option): SIP digest credentials independent of the
+   accounts' XMPP passwords, "user@host" => plaintext password or
+   "HA1:<32 hex>" (MD5 of "user:realm:password", the realm being the host).
+   check_auth/3 consults it first; an account absent from it is checked
+   against its XMPP password as before, which needs plaintext storage: today
+   no account can use SIP on a server with auth_password_format: scram
+   ("Unable to authenticate ... against SCRAM'ed password").
+2. access (new option, default all): the access rule an account must match
+   to REGISTER or to send an authenticated request as a local sender; a
+   refused one is answered 403.
+3. In-dialog requests: a local sender's request within a dialog whose top
+   Route is the Record-Route the proxy signed (mod_sip_proxy:
+   is_signed_dialog_request/2) is let through without Proxy-Authorization,
+   as ACK always was, so BYE, re-INVITE, UPDATE and INFO no longer get 407.
+   The signature is checked for either party (the callee's requests have
+   From and To swapped) and holds for 24 hours in a dialog; such requests
+   take the stateful relay, so their responses come back.
+4. Nonces: make_auth_hdr minted a random nonce and stored nothing, so a
+   captured Authorization replayed for ever. The nonce is now
+   "<unix time>.<HMAC-SHA256(shared key, realm, time)>": a nonce not minted
+   here for that realm is refused, one older than 5 minutes is challenged
+   again with stale=true (when the digest was otherwise right). The shared
+   key is ejabberd_config:get_shared_key(), so any node of a cluster checks
+   any node's nonce.
+5. Forks: wait_for_request cancelled every branch on the first esip:request
+   error. A branch that cannot be sent (its connection's process gone, e.g.
+   a binding left by a re-REGISTER from a new port, or an esip error) is now
+   logged and skipped; the request fails only when no branch was sent.
+
+mod_sip_opt.erl is what `make options` writes for the two options.
+
+(anotherim-server ships none of this: it runs the release's mod_sip with
+mod_asip beside it, SIP-only accounts given to mod_sip by an auth backend;
+see README.md beside this patch for what remains until these are taken.)
+
+diff -ru a/src/mod_sip.erl b/src/mod_sip.erl
+--- a/src/mod_sip.erl
++++ b/src/mod_sip.erl
+@@ -52,7 +52,7 @@
+ 
+ %% Exported for testing (GHSA-8j9p-hpfg-5cg3 security fixes)
+ -ifdef(TEST).
+--export([action/2, action_route/4]).
++-export([action/2, action_route/4, check_auth/3, make_nonce/2]).
+ -endif.
+ 
+ -export([data_in/2, data_out/2, message_in/2,
+@@ -61,6 +61,10 @@
+          mod_doc/0]).
+ 
+ -include_lib("esip/include/esip.hrl").
++-include_lib("xmpp/include/jid.hrl").
++
++%% How long a digest nonce is good for, in seconds.
++-define(NONCE_LIFETIME, 300).
+ 
+ %%%===================================================================
+ %%% API
+@@ -132,6 +136,8 @@
+ 	    mod_sip_proxy:route(Req, LServer, [{authenticated, true}]);
+ 	{proxy_auth, LServer} ->
+ 	    mod_sip_proxy:route(Req, LServer, [{authenticated, false}]);
++	{proxy_auth, LServer, stale} ->
++	    mod_sip_proxy:route(Req, LServer, [{authenticated, false}]);
+ 	_ ->
+ 	    ok
+     end;
+@@ -169,14 +175,28 @@
+               #sip{status = 407,
+                    type = response,
+                    hdrs = [{'proxy-authenticate',
+-                            make_auth_hdr(LServer)}]});
++                            make_auth_hdr(LServer, false)}]});
++        {proxy_auth, LServer, stale} ->
++            make_response(
++              Req,
++              #sip{status = 407,
++                   type = response,
++                   hdrs = [{'proxy-authenticate',
++                            make_auth_hdr(LServer, true)}]});
+         {auth, LServer} ->
+             make_response(
+               Req,
+               #sip{status = 401,
+                    type = response,
+                    hdrs = [{'www-authenticate',
+-                            make_auth_hdr(LServer)}]});
++                            make_auth_hdr(LServer, false)}]});
++        {auth, LServer, stale} ->
++            make_response(
++              Req,
++              #sip{status = 401,
++                   type = response,
++                   hdrs = [{'www-authenticate',
++                            make_auth_hdr(LServer, true)}]});
+         deny ->
+             make_response(Req, #sip{status = 403,
+                                     type = response});
+@@ -222,9 +242,14 @@
+ 			true ->
+ 			    case check_auth(Req, 'authorization', SIPSock) of
+ 				true ->
+-				    register;
++				    case is_allowed(ToURI) of
++					true -> register;
++					false -> deny
++				    end;
+ 				false ->
+-				    {auth, jid:nameprep(ToURI#uri.host)}
++				    {auth, jid:nameprep(ToURI#uri.host)};
++				stale ->
++				    {auth, jid:nameprep(ToURI#uri.host), stale}
+ 			    end;
+ 			false ->
+ 			    deny
+@@ -259,18 +284,19 @@
+ action_route(FromURI, ToURI, Req, SIPSock) ->
+     case at_my_host(FromURI) of
+         true ->
+-            %% Local sender: require proxy-authorization
++            %% Local sender: require proxy-authorization, or, within a
++            %% dialog set up through this proxy, its signed Route
++            LServer = jid:nameprep(FromURI#uri.host),
+             case check_auth(Req, 'proxy-authorization', SIPSock) of
+                 true ->
+-                    case at_my_host(ToURI) of
++                    route_local(FromURI, ToURI, LServer);
++                Res ->
++                    case mod_sip_proxy:is_signed_dialog_request(Req, LServer) of
+                         true ->
+-                            find(ToURI);
++                            route_local(FromURI, ToURI, LServer);
+                         false ->
+-                            LServer = jid:nameprep(FromURI#uri.host),
+-                            {relay, LServer}
+-                    end;
+-                false ->
+-                    {proxy_auth, FromURI#uri.host}
++                            challenge(proxy_auth, FromURI#uri.host, Res)
++                    end
+             end;
+         false ->
+             case at_my_host(ToURI) of
+@@ -280,14 +306,30 @@
+                     case check_auth(Req, 'proxy-authorization', SIPSock) of
+                         true ->
+                             find(ToURI);
+-                        false ->
+-                            {proxy_auth, ToURI#uri.host}
++                        Res ->
++                            challenge(proxy_auth, ToURI#uri.host, Res)
+                     end;
+                 false ->
+                     deny
+             end
+     end.
+ 
++route_local(FromURI, ToURI, LServer) ->
++    case {is_allowed(FromURI), at_my_host(ToURI)} of
++	{false, _} ->
++	    deny;
++	{true, true} ->
++	    find(ToURI);
++	{true, false} ->
++	    {relay, LServer}
++    end.
++
++challenge(Type, Host, false) ->
++    {Type, Host};
++challenge(Type, Host, stale) ->
++    {Type, Host, stale}.
++
++%% true, false, or stale: the digest right but its nonce too old.
+ check_auth(#sip{method = <<"CANCEL">>}, _, _SIPSock) ->
+     true;
+ check_auth(#sip{method = Method, hdrs = Hdrs, body = Body}, AuthHdr, _SIPSock) ->
+@@ -307,21 +349,89 @@
+                    (LUser == esip:unquote(Username))
+                        and (LServer == esip:unquote(Realm))
+            end, esip:get_hdrs(AuthHdr, Hdrs)) of
+-        [Auth|_] ->
+-	    case ejabberd_auth:get_password_s(LUser, LServer) of
+-		<<"">> ->
+-		    false;
+-		Password when is_binary(Password) ->
+-		    esip:check_auth(Auth, Method, Body, Password);
+-		_ScramedPassword ->
+-		    ?ERROR_MSG("Unable to authenticate ~ts@~ts against SCRAM'ed "
+-			       "password", [LUser, LServer]),
+-		    false
+-	    end;
++        [{_, Params} = Auth|_] ->
++	    Digest = case sip_credential(LUser, LServer) of
++			 {password, Password} ->
++			     esip:check_auth(Auth, Method, Body, Password);
++			 {ha1, HA1} ->
++			     check_auth_ha1(Auth, Method, Body, HA1);
++			 none ->
++			     check_auth_xmpp(Auth, Method, Body, LUser, LServer)
++		     end,
++	    Digest andalso
++		check_nonce(esip:unquote(esip:get_param(<<"nonce">>, Params)), LServer);
+         [] ->
+             false
+     end.
+ 
++%% The account's own SIP credential (sip_credentials), when it has one.
++sip_credential(LUser, LServer) ->
++    case is_my_host(LServer) of
++	true ->
++	    maps:get({LUser, LServer}, mod_sip_opt:sip_credentials(LServer), none);
++	false ->
++	    none
++    end.
++
++%% Without one, the XMPP password, which must be stored in plaintext.
++check_auth_xmpp(Auth, Method, Body, LUser, LServer) ->
++    case ejabberd_auth:get_password_s(LUser, LServer) of
++	<<"">> ->
++	    false;
++	Password when is_binary(Password) ->
++	    esip:check_auth(Auth, Method, Body, Password);
++	_ScramedPassword ->
++	    ?ERROR_MSG("Unable to authenticate ~ts@~ts against SCRAM'ed "
++		       "password", [LUser, LServer]),
++	    false
++    end.
++
++%% esip:check_auth/4 (RFC 2617 digest, MD5 and MD5-sess, qop auth and
++%% auth-int) from H(A1) = MD5(username:realm:password) instead of the
++%% password.
++check_auth_ha1({Type, Params}, Method, Body, HA1) ->
++    Get = fun(Name) -> esip:unquote(esip:get_param(Name, Params)) end,
++    Nonce = Get(<<"nonce">>),
++    CNonce = Get(<<"cnonce">>),
++    A1 = case {str:to_lower(Type), str:to_lower(Get(<<"algorithm">>))} of
++	     {<<"digest">>, <<"">>} -> HA1;
++	     {<<"digest">>, <<"md5">>} -> HA1;
++	     {<<"digest">>, <<"md5-sess">>} -> md5_hex([HA1, $:, Nonce, $:, CNonce]);
++	     _ -> unsupported
++	 end,
++    NewMethod = case Method of
++		    <<"ACK">> -> <<"INVITE">>;
++		    _ -> Method
++		end,
++    QOP = Get(<<"qop">>),
++    A2 = case str:to_lower(QOP) of
++	     <<"auth-int">> -> [NewMethod, $:, Get(<<"uri">>), $:, md5_hex(Body)];
++	     _ -> [NewMethod, $:, Get(<<"uri">>)]
++	 end,
++    Response = str:to_lower(Get(<<"response">>)),
++    case {A1, QOP} of
++	{unsupported, _} ->
++	    false;
++	{_, <<"">>} ->
++	    Response == md5_hex([A1, $:, Nonce, $:, md5_hex(A2)]);
++	_ ->
++	    Response == md5_hex([A1, $:, Nonce, $:, Get(<<"nc">>), $:, CNonce,
++				 $:, QOP, $:, md5_hex(A2)])
++    end.
++
++md5_hex(Data) ->
++    esip:hex_encode(erlang:md5(Data)).
++
++%% Whether the account of URI, a local one, may use SIP (access).
++is_allowed(#uri{user = User, host = Host}) ->
++    LServer = jid:nameprep(Host),
++    case jid:make(User, LServer) of
++	error ->
++	    false;
++	JID ->
++	    acl:match_rule(LServer, mod_sip_opt:access(LServer), JID) == allow
++    end.
++
+ allow() ->
+     [<<"OPTIONS">>, <<"REGISTER">>].
+ 
+@@ -338,10 +448,38 @@
+     make_response(Req, #sip{type = response, status = 405,
+ 			    hdrs = [{'allow', allow()}]}).
+ 
+-make_auth_hdr(LServer) ->
++make_auth_hdr(LServer, Stale) ->
+     {<<"Digest">>, [{<<"realm">>, esip:quote(LServer)},
+                     {<<"qop">>, esip:quote(<<"auth">>)},
+-                    {<<"nonce">>, esip:quote(esip:make_hexstr(20))}]}.
++                    {<<"nonce">>, esip:quote(make_nonce(LServer, erlang:system_time(second)))}
++		    | [{<<"stale">>, <<"true">>} || Stale]]}.
++
++%% A nonce that proves itself: when it was minted, and for which realm, by
++%% this server (any node of its cluster).
++make_nonce(LServer, Time) ->
++    TS = integer_to_binary(Time),
++    <<TS/binary, $., (nonce_mac(LServer, TS))/binary>>.
++
++nonce_mac(LServer, TS) ->
++    esip:hex_encode(crypto:mac(hmac, sha256, ejabberd_config:get_shared_key(),
++			       [<<"mod_sip nonce:">>, LServer, $:, TS])).
++
++%% true for a nonce minted here for LServer within NONCE_LIFETIME, stale
++%% for an older one, false for any other.
++check_nonce(Nonce, LServer) ->
++    try
++	[TS, MAC] = binary:split(Nonce, <<".">>),
++	Expected = nonce_mac(LServer, TS),
++	true = byte_size(MAC) == byte_size(Expected) andalso
++	    crypto:hash_equals(MAC, Expected),
++	Age = erlang:system_time(second) - binary_to_integer(TS),
++	if Age < 0 -> false;
++	   Age > ?NONCE_LIFETIME -> stale;
++	   true -> true
++	end
++    catch _:_ ->
++	    false
++    end.
+ 
+ make_response(Req, Resp) ->
+     esip:make_response(Req, Resp, esip:make_tag()).
+@@ -352,6 +490,8 @@
+ is_my_host(LServer) ->
+     gen_mod:is_loaded(LServer, ?MODULE).
+ 
++mod_opt_type(access) ->
++    econf:acl();
+ mod_opt_type(always_record_route) ->
+     econf:bool();
+ mod_opt_type(flow_timeout_tcp) ->
+@@ -362,6 +502,26 @@
+     econf:sip_uri();
+ mod_opt_type(routes) ->
+     econf:list(econf:sip_uri());
++mod_opt_type(sip_credentials) ->
++    econf:map(
++      econf:and_then(
++	econf:jid(),
++	fun(#jid{luser = LUser, lserver = LServer, lresource = <<"">>})
++	      when LUser /= <<"">> ->
++		{LUser, LServer};
++	   (JID) ->
++		econf:fail({bad_jid, jid:encode(JID)})
++	end),
++      econf:and_then(
++	econf:non_empty(econf:binary()),
++	fun(<<"HA1:", _/binary>> = Val) ->
++		<<"HA1:", HA1/binary>> =
++		    (econf:binary("^HA1:[0-9a-fA-F]{32}$"))(Val),
++		{ha1, str:to_lower(HA1)};
++	   (Password) ->
++		{password, Password}
++	end),
++      [unique, {return, map}]);
+ mod_opt_type(via) ->
+     econf:list(
+       fun(L) when is_list(L) ->
+@@ -388,16 +548,20 @@
+       end, [unique]).
+ 
+ -spec mod_options(binary()) -> [{via, [{tcp | tls | udp, {binary(), 1..65535}}]} |
++				{sip_credentials, #{{binary(), binary()} =>
++							{password | ha1, binary()}}} |
+ 				{atom(), term()}].
+ mod_options(Host) ->
+     Route = #uri{scheme = <<"sip">>,
+ 		 host = Host,
+ 		 params = [{<<"lr">>, <<>>}]},
+-    [{always_record_route, true},
++    [{access, all},
++     {always_record_route, true},
+      {flow_timeout_tcp, timer:seconds(120)},
+      {flow_timeout_udp, timer:seconds(29)},
+      {record_route, Route},
+      {routes, [Route]},
++     {sip_credentials, #{}},
+      {via, []}].
+ 
+ mod_doc() ->
+@@ -410,7 +574,15 @@
+               "_`listen.md#ejabberd_sip|ejabberd_sip`_ listen module "
+               "in the ejabberd Documentation.")],
+       opts =>
+-          [{always_record_route,
++          [{access,
++            #{value => ?T("AccessName"),
++              desc =>
++                  ?T("The access rule an account must match to register "
++                     "with the SIP registrar or to send an authenticated "
++                     "request as a local sender through the proxy; a "
++                     "refused account is answered '403'. "
++                     "The default value is 'all'.")}},
++           {always_record_route,
+             #{value => "true | false",
+               desc =>
+                   ?T("Always insert \"Record-Route\" header into "
+@@ -445,6 +617,22 @@
+                      "to this SIP proxy server. The default is a list containing "
+                      "a single SIP URI constructed from the virtual host "
+                      "on which the module is loaded.")}},
++           {sip_credentials,
++            #{value => "{JID: Password | HA1}",
++              desc =>
++                  ?T("SIP digest credentials independent of the accounts' "
++                     "XMPP passwords, for servers that store those "
++                     "SCRAM-hashed. Each key is an account's bare JID "
++                     "'user@host', each value the account's SIP password "
++                     "in plaintext or \"HA1:\" followed by the 32 hex "
++                     "digits of MD5(\"user:realm:password\"), so that the "
++                     "configuration need not hold the password; the realm "
++                     "is the host. An account listed here is authenticated "
++                     "against this credential only; an account not listed "
++                     "is authenticated against its XMPP password, which "
++                     "must then be stored in plaintext. Only the entries "
++                     "of the host the module is loaded on are consulted. "
++                     "The default is none.")}},
+            {via,
+             #{value => "[URI, ...]",
+               desc =>
+@@ -462,6 +650,10 @@
+       example =>
+           ["modules:",
+            "  mod_sip:",
++           "    access: sip_users",
++           "    sip_credentials:",
++           "      \"alice@example.com\": \"HA1:5d41402abc4b2a76b9719d911017c592\"",
++           "      \"bob@example.com\": \"secret\"",
+            "    always_record_route: false",
+            "    record_route: \"sip:example.com;lr\"",
+            "    routes:",
+diff -ru a/src/mod_sip_opt.erl b/src/mod_sip_opt.erl
+--- a/src/mod_sip_opt.erl
++++ b/src/mod_sip_opt.erl
+@@ -3,13 +3,21 @@
+ 
+ -module(mod_sip_opt).
+ 
++-export([access/1]).
+ -export([always_record_route/1]).
+ -export([flow_timeout_tcp/1]).
+ -export([flow_timeout_udp/1]).
+ -export([record_route/1]).
+ -export([routes/1]).
++-export([sip_credentials/1]).
+ -export([via/1]).
+ 
++-spec access(gen_mod:opts() | global | binary()) -> 'all' | acl:acl().
++access(Opts) when is_map(Opts) ->
++    gen_mod:get_opt(access, Opts);
++access(Host) ->
++    gen_mod:get_module_opt(Host, mod_sip, access).
++
+ -spec always_record_route(gen_mod:opts() | global | binary()) -> boolean().
+ always_record_route(Opts) when is_map(Opts) ->
+     gen_mod:get_opt(always_record_route, Opts);
+@@ -40,6 +48,12 @@
+ routes(Host) ->
+     gen_mod:get_module_opt(Host, mod_sip, routes).
+ 
++-spec sip_credentials(gen_mod:opts() | global | binary()) -> #{{binary(),binary()} => {'ha1' | 'password',binary()}}.
++sip_credentials(Opts) when is_map(Opts) ->
++    gen_mod:get_opt(sip_credentials, Opts);
++sip_credentials(Host) ->
++    gen_mod:get_module_opt(Host, mod_sip, sip_credentials).
++
+ -spec via(gen_mod:opts() | global | binary()) -> [{'tcp' | 'tls' | 'udp',{binary(),1..65535}}].
+ via(Opts) when is_map(Opts) ->
+     gen_mod:get_opt(via, Opts);
+diff -ru a/src/mod_sip_proxy.erl b/src/mod_sip_proxy.erl
+--- a/src/mod_sip_proxy.erl
++++ b/src/mod_sip_proxy.erl
+@@ -31,7 +31,8 @@
+ -behaviour(p1_fsm).
+ 
+ %% API
+--export([start/2, start_link/2, route/3, route/4]).
++-export([start/2, start_link/2, route/3, route/4,
++	 is_signed_dialog_request/2]).
+ 
+ -export([init/1, wait_for_request/2,
+ 	 wait_for_response/2, handle_event/3,
+@@ -42,6 +43,9 @@
+ -include_lib("esip/include/esip.hrl").
+ 
+ -define(SIGN_LIFETIME, 300). %% in seconds.
++%% How long the Record-Route signature lets the requests of a dialog
++%% through, a call's length at most.
++-define(DIALOG_SIGN_LIFETIME, 86400). %% in seconds.
+ 
+ -record(state, {host = <<"">>  :: binary(),
+ 		opts = []      :: [{certfile, binary()}],
+@@ -72,7 +76,7 @@
+ 		[{_, URI, _}|_] ->
+ 		    case cmp_uri(URI, ConfiguredRRoute) of
+ 			true ->
+-			    case is_signed_by_me(URI#uri.user, Hdrs) of
++			    case is_signed_by_me(URI#uri.user, Hdrs, ?SIGN_LIFETIME) of
+ 				true ->
+ 				    route_statelessly(Req, LServer, Opts);
+ 				false ->
+@@ -111,27 +115,26 @@
+     Req1 = prepare_request(State#state.host, Req),
+     case connect(Req1, Opts) of
+ 	{ok, SIPSocketsWithURIs} ->
+-	    NewState =
++	    {NewState, LastErr} =
+ 		lists:foldl(
+-		  fun(_SIPSocketWithURI, {error, _} = Err) ->
+-			  Err;
+-		     ({SIPSocket, URI}, #state{tr_ids = TrIDs} = AccState) ->
++		  fun({SIPSocket, URI}, {#state{tr_ids = TrIDs} = AccState, AccErr}) ->
+ 			  Req2 = add_record_route_and_set_uri(
+ 				   URI, State#state.host, Req1),
+ 			  Req3 = add_via(SIPSocket, State#state.host, Req2),
+-			  case esip:request(SIPSocket, Req3,
+-					    {?MODULE, route, [self()]}) of
++			  case send_branch(SIPSocket, Req3) of
+ 			      {ok, ClientTrID} ->
+ 				  NewTrIDs = [ClientTrID|TrIDs],
+-				  AccState#state{tr_ids = NewTrIDs};
++				  {AccState#state{tr_ids = NewTrIDs}, AccErr};
+ 			      Err ->
+-				  cancel_pending_transactions(AccState),
+-				  Err
++				  ?INFO_MSG("Skipping a branch of ~ts to ~ts: ~p",
++					    [Req#sip.method,
++					     esip:encode_uri(URI), Err]),
++				  {AccState, Err}
+ 			  end
+-		  end, State, SIPSocketsWithURIs),
++		  end, {State, undefined}, SIPSocketsWithURIs),
+ 	    case NewState of
+-		{error, _} = Err ->
+-		    {Status, Reason} = esip:error_status(Err),
++		#state{tr_ids = []} ->
++		    {Status, Reason} = esip:error_status(LastErr),
+ 		    esip:reply(TrID, mod_sip:make_response(
+ 				       Req, #sip{type = response,
+ 						 status = Status,
+@@ -158,6 +161,18 @@
+ wait_for_request(_Event, State) ->
+     {next_state, wait_for_request, State}.
+ 
++%% One branch of a fork, not tried over a connection already gone.
++send_branch(#sip_socket{type = Type, pid = Pid} = SIPSocket, Req)
++  when Type /= udp, is_pid(Pid), node(Pid) == node() ->
++    case is_process_alive(Pid) of
++	true ->
++	    esip:request(SIPSocket, Req, {?MODULE, route, [self()]});
++	false ->
++	    {error, closed}
++    end;
++send_branch(SIPSocket, Req) ->
++    esip:request(SIPSocket, Req, {?MODULE, route, [self()]}).
++
+ wait_for_response({#sip{method = <<"CANCEL">>, type = request}, _TrID}, State) ->
+     cancel_pending_transactions(State),
+     {next_state, wait_for_response, State};
+@@ -318,29 +333,50 @@
+     mod_sip_opt:always_record_route(LServer).
+ 
+ make_sign(TS, Hdrs) ->
+-    {_, #uri{user = FUser, host = FServer}, FParams} = esip:get_hdr('from', Hdrs),
+-    {_, #uri{user = TUser, host = TServer}, _} = esip:get_hdr('to', Hdrs),
++    {_, FromURI, FParams} = esip:get_hdr('from', Hdrs),
++    {_, ToURI, _} = esip:get_hdr('to', Hdrs),
++    make_sign(TS, FromURI, esip:get_param(<<"tag">>, FParams), ToURI, Hdrs).
++
++make_sign(TS, #uri{user = FUser, host = FServer}, FromTag,
++	  #uri{user = TUser, host = TServer}, Hdrs) ->
+     LFUser = safe_nodeprep(FUser),
+     LTUser = safe_nodeprep(TUser),
+     LFServer = safe_nameprep(FServer),
+     LTServer = safe_nameprep(TServer),
+-    FromTag = esip:get_param(<<"tag">>, FParams),
+     CallID = esip:get_hdr('call-id', Hdrs),
+     SharedKey = ejabberd_config:get_shared_key(),
+     str:sha([SharedKey, LFUser, LFServer, LTUser, LTServer,
+ 		FromTag, CallID, TS]).
+ 
+-is_signed_by_me(TS_Sign, Hdrs) ->
++%% Signed for the dialog's caller, From and To as in the request that set
++%% it up, or for its callee, the other way round.
++is_signed_by_me(TS_Sign, Hdrs, Lifetime) ->
+     try
+ 	[TSBin, Sign] = str:tokens(TS_Sign, <<"-">>),
+ 	TS = (binary_to_integer(TSBin)),
+ 	NowTS = erlang:system_time(second),
+-	true = (NowTS - TS) =< ?SIGN_LIFETIME,
+-	Sign == make_sign(TSBin, Hdrs)
++	true = (NowTS - TS) =< Lifetime,
++	{_, ToURI, TParams} = esip:get_hdr('to', Hdrs),
++	{_, FromURI, _} = esip:get_hdr('from', Hdrs),
++	Sign == make_sign(TSBin, Hdrs) orelse
++	    Sign == make_sign(TSBin, ToURI, esip:get_param(<<"tag">>, TParams),
++			      FromURI, Hdrs)
+     catch _:_ ->
+ 	    false
+     end.
+ 
++%% A request within a dialog set up through this proxy, which carries the
++%% Record-Route it signed for LServer as its top Route.
++is_signed_dialog_request(#sip{hdrs = Hdrs} = Req, LServer) ->
++    is_request_within_dialog(Req) andalso
++	case esip:get_hdrs('route', Hdrs) of
++	    [{_, URI, _}|_] ->
++		cmp_uri(URI, get_configured_record_route(LServer)) andalso
++		    is_signed_by_me(URI#uri.user, Hdrs, ?DIALOG_SIGN_LIFETIME);
++	    [] ->
++		false
++	end.
++
+ get_configured_vias(LServer) ->
+     mod_sip_opt:via(LServer).
+ 
