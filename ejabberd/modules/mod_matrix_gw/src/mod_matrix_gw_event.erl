@@ -373,10 +373,13 @@ room_iq(_) ->
 
 %% <room-info/> from what the room module read of its state: id, version,
 %% encryption (undefined or the m.room.encryption content), direct, power
-%% (the asking user's level), members [{MXID, Membership}].
+%% (the asking user's level), members [{MXID, Membership} | {MXID,
+%% Membership, Level}], and redact (optional: the level a redaction of
+%% another's event needs; with each member's level, what the device judges
+%% a forwarded m.room.redaction by, AUDIT2 L4/B18).
 -spec room_info_el(map()) -> xmlel().
 room_info_el(#{id := ID, version := Version, encryption := Enc, direct := Direct,
-               power := Power, members := Members}) ->
+               power := Power, members := Members} = Info) ->
     EncAttrs =
         case Enc of
             #{<<"algorithm">> := Alg} when is_binary(Alg) ->
@@ -390,10 +393,13 @@ room_info_el(#{id := ID, version := Version, encryption := Enc, direct := Direct
            attrs = [{<<"xmlns">>, ?NS_E2E}, {<<"id">>, ID}, {<<"version">>, Version}] ++
                EncAttrs ++
                [{<<"direct">>, case Direct of true -> <<"1">>; false -> <<"0">> end},
-                {<<"power">>, integer_to_binary(Power)}],
+                {<<"power">>, integer_to_binary(Power)}] ++
+               [{<<"redact">>, integer_to_binary(R)} || R <- [maps:get(redact, Info, none)], is_integer(R)],
            children = [#xmlel{name = <<"member">>,
-                              attrs = [{<<"id">>, M}, {<<"membership">>, S}]}
-                       || {M, S} <- lists:sort(Members)]}.
+                              attrs = [{<<"id">>, element(1, M)}, {<<"membership">>, element(2, M)}] ++
+                                  [{<<"power">>, integer_to_binary(P)}
+                                   || tuple_size(M) == 3, P <- [element(3, M)], is_integer(P)]}
+                       || M <- lists:sort(Members)]}.
 
 int(I, _) when is_integer(I), I >= 0 -> integer_to_binary(I);
 int(B, Default) when is_binary(B) ->

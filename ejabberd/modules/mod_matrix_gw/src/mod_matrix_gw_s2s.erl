@@ -28,12 +28,15 @@
 %% API
 -export([start_link/2, supervisor/1, create_db/0,
          get_connection/2, check_auth/5, check_signature/3,
-         get_matrix_host_port/2, get_destination/2, queue_edu/3,
+         get_destination/2, queue_edu/3,
          cacerts/1]).
 %% the fork: the limits against a hostile server (AUDIT-A A4, A6, A18)
 -export([rate/4, limit/2, valid_server_name/1]).
 %% the fork: EDUs held for a server that was down (AUDIT2-L L1)
 -export([held_edus/1]).
+-ifdef(TEST).
+-export([key_response_ok/4]).
+-endif.
 
 %% gen_statem callbacks
 -export([init/1, terminate/3, code_change/4, callback_mode/0]).
@@ -52,6 +55,9 @@
 -record(pending,
         {request_id :: any(),
          servers :: [binary()],
+         %% the fork (AUDIT2 S11): the server asked, the matrix server
+         %% itself or a notary
+         via :: binary() | undefined,
          key_queue = []}).
 
 -record(wait,
@@ -69,6 +75,7 @@
 -record(data,
         {host :: binary(),
          matrix_server :: binary(),
+         %% unused since the fork (AUDIT2 S13), kept for the record's shape
          matrix_host_port :: {binary(), integer()} | undefined,
          %% the fork: where the server is (mod_matrix_gw_http:resolve/3)
          %% and until when that holds; the EDUs waiting for a transaction
@@ -169,28 +176,50 @@ create_db() ->
 
 %% The fork: Cost more of Key in the current window of Period ms, if that
 %% stays within Max; false (nothing counted) otherwise. A fixed window per
-%% key; with no table (the module not started) everything is allowed. Past
-%% ?RATE_MAX_KEYS keys the table starts over (every window anew).
+%% key; with no table (the module not started) everything is allowed. A
+%% counter row is {Key, Window, N, Expires}; past rate_max_keys() rows the
+%% expired ones go (counters and the negative cache alike, AUDIT2 S10), and
+%% when that is not enough the tenth that expires first: the other origins'
+%% windows go on.
 -spec rate(term(), pos_integer(), pos_integer(), non_neg_integer()) -> boolean().
 rate(Key, Max, Period, Cost) ->
-    Window = erlang:monotonic_time(millisecond) div Period,
+    Now = erlang:monotonic_time(millisecond),
+    Window = Now div Period,
     try ets:lookup(?RATE_TAB, Key) of
-        [{_, Window, N}] when N + Cost > Max ->
+        [{_, Window, N, _}] when N + Cost > Max ->
             false;
-        [{_, Window, _}] ->
+        [{_, Window, _, _}] ->
             ets:update_counter(?RATE_TAB, Key, {3, Cost}),
             true;
         _ when Cost > Max ->
             false;
         _ ->
-            case ets:info(?RATE_TAB, size) > ?RATE_MAX_KEYS of
-                true -> ets:delete_all_objects(?RATE_TAB);
+            case ets:info(?RATE_TAB, size) >= limit(rate_max_keys, ?RATE_MAX_KEYS) of
+                true -> purge_rates(Now);
                 false -> ok
             end,
-            ets:insert(?RATE_TAB, {Key, Window, Cost}),
+            ets:insert(?RATE_TAB, {Key, Window, Cost, (Window + 1) * Period}),
             true
     catch error:badarg ->
             true
+    end.
+
+%% The rows of the rate table whose time is over; then, while the table is
+%% still full, the tenth of it that expires first.
+purge_rates(Now) ->
+    ets:select_delete(?RATE_TAB, [{{'_', '_', '_', '$1'}, [{'=<', '$1', Now}], [true]},
+                                  {{'_', '$1', negative}, [{'=<', '$1', Now}], [true]}]),
+    Max = limit(rate_max_keys, ?RATE_MAX_KEYS),
+    case ets:info(?RATE_TAB, size) of
+        Size when Size >= Max ->
+            Expiries = lists:sort(ets:select(?RATE_TAB, [{{'_', '_', '_', '$1'}, [], ['$1']},
+                                                         {{'_', '$1', negative}, [], ['$1']}])),
+            Cut = lists:nth(max(1, min(length(Expiries), Size div 10)), Expiries),
+            ets:select_delete(?RATE_TAB, [{{'_', '_', '_', '$1'}, [{'=<', '$1', Cut}], [true]},
+                                          {{'_', '$1', negative}, [{'=<', '$1', Cut}], [true]}]),
+            ok;
+        _ ->
+            ok
     end.
 
 %% The fork: a limit, Default unless the suite set another
@@ -288,12 +317,6 @@ get_key(Host, MatrixServer, KeyID) ->
                     gen_statem:call(S2SPid, {get_key, KeyID});
                 Error -> Error
             end
-    end.
-
-get_matrix_host_port(Host, MatrixServer) ->
-    case get_destination(Host, MatrixServer) of
-        #{host := H, port := P} -> {H, P};
-        Error -> Error
     end.
 
 %% The fork: where MatrixServer's federation API is, with the name its
@@ -625,15 +648,6 @@ handle_event1(info, resend_edus, _State, #data{edu_txn = {undefined, TxnID, EDUs
     {keep_state, send_edu_txn(TxnID, EDUs, Tries + 1, Data)};
 handle_event1(info, retry_held_edus, _State, Data) ->
     {keep_state, maybe_send_edus(Data#data{edu_due = true, edu_timer = undefined})};
-handle_event1({call, From}, get_matrix_host_port, _State, Data) ->
-    case Data#data.matrix_host_port of
-        undefined ->
-            Result = do_get_matrix_host_port(Data#data.matrix_server),
-            Data2 = Data#data{matrix_host_port = Result},
-            {keep_state, Data2, [{reply, From, Result}]};
-        Result ->
-            {keep_state_and_data, [{reply, From, Result}]}
-    end;
 handle_event1({call, From}, {get_key, KeyID}, State, Data) ->
     Now = erlang:system_time(millisecond),
     case maps:find(KeyID, Data#data.keys) of
@@ -693,6 +707,7 @@ handle_event1({call, From}, {get_key, KeyID}, State, Data) ->
 handle_event1(cast, {key_reply, RequestID, HTTPResult}, State,
              #data{state = #pending{request_id = RequestID,
                                     servers = Servers,
+                                    via = Via,
                                     key_queue = KeyQueue} = St} = Data) ->
     TS = erlang:system_time(millisecond),
     Res =
@@ -710,17 +725,11 @@ handle_event1(cast, {key_reply, RequestID, HTTPResult}, State,
                     %% the fork: the keys are the server's we asked about
                     #{<<"server_name">> := ServerName} = JSON,
                     ServerName = Data#data.matrix_server,
-                    {KeyID, KeyData, _} = maps:next(maps:iterator(VerifyKeys)),
-                    #{<<"key">> := SKey} = KeyData,
-                    VerifyKey = mod_matrix_gw:base64_decode(SKey),
-                    ?DEBUG("key ~p~n", [VerifyKey]),
-                    ?DEBUG("check ~p~n",
-                           [catch check_signature(
-                                    JSON, Data#data.matrix_server,
-                                    KeyID, VerifyKey)]),
-                    true = check_signature(
-                             JSON, Data#data.matrix_server,
-                             KeyID, VerifyKey),
+                    %% the fork (AUDIT2 S11): signed by the server under
+                    %% every key it lists, and by the notary that answered
+                    true = key_response_ok(
+                             JSON, Data#data.matrix_server, Via,
+                             fun(NotaryKeyID) -> notary_key(Data#data.host, Via, NotaryKeyID) end),
                     #{<<"valid_until_ts">> := ValidUntil} = JSON,
                     ValidUntil2 =
                         min(ValidUntil,
@@ -1031,94 +1040,6 @@ local_destination(Data) ->
             {Dest, Data#data{destination = {Dest, Now + TTL}}}
     end.
 
-do_get_matrix_host_port(MatrixServer) ->
-    case binary:split(MatrixServer, <<":">>) of
-        [Addr] ->
-            case inet:parse_address(binary_to_list(Addr)) of
-                {ok, _} ->
-                    {Addr, 8448};
-                _ ->
-                    URL = <<"https://", Addr/binary, "/.well-known/matrix/server">>,
-                    HTTPRes =
-                        httpc:request(get, {URL, []},
-                                      [{timeout, 5000}],
-                                      [{sync, true},
-                                       {body_format, binary}]),
-                    ?DEBUG("HTTPRes ~p~n", [HTTPRes]),
-                    Res =
-                        case HTTPRes of
-                            {ok, {{_, 200, _}, _Headers, Body}} ->
-                                try
-                                    case misc:json_decode(Body) of
-                                        #{<<"m.server">> := Server} ->
-                                            case binary:split(Server, <<":">>) of
-                                                [ServerAddr] ->
-                                                    {ServerAddr, 8448};
-                                                [ServerAddr, ServerPort] ->
-                                                    {ServerAddr, binary_to_integer(ServerPort)}
-                                            end
-                                    end
-                                catch
-                                    _:_ ->
-                                        error
-                                end;
-                            _ ->
-                                error
-                        end,
-                    case Res of
-                        error ->
-                            SRVName =
-                                "_matrix._tcp." ++ binary_to_list(MatrixServer),
-                            case inet_res:getbyname(SRVName, srv, 5000) of
-                                {ok, HostEntry} ->
-                                    {hostent, _Name, _Aliases, _AddrType, _Len,
-                                     HAddrList} = HostEntry,
-                                    case h_addr_list_to_host_ports(HAddrList) of
-                                        {ok, [{Host, Port} | _]} ->
-                                            {list_to_binary(Host), Port};
-                                        _ ->
-                                            {MatrixServer, 8448}
-                                    end;
-                                {error, _} ->
-                                    {MatrixServer, 8448}
-                            end;
-                        _ ->
-                            Res
-                    end
-            end;
-        [Addr, SPort] ->
-            case catch binary_to_integer(SPort) of
-                Port when is_integer(Port) ->
-                    {Addr, Port};
-                _ ->
-                    error
-            end
-    end.
-
-%% Copied from xmpp_stream_out.erl
--type host_port() :: {inet:hostname(), inet:port_number()}.
--type h_addr_list() :: [{integer(), integer(), inet:port_number(), string()}].
--spec h_addr_list_to_host_ports(h_addr_list()) -> {ok, [host_port(),...]} |
-						  {error, nxdomain}.
-h_addr_list_to_host_ports(AddrList) ->
-    PrioHostPorts = lists:flatmap(
-		      fun({Priority, Weight, Port, Host}) ->
-			      N = case Weight of
-				      0 -> 0;
-				      _ -> (Weight + 1) * p1_rand:uniform()
-				  end,
-			      [{Priority * 65536 - N, Host, Port}];
-			 (_) ->
-			      []
-		      end, AddrList),
-    HostPorts = [{Host, Port}
-		 || {_Priority, Host, Port} <- lists:usort(PrioHostPorts)],
-    case HostPorts of
-	[] -> {error, nxdomain};
-	_ -> {ok, HostPorts}
-    end.
-
-
 %% The fork: the Host header a request carries when the server is reached
 %% at another name than its own (an SRV target).
 host_header(#{host := Name, name := Name}) -> [];
@@ -1137,6 +1058,68 @@ check_signature(JSON, SignatureName, KeyID, VerifyKey) ->
         _:_ ->
             false
     end.
+
+%% The fork (AUDIT2 S11): a /key/v2 answer about ServerName is taken only
+%% when every key in its verify_keys is a key of ed25519 that signed the
+%% answer (the spec: "signed by each of the keys"), and, when a notary Via
+%% answered for ServerName, when it carries a signature of Via's that
+%% verifies with Via's own key (GetNotaryKey(KeyID) -> {ok, Key, _}).
+-spec key_response_ok(map(), binary(), binary() | undefined, fun((binary()) -> term())) -> boolean().
+key_response_ok(#{<<"verify_keys">> := VerifyKeys} = JSON, ServerName, Via, GetNotaryKey)
+  when is_map(VerifyKeys), map_size(VerifyKeys) > 0 ->
+    SelfSigned =
+        lists:all(
+          fun({<<"ed25519:", _/binary>> = KeyID, #{<<"key">> := SKey}}) when is_binary(SKey) ->
+                  case catch mod_matrix_gw:base64_decode(SKey) of
+                      Key when is_binary(Key), byte_size(Key) == 32 ->
+                          check_signature(JSON, ServerName, KeyID, Key);
+                      _ ->
+                          false
+                  end;
+             (_) ->
+                  false
+          end, maps:to_list(VerifyKeys)),
+    SelfSigned andalso
+        case Via of
+            ServerName -> true;
+            undefined -> true;
+            _ -> notary_signed(JSON, Via, GetNotaryKey)
+        end;
+key_response_ok(_, _, _, _) ->
+    false.
+
+%% A notary's key, through the notary's own connection, waited for at most
+%% ten seconds (two notaries fetching each other's keys through each other
+%% must not wait for ever).
+notary_key(Host, Via, KeyID) ->
+    Conn = case mod_matrix_gw_opt:matrix_domain(Host) of
+               Via -> own;
+               _ -> catch get_connection(Host, Via)
+           end,
+    case Conn of
+        own ->
+            get_key(Host, Via, KeyID);
+        {ok, Pid} when Pid /= self() ->
+            catch gen_statem:call(Pid, {get_key, KeyID}, 10000);
+        _ ->
+            error
+    end.
+
+notary_signed(#{<<"signatures">> := #{} = Sigs} = JSON, Via, GetNotaryKey) ->
+    case Sigs of
+        #{Via := #{} = ViaSigs} ->
+            lists:any(
+              fun(KeyID) ->
+                      case GetNotaryKey(KeyID) of
+                          {ok, Key, _} -> check_signature(JSON, Via, KeyID, Key);
+                          _ -> false
+                      end
+              end, maps:keys(ViaSigs));
+        _ ->
+            false
+    end;
+notary_signed(_, _, _) ->
+    false.
 
 request_keys(Via, Data) ->
     %% the fork: found by the spec's discovery, over verified TLS
@@ -1178,10 +1161,11 @@ request_keys(Via, Data) ->
                 _ ->
                     httpc:cancel_request(OldReqID)
             end,
-            Data#data{state = St#pending{request_id = RequestID}};
+            Data#data{state = St#pending{request_id = RequestID, via = Via}};
         #wait{timer_ref = TimerRef} ->
             erlang:cancel_timer(TimerRef),
             NotaryServers = mod_matrix_gw_opt:notary_servers(Data#data.host),
             Data#data{state = #pending{request_id = RequestID,
-                                       servers = NotaryServers}}
+                                       servers = NotaryServers,
+                                       via = Via}}
     end.

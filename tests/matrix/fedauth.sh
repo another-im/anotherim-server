@@ -101,6 +101,15 @@ if want fedauth; then
     wait
     check "fedauth S2 prev_events not a list: an error of its own" has "$tmp/fas2" '^200 \{"pdus":\{"[^"]+":\{"error"'
     check "fedauth S2 and the chat goes on" has "$tmp/fas2x" "body=fa-s2-after-$$"
+    # AUDIT2 S17: a /send_join or /send_leave member event of the wrong
+    # types answers M_BAD_JSON (the handler crashed into a 500 before)
+    for ep in send_join send_leave; do
+        run fa17$ep fed PUT "/_matrix/federation/v2/$ep/$dmroom/\$fa17-$ep" \
+            "$(printf '{"content":{"membership":"%s"},"room_id":"%s","sender":17,"state_key":17,"type":"m.room.member","origin_server_ts":"x","depth":1,"prev_events":[],"auth_events":[]}' \
+                "$(case $ep in send_join) echo join ;; *) echo leave ;; esac)" "$dmroom")"
+        check "fedauth S17 /$ep of a member event with a number for its sender: 400 M_BAD_JSON" \
+            has "$tmp/fa17$ep" '^400 .*M_BAD_JSON'
+    done
 
     # A6: at most 100 one-time keys of our devices claimed a minute by one
     # server (a device that is not there costs one too: nothing is drained).

@@ -60,6 +60,10 @@
 -define(CLAIMS_PER_MINUTE, 100).
 -define(MAX_CLAIM, 100).
 -define(LOCAL_CLAIMS_PER_MINUTE, 200).
+%% the fork (AUDIT2 S15): active devices one account may have; a new one
+%% past it retires the oldest unbound device (then the oldest whose
+%% resource is not online)
+-define(MAX_DEVICES, 20).
 
 -type us() :: {binary(), binary()}.
 
@@ -461,27 +465,33 @@ bind(Host, LUser, Res, ID, Name, Replaces) ->
                  || #matrix_device{us_dev = {_, Other}, resource = R, state = active} = D
                         <- mnesia:index_read(matrix_device, US, #matrix_device.us),
                     R == Res, Other /= ID],
-                New = case mnesia:read(matrix_device, {US, ID}, write) of
-                          [#matrix_device{state = active} = D] ->
-                              D#matrix_device{resource = Res, name = Name};
-                          _ ->
-                              #matrix_device{us_dev = {US, ID}, us = US, resource = Res, name = Name,
-                                             created = erlang:system_time(millisecond)}
-                      end,
+                {New, Fresh} =
+                    case mnesia:read(matrix_device, {US, ID}, write) of
+                        [#matrix_device{state = active} = D] ->
+                            {D#matrix_device{resource = Res, name = Name}, false};
+                        _ ->
+                            {#matrix_device{us_dev = {US, ID}, us = US, resource = Res, name = Name,
+                                            created = erlang:system_time(millisecond)}, true}
+                    end,
                 mnesia:write(New),
+                Evicted = case Fresh of
+                              true -> evict(US, ID, Replaces, Live);
+                              false -> none
+                          end,
                     %% the replaced device's resource, before the unbinding above
                 %% (read again: it is <<>> now when it was Res)
-                case Replaces /= <<>> andalso Replaces /= ID andalso OldRes /= none
-                    andalso retire(US, Replaces) of
-                    true -> {replaced, Replaces, OldRes};
-                    false -> none
-                end
+                {case Replaces /= <<>> andalso Replaces /= ID andalso OldRes /= none
+                     andalso retire(US, Replaces) of
+                     true -> {replaced, Replaces, OldRes};
+                     false -> none
+                 end, Evicted}
         end,
     case mnesia:transaction(F) of
         {aborted, {conflict, R}} ->
             ?INFO_MSG("matrix e2e: device ~s of ~s is bound to another resource", [ID, LUser]),
             {conflict, R};
-        {atomic, Replaced} ->
+        {atomic, {Replaced, Evicted}} ->
+            evicted(Host, LUser, Evicted),
             ?INFO_MSG("matrix e2e: device ~s of ~s bound to its resource~s",
                       [ID, LUser, case Replaced of
                                       {replaced, O, _} -> [", replacing ", O];
@@ -503,6 +513,49 @@ bind(Host, LUser, Res, ID, Name, Replaces) ->
             end,
             {ok, stream(US)}
     end.
+
+%% (AUDIT2 S15) In bind/6's transaction, a new device ID of US written: past
+%% ?MAX_DEVICES active ones, the oldest bound to no resource is retired, or
+%% else the oldest whose resource is not online (Live); never ID itself nor
+%% the device it replaces (retired by bind/6 already). {Device, Resource} or
+%% none.
+evict(US, ID, Replaces, Live) ->
+    Active = [D || #matrix_device{state = active, us_dev = {_, Other}} = D
+                       <- mnesia:index_read(matrix_device, US, #matrix_device.us),
+                   Other /= ID, Other /= Replaces],
+    case length(Active) + 1 > max_devices() of
+        true ->
+            Oldest = fun(Ds) -> lists:keysort(#matrix_device.created, Ds) end,
+            case Oldest([D || #matrix_device{resource = <<>>} = D <- Active])
+                ++ Oldest([D || #matrix_device{resource = R} = D <- Active,
+                                R /= <<>>, not lists:member(R, Live)]) of
+                [#matrix_device{us_dev = {_, Victim}, resource = R} | _] ->
+                    retire(US, Victim),
+                    {Victim, R};
+                [] ->
+                    none
+            end;
+        false ->
+            none
+    end.
+
+max_devices() ->
+    persistent_term:get({?MODULE, max_devices}, ?MAX_DEVICES).
+
+%% The device evict/4 retired: one bound nowhere goes with its queue (as an
+%% A15 replace); one with a resource is told at its next session.
+evicted(_Host, _LUser, none) ->
+    ok;
+evicted(Host, LUser, {Old, Res}) ->
+    ?INFO_MSG("matrix e2e: device ~s of ~s retired: over ~B devices", [Old, LUser, max_devices()]),
+    case Res of
+        <<>> ->
+            drop_queue(Host, LUser, Old),
+            forget_device(Host, LUser, Old);
+        _ ->
+            queue(Host, LUser, Old, {device_deleted, Old})
+    end,
+    device_changed(Host, LUser, Old, deleted, none).
 
 %% The device id a resource registered.
 bound_device(Host, LUser, Res) ->

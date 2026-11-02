@@ -139,7 +139,8 @@ ejabberd_test_() ->
                                {"remote claims, a request per server", fun remote_claim/0},
                                {"EDUs in: the origin, the stale copy, the fan-out", fun edus_in/0},
                                {"membership: peer servers and who shares a room", fun membership/0},
-                               {"the gateway's disco#info and the iqs through mod_matrix_gw", fun through/0}]]
+                               {"the gateway's disco#info and the iqs through mod_matrix_gw", fun through/0},
+                               {"S15: past the cap a new device retires the oldest unbound one", fun s15_device_cap/0}]]
      end}.
 
 reg(U) ->
@@ -818,4 +819,39 @@ through() ->
     receive
         {route, #iq{id = <<"q">>, type = result}} -> ok
     after 5000 -> error(timeout)
+    end.
+
+%% AUDIT2 S15: one resource binding fresh ids over and over leaves each
+%% earlier device unbound; past the cap (3 here) the oldest goes, told to
+%% the federation and the user's devices as a deleted device.
+s15_device_cap() ->
+    ok = reg(<<"pat">>),
+    persistent_term:put({?E2E, max_devices}, 3),
+    try
+        Full = <<"pat@example.com/one">>,
+        Other = <<"pat@example.com/two">>,
+        Ids = fun() -> lists:sort([D || {D, _} <- ?E2E:devices_of(?HOST, <<"pat">>)]) end,
+        [begin ?assertMatch(#xmlel{}, bind(Full, D)), timer:sleep(5) end
+         || D <- [<<"PATA">>, <<"PATB">>, <<"PATC">>]],
+        ?assertEqual([<<"PATA">>, <<"PATB">>, <<"PATC">>], Ids()),
+        _ = sunk(),
+        %% the fourth: PATA, the oldest unbound, is retired
+        ?assertMatch(#xmlel{}, bind(Full, <<"PATD">>)),
+        ?assertEqual([<<"PATB">>, <<"PATC">>, <<"PATD">>], Ids()),
+        Sunk = sunk(),
+        %% its queue dropped, the others told the list changed
+        ?assert(lists:member({drop, <<"pat">>, <<"PATA">>}, Sunk)),
+        ?assert(lists:any(fun({queue, <<"pat">>, <<"PATB">>, {devices_changed, _}}) -> true;
+                             (_) -> false
+                          end, Sunk)),
+        ?assertEqual(error, ?E2E:resource_of(?HOST, <<"pat">>, <<"PATA">>)),
+        %% the same id again is no new device: nothing retired
+        ?assertMatch(#xmlel{}, bind(Full, <<"PATD">>)),
+        ?assertEqual([<<"PATB">>, <<"PATC">>, <<"PATD">>], Ids()),
+        %% another resource: the oldest unbound again (PATB), the bound
+        %% and online PATD stays
+        ?assertMatch(#xmlel{}, bind(Other, <<"PATE">>)),
+        ?assertEqual([<<"PATC">>, <<"PATD">>, <<"PATE">>], Ids())
+    after
+        persistent_term:erase({?E2E, max_devices})
     end.
