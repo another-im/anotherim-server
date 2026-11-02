@@ -66,6 +66,8 @@ if want e2e; then
         "expect:type=groupchat from=$ENC/gwen:synapse.test.* event=m.room.encrypted .*eme=$NS evid=\\\$.* json:90" \
         "gcevent:$ENC:m.room.encrypted:$megolm" "expect:sent=\\\$:30" \
         "iq:$ENC:get:<room-info xmlns='$NS'/>" \
+        "iq:{idjid}@$GW:get:<room-info xmlns='$NS'/>" \
+        "iq:!nosuchroom%synapse.test@$GW:get:<room-info xmlns='$NS'/>" \
         "expect:type=groupchat from=$ENC/gwen:synapse.test.* event=m.room.redaction .*retract=:60" \
         "iq:$ENC:set:<redact xmlns='$NS' event='{sent}'/>" \
         "gc:$ENC:plain-into-room" "expect:type=error from=$ENC.* not-encrypted:30" \
@@ -80,6 +82,12 @@ if want e2e; then
         sh -c "grep -q '^m.room.encrypted from=@ann:another.test' '$tmp/gwen2' && grep -q 'sent=\\$' '$tmp/ann3'"
     check "e2e room: <room-info/> (not direct, encrypted, both joined)" \
         has "$tmp/ann3" "^iq result room-info .*direct=0 .*encryption=m.megolm.v1.aes-sha2 .*member=@ann:another.test:join member=@gwen:synapse.test:join"
+    # a room is also !opaque%srv@G, its id as it is (the device's form, M6's
+    # find): the same answer as to its alias; an unknown one is answered too
+    check "e2e room: <room-info/> to the room's !id JID answers as to its #alias JID" \
+        sh -c "[ \$(grep -c '^iq result room-info .*direct=0 .*encryption=m.megolm.v1.aes-sha2' '$tmp/ann3') = 2 ]"
+    check "e2e room: <room-info/> to a room the gateway does not have: item-not-found" \
+        has "$tmp/ann3" "^iq error item-not-found"
     check "e2e room: gwen's redaction reaches ann with its retraction" has "$tmp/ann3" "event=m.room.redaction .*retract=\\$"
     check "e2e room: ann's <redact/> is gwen's m.room.redaction from ann" has "$tmp/gwen2" "^m.room.redaction from=@ann:another.test"
     check "e2e room: a plain groupchat body: not-acceptable + <not-encrypted/>" \

@@ -65,9 +65,11 @@ _step = xmpp.step   # xmppcall's, which takes event:
 
 
 LAST_SENT = ""
+LAST_ROOM = ""
 
 
 def step(se, line):
+    global LAST_ROOM
     cmd, _, rest = line.partition(":")
     if cmd == "gcevent":
         to, typ, content = rest.split(":", 2)
@@ -79,6 +81,14 @@ def step(se, line):
         se.pump(0.3)
         seen = re.search(r" evid=(\S+)", se.seen_line or "")
         payload = payload.replace("{sent}", LAST_SENT).replace("{seen}", seen.group(1) if seen else "")
+        # {idjid}: the local part of the last <room-info/>'s room as a device
+        # writes its JID, the room id as it is (!opaque%srv@G, matrix-e2e-0.md
+        # "Addresses")
+        if "{idjid}" in to:
+            rid = LAST_ROOM.lstrip("!")
+            opaque, _, srv = rid.partition(":")
+            # a version 12 id has no server: the room's, by its alias, then
+            to = to.replace("{idjid}", "!%s%%%s" % (opaque, srv or "synapse.test"))
         id_ = "iq%d" % time.time_ns()
         se.s.write("<iq type='%s' id=%s to=%s>%s</iq>" % (typ, quoteattr(id_), quoteattr(to), payload))
         deadline = time.time() + 30
@@ -98,6 +108,8 @@ def step(se, line):
             child = next(iter(answer), None)
             parts = ["iq result"]
             if child is not None:
+                if child.tag.split("}")[-1] == "room-info" and child.get("id"):
+                    LAST_ROOM = child.get("id")
                 parts.append(child.tag.split("}")[-1])
                 parts += ["%s=%s" % kv for kv in sorted(child.attrib.items())]
                 parts += ["member=%s:%s" % (m.get("id"), m.get("membership")) for m in child]

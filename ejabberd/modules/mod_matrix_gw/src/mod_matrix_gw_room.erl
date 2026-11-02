@@ -4192,25 +4192,64 @@ room_id_to_xmpp(RoomID, Origin) ->
             error
     end.
 
+%% the fork: the room id of a !-JID's opaque part R, Make(Opaque) the
+%% room id (Others: more raw readings, a version 12 id without its
+%% server). 26.09 writes the opaque part in hex (a JID's local part is
+%% case-folded, a room id is not); a client may write it as it is. The
+%% room the gateway has under either reading is the one, a raw id matched
+%% without case when only that tells it; a room it does not have is the
+%% hex reading's when R is hex, else the first raw one.
+bang_room_id(R, Make, Others, Via) ->
+    Hex = try
+              Len = size(R) * 4,
+              IR = binary_to_integer(R, 16),
+              {ok, Make(<<IR:Len>>)}
+          catch _:_ -> error
+          end,
+    Raws = [Make(R) | Others],
+    Known = fun(ID) -> mnesia:dirty_read(matrix_room, ID) /= [] end,
+    RoomID = case Hex of
+                 {ok, H} ->
+                     case Known(H) of
+                         true -> H;
+                         false -> raw_room_id(Raws, H, Known)
+                     end;
+                 error ->
+                     raw_room_id(Raws, hd(Raws), Known)
+             end,
+    {ok, RoomID, Via}.
+
+raw_room_id(Raws, Default, Known) ->
+    case [Raw || Raw <- Raws, Known(Raw)] of
+        [Raw | _] ->
+            Raw;
+        [] ->
+            Lowers = [string:lowercase(Raw) || Raw <- Raws],
+            case [ID || ID <- mnesia:dirty_all_keys(matrix_room),
+                        is_binary(ID), lists:member(string:lowercase(ID), Lowers)] of
+                [ID | _] -> ID;
+                [] -> Default
+            end
+    end.
+
 room_id_from_xmpp(Host, RID) ->
     case RID of
         <<$!, Parts/binary>> ->
+            %% the fork: a room id written as it is (!opaque%srv@G, as
+            %% libtacky's matrix-e2e-0.md has it) names the room too, not
+            %% only 26.09's hex form; neither crashes the routing
             case binary:split(Parts, <<"%">>) of
                 [R, <<$%, S/binary>>] ->
-                    IR = binary_to_integer(R, 16),
-                    Len = size(R) * 4,
-                    RoomID = <<IR:Len>>,
-                    {ok, <<$!, RoomID/binary>>, S};
+                    bang_room_id(R, fun(I) -> <<$!, I/binary>> end, [], S);
+                [R, <<>>] ->
+                    bang_room_id(R, fun(I) -> <<$!, I/binary>> end, [], undefined);
                 [R, S] ->
-                    IR = binary_to_integer(R, 16),
-                    Len = size(R) * 4,
-                    RoomID = <<IR:Len>>,
-                    {ok, <<$!, RoomID/binary, $:, S/binary>>, S};
+                    %% a room id of version 12 has no server: then %srv is
+                    %% only where to reach the room
+                    bang_room_id(R, fun(I) -> <<$!, I/binary, $:, S/binary>> end,
+                                 [<<$!, R/binary>>], S);
                 [R] ->
-                    IR = binary_to_integer(R, 16),
-                    Len = size(R) * 4,
-                    RoomID = <<IR:Len>>,
-                    {ok, <<$!, RoomID/binary>>, undefined};
+                    bang_room_id(R, fun(I) -> <<$!, I/binary>> end, [], undefined);
                 _ -> error
             end;
         <<$#, Parts/binary>> ->
@@ -5233,7 +5272,7 @@ no_room(Pkt) ->
 
 %% The process of the room a room JID names, when the gateway has it.
 room_pid_of(Host, #jid{luser = RID}) ->
-    case room_id_from_xmpp(Host, RID) of
+    case catch room_id_from_xmpp(Host, RID) of
         {ok, RoomID, _Via} ->
             case get_existing_room_pid(Host, RoomID) of
                 {ok, Pid} -> {ok, Pid};

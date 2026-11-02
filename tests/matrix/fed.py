@@ -18,7 +18,7 @@ there). Prints `STATUS BODY` on one line. The certificate is verified
 against the rig's CA.
 """
 
-import json, ssl, sys, urllib.error, urllib.request
+import http.client, json, ssl, sys
 
 import signedjson.key, signedjson.sign
 
@@ -51,10 +51,39 @@ signed = signedjson.sign.sign_json(req, origin, key)
 sig = signed["signatures"][origin]["ed25519:" + key.version]
 auth = 'X-Matrix origin="%s",destination="%s",key="ed25519:%s",sig="%s"' % (origin, dest, key.version, sig)
 ctx = ssl.create_default_context(cafile="/conf/ca.crt")
-r = urllib.request.Request("https://another.test:8448" + path, data=data, method=method,
-                           headers={"Authorization": auth, "Content-Type": "application/json"})
-try:
-    with urllib.request.urlopen(r, context=ctx, timeout=30) as resp:
-        print(resp.status, resp.read().decode())
-except urllib.error.HTTPError as e:
-    print(e.code, e.read().decode())
+
+
+def attempt():
+    """One request, over http.client so that an answer the server sends
+    before it has read the body (413 for a body over the limit, then it
+    closes) is still read when sending the rest fails."""
+    conn = http.client.HTTPSConnection("another.test", 8448, context=ctx, timeout=30)
+    try:
+        conn.putrequest(method, path)
+        conn.putheader("Authorization", auth)
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(len(data) if data is not None else 0))
+        conn.endheaders()
+        if data is not None:
+            try:
+                for i in range(0, len(data), 65536):
+                    conn.send(data[i:i + 65536])
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                pass
+        resp = conn.getresponse()
+        return "%d %s" % (resp.status, resp.read().decode())
+    finally:
+        conn.close()
+
+
+# a connection the server closed mid-request without an answer is tried
+# again (twice), and a request that never gets one says so: the line is
+# never empty (a block 7 check once saw nothing at all)
+out = None
+for _ in range(3):
+    try:
+        out = attempt()
+        break
+    except (OSError, http.client.HTTPException) as e:
+        out = "000 %s" % e
+print(out)
