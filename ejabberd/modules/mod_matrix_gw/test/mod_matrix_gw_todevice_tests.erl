@@ -13,7 +13,7 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
--export([devices_of/2, otk_count/3, queue_edu/3]).
+-export([devices_of/2, resource_of/3, otk_count/3, queue_edu/3]).
 
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
@@ -27,6 +27,18 @@
 
 devices_of(Host, User) ->
     maps:get({User, Host}, persistent_term:get({?MODULE, devices}, #{}), []).
+
+%% a replaced device is still where it was (the {?MODULE, replaced} map)
+resource_of(Host, User, Dev) ->
+    case maps:get({User, Host, Dev}, persistent_term:get({?MODULE, replaced}, #{}), none) of
+        none ->
+            case lists:keyfind(Dev, 1, devices_of(Host, User)) of
+                {_, R} -> {ok, R};
+                false -> error
+            end;
+        R ->
+            {ok, R}
+    end.
 
 otk_count(_Host, _User, _Dev) ->
     7.
@@ -111,6 +123,7 @@ ejabberd_test_() ->
                                {"not-mine: logged, the item kept", fun not_mine/0},
                                {"no answer: stopped, resumed", fun timeout/0},
                                {"presence starts and stops the device", fun presence/0},
+                               {"a replaced device's item on its resource's presence", fun replaced/0},
                                {"<resume/>: the answer, the refusals", fun resume_iq/0},
                                {"<to-device/>: one EDU per server, our devices' rows", fun to_device_iq/0},
                                {"<to-device/>: too large, malformed, the txn deduplicated", fun to_device_refused/0},
@@ -310,6 +323,27 @@ presence() ->
                                              <<"ann">>, ?HOST, <<"r2">>, <<>>),
     timer:sleep(100),
     ?assertNot(maps:is_key({?ANN, <<"DEV2">>}, ?M:state(?HOST))).
+
+replaced() ->
+    set_devices(#{?ANN => [{<<"DEV1">>, <<"r1">>}]}),
+    persistent_term:put({?MODULE, replaced}, #{{<<"ann">>, ?HOST, <<"OLD">>} => <<"r2">>}),
+    try
+        session(<<"r2">>),
+        ?M:queue(?HOST, <<"ann">>, <<"OLD">>, {device_deleted, <<"OLD">>}),
+        %% DEV1 has items too, on another resource: not started by r2
+        ?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(1)),
+        ?M:set_presence_hook(<<"ann">>, ?HOST, <<"r2">>, #presence{}),
+        I1 = next_iq(2000),
+        ?assertEqual(j(<<"ann@example.com/r2">>), I1#iq.to),
+        ?assertMatch(#xmlel{name = <<"device-deleted">>}, hd(I1#iq.sub_els)),
+        ?assertEqual(<<"OLD">>, fxml:get_tag_attr_s(<<"id">>, hd(I1#iq.sub_els))),
+        ack(I1),
+        ?assertEqual(none, next_iq(300)),
+        ?assertNot(maps:is_key({?ANN, <<"DEV1">>}, ?M:state(?HOST)))
+    after
+        persistent_term:erase({?MODULE, replaced}),
+        mnesia:clear_table(matrix_todevice)
+    end.
 
 resume_iq() ->
     session(<<"r1">>),

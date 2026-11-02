@@ -197,11 +197,26 @@ device_of(Host, User, LRes) ->
         [] -> none
     end.
 
+%% Where Dev of User is (a replaced device too, until it is forgotten:
+%% mod_matrix_gw_e2e:resource_of/3), or none.
 resource_of(Host, User, Dev) ->
-    case lists:keyfind(Dev, 1, devices_of(Host, User)) of
-        {_, Res} when is_binary(Res), Res /= <<>> -> {ok, Res};
+    R = try (e2e()):resource_of(Host, User, Dev)
+        catch error:undef ->
+                case lists:keyfind(Dev, 1, devices_of(Host, User)) of
+                    {_, Res0} -> {ok, Res0};
+                    false -> error
+                end
+        end,
+    case R of
+        {ok, Res} when is_binary(Res), Res /= <<>> -> {ok, Res};
         _ -> none
     end.
+
+%% The devices of US with items queued.
+queued_devices(US) ->
+    lists:usort(mnesia:dirty_select(
+                  matrix_todevice,
+                  [{#matrix_todevice{key = {US, '$1', '_'}, _ = '_'}, [], ['$1']}])).
 
 %%--------------------------------------------------------------------
 %% Presence: a device online is served, offline is not
@@ -212,10 +227,20 @@ set_presence_hook(User, Server, Resource, _Presence) ->
     LUser = jid:nodeprep(User),
     LServer = jid:nameprep(Server),
     LRes = jid:resourceprep(Resource),
-    case device_of(LServer, LUser, LRes) of
-        {ok, Dev} -> gen_server:cast(procname(LServer), {start, {LUser, LServer}, Dev, Resource});
-        none -> ok
-    end.
+    US = {LUser, LServer},
+    Own = case device_of(LServer, LUser, LRes) of
+              {ok, Dev} -> [Dev];
+              none -> []
+          end,
+    %% and a device replaced while it was away, whose resource this still
+    %% is: its <device-deleted/> is waiting
+    Replaced = [D || D <- queued_devices(US) -- Own,
+                     case resource_of(LServer, LUser, D) of
+                         {ok, R} -> jid:resourceprep(R) == LRes;
+                         none -> false
+                     end],
+    [gen_server:cast(procname(LServer), {start, US, D, Resource}) || D <- Own ++ Replaced],
+    ok.
 
 -spec unset_presence_hook(binary(), binary(), binary(), binary()) -> any().
 unset_presence_hook(User, Server, Resource, _Status) ->
