@@ -950,10 +950,16 @@ l6_leave_grace() ->
     ?assertEqual(Before, last_id(Pid)),
     %% she leaves, her session going on: the leave at once, and the room,
     %% with no local member left, is forgotten
+    Shares = fun() -> mnesia:dirty_index_read(matrix_room_share, <<"!multi:example.com">>, 3) end,
+    %% (a restored room's members are noted on their next change; noted here)
+    ok = mod_matrix_gw_event:membership(?HOST, <<"!multi:example.com">>, peer_id(<<"otto">>), <<"join">>),
+    ?assertMatch([_ | _], Shares()),
     Ref = monitor(process, Pid),
     ok = mod_matrix_gw_room:route(Pres(unavailable)),
     receive {'DOWN', Ref, _, _, _} -> ok after 3000 -> error(no_leave) end,
-    close(?ANN_RES).
+    close(?ANN_RES),
+    %% AUDIT2-L L15: the room forgotten, nobody shares it any more
+    ?assertEqual([], Shares()).
 
 %% AUDIT2-L L8: two messages to a new peer routed at once (a file and its
 %% caption, two resources) make one room with both in it.

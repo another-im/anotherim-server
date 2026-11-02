@@ -4670,6 +4670,11 @@ do_persist(Event, OldLatest, Kind, Data) ->
 %% The room is left: nothing of it is kept.
 forget(Data) ->
     catch mod_matrix_gw_store:delete(Data#data.room_id),
+    %% the fork (AUDIT2-L L15): nobody here shares the room with its
+    %% members any more (mod_matrix_gw_e2e's matrix_room_share rows go:
+    %% device-list changes stop going to their servers)
+    catch [mod_matrix_gw_event:membership(Data#data.host, Data#data.room_id, MXID, <<"leave">>)
+           || {MXID, _} <- state_members(current_state_map(Data), Data)],
     %% the fork (rooms): the aliases of a room made here go with it
     catch mod_matrix_gw_muc:alias_forget(Data#data.room_id),
     ok.
