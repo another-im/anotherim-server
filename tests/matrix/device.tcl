@@ -19,8 +19,8 @@
 # run or a later one, is sent to the daemon over a loopback socket, and the
 # daemon prints one line per result. Each STEP is `:`-separated (the last
 # field may hold colons); a CHAT is a bare JID (bob%synapse.test@matrix.another.test,
-# a room's !id%synapse.test@matrix.another.test) or `room` (the room the last
-# `join` or `invite` step named); a ROW is a row's timestamp, `last` (the
+# a room's chat !id%synapse.test@matrix.another.test?join, as libtacky keys a room) or `room` (the room the last
+# `join` or `invites` step named); a ROW is a row's timestamp, `last` (the
 # newest of the chat), `seen` (the last expect's) or `sent` (the last send's).
 #
 #   up[:SECONDS]          start (or find) the daemon, signed in and caught
@@ -47,6 +47,7 @@
 #   count:CHAT:REGEX:N:SECONDS  wait until N rows match: `count N`
 #   rows:CHAT             every row of the chat, rendered
 #   nrows:CHAT            `nrows N`, the chat's message rows
+#   chats                 `chat JID N` per chat of the store
 #   retract:CHAT:ROW      retract our own row (XEP-0424; `<redact/>` in a Matrix chat)
 #   revisions:CHAT:ROW    `revision BODY` per earlier form of the row
 #   edit:CHAT:ROW:BODY    correct our own row
@@ -135,6 +136,7 @@ proc alive {profile} {
 }
 
 proc client {profile steps} {
+    fconfigure stdout -encoding utf-8
     set rc 0
     if {[lindex $steps 0] eq "up" || [string match up:* [lindex $steps 0]]} {
         set dir [profileDir $profile]
@@ -153,7 +155,13 @@ proc client {profile steps} {
             }
         }
     }
-    exit [remote $profile $steps]
+    set rc [remote $profile $steps]
+    # a stop asked: the daemon gone before the next `up` looks for it
+    if {[lsearch -regexp $steps {^(down|crash)$}] >= 0} {
+        set deadline [expr {[clock milliseconds] + 15000}]
+        while {[alive $profile] && [clock milliseconds] < $deadline} { after 200 }
+    }
+    exit $rc
 }
 
 # ---------------------------------------------------------------- the daemon
@@ -495,6 +503,12 @@ proc runStep {step} {
             foreach r [rowsOf [chatOf $rest]] { out [render $r] }
             return 1
         }
+        chats {
+            set n [dict create]
+            foreach r [[C] message messagestore rows] { dict incr n [dict get $r chat_jid] }
+            dict for {c k} $n { out "chat $c $k" }
+            return 1
+        }
         nrows {
             out "nrows [llength [rowsOf [chatOf $rest]]]"
             return 1
@@ -601,7 +615,8 @@ proc runStep {step} {
         join {
             lassign [split $rest :] room nick
             if {$nick eq ""} { set nick $::Profile }
-            set ::Room $room
+            # a room's chat is room?join, as libtacky keeps it
+            set ::Room $room?join
             set ::Joined ""
             tacky muc join -acc $::Acc -jid $room -nick $nick \
                 -command {apply {{r} { set ::Joined ok }}} -onerror {apply {{e} { set ::Joined [list error $e] }}}
@@ -624,7 +639,7 @@ proc runStep {step} {
                         regsub {\?join$} $chat {} room
                         set room [lindex [split $room /] 0]
                     }
-                    set ::Room $room
+                    set ::Room $room?join
                     out "invited $room"
                     return 1
                 }
@@ -635,7 +650,7 @@ proc runStep {step} {
             return 0
         }
         leave {
-            tacky muc leave -acc $::Acc -jid [chatOf $rest]
+            tacky muc leave -acc $::Acc -jid [regsub {\?join$} [chatOf $rest] {}]
             out "left"
             return 1
         }
@@ -747,6 +762,7 @@ proc command {ch} {
 }
 
 proc serve {profile} {
+    fconfigure stderr -encoding utf-8
     set ::Profile $profile
     set ::Acc [regsub {[0-9]+$} $profile ""]@$::domain
     set ::Out ""
