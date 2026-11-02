@@ -57,8 +57,8 @@ if want rooms; then
         "kick:$R1:rhea:synapse.test" \
         "expect:presence from=$R1/ann:another.test affiliation=owner role=moderator codes=110:60" \
         "aff:$R1:$REMY:none" "invite:$R1:$REMY" \
-        "expect:presence from=$R1/remy:synapse.test affiliation=member role=participant:90" \
-        "role:$R1:remy:synapse.test:moderator" sleep:2 \
+        "expect:presence from=$R1/remy:synapse.test affiliation=:90" \
+        "role:$R1:remy:synapse.test:participant" "role:$R1:remy:synapse.test:moderator" sleep:2 \
         "kick:$R1:remy:synapse.test:bye remy" "aff:$R1:$REMY:outcast:no more" "list:$R1:outcast" \
         "subject:$R1:Topic three" "config:$R1:Rooms Uno:Topic three" \
         "expect:type=groupchat from=$R1/rhea:synapse.test .* body=moderate-me .*stanza-id=:90" \
@@ -67,6 +67,7 @@ if want rooms; then
     run r2 mr rhea "expect:rooms1:membership=join state_key=@ann:another.test:30" \
         "power:rooms1:@ann:another.test:100" sleep:20 "send:rooms1:moderate-me" \
         "expect:rooms1:m.room.member from=@ann:another.test membership=leave state_key=@remy:synapse.test id=:60" \
+        "expect:rooms1:m.room.power_levels from=@ann:another.test users=[^ ]* id=:60" \
         "expect:rooms1:m.room.power_levels from=@ann:another.test .*@remy:synapse.test:50:60" \
         "expect:rooms1:m.room.member from=@ann:another.test membership=leave state_key=@remy:synapse.test reason=bye remy:60" \
         "expect:rooms1:m.room.member from=@ann:another.test membership=ban state_key=@remy:synapse.test reason=no more:60" \
@@ -81,7 +82,8 @@ if want rooms; then
     check "rooms affiliation none of a banned user: unban (m.room.member leave by ann)" \
         has "$tmp/r2" "from=@ann:another.test membership=leave state_key=@remy:synapse.test id="
     check "rooms a mediated invite (XEP-0045) is remy's Matrix invite; he joins" has "$tmp/remy2" "^joined "
-    check "rooms role moderator is a power levels change" has "$tmp/r2" "m.room.power_levels from=@ann:another.test .*@remy:synapse.test:50"
+    check "rooms role participant, then moderator: power levels changes (remy's level out, then 50)" \
+        sh -c "grep 'm.room.power_levels from=@ann:another.test' '$tmp/r2' | head -1 | grep -vq '@remy' && grep -q 'm.room.power_levels from=@ann:another.test .*@remy:synapse.test:50' '$tmp/r2'"
     check "rooms role none is a kick with the reason" has "$tmp/r2" "membership=leave state_key=@remy:synapse.test reason=bye remy"
     check "rooms affiliation outcast is a ban with the reason, listed" \
         sh -c "grep -q 'membership=ban state_key=@remy:synapse.test reason=no more' '$tmp/r2' && grep -q '^item $REMY outcast' '$tmp/annr2'"

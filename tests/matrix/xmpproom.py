@@ -121,7 +121,10 @@ def last_seen_sid(se, id_):
 def step(se, line):
     cmd, _, rest = line.partition(":")
     if cmd == "kick":
-        room, nick, reason = (rest.split(":", 2) + [""])[:3]
+        # a nick is user:server, one colon of its own
+        room, rest2 = rest.split(":", 1)
+        parts = rest2.split(":", 2)
+        nick, reason = ":".join(parts[:2]), (parts[2] if len(parts) > 2 else "")
         r = ask(se, room, "<query xmlns='%s#admin'><item nick=%s role='none'>%s</item></query>"
                 % (MUC, quoteattr(nick), "<reason>%s</reason>" % escape(reason) if reason else ""), "set")
         print(outcome(r))

@@ -3408,7 +3408,11 @@ check_event_content_hash(Event) ->
 
 notify_event(Event, Data) ->
     %% the fork (rooms): a local user's invite of a remote user to a room
-    maybe_send_invite(Event, Data),
+    %% (an invite of a join's state, with no state map, was sent long ago)
+    try maybe_send_invite(Event, Data)
+    catch Class:Reason:ST ->
+            ?INFO_MSG("invite not sent in ~s: ~p", [Data#data.room_id, {Class, Reason, ST}])
+    end,
     Data2 = notify_event_matrix(Event, Data),
     %% the fork (rooms): the event among the room's events already (its
     %% state map names it: a member's item reads her own join)
@@ -5041,9 +5045,9 @@ notify_power_levels(#event{state_map = New} = Event, Data) ->
 %% invitee's server (/v2/invite) with the room's stripped state, beside
 %% the transaction to the servers in the room. The direct room's own
 %% invite is upstream's (notify_event_matrix/2).
-maybe_send_invite(#event{type = ?ROOM_MEMBER, sender = Sender, state_key = UserID,
+maybe_send_invite(#event{type = ?ROOM_MEMBER, sender = Sender, state_key = UserID, state_map = SM,
                          json = #{<<"content">> := #{<<"membership">> := <<"invite">>}}} = Event,
-                  #data{kind = #multi{}} = Data) ->
+                  #data{kind = #multi{}} = Data) when is_map(SM) ->
     Host = Data#data.host,
     MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
     case {local_us(Sender, Data), catch mod_matrix_gw:get_id_domain_exn(UserID)} of
