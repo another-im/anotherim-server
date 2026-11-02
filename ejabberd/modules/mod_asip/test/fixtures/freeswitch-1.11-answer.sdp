@@ -1,0 +1,25 @@
+v=0
+o=FreeSWITCH 1793570218 1793570219 IN IP4 127.0.0.1
+s=FreeSWITCH
+c=IN IP4 127.0.0.1
+t=0 0
+a=msid-semantic: WMS 0Wi2dh2BcGHu4STQO2TxPdf6JfFTyoLI
+m=audio 23074 UDP/TLS/RTP/SAVPF 111 110 13
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 useinbandfec=0; cbr=1; minptime=10
+a=rtpmap:110 telephone-event/48000
+a=rtpmap:13 CN/8000
+a=ptime:20
+a=sendrecv
+a=fingerprint:sha-256 EF:3C:B1:5A:72:8D:26:02:A5:4B:C2:B0:2C:D7:9C:F0:7F:1A:FF:96:68:00:A6:E9:BF:46:1F:9E:04:87:48:75
+a=setup:active
+a=rtcp-mux
+a=rtcp:23074 IN IP4 127.0.0.1
+a=ice-ufrag:pcOGfpFQbsfwgqL3
+a=ice-pwd:sRbs6Uoieg40ltgE3OXdvUvH
+a=candidate:2506886379 1 udp 2130706431 127.0.0.1 23074 typ host generation 0
+a=end-of-candidates
+a=ssrc:2465388676 cname:hn0CQkT73OjYnCfS
+a=ssrc:2465388676 msid:0Wi2dh2BcGHu4STQO2TxPdf6JfFTyoLI a0
+a=ssrc:2465388676 mslabel:0Wi2dh2BcGHu4STQO2TxPdf6JfFTyoLI
+a=ssrc:2465388676 label:0Wi2dh2BcGHu4STQO2TxPdf6JfFTyoLIa0

@@ -1,37 +1,34 @@
-# The ejabberd mod_asip_tests starts: example.com storing passwords
-# SCRAM'ed (as production does) with auth_method [asip, mnesia], the
-# release's own mod_sip and mod_asip listing tackysip and pbx (and an entry
-# of another host, ignored); bare.example with mod_asip but neither mod_sip
-# nor asip in auth_method (its errors logged). A SIP listener (TCP) and a
-# c2s one, both plain, on the loopback.
+# The ejabberd mod_asip_tests starts: example.com with mod_asip (peer pbx,
+# pbx-secret), other.example with mod_asip under another name and peer;
+# remote users are let in by no rule. A plain SIP/TCP listener on the
+# loopback.
 hosts:
   - example.com
-  - bare.example
+  - other.example
 loglevel: warning
 default_db: mnesia
-auth_method: [asip, mnesia]
 auth_password_format: scram
+acl:
+  local:
+    user_regexp: ""
+access_rules:
+  local:
+    allow: local
 listen:
   -
     port: 15060
     ip: "127.0.0.1"
     module: ejabberd_sip
-  -
-    port: 15222
-    ip: "127.0.0.1"
-    module: ejabberd_c2s
 host_config:
   example.com:
     modules:
-      mod_sip: {}
       mod_asip:
-        accounts:
-          "TackySIP@example.com": "sip-secret"
-          "pbx@example.com": "pbx-secret"
-          "x@bare.example": "not-here"
-  bare.example:
-    auth_method: [mnesia]
+        peer_password: "pbx-secret"
+  other.example:
     modules:
       mod_asip:
-        accounts:
-          "y@bare.example": "y-secret"
+        host: "phone.@HOST@"
+        name: "Other phone"
+        peer: freeswitch
+        peer_password: "fs-secret"
+        nonce_ttl: 1
