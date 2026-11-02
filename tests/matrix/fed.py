@@ -5,11 +5,17 @@ checks of the gateway's endpoints themselves (tests/matrix.sh).
 
   fed.py METHOD PATH [BODY] [ORIGIN-OVERRIDE] [DESTINATION-OVERRIDE]
   fed.py pdu ROOM-VERSION EVENT-JSON
+  fed.py pdu-forged ROOM-VERSION EVENT-JSON BODY
+  fed.py times N METHOD PATH [BODY] ...
 
 The second form makes EVENT-JSON (without hashes and signatures) an event
 signed by synapse.test, as Synapse signs its own, and sends it alone in a
 transaction (PUT /send): for the checks that need an event Synapse itself
-would not send (one its auth rules reject now, say).
+would not send (one its auth rules reject now, say). pdu-forged then
+replaces the signed event's content.body with BODY, as a relaying server
+forging another's message would (the id and the signature still verify,
+the content hash does not). `times N` sends the same request N times and
+prints a line for each.
 
 BODY is JSON (or `-` for none, or `@pad:N` for an empty transaction padded
 to N bytes, beyond what a command line holds); with a DESTINATION-OVERRIDE the header
@@ -24,11 +30,21 @@ import signedjson.key, signedjson.sign
 
 with open("/data/synapse.test.signing.key") as f:
     key = signedjson.key.read_signing_keys(f)[0]
+times = 1
+if sys.argv[1] == "times":
+    times = int(sys.argv[2])
+    sys.argv[1:] = sys.argv[3:]
+forged = None
+if sys.argv[1] == "pdu-forged":
+    forged = sys.argv[4]
+    sys.argv[1:] = ["pdu"] + sys.argv[2:4]
 if sys.argv[1] == "pdu":
     from synapse.api.room_versions import KNOWN_ROOM_VERSIONS
     from synapse.crypto.event_signing import add_hashes_and_signatures
     event = json.loads(sys.argv[3])
     add_hashes_and_signatures(KNOWN_ROOM_VERSIONS[sys.argv[2]], event, "synapse.test", key)
+    if forged is not None:
+        event["content"] = dict(event["content"], body=forged)
     txn = {"origin": "synapse.test", "origin_server_ts": event["origin_server_ts"],
            "pdus": [event], "edus": []}
     sys.argv[1:] = ["PUT", "/_matrix/federation/v1/send/rig-pdu-%d" % event["origin_server_ts"],
@@ -79,11 +95,12 @@ def attempt():
 # a connection the server closed mid-request without an answer is tried
 # again (twice), and a request that never gets one says so: the line is
 # never empty (a block 7 check once saw nothing at all)
-out = None
-for _ in range(3):
-    try:
-        out = attempt()
-        break
-    except (OSError, http.client.HTTPException) as e:
-        out = "000 %s" % e
-print(out)
+for _ in range(times):
+    out = None
+    for _ in range(3):
+        try:
+            out = attempt()
+            break
+        except (OSError, http.client.HTTPException) as e:
+            out = "000 %s" % e
+    print(out)

@@ -132,6 +132,10 @@ ejabberd_test_() ->
                                {"queue/4 to all devices", fun queue_all/0},
                                {"todevice_max and its warning", fun bound/0},
                                {"a restarted courier keeps the rows and serves", fun restart/0},
+                               {"A10: a device back while an item is in flight gets it again", fun a10_again/0},
+                               {"A10: a replaced session's late unset_presence leaves the device", fun a10_late_stop/0},
+                               {"A12: device-list changes and key counts are coalesced", fun a12_coalesce/0},
+                               {"A15: drop/3 empties a device's queue, the seq goes on", fun a15_drop/0},
                                {"the courier's leftovers", fun courier/0}]]
      end}.
 
@@ -616,3 +620,92 @@ courier() ->
     ?assertEqual(ok, ?M:terminate(normal, x)).
 
 now_ms() -> erlang:system_time(millisecond).
+
+a10_again() ->
+    session(<<"r1">>),
+    [?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(N)) || N <- [1, 2]],
+    resume(<<"r1">>),
+    I1 = next_iq(2000),
+    %% the device comes back (its presence) while I1 is in flight, to a
+    %% socket that is gone: no answer ever comes for I1
+    ?M:set_presence_hook(<<"ann">>, ?HOST, <<"r1">>, #presence{}),
+    ?assertEqual(none, next_iq(300)),
+    %% after the timeout I1 is sent again, no <resume/> needed
+    I1b = next_iq(3000),
+    ?assertEqual(seq(I1), seq(I1b)),
+    ack(I1b),
+    I2 = next_iq(2000),
+    ?assertEqual(seq(I1) + 1, seq(I2)),
+    %% an error after a <resume/> while in flight: sent again too
+    ?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(3)),
+    #iq{type = result} = resume(<<"r1">>),
+    ejabberd_router:route(xmpp:make_error(I2, xmpp:err_service_unavailable())),
+    I2b = next_iq(2000),
+    ?assertEqual(seq(I2), seq(I2b)),
+    ack(I2b),
+    I3 = next_iq(2000),
+    ack(I3),
+    %% with no comeback, a timeout still stops the device
+    ?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(4)),
+    _I4 = next_iq(2000),
+    timer:sleep(1600),
+    ?assertNot(maps:is_key({?ANN, <<"DEV1">>}, ?M:state(?HOST))),
+    mnesia:clear_table(matrix_todevice).
+
+a10_late_stop() ->
+    session(<<"r1">>),
+    resume(<<"r1">>),
+    timer:sleep(100),
+    ?assertMatch(#{{?ANN, <<"DEV1">>} := {idle, <<"r1">>}}, ?M:state(?HOST)),
+    %% a new session takes the resource; the old one's hook comes late
+    Self = self(),
+    New = spawn(fun() ->
+                        timer:sleep(5),
+                        ejabberd_sm:open_session({erlang:timestamp(), self()}, <<"ann">>, ?HOST, <<"r1">>, 0, []),
+                        Self ! opened,
+                        receive stop -> ok end
+                end),
+    receive opened -> ok after 2000 -> error(not_opened) end,
+    ?M:unset_presence_hook(<<"ann">>, ?HOST, <<"r1">>, <<>>),
+    timer:sleep(100),
+    ?assertMatch(#{{?ANN, <<"DEV1">>} := {idle, <<"r1">>}}, ?M:state(?HOST)),
+    %% the new session's own going stops it
+    [ejabberd_sm:close_session(SID, <<"ann">>, ?HOST, <<"r1">>)
+     || SID <- ejabberd_sm:get_session_sids(<<"ann">>, ?HOST, <<"r1">>)],
+    gen_server:cast(?M:procname(?HOST), {stop, ?ANN, <<"r1">>, New}),
+    timer:sleep(100),
+    ?assertNot(maps:is_key({?ANN, <<"DEV1">>}, ?M:state(?HOST))),
+    New ! stop,
+    flush().
+
+a12_coalesce() ->
+    [?M:queue(?HOST, <<"ann">>, <<"DEV2">>, {devices_changed, [{<<"@u", (integer_to_binary(N rem 3))/binary,
+                                                                   ":remote.example">>, N}]})
+     || N <- lists:seq(1, 1000)],
+    ?M:queue(?HOST, <<"ann">>, <<"DEV2">>, dummy(1)),
+    ?M:queue(?HOST, <<"ann">>, <<"DEV2">>, {devices_changed, [{<<"@u0:remote.example">>, 7}]}),
+    %% one devices-changed row, each user once at its highest stream; the
+    %% message stays a message of its own
+    [S1, S2] = seqs(<<"DEV2">>),
+    ?assertMatch({S1, {to_device, _, _, _, _}}, mod_matrix_gw_todevice:next_item(?ANN, <<"DEV2">>)),
+    [{matrix_todevice, _, devices_changed, {devices_changed, Users}, _}] =
+        mnesia:dirty_read(matrix_todevice, {?ANN, <<"DEV2">>, S2}),
+    ?assertEqual([{<<"@u0:remote.example">>, 999}, {<<"@u1:remote.example">>, 1000},
+                  {<<"@u2:remote.example">>, 998}], Users),
+    %% key counts: the latest count, fallback_used kept once seen
+    ?M:queue(?HOST, <<"ann">>, <<"DEV2">>, {keys_count, <<"signed_curve25519">>, 0, true}),
+    ?M:queue(?HOST, <<"ann">>, <<"DEV2">>, {keys_count, <<"signed_curve25519">>, 50, false}),
+    ?assertEqual(3, length(seqs(<<"DEV2">>))),
+    ?assertEqual([{keys_count, <<"signed_curve25519">>, 50, true}],
+                 [P || S <- seqs(<<"DEV2">>),
+                       {matrix_todevice, _, keys_count, P, _} <- mnesia:dirty_read(matrix_todevice, {?ANN, <<"DEV2">>, S})]),
+    mnesia:clear_table(matrix_todevice).
+
+a15_drop() ->
+    [?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(N)) || N <- [1, 2, 3]],
+    Last = lists:last(seqs(<<"DEV1">>)),
+    ok = ?M:drop(?HOST, <<"ann">>, <<"DEV1">>),
+    ?assertEqual([], seqs(<<"DEV1">>)),
+    ?M:queue(?HOST, <<"ann">>, <<"DEV1">>, dummy(4)),
+    ?assertEqual([Last + 1], seqs(<<"DEV1">>)),
+    mnesia:clear_table(matrix_todevice).

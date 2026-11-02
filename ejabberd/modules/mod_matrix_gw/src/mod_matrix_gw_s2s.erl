@@ -30,6 +30,8 @@
          get_connection/2, check_auth/5, check_signature/3,
          get_matrix_host_port/2, get_destination/2, queue_edu/3,
          cacerts/1]).
+%% the fork: the limits against a hostile server (AUDIT-A A4, A6, A18)
+-export([rate/4, limit/2, valid_server_name/1]).
 
 %% gen_statem callbacks
 -export([init/1, terminate/3, code_change/4, callback_mode/0]).
@@ -65,6 +67,9 @@
          edu_queue = [] :: [map()],
          edu_txn :: {any(), binary(), [map()], integer()} | undefined,
          keys = #{},
+         %% the fork: the last call or EDU (a connection unused for
+         %% idle_ms() stops, AUDIT-A A4)
+         used = 0 :: integer(),
          state :: #pending{} | #wait{}}).
 
 -define(KEYS_REQUEST_TIMEOUT, 600000).
@@ -77,6 +82,15 @@
 -define(MAX_EDUS, 100).
 -define(MAX_EDU_TRIES, 5).
 -define(EDU_RETRY, 30000).
+%% the fork (AUDIT-A A4): a connection unused for an hour stops (its keys
+%% and discovery are fetched again when it is needed); at most 300 servers
+%% a minute get a connection from an unauthenticated request, and one whose
+%% request did not verify is not tried again for a minute
+-define(IDLE_MS, 3600000).
+-define(NEW_ORIGINS, 300).
+-define(NEGATIVE_MS, 60000).
+-define(RATE_TAB, matrix_gw_rate).
+-define(RATE_MAX_KEYS, 100000).
 
 %%%===================================================================
 %%% API
@@ -108,7 +122,63 @@ create_db() ->
       [{ram_copies, [node()]},
        {type, set},
        {attributes, record_info(fields, matrix_s2s)}]),
+    %% the fork: the counters of rate/4, owned by the module's process
+    %% (mod_matrix_gw's init/1 calls this)
+    case ets:info(?RATE_TAB) of
+        undefined -> ets:new(?RATE_TAB, [named_table, public, set, {write_concurrency, true}]);
+        _ -> ok
+    end,
     ok.
+
+%% The fork: Cost more of Key in the current window of Period ms, if that
+%% stays within Max; false (nothing counted) otherwise. A fixed window per
+%% key; with no table (the module not started) everything is allowed. Past
+%% ?RATE_MAX_KEYS keys the table starts over (every window anew).
+-spec rate(term(), pos_integer(), pos_integer(), non_neg_integer()) -> boolean().
+rate(Key, Max, Period, Cost) ->
+    Window = erlang:monotonic_time(millisecond) div Period,
+    try ets:lookup(?RATE_TAB, Key) of
+        [{_, Window, N}] when N + Cost > Max ->
+            false;
+        [{_, Window, _}] ->
+            ets:update_counter(?RATE_TAB, Key, {3, Cost}),
+            true;
+        _ when Cost > Max ->
+            false;
+        _ ->
+            case ets:info(?RATE_TAB, size) > ?RATE_MAX_KEYS of
+                true -> ets:delete_all_objects(?RATE_TAB);
+                false -> ok
+            end,
+            ets:insert(?RATE_TAB, {Key, Window, Cost}),
+            true
+    catch error:badarg ->
+            true
+    end.
+
+%% The fork: a limit, Default unless the suite set another
+%% (persistent_term {mod_matrix_gw_s2s, limit, Name}).
+-spec limit(atom(), term()) -> term().
+limit(Name, Default) ->
+    persistent_term:get({?MODULE, limit, Name}, Default).
+
+%% The fork: a server name as the spec has it (a host name of letters,
+%% digits, dots and dashes, an IPv4 address or a bracketed IPv6 one, and an
+%% optional port), at most 255 bytes.
+-spec valid_server_name(term()) -> boolean().
+valid_server_name(Name) when is_binary(Name), byte_size(Name) =< 255 ->
+    case mod_matrix_gw_http:parse_server_name(Name) of
+        {<<$[, _/binary>>, _} ->
+            true;
+        {HostName, _} ->
+            lists:all(fun(C) -> (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z)
+                                    orelse (C >= $0 andalso C =< $9) orelse C == $. orelse C == $-
+                      end, binary_to_list(HostName));
+        error ->
+            false
+    end;
+valid_server_name(_) ->
+    false.
 
 get_connection(Host, MatrixServer) ->
     case mnesia:dirty_read(matrix_s2s, MatrixServer) of
@@ -198,44 +268,120 @@ cacerts(Host) ->
 
 check_auth(Host, MatrixServer, AuthParams, Content, Request) ->
     Destination = mod_matrix_gw_opt:matrix_domain(Host),
-    case get_connection(Host, MatrixServer) of
-        {ok, _} when map_get(<<"destination">>, AuthParams) /= Destination,
-                     is_map_key(<<"destination">>, AuthParams) ->
+    case AuthParams of
+        #{<<"destination">> := D} when D /= Destination ->
             %% the fork: a request signed for another server is not ours
             ?WARNING_MSG("Request from ~s for another destination: ~p",
-                         [MatrixServer, maps:get(<<"destination">>, AuthParams)]),
+                         [MatrixServer, D]),
             false;
-        {ok, S2SPid} ->
-            #{<<"key">> := KeyID} = AuthParams,
-            Now = erlang:system_time(millisecond),
-            case catch gen_statem:call(S2SPid, {get_key, KeyID}) of
-                {ok, VerifyKey, ValidUntil} when ValidUntil >= Now ->
-                    #{<<"sig">> := Sig} = AuthParams,
-                    JSON = #{<<"method">> => atom_to_binary(Request#request.method, latin1),
-                             <<"uri">> => Request#request.raw_path,
-                             <<"origin">> => MatrixServer,
-                             <<"destination">> => Destination,
-                             <<"signatures">> => #{
-                                 MatrixServer => #{KeyID => Sig}
-                                }
-                            },
-                    JSON2 =
-                        case Content of
-                            none -> JSON;
-                            _ ->
-                                JSON#{<<"content">> => Content}
-                        end,
-                    case check_signature(JSON2, MatrixServer, KeyID, VerifyKey) of
-                        true ->
-                            true;
-                        false ->
-                            ?WARNING_MSG("Failed authentication: ~p", [JSON2]),
-                            false
-                    end;
+        _ ->
+            %% the fork (AUDIT-A A4): no connection, no key fetch, for a name
+            %% that is no server name
+            case valid_server_name(MatrixServer) of
+                true ->
+                    check_auth(Host, MatrixServer, Destination, AuthParams, Content, Request);
+                false ->
+                    ?DEBUG("Request from an invalid server name ~p", [MatrixServer]),
+                    false
+            end
+    end.
+
+%% The fork (AUDIT-A A4): the key from the connection there is, or one made
+%% for this request when the new-server budget allows it; a connection made
+%% for a request that does not verify is stopped at once and the server is
+%% not tried again for a minute. Our own server name verifies with our key.
+check_auth(Host, MatrixServer, MatrixServer, AuthParams, Content, Request) ->
+    verify_request(Host, MatrixServer, MatrixServer, AuthParams, Content, Request,
+                   fun(KeyID) -> catch get_key(Host, MatrixServer, KeyID) end);
+check_auth(Host, MatrixServer, Destination, AuthParams, Content, Request) ->
+    case auth_connection(Host, MatrixServer) of
+        {ok, S2SPid, New} ->
+            Res = verify_request(Host, MatrixServer, Destination, AuthParams, Content, Request,
+                                 fun(KeyID) -> catch gen_statem:call(S2SPid, {get_key, KeyID}) end),
+            case {Res, New} of
+                {false, true} ->
+                    negative(MatrixServer),
+                    gen_statem:cast(S2SPid, unused);
                 _ ->
+                    ok
+            end,
+            Res;
+        refused ->
+            false
+    end.
+
+auth_connection(Host, MatrixServer) ->
+    case mnesia:dirty_read(matrix_s2s, MatrixServer) of
+        [#matrix_s2s{pid = Pid}] ->
+            {ok, Pid, false};
+        [] ->
+            Now = erlang:monotonic_time(millisecond),
+            case catch ets:lookup(?RATE_TAB, {negative, MatrixServer}) of
+                [{_, Until, negative}] when Until > Now ->
+                    refused;
+                _ ->
+                    case rate(new_origins, limit(new_origins, ?NEW_ORIGINS), 60000, 1) of
+                        true ->
+                            case get_connection(Host, MatrixServer) of
+                                {ok, Pid} -> {ok, Pid, true};
+                                _ -> refused
+                            end;
+                        false ->
+                            case rate(new_origins_logged, 1, 60000, 1) of
+                                true ->
+                                    ?WARNING_MSG("Matrix gateway: over ~B new servers a minute "
+                                                 "asked for (~s the latest): refused unchecked",
+                                                 [limit(new_origins, ?NEW_ORIGINS), MatrixServer]);
+                                false ->
+                                    ok
+                            end,
+                            refused
+                    end
+            end
+    end.
+
+negative(MatrixServer) ->
+    Until = erlang:monotonic_time(millisecond) + limit(negative_ms, ?NEGATIVE_MS),
+    catch ets:insert(?RATE_TAB, {{negative, MatrixServer}, Until, negative}),
+    ok.
+
+verify_request(_Host, MatrixServer, Destination, AuthParams, Content, Request, GetKey) ->
+    #{<<"key">> := KeyID} = AuthParams,
+    Now = erlang:system_time(millisecond),
+    case GetKey(KeyID) of
+        {ok, VerifyKey, ValidUntil} when ValidUntil >= Now ->
+            #{<<"sig">> := Sig} = AuthParams,
+            JSON = #{<<"method">> => atom_to_binary(Request#request.method, latin1),
+                     <<"uri">> => Request#request.raw_path,
+                     <<"origin">> => MatrixServer,
+                     <<"destination">> => Destination,
+                     <<"signatures">> => #{
+                         MatrixServer => #{KeyID => Sig}
+                        }
+                    },
+            JSON2 =
+                case Content of
+                    none -> JSON;
+                    _ ->
+                        JSON#{<<"content">> => Content}
+                end,
+            case check_signature(JSON2, MatrixServer, KeyID, VerifyKey) of
+                true ->
+                    true;
+                false ->
+                    %% the fork (AUDIT-A A18): what was asked, not the
+                    %% content, and once a minute per server
+                    case rate({auth_logged, MatrixServer}, 1, 60000, 1) of
+                        true ->
+                            ?WARNING_MSG("Failed authentication: ~s ~s from ~s (~B bytes)",
+                                         [Request#request.method, Request#request.raw_path,
+                                          MatrixServer, Request#request.length]);
+                        false ->
+                            ok
+                    end,
                     false
             end;
-        {error, _} = _Error ->
+        _ ->
             false
     end.
 
@@ -258,7 +404,10 @@ check_signature(Host, JSON, RoomVersion) ->
                                                 true ->
                                                     true;
                                                 false ->
-                                                    ?WARNING_MSG("Failed authentication: ~p", [JSON]),
+                                                    %% the fork (AUDIT-A A18): the event's
+                                                    %% id fields, not the event
+                                                    ?WARNING_MSG("Failed authentication of an event of ~s in ~p",
+                                                                 [Sender, maps:get(<<"room_id">>, JSON, none)]),
                                                     false
                                             end;
                                         true ->
@@ -295,12 +444,27 @@ init([Host, MatrixServer]) ->
     mnesia:dirty_write(
       #matrix_s2s{to = MatrixServer,
                   pid = self()}),
+    %% the fork (AUDIT-A A4): the keys are fetched after init, so that the
+    %% supervisor, which starts every connection, is not held by one
+    %% server's discovery; and an unused connection stops
+    idle_timer(),
     {ok, state_name,
-     request_keys(
-       MatrixServer,
-       #data{host = Host,
-             matrix_server = MatrixServer,
-             state = #wait{timer_ref = make_ref(), last = 0}})}.
+     #data{host = Host,
+           matrix_server = MatrixServer,
+           used = erlang:monotonic_time(millisecond),
+           state = #wait{timer_ref = make_ref(), last = 0}},
+     [{next_event, internal, request_keys}]}.
+
+idle_ms() ->
+    limit(idle_ms, ?IDLE_MS).
+
+idle_timer() ->
+    erlang:send_after(max(100, min(idle_ms() div 2, 600000)), self(), idle_check).
+
+%% Nothing queued, nothing in flight, nobody waiting for a key.
+unused(#data{edu_queue = [], edu_txn = undefined, state = #wait{}}) -> true;
+unused(#data{edu_queue = [], edu_txn = undefined, state = #pending{key_queue = []}}) -> true;
+unused(_) -> false.
 
 %%--------------------------------------------------------------------
 %% @private
@@ -315,12 +479,39 @@ init([Host, MatrixServer]) ->
                           gen_statem:handle_event_result().
 %handle_event({call, From}, _Msg, State, Data) ->
 %    {next_state, State, Data, [{reply, From, ok}]}.
-handle_event({call, From}, get_destination, _State, Data) ->
+%% the fork (AUDIT-A A4): calls and queued EDUs are uses
+handle_event({call, _} = Type, Msg, State, Data) ->
+    handle_event1(Type, Msg, State, Data#data{used = erlang:monotonic_time(millisecond)});
+handle_event(cast, {queue_edu, _} = Msg, State, Data) ->
+    handle_event1(cast, Msg, State, Data#data{used = erlang:monotonic_time(millisecond)});
+handle_event(internal, request_keys, _State, Data) ->
+    {keep_state, request_keys(Data#data.matrix_server, Data)};
+handle_event(info, idle_check, _State, Data) ->
+    case unused(Data) andalso
+        erlang:monotonic_time(millisecond) - Data#data.used >= idle_ms() of
+        true ->
+            ?DEBUG("Matrix gateway: the connection to ~s is unused, stopped",
+                   [Data#data.matrix_server]),
+            {stop, normal};
+        false ->
+            idle_timer(),
+            keep_state_and_data
+    end;
+%% a connection made for a request that did not verify
+handle_event(cast, unused, _State, Data) ->
+    case unused(Data) of
+        true -> {stop, normal};
+        false -> keep_state_and_data
+    end;
+handle_event(Type, Msg, State, Data) ->
+    handle_event1(Type, Msg, State, Data).
+
+handle_event1({call, From}, get_destination, _State, Data) ->
     {Dest, Data2} = local_destination(Data),
     {keep_state, Data2, [{reply, From, Dest}]};
-handle_event(cast, {queue_edu, EDU}, _State, Data) ->
+handle_event1(cast, {queue_edu, EDU}, _State, Data) ->
     {keep_state, maybe_send_edus(Data#data{edu_queue = Data#data.edu_queue ++ [EDU]})};
-handle_event(info, {edu_txn_res, RequestID, Res}, _State,
+handle_event1(info, {edu_txn_res, RequestID, Res}, _State,
              #data{edu_txn = {RequestID, TxnID, EDUs, Tries}} = Data) ->
     case Res of
         {{_, 200, _}, _, _} ->
@@ -335,9 +526,9 @@ handle_event(info, {edu_txn_res, RequestID, Res}, _State,
                       [TxnID, Data#data.matrix_server, Tries, Res]),
             {keep_state, maybe_send_edus(Data#data{edu_txn = undefined})}
     end;
-handle_event(info, resend_edus, _State, #data{edu_txn = {undefined, TxnID, EDUs, Tries}} = Data) ->
+handle_event1(info, resend_edus, _State, #data{edu_txn = {undefined, TxnID, EDUs, Tries}} = Data) ->
     {keep_state, send_edu_txn(TxnID, EDUs, Tries + 1, Data)};
-handle_event({call, From}, get_matrix_host_port, _State, Data) ->
+handle_event1({call, From}, get_matrix_host_port, _State, Data) ->
     case Data#data.matrix_host_port of
         undefined ->
             Result = do_get_matrix_host_port(Data#data.matrix_server),
@@ -346,7 +537,7 @@ handle_event({call, From}, get_matrix_host_port, _State, Data) ->
         Result ->
             {keep_state_and_data, [{reply, From, Result}]}
     end;
-handle_event({call, From}, {get_key, KeyID}, State, Data) ->
+handle_event1({call, From}, {get_key, KeyID}, State, Data) ->
     Now = erlang:system_time(millisecond),
     case maps:find(KeyID, Data#data.keys) of
         {ok, {Key, ValidUntil}} when ValidUntil >= Now ->
@@ -402,7 +593,7 @@ handle_event({call, From}, {get_key, KeyID}, State, Data) ->
                     end
             end
     end;
-handle_event(cast, {key_reply, RequestID, HTTPResult}, State,
+handle_event1(cast, {key_reply, RequestID, HTTPResult}, State,
              #data{state = #pending{request_id = RequestID,
                                     servers = Servers,
                                     key_queue = KeyQueue} = St} = Data) ->
@@ -504,14 +695,14 @@ handle_event(cast, {key_reply, RequestID, HTTPResult}, State,
         {error, Data2} ->
             {next_state, State, Data2, []}
     end;
-handle_event(info, {timeout, TimerRef, []}, State,
+handle_event1(info, {timeout, TimerRef, []}, State,
              #data{state = #wait{timer_ref = TimerRef}} = Data) ->
     Data2 = request_keys(Data#data.matrix_server, Data),
     {next_state, State, Data2, []};
-handle_event(cast, Msg, State, Data) ->
+handle_event1(cast, Msg, State, Data) ->
     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
     {next_state, State, Data, []};
-handle_event(info, Info, State, Data) ->
+handle_event1(info, Info, State, Data) ->
     ?WARNING_MSG("Unexpected info: ~p", [Info]),
     {next_state, State, Data, []}.
 
