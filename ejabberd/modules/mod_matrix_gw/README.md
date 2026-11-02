@@ -286,7 +286,16 @@ client container as `store.test`), `e2e-keys`, `todevice`, `e2e` (the
 end-to-end keys, queues and room events, with matrix-nio's encryption on
 the Matrix side), `rooms` (complete MUC rooms), `9`/`content` (profiles,
 replies, mentions, places, polls, stickers, receipts) and `device`
-(libtacky's real device against the gateway, compose profile `device`).
+(libtacky's real device against the gateway, compose profile `device`:
+`tests/matrix/device.tcl` runs dora's two installations in the
+libtacky-build image over a libtacky checkout, `TACKY_SRC`, with its
+`_build/ext`, `TACKY_EXT`; `mxdev.py` is matrix-nio with its encryption;
+`matrix-e2ee-design.md` §7.3's scenarios and files, a call and a room,
+`DEVICE_ONLY` picks scenarios). The store answers https on 9443 under the
+rig CA (the `UPLOAD_URL`, as a real client refuses an http slot), which
+Synapse's own HTTP client trusts too for the gateway's `Location`.
+`make test-matrix-deb IMAGE=...` also runs block 1 and the device block's
+first scenario on that image with the package in place of its gateway.
 `MATRIX_ONLY="2 5"` runs those blocks, `KEEP=1` leaves the rig up,
 `VERBOSE=1` shows every driver's output, `COMPOSE_PROJECT_NAME` names the
 compose project so rigs run side by side (nothing is published on the
@@ -389,8 +398,7 @@ count of `<resume/>` too (`otk_count/3`).
 - Upstream's remaining TODOs: `send_join` answers of a multi-user room are
   not signature-checked, `join_authorised_via_users_server` is not
   verified, `/event` scans every room, `get_missing_events` stops at 20.
-- The rig has no second homeserver (continuwuity) and no libtacky driver
-  yet (the end-to-end package brings it).
+- The rig has no second homeserver (continuwuity).
 
 ## Matrix calls
 

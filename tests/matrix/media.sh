@@ -2,7 +2,7 @@
 # (their functions and variables: check, has, run, bg, rx, want, compose,
 # ANN, GW, tmp). Files cross the fork through the server's upload store
 # (mod_matrix_gw_media, README "Matrix files"); in the rig that store is
-# tests/matrix/store.py in the client container, store.test:9000, which
+# tests/matrix/store.py in the client container, store.test:9443, which
 # mod_s3_upload presigns its slots into (UPLOAD_URL in matrix.sh's make env).
 # Matrix user gina (mxmedia.py), ann on XMPP (xmpp.py's upload, share and
 # fetch). MATRIX_ONLY="8" or MATRIX_ONLY=media runs it alone.
@@ -10,7 +10,7 @@
 if want 8 || want media; then
     set +e
     GINA=gina%synapse.test@$GW
-    STORE=http://store.test:9000/files/
+    STORE=https://store.test:9443/files/
     mxm() { compose exec -T client python3 /rig/mxmedia.py "$@"; }
 
     # gina's direct chat with ann, as in block 2

@@ -124,7 +124,7 @@ if want 9 || want content; then
         "raw:dm:m.sticker:{\"body\":\"Hana sticker\",\"url\":\"${hmxc:-mxc://synapse.test/none}\",\"info\":{\"mimetype\":\"image/png\",\"w\":8,\"h\":8}}"
     wait
     check "9 ann's XEP-0449 sticker is hana's m.sticker, an mxc of another.test" has "$tmp/c_h12" "m.sticker from=@ann:another.test body=Cat sticker"
-    check "9 hana's m.sticker reaches ann as a share of the store's copy with <sticker/>" has "$tmp/c_a12" "oob=http://store.test:9000/.* sticker"
+    check "9 hana's m.sticker reaches ann as a share of the store's copy with <sticker/>" has "$tmp/c_a12" "oob=https://store.test:9443/.* sticker"
 
     # ---- receipts: Synapse took the event (XEP-0184, XEP-0333 received)
     run c_a13 xmt $ANN "raw:$HANA:chat:<body>receipt-1</body><request xmlns='urn:xmpp:receipts'/><markable xmlns='urn:xmpp:chat-markers:0'/>" \

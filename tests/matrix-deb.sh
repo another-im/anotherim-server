@@ -4,7 +4,13 @@
 # release unpacked, none of this repository's modules), configured as the
 # package's README says, asked its federation version over HTTP: the fork's
 # name with -pa in ejabberdctl.cfg, and the release's own without it, so the
-# shadowing is what makes the difference.
+# shadowing is what makes the difference. Then, with IMAGE named (make
+# passes it) and the libtacky device's image here, the rig of make
+# test-matrix on that image with the fork's beams taken out of it, the
+# release's put back and the package installed the same way (-pa): block 1
+# and the device block's scenario 1 (matrix-e2ee-design.md §7.3's 11), ann's
+# libtacky device registering through the deb's gateway and Synapse seeing
+# its keys. MATRIX_DEB_RIG=0 skips the rig.
 #
 #   tests/matrix-deb.sh [DIST]     DIST holds the .deb (dist)
 set -eu
@@ -16,6 +22,7 @@ deb=$(ls "$here/$dist"/ejabberd-mod-matrix-gw_*_amd64.deb 2>/dev/null | tail -1)
 tag=anotherim-ejabberd-stock:local
 "$engine" build -q --target base -t "$tag" -f "$here/ejabberd/Dockerfile" "$here" >/dev/null
 
+status=0
 "$engine" run --rm --user root --entrypoint sh -v "$deb:/tmp/matrix-gw.deb:ro,z" "$tag" -eu -c '
 fail=0
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
@@ -65,4 +72,35 @@ cp /tmp/ejabberdctl.cfg.stock $cfg
 v=$(version); echo "  without: $v"
 check "without, the release'"'"'s own module does" "echo \"\$v\" | grep -q \"\\\"ejabberd/mod_matrix_gw\\\"\""
 exit $fail
-'
+' || status=1
+
+# the rig on the deb: the image with the release's own mod_matrix_gw*
+# beams back in its ebin (the fork's taken out) and the package on it
+device_image=${DEVICE_IMAGE:-localhost/libtacky-build:linux-l1}
+if [ "${MATRIX_DEB_RIG:-1}" = 1 ] && [ -n "${IMAGE:-}" ] && "$engine" image exists "$device_image" 2>/dev/null; then
+    rig=localhost/anotherim-server:matrix-deb-rig
+    ctx=$(mktemp -d)
+    cp "$deb" "$ctx/matrix-gw.deb"
+    ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
+    pa=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin
+    {
+        echo "FROM $tag AS stock"
+        echo "FROM $IMAGE"
+        echo "USER root"
+        echo "COPY --from=stock $ebin/ /tmp/stock-ebin/"
+        echo "COPY matrix-gw.deb /tmp/matrix-gw.deb"
+        echo "RUN set -eu; rm -f $ebin/mod_matrix_gw*.beam; cp /tmp/stock-ebin/mod_matrix_gw*.beam $ebin/;" \
+            "rm -rf /tmp/stock-ebin; dpkg -i --force-depends /tmp/matrix-gw.deb >/dev/null 2>&1; rm /tmp/matrix-gw.deb;" \
+            "test -f $pa/mod_matrix_gw.beam; echo 'ERL_OPTIONS=\"-pa $pa\"' >> /opt/ejabberd/conf/ejabberdctl.cfg"
+        echo "USER ejabberd"
+    } > "$ctx/Containerfile"
+    "$engine" build -q -t "$rig" -f "$ctx/Containerfile" "$ctx" >/dev/null || status=1
+    rm -rf "$ctx"
+    echo "the rig on the deb ($rig):"
+    IMAGE=$rig MATRIX_ONLY="1 device" DEVICE_ONLY=1 \
+        COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig}-deb \
+        ENGINE=$engine "$here/tests/matrix.sh" || status=1
+else
+    echo "skip  the rig on the deb (IMAGE unset, MATRIX_DEB_RIG=0 or no $device_image)"
+fi
+exit $status

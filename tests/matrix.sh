@@ -16,9 +16,16 @@
 #   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
 #                         bump its tag here when that file changes)
 #   SYNAPSE_IMAGE         the Synapse under test
-#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`)
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
+#   TACKY_SRC             the libtacky checkout, built, whose device the device block
+#                         runs (default /data/another-im/wt-lt-mx6: libtacky
+#                         fix/matrix-interop-12, integ/1.2 + the rig's fixes)
+#   TACKY_EXT             its native extensions, a _build/ext of the same
+#                         native code (default wt-lt-12's, integ/1.2 built)
+#   DEVICE_IMAGE          the image it runs in (localhost/libtacky-build:linux-l1)
+#   DEVICE_ONLY="1 2"     only these scenarios of the device block
 #
 # Checked, each a line (the WP1 list of matrix-e2ee-design.md §4.2):
 #  1. the federation endpoints: key/v2/server signed by the configured key,
@@ -38,9 +45,9 @@
 #     answer, /user/devices has the spec's shape
 #  7. robustness: a malformed PDU, an unknown room version, a body over the
 #     limit: an error answer each, and the rooms still work
-# then tests/matrix/calls.sh (MATRIX_ONLY=calls: 1:1 calls) and
+# then tests/matrix/calls.sh (MATRIX_ONLY=calls: 1:1 calls),
 # tests/matrix/media.sh (block 8, MATRIX_ONLY=media too: files both ways
-# through the rig's upload store, tests/matrix/store.py as store.test:9000)
+# through the rig's upload store, tests/matrix/store.py as store.test:9443)
 # and tests/matrix/e2ekeys.sh (MATRIX_ONLY=e2e-keys: ann's devices' keys at
 # the gateway, Synapse fetching and claiming them, and kay's the other way)
 # and tests/matrix/todevice.sh (MATRIX_ONLY=todevice: a device's queue and
@@ -54,6 +61,9 @@
 # and tests/matrix/content.sh (block 9, MATRIX_ONLY=content too: profiles
 # with avatars, a Matrix user's vCard and presence, replies, mentions,
 # places, polls, stickers, receipts, msgtypes)
+# and tests/matrix/device.sh (MATRIX_ONLY=device: dora's real libtacky device,
+# tests/matrix/device.tcl, against nio's end-to-end encryption, the
+# scenarios of matrix-e2ee-design.md §7.3 and more)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -69,6 +79,10 @@ state=$root/state/$DOMAIN
 fail=0
 export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOSE_FILE=$here/compose.matrix.yaml
+# the device block's container comes up only when the block runs
+if [ -z "${MATRIX_ONLY:-}" ] || [[ " $MATRIX_ONLY " == *" device "* ]]; then
+    export COMPOSE_PROFILES=device
+fi
 cd "$here"
 
 check() {   # check DESCRIPTION COMMAND...
@@ -84,27 +98,32 @@ fed() { compose exec -T synapse python3 /conf/fed.py "$@"; }
 
 # the deployment and the CA, made once per state directory
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity UPLOAD_URL=http://store.test:9000/files/ IMAGE="$IMAGE" >/dev/null 2>&1
+    REGISTRATION_TIMEOUT=infinity UPLOAD_URL=https://store.test:9443/files/ IMAGE="$IMAGE" >/dev/null 2>&1
+leaf() {    # leaf NAME SAN...
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$2" \
+        -keyout "$ca/$1.key" -out "$ca/$1.csr" 2>/dev/null
+    # what a strict verifier (Python's, Go's) wants of a leaf
+    printf '%s\n' "subjectAltName=$(printf 'DNS:%s,' "${@:2}" | sed 's/,$//')" \
+        basicConstraints=CA:FALSE keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth,clientAuth \
+        subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$ca/$1.ext"
+    openssl x509 -req -in "$ca/$1.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial \
+        -days 3650 -extfile "$ca/$1.ext" -out "$ca/$1.crt" 2>/dev/null
+    rm -f "$ca/$1.csr" "$ca/$1.ext"
+}
 ca=$MATRIX_CA
 if [ ! -f "$ca/ca.crt" ]; then
     mkdir -p "$ca"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
         -subj "/CN=anotherim matrix rig CA" -addext basicConstraints=critical,CA:TRUE \
         -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$ca/ca.key" -out "$ca/ca.crt" 2>/dev/null
-    leaf() {    # leaf NAME SAN...
-        openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$2" \
-            -keyout "$ca/$1.key" -out "$ca/$1.csr" 2>/dev/null
-        # what a strict verifier (Python's, Go's) wants of a leaf
-        printf '%s\n' "subjectAltName=$(printf 'DNS:%s,' "${@:2}" | sed 's/,$//')" \
-            basicConstraints=CA:FALSE keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth,clientAuth \
-            subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$ca/$1.ext"
-        openssl x509 -req -in "$ca/$1.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial \
-            -days 3650 -extfile "$ca/$1.ext" -out "$ca/$1.crt" 2>/dev/null
-        rm -f "$ca/$1.csr" "$ca/$1.ext"
-    }
     leaf another another.test conference.another.test matrix.another.test
     leaf synapse synapse.test
     chmod 0644 "$ca"/*
+fi
+# the upload store's https (store.py), made apart for state made before it
+if [ ! -f "$ca/store.crt" ]; then
+    leaf store store.test
+    chmod 0644 "$ca"/store.*
 fi
 mkdir -p "$state/certs"
 cat "$ca/another.crt" "$ca/another.key" "$ca/ca.crt" > "$state/certs/server.pem"
@@ -150,6 +169,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/e2erooms.sh"
 . "$here/matrix/rooms.sh"
 . "$here/matrix/content.sh"
+. "$here/matrix/device.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1
