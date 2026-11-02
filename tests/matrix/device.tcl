@@ -54,7 +54,7 @@
 #   react:CHAT:ROW:EMOJI  toggle a reaction
 #   state:CHAT            `state encrypted=0|1 room=ID direct=0|1 own_verified=0|1 members=N`
 #   encrypted:CHAT:SECONDS  wait until the device knows the chat encrypted
-#   members:CHAT          `member MXID MEMBERSHIP` per member
+#   members:CHAT          `member MXID verified=0|1 devices=N` per member
 #   devices:MXID          `device MXID ID trust=T xsigned=0|1 ed25519=K`
 #   trust:MXID:DEVICE:verified|unverified|blocked
 #   verify:MXID[:DEVICE]  start an emoji verification: `sas txn=T ...`
@@ -564,7 +564,7 @@ proc runStep {step} {
         members {
             set chat [chatOf $rest]
             if {[catch {tacky matrix members -acc $::Acc -jid $chat} ms]} { out "members error $ms"; return 0 }
-            foreach m $ms { out "member [dict getdef $m mxid ?] [dict getdef $m membership ?] devices=[llength [dict getdef $m devices {}]]" }
+            foreach m $ms { out "member [dict getdef $m mxid ?] verified=[dict getdef $m verified 0] devices=[llength [dict getdef $m devices {}]]" }
             return 1
         }
         devices {
