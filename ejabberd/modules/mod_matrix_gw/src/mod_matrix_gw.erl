@@ -51,6 +51,10 @@
 	 process_disco_items/1,
          route/1]).
 
+-ifdef(TEST).
+-export([e2e_edu_allowed/2, claims_allowed/2]).
+-endif.
+
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 -include("ejabberd_http.hrl").

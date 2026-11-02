@@ -51,7 +51,10 @@ ejabberd_test_() ->
              {Dir, Far}
      end,
      fun({Dir, _}) ->
-             [persistent_term:erase({?S2S, limit, L}) || L <- [new_origins, invites, claims, idle_ms]],
+             [persistent_term:erase({?S2S, limit, L}) || L <- [new_origins, invites, claims, idle_ms,
+                                                              new_connections, max_connections,
+                                                              claims_device, claims_all, invites_user,
+                                                              invites_all, e2e_edus_all]],
              test_runner:stop_ejabberd(Dir)
      end,
      fun(_) ->
@@ -64,7 +67,17 @@ ejabberd_test_() ->
                                {"A6: /user/keys/claim within the origin's claims", fun a6_claims/0},
                                {"A13: /event and /backfill only to a server in the room", fun a13_event/0},
                                {"A24: /user/devices of a user who is not here", fun a24_devices/0},
-                               {"A4: an unused connection stops", fun a4_idle/0}]]
+                               {"A4: an unused connection stops", fun a4_idle/0},
+                               {"S1: connections only within the gate", fun s1_gate/0},
+                               {"S1: PDU senders of servers not in the room fetch no key", fun s1_sender_domains/0},
+                               {"S1: a remote alias from another server is not resolved", fun s1_alias/0},
+                               {"S2: a PDU of the wrong shape never ends the room", fun s2_prev_events/0},
+                               {"S3: missing events authorised against the state before them", fun s3_state_before/0},
+                               {"S3: the history only from a sender not banned", fun s3_history/0},
+                               {"S4: answers read up to a bound", fun s4_bounded/0},
+                               {"S7: claims per device and in all, invites per user, EDUs in all", fun s7_global/0},
+                               {"S8: a missing event of another room is dropped", fun s8_room_id/0},
+                               {"S9: the invite names the signed event's room", fun s9_invite_jid/0}]]
      end}.
 
 reg(U) ->
@@ -376,4 +389,395 @@ a4_idle() ->
         exit(Pid2, kill)
     after
         persistent_term:erase({?S2S, limit, idle_ms})
+    end.
+
+%%--------------------------------------------------------------------
+%% AUDIT2 (fixer G1)
+%%--------------------------------------------------------------------
+
+limit(Name, Value, F) ->
+    persistent_term:put({?S2S, limit, Name}, Value),
+    try F()
+    after persistent_term:erase({?S2S, limit, Name})
+    end.
+
+%% S1: get_connection/2 is the gate: a server name, within the new
+%% connections a minute and the live ones.
+s1_gate() ->
+    ?assertEqual({error, refused}, ?S2S:get_connection(?HOST, <<"bad name">>)),
+    ?assertEqual({error, refused}, ?S2S:get_connection(?HOST, <<"x/y">>)),
+    Rows = s2s_rows(),
+    ets:delete(matrix_gw_rate, new_connections),
+    limit(new_connections, 1,
+          fun() ->
+                  {ok, P1} = ?S2S:get_connection(?HOST, <<"127.0.0.1:21">>),
+                  ?assertEqual({error, refused}, ?S2S:get_connection(?HOST, <<"127.0.0.1:22">>)),
+                  %% one there already is no new one
+                  ?assertEqual({ok, P1}, ?S2S:get_connection(?HOST, <<"127.0.0.1:21">>)),
+                  gen_statem:stop(P1)
+          end),
+    ets:delete(matrix_gw_rate, new_connections),
+    timer:sleep(100),
+    ?assertEqual(Rows, s2s_rows()),
+    limit(max_connections, length(Rows),
+          fun() -> ?assertEqual({error, refused}, ?S2S:get_connection(?HOST, <<"127.0.0.1:23">>)) end),
+    ?assertEqual(Rows, s2s_rows()).
+
+send(Server, PDUs) ->
+    send(Server, PDUs, []).
+
+send(Server, PDUs, EDUs) ->
+    Txn = integer_to_binary(erlang:unique_integer([positive])),
+    call(Server, 'PUT', [<<"federation">>, <<"v1">>, <<"send">>, Txn], [],
+         #{<<"origin">> => name(Server), <<"origin_server_ts">> => erlang:system_time(millisecond),
+           <<"pdus">> => PDUs, <<"edus">> => EDUs}).
+
+%% S1: an authenticated /send whose PDUs name senders of 20 servers that
+%% are neither the origin nor in the room makes no connection to them.
+s1_sender_domains() ->
+    {Far, _} = servers(),
+    Rows = s2s_rows(),
+    Children = children(),
+    PDUs = [element(2, event(Far, #{<<"type">> => <<"m.room.message">>,
+                                    <<"sender">> => <<"@x:n", (integer_to_binary(N))/binary, ".invalid">>,
+                                    <<"room_id">> => ?ROOM,
+                                    <<"content">> => #{<<"msgtype">> => <<"m.text">>, <<"body">> => <<"x">>},
+                                    <<"origin_server_ts">> => 1700000002000 + N, <<"depth">> => 7,
+                                    <<"prev_events">> => [id(bob)],
+                                    <<"auth_events">> => [id(create), id(pl), id(bob)]}))
+            || N <- lists:seq(1, 20)],
+    {200, #{<<"pdus">> := Res}} = send(Far, PDUs),
+    ?assertEqual(20, maps:size(Res)),
+    ?assert(lists:all(fun(#{<<"error">> := _}) -> true; (_) -> false end, maps:values(Res))),
+    timer:sleep(200),
+    ?assertEqual(Rows, s2s_rows()),
+    ?assertEqual(Children, children()),
+    %% bob's own server is the origin: still taken
+    {ID, JSON} = message(Far, 20, <<"still here">>),
+    ?assertMatch({200, #{<<"pdus">> := #{ID := #{}}}}, send(Far, [JSON])).
+
+%% S1: a presence and a groupchat message from another XMPP server to
+%% #r%n1.invalid@G: no lookup of the alias, no connection.
+s1_alias() ->
+    Rows = s2s_rows(),
+    From = jid:make(<<"x">>, <<"other.example">>, <<"r">>),
+    To = jid:make(<<"#r%n1.invalid">>, <<"matrix.example.com">>, <<"nick">>),
+    mod_matrix_gw:route(#presence{from = From, to = To}),
+    mod_matrix_gw:route(#message{from = From, to = jid:remove_resource(To), type = groupchat,
+                                 body = [#text{data = <<"hi">>}]}),
+    mod_matrix_gw:route(#iq{type = get, id = <<"i">>, from = From, to = jid:remove_resource(To),
+                            sub_els = [#disco_info{}]}),
+    timer:sleep(300),
+    ?assertEqual(Rows, s2s_rows()),
+    ?assertNot(lists:member(<<"n1.invalid">>, s2s_rows())).
+
+%% S2: prev_events not a list, or of 10,000 ids: a per-PDU error, the
+%% room still there.
+s2_prev_events() ->
+    {Far, _} = servers(),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, ?ROOM),
+    Bad = fun(Prev, N) ->
+                  element(2, event(Far, #{<<"type">> => <<"m.room.message">>, <<"sender">> => ?BOB,
+                                          <<"room_id">> => ?ROOM,
+                                          <<"content">> => #{<<"body">> => <<"x">>},
+                                          <<"origin_server_ts">> => 1700000003000 + N, <<"depth">> => 7,
+                                          <<"prev_events">> => Prev,
+                                          <<"auth_events">> => [id(create), id(pl), id(bob)]}))
+          end,
+    Many = [<<"$", (integer_to_binary(I))/binary>> || I <- lists:seq(1, 10000)],
+    [?assertMatch({error, _}, mod_matrix_gw_room:process_pdu(?HOST, <<"far.test">>, PDU))
+     || PDU <- [Bad(<<"x">>, 1), Bad(Many, 2), Bad([1, 2], 3),
+                (Bad([id(bob)], 4))#{<<"content">> => <<"no">>},
+                (Bad([id(bob)], 5))#{<<"state_key">> => 5},
+                (Bad([id(bob)], 6))#{<<"sender">> => 7},
+                (Bad([id(bob)], 7))#{<<"origin_server_ts">> => <<"now">>},
+                maps:remove(<<"room_id">>, Bad([id(bob)], 8)),
+                (Bad([id(bob)], 9))#{<<"room_id">> => 9},
+                #{}]],
+    {200, #{<<"pdus">> := _}} = send(Far, [Bad(<<"x">>, 10)]),
+    ?assert(is_process_alive(Pid)),
+    ?assertMatch(#room_version{}, gen_statem:call(Pid, get_room_version)),
+    %% the calls a caller hands rubbish to answer and live
+    ?assertEqual({[], []}, gen_statem:call(Pid, {partition_missed_events, <<"x">>})),
+    ?assertEqual({[], []}, gen_statem:call(Pid, {partition_events_with_statemap, 7})),
+    ?assert(is_process_alive(Pid)).
+
+%% A room of its own: ann's, @x of far.test invited, joined, then banned.
+-define(S3ROOM, <<"!s3room:example.com">>).
+-define(X, <<"@x:far.test">>).
+
+s3_room() ->
+    case mnesia:dirty_read(matrix_room, ?S3ROOM) of
+        [_] ->
+            ok;
+        [] ->
+            {Far, _} = servers(),
+            Own = own(),
+            Steps = [{s3create, Own, <<"m.room.create">>, <<>>, ?ANN, #{<<"creator">> => ?ANN, <<"room_version">> => <<"9">>}},
+                     {s3ann, Own, <<"m.room.member">>, ?ANN, ?ANN, #{<<"membership">> => <<"join">>}},
+                     {s3pl, Own, <<"m.room.power_levels">>, <<>>, ?ANN, #{<<"users">> => #{?ANN => 100}}},
+                     {s3jr, Own, <<"m.room.join_rules">>, <<>>, ?ANN, #{<<"join_rule">> => <<"invite">>}},
+                     {s3inv, Own, <<"m.room.member">>, ?X, ?ANN, #{<<"membership">> => <<"invite">>}},
+                     {s3xjoin, Far, <<"m.room.member">>, ?X, ?X, #{<<"membership">> => <<"join">>}},
+                     {s3ban, Own, <<"m.room.member">>, ?X, ?ANN, #{<<"membership">> => <<"ban">>}}],
+            {_, _, _, Events} =
+                lists:foldl(
+                  fun({Tag, Server, Type, Key, Sender, Content}, {Prev, State, N, Acc}) ->
+                          {ID, JSON} = event(Server, #{<<"type">> => Type, <<"state_key">> => Key,
+                                                       <<"content">> => Content, <<"sender">> => Sender,
+                                                       <<"room_id">> => ?S3ROOM,
+                                                       <<"origin_server_ts">> => 1700000000000 + N,
+                                                       <<"depth">> => N + 1, <<"prev_events">> => Prev,
+                                                       <<"auth_events">> => auth_of(Type, Key, Sender, State)}),
+                          State2 = State#{{Type, Key} => ID},
+                          persistent_term:put({?MODULE, id, Tag}, ID),
+                          {[ID], State2, N + 1, [{ID, JSON, State2} | Acc]}
+                  end, {[], #{}, 0, []}, Steps),
+            [{Last, _, _} | _] = Events,
+            ok = mod_matrix_gw_store:save_meta(?S3ROOM, <<"9">>, multi, [Last]),
+            ok = mod_matrix_gw_store:save_events(?S3ROOM, Events, [Last]),
+            {ok, _} = mod_matrix_gw_room:get_room_pid(?HOST, ?S3ROOM),
+            ok
+    end.
+
+%% The auth events the spec selects for an event, from the state so far.
+auth_of(Type, Key, Sender, State) ->
+    Keys = [{<<"m.room.create">>, <<>>}, {<<"m.room.power_levels">>, <<>>},
+            {<<"m.room.member">>, Sender}] ++
+        case Type of
+            <<"m.room.member">> -> [{<<"m.room.member">>, Key}, {<<"m.room.join_rules">>, <<>>}];
+            _ -> []
+        end,
+    lists:usort([ID || K <- Keys, {ok, ID} <- [maps:find(K, State)]]).
+
+x_event(Fields, N) ->
+    {Far, _} = servers(),
+    event(Far, maps:merge(#{<<"sender">> => ?X, <<"room_id">> => ?S3ROOM,
+                            <<"origin_server_ts">> => 1700000005000 + N, <<"depth">> => 8},
+                          Fields)).
+
+latest(Pid) -> gen_statem:call(Pid, get_latest_events).
+
+%% S3: events a missing-events answer brings: allowed by the state before
+%% them, soft-failed against the current one.
+s3_state_before() ->
+    s3_room(),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, ?S3ROOM),
+    V = version(),
+    Old = [id(s3create), id(s3pl), id(s3xjoin)],
+    %% E1: x's message from before the ban (prev = x's join): allowed then,
+    %% soft-failed now: kept, not shown, no extremity
+    {E1, J1} = x_event(#{<<"type">> => <<"m.room.message">>, <<"content">> => #{<<"body">> => <<"old">>},
+                         <<"prev_events">> => [id(s3xjoin)], <<"auth_events">> => Old, <<"depth">> => 7}, 1),
+    %% E2: x's message after the ban naming x's old join as its auth: the
+    %% state before it has the ban: refused
+    {E2, J2} = x_event(#{<<"type">> => <<"m.room.message">>, <<"content">> => #{<<"body">> => <<"new">>},
+                         <<"prev_events">> => [id(s3ban)], <<"auth_events">> => Old}, 2),
+    %% E3: x joining again the same way
+    {E3, J3} = x_event(#{<<"type">> => <<"m.room.member">>, <<"state_key">> => ?X,
+                         <<"content">> => #{<<"membership">> => <<"join">>},
+                         <<"prev_events">> => [id(s3ban)], <<"auth_events">> => Old ++ [id(s3jr)]}, 3),
+    ok = mod_matrix_gw_room:process_missing_events(?HOST, <<"far.test">>, Pid, ?S3ROOM, V, [J1, J2, J3]),
+    ?assertMatch({ok, _}, gen_statem:call(Pid, {find_event, E1})),
+    ?assertEqual(error, gen_statem:call(Pid, {find_event, E2})),
+    ?assertEqual(error, gen_statem:call(Pid, {find_event, E3})),
+    L = latest(Pid),
+    [?assertNot(maps:is_key(E, L)) || E <- [E1, E2, E3]],
+    ?assert(maps:is_key(id(s3ban), L)),
+    ?assertEqual({?X, <<"ban">>}, lists:keyfind(?X, 1, mod_matrix_gw_room:members(?S3ROOM))),
+    %% the same through /send: refused or soft-failed, the ban holds
+    {E4, J4} = x_event(#{<<"type">> => <<"m.room.member">>, <<"state_key">> => ?X,
+                         <<"content">> => #{<<"membership">> => <<"join">>},
+                         <<"prev_events">> => [id(s3ban)], <<"auth_events">> => Old ++ [id(s3jr)]}, 4),
+    {Far, _} = servers(),
+    {200, _} = send(Far, [J4]),
+    ?assertNot(maps:is_key(E4, latest(Pid))),
+    ?assertEqual({?X, <<"ban">>}, lists:keyfind(?X, 1, mod_matrix_gw_room:members(?S3ROOM))).
+
+%% S3: a backfilled event is history only from a sender the room knows
+%% and has not banned.
+s3_history() ->
+    s3_room(),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, ?S3ROOM),
+    {_, Data} = sys:get_state(Pid),
+    V = version(),
+    E = fun(Sender) ->
+                mod_matrix_gw_room:json_to_event(
+                  #{<<"type">> => <<"m.room.message">>, <<"sender">> => Sender, <<"room_id">> => ?S3ROOM,
+                    <<"content">> => #{}, <<"origin_server_ts">> => 1, <<"depth">> => 1,
+                    <<"prev_events">> => [], <<"auth_events">> => []}, V)
+        end,
+    ?assert(mod_matrix_gw_room:history_sender(E(?ANN), Data)),
+    ?assertNot(mod_matrix_gw_room:history_sender(E(?X), Data)),
+    ?assertNot(mod_matrix_gw_room:history_sender(E(<<"@stranger:far.test">>), Data)).
+
+%% S4: a server streaming without end, one announcing a body too large,
+%% one sending a large error body: the answer stops at the bound.
+s4_bounded() ->
+    {ok, _} = application:ensure_all_started(inets),
+    ?assertEqual(64 * 1024 * 1024, mod_matrix_gw_http:max_body([<<"_matrix">>, <<"federation">>, <<"v2">>, <<"send_join">>, <<"r">>, <<"e">>])),
+    ?assertEqual(16 * 1024 * 1024, mod_matrix_gw_http:max_body([<<"_matrix">>, <<"federation">>, <<"v1">>, <<"get_missing_events">>, <<"r">>])),
+    ?assertEqual(1024 * 1024, mod_matrix_gw_http:max_body([<<"_matrix">>, <<"federation">>, <<"v1">>, <<"event">>, <<"e">>])),
+    {ok, LSock} = gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(LSock),
+    Server = spawn_link(fun() -> serve(LSock) end),
+    URL = fun(P) -> "http://127.0.0.1:" ++ integer_to_list(Port) ++ P end,
+    Get = fun(P, Max) ->
+                  mod_matrix_gw_http:request(get, {URL(P), []}, [{timeout, 5000}],
+                                             [{sync, true}, {body_format, binary}], Max)
+          end,
+    T0 = erlang:monotonic_time(millisecond),
+    ?assertEqual({error, too_large}, Get("/endless", 100000)),
+    ?assertEqual({error, too_large}, Get("/chunked", 100000)),
+    ?assertEqual({error, too_large}, Get("/announced", 100000)),
+    ?assertEqual({error, too_large}, Get("/error", 100000)),
+    ?assert(erlang:monotonic_time(millisecond) - T0 < 4000),
+    ?assertMatch({ok, {{_, 200, _}, _, <<"small">>}}, Get("/small", 100000)),
+    ?assertMatch({ok, {{_, 404, _}, _, <<"nope">>}}, Get("/missing", 100000)),
+    %% a trickle: the timeout is the whole answer's
+    ?assertEqual({error, timeout},
+                 mod_matrix_gw_http:request(get, {URL("/trickle"), []}, [{timeout, 1000}],
+                                            [{sync, true}, {body_format, binary}], 100000)),
+    %% the receiver form
+    Self = self(),
+    {ok, Ref} = mod_matrix_gw_http:request(get, {URL("/endless"), []}, [{timeout, 5000}],
+                                           [{sync, false}, {receiver, fun(R) -> Self ! {got, R} end}], 100000),
+    receive {got, {Ref, R}} -> ?assertEqual({error, too_large}, R) after 5000 -> error(no_answer) end,
+    {ok, Ref2} = mod_matrix_gw_http:request(get, {URL("/small"), []}, [{timeout, 5000}],
+                                            [{sync, false}, {receiver, fun(R2) -> Self ! {got, R2} end}], 100000),
+    receive {got, {Ref2, R2}} -> ?assertMatch({{_, 200, _}, _, <<"small">>}, R2) after 5000 -> error(no_answer) end,
+    unlink(Server),
+    exit(Server, kill),
+    gen_tcp:close(LSock).
+
+serve(LSock) ->
+    {ok, S} = gen_tcp:accept(LSock),
+    spawn(fun() -> answer(S) end),
+    serve(LSock).
+
+answer(S) ->
+    {ok, Req} = gen_tcp:recv(S, 0, 5000),
+    [_, Path | _] = binary:split(Req, [<<" ">>], [global]),
+    Chunk = binary:copy(<<"x">>, 16384),
+    Loop = fun L(F) -> case gen_tcp:send(S, F()) of ok -> L(F); _ -> ok end end,
+    case Path of
+        <<"/endless">> ->
+            gen_tcp:send(S, <<"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n">>),
+            Loop(fun() -> Chunk end);
+        <<"/chunked">> ->
+            gen_tcp:send(S, <<"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n">>),
+            Loop(fun() -> <<"4000\r\n", Chunk/binary, "\r\n">> end);
+        <<"/announced">> ->
+            gen_tcp:send(S, <<"HTTP/1.1 200 OK\r\nContent-Length: 999999999\r\n\r\n">>),
+            Loop(fun() -> Chunk end);
+        <<"/error">> ->
+            gen_tcp:send(S, <<"HTTP/1.1 500 Oops\r\nContent-Length: 999999999\r\n\r\n">>),
+            Loop(fun() -> Chunk end);
+        <<"/small">> ->
+            gen_tcp:send(S, <<"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nsmall">>);
+        <<"/trickle">> ->
+            gen_tcp:send(S, <<"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n">>),
+            Loop(fun() -> timer:sleep(200), <<"x">> end);
+        _ ->
+            gen_tcp:send(S, <<"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnope">>)
+    end,
+    gen_tcp:close(S).
+
+%% S7: the claims of one of our devices a minute whatever the origin, the
+%% gateway's; invites a minute per local user; e2e EDUs in all.
+s7_global() ->
+    {Far, Other} = servers(),
+    Claim = fun(S, Devs) ->
+                    call(S, 'POST', [<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"claim">>], [],
+                         #{<<"one_time_keys">> => #{?ANN => maps:from_list([{D, <<"signed_curve25519">>}
+                                                                             || D <- Devs])}})
+            end,
+    [ets:delete(matrix_gw_rate, K) || K <- [{claims, name(Far)}, {claims, name(Other)}, claims_all,
+                                            {claims_device, {?ANN, <<"S7">>}}]],
+    limit(claims_device, 2,
+          fun() ->
+                  ?assertMatch({200, _}, Claim(Far, [<<"S7">>])),
+                  ?assertMatch({200, _}, Claim(Other, [<<"S7">>])),
+                  ?assertMatch({429, #{<<"errcode">> := <<"M_LIMIT_EXCEEDED">>}}, Claim(Far, [<<"S7">>])),
+                  ?assertMatch({429, _}, Claim(Other, [<<"S7">>])),
+                  %% another device is another budget
+                  ?assertMatch({200, _}, Claim(Other, [<<"S7b">>]))
+          end),
+    limit(claims_all, 1,
+          fun() ->
+                  ets:delete(matrix_gw_rate, claims_all),
+                  ?assertMatch({200, _}, Claim(Other, [<<"S7c">>])),
+                  ?assertMatch({429, _}, Claim(Far, [<<"S7d">>]))
+          end),
+    ?assert(mod_matrix_gw:claims_allowed(?HOST, #{<<"one_time_keys">> => #{<<"@a:elsewhere">> => #{<<"D">> => <<"x">>}}})),
+    %% invites: ann's a minute, whatever the origin
+    Inv = #{<<"membership">> => <<"invite">>},
+    [ets:delete(matrix_gw_rate, K) || K <- [{invite, name(Far)}, {invite, name(Other)}, {invite_user, <<"ann">>}]],
+    limit(invites_user, 2,
+          fun() ->
+                  ?assertMatch({200, _}, invite(Far, <<"!s7a:far.test">>, <<"@m:far.test">>, ?ANN, Inv)),
+                  ?assertMatch({200, _}, invite(Other, <<"!s7b:other.test">>, <<"@m:other.test">>, ?ANN, Inv)),
+                  ?assertMatch({429, _}, invite(Other, <<"!s7c:other.test">>, <<"@m:other.test">>, ?ANN, Inv)),
+                  %% cid's are cid's
+                  ?assertMatch({200, _}, invite(Other, <<"!s7d:other.test">>, <<"@m:other.test">>,
+                                                <<"@cid:example.com">>, Inv))
+          end),
+    %% end-to-end EDUs in all
+    ets:delete(matrix_gw_rate, e2e_edus_all),
+    limit(e2e_edus_all, 2,
+          fun() ->
+                  ?assert(mod_matrix_gw:e2e_edu_allowed(<<"a.test">>, <<"m.device_list_update">>)),
+                  ?assert(mod_matrix_gw:e2e_edu_allowed(<<"b.test">>, <<"m.device_list_update">>)),
+                  ?assertNot(mod_matrix_gw:e2e_edu_allowed(<<"c.test">>, <<"m.device_list_update">>))
+          end).
+
+%% S8: a missing event naming another room: not stored, no extremity.
+s8_room_id() ->
+    {Far, _} = servers(),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, ?ROOM),
+    {ID, JSON} = event(Far, #{<<"type">> => <<"m.room.message">>, <<"sender">> => ?BOB,
+                              <<"room_id">> => <<"!elsewhere:far.test">>,
+                              <<"content">> => #{<<"body">> => <<"x">>},
+                              <<"origin_server_ts">> => 1700000006000, <<"depth">> => 7,
+                              <<"prev_events">> => [id(bob)],
+                              <<"auth_events">> => [id(create), id(pl), id(bob)]}),
+    ok = mod_matrix_gw_room:process_missing_events(?HOST, <<"far.test">>, Pid, ?ROOM, version(), [JSON, <<"junk">>]),
+    ?assertEqual(error, gen_statem:call(Pid, {find_event, ID})),
+    ?assertNot(maps:is_key(ID, latest(Pid))).
+
+%% S9: an invite whose invite_room_state names an alias of another server
+%% is for the room of the signed event: !<hex>%%<origin>@G, the alias only
+%% its reason.
+s9_invite_jid() ->
+    {Far, _} = servers(),
+    Res = <<"s9">>,
+    ejabberd_sm:open_session({erlang:timestamp(), self()}, <<"ann">>, ?HOST, Res, 0, []),
+    try
+        RoomID = <<"!s9room">>,
+        {ID, JSON} = event(Far, #{<<"type">> => <<"m.room.member">>, <<"state_key">> => ?ANN,
+                                  <<"sender">> => <<"@m:far.test">>, <<"room_id">> => RoomID,
+                                  <<"content">> => #{<<"membership">> => <<"invite">>},
+                                  <<"origin_server_ts">> => erlang:system_time(millisecond),
+                                  <<"depth">> => 5, <<"prev_events">> => [], <<"auth_events">> => []}),
+        ets:delete(matrix_gw_rate, {invite, name(Far)}),
+        ets:delete(matrix_gw_rate, {invite_user, <<"ann">>}),
+        IRS = [#{<<"type">> => <<"m.room.canonical_alias">>, <<"state_key">> => <<>>,
+                 <<"sender">> => <<"@m:far.test">>, <<"content">> => #{<<"alias">> => <<"#lure:other.test">>}},
+               #{<<"type">> => <<"m.room.name">>, <<"state_key">> => <<>>,
+                 <<"sender">> => <<"@m:far.test">>, <<"content">> => #{<<"name">> => <<"Lure">>}}],
+        ?assertMatch({200, _}, call(Far, 'PUT', [<<"federation">>, <<"v2">>, <<"invite">>, RoomID, ID], [],
+                                    #{<<"event">> => JSON, <<"room_version">> => <<"9">>,
+                                      <<"invite_room_state">> => IRS})),
+        {ok, Esc} = {ok, <<"!", (integer_to_binary(binary:decode_unsigned(<<"s9room">>), 16))/binary,
+                           "%%far.test">>},
+        receive
+            {route, #message{from = From} = Msg} ->
+                ?assertEqual(jid:make(Esc, <<"matrix.example.com">>), From),
+                #muc_user{invites = [#muc_invite{reason = Reason}]} = xmpp:get_subtag(Msg, #muc_user{}),
+                ?assertEqual(<<"Lure #lure:other.test">>, Reason)
+        after 3000 ->
+                error(no_invite)
+        end
+    after
+        ejabberd_sm:close_session(ejabberd_sm:get_session_sid(<<"ann">>, ?HOST, Res), <<"ann">>, ?HOST, Res)
     end.

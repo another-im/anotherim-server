@@ -38,6 +38,9 @@
          send_muc_invite/7,
          escape/1, unescape/1,
          route/1]).
+-ifdef(TEST).
+-export([process_missing_events/6, json_to_event/2, history_sender/2]).
+-endif.
 %% the fork's
 -export([process_edus/3, get_state/4, make_leave/3,
          get_known_room_version/1, restore_rooms/1]).
@@ -4482,7 +4485,7 @@ room_id_from_xmpp(Host, <<$#, Parts/binary>> = RID, _From) ->
                     room_id_from_xmpp(Host, RID);
                 _ ->
                     case ets_cache:lookup(?MATRIX_ROOM_ALIAS_CACHE, <<$#, R/binary, $:, S/binary>>) of
-                        {ok, {ok, <<$!, _/binary>> = RoomID}} -> {ok, RoomID, S};
+                        {ok, <<$!, _/binary>> = RoomID} -> {ok, RoomID, S};
                         _ -> error
                     end
             end;

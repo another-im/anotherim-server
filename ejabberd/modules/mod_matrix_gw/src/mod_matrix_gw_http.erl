@@ -401,6 +401,8 @@ collect(ReqID, Max, Deadline, Headers, Acc, Size) ->
              iolist_to_binary(lists:reverse(Acc))};
         {http, {ReqID, {error, body_too_big}}} ->
             {error, too_large};
+        {http, {ReqID, {error, {body_too_long, _}}}} ->
+            {error, too_large};
         {http, {ReqID, {error, Reason}}} ->
             {error, Reason};
         {http, {ReqID, {StatusLine, Hs, Body}}} ->
