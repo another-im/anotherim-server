@@ -56,13 +56,20 @@ cfg=/opt/ejabberd/conf/ejabberdctl.cfg
 cp $cfg /tmp/ejabberdctl.cfg.stock
 ctl() { su ejabberd -s /bin/sh -c "HOME=/opt/ejabberd LANG=C.UTF-8 LC_ALL=C.UTF-8 ejabberdctl $*"; }
 version() {
-    ctl start >/dev/null
+    # a start that fails at once (a loaded host, the epmd of the stop
+    # before still going) is tried again; the answer, or none, is the check
+    v=
+    for _ in 1 2 3; do
+        ctl start >/dev/null 2>&1 && break
+        sleep 5
+    done
     for _ in $(seq 60); do ctl status >/dev/null 2>&1 && break; sleep 1; done
     for _ in $(seq 20); do
-        v=$(curl -s http://127.0.0.1:8448/_matrix/federation/v1/version) && [ -n "$v" ] && break
+        v=$(curl -s http://127.0.0.1:8448/_matrix/federation/v1/version || true)
+        [ -n "$v" ] && break
         sleep 1
     done
-    ctl stop >/dev/null; ctl stopped >/dev/null 2>&1 || sleep 5
+    ctl stop >/dev/null 2>&1 || true; ctl stopped >/dev/null 2>&1 || sleep 5
     echo "$v"
 }
 echo "ERL_OPTIONS=\"-pa $dir\"" >> $cfg
