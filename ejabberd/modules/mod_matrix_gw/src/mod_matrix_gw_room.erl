@@ -467,11 +467,19 @@ route(#iq{type = Type, lang = Lang, sub_els = [_]} = IQ0) ->
                     {set, _} ->
                         {error, xmpp:err_not_allowed()};
                     {get, #disco_info{node = <<>>}} ->
+                        %% the fork (AUDIT2-L L11): a Matrix user's JID is
+                        %% a gateway's contact (gateway/matrix), not a room
+                        {Identity, Muc} =
+                            case IQ#iq.to of
+                                #jid{luser = <<C, _/binary>>} when C == $!; C == $# ->
+                                    {#identity{category = <<"conference">>, type = <<"text">>},
+                                     [?NS_MUC]};
+                                _ ->
+                                    {#identity{category = <<"gateway">>, type = <<"matrix">>}, []}
+                            end,
                         {result,
-                         #disco_info{identities =
-                                         [#identity{category = <<"conference">>,
-                                                    type = <<"text">>}],
-                                     features = [?NS_MUC, ?NS_DISCO_INFO, ?NS_DISCO_ITEMS] ++
+                         #disco_info{identities = [Identity],
+                                     features = Muc ++ [?NS_DISCO_INFO, ?NS_DISCO_ITEMS] ++
                                          mod_matrix_gw_e2e:disco_features(IQ#iq.to) ++
                                          mod_matrix_gw_call:disco_features(IQ#iq.to) ++
                                          mod_matrix_gw_event:disco_features(IQ#iq.to)}};
@@ -5915,10 +5923,18 @@ e2e_forward(What, #event{type = Type, id = EventID, sender = Sender,
                                 true ->
                                     Data;
                                 false ->
+                                    %% AUDIT2-L L10: the peer's redaction of
+                                    %% her message is XEP-0425's, by him (a
+                                    %% plain client applies XEP-0424 only
+                                    %% from the message's sender)
+                                    By = case Moderated of
+                                             true -> SenderJID;
+                                             false -> undefined
+                                         end,
                                     Msg = mod_matrix_gw_event:forward_message(
                                             #message{id = EventID, from = SenderJID, to = UserJID,
                                                      type = chat},
-                                            Fields, Retract(chat), undefined),
+                                            Fields, Retract(chat), By),
                                     ejabberd_router:route(maybe_delay(Msg, Event, SenderJID)),
                                     Data
                             end;

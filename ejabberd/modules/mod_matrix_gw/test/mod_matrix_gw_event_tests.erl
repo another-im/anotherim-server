@@ -834,6 +834,10 @@ l2_restart() ->
     close(?ANN_RES),
     [Retract] = [E || #xmlel{name = <<"retract">>} = E <- RedMsg#message.sub_els],
     ?assertEqual(<<"l2a">>, attr(<<"id">>, Retract)),
+    %% AUDIT2-L L10: the peer's redaction of ann's message: XEP-0425, by him
+    [Moderated] = [E || #xmlel{name = <<"moderated">>} = E <- Retract#xmlel.children],
+    ?assertEqual(peer(<<"rex">>), attr(<<"by">>, Moderated)),
+    ?assertEqual(<<"This message has been moderated">>, xmpp:get_text(RedMsg#message.body)),
     %% her own <redact/> of it (the room no longer holds it)
     [R] = exchange((iq(set, el(<<"redact">>, [{<<"event">>, First}], [])))#iq{to = j(peer(<<"rex">>))}),
     #iq{type = result, sub_els = [Sent]} = R,
