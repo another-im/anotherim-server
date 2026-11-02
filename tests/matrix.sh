@@ -20,8 +20,10 @@
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
 #   TACKY_SRC             the libtacky checkout, built, whose device the device block
-#                         runs (default /data/another-im/wt-lt-mxolm: libtacky
+#                         runs (default /data/another-im/wt-lt-mx6: libtacky
 #                         fix/matrix-interop-12, integ/1.2 + the rig's fixes)
+#   TACKY_EXT             its native extensions, a _build/ext of the same
+#                         native code (default wt-lt-12's, integ/1.2 built)
 #   DEVICE_IMAGE          the image it runs in (localhost/libtacky-build:linux-l1)
 #   DEVICE_ONLY="1 2"     only these scenarios of the device block
 #

@@ -58,7 +58,8 @@ services:
   # The device block's libtacky device (tests/matrix/device.tcl, device.sh): the
   # libtacky build image with a libtacky checkout and its build tree mounted
   # read-only at /src (TACKY_SRC: by default the worktree of libtacky's
-  # fix/matrix-interop-12, integ/1.2 with the fixes this rig found), the
+  # fix/matrix-interop-12, integ/1.2 with the fixes this rig found, which
+  # needs a mountpoint _build/ext of its own), the
   # devices' stores on a volume of their own. Only with COMPOSE_PROFILES=device,
   # which tests/matrix.sh sets when the device block runs.
   device:
@@ -70,7 +71,10 @@ services:
       HOME: /tmp
       XMPP_DOMAIN: another.test
     volumes:
-      - ${TACKY_SRC:-/data/another-im/wt-lt-mxolm}:/src:ro
+      - ${TACKY_SRC:-/data/another-im/wt-lt-mx6}:/src:ro
+      # the native extensions of a built integ/1.2 (the fixes are Tcl):
+      # TACKY_EXT, a _build/ext of the same native code
+      - ${TACKY_EXT:-/data/another-im/wt-lt-12/_build/ext}:/src/_build/ext:ro
       - ./matrix:/rig:ro,z
       - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
       - scratch:/scratch

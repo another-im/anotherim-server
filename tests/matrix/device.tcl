@@ -54,6 +54,7 @@
 #   react:CHAT:ROW:EMOJI  toggle a reaction
 #   state:CHAT            `state encrypted=0|1 room=ID direct=0|1 own_verified=0|1 members=N`
 #   encrypted:CHAT:SECONDS  wait until the device knows the chat encrypted
+#   roominfo:CHAT         the chat's <room-info/> asked: `roominfo ok ROOM` or the error
 #   members:CHAT          `member MXID verified=0|1 devices=N` per member
 #   devices:MXID          `device MXID ID trust=T xsigned=0|1 ed25519=K`
 #   trust:MXID:DEVICE:verified|unverified|blocked
@@ -554,6 +555,13 @@ proc runStep {step} {
                 [llength [dict get $s members]] [dict get $s algorithm]]
             return 1
         }
+        roominfo {
+            set ::RI ""
+            [C] matrix RoomInfo [chatOf $rest] {apply {{args} { set ::RI $args }}}
+            until 20 {$::RI ne ""}
+            out "roominfo $::RI"
+            return [expr {[lindex $::RI 0] eq "ok"}]
+        }
         encrypted {
             lassign [split $rest :] chat secs
             set chat [chatOf $chat]
@@ -641,12 +649,14 @@ proc runStep {step} {
                     set chat [dict get $r chat_jid]
                     if {[dict exists $::Matched [list invite $chat [dict get $r timestamp]]]} continue
                     dict set ::Matched [list invite $chat [dict get $r timestamp]] 1
-                    catch {tacky muc accept_invite -acc $::Acc -chat $chat -timestamp [dict get $r timestamp]}
                     set room ""
                     if {![regexp {jid=['"]([^'"]+)['"]} $raw -> room] || [string first @ $room] < 0} {
                         regsub {\?join$} $chat {} room
                         set room [lindex [split $room /] 0]
                     }
+                    # an invite to a room joined already (an earlier run's) is no news
+                    if {![catch {tacky muc is_joined -acc $::Acc -jid $room} j] && $j eq "1"} continue
+                    catch {tacky muc accept_invite -acc $::Acc -chat $chat -timestamp [dict get $r timestamp]}
                     set ::Room $room?join
                     out "invited $room"
                     return 1
