@@ -366,7 +366,7 @@ jingle_el(Action, Sid, Children) ->
 %% A device's offer or answer: the Chrome fixture as a <jingle/>, with
 %% Cands (candidate elements) in its transport.
 device_jingle(Action, Sid, Cands) ->
-    {ok, J} = mod_asip_jingle:from_sdp(fixture("chrome-offer.sdp"), #{creator => initiator, initiator => true}),
+    {ok, J} = mod_asip_jingle:from_sdp(fixture("chrome-offer.sdp"), #{creator => <<"initiator">>, initiator => true}),
     Content = hd([C || #xmlel{name = <<"content">>} = C <- J#xmlel.children]),
     Content1 = Content#xmlel{children = [case T of
 					      #xmlel{name = <<"transport">>} -> T#xmlel{children = T#xmlel.children ++ Cands};

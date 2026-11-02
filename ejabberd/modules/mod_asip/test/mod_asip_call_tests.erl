@@ -34,7 +34,7 @@ ejabberd_test_() ->
 	     Dir = test_runner:start_ejabberd(?MODULE),
 	     persistent_term:put({mod_asip_call, timers},
 				 #{gather_max => 600, gather_step => 100, timer_b => 1500, timer_c => 1500,
-				   linger => 1000, iq_timeout => 1000, retransmit => [100, 100, 100]}),
+				   linger => 1000, iq_timeout => 500, retransmit => [100, 100, 100]}),
 	     [begin ejabberd_auth:remove_user(U, ?HOST), ok = ejabberd_auth:try_register(U, ?HOST, <<"pw">>) end
 	      || U <- [<<"ann">>, <<"bob">>]],
 	     Dir
@@ -83,10 +83,21 @@ run(F) ->
 	wait_until(fun() -> ets:info(mod_asip_calls, size) == 0 andalso
 				supervisor:which_children(mod_asip_call_sup) == [] end)
     after
-	[supervisor:terminate_child(mod_asip_call_sup, P)
-	 || {_, P, _, _} <- supervisor:which_children(mod_asip_call_sup)],
+	catch [supervisor:terminate_child(mod_asip_call_sup, P)
+	       || {_, P, _, _} <- supervisor:which_children(mod_asip_call_sup)],
+	%% the PBX connections a failed test left open
+	[gen_tcp:close(P) || P <- erlang:ports(), erlang:port_info(P, connected) == {connected, self()},
+			     erlang:port_info(P, name) == {name, "tcp_inet"}],
 	flush()
     end.
+
+%% An INVITE of the PBX's to ann, not sent.
+invite_req(S, Sdp) ->
+    mod_asip_test_lib:req(S, <<"INVITE">>, <<"sip:ann@example.com">>,
+			  mod_asip_test_lib:addr(<<"pbx">>, ?HOST, [{<<"tag">>, <<"f">>}]),
+			  mod_asip_test_lib:addr(<<"ann">>, ?HOST),
+			  integer_to_binary(erlang:unique_integer([positive])), 1,
+			  [{'content-type', {<<"application/sdp">>, []}}], Sdp).
 
 wait_until(F) -> wait_until(F, 100).
 wait_until(F, 0) -> ?assert(F());
@@ -166,6 +177,7 @@ in_answered() ->
     send_msg(?PHONE, From, jmi_el(<<"proceed">>, Sid)),
     {<<"session-initiate">>, Init} = next_jingle(Phone),
     ?assertEqual(From, fxml:get_tag_attr_s(<<"initiator">>, Init)),
+    ?assertMatch({<<"transport-info">>, _}, next_jingle(Phone)),
     ?assertMatch({<<"transport-info">>, _}, next_jingle(Phone)),
     %% the laptop too late
     send_msg(?LAPTOP, From, jmi_el(<<"proceed">>, Sid)),
@@ -665,6 +677,8 @@ in_taken(S, Phone) ->
     {Invite, Ringing, Sid} = in_invite(S, [Phone]),
     send_msg(?PHONE, ?CALLER, jmi_el(<<"proceed">>, Sid)),
     {<<"session-initiate">>, _} = next_jingle(Phone),
+    %% FreeSWITCH's offer has two candidates
+    {<<"transport-info">>, _} = next_jingle(Phone),
     {<<"transport-info">>, _} = next_jingle(Phone),
     {Invite, Ringing, Sid}.
 
@@ -857,7 +871,7 @@ in_bad_accept() ->
 in_refused() ->
     S = pbx(),
     Offer = fixture("freeswitch-1.11-offer.sdp"),
-    Status = fun(R) -> (recv(S))#sip.status end,
+    Status = fun(_) -> (recv(S))#sip.status end,
     %% no such user; X-XMPP-To of another domain; not a JID
     invite(S, <<"nobody">>, Offer), ?assertEqual(404, Status(x)),
     invite(S, <<"pbx">>, Offer, [{<<"X-XMPP-To">>, <<"ann%40elsewhere.example">>}]), ?assertEqual(403, Status(x)),
@@ -865,7 +879,9 @@ in_refused() ->
     %% no SDP, video, not SDP
     invite(S, <<"ann">>, <<>>), ?assertEqual(488, Status(x)),
     invite(S, <<"ann">>, <<Offer/binary, "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n">>), ?assertEqual(488, Status(x)),
-    R = invite(S, <<"ann">>, <<"hello">>, []),
+    R = mod_asip_test_lib:req(S, <<"INVITE">>, <<"sip:ann@example.com">>,
+			      mod_asip_test_lib:addr(<<"pbx">>, ?HOST, [{<<"tag">>, <<"t">>}]),
+			      mod_asip_test_lib:addr(<<"ann">>, ?HOST), <<"ct1">>, 1, [], <<"hello">>),
     send(S, R#sip{hdrs = lists:keystore('content-type', 1, R#sip.hdrs, {'content-type', {<<"text/plain">>, []}})}),
     ?assertEqual(415, Status(x)),
     %% Require, Max-Forwards 0, no From tag
@@ -874,22 +890,21 @@ in_refused() ->
 			       mod_asip_test_lib:addr(<<"pbx">>, ?HOST), mod_asip_test_lib:addr(<<"ann">>, ?HOST),
 			       <<"notag">>, 1, [{'content-type', {<<"application/sdp">>, []}}], Offer),
     send(S, R2), ?assertEqual(400, Status(x)),
-    send(S, R2#sip{hdrs = lists:keystore('max-forwards', 1, R2#sip.hdrs, {'max-forwards', 0})}),
+    R2b = invite_req(S, Offer),
+    send(S, R2b#sip{hdrs = lists:keystore('max-forwards', 1, R2b#sip.hdrs, {'max-forwards', 0})}),
     ?assertEqual(483, Status(x)),
     %% not from the PBX's account; from a connection it did not register
-    R3 = invite(S, <<"ann">>, Offer, []),
+    R3 = invite_req(S, Offer),
     send(S, R3#sip{hdrs = lists:keystore('from', 1, R3#sip.hdrs,
 					  {'from', mod_asip_test_lib:addr(<<"bob">>, ?HOST, [{<<"tag">>, <<"b">>}])})}),
-    _ = recv(S),
     ?assertEqual(403, Status(x)),
     S2 = mod_asip_test_lib:connect(),
     invite(S2, <<"ann">>, Offer),
     ?assertEqual(403, (recv(S2))#sip.status),
     gen_tcp:close(S2),
     %% another host's
-    R4 = invite(S, <<"ann">>, Offer, []),
+    R4 = invite_req(S, Offer),
     send(S, R4#sip{uri = (R4#sip.uri)#uri{host = <<"elsewhere.example">>}}),
-    _ = recv(S),
     ?assertEqual(403, Status(x)),
     %% another method, out of a dialog; a CANCEL of nothing; OPTIONS
     send(S, mod_asip_test_lib:req(S, <<"MESSAGE">>, <<"sip:ann@example.com">>,
@@ -976,11 +991,10 @@ module_stop() ->
     send_msg(<<"bob@example.com/desk">>, ?NUMBER_JID, jmi_el(<<"propose">>, BSid, [audio()])),
     {<<"ringing">>, BSid, _} = next_jmi(Bob),
     {<<"proceed">>, BSid, _} = next_jmi(Bob),
-    Opts = gen_mod:get_module_opts(?HOST, mod_asip),
     ok = gen_mod:stop_module(?HOST, mod_asip),
     ?assertMatch(#sip{status = 480}, recv(S)),
     ?assertMatch({<<"retract">>, Sid, <<"cancel">>}, next_jmi(Phone)),
     ?assertMatch({<<"finish">>, BSid, <<"connectivity-error">>}, next_jmi(Bob)),
-    ok = gen_mod:start_module(?HOST, mod_asip, Opts),
+    {ok, _} = gen_mod:start_module(?HOST, mod_asip),
     stop_device(Phone), stop_device(Bob),
     gen_tcp:close(S).

@@ -511,7 +511,8 @@ handle_event({call, From}, {sip_cancel, _}, _, _) ->
     {keep_state_and_data, [{reply, From, ok}]};
 handle_event(cast, {sip_ack, Req}, State, #data{dir = in, acked = false} = D)
   when D#data.final >= 200, D#data.final < 300 ->
-    case esip:get_hdr('cseq', Req#sip.hdrs) == esip:get_hdr('cseq', (D#data.req)#sip.hdrs) of
+    case esip:get_hdr('cseq', Req#sip.hdrs) == esip:get_hdr('cseq', (D#data.req)#sip.hdrs)
+	andalso tags(Req) == {D#data.ltag, D#data.rtag} of
 	false ->
 	    keep_state_and_data;
 	true when D#data.bye_wanted; State == closing ->
@@ -525,7 +526,15 @@ handle_event(cast, {sip_ack, _}, _, _) ->
 handle_event(cast, {sip_error, _}, _, _) ->
     keep_state_and_data;
 handle_event({call, From}, {sip_request, Req}, State, D) ->
-    in_dialog(From, Req, State, D);
+    %% A request found by its Call-ID alone (no dialog of esip's) is ours
+    %% only with our tag and the PBX's (RFC 3261 12.2.2).
+    case tags(Req) == {D#data.ltag, D#data.rtag} of
+	true ->
+	    in_dialog(From, Req, State, D);
+	false ->
+	    {keep_state_and_data,
+	     [{reply, From, esip:make_response(Req, #sip{type = response, status = 481}, esip:make_tag())}]}
+    end;
 
 %%% --- the PBX's link -------------------------------------------------------
 
@@ -679,9 +688,9 @@ candidates_in(El) ->
 	     #xmlel{name = <<"transport">>} = T <- C#xmlel.children,
 	     fxml:get_tag_attr_s(<<"xmlns">>, T) == ?NS_ICE,
 	     #xmlel{name = <<"candidate">>} = Cand <- T#xmlel.children,
-	     mod_asip_sdp:usable_address(fxml:get_tag_attr_s(<<"ip">>, Cand)),
 	     {ok, Line0} <- [mod_asip_jingle:candidate_to_sdp(Cand)],
-	     Line <- [string:trim(iolist_to_binary(Line0))]].
+	     Line <- [string:trim(Line0)],
+	     mod_asip_sdp:usable_candidate(Line) == ok].
 
 collect(Cands, #data{cands = Have} = D) ->
     D#data{cands = collect(Cands, Have)};
@@ -716,26 +725,27 @@ mid_of(El) ->
 %% The device took the call from the PBX (in).
 take(From, D) ->
     D1 = D#data{device = From},
-    case sdp_to_jingle(D#data.req#sip.body, true) of
+    {ok, Offer} = mod_asip_sdp:parse(D#data.req#sip.body),
+    case sdp_to_jingle(Offer, true) of
 	{error, Why} ->
 	    ?WARNING_MSG("mod_asip: call ~ts: the PBX's offer does not convert: ~ts", [D#data.sid, log(Why)]),
 	    end_call('failed-application', <<"The PBX's description does not convert.">>,
 		     respond(488, [], <<>>, D1));
 	{ok, Jingle} ->
-	    Initiate = set_attrs(without_candidates(Jingle),
+	    Initiate = set_attrs(mod_asip_jingle:without_candidates(Jingle),
 				 [{<<"action">>, <<"session-initiate">>}, {<<"sid">>, D#data.sid},
 				  {<<"initiator">>, number_full(D)}]),
 	    D2 = D1#data{jingle = true, mid = mid_of(Jingle)},
 	    request(Initiate, D2, <<"session-initiate">>),
-	    trickle(D#data.req#sip.body, D2),
+	    trickle(Offer, D2),
 	    %% The ring timer becomes the wait for the device's answer.
 	    {next_state, proceeded, D2, [{state_timeout, ring_ms(D#data.host), setup}]}
     end.
 
-%% The PBX's candidates, one transport-info each, with its ICE
-%% credentials (XEP-0176 5.3), once its description went to the device.
-trickle(Sdp, D) ->
-    {ok, Parsed} = mod_asip_sdp:parse(Sdp),
+%% The PBX's candidates (of its parsed SDP), one transport-info each,
+%% with its ICE credentials (XEP-0176 5.3), once its description went to
+%% the device.
+trickle(Parsed, D) ->
     Role = case D#data.dir of in -> <<"initiator">>; out -> <<"responder">> end,
     lists:foreach(
       fun({Mid, Ufrag, Pwd, Line}) ->
@@ -838,20 +848,33 @@ invite(Sdp, D) ->
 answered(Resp, Sock, D) ->
     D1 = cancel_branches(uac_dialog(Resp, Sock, D)),
     D2 = D1#data{remote_sdp = Resp#sip.body},
-    Converted = case sdp_check(Resp#sip.body) of
-		    ok -> sdp_to_jingle(Resp#sip.body, false);
-		    Why -> {error, Why}
+    %% A PBX that does not echo the offer's a=mid (or names it otherwise)
+    %% is answered on the offer's content.
+    Converted = case mod_asip_sdp:parse(Resp#sip.body) of
+		    {ok, Parsed} ->
+			case mod_asip_sdp:check(Parsed) of
+			    ok ->
+				WithMid = with_mid(Parsed, D#data.mid),
+				case sdp_to_jingle(WithMid, false) of
+				    {ok, J} -> {ok, J, WithMid};
+				    Err -> Err
+				end;
+			    Err ->
+				Err
+			end;
+		    Err ->
+			Err
 		end,
     case Converted of
 	{error, Why1} ->
 	    ?WARNING_MSG("mod_asip: call ~ts: the PBX's answer refused: ~ts", [D#data.sid, log(Why1)]),
 	    end_call('failed-application', <<"The PBX's answer cannot be bridged.">>, send_bye(D2));
-	{ok, Jingle} ->
-	    Accept = set_attrs(with_mid(without_candidates(Jingle), D#data.mid),
+	{ok, Jingle, Sdp} ->
+	    Accept = set_attrs(mod_asip_jingle:without_candidates(Jingle),
 			       [{<<"action">>, <<"session-accept">>}, {<<"sid">>, D#data.sid},
 				{<<"responder">>, number_full(D)}]),
 	    request(Accept, D2, <<"session-accept">>),
-	    trickle(Resp#sip.body, D2),
+	    trickle(Sdp, D2),
 	    ?INFO_MSG("mod_asip: call ~ts: answered", [D#data.sid]),
 	    {next_state, active, D2}
     end.
@@ -1044,8 +1067,10 @@ in_dialog(From, #sip{method = Method} = Req, State, D) ->
     end.
 
 ice_credentials(Sdp) ->
-    [L || L <- binary:split(Sdp, [<<"\r\n">>, <<"\n">>], [global]),
-	  binary:longest_common_prefix([L, <<"a=ice-">>]) == 6].
+    case mod_asip_sdp:parse(Sdp) of
+	{ok, Parsed} -> mod_asip_sdp:ice_credentials(Parsed);
+	Err -> Err
+    end.
 
 %%%===================================================================
 %%% SIP: both
@@ -1251,45 +1276,6 @@ reason_of(#xmlel{} = El) ->
 set_attrs(#xmlel{attrs = Attrs} = El, New) ->
     El#xmlel{attrs = [A || {K, _} = A <- Attrs, not lists:keymember(K, 1, New)] ++ New}.
 
-without_candidates(#xmlel{children = Children} = Jingle) ->
-    Jingle#xmlel{children =
-		     [case C of
-			  #xmlel{name = <<"content">>} ->
-			      C#xmlel{children =
-					  [case T of
-					       #xmlel{name = <<"transport">>} ->
-						   T#xmlel{children = [X || X <- T#xmlel.children,
-									    not is_candidate(X)]};
-					       _ -> T
-					   end || T <- C#xmlel.children]};
-			  _ -> C
-		      end || C <- Children]}.
-
-is_candidate(#xmlel{name = <<"candidate">>}) -> true;
-is_candidate(_) -> false.
-
-%% The PBX's answer on the offer's content: a peer that does not echo the
-%% offer's a=mid (or names it otherwise) is answered on the offer's name.
-with_mid(Jingle, <<>>) ->
-    Jingle;
-with_mid(#xmlel{children = Children} = Jingle, Mid) ->
-    Old = mid_of(Jingle),
-    Rename = fun(#xmlel{attrs = A} = E) ->
-		     case fxml:get_attr_s(<<"name">>, A) of
-			 Old -> E#xmlel{attrs = lists:keystore(<<"name">>, 1, A, {<<"name">>, Mid})};
-			 _ -> E
-		     end
-	     end,
-    Jingle#xmlel{children =
-		     [case C of
-			  #xmlel{name = <<"content">>} -> Rename(C);
-			  #xmlel{name = <<"group">>} -> C#xmlel{children = [case G of
-										#xmlel{} -> Rename(G);
-										_ -> G
-									    end || G <- C#xmlel.children]};
-			  _ -> C
-		      end || C <- Children]}.
-
 %%%===================================================================
 %%% mod_asip_jingle and mod_asip_sdp, as this module uses them
 %%%===================================================================
@@ -1297,9 +1283,8 @@ with_mid(#xmlel{children = Children} = Jingle, Mid) ->
 %% The device's description as SDP: {ok, Binary, Parsed} | {error, Why}.
 %% Initiator: whether the device is the session's initiator.
 jingle_to_sdp(El, Initiator) ->
-    case mod_asip_jingle:to_sdp(El, #{creator => initiator, initiator => Initiator}) of
-	{ok, Sdp0} ->
-	    Sdp = iolist_to_binary(Sdp0),
+    case mod_asip_jingle:to_sdp(El, #{initiator => Initiator}) of
+	{ok, Sdp} ->
 	    case mod_asip_sdp:parse(Sdp) of
 		{ok, Parsed} -> {ok, Sdp, Parsed};
 		{error, Why} -> {error, Why}
@@ -1310,11 +1295,15 @@ jingle_to_sdp(El, Initiator) ->
 
 %% The PBX's SDP as a <jingle/>; Initiator: whether the PBX initiated.
 sdp_to_jingle(Sdp, Initiator) ->
-    try mod_asip_jingle:from_sdp(Sdp, #{creator => initiator, initiator => Initiator}) of
+    try mod_asip_jingle:from_sdp(Sdp, #{creator => <<"initiator">>, initiator => Initiator}) of
 	{ok, #xmlel{} = J} -> {ok, J};
 	{error, Why} -> {error, Why}
     catch _:Why -> {error, Why}
     end.
+
+%% The PBX's answer on the offer's content (none: as it is).
+with_mid(Sdp, <<>>) -> Sdp;
+with_mid(Sdp, Mid) -> mod_asip_sdp:with_mid(Sdp, Mid).
 
 %% ok, or why the gateway cannot take an SDP.
 sdp_check(Sdp) ->
@@ -1346,6 +1335,12 @@ same(_, _) -> false.
 ring_ms(Host) -> mod_asip_opt:ring_timeout(Host).
 
 gather_ms(D) -> mod_asip_opt:gather_ms(D#data.host).
+
+%% A request's {To tag, From tag}: ours and the PBX's, in its dialog.
+tags(#sip{hdrs = Hdrs}) ->
+    {_, _, TP} = esip:get_hdr('to', Hdrs),
+    {_, _, FP} = esip:get_hdr('from', Hdrs),
+    {esip:get_param(<<"tag">>, TP), esip:get_param(<<"tag">>, FP)}.
 
 to_tag(#sip{hdrs = Hdrs}) ->
     {_, _, Params} = esip:get_hdr('to', Hdrs),

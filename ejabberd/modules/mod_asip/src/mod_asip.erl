@@ -659,7 +659,13 @@ request(_Req, _SIPSock) ->
 %% A request that is no dialog's: a REGISTER, an OPTIONS, the PBX's
 %% INVITE; anything else from anyone but the registered PBX is 403.
 request(#sip{hdrs = Hdrs, method = Method, uri = URI} = Req, SIPSock, TrID) ->
-    Host = nameprep(URI#uri.host),
+    %% A request within a dialog has the PBX's idea of our Contact as its
+    %% Request-URI: its host is the To's.
+    {_, #uri{host = ToHost}, ToParams} = esip:get_hdr('to', Hdrs),
+    Host = case esip:has_param(<<"tag">>, ToParams) of
+	       true -> nameprep(ToHost);
+	       false -> nameprep(URI#uri.host)
+	   end,
     Unsupported = esip:get_hdrs('require', Hdrs) -- [<<"path">>, <<"outbound">>],
     case {Method, is_my_host(Host)} of
 	{_, _} when Unsupported /= [], Method /= <<"CANCEL">> ->
@@ -707,7 +713,10 @@ from_peer(#sip{hdrs = Hdrs, method = Method} = Req, SIPSock, TrID, Host) ->
     Peer = mod_asip_opt:peer(Host),
     {_, #uri{user = FUser, host = FHost}, FParams} = esip:get_hdr('from', Hdrs),
     {_, _, ToParams} = esip:get_hdr('to', Hdrs),
-    IsPeer = jid:nodeprep(FUser) == Peer andalso nameprep(FHost) == Host
+    %% Within a dialog the From is the PBX's side of it (on our call out,
+    %% the number), so the connection alone tells.
+    InDialog = esip:has_param(<<"tag">>, ToParams),
+    IsPeer = (InDialog orelse (jid:nodeprep(FUser) == Peer andalso nameprep(FHost) == Host))
 	andalso mod_asip_registrar:is_peer_socket(SIPSock, {Peer, Host}),
     CallID = esip:get_hdr('call-id', Hdrs),
     if not IsPeer ->
