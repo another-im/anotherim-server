@@ -13,6 +13,8 @@
 ###   UPLOAD_URL            the upload bucket, path style
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
 ###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
+###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
+###                         base64 seed), generated once, kept in secrets.env
 ###   S3_ACCESS_KEY, S3_SECRET         the upload store's key, added by hand
 ###
 ### A macro replaces a whole value and never part of one, and ejabberd
@@ -180,6 +182,18 @@ listen:
       /.well-known/host-meta: mod_host_meta
       /.well-known/host-meta.json: mod_host_meta
       /invite: mod_invites_http
+  -
+    ## Matrix federation (mod_matrix_gw below): other homeservers reach the
+    ## users here as @user:<domain> on <domain>:8448, the Matrix default
+    ## port, so the server name is the XMPP domain with no .well-known
+    ## delegation; TLS with the domain's certificate, which the other side
+    ## verifies.
+    port: 8448
+    ip: "::"
+    module: ejabberd_http
+    tls: true
+    request_handlers:
+      /_matrix: mod_matrix_gw
   -
     ## The ACME HTTP-01 challenges (acme above), plain HTTP: the host's port
     ## 80 with CERTS=acme (compose.acme.yaml), unpublished otherwise. 8080
@@ -369,6 +383,18 @@ modules:
     access_create_account: local
     site_name: "@DOMAIN@"
   mod_last: {}
+  ## The Matrix gateway (ejabberd/modules/mod_matrix_gw: our fork of the
+  ## release's, under its names): a local user is @user:<domain> to the
+  ## Matrix federation (matrix_domain left at its default, the XMPP domain),
+  ## and a Matrix user @bob:example.org is the JID
+  ## bob%example.org@matrix.<domain> to the clients here; a Matrix room
+  ## is a MUC room on matrix.<domain>. Federation on the 8448 listener
+  ## above, signed with MATRIX_KEY; its own requests verify the other
+  ## server's certificate against the system's CA store.
+  mod_matrix_gw:
+    key_name: "anotherim"
+    key: MATRIX_KEY
+    matrix_id_as_jid: false
   ## The message archive, on the SQL database above (SQLite here).
   mod_mam:
     db_type: sql

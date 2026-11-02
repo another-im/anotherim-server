@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# The Matrix federation rig (make test-matrix): the server image, with our
+# fork of mod_matrix_gw, as another.test, federating with a Synapse as
+# synapse.test under a test CA (tests/compose.matrix.yaml), driven from a
+# client container on both sides: xmpp.py logs in as ann (and her second
+# resource) on another.test, mx.py (matrix-nio) as bob and carol on
+# synapse.test (tests/matrix/).
+#
+#   tests/matrix.sh     `make test-matrix`; IMAGE is the server's image
+#
+# Checked, each a line (the WP1 list of matrix-e2ee-design.md §4.2):
+#  1. the federation endpoints: key/v2/server signed by the configured key,
+#     version naming the fork, query/profile with ann's vCard nickname
+#  2. direct chats both ways: bob invites ann (is_direct) and writes, ann
+#     answers, ten each way; ann writes first to bob%synapse.test@matrix.another.test,
+#     the room is made and bob joins; corrections and reactions both ways
+#  3. rooms: ann joins #lounge%synapse.test@matrix.another.test, gets the
+#     members, the subject and the history, writes and reads, a second
+#     resource of hers joins too, she leaves (Synapse sees the leave); an
+#     invite from bob reaches her as a mediated MUC invite and she joins
+#  4. a restart of ejabberd: the direct chat continues in the same room and
+#     a room takes the next event
+#  5. typing and read receipts both ways (XEP-0085, XEP-0333)
+#  6. spec conformance: /send answers {"pdus": ...}, a request for another
+#     destination is refused, /state and /query/directory and make_leave
+#     answer, /user/devices has the spec's shape
+#  7. robustness: a malformed PDU, an unknown room version, a body over the
+#     limit: an error answer each, and the rooms still work
+# Exit status 0 when every check holds; KEEP=1 leaves the project running.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+COMPOSE=${COMPOSE:-$ENGINE compose}
+export PODMAN_COMPOSE_WARNING_LOGS=false
+IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest}
+SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-ghcr.io/element-hq/synapse@sha256:390f5e67227378eb87c84627b57f0582cdb235fcc8159d89f371f37bf7cccfd7}
+CLIENT_IMAGE=${CLIENT_IMAGE:-localhost/anotherim-matrix-rig-client:1}
+DOMAIN=another.test
+state=$root/state/$DOMAIN
+fail=0
+export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca
+export COMPOSE_PROJECT_NAME=anotherim-matrix-rig COMPOSE_FILE=$here/compose.matrix.yaml
+cd "$here"
+
+check() {   # check DESCRIPTION COMMAND...
+    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
+}
+compose() { $COMPOSE "$@"; }
+# mx USER STEP...: the Matrix driver; xmpp JID PASSWORD STEP...: the XMPP one
+mx() { compose exec -T client python3 /rig/mx.py "$@"; }
+xmpp() { compose exec -T client python3 /rig/xmpp.py "$@"; }
+ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
+# fed METHOD PATH [JSON]: a signed federation request to another.test, as synapse.test
+fed() { compose exec -T synapse python3 /conf/fed.py "$@"; }
+
+# the deployment and the CA, made once per state directory
+make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
+    REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" >/dev/null 2>&1
+ca=$MATRIX_CA
+if [ ! -f "$ca/ca.crt" ]; then
+    mkdir -p "$ca"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+        -subj "/CN=anotherim matrix rig CA" -addext basicConstraints=critical,CA:TRUE \
+        -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$ca/ca.key" -out "$ca/ca.crt" 2>/dev/null
+    leaf() {    # leaf NAME SAN...
+        openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$2" \
+            -keyout "$ca/$1.key" -out "$ca/$1.csr" 2>/dev/null
+        # what a strict verifier (Python's, Go's) wants of a leaf
+        printf '%s\n' "subjectAltName=$(printf 'DNS:%s,' "${@:2}" | sed 's/,$//')" \
+            basicConstraints=CA:FALSE keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth,clientAuth \
+            subjectKeyIdentifier=hash authorityKeyIdentifier=keyid > "$ca/$1.ext"
+        openssl x509 -req -in "$ca/$1.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial \
+            -days 3650 -extfile "$ca/$1.ext" -out "$ca/$1.crt" 2>/dev/null
+        rm -f "$ca/$1.csr" "$ca/$1.ext"
+    }
+    leaf another another.test conference.another.test matrix.another.test
+    leaf synapse synapse.test
+    chmod 0644 "$ca"/*
+fi
+mkdir -p "$state/certs"
+cat "$ca/another.crt" "$ca/another.key" "$ca/ca.crt" > "$state/certs/server.pem"
+chmod 0644 "$state/certs/server.pem"
+cp "$here/matrix/homeserver.yaml" "$here/matrix/fed.py" "$ca/"
+
+"$ENGINE" image exists "$CLIENT_IMAGE" 2>/dev/null ||
+    "$ENGINE" build -q -t "$CLIENT_IMAGE" -f "$here/matrix/client.Dockerfile" "$here/matrix" >/dev/null
+
+cleanup() {
+    if [ "${KEEP:-0}" = 1 ]; then
+        echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE down -v"
+    else
+        compose down -v >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+compose down -v >/dev/null 2>&1 || true
+compose up -d >/dev/null 2>&1
+for _ in $(seq 60); do
+    ctl status >/dev/null 2>&1 && break
+    sleep 1
+done
+ctl status >/dev/null || { echo "ejabberd did not start"; compose logs --tail 30 ejabberd; exit 1; }
+for _ in $(seq 60); do
+    compose exec -T client python3 -c 'import urllib.request; urllib.request.urlopen("http://synapse.test:8008/health")' \
+        >/dev/null 2>&1 && break
+    sleep 1
+done
+for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
+
+[ "${RIG_ONLY:-0}" = 1 ] && { KEEP=1; echo "rig up"; exit 0; }
+
+. "$here/matrix/scenarios.sh"
+. "$here/matrix/calls.sh"
+
+if [ "$fail" != 0 ]; then
+    echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1
+    echo "--- synapse:"; compose logs --tail 40 synapse 2>&1
+fi
+exit "$fail"
