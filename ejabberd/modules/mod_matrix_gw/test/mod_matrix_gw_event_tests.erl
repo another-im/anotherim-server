@@ -296,7 +296,8 @@ ejabberd_test_() ->
                                {"L2: after a restart, a correction, a reaction, <redact/> of an earlier message",
                                 fun l2_restart/0},
                                {"L4: a redaction of an unknown event only from one with the power",
-                                fun l4_unknown_target/0}]]
+                                fun l4_unknown_target/0},
+                               {"L5: a direct chat a third user joins is a room", fun l5_third_member/0}]]
      end}.
 
 session(Full) ->
@@ -879,4 +880,41 @@ l4_unknown_target() ->
     [Gone] = [M || #message{} = M <- received()],
     ?assert(lists:member(<<"event">>, names(Gone#message.sub_els))),
     ?assertNot(lists:member(<<"retract">>, names(Gone#message.sub_els))),
+    close(?ANN_RES).
+
+%% AUDIT2-L L5: una joins ann's direct chat, invites tess, who joins: the
+%% chat is a room now; ann gets a mediated invite to the room's JID, the
+%% matrix_direct row is gone, and tess's message is no 1:1 chat from her.
+l5_third_member() ->
+    [] = [M || #message{type = error} = M
+                   <- exchange(#message{id = <<"u1">>, type = chat, from = j(?ANN_RES),
+                                        to = j(peer(<<"una">>)), body = [#text{data = <<"hi una">>}]})],
+    {RoomID, Pid} = direct_pid(peer_id(<<"una">>)),
+    Una = peer_id(<<"una">>),
+    Tess = peer_id(<<"tess">>),
+    Add = fun(J) -> {ok, ID} = gen_statem:call(Pid, {add_event, J}, 5000), ID end,
+    Member = fun(Sender, Key, M) -> #{<<"type">> => <<"m.room.member">>, <<"sender">> => Sender,
+                                      <<"state_key">> => Key, <<"content">> => #{<<"membership">> => M}} end,
+    session(?ANN_RES),
+    Add(Member(Una, Una, <<"join">>)),
+    Add(Member(Una, Tess, <<"invite">>)),
+    _ = received(),
+    ?assertMatch([_], mnesia:dirty_read(matrix_direct, {{<<"ann">>, ?HOST}, Una})),
+    Add(Member(Tess, Tess, <<"join">>)),
+    Got = received(),
+    [Inv] = [M || #message{} = M <- Got, xmpp:get_subtag(M, #muc_user{}) /= false],
+    #muc_user{invites = [#muc_invite{from = InvFrom}]} = xmpp:get_subtag(Inv, #muc_user{}),
+    ?assertEqual(j(peer(<<"una">>)), InvFrom),
+    ?assertEqual(<<"!">>, binary:part((Inv#message.from)#jid.luser, 0, 1)),
+    ?assertEqual([], mnesia:dirty_read(matrix_direct, {{<<"ann">>, ?HOST}, Una})),
+    ?assertEqual({ok, Pid}, mod_matrix_gw_room:get_room_pid(?HOST, RoomID)),
+    Add(#{<<"type">> => <<"m.room.message">>, <<"sender">> => Tess,
+          <<"content">> => #{<<"msgtype">> => <<"m.text">>, <<"body">> => <<"hi ann">>}}),
+    ?assertEqual([], [M || #message{type = chat} = M <- received()]),
+    %% ann joins the room's JID: tess's message is in its history
+    ok = mod_matrix_gw_room:route(#presence{from = j(?ANN_RES),
+                                            to = jid:replace_resource(Inv#message.from, <<"ann">>),
+                                            type = available}),
+    Joined = received(),
+    ?assert(lists:member(<<"hi ann">>, [xmpp:get_text(B) || #message{type = groupchat, body = B} <- Joined])),
     close(?ANN_RES).

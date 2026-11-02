@@ -4213,7 +4213,12 @@ update_client(#data{kind = #direct{client_state = established,
         true ->
             case lists:member(RemoteUserID, Users) of
                 true ->
-                    {ok, Data};
+                    %% the fork (AUDIT2-L L5): a third member makes the
+                    %% direct chat a room
+                    case Users -- [LocalUserID, RemoteUserID] of
+                        [] -> {ok, Data};
+                        Others -> {ok, direct_to_multi(Others, Data)}
+                    end;
                 false ->
                     {leave, remote_user_left, Data#data{kind = (Data#data.kind)#direct{client_state = leave}}}
             end;
@@ -4231,6 +4236,36 @@ update_client(#data{kind = #multi{users = Users}} = Data) ->
             {ok, Data}
     end.
 
+
+%% The fork (AUDIT2-L L5): a direct chat someone invited a third user into,
+%% who joined, is a room from then on: its matrix_direct row goes (the
+%% local user's next message to the peer makes a new direct chat), the
+%% room is a multi-user one with her as a member who has not joined it on
+%% the XMPP side (no leave timer: her Matrix membership stays until she
+%% leaves the room), and she gets a mediated invite to the room's JID from
+%% the peer. Her messages go to the room from then on.
+direct_to_multi(Others, #data{kind = #direct{local_user = JID, remote_user = Remote}} = Data) ->
+    {LUser, LServer} = {JID#jid.luser, JID#jid.lserver},
+    RoomID = Data#data.room_id,
+    mnesia:dirty_delete_object(#matrix_direct{local_remote = {{LUser, LServer}, Remote},
+                                              room_id = RoomID}),
+    ?INFO_MSG("Matrix direct chat ~s of ~s@~s with ~s gained ~p: a room now",
+              [RoomID, LUser, LServer, Remote, Others]),
+    Data2 = Data#data{kind = #multi{users = #{{LUser, LServer} => {offline, make_ref()}}}},
+    Inviter = case user_id_to_jid(Remote, Data) of
+                  #jid{} = J -> J;
+                  error -> undefined
+              end,
+    Names = str:join([mod_matrix_gw_muc:nick(O) || O <- Others], <<", ">>),
+    ejabberd_router:route(
+      #message{id = p1_rand:get_string(), from = Data#data.room_jid,
+               to = jid:make(LUser, LServer),
+               sub_els = [#muc_user{invites = [#muc_invite{
+                                                  from = Inviter,
+                                                  reason = <<Names/binary, " joined your chat with ",
+                                                             (mod_matrix_gw_muc:nick(Remote))/binary,
+                                                             "; it goes on as this room">>}]}]}),
+    persist(#event{id = <<>>}, Data2#data.latest_events, Data2).
 
 send_muc_invite(Host, Origin, RoomID, Sender, UserID, Event, IRS) ->
     case {user_id_to_jid(Sender, Host), user_id_to_jid(UserID, Host)} of
