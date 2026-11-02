@@ -19,6 +19,10 @@
 #   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
+#   TACKY_SRC             the libtacky checkout, built, whose device the e2e
+#                         block runs (default /data/another-im/wt-lt-12)
+#   DEVICE_IMAGE          the image it runs in (localhost/libtacky-build:linux-l1)
+#   E2E_ONLY="1 2"        only these scenarios of the e2e block
 #
 # Checked, each a line (the WP1 list of matrix-e2ee-design.md §4.2):
 #  1. the federation endpoints: key/v2/server signed by the configured key,
@@ -38,9 +42,12 @@
 #     answer, /user/devices has the spec's shape
 #  7. robustness: a malformed PDU, an unknown room version, a body over the
 #     limit: an error answer each, and the rooms still work
-# then tests/matrix/calls.sh (MATRIX_ONLY=calls: 1:1 calls) and
+# then tests/matrix/calls.sh (MATRIX_ONLY=calls: 1:1 calls),
 # tests/matrix/media.sh (block 8, MATRIX_ONLY=media too: files both ways
 # through the rig's upload store, tests/matrix/store.py as store.test:9000)
+# and tests/matrix/e2e.sh (MATRIX_ONLY=e2e: ann's real libtacky device,
+# tests/matrix/device.tcl, against nio's end-to-end encryption, the
+# scenarios of matrix-e2ee-design.md §7.3 and more)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -56,6 +63,10 @@ state=$root/state/$DOMAIN
 fail=0
 export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOSE_FILE=$here/compose.matrix.yaml
+# the e2e block's device container comes up only when the block runs
+if [ -z "${MATRIX_ONLY:-}" ] || [[ " $MATRIX_ONLY " == *" e2e "* ]]; then
+    export COMPOSE_PROFILES=e2e
+fi
 cd "$here"
 
 check() {   # check DESCRIPTION COMMAND...
@@ -132,6 +143,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/scenarios.sh"
 . "$here/matrix/calls.sh"
 . "$here/matrix/media.sh"
+. "$here/matrix/e2e.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1

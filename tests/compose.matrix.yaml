@@ -45,6 +45,26 @@ services:
       - ./xmpp-client.py:/rig-xmpp-client.py:ro,z
       - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
 
+  # The e2e block's libtacky device (tests/matrix/device.tcl, e2e.sh): the
+  # libtacky build image with a libtacky checkout and its build tree mounted
+  # read-only at /src (TACKY_SRC, the integ/1.2 worktree by default), the
+  # devices' stores on a volume of their own. Only with COMPOSE_PROFILES=e2e,
+  # which tests/matrix.sh sets when the e2e block runs.
+  device:
+    image: ${DEVICE_IMAGE:-localhost/libtacky-build:linux-l1}
+    profiles: [e2e]
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp
+      XMPP_DOMAIN: another.test
+    volumes:
+      - ${TACKY_SRC:-/data/another-im/wt-lt-12}:/src:ro
+      - ./matrix:/rig:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
+      - scratch:/scratch
+
 volumes:
   database:
   synapse:
+  scratch:
