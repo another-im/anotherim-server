@@ -142,26 +142,34 @@ process([<<"federation">>, <<"v1">>, <<"user">>, <<"devices">>, UserID],
         #request{method = 'GET', host = _Host} = Request) ->
     case preprocess_federation_request(Request) of
         {ok, _JSON, _Origin} ->
-            %% the fork: the spec's shape, and no made-up device: a user
-            %% here has no Matrix device until end-to-end encryption
-            %% gives it one
-            Res = #{<<"devices">> => [],
-                    <<"stream_id">> => 0,
-                    <<"user_id">> => UserID},
-            {200, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}], misc:json_encode(Res)};
+            %% the fork: the local user's devices and cross-signing keys
+            %% (mod_matrix_gw_e2e); M_NOT_FOUND for one who is not here
+            {Code, Res} = mod_matrix_gw_e2e:user_devices(ejabberd_config:get_myname(), UserID),
+            mod_matrix_gw_http:json(Code, Res);
         {result, HTTPResult} ->
             HTTPResult
     end;
 process([<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"query">>],
         #request{method = 'POST', host = _Host} = Request) ->
     case preprocess_federation_request(Request) of
-        {ok, #{<<"device_keys">> := DeviceKeys}, _Origin} ->
-            DeviceKeys2 = maps:map(fun(_Key, _) -> #{} end, DeviceKeys),
-            Res = #{<<"device_keys">> => DeviceKeys2},
-            {200, [{<<"Content-Type">>, <<"application/json;charset=UTF-8">>}],
-             misc:json_encode(Res)};
+        {ok, #{<<"device_keys">> := _} = JSON, _Origin} ->
+            %% the fork: the local users' keys (mod_matrix_gw_e2e)
+            {Code, Res} = mod_matrix_gw_e2e:keys_query(ejabberd_config:get_myname(), JSON),
+            mod_matrix_gw_http:json(Code, Res);
         {ok, _JSON, _Origin} ->
             {400, [], <<"400 Bad Request: invalid format">>};
+        {result, HTTPResult} ->
+            HTTPResult
+    end;
+%% the fork: a one-time key of each local device asked (mod_matrix_gw_e2e)
+process([<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"claim">>],
+        #request{method = 'POST'} = Request) ->
+    case preprocess_federation_request(Request) of
+        {ok, #{<<"one_time_keys">> := _} = JSON, _Origin} ->
+            {Code, Res} = mod_matrix_gw_e2e:keys_claim(ejabberd_config:get_myname(), JSON),
+            mod_matrix_gw_http:json(Code, Res);
+        {ok, _JSON, _Origin} ->
+            mod_matrix_gw_http:error(400, <<"M_BAD_JSON">>, <<"one_time_keys missing">>);
         {result, HTTPResult} ->
             HTTPResult
     end;
@@ -701,6 +709,8 @@ init([Host]) ->
     mod_matrix_gw_store:create_db(),
     %% the fork: our files' mxc ids and the remote files fetched
     mod_matrix_gw_media:create_db(),
+    %% the fork: the end-to-end keys (mod_matrix_gw_e2e)
+    mod_matrix_gw_e2e:create_db(),
     self() ! restore_rooms,
     %% the fork: a server shutting down closes every session, which would
     %% make every local user leave every Matrix room; it is no leave.
@@ -1175,6 +1185,12 @@ is_stopping() ->
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = <<"media-", _/binary>>}]} = IQ) ->
     mod_matrix_gw_media:route_iq(IQ);
+%% the fork: the device's keys (mod_matrix_gw_e2e)
+route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+          sub_els = [#xmlel{name = Name}]} = IQ)
+  when Name == <<"device">>; Name == <<"keys-upload">>; Name == <<"signing-keys">>;
+       Name == <<"keys-query">>; Name == <<"keys-claim">> ->
+    mod_matrix_gw_e2e:route_iq(IQ);
 route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
     ejabberd_router:process_iq(IQ);
 route(Pkt) ->
@@ -1187,6 +1203,7 @@ process_disco_info(#iq{type = set, lang = Lang} = IQ) ->
 process_disco_info(#iq{type = get,
 		       sub_els = [#disco_info{node = <<"">>}]} = IQ) ->
     Features = [?NS_DISCO_INFO, ?NS_DISCO_ITEMS, ?NS_MUC] ++
+        mod_matrix_gw_e2e:disco_features(IQ#iq.to) ++
         mod_matrix_gw_call:disco_features(IQ#iq.to),
     Identity = #identity{category = <<"gateway">>,
 			 type = <<"matrix">>},
@@ -1371,5 +1388,9 @@ dispatch_edus(Host, Origin, EDUs) ->
     mod_matrix_gw_room:process_edus(Host, Origin, Rooms).
 
 %% ok: taken; pass: the rooms'
+dispatch_edu(Host, Origin, #{<<"edu_type">> := Type} = EDU)
+  when Type == <<"m.device_list_update">>; Type == <<"m.signing_key_update">> ->
+    mod_matrix_gw_e2e:inbound_edu(Host, Origin, EDU),
+    ok;
 dispatch_edu(_Host, _Origin, _EDU) ->
     pass.

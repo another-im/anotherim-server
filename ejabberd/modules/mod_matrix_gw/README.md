@@ -25,6 +25,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_http.erl` | the fork's: server discovery, verified TLS, the API's JSON answers |
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
 | `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
+| `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys of the local users' devices, served to the devices and the federation (below) |
 | `test/mod_matrix_gw_tests.erl` | eunit, run by the image's build stage (`make test`) |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
@@ -314,3 +315,53 @@ device's call driver does.
   are `mx.py` and `xmpp.py` with an `event` step and the call's id in
   their lines. The events carry a call's fields, no media: the clients'
   media (Element, the app) is not part of the rig.
+
+## End-to-end keys
+
+`src/mod_matrix_gw_e2e.erl` keeps the public keys of the local users'
+Matrix devices (every private key stays on the device) and speaks
+`urn:tacky:matrix-e2e:0` (libtacky's `docs/protocol/matrix-e2e-0.md`) with
+them: an XMPP account is the Matrix user `@<localpart>:<matrix_domain>`,
+each device (an installation) one Matrix device bound to its resource.
+
+- **The device's iqs** to the gateway's JID (from a local user's full JID;
+  `mod_matrix_gw`'s `route/1` hands them over by element name):
+  `<device id name replaces?/>` binds the device id to the resource
+  (`conflict` with `<bound-elsewhere resource/>` while another live
+  resource holds it; `replaces` retires the old device: `deleted: true` to
+  the federation, `<device-deleted/>` queued to it); `<keys-upload/>`
+  checks the DeviceKeys' own signature over canonical JSON and its user and
+  device, and the one-time and fallback keys' signatures by that device
+  (`not-acceptable` `<bad-signature/>`), keeps at most 100 one-time keys
+  and the latest fallback key, answers the count; `<signing-keys/>` takes
+  the master key and a self-signing key signed by it; `<keys-query/>` (at
+  most 50 users) answers ours from the tables and a remote user's from a
+  copy fetched with `/user/keys/query`, fresh for an hour or until an EDU
+  says it changed, `fresh='0'` when the server cannot be reached;
+  `<keys-claim/>` hands one one-time key out per device in a transaction,
+  else the fallback key (kept), else `<missing/>`, and claims remote keys
+  with `/user/keys/claim`, a request per server.
+- **The federation**: `GET /user/devices/{userId}`, `POST /user/keys/query`
+  and `POST /user/keys/claim` from the same tables (no device names, as
+  Synapse's default). `m.device_list_update` (a `stream_id` per user,
+  `prev_id` the last one) and `m.signing_key_update` go to every server the
+  user shares a room or a direct chat with; received ones mark the copy
+  stale and queue `<devices-changed/>` (`mod_matrix_gw_todevice`) to the
+  local devices that share a room with that user.
+- **Tables** (mnesia `disc_copies`): `matrix_device` (a user's devices:
+  resource, name, DeviceKeys; a replaced one kept until it was told),
+  `matrix_otk` (one-time and fallback keys, apart: vodozemac gives the
+  first of each the same id), `matrix_xsign`, `matrix_user_stream`,
+  `matrix_remote_user` (remote users' keys, at most 10,000, the least
+  recently served dropped), `matrix_room_share` (who is in which room, fed
+  by `membership/4`, which the rooms call on every `m.room.member` change;
+  the servers a user's changes go to and the local users sharing a room
+  with someone are read from it and from the direct chats).
+- **Discovery**: the gateway and its users' JIDs advertise
+  `urn:tacky:matrix-e2e:0` (rooms are the rooms' part).
+- Nothing is logged of key material: device ids, user ids, counts.
+- **The rig**: `tests/matrix/e2ekeys.sh` (`MATRIX_ONLY=e2e-keys`): ann's
+  devices (`xmppkeys.py`, keys made with vodozemac) register and upload,
+  Synapse fetches and claims them for kay (`mxkeys.py`, its client API),
+  follows her second device by `m.device_list_update` and gets her master
+  key; ann gets kay's keys and claims one over federation.

@@ -351,6 +351,7 @@ route(#iq{type = Type, lang = Lang, sub_els = [_]} = IQ0) ->
                                          [#identity{category = <<"conference">>,
                                                     type = <<"text">>}],
                                      features = [?NS_MUC, ?NS_DISCO_INFO, ?NS_DISCO_ITEMS] ++
+                                         mod_matrix_gw_e2e:disco_features(IQ#iq.to) ++
                                          mod_matrix_gw_call:disco_features(IQ#iq.to)}};
                     {get, #disco_info{node = _}} ->
                         {error, xmpp:err_item_not_found()};
