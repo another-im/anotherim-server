@@ -29,7 +29,10 @@
 # registration gets the message alone, sealed as before. Also
 # checked: the component port listens on the loopback only, apushd connects
 # with the deployment's secret, and its Web Push key and FCM module's name
-# reach the clients.
+# reach the clients. Last, the read push: ann's registration asks for it
+# (apushRead), bob's message is pushed, ann answers him from another
+# device, and the registration gets one push of kind read for bob's chat,
+# its sealed summary the chat and the account only; her second answer none.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -305,6 +308,43 @@ check "sealed as before, a message from bob" \
 kill "$p2" 2>/dev/null || true
 wait "$p2" 2>/dev/null || true
 rm -f "$p2log"
+
+# The read push (the user, 2026-11-06: a notice on a frozen or killed phone
+# stays though the chat was read elsewhere): ann's registration asks for
+# read pushes (apushRead=1, as the Android app sends it); bob writes to her
+# and it is pushed; ann answers him from another device (writing is
+# reading): the registration gets one push of kind read for bob's chat,
+# sealed, the chat and the account in it and nothing else. Her second
+# answer: none, nothing was pushed since.
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo "apushEncryptionPublicKey=$pub" apushRead=1 2>&1 || true)
+check "ann enabled push asking for read pushes" grep -qxF enabled <<<"$out"
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "are you there?" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+check "bob's message: one push ($(($(envelopes | wc -l) - before)))" [ "$(($(envelopes | wc -l) - before))" = 1 ]
+client send localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" "yes, on the desktop" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$((before + 1))" ] && break
+    sleep 1
+done
+check "ann answers from another device: one more push ($(($(envelopes | wc -l) - before - 1)))" \
+    [ "$(($(envelopes | wc -l) - before - 1))" = 1 ]
+readpush=$(opened "$(envelopes | tail -1)")
+echo "      the read push's summary: $readpush"
+check "it is a read push for bob's chat, nothing else in it" \
+    bash -c '[ "$0" = "{\"v\":2,\"kind\":\"read\",\"account\":\"ann@$2\",\"chat\":\"$1\"}" ] || python3 -c "
+import json, sys
+assert json.loads(sys.argv[1]) == {\"v\": 2, \"kind\": \"read\", \"account\": \"ann@\" + sys.argv[3], \"chat\": sys.argv[2]}
+" "$0" "$1" "$2"' "$readpush" "bob@$DOMAIN" "$DOMAIN"
+now=$(envelopes | wc -l)
+client send localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" "still here" >/dev/null
+sleep 3
+check "her second answer: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]
 
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1

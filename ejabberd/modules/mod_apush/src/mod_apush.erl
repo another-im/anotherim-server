@@ -39,7 +39,7 @@
 %%%                           grace period and clears the chat's count
 %%%                           (not a message mod_schedule releases for the
 %%%                           user: a 03:00 release is not the user busy on
-%%%                           a device)
+%%%                           a device), and sends the read push (below)
 %%%   c2s_handle_send,        a message or call sent to a session with stream
 %%%   c2s_handle_info         management that the client has not acknowledged
 %%%                           unacked_message (unacked_call) seconds later is
@@ -50,7 +50,8 @@
 %%%                           app drop the notice when it showed the message
 %%%   c2s_session_pending     the stanza in the queue worth a push (a call
 %%%                           first), where mod_push would only find one
-%%%                           with a body
+%%%                           with a body; and the session marked away for
+%%%                           the read push
 %%%   push_send_notification  each push, per registration: dropped, held
 %%%                           for the chat's window, or rewritten to carry
 %%%                           a summary sealed to the device's key and
@@ -96,6 +97,28 @@
 %%% too. Another enable of the session's own keeps them; the next session's
 %%% enables make them again, whichever comes first.
 %%%
+%%% The read push. A notice a push put up on a phone whose app is frozen
+%%% or killed stays until that app connects, though the user read the chat
+%%% on the desktop meanwhile (the user, 2026-11-06: "hx26 · another.im team
+%%% -- 72 new messages" on the lock screen, the room read long before). So
+%%% when a stanza from one of the account's resources reads or writes a
+%%% chat (what starts its count over, above) and the chat has a count, each
+%%% of the account's apush registrations that asked for it (apushRead) and
+%%% was pushed a message of that chat since, made by another resource, is
+%%% sent one push of kind `read` for the chat: the summary
+%%% {"v":2,"kind":"read","account":...,"chat":...}, sealed as any, nothing
+%%% else in it, `apushKind: read` in the clear (apushd: FCM at normal
+%%% priority, data only; APNs a background push, never an alert, never
+%%% PushKit; Web Push a body of kind read). Never a registration that takes
+%%% calls only, never held by the window or the grace period. Not when the
+%%% registration's session is active: online, not pending (held for
+%%% resumption) and answering (a stanza pushed here for want of an ack
+%%% marks it away until the client acknowledges it), since that app hears
+%%% the read itself. At most one per chat and registration in a grace
+%%% period (or push window, the longer); the next needs a message pushed
+%%% again. read_push: false turns it off. In memory on this node, as the
+%%% counts.
+%%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
 %%%
@@ -107,6 +130,8 @@
 %%%                             calls), or absent (messages only)
 %%%   apushMuted                "<bare-jid>" or "<bare-jid> <unix-until>"
 %%%   apushMentionsOnly         "<room-bare-jid> <our-nick>"
+%%%   apushRead                 "1": the device withdraws a chat's notice on
+%%%                             a read push, silently (the read push)
 %%%
 %%% (an apush registration is one with any of the last four) and what
 %%% this module adds at enable, overwriting anything the client
@@ -156,8 +181,8 @@
 %%% What apushd gets in the notification's form:
 %%%
 %%%   apushEncrypted  the sealed summary (below); absent without a key
-%%%   apushKind       "voip" for a call, "wake" for a wake-up; absent for
-%%%                   a message
+%%%   apushKind       "voip" for a call, "wake" for a wake-up, "read" for a
+%%%                   read push; absent for a message
 %%%   apushCollapse   a message's only: the chat's tag, so that the
 %%%                   chat's notification replaces the one before it
 %%%                   (APNs' apns-collapse-id): base64url, no padding, of
@@ -236,6 +261,11 @@
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
 -define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
 -define(SIBLING, apush_sibling_push). % process dictionary: sending a sibling's push
+-define(NOTICED, apush_noticed). % {account, chat, push LJID, node} -> ok: a message pushed there
+-define(READS, apush_reads).    % the same key -> when (ms) its last read push went
+-define(READ, apush_read).      % process dictionary: sending the read push for this chat
+%% The session's info (ejabberd_sm) while it is pending or not answering.
+-define(AWAY, apush_away).
 
 %% A registration of a session that has one of mod_push's already: kept
 %% here, under the account ({LUser, LServer}), pushed with Primary's (the
@@ -286,11 +316,13 @@ mod_opt_type(unacked_message) ->
 mod_opt_type(unacked_call) ->
     econf:non_neg_int();
 mod_opt_type(stale_after) ->
-    econf:non_neg_int().
+    econf:non_neg_int();
+mod_opt_type(read_push) ->
+    econf:bool().
 
 mod_options(_Host) ->
     [{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
-     {stale_after, 30}].
+     {stale_after, 30}, {read_push, true}].
 
 mod_doc() ->
     #{desc => ["Decides what another.im's devices are woken for and seals what "
@@ -321,7 +353,14 @@ mod_doc() ->
 			  "host's) that no session has enabled for this many days is "
 			  "deleted, as 'delete_old_push_sessions' does: a registration "
 			  "is stored under the session enabling it, and the clients "
-			  "enable on every connect. '0' turns it off. The default is '30'."}}]}.
+			  "enable on every connect. '0' turns it off. The default is '30'."}},
+	       {read_push,
+		#{value => "true | false",
+		  desc => "When the user reads or writes a chat on one device, each "
+			  "other device that asked for it (apushRead), was pushed a "
+			  "message of that chat and has no active session is sent one "
+			  "push of kind 'read', so that the chat's notice goes. "
+			  "The default is 'true'."}}]}.
 
 %% The tables are shared by the hosts; entries live as long as the longest
 %% grace period wants them (held/3 checks the host's own).
@@ -333,6 +372,10 @@ init_tables(Host, Opts) ->
     ets_cache:new(?COUNTS, [{max_size, 100000}, {life_time, timer:hours(24 * 7)},
 			    {cache_missed, false}]),
     ets_cache:new(?ROOMS, [{max_size, 10000}, {life_time, timer:minutes(10)},
+			   {cache_missed, false}]),
+    ets_cache:new(?NOTICED, [{max_size, 100000}, {life_time, timer:hours(24 * 7)},
+			     {cache_missed, false}]),
+    ets_cache:new(?READS, [{max_size, 100000}, {life_time, timer:hours(1)},
 			   {cache_missed, false}]),
     ok.
 
@@ -602,14 +645,17 @@ ascii(Domain) ->
     end.
 
 %% Writing or reading a chat: the grace period starts on this resource,
-%% and the chat's count starts over.
+%% the chat's count starts over, and the chat's notices elsewhere go (the
+%% read push), for a chat that had a count.
 note_activity(Pkt, #jid{lserver = LServer, lresource = Resource} = JID) ->
     case read_or_written(Pkt) of
 	[] ->
 	    ok;
 	Chats ->
 	    Account = key(JID),
+	    Counted = [Chat || Chat <- Chats, ets_cache:lookup(?COUNTS, {Account, Chat}) /= error],
 	    [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
+	    read_pushes(JID, Account, Counted),
 	    [cancel(LServer, Account, Chat) || Chat <- Chats],
 	    case grace_ms(LServer) of
 		0 -> ok;
@@ -644,6 +690,101 @@ is_displayed(Msg) ->
 	      end, Msg#message.sub_els).
 
 %%--------------------------------------------------------------------
+%% The read push
+%%--------------------------------------------------------------------
+%% The account read or wrote Chats on JID's resource: each registration
+%% that asked for read pushes, made by another resource, whose session is
+%% not active and that was pushed a message of the chat since (and not
+%% sent a read push for it within the read window), gets one. Through
+%% mod_push as any push (its answer handled as mod_push handles one), and
+%% this module's hook, which seals the summary.
+read_pushes(_JID, _Account, []) ->
+    ok;
+read_pushes(#jid{luser = U, lserver = S, lresource = R}, Account, Chats) ->
+    case read_push_on(S) of
+	false ->
+	    ok;
+	true ->
+	    try
+		Active = active_ids(U, S),
+		Wants = fun(ID, X) -> wants_read(X) andalso field(<<"apushResource">>, X) /= R
+					  andalso not lists:member(ID, Active)
+			end,
+		Regs = case (gen_mod:db_mod(S, mod_push)):lookup_sessions(U, S) of {ok, Cs} -> Cs; _ -> [] end,
+		Own = [C || {ID, _, _, X} = C <- Regs, Wants(ID, X)],
+		Sibs = [Sib || #apush_sibling{id = ID, xdata = X} = Sib <- siblings(U, S), Wants(ID, X)],
+		Window = read_window_ms(S),
+		lists:foreach(
+		  fun(Chat) ->
+			  [read_push(Chat, fun() -> mod_push:notify(U, S, [C], none, recv) end)
+			   || {_, P, N, _} = C <- Own, read_due({Account, Chat, P, N}, Window)],
+			  [read_push(Chat, fun() -> push_sibling(S, Sib, none) end)
+			   || #apush_sibling{service = P, node = N} = Sib <- Sibs,
+			      read_due({Account, Chat, P, N}, Window)]
+		  end, Chats)
+	    catch Class:Reason ->
+		    ?WARNING_MSG("No read push for ~ts: ~p:~p", [Account, Class, Reason])
+	    end
+    end.
+
+read_push(Chat, Send) ->
+    put(?READ, Chat),
+    try Send() after erase(?READ) end.
+
+%% A registration that asked for read pushes: an apush one with apushRead,
+%% and not PushKit's (calls only), which must never get anything else.
+wants_read(X) ->
+    is_apush(X) andalso lists:member(field(<<"apushRead">>, X), [<<"1">>, <<"true">>])
+	andalso field(<<"apushCalls">>, X) /= <<"only">>.
+
+%% Whether the registration (Key) gets a read push now: it was pushed a
+%% message of the chat since its last read push, and that one went more
+%% than Window ms ago. Taken, it is noted, and the next needs another
+%% message pushed.
+read_due(Key, Window) ->
+    Now = now_ms(),
+    case {ets_cache:lookup(?NOTICED, Key), ets_cache:lookup(?READS, Key)} of
+	{error, _} ->
+	    false;
+	{_, {ok, When}} when Now - When < Window ->
+	    false;
+	_ ->
+	    ets_cache:delete(?NOTICED, Key),
+	    ets_cache:update(?READS, Key, {ok, Now}, fun() -> ok end),
+	    true
+    end.
+
+%% A message push sent to the registration (account, App Server, node) for
+%% the chat: a read there may withdraw its notice.
+note_pushed(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
+	    #{kind := message, account := Account, chat := Chat}) ->
+    ets_cache:update(?NOTICED, {Account, Chat, jid:tolower(To), Node}, {ok, ok}, fun() -> ok end);
+note_pushed(_IQ, _Summary) ->
+    ok.
+
+%% The push ids of the account's active sessions: online, neither pending
+%% nor marked away.
+active_ids(U, S) ->
+    [ID || {_, Info} <- ejabberd_sm:get_user_info(U, S), {push_id, ID} <- Info,
+	   not proplists:get_bool(?AWAY, Info)].
+
+read_push_on(Host) ->
+    try mod_apush_opt(Host, read_push) catch _:_ -> false end.
+
+%% One read push per chat and registration in this long: the grace period
+%% or the push window, the longer.
+read_window_ms(Host) ->
+    max(grace_ms(Host), window_ms(Host)).
+
+%% The session (this process) is pending or does not answer: marked away
+%% in its info, for the read push; a resumed session is a new one.
+mark_away(#{jid := #jid{luser = U, lserver = S, lresource = R}} = State) ->
+    ejabberd_sm:set_user_info(U, S, R, ?AWAY, true),
+    State#{?AWAY => true};
+mark_away(State) ->
+    State.
+
+%%--------------------------------------------------------------------
 %% A stanza not acknowledged
 %%--------------------------------------------------------------------
 %% A message or call sent to a session with stream management is checked
@@ -664,12 +805,27 @@ is_displayed(Msg) ->
 %% our own message. A session without stream management, or held for
 %% resumption (mod_push's), is not checked.
 c2s_handle_send(#{mgmt_state := active, mgmt_stanzas_out := N, jid := JID,
-		  lserver := LServer} = State, #message{} = Pkt, ok) ->
+		  lserver := LServer} = State0, #message{} = Pkt, ok) ->
+    State = answered(State0),
     case unacked_ms(LServer, ack_kind(Pkt, JID)) of
 	0 -> State;
 	Ms -> arm(State, N, Ms)
     end;
 c2s_handle_send(State, _Pkt, _Result) ->
+    State.
+
+%% A session marked away for want of an ack (unacked/2) is active again
+%% once the client has acknowledged all that was pushed.
+answered(#{?AWAY := true, mgmt_queue := Queue, jid := #jid{luser = U, lserver = S, lresource = R}} = State) ->
+    Done = maps:get(apush_pushed, State, -1),
+    case lists:any(fun({Num, _, _}) -> Num =< Done end, p1_queue:to_list(Queue)) of
+	true ->
+	    State;
+	false ->
+	    ejabberd_sm:del_user_info(U, S, R, ?AWAY),
+	    maps:remove(?AWAY, State)
+    end;
+answered(State) ->
     State.
 
 c2s_handle_info(#{apush_ack := {N, _, TRef}} = State, {timeout, TRef, apush_ack}) ->
@@ -727,13 +883,18 @@ unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
 	    State;
 	_ ->
 	    #jid{luser = LUser, lserver = LServer} = JID,
-	    case registrations(State) of
-		[] -> ok;
-		Clients ->
-		    ?DEBUG("~B stanza(s) to ~ts not acknowledged: pushed", [length(Due), jid:encode(JID)]),
-		    [mod_push:notify(LUser, LServer, clients(Clients, P), P, recv) || P <- Due]
-	    end,
-	    State#{apush_pushed => N}
+	    State1 = case registrations(State) of
+			 [] ->
+			     State;
+			 Clients ->
+			     ?DEBUG("~B stanza(s) to ~ts not acknowledged: pushed", [length(Due), jid:encode(JID)]),
+			     [mod_push:notify(LUser, LServer, clients(Clients, P), P, recv) || P <- Due],
+			     case Clients of
+				 {own, _} -> mark_away(State);
+				 {free, _} -> State
+			     end
+		     end,
+	    State1#{apush_pushed => N}
     end;
 unacked(State, _N) ->
     State.
@@ -802,9 +963,9 @@ c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = S
 	       Call -> Call
 	   end,
     put(?QUEUED, Pick),
-    State;
+    mark_away(State);
 c2s_session_pending(State) ->
-    State.
+    mark_away(State).
 
 c2s_session_pending_done(State) ->
     erase(?QUEUED),
@@ -866,8 +1027,8 @@ is_subdomain(Service, Host) ->
 %% window) and not a sibling's.
 push_siblings(#iq{from = #jid{lserver = LServer}, to = To,
 		  sub_els = [#pubsub{publish = #ps_publish{node = Node}, publish_options = Reg}]}, Pkt) ->
-    case {get(?TRAILING), get(?SIBLING), field(<<"apushAccount">>, Reg)} of
-	{undefined, undefined, Account} when Account /= undefined ->
+    case {get(?TRAILING), get(?SIBLING), get(?READ), field(<<"apushAccount">>, Reg)} of
+	{undefined, undefined, undefined, Account} when Account /= undefined ->
 	    Service = jid:tolower(To),
 	    [push_sibling(LServer, Sib, Pkt)
 	     || #apush_sibling{primary = P, service = S} = Sib <- siblings(user(Account), LServer),
@@ -906,7 +1067,11 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 	      undefined -> Pkt0;
 	      Queued -> Queued
 	  end,
-    case verdict(Account, LServer, Reg, Pkt) of
+    Verdict = case get(?READ) of
+		  undefined -> verdict(Account, LServer, Reg, Pkt);
+		  Chat -> read_verdict(Account, Reg, Chat)
+	      end,
+    case Verdict of
 	{push, Summary} ->
 	    case throttle(LServer, IQ, Summary, Pkt) of
 		hold ->
@@ -914,6 +1079,7 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 			   [Account, field(<<"pushModule">>, Reg)]),
 		    drop;
 		send ->
+		    note_pushed(IQ, Summary),
 		    Form = notification(Reg, Summary),
 		    Item1 = Item#ps_item{sub_els = [#push_notification{xdata = Form}]},
 		    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
@@ -922,6 +1088,16 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 	{drop, Why} ->
 	    ?DEBUG("No push to ~ts (~ts): ~ts", [Account, field(<<"pushModule">>, Reg), Why]),
 	    drop
+    end.
+
+%% The read push's: the chat and the account, nothing else, for a
+%% registration that asked for it (read_pushes/3 chose it; checked again).
+read_verdict(undefined, _Reg, _Chat) ->
+    {drop, <<"the registration names no account">>};
+read_verdict(Account, Reg, Chat) ->
+    case wants_read(Reg) of
+	true -> {push, #{v => 2, kind => read, account => Account, chat => Chat}};
+	false -> {drop, <<"a read push, and the registration takes none">>}
     end.
 
 %% Whether to push, and the summary if so. Account is the registration's
@@ -1516,8 +1692,8 @@ bump(Account, Chat, MsgKey) ->
 
 %% The notification apushd gets: the summary sealed to the device's key
 %% (nothing without one), and in the clear only the kind it needs to
-%% choose the push type, voip for a call, wake for a wake-up, and for a
-%% message the chat's collapse tag.
+%% choose the push type, voip for a call, wake for a wake-up, read for a
+%% read push, and for a message the chat's collapse tag.
 notification(Reg, #{kind := Kind} = Summary) ->
     Sealed = case field(<<"apushEncryptionPublicKey">>, Reg) of
 		 undefined -> [];
@@ -1527,6 +1703,7 @@ notification(Reg, #{kind := Kind} = Summary) ->
     Clear = case Kind of
 		call -> [text_field(<<"apushKind">>, <<"voip">>)];
 		wake -> [text_field(<<"apushKind">>, <<"wake">>)];
+		read -> [text_field(<<"apushKind">>, <<"read">>)];
 		message -> [text_field(<<"apushCollapse">>,
 				       collapse(maps:get(account, Summary), maps:get(chat, Summary)))]
 	    end,
