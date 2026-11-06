@@ -122,7 +122,39 @@ summary(IQ, Priv) ->
 rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
-      fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0]}.
+      fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0,
+      fun read_rules/0]}.
+
+%% Who takes a read push, and what it says: apushRead "1" (or "true") on
+%% an apush registration that is not PushKit's; the summary the chat and
+%% the account, nothing else; in the clear its kind, and no collapse tag.
+read_rules() ->
+    {Pub, Priv} = keypair(),
+    Reads = reg([key_field(Pub), {<<"apushRead">>, [<<"1">>]}]),
+    ?assert(mod_apush:wants_read(Reads)),
+    ?assert(mod_apush:wants_read(reg([key_field(Pub), {<<"apushRead">>, [<<"true">>]}]))),
+    ?assertNot(mod_apush:wants_read(reg([key_field(Pub)]))),
+    ?assertNot(mod_apush:wants_read(reg([key_field(Pub), {<<"apushRead">>, [<<"0">>]}]))),
+    ?assertNot(mod_apush:wants_read(reg([key_field(Pub), {<<"apushRead">>, [<<"1">>]}, {<<"apushCalls">>, [<<"only">>]}]))),
+    ?assert(mod_apush:wants_read(reg([key_field(Pub), {<<"apushRead">>, [<<"1">>]}, {<<"apushCalls">>, [<<"also">>]}]))),
+    %% another client's registration (no apush field) never
+    ?assertNot(mod_apush:wants_read(form([{<<"apushRead">>, [<<"1">>]}]))),
+    ?assertEqual({drop, <<"the registration names no account">>}, mod_apush:read_verdict(undefined, Reads, <<"c@x">>)),
+    ?assertMatch({drop, _}, mod_apush:read_verdict(?ANN, reg([key_field(Pub)]), <<"c@x">>)),
+    {push, Summary} = mod_apush:read_verdict(?ANN, Reads, <<"carol@example.com">>),
+    ?assertEqual(#{v => 2, kind => read, account => ?ANN, chat => <<"carol@example.com">>}, Summary),
+    N = mod_apush:notification(Reads, Summary),
+    [Env] = mod_apush:values(<<"apushEncrypted">>, N),
+    ?assertEqual(#{<<"v">> => 2, <<"kind">> => <<"read">>, <<"account">> => ?ANN,
+		   <<"chat">> => <<"carol@example.com">>}, open(Env, Priv)),
+    ?assertEqual([<<"read">>], mod_apush:values(<<"apushKind">>, N)),
+    ?assertEqual([], mod_apush:values(<<"apushCollapse">>, N)),
+    %% apushd never sees apushRead
+    ?assertNot(lists:member(<<"apushRead">>, [V || #xdata_field{var = V} <- (mod_apush:public(Reads))#xdata.fields])),
+    ?assertEqual(false, mod_apush:read_push_on(<<"not-a-host.example">>)),
+    %% a session with no JID is not marked
+    ?assertEqual(#{}, mod_apush:mark_away(#{})),
+    ?assertEqual(#{}, mod_apush:answered(#{})).
 
 bind() ->
     {Pub, _} = keypair(),
@@ -498,7 +530,11 @@ ejabberd_test_() ->
 			       {"a trailing push refused: the registration dropped", fun window_refused/0},
 			       {"the window's process", fun window_process/0},
 			       {"one session's two registrations: each push to its own", fun one_session/0},
-			       {"one session's second registration: its window, its refusal", fun one_session_window/0}]]
+			       {"one session's second registration: its window, its refusal", fun one_session_window/0},
+			       {"the read push: a chat read elsewhere withdraws the notice", fun read_push/0},
+			       {"the read push: a session not answering, then answering", fun read_push_unacked/0},
+			       {"the read push: one session's second registration", fun read_push_sibling/0},
+			       {"the read push turned off", fun read_push_off/0}]]
      end}.
 
 start_ejabberd() ->
@@ -512,7 +548,9 @@ stop_ejabberd(Dir) ->
 fresh() ->
     ets_cache:clear(apush_grace),
     ets_cache:clear(apush_counts),
-    ets_cache:clear(apush_rooms).
+    ets_cache:clear(apush_rooms),
+    ets_cache:clear(apush_noticed),
+    ets_cache:clear(apush_reads).
 
 %% A session for the full JID, as ejabberd_c2s would open it; its id.
 session(Full) ->
@@ -564,11 +602,17 @@ collect() ->
 
 lifecycle() ->
     ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}, {unacked_message, _},
-				       {unacked_call, _}, {stale_after, _}]},
+				       {unacked_call, _}, {stale_after, _}, {read_push, _}]},
 		 mod_apush:mod_doc()),
     ?assertEqual([{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
-		  {stale_after, 30}],
+		  {stale_after, 30}, {read_push, true}],
 		 mod_apush:mod_options(?HOST)),
+    ?assert(is_function(mod_apush:mod_opt_type(read_push))),
+    ?assert(mod_apush:read_push_on(?HOST)),
+    ?assertNot(mod_apush:read_push_on(?NOGRACE)),
+    %% the read window: the grace period or the push window, the longer
+    ?assertEqual(120000, mod_apush:read_window_ms(?HOST)),
+    ?assertEqual(20000, mod_apush:read_window_ms(?NOGRACE)),
     ?assert(is_function(mod_apush:mod_opt_type(stale_after))),
     ?assert(is_function(mod_apush:mod_opt_type(unacked_message))),
     ?assert(is_function(mod_apush:mod_opt_type(unacked_call))),
@@ -1668,3 +1712,172 @@ one_session_window() ->
 	?assertMatch([_], mod_apush:siblings(<<"ann">>, ?THROTTLE)),
 	?assertEqual([], window_end())
     end).
+
+%%--------------------------------------------------------------------
+%% The read push
+%%--------------------------------------------------------------------
+-define(R_PHONE, <<"ann@example.com/rphone">>).
+-define(R_LAPTOP, <<"ann@example.com/rlaptop">>).
+-define(CAROL, <<"carol@example.com/x">>).
+
+reads(Pub) ->
+    [key_field(Pub), {<<"apushRead">>, [<<"1">>]}, {<<"apushCalls">>, [<<"also">>]}].
+
+%% Full's session goes pending (its app frozen, the connection gone), as
+%% ejabberd_c2s runs the hook in the session's process.
+pend(Full, ID) ->
+    #jid{lserver = S} = From = j(Full),
+    ejabberd_hooks:run_fold(c2s_session_pending, S,
+			    #{jid => From, push_enabled => true, push_session_id => ID,
+			      mgmt_queue => p1_queue:new()}, []),
+    ok.
+
+%% Full (another device of hers) sends Pkt: what reached apushd.
+sends(Full, Pkt) ->
+    #jid{lserver = S} = From = j(Full),
+    with_apushd(S, fun() -> mod_apush:user_send_packet({Pkt, #{jid => From}}), collect() end).
+
+%% A <displayed/> marker from Full to the chat To.
+displayed(Full, To) ->
+    msg(Full, To, chat, <<>>, [el(<<"displayed">>, <<"urn:xmpp:chat-markers:0">>, [{<<"id">>, <<"m">>}], [])]).
+
+%% A XEP-0490 read position for Item, published from Full.
+mds(Full, Item) ->
+    From = j(Full),
+    #iq{type = set, id = <<"mds">>, from = From, to = jid:remove_resource(From),
+	sub_els = [#xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+			  children = [el(<<"publish">>, ?NS_PUBSUB, [{<<"node">>, <<"urn:xmpp:mds:displayed:0">>}],
+					 [el(<<"item">>, ?NS_PUBSUB, [{<<"id">>, Item}], [])])]}]}.
+
+%% The user, 2026-11-06: a push notice on a phone whose app is frozen or
+%% killed stays though the chat was read on the desktop. A read there
+%% sends the phone one push of kind read for the chat; not to a
+%% registration that did not ask, nor to the reader's own, nor to one
+%% whose session is active, nor twice in the read window, nor for a chat
+%% nothing was pushed for.
+read_push() ->
+    {Pub, Priv} = keypair(),
+    {PhoneID, _, PhoneTok, _} = Phone = enable(?R_PHONE, reads(Pub)),
+    Quiet = enable(<<"ann@example.com/rquiet">>, [key_field(Pub)]),
+    Laptop = enable(?R_LAPTOP, reads(Pub)),
+    {QuietID, _, _, _} = Quiet,
+    pend(?R_PHONE, PhoneID),
+    pend(<<"ann@example.com/rquiet">>, QuietID),
+    %% carol writes: each device is pushed (mod_push's archive path)
+    ?assertEqual(3, length(pushes([Phone, Quiet, Laptop], msg(?CAROL, <<"1">>)))),
+    %% ann reads on the laptop: the phone alone gets a read push
+    [Read] = sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>)),
+    ?assertEqual([PhoneTok], tokens([Read])),
+    ?assertEqual(#{<<"v">> => 2, <<"kind">> => <<"read">>, <<"account">> => ?ANN,
+		   <<"chat">> => <<"carol@example.com">>}, summary(Read, Priv)),
+    ?assertEqual([<<"FORM_TYPE">>, <<"apushEncrypted">>, <<"apushKind">>], lists:sort(maps:keys(notified(Read)))),
+    ?assertEqual([<<"read">>], maps:get(<<"apushKind">>, notified(Read))),
+    ?assertNot(lists:member(<<"apushRead">>, options(Read))),
+    %% read again: nothing was pushed since
+    ?assertEqual([], sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>))),
+    %% pushed again, read again inside the read window: none
+    ets_cache:clear(apush_grace),
+    [_] = pushes([Phone], msg(?CAROL, <<"2">>)),
+    ?assertEqual([], sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>))),
+    %% the window over: the read push for what is still noticed, here on a
+    %% message she writes (writing is reading)
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_reads),
+    [_] = pushes([Phone], msg(?CAROL, <<"3">>)),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, msg(?R_LAPTOP, <<"carol@example.com">>, chat, <<"ok">>, [])))),
+    %% a chat nothing was pushed to the phone for: none
+    ets_cache:clear(apush_grace),
+    [_] = pushes([Quiet], msg(?BOB, <<"hi">>)),
+    ?assertEqual([], sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"bob@example.com">>))),
+    %% a room, read by its XEP-0490 position
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_reads),
+    [_] = pushes([Phone], groupchat(<<"carol">>, <<"team">>, [])),
+    [RoomRead] = sends(?R_LAPTOP, mds(?R_LAPTOP, ?ROOM)),
+    ?assertMatch(#{<<"kind">> := <<"read">>, <<"chat">> := ?ROOM}, summary(RoomRead, Priv)),
+    %% the phone back (the session resumed: active): none
+    #jid{luser = U, lserver = S, lresource = R} = j(?R_PHONE),
+    ejabberd_sm:del_user_info(U, S, R, apush_away),
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_reads),
+    [_] = pushes([Phone], msg(?CAROL, <<"4">>)),
+    ?assertEqual([], sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>))),
+    %% the phone's app killed (no session): the read push again
+    ejabberd_sm:close_session({PhoneID, self()}, U, S, R),
+    ets_cache:clear(apush_grace),
+    [_] = pushes([Phone], msg(?CAROL, <<"5">>)),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>)))),
+    %% read on the phone's own resource: nothing to itself
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_reads),
+    [_] = pushes([Phone], msg(?CAROL, <<"6">>)),
+    ?assertEqual([], sends(?R_PHONE, displayed(?R_PHONE, <<"carol@example.com">>))).
+
+%% A session with stream management that does not acknowledge what was
+%% pushed for it (a frozen app, its connection looking open) is not
+%% active: a read elsewhere gets it the read push. Once the client has
+%% acknowledged, it is active again.
+read_push_unacked() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/rsm">>,
+    {ID, _, Tok, _} = enable(Full, reads(Pub)),
+    #jid{luser = U, lserver = S, lresource = R} = j(Full),
+    Base = #{mgmt_state => active, mgmt_stanzas_out => 0, mgmt_queue => p1_queue:new(),
+	     jid => j(Full), lserver => ?HOST, push_session_id => ID},
+    Send = fun(St, Pkt) ->
+		   N = maps:get(mgmt_stanzas_out, St) + 1,
+		   St1 = St#{mgmt_stanzas_out => N,
+			     mgmt_queue => p1_queue:in({N, erlang:timestamp(), Pkt}, maps:get(mgmt_queue, St))},
+		   mod_apush:c2s_handle_send(St1, Pkt, ok)
+	   end,
+    S1 = Send(Base, msg(?CAROL, Full, chat, <<"hi">>, [])),
+    {_, _, TRef} = maps:get(apush_ack, S1),
+    erlang:cancel_timer(TRef),
+    {stop, S2} = with_apushd(?HOST, fun() ->
+	Stop = mod_apush:c2s_handle_info(S1, {timeout, TRef, apush_ack}),
+	[_] = collect(),
+	Stop
+    end),
+    ?assertEqual(true, maps:get(apush_away, S2)),
+    ?assert(proplists:get_bool(apush_away, ejabberd_sm:get_user_info(U, S, R))),
+    [Read] = sends(?LAPTOP, displayed(?LAPTOP, <<"carol@example.com">>)),
+    ?assertEqual([Tok], tokens([Read])),
+    ?assertMatch(#{<<"kind">> := <<"read">>}, summary(Read, Priv)),
+    %% not acknowledged yet: still away
+    S3 = Send(S2, msg(?CAROL, Full, chat, <<>>, [el(<<"received">>, <<"urn:xmpp:receipts">>, [], [])])),
+    ?assertEqual(true, maps:get(apush_away, S3)),
+    %% acknowledged (mod_stream_mgmt emptied the queue): active again
+    S4 = Send(S3#{mgmt_queue => p1_queue:new()}, msg(?CAROL, Full, chat, <<>>, [el(<<"received">>, <<"urn:xmpp:receipts">>, [], [])])),
+    ?assertNot(maps:is_key(apush_away, S4)),
+    ?assertNot(proplists:get_bool(apush_away, ejabberd_sm:get_user_info(U, S, R))),
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_reads),
+    [_] = to_offline(Full, ID, msg(?CAROL, Full, chat, <<"again">>, [])),
+    ?assertEqual([], sends(?LAPTOP, displayed(?LAPTOP, <<"carol@example.com">>))).
+
+%% One session's two registrations (the iOS app's): the read push goes to
+%% the one that asked, never to PushKit's.
+read_push_sibling() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/riphone">>,
+    ID = session(Full),
+    ?assertEqual(result, enable_in(Full, <<"rpushkit">>, [{<<"pushModule">>, [<<"voip">>]}, key_field(Pub),
+						      {<<"apushCalls">>, [<<"only">>]}, {<<"apushRead">>, [<<"1">>]}])),
+    ?assertEqual(result, enable_in(Full, <<"ralert">>, [{<<"pushModule">>, [<<"alert">>]}, key_field(Pub),
+						    {<<"apushRead">>, [<<"1">>]}])),
+    pend(Full, ID),
+    ?assertEqual([<<"ralert">>], tokens(to_pending(Full, ID, msg(?CAROL, Full, chat, <<"hi">>, [])))),
+    [Read] = sends(?LAPTOP, displayed(?LAPTOP, <<"carol@example.com">>)),
+    ?assertEqual([<<"ralert">>], tokens([Read])),
+    ?assertMatch(#{<<"kind">> := <<"read">>, <<"chat">> := <<"carol@example.com">>}, summary(Read, Priv)),
+    ejabberd_hooks:run(remove_user, ?HOST, [<<"ann">>, ?HOST]).
+
+%% read_push: false (nograce.example): no read push.
+read_push_off() ->
+    {Pub, _} = keypair(),
+    Full = <<"ann@nograce.example/rphone">>,
+    {ID, _, _, _} = Phone = enable(Full, reads(Pub)),
+    pend(Full, ID),
+    [_] = pushes([Phone], msg(?CAROL, Full, chat, <<"hi">>, [])),
+    Laptop = <<"ann@nograce.example/laptop">>,
+    ?assertEqual([], sends(Laptop, displayed(Laptop, <<"carol@example.com">>))).

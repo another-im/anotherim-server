@@ -34,6 +34,7 @@ modules:
     unacked_message: 5      # seconds; 0 turns it off
     unacked_call: 2         # seconds; 0 turns it off
     stale_after: 30         # days; 0 turns it off
+    read_push: true         # false turns it off
 ```
 
 ## What a client registers
@@ -47,6 +48,7 @@ The enable's publish-options form:
 | `apushCalls` | `only` (iOS PushKit: calls and nothing else), `also` (FCM, Web Push), or absent (messages only) |
 | `apushMuted` | list: `<bare-jid>` or `<bare-jid> <unix-until>` |
 | `apushMentionsOnly` | list: `<room-bare-jid> <our-nick>` |
+| `apushRead` | `1` (or `true`): the device withdraws a chat's notice on a read push, silently (below); the Android app sends it, a browser or a desktop does not |
 
 At an apush enable the module adds `apushAccount` and `apushResource`, the
 account and resource that sent it, overwriting anything the client put
@@ -82,7 +84,9 @@ session before left. `mod_client_access` does not list it.
 - an incoming XEP-0353 `<propose/>`: a call, to registrations with
   `apushCalls`;
 - the keepalive's wake-up before a session times out: a wake-up, to every
-  registration but PushKit's.
+  registration but PushKit's;
+- the user reading or writing a chat on another device: a read push, to
+  the registrations that asked for it (below).
 
 Nothing else: receipts, markers, chat states, key transports, errors,
 anything the account sent itself (a sent carbon, a note to self). Nor what
@@ -189,6 +193,42 @@ and stands for what was held so far (its count includes them), so the
 trailing push is still the latest message's. The trailing push is sent
 as `mod_push` sends any (to the registration as stored then; an error
 answer drops it).
+
+## The read push
+
+A notice a push put up on a phone whose app is frozen or killed stays
+until that app connects, though the user read the chat elsewhere (the
+user, 2026-11-06: "hx26 · another.im team -- 72 new messages" on the lock
+screen, the room read on the desktop long before). So when the user reads
+or writes a chat on one device -- what starts the grace period and the
+chat's count over: a message with content, a `<displayed/>` marker, a
+XEP-0490 read position -- and the chat has a count, each of the account's
+apush registrations that
+
+- asked for it (`apushRead`), and is not PushKit's (`apushCalls=only`),
+- was made by another resource than the one that read,
+- was pushed a message of that chat since its last read push (per
+  registration: a window's trailing push and a sibling's count too), and
+- has no active session: none online, or one held for resumption, or one
+  that has not acknowledged what was pushed for want of an ack (above)
+  until the client acknowledges it; an active app hears the read itself,
+
+is sent one push for the chat: the summary
+`{"v":2,"kind":"read","account":...,"chat":...}`, sealed as any, nothing
+else in it (no name, no count, no id), and `apushKind: read` in the clear,
+no collapse tag. apushd sends it over FCM as a data message at normal
+priority, over APNs as a silent background push (never an alert, never to
+PushKit), over Web Push as a body of kind `read`. It is never held by the
+window or the grace period, and goes at most once per chat and
+registration in `grace_period` or `push_window` seconds, the longer; the
+next needs a message pushed there again. In memory on this node, as the
+counts. `read_push: false` turns it off.
+
+The chat is the one the summaries name. A room's private message is its
+own chat there (`room@service/nick`), but a read or an answer of it is
+taken as the room's bare JID (`read_or_written`, as for the count): its
+notice is not withdrawn by a read push, and reading it counts as reading
+the room. Left as it is.
 
 ## Registrations that pile up
 

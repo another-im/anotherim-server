@@ -119,6 +119,7 @@ and add mod_apush:
     unacked_message: 5     # seconds; 0 turns it off
     unacked_call: 2        # seconds; 0 turns it off
     stale_after: 30        # days; 0 turns it off
+    read_push: true        # false turns it off
 
 then: systemctl restart ejabberd   (a first install or an upgrade of the
 module adds hooks and a process only a module start registers; a change
