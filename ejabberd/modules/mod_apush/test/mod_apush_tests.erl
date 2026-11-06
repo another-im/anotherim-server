@@ -221,6 +221,11 @@ geoloc() -> el(<<"geoloc">>, <<"http://jabber.org/protocol/geoloc">>, [], []).
 live(Attrs) -> el(<<"live">>, <<"urn:tacky:live-location:0">>, Attrs, []).
 no_push(Kind) -> el(<<"no-push">>, <<"urn:tacky:push-hint:0">>, [{<<"kind">>, Kind}], []).
 reply(To) -> el(<<"reply">>, <<"urn:xmpp:reply:0">>, [{<<"to">>, To}, {<<"id">>, <<"r1">>}], []).
+retract(NS) -> el(<<"retract">>, NS, [{<<"id">>, <<"X">>}], []).
+fallback_for(NS) -> el(<<"fallback">>, <<"urn:xmpp:fallback:0">>, [{<<"for">>, NS}], []).
+reactions() ->
+    el(<<"reactions">>, <<"urn:xmpp:reactions:0">>, [{<<"id">>, <<"X">>}],
+       [#xmlel{name = <<"reaction">>, attrs = [], children = [{xmlcdata, <<"\360\237\221\215"/utf8>>}]}]).
 
 %% The sender's no-push hint, any kind, in the clear or beside OMEMO: no
 %% push, but a reply to the account still is one, and a room's message
@@ -285,10 +290,33 @@ quiet_kinds() ->
     ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), geoloc(), live([Until])])),
     ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), geoloc()])),
     ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), live([Until, {<<"stopped">>, <<"1">>}])])),
-    %% an ordinary correction is pushed as before; the elements in another namespace are nothing
-    ?assertEqual(message, E(<<"fixed">>, [replace(<<"X">>)])),
+    %% what changes a message already there (the user, 2026-11-06: "hx26 ·
+    %% another.im team -- 72 new messages", the last message not hx26's):
+    %% a correction, a retraction or a moderation with their fallback
+    %% bodies, the older forms in XEP-0422's apply-to, a reaction, with a
+    %% body or none -- in a 1:1, in a room, as a MucSub event
+    ?assertEqual(skip, E(<<"fixed">>, [replace(<<"X">>)])),
+    ?assertEqual(skip, E(<<"x">>, [replace(<<"X">>), el(<<"live">>, <<"urn:example">>, [], [])])),
+    ?assertEqual(skip, E(<<"This message was retracted.">>, [retract(<<"urn:xmpp:message-retract:1">>), fallback_for(<<"urn:xmpp:message-retract:1">>)])),
+    ?assertEqual(skip, E(<<"retracted">>, [retract(<<"urn:xmpp:message-retract:0">>)])),
+    ?assertEqual(skip, E(<<"retracted">>, [el(<<"apply-to">>, <<"urn:xmpp:fasten:0">>, [{<<"id">>, <<"X">>}],
+					       [retract(<<"urn:xmpp:message-retract:0">>)])])),
+    ?assertEqual(skip, E(<<"moderated">>, [el(<<"apply-to">>, <<"urn:xmpp:fasten:0">>, [{<<"id">>, <<"X">>}],
+					      [el(<<"moderated">>, <<"urn:xmpp:message-moderate:0">>, [], [])])])),
+    ?assertEqual(skip, E(<<"moderated">>, [el(<<"moderated">>, <<"urn:xmpp:message-moderate:1">>, [], [])])),
+    ?assertEqual(skip, E(<<"\360\237\221\215"/utf8>>, [reactions()])),
+    ?assertEqual(skip, E(<<>>, [reactions()])),
+    ?assertMatch({skip, _}, mod_apush:event(groupchat(<<"hx26">>, <<"fixed">>, [replace(<<"X">>)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(groupchat(<<"hx26">>, <<"This message was retracted.">>,
+						    [retract(<<"urn:xmpp:message-retract:1">>)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(mucsub(groupchat(<<"hx26">>, <<>>, [reactions()])), Me)),
+    %% the elements in another namespace are nothing; an apply-to fastening
+    %% anything else is a message
     ?assertEqual(message, E(<<"x">>, [el(<<"vote">>, <<"urn:example">>, [], [])])),
-    ?assertEqual(message, E(<<"x">>, [replace(<<"X">>), el(<<"live">>, <<"urn:example">>, [], [])])),
+    ?assertEqual(message, E(<<"x">>, [el(<<"retract">>, <<"urn:example">>, [], []), el(<<"reactions">>, <<"urn:example">>, [], [])])),
+    ?assertEqual(message, E(<<"x">>, [el(<<"apply-to">>, <<"urn:xmpp:fasten:0">>, [{<<"id">>, <<"X">>}],
+					  [el(<<"external">>, <<"urn:xmpp:fasten:0">>, [], [])])])),
+    ?assertEqual(message, E(<<"x">>, [el(<<"apply-to">>, <<"urn:example">>, [], [retract(<<"urn:xmpp:message-retract:0">>)])])),
     %% OMEMO: what the payload carries is not seen; a vote beside it is
     ?assertEqual(message, E(<<>>, [omemo(true)])),
     ?assertEqual(skip, E(<<>>, [omemo(true), vote()])).
@@ -855,7 +883,34 @@ read_position() ->
     ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
     timer:sleep(5),
     [Fresh] = pushes([Phone], msg(Carol, <<"3">>)),
-    ?assertMatch(#{<<"count">> := 1}, summary(Fresh, Priv)).
+    ?assertMatch(#{<<"count">> := 1}, summary(Fresh, Priv)),
+    %% a room: its messages counted, an edit, a retraction and a reaction
+    %% neither pushed nor counted, and the read position another device
+    %% publishes for it -- the item the room's bare JID, as libtacky
+    %% publishes it -- starts its count over
+    [_] = pushes([Phone], groupchat(<<"carol">>, <<"one">>, [])),
+    ?assertEqual([], pushes([Phone], groupchat(<<"hx26">>, <<"fixed">>, [replace(<<"X">>)]))),
+    ?assertEqual([], pushes([Phone], groupchat(<<"hx26">>, <<"This message was retracted.">>,
+					       [retract(<<"urn:xmpp:message-retract:1">>)]))),
+    ?assertEqual([], pushes([Phone], groupchat(<<"hx26">>, <<>>, [reactions()]))),
+    [RoomTwo] = pushes([Phone], groupchat(<<"carol">>, <<"two">>, [])),
+    ?assertMatch(#{<<"count">> := 2, <<"nick">> := <<"carol">>}, summary(RoomTwo, Priv)),
+    RoomRead = #iq{type = set, id = <<"rr">>, from = Reader, to = j(?ANN),
+		   sub_els = [#xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+				     children = [el(<<"publish">>, ?NS_PUBSUB, [{<<"node">>, <<"urn:xmpp:mds:displayed:0">>}],
+						    [el(<<"item">>, ?NS_PUBSUB, [{<<"id">>, ?ROOM}],
+							[el(<<"displayed">>, <<"urn:xmpp:mds:displayed:0">>, [],
+							    [el(<<"stanza-id">>, <<"urn:xmpp:sid:0">>,
+								[{<<"id">>, <<"s2">>}, {<<"by">>, ?ROOM}], [])])])]),
+						 el(<<"publish-options">>, ?NS_PUBSUB, [],
+						    [xmpp:encode(form([{<<"FORM_TYPE">>, [<<"http://jabber.org/protocol/pubsub#publish-options">>]},
+							   {<<"pubsub#persist_items">>, [<<"true">>]},
+							   {<<"pubsub#access_model">>, [<<"whitelist">>]}]))])]}]},
+    RoomAcc = {RoomRead, #{jid => Reader}},
+    ?assertEqual(RoomAcc, mod_apush:user_send_packet(RoomAcc)),
+    timer:sleep(5),
+    [RoomThree] = pushes([Phone], groupchat(<<"carol">>, <<"three">>, [])),
+    ?assertMatch(#{<<"count">> := 1}, summary(RoomThree, Priv)).
 
 %% A session going pending, as ejabberd_c2s runs the hook: what is pushed
 %% is the call in the queue, else its message, else nothing.

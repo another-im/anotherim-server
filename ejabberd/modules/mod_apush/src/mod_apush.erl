@@ -135,7 +135,15 @@
 %%% urn:xmpp:sfs:0), only when it mentions us; a poll vote
 %%% (urn:tacky:poll:0 <vote/>), a correction bringing a poll's <results/>
 %%% and a correction moving a live location (urn:tacky:live-location:0
-%%% <live/>, or a <geoloc/>) never are. All by elements in the clear: what
+%%% <live/>, or a <geoloc/>) never are. Nor is what changes a message
+%%% already there rather than bringing one, whose body is only a fallback
+%%% or the same message again: a XEP-0308 correction (but a poll's close),
+%%% a XEP-0424 retraction, a XEP-0425 moderation (also in XEP-0422's
+%%% <apply-to/>) and a XEP-0444 reaction -- each was a push and one more of
+%%% the chat's count, named after whoever edited, retracted or reacted
+%%% (the user, 2026-11-06: "hx26 · another.im team -- 72 new messages",
+%%% the room's last message not hx26's); libtacky alerts for none of them
+%%% either. All by elements in the clear: what
 %%% only an OMEMO payload carries is pushed as any message, unless the
 %%% sender says so: a message with urn:tacky:push-hint:0's <no-push/> as a
 %%% direct child (any kind; libtacky's docs/protocol/push-hint-0.md) is
@@ -201,6 +209,10 @@
 -define(NS_ATTACHING, <<"urn:xmpp:message-attaching:1">>).
 -define(NS_FALLBACK, <<"urn:xmpp:fallback:0">>).
 -define(NS_CORRECT, <<"urn:xmpp:message-correct:0">>).
+-define(NS_RETRACT, [<<"urn:xmpp:message-retract:1">>, <<"urn:xmpp:message-retract:0">>]).
+-define(NS_MODERATE, [<<"urn:xmpp:message-moderate:1">>, <<"urn:xmpp:message-moderate:0">>]).
+-define(NS_FASTEN, <<"urn:xmpp:fasten:0">>).
+-define(NS_REACTIONS, <<"urn:xmpp:reactions:0">>).
 -define(NS_POLL, <<"urn:tacky:poll:0">>).
 -define(NS_LIVE, <<"urn:tacky:live-location:0">>).
 -define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
@@ -1005,14 +1017,28 @@ is_album(Els) ->
 is_quiet_kind(#message{sub_els = Els0}) ->
     Els = top(Els0),
     Has = fun(Name, NS) -> lists:any(fun(El) -> is_el(El, Name, NS) end, Els) end,
+    HasAny = fun(Name, NSs) -> lists:any(fun(NS) -> Has(Name, NS) end, NSs) end,
     (Has(<<"attach-to">>, ?NS_ATTACHING) andalso Has(<<"sources">>, ?NS_SFS))
 	orelse Has(<<"vote">>, ?NS_POLL)
 	orelse (Has(<<"replace">>, ?NS_CORRECT)
-		andalso (Has(<<"live">>, ?NS_LIVE) orelse Has(<<"geoloc">>, ?NS_GEOLOC)
-			 orelse lists:any(fun is_poll_results/1, Els))).
+		andalso not lists:any(fun is_poll_close/1, Els))
+	orelse HasAny(<<"retract">>, ?NS_RETRACT)
+	orelse HasAny(<<"moderated">>, ?NS_MODERATE)
+	orelse lists:any(fun is_fastened_change/1, Els)
+	orelse Has(<<"reactions">>, ?NS_REACTIONS).
 
-is_poll_results(El) ->
-    is_el(El, <<"poll">>, ?NS_POLL) andalso fxml:get_subtag(El, <<"results">>) /= false.
+%% A poll's close: its question again, with no <results/>.
+is_poll_close(El) ->
+    is_el(El, <<"poll">>, ?NS_POLL) andalso fxml:get_subtag(El, <<"results">>) == false.
+
+%% XEP-0422's <apply-to/> holding a retraction or a moderation (the
+%% XEP-0424 and XEP-0425 forms before their own elements).
+is_fastened_change(El) ->
+    is_el(El, <<"apply-to">>, ?NS_FASTEN) andalso
+	lists:any(fun(C) ->
+			  lists:any(fun(NS) -> is_el(C, <<"retract">>, NS) orelse is_el(C, <<"moderated">>, NS) end,
+				    ?NS_RETRACT ++ ?NS_MODERATE)
+		  end, El#xmlel.children).
 
 %% An album's or a file's caption: <attach-to/> with XEP-0428's fallback
 %% for the whole body under urn:xmpp:sfs:0, and no sources. The album or
