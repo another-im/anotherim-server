@@ -92,6 +92,14 @@ attachment (`<sources xmlns='urn:xmpp:sfs:0'/>` with XEP-0367's
 `<attach-to/>`), a poll vote (`<vote xmlns='urn:tacky:poll:0'/>`), a
 XEP-0308 correction bringing a poll's `<results/>`, and one moving a live
 location (`<live xmlns='urn:tacky:live-location:0'/>` or a `<geoloc/>`).
+Nor what changes a message already there rather than bringing one, whose
+body is a fallback or the same message again (the user, 2026-11-06: "hx26 ·
+another.im team -- 72 new messages", the room's last message not hx26's):
+any other XEP-0308 correction (a poll's close still pushes), a XEP-0424
+retraction (`<retract/>` of `urn:xmpp:message-retract:1` or `:0`, also in
+XEP-0422's `<apply-to/>`), a XEP-0425 moderation (`<moderated/>`, likewise)
+and a XEP-0444 `<reactions/>`, with a body or none. None of them is pushed
+or counts in the chat's `count`; libtacky alerts for none of them either.
 A caption (`<attach-to/>` with XEP-0428's whole-body fallback for
 `urn:xmpp:sfs:0`) is held like a muted chat's message unless it mentions
 us: its album or file was pushed. What only an OMEMO payload carries

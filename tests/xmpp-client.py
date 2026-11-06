@@ -394,9 +394,10 @@ def send(host, port, jid, password, to, *bodies, extra=""):
 def kinds(host, port, jid, password, to):
     """An album in the desktop's XEP-0447 form (the body-less announcement,
     two source attachments, a caption), a poll's vote and results
-    correction, a live location's move and an OMEMO vote with the no-push
-    hint beside its envelope: what mod_apush pushes once, as
-    the announcement. Prints `sent`."""
+    correction, a live location's move, an OMEMO vote with the no-push
+    hint beside its envelope, and a correction, a retraction and a reaction
+    with bodies: what mod_apush pushes once, as the announcement. Prints
+    `sent`."""
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     s.write("<presence/>")
     url = "https://upload.example/%s.jpg"
@@ -427,6 +428,13 @@ def kinds(host, port, jid, password, to):
         "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'><key rid='2'>a2V5</key>"
         "<iv>aXZpdml2aXZpdml2</iv></header><payload>cGF5bG9hZA==</payload></encrypted>"
         "<no-push xmlns='urn:tacky:push-hint:0' kind='vote'/><store xmlns='urn:xmpp:hints'/>",
+        # what changes a message already there: a correction, a retraction
+        # with its fallback body, a reaction
+        "<body>holidays!</body><replace xmlns='urn:xmpp:message-correct:0' id='album-1'/>",
+        "<retract xmlns='urn:xmpp:message-retract:1' id='album-1'/><body>This message was retracted.</body>"
+        "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:message-retract:1'/><store xmlns='urn:xmpp:hints'/>",
+        "<reactions xmlns='urn:xmpp:reactions:0' id='album-1'><reaction>\U0001F44D</reaction></reactions>"
+        "<body>\U0001F44D</body><store xmlns='urn:xmpp:hints'/>",
     ]
     for i, extra in enumerate(stanzas):
         s.write("<message to=%s type='chat' id=%s>%s</message>"

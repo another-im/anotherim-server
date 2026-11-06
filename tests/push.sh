@@ -244,8 +244,10 @@ check "apushd saw nothing of it in the clear" bash -c '! grep -qi silent <<<"$0"
 # An album (the body-less announcement, two source attachments, a caption),
 # a poll's vote and results correction, a live location's move and an
 # OMEMO-wrapped vote carrying <no-push xmlns='urn:tacky:push-hint:0'/> (the
-# user, 2026-10-26: one push per album; votes, results and moves none):
-# one push, the announcement's, and nothing held for the window's end.
+# user, 2026-10-26: one push per album; votes, results and moves none),
+# then a correction, a retraction and a reaction, each with a body (the
+# user, 2026-11-06: "72 new messages" named after who edited): one push,
+# the announcement's, and nothing held for the window's end.
 sleep $((window + 1))
 before=$(envelopes | wc -l)
 client kinds localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" >/dev/null
@@ -254,7 +256,7 @@ for _ in $(seq 10); do
     sleep 1
 done
 sleep $((window + 2))
-check "an album, a vote, poll results, a live-location move, an OMEMO vote with the hint: one push ($(($(envelopes | wc -l) - before)))" \
+check "an album, a vote, poll results, a live-location move, an OMEMO vote with the hint, an edit, a retraction, a reaction: one push ($(($(envelopes | wc -l) - before)))" \
     [ "$(($(envelopes | wc -l) - before))" = 1 ]
 album=$(opened "$(envelopes | sed -n "$((before + 1))p")")
 echo "      the album's summary: $album"
