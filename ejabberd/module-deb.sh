@@ -67,7 +67,7 @@ matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 matrix_gw_stamp=$(git -C "$here" log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null || true)
 matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
 
-"$engine" build --target build --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
+"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
     -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e ASIP_VERSION="$asip_version" \

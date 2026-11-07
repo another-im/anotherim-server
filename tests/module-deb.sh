@@ -62,7 +62,11 @@ in_box() {
     "$ENGINE" exec "$NAME" sh -c "$1"
 }
 
-"$ENGINE" run -d --name "$NAME" -v "$root/dist:/dist:ro,z" "$DEBIAN_IMAGE" sleep infinity >/dev/null
+# Bounded: on 2026-11-07 apt-get install looped on "Tried to start delayed
+# item ... but failed" in this box, its RSS past 20 GB and millions of
+# warnings on stderr; capped, such a loop dies at 4 GB instead (and apt walks
+# no table of half a million descriptors).
+"$ENGINE" run -d --name "$NAME" --memory 4g --ulimit nofile=1024:4096 -v "$root/dist:/dist:ro,z" "$DEBIAN_IMAGE" sleep infinity >/dev/null
 in_box "apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ca-certificates curl >/dev/null \
     && curl -fsSL -o /tmp/ejabberd.deb '$DEB_URL' && echo '$DEB_SHA256  /tmp/ejabberd.deb' | sha256sum -c - >/dev/null \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/ejabberd.deb >/dev/null 2>&1"

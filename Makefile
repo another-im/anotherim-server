@@ -50,7 +50,8 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
 # files are changed and not committed), in federation/v1/version.
 MATRIX_GW_STAMP := $(shell git log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null)$(shell git diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
-BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown)
+# apt in the build's RUN steps sees no half-million descriptor table (tests/module-deb.sh)
+BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown) --ulimit nofile=1024:4096
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
