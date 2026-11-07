@@ -21,12 +21,19 @@
 #                               mod_asip_opt, mod_asip_sdp, mod_asip_jingle):
 #                               numbers as <number>@sip.<domain>, the PBX
 #                               registered with ejabberd as its SIP peer
+#   ejabberd-mod-matrix-gw      the fork of the release's Matrix gateway
+#                               (mod_matrix_gw*, upstream's names), in a
+#                               directory of its own that ejabberdctl.cfg puts
+#                               first on the code path (-pa), so its beams
+#                               shadow the release's without a file of the
+#                               release's package replaced
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
 # stage's output, so the packages and the image cannot drift apart. They go
 # beside the release's own modules (/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin),
-# which is on the code path without any configuration; each package depends
+# which is on the code path without any configuration (the Matrix gateway's
+# in /opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin); each package depends
 # on exactly ejabberd 26.09-1, since a beam is compiled against one release
 # and its Erlang, and a newer ejabberd must not be installed under it
 # unnoticed. Each package's version is stamped from its own module's last
@@ -54,19 +61,27 @@ component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
 asip_version=$(version ejabberd/modules/mod_asip)
+matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 
-"$engine" build --target build -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
+# the fork's federation/v1/version names its last commit, as in the image (the Makefile's)
+matrix_gw_stamp=$(git -C "$here" log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null || true)
+matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
+
+"$engine" build --target build --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
     -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e ASIP_VERSION="$asip_version" \
+    -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
-# pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out
+# pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
+# beams into $dest (the release'"'"'s ebin unless set)
+dest=$RELEASE_DIR
 pack() {
     name=$1; ver=$2; summary=$3; readme=$4; shift 4
     pkg=/tmp/pkg-$name
     rm -rf "$pkg"
-    mkdir -p "$pkg/DEBIAN" "$pkg$RELEASE_DIR" "$pkg/usr/share/doc/$name"
-    for beam in "$@"; do install -m 0644 "/build/out/$beam.beam" "$pkg$RELEASE_DIR/$beam.beam"; done
+    mkdir -p "$pkg/DEBIAN" "$pkg$dest" "$pkg/usr/share/doc/$name"
+    for beam in "$@"; do install -m 0644 "/build/out/$beam.beam" "$pkg$dest/$beam.beam"; done
     install -m 0644 "$readme" "$pkg/usr/share/doc/$name/README"
     size=$(du -sk "$pkg" | cut -f1)
     cat > "$pkg/DEBIAN/control" <<EOF
@@ -309,4 +324,15 @@ pack ejabberd-mod-asip "$ASIP_VERSION" "Description: the XMPP-to-SIP phone gatew
  the PBX, registered with ejabberd as its SIP peer, calls them; replaces the
  release'"'"'s mod_sip. Built for ProcessOne'"'"'s ejabberd 26.09-1 package
  (/opt/ejabberd-26.09)." /tmp/README.asip mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle
+{ printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd 26.09 (ProcessOne .deb)"
+  cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw
+dest=$MATRIX_GW_DIR
+pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation for ejabberd, another.im'"'"'s fork of mod_matrix_gw
+ ProcessOne'"'"'s Matrix gateway made to federate (spec-shaped answers, EDUs,
+ verified TLS, rooms kept across restarts), with files, 1:1 calls, rooms as
+ complete MUC rooms, replies, mentions, polls and profiles, and end-to-end
+ encryption carried for the devices (keys, to-device, room events); its
+ beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
+ Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.matrix-gw \
+    $(cd /build/out && for b in mod_matrix_gw*.beam; do echo "${b%.beam}"; done)
 '

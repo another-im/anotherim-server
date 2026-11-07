@@ -155,6 +155,11 @@ secret for any component name. It listens on 127.0.0.1 only.
 - SRV for servers (`_xmpp-server._tcp` 5269, also for `conference`);
 - SRV for calls (`_stun` and `_turn`, udp and tcp, 3478).
 
+Matrix federation needs no record of its own: other homeservers reach the
+gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
+open 8448 on the domain delegates with `/.well-known/matrix/server`
+instead, ejabberd/modules/mod_matrix_gw/README.md).
+
 The upload host points at the store. `proxy.<domain>`, the bytestreams
 proxy, needs no record: a client asks it over XMPP, and its answer gives
 the server's `IP` and port 7777, which the client connects to by address.
@@ -168,6 +173,8 @@ Published on the host:
 - 5222 and 5223 for clients (STARTTLS and direct TLS);
 - 5269 for other servers;
 - 5443 for the WebSocket and the `.well-known` documents;
+- 8448 for Matrix federation (the Matrix gateway, our fork of
+  `mod_matrix_gw`: ejabberd/modules/mod_matrix_gw/README.md);
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
 - 7777 tcp for the SOCKS5 bytestreams proxy (file transfers between peers
   that cannot connect to each other); open it in the firewall to wherever
@@ -447,6 +454,41 @@ It has been tried with RustFS and Garage. The bucket needs:
 - **A lifecycle rule,** if files should expire; not with sticker packs
   in the catalogue, whose files are uploads too.
 
+### Matrix files
+
+The Matrix gateway (`mod_matrix_gw`, the fork in
+`ejabberd/modules/mod_matrix_gw`; its media are `mod_matrix_gw_media`)
+carries files both ways through this store and keeps no bytes itself:
+
+- **From Matrix.** A file in a Matrix chat is fetched once over the
+  federation (the signed `/_matrix/federation/v1/media/download`, the
+  older unauthenticated `/_matrix/media/v3/download` for servers that lack
+  it), put here through a slot the gateway asks for as its own JID
+  `matrix.<domain>` (the ACL `matrix_gateway` in the access rule `upload`),
+  and the XMPP side gets that link (XEP-0066 and XEP-0447). In an encrypted
+  chat the device asks the gateway for the copy and gets the ciphertext's
+  link; the key never leaves the device.
+- **To Matrix.** A share of a file here gets an `mxc://<domain>/<id>`, and
+  other servers fetching it are sent to the file's URL here (a `Location`
+  in the federation's answer, a 307 on the old endpoint when it allows
+  one, else the bytes read from the store). A link anywhere else is sent
+  as text.
+
+What the gateway keeps, in mnesia: for each file of ours, the id it named
+it by, its URL, name, type, size and when (`matrix_media`, at most
+`media_max_entries`, the oldest forgotten first); for each file it fetched,
+the remote server and id, the URL of the copy here, name, type, size and
+when (`matrix_media_remote`), so a file is fetched once however many ask.
+The copies are ordinary uploads to the store: its lifecycle rule applies.
+
+| `mod_matrix_gw` option | default | |
+|---|---|---|
+| `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the store's base URL: only a file under it crosses to Matrix |
+| `media_max_bytes` | `104857600` | the largest file fetched from Matrix or served from the store, as the store's own limit |
+| `media_max_entries` | `100000` | how many of the users' files have an `mxc://` id |
+
+None of them needs a line in ejabberd.yml here.
+
 ## Tests
 
 ```sh
@@ -459,6 +501,8 @@ make test-schedule  # live: scheduled messages, a restart in between
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-cluster   # live: mod_schedule on two nodes joined as one cluster
 make test-client-access  # live: XEP-0494, ann's clients listed and revoked
+make test-matrix    # live: Matrix federation with a Synapse, both ways
+make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -505,6 +549,10 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
     dropped connections.
   - `mod_asip_sdp_tests` and `mod_asip_jingle_tests`: the translators, ports
     of tackysip's and libtacky's tests.
+  - `mod_matrix_gw_tests` checks the Matrix gateway fork's own files
+    (discovery, TLS options, the translations, the store; 90 % of their
+    lines, upstream's bulk being the rig's), then its answers and a room
+    brought back on a running ejabberd.
 - **`make test-sip`** (tests/sip/) runs mod_asip for real: libtacky's
   ejabberd 26.09 rig with this tree's mod_asip beams and an `ejabberd_sip`
   TLS listener, a real FreeSWITCH 1.11.3 (`tests/sip/freeswitch.xml`)
@@ -518,6 +566,9 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
   arrive byte for byte, FreeSWITCH's in-dialog requests come down the
   registered connection. One FreeSWITCH lane at a time per machine (the lock
   `/tmp/tackysip-fs.lock`); about three minutes.
+- **`make test-matrix`** and **`make test-matrix-deb`**: the Matrix
+  gateway's federation rig against Synapse and its Debian package on the
+  release, both described in ejabberd/modules/mod_matrix_gw/README.md.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password

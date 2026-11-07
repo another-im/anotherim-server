@@ -52,6 +52,27 @@ propose(From) ->
 	    [el(<<"description">>, <<"urn:xmpp:jingle:apps:rtp:1">>, [{<<"media">>, M}], [])
 	     || M <- [<<"video">>, <<"audio">>, <<"audio">>]])]).
 
+%% A Matrix room event as the Matrix gateway forwards it to the user: the
+%% urn:tacky:matrix-e2e:0 <event/> with the content as JSON.
+-define(MXBOB, <<"bob%example.org@matrix.example.com">>).
+mx_event(Type, Json) -> mx_event(Type, Json, <<>>).
+mx_event(Type, Json, Body) ->
+    msg(?MXBOB, ?PHONE, chat, Body,
+	[el(<<"event">>, <<"urn:tacky:matrix-e2e:0">>,
+	    [{<<"type">>, Type}, {<<"id">>, <<"$ev1">>}, {<<"room">>, <<"!r:example.org">>},
+	     {<<"sender">>, <<"@bob:example.org">>}, {<<"ts">>, <<"1700000000000">>}],
+	    [{xmlcdata, Json}]),
+	 el(<<"x">>, <<"p1:matrix">>, [{<<"room_id">>, <<"!r:example.org">>}], [])]).
+
+%% An m.call.invite whose offer has these m= lines.
+mx_invite(MLines) ->
+    Sdp = iolist_to_binary(["v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n",
+			    [["m=", M, " 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:", M, "\r\n"] || M <- MLines]]),
+    mx_event(<<"m.call.invite">>,
+	     iolist_to_binary(json:encode(#{<<"call_id">> => <<"mxcall-1">>, <<"party_id">> => <<"p1">>,
+					    <<"version">> => <<"1">>, <<"lifetime">> => 60000,
+					    <<"offer">> => #{<<"type">> => <<"offer">>, <<"sdp">> => Sdp}}))).
+
 muc_user() -> el(<<"x">>, <<"http://jabber.org/protocol/muc#user">>, [], []).
 
 %% A XEP-0513 mention: Attrs as {Name, Value}, Modifiers the child names.
@@ -219,6 +240,13 @@ event() ->
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(false)]), Me)),
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, <<>>), Me)),
     ?assertMatch({call, _}, mod_apush:event(propose(?BOB), Me)),
+    %% a Matrix call invite is a call, its carbon too; another Matrix event
+    %% is what its body makes it (a call's answer has none)
+    ?assertMatch({call, _}, mod_apush:event(mx_invite([<<"audio">>]), Me)),
+    ?assertMatch({call, _}, mod_apush:event(carbon(<<"received">>, mx_invite([<<"audio">>])), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(mx_event(<<"m.call.answer">>, <<"{}">>), Me)),
+    ?assertMatch({message, _}, mod_apush:event(mx_event(<<"m.room.encrypted">>, <<"{}">>,
+							 <<"Encrypted message (Matrix)">>), Me)),
     ?assertMatch({skip, _}, mod_apush:event((msg(?BOB, <<"x">>))#message{type = error}, Me)),
     %% what the account sent: from another of its devices, a sent carbon
     ?assertMatch({skip, _}, mod_apush:event(msg(?LAPTOP, <<"note to self">>), Me)),
@@ -504,6 +532,7 @@ ejabberd_test_() ->
 			       {"calls, and which registrations take them", fun calls/0},
 			       {"a silent message: pushed, flagged silent", fun silent/0},
 			       {"an album, a poll, a live location: one push each", fun quiet_flow/0},
+			       {"a Matrix call invite rings as a call", fun matrix_calls/0},
 			       {"the grace period", fun grace/0},
 			       {"a scheduled release is no activity", fun scheduled_release/0},
 			       {"no grace period on nograce.example", fun no_grace/0},
@@ -812,6 +841,41 @@ calls() ->
     ?assertNot(maps:is_key(<<"apushCollapse">>, notified(Call))),
     %% a message: the alert and the shared registration, not PushKit
     ?assertEqual(2, length(pushes([Alert, PushKit, Shared], msg(?BOB, <<"hi">>)))).
+
+%% A Matrix m.call.invite forwarded by the gateway rings as a XEP-0353
+%% <propose/> does: a voip push, the call id from its content and the
+%% media from its offer's SDP; any other Matrix event is no call.
+matrix_calls() ->
+    {Pub, Priv} = keypair(),
+    Alert = enable(?PHONE, [key_field(Pub)]),
+    PushKit = enable(<<"ann@example.com/voip">>, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}]),
+    Shared = enable(<<"ann@example.com/android">>, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
+    Ring = pushes([Alert, PushKit, Shared], mx_invite([<<"audio">>, <<"video">>])),
+    ?assertEqual(2, length(Ring)),
+    [Call | _] = Ring,
+    ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<"mxcall-1">>,
+		   <<"chat">> := ?MXBOB, <<"media">> := [<<"audio">>, <<"video">>]}, summary(Call, Priv)),
+    ?assertMatch(#{<<"apushKind">> := [<<"voip">>]}, notified(Call)),
+    [Audio] = pushes([PushKit], mx_invite([<<"audio">>])),
+    ?assertMatch(#{<<"media">> := [<<"audio">>]}, summary(Audio, Priv)),
+    %% an invite the gateway could not have sent: no id, no media, still a call
+    [Odd | _] = pushes([PushKit], mx_event(<<"m.call.invite">>, <<"not json">>)),
+    ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<>>, <<"media">> := []}, summary(Odd, Priv)),
+    [List | _] = pushes([PushKit], mx_event(<<"m.call.invite">>, <<"[1]">>)),
+    ?assertMatch(#{<<"media">> := []}, summary(List, Priv)),
+    %% other m.call events wake no one, PushKit takes no message
+    ?assertEqual([], pushes([Alert, PushKit, Shared], mx_event(<<"m.call.hangup">>, <<"{}">>))),
+    ?assertEqual([], pushes([PushKit], mx_event(<<"m.room.encrypted">>, <<"{}">>, <<"Encrypted message (Matrix)">>))),
+    %% AUDIT-A A20: the element from anyone but the gateway, or in a room,
+    %% is no call: PushKit takes nothing, the alert sees a plain message
+    Invite = mx_invite([<<"audio">>]),
+    Forged = [Invite#message{from = j(F)} || F <- [?BOB, <<"bob%example.org@matrix.evil.example">>,
+						    <<"matrix.example.com.evil.example">>]],
+    [?assertEqual([], pushes([PushKit], F)) || F <- Forged],
+    [?assertMatch(#{<<"kind">> := <<"message">>}, summary(hd(pushes([Alert], F#message{body = [#text{data = <<"x">>}]})), Priv))
+     || F <- Forged],
+    InRoom = Invite#message{type = groupchat, from = j(<<"#r%example.org@matrix.example.com/bob:example.org">>)},
+    ?assertEqual([], pushes([PushKit], InRoom)).
 
 grace() ->
     {Pub, _} = keypair(),

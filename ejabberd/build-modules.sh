@@ -1,10 +1,13 @@
 #!/bin/sh
 # Compiles ejabberd/modules/* with the release's own erl and runs their
 # eunit suites under cover (at least 99 % of each module's lines, all of
-# them for mod_asip's pure translators; the runner is test_runner.erl,
-# beside this script). The Dockerfile's build
-# stage runs it; the modules are in /build/<name>, OTP's eunit in
-# /build/otp-lib. Writes /build/out (the image's beams).
+# them for mod_asip's pure translators, 90 % of the Matrix gateway fork's
+# own files; the runner is test_runner.erl, beside this script). The
+# Dockerfile's build stage runs it; the modules are in /build/<name>, OTP's
+# eunit in /build/otp-lib. Writes /build/out (the image's beams). The fork
+# of mod_matrix_gw keeps upstream's module names, so its beams replace the
+# release's own in the image; its version string carries MATRIX_GW_STAMP
+# (the fork's last commit, from the Makefile).
 set -eu
 root=/opt/ejabberd-26.09
 ebin=$(find "$root/lib" -mindepth 1 -maxdepth 1 -type d -name 'ejabberd-*' -print -quit)/ebin
@@ -27,12 +30,14 @@ compile() {
     shift 2
     files=$(printf '"%s",' "$@")
     run -eval "
-        Opts = [{i, \"$include\"}, {i, \"/build/lib\"}, report, debug_info, {outdir, \"$out\"} | [$extra]],
+        Opts = [{i, \"/build/mod_matrix_gw/include\"}, {i, \"$include\"}, {i, \"/build/lib\"},
+                {d, 'MATRIX_GW_VERSION', \"0.1+${MATRIX_GW_STAMP:-unknown}\"},
+                report, debug_info, {outdir, \"$out\"} | [$extra]],
         Ok = lists:all(fun(F) -> is_tuple(compile:file(F, Opts)) end, [${files%,}]),
         halt(case Ok of true -> 0; false -> 1 end)."
 }
 
-modules="/build/mod_apush/src/mod_apush.erl /build/mod_apush/src/mod_apush_muc.erl /build/mod_s3_upload/src/mod_s3_upload.erl /build/mod_component_iq/src/mod_component_iq.erl /build/mod_schedule/src/mod_schedule.erl /build/mod_schedule/src/mod_schedule_mnesia.erl /build/mod_schedule/src/mod_schedule_sql.erl /build/mod_client_access/src/mod_client_access.erl $(ls /build/mod_asip/src/*.erl | tr '\n' ' ')"
+modules="/build/mod_apush/src/mod_apush.erl /build/mod_apush/src/mod_apush_muc.erl /build/mod_s3_upload/src/mod_s3_upload.erl /build/mod_component_iq/src/mod_component_iq.erl /build/mod_schedule/src/mod_schedule.erl /build/mod_schedule/src/mod_schedule_mnesia.erl /build/mod_schedule/src/mod_schedule_sql.erl /build/mod_client_access/src/mod_client_access.erl $(ls /build/mod_asip/src/*.erl | tr '\n' ' ') $(ls /build/mod_matrix_gw/src/*.erl | tr '\n' ' ')"
 # shellcheck disable=SC2086
 compile /build/out "" $modules
 # again with TEST (the modules' internals exported), the suites and the
@@ -55,4 +60,4 @@ asip_covered=$(for f in /build/mod_asip/src/*.erl; do
 done)
 asip_covered=${asip_covered%,}
 run -pa /build/testbeam \
-    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, $asip_covered])."
+    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}])."

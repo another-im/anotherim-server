@@ -1,0 +1,36 @@
+From 3ca14310393286185f56b5b47005c07f659c0495 Mon Sep 17 00:00:00 2001
+From: "Paavel A." <pd@narayana.im>
+Date: Mon, 26 Oct 2026 00:56:25 +0200
+Subject: [PATCH 01/10] mod_matrix_gw: Accept the XMPP domain itself as
+ matrix_domain
+
+The option was validated with econf:host(), which refuses any name
+ejabberd already routes (route_conflict), so a configured vhost could
+never be written out as the Matrix server name: @HOST@, the default,
+was the only way to get it. econf:domain() takes any valid domain.
+
+Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+---
+ src/mod_matrix_gw.erl | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/mod_matrix_gw.erl b/src/mod_matrix_gw.erl
+index f24055645..d55386de1 100644
+--- a/src/mod_matrix_gw.erl
++++ b/src/mod_matrix_gw.erl
+@@ -973,7 +973,11 @@ depends(_Host, _Opts) ->
+ mod_opt_type(host) ->
+     econf:host();
+ mod_opt_type(matrix_domain) ->
+-    econf:host();
++    %% econf:domain(), not econf:host(): host() refuses a name ejabberd
++    %% already routes (route_conflict), so the XMPP domain itself, the
++    %% server name this gateway is meant to carry, could only be had as the
++    %% default @HOST@ and never written out.
++    econf:domain();
+ mod_opt_type(key_name) ->
+     econf:binary();
+ mod_opt_type(key) ->
+-- 
+2.56.0
+

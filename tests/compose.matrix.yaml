@@ -1,0 +1,85 @@
+# tests/matrix.sh's federation rig (make test-matrix): the server image with
+# the Matrix gateway fork as another.test, a Synapse as synapse.test, and a
+# client container with the rig's drivers (tests/matrix/client.Dockerfile:
+# matrix-nio for the Matrix side, xmpp.py for the XMPP side), all on one
+# network of their own and nothing published on the host. Both servers
+# federate on 8448 under a test CA the script makes (MATRIX_CA, its
+# directory): ejabberd trusts it as its system's CA store, Synapse through
+# federation_custom_ca_list, so each verifies the other's certificate.
+# The names are network aliases, so each server finds the other at
+# <name>:8448 with no .well-known and no SRV record.
+services:
+  ejabberd:
+    image: ${IMAGE:?}
+    env_file:
+      - ${STATE:?}/settings.env
+      - ${STATE:?}/secrets.env
+    volumes:
+      - database:/opt/ejabberd/database
+      - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro,z
+    networks:
+      default:
+        aliases: [another.test, conference.another.test, matrix.another.test]
+
+  synapse:
+    image: ${SYNAPSE_IMAGE:?}
+    environment:
+      # its own HTTP client (the Location of our files, the upload store's
+      # https) trusts the rig CA too, as federation does through
+      # federation_custom_ca_list
+      SSL_CERT_FILE: /conf/ca.crt
+    entrypoint: ["sh", "-c", "python -m synapse.app.homeserver -c /conf/homeserver.yaml --generate-keys && exec python -m synapse.app.homeserver -c /conf/homeserver.yaml"]
+    volumes:
+      - ${MATRIX_CA:?}:/conf:ro,z
+      - synapse:/data
+    networks:
+      default:
+        aliases: [synapse.test, badname.test]  # badname: a name its certificate lacks
+
+  client:
+    image: ${CLIENT_IMAGE:?}
+    # the media block's upload store (tests/matrix/store.py), which keeps
+    # the container up
+    command: ["python3", "/rig/store.py", "9000", "9443", "/store.crt", "/store.key"]
+    environment:
+      # the drivers' urllib trusts the rig CA (the store's https)
+      SSL_CERT_FILE: /ca.crt
+    networks:
+      default:
+        aliases: [slow.test, store.test]   # slow: a server that takes connections and never answers (matrix.sh)
+    volumes:
+      - ./matrix:/rig:ro,z
+      - ./xmpp-client.py:/rig-xmpp-client.py:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
+      - ${MATRIX_CA:?}/store.crt:/store.crt:ro,z
+      - ${MATRIX_CA:?}/store.key:/store.key:ro,z
+
+  # The device block's libtacky device (tests/matrix/device.tcl, device.sh): the
+  # libtacky build image with a libtacky checkout and its build tree mounted
+  # read-only at /src (TACKY_SRC: by default the worktree of libtacky's
+  # fix/matrix-interop-12, integ/1.2 with the fixes this rig found, which
+  # needs a mountpoint _build/ext of its own), the
+  # devices' stores on a volume of their own. Only with COMPOSE_PROFILES=device,
+  # which tests/matrix.sh sets when the device block runs.
+  device:
+    image: ${DEVICE_IMAGE:-localhost/libtacky-build:linux-l1}
+    profiles: [device]
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp
+      XMPP_DOMAIN: another.test
+    volumes:
+      - ${TACKY_SRC:-/data/another-im/wt-lt-mx6}:/src:ro
+      # the native extensions of a built integ/1.2 (the fixes are Tcl):
+      # TACKY_EXT, a _build/ext of the same native code
+      - ${TACKY_EXT:-/data/another-im/wt-lt-12/_build/ext}:/src/_build/ext:ro
+      - ./matrix:/rig:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
+      - scratch:/scratch
+
+volumes:
+  database:
+  synapse:
+  scratch:

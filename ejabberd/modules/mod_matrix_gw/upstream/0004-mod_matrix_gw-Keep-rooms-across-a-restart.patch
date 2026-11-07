@@ -1,0 +1,568 @@
+From 28d53e335b6a8bf1b4fffb973106a62325bade5a Mon Sep 17 00:00:00 2001
+From: "Paavel A." <pd@narayana.im>
+Date: Mon, 26 Oct 2026 00:59:04 +0200
+Subject: [PATCH 04/10] mod_matrix_gw: Keep rooms across a restart
+
+Every room lived only in its process and in ram_copies tables, so a
+restart of ejabberd forgot them all: the next PDU of a room was refused,
+the next message from XMPP to a Matrix user made a new direct room (a
+new invite on the other side), and a room's members had to join again
+from scratch.
+
+The new mod_matrix_gw_store keeps, in mnesia, each room's version, what
+it is to the gateway (a direct chat between a local and a remote user,
+or a multi-user room), every state event with its state map and the
+forward extremities (matrix_room_meta disc_copies, matrix_room_event
+disc_only_copies); a message event is dropped once it stops being an
+extremity. The room's meta and every state event are synced to disk as
+they are saved, so a crash loses at most the last messages. At start
+every kept room's process comes back: a direct chat continues in its
+room (the direct lookup is rebuilt), a room takes its next event, and a
+local member of a room gets ten minutes (or leave_timeout, if longer) to
+join again before the gateway leaves the room for her. A room the
+gateway leaves is forgotten.
+
+A shutdown is no leave: the sessions ejabberd closes when it stops
+(with the system-shutdown stream error, which ejabberdctl stop sends a
+second before the ejabberd_stopping hook runs) make nobody leave a
+Matrix room.
+
+Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+---
+ src/mod_matrix_gw.erl       |  43 +++++++-
+ src/mod_matrix_gw_room.erl  | 193 +++++++++++++++++++++++++++++++++---
+ src/mod_matrix_gw_store.erl | 144 +++++++++++++++++++++++++++
+ 3 files changed, 363 insertions(+), 17 deletions(-)
+ create mode 100644 src/mod_matrix_gw_store.erl
+
+diff --git a/src/mod_matrix_gw.erl b/src/mod_matrix_gw.erl
+index 0ac1094b1..5df28e0d4 100644
+--- a/src/mod_matrix_gw.erl
++++ b/src/mod_matrix_gw.erl
+@@ -46,6 +46,7 @@
+          prune_event/2, get_event_id/2, content_hash/1,
+          sign_event/3, sign_pruned_event/2, sign_json/2,
+          send_request/8, send_request/9, s2s_out_bounce_packet/2, user_receive_packet/1,
++         stopping/0, is_stopping/0, c2s_terminated/2,
+ 	 process_disco_info/1,
+ 	 process_disco_items/1,
+          route/1]).
+@@ -680,6 +681,18 @@ init([Host]) ->
+     process_flag(trap_exit, true),
+     mod_matrix_gw_s2s:create_db(),
+     mod_matrix_gw_room:create_db(),
++    %% rooms and direct chats kept across a restart, brought
++    %% back once the module is up
++    mod_matrix_gw_store:create_db(),
++    self() ! restore_rooms,
++    %% a server shutting down closes every session, which would
++    %% make every local user leave every Matrix room; it is no leave.
++    %% ejabberdctl stop closes the sessions a second before ejabberd_stopping
++    %% runs, so a session closed for system-shutdown says so too (before
++    %% ejabberd_c2s's own hook, at 100, sends its unavailable presence)
++    persistent_term:erase({?MODULE, stopping}),
++    ejabberd_hooks:add(ejabberd_stopping, ?MODULE, stopping, 50),
++    ejabberd_hooks:add(c2s_terminated, Host, ?MODULE, c2s_terminated, 50),
+     %mod_matrix_gw_c2s:create_db(),
+     Opts = gen_mod:get_module_opts(Host, ?MODULE),
+     MyHost = gen_mod:get_opt(host, Opts),
+@@ -702,12 +715,17 @@ handle_cast(Msg, State) ->
+     {noreply, State}.
+ 
+ -spec handle_info(term(), state()) -> {noreply, state()}.
++handle_info(restore_rooms, State) ->
++    mod_matrix_gw_room:restore_rooms(State#state.server_host),
++    {noreply, State};
+ handle_info(Info, State) ->
+     ?WARNING_MSG("Unexpected info: ~p", [Info]),
+     {noreply, State}.
+ 
+ -spec terminate(term(), state()) -> any().
+-terminate(_Reason, #state{host = Host}) ->
++terminate(_Reason, #state{host = Host, server_host = ServerHost}) ->
++    ejabberd_hooks:delete(ejabberd_stopping, ?MODULE, stopping, 50),
++    ejabberd_hooks:delete(c2s_terminated, ServerHost, ?MODULE, c2s_terminated, 50),
+     unregister_routes([Host]),
+     gen_iq_handler:remove_iq_handler(ejabberd_local, Host, ?NS_DISCO_INFO),
+     gen_iq_handler:remove_iq_handler(ejabberd_local, Host, ?NS_DISCO_ITEMS).
+@@ -1112,6 +1130,29 @@ user_receive_packet({Pkt, C2SState} = Acc) ->
+             end
+     end.
+ 
++%% ejabberd is shutting down (the ejabberd_stopping hook, run
++%% before the sessions are closed).
++-spec stopping() -> ok.
++stopping() ->
++    persistent_term:put({?MODULE, stopping}, true),
++    ok.
++
++%% A c2s session closed with the system-shutdown stream error is
++%% the server shutting down (ejabberd_sm closes every session so, for
++%% `ejabberdctl stop` before ejabberd_stopping and for the server's own stop
++%% after it); the flag holds until the module starts again.
++-spec c2s_terminated(ejabberd_c2s:state(), term()) -> ejabberd_c2s:state().
++c2s_terminated(#{stop_reason := {stream, {out, #stream_error{reason = 'system-shutdown'}}}} = State,
++               _Reason) ->
++    stopping(),
++    State;
++c2s_terminated(State, _Reason) ->
++    State.
++
++-spec is_stopping() -> boolean().
++is_stopping() ->
++    persistent_term:get({?MODULE, stopping}, false).
++
+ -spec route(stanza()) -> ok.
+ route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
+     ejabberd_router:process_iq(IQ);
+diff --git a/src/mod_matrix_gw_room.erl b/src/mod_matrix_gw_room.erl
+index ca467c7e7..11268d9e2 100644
+--- a/src/mod_matrix_gw_room.erl
++++ b/src/mod_matrix_gw_room.erl
+@@ -39,7 +39,7 @@
+          escape/1, unescape/1,
+          route/1]).
+ -export([process_edus/3, get_state/4, make_leave/3,
+-         get_known_room_version/1]).
++         get_known_room_version/1, restore_rooms/1]).
+ 
+ %% gen_statem callbacks
+ -export([init/1, terminate/3, code_change/4, callback_mode/0]).
+@@ -104,12 +104,14 @@
+          %% XMPP message ids of the events sent from XMPP
+          %% #{XmppID => {Counter, EventID}}, the reactions kept
+          %% (mod_matrix_gw_xmpp:add_reaction/4), the room's last messages
+-         %% as MUC history [{TS, EventID, Sender, Body}], newest first
++         %% as MUC history [{TS, EventID, Sender, Body}], newest first, and
++         %% what mod_matrix_gw_store last saved of the room
+          xmpp_ids = #{},
+          counter = 0,
+          reactions = #{},
+          backlog = [],
+-         typing = #{}}).
++         typing = #{},
++         stored_meta}).
+ 
+ -define(ROOM_CREATE, <<"m.room.create">>).
+ -define(ROOM_MEMBER, <<"m.room.member">>).
+@@ -129,11 +131,14 @@
+ -define(MATRIX_ROOM_ALIAS_CACHE, matrix_room_alias_cache).
+ -define(MATRIX_ROOM_ALIAS_CACHE_ERROR_TIMEOUT, 60000).
+ 
+-%% how many XMPP ids and messages a room remembers, and the history a
+-%% joining resource gets when it asks for none
++%% how many XMPP ids and messages a room remembers, the history a
++%% joining resource gets when it asks for none, and how long a local member
++%% of a room brought back after a restart has to come back before the
++%% gateway leaves the room for her (at least the leave_timeout option)
+ -define(MAX_XMPP_IDS, 1000).
+ -define(MAX_BACKLOG, 50).
+ -define(DEFAULT_HISTORY, 20).
++-define(RESTORE_GRACE, 600).
+ -define(ROOM_REDACTION, <<"m.room.redaction">>).
+ -define(REACTION, <<"m.reaction">>).
+ 
+@@ -565,6 +570,16 @@ process_edus(Host, Origin, EDUs) ->
+                 end)
+       end, EDUs).
+ 
++%% Brings back the rooms mod_matrix_gw_store keeps, at start.
++restore_rooms(Host) ->
++    lists:foreach(
++      fun(RoomID) ->
++              case get_room_pid(Host, RoomID) of
++                  {ok, _} -> ok;
++                  Err -> ?WARNING_MSG("Matrix room ~s not restored: ~p", [RoomID, Err])
++              end
++      end, mod_matrix_gw_store:rooms()).
++
+ %%%===================================================================
+ %%% gen_statem callbacks
+ %%%===================================================================
+@@ -585,11 +600,12 @@ init([Host, RoomID]) ->
+     mnesia:dirty_write(
+       #matrix_room{room_id = RoomID,
+                    pid = self()}),
++    %% a room kept across a restart comes back as it was
+     {ok, state_name,
+-     #data{host = Host,
+-           room_id = RoomID,
+-           room_jid = RoomJID,
+-           room_version = binary_to_room_version(<<"9">>)}}.
++     restore(#data{host = Host,
++                   room_id = RoomID,
++                   room_jid = RoomJID,
++                   room_version = binary_to_room_version(<<"9">>)})}.
+ 
+ %%--------------------------------------------------------------------
+ %% @private
+@@ -1002,7 +1018,12 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
+ handle_event(cast, {leave, UserJID}, _State, Data) ->
+     Host = Data#data.host,
+     {LUser, LServer, LResource} = jid:tolower(UserJID),
++    %% the server shutting down closes the sessions; the rooms
++    %% keep their members, who have RESTORE_GRACE to come back after it
++    Stopping = mod_matrix_gw:is_stopping(),
+     case Data#data.kind of
++        _ when Stopping ->
++            {keep_state_and_data, []};
+         #multi{users = #{{LUser, LServer} := {online, #{LResource := #multi_user{room_jid = LeftRoomJID}} = Resources}} = Users} ->
+             %% the leaving occupant's own unavailable presence
+             %% (XEP-0045 §7.14), which 26.09 never sent
+@@ -1106,6 +1127,7 @@ handle_event(internal, update_client, _State,
+                          <<"type">> => ?ROOM_MEMBER},
+                 {keep_state, Data2, [{next_event, cast, {add_event, JSON}}]};
+             stop ->
++                forget(Data),
+                 {stop, normal}
+         end
+     catch
+@@ -1120,6 +1142,7 @@ handle_event(internal, update_client, _State,
+             {ok, Data2} ->
+                 {keep_state, Data2, []};
+             stop ->
++                forget(Data),
+                 {stop, normal}
+         end
+     catch
+@@ -1167,7 +1190,11 @@ handle_event(info, {resend_txn, Server}, _State, Data) ->
+     end;
+ handle_event(info, {timeout, TimerRef, {leave, LUser, LServer}}, State, Data) ->
+     Host = Data#data.host,
++    %% no leave of a server shutting down (the leave cast's rule)
++    Stopping = mod_matrix_gw:is_stopping(),
+     case Data#data.kind of
++        _ when Stopping ->
++            {next_state, State, Data, []};
+         #multi{users = #{{LUser, LServer} := {offline, TimerRef}} = Users} ->
+             Users2 = maps:remove({LUser, LServer}, Users),
+             Kind = (Data#data.kind)#multi{users = Users2},
+@@ -2109,13 +2136,15 @@ store_event(Event, Data) ->
+     Events = Data#data.events,
+     case maps:find(Event#event.id, Events) of
+         {ok, #event{state_map = undefined}} when Event#event.state_map /= undefined ->
+-            Data#data{events = Events#{Event#event.id => Event}};
++            %% kept across a restart (mod_matrix_gw_store)
++            persist(Event, Data#data.latest_events,
++                    Data#data{events = Events#{Event#event.id => Event}});
+         {ok, _} ->
+             Data;
+         error ->
+             ?DEBUG("store ~p~n", [Event#event.id]),
+             %% the room's bookkeeping of XMPP ids, reactions and
+-            %% history first, then the notifications
++            %% history first, then the notifications, then the store
+             Data2 = notify_event(Event, track_event(Event, Data)),
+             {LatestEvents, NonLatestEvents} =
+                 case Event of
+@@ -2145,10 +2174,11 @@ store_event(Event, Data) ->
+                   {erlang:monotonic_time(micro_seconds),
+                    erlang:unique_integer([monotonic])},
+                   [], Data2#data.event_queue),
+-            Data2#data{events = Events#{Event#event.id => Event},
+-                       latest_events = LatestEvents,
+-                       nonlatest_events = NonLatestEvents,
+-                       event_queue = EventQueue}
++            persist(Event, Data2#data.latest_events,
++                    Data2#data{events = Events#{Event#event.id => Event},
++                               latest_events = LatestEvents,
++                               nonlatest_events = NonLatestEvents,
++                               event_queue = EventQueue})
+     end.
+ 
+ simple_toposort(Events) ->
+@@ -4050,9 +4080,140 @@ unescape(<<"\\5c", S/binary>>, Res) -> unescape(S, <<Res/binary, $\\>>);
+ unescape(<<C, S/binary>>, Res) -> unescape(S, <<Res/binary, C>>).
+ 
+ %%%===================================================================
+-%%% Federation and the XMPP side
++%%% Federation, persistence and the XMPP side
+ %%%===================================================================
+ 
++%%--------------------------------------------------------------------
++%% Kept across a restart (mod_matrix_gw_store)
++%%--------------------------------------------------------------------
++
++%% A room as mod_matrix_gw_store kept it, if it did: its version, kind,
++%% state events and forward extremities. A local member of a multi-user
++%% room gets RESTORE_GRACE seconds to join again before the gateway leaves
++%% the room for her, as if she had left it then.
++restore(Data) ->
++    case catch mod_matrix_gw_store:load(Data#data.room_id) of
++        {ok, #{version := Version, kind := Kind, latest := Latest, events := Stored}} ->
++            case binary_to_room_version(Version) of
++                #room_version{} = RoomVersion ->
++                    Events =
++                        lists:foldl(
++                          fun({EventID, JSON, StateMap}, Acc) ->
++                                  try json_to_event(JSON, RoomVersion) of
++                                      #event{id = EventID} = E ->
++                                          Acc#{EventID => E#event{state_map = StateMap}};
++                                      _ ->
++                                          Acc
++                                  catch _:_ ->
++                                          Acc
++                                  end
++                          end, #{}, Stored),
++                    LatestSet = sets:from_list([E || E <- Latest, maps:is_key(E, Events)],
++                                               [{version, 2}]),
++                    NonLatest =
++                        maps:fold(
++                          fun(_, E, Acc) ->
++                                  lists:foldl(fun sets:add_element/2, Acc,
++                                              E#event.prev_events ++ E#event.auth_events)
++                          end, sets:new([{version, 2}]), Events),
++                    Data2 = Data#data{room_version = RoomVersion,
++                                      events = Events,
++                                      latest_events = LatestSet,
++                                      nonlatest_events = NonLatest,
++                                      stored_meta = {Version, Kind}},
++                    ?INFO_MSG("Matrix room ~s restored with ~B events",
++                              [Data#data.room_id, maps:size(Events)]),
++                    Data2#data{kind = restore_kind(Kind, Data2)};
++                false ->
++                    Data
++            end;
++        _ ->
++            Data
++    end.
++
++restore_kind({direct, {LUser, LServer}, RemoteUserID, ClientState}, Data) ->
++    mnesia:dirty_write(
++      #matrix_direct{local_remote = {{LUser, LServer}, RemoteUserID},
++                     room_id = Data#data.room_id}),
++    #direct{local_user = jid:make(LUser, LServer),
++            remote_user = RemoteUserID,
++            client_state = ClientState};
++restore_kind(multi, Data) ->
++    Host = Data#data.host,
++    Grace = max(mod_matrix_gw_opt:leave_timeout(Host), ?RESTORE_GRACE) * 1000,
++    Users =
++        lists:foldl(
++          fun(UserID, Acc) ->
++                  case user_id_to_jid(UserID, Data) of
++                      #jid{lserver = Host, luser = LUser} ->
++                          Timer = erlang:start_timer(Grace, self(), {leave, LUser, Host}),
++                          Acc#{{LUser, Host} => {offline, Timer}};
++                      _ ->
++                          Acc
++                  end
++          end, #{}, get_joined_users(Data)),
++    #multi{users = Users}.
++
++stored_kind(#direct{local_user = #jid{} = JID, remote_user = Remote,
++                    client_state = ClientState}) when is_binary(Remote) ->
++    {direct, {JID#jid.luser, JID#jid.lserver}, Remote, ClientState};
++stored_kind(#multi{}) ->
++    multi;
++stored_kind(_) ->
++    undefined.
++
++%% Saves what a restart needs after Event was stored: the room's version
++%% and kind, every state event, the forward extremities; a message event
++%% that stopped being an extremity is forgotten.
++persist(Event, OldLatest, Data) ->
++    case stored_kind(Data#data.kind) of
++        undefined ->
++            Data;
++        Kind ->
++            try
++                do_persist(Event, OldLatest, Kind, Data)
++            catch
++                Class:Reason:ST ->
++                    ?WARNING_MSG("Matrix room ~s not saved: ~p",
++                                 [Data#data.room_id, {Class, Reason, ST}]),
++                    Data
++            end
++    end.
++
++do_persist(Event, OldLatest, Kind, Data) ->
++    RoomID = Data#data.room_id,
++    Version = (Data#data.room_version)#room_version.id,
++    Latest = Data#data.latest_events,
++    LatestList = sets:to_list(Latest),
++    Keep = fun(#event{id = ID, state_key = SK}) ->
++                   SK /= undefined orelse sets:is_element(ID, Latest)
++           end,
++    Stored = fun(#event{id = ID, json = JSON, state_map = SM}) -> {ID, JSON, SM} end,
++    case Data#data.stored_meta of
++        {Version, Kind} ->
++            Gone = [E || E <- sets:to_list(sets:subtract(OldLatest, Latest)),
++                         E /= Event#event.id,
++                         case maps:find(E, Data#data.events) of
++                             {ok, #event{state_key = undefined}} -> true;
++                             _ -> false
++                         end],
++            mod_matrix_gw_store:save_events(
++              RoomID, [Stored(E) || E <- [Event], Keep(E)], LatestList),
++            mod_matrix_gw_store:delete_events(RoomID, Gone),
++            Data;
++        _ ->
++            %% the room's first save, or its kind changed: all of it
++            mod_matrix_gw_store:save_meta(RoomID, Version, Kind, LatestList),
++            mod_matrix_gw_store:save_events(
++              RoomID, [Stored(E) || E <- maps:values(Data#data.events), Keep(E)], LatestList),
++            Data#data{stored_meta = {Version, Kind}}
++    end.
++
++%% The room is left: nothing of it is kept.
++forget(Data) ->
++    catch mod_matrix_gw_store:delete(Data#data.room_id),
++    ok.
++
+ %%--------------------------------------------------------------------
+ %% XMPP ids, reactions and history
+ %%--------------------------------------------------------------------
+diff --git a/src/mod_matrix_gw_store.erl b/src/mod_matrix_gw_store.erl
+new file mode 100644
+index 000000000..0063b6b37
+--- /dev/null
++++ b/src/mod_matrix_gw_store.erl
+@@ -0,0 +1,144 @@
++%%%-------------------------------------------------------------------
++%%% File    : mod_matrix_gw_store.erl
++%%% Author  : Paavel A. <pd@narayana.im>
++%%% Purpose : What a Matrix room of the gateway keeps across a restart
++%%% Created : 25 Oct 2026 by Paavel A. <pd@narayana.im>
++%%%
++%%% The gateway of 26.09 keeps everything in its room processes and in
++%%% ram_copies tables, so a restart forgets every room and every direct
++%%% chat: the next PDU of a room is refused ("Room doesn't exist") and the
++%%% next message from XMPP to a Matrix user makes a new direct room. Here,
++%%% in mnesia disc_copies, each room's
++%%%
++%%%   matrix_room_meta   the room version, what the room is to the gateway
++%%%                      (a direct chat between a local and a remote user,
++%%%                      or a multi-user room) and its forward extremities
++%%%   matrix_room_event  the events a room process needs to go on from
++%%%                      there: every state event it has stored (which
++%%%                      holds every auth chain) and the forward
++%%%                      extremities with their state maps
++%%%
++%%% Message events are not kept once they stop being extremities: history
++%%% after a restart is the XMPP archive's (direct chats) or a backfill
++%%% (rooms). The room module decides what to save; this one only stores,
++%%% loads and forgets.
++%%%
++%%%
++%%% ejabberd, Copyright (C) 2002-2026   ProcessOne
++%%%
++%%% This program is free software; you can redistribute it and/or
++%%% modify it under the terms of the GNU General Public License as
++%%% published by the Free Software Foundation; either version 2 of the
++%%% License, or (at your option) any later version.
++%%%
++%%% This program is distributed in the hope that it will be useful,
++%%% but WITHOUT ANY WARRANTY; without even the implied warranty of
++%%% MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++%%% General Public License for more details.
++%%%
++%%% You should have received a copy of the GNU General Public License along
++%%% with this program; if not, write to the Free Software Foundation, Inc.,
++%%% 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++%%%
++%%%-------------------------------------------------------------------
++-module(mod_matrix_gw_store).
++
++-export([create_db/0, save_meta/4, save_events/3, delete_events/2,
++         load/1, rooms/0, delete/1]).
++
++-record(matrix_room_meta,
++        {room_id :: binary(),
++         version :: binary(),
++         kind :: kind(),
++         latest = [] :: [binary()]}).
++
++-record(matrix_room_event,
++        {key :: {binary(), binary()},
++         json :: map(),
++         state_map :: map() | undefined}).
++
++-type kind() :: {direct, {binary(), binary()}, binary(), atom()} | multi.
++-export_type([kind/0]).
++
++create_db() ->
++    ejabberd_mnesia:create(
++      ?MODULE, matrix_room_meta,
++      [{disc_copies, [node()]},
++       {type, set},
++       {attributes, record_info(fields, matrix_room_meta)}]),
++    ejabberd_mnesia:create(
++      ?MODULE, matrix_room_event,
++      [{disc_only_copies, [node()]},
++       {type, set},
++       {attributes, record_info(fields, matrix_room_event)}]),
++    ok.
++
++%% The room's version, kind and forward extremities. This and every state
++%% event (a join, a leave) is synced to disk at once (a room is saved so
++%% once, or when its kind changes; state events are few): mnesia flushes its
++%% log only every few seconds and dets its buffers when it pleases, so a
++%% room joined just before a crash would come back without the join, or not
++%% at all. A message is not synced: losing the last of them only makes the
++%% next event's prev_events older.
++-spec save_meta(binary(), binary(), kind(), [binary()]) -> ok.
++save_meta(RoomID, Version, Kind, Latest) ->
++    mnesia:dirty_write(#matrix_room_meta{room_id = RoomID, version = Version,
++                                         kind = Kind, latest = lists:sort(Latest)}),
++    sync().
++
++%% Events as {EventID, JSON, StateMap | undefined}.
++-spec save_events(binary(), [{binary(), map(), map() | undefined}], [binary()]) -> ok.
++save_events(RoomID, Events, Latest) ->
++    lists:foreach(
++      fun({EventID, JSON, StateMap}) ->
++              mnesia:dirty_write(#matrix_room_event{key = {RoomID, EventID}, json = JSON,
++                                                    state_map = StateMap})
++      end, Events),
++    case mnesia:dirty_read(matrix_room_meta, RoomID) of
++        [Meta] -> mnesia:dirty_write(Meta#matrix_room_meta{latest = lists:sort(Latest)});
++        [] -> ok
++    end,
++    case lists:any(fun({_, JSON, _}) -> is_map_key(<<"state_key">>, JSON) end, Events) of
++        true -> sync();
++        false -> ok
++    end.
++
++-spec delete_events(binary(), [binary()]) -> ok.
++delete_events(RoomID, EventIDs) ->
++    lists:foreach(fun(EventID) -> mnesia:dirty_delete(matrix_room_event, {RoomID, EventID}) end,
++                  EventIDs).
++
++%% Everything kept of a room, or error.
++-spec load(binary()) -> {ok, #{version := binary(), kind := kind(), latest := [binary()],
++                               events := [{binary(), map(), map() | undefined}]}} | error.
++load(RoomID) ->
++    case mnesia:dirty_read(matrix_room_meta, RoomID) of
++        [#matrix_room_meta{version = Version, kind = Kind, latest = Latest}] ->
++            Events = mnesia:dirty_select(
++                       matrix_room_event,
++                       [{#matrix_room_event{key = {RoomID, '$1'}, json = '$2', state_map = '$3'},
++                         [], [{{'$1', '$2', '$3'}}]}]),
++            {ok, #{version => Version, kind => Kind, latest => Latest, events => Events}};
++        [] ->
++            error
++    end.
++
++-spec rooms() -> [binary()].
++rooms() ->
++    mnesia:dirty_all_keys(matrix_room_meta).
++
++%% Forgets the room: the gateway's users have left it.
++-spec delete(binary()) -> ok.
++delete(RoomID) ->
++    mnesia:dirty_delete(matrix_room_meta, RoomID),
++    Keys = mnesia:dirty_select(
++             matrix_room_event,
++             [{#matrix_room_event{key = '$1', _ = '_'},
++               [{'=:=', {element, 1, '$1'}, {const, RoomID}}], ['$1']}]),
++    lists:foreach(fun(K) -> mnesia:dirty_delete(matrix_room_event, K) end, Keys),
++    sync().
++
++sync() ->
++    _ = mnesia:sync_log(),
++    _ = catch dets:sync(matrix_room_event),
++    ok.
+-- 
+2.56.0
+

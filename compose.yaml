@@ -18,6 +18,7 @@ services:
       - "5223:5223"                   # clients, direct TLS
       - "5269:5269"                   # other servers
       - "5443:5443"                   # the WebSocket, host-meta
+      - "8448:8448"                   # Matrix federation
       - "3478:3478/udp"               # STUN and TURN
       - "3478:3478/tcp"
       - "49160-49199:49160-49199/udp" # the TURN relay

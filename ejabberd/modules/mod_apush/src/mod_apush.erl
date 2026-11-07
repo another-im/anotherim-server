@@ -243,6 +243,7 @@
 -define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
 -define(NS_PUSH_HINT, <<"urn:tacky:push-hint:0">>).
 -define(NS_REPLY, <<"urn:xmpp:reply:0">>).
+-define(NS_MATRIX_E2E, <<"urn:tacky:matrix-e2e:0">>).
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
@@ -1134,7 +1135,8 @@ verdict(Account, LServer, Reg, Pkt) ->
     end.
 
 %% What a stanza wakes the device for: an incoming call (a XEP-0353
-%% <propose/>), an incoming message with a body or an OMEMO payload, or
+%% <propose/>, or a Matrix m.call.invite the Matrix gateway forwards as its
+%% urn:tacky:matrix-e2e:0 <event/>), an incoming message with a body or an OMEMO payload, or
 %% nothing (receipts, markers, chat states, key transports, errors, what
 %% the account sent itself). `none`, no stanza, is the keepalive's wake.
 event(none, _Account) ->
@@ -1143,9 +1145,15 @@ event(#message{} = Pkt, Account) ->
     case unwrap(Pkt) of
 	#message{type = error} = Msg ->
 	    {skip, Msg};
-	#message{from = #jid{} = From, sub_els = Els} = Msg ->
+	#message{from = #jid{} = From, to = To, sub_els = Els} = Msg ->
 	    IsOwn = key(From) == Account,
-	    IsCall = lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, Els),
+	    %% a Matrix invite rings only in a direct chat, from the gateway
+	    %% (AUDIT-A A20: any JID could send the element)
+	    IsMatrixCall = Msg#message.type /= groupchat andalso
+		is_matrix_gateway(From, To) andalso
+		lists:any(fun is_matrix_invite/1, Els),
+	    IsCall = IsMatrixCall orelse
+		lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, Els),
 	    if IsOwn -> {skip, Msg};
 	       IsCall -> {call, Msg};
 	       true ->
@@ -1618,13 +1626,66 @@ is_silent(#message{sub_els = Els}) ->
 	      end, Els).
 
 call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
-    [Propose | _] = [El || El <- Els, is_el(El, <<"propose">>, ?NS_JMI)],
-    Media = lists:usort([M || #xmlel{name = <<"description">>} = D <- Propose#xmlel.children,
-			      xmlns(D) == ?NS_RTP,
-			      M <- [fxml:get_tag_attr_s(<<"media">>, D)], M /= <<>>]),
+    {Id, Media} = case [El || El <- Els, is_el(El, <<"propose">>, ?NS_JMI)] of
+		      [Propose | _] ->
+			  {fxml:get_tag_attr_s(<<"id">>, Propose),
+			   [M || #xmlel{name = <<"description">>} = D <- Propose#xmlel.children,
+				 xmlns(D) == ?NS_RTP,
+				 M <- [fxml:get_tag_attr_s(<<"media">>, D)], M /= <<>>]};
+		      [] ->
+			  [Invite | _] = [El || El <- Els, is_matrix_invite(El)],
+			  matrix_call(Invite)
+		  end,
     with(name, contact_name(Account, LServer, From, Msg),
 	 #{v => 2, kind => call, account => Account, chat => key(From),
-	   id => fxml:get_tag_attr_s(<<"id">>, Propose), media => Media}).
+	   id => Id, media => lists:usort(Media)}).
+
+%% A Matrix m.call.invite, as the Matrix gateway forwards it: <event
+%% xmlns='urn:tacky:matrix-e2e:0' type='m.call.invite'> with the event's
+%% content as JSON in its character data.
+is_matrix_invite(El) ->
+    is_el(El, <<"event">>, ?NS_MATRIX_E2E) andalso
+	fxml:get_tag_attr_s(<<"type">>, El) == <<"m.call.invite">>.
+
+%% Whether From is the Matrix gateway of To's server: mod_matrix_gw's host
+%% when it runs there, else its default, matrix.<server> (no gateway, no
+%% stanza from that name: the domain is ours).
+is_matrix_gateway(#jid{lserver = From}, #jid{lserver = Server}) ->
+    Loaded = try gen_mod:is_loaded(Server, mod_matrix_gw)
+	     catch _:_ -> false
+	     end,
+    Gateway = case Loaded of
+		  true ->
+		      try gen_mod:get_module_opt(Server, mod_matrix_gw, host)
+		      catch _:_ -> undefined
+		      end;
+		  false ->
+		      <<"matrix.", Server/binary>>
+	      end,
+    From == Gateway;
+is_matrix_gateway(_, _) ->
+    false.
+
+%% The invite's call id (the call's id on the device too) and its media:
+%% the offer SDP's m= lines, audio and video, which are what a Jingle
+%% <propose/>'s descriptions say.
+matrix_call(Invite) ->
+    Content = try misc:json_decode(fxml:get_tag_cdata(Invite)) of
+		  #{} = C -> C;
+		  _ -> #{}
+	      catch _:_ -> #{}
+	      end,
+    Id = case Content of
+	     #{<<"call_id">> := I} when is_binary(I) -> I;
+	     _ -> <<>>
+	 end,
+    Sdp = case Content of
+	      #{<<"offer">> := #{<<"sdp">> := S}} when is_binary(S) -> S;
+	      _ -> <<>>
+	  end,
+    {Id, [M || <<"m=", Rest/binary>> <- binary:split(Sdp, [<<"\r\n">>, <<"\n">>], [global]),
+	       [M | _] <- [binary:split(Rest, <<" ">>)],
+	       M == <<"audio">> orelse M == <<"video">>]}.
 
 with(_Key, Value, Map) when Value == <<>>; Value == undefined ->
     Map;
