@@ -1161,7 +1161,12 @@ def cam(host, port, jid, password, other, other_password):
     desk.write("<presence/>")
     laptop, _ = login("laptop", want_token=True)
     laptop.write("<presence/>")
-    push = ask(laptop, "<enable xmlns='urn:xmpp:push:0' jid='push.%s' node='laptop-node'/>" % jid.split("@")[1],
+    # An apush registration (apushCalls): mod_apush refuses any other enable
+    # at this server's own push service.
+    push = ask(laptop, "<enable xmlns='urn:xmpp:push:0' jid='push.%s' node='laptop-node'>"
+               "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
+               "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+               "<field var='apushCalls'><value>also</value></field></x></enable>" % jid.split("@")[1],
                "push", "set")
     if outcome(push) != "result":
         raise RuntimeError("push enable: %s" % outcome(push))
