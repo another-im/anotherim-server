@@ -979,6 +979,26 @@ def schedule(host, port, jid, password, *steps):
     c.s.close()
 
 
+def bounces(host, port, jid, password, to, count, seconds):
+    """Send COUNT chat messages to TO, then report each error that comes back."""
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    for i in range(int(count)):
+        c.s.write("<message to=%s type='chat' id='b%d'><body>offline %d</body></message>"
+                  % (quoteattr(to), i, i))
+    c.drain(seconds)
+    n = 0
+    for el in c.events:
+        if el.tag == q(NS_CLIENT, "message") and el.get("type") == "error":
+            err = el.find(q(NS_CLIENT, "error"))
+            cond = next((x.tag.split("}")[1] for x in err if x.tag.endswith("}text") is False), "?") \
+                if err is not None else "?"
+            print("bounce %s %s" % (el.get("id"), cond), flush=True)
+            n += 1
+    print("bounces: %d" % n, flush=True)
+    c.s.close()
+
+
 def recv(host, port, jid, password, seconds):
     c = Session(host, port, jid, password)
     c.s.write("<presence/>")
@@ -1254,6 +1274,8 @@ if __name__ == "__main__":
         schedule(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:
         cam(args[0], int(args[1]), *args[2:])
+    elif cmd == "bounces" and len(args) == 7:
+        bounces(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
     elif cmd == "phone" and len(args) >= 8 and args[6] in ("sm", "csi", "nosm", "noenable", "healthy"):

@@ -38,7 +38,7 @@
 # credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -129,6 +129,11 @@ test-push-dead: image
 # Scheduled messages end to end: mod_schedule with real clients, a restart in between.
 test-schedule: image
 	ENGINE=$(ENGINE) tests/schedule.sh $(IMAGE)
+
+# Offline delivery past max_user_offline_messages: an archived message is
+# never bounced as "offline message queue is full" (anotherim-server#3). ~30 s.
+test-offline: image
+	ENGINE=$(ENGINE) tests/offline.sh $(IMAGE)
 
 # Server pings: a client that stops answering is offline (or, with stream
 # management, held for resumption and then offline) within minutes. ~4 min.
