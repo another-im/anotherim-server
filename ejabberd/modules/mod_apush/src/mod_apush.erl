@@ -63,6 +63,8 @@
 %%%                           mod_push deletes the registration; and a
 %%%                           non-apush registration's push to such a
 %%%                           service is dropped too (the sweep gets it)
+%%%   disco_local_features    the server's disco#info names
+%%%                           urn:tacky:push:sealed-signals:0 (below)
 %%%
 %%% A burst in one chat is one push and, at most, one more: per
 %%% registration and chat, the first message push goes out at once and
@@ -170,13 +172,27 @@
 %%% the room's last message not hx26's); libtacky alerts for none of them
 %%% either. All by elements in the clear: what
 %%% only an OMEMO payload carries is pushed as any message, unless the
-%%% sender says so: a message with urn:tacky:push-hint:0's <no-push/> as a
+%%% sender says so (or, under OMEMO 2, it has no body beside it: below): a message with urn:tacky:push-hint:0's <no-push/> as a
 %%% direct child (any kind; libtacky's docs/protocol/push-hint-0.md) is
 %%% no push either, the same shapes' hint beside an OMEMO envelope. A
 %%% caption or a hinted message still is one when it mentions us or is a
 %%% XEP-0461 reply to us (to the account; in a room to our nick there,
 %%% known for mentions-only rooms only); a pending queue's hinted message
 %%% is picked only when no other message is there.
+%%%
+%%% Sealed signals (interop#9 S15; the user's ruling of 2026-11-09). An
+%%% OMEMO 2 envelope (urn:xmpp:omemo:2) with no <body/> beside it is no
+%%% message: no push, no count, no read or write of the chat when the user
+%%% sends one. A client's OMEMO 2 message carries XEP-0384's fallback body
+%%% (libtacky's; Kaidan's, with XEP-0428's <fallback/> for it), while a
+%%% receipt, a marker, a reaction or a chat state sealed in the envelope
+%%% (Kaidan seals its receipts and chat states) has none. The server's
+%%% disco#info names urn:tacky:push:sealed-signals:0 for it, and libtacky
+%%% seals its receipts, markers and reactions in an OMEMO 2 chat only when
+%%% both servers of the chat name it. Our own sealed <displayed/> is not
+%%% seen; the XEP-0490 read position the same read publishes starts the
+%%% chat's count over. OMEMO 0.3 (eu.siacs.conversations.axolotl) seals a
+%%% body's text alone, and a payload there is a message with a body or not.
 %%%
 %%% What apushd gets in the notification's form:
 %%%
@@ -209,7 +225,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2]).
--export([sweep/1]).
+-export([sweep/1, disco_features/5]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -223,7 +239,9 @@
 
 -define(NS_JMI, <<"urn:xmpp:jingle-message:0">>).
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
--define(NS_OMEMO, [<<"eu.siacs.conversations.axolotl">>, <<"urn:xmpp:omemo:2">>]).
+-define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
+-define(NS_OMEMO2, <<"urn:xmpp:omemo:2">>).
+-define(NS_SEALED_SIGNALS, <<"urn:tacky:push:sealed-signals:0">>).
 -define(NS_MARKERS, <<"urn:xmpp:chat-markers:0">>).
 -define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
@@ -296,6 +314,7 @@ start(Host, Opts) ->
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
 	  {hook, c2s_session_pending, c2s_session_pending_done, 60}, % after it
 	  {hook, push_send_notification, push_send_notification, 50},
+	  {hook, disco_local_features, disco_features, 50},
 	  {hook, remove_user, remove_user, 50}]}.
 
 stop(Host) ->
@@ -561,6 +580,21 @@ update_siblings(US, Drop, New) ->
 
 remove_user(LUser, LServer) ->
     mnesia:dirty_delete(apush_sibling, {LUser, LServer}).
+
+%% The server's disco#info names urn:tacky:push:sealed-signals:0: a signal
+%% sealed in an OMEMO 2 envelope (no body beside it) is no push and no
+%% count here (has_content/1), so libtacky may seal its receipts, markers
+%% and reactions when both servers of a chat name it.
+disco_features({error, _} = Acc, _From, _To, _Node, _Lang) ->
+    Acc;
+disco_features(Acc, _From, _To, <<>>, _Lang) ->
+    Features = case Acc of
+		   {result, Fs} -> Fs;
+		   empty -> []
+	       end,
+    {result, [?NS_SEALED_SIGNALS | Features]};
+disco_features(Acc, _From, _To, _Node, _Lang) ->
+    Acc.
 
 check_key(undefined) ->
     ok;
@@ -1136,7 +1170,8 @@ verdict(Account, LServer, Reg, Pkt) ->
 
 %% What a stanza wakes the device for: an incoming call (a XEP-0353
 %% <propose/>, or a Matrix m.call.invite the Matrix gateway forwards as its
-%% urn:tacky:matrix-e2e:0 <event/>), an incoming message with a body or an OMEMO payload, or
+%% urn:tacky:matrix-e2e:0 <event/>), an incoming message with a body or an OMEMO
+%% 0.3 payload (has_content/1), or
 %% nothing (receipts, markers, chat states, key transports, errors, what
 %% the account sent itself). `none`, no stanza, is the keepalive's wake.
 event(none, _Account) ->
@@ -1178,10 +1213,16 @@ unwrap(#message{} = Msg) ->
 	    Inner
     end.
 
+%% Under OMEMO 2 only a payload with a body beside it is one: a client's
+%% message carries XEP-0384's fallback body (libtacky's, Kaidan's), and
+%% one with none is a signal sealed in the envelope (a receipt, a marker,
+%% a reaction, a chat state), the urn:tacky:push:sealed-signals:0 this
+%% server names. Under OMEMO 0.3 any payload is, as ever: it seals a
+%% body's text alone, and not every client puts a fallback beside it.
 has_content(#message{body = Body, sub_els = Els}) ->
     xmpp:get_text(Body) /= <<>> orelse is_album(Els) orelse
 	lists:any(fun(#xmlel{name = <<"encrypted">>, children = Children} = El) ->
-			  lists:member(xmlns(El), ?NS_OMEMO) andalso
+			  xmlns(El) == ?NS_OMEMO_LEGACY andalso
 			      lists:keymember(<<"payload">>, #xmlel.name, Children);
 		     (_) ->
 			  false

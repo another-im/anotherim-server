@@ -46,6 +46,33 @@ omemo(WithPayload) ->
        [el(<<"header">>, <<"eu.siacs.conversations.axolotl">>, [], [])] ++
 	   [el(<<"payload">>, <<"eu.siacs.conversations.axolotl">>, [], [{xmlcdata, <<"x">>}]) || WithPayload]).
 
+%% An OMEMO 2 envelope (XEP-0384 0.9, urn:xmpp:omemo:2), its payload holding
+%% a XEP-0420 <content/> the server cannot read.
+omemo2(WithPayload) ->
+    el(<<"encrypted">>, <<"urn:xmpp:omemo:2">>, [],
+       [el(<<"header">>, <<"urn:xmpp:omemo:2">>, [{<<"sid">>, <<"1156">>}], [])] ++
+	   [el(<<"payload">>, <<"urn:xmpp:omemo:2">>, [], [{xmlcdata, <<"x">>}]) || WithPayload]).
+
+eme2() -> el(<<"encryption">>, <<"urn:xmpp:eme:0">>, [{<<"namespace">>, <<"urn:xmpp:omemo:2">>}], []).
+store() -> el(<<"store">>, <<"urn:xmpp:hints">>, [], []).
+origin_id() -> el(<<"origin-id">>, <<"urn:xmpp:sid:0">>, [{<<"id">>, <<"o1">>}], []).
+
+%% A message under OMEMO 2 as the clients send one (Kaidan 0.16's in the
+%% interop runs, libtacky's): XEP-0384's fallback <body/> beside the
+%% envelope, Kaidan's with XEP-0428's <fallback/> for urn:xmpp:omemo:2.
+omemo2_message(From, To) ->
+    msg(From, To, chat, <<"This message is encrypted with OMEMO 2 but could not be decrypted">>,
+	[origin_id(), eme2(), omemo2(true),
+	 el(<<"fallback">>, <<"urn:xmpp:fallback:0">>, [{<<"for">>, <<"urn:xmpp:omemo:2">>}],
+	    [el(<<"body">>, <<"urn:xmpp:fallback:0">>, [], [])])]).
+
+%% A signal sealed in an OMEMO 2 envelope, no body beside it: libtacky's
+%% receipt, marker or reaction (the origin-id, the XEP-0380 marker and
+%% the <store/> hint beside it), Kaidan's receipt or chat state (a
+%% <store/> or nothing).
+sealed_signal(From, To) ->
+    msg(From, To, chat, <<>>, [origin_id(), omemo2(true), eme2(), store()]).
+
 propose(From) ->
     msg(From, ?PHONE, chat, <<>>,
 	[el(<<"propose">>, <<"urn:xmpp:jingle-message:0">>, [{<<"id">>, <<"call-1">>}],
@@ -238,6 +265,13 @@ event() ->
     ?assertMatch({message, _}, mod_apush:event(msg(?BOB, <<"hi">>), Me)),
     ?assertMatch({message, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(true)]), Me)),
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(false)]), Me)),
+    %% OMEMO 2: a message carries XEP-0384's fallback body; a payload with
+    %% no body beside it is a sealed signal (urn:tacky:push:sealed-signals:0)
+    ?assertMatch({message, _}, mod_apush:event(omemo2_message(?BOB, ?PHONE), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(sealed_signal(?BOB, ?PHONE), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [store(), omemo2(true)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo2(true)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo2(false), eme2()]), Me)),
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, <<>>), Me)),
     ?assertMatch({call, _}, mod_apush:event(propose(?BOB), Me)),
     %% a Matrix call invite is a call, its carbon too; another Matrix event
@@ -532,6 +566,8 @@ ejabberd_test_() ->
 			       {"calls, and which registrations take them", fun calls/0},
 			       {"a silent message: pushed, flagged silent", fun silent/0},
 			       {"an album, a poll, a live location: one push each", fun quiet_flow/0},
+			       {"sealed signals: no push, no count; MDS reads", fun sealed_signals/0},
+			       {"the sealed-signals feature on the server's disco#info", fun sealed_signals_feature/0},
 			       {"a Matrix call invite rings as a call", fun matrix_calls/0},
 			       {"the grace period", fun grace/0},
 			       {"a scheduled release is no activity", fun scheduled_release/0},
@@ -952,6 +988,57 @@ quiet_flow() ->
     [Text] = pushes([Phone], msg(?BOB, <<"and you?">>)),
     ?assertMatch(#{<<"count">> := 5}, summary(Text, Priv)).
 
+%% interop#9 S15, the user's ruling of 2026-11-09: in an OMEMO 2 chat
+%% libtacky seals receipts, markers and reactions in the envelope when
+%% both servers name urn:tacky:push:sealed-signals:0. Such a signal (no
+%% body beside the envelope) is no push and no count, from libtacky or
+%% from Kaidan, whose messages carry a fallback body and are pushed and
+%% counted as before; OMEMO 0.3 is as it was. Our own sealed <displayed/>
+%% is not seen as a read (nor as a write): the XEP-0490 read position the
+%% same read publishes starts the count over.
+sealed_signals() ->
+    {Pub, Priv} = keypair(),
+    Me = <<"ann@example.com/sealer">>,
+    Dave = <<"dave@example.com/kaidan">>,
+    Phone = enable(Me, [key_field(Pub)]),
+    [One] = pushes([Phone], omemo2_message(Dave, Me)),
+    ?assertMatch(#{<<"kind">> := <<"message">>, <<"count">> := 1}, summary(One, Priv)),
+    ?assertEqual([], pushes([Phone], sealed_signal(Dave, Me))),
+    ?assertEqual([], pushes([Phone], msg(Dave, Me, chat, <<>>, [store(), omemo2(true)]))),
+    [Two] = pushes([Phone], omemo2_message(Dave, Me)),
+    ?assertMatch(#{<<"count">> := 2}, summary(Two, Priv)),
+    %% OMEMO 0.3 with no body: pushed and counted as before
+    [Three] = pushes([Phone], msg(Dave, Me, chat, <<>>, [omemo(true)])),
+    ?assertMatch(#{<<"count">> := 3}, summary(Three, Priv)),
+    %% ann's own sealed marker to dave: no read, the count goes on
+    Acc = {sealed_signal(Me, <<"dave@example.com">>), #{jid => j(Me)}},
+    ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
+    [Four] = pushes([Phone], omemo2_message(Dave, Me)),
+    ?assertMatch(#{<<"count">> := 4}, summary(Four, Priv)),
+    %% the read position beside it starts it over
+    MdsAcc = {mds(Me, <<"dave@example.com">>), #{jid => j(Me)}},
+    ?assertEqual(MdsAcc, mod_apush:user_send_packet(MdsAcc)),
+    timer:sleep(5),
+    [Fresh] = pushes([Phone], omemo2_message(Dave, Me)),
+    ?assertMatch(#{<<"count">> := 1}, summary(Fresh, Priv)).
+
+%% The server's disco#info names the feature libtacky goes by before it
+%% seals a signal; a node's does not, nor an error.
+sealed_signals_feature() ->
+    From = j(?PHONE),
+    Host = j(?HOST),
+    {result, Features} = ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty,
+						 [From, Host, <<>>, <<"en">>]),
+    ?assert(lists:member(<<"urn:tacky:push:sealed-signals:0">>, Features)),
+    ?assertEqual({result, [<<"urn:tacky:push:sealed-signals:0">>, <<"x">>]},
+		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<>>, <<"en">>)),
+    ?assertEqual({result, [<<"urn:tacky:push:sealed-signals:0">>]},
+		 mod_apush:disco_features(empty, From, Host, <<>>, <<"en">>)),
+    ?assertEqual({result, [<<"x">>]},
+		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<"node">>, <<"en">>)),
+    Error = {error, xmpp:err_item_not_found()},
+    ?assertEqual(Error, mod_apush:disco_features(Error, From, Host, <<>>, <<"en">>)).
+
 %% mod_schedule releases a message as the user's bare JID through
 %% user_send_packet, marked tacky_scheduled: no grace period starts (it
 %% would hold every device's pushes) and the chat's count is kept.
@@ -1047,6 +1134,8 @@ pending() ->
     [Message] = Run([Receipt, msg(?BOB, ?PHONE, chat, <<>>, [omemo(true)])]),
     ?assertMatch(#{<<"kind">> := <<"message">>}, summary(Message, Priv)),
     ?assertEqual([], Run([Receipt])),
+    %% signals sealed in OMEMO 2 envelopes wake nothing
+    ?assertEqual([], Run([sealed_signal(?BOB, ?PHONE), sealed_signal(?BOB, ?PHONE)])),
     %% a room's hinted message only when nothing else is there: the other
     %% is pushed; alone it is picked, and dropped by the filter
     Hinted = groupchat(<<"carol">>, <<>>, [omemo(true), no_push(<<"vote">>)]),

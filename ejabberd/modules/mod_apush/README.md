@@ -78,9 +78,9 @@ session before left. `mod_client_access` does not list it.
 
 ## What wakes a device
 
-- an incoming message with a body or an OMEMO payload, or an album's
+- an incoming message with a body or an OMEMO 0.3 payload, or an album's
   body-less announcement (XEP-0447 `<file-sharing/>` without sources yet):
-  a message;
+  a message (an OMEMO 2 message has its fallback body; below);
 - an incoming XEP-0353 `<propose/>`: a call, to registrations with
   `apushCalls`;
 - the keepalive's wake-up before a session times out: a wake-up, to every
@@ -114,7 +114,20 @@ an OMEMO envelope too) is never pushed nor counted, and is picked from a
 pending queue only when no other message is there. A caption or a hinted
 message still pushes when it mentions us or is a XEP-0461 reply to us (to
 the account, or in a room to our nick there, which is known for
-mentions-only rooms only). When a
+mentions-only rooms only).
+
+Sealed signals (interop#9 S15). An OMEMO 2 envelope (`urn:xmpp:omemo:2`)
+with no `<body/>` beside it is no message: never pushed, never counted,
+and not the user reading or writing the chat when the user sends one. A
+client's OMEMO 2 message carries XEP-0384's fallback body (libtacky's,
+Kaidan's), a receipt, marker, reaction or chat state sealed in the
+envelope none (Kaidan seals its receipts and chat states already). The
+server's disco#info names `urn:tacky:push:sealed-signals:0` for it, and
+libtacky seals its receipts, markers and reactions in an OMEMO 2 chat
+only when both servers of the chat name it. The user's own sealed
+`<displayed/>` is invisible here; the XEP-0490 read position the same
+read publishes starts the chat's count over. OMEMO 0.3 is as before: its
+payload is a message, with a fallback body or without. When a
 session goes pending, its queue is searched for a call first, then a
 message (not one pushed already, below); a queue with neither wakes
 nothing.
