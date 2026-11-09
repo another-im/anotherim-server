@@ -12,7 +12,7 @@
 # ejabberd starts with the five modules configured, each loaded
 # (ejabberdctl restart_module answers 0, "restarted"); and mod_schedule
 # works there on its default Mnesia backend with no database set up: the
-# domain advertises the feature, ann's message to bob scheduled for now is
+# domain advertises the feature (and mod_apush's sealed signals), ann's message to bob scheduled for now is
 # released, she is told and gets the sent carbon, and bob, catching up from
 # his archive, has it from her bare JID; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
@@ -134,6 +134,7 @@ out=$(client schedule localhost 5223 "ann@$DOMAIN" secret-ann disco "submit:hi:b
     "submit:tg:1@telegram.$DOMAIN:60:x" wait:3 list 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "the domain is a scheduler" grep -q "^disco: yes max-horizon=31536000 " <<<"$out"
+check "the domain names mod_apush's sealed signals" grep -q "^sealed-signals: yes$" <<<"$out"
 check "ann's message is taken and released" [ "$(grep -E '^(submit hi|changed)' <<<"$out" | tr '\n' ,)" = "submit hi: result,changed added hi,changed released hi," ]
 check "she gets the sent carbon from her bare JID" has "carbon bob@$DOMAIN from the deb from=ann@$DOMAIN"
 check "@HOST@ reached pass_through" has "submit tg: error redirect"

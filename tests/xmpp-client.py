@@ -897,6 +897,7 @@ def schedule(host, port, jid, password, *steps):
                 if fields.get("FORM_TYPE") == [NS_SCHEDULE]:
                     limits = ["%s=%s" % (k, v[0]) for k, v in fields.items() if k != "FORM_TYPE"]
             print("disco: %s %s" % ("yes" if NS_SCHEDULE in features else "no", " ".join(limits)), flush=True)
+            print("sealed-signals: %s" % ("yes" if "urn:tacky:push:sealed-signals:0" in features else "no"), flush=True)
         elif kind in ("submit", "roomsubmit"):
             parts = rest.split(":")
             nm, to, secs = parts[:3]
