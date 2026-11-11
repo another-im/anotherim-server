@@ -324,6 +324,45 @@ if want device; then
         sh -c "grep -q '^timeout body=after-otto-left' '$tmp/o14d' && ! grep -Ev '^(timeout |  seen: )' '$tmp/o14d' | grep -q 'body=after-otto-left'"
     fi
 
+    if upto 16; then
+    # ---- 16. an encrypted room (Synapse's version 12) with more events
+    # before dora's join than the gateway's get_missing_events window (10)
+    # holds: create, nina's join, power levels, alias, join rules, history
+    # visibility, encryption, name (8), otto invited (9) and joined (10),
+    # dora invited (11), her join 12th. The earliest missing event is
+    # nina's own join, whose prev event (the create event) the gateway has
+    # from send_join only: its /state is the state BEFORE it, which the
+    # gateway once kept as the state after it, and then refused nina's
+    # join and power levels ("not allowed by the state before it").
+    # ejabberd's own log names no event of room $1 refused
+    not_refused() {
+        [ -n "$1" ] && compose exec -T ejabberd sh -c 'cat /opt/ejabberd/logs/ejabberd.log*' >"$tmp/log16" 2>/dev/null &&
+            ! grep -F -- "$1" "$tmp/log16" | grep -q 'not allowed by the state before it'
+    }
+    run n16 mxd nina room:v12room "invite:v12room:$OTTOM"
+    room16=$(val "$tmp/n16" 's/^room //p')
+    run o16 mxd otto "join:#v12room:synapse.test"
+    run n16b mxd nina "invite:v12room:$ANNM"
+    # the device asks <room-info/> itself: the gateway's answer is what
+    # this scenario checks (a device of libtacky integ/1.3 asks nothing on
+    # joining, fix/matrix-interop-12's 7954ac56 not in it; scenario 14's
+    # passive wait shows that)
+    run d16 dev dora1 invites:90 roominfo:room "state:room" "members:room"
+    # a version 12 room id is the create event's hash, no server in it
+    ck 16 "the room is of version 12 (its id names no server)" sh -c "case '$room16' in '!'*:*|'') exit 1;; esac"
+    ck 16 "dora's device joins nina's encrypted room of 11 events before her" has "$tmp/d16" '^invited '
+    ck 16 "its <room-info/>: encrypted, the device sees it so, with its three members" \
+        and '^roominfo ok ' '^state encrypted=1 .*direct=0 .*members=3 ' "$tmp/d16"
+    ck 16 "the gateway took nina's join and power levels (no event refused by the state before it)" \
+        not_refused "$room16"
+    run d16b dev dora1 "send:room:hello-v12-room"
+    run n16c mxd nina "expect:v12room:body=hello-v12-room .*enc=megolm:90"
+    ck 16 "dora's message in it: nina decrypts it (Megolm)" has "$tmp/n16c" 'body=hello-v12-room .*enc=megolm'
+    run n16d mxd nina send:v12room:nina-in-v12-room
+    run d16c dev dora1 "expect:room:body=nina-in-v12-room .*enc=matrix:90"
+    ck 16 "nina's message in it reads on dora's device" has "$tmp/d16c" 'body=nina-in-v12-room'
+    fi
+
     if [ "$fail" != 0 ]; then
         for p in dora1 dora2; do
             echo "--- device $p (tail):"

@@ -303,7 +303,8 @@ replies, mentions, places, polls, stickers, receipts), `device`
 libtacky-build image over a libtacky checkout, `TACKY_SRC`, with its
 `_build/ext`, `TACKY_EXT`; `mxdev.py` is matrix-nio with its encryption;
 `matrix-e2ee-design.md` §7.3's scenarios and files, a call and a room,
-`DEVICE_ONLY` picks scenarios) and, last, `fedauth` (a hostile server:
+16 a room of version 12 with more events before the device's join than
+`get_missing_events` brings, `DEVICE_ONLY` picks scenarios) and, last, `fedauth` (a hostile server:
 `fed.py` under origins with no key, invites to refuse, a PDU whose
 content was changed after it was signed, `pdu-forged`, and a claim flood,
 `times N`). The store answers https on 9443 under the
@@ -321,7 +322,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as ten patches for ProcessOne's
+`upstream/` has the fork's changes as eleven patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -350,7 +351,11 @@ against 26.09-1:
 10. the second audit's: the connection gate, PDUs checked and authorised
    against the state before them, bounded answers, held to-device EDUs,
    xmpp ids on disc, every stanza answered, `<room-info/>`'s redact level
-   and powers (`leave_timeout` 600, `todevice_max` 10,000).
+   and powers (`leave_timeout` 600, `todevice_max` 10,000);
+11. a fetched event kept with the state after it (`/state` answers the
+   state before it), and room version 12's creator join by its only
+   previous event; a power levels event naming a creator refused, not
+   raised.
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
@@ -750,6 +755,15 @@ A Matrix room is a MUC room at `!<hex>%<server>@matrix.<domain>` or
 `#<alias>%<server>@matrix.<domain>` (`src/mod_matrix_gw_muc.erl` maps,
 `src/mod_matrix_gw_room.erl` holds the room's state), XEP-0045 both ways,
 no MIX, no MUC-Sub:
+
+- **Room versions.** The gateway joins rooms of versions 4 to 12 (12,
+  Synapse's default: the room id the create event's hash, no create event
+  in `auth_events`, the creators above every level, never in the power
+  levels' `users`); the rooms it makes itself are of version 10 and the
+  direct chats of 9. A missing event whose prev event it has without its
+  state (from send_join) gets that state by `/state`, which is the state
+  before the prev event: kept with the prev event itself in it, the state
+  after it, as every event's.
 
 - **A direct chat that gains a third member is a room.** When someone
   invites a third user into a direct chat and she joins, the gateway turns

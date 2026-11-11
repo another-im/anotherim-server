@@ -323,6 +323,9 @@ proc start {} {
     # The rig CA for HTTP too (the upload store's https): -tls-ca is the
     # XMPP connections' trust, the setting the transfers' as well.
     tacky setting set -key tls_ca_file -value $ca
+    # Matrix on: off by default since libtacky 1.2.0 (an integ/1.3 tree's
+    # device never registers otherwise); a 1.2 tree of the rig's brief had it on
+    catch {tacky setting set -key matrix_e2e_enabled -value 1}
     mockmedia::reset
     ::tacky::media open mock
     tacky listen conn <State> -acc $Acc onState
