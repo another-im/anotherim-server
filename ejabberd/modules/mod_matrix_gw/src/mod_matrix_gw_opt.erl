@@ -14,6 +14,8 @@
 -export([upload_url/1, media_max_bytes/1, media_max_entries/1]).
 -export([todevice_max/1]).
 -export([matrix_encrypt_dms/1]).
+-export([rtc_transports/1, rtc_member_format/1, rtc_max_delay_ms/1,
+         rtc_max_delayed_per_user/1]).
 
 -spec host(gen_mod:opts() | global | binary()) -> binary().
 host(Opts) when is_map(Opts) ->
@@ -96,3 +98,30 @@ matrix_encrypt_dms(Opts) when is_map(Opts) ->
     gen_mod:get_opt(matrix_encrypt_dms, Opts);
 matrix_encrypt_dms(Host) ->
     gen_mod:get_module_opt(Host, mod_matrix_gw, matrix_encrypt_dms).
+
+%% The fork's MatrixRTC options (mod_matrix_gw_rtc): the foci <transports/>
+%% names, the member format it tells the devices to write, and the delayed
+%% events' bounds.
+-spec rtc_transports(gen_mod:opts() | global | binary()) -> [map() | [{binary(), binary()}]].
+rtc_transports(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(rtc_transports, Opts);
+rtc_transports(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, rtc_transports).
+
+-spec rtc_member_format(gen_mod:opts() | global | binary()) -> legacy | sticky | auto.
+rtc_member_format(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(rtc_member_format, Opts);
+rtc_member_format(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, rtc_member_format).
+
+-spec rtc_max_delay_ms(gen_mod:opts() | global | binary()) -> pos_integer().
+rtc_max_delay_ms(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(rtc_max_delay_ms, Opts);
+rtc_max_delay_ms(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, rtc_max_delay_ms).
+
+-spec rtc_max_delayed_per_user(gen_mod:opts() | global | binary()) -> pos_integer().
+rtc_max_delayed_per_user(Opts) when is_map(Opts) ->
+    gen_mod:get_opt(rtc_max_delayed_per_user, Opts);
+rtc_max_delayed_per_user(Host) ->
+    gen_mod:get_module_opt(Host, mod_matrix_gw, rtc_max_delayed_per_user).
