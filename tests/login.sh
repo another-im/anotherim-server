@@ -16,6 +16,14 @@
 # here, so it cannot be the container's own) and 7777, refused to a
 # component of another domain, and a stream between two users activated and
 # carried through it.
+# And the Telegram gateway's own HTTPS listener as compose runs it
+# (TACKYGRAM=1): make env writes its port (5444), listener, certificate and
+# key paths and https://<domain>:5444/tg/ as its links' base; tls-sync.sh
+# copies the server's certificate and key for it (state/<domain>/certs, then
+# a newer one in the database volume's acme/live) owned by 65534, the key
+# readable by it alone; and a stand-in for the gateway, as 65534 with those
+# files, answers /tg/health over TLS on that port, the certificate valid
+# for the domain.
 # And, when the image DIRECTORY_IMAGE is there (make directory-image), the
 # people directory as people.<domain> beside the server, with the env make
 # env DIRECTORY=1 writes: listed in disco, found by name, phone number and
@@ -33,15 +41,17 @@ DOMAIN=login.test
 IP=192.0.2.7    # make env's IP: what the bytestreams proxy names (TEST-NET-1)
 NAME=anotherim-server-login-test-$$
 state=$root/state/$DOMAIN
+acme=$(mktemp -d)
 fail=0
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-directory, volume $NAME-directory"; else
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-directory $NAME-tg, volumes $NAME-directory $NAME-tls"; else
         # The directory first, in a call of its own: it shares the server's
         # network, and podman refuses to remove a container another depends on.
-        "$ENGINE" rm -f "$NAME-directory" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-directory" "$NAME-tg" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-        "$ENGINE" volume rm -f "$NAME-directory" >/dev/null 2>&1 || true
+        "$ENGINE" volume rm -f "$NAME-directory" "$NAME-tls" >/dev/null 2>&1 || true
+        rm -rf "$acme"
     fi
 }
 trap cleanup EXIT
@@ -119,6 +129,46 @@ check "its streamhost is the deployment's IP, port 7777" grep -q "^streamhost: p
 check "ann activates a stream to bob through it" has "activate: result"
 check "and bob gets what she sends" has "relayed: 65536 bytes, the same"
 check "a component of another domain may not use it" has "streamhost: error forbidden"
+
+# The gateway's HTTPS: make env TACKYGRAM=1, the certificate's copy, a
+# stand-in on the port
+make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
+    REGISTRATION_TIMEOUT=infinity TACKYGRAM=1 TACKYGRAM_IMAGE=unused IMAGE="$IMAGE" >/dev/null
+tgenv() { sed -n "s/^$1=//p" "$state/tackygram/env"; }
+check "make env gives the gateway its HTTPS port, 5444" grep -qx "TACKYGRAM_HTTPS_PORT=5444" "$state/compose.env"
+check "and its listener, certificate, key and links' base" \
+    [ "$(tgenv TACKYGRAM_HTTPS_LISTEN) $(tgenv TACKYGRAM_TLS_CERT) $(tgenv TACKYGRAM_TLS_KEY) $(tgenv TACKYGRAM_PROXY_URL)" = \
+      ":5444 /run/tls/cert.pem /run/tls/key.pem https://$DOMAIN:5444/tg/" ]
+tlssync() {
+    "$ENGINE" run --rm --user 0 --network none --entrypoint /bin/sh -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" \
+        -v "$acme:/database:ro,z" -v "$state/certs:/certs:ro,z" -v "$NAME-tls:/tls" "$IMAGE" /tls-sync.sh once 2>&1
+}
+out=$(tlssync); echo "$out" | sed 's/^/      /'
+check "tls-sync takes state/<domain>/certs' certificate" has "tls-sync: the gateway's certificate from /certs/server.pem"
+mkdir -p "$acme/acme/live"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=$DOMAIN" \
+    -addext "subjectAltName=DNS:$DOMAIN" -keyout "$acme/k" -out "$acme/c" 2>/dev/null
+cat "$acme/c" "$acme/k" > "$acme/acme/live/0123456789abcdef0123456789abcdef01234567"
+chmod 0644 "$acme/acme/live/"*
+out=$(tlssync; tlssync); echo "$out" | sed 's/^/      /'
+check "then ACME's newer one, and nothing again while it is the same" \
+    [ "$out" = "tls-sync: the gateway's certificate from /database/acme/live/0123456789abcdef0123456789abcdef01234567" ]
+out=$("$ENGINE" run --rm --user 0 --entrypoint sh -v "$NAME-tls:/tls:ro" "$IMAGE" -c 'stat -c "%n %u:%g %a" /tls/cert.pem /tls/key.pem' 2>&1)
+echo "$out" | sed 's/^/      /'
+check "the copy is the gateway's: cert 0444, key 0400, owned by 65534" has "/tls/key.pem 65534:65534 400"
+check "the certificate readable" has "/tls/cert.pem 65534:65534 444"
+check "the key not readable to another uid" \
+    "$ENGINE" run --rm --user 1000 --entrypoint sh -v "$NAME-tls:/tls:ro" "$IMAGE" -c '! cat /tls/key.pem 2>/dev/null'
+"$ENGINE" run -d --rm --name "$NAME-tg" --user 65534:65534 --network "container:$NAME" \
+    -e TACKYGRAM_HTTPS_LISTEN="$(tgenv TACKYGRAM_HTTPS_LISTEN)" -e TACKYGRAM_TLS_CERT=/run/tls/cert.pem \
+    -e TACKYGRAM_TLS_KEY=/run/tls/key.pem -v "$NAME-tls:/run/tls:ro" -v "$here/tg-https.py:/t.py:ro,Z" \
+    "$PYTHON_IMAGE" python3 /t.py backend >/dev/null
+sleep 2
+out=$("$ENGINE" run --rm --network "container:$NAME" -v "$acme/c:/ca.pem:ro,Z" -v "$here/tg-https.py:/t.py:ro,Z" \
+    "$PYTHON_IMAGE" python3 /t.py client "$(tgenv TACKYGRAM_PROXY_URL)health" /ca.pem 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+"$ENGINE" rm -f "$NAME-tg" >/dev/null 2>&1 || true
+check "the gateway, as 65534 with that copy, answers /tg/health over TLS on 5444 for $DOMAIN" has "health: ok"
 
 DIRECTORY_IMAGE=${DIRECTORY_IMAGE:-dev.another.im/another-im/people-directory:latest}
 if ! "$ENGINE" image inspect "$DIRECTORY_IMAGE" >/dev/null 2>&1; then
