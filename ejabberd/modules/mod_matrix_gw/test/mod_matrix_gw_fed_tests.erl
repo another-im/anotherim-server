@@ -80,6 +80,9 @@ ejabberd_test_() ->
                                {"S7: claims per device and in all, invites per user, EDUs in all", fun s7_global/0},
                                {"S8: a missing event of another room is dropped", fun s8_room_id/0},
                                {"S9: the invite names the signed event's room", fun s9_invite_jid/0},
+                               {"V12: the auth rules of room version 12", fun v12_rules/0},
+                               {"V12: a missing event's /state is the state before it", fun v12_state_before/0},
+                               {"V11: a missing event's /state is the state before it", fun v11_state_before/0},
                                {"L1: a to-device EDU outlives its tries and a restart", fun l1_edus_held/0}]]
      end}.
 
@@ -784,6 +787,177 @@ s9_invite_jid() ->
     after
         ejabberd_sm:close_session(ejabberd_sm:get_session_sid(<<"ann">>, ?HOST, Res), <<"ann">>, ?HOST, Res)
     end.
+%%--------------------------------------------------------------------
+%% Room version 12 (MSC4289 creators, MSC4291 room id = the create
+%% event's hash, no create event in auth_events), and the state a missing
+%% event's /state brings
+%%--------------------------------------------------------------------
+
+-define(M, <<"@m:far.test">>).
+%% mod_matrix_gw_room's own record (kept in step with it)
+-record(event, {id, room_version, room_id, type, state_key, depth, auth_events, sender,
+                prev_events, origin_server_ts, json, state_map}).
+-define(N, <<"@n:far.test">>).
+
+%% A room of far.test's @m in version Ver: create, @m's join, power levels
+%% (Users), public join rules, encryption, ann's join; Extra into the create
+%% event's content. [{Tag, Event}] in order and the room id.
+vroom(Ver, Users, Extra) ->
+    V = mod_matrix_gw_room:binary_to_room_version(Ver),
+    Hydra = V#room_version.hydra,
+    Create0 = #{<<"type">> => <<"m.room.create">>, <<"state_key">> => <<>>, <<"sender">> => ?M,
+                <<"content">> => maps:merge(#{<<"room_version">> => Ver}, Extra),
+                <<"origin_server_ts">> => 1700000000000, <<"depth">> => 1,
+                <<"prev_events">> => [], <<"auth_events">> => []},
+    {RoomID, Create} =
+        case Hydra of
+            true ->
+                <<$$, H/binary>> = mod_matrix_gw:get_event_id(Create0, V),
+                {<<$!, H/binary>>, Create0};
+            false ->
+                R = <<"!v", Ver/binary, "room:far.test">>,
+                {R, Create0#{<<"room_id">> => R,
+                             <<"content">> => (maps:get(<<"content">>, Create0))#{<<"creator">> => ?M}}}
+        end,
+    CreateID = mod_matrix_gw:get_event_id(Create, V),
+    Steps = [{join, <<"m.room.member">>, ?M, ?M, #{<<"membership">> => <<"join">>}},
+             {pl, <<"m.room.power_levels">>, <<>>, ?M, #{<<"users">> => Users, <<"ban">> => 50}},
+             {jr, <<"m.room.join_rules">>, <<>>, ?M, #{<<"join_rule">> => <<"public">>}},
+             {enc, <<"m.room.encryption">>, <<>>, ?M, #{<<"algorithm">> => <<"m.megolm.v1.aes-sha2">>}},
+             {ann, <<"m.room.member">>, ?ANN, ?ANN, #{<<"membership">> => <<"join">>}}],
+    State0 = #{{<<"m.room.create">>, <<>>} => CreateID},
+    {_, _, Evs} =
+        lists:foldl(
+          fun({Tag, Type, Key, Sender, Content}, {Prev, State, Acc}) ->
+                  Keys = [{<<"m.room.power_levels">>, <<>>}, {<<"m.room.member">>, Sender}] ++
+                      [{<<"m.room.create">>, <<>>} || not Hydra] ++
+                      case Type of
+                          <<"m.room.member">> -> [{<<"m.room.join_rules">>, <<>>}];
+                          _ -> []
+                      end,
+                  Auth = lists:usort([ID || K <- Keys, {ok, ID} <- [maps:find(K, State)]]),
+                  JSON = #{<<"type">> => Type, <<"state_key">> => Key, <<"sender">> => Sender,
+                           <<"content">> => Content, <<"room_id">> => RoomID,
+                           <<"origin_server_ts">> => 1700000000000 + length(Acc) + 1,
+                           <<"depth">> => length(Acc) + 2, <<"prev_events">> => [Prev],
+                           <<"auth_events">> => Auth},
+                  ID = mod_matrix_gw:get_event_id(JSON, V),
+                  {ID, State#{{Type, Key} => ID}, Acc ++ [{Tag, {ID, JSON, State#{{Type, Key} => ID}}}]}
+          end, {CreateID, State0, []}, Steps),
+    {RoomID, V, [{create, {CreateID, Create, State0}} | Evs]}.
+
+ev(Tag, Evs, V) ->
+    {_, JSON, _} = proplists:get_value(Tag, Evs),
+    mod_matrix_gw_room:json_to_event(JSON, V).
+
+%% The auth rules on their own, against a state map of events.
+v12_rules() ->
+    {_RoomID, V, Evs} = vroom(<<"12">>, #{}, #{<<"additional_creators">> => [?N]}),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, ?ROOM),
+    {_, Data0} = sys:get_state(Pid),
+    Data = setelement(6, Data0, V),   % #data.room_version
+    ?assertEqual(V, element(6, Data)),
+    Create = ev(create, Evs, V),
+    Join = ev(join, Evs, V),
+    PL = ev(pl, Evs, V),
+    CreateID = Create#event.id,
+    Auth = fun(E, State) -> mod_matrix_gw_room:check_event_auth(E, maps:from_list([{{S#event.type, S#event.state_key}, S} || S <- State]), Data) end,
+    %% the create event: no room_id, additional_creators user ids
+    ?assert(Auth(Create, [])),
+    {_, CJSON, _} = proplists:get_value(create, Evs),
+    ?assertThrow(room_id_in_create, mod_matrix_gw_room:json_to_event(CJSON#{<<"room_id">> => <<"!x">>}, V)),
+    Bad = mod_matrix_gw_room:json_to_event(CJSON#{<<"content">> => #{<<"room_version">> => <<"12">>, <<"additional_creators">> => <<"@n:far.test">>}}, V),
+    ?assertNot(Auth(Bad, [])),
+    Bad2 = mod_matrix_gw_room:json_to_event(CJSON#{<<"content">> => #{<<"room_version">> => <<"12">>, <<"additional_creators">> => [<<"not a user">>]}}, V),
+    ?assertNot(Auth(Bad2, [])),
+    %% the create event named in auth_events: refused as it is read
+    {_, JJSON, _} = proplists:get_value(join, Evs),
+    ?assertThrow(create_in_auth_events,
+                 mod_matrix_gw_room:json_to_event(JJSON#{<<"auth_events">> => [CreateID]}, V)),
+    %% the creator's join: auth_events empty (the create event put back),
+    %% the only previous event the create event
+    ?assertEqual([CreateID], Join#event.auth_events),
+    ?assert(Auth(Join, [Create])),
+    %% not after another event, not by another user
+    ?assertNot(Auth(Join#event{prev_events = [PL#event.id]}, [Create])),
+    ?assertNot(Auth(Join#event{sender = ?N, state_key = ?N}, [Create])),
+    %% power levels: the creators at an infinite level, never in users
+    ?assert(Auth(PL, [Create, Join])),
+    {_, PJSON, _} = proplists:get_value(pl, Evs),
+    WithCreator = mod_matrix_gw_room:json_to_event(PJSON#{<<"content">> => #{<<"users">> => #{?M => 100}}}, V),
+    ?assertNot(Auth(WithCreator, [Create, Join])),
+    WithAdditional = mod_matrix_gw_room:json_to_event(PJSON#{<<"content">> => #{<<"users">> => #{?N => 100}}}, V),
+    ?assertNot(Auth(WithAdditional, [Create, Join])),
+    %% an additional creator outranks any level: raises ban past 100
+    NJoin = Join#event{id = <<"$njoin">>, sender = ?N, state_key = ?N,
+                       json = (Join#event.json)#{<<"sender">> => ?N, <<"state_key">> => ?N}},
+    Raise = fun(Sender) ->
+                    E = mod_matrix_gw_room:json_to_event(
+                          PJSON#{<<"sender">> => Sender,
+                                 <<"content">> => #{<<"users">> => #{}, <<"ban">> => 1000}}, V),
+                    E
+            end,
+    ?assert(Auth(Raise(?N), [Create, Join, PL, NJoin])),
+    %% a member at level 0 may not
+    XJoin = NJoin#event{id = <<"$xjoin">>, sender = ?X, state_key = ?X,
+                        json = (Join#event.json)#{<<"sender">> => ?X, <<"state_key">> => ?X}},
+    ?assertNot(Auth(Raise(?X), [Create, Join, PL, XJoin])),
+    %% an event of a member without power levels needs the create event
+    ?assertNot(Auth(PL, [Join])),
+    %% version 11 keeps its rules: the create event in auth_events, the
+    %% creator's join by its count
+    {_, V11, Evs11} = vroom(<<"11">>, #{?M => 100}, #{}),
+    D11 = setelement(6, Data0, V11),
+    C11 = ev(create, Evs11, V11),
+    J11 = ev(join, Evs11, V11),
+    ?assertEqual([C11#event.id], J11#event.auth_events),
+    ?assert(mod_matrix_gw_room:check_event_auth(J11, #{{<<"m.room.create">>, <<>>} => C11}, D11)).
+
+%% A room the gateway was brought into by its join: every earlier event
+%% known from send_join without a state map, ann's join with the state.
+vroom_stored(Ver) ->
+    {RoomID, V, Evs} = vroom(Ver, case Ver of <<"12">> -> #{}; _ -> #{?M => 100} end, #{}),
+    Stored = [case Tag of
+                  ann -> {ID, JSON, State};
+                  _ -> {ID, JSON, undefined}
+              end || {Tag, {ID, JSON, State}} <- Evs],
+    {AnnID, _, _} = proplists:get_value(ann, Evs),
+    ok = mod_matrix_gw_store:save_meta(RoomID, Ver, {direct, {<<"ann">>, ?HOST}, ?M, established}, [AnnID]),
+    ok = mod_matrix_gw_store:save_events(RoomID, Stored, [AnnID]),
+    {ok, Pid} = mod_matrix_gw_room:get_room_pid(?HOST, RoomID),
+    {RoomID, V, Evs, Pid}.
+
+%% What fetch_prev_statemaps/6 does for a missing event's prev event: the
+%% prev event with the state /state answered (the state before it, the
+%% event itself left out as Synapse serves it), then the event through
+%% the room as a missing event is.
+state_before(Ver) ->
+    {RoomID, V, Evs, Pid} = vroom_stored(Ver),
+    Create = ev(create, Evs, V),
+    Join = ev(join, Evs, V),
+    PL = ev(pl, Evs, V),
+    ok = gen_statem:call(Pid, {auth_and_store_external_events, [Create#event{state_map = #{}}]}),
+    {ok, #event{state_map = CSM}} = gen_statem:call(Pid, {find_event, Create#event.id}),
+    ?assertEqual(#{{<<"m.room.create">>, <<>>} => Create#event.id}, CSM),
+    %% the creator's join, the first missing event: allowed by the state
+    %% before it (the create event's)
+    ?assertEqual(ok, gen_statem:call(Pid, {resolve_auth_store_event, Join})),
+    %% the power levels after it, its prev event come by /state too
+    ok = gen_statem:call(Pid, {auth_and_store_external_events,
+                               [Join#event{state_map = #{{<<"m.room.create">>, <<>>} => Create#event.id}}]}),
+    {ok, #event{state_map = JSM}} = gen_statem:call(Pid, {find_event, Join#event.id}),
+    ?assertEqual(Join#event.id, maps:get({<<"m.room.member">>, ?M}, JSM)),
+    ?assertEqual(ok, gen_statem:call(Pid, {resolve_auth_store_event, PL})),
+    ?assertMatch({ok, #event{state_map = #{{<<"m.room.power_levels">>, <<>>} := _}}},
+                 gen_statem:call(Pid, {find_event, PL#event.id})),
+    %% the room as ann's device reads it: encrypted, both joined
+    ?assertEqual([{?ANN, <<"join">>}, {?M, <<"join">>}], mod_matrix_gw_room:members(RoomID)),
+    {AnnID, _, _} = proplists:get_value(ann, Evs),
+    ?assertEqual([AnnID], maps:keys(latest(Pid))).
+
+v12_state_before() -> state_before(<<"12">>).
+v11_state_before() -> state_before(<<"11">>).
+
 %% AUDIT2-L L1: the stand-in server fails Fails transactions, then takes
 %% them; every body it is offered goes to the test process.
 edu_sender(Fails) ->
