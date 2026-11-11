@@ -35,7 +35,7 @@
 # gateway as telegram.<domain>, DIRECTORY=1 the people directory as
 # people.<domain>. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
 # UPLOAD_URL, ACME_URL, the iOS and Android push keys, the gateway's API
-# credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
+# credentials, calls and HTTPS port, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
 .PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status

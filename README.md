@@ -180,7 +180,9 @@ Published on the host:
   that cannot connect to each other); open it in the firewall to wherever
   the users' clients are, on the address `IP` names;
 - 80 for the ACME challenges, with `CERTS=acme` (ejabberd's 8080 in the
-  container: its uid may not bind 80 in a rootless one).
+  container: its uid may not bind 80 in a rootless one);
+- 5444 with `TACKYGRAM=1`, the Telegram gateway's media links over HTTPS
+  (`TACKYGRAM_HTTPS_PORT`, see "Telegram").
 
 The component port 5347 and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
@@ -239,6 +241,54 @@ that wrap no privileged iq go as they are. It may also
 create and publish on `pubsub.<domain>`, where its users import Telegram
 sticker sets into the sticker catalogue (see "Sticker packs"). Users of
 other servers cannot use it, so the name needs no DNS record.
+
+Media links (tackygram 0.5). The gateway serves Telegram files itself
+and takes uploads for Telegram chats (XEP-0363 on its users' and rooms'
+JIDs) instead of copying every file into `upload.<domain>`: its links
+are `https://<domain>:5444/tg/...`, a signed token in each, and nothing
+of a Telegram file is stored on the server. In compose the gateway
+serves them over HTTPS itself, on its own port (`TACKYGRAM_HTTPS_PORT`,
+5444 by default, published on ejabberd, whose network namespace it
+shares), with the server's certificate: the small service
+`tackygram-tls` (`tls-sync.sh`, as root in a container of the server's
+image) copies the certificate and its key from where ejabberd keeps them
+(the database volume's `acme/live/` with `CERTS=acme`,
+`state/<domain>/certs/` otherwise) into the volume `tackygram-tls`,
+owned by the gateway's uid 65534 and readable by it alone, at start,
+every hour and so after each renewal, and the gateway mounts that volume
+read-only and picks a new certificate up by itself. `make env` writes
+the gateway's `TACKYGRAM_HTTPS_LISTEN`, `TACKYGRAM_TLS_CERT`,
+`TACKYGRAM_TLS_KEY` and `TACKYGRAM_PROXY_URL=https://<domain>:5444/tg/`.
+A gateway whose `/tg/` does not answer its health check falls back to
+copying files into `upload.<domain>`, as before 0.5.
+
+A server that runs ProcessOne's ejabberd package behind nginx instead
+(the gateway started by hand beside it) gives the gateway's plain
+loopback listener (`-http-listen`, `127.0.0.1:5380`) one `location` in
+the server block that already fronts the domain:
+
+```nginx
+location /tg/ {
+    proxy_pass http://127.0.0.1:5380;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    client_max_body_size 4g;
+    access_log off;
+}
+```
+
+with the gateway's `-proxy-url https://<that host>/tg/`. The two lines
+beyond the streaming ones matter. The gateway's per-address limits key
+on `X-Real-IP`, the one header it trusts, and only from the loopback:
+without `proxy_set_header` nginx passes on whatever `X-Real-IP` a client
+sends, or none, so every user shares one rate bucket (one video seek
+429s everyone) and any client can pick its own. And the links' paths are
+their only credential, each token valid for a year, so no log may hold
+them: without `access_log off` (or a `log_format` without `$request_uri`
+for this location) nginx writes every link to its access log. The
+gateway never logs a path, and ejabberd logs request paths only at
+`loglevel: debug`, which a production server should not run at.
 
 Voice calls go through the gateway too: a Telegram contact rings the
 user's devices over Jingle, and the user calls Telegram users from their
