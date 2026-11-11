@@ -1,4 +1,4 @@
-From 463562fd751c56803d4cf8a0701dbd4fc321182f Mon Sep 17 00:00:00 2001
+From 597b26f288d4161343247a03a998e6772a4ebd51 Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Wed, 11 Nov 2026 18:00:00 +0200
 Subject: [PATCH 11/11] mod_matrix_gw: Carry MatrixRTC calls
@@ -31,6 +31,9 @@ users' devices, over the another.im client's wire
   /_matrix/federation/v1/openid/userinfo, which lk-jwt-service asks.
 - Rate limits per user, per origin and per address, and counters behind
   the matrix_gw_rtc_status command.
+- No OpenID token in the log at any level: a primary logger filter
+  masks it where the debug lines of the router, the stream and
+  ejabberd_http would print it.
 
 Sending sticky events and MSC4195's token proxy are not done yet.
 ---
@@ -38,10 +41,10 @@ Sending sticky events and MSC4195's token proxy are not done yet.
  src/mod_matrix_gw_event.erl |    9 +
  src/mod_matrix_gw_muc.erl   |   19 +-
  src/mod_matrix_gw_opt.erl   |   29 +
- src/mod_matrix_gw_room.erl  |  271 +++++++++-
- src/mod_matrix_gw_rtc.erl   | 1014 +++++++++++++++++++++++++++++++++++
+ src/mod_matrix_gw_room.erl  |  271 ++++++++-
+ src/mod_matrix_gw_rtc.erl   | 1075 +++++++++++++++++++++++++++++++++++
  src/mod_matrix_gw_sup.erl   |   10 +-
- 7 files changed, 1396 insertions(+), 27 deletions(-)
+ 7 files changed, 1457 insertions(+), 27 deletions(-)
  create mode 100644 src/mod_matrix_gw_rtc.erl
 
 diff --git a/src/mod_matrix_gw.erl b/src/mod_matrix_gw.erl
@@ -601,10 +604,10 @@ index de49877e8..c0c70c36d 100644
  %% its members and the users the power levels name.
 diff --git a/src/mod_matrix_gw_rtc.erl b/src/mod_matrix_gw_rtc.erl
 new file mode 100644
-index 000000000..e9fba6aac
+index 000000000..023a8a1fa
 --- /dev/null
 +++ b/src/mod_matrix_gw_rtc.erl
-@@ -0,0 +1,1014 @@
+@@ -0,0 +1,1075 @@
 +%%%-------------------------------------------------------------------
 +%%% File    : mod_matrix_gw_rtc.erl
 +%%% Author  : Paavel A. <pd@narayana.im>
@@ -643,6 +646,10 @@ index 000000000..e9fba6aac
 +%%%   audit          every send, forward, forgery, fire, token and userinfo
 +%%%                  hit counted (status/1, the matrix_gw_rtc_status
 +%%%                  command) and logged at info
++%%%   the log        no OpenID token in ejabberd's log at any level: a
++%%%                  primary logger filter (redact_log/2, installed by
++%%%                  init/1) masks it where the router's, the stream's and
++%%%                  ejabberd_http's debug lines would print it
 +%%%
 +%%% Not here (1.3.x): sending sticky events (MSC4354: the carry through
 +%%% signing, the push to joining servers, the in-room map) and the MSC4195
@@ -679,7 +686,7 @@ index 000000000..e9fba6aac
 +         send_result/3, send_error/3, schedule/2, room_state_result/2,
 +         set_presence_hook/4, unset_presence_hook/4, remove_user/2,
 +         membership/4, userinfo/1, audit/5, status/1, status_command/1,
-+         get_commands_spec/0]).
++         get_commands_spec/0, redact_log/2]).
 +-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2,
 +         code_change/3]).
 +
@@ -1491,6 +1498,62 @@ index 000000000..e9fba6aac
 +    end,
 +    ok.
 +
++%%--------------------------------------------------------------------
++%% Tokens out of the log
++%%--------------------------------------------------------------------
++
++%% ejabberd at debug level prints every stanza (ejabberd_router's Route,
++%% the stream's Send XML) and every HTTP query (ejabberd_http), so the
++%% <openid/> result and the userinfo URL would put a live OpenID token in
++%% the log file. A primary logger filter masks an access_token attribute,
++%% an access_token= query or JSON field and a Bearer header in every log
++%% event's arguments; an event it cannot walk passes unchanged.
++-define(LOG_FILTER, mod_matrix_gw_rtc_redact).
++-define(REDACTED, <<"[redacted]">>).
++-define(REDACT_DEPTH, 40).
++
++install_log_filter() ->
++    _ = logger:add_primary_filter(?LOG_FILTER, {fun ?MODULE:redact_log/2, []}),
++    ok.
++
++-spec redact_log(logger:log_event(), term()) -> logger:filter_return().
++redact_log(#{msg := Msg} = Event, _) ->
++    try Event#{msg := redact_msg(Msg)}
++    catch _:_ -> Event
++    end;
++redact_log(Event, _) ->
++    Event.
++
++redact_msg({report, R}) -> {report, redact(R, 0)};
++redact_msg({string, S}) -> {string, redact(S, 0)};
++redact_msg({Format, Args}) when is_list(Args) -> {Format, [redact(A, 0) || A <- Args]};
++redact_msg(Msg) -> Msg.
++
++redact(X, D) when D > ?REDACT_DEPTH -> X;
++redact({<<"access_token">>, V}, _) when is_binary(V) -> {<<"access_token">>, ?REDACTED};
++redact({'Authorization', <<"Bearer ", _/binary>>}, _) -> {'Authorization', <<"Bearer ", ?REDACTED/binary>>};
++redact(B, _) when is_binary(B) -> redact_bin(B);
++redact(L, D) when is_list(L) -> redact_list(L, D + 1);
++redact(T, D) when is_tuple(T) -> list_to_tuple([redact(E, D + 1) || E <- tuple_to_list(T)]);
++redact(M, D) when is_map(M) -> maps:map(fun(_, V) -> redact(V, D + 1) end, M);
++redact(X, _) -> X.
++
++%% Improper lists (iolists) too.
++redact_list([H | T], D) -> [redact(H, D) | redact_list(T, D)];
++redact_list([], _) -> [];
++redact_list(Tail, D) -> redact(Tail, D).
++
++redact_bin(B) ->
++    case binary:match(B, [<<"access_token">>, <<"Bearer ">>]) of
++        nomatch ->
++            B;
++        _ ->
++            B1 = re:replace(B, <<"(access_token(?:=|='|=\"|\":\\s*\"))[^'\"&\\s>]+">>,
++                            <<"\\1[redacted]">>, [global, {return, binary}]),
++            re:replace(B1, <<"(Bearer )[A-Za-z0-9._~+/=-]+">>, <<"\\1[redacted]">>,
++                       [global, {return, binary}])
++    end.
++
 +%% The counters, [{Kind, N}].
 +-spec status(binary()) -> [{atom(), non_neg_integer()}].
 +status(Host) ->
@@ -1531,6 +1594,7 @@ index 000000000..e9fba6aac
 +-endif.
 +
 +init([Host]) ->
++    install_log_filter(),
 +    case ets:info(mem(Host)) of
 +        undefined -> ets:new(mem(Host), [named_table, public, set]);
 +        _ -> ok
