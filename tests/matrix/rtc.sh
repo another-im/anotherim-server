@@ -35,7 +35,8 @@
 #     are dropped by the device
 # 10  limits: 70 state sends in a minute, 11 delayed events
 # 11  legacy coexistence: an m.call.invite still rings `calls`; a MatrixRTC
-#     call in the same DM wins
+#     call in the same DM wins; rita's second (plain) DM with vera reaches
+#     the device without error, a call in the clear in it ignored
 # 12  resume: the SFU restarted mid-call, the device comes back in the
 #     call and media flows again
 # 13  slot encryption (generation B): pending, 1.3.x
@@ -271,10 +272,23 @@ except Exception as e: print("000", e)' "$@"
     fi
 
     # ---- 11. legacy coexistence (before the limits: those leave the user rate-limited a minute);
-    # tom, whose only DM with vera this is (a second DM with one peer: libtacky bug C)
+    # tom, whose only DM with vera this is (in rita's second, plain DM with vera a call in the
+    # clear is ignored: the chat is encrypted, checked first)
     if sc 11; then
     run r11 mr tom "plaindm:$VERA" "joined:plaindm:$VERA:90"
     sdp='v=0\r\no=- 3 3 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:rita\r\na=ice-pwd:ritapwdritapwdritapwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n'
+    # bug C: rita's second DM with vera (plain, after her encrypted one of 3) comes to the same chat
+    if sc 3; then
+    tlc=$(compose exec -T device-media sh -c 'wc -l < /scratch/vera1/tacky.log' 2>/dev/null)
+    run r11x mr rita "plaindm:$VERA" "joined:plaindm:$VERA:90" \
+        "event:plaindm:m.call.invite:{\"call_id\":\"ritaplain1\",\"party_id\":\"ritaparty\",\"version\":\"1\",\"lifetime\":60000,\"invitee\":\"$VERA\",\"offer\":{\"type\":\"offer\",\"sdp\":\"$sdp\"}}"
+    run v11x dv vera1 sleep:8
+    compose exec -T device-media sh -c "tail -n +$(( ${tlc:-0} + 1 )) /scratch/vera1/tacky.log" > "$tmp/vlog11x" 2>/dev/null
+    ck 11 "rita's second DM with vera (plain, after the encrypted one) reaches the device with no background error" \
+        sh -c "grep -q 'joined ' '$tmp/r11x' && [ -s '$tmp/vlog11x' ] && ! grep -q 'not known in dictionary' '$tmp/vlog11x'"
+    ck 11 "a call in the clear in it is ignored, the chat being encrypted (a gateway cannot forge one)" \
+        grep -q 'a call event in the clear in the encrypted' "$tmp/vlog11x"
+    fi
     run r11b mr tom "event:plaindm:m.call.invite:{\"call_id\":\"tomlegacy1\",\"party_id\":\"ritaparty\",\"version\":\"1\",\"lifetime\":60000,\"invitee\":\"$VERA\",\"offer\":{\"type\":\"offer\",\"sdp\":\"$sdp\"}}"
     run v11 dv vera1 "callev:Incoming:60"
     ck 11 "a legacy m.call.invite still rings the device's calls module" has "$tmp/v11" '^callev Incoming sid=tomlegacy1'
