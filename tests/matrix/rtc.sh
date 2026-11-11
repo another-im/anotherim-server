@@ -33,9 +33,9 @@
 #  9  forgery: a membership under another user's state key is stored and
 #     not forwarded; a key claiming another device, and one in the clear,
 #     are dropped by the device
-# 10  limits: 70 state sends in a minute, 11 delayed events
+# 10  limits: 121 state sends at once (60 a clock minute), 11 delayed events
 # 11  legacy coexistence: an m.call.invite still rings `calls`; a MatrixRTC
-#     call in the same DM wins; rita's second (plain) DM with vera reaches
+#     call in the same DM wins; sam's second (plain) DM with vera reaches
 #     the device without error, a call in the clear in it ignored
 # 12  resume: the SFU restarted mid-call, the device comes back in the
 #     call and media flows again
@@ -274,19 +274,21 @@ except Exception as e: print("000", e)' "$@"
     fi
 
     # ---- 11. legacy coexistence (before the limits: those leave the user rate-limited a minute);
-    # tom, whose only DM with vera this is (in rita's second, plain DM with vera a call in the
-    # clear is ignored: the chat is encrypted, checked first)
+    # tom, whose only DM with vera this is (in sam's second, plain DM with vera a call in the
+    # clear is ignored: the chat is encrypted, checked first with sam)
     if sc 11; then
     run r11 mr tom "plaindm:$VERA" "joined:plaindm:$VERA:90"
     sdp='v=0\r\no=- 3 3 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:rita\r\na=ice-pwd:ritapwdritapwdritapwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n'
-    # bug C: rita's second DM with vera (plain, after her encrypted one of 3) comes to the same chat
-    if sc 3; then
+    # bug C: sam's second DM with vera (plain, after the encrypted one vera made in 4) comes to the
+    # same chat. Sam, not rita: with two DMs of one pair the gateway sends the device's writes to the
+    # newer room, so rita's calls of 12 would no longer meet vera's membership.
+    if sc 4; then
     tlc=$(compose exec -T device-media sh -c 'wc -l < /scratch/vera1/tacky.log' 2>/dev/null)
-    run r11x mr rita "plaindm:$VERA" "joined:plaindm:$VERA:90" \
-        "event:plaindm:m.call.invite:{\"call_id\":\"ritaplain1\",\"party_id\":\"ritaparty\",\"version\":\"1\",\"lifetime\":60000,\"invitee\":\"$VERA\",\"offer\":{\"type\":\"offer\",\"sdp\":\"$sdp\"}}"
+    run r11x mr sam "plaindm:$VERA" "joined:plaindm:$VERA:90" \
+        "event:plaindm:m.call.invite:{\"call_id\":\"samplain1\",\"party_id\":\"samparty\",\"version\":\"1\",\"lifetime\":60000,\"invitee\":\"$VERA\",\"offer\":{\"type\":\"offer\",\"sdp\":\"$sdp\"}}"
     run v11x dv vera1 sleep:8
     compose exec -T device-media sh -c "tail -n +$(( ${tlc:-0} + 1 )) /scratch/vera1/tacky.log" > "$tmp/vlog11x" 2>/dev/null
-    ck 11 "rita's second DM with vera (plain, after the encrypted one) reaches the device with no background error" \
+    ck 11 "sam's second DM with vera (plain, after the encrypted one) reaches the device with no background error" \
         sh -c "grep -q 'joined ' '$tmp/r11x' && [ -s '$tmp/vlog11x' ] && ! grep -q 'not known in dictionary' '$tmp/vlog11x'"
     ck 11 "a call in the clear in it is ignored, the chat being encrypted (a gateway cannot forge one)" \
         grep -q 'a call event in the clear in the encrypted' "$tmp/vlog11x"
@@ -324,9 +326,12 @@ except Exception as e: print("000", e)' "$@"
 
     # ---- 10. limits (last of the device's: its user is rate-limited a minute after)
     if sc 10; then
-    run v10 dv vera1 "rtc_iqn:70:set:$RITA:<send xmlns='$NS' type='$T_MEMBER' state_key='_${VERA}_$vdev'>{}</send>"
-    ck 10 "70 state sends in a minute: the first 60 go" has "$tmp/v10" '^iqn ok=(5[0-9]|60) '
-    ck 10 "the rest are resource-constraint <limit name='state'/>" has "$tmp/v10" 'resource-constraint/limit/state=([1-9]|1[0-9])'
+    # The gateway counts per clock minute (a fixed window): a burst that crosses a minute's end
+    # may pass up to 120, so 121 sends always meet the limit, and 60 a window at most go.
+    run v10 dv vera1 "rtc_iqn:121:set:$RITA:<send xmlns='$NS' type='$T_MEMBER' state_key='_${VERA}_$vdev'>{}</send>"
+    ck 10 "121 state sends at once: 60 a minute go (one or two minutes' worth)" \
+        sh -c "n=\$(sed -n 's/^iqn ok=\([0-9]*\) .*/\1/p' '$tmp/v10' | head -1); [ -n \"\$n\" ] && [ \"\$n\" -ge 50 ] && [ \"\$n\" -le 120 ]"
+    ck 10 "the rest are resource-constraint <limit name='state'/>" has "$tmp/v10" 'resource-constraint/limit/state=[1-9][0-9]*'
     sleep 61
     run v10b dv vera1 "rtc_iqn:11:set:$RITA:<send xmlns='$NS' type='$T_MEMBER' state_key='_${VERA}_$vdev' delay_ms='3600000'>{}</send>"
     ck 10 "ten delayed events are taken" has "$tmp/v10b" '^iqn ok=10 '
