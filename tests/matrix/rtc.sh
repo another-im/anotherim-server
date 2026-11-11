@@ -152,6 +152,8 @@ except Exception as e: print("000", e)' "$@"
     elog > "$tmp/elog3"
     ck 3 "neither key is anywhere in ejabberd's debug log (Olm ciphertext only)" \
         sh -c "[ -n '$vkey' ] && [ -n '$rkey' ] && [ -s '$tmp/elog3' ] && ! grep -qF -e '$vkey' -e '$rkey' '$tmp/elog3'"
+    ck 3 "no OpenID token either (the device's <openid/> and lk-jwt-service's userinfo query, redacted)" \
+        sh -c "grep -q 'access_token' '$tmp/elog3' && ! grep -Eq \"access_token(=|='|\\\": *\\\")[A-Za-z0-9_-]{16}\" '$tmp/elog3'"
     ctl set_loglevel info >/dev/null 2>&1
     run r3e mr rita leave:dm
     run v3e dv vera1 "rtc_leave:$RITA" "rtc_ev:Left:jid=$(re "$RITA"):30"
