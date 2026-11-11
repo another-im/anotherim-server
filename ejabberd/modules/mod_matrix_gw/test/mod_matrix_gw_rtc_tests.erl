@@ -114,6 +114,43 @@ state_el_test() ->
     ?assertEqual(5, length(El2#xmlel.attrs)),
     ?assertEqual(<<"{}">>, fxml:get_tag_cdata(El2)).
 
+redact_log_test() ->
+    R = fun(Args) ->
+                #{msg := {_, A}} = ?M:redact_log(#{level => debug, msg => {"~p", Args}, meta => #{}}, []),
+                A
+        end,
+    Tok = <<"w7qmNBH-vjmJ3amxItd_6dToOiLtq52Wevrl3pZ7Y6o">>,
+    %% the <openid/> result as the router prints it (records, attrs)
+    El = #xmlel{name = <<"openid">>, attrs = [{<<"xmlns">>, ?NS}, {<<"access_token">>, Tok},
+                                              {<<"token_type">>, <<"Bearer">>}]},
+    [#iq{sub_els = [#xmlel{attrs = Attrs}]}] = R([#iq{id = <<"1">>, type = result, sub_els = [El]}]),
+    ?assertEqual(<<"[redacted]">>, proplists:get_value(<<"access_token">>, Attrs)),
+    ?assertEqual(<<"Bearer">>, proplists:get_value(<<"token_type">>, Attrs)),
+    %% the stream's Send XML, the HTTP query, a JSON body, an iolist
+    [X1, X2, X3, X4] = R([<<"<openid xmlns='urn:tacky:matrix-rtc:0' access_token='", Tok/binary, "' token_type='Bearer'/>">>,
+                          <<"/_matrix/federation/v1/openid/userinfo?access_token=", Tok/binary, "&x=1">>,
+                          <<"{\"access_token\": \"", Tok/binary, "\"}">>,
+                          [<<"a">> | <<"access_token=", Tok/binary>>]]),
+    ?assertEqual(<<"<openid xmlns='urn:tacky:matrix-rtc:0' access_token='[redacted]' token_type='Bearer'/>">>, X1),
+    ?assertEqual(<<"/_matrix/federation/v1/openid/userinfo?access_token=[redacted]&x=1">>, X2),
+    ?assertEqual(<<"{\"access_token\": \"[redacted]\"}">>, X3),
+    ?assertEqual([<<"a">> | <<"access_token=[redacted]">>], X4),
+    %% a Bearer header, as a header pair and in text
+    [H1, H2] = R([[{'Authorization', <<"Bearer ", Tok/binary>>}], <<"Authorization: Bearer ", Tok/binary>>]),
+    ?assertEqual([{'Authorization', <<"Bearer [redacted]">>}], H1),
+    ?assertEqual(<<"Authorization: Bearer [redacted]">>, H2),
+    %% nothing else changes; a report and a string are walked too
+    Plain = [<<"hello">>, {a, 1}, #{k => <<"v">>}, "text", 3],
+    ?assertEqual(Plain, R(Plain)),
+    #{msg := {report, #{q := Q}}} = ?M:redact_log(#{level => info, meta => #{},
+                                                    msg => {report, #{q => <<"access_token=", Tok/binary>>}}}, []),
+    ?assertEqual(<<"access_token=[redacted]">>, Q),
+    #{msg := {string, S}} = ?M:redact_log(#{level => info, meta => #{},
+                                            msg => {string, <<"access_token=", Tok/binary>>}}, []),
+    ?assertEqual(<<"access_token=[redacted]">>, S),
+    ?assertEqual(#{level => info}, ?M:redact_log(#{level => info}, [])),
+    ?assertEqual(nomatch, binary:match(iolist_to_binary(io_lib:format("~p", [R([El])])), Tok)).
+
 parse_test() ->
     P = fun mod_matrix_gw_rtc:parse_send/1,
     {ok, S} = P(send_el([{<<"type">>, ?MEMBER}, {<<"state_key">>, ?KEY}, {<<"delay_ms">>, <<"8000">>},

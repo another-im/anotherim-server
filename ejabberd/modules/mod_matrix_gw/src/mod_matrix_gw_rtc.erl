@@ -35,6 +35,10 @@
 %%%   audit          every send, forward, forgery, fire, token and userinfo
 %%%                  hit counted (status/1, the matrix_gw_rtc_status
 %%%                  command) and logged at info
+%%%   the log        no OpenID token in ejabberd's log at any level: a
+%%%                  primary logger filter (redact_log/2, installed by
+%%%                  init/1) masks it where the router's, the stream's and
+%%%                  ejabberd_http's debug lines would print it
 %%%
 %%% Not here (1.3.x): sending sticky events (MSC4354: the carry through
 %%% signing, the push to joining servers, the in-room map) and the MSC4195
@@ -53,7 +57,7 @@
          send_result/3, send_error/3, schedule/2, room_state_result/2,
          set_presence_hook/4, unset_presence_hook/4, remove_user/2,
          membership/4, userinfo/1, audit/5, status/1, status_command/1,
-         get_commands_spec/0]).
+         get_commands_spec/0, redact_log/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2,
          code_change/3]).
 
@@ -865,6 +869,62 @@ audit(Host, Kind, Who, Room, Meta) ->
     end,
     ok.
 
+%%--------------------------------------------------------------------
+%% Tokens out of the log
+%%--------------------------------------------------------------------
+
+%% ejabberd at debug level prints every stanza (ejabberd_router's Route,
+%% the stream's Send XML) and every HTTP query (ejabberd_http), so the
+%% <openid/> result and the userinfo URL would put a live OpenID token in
+%% the log file. A primary logger filter masks an access_token attribute,
+%% an access_token= query or JSON field and a Bearer header in every log
+%% event's arguments; an event it cannot walk passes unchanged.
+-define(LOG_FILTER, mod_matrix_gw_rtc_redact).
+-define(REDACTED, <<"[redacted]">>).
+-define(REDACT_DEPTH, 40).
+
+install_log_filter() ->
+    _ = logger:add_primary_filter(?LOG_FILTER, {fun ?MODULE:redact_log/2, []}),
+    ok.
+
+-spec redact_log(logger:log_event(), term()) -> logger:filter_return().
+redact_log(#{msg := Msg} = Event, _) ->
+    try Event#{msg := redact_msg(Msg)}
+    catch _:_ -> Event
+    end;
+redact_log(Event, _) ->
+    Event.
+
+redact_msg({report, R}) -> {report, redact(R, 0)};
+redact_msg({string, S}) -> {string, redact(S, 0)};
+redact_msg({Format, Args}) when is_list(Args) -> {Format, [redact(A, 0) || A <- Args]};
+redact_msg(Msg) -> Msg.
+
+redact(X, D) when D > ?REDACT_DEPTH -> X;
+redact({<<"access_token">>, V}, _) when is_binary(V) -> {<<"access_token">>, ?REDACTED};
+redact({'Authorization', <<"Bearer ", _/binary>>}, _) -> {'Authorization', <<"Bearer ", ?REDACTED/binary>>};
+redact(B, _) when is_binary(B) -> redact_bin(B);
+redact(L, D) when is_list(L) -> redact_list(L, D + 1);
+redact(T, D) when is_tuple(T) -> list_to_tuple([redact(E, D + 1) || E <- tuple_to_list(T)]);
+redact(M, D) when is_map(M) -> maps:map(fun(_, V) -> redact(V, D + 1) end, M);
+redact(X, _) -> X.
+
+%% Improper lists (iolists) too.
+redact_list([H | T], D) -> [redact(H, D) | redact_list(T, D)];
+redact_list([], _) -> [];
+redact_list(Tail, D) -> redact(Tail, D).
+
+redact_bin(B) ->
+    case binary:match(B, [<<"access_token">>, <<"Bearer ">>]) of
+        nomatch ->
+            B;
+        _ ->
+            B1 = re:replace(B, <<"(access_token(?:=|='|=\"|\":\\s*\"))[^'\"&\\s>]+">>,
+                            <<"\\1[redacted]">>, [global, {return, binary}]),
+            re:replace(B1, <<"(Bearer )[A-Za-z0-9._~+/=-]+">>, <<"\\1[redacted]">>,
+                       [global, {return, binary}])
+    end.
+
 %% The counters, [{Kind, N}].
 -spec status(binary()) -> [{atom(), non_neg_integer()}].
 status(Host) ->
@@ -905,6 +965,7 @@ timers(Host) ->
 -endif.
 
 init([Host]) ->
+    install_log_filter(),
     case ets:info(mem(Host)) of
         undefined -> ets:new(mem(Host), [named_table, public, set]);
         _ -> ok
