@@ -569,6 +569,10 @@ make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
 - **`make test-matrix`** and **`make test-matrix-deb`**: the Matrix
   gateway's federation rig against Synapse and its Debian package on the
   release, both described in ejabberd/modules/mod_matrix_gw/README.md.
+  `make test-matrix MATRIX_ONLY=rtc` is the MatrixRTC block, run only when
+  named: a LiveKit SFU and lk-jwt-service behind TLS, a headless Element
+  Call participant (tests/matrix/mxrtc.py) and real libtacky devices with
+  and without MatrixRTC, through the scenarios of tests/matrix/rtc.sh.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password
