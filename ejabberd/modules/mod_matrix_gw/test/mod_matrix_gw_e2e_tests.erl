@@ -139,6 +139,8 @@ ejabberd_test_() ->
                                {"remote claims, a request per server", fun remote_claim/0},
                                {"EDUs in: the origin, the stale copy, the fan-out", fun edus_in/0},
                                {"membership: peer servers and who shares a room", fun membership/0},
+                               {"a remote user newly shared: the copy stale, the room's devices told", fun newly_shared/0},
+                               {"the last shared room gone: the copy stale, nobody told", fun unshared/0},
                                {"the gateway's disco#info and the iqs through mod_matrix_gw", fun through/0},
                                {"S15: past the cap a new device retires the oldest unbound one", fun s15_device_cap/0}]]
      end}.
@@ -794,6 +796,118 @@ membership() ->
     M(<<"!a:one.test">>, MIA, leave),
     M(<<"!b:one.test">>, MIA, leave),
     ?assertEqual([], ?E2E:peer_servers(?HOST, <<"mia">>)).
+
+%% Matrix servers send m.device_list_update only to the servers already
+%% sharing a room with the user: a copy taken before is stale once a room
+%% is shared (the sandbox's mx2: a device made while no room was shared
+%% never reached the gateway).
+newly_shared() ->
+    M = fun(R, U, Ms) -> ?E2E:membership(?HOST, R, U, Ms) end,
+    OLI = <<"@oli:example.com">>,
+    ZOE = <<"@zoe:new.test">>,
+    Stale = fun(U) -> [R] = mnesia:dirty_read(matrix_remote_user, U), element(8, R) end,
+    ?assertMatch(#xmlel{}, bind(<<"oli@example.com/a">>, <<"OLIA">>)),
+    ?assertMatch(#xmlel{}, bind(<<"oli@example.com/b">>, <<"OLIB">>)),
+    %% zoe's keys fetched while no room is shared with her (a <keys-query/>)
+    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    [R0] = mnesia:dirty_read(matrix_remote_user, ZOE),
+    mnesia:dirty_write(setelement(3, R0, 5)),
+    ?assertEqual(false, Stale(ZOE)),
+    sunk(),
+    %% the room as a join's state brings it: zoe's row first, nobody local yet
+    M(<<"!n1:new.test">>, ZOE, join),
+    ?assertEqual(false, Stale(ZOE)),
+    ?assertEqual([], sunk()),
+    %% then oli's: zoe newly shared, the copy stale, oli's devices told
+    M(<<"!n1:new.test">>, OLI, join),
+    ?assertEqual(true, Stale(ZOE)),
+    Olis = lists:sort([D || {D, _} <- ?E2E:devices_of(?HOST, <<"oli">>)]),
+    ?assert(lists:member(<<"OLIA">>, Olis) andalso lists:member(<<"OLIB">>, Olis)),
+    ?assertEqual([{queue, <<"oli">>, D, {devices_changed, [{ZOE, 5}]}} || D <- Olis],
+                 lists:sort(sunk())),
+    %% fetched again: fresh; the same state again (rows there) changes nothing
+    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    ?assertEqual(false, Stale(ZOE)),
+    M(<<"!n1:new.test">>, OLI, join),
+    M(<<"!n1:new.test">>, ZOE, invite),
+    ?assertEqual(false, Stale(ZOE)),
+    ?assertEqual([], sunk()),
+    %% another room with her while one is shared: nothing
+    M(<<"!n2:new.test">>, OLI, join),
+    M(<<"!n2:new.test">>, ZOE, invite),
+    ?assertEqual(false, Stale(ZOE)),
+    ?assertEqual([], sunk()),
+    %% her invite taken up (a join on her row): stale and told, as an EDU would
+    M(<<"!n2:new.test">>, ZOE, join),
+    ?assertEqual(true, Stale(ZOE)),
+    ?assertEqual(length(Olis), length([x || {queue, <<"oli">>, _, {devices_changed, [{Z, 5}]}} <- sunk(), Z == ZOE])),
+    %% a remote user joining a room a local user is in: her own new row
+    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    M(<<"!n1:new.test">>, ZOE, leave),
+    M(<<"!n2:new.test">>, ZOE, leave),
+    ?assertEqual(true, Stale(ZOE)),
+    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    sunk(),
+    M(<<"!n2:new.test">>, ZOE, invite),
+    ?assertEqual(true, Stale(ZOE)),
+    ?assertEqual(length(Olis), length([x || {queue, <<"oli">>, _, {devices_changed, [{Z, _}]}} <- sunk(), Z == ZOE])),
+    %% a user never fetched: no copy made, the devices told (stream 0)
+    QUI = <<"@qui:new.test">>,
+    M(<<"!n2:new.test">>, QUI, join),
+    ?assertEqual([], mnesia:dirty_read(matrix_remote_user, QUI)),
+    ?assertEqual(length(Olis), length([x || {queue, <<"oli">>, _, {devices_changed, [{Q, 0}]}} <- sunk(), Q == QUI])),
+    %% local users' rows among themselves and nonsense: nothing
+    M(<<"!n2:new.test">>, ?KIM, join),
+    M(<<"!n2:new.test">>, <<"not an id">>, join),
+    ?assertEqual([], sunk()),
+    [M(<<"!n2:new.test">>, U, leave) || U <- [ZOE, QUI, ?KIM, <<"not an id">>, OLI]],
+    M(<<"!n1:new.test">>, OLI, leave),
+    sunk().
+
+%% The spec's other half: nobody here shares a room with the user any
+%% more, so no EDU keeps the copy fresh.
+unshared() ->
+    M = fun(R, U, Ms) -> ?E2E:membership(?HOST, R, U, Ms) end,
+    OLI = <<"@oli:example.com">>,
+    MIA = <<"@mia:example.com">>,
+    ZOE = <<"@zoe:new.test">>,
+    Stale = fun(U) -> [R] = mnesia:dirty_read(matrix_remote_user, U), element(8, R) end,
+    M(<<"!u1:new.test">>, OLI, join),
+    M(<<"!u1:new.test">>, MIA, join),
+    M(<<"!u1:new.test">>, ZOE, join),
+    M(<<"!u2:new.test">>, MIA, join),
+    M(<<"!u2:new.test">>, ZOE, join),
+    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    sunk(),
+    %% oli leaves; mia still shares both rooms
+    M(<<"!u1:new.test">>, OLI, leave),
+    ?assertEqual(false, Stale(ZOE)),
+    %% mia leaves one; the other room is still shared
+    M(<<"!u1:new.test">>, MIA, leave),
+    ?assertEqual(false, Stale(ZOE)),
+    %% a leave of a row never there: nothing
+    M(<<"!u3:new.test">>, ZOE, leave),
+    ?assertEqual(false, Stale(ZOE)),
+    %% zoe leaves the last shared room (she stays in u1 with nobody local)
+    M(<<"!u2:new.test">>, ZOE, leave),
+    ?assertEqual(true, Stale(ZOE)),
+    ?assertEqual([], sunk()),
+    %% the local side going does the same: back in u2, fetched, then mia goes
+    M(<<"!u2:new.test">>, ZOE, join),
+    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    sunk(),
+    M(<<"!u2:new.test">>, MIA, ban),
+    ?assertEqual(true, Stale(ZOE)),
+    ?assertEqual([], sunk()),
+    %% a direct chat still shares: not stale
+    M(<<"!u2:new.test">>, MIA, join),
+    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    mnesia:dirty_write({matrix_direct, {{<<"mia">>, ?HOST}, ZOE}, <<"!dm2:example.com">>}),
+    M(<<"!u2:new.test">>, MIA, leave),
+    ?assertEqual(false, Stale(ZOE)),
+    mnesia:dirty_delete(matrix_direct, {{<<"mia">>, ?HOST}, ZOE}),
+    [M(R, ZOE, leave) || R <- [<<"!u1:new.test">>, <<"!u2:new.test">>]],
+    sunk().
 
 through() ->
     %% the gateway's own disco#info

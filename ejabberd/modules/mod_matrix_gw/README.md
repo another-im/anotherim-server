@@ -322,7 +322,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as eleven patches for ProcessOne's
+`upstream/` has the fork's changes as twelve patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -355,7 +355,9 @@ against 26.09-1:
 11. a fetched event kept with the state after it (`/state` answers the
    state before it), and room version 12's creator join by its only
    previous event; a power levels event naming a creator refused, not
-   raised.
+   raised;
+12. a remote user's copy of keys stale once a room is first shared with
+   them (the devices sharing it told) and once none is shared any more.
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
@@ -647,7 +649,12 @@ each device (an installation) one Matrix device bound to its resource.
   the master key and a self-signing key signed by it; `<keys-query/>` (at
   most 50 users) answers ours from the tables and a remote user's from a
   copy fetched with `/user/keys/query`, fresh for an hour or until an EDU
-  says it changed, `fresh='0'` when the server cannot be reached;
+  says it changed or the user comes to share a room with a local user for
+  the first time (their server tells device changes only to the servers
+  already sharing a room: the copy is then fetched again and the local
+  devices sharing the room get `<devices-changed/>`; a remote invite taken
+  up the same) or shares one no longer, `fresh='0'` when the server cannot
+  be reached;
   `<keys-claim/>` hands one one-time key out per device in a transaction,
   else the fallback key (kept), else `<missing/>`, and claims remote keys
   with `/user/keys/claim`, a request per server.
