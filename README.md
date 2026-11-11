@@ -302,7 +302,7 @@ service `pubsub.<domain>` (`access_model` open, `persist_items`,
 client reads the node with plain XEP-0060 and adds a pack from it by its
 URI, `xmpp:pubsub.<domain>?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=<id>`
 (anotherim's Stickers page, "All stickers", lists it). Two kinds of pack go
-there:
+there (the second only in the past):
 
 - **The admin's.** libtacky's `tackyd stickers publish -acc admin@<domain>
   -password … -dir DIR -name NAME [-summary TEXT]` makes a pack of the
@@ -310,22 +310,15 @@ there:
   catalogue, creating the node when it is not there, and prints its URI.
   Run it from any machine with libtacky's `tackyd` that reaches the
   server.
-- **Telegram sets.** The gateway's ad-hoc command "Import Telegram sticker
-  pack" (node `import-stickers` on `telegram.<domain>`) takes a set's short
-  name or its `t.me/addstickers/<name>` link from a linked user, puts the
-  set's static stickers (at most 120; animated ones are skipped) into
-  `upload.<domain>` and publishes the pack, answering with its URI; a set
-  imported once answers at once, and from then on that set's stickers from
-  Telegram name their pack, so a tap on one offers it. Nothing is imported
-  unasked.
+- **Telegram sets, before tackygram 0.5.** Older gateways published
+  imported sets here; their packs stay and are still read. Since 0.5 the
+  gateway serves Telegram sets itself, as node `urn:xmpp:stickers:0` on
+  `telegram.<domain>` (its "Import Telegram sticker pack" command answers
+  that URI), and writes nothing to this catalogue.
 
 Whoever creates the node owns it, and only the owner and its publishers
-may publish. When the gateway creates it, it makes `admin@<domain>` a
-publisher too (tackygram's `-catalogue-publishers`); when the admin's
-`tackyd` creates it first, the admin makes `telegram.<domain>` a publisher
-of the node (XEP-0060 §8.9, from any client that edits affiliations), or
-the gateway's imports are refused. `pubsub_createnode` in ejabberd.yml
-lets local users and the gateway create nodes.
+may publish. `pubsub_createnode` in ejabberd.yml lets local users create
+nodes (and a pre-0.5 gateway, which created the node itself).
 
 The packs' files are ordinary uploads, so a lifecycle rule that expires
 the upload bucket's files (see "Uploads") empties the catalogue's packs
