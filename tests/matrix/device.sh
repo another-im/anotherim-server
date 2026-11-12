@@ -6,7 +6,8 @@
 # with the gateway fork; on the Matrix side matrix-nio with its end-to-end
 # encryption (tests/matrix/mxdev.py) is nina (two, then three devices),
 # otto and paul on synapse.test. The scenarios are matrix-e2ee-design.md
-# §7.3's (1-10) and the rig brief's 12-14 (files, a call, a room); 11/15
+# §7.3's (1-10), the rig brief's 12-14 (files, a call, a room), 16 (a room
+# of version 12) and 17 (a device made before a room was shared); 11/15
 # (the deb) is tests/matrix-deb.sh's, which runs scenario 1 of this block
 # on the deb (DEVICE_ONLY=1). DEVICE_ONLY="1 2" runs only those scenarios' checks
 # (each scenario sets up what the later ones need, so the steps of the
@@ -361,6 +362,39 @@ if want device; then
     run n16d mxd nina send:v12room:nina-in-v12-room
     run d16c dev dora1 "expect:room:body=nina-in-v12-room .*enc=matrix:90"
     ck 16 "nina's message in it reads on dora's device" has "$tmp/d16c" 'body=nina-in-v12-room'
+    fi
+
+    if upto 17; then
+    # ---- 17. a device made while no room was shared (the LAN sandbox's
+    # mx2): Synapse sends m.device_list_update only to the servers already
+    # sharing a room with the user, so the gateway's copy of quin's keys,
+    # taken before any room was shared, misses the device he signs in
+    # with after; once he shares a room with dora the copy is stale and her
+    # device told, and the room key reaches that new device too
+    QUINM=@quin:synapse.test
+    xk17() { compose exec -T client python3 /rig/xmppkeys.py dora@another.test secret-dora/k17 "$@" 2>&1; }
+    run q17 mxd quin sleep:0
+    run x17 xk17 "query:$QUINM"
+    run q17b mxd quin@2 sleep:0
+    run x17b xk17 "query:$QUINM"
+    quin2=$(compose exec -T client python3 -c 'import json; print(json.load(open("/tmp/mxdev-quin-2/session.json"))["device"])' 2>/dev/null)
+    ck 17 "the gateway took quin's keys while no room was shared with him (one device)" \
+        has "$tmp/x17" "^user $QUINM .*fresh=1 devices=[A-Z]+\$"
+    ck 17 "his second device, made after, is not in the copy the gateway serves within the hour" \
+        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1' '$tmp/x17b' && ! grep -q '$quin2' '$tmp/x17b'"
+    run q17c mxd quin room:dcroom "invite:dcroom:$ANNM"
+    room17=$(val "$tmp/q17c" 's/^room //p')
+    run d17 dev dora1 invites:90 roominfo:room "state:room"
+    ck 17 "dora's device joins quin's encrypted room" and '^invited ' '^state encrypted=1 ' "$tmp/d17"
+    run x17c xk17 "query:$QUINM"
+    ck 17 "the room shared, the gateway asks synapse.test again: both his devices" \
+        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1 .*$quin2' '$tmp/x17c'"
+    run d17b dev dora1 "send:room:hello-quin-both"
+    run q17d mxd quin@2 "expect:${room17:-dcroom}:body=hello-quin-both .*enc=megolm:90"
+    run q17e mxd quin "expect:dcroom:body=hello-quin-both .*enc=megolm:90"
+    ck 17 "dora's message: quin's device made before the room was shared decrypts it" \
+        has "$tmp/q17d" 'body=hello-quin-both .*enc=megolm'
+    ck 17 "and his first" has "$tmp/q17e" 'body=hello-quin-both .*enc=megolm'
     fi
 
     if [ "$fail" != 0 ]; then
