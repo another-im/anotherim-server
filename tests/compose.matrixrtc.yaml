@@ -1,0 +1,102 @@
+# The MatrixRTC block's additions to tests/compose.matrix.yaml (make
+# test-matrix MATRIX_ONLY=rtc; tests/matrix.sh adds this file to
+# COMPOSE_FILE when the block runs, tests/matrix/rtc.sh): a LiveKit SFU
+# (wss://livekit.test) and Element's JWT service in front of it
+# (https://rtc.test, both behind rtc-tls's nginx under the rig CA; the
+# focus both servers name: Synapse in .well-known and matrix_rtc, the
+# gateway in its rtc_transports), each pinned by digest; the Matrix +
+# LiveKit participant mxrtc (tests/matrix/mxrtc.py, rtc.Dockerfile); and two
+# libtacky devices over the integ/1.3 tree, `device-media` (MatrixRTC
+# built, the webrtc media backend on libwebrtc's dummy audio and synthetic
+# camera) and `device-nortc` (the same tree as a WITH_MATRIXRTC=0 build has
+# it: its _build/ext without matrixrtc/, which is what deps.mk's
+# prune-off-exts leaves a Tcl program, tacky/core/build.tcl). ejabberd runs
+# the image's configuration with the gateway's rtc options added
+# (RTC_EJABBERD_YML, rtc.sh makes it). Everything on the rig's network,
+# nothing published on the host.
+services:
+  ejabberd:
+    volumes:
+      - ${RTC_EJABBERD_YML:?}:/opt/ejabberd/conf/ejabberd.yml:ro,z
+
+  livekit:
+    image: ${LIVEKIT_IMAGE:-docker.io/livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20}
+    command: ["--config", "/livekit.yaml"]
+    volumes:
+      - ./matrix/livekit.yaml:/livekit.yaml:ro,z
+
+  lk-jwt:
+    image: ${LK_JWT_IMAGE:-ghcr.io/element-hq/lk-jwt-service@sha256:b821befeb148929825f1a9059253d9faa0764991f45c07a91db5ad21a81c2dde}
+    environment:
+      LIVEKIT_URL: wss://livekit.test
+      LIVEKIT_KEY: devkey
+      LIVEKIT_SECRET: rig-livekit-secret-0123456789abcdef0123
+      LIVEKIT_FULL_ACCESS_HOMESERVERS: synapse.test,another.test
+      LIVEKIT_JWT_BIND: ":8080"
+      LIVEKIT_LOG_LEVEL: debug
+    volumes:
+      # the OpenID userinfo checks reach both servers' federation under the rig CA
+      - ${MATRIX_CA:?}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro,z
+
+  # TLS in front of both, under the rig CA, as every deployment has it
+  # (libtacky's HTTP takes plain http to its own machine only):
+  # https://rtc.test -> lk-jwt:8080, wss://livekit.test -> livekit:7880
+  rtc-tls:
+    image: ${RTC_TLS_IMAGE:-docker.io/library/nginx@sha256:0dcc88822d45581e65ae329f8be769762bf628d3b2bb7d2a077d4aa5c98b30e3}
+    environment:
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+    volumes:
+      - ./matrix/rtc-tls.conf.template:/etc/nginx/templates/rtc.conf.template:ro,z
+      - ${MATRIX_CA:?}/rtc.crt:/certs/rtc.crt:ro,z
+      - ${MATRIX_CA:?}/rtc.key:/certs/rtc.key:ro,z
+    depends_on: [lk-jwt, livekit]
+    networks:
+      default:
+        aliases: [rtc.test, livekit.test]
+
+  mxrtc:
+    image: ${RTC_CLIENT_IMAGE:-localhost/anotherim-matrix-rig-rtc:1}
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      SSL_CERT_FILE: /ca.crt
+    volumes:
+      - ./matrix:/rig:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
+
+  device-media:
+    image: ${DEVICE_IMAGE:-localhost/libtacky-build:linux}
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp
+      XMPP_DOMAIN: another.test
+      DEVICE_MEDIA: webrtc
+      TACKY_MEDIA_WEBRTC_DUMMY_AUDIO: "1"
+      TACKY_MEDIA_WEBRTC_FAKE_CAMERA: "1"
+    volumes:
+      - ${RTC_TACKY_SRC:-/data/another-im/wt-lt-rtc-fix}:/src:ro
+      - ./matrix:/rig:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
+      - rtcscratch:/scratch
+
+  device-nortc:
+    image: ${DEVICE_IMAGE:-localhost/libtacky-build:linux}
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp
+      XMPP_DOMAIN: another.test
+      DEVICE_MEDIA: webrtc
+      TACKY_MEDIA_WEBRTC_DUMMY_AUDIO: "1"
+      TACKY_MEDIA_WEBRTC_FAKE_CAMERA: "1"
+    volumes:
+      - ${RTC_TACKY_SRC:-/data/another-im/wt-lt-rtc-fix}:/src:ro
+      - ${RTC_NORTC_EXT:?}:/src/_build/ext:ro
+      - ./matrix:/rig:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
+      - rtcscratch2:/scratch
+
+volumes:
+  rtcscratch:
+  rtcscratch2:
