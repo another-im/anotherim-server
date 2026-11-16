@@ -19,7 +19,9 @@
 #   tackygram/       0700, with TACKYGRAM=1:
 #     env            0600, rewritten: the gateway's domain, the component secret,
 #                    TG_API_ID, TG_API_HASH, the calls' settings and its
-#                    HTTPS listener's (TACKYGRAM_HTTPS_PORT, 5444)
+#                    HTTPS listener's (TACKYGRAM_HTTPS_PORT, 5444), its
+#                    plain loopback listener off (TACKYGRAM_HTTP_LISTEN):
+#                    the network namespace is ejabberd's and apushd's too
 #     key            the master key, made once, 0400 owned by the container's user
 #   directory/       0700, with DIRECTORY=1:
 #     env            0600, rewritten: people.<domain>, the component secret and
@@ -104,6 +106,7 @@ secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 files=compose.yaml
 [ "$CERTS" = acme ] && files=$files:compose.acme.yaml
 [ -n "$TACKYGRAM" ] && files=$files:compose.tackygram.yaml
+[ -n "$TACKYGRAM" ] && [ "$CERTS" = acme ] && files=$files:compose.tackygram-acme.yaml
 [ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
@@ -166,7 +169,7 @@ if [ -n "$TACKYGRAM" ]; then
         "TG_API_ID=$api_id" "TG_API_HASH=$api_hash" \
         "TACKYGRAM_CALL_PORTS=$call_ports" "TACKYGRAM_CALL_IP=$call_ip" \
         "TACKYGRAM_CALL_STUN=$call_stun" \
-        "TACKYGRAM_HTTPS_LISTEN=:$https_port" \
+        "TACKYGRAM_HTTP_LISTEN=off" "TACKYGRAM_HTTPS_LISTEN=:$https_port" \
         "TACKYGRAM_TLS_CERT=/run/tls/cert.pem" "TACKYGRAM_TLS_KEY=/run/tls/key.pem" \
         "TACKYGRAM_PROXY_URL=https://$DOMAIN:$https_port/tg/" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"

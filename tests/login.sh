@@ -18,9 +18,10 @@
 # carried through it.
 # And the Telegram gateway's own HTTPS listener as compose runs it
 # (TACKYGRAM=1): make env writes its port (5444), listener, certificate and
-# key paths and https://<domain>:5444/tg/ as its links' base; tls-sync.sh
-# copies the server's certificate and key for it (state/<domain>/certs, then
-# a newer one in the database volume's acme/live) owned by 65534, the key
+# key paths and https://<domain>:5444/tg/ as its links' base, its plain
+# listener off; tls-sync.sh, with compose's two capabilities, copies the
+# server's certificate and key for it (state/<domain>/certs, then one in the
+# database volume's acme/live that expires later) owned by 65534, the key
 # readable by it alone; and a stand-in for the gateway, as 65534 with those
 # files, answers /tg/health over TLS on that port, the certificate valid
 # for the domain.
@@ -139,19 +140,23 @@ check "make env gives the gateway its HTTPS port, 5444" grep -qx "TACKYGRAM_HTTP
 check "and its listener, certificate, key and links' base" \
     [ "$(tgenv TACKYGRAM_HTTPS_LISTEN) $(tgenv TACKYGRAM_TLS_CERT) $(tgenv TACKYGRAM_TLS_KEY) $(tgenv TACKYGRAM_PROXY_URL)" = \
       ":5444 /run/tls/cert.pem /run/tls/key.pem https://$DOMAIN:5444/tg/" ]
-tlssync() {
-    "$ENGINE" run --rm --user 0 --network none --entrypoint /bin/sh -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" \
-        -v "$acme:/database:ro,z" -v "$state/certs:/certs:ro,z" -v "$NAME-tls:/tls" "$IMAGE" /tls-sync.sh once 2>&1
+check "and its plain loopback listener off, in a network namespace it shares" [ "$(tgenv TACKYGRAM_HTTP_LISTEN)" = off ]
+tlssync() {     # as compose.tackygram.yaml runs it
+    "$ENGINE" run --rm --user 0 --network none --read-only --tmpfs /tmp --cap-drop ALL --cap-add CHOWN \
+        --cap-add DAC_READ_SEARCH -e DOMAIN=$DOMAIN -e TLS_SETTLE=1 --entrypoint /bin/sh \
+        -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" -v "$acme:/database:ro,z" -v "$state/certs:/certs:ro,z" \
+        -v "$NAME-tls:/tls" "$IMAGE" /tls-sync.sh once 2>&1
 }
 out=$(tlssync); echo "$out" | sed 's/^/      /'
 check "tls-sync takes state/<domain>/certs' certificate" has "tls-sync: the gateway's certificate from /certs/server.pem"
 mkdir -p "$acme/acme/live"
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=$DOMAIN" \
+# valid longer than make certs-selfsigned's 365 days: the one that expires last is taken
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 400 -subj "/CN=$DOMAIN" \
     -addext "subjectAltName=DNS:$DOMAIN" -keyout "$acme/k" -out "$acme/c" 2>/dev/null
 cat "$acme/c" "$acme/k" > "$acme/acme/live/0123456789abcdef0123456789abcdef01234567"
 chmod 0644 "$acme/acme/live/"*
 out=$(tlssync; tlssync); echo "$out" | sed 's/^/      /'
-check "then ACME's newer one, and nothing again while it is the same" \
+check "then ACME's, which expires later, and nothing again while it is the same" \
     [ "$out" = "tls-sync: the gateway's certificate from /database/acme/live/0123456789abcdef0123456789abcdef01234567" ]
 out=$("$ENGINE" run --rm --user 0 --entrypoint sh -v "$NAME-tls:/tls:ro" "$IMAGE" -c 'stat -c "%n %u:%g %a" /tls/cert.pem /tls/key.pem' 2>&1)
 echo "$out" | sed 's/^/      /'

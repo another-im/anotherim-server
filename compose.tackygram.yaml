@@ -25,7 +25,14 @@
 # its key, from where ejabberd keeps it (the database volume's acme/live with
 # CERTS=acme, state/<domain>/certs otherwise) into the volume tackygram-tls,
 # owned by the gateway's uid 65534 and readable by it alone, hourly and when
-# it changes; the gateway mounts that volume read-only.
+# it changes; the gateway mounts that volume read-only. tackygram-tls is root
+# with two capabilities only (CHOWN, for the copy's owner, and
+# DAC_READ_SEARCH, to read ejabberd's files), no network, a read-only root
+# and a tmpfs /tmp; the database volume is mounted into it only with
+# CERTS=acme (compose.tackygram-acme.yaml). The gateway's plain loopback
+# listener is off (TACKYGRAM_HTTP_LISTEN=off in its env): ejabberd, apushd
+# and the people directory share this network namespace, and that listener
+# believes an X-Real-IP from the loopback.
 services:
   ejabberd:
     ports:
@@ -38,7 +45,7 @@ services:
     env_file:
       # TACKYGRAM_DOMAIN, COMPONENT_SECRET, TG_API_ID, TG_API_HASH,
       # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN,
-      # TACKYGRAM_HTTPS_LISTEN, TACKYGRAM_TLS_CERT, TACKYGRAM_TLS_KEY,
+      # TACKYGRAM_HTTP_LISTEN, TACKYGRAM_HTTPS_LISTEN, TACKYGRAM_TLS_CERT, TACKYGRAM_TLS_KEY,
       # TACKYGRAM_PROXY_URL
       - state/${DOMAIN:?}/tackygram/env
     environment:
@@ -52,10 +59,15 @@ services:
     image: ${IMAGE:?}
     network_mode: none
     user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      DOMAIN: ${DOMAIN:?}
     entrypoint: ["/bin/sh", "/tls-sync.sh"]
     volumes:
       - ./tls-sync.sh:/tls-sync.sh:ro,z
-      - database:/database:ro
       - ./state/${DOMAIN:?}/certs:/certs:ro,z
       - tackygram-tls:/tls
     restart: unless-stopped

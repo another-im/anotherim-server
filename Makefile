@@ -10,7 +10,7 @@
 #   make directory-image | directory-publish    the people directory's image, libtacky's
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix
+#   make test-login | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix
 #                                      live tests of the image (tests/)
 #   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_asip (+its five helper beams) and the Matrix gateway fork as six .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
@@ -38,7 +38,7 @@
 # credentials, calls and HTTPS port, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-tls-sync test-acme test-push test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -112,6 +112,11 @@ test-matrix-deb: module-deb
 # the people directory when DIRECTORY_IMAGE is there (make directory-image).
 test-login: image
 	ENGINE=$(ENGINE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) tests/login.sh $(IMAGE)
+
+# tls-sync.sh, the Telegram gateway's copy of the server's certificate, on
+# the layouts a server keeps it in (one file, certbot's, several, ACME's).
+test-tls-sync: image
+	ENGINE=$(ENGINE) tests/tls-sync.sh $(IMAGE)
 
 # The compose deployment with CERTS=acme, against a test ACME server (step-ca).
 test-acme: image
