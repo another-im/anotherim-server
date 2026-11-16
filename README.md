@@ -98,8 +98,10 @@ Two ways, chosen at `make env`:
 
 - **`CERTS=files`, the default.** Put PEM files in `state/<domain>/certs/`:
   your own certificate (a wildcard one is fine) with its chain and key, in
-  one file or several, readable by everyone (0644), since ejabberd runs as
-  uid 9000. For a trial, `make certs-selfsigned DOMAIN=...` makes one.
+  one file or several (certbot's `fullchain.pem` and `privkey.pem` as they
+  are), readable by everyone (0644), since ejabberd runs as uid 9000. With
+  `TACKYGRAM=1` one of them must name `<domain>` itself, not only
+  `*.<domain>`: the gateway's links are on `https://<domain>:5444`. For a trial, `make certs-selfsigned DOMAIN=...` makes one.
 - **`CERTS=acme`.** ejabberd gets a Let's Encrypt certificate itself, for
   the domain and `conference.<domain>`, over HTTP-01 on port 80, which then
   has to reach this host for both names (`make dns`'s records). `make up`
@@ -187,6 +189,18 @@ Published on the host:
 The component port 5347 and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
 
+The published ports must reach the containers with each client's own
+address: ejabberd's per-address limits (mod_fail2ban, the shapers) and
+the Telegram gateway's (its rate limit and its places for streams) key on
+it. A port forwarder that relays connections in user space shows every
+client as one internal address, and those limits then act on all users
+together: one user's failed logins lock everyone out, one video seek
+slows every user's files. Rootless Podman relays a compose network's
+published ports so (rootlessport), and Docker's userland proxy does for
+IPv6 clients of an IPv4-only network; rootful Podman and Docker forward
+IPv4 in the kernel and keep the address. Check it once: ejabberd's log
+line for a login names the client's address, not a private one.
+
 ### Push
 
 apushd runs in ejabberd's network namespace: it connects to the component
@@ -250,15 +264,25 @@ of a Telegram file is stored on the server. In compose the gateway
 serves them over HTTPS itself, on its own port (`TACKYGRAM_HTTPS_PORT`,
 5444 by default, published on ejabberd, whose network namespace it
 shares), with the server's certificate: the small service
-`tackygram-tls` (`tls-sync.sh`, as root in a container of the server's
-image) copies the certificate and its key from where ejabberd keeps them
-(the database volume's `acme/live/` with `CERTS=acme`,
-`state/<domain>/certs/` otherwise) into the volume `tackygram-tls`,
-owned by the gateway's uid 65534 and readable by it alone, at start,
-every hour and so after each renewal, and the gateway mounts that volume
-read-only and picks a new certificate up by itself. `make env` writes
-the gateway's `TACKYGRAM_HTTPS_LISTEN`, `TACKYGRAM_TLS_CERT`,
-`TACKYGRAM_TLS_KEY` and `TACKYGRAM_PROXY_URL=https://<domain>:5444/tg/`.
+`tackygram-tls` (`tls-sync.sh`, as root with only the capabilities to
+read ejabberd's files and to give the copy away, no network, a read-only
+root, in a container of the server's image) copies the certificate for
+`<domain>`, its chain and its key from where ejabberd keeps them (the
+database volume's `acme/live/` with `CERTS=acme`, mounted into it only
+then; `state/<domain>/certs/` otherwise, in one file or several) into
+the volume `tackygram-tls`, owned by the gateway's uid 65534 and readable
+by it alone, at start, every hour and so after each renewal, and the
+gateway mounts that volume read-only and picks a new certificate up by
+itself. Of several certificates it takes the one valid now for
+`<domain>`, with its key there, that expires last, and it takes no file
+while ejabberd is still writing it. `make env` writes the gateway's
+`TACKYGRAM_HTTPS_LISTEN`, `TACKYGRAM_TLS_CERT`, `TACKYGRAM_TLS_KEY` and
+`TACKYGRAM_PROXY_URL=https://<domain>:5444/tg/`, and turns its plain
+loopback listener off (`TACKYGRAM_HTTP_LISTEN=off`): ejabberd, apushd and
+the people directory share its network namespace, and that listener
+takes a client's address from `X-Real-IP` sent from the loopback. If
+`tackygram-tls` logs "no certificate for <domain> with its key yet",
+the gateway has no HTTPS and copies files.
 A gateway whose `/tg/` does not answer its health check falls back to
 copying files into `upload.<domain>`, as before 0.5.
 
@@ -270,16 +294,25 @@ the server block that already fronts the domain:
 ```nginx
 location /tg/ {
     proxy_pass http://127.0.0.1:5380;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
     proxy_set_header X-Real-IP $remote_addr;
     proxy_buffering off;
     proxy_request_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
     client_max_body_size 4g;
     access_log off;
 }
 ```
 
-with the gateway's `-proxy-url https://<that host>/tg/`. The two lines
-beyond the streaming ones matter. The gateway's per-address limits key
+with the gateway's `-proxy-url https://<that host>/tg/`. The streaming
+lines keep a file out of nginx's temporary files and in one piece:
+nginx speaks HTTP/1.0 to a backend unless told otherwise, and then holds
+a client's chunked upload in its temporary files before passing it on,
+whatever `proxy_request_buffering` says; and its 60 s default timeouts
+cut an upload the gateway holds while Telegram asks it to wait, or a
+download queued for a free place. The two lines after them matter more. The gateway's per-address limits key
 on `X-Real-IP`, the one header it trusts, and only from the loopback:
 without `proxy_set_header` nginx passes on whatever `X-Real-IP` a client
 sends, or none, so every user shares one rate bucket (one video seek
