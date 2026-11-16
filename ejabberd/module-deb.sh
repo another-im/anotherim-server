@@ -17,12 +17,13 @@
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
 #   ejabberd-patch-captcha-pow  not a module: the release's own
-#                               ejabberd_captcha and mod_register_web with
+#                               ejabberd_captcha, mod_register_web and
+#                               mod_muc_room with
 #                               ejabberd/patches/ applied (a captcha-protected
 #                               room's join challenge carries captcha_pow's
 #                               proof of work), over the release's beams
 #
-# The patch package replaces two files the ejabberd package owns, so it
+# The patch package replaces three files the ejabberd package owns, so it
 # moves them aside with dpkg-divert (preinst; to <file>.distrib, which the
 # code loader never reads) and puts them back when it is removed (postrm).
 # While the diversion stands, a reinstall of ejabberd 26.09-1 writes its own
@@ -265,8 +266,11 @@ captcha_cmd) a room can be made captcha-protected at all; before, it could
 not, and anyone joined. It is ejabberd'"'"'s own ejabberd_captcha and
 mod_register_web with anotherim-server'"'"'s ejabberd/patches/ applied, built
 with the release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
+Its mod_muc_room answers a MUC/Sub subscribe that passed the room'"'"'s CAPTCHA;
+the release'"'"'s took the answer for the room'"'"'s state and the room died at its
+next stanza, every occupant with it.
 
-The release'"'"'s two beams are diverted (dpkg-divert) to
+The release'"'"'s three beams are diverted (dpkg-divert) to
 $RELEASE_DIR/<name>.beam.distrib
 and come back when this package is removed.
 
@@ -284,8 +288,9 @@ DIVERT=1
 pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room join challenges (patched ejabberd_captcha)
  ejabberd 26.09'"'"'s ejabberd_captcha and mod_register_web with anotherim-server'"'"'s
  patch: a captcha-protected room challenges with the XEP-0158 proof of work
- (captcha_pow). Diverts the release'"'"'s two beams. Built for ProcessOne'"'"'s
- ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow ejabberd_captcha mod_register_web
+ (captcha_pow); mod_muc_room answers a MUC/Sub subscribe let through the
+ CAPTCHA instead of dying. Diverts the release'"'"'s three beams. Built for
+ ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow ejabberd_captcha mod_register_web mod_muc_room
 DIVERT=
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
