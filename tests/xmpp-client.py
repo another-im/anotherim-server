@@ -172,6 +172,30 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       <condition>|open`, `other list: <outcome>` and `other revoke:
       <outcome>` (OTHERJID asking for JID's), and last `laptop token: …`
       (the asking client's own token still good).
+
+  The foreign servers of push-public.sh (a stock ejabberd, a Prosody) are
+  logged in to the RFC 6120 way, SASL PLAIN over direct TLS and a resource
+  bind, since a stock server need not offer SASL2:
+
+  xmpp-client.py pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
+      log in and run the ad-hoc command urn:tacky:push:register:0 at
+      PUSHJID with the FIELD=VALUE answers. Prints `register: completed`
+      (or `register: error <condition>`), then one `FIELD: VALUE` line per
+      field of the command's result form.
+
+  xmpp-client.py fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
+      log in, enable push (XEP-0357) at PUSHJID/NODE with the FIELD=VALUE
+      publish-options, and leave: MODE `offline` closes the stream (the
+      account offline, its messages offline ones), MODE `hibernate` has
+      XEP-0198 resumption enabled and then drops the connection without a
+      word, so the session waits to be resumed and the server pushes for
+      what it queues. Prints `push: result|error <condition>`, then `left`.
+
+  xmpp-client.py fsend HOST PORT JID PASSWORD TO KIND...
+      log in and send TO one stanza per KIND: `message` (a chat message
+      with a body), `receipt` (a XEP-0184 <received/> alone), `chatstate`
+      (a XEP-0085 <composing/> alone); a second's wait, then close. Prints
+      `sent`.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -1364,6 +1388,123 @@ def cam(host, port, jid, password, other, other_password):
     print("laptop token: %s" % token_login("laptop"), flush=True)
 
 
+# The foreign servers: SASL PLAIN over direct TLS and a resource bind.
+NS_STREAMS = "http://etherx.jabber.org/streams"
+NS_SASL = "urn:ietf:params:xml:ns:xmpp-sasl"
+NS_BIND = "urn:ietf:params:xml:ns:xmpp-bind"
+NS_COMMANDS = "http://jabber.org/protocol/commands"
+NS_PUSH = "urn:xmpp:push:0"
+
+
+def legacy_login(host, port, jid, password):
+    """A stream on HOST:PORT (direct TLS) logged in as JID with SASL PLAIN,
+    a resource bound."""
+    user, domain = jid.split("@", 1)
+    s = Stream(host, port, domain)
+    s.expect(q(NS_STREAMS, "features"))
+    s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
+    el = s.read()
+    if el is None or el.tag != q(NS_SASL, "success"):
+        s.close()
+        raise Refused("SASL: %s" % (None if el is None else ET.tostring(el).decode()))
+    s.open()
+    s.expect(q(NS_STREAMS, "features"))
+    bound = ask(s, "<bind xmlns='%s'><resource>test-%s</resource></bind>" % (NS_BIND, uuid.uuid4().hex[:8]),
+                "bind", "set")
+    if outcome(bound) != "result":
+        raise RuntimeError("bind: %s" % outcome(bound))
+    return s
+
+
+def form_fields(x):
+    """[(var, [values])] of a data form."""
+    return [(f.get("var"), [v.text or "" for v in f.iter("{jabber:x:data}value")])
+            for f in x.iter("{jabber:x:data}field")]
+
+
+def pubreg(host, port, jid, password, push_jid, *answers):
+    s = legacy_login(host, port, jid, password)
+    node = "urn:tacky:push:register:0"
+    first = ask(s, "<command xmlns='%s' node='%s' action='execute'/>" % (NS_COMMANDS, node), "reg1", "set", push_jid)
+    if outcome(first) != "result":
+        print("register: %s" % outcome(first), flush=True)
+        s.close()
+        return
+    cmd = first.find(q(NS_COMMANDS, "command"))
+    if cmd.get("status") != "completed":
+        form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
+                       for k, v in (a.split("=", 1) for a in answers))
+        answer = ask(s, "<command xmlns='%s' node='%s' sessionid=%s action='complete'>"
+                     "<x xmlns='jabber:x:data' type='submit'>%s</x></command>"
+                     % (NS_COMMANDS, node, quoteattr(cmd.get("sessionid", "")), form), "reg2", "set", push_jid)
+        if outcome(answer) != "result":
+            print("register: %s" % outcome(answer), flush=True)
+            s.close()
+            return
+        cmd = answer.find(q(NS_COMMANDS, "command"))
+    print("register: %s" % cmd.get("status"), flush=True)
+    x = cmd.find("{jabber:x:data}x")
+    for var, values in (form_fields(x) if x is not None else []):
+        if var != "FORM_TYPE":
+            print("%s: %s" % (var, "|".join(values)), flush=True)
+    for note in cmd.iter(q(NS_COMMANDS, "note")):
+        print("note %s: %s" % (note.get("type", "info"), note.text or ""), flush=True)
+    s.close()
+
+
+def fenable(host, port, jid, password, push_jid, node, mode, *fields):
+    s = legacy_login(host, port, jid, password)
+    h = 0
+    if mode == "hibernate":
+        s.write("<enable xmlns='%s' resume='true'/>" % NS_SM)
+        while True:
+            el = s.read()
+            if el is None or el.tag == q(NS_SM, "failed"):
+                raise RuntimeError("stream management not enabled")
+            if el.tag == q(NS_SM, "enabled"):
+                break
+    form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
+                   for k, v in (f.split("=", 1) for f in fields))
+    s.write("<iq type='set' id='push'><enable xmlns='%s' jid=%s node=%s>"
+            "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
+            "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></enable></iq>"
+            % (NS_PUSH, quoteattr(push_jid), quoteattr(node), form))
+    while True:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no answer to the push enable")
+        if el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+            h += 1
+        if el.tag == q(NS_SM, "r"):
+            s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "push":
+            print("push: %s" % outcome(el), flush=True)
+            break
+    s.write("<presence/>")
+    time.sleep(1)
+    if mode == "hibernate":
+        s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        time.sleep(0.5)
+        s.sock.close()      # no </stream>: the session waits to be resumed
+    else:
+        s.close()
+    print("left", flush=True)
+
+
+def fsend(host, port, jid, password, to, *kinds_):
+    s = legacy_login(host, port, jid, password)
+    s.write("<presence/>")
+    for kind in kinds_:
+        id_ = quoteattr("f%d" % time.time_ns())
+        inner = {"message": "<body>hello from %s</body><request xmlns='urn:xmpp:receipts'/>" % escape(jid),
+                 "receipt": "<received xmlns='urn:xmpp:receipts' id='m1'/>",
+                 "chatstate": "<composing xmlns='http://jabber.org/protocol/chatstates'/>"}[kind]
+        s.write("<message to=%s type='chat' id=%s>%s</message>" % (quoteattr(to), id_, inner))
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
@@ -1406,5 +1547,11 @@ if __name__ == "__main__":
         phone(args[0], int(args[1]), *args[2:])
     elif cmd == "idle" and len(args) == 6 and args[4] in ("answer", "mute", "mute-sm"):
         idle(args[0], int(args[1]), *args[2:])
+    elif cmd == "pubreg" and len(args) >= 5:
+        pubreg(args[0], int(args[1]), *args[2:])
+    elif cmd == "fenable" and len(args) >= 7 and args[6] in ("offline", "hibernate"):
+        fenable(args[0], int(args[1]), *args[2:])
+    elif cmd == "fsend" and len(args) >= 6:
+        fsend(args[0], int(args[1]), *args[2:])
     else:
         sys.exit(__doc__)

@@ -12,15 +12,18 @@
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix
 #                                      live tests of the image (tests/)
+#   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
+#                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
 #   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_asip (+its five helper beams) and the Matrix gateway fork as six .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
 #   make test-sip                      live: mod_asip in ejabberd 26.09 with a real FreeSWITCH registered over
 #                                      TLS, calls both ways (tests/sip/; needs libtacky's dist/tackyd, LIBTACKY)
-#   make test-module-deb               live: the five .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
+#   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
+#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make directory-import DOMAIN=... CSV=registry.csv
 #                                      a registry (jid,name,phone,code) into the running directory
@@ -38,13 +41,15 @@
 # acme (Let's Encrypt by ejabberd itself). TACKYGRAM=1 adds the Telegram
 # gateway as telegram.<domain>, DELTAGRAM=1 the Delta Chat gateway as
 # delta.<domain> (the domain's mail on port 25), DIRECTORY=1 the people
-# directory as people.<domain>. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
+# directory as people.<domain>. PUBLIC_PUSH=1 (kept) opens push.<domain> to
+# other servers' accounts: make dns then lists its records, certs-selfsigned
+# always names it, and make up with CERTS=acme asks for it too. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
 # UPLOAD_URL, ACME_URL, the iOS and Android push keys, the gateway's API
 # credentials, calls and HTTPS port, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-tls-sync test-deltagram test-acme test-push test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-tls-sync test-deltagram test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -68,6 +73,8 @@ need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
+# PUBLIC_PUSH as given, else as make env kept it
+public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/compose.env 2>/dev/null))
 
 image:
 	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f ejabberd/Dockerfile .
@@ -140,6 +147,13 @@ test-acme: image
 test-push: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push.sh
 
+# Other servers' accounts pushed through push.<domain>: a stock ejabberd and
+# a Prosody federating with the deployment under a test CA, apushd's public
+# path (its secret, its limits). `tests/push-public.sh up` keeps it running
+# as a rig for libtacky's and apushd's own tests and prints where it is. ~2 min.
+test-push-public: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-public.sh
+
 # Pushes to a phone whose connection went quiet without a goodbye (stream
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.
 test-push-dead: image
@@ -202,7 +216,8 @@ env:
 # DELTAGRAM=1 the domain's mail too: the MX (this host, whose A/AAAA are
 # above), SPF, the DKIM key make env made (its record as dkim-keygen printed
 # it, a whole line or the TXT value alone), DMARC, and the PTR to ask the
-# hosting provider for.
+# hosting provider for; with PUBLIC_PUSH=1 push.<domain>'s too, which
+# other servers look up.
 dns:
 	$(need_domain)
 	$(need_ip)
@@ -219,6 +234,15 @@ dns:
 	    _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
 	    _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
 	    _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478; \
+	  if [ '$(public_push)' = 1 ]; then \
+	    echo '; push.$(DOMAIN): the App Server of other servers'"'"' accounts (PUBLIC_PUSH=1), reached on 5269;'; \
+	    echo '; its A record is for the certificate'"'"'s HTTP-01 with CERTS=acme'; \
+	    printf '%-30s IN A     %s\n' push $(IP); \
+	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' push $(IP6);) \
+	    printf '%-30s IN SRV   0 5 5269 $(DOMAIN).\n' _xmpp-server._tcp.push; \
+	  else \
+	    echo '; push.$(DOMAIN) needs no record while only this server'"'"'s accounts push there (PUBLIC_PUSH=1 adds them)'; \
+	  fi; \
 	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
 	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
 	  echo '; uploads: $(or $(UPLOAD_URL),https://upload.$(DOMAIN)/files/) is the store'"'"'s, not this server'"'"'s; its host points there'; \
@@ -244,24 +268,28 @@ certs-selfsigned:
 	$(need_domain)
 	mkdir -p $(STATE)/certs
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN)" \
+	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:push.$(DOMAIN)" \
 	    -keyout $(STATE)/certs/key.tmp -out $(STATE)/certs/cert.tmp 2>/dev/null
 	cat $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp > $(STATE)/certs/server.pem
 	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
 	chmod 0644 $(STATE)/certs/server.pem
 
 # With CERTS=acme, once ejabberd has started: the certificate for the domain
-# and conference.<domain>, asked for when ejabberd holds none (a fresh
-# database volume); it is kept there and ejabberd renews it.
+# and conference.<domain>, and push.<domain> with PUBLIC_PUSH=1, asked for
+# when ejabberd holds none for one of them (a fresh database volume,
+# PUBLIC_PUSH=1 newly given); it is kept there and ejabberd renews it.
 up:
 	$(need_domain)
 	$(need_env)
 	$(compose) up -d
 	@if grep -qx CERTS=acme $(STATE)/compose.env; then \
-	    $(compose) exec -T ejabberd ejabberdctl started && \
-	    if $(compose) exec -T ejabberd ejabberdctl list_certificates | grep -q .; then :; else \
-	        echo "make up: asking Let's Encrypt for $(DOMAIN) and conference.$(DOMAIN)"; \
-	        $(compose) exec -T ejabberd ejabberdctl request_certificate $(DOMAIN),conference.$(DOMAIN); \
+	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))"; \
+	    $(compose) exec -T ejabberd ejabberdctl started || exit 1; \
+	    held=$$($(compose) exec -T ejabberd ejabberdctl list_certificates) || exit 1; \
+	    for n in $$names; do printf '%s\n' "$$held" | grep -q "^$$n[[:space:]]" || missing=1; done; \
+	    if [ -n "$${missing:-}" ]; then \
+	        echo "make up: asking Let's Encrypt for $$(echo $$names | sed 's/ \([^ ]*\)$$/ and \1/; s/ \([^ ]*\) and/, \1 and/')"; \
+	        $(compose) exec -T ejabberd ejabberdctl request_certificate $$(echo $$names | tr ' ' ,); \
 	    fi; \
 	fi
 
