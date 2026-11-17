@@ -1,0 +1,152 @@
+From 4d6e81058582e6182ff043ebeae4f624337d55b5 Mon Sep 17 00:00:00 2001
+From: "Paavel A." <pd@narayana.im>
+Date: Wed, 11 Nov 2026 22:00:00 +0200
+Subject: [PATCH 12/12] mod_matrix_gw: Keep the state after a fetched event,
+ room version 12's creator join
+
+A missing event whose prev event the gateway holds without its state
+(the auth chain and state of send_join) has that prev event's state
+fetched with /state. /state answers the state before the event (a state
+event leaves itself out, as Synapse serves it), and it was kept as the
+state after it: a create event fetched so had an empty state, and the
+creator's own join after it, then the power levels, were refused as
+not allowed by the state before them. A room joined with eleven events
+before the join (an encrypted room of two invites) showed it: the
+creator's join is then the earliest of get_missing_events' ten. The
+fetched event is now authorised against the state before it and kept
+with itself in its state, as every other event.
+
+In room version 12 the creator's join is allowed as the spec words rule
+5.3.1, its only previous event being the create event (the create event
+is in no auth_events there, so their count tells nothing); a power
+levels event naming a creator, or a create event whose
+additional_creators is no list of user ids, is refused rather than
+raising out of the auth rules.
+---
+ src/mod_matrix_gw_room.erl | 68 ++++++++++++++++++++++++--------------
+ 1 file changed, 44 insertions(+), 24 deletions(-)
+
+diff --git a/src/mod_matrix_gw_room.erl b/src/mod_matrix_gw_room.erl
+index c0c70c36d..6641fe47b 100644
+--- a/src/mod_matrix_gw_room.erl
++++ b/src/mod_matrix_gw_room.erl
+@@ -1903,12 +1903,20 @@ do_auth_and_store_external_events(EventList, Data) ->
+                           %% at it (a missing prev event and its /state)
+                           %% becomes part of the room's graph as one /send
+                           %% brings: allowed by that state, soft-failed
+-                          %% against the current one
+-                          case auth_before(Ev, Ev#event.state_map, Acc) of
++                          %% against the current one. That state is the
++                          %% one before the event (/state leaves a state
++                          %% event itself out, as Synapse serves it); the
++                          %% event keeps the state after it, itself in,
++                          %% as every other event's state map is (a create
++                          %% event kept with an empty map refused the
++                          %% creator's own join after it)
++                          Before = Ev#event.state_map,
++                          Ev2 = Ev#event{state_map = state_after(Ev, Before)},
++                          case auth_before(Ev, Before, Acc) of
+                               true ->
+-                                  case soft_failed(Ev, Acc) of
+-                                      true -> Acc#data{events = (Acc#data.events)#{E => Ev}};
+-                                      false -> store_event(Ev, Acc)
++                                  case soft_failed(Ev2, Acc) of
++                                      true -> Acc#data{events = (Acc#data.events)#{E => Ev2}};
++                                      false -> store_event(Ev2, Acc)
+                                   end;
+                               false ->
+                                   error({event_auth_error, E})
+@@ -1982,14 +1990,11 @@ check_event_auth(Event, StateMap, Data) ->
+                                             case Event#event.json of
+                                                 #{<<"content">> :=
+                                                       #{<<"additional_creators">> := Creators}} when is_list(Creators) ->
+-                                                    lists:foreach(
+-                                                      fun(C) ->
+-                                                              case check_user_id(C) of
+-                                                                  true -> ok;
+-                                                                  false -> error(not_allowed)
+-                                                              end
+-                                                      end, Creators),
+-                                                    true;
++                                                    %% a bad one refuses the
++                                                    %% event (false), never raises
++                                                    lists:all(
++                                                      fun(C) -> is_binary(C) andalso check_user_id(C) end,
++                                                      Creators);
+                                                 #{<<"content">> :=
+                                                       #{<<"additional_creators">> := _}} ->
+                                                     false;
+@@ -2093,13 +2098,25 @@ check_event_auth(Event, StateMap, Data) ->
+ check_event_auth_join(Event, StateMap, Data) ->
+     RoomVersion = Data#data.room_version,
+     StateKey = Event#event.state_key,
++    Create = maps:get({?ROOM_CREATE, <<"">>}, StateMap, undefined),
+     case {length(Event#event.auth_events),
+           RoomVersion#room_version.implicit_room_creator,
+-          maps:get({?ROOM_CREATE, <<"">>}, StateMap, undefined)} of
++          Create} of
+         {1, false, #event{json = #{<<"content">> := #{<<"creator">> := StateKey}}}} ->
+             ?DEBUG("creator join ~p~n", [Event]),
+             true;
+-        {1, true, #event{sender = StateKey}} ->
++        %% room version 12 names the create event in no
++        %% auth_events (json_to_event/2 puts it back), so its rule 5.3.1
++        %% is read as the spec words it: the only previous event is the
++        %% create event, its sender joining
++        {1, true, #event{sender = StateKey, id = CreateID}}
++          when RoomVersion#room_version.hydra,
++               Event#event.prev_events == [CreateID],
++               Event#event.sender == StateKey ->
++            ?DEBUG("creator join ~p~n", [Event]),
++            true;
++        {1, true, #event{sender = StateKey}}
++          when not RoomVersion#room_version.hydra ->
+             ?DEBUG("creator join ~p~n", [Event]),
+             true;
+         _ ->
+@@ -2411,14 +2428,16 @@ check_event_auth_power_levels(Event, StateMap, Data) ->
+                                         _ ->
+                                             [C]
+                                     end,
++                                %% refused (false) like every
++                                %% other rule here, never raised
+                                 case maps:size(maps:with(Creators, Users)) > 0 of
+                                     true ->
+-                                        error(creators_in_pl);
++                                        error(not_allowed);
+                                     false ->
+                                         ok
+                                 end;
+                             _ ->
+-                                error(missed_create_event)
++                                error(not_allowed)
+                         end
+                 end,
+                 CheckKeys =
+@@ -3090,15 +3109,16 @@ get_event_prev_state_map(Event, Data) ->
+           end, Event#event.prev_events),
+     resolve_state_maps(StateMaps, Data).
+ 
++%% The state after Event from the state before it (type and state key to
++%% event id): a state event's own key names the event.
++state_after(#event{state_key = undefined}, Before) ->
++    Before;
++state_after(#event{type = Type, state_key = Key, id = ID}, Before) ->
++    Before#{{Type, Key} => ID}.
++
+ do_resolve_auth_store_event(Event, SoftFailCheck, Data) ->
+     StateMap = get_event_prev_state_map(Event, Data),
+-    StateMap2 =
+-        case Event#event.state_key of
+-            undefined ->
+-                StateMap;
+-            _ ->
+-                StateMap#{{Event#event.type, Event#event.state_key} => Event#event.id}
+-        end,
++    StateMap2 = state_after(Event, StateMap),
+     Event2 = Event#event{state_map = StateMap2},
+     case check_event_auth(Event2, Data) andalso auth_before(Event2, StateMap, Data) of
+         true ->
+-- 
+2.56.0
+
