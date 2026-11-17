@@ -91,6 +91,12 @@ check "the schedule README has the module's block and no SQL to set up" \
         && ! grep -q '^  sql_type' \$r"
 check "each depends on exactly ejabberd 26.09-1" \
     in_box "for d in /dist/ejabberd-mod-*.deb; do [ \"\$(dpkg-deb -f \$d Depends)\" = 'ejabberd (= 26.09-1)' ] || exit 1; done"
+# The version: the module's last commit's date and time, then the hash, so
+# two builds of one day sort by time and not by the hash's text.
+check "each version is 0~date.time.hash+ejabberd26.09, a later time sorting after" \
+    in_box "for d in $(printf '/dist/%s ' "${debs[@]##*/}"); do dpkg-deb -f \$d Version | grep -Eqx '0~[0-9]{8}\.[0-9]{6}\.[0-9a-f]{7,}(\.dirty)?\+ejabberd26\.09' || exit 1; done \
+        && dpkg --compare-versions 0~20261117.045805.1d9f6f6+ejabberd26.09 gt 0~20261117.043901.b4b50f2+ejabberd26.09 \
+        && dpkg --compare-versions 0~20261117.000001.fffffff+ejabberd26.09 gt 0~20261116.235959.1111111+ejabberd26.09"
 
 # The configuration: the package's own default, its host made $DOMAIN, the
 # READMEs' lines added (the modules at the end of modules:, which is the
