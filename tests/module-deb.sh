@@ -2,7 +2,7 @@
 # The module packages on the server they are for: ProcessOne's ejabberd
 # 26.09-1 .deb installed with apt on Debian trixie (as production runs it,
 # but with no systemd in the container: ejabberdctl starts it), then the
-# five .debs `make module-deb` built in dist/, then the configuration their
+# six .debs `make module-deb` built in dist/, then the configuration their
 # READMEs ask for added to the package's own default ejabberd.yml.
 #
 #   tests/module-deb.sh          `make test-module-deb` (after make module-deb)

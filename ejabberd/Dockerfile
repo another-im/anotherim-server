@@ -126,7 +126,7 @@ COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_asip, mod_matrix_gw and the patched ejabberd_captcha eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_asip, mod_matrix_gw and the patched ejabberd_captcha, mod_muc_room and mod_register_web eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image

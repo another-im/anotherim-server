@@ -167,7 +167,7 @@ secret for any component name. It listens on 127.0.0.1 only.
 - SRV for servers (`_xmpp-server._tcp` 5269, also for `conference`);
 - SRV for calls (`_stun` and `_turn`, udp and tcp, 3478);
 - with `DELTAGRAM=1`, the domain's mail: MX, SPF, DKIM and DMARC, and a
-  note of the PTR to set (see "Delta Chat").
+  note of the PTR to set (see "Delta Chat");
 - with `PUBLIC_PUSH=1`, A (and AAAA) and the servers' SRV for `push`.
 
 Matrix federation needs no record of its own: other homeservers reach the
@@ -657,6 +657,7 @@ The copies are ordinary uploads to the store: its lifecycle rule applies.
 | `media_max_entries` | `100000` | how many of the users' files have an `mxc://` id |
 
 None of them needs a line in ejabberd.yml here.
+
 ## Patched ejabberd
 
 The release's `captcha_pow` (our processone/ejabberd#4594) reaches only the
@@ -676,10 +677,14 @@ carries the BEAM files over the release's own. No configuration changes:
 `captcha_pow` is already set. The patch is written against upstream
 (`git format-patch`, it applies to master as well) and is a candidate for a
 pull request to processone/ejabberd; once a release has it, the patches
-directory goes.
+directory goes. `ejabberd/patches/ejabberd-muc-captcha-subscribe.patch`
+makes `mod_muc_room` answer a MUC/Sub subscribe that passed a
+captcha-protected room's CAPTCHA; the release's took the answer for the
+room's state and the room died at its next stanza, every occupant with it.
 
 A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
-same two beams from `make module-deb` as the package
+same three beams (`ejabberd_captcha`, `mod_register_web`,
+`mod_muc_room`) from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
 package and the image carry byte-identical files. It installs them into the
 release's ebin and moves the release's own aside with `dpkg-divert` (to
@@ -925,11 +930,13 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
     one to a room she is not subscribed to is refused `not-allowed` at
     once.
 
-- **`make test-module-deb`** builds the four module packages and the
-  patch package (`make module-deb`: ejabberd-mod-apush,
+- **`make test-module-deb`** builds the module packages and the patch
+  package (`make module-deb`: ejabberd-mod-apush,
   ejabberd-mod-component-iq, ejabberd-mod-schedule,
-  ejabberd-mod-client-access and ejabberd-patch-captcha-pow, for a server
-  on ProcessOne's own ejabberd 26.09-1 .deb) and installs them beside that .deb, installed with apt on Debian
+  ejabberd-mod-client-access, ejabberd-mod-asip, ejabberd-mod-matrix-gw
+  and ejabberd-patch-captcha-pow, for a server on ProcessOne's own
+  ejabberd 26.09-1 .deb) and installs all but the Matrix gateway's (make
+  test-matrix-deb has that one) beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
   configuration (no database to set up). It checks each installs and
   depends on exactly 26.09-1, each version is
@@ -940,12 +947,17 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   released, the carbon, bob's archive, the Telegram redirect through
   `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as
   its README says): the hibernated phone with its token listed, revoked
-  (no token, no resumption), a live session's stream ended, bob refused.
+  (no token, no resumption), a live session's stream ended, bob refused;
+  and mod_asip's registrar (passwords stored SCRAM'ed): the PBX's REGISTER
+  over SIP/TCP challenged for the domain's realm and accepted with the
+  digest of `peer_password`, a wrong password 401, ann's account 403, the
+  release's mod_sip not loaded.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's two beams diverted, the patched one surviving a reinstall of
+  release's three beams diverted, the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
   challenged with the proof of work alone, solved, accepted by the room
-  and bob in (`xmpp-client.py powroom`), and the release's beams back after
+  and bob in, a MUC/Sub subscribe challenged, solved and answered with
+  the room alive after (`xmpp-client.py powroom`), and the release's beams back after
   `dpkg -r`.
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
