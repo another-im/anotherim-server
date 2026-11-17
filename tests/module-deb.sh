@@ -17,10 +17,12 @@
 # his archive, has it from her bare JID; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
 # stream ended, while bob may not ask for hers; ejabberd-patch-captcha-pow
-# diverts the release's ejabberd_captcha and mod_register_web, its beams
+# diverts the release's ejabberd_captcha, mod_register_web and mod_muc_room, its beams
 # (the image's own) survive a reinstall of ejabberd 26.09-1, a captcha_pow
-# server with no captcha_cmd offers rooms the captcha_protected option, and
-# removing the package brings the release's beams back. Exit status
+# server with no captcha_cmd offers rooms the captcha_protected option, a
+# MUC/Sub subscribe that passes such a room's challenge is answered and the
+# room lives on (the release's mod_muc_room died there), and removing the
+# package brings the release's beams back. Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -74,13 +76,14 @@ for p in apush component-iq schedule client-access; do
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
-check "the release's two beams are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.beam\\.distrib by ejabberd-patch-captcha-pow')\" = 2 ] \
-        && test -f $ebin/ejabberd_captcha.beam.distrib -a -f $ebin/mod_register_web.beam.distrib"
-patched() {   # the patched ejabberd_captcha is the one in the ebin
-    in_box "grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam"
+check "the release's three beams are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.beam\\.distrib by ejabberd-patch-captcha-pow')\" = 3 ] \
+        && test -f $ebin/ejabberd_captcha.beam.distrib -a -f $ebin/mod_register_web.beam.distrib -a -f $ebin/mod_muc_room.beam.distrib"
+patched() {   # the patched ejabberd_captcha and mod_muc_room are the ones in the ebin
+    in_box "grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam \
+        && ! cmp -s $ebin/mod_muc_room.beam $ebin/mod_muc_room.beam.distrib"
 }
-check "the patched ejabberd_captcha is in place" patched
+check "the patched ejabberd_captcha and mod_muc_room are in place" patched
 in_box "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall /tmp/ejabberd.deb >/dev/null 2>&1"
 check "a reinstall of ejabberd 26.09-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
@@ -123,6 +126,7 @@ check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mo
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
+ctl register carl $DOMAIN secret-carl >/dev/null
 client() {
     "$ENGINE" run --rm --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,Z" \
         "$PYTHON_IMAGE" python3 /c.py "$@"
@@ -151,18 +155,26 @@ check "the laptop's token untouched" has "laptop token: accepted"
 
 # captcha_pow alone (the package's own default config has no captcha_cmd):
 # ann makes a captcha-protected room, bob's join is challenged with the
-# proof of work alone, solved and answered to the room, and he is in
-out=$(client powroom localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob "pow@conference.$DOMAIN" 2>&1 || true)
+# proof of work alone, solved and answered to the room, and he is in; carl,
+# no member, subscribes (MUC/Sub) instead, is challenged the same way and
+# answered, and the room still echoes ann afterwards
+out=$(client powroom localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob "pow@conference.$DOMAIN" \
+    "carl@$DOMAIN" secret-carl 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "with captcha_pow alone a room can be made captcha-protected" has "option: yes"
 check "a join is challenged with the proof of work alone" has "challenge: FORM_TYPE,from,challenge,sid,SHA-256"
 check "the solved proof is accepted by the room" has "answer: result"
 check "and bob is in" has "joined: yes"
+check "a subscribe is challenged with the proof of work too" has "subscribe challenge: FORM_TYPE,from,challenge,sid,SHA-256"
+check "the subscribe's solved proof is accepted" has "subscribe answer: result"
+check "the subscribe is answered once it passed" has "subscribed: result"
+check "and the room lives on" has "room alive: yes"
+check "no room crash in the log" in_box "! grep -q 'mod_muc_room.*terminat\|function_clause' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 
 ctl stop >/dev/null 2>&1 || true
 in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
 check "removing the patch package brings the release's beams back" \
     in_box "! grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam && test -f $ebin/mod_register_web.beam \
-        && ! test -e $ebin/ejabberd_captcha.beam.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
+        && test -f $ebin/mod_muc_room.beam && ! test -e $ebin/ejabberd_captcha.beam.distrib && ! test -e $ebin/mod_muc_room.beam.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
 
 exit "$fail"
