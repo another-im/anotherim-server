@@ -5,8 +5,9 @@ release) with two modules of ours and one configuration for every
 deployment, run by compose (Docker or Podman) with the push daemon
 [apushd](https://dev.another.im/another-im/apushd) beside it and, if you
 like, the Telegram gateway
-[tackygram](https://dev.another.im/another-im/tackygram) and the people
-directory. The Makefile builds the image and writes a deployment's
+[tackygram](https://dev.another.im/another-im/tackygram), the Delta Chat
+gateway [deltagram](https://dev.another.im/another-im/deltagram) and the
+people directory. The Makefile builds the image and writes a deployment's
 environment and DNS zone.
 
 ```
@@ -15,6 +16,7 @@ anotherim-server/
   compose.yaml             ejabberd and apushd
   compose.acme.yaml        port 80 for ejabberd's own Let's Encrypt, when CERTS=acme
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
+  compose.deltagram.yaml   the Delta Chat gateway beside them and port 25, when DELTAGRAM=1
   compose.directory.yaml   the people directory beside them, when DIRECTORY=1
   directory/Dockerfile     the people directory's image: libtacky's tackyd, built from its source
   env.sh                   make env: every file of a deployment, from its settings
@@ -47,6 +49,7 @@ anotherim-server/
 | **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
+| **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. See "Delta Chat" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
@@ -84,13 +87,14 @@ That is all `make up` does, but for asking for the certificate once with
 | the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
+| deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/deltagram:latest` |
 | the people directory, with `DIRECTORY=1` | `make directory-image` here | `dev.another.im/another-im/people-directory:latest` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
 its own repository (the directory's is `make directory-publish` here),
 after you log in to dev.another.im. A server pulls what it does not have.
-Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=` and
-`DIRECTORY_IMAGE=` at `make env`.
+Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
+`DELTAGRAM_IMAGE=` and `DIRECTORY_IMAGE=` at `make env`.
 
 ### Certificate
 
@@ -135,8 +139,8 @@ Two ways, chosen at `make env`:
   files, the domain and the images.
 
 Beside them are `apushd/` (Push, below) and, with `TACKYGRAM=1`,
-`tackygram/` (Telegram, below), with `DIRECTORY=1` `directory/` (People
-directory, below). All of it is written by `env.sh`, which
+`tackygram/` (Telegram, below), with `DELTAGRAM=1` `deltagram/` (Delta
+Chat, below), with `DIRECTORY=1` `directory/` (People directory, below). All of it is written by `env.sh`, which
 `make env` runs and whose header lists every file and setting. It checks
 what it is given before it writes anything, so a refused `make env`
 changes nothing, and running it again keeps the secrets and keys.
@@ -153,7 +157,9 @@ secret for any component name. It listens on 127.0.0.1 only.
 - A, and AAAA with `IP6`, for the domain and `conference`;
 - SRV for clients (`_xmpp-client._tcp` 5222, `_xmpps-client._tcp` 5223);
 - SRV for servers (`_xmpp-server._tcp` 5269, also for `conference`);
-- SRV for calls (`_stun` and `_turn`, udp and tcp, 3478).
+- SRV for calls (`_stun` and `_turn`, udp and tcp, 3478);
+- with `DELTAGRAM=1`, the domain's mail: MX, SPF, DKIM and DMARC, and a
+  note of the PTR to set (see "Delta Chat").
 
 Matrix federation needs no record of its own: other homeservers reach the
 gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
@@ -180,7 +186,9 @@ Published on the host:
   that cannot connect to each other); open it in the firewall to wherever
   the users' clients are, on the address `IP` names;
 - 80 for the ACME challenges, with `CERTS=acme` (ejabberd's 8080 in the
-  container: its uid may not bind 80 in a rootless one).
+  container: its uid may not bind 80 in a rootless one);
+- 25 for mail, with `DELTAGRAM=1` (the gateway's 2525 in ejabberd's
+  container, whose network it shares).
 
 The component port 5347 and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
@@ -292,6 +300,53 @@ COMPOSE_FILE=compose.yaml:compose.tackygram.yaml:fake.yaml \
 
 The fake account links by QR code or by phone `+15550000000` with code
 `12345`, and its contact `@alice` answers every message with an echo.
+
+### Delta Chat
+
+`make env ... DELTAGRAM=1` adds the Delta Chat gateway
+(`compose.deltagram.yaml`): every user of the domain is a Delta Chat
+(chatmail) address at their own JID, `ann@chat.example.org`, and their
+mail contacts are `bob\40example.org@delta.<domain>` in their roster.
+The OpenPGP keys are on the users' devices (the app publishes the public
+key in PEP); the gateway carries their encrypted mail and never reads it.
+It holds two keys of its own: the domain's DKIM key and the master key its
+queue and the users' settings are sealed under.
+
+1. `make env ... DELTAGRAM=1`, at every `make env` like `TACKYGRAM=1`. The
+   first one makes both keys with the gateway's image.
+2. `make dns ... DELTAGRAM=1`: the four records, `MX 10 <domain>.` (this
+   host), `"v=spf1 a mx -all"`, `deltagram._domainkey` and `_dmarc`
+   (`p=reject`). The domain's mail now comes here: if the domain has an
+   SPF record already, merge `a mx` into it rather than adding a second.
+   Ask the hosting provider for the PTR record: the server's address
+   pointing back at the domain, without which most receivers refuse the
+   mail.
+3. Port 25 open both ways. Many hosts block 25 out: then send through a
+   smarthost, `SMARTHOST='host:port [user:pass]'` at `make env`. Rootless
+   Podman binds 25 only with `net.ipv4.ip_unprivileged_port_start` at 25
+   or below.
+
+A domain whose mail lived elsewhere keeps it with `LEGACY_MX=host[:port]`:
+classic mail the users' settings do not take goes there unchanged
+instead of being refused. Both settings are
+kept from one `make env` to the next; `LEGACY_MX=` empties one.
+
+Who gets in: encrypted mail to a user with a key, the SecureJoin handshake,
+and chat messages from people the user knows. A chat message from a
+stranger is a contact request by default; `DELTAGRAM_STRANGERS=encrypted`
+(in a compose override's `environment`) refuses those. Classic mail (a
+Thunderbird, a web form) is each user's choice in the gateway's Settings,
+as Delta Chat's "Show classic emails": from contacts (the default), from
+anyone whose SPF or DKIM passes, or none.
+
+`state/<domain>/deltagram/` holds `env` (0600), `key` and `dkim.pem` (both
+0400, the container's user's) and `dkim.txt`, the record for `make dns`.
+Losing `dkim.pem`: `make env` again (it makes a new one when the file is
+gone) and change the DNS record; until the record changes, the mail fails
+DKIM and DMARC refuses it. Losing `key`: the
+queued mail and the users' settings are gone, nothing else (contacts and
+keys are in the users' rosters and PEP); back it up apart from the volume
+`deltagram` (with Podman, `podman unshare cat`).
 
 ### Sticker packs
 
@@ -435,9 +490,10 @@ A client asks `upload.<domain>` for a slot and gets two URLs:
 The file never passes through ejabberd. Its key is 128 random bits followed
 by the file's name; nothing in it names the uploader. The limit is 100 MiB,
 for local users and for the Telegram gateway, which puts there the stickers
-its users get, asking as the peer's JID (`<id>@telegram.<domain>`): the
-access rule `upload` in ejabberd.yml grants the ACL `telegram_gateway`
-beside `local`.
+its users get, asking as the peer's JID (`<id>@telegram.<domain>`), and the
+Delta Chat gateway, which puts there the files that come by mail: the
+access rule `upload` in ejabberd.yml grants the ACLs `telegram_gateway`
+and `delta_gateway` beside `local`.
 
 The store is any S3 service with a bucket at `UPLOAD_URL`, reached over
 HTTPS with the `Host` header passed through unchanged, since it is signed.
@@ -503,6 +559,7 @@ make test-cluster   # live: mod_schedule on two nodes joined as one cluster
 make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 make test-matrix    # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
+make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no image needed
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -584,8 +641,9 @@ make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
     what she sends through it;
   - the component `telegram.<domain>` gets the gateway's privileges
     (roster both, message outgoing, presence roster, iq both on
-    `urn:xmpp:blocking` and `http://jabber.org/protocol/pubsub`), and another
-    component name gets none;
+    `urn:xmpp:blocking` and `http://jabber.org/protocol/pubsub`),
+    `delta.<domain>` the same but the blocking one, and another component
+    name gets none;
   - when the directory's image is there (`make directory-image`), the
     directory beside the server with the env `make env DIRECTORY=1`
     writes: `people.<domain>` in disco as a directory, ann lists herself,
@@ -596,6 +654,13 @@ make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
     DIRECTORY_SELF_CODE=0` and a restart on the same store, that search
     finds her and bob's own code is refused `not-allowed`; once she
     unlists nobody finds her. Without the image it says `skip`.
+- **`make test-deltagram`** writes the deployment with `DELTAGRAM=1` for
+  `deltagram.test` and checks it without running it: the gateway's env,
+  its two keys made once (owner and mode as the container sees them),
+  `LEGACY_MX` and `SMARTHOST` kept, replaced and refused, `make dns`'s mail
+  records, and `compose config` with the file (ejabberd's ports all kept
+  plus 25, also with `CERTS=acme`). Without `DELTAGRAM_IMAGE` it builds a
+  stand-in image whose `postmand` is a shell script making dummy keys.
 - **`make test-acme`** runs the compose deployment with `CERTS=acme`
   through `make up`, against smallstep's step-ca as the ACME server (with
   challtestsrv as its DNS) and no ports published. step-ca validates over
