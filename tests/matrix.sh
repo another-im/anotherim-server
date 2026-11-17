@@ -16,7 +16,8 @@
 #   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
 #                         bump its tag here when that file changes)
 #   SYNAPSE_IMAGE         the Synapse under test
-#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`, `fedauth`)
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`, `fedauth`,
+#                         and `rtc`, the MatrixRTC block, which runs only when named: tests/matrix/rtc.sh, its knobs there)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
 #   TACKY_SRC             the libtacky checkout, built, whose device the device block
@@ -89,6 +90,13 @@ export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOS
 if [ -z "${MATRIX_ONLY:-}" ] || [[ " $MATRIX_ONLY " == *" device "* ]]; then
     export COMPOSE_PROFILES=device
 fi
+# the MatrixRTC block (tests/matrix/rtc.sh) runs only when named
+# (MATRIX_ONLY=rtc): its services are compose.matrixrtc.yaml's
+RTC=0
+if [[ " ${MATRIX_ONLY:-} " == *" rtc "* ]]; then
+    RTC=1
+    COMPOSE_FILE=$COMPOSE_FILE:$here/compose.matrixrtc.yaml
+fi
 cd "$here"
 
 check() {   # check DESCRIPTION COMMAND...
@@ -135,6 +143,7 @@ mkdir -p "$state/certs"
 cat "$ca/another.crt" "$ca/another.key" "$ca/ca.crt" > "$state/certs/server.pem"
 chmod 0644 "$state/certs/server.pem"
 cp "$here/matrix/homeserver.yaml" "$here/matrix/fed.py" "$ca/"
+[ "$RTC" = 1 ] && . "$here/matrix/rtc-setup.sh"
 
 "$ENGINE" image exists "$CLIENT_IMAGE" 2>/dev/null ||
     "$ENGINE" build -q -t "$CLIENT_IMAGE" -f "$here/matrix/client.Dockerfile" "$here/matrix" >/dev/null
@@ -178,6 +187,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/device.sh"
 . "$here/matrix/audit2.sh"
 . "$here/matrix/fedauth.sh"
+. "$here/matrix/rtc.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1

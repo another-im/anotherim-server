@@ -48,6 +48,20 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the stream. Prints `occupant id: ID`, the XEP-0421 id the room's
       self-presence carries, then `subscribed`.
 
+  xmpp-client.py powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [SUBSCRIBER SUBSCRIBERPASSWORD]
+      OWNER makes ROOM (instant) and turns its captcha_protected option on;
+      JOINER joins and is challenged (XEP-0158): the challenge's fields,
+      the proof of work solved (hex sha256 of the form's from value and a
+      counter ending with the SHA-256 field's label) and answered to the
+      room with SHA-256 alone, then the join's outcome. Prints `option:
+      yes` or `no`, `challenge: FIELD,...`, `answer: result` (or the
+      error), `joined: yes` or `no`. With SUBSCRIBER SUBSCRIBERPASSWORD the
+      room allows MUC/Sub too, and SUBSCRIBER, no member, subscribes to it
+      instead of joining and solves its challenge the same way: `subscribe
+      challenge: FIELD,...`, `subscribe answer: result`, `subscribed:
+      result` (the subscribe's own answer, `none` within ten seconds), then
+      OWNER talks in the room: `room alive: yes` when the room echoes it.
+
   xmpp-client.py groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
       log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
       OCCUPANTID when given, wait a second and close. Prints `sent`.
@@ -158,6 +172,30 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       <condition>|open`, `other list: <outcome>` and `other revoke:
       <outcome>` (OTHERJID asking for JID's), and last `laptop token: …`
       (the asking client's own token still good).
+
+  The foreign servers of push-public.sh (a stock ejabberd, a Prosody) are
+  logged in to the RFC 6120 way, SASL PLAIN over direct TLS and a resource
+  bind, since a stock server need not offer SASL2:
+
+  xmpp-client.py pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
+      log in and run the ad-hoc command urn:tacky:push:register:0 at
+      PUSHJID with the FIELD=VALUE answers. Prints `register: completed`
+      (or `register: error <condition>`), then one `FIELD: VALUE` line per
+      field of the command's result form.
+
+  xmpp-client.py fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
+      log in, enable push (XEP-0357) at PUSHJID/NODE with the FIELD=VALUE
+      publish-options, and leave: MODE `offline` closes the stream (the
+      account offline, its messages offline ones), MODE `hibernate` has
+      XEP-0198 resumption enabled and then drops the connection without a
+      word, so the session waits to be resumed and the server pushes for
+      what it queues. Prints `push: result|error <condition>`, then `left`.
+
+  xmpp-client.py fsend HOST PORT JID PASSWORD TO KIND...
+      log in and send TO one stanza per KIND: `message` (a chat message
+      with a body), `receipt` (a XEP-0184 <received/> alone), `chatstate`
+      (a XEP-0085 <composing/> alone); a second's wait, then close. Prints
+      `sent`.
 """
 
 import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
@@ -483,6 +521,108 @@ def room(host, port, jid, password, room_jid, nick):
         raise RuntimeError("subscribe: %s" % outcome(sub))
     print("subscribed", flush=True)
     s.close()
+
+
+def pow_answer(s, form, room_jid, prefix_line):
+    """Solves the XEP-0158 proof of work in the challenge FORM and answers it to the room."""
+    xd = "{jabber:x:data}"
+    fields = {f.get("var"): f for f in form.iter(xd + "field")}
+    print("%schallenge: %s" % (prefix_line, ",".join(v for v in fields if v)), flush=True)
+    value = lambda v: fields[v].findtext(xd + "value") or ""
+    label = fields["SHA-256"].get("label")
+    prefix = value("from")
+    n = 0
+    while not hashlib.sha256(("%s%d" % (prefix, n)).encode()).hexdigest().endswith(label):
+        n += 1
+    answer = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(v), escape(x)) for v, x in
+                     [("FORM_TYPE", "urn:xmpp:captcha"), ("from", prefix), ("challenge", value("challenge")),
+                      ("sid", value("sid")), ("SHA-256", "%s%d" % (prefix, n))])
+    r = ask(s, "<captcha xmlns='urn:xmpp:captcha'><x xmlns='jabber:x:data' type='submit'>%s</x></captcha>" % answer,
+            "pow", "set", room_jid)
+    print("%sanswer: %s" % (prefix_line, outcome(r)), flush=True)
+
+
+def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid,
+            subscriber=None, subscriber_password=None):
+    o, _ = sasl2_password(host, port, owner, owner_password, str(uuid.uuid4()))
+    join(o, room_jid, "owner")
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
+        "instant", "set", room_jid)
+    got = ask(o, "<query xmlns='%s#owner'/>" % NS_MUC, "cfg", "get", room_jid)
+    xd = "{jabber:x:data}"
+    names = [f.get("var") for f in got.iter(xd + "field")]
+    var = next((v for v in names if v and v.endswith("captcha_protected")), None)
+    print("option: %s" % ("yes" if var else "no"), flush=True)
+    if not var:
+        return
+    fs = "<field var='FORM_TYPE'><value>%s#roomconfig</value></field>" % NS_MUC
+    fs += "<field var=%s><value>1</value></field>" % quoteattr(var)
+    if subscriber:
+        fs += "<field var='muc#roomconfig_allow_subscription'><value>1</value></field>"
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % (NS_MUC, fs),
+        "set", "set", room_jid)
+    s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
+    s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
+    form = None
+    while form is None:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no challenge")
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            print("challenge: none (%s)" % (el.get("type") or "joined"), flush=True)
+            return
+        if el.tag == q(NS_CLIENT, "message"):
+            form = next(el.iter(xd + "x"), None)
+    pow_answer(s, form, room_jid, "")
+    joined = "no"
+    while True:
+        el = s.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                joined = "yes"
+            break
+    print("joined: %s" % joined, flush=True)
+    if not subscriber:
+        return
+    # A MUC/Sub subscribe is held for the CAPTCHA as a join is; ejabberd
+    # 26.09's mod_muc_room took its answer for the room's state and died.
+    c, _ = sasl2_password(host, port, subscriber, subscriber_password, str(uuid.uuid4()))
+    c.write("<iq type='set' id='sub' to=%s><subscribe xmlns='urn:xmpp:mucsub:0' nick='subscriber'>"
+            "<event node='urn:xmpp:mucsub:nodes:messages'/></subscribe></iq>" % quoteattr(room_jid))
+    form = None
+    subscribed = None
+    while form is None and subscribed is None:
+        el = c.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "sub":
+            subscribed = outcome(el)
+        elif el.tag == q(NS_CLIENT, "message"):
+            form = next(el.iter(xd + "x"), None)
+    if form is None:
+        print("subscribe challenge: none (%s)" % (subscribed or "no answer"), flush=True)
+    else:
+        pow_answer(c, form, room_jid, "subscribe ")
+    while subscribed is None:
+        el = c.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "sub":
+            subscribed = outcome(el)
+    print("subscribed: %s" % (subscribed or "none"), flush=True)
+    body = "after the subscribe"
+    o.write("<message to=%s type='groupchat' id='alive'><body>%s</body></message>" % (quoteattr(room_jid), body))
+    alive = "no"
+    while True:
+        el = o.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "message") and el.findtext(q(NS_CLIENT, "body")) == body:
+            alive = "yes" if el.get("type") == "groupchat" else "no (%s)" % el.get("type")
+            break
+    print("room alive: %s" % alive, flush=True)
 
 
 def groupchat(host, port, jid, password, room_jid, nick, body, occupant_id=None):
@@ -1248,6 +1388,123 @@ def cam(host, port, jid, password, other, other_password):
     print("laptop token: %s" % token_login("laptop"), flush=True)
 
 
+# The foreign servers: SASL PLAIN over direct TLS and a resource bind.
+NS_STREAMS = "http://etherx.jabber.org/streams"
+NS_SASL = "urn:ietf:params:xml:ns:xmpp-sasl"
+NS_BIND = "urn:ietf:params:xml:ns:xmpp-bind"
+NS_COMMANDS = "http://jabber.org/protocol/commands"
+NS_PUSH = "urn:xmpp:push:0"
+
+
+def legacy_login(host, port, jid, password):
+    """A stream on HOST:PORT (direct TLS) logged in as JID with SASL PLAIN,
+    a resource bound."""
+    user, domain = jid.split("@", 1)
+    s = Stream(host, port, domain)
+    s.expect(q(NS_STREAMS, "features"))
+    s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
+    el = s.read()
+    if el is None or el.tag != q(NS_SASL, "success"):
+        s.close()
+        raise Refused("SASL: %s" % (None if el is None else ET.tostring(el).decode()))
+    s.open()
+    s.expect(q(NS_STREAMS, "features"))
+    bound = ask(s, "<bind xmlns='%s'><resource>test-%s</resource></bind>" % (NS_BIND, uuid.uuid4().hex[:8]),
+                "bind", "set")
+    if outcome(bound) != "result":
+        raise RuntimeError("bind: %s" % outcome(bound))
+    return s
+
+
+def form_fields(x):
+    """[(var, [values])] of a data form."""
+    return [(f.get("var"), [v.text or "" for v in f.iter("{jabber:x:data}value")])
+            for f in x.iter("{jabber:x:data}field")]
+
+
+def pubreg(host, port, jid, password, push_jid, *answers):
+    s = legacy_login(host, port, jid, password)
+    node = "urn:tacky:push:register:0"
+    first = ask(s, "<command xmlns='%s' node='%s' action='execute'/>" % (NS_COMMANDS, node), "reg1", "set", push_jid)
+    if outcome(first) != "result":
+        print("register: %s" % outcome(first), flush=True)
+        s.close()
+        return
+    cmd = first.find(q(NS_COMMANDS, "command"))
+    if cmd.get("status") != "completed":
+        form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
+                       for k, v in (a.split("=", 1) for a in answers))
+        answer = ask(s, "<command xmlns='%s' node='%s' sessionid=%s action='complete'>"
+                     "<x xmlns='jabber:x:data' type='submit'>%s</x></command>"
+                     % (NS_COMMANDS, node, quoteattr(cmd.get("sessionid", "")), form), "reg2", "set", push_jid)
+        if outcome(answer) != "result":
+            print("register: %s" % outcome(answer), flush=True)
+            s.close()
+            return
+        cmd = answer.find(q(NS_COMMANDS, "command"))
+    print("register: %s" % cmd.get("status"), flush=True)
+    x = cmd.find("{jabber:x:data}x")
+    for var, values in (form_fields(x) if x is not None else []):
+        if var != "FORM_TYPE":
+            print("%s: %s" % (var, "|".join(values)), flush=True)
+    for note in cmd.iter(q(NS_COMMANDS, "note")):
+        print("note %s: %s" % (note.get("type", "info"), note.text or ""), flush=True)
+    s.close()
+
+
+def fenable(host, port, jid, password, push_jid, node, mode, *fields):
+    s = legacy_login(host, port, jid, password)
+    h = 0
+    if mode == "hibernate":
+        s.write("<enable xmlns='%s' resume='true'/>" % NS_SM)
+        while True:
+            el = s.read()
+            if el is None or el.tag == q(NS_SM, "failed"):
+                raise RuntimeError("stream management not enabled")
+            if el.tag == q(NS_SM, "enabled"):
+                break
+    form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
+                   for k, v in (f.split("=", 1) for f in fields))
+    s.write("<iq type='set' id='push'><enable xmlns='%s' jid=%s node=%s>"
+            "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
+            "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></enable></iq>"
+            % (NS_PUSH, quoteattr(push_jid), quoteattr(node), form))
+    while True:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no answer to the push enable")
+        if el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+            h += 1
+        if el.tag == q(NS_SM, "r"):
+            s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "push":
+            print("push: %s" % outcome(el), flush=True)
+            break
+    s.write("<presence/>")
+    time.sleep(1)
+    if mode == "hibernate":
+        s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        time.sleep(0.5)
+        s.sock.close()      # no </stream>: the session waits to be resumed
+    else:
+        s.close()
+    print("left", flush=True)
+
+
+def fsend(host, port, jid, password, to, *kinds_):
+    s = legacy_login(host, port, jid, password)
+    s.write("<presence/>")
+    for kind in kinds_:
+        id_ = quoteattr("f%d" % time.time_ns())
+        inner = {"message": "<body>hello from %s</body><request xmlns='urn:xmpp:receipts'/>" % escape(jid),
+                 "receipt": "<received xmlns='urn:xmpp:receipts' id='m1'/>",
+                 "chatstate": "<composing xmlns='http://jabber.org/protocol/chatstates'/>"}[kind]
+        s.write("<message to=%s type='chat' id=%s>%s</message>" % (quoteattr(to), id_, inner))
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
@@ -1262,6 +1519,8 @@ if __name__ == "__main__":
         quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])
+    elif cmd == "powroom" and len(args) in (7, 9):
+        powroom(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):
         groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) in (4, 6):
@@ -1288,5 +1547,11 @@ if __name__ == "__main__":
         phone(args[0], int(args[1]), *args[2:])
     elif cmd == "idle" and len(args) == 6 and args[4] in ("answer", "mute", "mute-sm"):
         idle(args[0], int(args[1]), *args[2:])
+    elif cmd == "pubreg" and len(args) >= 5:
+        pubreg(args[0], int(args[1]), *args[2:])
+    elif cmd == "fenable" and len(args) >= 7 and args[6] in ("offline", "hibernate"):
+        fenable(args[0], int(args[1]), *args[2:])
+    elif cmd == "fsend" and len(args) >= 6:
+        fsend(args[0], int(args[1]), *args[2:])
     else:
         sys.exit(__doc__)

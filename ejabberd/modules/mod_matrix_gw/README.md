@@ -33,7 +33,8 @@ joined and left by presence.
 | `src/mod_matrix_gw_muc.erl` | the fork's: a Matrix room as a complete MUC room (below, "Rooms"), and the aliases of the rooms made here |
 | `src/mod_matrix_gw_content.erl` | the fork's: what a message carries besides its text (replies, mentions, places, polls, stickers, receipts), both ways, as functions of their input |
 | `src/mod_matrix_gw_profile.erl` | the fork's: names and avatars, ours to the federation and Matrix users' to XMPP (vCard, XEP-0153, XEP-0172) |
-| `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least |
+| `src/mod_matrix_gw_rtc.erl` | the fork's: MatrixRTC calls (`urn:tacky:matrix-rtc:0`): membership state both ways, `<room-state/>`, delayed events, OpenID tokens and `/openid/userinfo` (below, "MatrixRTC calls") |
+| `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`, `_rtc`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
 The rig that tests federation itself is `tests/matrix.sh` (`make
@@ -73,6 +74,9 @@ modules:
 | `media_max_bytes` | `104857600` | the fork's: the largest file fetched from Matrix or served from the store; also how many fetches run at once (256 MiB / it, at most 4, at least 1) |
 | `media_max_entries` | `100000` | the fork's: how many of the users' files have an `mxc://` id, and how many fetched remote files are remembered; past it the oldest are forgotten |
 | `matrix_encrypt_dms` | `true` | the fork's: a direct chat a device's first `m.room.encrypted` `<event/>` makes is encrypted (`m.room.encryption` among its first events); one a plain message or another event makes never is, one `<encryption/>` makes always is |
+| `rtc_transports` | `[]` | the fork's: the MatrixRTC foci `<transports/>` names, a list of maps: `{type: livekit, livekit_service_url: "https://…"}` (an lk-jwt-service, generation A) and `{type: m.livekit, url: "wss://…", server_name: …}` (generation B); with none, the users join calls and start none |
+| `rtc_member_format` | `auto` | the fork's: the call membership the devices write, `legacy` (`org.matrix.msc3401.call.member`), `sticky` (`m.rtc.member`) or `auto` (the room's live members', legacy with none) |
+| `rtc_max_delay_ms`, `rtc_max_delayed_per_user` | `86400000`, `10` | the fork's: MSC4140's bounds, the longest delay of a delayed event and how many a user may have |
 
 The audit's limits (rates per origin, fetch deadlines, sizes; "Against a
 hostile server or user" below) are constants, not options.
@@ -140,6 +144,7 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | XEP-0447 share (XEP-0446 metadata), XEP-0066 | `m.image`, `m.video`, `m.audio`, `m.file` (an `mxc://`) | both ways through the server's upload store (root README, "Matrix files"); an EncryptedFile goes to the device as its `<event/>` |
 | `<event type='m.call.*'/>` in a direct chat | the VoIP module's `m.call.*` | both ways (below, "Matrix calls"); `m.call.invite` rings a phone through mod_apush |
 | `<event xmlns='urn:tacky:matrix-e2e:0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
+| `<send xmlns='urn:tacky:matrix-rtc:0'/>`, `<state/>` | MatrixRTC's membership, slot, notification and decline events | both ways, chats and rooms, below ("MatrixRTC calls") |
 | | `m.presence` | not carried (not mapped, by decision) |
 
 ## Kept across a restart
@@ -188,6 +193,7 @@ backup`. `disc_copies` unless said:
 | `matrix_edu_retry` | s2s | the EDU transactions a server did not take in their tries, held until it does |
 | `matrix_room_alias` | muc | the aliases of the rooms made here |
 | `matrix_local_avatar` | profile | our users' avatars as `mxc` ids |
+| `matrix_delayed`, `matrix_openid` | rtc | the users' delayed events (MSC4140) and the OpenID tokens minted for them (an hour each) |
 
 `matrix_room`, `matrix_direct` and the s2s tables are `ram_copies`, rebuilt
 at start. The federation's signing key is `MATRIX_KEY` (`secrets.env`),
@@ -303,7 +309,8 @@ replies, mentions, places, polls, stickers, receipts), `device`
 libtacky-build image over a libtacky checkout, `TACKY_SRC`, with its
 `_build/ext`, `TACKY_EXT`; `mxdev.py` is matrix-nio with its encryption;
 `matrix-e2ee-design.md` §7.3's scenarios and files, a call and a room,
-`DEVICE_ONLY` picks scenarios) and, last, `fedauth` (a hostile server:
+16 a room of version 12 with more events before the device's join than
+`get_missing_events` brings, `DEVICE_ONLY` picks scenarios) and, last, `fedauth` (a hostile server:
 `fed.py` under origins with no key, invites to refuse, a PDU whose
 content was changed after it was signed, `pdu-forged`, and a claim flood,
 `times N`). The store answers https on 9443 under the
@@ -321,7 +328,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as ten patches for ProcessOne's
+`upstream/` has the fork's changes as thirteen patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -350,20 +357,33 @@ against 26.09-1:
 10. the second audit's: the connection gate, PDUs checked and authorised
    against the state before them, bounded answers, held to-device EDUs,
    xmpp ids on disc, every stanza answered, `<room-info/>`'s redact level
-   and powers (`leave_timeout` 600, `todevice_max` 10,000).
+   and powers (`leave_timeout` 600, `todevice_max` 10,000);
+11. MatrixRTC calls (`mod_matrix_gw_rtc`; `rtc_transports`,
+   `rtc_member_format`, `rtc_max_delay_ms`, `rtc_max_delayed_per_user`):
+   call membership both ways, `<room-state/>`, delayed events, OpenID
+   tokens and `/openid/userinfo` (below, "MatrixRTC calls");
+12. a fetched event kept with the state after it (`/state` answers the
+   state before it), and room version 12's creator join by its only
+   previous event; a power levels event naming a creator refused, not
+   raised;
+13. a remote user's copy of keys stale once a room is first shared with
+   them (the devices sharing it told) and once none is shared any more.
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
 and ejabberd's licence header on the new files; the eunit suites and the
 rig are this repository's and not part of it. 6, 8, 9 and 10 speak
 `urn:tacky:matrix-e2e:0`, the another.im client's wire (libtacky's
-`docs/protocol/matrix-e2e-0.md`), which ProcessOne may not want; 1-5 and 7
+`docs/protocol/matrix-e2e-0.md`), and 11 `urn:tacky:matrix-rtc:0`
+(`docs/protocol/matrix-rtc-0.md`), which ProcessOne may not want; 1-5 and 7
 stand without it. Patches 5-10 were made from the fork's history (media on
 the federation fork, calls, rooms and content on that, the end-to-end
 work, then each audit's fixes) and the final code, merged onto 1-4 three ways; where 1-4's
-hand-written comments met a later change, the later text was kept. The
-user offers it upstream; nothing here submits it. A later change to the
-fork is not in the series until it is made again.
+hand-written comments met a later change, the later text was kept. 11 is
+the fork's MatrixRTC commit with the same comments taken out, on 1-10,
+and 12 its room version 12 fix on 1-11. The user offers it upstream;
+nothing here submits it. A later change to the fork is not in the series
+until it is made again.
 
 ## The devices' queues (`mod_matrix_gw_todevice`)
 
@@ -537,10 +557,17 @@ PDUs (the key before the event it opens), typing and receipts after.
   shown on XMPP (MUC has no read markers of others).
 - The gateway publishes the aliases of the rooms made here only, serves
   no `/publicRooms`, `/hierarchy`, `/event_auth`, `/timestamp_to_event`,
-  `/openid`, `/v1/send_join`, `/v1/invite`, knocks.
+  `/openid` (but `/openid/userinfo`), `/v1/send_join`, `/v1/invite`, knocks.
 - Upstream's remaining TODOs: `send_join` answers of a multi-user room are
   not signature-checked, `join_authorised_via_users_server` is not
   verified, `/event` scans every room, `get_missing_events` stops at 20.
+- MatrixRTC (above), for 1.3.x: sending sticky events (MSC4354's carry
+  through signing, the push of our unexpired ones to a joining server, the
+  in-room map; `<send sticky_ms/>` answers `feature-not-implemented`, a
+  received one is read and forwarded with its `sticky_ms`), MSC4195's
+  `get_token` over federation (`<livekit-token/>` answers
+  `feature-not-implemented`), the push of a ring (mod_apush maps no
+  notification yet); the rig has no LiveKit or lk-jwt-service (lane R).
 - The rig has no second homeserver (continuwuity) and no second XMPP
   domain (A2 and A8 are proven in eunit only).
 - Left from the second audit (2026-11-02, AUDIT2-S/L): S7's windows are
@@ -577,6 +604,62 @@ PDUs (the key before the event it opens), typing and receipts after.
   second audit: `<room-info/>` carries `redact` and each `<member power/>`,
   and libtacky applies a redaction only from the row's sender or a member
   with the power.
+
+## MatrixRTC calls
+
+MatrixRTC (MSC4143, Element Call and Element X, DMs included) puts a call's
+media through a LiveKit SFU and its membership into the room
+(`src/mod_matrix_gw_rtc.erl`; libtacky's `docs/protocol/matrix-rtc-0.md`
+is the wire, `urn:tacky:matrix-rtc:0`). The gateway moves membership
+events, delayed events, OpenID tokens and the media keys' Olm ciphertext
+(to-device, unchanged); it never holds a media key and never sees a frame.
+
+- **The types**: `org.matrix.msc3401.call.member` (state, generation A,
+  key `_<mxid>_<device>`), `org.matrix.msc4143.rtc.member` / `m.rtc.member`
+  (sticky, generation B; read), the slot types (state, `<app>#<slot>`),
+  `org.matrix.msc4075.rtc.notification`, `m.rtc.notification`,
+  `org.matrix.msc4075.call.notify`, `m.call.notify` (the ring) and
+  `org.matrix.msc4310.rtc.decline`. `m.call.notify` goes this way only
+  now (the legacy `m.call.*` mapping had it before).
+- **Matrix to XMPP**: each RTC event a direct chat or a room takes (a
+  remote one or a local device's own, echoed) reaches every resource of
+  the local members whose XEP-0115 caps carry `urn:tacky:matrix-rtc:0`, as
+  `<message type='chat|groupchat' from='<chat JID>'>` with `<state type id
+  room sender ts state_key? sticky_ms?>JSON</state>`, `<x
+  xmlns='p1:matrix'/>`, `<no-store/>` and `<no-copy/>` (each resource is
+  sent its own; carbons would reach the ones without the feature). The
+  caps are the ones the resource's last presence carried (mod_caps
+  resolves them). A generation A member whose state key is not its
+  sender's, a generation B one whose `member.user_id` is not the sender or
+  whose `sticky_key` is not its member id, and anything past 600 a minute
+  from one server are stored and not forwarded.
+- **XMPP to Matrix**: `<send/>` to the chat JID: a state event with the
+  device's `state_key` (checked: its own device's key), a ring or a
+  decline, or a delayed one (`delay_ms`); `<room-state/>` the current
+  events of the asked types (the unexpired sticky ones too); `<delayed/>`,
+  `<transports/>`, `<openid/>` to the gateway. A direct chat that does not
+  exist yet is made by the first `<send/>`; its `<room-state/>` is empty.
+  The RTC types are sent in the clear in an encrypted room, as Element
+  does. Rooms the gateway makes give level 0 to the member and ring types
+  and 50 to the slots.
+- **Delayed events** (MSC4140, our users have no client API): kept on
+  disc with the resource that made them, a timer each; `restart`, `send`,
+  `cancel`, the list. A row fires through the room with the room's auth
+  of that moment, whether or not its resource is still online: the dead
+  man's switch that leaves a call for a device that vanished. Rows go
+  with a leave of their room and with the account; a restart arms them
+  again.
+- **OpenID**: `<openid/>` mints an hour's token for `@user:<domain>`;
+  `GET /_matrix/federation/v1/openid/userinfo` (unauthenticated, as the
+  spec has it; 60 a minute per address) answers `{"sub": …}` to the
+  lk-jwt-service that asks. An SFU's operator lists the domain for publish
+  rights (`LIVEKIT_FULL_ACCESS_HOMESERVERS`) as for any homeserver.
+- **Limits**: 60 sends, 120 delayed actions, 10 tokens a minute per user,
+  `rtc_max_delayed_per_user` rows, `rtc_max_delay_ms`, 16 KiB of content;
+  `resource-constraint` with `<limit name/>`.
+- **Audit**: each send, forward, forgery, delayed fire, token and userinfo
+  hit is counted (`ejabberdctl matrix_gw_rtc_status <host>`) and logged at
+  info (forgeries and refusals once a minute per source).
 
 ## Matrix calls
 
@@ -642,7 +725,12 @@ each device (an installation) one Matrix device bound to its resource.
   the master key and a self-signing key signed by it; `<keys-query/>` (at
   most 50 users) answers ours from the tables and a remote user's from a
   copy fetched with `/user/keys/query`, fresh for an hour or until an EDU
-  says it changed, `fresh='0'` when the server cannot be reached;
+  says it changed or the user comes to share a room with a local user for
+  the first time (their server tells device changes only to the servers
+  already sharing a room: the copy is then fetched again and the local
+  devices sharing the room get `<devices-changed/>`; a remote invite taken
+  up the same) or shares one no longer, `fresh='0'` when the server cannot
+  be reached;
   `<keys-claim/>` hands one one-time key out per device in a transaction,
   else the fallback key (kept), else `<missing/>`, and claims remote keys
   with `/user/keys/claim`, a request per server.
@@ -750,6 +838,15 @@ A Matrix room is a MUC room at `!<hex>%<server>@matrix.<domain>` or
 `#<alias>%<server>@matrix.<domain>` (`src/mod_matrix_gw_muc.erl` maps,
 `src/mod_matrix_gw_room.erl` holds the room's state), XEP-0045 both ways,
 no MIX, no MUC-Sub:
+
+- **Room versions.** The gateway joins rooms of versions 4 to 12 (12,
+  Synapse's default: the room id the create event's hash, no create event
+  in `auth_events`, the creators above every level, never in the power
+  levels' `users`); the rooms it makes itself are of version 10 and the
+  direct chats of 9. A missing event whose prev event it has without its
+  state (from send_join) gets that state by `/state`, which is the state
+  before the prev event: kept with the prev event itself in it, the state
+  after it, as every event's.
 
 - **A direct chat that gains a third member is a room.** When someone
   invites a third user into a direct chat and she joins, the gateway turns

@@ -6,7 +6,8 @@
 # with the gateway fork; on the Matrix side matrix-nio with its end-to-end
 # encryption (tests/matrix/mxdev.py) is nina (two, then three devices),
 # otto and paul on synapse.test. The scenarios are matrix-e2ee-design.md
-# §7.3's (1-10) and the rig brief's 12-14 (files, a call, a room); 11/15
+# §7.3's (1-10), the rig brief's 12-14 (files, a call, a room), 16 (a room
+# of version 12) and 17 (a device made before a room was shared); 11/15
 # (the deb) is tests/matrix-deb.sh's, which runs scenario 1 of this block
 # on the deb (DEVICE_ONLY=1). DEVICE_ONLY="1 2" runs only those scenarios' checks
 # (each scenario sets up what the later ones need, so the steps of the
@@ -322,6 +323,78 @@ if want device; then
     run o14d mxd otto "expect:${room14:-invited}:body=after-otto-left .*enc=megolm:20"
     ck 14 "and otto, gone, does not read it" \
         sh -c "grep -q '^timeout body=after-otto-left' '$tmp/o14d' && ! grep -Ev '^(timeout |  seen: )' '$tmp/o14d' | grep -q 'body=after-otto-left'"
+    fi
+
+    if upto 16; then
+    # ---- 16. an encrypted room (Synapse's version 12) with more events
+    # before dora's join than the gateway's get_missing_events window (10)
+    # holds: create, nina's join, power levels, alias, join rules, history
+    # visibility, encryption, name (8), otto invited (9) and joined (10),
+    # dora invited (11), her join 12th. The earliest missing event is
+    # nina's own join, whose prev event (the create event) the gateway has
+    # from send_join only: its /state is the state BEFORE it, which the
+    # gateway once kept as the state after it, and then refused nina's
+    # join and power levels ("not allowed by the state before it").
+    # ejabberd's own log names no event of room $1 refused
+    not_refused() {
+        [ -n "$1" ] && compose exec -T ejabberd sh -c 'cat /opt/ejabberd/logs/ejabberd.log*' >"$tmp/log16" 2>/dev/null &&
+            ! grep -F -- "$1" "$tmp/log16" | grep -q 'not allowed by the state before it'
+    }
+    run n16 mxd nina room:v12room "invite:v12room:$OTTOM"
+    room16=$(val "$tmp/n16" 's/^room //p')
+    run o16 mxd otto "join:#v12room:synapse.test"
+    run n16b mxd nina "invite:v12room:$ANNM"
+    # the device asks <room-info/> itself: the gateway's answer is what
+    # this scenario checks (a device of libtacky integ/1.3 asks nothing on
+    # joining, fix/matrix-interop-12's 7954ac56 not in it; scenario 14's
+    # passive wait shows that)
+    run d16 dev dora1 invites:90 roominfo:room "state:room" "members:room"
+    # a version 12 room id is the create event's hash, no server in it
+    ck 16 "the room is of version 12 (its id names no server)" sh -c "case '$room16' in '!'*:*|'') exit 1;; esac"
+    ck 16 "dora's device joins nina's encrypted room of 11 events before her" has "$tmp/d16" '^invited '
+    ck 16 "its <room-info/>: encrypted, the device sees it so, with its three members" \
+        and '^roominfo ok ' '^state encrypted=1 .*direct=0 .*members=3 ' "$tmp/d16"
+    ck 16 "the gateway took nina's join and power levels (no event refused by the state before it)" \
+        not_refused "$room16"
+    run d16b dev dora1 "send:room:hello-v12-room"
+    run n16c mxd nina "expect:v12room:body=hello-v12-room .*enc=megolm:90"
+    ck 16 "dora's message in it: nina decrypts it (Megolm)" has "$tmp/n16c" 'body=hello-v12-room .*enc=megolm'
+    run n16d mxd nina send:v12room:nina-in-v12-room
+    run d16c dev dora1 "expect:room:body=nina-in-v12-room .*enc=matrix:90"
+    ck 16 "nina's message in it reads on dora's device" has "$tmp/d16c" 'body=nina-in-v12-room'
+    fi
+
+    if upto 17; then
+    # ---- 17. a device made while no room was shared (the LAN sandbox's
+    # mx2): Synapse sends m.device_list_update only to the servers already
+    # sharing a room with the user, so the gateway's copy of quin's keys,
+    # taken before any room was shared, misses the device he signs in
+    # with after; once he shares a room with dora the copy is stale and her
+    # device told, and the room key reaches that new device too
+    QUINM=@quin:synapse.test
+    xk17() { compose exec -T client python3 /rig/xmppkeys.py dora@another.test secret-dora/k17 "$@" 2>&1; }
+    run q17 mxd quin sleep:0
+    run x17 xk17 "query:$QUINM"
+    run q17b mxd quin@2 sleep:0
+    run x17b xk17 "query:$QUINM"
+    quin2=$(compose exec -T client python3 -c 'import json; print(json.load(open("/tmp/mxdev-quin-2/session.json"))["device"])' 2>/dev/null)
+    ck 17 "the gateway took quin's keys while no room was shared with him (one device)" \
+        has "$tmp/x17" "^user $QUINM .*fresh=1 devices=[A-Z]+\$"
+    ck 17 "his second device, made after, is not in the copy the gateway serves within the hour" \
+        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1' '$tmp/x17b' && ! grep -q '$quin2' '$tmp/x17b'"
+    run q17c mxd quin room:dcroom "invite:dcroom:$ANNM"
+    room17=$(val "$tmp/q17c" 's/^room //p')
+    run d17 dev dora1 invites:90 roominfo:room "state:room"
+    ck 17 "dora's device joins quin's encrypted room" and '^invited ' '^state encrypted=1 ' "$tmp/d17"
+    run x17c xk17 "query:$QUINM"
+    ck 17 "the room shared, the gateway asks synapse.test again: both his devices" \
+        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1 .*$quin2' '$tmp/x17c'"
+    run d17b dev dora1 "send:room:hello-quin-both"
+    run q17d mxd quin@2 "expect:${room17:-dcroom}:body=hello-quin-both .*enc=megolm:90"
+    run q17e mxd quin "expect:dcroom:body=hello-quin-both .*enc=megolm:90"
+    ck 17 "dora's message: quin's device made before the room was shared decrypts it" \
+        has "$tmp/q17d" 'body=hello-quin-both .*enc=megolm'
+    ck 17 "and his first" has "$tmp/q17e" 'body=hello-quin-both .*enc=megolm'
     fi
 
     if [ "$fail" != 0 ]; then

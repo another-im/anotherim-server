@@ -10,7 +10,9 @@
 # 5223 for the domain and conference without a restart; a second make up
 # asks for nothing; apushd is connected; and ejabberd renews by itself:
 # step-ca's certificates here last a week and a minute, so a minute later
-# ejabberd serves a new one, with no command and no restart. Exit status 0
+# ejabberd serves a new one, with no command and no restart. Then
+# PUBLIC_PUSH=1 at make env: make up asks again, for push.<domain> too, and
+# ejabberd serves that name (other servers reach apushd there). Exit status 0
 # when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -44,7 +46,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 \
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 PUBLIC_PUSH=0 \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
 [ -f "$STEP_ROOT" ] && compose down -v >/dev/null 2>&1 || true
 "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
@@ -107,6 +109,23 @@ for _ in $(seq 40); do
 done
 echo "      served: ${s2:-nothing valid}"
 check "ejabberd renews by itself and serves the new one" [ -n "$s2" -a "$s2" != "$s" ]
+
+# PUBLIC_PUSH=1 newly given: push.<domain> is asked for and served
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 PUBLIC_PUSH=1 \
+    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
+out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
+grep '^make up' <<<"$out" | sed 's/^/      /' || true
+check "with PUBLIC_PUSH=1 make up asks again, push.$DOMAIN too" \
+    has "^make up: asking Let's Encrypt for $DOMAIN, conference.$DOMAIN and push.$DOMAIN" "$out"
+listed=$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)
+check "ejabberd holds one for push.$DOMAIN" has "^push.$DOMAIN[[:space:]]" "$listed"
+check "and serves it for that name" "$ENGINE" run --rm --network "container:$(compose ps -q ejabberd)" \
+    -v "$STEP_ROOT:/root.crt:ro,z" "$PYTHON_IMAGE" python3 -c "
+import socket, ssl
+ctx = ssl.create_default_context(cafile='/root.crt')
+ctx.wrap_socket(socket.create_connection(('127.0.0.1', 5223)), server_hostname='push.$DOMAIN').close()"
+out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
+check "and a make up after it asks for nothing" eval '! has "^make up: asking" "$out"'
 if [ "$fail" != 0 ]; then
     compose logs --tail 40 ejabberd step-ca 2>&1 | tail -60
 fi

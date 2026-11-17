@@ -82,6 +82,35 @@
 #   reconnect:SECONDS     the same, from a drop this step waits for first
 #   sleep:SECONDS
 #
+# The MatrixRTC block's steps (tests/matrix/rtc.sh; the device-media and
+# device-nortc containers run this script with DEVICE_MEDIA=webrtc: the
+# webrtc media backend, libtackymedia_webrtc.so of the tree, on libwebrtc's
+# dummy audio and synthetic camera, and `matrix_rtc_private_focus` on, the
+# rig's focus being on its private network):
+#   rtccaps               `rtccaps own=0|1 gw=0|1 protocols=P,..`: our caps
+#                         carry urn:tacky:matrix-rtc:0, the gateway's disco
+#                         does, the build's protocols (library version)
+#   rtc_start:CHAT[:audio]  groupcall start on a Matrix chat (video unless
+#                         audio): `rtc_start ok`, or `rtc_start error CODE MSG`
+#   rtc_join:CHAT[:audio] | rtc_leave:CHAT | rtc_decline:CHAT   groupcall's verbs
+#   rtc_ev:EVENT:REGEX:SECONDS   wait for a groupcall EVENT (Invited, Started,
+#                         Joined, Left, State, Warning, StartFailed, ...)
+#                         whose line `gc EVENT k=v ..` matches REGEX and was
+#                         not matched before
+#   rtc_state:CHAT        `rtcstate phase=P count=N kind=K focus=URL` and
+#                         `rtcpeer jid=J joined=0|1 leg=L encrypted=0|1` each
+#   rtc_media:CHAT:SECONDS:N   wait until the subscriber pc decoded N video
+#                         frames: `rtcmedia incoming=N rx=PKTS tx=PKTS` (the
+#                         publisher's sent RTP packets)
+#   rtc_iq:get|set:TO:XML  an iq with that payload (XML text) to TO (`gw`
+#                         for the gateway, `room` the last room): `iq ok XML`
+#                         or `iq error CONDITION APP`
+#   rtc_iqn:N:get|set:TO:XML  N of them one after another: `iqn ok=A
+#                         COND/APP=n .. ids=D,..` (every delay_id answered)
+#   rtc_knob:NAME:VALUE   one of matrixrtc.tcl's constants (EXPIRES_MS, ...)
+#   gcstart:CHAT          groupcall start on a chat as a build without
+#                         MatrixRTC answers it: `gcstart error CODE`
+#
 # A row is rendered `row ts=TS dir=in|out from=JID body=BODY enc=E
 # unread=U retracted=0|1 origin=ID status=S fp=K att=NAME,SIZE,MIME,URL`
 # (fields with nothing in them left out, the body's newlines as \n).
@@ -303,6 +332,32 @@ proc onCall {name args} {
     lappend ::CallLog [list $name [lindex $args 0]]
 }
 
+proc onGc {name args} {
+    lappend ::GcLog [list $name [lindex $args 0]]
+}
+
+# A groupcall event as one line: its scalar fields, a state's participants
+# summed up.
+proc gcLine {name d} {
+    set line "gc [string trim $name <>]"
+    dict for {k v} $d {
+        set k [string trimleft $k -]
+        if {$k eq "participants"} {
+            set ps {}
+            foreach p $v {
+                lappend ps [format "%s:joined=%s:leg=%s:encrypted=%s" [dict getdef $p jid ?] \
+                    [dict getdef $p joined ?] [dict getdef $p leg ?] [dict getdef $p encrypted ?]]
+            }
+            append line " participants=[join $ps ,]"
+        } elseif {$k eq "focus"} {
+            append line " focus=[dict getdef $v url {}]"
+        } elseif {[llength $v] <= 1} {
+            append line " $k=$v"
+        }
+    }
+    return $line
+}
+
 proc onReady {args} { set ::Connected 1 }
 proc onState {args} {
     set d [lindex $args 0]
@@ -314,17 +369,45 @@ proc start {} {
     lappend ::auto_path [file join $src tacky] {*}[lsort [glob -nocomplain -type d [file join $src _build ext *]]] \
         [file join $src tests client] [file join $src tests driver]
     package require tacky::driver
-    package require tacky::mockmedia
     set dir [profileDir $Profile]
+    # DEVICE_MEDIA=webrtc (the MatrixRTC block): the tree's own libwebrtc
+    # backend for real media; else the remote backend with the mock driven
+    # by the call steps.
+    set ::Media [expr {[info exists ::env(DEVICE_MEDIA)] ? $::env(DEVICE_MEDIA) : "remote"}]
+    if {$::Media eq "webrtc"} {
+        set margs [list -media-backend webrtc -webrtc-lib [file join $src dist libtackymedia_webrtc.so]]
+    } else {
+        package require tacky::mockmedia
+        set margs [list -media-backend remote]
+    }
     tacky_init -transient 0 -config-dir $dir -data-dir [file join $dir data] \
         -cache-dir [file join $dir cache] -tls-ca $ca -connect-host $domain \
-        -media-backend remote -device-name "rig $Profile" -client-name "Matrix rig ($Profile)"
+        {*}$margs -device-name "rig $Profile" -client-name "Matrix rig ($Profile)"
     tacky setting set -key messages_from_strangers -value 1
     # The rig CA for HTTP too (the upload store's https): -tls-ca is the
     # XMPP connections' trust, the setting the transfers' as well.
     tacky setting set -key tls_ca_file -value $ca
-    mockmedia::reset
-    ::tacky::media open mock
+    # Matrix on: off by default since libtacky 1.2.0 (an integ/1.3 tree's
+    # device never registers otherwise); a 1.2 tree of the rig's brief had it on
+    catch {tacky setting set -key matrix_e2e_enabled -value 1}
+    if {$::Media eq "webrtc"} {
+        # Matrix on (off by default since libtacky 1.2.0; the device block's
+        # 1.2 tree defaulted it on), and the rig's focus (lk-jwt-service,
+        # LiveKit) is on its private network
+        tacky setting set -key matrix_e2e_enabled -value 1
+        # the library's own log (info) in the profile's tacky.log, where the
+        # block's checks look for what the device dropped and fetched
+        catch {jlog set_level -level info}
+        catch {jlog set_file -path [file join $dir tacky.log]}
+        catch {tacky setting set -key matrix_rtc_private_focus -value 1}
+        foreach ev {<Invited> <Started> <Joined> <Left> <State> <Warning> <StartFailed>
+                    <PeerJoined> <PeerLeft> <Changed>} {
+            catch {tacky listen groupcall $ev -acc $Acc [list onGc $ev]}
+        }
+    } else {
+        mockmedia::reset
+        ::tacky::media open mock
+    }
     tacky listen conn <State> -acc $Acc onState
     tacky listen matrix <Sas> -acc $Acc onSas
     foreach ev {<Outgoing> <Incoming> <Active> <Ended> <Failed>} {
@@ -744,6 +827,184 @@ proc runStep {step} {
             out "reconnected"
             return 1
         }
+        rtccaps {
+            set ns urn:tacky:matrix-rtc:0
+            set own 0
+            if {![catch {[C] caps own} o] && [string first $ns $o] >= 0} { set own 1 }
+            set gw 0
+            if {![catch {[C] matrix GatewayHas $::gw $ns} g]} { set gw $g }
+            set protos ?
+            catch {set protos [join [dict get [tacky library version] protocols] ,]}
+            out "rtccaps own=$own gw=$gw protocols=$protos"
+            return 1
+        }
+        rtc_start - rtc_join {
+            lassign [split $rest :] chat kind
+            set chat [chatOf $chat]
+            set video [expr {$kind ne "audio"}]
+            set verb [string range $cmd 4 end]
+            set opt [expr {$verb eq "start" ? "-chat" : "-jid"}]
+            if {[catch {tacky groupcall $verb -acc $::Acc $opt $chat -video $video} err opts]} {
+                out "$cmd error [dict getdef $opts -errorcode {}] $err"
+                return 0
+            }
+            out "$cmd ok"
+            return 1
+        }
+        gcstart {
+            set chat [chatOf $rest]
+            if {[catch {tacky groupcall start -acc $::Acc -chat $chat -video 1} err opts]} {
+                out "gcstart error [dict getdef $opts -errorcode {}] $err"
+                return 1
+            }
+            out "gcstart ok"
+            return 1
+        }
+        rtc_leave - rtc_decline {
+            set chat [chatOf $rest]
+            set verb [string range $cmd 4 end]
+            if {[catch {tacky groupcall $verb -acc $::Acc -jid $chat} err opts]} {
+                out "$cmd error [dict getdef $opts -errorcode {}] $err"
+                return 0
+            }
+            out "$cmd ok"
+            return 1
+        }
+        rtc_ev {
+            set parts [split $rest :]
+            set ev <[lindex $parts 0]>
+            set secs [lindex $parts end]
+            set re [join [lrange $parts 1 end-1] :]
+            set deadline [expr {[clock milliseconds] + int($secs * 1000)}]
+            while 1 {
+                set i 0
+                foreach e $::GcLog {
+                    lassign $e name d
+                    incr i
+                    if {$name ne $ev || [dict exists $::Matched [list gc $i]]} continue
+                    set line [gcLine $name $d]
+                    if {[regexp -- $re $line]} {
+                        dict set ::Matched [list gc $i] 1
+                        out $line
+                        return 1
+                    }
+                }
+                if {[clock milliseconds] >= $deadline} break
+                pause 200
+            }
+            out "timeout rtc_ev $ev $re"
+            foreach e [lrange $::GcLog end-5 end] { out "  seen: [gcLine {*}$e]" }
+            return 0
+        }
+        rtc_state {
+            set chat [chatOf $rest]
+            if {[catch {tacky groupcall get -acc $::Acc -jid $chat} sts]} { out "rtcstate error $sts"; return 0 }
+            if {![llength $sts]} { out "rtcstate none"; return 1 }
+            set st [lindex $sts 0]
+            out "rtcstate phase=[dict getdef $st phase ?] count=[dict getdef $st count ?] kind=[dict getdef $st kind {}] focus=[dict getdef [dict getdef $st focus {}] url {}]"
+            foreach p [dict getdef $st participants {}] {
+                out "rtcpeer jid=[dict getdef $p jid ?] joined=[dict getdef $p joined ?] leg=[dict getdef $p leg ?] encrypted=[dict getdef $p encrypted 0]"
+            }
+            return 1
+        }
+        rtc_media {
+            lassign [split $rest :] chat secs n
+            set chat [chatOf $chat]
+            set sub ""
+            set pub ""
+            set stats {incoming 0}
+            set deadline [expr {[clock milliseconds] + int($secs * 1000)}]
+            while 1 {
+                catch {set sub [[C] matrixrtc Pc $chat sub]}
+                catch {set pub [[C] matrixrtc Pc $chat pub]}
+                if {$sub ne ""} { catch {set stats [::tacky::media::native::TestStreams $sub]} }
+                if {[dict getdef $stats incoming 0] >= $n || [clock milliseconds] >= $deadline} break
+                pause 500
+            }
+            set rx 0; set tx 0
+            catch {set rx [dict get [::tacky::media::rtc::stats $::tacky::media::native::B $sub] rtpPacketsReceived]}
+            catch {set tx [dict get [::tacky::media::rtc::stats $::tacky::media::native::B $pub] rtpPacketsSent]}
+            out "rtcmedia incoming=[dict getdef $stats incoming 0] rx=$rx tx=$tx"
+            return [expr {[dict getdef $stats incoming 0] >= $n}]
+        }
+        rtc_iq {
+            set parts [split $rest :]
+            set kind [lindex $parts 0]
+            set to [lindex $parts 1]
+            set xml [join [lrange $parts 2 end] :]
+            if {$to eq "gw"} { set to $::gw } else { set to [chatOf $to] }
+            regsub {\?join$} $to {} to
+            set ::IqAns ""
+            if {[catch {::tacky::core::xml::parse $xml} payload]} { out "iq error parse $payload"; return 0 }
+            [C] iq request -type $kind -to $to -payload $payload \
+                -command {apply {{st} { set ::IqAns $st }}}
+            until 20 {$::IqAns ne ""}
+            if {$::IqAns eq ""} { out "iq timeout"; return 0 }
+            if {[xsearch $::IqAns -get @type] eq "result"} {
+                set body ""
+                foreach ch [dict getdef $::IqAns children {}] { append body [::tacky::core::xml::write $ch] }
+                out "iq ok $body"
+                return 1
+            }
+            set cond unknown; set app ""
+            set e [xsearch $::IqAns error -get node]
+            foreach ch [dict getdef $e children {}] {
+                if {[dict getdef $ch ns ""] eq "urn:ietf:params:xml:ns:xmpp-stanzas" && [dict get $ch tag] ne "text"} {
+                    set cond [dict get $ch tag]
+                } elseif {[dict get $ch tag] ne "text"} { set app [dict get $ch tag] }
+            }
+            out "iq error $cond $app"
+            return 1
+        }
+        rtc_knob {
+            lassign [split $rest :] name value
+            set ::tacky::xmpp::client::matrixrtc::$name $value
+            out "rtc_knob $name=$value"
+            return 1
+        }
+        rtc_iqn {
+            # rtc_iqn:N:get|set:TO:XML  N iqs one after another: `iqn ok=A
+            # COND/APP=n .. ids=D,..` (ids: every delay_id an answer named)
+            set parts [split $rest :]
+            set n [lindex $parts 0]
+            set kind [lindex $parts 1]
+            set to [lindex $parts 2]
+            set xml [join [lrange $parts 3 end] :]
+            if {$to eq "gw"} { set to $::gw } else { set to [chatOf $to] }
+            regsub {\?join$} $to {} to
+            if {[catch {::tacky::core::xml::parse $xml} payload]} { out "iqn error parse $payload"; return 0 }
+            set ok 0
+            set errs [dict create]
+            set ids {}
+            for {set i 0} {$i < $n} {incr i} {
+                set ::IqAns ""
+                [C] iq request -type $kind -to $to -payload $payload \
+                    -command {apply {{st} { set ::IqAns $st }}}
+                until 20 {$::IqAns ne ""}
+                if {$::IqAns eq ""} { dict incr errs timeout; continue }
+                if {[xsearch $::IqAns -get @type] eq "result"} {
+                    incr ok
+                    set d [xsearch $::IqAns sent -get @delay_id]
+                    if {$d ne ""} { lappend ids $d }
+                    continue
+                }
+                set cond unknown; set app ""
+                set e [xsearch $::IqAns error -get node]
+                foreach ch [dict getdef $e children {}] {
+                    if {[dict getdef $ch ns ""] eq "urn:ietf:params:xml:ns:xmpp-stanzas" && [dict get $ch tag] ne "text"} {
+                        set cond [dict get $ch tag]
+                    } elseif {[dict get $ch tag] ne "text"} {
+                        set app [dict get $ch tag]
+                        if {[dict exists $ch attrs name]} { append app /[dict get $ch attrs name] }
+                    }
+                }
+                dict incr errs $cond/$app
+            }
+            set line "iqn ok=$ok"
+            dict for {k v} $errs { append line " $k=$v" }
+            out "$line ids=[join $ids ,]"
+            return 1
+        }
         sleep {
             pause [expr {int($rest * 1000)}]
             return 1
@@ -793,6 +1054,7 @@ proc serve {profile} {
     set ::SasTxn ""
     set ::SasPos 0
     set ::CallLog {}
+    set ::GcLog {}
     set ::CallSid ""
     set ::CallPc ""
     set ::OFFER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio\r\na=msid-semantic: WMS ours\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\na=msid:ours track1\r\n"
