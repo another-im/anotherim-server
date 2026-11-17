@@ -101,16 +101,20 @@ Two ways, chosen at `make env`:
   one file or several (certbot's `fullchain.pem` and `privkey.pem` as they
   are), readable by everyone (0644), since ejabberd runs as uid 9000. With
   `TACKYGRAM=1` one of them must name `<domain>` itself, not only
-  `*.<domain>`: the gateway's links are on `https://<domain>:5444`. For a trial, `make certs-selfsigned DOMAIN=...` makes one.
+  `*.<domain>`: the gateway's links are on `https://<domain>:5444`. With
+  `PUBLIC_PUSH=1` one must name `push.<domain>` (a `*.<domain>` one does).
+  For a trial, `make certs-selfsigned DOMAIN=...` makes one.
 - **`CERTS=acme`.** ejabberd gets a Let's Encrypt certificate itself, for
-  the domain and `conference.<domain>`, over HTTP-01 on port 80, which then
-  has to reach this host for both names (`make dns`'s records). `make up`
-  asks for it once ejabberd has started, when ejabberd holds none, and
-  stops with ejabberd's error if it fails; run it again once DNS and port
-  80 are right. The certificate and the ACME account key are kept in the
+  the domain and `conference.<domain>` (and `push.<domain>` with
+  `PUBLIC_PUSH=1`), over HTTP-01 on port 80, which then has to reach this
+  host for each name (`make dns`'s records). `make up` asks for it once
+  ejabberd has started, when ejabberd holds none for one of the names (a
+  new database volume, or `PUBLIC_PUSH=1` newly given), and stops with
+  ejabberd's error if it fails; run it again once DNS and port 80 are
+  right. The certificate and the ACME account key are kept in the
   `database` volume, beside mnesia's files, and ejabberd renews the
   certificate in place a week before it expires, with no restart and no
-  other container. It asks for those two names only, not for every name
+  other container. It asks for those names only, not for every name
   it routes (`acme: auto` would add `pubsub.`, `upload.` and the
   components, which have no address here). `ACME_URL` at `make env` names
   another ACME directory; Let's Encrypt's is the default.
@@ -155,7 +159,8 @@ secret for any component name. It listens on 127.0.0.1 only.
 - A, and AAAA with `IP6`, for the domain and `conference`;
 - SRV for clients (`_xmpp-client._tcp` 5222, `_xmpps-client._tcp` 5223);
 - SRV for servers (`_xmpp-server._tcp` 5269, also for `conference`);
-- SRV for calls (`_stun` and `_turn`, udp and tcp, 3478).
+- SRV for calls (`_stun` and `_turn`, udp and tcp, 3478);
+- with `PUBLIC_PUSH=1`, A (and AAAA) and the servers' SRV for `push`.
 
 Matrix federation needs no record of its own: other homeservers reach the
 gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
@@ -228,6 +233,36 @@ apushd's disco (`urn:tacky:push:webpush:0` and `urn:tacky:push:fcm:0`), so
 nothing in the apps depends on them; an Android app on a server with no FCM
 module stays connected instead. apushd runs as nobody, so this directory is readable by
 every user of the host.
+
+### Push for other servers
+
+`make env ... PUBLIC_PUSH=1` makes `push.<domain>` the App Server of
+accounts on other servers too (ejabberd's `mod_push`, Prosody's
+`mod_cloud_notify`, any XEP-0357 server), the way Conversations has
+`p2.siacs.eu`; `PUBLIC_PUSH=0` turns it off. Both are kept. An account
+there runs apushd's ad-hoc command `urn:tacky:push:register:0` at
+`push.<domain>` and gets a secret for its token, tag and server, and
+enables push at its own server with it (XEP-0357's `secret`). apushd keeps
+nothing: the secret is an HMAC with `apushd/register-1.key`, which `make
+env` makes once. What such an account's device gets is contentless (a
+message or a wake, and the account's tag): its server's publish says
+nothing more, and apushd uses nothing more. A publish from another server
+with no secret, or a wrong one, is refused `forbidden` (the server then
+drops the registration), past 600 a minute per server `wait`.
+
+- The other servers reach `push.<domain>` over federation, on 5269:
+  `make dns` lists its A and SRV records, the certificate must name it
+  (Certificate, above), and ejabberd needs nothing else.
+- `PUBLIC_PUSH_DENY="spam.example other.example"` refuses those servers
+  (and their subdomains), the command and the pushes; kept like
+  `PUBLIC_PUSH`.
+- A new key: put a random `register-2.key` beside the first (`head -c 32
+  /dev/urandom | base64`) and `make env`; the highest number signs, the
+  others are still accepted. Remove the old one and `make env` 30 days
+  later, when the apps have asked again.
+
+This server's own accounts are not on that path: their pushes come from
+the domain, through `mod_apush`, with no secret.
 
 ### Telegram
 
@@ -573,6 +608,7 @@ make test-login     # live: tokens, the password rule, the configuration
 make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
 make test-push-dead # live: pushes to phones whose connection went quiet, and to an apushd away
+make test-push-public  # live: other servers' accounts pushed through push.<domain> (also a rig)
 make test-schedule  # live: scheduled messages, a restart in between
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-cluster   # live: mod_schedule on two nodes joined as one cluster
@@ -718,6 +754,25 @@ make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
     registration gets one push of kind `read` for bob's chat, its sealed
     summary the chat and the account only; her second answer none.
 
+- **`make test-push-public`** runs the deployment with `PUBLIC_PUSH=1`
+  beside two servers that know nothing of ours, on one compose network
+  (`tests/compose.push-public.yaml`): `foreign-ej.test`, ProcessOne's
+  ejabberd 26.09 image with the stock `mod_push`, and `foreign-pr.test`,
+  Prosody 13 with its `mod_cloud_notify`, both as they come. A test CA
+  made by the run signs the three servers' certificates and is the only
+  one each trusts, so federation checks every name. It checks: an account
+  on each runs the command at `push.<domain>` over federation and gets a
+  secret; enabled with it and offline, a message to it is one push of
+  kind message with nothing sealed in it; hibernated, a receipt alone is a
+  wake; a made-up secret and a secret replayed from the other server are
+  refused and pushed nothing (ejabberd drops the registration at once,
+  Prosody after its 16 errors); a server in `PUBLIC_PUSH_DENY` is refused
+  the command and its pushes; at a rate of 3 a minute a burst is cut with
+  `wait`, the registration kept; apushd logs no text. `tests/push-public.sh
+  up` leaves the three running as a rig for libtacky's and apushd's own
+  tests: the clients' ports on the host's loopback (`SX_PORT_BASE`, 56000:
+  +122/+123, +222/+223, +322/+323), the test CA and the accounts in
+  `state/home.test/rig/rig.env`; `tests/push-public.sh down` ends it.
 - **`make test-push-dead`** runs the same deployment. Six phones log in
   with stream management, five enable push; all but one then go quiet
   without a goodbye (they stop reading and writing, as a backgrounded

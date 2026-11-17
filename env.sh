@@ -12,8 +12,14 @@
 #                    added by hand
 #   compose.env      compose's variables: the project, its files, the images (rewritten)
 #   apushd/          the push daemon's, readable by all (it runs as nobody):
-#     settings.json  rewritten: the component and one module per key there is
+#     settings.json  rewritten: the component, one module per key there is
+#                    and, with PUBLIC_PUSH=1, the public path
 #     vapid.pem      Web Push, made once
+#     register-N.key with PUBLIC_PUSH=1: the keys apushd signs the secrets of
+#                    other servers' registrations with (urn:tacky:push:register:0),
+#                    register-1.key made once; the highest N signs, the
+#                    others are still accepted (a rotation: add N+1, remove
+#                    the old one 30 days later, make env each time)
 #     apns.p8        iOS, put there by hand; needs APNS_KEY_ID, APNS_TEAM_ID, IOS_BUNDLE
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   tackygram/       0700, with TACKYGRAM=1:
@@ -33,6 +39,12 @@
 #                                             0: a phone only from the registry import
 #                    DIRECTORY_SELF_CODE      the same for the personal code
 #
+# PUBLIC_PUSH=1 opens push.<domain> to the accounts of other servers (XEP-0357
+# over federation: README.md "Push for other servers"), PUBLIC_PUSH=0 closes
+# it; PUBLIC_PUSH_DENY lists the server domains refused there (spaces or
+# commas; a domain's subdomains too). Both are the environment's when given,
+# else kept from compose.env, else off and none.
+#
 # TG_API_ID, TG_API_HASH, TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_STUN and
 # TACKYGRAM_HTTPS_PORT are
 # the environment's when given (empty too), else kept from tackygram/env,
@@ -51,6 +63,17 @@ keep() {    # keep FILE NAME DEFAULT: the environment's, else state/<domain>/FIL
 }
 
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
+public=$(keep compose.env PUBLIC_PUSH '')
+case $public in ''|0|1) ;; *) die "PUBLIC_PUSH is 0 or 1, not '$public'" ;; esac
+deny=$(keep compose.env PUBLIC_PUSH_DENY '' | tr ',' ' ')
+deny=$(echo $deny)     # one space between names
+for d in $deny; do
+    case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*) die "PUBLIC_PUSH_DENY: '$d' is not a domain" ;; esac
+done
+if [ "$public" = 1 ] && ls "$state/apushd"/register-*.key >/dev/null 2>&1; then
+    ls "$state/apushd" | grep -q '^register-[1-9][0-9]*\.key$' ||
+        die "$state/apushd has register-*.key files and none named register-<number>.key"
+fi
 if [ -n "${FCM_KEY:-}" ]; then
     [ -f "$FCM_KEY" ] && [ -r "$FCM_KEY" ] || die "FCM_KEY=$FCM_KEY: no such readable file"
     for want in '"type"[[:space:]]*:[[:space:]]*"service_account"' '"project_id"[[:space:]]*:' \
@@ -122,6 +145,8 @@ files=compose.yaml
         echo "TACKYGRAM_HTTPS_PORT=$https_port"
     fi
     [ -z "$DIRECTORY" ] || echo "DIRECTORY_IMAGE=$DIRECTORY_IMAGE"
+    [ -z "$public" ] || echo "PUBLIC_PUSH=$public"
+    [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
 } > "$state/compose.env"
 
 # apushd: the component, Web Push always, iOS and FCM when their keys are there
@@ -131,6 +156,12 @@ if [ -n "${FCM_KEY:-}" ]; then
 fi
 [ -f "$dir/vapid.pem" ] ||
     openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$dir/vapid.pem"
+if [ "$public" = 1 ]; then
+    ls "$dir"/register-*.key >/dev/null 2>&1 ||
+        head -c 32 /dev/urandom | base64 > "$dir/register-1.key"
+    keys=$(ls "$dir" | sed -n 's/^register-\([1-9][0-9]*\)\.key$/\1/p' | sort -n)
+    signer=$(echo "$keys" | tail -1)
+fi
 apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf ',\n    "%s": {"type": "apple", "apns": {"auth": {"type": "token", "keyFilePath": "/etc/apushd/apns.p8", "keyId": "%s", "teamId": "%s"}, "topic": "%s", "pushType": "%s", "environment": "%s"}}' \
         "$1" "$APNS_KEY_ID" "$APNS_TEAM_ID" "$2" "$3" "$4"
@@ -149,13 +180,22 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     if [ -f "$dir/fcm.json" ]; then
         printf ',\n    "anotherimAndroid": {"type": "google", "fcm": {"fcmSecretPath": "/etc/apushd/fcm.json"}}'
     fi
-    printf '\n  }\n}\n'
+    printf '\n  }'
+    if [ "$public" = 1 ]; then
+        # the highest N of register-N.key signs, the others are still accepted
+        printf ',\n  "public": {"enabled": true, "secretKeyId": "%s", "secretKeyPath": "/etc/apushd/register-%s.key",\n' "$signer" "$signer"
+        printf '             "oldSecretKeys": {%s},\n' "$(for n in $keys; do [ "$n" = "$signer" ] ||
+            printf '"%s": "/etc/apushd/register-%s.key"\n' "$n" "$n"; done | paste -sd, - | sed 's/,/, /g')"
+        printf '             "deniedDomains": [%s]}' "$(for d in $deny; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')"
+    fi
+    printf '\n}\n'
 } > "$dir/settings.json.tmp"
 mv "$dir/settings.json.tmp" "$dir/settings.json"
 chmod 0644 "$dir"/*
 services="Web Push"
 [ -f "$dir/apns.p8" ] && services="$services, iOS ($IOS_BUNDLE)"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
+[ "$public" = 1 ] && services="$services; open to other servers' accounts (key $signer${deny:+, refusing $deny})"
 echo "make env: push: $services" >&2
 
 # tackygram: its env, and its key handed to the container's user through a

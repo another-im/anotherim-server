@@ -71,10 +71,12 @@ hosts:
 loglevel: info
 
 ## The certificate and key, from state/<domain>/certs: PEM files at its top
-## (`make certs-selfsigned`, or one of your own). With CERTS=acme the
-## directory is empty and the certificate is ejabberd's own (acme below). A
-## pattern that matches nothing is a warning, and a reload_config picks up
-## what has appeared since.
+## (`make certs-selfsigned`, or one of your own). With PUBLIC_PUSH=1 one of
+## them names push.<domain> too: other servers reach apushd there over
+## federation and check the name (README.md "Push for other servers").
+## With CERTS=acme the directory is empty and the certificate is
+## ejabberd's own (acme below). A pattern that matches nothing is a
+## warning, and a reload_config picks up what has appeared since.
 certfiles:
   - /opt/ejabberd/conf/certs/*.pem
 
@@ -162,7 +164,12 @@ listen:
     ## whatever is published or routed. The secret is for any component
     ## name (a listener's `hosts` takes no keyword, so it cannot say
     ## push.<domain> here), so apushd could also connect as the gateway
-    ## and get its privileges; the loopback is what keeps it shut.
+    ## and get its privileges; the loopback is what keeps it shut. Other
+    ## servers reach a component over federation like any of this
+    ## server's names (5269, the certificate naming it): with PUBLIC_PUSH=1
+    ## apushd answers push.<domain>'s for their accounts, a secret of its
+    ## own per registration (urn:tacky:push:register:0); mod_apush and
+    ## this server's accounts are not on that path.
     port: 5347
     ip: "127.0.0.1"
     module: ejabberd_service
