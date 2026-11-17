@@ -1,6 +1,6 @@
 # anotherim-server: ejabberd 26.09 with the organisation's modules, the push
-# daemon beside it and, when wanted, the Telegram gateway and the people
-# directory, run by compose
+# daemon beside it and, when wanted, the Telegram gateway, the Delta Chat
+# gateway and the people directory, run by compose
 # (docker or podman). One image and one configuration everywhere; a
 # deployment is its environment, which `make env` writes into
 # state/<domain>/ (README.md).
@@ -20,11 +20,15 @@
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
+#            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make directory-import DOMAIN=... CSV=registry.csv
 #                                      a registry (jid,name,phone,code) into the running directory
-#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7]
+#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1]
 #                                      state/<domain>/dns.zone: the records the domain needs
+#                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
+#   make test-deltagram                make env DELTAGRAM=1 and make dns with a stand-in gateway
+#                                      image, and compose config with its file (tests/deltagram.sh)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #
@@ -32,19 +36,22 @@
 # proxy's streamhost, and the zone's.
 # CERTS is files (the default: PEM files you put in state/<domain>/certs) or
 # acme (Let's Encrypt by ejabberd itself). TACKYGRAM=1 adds the Telegram
-# gateway as telegram.<domain>, DIRECTORY=1 the people directory as
-# people.<domain>. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
+# gateway as telegram.<domain>, DELTAGRAM=1 the Delta Chat gateway as
+# delta.<domain> (the domain's mail on port 25), DIRECTORY=1 the people
+# directory as people.<domain>. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
 # UPLOAD_URL, ACME_URL, the iOS and Android push keys, the gateway's API
 # credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
-# DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE) are given the same way and
+# DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
+# LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-acme test-push test-push-dead test-schedule test-ping test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-deltagram test-acme test-push test-push-dead test-schedule test-ping test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
 IMAGE        ?= $(REGISTRY)/anotherim-server:latest
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
+DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 DIRECTORY_IMAGE ?= $(REGISTRY)/people-directory:latest
 STATE   = $(CURDIR)/state/$(DOMAIN)
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
@@ -52,6 +59,11 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 MATRIX_GW_STAMP := $(shell git log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null)$(shell git diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
 # apt in the build's RUN steps sees no half-million descriptor table (tests/module-deb.sh)
 BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown) --ulimit nofile=1024:4096
+# The Delta Chat gateway (DELTAGRAM=1): the mail kept for an older MX and
+# the smarthost; given (empty too) they replace deltagram/env's, else kept.
+DELTAGRAM ?=
+LEGACY_MX ?=
+SMARTHOST ?=
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
@@ -142,6 +154,12 @@ test-client-access: image
 # Two nodes of the image as one ejabberd cluster: mod_schedule sends each item once.
 test-cluster: image
 	ENGINE=$(ENGINE) tests/cluster.sh $(IMAGE)
+# The Delta Chat gateway's deployment without its image: make env
+# DELTAGRAM=1 with a stand-in for postmand, make dns, and compose config
+# with compose.deltagram.yaml (tests/deltagram.sh). No ejabberd image needed.
+test-deltagram:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" tests/deltagram.sh
+
 # Matrix federation through the gateway fork (mod_matrix_gw), against a
 # Synapse under a test CA, both sides driven by the rig's clients (tests/matrix/).
 test-matrix: image
@@ -162,12 +180,17 @@ test-sip:
 env:
 	$(need_domain)
 	$(need_ip)
-	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DIRECTORY=$(DIRECTORY) ENGINE=$(ENGINE) \
+	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
+	    DIRECTORY=$(DIRECTORY) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) ./env.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's: the host and the
-# MUC service, the SRV records clients, servers and calls look up.
+# MUC service, the SRV records clients, servers and calls look up; with
+# DELTAGRAM=1 the domain's mail too: the MX (this host, whose A/AAAA are
+# above), SPF, the DKIM key make env made (its record as dkim-keygen printed
+# it, a whole line or the TXT value alone), DMARC, and the PTR to ask the
+# hosting provider for.
 dns:
 	$(need_domain)
 	$(need_ip)
@@ -187,8 +210,23 @@ dns:
 	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
 	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
 	  echo '; uploads: $(or $(UPLOAD_URL),https://upload.$(DOMAIN)/files/) is the store'"'"'s, not this server'"'"'s; its host points there'; \
+	  $(if $(DELTAGRAM),$(dns_mail)) \
 	} > $(STATE)/dns.zone
 	@cat $(STATE)/dns.zone
+
+# make dns's mail records, with DELTAGRAM=1 (a shell fragment inside its braces)
+dns_mail = \
+	  echo '; mail (DELTAGRAM=1): the Delta Chat gateway on port 25 of this host'; \
+	  printf '%-30s IN MX    10 %s\n' @ $(DOMAIN).; \
+	  printf '%-30s IN TXT   "%s"\n' @ 'v=spf1 a mx -all'; \
+	  if [ -s $(STATE)/deltagram/dkim.txt ]; then \
+	      if grep -q '^deltagram\._domainkey' $(STATE)/deltagram/dkim.txt; then cat $(STATE)/deltagram/dkim.txt; \
+	      else v=$$(cat $(STATE)/deltagram/dkim.txt); \
+	          case $$v in \"*) ;; *) v=$$(printf %s "$$v" | fold -w 250 | sed 's/.*/"&"/' | tr '\n' ' '); esac; \
+	          printf '%-30s IN TXT   %s\n' deltagram._domainkey "$$v"; fi; \
+	  else echo '; deltagram._domainkey IN TXT: no DKIM key yet, make env DOMAIN=$(DOMAIN) ... DELTAGRAM=1 first'; fi; \
+	  printf '%-30s IN TXT   "%s"\n' _dmarc 'v=DMARC1; p=reject; adkim=s; aspf=s'; \
+	  echo '; PTR: ask the hosting provider to point $(IP)$(if $(IP6), and $(IP6)) back at $(DOMAIN). (reverse DNS; receivers check it)';
 
 certs-selfsigned:
 	$(need_domain)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # make env: everything a deployment is, in state/<domain>/ (README.md,
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
-# DIRECTORY, ENGINE and the images; the other settings come from the environment
+# DELTAGRAM, DIRECTORY, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
 # before anything is written, and a second run keeps the secrets and keys.
 #
@@ -20,6 +20,14 @@
 #     env            0600, rewritten: the gateway's domain, the component secret,
 #                    TG_API_ID, TG_API_HASH and the calls' settings
 #     key            the master key, made once, 0400 owned by the container's user
+#   deltagram/       0700, with DELTAGRAM=1:
+#     env            0600, rewritten: delta.<domain>, the mail domain, the
+#                    component secret, LEGACY_MX and SMARTHOST
+#     key            the master key, made once by the gateway's image
+#                    (postmand keygen), 0400 owned by the container's user
+#     dkim.pem       the domain's DKIM key (selector deltagram), made once the
+#                    same way (postmand dkim-keygen)
+#     dkim.txt       the TXT record dkim-keygen printed, for make dns
 #   directory/       0700, with DIRECTORY=1:
 #     env            0600, rewritten: people.<domain>, the component secret and
 #                    DIRECTORY_COUNTRY_CODE   the country of a number written without
@@ -33,11 +41,15 @@
 # TG_API_ID, TG_API_HASH, TACKYGRAM_CALL_PORTS and TACKYGRAM_CALL_STUN are
 # the environment's when given (empty too), else kept from tackygram/env,
 # else their defaults; TACKYGRAM_CALL_IP is the environment's, else IP. The
-# directory's four settings follow the same rule with directory/env.
+# directory's four settings follow the same rule with directory/env, and
+# LEGACY_MX (host[:port], where mail that is not chat goes) and SMARTHOST
+# (host:port [user:pass], for a host that may not send on port 25) with
+# deltagram/env; both default to none.
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
-CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DIRECTORY=${DIRECTORY:-}
+CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
+[ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
 [ -z "$DIRECTORY" ] || : "${DIRECTORY_IMAGE:?}"
 state=$(cd "$(dirname "$0")" && pwd)/state/$DOMAIN
 die() { echo "make env: $*" >&2; exit 1; }
@@ -64,6 +76,12 @@ if [ -n "$TACKYGRAM" ]; then
     call_stun=$(keep tackygram/env TACKYGRAM_CALL_STUN "stun:$DOMAIN:3478")   # ejabberd's own
     call_ip=${TACKYGRAM_CALL_IP:-$IP}
     case $call_ports in [0-9]*-[0-9]*) ;; *) die "TACKYGRAM_CALL_PORTS is a range, min-max, not '$call_ports'" ;; esac
+fi
+if [ -n "$DELTAGRAM" ]; then
+    legacy_mx=$(keep deltagram/env LEGACY_MX '') smarthost=$(keep deltagram/env SMARTHOST '')
+    case $legacy_mx in *[[:space:]]*) die "LEGACY_MX is host[:port], not '$legacy_mx'" ;; esac
+    case $smarthost in *'
+'*) die "SMARTHOST is one line, host:port [user:pass]" ;; esac
 fi
 if [ -n "$DIRECTORY" ]; then   # libtacky's defaults (its tacky/xmpp/directory/README.md)
     country=$(keep directory/env DIRECTORY_COUNTRY_CODE '') country=${country#+}
@@ -99,6 +117,7 @@ secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 files=compose.yaml
 [ "$CERTS" = acme ] && files=$files:compose.acme.yaml
 [ -n "$TACKYGRAM" ] && files=$files:compose.tackygram.yaml
+[ -n "$DELTAGRAM" ] && files=$files:compose.deltagram.yaml
 [ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
@@ -112,6 +131,7 @@ files=compose.yaml
         echo "TACKYGRAM_IMAGE=$TACKYGRAM_IMAGE"
         echo "TACKYGRAM_CALL_PORTS=$call_ports"
     fi
+    [ -z "$DELTAGRAM" ] || echo "DELTAGRAM_IMAGE=$DELTAGRAM_IMAGE"
     [ -z "$DIRECTORY" ] || echo "DIRECTORY_IMAGE=$DIRECTORY_IMAGE"
 } > "$state/compose.env"
 
@@ -168,6 +188,35 @@ if [ -n "$TACKYGRAM" ]; then
     fi
     echo "make env: Telegram: telegram.$DOMAIN, calls on udp $call_ports at $call_ip$([ -n "$api_id" ] && [ -n "$api_hash" ] ||
         echo "; no Telegram API credentials yet: make env ... TACKYGRAM=1 TG_API_ID= TG_API_HASH=")" >&2
+fi
+
+# deltagram: its env, and its two keys made by the gateway's own postmand
+# as root in a container of its image (the state directory is the host
+# user's), handed to the container's user, 0400 (the engine refuses a key
+# others can read); dkim-keygen's stdout is the DNS record, kept for make dns
+if [ -n "$DELTAGRAM" ]; then
+    dir=$state/deltagram
+    mkdir -p "$dir"
+    chmod 0700 "$dir"
+    (umask 077; printf '%s\n' '# make env: the Delta Chat gateway (rewritten by every make env DELTAGRAM=1)' \
+        "DELTAGRAM_DOMAIN=delta.$DOMAIN" "MAIL_DOMAIN=$DOMAIN" "COMPONENT_SECRET=$secret" \
+        "LEGACY_MX=$legacy_mx" "SMARTHOST=$smarthost" > "$dir/env.tmp")
+    mv "$dir/env.tmp" "$dir/env"
+    postmand() {   # postmand ARGS...: the gateway's engine, as root, the state directory at /k
+        "$ENGINE" run --rm --user 0 --entrypoint postmand -v "$dir:/k:Z" "$DELTAGRAM_IMAGE" "$@"
+    }
+    if [ ! -e "$dir/key" ]; then
+        postmand keygen -o /k/key -owner 65534:65534 ||
+            die "the master key: postmand keygen in $DELTAGRAM_IMAGE failed"
+    fi
+    if [ ! -e "$dir/dkim.pem" ]; then
+        postmand dkim-keygen -o /k/dkim.pem > "$dir/dkim.txt.tmp" ||
+            { rm -f "$dir/dkim.txt.tmp"; die "the DKIM key: postmand dkim-keygen in $DELTAGRAM_IMAGE failed"; }
+        "$ENGINE" run --rm --user 0 --entrypoint sh -v "$dir:/k:Z" "$DELTAGRAM_IMAGE" \
+            -c 'chown 65534:65534 /k/dkim.pem && chmod 0400 /k/dkim.pem'
+        mv "$dir/dkim.txt.tmp" "$dir/dkim.txt"
+    fi
+    echo "make env: Delta Chat: delta.$DOMAIN, mail for @$DOMAIN on port 25${legacy_mx:+, the rest to $legacy_mx}${smarthost:+, out through ${smarthost%% *}}" >&2
 fi
 
 # the people directory: its env
