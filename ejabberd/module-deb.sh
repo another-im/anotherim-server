@@ -40,7 +40,15 @@
 # on exactly ejabberd 26.09-1, since a beam is compiled against one release
 # and its Erlang, and a newer ejabberd must not be installed under it
 # unnoticed. Each package's version is stamped from its own module's last
-# commit, so a change to one does not renumber the other. The configuration
+# commit, so a change to one does not renumber the other:
+# 0~YYYYMMDD.HHMMSS.<hash>+ejabberd26.09, the date and time of that commit
+# (the committer's, in the commit's own zone, as the date alone was before)
+# and the short hash of the tree built. The time keeps two builds of one day
+# in order: with the date alone the hash's text decided, and dpkg took
+# 0~20261117.1d9f6f6, the newer, for a downgrade of 0~20261117.b4b50f2. Any
+# old-style version of an earlier day sorts below the new ones; a module whose
+# last commit is the same sorts by the hash as before (its beams the same).
+# A tree with uncommitted changes in the module gets .dirty after the hash. The configuration
 # each needs is in its /usr/share/doc/<package>/README.
 #
 # Usage: ejabberd/module-deb.sh ENGINE OUTDIR
@@ -56,7 +64,8 @@ tag=anotherim-modules-build:local
 # version DIR...: the package version for the modules in DIR..., from their last commit
 version() {
     dirty=$(git -C "$here" diff --quiet -- "$@" 2>/dev/null || echo .dirty)
-    stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d -- "$@" 2>/dev/null || date +%Y%m%d)
+    stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S -- "$@" 2>/dev/null || true)
+    stamp=${stamp:-$(date +%Y%m%d.%H%M%S)}
     echo "0~${stamp}.${commit}${dirty}+ejabberd${ejabberd_version%-*}"
 }
 apush_version=$(version ejabberd/modules/mod_apush)

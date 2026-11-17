@@ -626,7 +626,10 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
   on ProcessOne's own ejabberd 26.09-1 .deb) and installs them beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
   configuration (no database to set up). It checks each installs and
-  depends on exactly 26.09-1, ejabberd starts and each module is loaded,
+  depends on exactly 26.09-1, each version is
+  `0~YYYYMMDD.HHMMSS.<hash>+ejabberd26.09` (its module's last commit's
+  date and time, so two builds of one day upgrade in order),
+  ejabberd starts and each module is loaded,
   and mod_schedule works there on Mnesia (the feature, a message
   released, the carbon, bob's archive, the Telegram redirect through
   `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as
