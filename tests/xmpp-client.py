@@ -48,6 +48,20 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the stream. Prints `occupant id: ID`, the XEP-0421 id the room's
       self-presence carries, then `subscribed`.
 
+  xmpp-client.py powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [SUBSCRIBER SUBSCRIBERPASSWORD]
+      OWNER makes ROOM (instant) and turns its captcha_protected option on;
+      JOINER joins and is challenged (XEP-0158): the challenge's fields,
+      the proof of work solved (hex sha256 of the form's from value and a
+      counter ending with the SHA-256 field's label) and answered to the
+      room with SHA-256 alone, then the join's outcome. Prints `option:
+      yes` or `no`, `challenge: FIELD,...`, `answer: result` (or the
+      error), `joined: yes` or `no`. With SUBSCRIBER SUBSCRIBERPASSWORD the
+      room allows MUC/Sub too, and SUBSCRIBER, no member, subscribes to it
+      instead of joining and solves its challenge the same way: `subscribe
+      challenge: FIELD,...`, `subscribe answer: result`, `subscribed:
+      result` (the subscribe's own answer, `none` within ten seconds), then
+      OWNER talks in the room: `room alive: yes` when the room echoes it.
+
   xmpp-client.py groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
       log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
       OCCUPANTID when given, wait a second and close. Prints `sent`.
@@ -483,6 +497,108 @@ def room(host, port, jid, password, room_jid, nick):
         raise RuntimeError("subscribe: %s" % outcome(sub))
     print("subscribed", flush=True)
     s.close()
+
+
+def pow_answer(s, form, room_jid, prefix_line):
+    """Solves the XEP-0158 proof of work in the challenge FORM and answers it to the room."""
+    xd = "{jabber:x:data}"
+    fields = {f.get("var"): f for f in form.iter(xd + "field")}
+    print("%schallenge: %s" % (prefix_line, ",".join(v for v in fields if v)), flush=True)
+    value = lambda v: fields[v].findtext(xd + "value") or ""
+    label = fields["SHA-256"].get("label")
+    prefix = value("from")
+    n = 0
+    while not hashlib.sha256(("%s%d" % (prefix, n)).encode()).hexdigest().endswith(label):
+        n += 1
+    answer = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(v), escape(x)) for v, x in
+                     [("FORM_TYPE", "urn:xmpp:captcha"), ("from", prefix), ("challenge", value("challenge")),
+                      ("sid", value("sid")), ("SHA-256", "%s%d" % (prefix, n))])
+    r = ask(s, "<captcha xmlns='urn:xmpp:captcha'><x xmlns='jabber:x:data' type='submit'>%s</x></captcha>" % answer,
+            "pow", "set", room_jid)
+    print("%sanswer: %s" % (prefix_line, outcome(r)), flush=True)
+
+
+def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid,
+            subscriber=None, subscriber_password=None):
+    o, _ = sasl2_password(host, port, owner, owner_password, str(uuid.uuid4()))
+    join(o, room_jid, "owner")
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
+        "instant", "set", room_jid)
+    got = ask(o, "<query xmlns='%s#owner'/>" % NS_MUC, "cfg", "get", room_jid)
+    xd = "{jabber:x:data}"
+    names = [f.get("var") for f in got.iter(xd + "field")]
+    var = next((v for v in names if v and v.endswith("captcha_protected")), None)
+    print("option: %s" % ("yes" if var else "no"), flush=True)
+    if not var:
+        return
+    fs = "<field var='FORM_TYPE'><value>%s#roomconfig</value></field>" % NS_MUC
+    fs += "<field var=%s><value>1</value></field>" % quoteattr(var)
+    if subscriber:
+        fs += "<field var='muc#roomconfig_allow_subscription'><value>1</value></field>"
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % (NS_MUC, fs),
+        "set", "set", room_jid)
+    s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
+    s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
+    form = None
+    while form is None:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no challenge")
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            print("challenge: none (%s)" % (el.get("type") or "joined"), flush=True)
+            return
+        if el.tag == q(NS_CLIENT, "message"):
+            form = next(el.iter(xd + "x"), None)
+    pow_answer(s, form, room_jid, "")
+    joined = "no"
+    while True:
+        el = s.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                joined = "yes"
+            break
+    print("joined: %s" % joined, flush=True)
+    if not subscriber:
+        return
+    # A MUC/Sub subscribe is held for the CAPTCHA as a join is; ejabberd
+    # 26.09's mod_muc_room took its answer for the room's state and died.
+    c, _ = sasl2_password(host, port, subscriber, subscriber_password, str(uuid.uuid4()))
+    c.write("<iq type='set' id='sub' to=%s><subscribe xmlns='urn:xmpp:mucsub:0' nick='subscriber'>"
+            "<event node='urn:xmpp:mucsub:nodes:messages'/></subscribe></iq>" % quoteattr(room_jid))
+    form = None
+    subscribed = None
+    while form is None and subscribed is None:
+        el = c.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "sub":
+            subscribed = outcome(el)
+        elif el.tag == q(NS_CLIENT, "message"):
+            form = next(el.iter(xd + "x"), None)
+    if form is None:
+        print("subscribe challenge: none (%s)" % (subscribed or "no answer"), flush=True)
+    else:
+        pow_answer(c, form, room_jid, "subscribe ")
+    while subscribed is None:
+        el = c.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "sub":
+            subscribed = outcome(el)
+    print("subscribed: %s" % (subscribed or "none"), flush=True)
+    body = "after the subscribe"
+    o.write("<message to=%s type='groupchat' id='alive'><body>%s</body></message>" % (quoteattr(room_jid), body))
+    alive = "no"
+    while True:
+        el = o.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "message") and el.findtext(q(NS_CLIENT, "body")) == body:
+            alive = "yes" if el.get("type") == "groupchat" else "no (%s)" % el.get("type")
+            break
+    print("room alive: %s" % alive, flush=True)
 
 
 def groupchat(host, port, jid, password, room_jid, nick, body, occupant_id=None):
@@ -1262,6 +1378,8 @@ if __name__ == "__main__":
         quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])
+    elif cmd == "powroom" and len(args) in (7, 9):
+        powroom(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):
         groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) in (4, 6):

@@ -34,6 +34,7 @@ anotherim-server/
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
       mod_asip/            the XMPP-to-SIP phone gateway (numbers as <number>@sip.<domain>, the PBX
                            registered as its SIP peer); upstream.patch, mod_sip's fixes offered to ProcessOne
+    patches/               changes to ejabberd's own source, applied in the build (see "Patched ejabberd")
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -43,6 +44,7 @@ anotherim-server/
 | | |
 |---|---|
 | **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. |
+| **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself; the release needs a patch of ours for it (see "Patched ejabberd"). |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`urn:tacky:silent:0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **scheduled messages** | `mod_schedule` (`urn:tacky:schedule:0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
@@ -620,6 +622,40 @@ The copies are ordinary uploads to the store: its lifecycle rule applies.
 | `media_max_entries` | `100000` | how many of the users' files have an `mxc://` id |
 
 None of them needs a line in ejabberd.yml here.
+## Patched ejabberd
+
+The release's `captcha_pow` (our processone/ejabberd#4594) reaches only the
+registration form: a CAPTCHA-protected room's join challenge has only the
+image, and with no `captcha_cmd`, as here, a room cannot be made
+CAPTCHA-protected at all and anyone joins. `ejabberd/patches/ejabberd-captcha-pow-challenges.patch`
+gives `ejabberd_captcha:create_captcha/6`, the message challenge of
+`mod_muc_room` (and `mod_block_strangers`), the SHA-256 field beside the
+image (or alone, its body then naming no URL), bound to the occupant JID, the
+answer checked by the release's own `process_pow_reply`, and makes
+`is_feature_available/0` true with `captcha_pow` alone, while
+`mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
+stage applies `ejabberd/patches/*.patch` to the release's 26.09 source
+(pinned by SHA-256), compiles the files they touch with the modules and
+runs `ejabberd/patches/test/ejabberd_captcha_pow_tests` on them; the image
+carries the BEAM files over the release's own. No configuration changes:
+`captcha_pow` is already set. The patch is written against upstream
+(`git format-patch`, it applies to master as well) and is a candidate for a
+pull request to processone/ejabberd; once a release has it, the patches
+directory goes.
+
+A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
+same two beams from `make module-deb` as the package
+`ejabberd-patch-captcha-pow`, built from the image's build stage, so the
+package and the image carry byte-identical files. It installs them into the
+release's ebin and moves the release's own aside with `dpkg-divert` (to
+`<name>.beam.distrib`, which the code loader never reads); removing the
+package puts them back. While it is installed, a reinstall of ejabberd
+26.09-1 leaves the patched beams in place; it depends on exactly 26.09-1,
+so before moving to another ejabberd release remove it (`apt remove
+ejabberd-patch-captcha-pow`) and, until upstream carries the change,
+rebuild it for that release. The code is loaded at start: restart ejabberd
+(`systemctl restart ejabberd`) after installing or removing it. No
+configuration: `captcha_pow` is what it reads.
 
 ## Tests
 
@@ -686,6 +722,12 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
     (discovery, TLS options, the translations, the store; 90 % of their
     lines, upstream's bulk being the rig's), then its answers and a room
     brought back on a running ejabberd.
+  - `ejabberd_captcha_pow_tests` runs the patched `ejabberd_captcha` with
+    `captcha_pow` and no `captcha_cmd`: the feature available, a room's
+    challenge with the SHA-256 field bound to the occupant JID and no image
+    or URL, a solved answer calling the room back once, a wrong one (a
+    proof for another prefix) failing it, the registration form unchanged.
+    No coverage line: it is ejabberd's module, not ours.
 - **`make test-sip`** (tests/sip/) runs mod_asip for real: libtacky's
   ejabberd 26.09 rig with this tree's mod_asip beams and an `ejabberd_sip`
   TLS listener, a real FreeSWITCH 1.11.3 (`tests/sip/freeswitch.xml`)
@@ -828,10 +870,11 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
     one to a room she is not subscribed to is refused `not-allowed` at
     once.
 
-- **`make test-module-deb`** builds the four module packages (`make
-  module-deb`: ejabberd-mod-apush, ejabberd-mod-component-iq,
-  ejabberd-mod-schedule and ejabberd-mod-client-access, for a server on ProcessOne's own ejabberd 26.09-1
-  .deb) and installs them beside that .deb, installed with apt on Debian
+- **`make test-module-deb`** builds the four module packages and the
+  patch package (`make module-deb`: ejabberd-mod-apush,
+  ejabberd-mod-component-iq, ejabberd-mod-schedule,
+  ejabberd-mod-client-access and ejabberd-patch-captcha-pow, for a server
+  on ProcessOne's own ejabberd 26.09-1 .deb) and installs them beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
   configuration (no database to set up). It checks each installs and
   depends on exactly 26.09-1, each version is
@@ -843,6 +886,12 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as
   its README says): the hibernated phone with its token listed, revoked
   (no token, no resumption), a live session's stream ended, bob refused.
+  For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
+  release's two beams diverted, the patched one surviving a reinstall of
+  ejabberd 26.09-1, ann making a captcha-protected room and bob's join
+  challenged with the proof of work alone, solved, accepted by the room
+  and bob in (`xmpp-client.py powroom`), and the release's beams back after
+  `dpkg -r`.
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
   - her account's disco#info lists `urn:xmpp:cam:0` to her;

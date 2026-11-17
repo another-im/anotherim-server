@@ -99,13 +99,15 @@ test:
 # ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
 # (mod_apush with mod_apush_muc), ejabberd-mod-component-iq,
 # ejabberd-mod-schedule, ejabberd-mod-client-access, ejabberd-mod-asip
-# (mod_asip with its call machine, registrar and translators) and
-# ejabberd-mod-matrix-gw, each the build stage's beams (compiled with the
-# release's erl, eunit passed) beside the release's own modules (the Matrix
-# gateway's in a directory of its own, first on the code path by -pa),
-# depending on exactly ejabberd 26.09-1; the configuration each needs is in
-# its README (ejabberd/module-deb.sh). make test-matrix-deb installs the
-# Matrix gateway's on the release as ProcessOne ships it and asks it its
+# (mod_asip with its call machine, registrar and translators),
+# ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
+# ejabberd_captcha, mod_register_web and mod_muc_room over the release's, by
+# dpkg-divert), each the build stage's beams (compiled with the release's
+# erl, eunit passed) beside the release's own modules (the Matrix gateway's
+# in a directory of its own, first on the code path by -pa), depending on
+# exactly ejabberd 26.09-1; the configuration each needs is in its README
+# (ejabberd/module-deb.sh). make test-matrix-deb installs the Matrix
+# gateway's on the release as ProcessOne ships it and asks it its
 # federation version, and with IMAGE given (make test-matrix-deb IMAGE=...)
 # runs the rig's block 1 and e2e scenario 1 on that image with the package
 # in place of its own beams.

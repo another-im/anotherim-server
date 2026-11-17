@@ -27,6 +27,21 @@
 #                               first on the code path (-pa), so its beams
 #                               shadow the release's without a file of the
 #                               release's package replaced
+#   ejabberd-patch-captcha-pow  not a module: the release's own
+#                               ejabberd_captcha, mod_register_web and
+#                               mod_muc_room with
+#                               ejabberd/patches/ applied (a captcha-protected
+#                               room's join challenge carries captcha_pow's
+#                               proof of work), over the release's beams
+#
+# The patch package replaces three files the ejabberd package owns, so it
+# moves them aside with dpkg-divert (preinst; to <file>.distrib, which the
+# code loader never reads) and puts them back when it is removed (postrm).
+# While the diversion stands, a reinstall of ejabberd 26.09-1 writes its own
+# beams to the .distrib names and leaves the patched ones in place; another
+# ejabberd release cannot go under it (Depends: exactly 26.09-1, and a new
+# release has a new ebin directory anyway): remove the package first, and
+# rebuild it for that release while upstream does not carry the change.
 #
 # The beams are the image's own: the Dockerfile's build stage compiles them
 # with the release's erl and runs their eunit suites, and this packs that
@@ -71,6 +86,7 @@ schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
 asip_version=$(version ejabberd/modules/mod_asip)
 matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
+captcha_pow_version=$(version ejabberd/patches)
 
 # the fork's federation/v1/version names its last commit, as in the image (the Makefile's)
 matrix_gw_stamp=$(git -C "$here" log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null || true)
@@ -81,6 +97,7 @@ mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
     -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e ASIP_VERSION="$asip_version" \
     -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
+    -e CAPTCHA_POW_VERSION="$captcha_pow_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
 # beams into $dest (the release'"'"'s ebin unless set)
@@ -105,6 +122,21 @@ Priority: optional
 Homepage: https://dev.another.im/another-im/anotherim-server
 $summary
 EOF
+    if [ -n "${DIVERT:-}" ]; then
+        { echo "#!/bin/sh"; echo "set -e"
+          echo "if [ \"\$1\" = install ] || [ \"\$1\" = upgrade ]; then"
+          for beam in "$@"; do
+              echo "    dpkg-divert --package $name --add --rename --divert $RELEASE_DIR/$beam.beam.distrib $RELEASE_DIR/$beam.beam >/dev/null"
+          done
+          echo "fi"; } > "$pkg/DEBIAN/preinst"
+        { echo "#!/bin/sh"; echo "set -e"
+          echo "if [ \"\$1\" = remove ] || [ \"\$1\" = abort-install ] || [ \"\$1\" = disappear ]; then"
+          for beam in "$@"; do
+              echo "    dpkg-divert --package $name --remove --rename --divert $RELEASE_DIR/$beam.beam.distrib $RELEASE_DIR/$beam.beam >/dev/null"
+          done
+          echo "fi"; } > "$pkg/DEBIAN/postrm"
+        chmod 0755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postrm"
+    fi
     dpkg-deb --root-owner-group --build "$pkg" "/out/${name}_${ver}_amd64.deb"
     dpkg-deb --info "/out/${name}_${ver}_amd64.deb" | sed -n "1,12p"
     dpkg-deb --contents "/out/${name}_${ver}_amd64.deb"
@@ -311,6 +343,44 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
+cat > /tmp/README.captcha-pow <<EOF
+ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room join challenges, for ejabberd 26.09 (ProcessOne .deb)
+
+ejabberd 26.09'"'"'s captcha_pow (XEP-0158 SHA-256 hashcash, processone/ejabberd#4594)
+reaches only the registration form. With this package a captcha-protected
+room'"'"'s join challenge carries the proof of work too (beside the image when
+captcha_cmd is set, alone otherwise, bound to the occupant JID), which the
+another.im clients solve by themselves, and with captcha_pow alone (no
+captcha_cmd) a room can be made captcha-protected at all; before, it could
+not, and anyone joined. It is ejabberd'"'"'s own ejabberd_captcha and
+mod_register_web with anotherim-server'"'"'s ejabberd/patches/ applied, built
+with the release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
+Its mod_muc_room answers a MUC/Sub subscribe that passed the room'"'"'s CAPTCHA;
+the release'"'"'s took the answer for the room'"'"'s state and the room died at its
+next stanza, every occupant with it.
+
+The release'"'"'s three beams are diverted (dpkg-divert) to
+$RELEASE_DIR/<name>.beam.distrib
+and come back when this package is removed.
+
+No configuration: captcha_pow (top level of ejabberd.yml) is what it reads.
+The code is loaded at start: restart ejabberd after installing or removing
+(systemctl restart ejabberd, or ejabberdctl restart).
+
+This package depends on exactly ejabberd $DEPENDS. To move to another
+ejabberd release, remove this package first (apt remove
+ejabberd-patch-captcha-pow), upgrade, and rebuild it for that release
+(anotherim-server: make module-deb) unless upstream has the change.
+EOF
+
+DIVERT=1
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room join challenges (patched ejabberd_captcha)
+ ejabberd 26.09'"'"'s ejabberd_captcha and mod_register_web with anotherim-server'"'"'s
+ patch: a captcha-protected room challenges with the XEP-0158 proof of work
+ (captcha_pow); mod_muc_room answers a MUC/Sub subscribe let through the
+ CAPTCHA instead of dying. Diverts the release'"'"'s three beams. Built for
+ ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow ejabberd_captcha mod_register_web mod_muc_room
+DIVERT=
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with

@@ -32,6 +32,11 @@
 # 26.09: the release's mod_register with `captcha_protected: true` and the
 # top-level `captcha_pow: <difficulty>` is the XEP-0158 hashcash that was
 # another-xmpp-server's mod_register_pow (processone/ejabberd#4594, ours).
+# A captcha_protected room's join challenge carries the same proof of work
+# only with ejabberd/patches/ejabberd-captcha-pow-challenges.patch: the
+# build stage applies ejabberd/patches/*.patch to the 26.09 source, compiles
+# the files they touch with the rest and the image carries their BEAM files
+# over the release's own (a candidate for an upstream pull request).
 #
 # The layout is ProcessOne's container image's: /opt/ejabberd-26.09 the
 # release, /opt/ejabberd the home (conf, database, logs, .erlang.cookie),
@@ -99,11 +104,29 @@ COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
 COPY ejabberd/modules/mod_asip /build/mod_asip
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
+# ejabberd's own source of the release, for the files ejabberd/patches/
+# change: those files, patched, into /build/patched
+ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/refs/tags/26.09.tar.gz
+ARG EJABBERD_SRC_SHA256=2853a0ccafc0343ba47a3a848267fd9971c521d594a29c4caa8114bc511f10ab
+COPY ejabberd/patches /build/patches
+RUN set -eux; \
+    apt-get update -q; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends patch; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /build/src /build/patched; cd /build/src; \
+    curl -fsSL -o ejabberd.tar.gz "$EJABBERD_SRC_URL"; \
+    echo "$EJABBERD_SRC_SHA256  ejabberd.tar.gz" | sha256sum -c -; \
+    tar xzf ejabberd.tar.gz --strip-components=1; \
+    for p in /build/patches/*.patch; do patch -p1 --no-backup-if-mismatch < "$p"; done; \
+    for f in $(sed -n 's|^+++ b/src/||p' /build/patches/*.patch | sort -u); do \
+        cp "src/$f" /build/patched/; \
+    done; \
+    ls /build/patched/*.erl
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_asip and mod_matrix_gw eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_asip, mod_matrix_gw and the patched ejabberd_captcha eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
@@ -128,6 +151,7 @@ RUN set -eux; \
         test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/$m.beam; done; \
     # the fork's beams are the ones in ebin, the release's replaced
     (cd /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin && sha256sum -c --quiet /opt/ejabberd-26.09/matrix-gw.sha256); \
+    grep -q 'solve the proof of work' /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_captcha.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.
