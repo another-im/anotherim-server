@@ -10,7 +10,7 @@
 #   make directory-image | directory-publish    the people directory's image, libtacky's
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix
+#   make test-login | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix
 #                                      live tests of the image (tests/)
 #   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_asip (+its five helper beams) and the Matrix gateway fork as six .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
@@ -40,11 +40,11 @@
 # delta.<domain> (the domain's mail on port 25), DIRECTORY=1 the people
 # directory as people.<domain>. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
 # UPLOAD_URL, ACME_URL, the iOS and Android push keys, the gateway's API
-# credentials and calls, the directory's country code, DIRECTORY_LOCAL_ONLY,
+# credentials, calls and HTTPS port, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-deltagram test-acme test-push test-push-dead test-schedule test-ping test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-tls-sync test-deltagram test-acme test-push test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -125,6 +125,11 @@ test-matrix-deb: module-deb
 test-login: image
 	ENGINE=$(ENGINE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) tests/login.sh $(IMAGE)
 
+# tls-sync.sh, the Telegram gateway's copy of the server's certificate, on
+# the layouts a server keeps it in (one file, certbot's, several, ACME's).
+test-tls-sync: image
+	ENGINE=$(ENGINE) tests/tls-sync.sh $(IMAGE)
+
 # The compose deployment with CERTS=acme, against a test ACME server (step-ca).
 test-acme: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/acme.sh
@@ -141,6 +146,11 @@ test-push-dead: image
 # Scheduled messages end to end: mod_schedule with real clients, a restart in between.
 test-schedule: image
 	ENGINE=$(ENGINE) tests/schedule.sh $(IMAGE)
+
+# Offline delivery past max_user_offline_messages: an archived message is
+# never bounced as "offline message queue is full" (anotherim-server#3). ~30 s.
+test-offline: image
+	ENGINE=$(ENGINE) tests/offline.sh $(IMAGE)
 
 # Server pings: a client that stops answering is offline (or, with stream
 # management, held for resumption and then offline) within minutes. ~4 min.

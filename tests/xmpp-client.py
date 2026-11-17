@@ -897,6 +897,7 @@ def schedule(host, port, jid, password, *steps):
                 if fields.get("FORM_TYPE") == [NS_SCHEDULE]:
                     limits = ["%s=%s" % (k, v[0]) for k, v in fields.items() if k != "FORM_TYPE"]
             print("disco: %s %s" % ("yes" if NS_SCHEDULE in features else "no", " ".join(limits)), flush=True)
+            print("sealed-signals: %s" % ("yes" if "urn:tacky:push:sealed-signals:0" in features else "no"), flush=True)
         elif kind in ("submit", "roomsubmit"):
             parts = rest.split(":")
             nm, to, secs = parts[:3]
@@ -976,6 +977,26 @@ def schedule(host, port, jid, password, *steps):
             print("%s: %s" % (kind, "|".join(bodies) if outcome(r) == "result" else outcome(r)), flush=True)
         else:
             raise RuntimeError("unknown step %s" % step)
+    c.s.close()
+
+
+def bounces(host, port, jid, password, to, count, seconds):
+    """Send COUNT chat messages to TO, then report each error that comes back."""
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    for i in range(int(count)):
+        c.s.write("<message to=%s type='chat' id='b%d'><body>offline %d</body></message>"
+                  % (quoteattr(to), i, i))
+    c.drain(seconds)
+    n = 0
+    for el in c.events:
+        if el.tag == q(NS_CLIENT, "message") and el.get("type") == "error":
+            err = el.find(q(NS_CLIENT, "error"))
+            cond = next((x.tag.split("}")[1] for x in err if x.tag.endswith("}text") is False), "?") \
+                if err is not None else "?"
+            print("bounce %s %s" % (el.get("id"), cond), flush=True)
+            n += 1
+    print("bounces: %d" % n, flush=True)
     c.s.close()
 
 
@@ -1141,7 +1162,12 @@ def cam(host, port, jid, password, other, other_password):
     desk.write("<presence/>")
     laptop, _ = login("laptop", want_token=True)
     laptop.write("<presence/>")
-    push = ask(laptop, "<enable xmlns='urn:xmpp:push:0' jid='push.%s' node='laptop-node'/>" % jid.split("@")[1],
+    # An apush registration (apushCalls): mod_apush refuses any other enable
+    # at this server's own push service.
+    push = ask(laptop, "<enable xmlns='urn:xmpp:push:0' jid='push.%s' node='laptop-node'>"
+               "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'>"
+               "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+               "<field var='apushCalls'><value>also</value></field></x></enable>" % jid.split("@")[1],
                "push", "set")
     if outcome(push) != "result":
         raise RuntimeError("push enable: %s" % outcome(push))
@@ -1254,6 +1280,8 @@ if __name__ == "__main__":
         schedule(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:
         cam(args[0], int(args[1]), *args[2:])
+    elif cmd == "bounces" and len(args) == 7:
+        bounces(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
     elif cmd == "phone" and len(args) >= 8 and args[6] in ("sm", "csi", "nosm", "noenable", "healthy"):

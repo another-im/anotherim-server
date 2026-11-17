@@ -18,7 +18,10 @@
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   tackygram/       0700, with TACKYGRAM=1:
 #     env            0600, rewritten: the gateway's domain, the component secret,
-#                    TG_API_ID, TG_API_HASH and the calls' settings
+#                    TG_API_ID, TG_API_HASH, the calls' settings and its
+#                    HTTPS listener's (TACKYGRAM_HTTPS_PORT, 5444), its
+#                    plain loopback listener off (TACKYGRAM_HTTP_LISTEN):
+#                    the network namespace is ejabberd's and apushd's too
 #     key            the master key, made once, 0400 owned by the container's user
 #   deltagram/       0700, with DELTAGRAM=1:
 #     env            0600, rewritten: delta.<domain>, the mail domain, the
@@ -38,7 +41,8 @@
 #                                             0: a phone only from the registry import
 #                    DIRECTORY_SELF_CODE      the same for the personal code
 #
-# TG_API_ID, TG_API_HASH, TACKYGRAM_CALL_PORTS and TACKYGRAM_CALL_STUN are
+# TG_API_ID, TG_API_HASH, TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_STUN and
+# TACKYGRAM_HTTPS_PORT are
 # the environment's when given (empty too), else kept from tackygram/env,
 # else their defaults; TACKYGRAM_CALL_IP is the environment's, else IP. The
 # directory's four settings follow the same rule with directory/env, and
@@ -75,6 +79,9 @@ if [ -n "$TACKYGRAM" ]; then
     call_ports=$(keep tackygram/env TACKYGRAM_CALL_PORTS 50000-50099)
     call_stun=$(keep tackygram/env TACKYGRAM_CALL_STUN "stun:$DOMAIN:3478")   # ejabberd's own
     call_ip=${TACKYGRAM_CALL_IP:-$IP}
+    https_port=$(keep compose.env TACKYGRAM_HTTPS_PORT 5444)
+    case $https_port in ''|0*|*[!0-9]*) die "TACKYGRAM_HTTPS_PORT is a port, not '$https_port'" ;; esac
+    [ "$https_port" -le 65535 ] || die "TACKYGRAM_HTTPS_PORT is a port, not '$https_port'"
     case $call_ports in [0-9]*-[0-9]*) ;; *) die "TACKYGRAM_CALL_PORTS is a range, min-max, not '$call_ports'" ;; esac
 fi
 if [ -n "$DELTAGRAM" ]; then
@@ -117,6 +124,7 @@ secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 files=compose.yaml
 [ "$CERTS" = acme ] && files=$files:compose.acme.yaml
 [ -n "$TACKYGRAM" ] && files=$files:compose.tackygram.yaml
+[ -n "$TACKYGRAM" ] && [ "$CERTS" = acme ] && files=$files:compose.tackygram-acme.yaml
 [ -n "$DELTAGRAM" ] && files=$files:compose.deltagram.yaml
 [ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
 {
@@ -130,6 +138,7 @@ files=compose.yaml
     if [ -n "$TACKYGRAM" ]; then
         echo "TACKYGRAM_IMAGE=$TACKYGRAM_IMAGE"
         echo "TACKYGRAM_CALL_PORTS=$call_ports"
+        echo "TACKYGRAM_HTTPS_PORT=$https_port"
     fi
     [ -z "$DELTAGRAM" ] || echo "DELTAGRAM_IMAGE=$DELTAGRAM_IMAGE"
     [ -z "$DIRECTORY" ] || echo "DIRECTORY_IMAGE=$DIRECTORY_IMAGE"
@@ -179,14 +188,17 @@ if [ -n "$TACKYGRAM" ]; then
         "TACKYGRAM_DOMAIN=telegram.$DOMAIN" "COMPONENT_SECRET=$secret" \
         "TG_API_ID=$api_id" "TG_API_HASH=$api_hash" \
         "TACKYGRAM_CALL_PORTS=$call_ports" "TACKYGRAM_CALL_IP=$call_ip" \
-        "TACKYGRAM_CALL_STUN=$call_stun" > "$dir/env.tmp")
+        "TACKYGRAM_CALL_STUN=$call_stun" \
+        "TACKYGRAM_HTTP_LISTEN=off" "TACKYGRAM_HTTPS_LISTEN=:$https_port" \
+        "TACKYGRAM_TLS_CERT=/run/tls/cert.pem" "TACKYGRAM_TLS_KEY=/run/tls/key.pem" \
+        "TACKYGRAM_PROXY_URL=https://$DOMAIN:$https_port/tg/" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
     if [ ! -e "$dir/key" ]; then
         (umask 077; openssl rand -hex 32 > "$dir/key")
         "$ENGINE" run --rm --user 0 --entrypoint sh -v "$dir:/k:Z" "$IMAGE" \
             -c 'chown 65534:65534 /k/key && chmod 0400 /k/key'
     fi
-    echo "make env: Telegram: telegram.$DOMAIN, calls on udp $call_ports at $call_ip$([ -n "$api_id" ] && [ -n "$api_hash" ] ||
+    echo "make env: Telegram: telegram.$DOMAIN, calls on udp $call_ports at $call_ip, media links on https://$DOMAIN:$https_port/tg/$([ -n "$api_id" ] && [ -n "$api_hash" ] ||
         echo "; no Telegram API credentials yet: make env ... TACKYGRAM=1 TG_API_ID= TG_API_HASH=")" >&2
 fi
 

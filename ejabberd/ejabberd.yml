@@ -443,8 +443,22 @@ modules:
       mam: true
       allow_subscription: true
   mod_muc_admin: {}
+  ## use_mam_for_storage: a message mod_mam archived (a chat message with
+  ## a body, default always) is kept offline only as a count, so it never
+  ## meets max_user_offline_messages. Without it the spool keeps a copy of
+  ## each, and once 100 wait (a phone asleep a while, or its session held
+  ## for resumption and re-routed here at the end) every further message,
+  ## though archived and read later, bounces to its sender as
+  ## resource-constraint "offline message queue is full"
+  ## (another-im/anotherim-server#3). Our clients sign in with Bind 2,
+  ## which empties the spool (mod_offline c2s_handle_bind2_inline) and
+  ## catches up from the archive, so the copies were never delivered to
+  ## them anyway; a client without Bind 2 gets the archived ones from the
+  ## archive at its initial presence. The limit still holds for what the
+  ## archive does not keep.
   mod_offline:
     access_max_user_messages: max_user_offline_messages
+    use_mam_for_storage: true
   ## XEP-0199 both ways: a client's ping is answered, and a client that
   ## sent no stanza for ping_interval is pinged; one that does not answer
   ## within ping_ack_timeout has its connection closed, so a half-open

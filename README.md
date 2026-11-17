@@ -102,8 +102,10 @@ Two ways, chosen at `make env`:
 
 - **`CERTS=files`, the default.** Put PEM files in `state/<domain>/certs/`:
   your own certificate (a wildcard one is fine) with its chain and key, in
-  one file or several, readable by everyone (0644), since ejabberd runs as
-  uid 9000. For a trial, `make certs-selfsigned DOMAIN=...` makes one.
+  one file or several (certbot's `fullchain.pem` and `privkey.pem` as they
+  are), readable by everyone (0644), since ejabberd runs as uid 9000. With
+  `TACKYGRAM=1` one of them must name `<domain>` itself, not only
+  `*.<domain>`: the gateway's links are on `https://<domain>:5444`. For a trial, `make certs-selfsigned DOMAIN=...` makes one.
 - **`CERTS=acme`.** ejabberd gets a Let's Encrypt certificate itself, for
   the domain and `conference.<domain>`, over HTTP-01 on port 80, which then
   has to reach this host for both names (`make dns`'s records). `make up`
@@ -187,11 +189,25 @@ Published on the host:
   the users' clients are, on the address `IP` names;
 - 80 for the ACME challenges, with `CERTS=acme` (ejabberd's 8080 in the
   container: its uid may not bind 80 in a rootless one);
+- 5444 with `TACKYGRAM=1`, the Telegram gateway's media links over HTTPS
+  (`TACKYGRAM_HTTPS_PORT`, see "Telegram");
 - 25 for mail, with `DELTAGRAM=1` (the gateway's 2525 in ejabberd's
   container, whose network it shares).
 
 The component port 5347 and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
+
+The published ports must reach the containers with each client's own
+address: ejabberd's per-address limits (mod_fail2ban, the shapers) and
+the Telegram gateway's (its rate limit and its places for streams) key on
+it. A port forwarder that relays connections in user space shows every
+client as one internal address, and those limits then act on all users
+together: one user's failed logins lock everyone out, one video seek
+slows every user's files. Rootless Podman relays a compose network's
+published ports so (rootlessport), and Docker's userland proxy does for
+IPv6 clients of an IPv4-only network; rootful Podman and Docker forward
+IPv4 in the kernel and keep the address. Check it once: ejabberd's log
+line for a login names the client's address, not a private one.
 
 ### Push
 
@@ -247,6 +263,73 @@ that wrap no privileged iq go as they are. It may also
 create and publish on `pubsub.<domain>`, where its users import Telegram
 sticker sets into the sticker catalogue (see "Sticker packs"). Users of
 other servers cannot use it, so the name needs no DNS record.
+
+Media links (tackygram 0.5). The gateway serves Telegram files itself
+and takes uploads for Telegram chats (XEP-0363 on its users' and rooms'
+JIDs) instead of copying every file into `upload.<domain>`: its links
+are `https://<domain>:5444/tg/...`, a signed token in each, and nothing
+of a Telegram file is stored on the server. In compose the gateway
+serves them over HTTPS itself, on its own port (`TACKYGRAM_HTTPS_PORT`,
+5444 by default, published on ejabberd, whose network namespace it
+shares), with the server's certificate: the small service
+`tackygram-tls` (`tls-sync.sh`, as root with only the capabilities to
+read ejabberd's files and to give the copy away, no network, a read-only
+root, in a container of the server's image) copies the certificate for
+`<domain>`, its chain and its key from where ejabberd keeps them (the
+database volume's `acme/live/` with `CERTS=acme`, mounted into it only
+then; `state/<domain>/certs/` otherwise, in one file or several) into
+the volume `tackygram-tls`, owned by the gateway's uid 65534 and readable
+by it alone, at start, every hour and so after each renewal, and the
+gateway mounts that volume read-only and picks a new certificate up by
+itself. Of several certificates it takes the one valid now for
+`<domain>`, with its key there, that expires last, and it takes no file
+while ejabberd is still writing it. `make env` writes the gateway's
+`TACKYGRAM_HTTPS_LISTEN`, `TACKYGRAM_TLS_CERT`, `TACKYGRAM_TLS_KEY` and
+`TACKYGRAM_PROXY_URL=https://<domain>:5444/tg/`, and turns its plain
+loopback listener off (`TACKYGRAM_HTTP_LISTEN=off`): ejabberd, apushd and
+the people directory share its network namespace, and that listener
+takes a client's address from `X-Real-IP` sent from the loopback. If
+`tackygram-tls` logs "no certificate for <domain> with its key yet",
+the gateway has no HTTPS and copies files.
+A gateway whose `/tg/` does not answer its health check falls back to
+copying files into `upload.<domain>`, as before 0.5.
+
+A server that runs ProcessOne's ejabberd package behind nginx instead
+(the gateway started by hand beside it) gives the gateway's plain
+loopback listener (`-http-listen`, `127.0.0.1:5380`) one `location` in
+the server block that already fronts the domain:
+
+```nginx
+location /tg/ {
+    proxy_pass http://127.0.0.1:5380;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+    client_max_body_size 4g;
+    access_log off;
+}
+```
+
+with the gateway's `-proxy-url https://<that host>/tg/`. The streaming
+lines keep a file out of nginx's temporary files and in one piece:
+nginx speaks HTTP/1.0 to a backend unless told otherwise, and then holds
+a client's chunked upload in its temporary files before passing it on,
+whatever `proxy_request_buffering` says; and its 60 s default timeouts
+cut an upload the gateway holds while Telegram asks it to wait, or a
+download queued for a free place. The two lines after them matter more. The gateway's per-address limits key
+on `X-Real-IP`, the one header it trusts, and only from the loopback:
+without `proxy_set_header` nginx passes on whatever `X-Real-IP` a client
+sends, or none, so every user shares one rate bucket (one video seek
+429s everyone) and any client can pick its own. And the links' paths are
+their only credential, each token valid for a year, so no log may hold
+them: without `access_log off` (or a `log_format` without `$request_uri`
+for this location) nginx writes every link to its access log. The
+gateway never logs a path, and ejabberd logs request paths only at
+`loglevel: debug`, which a production server should not run at.
 
 Voice calls go through the gateway too: a Telegram contact rings the
 user's devices over Jingle, and the user calls Telegram users from their
@@ -357,7 +440,7 @@ service `pubsub.<domain>` (`access_model` open, `persist_items`,
 client reads the node with plain XEP-0060 and adds a pack from it by its
 URI, `xmpp:pubsub.<domain>?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=<id>`
 (anotherim's Stickers page, "All stickers", lists it). Two kinds of pack go
-there:
+there (the second only in the past):
 
 - **The admin's.** libtacky's `tackyd stickers publish -acc admin@<domain>
   -password … -dir DIR -name NAME [-summary TEXT]` makes a pack of the
@@ -365,22 +448,15 @@ there:
   catalogue, creating the node when it is not there, and prints its URI.
   Run it from any machine with libtacky's `tackyd` that reaches the
   server.
-- **Telegram sets.** The gateway's ad-hoc command "Import Telegram sticker
-  pack" (node `import-stickers` on `telegram.<domain>`) takes a set's short
-  name or its `t.me/addstickers/<name>` link from a linked user, puts the
-  set's static stickers (at most 120; animated ones are skipped) into
-  `upload.<domain>` and publishes the pack, answering with its URI; a set
-  imported once answers at once, and from then on that set's stickers from
-  Telegram name their pack, so a tap on one offers it. Nothing is imported
-  unasked.
+- **Telegram sets, before tackygram 0.5.** Older gateways published
+  imported sets here; their packs stay and are still read. Since 0.5 the
+  gateway serves Telegram sets itself, as node `urn:xmpp:stickers:0` on
+  `telegram.<domain>` (its "Import Telegram sticker pack" command answers
+  that URI), and writes nothing to this catalogue.
 
 Whoever creates the node owns it, and only the owner and its publishers
-may publish. When the gateway creates it, it makes `admin@<domain>` a
-publisher too (tackygram's `-catalogue-publishers`); when the admin's
-`tackyd` creates it first, the admin makes `telegram.<domain>` a publisher
-of the node (XEP-0060 §8.9, from any client that edits affiliations), or
-the gateway's imports are refused. `pubsub_createnode` in ejabberd.yml
-lets local users and the gateway create nodes.
+may publish. `pubsub_createnode` in ejabberd.yml lets local users create
+nodes (and a pre-0.5 gateway, which created the node itself).
 
 The packs' files are ordinary uploads, so a lifecycle rule that expires
 the upload bucket's files (see "Uploads") empties the catalogue's packs
@@ -754,7 +830,10 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   .deb) and installs them beside that .deb, installed with apt on Debian
   trixie, then adds what their READMEs ask to the package's default
   configuration (no database to set up). It checks each installs and
-  depends on exactly 26.09-1, ejabberd starts and each module is loaded,
+  depends on exactly 26.09-1, each version is
+  `0~YYYYMMDD.HHMMSS.<hash>+ejabberd26.09` (its module's last commit's
+  date and time, so two builds of one day upgrade in order),
+  ejabberd starts and each module is loaded,
   and mod_schedule works there on Mnesia (the feature, a message
   released, the carbon, bob's archive, the Telegram redirect through
   `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as

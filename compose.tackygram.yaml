@@ -16,24 +16,62 @@
 # shares, and announced at TACKYGRAM_CALL_IP (and through
 # TACKYGRAM_CALL_STUN's server); make env writes the range into compose.env
 # too, and the three into the gateway's env. Telegram's side goes out only.
+#
+# Media links (tackygram 0.5): the gateway serves Telegram files and takes
+# uploads for Telegram chats itself, over HTTPS on its own port,
+# TACKYGRAM_HTTPS_PORT (5444), published on ejabberd; its links are
+# https://<domain>:<port>/tg/... (TACKYGRAM_PROXY_URL in its env). Its
+# certificate is the server's: tackygram-tls (tls-sync.sh) copies it, with
+# its key, from where ejabberd keeps it (the database volume's acme/live with
+# CERTS=acme, state/<domain>/certs otherwise) into the volume tackygram-tls,
+# owned by the gateway's uid 65534 and readable by it alone, hourly and when
+# it changes; the gateway mounts that volume read-only. tackygram-tls is root
+# with two capabilities only (CHOWN, for the copy's owner, and
+# DAC_READ_SEARCH, to read ejabberd's files), no network, a read-only root
+# and a tmpfs /tmp; the database volume is mounted into it only with
+# CERTS=acme (compose.tackygram-acme.yaml). The gateway's plain loopback
+# listener is off (TACKYGRAM_HTTP_LISTEN=off in its env): ejabberd, apushd
+# and the people directory share this network namespace, and that listener
+# believes an X-Real-IP from the loopback.
 services:
   ejabberd:
     ports:
       - "${TACKYGRAM_CALL_PORTS:?}:${TACKYGRAM_CALL_PORTS:?}/udp" # the gateway's calls
+      - "${TACKYGRAM_HTTPS_PORT:?}:${TACKYGRAM_HTTPS_PORT:?}"     # the gateway's media links
   tackygram:
     image: ${TACKYGRAM_IMAGE:?}
     network_mode: service:ejabberd
     depends_on: [ejabberd]
     env_file:
       # TACKYGRAM_DOMAIN, COMPONENT_SECRET, TG_API_ID, TG_API_HASH,
-      # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN
+      # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN,
+      # TACKYGRAM_HTTP_LISTEN, TACKYGRAM_HTTPS_LISTEN, TACKYGRAM_TLS_CERT, TACKYGRAM_TLS_KEY,
+      # TACKYGRAM_PROXY_URL
       - state/${DOMAIN:?}/tackygram/env
     environment:
       CREDENTIALS_DIRECTORY: /run/credentials
     volumes:
       - tackygram:/var/lib/tackygram
       - ./state/${DOMAIN:?}/tackygram/key:/run/credentials/gateway-key:ro,Z
+      - tackygram-tls:/run/tls:ro
+    restart: unless-stopped
+  tackygram-tls:
+    image: ${IMAGE:?}
+    network_mode: none
+    user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    entrypoint: ["/bin/sh", "/tls-sync.sh"]
+    volumes:
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./state/${DOMAIN:?}/certs:/certs:ro,z
+      - tackygram-tls:/tls
     restart: unless-stopped
 
 volumes:
   tackygram:
+  tackygram-tls:
