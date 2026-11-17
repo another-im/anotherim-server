@@ -15,7 +15,7 @@ A presence join is handled as before.
 ---
 --- a/src/mod_muc_room.erl
 +++ b/src/mod_muc_room.erl
-@@ -937,6 +937,24 @@
+@@ -937,6 +937,23 @@
  handle_info({captcha_succeed, From}, normal_state,
  	    StateData) ->
      NewState = case maps:get(From, StateData#state.robots, passed) of
@@ -26,8 +26,7 @@ A presence join is handled as before.
 +		       %% room at its next event (function_clause).
 +		       Robots = maps:put(From, passed, StateData#state.robots),
 +		       StateData1 = StateData#state{robots = Robots},
-+		       SD2 = StateData1#state{config = (StateData1#state.config)#config{allow_subscription = true}},
-+		       case add_new_user(From, Nick, IQ, SD2) of
++		       case add_new_user(From, Nick, IQ, StateData1) of
 +			   {result, Result, StateData2} ->
 +			       ejabberd_router:route(xmpp:make_iq_result(IQ, Result)),
 +			       StateData2;
