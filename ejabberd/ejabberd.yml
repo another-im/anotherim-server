@@ -50,8 +50,9 @@
 ###   mod_mam is the first thing to add past a few thousand users), the
 ###   upload store itself (README.md "Uploads").
 ### * Gateways: the Telegram gateway (tackygram) runs beside, as the
-###   component telegram.<domain>, with the XEP-0356 privileges
-###   mod_privilege grants that name alone.
+###   component telegram.<domain>, and the Delta Chat gateway (deltagram)
+###   as delta.<domain>, with the XEP-0356 privileges mod_privilege grants
+###   those two names alone.
 ### * The people directory (DIRECTORY=1 at make env) runs beside as the
 ###   component people.<domain> (libtacky's `tackyd directory`): search by
 ###   name, phone number or personal code, opt-in. It needs no module and no
@@ -156,8 +157,8 @@ listen:
   -
     ## XEP-0114 components, on the loopback only: the apushd daemon, the
     ## XEP-0357 app server the clients enable push at as push.<domain>, the
-    ## Telegram gateway as telegram.<domain> and the people directory as
-    ## people.<domain>. All share this
+    ## Telegram gateway as telegram.<domain>, the Delta Chat gateway as
+    ## delta.<domain> and the people directory as people.<domain>. All share this
     ## container's network namespace, so nothing else can reach the port,
     ## whatever is published or routed. The secret is for any component
     ## name (a listener's `hosts` takes no keyword, so it cannot say
@@ -269,6 +270,10 @@ acl:
   ## component mod_privilege below trusts
   telegram_gateway:
     server: "telegram.@DOMAIN@"
+  ## the Delta Chat gateway (deltagram, compose.deltagram.yaml), the other
+  ## one it trusts
+  delta_gateway:
+    server: "delta.@DOMAIN@"
   ## the Matrix gateway's own JID (mod_matrix_gw's host), which asks
   ## upload.<domain> for a slot for each file it brings from Matrix
   matrix_gateway:
@@ -296,12 +301,21 @@ access_rules:
     allow: loopback
   telegram_gateway:
     allow: telegram_gateway
+  delta_gateway:
+    allow: delta_gateway
+  ## the privileges both gateways get (mod_privilege below)
+  gateways:
+    - allow: telegram_gateway
+    - allow: delta_gateway
   ## XEP-0363 slots: the local users, the Telegram gateway's JIDs
-  ## (<id>@telegram.<domain>), which put the stickers they send there, and
-  ## the Matrix gateway, which puts there the files it fetches from Matrix
+  ## (<id>@telegram.<domain>), which put the stickers they send there, the
+  ## Delta Chat gateway's (<address>@delta.<domain>), which put there the
+  ## files that come by mail, and the Matrix gateway, which puts there the
+  ## files it fetches from Matrix
   upload:
     - allow: local
     - allow: telegram_gateway
+    - allow: delta_gateway
     - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list.
@@ -457,20 +471,24 @@ modules:
   ## XEP-0191 (urn:xmpp:blocking) keeps the user's server blocklist and
   ## their Telegram blocklist the same, both ways (tackygram 0.3.8); its iq
   ## grant on pubsub lets it write, on the user's behalf, the user's
-  ## Telegram groups into their PEP as XEP-0402 bookmarks (tackygram 0.4). Nothing
-  ## is granted while no component of that name is connected.
+  ## Telegram groups into their PEP as XEP-0402 bookmarks (tackygram 0.4).
+  ## The Delta Chat gateway gets the same but the blocklist (deltagram keeps
+  ## its own): the people the user exchanged mail with in their roster with
+  ## their presence, messages as the user, and the user's Delta Chat groups
+  ## as XEP-0402 bookmarks. Nothing is granted while no component of that
+  ## name is connected.
   mod_privilege:
     roster:
-      both: telegram_gateway
+      both: gateways
     message:
-      outgoing: telegram_gateway
+      outgoing: gateways
     presence:
-      roster: telegram_gateway
+      roster: gateways
     iq:
       urn:xmpp:blocking:
         both: telegram_gateway
       http://jabber.org/protocol/pubsub:
-        both: telegram_gateway
+        both: gateways
   ## XEP-0065 SOCKS5 bytestreams on proxy.<domain>: the relay a Jingle file
   ## transfer's SOCKS5 transport (XEP-0260) falls back on when the peers
   ## cannot connect to each other. Its own TCP listener on 7777 (ejabberd's

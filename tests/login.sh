@@ -10,7 +10,8 @@
 # password works, and the token no more. And that the configuration's @DOMAIN@ keyword reached the
 # services: the MUC and upload hosts in disco, the STUN/TURN hosts, the
 # admin's commands; and that the component telegram.<domain>, the Telegram
-# gateway, is granted its XEP-0356 privileges and no other component is.
+# gateway, and delta.<domain>, the Delta Chat gateway, are granted their
+# XEP-0356 privileges and no other component is.
 # And the bytestreams proxy: proxy.<domain> in the domain's items as
 # proxy/bytestreams, its streamhost the deployment's IP (a TEST-NET address
 # here, so it cannot be the container's own) and 7777, refused to a
@@ -106,6 +107,10 @@ out=$(client component 127.0.0.1 5347 "telegram.$DOMAIN" "$secret" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "telegram.$DOMAIN gets the gateway's privileges" \
     [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege iq urn:xmpp:blocking: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
+out=$(client component 127.0.0.1 5347 "delta.$DOMAIN" "$secret" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "delta.$DOMAIN gets the Delta Chat gateway's (no blocklist)" \
+    [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
 out=$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "another component gets none" has "privilege: none"
