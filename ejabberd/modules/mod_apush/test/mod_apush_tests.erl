@@ -602,7 +602,8 @@ ejabberd_test_() ->
 			       {"the read push turned off", fun read_push_off/0},
 			       {"the call-end push: answered or declined elsewhere", fun call_end_answered/0},
 			       {"the call-end push: the caller retracted", fun call_end_retracted/0},
-			       {"the call-end push: one session's second registration", fun call_end_sibling/0}]]
+			       {"the call-end push: one session's second registration", fun call_end_sibling/0},
+			       {"the call-end push: PushKit, its session down", fun call_end_pushkit/0}]]
      end}.
 
 start_ejabberd() ->
@@ -2074,8 +2075,8 @@ callend(Id, Reason) ->
 %% r14: a call rang every device; answered on the laptop, the phone whose
 %% app was frozen rang on. The laptop's proceed (or reject) sends each
 %% device the call was pushed to one push of kind callend -- not the one
-%% that answered, never PushKit, once per call, nothing for a call never
-%% pushed.
+%% that answered, not PushKit while its session is up, once per call,
+%% nothing for a call never pushed.
 call_end_answered() ->
     calls_fresh(),
     {Pub, Priv} = keypair(),
@@ -2185,9 +2186,44 @@ call_end_retracted() ->
     ?assertEqual(Presence, mod_apush:user_receive_packet(Presence)),
     [_] = received(?LAPTOP, Retract(<<"r6">>)).
 
+%% r14 SC: an iPhone is pushed a call through PushKit only, and with its
+%% app frozen or killed nothing else could stop the ring. So PushKit's
+%% registration gets the callend too (apushd: a VoIP push) -- but only
+%% while its session is not active: iOS wants every VoIP push reported as
+%% a call, and an app whose session is up hears the end itself.
+call_end_pushkit() ->
+    calls_fresh(),
+    {Pub, Priv} = keypair(),
+    {{_, _, PhoneTok, _} = Phone, {_, _, TabletTok, _} = Tablet, {VoipID, _, VoipTok, _} = PushKit} = call_devices(Pub),
+    %% the iPhone's session up: it hears the proceed carbon, no VoIP push
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k1">>)))),
+    ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"k1">>)))),
+    %% its session pending (the app frozen): PushKit is told
+    pend(?C_VOIP, VoipID),
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k2">>)))),
+    Ends = sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"k2">>)),
+    ?assertEqual(lists:sort([PhoneTok, TabletTok, VoipTok]), tokens(Ends)),
+    [VoipEnd] = [E || E <- Ends, tokens([E]) == [VoipTok]],
+    ?assertEqual(callend(<<"k2">>, <<"elsewhere">>), summary(VoipEnd, Priv)),
+    ?assertEqual([<<"callend">>], maps:get(<<"apushKind">>, notified(VoipEnd))),
+    %% declined on the laptop: the same
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k3">>)))),
+    ?assert(lists:member(VoipTok, tokens(sends(?LAPTOP, jmi(<<"reject">>, ?LAPTOP, ?BOB, <<"k3">>))))),
+    %% the app killed (no session): the caller's retract reaches it too
+    #jid{luser = U, lserver = S, lresource = R} = j(?C_VOIP),
+    ejabberd_sm:close_session({VoipID, self()}, U, S, R),
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k4">>)))),
+    Retracts = received(?LAPTOP, jmi(<<"retract">>, ?BOB, ?ANN, <<"k4">>)),
+    ?assert(lists:member(VoipTok, tokens(Retracts))),
+    [?assertEqual(callend(<<"k4">>, <<"retracted">>), summary(E, Priv)) || E <- Retracts],
+    %% answered on the iPhone itself: everyone else, not it
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k5">>)))),
+    ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(sends(?C_VOIP, jmi(<<"proceed">>, ?C_VOIP, ?BOB, <<"k5">>)))),
+    ?assertEqual({push, #{kind => callend}}, mod_apush:callend_verdict(?ANN, form([{<<"apushCalls">>, [<<"only">>]}]), #{kind => callend})).
+
 %% The iOS app's two registrations of one session: a call rings PushKit's,
-%% the alert one takes no call, and PushKit never gets a callend; an
-%% Android sibling taking calls is told.
+%% the alert one takes no call, and PushKit gets no callend while its
+%% session is active; an Android sibling taking calls is told.
 call_end_sibling() ->
     calls_fresh(),
     {Pub, Priv} = keypair(),

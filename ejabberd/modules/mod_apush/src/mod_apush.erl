@@ -149,13 +149,18 @@
 %%% "account":...,"chat":<caller>,"id":<call id>,"reason":...}, sealed as
 %%% any, `apushKind: callend` in the clear, no collapse tag (apushd: FCM
 %%% at high priority, data only; APNs a background push, never an alert,
-%%% never PushKit; Web Push a body of kind callend). Through mod_push as
-%%% the read push goes (a sibling's as a sibling's), never held by the
-%%% window, the grace period or the read window, sent whether the
-%%% registration's session looks active or not (a device ignores a
-%%% callend for a call it is not ringing), never to a registration that
-%%% takes calls only (PushKit). The call is then forgotten; a second
-%%% answer or a retract after it sends nothing. In memory on this node.
+%%% and through a PushKit module a VoIP push; Web Push a body of kind
+%%% callend). Through mod_push as the read push goes (a sibling's as a
+%%% sibling's), never held by the window, the grace period or the read
+%%% window, sent whether the registration's session looks active or not
+%%% (a device ignores a callend for a call it is not ringing) -- but to a
+%%% registration that takes calls only (iOS PushKit, the only one an
+%%% iPhone is pushed a call through) only while its session is not active:
+%%% iOS wants every VoIP push reported as a call, which an app holding no
+%%% call any more can only do by reporting one and ending it at once, and
+%%% an app whose session is up hears the end itself. The call is then
+%%% forgotten; a second answer or a retract after it sends nothing. In
+%%% memory on this node.
 %%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
@@ -961,17 +966,24 @@ call_ended(LServer, Account, Sid, From, Reason, Except) ->
 
 %% The push to each of Regs ({App Server, node}) as it is stored now,
 %% through mod_push (a sibling's as a sibling's) and this hook, marked.
+%% PushKit's (calls only) not while its session is active: a VoIP push
+%% must be reported as a call, and that app hears the end itself.
 callend_pushes(_LServer, _Summary, []) ->
     ok;
 callend_pushes(LServer, #{account := Account} = Summary, Regs) ->
     U = user(Account),
     put(?CALLEND, Summary),
     try
+	Active = active_ids(U, LServer),
+	Wants = fun(ID, P, N, X) ->
+			lists:member({P, N}, Regs)
+			    andalso not (field(<<"apushCalls">>, X) == <<"only">> andalso lists:member(ID, Active))
+		end,
 	{ok, Cs} = (gen_mod:db_mod(LServer, mod_push)):lookup_sessions(U, LServer),
-	[mod_push:notify(U, LServer, [C], none, recv) || {_, P, N, _} = C <- Cs, lists:member({P, N}, Regs)],
+	[mod_push:notify(U, LServer, [C], none, recv) || {ID, P, N, X} = C <- Cs, Wants(ID, P, N, X)],
 	[push_sibling(LServer, Sib, none)
-	 || #apush_sibling{service = P, node = N} = Sib <- siblings(U, LServer),
-	    lists:member({P, N}, Regs)],
+	 || #apush_sibling{id = ID, service = P, node = N, xdata = X} = Sib <- siblings(U, LServer),
+	    Wants(ID, P, N, X)],
 	ok
     catch Class:Reason ->
 	    ?WARNING_MSG("No call-end push for ~ts: ~p:~p", [Account, Class, Reason])
@@ -980,14 +992,13 @@ callend_pushes(LServer, #{account := Account} = Summary, Regs) ->
     end.
 
 %% The call-end push's: the summary as made, for a registration that
-%% names its account and is not PushKit's (calls only).
+%% names its account. PushKit's (calls only) too: the call was pushed
+%% there, and the app ends the ring it holds (callend_pushes/3 leaves out
+%% one whose session is active).
 callend_verdict(undefined, _Reg, _Summary) ->
     {drop, <<"the registration names no account">>};
-callend_verdict(_Account, Reg, Summary) ->
-    case field(<<"apushCalls">>, Reg) of
-	<<"only">> -> {drop, <<"a call-end push, and the registration takes only calls">>};
-	_ -> {push, Summary}
-    end.
+callend_verdict(_Account, _Reg, Summary) ->
+    {push, Summary}.
 
 %%--------------------------------------------------------------------
 %% A stanza not acknowledged

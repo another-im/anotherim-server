@@ -276,14 +276,18 @@ sends one push of kind `callend`:
 
 sealed as any, `apushKind: callend` in the clear, no collapse tag.
 apushd sends it over FCM as a high-priority data message kept a minute,
-over APNs as a silent background push kept two minutes (never an alert,
-never to PushKit), over Web Push as a body of kind `callend`. It goes
-through `mod_push` as the read push does (a sibling's as a sibling's), is
-never held by the window, the grace period or the read window, goes
-whether the registration's session looks active or not (a device ignores
-a callend for a call it is not ringing), and never to a registration
-that takes calls only (PushKit). The call is then forgotten: a second
-answer, or a retract after it, sends nothing.
+over APNs as a silent background push kept two minutes (never an alert)
+and through a PushKit module as a VoIP push, now or never, over Web Push
+as a body of kind `callend`. It goes through `mod_push` as the read push
+does (a sibling's as a sibling's), is never held by the window, the grace
+period or the read window, and goes whether the registration's session
+looks active or not (a device ignores a callend for a call it is not
+ringing) -- but to a registration that takes calls only (iOS PushKit,
+the only one an iPhone is pushed a call through) only while its session
+is not active: iOS wants every VoIP push reported as a call, which an app
+holding no call any more can only do by reporting one and ending it at
+once, and an app whose session is up hears the end itself. The call is
+then forgotten: a second answer, or a retract after it, sends nothing.
 
 ## Registrations that pile up
 
