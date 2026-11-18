@@ -86,7 +86,9 @@ session before left. `mod_client_access` does not list it.
 - the keepalive's wake-up before a session times out: a wake-up, to every
   registration but PushKit's;
 - the user reading or writing a chat on another device: a read push, to
-  the registrations that asked for it (below).
+  the registrations that asked for it (below);
+- a call it was rung for answered or declined on another device, or
+  given up by the caller: a call-end push (below).
 
 Nothing else: receipts, markers, chat states, key transports, errors,
 anything the account sent itself (a sent carbon, a note to self). Nor what
@@ -243,6 +245,46 @@ taken as the room's bare JID (`read_or_written`, as for the count): its
 notice is not withdrawn by a read push, and reading it counts as reading
 the room. Left as it is.
 
+## The call-end push
+
+A 1:1 call rings every device of the account. One whose app is frozen or
+killed was rung by a call push, and nothing told it the call was over
+when the user answered on the desktop or the caller gave up -- the
+desktop's `<proceed/>` carbon and the caller's `<retract/>` are no push
+-- so it rang to its own deadline (r14). So each XEP-0353 call pushed to
+a registration (a `<propose/>`; not a Matrix invite) is remembered for
+120 seconds, in memory on this node: the account and the call's id, the
+caller, and each registration pushed (App Server, node,
+`apushResource`). Then, once per call, the first of
+
+- a message the account sends from resource R with a
+  `urn:xmpp:jingle-message:0` `<proceed/>`, `<accept/>` or `<reject/>` of
+  that id: `"reason":"elsewhere"`, to each remembered registration not
+  made by R;
+- a `<retract/>` (or `<finish/>`) of that id from the caller's bare JID
+  to the account, seen in whichever of its sessions it reaches (a pending
+  one too, `user_receive_packet`) or, with no session at all, on the
+  offline path (`offline_message_hook`): `"reason":"retracted"`
+  (`"elsewhere"` for a finish), to each remembered registration
+
+sends one push of kind `callend`:
+
+```json
+{"v": 2, "kind": "callend", "account": "ann@example.org",
+ "chat": "bob@example.org", "id": "call-1", "reason": "elsewhere"}
+```
+
+sealed as any, `apushKind: callend` in the clear, no collapse tag.
+apushd sends it over FCM as a high-priority data message kept a minute,
+over APNs as a silent background push kept two minutes (never an alert,
+never to PushKit), over Web Push as a body of kind `callend`. It goes
+through `mod_push` as the read push does (a sibling's as a sibling's), is
+never held by the window, the grace period or the read window, goes
+whether the registration's session looks active or not (a device ignores
+a callend for a call it is not ringing), and never to a registration
+that takes calls only (PushKit). The call is then forgotten: a second
+answer, or a retract after it, sends nothing.
+
 ## Registrations that pile up
 
 Nothing in XEP-0357 removes a registration a client has forgotten: a
@@ -295,13 +337,15 @@ A JSON summary sealed to the device's key:
   Nothing in the clear says so.
 - a call: `"kind": "call"`, the caller's `chat` and `name`, its `id` and
   `media` (`audio`, `video`).
+- a call over: `"kind": "callend"`, the caller's `chat`, the call's `id`
+  and `reason` (`elsewhere`, `retracted`; above).
 - a wake-up: `"kind": "wake"`.
 
 Sealed as `1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 tag (16) || ciphertext`; the key is HKDF-SHA256 of the shared secret with
 a zero salt and `apush-v2` as info, and `apush-v2` is the associated data
 too: libtacky's `tackycrypto::box_open apush-v2` opens it. In the clear apushd gets only `apushKind`: `voip` for a call, `wake`
-for a wake-up, and on a message `apushCollapse`, the chat's tag, which
+for a wake-up, `read` for a read push, `callend` for a call-end push, and on a message `apushCollapse`, the chat's tag, which
 apushd gives APNs as `apns-collapse-id` so that the chat's notification
 replaces the one before: base64url without padding of the first 16 bytes
 of HMAC-SHA256(the node's secret, account || 0 || chat), the chat as in
@@ -311,8 +355,8 @@ replaced.
 
 ## Not kept across a cluster
 
-The grace period, the counts, the push windows and the rooms' salts are
-per node, in memory: a push from another node does not see the user's activity there,
+The grace period, the counts, the push windows, the calls remembered for
+the call-end push and the rooms' salts are per node, in memory: a push from another node does not see the user's activity there,
 and a restart starts the counts over and loses an open window's trailing
 push.
 

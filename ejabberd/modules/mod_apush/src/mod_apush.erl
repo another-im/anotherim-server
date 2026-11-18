@@ -39,7 +39,13 @@
 %%%                           grace period and clears the chat's count
 %%%                           (not a message mod_schedule releases for the
 %%%                           user: a 03:00 release is not the user busy on
-%%%                           a device), and sends the read push (below)
+%%%                           a device), and sends the read push (below);
+%%%                           a call answered or declined sends the
+%%%                           call-end push (below)
+%%%   user_receive_packet,    the caller's retract (or finish) of a call
+%%%   offline_message_hook    pushed here: the call-end push, through any
+%%%                           session of the account (a pending one too)
+%%%                           or, with none, the offline path
 %%%   c2s_handle_send,        a message or call sent to a session with stream
 %%%   c2s_handle_info         management that the client has not acknowledged
 %%%                           unacked_message (unacked_call) seconds later is
@@ -121,6 +127,36 @@
 %%% again. read_push: false turns it off. In memory on this node, as the
 %%% counts.
 %%%
+%%% The call-end push. A 1:1 call rings every device of the account; one
+%%% whose app is frozen or killed was rung by a call push, and nothing told
+%%% it the call was over when the user answered on the desktop or the
+%%% caller gave up -- a <proceed/> carbon or a <retract/> is no push -- so
+%%% it rang to its own deadline (r14). So each XEP-0353 call pushed to a
+%%% registration (a <propose/>, not a Matrix invite) is remembered for 120
+%%% seconds: the account and the call's id, the caller, and every
+%%% registration pushed (App Server, node, apushResource). Then, once per
+%%% call, the first of
+%%%   - a message the account sends from resource R (user_send_packet)
+%%%     with a urn:xmpp:jingle-message:0 <proceed/>, <accept/> or <reject/>
+%%%     of that id: answered or declined elsewhere, "reason":"elsewhere",
+%%%     to each remembered registration not made by R;
+%%%   - a <retract/> (or <finish/>) of that id from the caller's bare JID to
+%%%     the account, seen in any of its sessions as it arrives (a pending
+%%%     one too: user_receive_packet) or, with no session, on the offline
+%%%     path (offline_message_hook): "reason":"retracted" ("elsewhere" for
+%%%     a finish), to each remembered registration
+%%% sends one push of kind `callend`: the summary {"v":2,"kind":"callend",
+%%% "account":...,"chat":<caller>,"id":<call id>,"reason":...}, sealed as
+%%% any, `apushKind: callend` in the clear, no collapse tag (apushd: FCM
+%%% at high priority, data only; APNs a background push, never an alert,
+%%% never PushKit; Web Push a body of kind callend). Through mod_push as
+%%% the read push goes (a sibling's as a sibling's), never held by the
+%%% window, the grace period or the read window, sent whether the
+%%% registration's session looks active or not (a device ignores a
+%%% callend for a call it is not ringing), never to a registration that
+%%% takes calls only (PushKit). The call is then forgotten; a second
+%%% answer or a retract after it sends nothing. In memory on this node.
+%%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
 %%%
@@ -198,7 +234,8 @@
 %%%
 %%%   apushEncrypted  the sealed summary (below); absent without a key
 %%%   apushKind       "voip" for a call, "wake" for a wake-up, "read" for a
-%%%                   read push; absent for a message
+%%%                   read push, "callend" for a call-end push; absent for
+%%%                   a message
 %%%   apushCollapse   a message's only: the chat's tag, so that the
 %%%                   chat's notification replaces the one before it
 %%%                   (APNs' apns-collapse-id): base64url, no padding, of
@@ -223,7 +260,7 @@
 -behaviour(gen_server).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([user_send_packet/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
+-export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2]).
 -export([sweep/1, disco_features/5]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -283,6 +320,11 @@
 -define(NOTICED, apush_noticed). % {account, chat, push LJID, node} -> ok: a message pushed there
 -define(READS, apush_reads).    % the same key -> when (ms) its last read push went
 -define(READ, apush_read).      % process dictionary: sending the read push for this chat
+-define(CALLS, apush_calls).    % {account, call id} -> {caller, [{push LJID, node, resource}]}
+-define(CALLS_ENDED, apush_calls_ended). % {account, call id} -> ok: its call-end push went
+-define(CALLEND, apush_callend). % process dictionary: sending this call-end summary
+%% How long a call pushed is remembered for its call-end push.
+-define(CALL_LIFE, timer:seconds(120)).
 %% The session's info (ejabberd_sm) while it is pending or not answering.
 -define(AWAY, apush_away).
 
@@ -309,6 +351,8 @@ start(Host, Opts) ->
     collapse_secret(),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 50},
+	  {hook, user_receive_packet, user_receive_packet, 50},
+	  {hook, offline_message_hook, offline_message, 50},
 	  {hook, c2s_handle_send, c2s_handle_send, 60},              % after mod_stream_mgmt counted it
 	  {hook, c2s_handle_info, c2s_handle_info, 40},
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
@@ -397,6 +441,8 @@ init_tables(Host, Opts) ->
 			     {cache_missed, false}]),
     ets_cache:new(?READS, [{max_size, 100000}, {life_time, timer:hours(1)},
 			   {cache_missed, false}]),
+    ets_cache:new(?CALLS, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
+    ets_cache:new(?CALLS_ENDED, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ok.
 
 grace_ms(Host) ->
@@ -436,6 +482,7 @@ user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
 user_send_packet({#message{}, #{tacky_scheduled := true}} = Acc) ->
     Acc;
 user_send_packet({#message{} = Msg, #{jid := JID}} = Acc) ->
+    call_answered(Msg, JID),
     note_activity(Msg, JID),
     Acc;
 user_send_packet(Acc) ->
@@ -820,6 +867,129 @@ mark_away(State) ->
     State.
 
 %%--------------------------------------------------------------------
+%% The call-end push
+%%--------------------------------------------------------------------
+%% A call pushed to a registration (the push about to go, IQ): the
+%% account's call id remembered with the caller and the registration, for
+%% the call-end push. A XEP-0353 call only: a Matrix call ends otherwise.
+note_call(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, Reg,
+	  #{kind := call, account := Account, chat := Caller, id := Sid}, Pkt) when Sid /= <<>> ->
+    case is_jmi_call(Pkt) of
+	true ->
+	    This = {jid:tolower(To), Node, field(<<"apushResource">>, Reg)},
+	    Regs = case ets_cache:lookup(?CALLS, {Account, Sid}) of
+		       {ok, {Caller, Rs}} -> [This | lists:delete(This, Rs)];
+		       _ -> [This]
+		   end,
+	    ets_cache:update(?CALLS, {Account, Sid}, {ok, {Caller, Regs}}, fun() -> ok end);
+	false ->
+	    ok
+    end;
+note_call(_IQ, _Reg, _Summary, _Pkt) ->
+    ok.
+
+is_jmi_call(Pkt) ->
+    #message{sub_els = Els} = unwrap(Pkt),
+    lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, top(Els)).
+
+%% The JMI element of a message that ends a call, and the call's id:
+%% {Name, Id}, or false.
+call_end_el(#message{type = T}) when T == error; T == groupchat ->
+    false;
+call_end_el(#message{sub_els = Els}) ->
+    case [{N, fxml:get_tag_attr_s(<<"id">>, El)}
+	  || #xmlel{name = N} = El <- top(Els), xmlns(El) == ?NS_JMI,
+	     lists:member(N, [<<"proceed">>, <<"accept">>, <<"reject">>, <<"retract">>, <<"finish">>])] of
+	[{_, Id} = End | _] when Id /= <<>> -> End;
+	_ -> false
+    end.
+
+%% The account answered or declined a call on JID's resource: the call's
+%% other registrations are told.
+call_answered(Msg, #jid{lserver = LServer, lresource = R} = JID) ->
+    case call_end_el(Msg) of
+	{N, Sid} when N == <<"proceed">>; N == <<"accept">>; N == <<"reject">> ->
+	    call_ended(LServer, key(JID), Sid, any, elsewhere, R);
+	_ ->
+	    ok
+    end.
+
+%% A stanza reaching one of the account's sessions (a pending one too).
+user_receive_packet({#message{} = Pkt, #{jid := JID}} = Acc) ->
+    call_retracted(Pkt, JID),
+    Acc;
+user_receive_packet(Acc) ->
+    Acc.
+
+%% A stanza for the account with no session to take it.
+offline_message({_, #message{to = #jid{} = To} = Pkt} = Acc) ->
+    call_retracted(Pkt, To),
+    Acc;
+offline_message(Acc) ->
+    Acc.
+
+%% The caller's retract (or finish) of a call to the account (To), a
+%% carbon of it too.
+call_retracted(Pkt, #jid{lserver = LServer} = To) ->
+    #message{from = From} = Msg = misc:unwrap_carbon(Pkt),
+    case {call_end_el(Msg), From} of
+	{{<<"retract">>, Sid}, #jid{}} -> call_ended(LServer, key(To), Sid, key(From), retracted, none);
+	{{<<"finish">>, Sid}, #jid{}} -> call_ended(LServer, key(To), Sid, key(From), elsewhere, none);
+	_ -> ok
+    end.
+
+%% The account's call Sid is over: if it was pushed (and, for the caller's
+%% word, From is its caller), its registrations but those of resource
+%% Except get the call-end push, once: the first to take the call sends,
+%% and it is forgotten.
+call_ended(LServer, Account, Sid, From, Reason, Except) ->
+    Key = {Account, Sid},
+    case ets_cache:lookup(?CALLS, Key) of
+	{ok, {Caller, Regs}} when From == any; From == Caller ->
+	    case ets_cache:insert_new(?CALLS_ENDED, Key, ok, [node()]) of
+		true ->
+		    ets_cache:delete(?CALLS, Key),
+		    Summary = #{v => 2, kind => callend, account => Account, chat => Caller,
+				id => Sid, reason => Reason},
+		    callend_pushes(LServer, Summary, [{P, N} || {P, N, R} <- Regs, R /= Except]);
+		false ->
+		    ok
+	    end;
+	_ ->
+	    ok
+    end.
+
+%% The push to each of Regs ({App Server, node}) as it is stored now,
+%% through mod_push (a sibling's as a sibling's) and this hook, marked.
+callend_pushes(_LServer, _Summary, []) ->
+    ok;
+callend_pushes(LServer, #{account := Account} = Summary, Regs) ->
+    U = user(Account),
+    put(?CALLEND, Summary),
+    try
+	{ok, Cs} = (gen_mod:db_mod(LServer, mod_push)):lookup_sessions(U, LServer),
+	[mod_push:notify(U, LServer, [C], none, recv) || {_, P, N, _} = C <- Cs, lists:member({P, N}, Regs)],
+	[push_sibling(LServer, Sib, none)
+	 || #apush_sibling{service = P, node = N} = Sib <- siblings(U, LServer),
+	    lists:member({P, N}, Regs)],
+	ok
+    catch Class:Reason ->
+	    ?WARNING_MSG("No call-end push for ~ts: ~p:~p", [Account, Class, Reason])
+    after
+	erase(?CALLEND)
+    end.
+
+%% The call-end push's: the summary as made, for a registration that
+%% names its account and is not PushKit's (calls only).
+callend_verdict(undefined, _Reg, _Summary) ->
+    {drop, <<"the registration names no account">>};
+callend_verdict(_Account, Reg, Summary) ->
+    case field(<<"apushCalls">>, Reg) of
+	<<"only">> -> {drop, <<"a call-end push, and the registration takes only calls">>};
+	_ -> {push, Summary}
+    end.
+
+%%--------------------------------------------------------------------
 %% A stanza not acknowledged
 %%--------------------------------------------------------------------
 %% A message or call sent to a session with stream management is checked
@@ -1062,8 +1232,8 @@ is_subdomain(Service, Host) ->
 %% window) and not a sibling's.
 push_siblings(#iq{from = #jid{lserver = LServer}, to = To,
 		  sub_els = [#pubsub{publish = #ps_publish{node = Node}, publish_options = Reg}]}, Pkt) ->
-    case {get(?TRAILING), get(?SIBLING), get(?READ), field(<<"apushAccount">>, Reg)} of
-	{undefined, undefined, undefined, Account} when Account /= undefined ->
+    case {get(?TRAILING), get(?SIBLING), get(?READ), get(?CALLEND), field(<<"apushAccount">>, Reg)} of
+	{undefined, undefined, undefined, undefined, Account} when Account /= undefined ->
 	    Service = jid:tolower(To),
 	    [push_sibling(LServer, Sib, Pkt)
 	     || #apush_sibling{primary = P, service = S} = Sib <- siblings(user(Account), LServer),
@@ -1102,9 +1272,10 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 	      undefined -> Pkt0;
 	      Queued -> Queued
 	  end,
-    Verdict = case get(?READ) of
-		  undefined -> verdict(Account, LServer, Reg, Pkt);
-		  Chat -> read_verdict(Account, Reg, Chat)
+    Verdict = case {get(?CALLEND), get(?READ)} of
+		  {#{} = End, _} -> callend_verdict(Account, Reg, End);
+		  {_, undefined} -> verdict(Account, LServer, Reg, Pkt);
+		  {_, Chat} -> read_verdict(Account, Reg, Chat)
 	      end,
     case Verdict of
 	{push, Summary} ->
@@ -1115,6 +1286,7 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 		    drop;
 		send ->
 		    note_pushed(IQ, Summary),
+		    note_call(IQ, Reg, Summary, Pkt),
 		    Form = notification(Reg, Summary),
 		    Item1 = Item#ps_item{sub_els = [#push_notification{xdata = Form}]},
 		    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
@@ -1795,7 +1967,8 @@ bump(Account, Chat, MsgKey) ->
 %% The notification apushd gets: the summary sealed to the device's key
 %% (nothing without one), and in the clear only the kind it needs to
 %% choose the push type, voip for a call, wake for a wake-up, read for a
-%% read push, and for a message the chat's collapse tag.
+%% read push, callend for a call-end push, and for a message the chat's
+%% collapse tag.
 notification(Reg, #{kind := Kind} = Summary) ->
     Sealed = case field(<<"apushEncryptionPublicKey">>, Reg) of
 		 undefined -> [];
@@ -1806,6 +1979,7 @@ notification(Reg, #{kind := Kind} = Summary) ->
 		call -> [text_field(<<"apushKind">>, <<"voip">>)];
 		wake -> [text_field(<<"apushKind">>, <<"wake">>)];
 		read -> [text_field(<<"apushKind">>, <<"read">>)];
+		callend -> [text_field(<<"apushKind">>, <<"callend">>)];
 		message -> [text_field(<<"apushCollapse">>,
 				       collapse(maps:get(account, Summary), maps:get(chat, Summary)))]
 	    end,
