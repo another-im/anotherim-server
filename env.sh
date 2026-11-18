@@ -33,9 +33,9 @@
 #     env            0600, rewritten: delta.<domain>, the mail domain, the
 #                    component secret, LEGACY_MX and SMARTHOST
 #     key            the master key, made once by the gateway's image
-#                    (postmand keygen), 0400 owned by the container's user
+#                    (postimeesd keygen), 0400 owned by the container's user
 #     dkim.pem       the domain's DKIM key (selector deltagram), made once the
-#                    same way (postmand dkim-keygen)
+#                    same way (postimeesd dkim-keygen)
 #     dkim.txt       the TXT record dkim-keygen printed, for make dns
 #   directory/       0700, with DIRECTORY=1:
 #     env            0600, rewritten: people.<domain>, the component secret and
@@ -242,7 +242,7 @@ if [ -n "$TACKYGRAM" ]; then
         echo "; no Telegram API credentials yet: make env ... TACKYGRAM=1 TG_API_ID= TG_API_HASH=")" >&2
 fi
 
-# deltagram: its env, and its two keys made by the gateway's own postmand
+# deltagram: its env, and its two keys made by the gateway's own postimeesd
 # as root in a container of its image (the state directory is the host
 # user's), handed to the container's user, 0400 (the engine refuses a key
 # others can read); dkim-keygen's stdout is the DNS record, kept for make dns
@@ -254,16 +254,16 @@ if [ -n "$DELTAGRAM" ]; then
         "DELTAGRAM_DOMAIN=delta.$DOMAIN" "MAIL_DOMAIN=$DOMAIN" "COMPONENT_SECRET=$secret" \
         "LEGACY_MX=$legacy_mx" "SMARTHOST=$smarthost" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
-    postmand() {   # postmand ARGS...: the gateway's engine, as root, the state directory at /k
-        "$ENGINE" run --rm --user 0 --entrypoint postmand -v "$dir:/k:Z" "$DELTAGRAM_IMAGE" "$@"
+    postimeesd() {   # postimeesd ARGS...: the gateway's engine, as root, the state directory at /k
+        "$ENGINE" run --rm --user 0 --entrypoint postimeesd -v "$dir:/k:Z" "$DELTAGRAM_IMAGE" "$@"
     }
     if [ ! -e "$dir/key" ]; then
-        postmand keygen -o /k/key -owner 65534:65534 ||
-            die "the master key: postmand keygen in $DELTAGRAM_IMAGE failed"
+        postimeesd keygen -o /k/key -owner 65534:65534 ||
+            die "the master key: postimeesd keygen in $DELTAGRAM_IMAGE failed"
     fi
     if [ ! -e "$dir/dkim.pem" ]; then
-        postmand dkim-keygen -o /k/dkim.pem > "$dir/dkim.txt.tmp" ||
-            { rm -f "$dir/dkim.txt.tmp"; die "the DKIM key: postmand dkim-keygen in $DELTAGRAM_IMAGE failed"; }
+        postimeesd dkim-keygen -o /k/dkim.pem > "$dir/dkim.txt.tmp" ||
+            { rm -f "$dir/dkim.txt.tmp"; die "the DKIM key: postimeesd dkim-keygen in $DELTAGRAM_IMAGE failed"; }
         "$ENGINE" run --rm --user 0 --entrypoint sh -v "$dir:/k:Z" "$DELTAGRAM_IMAGE" \
             -c 'chown 65534:65534 /k/dkim.pem && chmod 0400 /k/dkim.pem'
         mv "$dir/dkim.txt.tmp" "$dir/dkim.txt"

@@ -2,7 +2,7 @@
 # as the component delta.<domain> (DELTAGRAM=1 at make env): every user of
 # the domain is a Delta Chat (chatmail) address at their own JID. It runs in
 # ejabberd's network namespace, as apushd and tackygram do: the component
-# reaches the component port on 127.0.0.1, and its engine, postmand, is the
+# reaches the component port on 127.0.0.1, and its engine, postimeesd, is the
 # domain's mail server on 2525, which the host's port 25 is published to on
 # ejabberd's service. ejabberd grants delta.<domain> the XEP-0356 privileges
 # it needs (mod_privilege in ejabberd/ejabberd.yml).

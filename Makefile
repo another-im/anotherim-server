@@ -181,7 +181,7 @@ test-client-access: image
 test-cluster: image
 	ENGINE=$(ENGINE) tests/cluster.sh $(IMAGE)
 # The Delta Chat gateway's deployment without its image: make env
-# DELTAGRAM=1 with a stand-in for postmand, make dns, and compose config
+# DELTAGRAM=1 with a stand-in for postimeesd, make dns, and compose config
 # with compose.deltagram.yaml (tests/deltagram.sh). No ejabberd image needed.
 test-deltagram:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" tests/deltagram.sh

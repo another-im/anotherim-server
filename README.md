@@ -823,7 +823,7 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   `LEGACY_MX` and `SMARTHOST` kept, replaced and refused, `make dns`'s mail
   records, and `compose config` with the file (ejabberd's ports all kept
   plus 25, also with `CERTS=acme`). Without `DELTAGRAM_IMAGE` it builds a
-  stand-in image whose `postmand` is a shell script making dummy keys.
+  stand-in image whose `postimeesd` is a shell script making dummy keys.
 - **`make test-acme`** runs the compose deployment with `CERTS=acme`
   through `make up`, against smallstep's step-ca as the ACME server (with
   challtestsrv as its DNS) and no ports published. step-ca validates over

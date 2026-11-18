@@ -7,11 +7,11 @@
 #
 # The gateway's image is not needed: the test builds a stand-in,
 # localhost/deltagram-standin:test, on Debian's slim base with a fake
-# `postmand` (a shell script, below) that does what make env asks of the
+# `postimeesd` (a shell script, below) that does what make env asks of the
 # real one: `keygen -o FILE -owner UID:GID` writes a key and hands it to the
 # owner, 0400; `dkim-keygen -o FILE` writes a PEM-looking file and prints a
 # TXT value on stdout (an RSA-2048 one's length, so make dns has to split it
-# into strings). DELTAGRAM_IMAGE=<the real image> runs the real postmand
+# into strings). DELTAGRAM_IMAGE=<the real image> runs the real postimeesd
 # instead. No ejabberd image is needed either: make env runs only the
 # gateway's.
 #
@@ -41,16 +41,16 @@ fail=0
 if [ -z "${DELTAGRAM_IMAGE:-}" ]; then
     DELTAGRAM_IMAGE=localhost/deltagram-standin:test
     ctx=$(mktemp -d)
-    cat > "$ctx/postmand" <<'EOF'
+    cat > "$ctx/postimeesd" <<'EOF'
 #!/bin/sh
-# the stand-in postmand of tests/deltagram.sh: keygen and dkim-keygen only
+# the stand-in postimeesd of tests/deltagram.sh: keygen and dkim-keygen only
 set -eu
 cmd=$1; shift
 out= owner=
 while [ $# -gt 0 ]; do
-    case $1 in -o) out=$2; shift 2 ;; -owner) owner=$2; shift 2 ;; *) echo "postmand: $1?" >&2; exit 2 ;; esac
+    case $1 in -o) out=$2; shift 2 ;; -owner) owner=$2; shift 2 ;; *) echo "postimeesd: $1?" >&2; exit 2 ;; esac
 done
-[ -n "$out" ] && [ ! -e "$out" ] || { echo "postmand: -o FILE, a new one" >&2; exit 2; }
+[ -n "$out" ] && [ ! -e "$out" ] || { echo "postimeesd: -o FILE, a new one" >&2; exit 2; }
 case $cmd in
 keygen)
     (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$out")
@@ -59,10 +59,10 @@ keygen)
 dkim-keygen)
     (umask 077; { echo '-----BEGIN PRIVATE KEY-----'; head -c 1200 /dev/urandom | base64; echo '-----END PRIVATE KEY-----'; } > "$out")
     printf 'v=DKIM1; k=rsa; p=%s\n' "$(head -c 294 /dev/urandom | base64 -w0)" ;;
-*) echo "postmand: $cmd?" >&2; exit 2 ;;
+*) echo "postimeesd: $cmd?" >&2; exit 2 ;;
 esac
 EOF
-    printf 'FROM %s\nCOPY postmand /usr/local/bin/postmand\nRUN chmod 0755 /usr/local/bin/postmand\nUSER 65534:65534\n' \
+    printf 'FROM %s\nCOPY postimeesd /usr/local/bin/postimeesd\nRUN chmod 0755 /usr/local/bin/postimeesd\nUSER 65534:65534\n' \
         "$BASE_IMAGE" > "$ctx/Containerfile"
     "$ENGINE" build -q -t "$DELTAGRAM_IMAGE" -f "$ctx/Containerfile" "$ctx" >/dev/null
     rm -rf "$ctx"
