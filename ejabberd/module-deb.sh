@@ -37,7 +37,9 @@
 #                               captcha_grace_period; a MUC/Sub subscribe
 #                               that passed it is answered; a component's
 #                               plain iqs and payload-less results pass
-#                               mod_privilege, processone/ejabberd#4651), the
+#                               mod_privilege, processone/ejabberd#4651; a
+#                               stream resumption no longer waits a second for
+#                               the session it resumes, mod_stream_mgmt), the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
 #                               mod_mam_sql, mod_muc_admin, mod_muc_log,
@@ -393,7 +395,7 @@ EOF
 patched_beams=$(tr "\n" " " < /build/patched.list)
 patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
 cat > /tmp/README.captcha-pow <<EOF
-ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period and mod_privilege fixes, for ejabberd 26.09 (ProcessOne .deb)
+ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege fixes and a resumption without the one-second wait, for ejabberd 26.09 (ProcessOne .deb)
 
 ejabberd'"'"'s own files with anotherim-server'"'"'s ejabberd/patches/ applied
 to the 26.09 source, in this order (ejabberd/patches/series), built with the
@@ -430,6 +432,19 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    on every vhost that loads mod_privilege, not only those before the first
    that does not. ejabberd-mod-component-iq, the stopgap for #4472, is
    redundant beside it and harmless; it can be removed.
+5. ejabberd-sm-replaced-wait.patch (mod_stream_mgmt): every XEP-0198 stream
+   resumption (inline in SASL2 or after the features) waited a whole
+   replaced_connection_timeout (1 s by default; 0 is refused) on the server.
+   The new c2s process opens its session while the old one is still
+   registered under the same resource, so ejabberd_sm tells the old process
+   it is replaced and waits for it to end; ejabberd_sm answers "replaced"
+   with a conflict stream error, and mod_stream_mgmt ended a pending session
+   on an outgoing stream error, having no stream to carry it, but did
+   nothing for a resumed one, so the wait ran its full course and the client
+   saw its <success/> a second late (the phones'"'"' "Authenticating..." after
+   a wake). A resumed session now ends on it as a pending one does; the
+   resume answers in about 100 ms (the rest is the old process'"'"'s drain of
+   late routes, which a fresh bind over a pending session pays as well).
 
 The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
 
@@ -477,7 +492,7 @@ EOF
 # not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
 # above), so a patch package that changes no header leaves the installed one be
 DIVERT=1 HEADERS=$patched_headers BREAKS="ejabberd-mod-apush (<< $HEADER_VERSION)"
-pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), mod_privilege fixes
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), mod_privilege fixes
  ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
  mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
  challenges with the XEP-0158 proof of work (captcha_pow), lets a user who

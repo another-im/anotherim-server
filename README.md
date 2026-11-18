@@ -677,7 +677,7 @@ answer checked by the release's own `process_pow_reply`, and makes
 `mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
-grace period, the subscribe, mod_privilege), compiles the files they touch with the
+grace period, the subscribe, mod_privilege, the resumption wait), compiles the files they touch with the
 modules -- and every file of the release that includes a header they
 change -- and runs `ejabberd/patches/test/` and the patches' own tests on
 them; the image carries the BEAM files over the release's own, the headers
@@ -713,7 +713,7 @@ are recorded on every vhost that loads the module.
 A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
 same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
 `mod_muc`, `mod_muc_opt`, `mod_privilege`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
-`mod_muc_log`, `mod_muc_rtbl`) and the patched `mod_muc_room.hrl`
+`mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`) and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
 package and the image carry byte-identical files. It installs them into the
@@ -734,6 +734,27 @@ ejabberd-patch-captcha-pow`) and, until upstream carries the change,
 rebuild it for that release. The code is loaded at start: restart ejabberd
 (`systemctl restart ejabberd`) after installing or removing it. No
 configuration: `captcha_pow` is what it reads.
+
+`ejabberd/patches/ejabberd-sm-replaced-wait.patch` (the fifth in `series`,
+`src/mod_stream_mgmt.erl` only, our upstream branch
+`fix/sm-resume-replaced-wait`) takes a second off every stream resumption
+(XEP-0198, inline in SASL2 or after the features). The release's new c2s
+process takes the old one's state and then opens its session while the old
+process is still registered under the same resource, so `ejabberd_sm` tells
+the old process it is replaced and waits for it to end, up to
+`replaced_connection_timeout` (1 s by default, 0 refused). `ejabberd_sm`
+answers `replaced` with a conflict stream error; `mod_stream_mgmt` ends a
+pending session on an outgoing stream error, since it has no stream to
+carry it, but did nothing for a resumed one, so the wait ran its full
+course and the client saw its `<success/>` a second late (a phone's
+"Authenticating…" after a wake). With the patch a resumed session ends on
+it the same way. Measured with libtacky's client against the rig: a resume
+answered in 1001 ms before, in about 100 ms after (what remains is the old
+process's `bounce_message_queue`, which drains late routes until 100 ms
+pass without one; a fresh bind over a pending session pays the same). It
+ships in `ejabberd-patch-captcha-pow` with the others (`mod_stream_mgmt`
+diverted like the rest); it changes no header, so the installed
+`ejabberd-mod-apush` stays.
 
 ## Tests
 
