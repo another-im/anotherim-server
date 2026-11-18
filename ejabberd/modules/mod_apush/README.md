@@ -303,7 +303,9 @@ pending and comes again at the next login; until then nobody knew. So on
 a request `mod_roster` lets through -- a new pending one: not one already
 pending (the requester asking again, or a login re-sending it), not from
 a contact already allowed to see the presence (`from`, `both`), not
-pre-approved, all of which ejabberd answers or drops itself; a sender the
+pre-approved, all of which ejabberd answers or drops itself, and not one
+answering the user's own request (the item at `to` or `both`, or an ask
+out: the user asked first, and the client accepts it with no question); a sender the
 account blocks never gets this far, ejabberd checks the privacy list
 first -- is pushed to each of the account's apush registrations whose
 session is not active (none online, held for resumption, or not

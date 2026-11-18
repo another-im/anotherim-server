@@ -176,7 +176,9 @@
 %%% a new pending request: not one already pending (the requester asking
 %%% again, or ejabberd sending it again at a login), not from a contact
 %%% already let see the account's presence (from, both) and not
-%%% pre-approved, which ejabberd answers itself; a sender the account
+%%% pre-approved, which ejabberd answers itself, nor one answering the
+%%% user's own request (the item at to or both, or an ask out: the client
+%%% accepts it with no question); a sender the account
 %%% blocks never gets this far (ejabberd_sm checks the privacy list
 %%% first) -- each apush registration of the account whose session is not
 %%% active (none online, pending, or not answering: as for the read push)
@@ -1065,7 +1067,7 @@ roster_in_subscription(true, #presence{type = subscribe, from = #jid{} = From,
 				       to = #jid{luser = U, lserver = S} = To} = Pres) ->
     Account = key(To),
     Requester = key(From),
-    case Requester /= Account andalso
+    case Requester /= Account andalso not asked_first(U, S, From) andalso
 	ets_cache:insert_new(?ASKED, {Account, Requester}, ok, [node()]) of
 	true -> subscribe_pushes(U, S, Account, Pres);
 	false -> ok
@@ -1073,6 +1075,17 @@ roster_in_subscription(true, #presence{type = subscribe, from = #jid{} = From,
     true;
 roster_in_subscription(Acc, _Pres) ->
     Acc.
+
+%% Whether the user asked From first: the roster item, as mod_roster just
+%% left it, has subscription to (or both) or an ask out (pending out, or
+%% both ways). The request answers the user's own, and the client accepts
+%% it with no question (libtacky's ExpectsAsk), so there is nothing to
+%% push.
+asked_first(U, S, From) ->
+    Bare = jid:tolower(jid:remove_resource(From)),
+    lists:any(fun(#roster{jid = J, subscription = Sub, ask = Ask}) ->
+		      J == Bare andalso (lists:member(Sub, [to, both]) orelse lists:member(Ask, [out, both]))
+	      end, mod_roster:get_roster(U, S)).
 
 %% The user answered From's request (subscribed or unsubscribed): the
 %% next request from them is pushed again.

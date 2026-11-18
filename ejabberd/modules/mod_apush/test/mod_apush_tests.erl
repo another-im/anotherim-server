@@ -2338,6 +2338,18 @@ subscribe_request() ->
     mod_roster:set_roster(#roster{usj = {<<"sue">>, ?HOST, {<<"erin">>, ?HOST, <<>>}}, us = {<<"sue">>, ?HOST},
 				  jid = {<<"erin">>, ?HOST, <<>>}, subscription = none, approved = true}),
     ?assertEqual([], deliver(presence(subscribe, <<"erin@example.com">>))),
+    %% the user asked first: her item at to (they accepted), or her ask
+    %% pending out -- the request answers hers, the client accepts it
+    mod_roster:set_roster(#roster{usj = {<<"sue">>, ?HOST, {<<"kim">>, ?HOST, <<>>}}, us = {<<"sue">>, ?HOST},
+				  jid = {<<"kim">>, ?HOST, <<>>}, subscription = to}),
+    ?assertEqual([], deliver(presence(subscribe, <<"kim@example.com">>))),
+    mod_roster:set_roster(#roster{usj = {<<"sue">>, ?HOST, {<<"lou">>, ?HOST, <<>>}}, us = {<<"sue">>, ?HOST},
+				  jid = {<<"lou">>, ?HOST, <<>>}, subscription = none, ask = out}),
+    ?assertEqual([], deliver(presence(subscribe, <<"lou@example.com">>))),
+    %% a stranger with an item at none and nothing asked: pushed
+    mod_roster:set_roster(#roster{usj = {<<"sue">>, ?HOST, {<<"max">>, ?HOST, <<>>}}, us = {<<"sue">>, ?HOST},
+				  jid = {<<"max">>, ?HOST, <<>>}, subscription = none}),
+    ?assertEqual(2, length(deliver(presence(subscribe, <<"max@example.com">>)))),
     %% a subscribed, an unsubscribed: no request
     ?assertEqual([], deliver(presence(subscribed, <<"gina@example.com">>))),
     close(?S_TABLET, TabletID),
