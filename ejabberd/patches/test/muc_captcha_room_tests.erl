@@ -1,0 +1,186 @@
+%%% The patched mod_muc_room (../ejabberd-muc-captcha-grace.patch and
+%%% ../ejabberd-muc-captcha-subscribe.patch) in a real room of an ejabberd
+%%% started in this node with captcha_pow and no captcha_cmd, as
+%%% ejabberd.yml has it. The users are on a domain this test process is the
+%%% route for, so everything the room sends them arrives here:
+%%%  - a stranger's MUC/Sub subscribe is challenged, solved, answered, and
+%%%    the room lives on (the release's room died at its next event);
+%%%  - then a join from another resource of that user is not challenged
+%%%    (the solve was noted for captcha_grace_period, by bare JID);
+%%%  - an occupant (who solved the join's CAPTCHA) that subscribes is not
+%%%    challenged again, and the room lives on.
+-module(muc_captcha_room_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("xmpp/include/xmpp.hrl").
+-include("mod_muc_room.hrl").
+
+-define(MUC, <<"conference.example.com">>).
+-define(CLIENTS, <<"client.test">>).
+
+muc_test_() ->
+    {setup, fun() -> test_runner:start_ejabberd(?MODULE) end, fun test_runner:stop_ejabberd/1,
+     fun(_) ->
+	     [{timeout, 60, {Name, F}}
+	      || {Name, F} <- [{"the grace period is an hour by default", fun default_grace/0},
+			       {"a subscribe passes the CAPTCHA, is answered, the room lives; "
+				"a rejoin on a new resource is not challenged", fun subscribe_then_rejoin/0},
+			       {"an occupant's subscribe is not challenged", fun occupant_subscribes/0}]]
+     end}.
+
+default_grace() ->
+    ?assertEqual(3600000, mod_muc_opt:captcha_grace_period(<<"example.com">>)).
+
+%% ---- helpers
+
+%% A captcha_protected room open to MUC/Sub, and the room's pid; persistent,
+%% or the room, empty while a joiner solves its challenge, would stop.
+room(Name) ->
+    ok = mod_muc:create_room(?MUC, Name, [{captcha_protected, true}, {allow_subscription, true},
+					   {persistent, true}, {members_by_default, false}]),
+    {ok, Pid} = mod_muc:find_online_room(Name, ?MUC),
+    {jid:make(Name, ?MUC), Pid}.
+
+with_route(F) ->
+    ok = ejabberd_router:register_route(?CLIENTS, <<"example.com">>, undefined, self()),
+    try F() after ejabberd_router:unregister_route(?CLIENTS, self()), flush() end.
+
+flush() ->
+    receive {route, _} -> flush() after 0 -> ok end.
+
+user(Name, Res) -> jid:make(Name, ?CLIENTS, Res).
+
+%% The next stanza the room sends To matching Pred, or timeout.
+recv(To, Pred) ->
+    receive
+	{route, Pkt} ->
+	    case xmpp:get_to(Pkt) == To andalso Pred(Pkt) of
+		true -> Pkt;
+		false -> recv(To, Pred)
+	    end
+    after 3000 -> timeout
+    end.
+
+is_challenge(#message{} = M) -> xmpp:get_subtag(M, #xcaptcha{xdata = #xdata{}}) /= false;
+is_challenge(_) -> false.
+
+%% Anything addressed to To in the next half second that is a challenge.
+no_challenge(To) ->
+    receive
+	{route, Pkt} ->
+	    case xmpp:get_to(Pkt) == To andalso is_challenge(Pkt) of
+		true -> {challenged, Pkt};
+		false -> no_challenge(To)
+	    end
+    after 500 -> none
+    end.
+
+field(Var, Fs) -> lists:keyfind(Var, #xdata_field.var, Fs).
+
+solve(Prefix, Label) -> solve(Prefix, Label, 0).
+solve(Prefix, Label, N) ->
+    S = <<Prefix/binary, (integer_to_binary(N))/binary>>,
+    Hex = str:to_hexlist(crypto:hash(sha256, S)),
+    case binary:part(Hex, byte_size(Hex) - byte_size(Label), byte_size(Label)) of
+	Label -> S;
+	_ -> solve(Prefix, Label, N + 1)
+    end.
+
+%% Solves the challenge message as a client does and answers it to the room.
+answer(Room, User, Challenge) ->
+    #xcaptcha{xdata = #xdata{fields = Fs}} = xmpp:get_subtag(Challenge, #xcaptcha{xdata = #xdata{}}),
+    #xdata_field{values = [From]} = field(<<"from">>, Fs),
+    #xdata_field{values = [Id]} = field(<<"challenge">>, Fs),
+    #xdata_field{values = [Sid]} = field(<<"sid">>, Fs),
+    #xdata_field{label = Label} = field(<<"SHA-256">>, Fs),
+    Answer = captcha_form:encode([{from, jid:decode(From)}, {challenge, Id}, {sid, Sid},
+				  {'SHA-256', solve(From, Label)}], <<"en">>, [challenge]),
+    ejabberd_router:route(#iq{type = set, id = <<"answer-", Id/binary>>, from = User, to = Room,
+			      sub_els = [#xcaptcha{xdata = #xdata{type = submit, fields = Answer}}]}),
+    recv(User, fun(#iq{id = I}) -> I == <<"answer-", Id/binary>>; (_) -> false end).
+
+subscribe(Room, User, Nick, Id) ->
+    ejabberd_router:route(#iq{type = set, id = Id, from = User, to = Room,
+			      sub_els = [#muc_subscribe{nick = Nick, events = [?NS_MUCSUB_NODES_MESSAGES]}]}).
+
+%% With an id, as a client sends it: the challenge's sid is the join's id.
+join(Room, User, Nick) ->
+    ejabberd_router:route(#presence{id = <<"join-", Nick/binary>>, from = User,
+				    to = jid:replace_resource(Room, Nick), sub_els = [#muc{}]}).
+
+%% The room destroyed while this process still routes its users' stanzas.
+destroy(Pid) ->
+    Ref = monitor(process, Pid),
+    mod_muc_room:destroy(Pid),
+    receive {'DOWN', Ref, _, _, _} -> ok after 5000 -> ok end.
+
+is_iq(Id) -> fun(#iq{id = I}) -> I == Id; (_) -> false end.
+
+self_presence(#presence{type = available} = P) ->
+    case xmpp:get_subtag(P, #muc_user{}) of
+	#muc_user{status_codes = Codes} -> lists:member(110, Codes);
+	false -> false
+    end;
+self_presence(_) -> false.
+
+subscribed(User, #state{muc_subscribers = #muc_subscribers{subscribers = Subs}}) ->
+    maps:is_key(jid:tolower(jid:remove_resource(User)), Subs).
+
+alive(Pid) ->
+    is_process_alive(Pid) andalso element(1, mod_muc_room:get_state(Pid)) == ok.
+
+%% ---- cases
+
+subscribe_then_rejoin() ->
+    with_route(
+      fun() ->
+	      {Room, Pid} = room(<<"subs">>),
+	      Alice = user(<<"alice">>, <<"phone">>),
+	      subscribe(Room, Alice, <<"alice">>, <<"sub-1">>),
+	      Challenge = recv(Alice, fun is_challenge/1),
+	      ?assertMatch(#message{from = Room}, Challenge),
+	      ?assertMatch(#iq{type = result}, answer(Room, Alice, Challenge)),
+	      ?assertMatch(#iq{type = result, sub_els = [#muc_subscribe{}]},
+			   recv(Alice, is_iq(<<"sub-1">>))),
+	      ?assert(alive(Pid)),
+	      {ok, #state{captcha_passed = Passed} = S1} = mod_muc_room:get_state(Pid),
+	      ?assert(maps:is_key({<<"alice">>, ?CLIENTS, <<>>}, Passed)),
+	      ?assert(subscribed(Alice, S1)),
+	      %% the room still answers: a disco#info
+	      ejabberd_router:route(#iq{type = get, id = <<"info-1">>, from = Alice, to = Room,
+					sub_els = [#disco_info{}]}),
+	      ?assertMatch(#iq{type = result}, recv(Alice, is_iq(<<"info-1">>))),
+	      %% another of alice's resources joins: in, with no new challenge
+	      Desk = user(<<"alice">>, <<"desk">>),
+	      join(Room, Desk, <<"alice-desk">>),
+	      ?assertMatch(#presence{}, recv(Desk, fun self_presence/1)),
+	      ?assertEqual(none, no_challenge(Desk)),
+	      {ok, S2} = mod_muc_room:get_state(Pid),
+	      ?assert(maps:is_key(jid:tolower(Desk), S2#state.users)),
+	      %% a stranger is still challenged
+	      Carl = user(<<"carl">>, <<"r">>),
+	      join(Room, Carl, <<"carl">>),
+	      ?assertMatch(#message{}, recv(Carl, fun is_challenge/1)),
+	      ?assert(alive(Pid)),
+	      destroy(Pid)
+      end).
+
+occupant_subscribes() ->
+    with_route(
+      fun() ->
+	      {Room, Pid} = room(<<"occ">>),
+	      Bob = user(<<"bob">>, <<"r1">>),
+	      join(Room, Bob, <<"bob">>),
+	      Challenge = recv(Bob, fun is_challenge/1),
+	      ?assertMatch(#iq{type = result}, answer(Room, Bob, Challenge)),
+	      ?assertMatch(#presence{}, recv(Bob, fun self_presence/1)),
+	      %% the occupant subscribes: answered at once, no challenge
+	      subscribe(Room, Bob, <<"bob">>, <<"sub-2">>),
+	      ?assertMatch(#iq{type = result, sub_els = [#muc_subscribe{}]},
+			   recv(Bob, is_iq(<<"sub-2">>))),
+	      ?assertEqual(none, no_challenge(Bob)),
+	      ?assert(alive(Pid)),
+	      {ok, S} = mod_muc_room:get_state(Pid),
+	      ?assert(subscribed(Bob, S)),
+	      destroy(Pid)
+      end).

@@ -670,26 +670,46 @@ image (or alone, its body then naming no URL), bound to the occupant JID, the
 answer checked by the release's own `process_pow_reply`, and makes
 `is_feature_available/0` true with `captcha_pow` alone, while
 `mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
-stage applies `ejabberd/patches/*.patch` to the release's 26.09 source
-(pinned by SHA-256), compiles the files they touch with the modules and
-runs `ejabberd/patches/test/ejabberd_captcha_pow_tests` on them; the image
-carries the BEAM files over the release's own. No configuration changes:
+stage applies the patches to the release's 26.09 source (pinned by
+SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
+grace period, the subscribe), compiles the files they touch with the
+modules -- and every file of the release that includes a header they
+change -- and runs `ejabberd/patches/test/` and the patches' own tests on
+them; the image carries the BEAM files over the release's own, the headers
+over its include/. No configuration changes:
 `captcha_pow` is already set. The patch is written against upstream
 (`git format-patch`, it applies to master as well) and is a candidate for a
 pull request to processone/ejabberd; once a release has it, the patches
 directory goes. `ejabberd/patches/ejabberd-muc-captcha-subscribe.patch`
 makes `mod_muc_room` answer a MUC/Sub subscribe that passed a
 captcha-protected room's CAPTCHA; the release's took the answer for the
-room's state and the room died at its next stanza, every occupant with it.
+room's state and the room died at its next stanza, every occupant with it;
+it goes after `ejabberd/patches/ejabberd-muc-captcha-grace.patch`, upstream's
+processone/ejabberd#4659 (pounceandmiss) carried to 26.09: a room does not
+challenge again, for `captcha_grace_period` (a new mod_muc option, default
+3600 seconds, `0` challenges every join, `infinity` never again), a user
+(bare JID) who solved its CAPTCHA, nor a current occupant or subscriber;
+the subscribe patch notes a subscribe's solve for it as a join's is. The
+grace patch adds a field to the room's `#state{}` (`mod_muc_room.hrl`), so
+every module of the release built on that header (`mod_mam`,
+`mod_mam_sql`, `mod_muc`, `mod_muc_admin`, `mod_muc_log`, `mod_muc_rtbl`)
+is rebuilt against it and carried too -- a beam of the release's would take
+the room's state for a record of another size -- and so is our
+`mod_apush_muc`, which reads a room's salt from it.
 
 A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
-same three beams (`ejabberd_captcha`, `mod_register_web`,
-`mod_muc_room`) from `make module-deb` as the package
+same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
+`mod_muc`, `mod_muc_opt`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
+`mod_muc_log`, `mod_muc_rtbl`) and the patched `mod_muc_room.hrl`
+from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
 package and the image carry byte-identical files. It installs them into the
-release's ebin and moves the release's own aside with `dpkg-divert` (to
-`<name>.beam.distrib`, which the code loader never reads); removing the
-package puts them back. While it is installed, a reinstall of ejabberd
+release's ebin (the header into its include/) and moves the release's own
+aside with `dpkg-divert` (to `<name>.distrib`, which the code loader never
+reads); removing the package puts them back. `ejabberd-mod-apush` depends
+on the patch package of its build (its `mod_apush_muc` is compiled against
+the patched header) and the patch package breaks an older one: install
+and remove the two together. While it is installed, a reinstall of ejabberd
 26.09-1 leaves the patched beams in place; it depends on exactly 26.09-1,
 so before moving to another ejabberd release remove it (`apt remove
 ejabberd-patch-captcha-pow`) and, until upstream carries the change,
@@ -769,6 +789,15 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
     or URL, a solved answer calling the room back once, a wrong one (a
     proof for another prefix) failing it, the registration form unchanged.
     No coverage line: it is ejabberd's module, not ours.
+  - `muc_captcha_grace_tests` (processone/ejabberd#4659's own): the grace
+    period's waiver and bookkeeping in the patched `mod_muc_room`.
+  - `muc_captcha_room_tests` runs a captcha-protected room of the patched
+    `mod_muc_room` (the users on a domain the test is the route for): a
+    stranger's MUC/Sub subscribe challenged, solved, answered, the solve
+    noted for the grace period and the room alive; another resource of
+    that user joining unchallenged, a stranger still challenged; an
+    occupant's subscribe answered with no challenge; the default
+    `captcha_grace_period` an hour.
 - **`make test-sip`** (tests/sip/) runs mod_asip for real: libtacky's
   ejabberd 26.09 rig with this tree's mod_asip beams and an `ejabberd_sip`
   TLS listener, a real FreeSWITCH 1.11.3 (`tests/sip/freeswitch.xml`)
@@ -953,12 +982,17 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   digest of `peer_password`, a wrong password 401, ann's account 403, the
   release's mod_sip not loaded.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's three beams diverted, the patched ones surviving a reinstall of
+  release's ten beams and `mod_muc_room.hrl` diverted, ejabberd-mod-apush
+  depending on it, the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
   challenged with the proof of work alone, solved, accepted by the room
   and bob in, a MUC/Sub subscribe challenged, solved and answered with
-  the room alive after (`xmpp-client.py powroom`), and the release's beams back after
-  `dpkg -r`.
+  the room alive after (`xmpp-client.py powroom`), bob back on a new
+  resource after his stream ended and rejoining with no new challenge
+  (`captcha_grace_period`), his subscribe as an occupant unchallenged and
+  answered, the subscriber joining unchallenged, the room alive after them
+  and `mod_muc_admin` reading it, and the release's files back after
+  `dpkg -r` of the patch package with ejabberd-mod-apush (not without).
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
   - her account's disco#info lists `urn:xmpp:cam:0` to her;

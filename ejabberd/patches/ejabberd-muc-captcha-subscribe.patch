@@ -12,10 +12,15 @@ at its next event, every occupant with it.
 The held IQ is now answered as process_iq_mucsub/3 answers it: the reply
 (or the error) is routed to the subscriber and the state is the new one.
 A presence join is handled as before.
+
+The solve is noted for mod_muc's captcha_grace_period (note_captcha_pass/2,
+ejabberd-muc-captcha-grace.patch, which this one goes after) as the join
+branch notes it, so a subscriber's next join is not challenged anew.
 ---
+diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
 --- a/src/mod_muc_room.erl
 +++ b/src/mod_muc_room.erl
-@@ -937,6 +937,23 @@
+@@ -943,6 +943,25 @@ handle_info(process_room_queue,
  handle_info({captcha_succeed, From}, normal_state,
  	    StateData) ->
      NewState = case maps:get(From, StateData#state.robots, passed) of
@@ -23,9 +28,11 @@ A presence join is handled as before.
 +		       %% A MUC/Sub subscribe held for its CAPTCHA: add_new_user
 +		       %% answers it as process_iq_mucsub does, the reply beside
 +		       %% the state. Taken as the state, the reply killed the
-+		       %% room at its next event (function_clause).
++		       %% room at its next event (function_clause). The solve is
++		       %% noted for the grace period as a join's is.
 +		       Robots = maps:put(From, passed, StateData#state.robots),
-+		       StateData1 = StateData#state{robots = Robots},
++		       StateData1 = note_captcha_pass(
++				      From, StateData#state{robots = Robots}),
 +		       case add_new_user(From, Nick, IQ, StateData1) of
 +			   {result, Result, StateData2} ->
 +			       ejabberd_router:route(xmpp:make_iq_result(IQ, Result)),
@@ -38,4 +45,4 @@ A presence join is handled as before.
 +		       end;
  		   {Nick, Packet} ->
  		       Robots = maps:put(From, passed, StateData#state.robots),
- 		       add_new_user(From, Nick, Packet,
+ 		       SD1 = note_captcha_pass(

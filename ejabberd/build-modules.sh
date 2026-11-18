@@ -19,6 +19,11 @@ boot=${boot%.boot}
 eunit=$(ls -d /build/otp-lib/eunit-* | head -1)
 mkdir -p /build/lib /build/out /build/testbeam
 ln -sfn "$eunit" /build/lib/eunit
+# the headers ejabberd/patches/ change (the Dockerfile patched them into
+# /build/patched-include) over the release's own, before anything is
+# compiled: our modules that include one (mod_apush_muc reads a room's
+# #state{}) are built against the record the patched mod_muc_room keeps
+cp /build/patched-include/*.hrl "$include/"
 
 run() {
     (cd "$root/bin" && "$erl" -boot "$boot" -boot_var RELEASE_LIB ../lib -noshell \
@@ -41,7 +46,8 @@ compile() {
 modules="/build/mod_apush/src/mod_apush.erl /build/mod_apush/src/mod_apush_muc.erl /build/mod_s3_upload/src/mod_s3_upload.erl /build/mod_component_iq/src/mod_component_iq.erl /build/mod_schedule/src/mod_schedule.erl /build/mod_schedule/src/mod_schedule_mnesia.erl /build/mod_schedule/src/mod_schedule_sql.erl /build/mod_client_access/src/mod_client_access.erl $(ls /build/mod_asip/src/*.erl | tr '\n' ' ') $(ls /build/mod_matrix_gw/src/*.erl | tr '\n' ' ')"
 # shellcheck disable=SC2086
 compile /build/out "" $modules
-# ejabberd's own files ejabberd/patches/ change (the Dockerfile patched them
+# ejabberd's own files ejabberd/patches/ change, and the release's files
+# that include a header they change (the Dockerfile copied both, patched,
 # into /build/patched): into the image's beams, and over the release's own
 # here too, so the suites below run on the ejabberd the image carries
 compile /build/out "" /build/patched/*.erl
@@ -53,7 +59,10 @@ done
 # runner; each suite's ejabberd configuration beside its beam
 # shellcheck disable=SC2086
 compile /build/testbeam "{d, 'TEST'}" $modules /build/test_runner.erl \
-    /build/mod_*/test/*.erl /build/patches/test/*.erl
+    /build/mod_*/test/*.erl /build/patches/test/*.erl /build/patched-test/*.erl
+# mod_muc_room with TEST too: the grace period's internals for
+# muc_captcha_grace_tests (from ejabberd-muc-captcha-grace.patch)
+compile /build/testbeam "{d, 'TEST'}" /build/patched/mod_muc_room.erl
 cp /build/mod_*/test/*.yml /build/patches/test/*.yml /build/testbeam/
 # mod_asip's SDP fixtures (a browser's offer, FreeSWITCH's) beside its suites
 rm -rf /build/testbeam/asip-fixtures
@@ -69,4 +78,4 @@ asip_covered=$(for f in /build/mod_asip/src/*.erl; do
 done)
 asip_covered=${asip_covered%,}
 run -pa /build/testbeam \
-    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, ejabberd_captcha_pow_tests], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}])."
+    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, ejabberd_captcha_pow_tests, muc_captcha_grace_tests, muc_captcha_room_tests], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}])."

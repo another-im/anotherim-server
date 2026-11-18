@@ -21,12 +21,18 @@
 # the digest of peer_password (challenged for the domain's realm; a wrong
 # password 401) and no other account's (ann: 403), the release's mod_sip
 # not loaded; ejabberd-patch-captcha-pow diverts the release's
-# ejabberd_captcha, mod_register_web and mod_muc_room, its beams (the
-# image's own) survive a reinstall of ejabberd 26.09-1, a captcha_pow
-# server with no captcha_cmd offers rooms the captcha_protected option, a
-# MUC/Sub subscribe that passes such a room's challenge is answered and the
-# room lives on (the release's mod_muc_room died there), and removing the
-# package brings the release's beams back. Exit status
+# ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt,
+# the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
+# mod_muc_admin, mod_muc_log, mod_muc_rtbl) and the header itself, its
+# files (the image's own) survive a reinstall of ejabberd 26.09-1, and
+# ejabberd-mod-apush depends on it; a captcha_pow server with no
+# captcha_cmd offers rooms the captcha_protected option, a MUC/Sub
+# subscribe that passes such a room's challenge is answered and the room
+# lives on (the release's mod_muc_room died there), a user who solved the
+# CAPTCHA rejoins from a new resource unchallenged (captcha_grace_period),
+# an occupant's subscribe is not challenged, mod_muc_admin and mod_mam
+# still read the room; and removing the packages brings the release's
+# files back. Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -85,9 +91,18 @@ for p in apush component-iq schedule client-access asip; do
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
-check "the release's three beams are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.beam\\.distrib by ejabberd-patch-captcha-pow')\" = 3 ] \
-        && test -f $ebin/ejabberd_captcha.beam.distrib -a -f $ebin/mod_register_web.beam.distrib -a -f $ebin/mod_muc_room.beam.distrib"
+patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
+patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl"
+check "the patch package carries the ten beams and the header" \
+    in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
+        [ \"\$c\" = \"\$(for m in $patch_files; do echo \$m.beam; done | sort | tr '\\n' ' ')mod_muc_room.hrl \" ]"
+check "the release's eleven files are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 11 ] \
+        && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
+        && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
+check "ejabberd-mod-apush depends on it, it breaks an older one" \
+    in_box "dpkg-deb -f /dist/ejabberd-mod-apush_*.deb Depends | grep -q 'ejabberd-patch-captcha-pow (>= ' \
+        && dpkg-deb -f $patch_deb Breaks | grep -q '^ejabberd-mod-apush (<< '"
 patched() {   # the patched ejabberd_captcha and mod_muc_room are the ones in the ebin
     in_box "grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam \
         && ! cmp -s $ebin/mod_muc_room.beam $ebin/mod_muc_room.beam.distrib"
@@ -107,7 +122,7 @@ check "the schedule README has the module's block and no SQL to set up" \
         && grep -q '^  mod_schedule:' \$r && grep -q 'telegram.@HOST@' \$r && grep -q '^mod_schedule 0~' \$r \
         && ! grep -q '^  sql_type' \$r"
 check "each depends on exactly ejabberd 26.09-1" \
-    in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do [ \"\$(dpkg-deb -f \$d Depends)\" = 'ejabberd (= 26.09-1)' ] || exit 1; done"
+    in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.09-1\\)(, ejabberd-patch-captcha-pow \\(>= [^)]+\\))?' || exit 1; done"
 # The version: the module's last commit's date and time, then the hash, so
 # two builds of one day sort by time and not by the hash's text (production
 # has ejabberd-patch-captcha-pow 0~20261117.1d9f6f6, which the new form passes).
@@ -208,12 +223,24 @@ check "a subscribe is challenged with the proof of work too" has "subscribe chal
 check "the subscribe's solved proof is accepted" has "subscribe answer: result"
 check "the subscribe is answered once it passed" has "subscribed: result"
 check "and the room lives on" has "room alive: yes"
-check "no room crash in the log" in_box "! grep -q 'mod_muc_room.*terminat\|function_clause' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
+check "the joiner comes back on a new resource" has "rejoin resource: new"
+check "and rejoins with no new challenge (captcha_grace_period)" has "rejoin challenge: none (joined)"
+check "an occupant's subscribe is not challenged" has "occupant subscribe challenge: none"
+check "and is answered" has "occupant subscribed: result"
+check "the subscriber joins from a new resource unchallenged" has "subscriber join challenge: none (joined)"
+check "and the room lives on after them" has "room alive after: yes"
+out=$(ctl get_room_occupants_number pow conference.$DOMAIN 2>&1 || true)
+check "mod_muc_admin (rebuilt on the header) reads the room: three occupants" [ "$(tr -d '[:space:]' <<<"$out")" = 3 ]
+out=$(ctl get_room_options pow conference.$DOMAIN 2>&1 || true)
+check "and its options" grep -q 'captcha_protected.*true' <<<"$out"
+check "no room crash in the log" in_box "! grep -q 'mod_muc_room.*terminat\|function_clause\|badrecord' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 
 ctl stop >/dev/null 2>&1 || true
-in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
-check "removing the patch package brings the release's beams back" \
-    in_box "! grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam && test -f $ebin/mod_register_web.beam \
-        && test -f $ebin/mod_muc_room.beam && ! test -e $ebin/ejabberd_captcha.beam.distrib && ! test -e $ebin/mod_muc_room.beam.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
+check "the patch package is not removed under ejabberd-mod-apush" in_box "! dpkg -r ejabberd-patch-captcha-pow >/dev/null 2>&1"
+in_box "dpkg -r ejabberd-mod-apush ejabberd-patch-captcha-pow >/dev/null"
+check "removing the packages brings the release's files back" \
+    in_box "! grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam && ! grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl \
+        && for m in $patch_files; do test -f $ebin/\$m.beam && ! test -e $ebin/\$m.beam.distrib || exit 1; done \
+        && ! test -e ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
 
 exit "$fail"

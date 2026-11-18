@@ -61,6 +61,12 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       challenge: FIELD,...`, `subscribe answer: result`, `subscribed:
       result` (the subscribe's own answer, `none` within ten seconds), then
       OWNER talks in the room: `room alive: yes` when the room echoes it.
+      Then the CAPTCHA grace period: JOINER's stream ends and a new one,
+      on a new resource (`rejoin resource: new`), joins again: `rejoin
+      challenge: none (joined)` (or `yes`); that occupant subscribes:
+      `occupant subscribe challenge: none`, `occupant subscribed: result`;
+      SUBSCRIBER joins from a new resource: `subscriber join challenge:
+      none (joined)`; and `room alive after: yes` as above.
 
   xmpp-client.py groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
       log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
@@ -331,6 +337,7 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
             s.write("<response xmlns='%s'>%s</response>"
                     % (NS_SASL2, b64(respond(base64.b64decode(el.text or "").decode()))))
         elif el.tag == q(NS_SASL2, "success"):
+            s.bound = el.findtext(q(NS_SASL2, "authorization-identifier"))
             return s, el
         else:
             s.close()
@@ -623,6 +630,68 @@ def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid
             alive = "yes" if el.get("type") == "groupchat" else "no (%s)" % el.get("type")
             break
     print("room alive: %s" % alive, flush=True)
+    # The grace period (processone/ejabberd#4659): JOINER, who solved the
+    # join's CAPTCHA, leaves (its stream ends), comes back on a new resource
+    # and joins again without a new challenge; that occupant subscribes,
+    # unchallenged, and the room lives on; SUBSCRIBER, who solved it to
+    # subscribe, joins from a new resource unchallenged too.
+    first = jid_of(s)
+    s.close()
+    time.sleep(1)
+    s2, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
+    print("rejoin resource: %s" % ("new" if jid_of(s2) != first else "same"), flush=True)
+    print("rejoin challenge: %s" % join_unchallenged(s2, room_jid, "joiner"), flush=True)
+    s2.write("<iq type='set' id='sub2' to=%s><subscribe xmlns='urn:xmpp:mucsub:0' nick='joiner'>"
+             "<event node='urn:xmpp:mucsub:nodes:messages'/></subscribe></iq>" % quoteattr(room_jid))
+    occupant_sub = None
+    challenged = "none"
+    while occupant_sub is None:
+        el = s2.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "sub2":
+            occupant_sub = outcome(el)
+        elif el.tag == q(NS_CLIENT, "message") and next(el.iter(xd + "x"), None) is not None:
+            challenged = "yes"
+    print("occupant subscribe challenge: %s" % challenged, flush=True)
+    print("occupant subscribed: %s" % (occupant_sub or "none"), flush=True)
+    c.close()
+    c2, _ = sasl2_password(host, port, subscriber, subscriber_password, str(uuid.uuid4()))
+    print("subscriber join challenge: %s" % join_unchallenged(c2, room_jid, "subscriber"), flush=True)
+    body = "after the rejoins"
+    o.write("<message to=%s type='groupchat' id='alive2'><body>%s</body></message>" % (quoteattr(room_jid), body))
+    alive = "no"
+    while True:
+        el = o.read(10)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "message") and el.findtext(q(NS_CLIENT, "body")) == body:
+            alive = "yes" if el.get("type") == "groupchat" else "no (%s)" % el.get("type")
+            break
+    print("room alive after: %s" % alive, flush=True)
+
+
+def jid_of(s):
+    """The full JID the stream was bound to (Bind 2, from the SASL2 success)."""
+    return getattr(s, "bound", None)
+
+
+def join_unchallenged(s, room_jid, nick):
+    """Joins ROOM_JID as NICK: `none (joined)` when the self-presence comes
+    with no CAPTCHA challenge first, `yes` when a challenge comes,
+    `none (error ...)` or `none (no answer)` otherwise."""
+    s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/" + nick), NS_MUC))
+    while True:
+        el = s.read(10)
+        if el is None:
+            return "none (no answer)"
+        if el.tag == q(NS_CLIENT, "message") and next(el.iter("{jabber:x:data}x"), None) is not None:
+            return "yes"
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/" + nick:
+            if el.get("type") == "error":
+                return "none (error %s)" % outcome(el)
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                return "none (joined)"
 
 
 def groupchat(host, port, jid, password, room_jid, nick, body, occupant_id=None):

@@ -1,0 +1,363 @@
+From: pounceandmiss <pounceandmiss@proton.me>
+Date: Tue, 17 Nov 2026 07:54:12 +0000
+Subject: [PATCH] mod_muc: don't re-challenge a user who just solved a CAPTCHA
+
+processone/ejabberd#4659 (head 5d0dc669a0db443211bdb1f430403deff63a10fa),
+as upstream wrote it, carried to the 26.09 tree by anotherim-server: 26.09
+has no muc_remove_online_user hook, so remove_online_user/3 stamps the pass
+on the state it returns, and the -ifdef(TEST) export sits after 26.09's
+-export_type. Nothing else is changed. It is applied after
+ejabberd-captcha-pow-challenges.patch and before
+ejabberd-muc-captcha-subscribe.patch (patches/series).
+
+A captcha_protected room challenged every join from an affiliation-none
+user and kept no record of who had already solved a CAPTCHA, so a client
+that reconnects (and so rejoins) every few minutes was challenged again
+on every reconnect.
+
+Remember a solved CAPTCHA by bare JID and skip the challenge for that
+JID, for a current occupant or subscriber, and for anyone on the room's
+captcha_whitelist. The pass lasts captcha_grace_period (new mod_muc
+option, default one hour) and is refreshed when the user leaves, so the
+window runs from when they were last in the room.
+
+The record is kept in the room process only; if the process terminates
+(an empty room is unloaded, or a node restart) it is cleared and the next
+join is challenged once more.
+---
+diff --git a/include/mod_muc_room.hrl b/include/mod_muc_room.hrl
+--- a/include/mod_muc_room.hrl
++++ b/include/mod_muc_room.hrl
+@@ -121,6 +121,7 @@
+     muc_subscribers         = #muc_subscribers{} :: #muc_subscribers{},
+     last_voice_request_time = treap:empty() :: treap:treap(),
+     robots                  = #{} :: robots(),
++    captcha_passed          = #{} :: captcha_passes(),
+     nicks                   = #{} :: nicks(),
+     affiliations            = #{} :: affiliations(),
+     roles                   = #{} :: roles(),
+@@ -139,6 +140,7 @@
+ 
+ -type users() :: #{ljid() => #user{}}.
+ -type robots() :: #{jid() => {binary(), stanza()}}.
++-type captcha_passes() :: #{ljid() => integer() | infinity}.
+ -type nicks() :: #{binary() => [ljid()]}.
+ -type affiliations() :: #{ljid() => affiliation() | {affiliation(), binary()}}.
+ -type roles() :: #{ljid() => role() | {role(), binary()}}.
+diff --git a/src/mod_muc.erl b/src/mod_muc.erl
+--- a/src/mod_muc.erl
++++ b/src/mod_muc.erl
+@@ -1479,6 +1479,8 @@ mod_opt_type(queue_type) ->
+     econf:queue_type();
+ mod_opt_type(hibernation_timeout) ->
+     econf:timeout(second, infinity);
++mod_opt_type(captcha_grace_period) ->
++    econf:timeout(second, infinity);
+ mod_opt_type(vcard) ->
+     econf:vcard_temp().
+ 
+@@ -1520,6 +1522,7 @@ mod_options(Host) ->
+      {user_presence_shaper, none},
+      {preload_rooms, true},
+      {hibernation_timeout, infinity},
++     {captcha_grace_period, timer:hours(1)},
+      {vcard, undefined},
+      {cleanup_affiliations_on_start, false},
+      {default_room_options,
+@@ -1661,6 +1664,17 @@ mod_doc() ->
+               desc =>
+                   ?T("Timeout before hibernating the room process, expressed "
+ 		     "in seconds. The default value is 'infinity'.")}},
++           {captcha_grace_period,
++            #{value => "infinity | Seconds",
++              desc =>
++                  ?T("In a 'captcha_protected' room, how long after a user "
++		     "solves the CAPTCHA the room will let that user (by bare "
++		     "JID) join or subscribe again without being challenged "
++		     "anew, expressed in seconds. This keeps a user who just "
++		     "proved they are human from being re-challenged on every "
++		     "reconnect. Set it to '0' to challenge on every join, or "
++		     "to 'infinity' to never re-challenge a user who passed. "
++		     "The default value is '3600' (one hour).")}},
+            {history_size,
+             #{value => ?T("Size"),
+               desc =>
+diff --git a/src/mod_muc_opt.erl b/src/mod_muc_opt.erl
+--- a/src/mod_muc_opt.erl
++++ b/src/mod_muc_opt.erl
+@@ -14,6 +14,7 @@
+ -export([db_type/1]).
+ -export([default_room_options/1]).
+ -export([hibernation_timeout/1]).
++-export([captcha_grace_period/1]).
+ -export([history_size/1]).
+ -export([host/1]).
+ -export([hosts/1]).
+@@ -105,6 +106,12 @@ hibernation_timeout(Opts) when is_map(Opts) ->
+ hibernation_timeout(Host) ->
+     gen_mod:get_module_opt(Host, mod_muc, hibernation_timeout).
+ 
++-spec captcha_grace_period(gen_mod:opts() | global | binary()) -> 'infinity' | non_neg_integer().
++captcha_grace_period(Opts) when is_map(Opts) ->
++    gen_mod:get_opt(captcha_grace_period, Opts);
++captcha_grace_period(Host) ->
++    gen_mod:get_module_opt(Host, mod_muc, captcha_grace_period).
++
+ -spec history_size(gen_mod:opts() | global | binary()) -> non_neg_integer().
+ history_size(Opts) when is_map(Opts) ->
+     gen_mod:get_opt(history_size, Opts);
+diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
+--- a/src/mod_muc_room.erl
++++ b/src/mod_muc_room.erl
+@@ -111,6 +111,12 @@
+ -type admin_action() :: {jid(), affiliation | role, affiliation() | role(), binary()}.
+ -export_type([state/0, disco_item_filter/0]).
+ 
++-ifdef(TEST).
++%% The CAPTCHA grace-period waiver and its bookkeeping, for muc_captcha_grace_tests.
++-export([captcha_waived/2, captcha_pass_valid/3, remember_captcha_pass/4,
++	 purge_captcha_passes/2]).
++-endif.
++
+ -callback set_affiliation(binary(), binary(), binary(), jid(), affiliation(),
+ 			  binary()) -> ok | {error, any()}.
+ -callback set_affiliations(binary(), binary(), binary(),
+@@ -939,8 +945,9 @@ handle_info({captcha_succeed, From}, normal_state,
+     NewState = case maps:get(From, StateData#state.robots, passed) of
+ 		   {Nick, Packet} ->
+ 		       Robots = maps:put(From, passed, StateData#state.robots),
+-		       add_new_user(From, Nick, Packet,
+-				    StateData#state{robots = Robots});
++		       SD1 = note_captcha_pass(
++			       From, StateData#state{robots = Robots}),
++		       add_new_user(From, Nick, Packet, SD1);
+ 		   passed ->
+ 		       StateData
+ 	       end,
+@@ -2182,7 +2189,15 @@ remove_online_user(JID, StateData, Reason) ->
+ 	    catch _:{badkey, _} ->
+ 		    StateData#state.nicks
+ 	    end,
+-    reset_hibernate_timer(StateData#state{users = Users, nicks = Nicks}).
++    %% Keep the grace period running from when a CAPTCHA-solving occupant was
++    %% last in the room: stamp their pass on the way out, so a reconnect a
++    %% moment later rejoins without a fresh challenge however long the session
++    %% lasted. Only affiliation 'none' is challenged, so only it is remembered.
++    SD0 = case get_affiliation(JID, StateData) of
++	      none -> note_captcha_pass(JID, StateData);
++	      _ -> StateData
++	  end,
++    reset_hibernate_timer(SD0#state{users = Users, nicks = Nicks}).
+ 
+ -spec filter_presence(presence()) -> presence().
+ filter_presence(Presence) ->
+@@ -2529,29 +2544,81 @@ check_captcha(Affiliation, From, StateData) ->
+ 	   andalso ejabberd_captcha:is_feature_available()
+ 	of
+       true when Affiliation == none ->
+-	  case maps:get(From, StateData#state.robots, error) of
+-	      passed -> true;
+-	      _ ->
+-		WList =
+-		    (StateData#state.config)#config.captcha_whitelist,
+-		#jid{luser = U, lserver = S, lresource = R} = From,
+-		case (?SETS):is_element({U, S, R}, WList) of
+-		  true -> true;
+-		  false ->
+-		      case (?SETS):is_element({U, S, <<"">>}, WList) of
+-			true -> true;
+-			false ->
+-			    case (?SETS):is_element({<<"">>, S, <<"">>}, WList)
+-				of
+-			      true -> true;
+-			      false -> captcha_required
+-			    end
+-		      end
+-		end
++	  case captcha_waived(From, StateData) of
++	    true -> true;
++	    false -> captcha_required
+ 	  end;
+       _ -> true
+     end.
+ 
++%% A CAPTCHA is not asked of an entity that already proved itself:
++%%  - its challenge is pending-passed (robots);
++%%  - it is a current occupant (is_user_online) -- an occupant that subscribes
++%%    with MUC/Sub reaches add_new_user as a non-subscriber, and must not be
++%%    challenged for something it already joined;
++%%  - it is already a subscriber (it passed to subscribe);
++%%  - it solved a CAPTCHA here within the grace period (captcha_grace_period),
++%%    which survives a reconnect's new resource since the pass is kept by bare
++%%    JID and refreshed while the user keeps coming and going; or
++%%  - it is on the room's captcha_whitelist.
++%% Without this a captcha_protected room re-challenges an affiliation-'none'
++%% user on every rejoin -- after each reconnect -- though it just proved itself.
++-spec captcha_waived(jid(), state()) -> boolean().
++captcha_waived(From, StateData) ->
++    maps:get(From, StateData#state.robots, error) == passed
++	orelse is_user_online(From, StateData)
++	orelse is_subscriber(From, StateData)
++	orelse captcha_pass_valid(jid:tolower(jid:remove_resource(From)),
++				  StateData#state.captcha_passed,
++				  erlang:system_time(millisecond))
++	orelse in_captcha_whitelist(From, StateData).
++
++-spec in_captcha_whitelist(jid(), state()) -> boolean().
++in_captcha_whitelist(From, StateData) ->
++    WList = (StateData#state.config)#config.captcha_whitelist,
++    #jid{luser = U, lserver = S, lresource = R} = From,
++    (?SETS):is_element({U, S, R}, WList)
++	orelse (?SETS):is_element({U, S, <<"">>}, WList)
++	orelse (?SETS):is_element({<<"">>, S, <<"">>}, WList).
++
++%% The pure grace-period bookkeeping (unit-tested in muc_captcha_grace_tests):
++%% a pass is kept by bare JID until an absolute expiry in milliseconds (or the
++%% atom 'infinity'); expired entries are dropped whenever a new pass is noted,
++%% so the map cannot grow without bound.
++-spec captcha_pass_valid(ljid(), captcha_passes(), integer()) -> boolean().
++captcha_pass_valid(LBareJID, Passed, NowMs) ->
++    case maps:get(LBareJID, Passed, undefined) of
++	undefined -> false;
++	infinity -> true;
++	Exp when is_integer(Exp) -> Exp > NowMs
++    end.
++
++-spec remember_captcha_pass(ljid(), captcha_passes(), integer(),
++			    infinity | non_neg_integer()) -> captcha_passes().
++remember_captcha_pass(_LBareJID, Passed, _NowMs, 0) ->
++    Passed;
++remember_captcha_pass(LBareJID, Passed, _NowMs, infinity) ->
++    maps:put(LBareJID, infinity, Passed);
++remember_captcha_pass(LBareJID, Passed, NowMs, GraceMs) when is_integer(GraceMs) ->
++    maps:put(LBareJID, NowMs + GraceMs, purge_captcha_passes(Passed, NowMs)).
++
++-spec purge_captcha_passes(captcha_passes(), integer()) -> captcha_passes().
++purge_captcha_passes(Passed, NowMs) ->
++    maps:filter(fun(_, infinity) -> true;
++		   (_, Exp) -> Exp > NowMs
++		end, Passed).
++
++%% From just solved the room's CAPTCHA: remember it by bare JID for the grace
++%% period, so an imminent rejoin (a reconnect, a self-ping-driven re-entry) is
++%% not challenged again.
++-spec note_captcha_pass(jid(), state()) -> state().
++note_captcha_pass(From, StateData) ->
++    GraceMs = mod_muc_opt:captcha_grace_period(StateData#state.server_host),
++    Passed = remember_captcha_pass(jid:tolower(jid:remove_resource(From)),
++				   StateData#state.captcha_passed,
++				   erlang:system_time(millisecond), GraceMs),
++    StateData#state{captcha_passed = Passed}.
++
+ -spec extract_password(presence() | iq()) -> binary() | false.
+ extract_password(#presence{} = Pres) ->
+     case xmpp:get_subtag(Pres, #muc{}) of
+diff --git a/test/muc_captcha_grace_tests.erl b/test/muc_captcha_grace_tests.erl
+new file mode 100644
+--- /dev/null
++++ b/test/muc_captcha_grace_tests.erl
+@@ -0,0 +1,104 @@
++%% EUnit tests for mod_muc_room's CAPTCHA grace period: once a user solves a
++%% captcha_protected room's CAPTCHA, the room does not re-challenge it (by bare
++%% JID) on a rejoin within captcha_grace_period, and a current occupant or
++%% subscriber is never challenged for a join/subscribe it already made. These
++%% cover the waiver decision (captcha_waived/2) and the pure grace bookkeeping;
++%% the end-to-end behaviour is exercised by the integration tests.
++-module(muc_captcha_grace_tests).
++
++-include_lib("eunit/include/eunit.hrl").
++-include_lib("xmpp/include/xmpp.hrl").
++-include("mod_muc_room.hrl").
++
++-define(U, <<"alice">>).
++-define(S, <<"example.com">>).
++-define(BARE, {?U, ?S, <<>>}).
++
++j(Res) -> jid:make(?U, ?S, Res).
++
++%% A #state built without touching ejabberd_config (the #config default `lang`
++%% would read it): everything the waiver looks at, nothing it does not.
++st() -> #state{config = #config{lang = <<"en">>}}.
++
++%% ---- captcha_waived/2: the real waiver, over a minimal #state{} ----
++
++%% A stranger with no pass, not in the room, is challenged (not waived).
++stranger_is_challenged_test() ->
++    ?assertNot(mod_muc_room:captcha_waived(j(<<"r1">>), st())).
++
++%% A current occupant is waived -- an occupant that then subscribes reaches the
++%% check as a non-subscriber and must not be re-challenged.
++occupant_is_waived_test() ->
++    SD = (st())#state{users = #{jid:tolower(j(<<"r1">>)) => online}},
++    ?assert(mod_muc_room:captcha_waived(j(<<"r1">>), SD)).
++
++%% An existing subscriber is waived.
++subscriber_is_waived_test() ->
++    Subs = #muc_subscribers{subscribers = #{?BARE => sub}},
++    SD = (st())#state{muc_subscribers = Subs},
++    ?assert(mod_muc_room:captcha_waived(j(<<"r1">>), SD)).
++
++%% A valid, unexpired pass waives -- even on a reconnect's new resource, since
++%% the pass is kept by bare JID.
++valid_pass_waives_any_resource_test() ->
++    Exp = erlang:system_time(millisecond) + 60000,
++    SD = (st())#state{captcha_passed = #{?BARE => Exp}},
++    ?assert(mod_muc_room:captcha_waived(j(<<"r1">>), SD)),
++    ?assert(mod_muc_room:captcha_waived(j(<<"other-resource">>), SD)).
++
++%% An expired pass does not waive.
++expired_pass_does_not_waive_test() ->
++    Exp = erlang:system_time(millisecond) - 1,
++    SD = (st())#state{captcha_passed = #{?BARE => Exp}},
++    ?assertNot(mod_muc_room:captcha_waived(j(<<"r1">>), SD)).
++
++%% A whitelisted JID is waived.
++whitelisted_is_waived_test() ->
++    Cfg = #config{lang = <<"en">>, captcha_whitelist = gb_sets:from_list([?BARE])},
++    SD = (st())#state{config = Cfg},
++    ?assert(mod_muc_room:captcha_waived(j(<<"r1">>), SD)).
++
++%% ---- the pure grace bookkeeping ----
++
++unknown_is_not_valid_test() ->
++    ?assertNot(mod_muc_room:captcha_pass_valid(?BARE, #{}, 1000)).
++
++grace_window_test() ->
++    Now = 1000, Grace = 5000,
++    P = mod_muc_room:remember_captcha_pass(?BARE, #{}, Now, Grace),
++    ?assert(mod_muc_room:captcha_pass_valid(?BARE, P, Now)),
++    ?assert(mod_muc_room:captcha_pass_valid(?BARE, P, Now + Grace - 1)),
++    ?assertNot(mod_muc_room:captcha_pass_valid(?BARE, P, Now + Grace)),
++    ?assertNot(mod_muc_room:captcha_pass_valid({<<"bob">>, ?S, <<>>}, P, Now)).
++
++infinity_never_expires_test() ->
++    P = mod_muc_room:remember_captcha_pass(?BARE, #{}, 1000, infinity),
++    ?assert(mod_muc_room:captcha_pass_valid(?BARE, P, 1000)),
++    ?assert(mod_muc_room:captcha_pass_valid(?BARE, P, 1 bsl 60)).
++
++zero_grace_disables_test() ->
++    P = mod_muc_room:remember_captcha_pass(?BARE, #{}, 1000, 0),
++    ?assertEqual(#{}, P),
++    ?assertNot(mod_muc_room:captcha_pass_valid(?BARE, P, 1000)).
++
++%% A later pass (a solve, or a leave) refreshes the window -- this is what keeps
++%% a client reconnecting every few minutes from being re-challenged each hour.
++refresh_extends_test() ->
++    P1 = mod_muc_room:remember_captcha_pass(?BARE, #{}, 1000, 5000),
++    ?assertNot(mod_muc_room:captcha_pass_valid(?BARE, P1, 6000)),
++    P2 = mod_muc_room:remember_captcha_pass(?BARE, P1, 6000, 5000),
++    ?assert(mod_muc_room:captcha_pass_valid(?BARE, P2, 10999)).
++
++%% Recording a new pass purges entries that have expired, so the map is bounded.
++purge_on_record_test() ->
++    K = {<<"bob">>, ?S, <<>>},
++    P1 = mod_muc_room:remember_captcha_pass(K, #{}, 0, 1000),
++    ?assertEqual([K], maps:keys(P1)),
++    P2 = mod_muc_room:remember_captcha_pass(?BARE, P1, 2000, 5000),
++    ?assertEqual([?BARE], maps:keys(P2)).
++
++purge_direct_test() ->
++    Map = #{?BARE => 500, {<<"bob">>, ?S, <<>>} => infinity},
++    ?assertEqual(#{{<<"bob">>, ?S, <<>>} => infinity},
++		 mod_muc_room:purge_captcha_passes(Map, 1000)),
++    ?assertEqual(Map, mod_muc_room:purge_captcha_passes(Map, 100)).

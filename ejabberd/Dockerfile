@@ -33,10 +33,18 @@
 # top-level `captcha_pow: <difficulty>` is the XEP-0158 hashcash that was
 # another-xmpp-server's mod_register_pow (processone/ejabberd#4594, ours).
 # A captcha_protected room's join challenge carries the same proof of work
-# only with ejabberd/patches/ejabberd-captcha-pow-challenges.patch: the
-# build stage applies ejabberd/patches/*.patch to the 26.09 source, compiles
-# the files they touch with the rest and the image carries their BEAM files
-# over the release's own (a candidate for an upstream pull request).
+# only with ejabberd/patches/ejabberd-captcha-pow-challenges.patch; a room
+# lets a user who solved its CAPTCHA back in without a new one for
+# captcha_grace_period with ejabberd-muc-captcha-grace.patch
+# (processone/ejabberd#4659); and a MUC/Sub subscribe that passed it is
+# answered with ejabberd-muc-captcha-subscribe.patch. The build stage
+# applies them to the 26.09 source in the order of ejabberd/patches/series,
+# compiles the files they touch with the rest -- and every source file of
+# the release that includes a header they change (#4659 adds a field to
+# mod_muc_room.hrl's #state{}, so mod_mam, mod_muc_admin, ... are rebuilt
+# against it: a beam of the release's would take the room's state for a
+# record of another size) -- and the image carries their BEAM files over
+# the release's own, and the patched headers over the release's include/.
 #
 # The layout is ProcessOne's container image's: /opt/ejabberd-26.09 the
 # release, /opt/ejabberd the home (conf, database, logs, .erlang.cookie),
@@ -117,22 +125,34 @@ RUN set -eux; \
     curl -fsSL -o ejabberd.tar.gz "$EJABBERD_SRC_URL"; \
     echo "$EJABBERD_SRC_SHA256  ejabberd.tar.gz" | sha256sum -c -; \
     tar xzf ejabberd.tar.gz --strip-components=1; \
-    for p in /build/patches/*.patch; do patch -p1 --no-backup-if-mismatch < "$p"; done; \
+    series=$(grep -v '^#' /build/patches/series); \
+    test "$(echo "$series" | sort)" = "$(cd /build/patches && ls *.patch | sort)"; \
+    for p in $series; do patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p"; done; \
+    mkdir -p /build/patched-include /build/patched-test; \
     for f in $(sed -n 's|^+++ b/src/||p' /build/patches/*.patch | sort -u); do \
         cp "src/$f" /build/patched/; \
     done; \
-    ls /build/patched/*.erl
+    for h in $(sed -n 's|^+++ b/include/||p' /build/patches/*.patch | sort -u); do \
+        cp "include/$h" /build/patched-include/; \
+        for f in $(grep -l "^-include(\"$h\")" src/*.erl); do cp "$f" /build/patched/; done; \
+    done; \
+    for t in $(sed -n 's|^+++ b/test/||p' /build/patches/*.patch | sort -u); do \
+        cp "test/$t" /build/patched-test/; \
+    done; \
+    ls /build/patched/*.erl /build/patched-include /build/patched-test; \
+    (cd /build/patched && ls *.erl | sed 's/\.erl$//') > /build/patched.list
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_asip, mod_matrix_gw and the patched ejabberd_captcha, mod_muc_room and mod_register_web eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
 FROM base
 COPY --from=build /build/eunit-passed /opt/ejabberd-26.09/eunit-passed
 COPY --from=build /build/out/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/
+COPY --from=build /build/patched-include/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/include/
 COPY --from=build /build/matrix-gw.sha256 /opt/ejabberd-26.09/matrix-gw.sha256
 # The configuration: the same for every deployment, which differ only in the
 # environment's macros (ejabberd.yml's header).
@@ -152,6 +172,8 @@ RUN set -eux; \
     # the fork's beams are the ones in ebin, the release's replaced
     (cd /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin && sha256sum -c --quiet /opt/ejabberd-26.09/matrix-gw.sha256); \
     grep -q 'solve the proof of work' /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_captcha.beam; \
+    grep -q captcha_grace_period /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_muc_opt.beam; \
+    grep -q captcha_passed /opt/ejabberd-26.09/lib/ejabberd-26.9.0/include/mod_muc_room.hrl; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

@@ -1,0 +1,12 @@
+# The ejabberd muc_captcha_room_tests starts: captcha_pow as ejabberd.yml
+# has it (a small difficulty), no captcha_cmd, mod_muc with its defaults
+# (captcha_grace_period: one hour).
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+captcha_pow: 4
+modules:
+  mod_muc:
+    host: "conference.example.com"

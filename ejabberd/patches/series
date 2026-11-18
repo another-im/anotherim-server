@@ -1,0 +1,5 @@
+# The order ejabberd/Dockerfile applies these to the 26.09 source, one per
+# line; each after the ones above it.
+ejabberd-captcha-pow-challenges.patch
+ejabberd-muc-captcha-grace.patch
+ejabberd-muc-captcha-subscribe.patch
