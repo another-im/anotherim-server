@@ -230,8 +230,10 @@ check "and is answered" has "occupant subscribed: result"
 check "the subscriber joins from a new resource unchallenged" has "subscriber join challenge: none (joined)"
 check "and the room lives on after them" has "room alive after: yes"
 out=$(ctl get_room_occupants_number pow conference.$DOMAIN 2>&1 || true)
-check "mod_muc_admin (rebuilt on the header) reads the room's state: its occupants counted" grep -Eqx '[0-9]+' <<<"$(tr -d '[:space:]' <<<"$out")"
+echo "$out" | sed 's/^/      occupants: /'
+check "mod_muc_admin (rebuilt on the header) reads the room's state: its occupants counted" grep -Eqx '[0-9]+' <<<"$(tail -1 <<<"$out" | tr -d '[:space:]')"
 out=$(ctl get_room_options pow conference.$DOMAIN 2>&1 || true)
+echo "$out" | sed 's/^/      options: /'
 check "and its options" grep -q 'captcha_protected.*true' <<<"$out"
 check "no room crash in the log" in_box "! grep -q 'mod_muc_room.*terminat\|function_clause\|badrecord' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 
