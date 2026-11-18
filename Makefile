@@ -14,7 +14,7 @@
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_asip (+its five helper beams), the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, the release's modules on mod_muc_room.hrl, the header) as seven .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_asip (+its five helper beams), the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, the release's modules on mod_muc_room.hrl, the header) as seven .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
 #   make test-sip                      live: mod_asip in ejabberd 26.09 with a real FreeSWITCH registered over
 #                                      TLS, calls both ways (tests/sip/; needs libtacky's dist/tackyd, LIBTACKY)
@@ -108,7 +108,7 @@ test:
 # ejabberd-mod-schedule, ejabberd-mod-client-access, ejabberd-mod-asip
 # (mod_asip with its call machine, registrar and translators),
 # ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
-# ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc and mod_muc_opt,
+# ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege,
 # the release's other modules built on mod_muc_room.hrl and the header, over
 # the release's, by dpkg-divert), each the build stage's beams (compiled with the release's
 # erl, eunit passed) beside the release's own modules (the Matrix gateway's
@@ -124,7 +124,7 @@ module-deb:
 
 # The .debs of make module-deb beside ProcessOne's own ejabberd .deb (tests/module-deb.sh).
 test-module-deb: module-deb
-	ENGINE=$(ENGINE) tests/module-deb.sh
+	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/module-deb.sh
 
 test-matrix-deb: module-deb
 	ENGINE=$(ENGINE) $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) \

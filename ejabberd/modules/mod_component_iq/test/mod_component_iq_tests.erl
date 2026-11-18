@@ -17,7 +17,7 @@ ejabberd_test_() ->
      fun(_) ->
 	     [{timeout, 30, {Name, F}}
 	      || {Name, F} <- [{"the module's options", fun options/0},
-			       {"mod_privilege alone drops a plain iq to pubsub", fun privilege_drops/0},
+			       {"the patched mod_privilege alone lets a plain iq to pubsub pass", fun privilege_passes/0},
 			       {"a plain iq to the domain's services goes as it is", fun plain_iqs/0},
 			       {"a wrapped iq is mod_privilege's", fun privileged/0},
 			       {"what the module leaves alone", fun left_alone/0},
@@ -43,11 +43,20 @@ options() ->
     ?assert(gen_mod:is_loaded(?HOST, mod_privilege)),
     ?assert(gen_mod:is_loaded(?HOST, mod_component_iq)).
 
-%% The bug itself (processone/ejabberd#4472): mod_privilege's hook alone
-%% drops the gateway's create on pubsub.<domain>.
-privilege_drops() ->
-    ?assertMatch({drop, state},
-		 mod_privilege:component_send_packet({create(?GATEWAY, <<"pubsub.example.com">>), state})).
+%% The bug itself (processone/ejabberd#4472): the release's mod_privilege
+%% hook alone dropped the gateway's create on pubsub.<domain>. The image's
+%% is patched (ejabberd/patches/ejabberd-mod-privilege.patch, #4651) and
+%% lets it pass as this module does, which is now redundant beside it.
+privilege_passes() ->
+    Create = create(?GATEWAY, <<"pubsub.example.com">>),
+    ?assertEqual({Create, state}, mod_privilege:component_send_packet({Create, state})).
+
+%% Whether the module's handler is on the (global) hook: what stopping and
+%% starting it are seen by, since the patched mod_privilege lets the same
+%% iqs through and the fold's result is the same either way.
+hooked() ->
+    [{_, Handlers, _}] = ets:lookup(hooks, {component_send_packet, global}),
+    lists:any(fun(H) -> lists:member(mod_component_iq, tuple_to_list(H)) end, Handlers).
 
 %% The sticker catalogue's create and publish on pubsub.<domain>, a slot
 %% asked of upload.<domain> as a peer's JID, a disco#info of the domain:
@@ -89,9 +98,11 @@ left_alone() ->
 
 restart() ->
     Create = create(?GATEWAY, <<"pubsub.example.com">>),
+    ?assert(hooked()),
     ok = mod_component_iq:stop(?HOST),
-    ?assertMatch({drop, state}, send(Create)),
+    ?assertNot(hooked()),
     ok = mod_component_iq:start(?HOST, #{}),
+    ?assert(hooked()),
     ?assertEqual({Create, state}, send(Create)),
     %% another host still running the module keeps the hook
     elsewhere().
@@ -104,6 +115,5 @@ elsewhere() ->
     [Entry] = ets:lookup(ejabberd_modules, {mod_component_iq, ?HOST}),
     true = ets:insert(ejabberd_modules, setelement(2, Entry, {mod_component_iq, Other})),
     ok = mod_component_iq:stop(?HOST),
-    Create = create(?GATEWAY, <<"pubsub.example.com">>),
-    ?assertEqual({Create, state}, send(Create)),
+    ?assert(hooked()),
     true = ets:delete(ejabberd_modules, {mod_component_iq, Other}).

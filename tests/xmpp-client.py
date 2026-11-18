@@ -100,6 +100,14 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       `streamhost:`, ask the bytestreams proxy SERVICE for its streamhost
       instead and print `streamhost: ...` as proxy65 does.
 
+  xmpp-client.py privcomp HOST PORT NAME SECRET DOMAIN
+      connect as the XEP-0114 component NAME, granted nothing by
+      mod_privilege, and send what a gateway sends: two results without a
+      payload (to DOMAIN and to conference.DOMAIN, as a push service
+      answers a publish), then a plain disco#info get to conference.DOMAIN
+      and one to DOMAIN, printing `plain iq <to>: result` (or `error
+      <condition>`, or `no answer` within ten seconds) for each.
+
   xmpp-client.py proxy65 HOST PORT PROXY JID PASSWORD TARGET TARGETPASSWORD
       the XEP-0065 proxy PROXY: JID's disco#info of it, printed as
       `proxy: <category>/<type> <features>`, and the streamhost it gives,
@@ -222,6 +230,7 @@ NS_FAST = "urn:xmpp:fast:0"
 NS_BIND2 = "urn:xmpp:bind:0"
 NS_SM = "urn:xmpp:sm:3"
 NS_PING = "urn:xmpp:ping"
+NS_DISCO_INFO = "http://jabber.org/protocol/disco#info"
 NS_PUSH_WEBPUSH = "urn:tacky:push:webpush:0"   # apushd's
 NS_PUSH_FCM = "urn:tacky:push:fcm:0"
 
@@ -914,6 +923,64 @@ def component(host, port, name, secret, service=None, search=None):
             print(streamhost_line(answer) if answer is not None else "streamhost: no answer", flush=True)
         else:
             print(found_line(field, answer) if answer is not None else "find %s: no answer" % field, flush=True)
+    sock.close()
+
+
+def privcomp(host, port, name, secret, domain):
+    sock = socket.create_connection((host, port), timeout=30)
+    parser = ET.XMLPullParser(events=("start", "end"))
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    depth, sid, elements = 0, None, []
+
+    def pump(timeout):
+        nonlocal depth, sid
+        sock.settimeout(timeout)
+        try:
+            data = sock.recv(65536)
+        except (socket.timeout, TimeoutError):
+            return
+        if not data:
+            raise EOFError("stream closed by the server")
+        parser.feed(data)
+        for event, el in parser.read_events():
+            if event == "start":
+                depth += 1
+                if depth == 1:
+                    sid = el.get("id")
+            else:
+                depth -= 1
+                if depth == 1:
+                    elements.append(el)
+
+    while sid is None:
+        pump(30)
+    sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((sid + secret).encode()).hexdigest()).encode())
+    while not elements:
+        pump(30)
+    if not elements.pop(0).tag.endswith("handshake"):
+        print("handshake: refused", flush=True)
+        return
+    print("handshake: ok", flush=True)
+    service = "conference." + domain
+    for i, to in enumerate((domain, service)):
+        sock.sendall(("<iq type='result' id='r%d' from=%s to=%s/>" % (i, quoteattr(name), quoteattr(to))).encode())
+    print("results sent", flush=True)
+    for i, to in enumerate((service, domain)):
+        sock.sendall(("<iq type='get' id='p%d' from=%s to=%s><query xmlns='%s'/></iq>"
+                      % (i, quoteattr(name), quoteattr(to), NS_DISCO_INFO)).encode())
+        deadline, answer = time.time() + 10, None
+        while answer is None and time.time() < deadline:
+            answer = next((el for el in elements if el.tag.endswith("}iq") and el.get("id") == "p%d" % i), None)
+            if answer is None:
+                pump(max(0.1, deadline - time.time()))
+        if answer is None:
+            print("plain iq %s: no answer" % to, flush=True)
+        elif answer.get("type") == "result":
+            print("plain iq %s: result" % to, flush=True)
+        else:
+            cond = next((c.tag.split("}")[-1] for e in answer if e.tag.endswith("}error") for c in e), "?")
+            print("plain iq %s: error %s" % (to, cond), flush=True)
     sock.close()
 
 
@@ -1620,6 +1687,8 @@ if __name__ == "__main__":
         groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) in (4, 6):
         component(args[0], int(args[1]), *args[2:])
+    elif cmd == "privcomp" and len(args) == 5:
+        privcomp(args[0], int(args[1]), *args[2:])
     elif cmd == "proxy65" and len(args) == 7:
         proxy65(args[0], int(args[1]), *args[2:])
     elif cmd == "people" and len(args) >= 6:

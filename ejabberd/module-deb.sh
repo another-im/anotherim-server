@@ -29,12 +29,15 @@
 #                               release's package replaced
 #   ejabberd-patch-captcha-pow  not a module: the release's own
 #                               ejabberd_captcha, mod_register_web,
-#                               mod_muc_room, mod_muc and mod_muc_opt with
-#                               ejabberd/patches/ applied (a captcha-protected
-#                               room's join challenge carries captcha_pow's
-#                               proof of work; a user who solved it is let
-#                               back in for captcha_grace_period; a MUC/Sub
-#                               subscribe that passed it is answered), the
+#                               mod_muc_room, mod_muc, mod_muc_opt and
+#                               mod_privilege with ejabberd/patches/ applied
+#                               (a captcha-protected room's join challenge
+#                               carries captcha_pow's proof of work; a user
+#                               who solved it is let back in for
+#                               captcha_grace_period; a MUC/Sub subscribe
+#                               that passed it is answered; a component's
+#                               plain iqs and payload-less results pass
+#                               mod_privilege, processone/ejabberd#4651), the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
 #                               mod_mam_sql, mod_muc_admin, mod_muc_log,
@@ -45,9 +48,10 @@
 # them aside with dpkg-divert (preinst; to <file>.distrib, which the code
 # loader never reads) and puts them back when it is removed (postrm).
 # mod_apush_muc reads a room's #state{} and is compiled against the patched
-# header, so ejabberd-mod-apush depends on the patch package of its build
-# (and the patch package breaks an older ejabberd-mod-apush, whose beam
-# reads the release's record).
+# header, so ejabberd-mod-apush depends on a patch package with that header
+# (and the patch package breaks an ejabberd-mod-apush built before the
+# header's last change, whose beam reads another record): both keyed on the
+# version of that change, not on either package's own (header_version below).
 # While the diversion stands, a reinstall of ejabberd 26.09-1 writes its own
 # beams to the .distrib names and leaves the patched ones in place; another
 # ejabberd release cannot go under it (Depends: exactly 26.09-1, and a new
@@ -91,8 +95,24 @@ version() {
     stamp=${stamp:-$(date +%Y%m%d.%H%M%S)}
     echo "0~${stamp}.${commit}${dirty}+ejabberd${ejabberd_version%-*}"
 }
-# mod_apush_muc includes the patched mod_muc_room.hrl: its build changes with ejabberd/patches too
-apush_version=$(version ejabberd/modules/mod_apush ejabberd/patches)
+# The patches that change a header (today only ejabberd-muc-captcha-grace.patch,
+# #4659: a field added to mod_muc_room.hrl's #state{}) and the version of the
+# last commit that changed one, without its hash: 0~YYYYMMDD.HHMMSS. A beam
+# built on a header has to run with the patch package's beams of that same
+# header, and with no other: mod_apush_muc includes mod_muc_room.hrl, so
+# ejabberd-mod-apush's build changes with these patches (and not with the
+# others), it depends on a patch package at least this version, and the patch
+# package breaks an ejabberd-mod-apush older than it. Keyed on the header's
+# change, not on the patch package's own version: a patch that changes no
+# header (#4651, mod_privilege) gives a new patch package that the installed
+# ejabberd-mod-apush goes on running with, and a new ejabberd-mod-apush that
+# the installed patch package satisfies, so either installs alone.
+header_patches=$(cd "$here" && grep -l '^+++ b/include/' ejabberd/patches/*.patch | tr '\n' ' ')
+# shellcheck disable=SC2086
+header_stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S -- $header_patches 2>/dev/null || true)
+header_version=0~${header_stamp:-$(date +%Y%m%d.%H%M%S)}
+# shellcheck disable=SC2086
+apush_version=$(version ejabberd/modules/mod_apush $header_patches)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
@@ -109,7 +129,7 @@ mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
     -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e ASIP_VERSION="$asip_version" \
     -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
-    -e CAPTCHA_POW_VERSION="$captcha_pow_version" \
+    -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
 # beams into $dest (the release'"'"'s ebin unless set); with HEADERS, those
@@ -373,7 +393,7 @@ EOF
 patched_beams=$(tr "\n" " " < /build/patched.list)
 patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
 cat > /tmp/README.captcha-pow <<EOF
-ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges and a CAPTCHA grace period, for ejabberd 26.09 (ProcessOne .deb)
+ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period and mod_privilege fixes, for ejabberd 26.09 (ProcessOne .deb)
 
 ejabberd'"'"'s own files with anotherim-server'"'"'s ejabberd/patches/ applied
 to the 26.09 source, in this order (ejabberd/patches/series), built with the
@@ -398,6 +418,18 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    that passed the room'"'"'s CAPTCHA is answered (the release'"'"'s room took
    the answer for its state and died at its next stanza, every occupant
    with it), and its solve is noted for the grace period as a join'"'"'s is.
+4. ejabberd-mod-privilege.patch (mod_privilege): upstream'"'"'s
+   processone/ejabberd#4651. A component'"'"'s plain iqs (no <privileged_iq/>)
+   go as they are to any JID, upload.<domain> and pubsub.<domain> too, and
+   from a component granted nothing (#4472; the release dropped them, "IQ
+   not forwarded: Component seems disconnected"); a component'"'"'s result
+   iq without a payload no longer crashes the hook ("Hook
+   component_send_packet crashed when running
+   mod_privilege:component_send_packet/1", logged at error for every push
+   answer and every gateway'"'"'s answer to a ping); privileges are recorded
+   on every vhost that loads mod_privilege, not only those before the first
+   that does not. ejabberd-mod-component-iq, the stopgap for #4472, is
+   redundant beside it and harmless; it can be removed.
 
 The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
 
@@ -412,14 +444,18 @@ reads or builds a room'"'"'s state by the record'"'"'s layout, and a beam of the
 release'"'"'s would see a tuple of another size (badrecord, a failed match):
 so the package carries all of them, rebuilt from the same patched tree, and
 the patched header, which a module built on this server against the
-release'"'"'s include directory needs as well:
+release'"'"'s include directory needs as well. With the files the patches
+change themselves, the package carries (each diverted):
 
   beams:   $patched_beams
   header:  $patched_headers
 
 ejabberd-mod-apush'"'"'s mod_apush_muc reads a room'"'"'s state through that
-header too: install the ejabberd-mod-apush built with this package (it
-depends on it); an older one is refused (Breaks).
+header too: an ejabberd-mod-apush built on this header ($HEADER_VERSION or
+later) works with this package, and depends on a patch package that has it;
+one built before is refused (Breaks). A patch that changes no header leaves
+the installed ejabberd-mod-apush be: this package installs alone over an
+older one of the same header.
 
 The release'"'"'s files are diverted (dpkg-divert) to <file>.distrib beside
 them, in $RELEASE_DIR
@@ -438,17 +474,21 @@ for that release (anotherim-server: make module-deb) unless upstream has
 the change.
 EOF
 
-DIVERT=1 HEADERS=$patched_headers BREAKS="ejabberd-mod-apush (<< $APUSH_VERSION)"
-pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc)
- ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web and mod_muc with
- anotherim-server'"'"'s patches: a captcha-protected room challenges with the
- XEP-0158 proof of work (captcha_pow), lets a user who solved it back in for
- captcha_grace_period (processone/ejabberd#4659), and answers a MUC/Sub
- subscribe let through the CAPTCHA instead of dying; the release'"'"'s modules
+# not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
+# above), so a patch package that changes no header leaves the installed one be
+DIVERT=1 HEADERS=$patched_headers BREAKS="ejabberd-mod-apush (<< $HEADER_VERSION)"
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), mod_privilege fixes
+ ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
+ mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
+ challenges with the XEP-0158 proof of work (captcha_pow), lets a user who
+ solved it back in for captcha_grace_period (processone/ejabberd#4659), and
+ answers a MUC/Sub subscribe let through the CAPTCHA instead of dying; a
+ component'"'"'s plain iqs and payload-less results pass mod_privilege
+ (processone/ejabberd#4651); the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= BREAKS=
-MORE_DEPENDS="ejabberd-patch-captcha-pow (>= $CAPTCHA_POW_VERSION)"
+MORE_DEPENDS="ejabberd-patch-captcha-pow (>= $HEADER_VERSION)"
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with

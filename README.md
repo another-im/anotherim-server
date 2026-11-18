@@ -295,8 +295,13 @@ name, and no other component, may ask `upload.<domain>` for a slot: the
 stickers users get from Telegram go there (see "Uploads"). ejabberd's
 mod_privilege drops every iq a component sends to a bare JID that is not
 the domain itself, such as `upload.<domain>` and `pubsub.<domain>`
-(processone/ejabberd#4472, open); `mod_component_iq`, ours, lets those
-that wrap no privileged iq go as they are. It may also
+(processone/ejabberd#4472); `mod_component_iq`, ours, lets those
+that wrap no privileged iq go as they are. The patched ejabberd here
+(`ejabberd/patches/ejabberd-mod-privilege.patch`, our
+processone/ejabberd#4651) lets them through itself, so `mod_component_iq`
+is redundant beside it and changes nothing; it stays loaded, and the
+`ejabberd-mod-component-iq` package installed, until production has the
+patch package with #4651, after which both can be removed. It may also
 create and publish on `pubsub.<domain>`, where its users import Telegram
 sticker sets into the sticker catalogue (see "Sticker packs"). Users of
 other servers cannot use it, so the name needs no DNS record.
@@ -672,7 +677,7 @@ answer checked by the release's own `process_pow_reply`, and makes
 `mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
-grace period, the subscribe), compiles the files they touch with the
+grace period, the subscribe, mod_privilege), compiles the files they touch with the
 modules -- and every file of the release that includes a header they
 change -- and runs `ejabberd/patches/test/` and the patches' own tests on
 them; the image carries the BEAM files over the release's own, the headers
@@ -696,20 +701,33 @@ every module of the release built on that header (`mod_mam`,
 is rebuilt against it and carried too -- a beam of the release's would take
 the room's state for a record of another size -- and so is our
 `mod_apush_muc`, which reads a room's salt from it.
+`ejabberd/patches/ejabberd-mod-privilege.patch` is our
+processone/ejabberd#4651 (its three commits, `src/mod_privilege.erl` only;
+`ejabberd/patches/test/mod_privilege_tests.erl` stands for its common
+tests): a component's plain iqs go as they are to any JID (#4472), a
+component's result iq without a payload (a push service's answer to a
+publish, tackygram's answer to a ping) no longer crashes the
+`component_send_packet` hook, logged at error each time, and privileges
+are recorded on every vhost that loads the module.
 
 A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
 same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
-`mod_muc`, `mod_muc_opt`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
+`mod_muc`, `mod_muc_opt`, `mod_privilege`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
 `mod_muc_log`, `mod_muc_rtbl`) and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
 package and the image carry byte-identical files. It installs them into the
 release's ebin (the header into its include/) and moves the release's own
 aside with `dpkg-divert` (to `<name>.distrib`, which the code loader never
-reads); removing the package puts them back. `ejabberd-mod-apush` depends
-on the patch package of its build (its `mod_apush_muc` is compiled against
-the patched header) and the patch package breaks an older one: install
-and remove the two together. While it is installed, a reinstall of ejabberd
+reads); removing the package puts them back. `ejabberd-mod-apush`'s
+`mod_apush_muc` is compiled against the patched header, so it depends on a
+patch package with that header and the patch package breaks one built
+before it; both name the version of the header's last change (#4659,
+`0~20261118.091648`), not either package's own, so a patch package that
+changes no header (#4651) installs alone beside the installed
+`ejabberd-mod-apush`, and a new `ejabberd-mod-apush` beside the installed
+patch package (`apt install ./<patch>.deb ./<apush>.deb` takes both at once;
+`dpkg -i` either alone or both, in either order). Remove the two together. While it is installed, a reinstall of ejabberd
 26.09-1 leaves the patched beams in place; it depends on exactly 26.09-1,
 so before moving to another ejabberd release remove it (`apt remove
 ejabberd-patch-captcha-pow`) and, until upstream carries the change,
@@ -743,10 +761,15 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   - `mod_s3_upload_tests` checks the signature against AWS's published
     example, keys and names, then disco, slots, limits and access (the
     Telegram gateway's JIDs get a slot, another component's do not).
-  - `mod_component_iq_tests` shows mod_privilege alone dropping the
-    gateway's create on `pubsub.<domain>`, then the module letting it, a
-    slot request to `upload.<domain>` and a disco of the domain through
-    unchanged while a wrapped privileged iq is still mod_privilege's.
+  - `mod_component_iq_tests` shows the patched mod_privilege alone letting
+    the gateway's create on `pubsub.<domain>` through (the release's
+    dropped it), then the module letting it, a slot request to
+    `upload.<domain>` and a disco of the domain through unchanged while a
+    wrapped privileged iq is still mod_privilege's.
+  - `mod_privilege_tests` (`ejabberd/patches/test/`): the patched hook lets
+    payload-less results and errors and plain iqs (to a service that is no
+    host, from a component granted nothing) go as they are, forwards a
+    privileged iq in a granted namespace and drops one in another.
   - `mod_schedule_tests` (Mnesia, the default) and `mod_schedule_sql_tests`
     (`db_type: sql` on SQLite), the same cases on each backend, with
     carbons, MAM, blocking and offline storage: the claim raced by twenty
@@ -982,8 +1005,9 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   digest of `peer_password`, a wrong password 401, ann's account 403, the
   release's mod_sip not loaded.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's ten beams and `mod_muc_room.hrl` diverted, ejabberd-mod-apush
-  depending on it, the patched ones surviving a reinstall of
+  release's eleven beams and `mod_muc_room.hrl` diverted (twelve files),
+  ejabberd-mod-apush depending on it, both keyed on the header's change
+  (production's pair passes it), the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
   challenged with the proof of work alone, solved, accepted by the room
   and bob in, a MUC/Sub subscribe challenged, solved and answered with
@@ -991,8 +1015,17 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   resource after his stream ended and rejoining with no new challenge
   (`captcha_grace_period`), his subscribe as an occupant unchallenged and
   answered, the subscriber joining unchallenged, the room alive after them
-  and `mod_muc_admin` reading it, and the release's files back after
-  `dpkg -r` of the patch package with ejabberd-mod-apush (not without).
+  and `mod_muc_admin` reading it; then, ejabberd restarted with
+  `mod_privilege` and no `mod_component_iq` (as production runs), a
+  component's two payload-less results crashing no hook and its plain iqs
+  to `conference.<domain>` and the domain answered (`xmpp-client.py
+  privcomp`); and the release's files back after `dpkg -r` of the patch
+  package with ejabberd-mod-apush (not without). With
+  `FROM_DEBS=<directory>` (production's pair of patch package and
+  ejabberd-mod-apush), the upgrade from it each way: the new patch package
+  alone by `apt install` and by `dpkg -i`, both by one `apt install`, by
+  one `dpkg -i`, and by two `dpkg -i` in either order, each ending with
+  everything configured and twelve diversions.
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
   - her account's disco#info lists `urn:xmpp:cam:0` to her;

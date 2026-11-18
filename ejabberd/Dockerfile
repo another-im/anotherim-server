@@ -12,7 +12,9 @@
 #                         an S3 bucket (ejabberd/modules/mod_s3_upload)
 #   mod_component_iq      a component's own iqs to the domain's services
 #                         (pubsub, upload) not dropped by mod_privilege
-#                         (processone/ejabberd#4472)
+#                         (processone/ejabberd#4472); redundant beside
+#                         ejabberd-mod-privilege.patch, kept until
+#                         production has that (it changes nothing there)
 #   mod_schedule          a message held and sent later as the user
 #                         (urn:tacky:schedule:0), in Mnesia (or SQL), once
 #                         over a cluster (ejabberd/modules/mod_schedule)
@@ -37,7 +39,9 @@
 # lets a user who solved its CAPTCHA back in without a new one for
 # captcha_grace_period with ejabberd-muc-captcha-grace.patch
 # (processone/ejabberd#4659); and a MUC/Sub subscribe that passed it is
-# answered with ejabberd-muc-captcha-subscribe.patch. The build stage
+# answered with ejabberd-muc-captcha-subscribe.patch. mod_privilege lets a
+# component's plain iqs through to any JID and no longer crashes on its
+# payload-less results with ejabberd-mod-privilege.patch (#4651). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to
