@@ -599,7 +599,10 @@ ejabberd_test_() ->
 			       {"the read push: a chat read elsewhere withdraws the notice", fun read_push/0},
 			       {"the read push: a session not answering, then answering", fun read_push_unacked/0},
 			       {"the read push: one session's second registration", fun read_push_sibling/0},
-			       {"the read push turned off", fun read_push_off/0}]]
+			       {"the read push turned off", fun read_push_off/0},
+			       {"the call-end push: answered or declined elsewhere", fun call_end_answered/0},
+			       {"the call-end push: the caller retracted", fun call_end_retracted/0},
+			       {"the call-end push: one session's second registration", fun call_end_sibling/0}]]
      end}.
 
 start_ejabberd() ->
@@ -2034,3 +2037,170 @@ read_push_off() ->
     [_] = pushes([Phone], msg(?CAROL, Full, chat, <<"hi">>, [])),
     Laptop = <<"ann@nograce.example/laptop">>,
     ?assertEqual([], sends(Laptop, displayed(Laptop, <<"carol@example.com">>))).
+
+%%--------------------------------------------------------------------
+%% The call-end push
+%%--------------------------------------------------------------------
+-define(C_PHONE, <<"ann@example.com/cphone">>).
+-define(C_TABLET, <<"ann@example.com/ctablet">>).
+-define(C_VOIP, <<"ann@example.com/cvoip">>).
+
+%% A XEP-0353 call to ann with this id, from bob.
+call(Id) ->
+    msg(?BOB, ?ANN, chat, <<>>,
+	[el(<<"propose">>, <<"urn:xmpp:jingle-message:0">>, [{<<"id">>, Id}],
+	    [el(<<"description">>, <<"urn:xmpp:jingle:apps:rtp:1">>, [{<<"media">>, <<"audio">>}], [])]),
+	 store()]).
+
+%% A JMI element Name (proceed, reject, retract, finish) of call Id.
+jmi(Name, From, To, Id) ->
+    msg(From, To, chat, <<>>, [el(Name, <<"urn:xmpp:jingle-message:0">>, [{<<"id">>, Id}], []), store()]).
+
+calls_fresh() ->
+    ets_cache:clear(apush_calls),
+    ets_cache:clear(apush_calls_ended).
+
+%% Ann's devices that take calls: the phone and the tablet (FCM, calls
+%% also), and PushKit (calls only).
+call_devices(Pub) ->
+    Also = [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}],
+    {enable(?C_PHONE, Also), enable(?C_TABLET, Also),
+     enable(?C_VOIP, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}])}.
+
+callend(Id, Reason) ->
+    #{<<"v">> => 2, <<"kind">> => <<"callend">>, <<"account">> => ?ANN,
+      <<"chat">> => <<"bob@example.com">>, <<"id">> => Id, <<"reason">> => Reason}.
+
+%% r14: a call rang every device; answered on the laptop, the phone whose
+%% app was frozen rang on. The laptop's proceed (or reject) sends each
+%% device the call was pushed to one push of kind callend -- not the one
+%% that answered, never PushKit, once per call, nothing for a call never
+%% pushed.
+call_end_answered() ->
+    calls_fresh(),
+    {Pub, Priv} = keypair(),
+    {{_, _, PhoneTok, _} = Phone, {_, _, TabletTok, _} = Tablet, PushKit} = call_devices(Pub),
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"c1">>)))),
+    %% the laptop answers: the phone and the tablet are told
+    Ends = sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"c1">>)),
+    ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(Ends)),
+    [?assertEqual(callend(<<"c1">>, <<"elsewhere">>), summary(E, Priv)) || E <- Ends],
+    [?assertEqual([<<"FORM_TYPE">>, <<"apushEncrypted">>, <<"apushKind">>], lists:sort(maps:keys(notified(E))))
+     || E <- Ends],
+    [?assertEqual([<<"callend">>], maps:get(<<"apushKind">>, notified(E))) || E <- Ends],
+    %% answered again, or retracted after: nothing, the call is forgotten
+    ?assertEqual([], sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"c1">>))),
+    ?assertEqual([], received(?LAPTOP, jmi(<<"retract">>, ?BOB, ?ANN, <<"c1">>))),
+    %% a call never pushed: nothing
+    ?assertEqual([], sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"c-never">>))),
+    %% declined on the laptop: the same push
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"c2">>)))),
+    Rejects = sends(?LAPTOP, jmi(<<"reject">>, ?LAPTOP, ?BOB, <<"c2">>)),
+    ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(Rejects)),
+    ?assertEqual(callend(<<"c2">>, <<"elsewhere">>), summary(hd(Rejects), Priv)),
+    %% answered on the phone itself: the tablet is told, the phone not
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"c3">>)))),
+    ?assertEqual([TabletTok], tokens(sends(?C_PHONE, jmi(<<"proceed">>, ?C_PHONE, ?BOB, <<"c3">>)))),
+    %% the call pushed again after it ended (a late push of the same
+    %% propose): its end was sent, nothing more
+    [_] = pushes([Phone], call(<<"c3">>)),
+    ?assertEqual([], sends(?LAPTOP, jmi(<<"reject">>, ?LAPTOP, ?BOB, <<"c3">>))),
+    %% pushed only to the phone, answered there: no one to tell
+    calls_fresh(),
+    [_] = pushes([Phone], call(<<"c6">>)),
+    ?assertEqual([], sends(?C_PHONE, jmi(<<"proceed">>, ?C_PHONE, ?BOB, <<"c6">>))),
+    %% the grace period holds no call-end push: the laptop was busy just now
+    mod_apush:user_send_packet({msg(?LAPTOP, ?BOB, chat, <<"hi">>, []), #{jid => j(?LAPTOP)}}),
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"c4">>)))),
+    ?assertEqual(2, length(sends(?LAPTOP, jmi(<<"accept">>, ?LAPTOP, ?ANN, <<"c4">>)))),
+    %% a Matrix invite is not remembered; an error or a room's message ends no call
+    ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"c5">>)))),
+    Err = jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"c5">>),
+    ?assertEqual([], sends(?LAPTOP, Err#message{type = error})),
+    ?assertEqual([], sends(?LAPTOP, Err#message{type = groupchat})),
+    ?assertEqual([], sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<>>))),
+    [_, _] = pushes([Phone, Tablet], mx_invite([<<"audio">>])),
+    ?assertEqual([], sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?MXBOB, <<"mxcall-1">>))),
+    ?assertEqual({drop, <<"the registration names no account">>},
+		 mod_apush:callend_verdict(undefined, form([]), #{})).
+
+%% A stanza reaching Full's session as it is (State): what reached apushd.
+received(Full, Pkt) -> received(Full, Pkt, #{}).
+received(Full, Pkt, State) ->
+    #jid{lserver = S} = JID = j(Full),
+    with_apushd(S, fun() ->
+	ejabberd_hooks:run_fold(user_receive_packet, S, {Pkt, State#{jid => JID, lserver => S}}, []),
+	collect()
+    end).
+
+%% The caller gave up: bob's retract of a call pushed to the phone, seen
+%% where it arrives -- the phone's pending session, the laptop's online
+%% one when the phone has none, the offline path when ann has none at all
+%% -- sends the phone one callend, reason retracted, once; a finish says
+%% elsewhere; another's retract nothing.
+call_end_retracted() ->
+    calls_fresh(),
+    {Pub, Priv} = keypair(),
+    {{PhoneID, _, PhoneTok, _} = Phone, _, PushKit} = call_devices(Pub),
+    Retract = fun(Id) -> jmi(<<"retract">>, ?BOB, ?ANN, Id) end,
+    %% the phone's session pending: there (mod_push pushes the retract
+    %% itself, which mod_apush drops), and once, the laptop seeing it too
+    pend(?C_PHONE, PhoneID),
+    ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r1">>)))),
+    Pending = #{push_enabled => true, push_session_id => PhoneID, mgmt_state => pending},
+    [End] = received(?C_PHONE, Retract(<<"r1">>), Pending),
+    ?assertEqual([PhoneTok], tokens([End])),
+    ?assertEqual(callend(<<"r1">>, <<"retracted">>), summary(End, Priv)),
+    ?assertEqual([], received(?LAPTOP, Retract(<<"r1">>))),
+    %% the phone's app killed (no session), the laptop online: there
+    #jid{luser = U, lserver = S, lresource = R} = j(?C_PHONE),
+    ejabberd_sm:close_session({PhoneID, self()}, U, S, R),
+    ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r2">>)))),
+    [End2] = received(?LAPTOP, Retract(<<"r2">>)),
+    ?assertEqual([PhoneTok], tokens([End2])),
+    ?assertEqual(callend(<<"r2">>, <<"retracted">>), summary(End2, Priv)),
+    %% a carbon of it too
+    ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r3">>)))),
+    [_] = received(?LAPTOP, carbon(<<"received">>, Retract(<<"r3">>))),
+    %% no session at all: the offline path
+    ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r4">>)))),
+    %% (mod_push pushes the retract itself, which mod_apush drops; what
+    %% another App Server got of it is not this one's)
+    Offline = with_apushd(S, fun() ->
+	ejabberd_hooks:run_fold(offline_message_hook, S, {bounce, Retract(<<"r4">>)}, []),
+	collect()
+    end),
+    [End4] = [IQ || #iq{to = #jid{lserver = ?PUSH}} = IQ <- Offline],
+    ?assertEqual(callend(<<"r4">>, <<"retracted">>), summary(End4, Priv)),
+    ?assertEqual({bounce, ok}, mod_apush:offline_message({bounce, ok})),
+    %% the caller's finish (the call taken elsewhere): reason elsewhere
+    ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r5">>)))),
+    [End5] = received(?LAPTOP, jmi(<<"finish">>, ?BOB, ?ANN, <<"r5">>)),
+    ?assertEqual(callend(<<"r5">>, <<"elsewhere">>), summary(End5, Priv)),
+    %% someone else's retract of bob's call, or a proceed to ann: nothing
+    ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r6">>)))),
+    ?assertEqual([], received(?LAPTOP, jmi(<<"retract">>, ?CAROL, ?ANN, <<"r6">>))),
+    ?assertEqual([], received(?LAPTOP, jmi(<<"proceed">>, ?BOB, ?ANN, <<"r6">>))),
+    Presence = {#presence{from = j(?BOB), to = j(?ANN)}, #{jid => j(?LAPTOP)}},
+    ?assertEqual(Presence, mod_apush:user_receive_packet(Presence)),
+    [_] = received(?LAPTOP, Retract(<<"r6">>)).
+
+%% The iOS app's two registrations of one session: a call rings PushKit's,
+%% the alert one takes no call, and PushKit never gets a callend; an
+%% Android sibling taking calls is told.
+call_end_sibling() ->
+    calls_fresh(),
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/csib">>,
+    ID = session(Full),
+    ?assertEqual(result, enable_in(Full, <<"cfirst">>, [{<<"pushModule">>, [<<"fcm">>]}, key_field(Pub),
+						       {<<"apushCalls">>, [<<"also">>]}])),
+    ?assertEqual(result, enable_in(Full, <<"csecond">>, [{<<"pushModule">>, [<<"fcm2">>]}, key_field(Pub),
+							{<<"apushCalls">>, [<<"also">>]}])),
+    ?assertEqual(result, enable_in(Full, <<"cvoip">>, [{<<"pushModule">>, [<<"voip">>]}, key_field(Pub),
+						      {<<"apushCalls">>, [<<"only">>]}])),
+    ?assertEqual([<<"cfirst">>, <<"csecond">>, <<"cvoip">>], tokens(to_pending(Full, ID, call(<<"s1">>)))),
+    Ends = sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"s1">>)),
+    ?assertEqual([<<"cfirst">>, <<"csecond">>], tokens(Ends)),
+    [?assertEqual(callend(<<"s1">>, <<"elsewhere">>), summary(E, Priv)) || E <- Ends],
+    ejabberd_hooks:run(remove_user, ?HOST, [<<"ann">>, ?HOST]).
