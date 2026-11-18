@@ -174,7 +174,9 @@ A plugin for the release'"'"'s own mod_push (XEP-0357): it decides what a
 device is woken for (no receipts, markers, chat states or our own messages;
 muted chats and mentions-only rooms held back; a grace period after the user
 read or wrote on another device; a burst in one chat held to one push and
-one more after push_window), seals the summary to the device'"'"'s key,
+one more after push_window), pushes a new presence subscription request
+(kind subscribe, once per requester) to a device whose session is not
+active, seals the summary to the device'"'"'s key,
 and publishes it to the push service the client registered (apushd). It
 keeps the registrations clean: a new token from the same install replaces
 the old one, a registration no session enabled for stale_after days is

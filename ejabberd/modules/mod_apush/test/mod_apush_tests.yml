@@ -1,7 +1,8 @@
 # The ejabberd mod_apush_tests starts: stock mod_push with mod_apush on
 # example.com with no push window, on nograce.example with the grace period
 # and the read push off, and on throttle.example with a window of a second and no sweep of
-# stale registrations. @DIR@ is the test's own directory.
+# stale registrations; example.com with mod_privacy and mod_blocking, for a
+# blocked subscription request. @DIR@ is the test's own directory.
 hosts:
   - example.com
   - nograce.example
@@ -19,6 +20,8 @@ modules:
   mod_apush:
     push_window: 0
   mod_offline: {}
+  mod_privacy: {}
+  mod_blocking: {}
   mod_muc:
     default_room_options:
       persistent: true

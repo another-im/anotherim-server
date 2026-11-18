@@ -33,6 +33,11 @@
 # (apushRead), bob's message is pushed, ann answers him from another
 # device, and the registration gets one push of kind read for bob's chat,
 # its sealed summary the chat and the account only; her second answer none.
+# Before it, a subscription request (the user, 2026-11-18: none pushed): ann
+# offline, carol (not in her roster) asks to see her presence with a nick
+# and a status: one push, its sealed summary of kind subscribe naming carol,
+# her nick and status, nothing in the clear; asked again: none; cancelled
+# and asked again: none; dave, whom ann blocks, asks: none.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -112,7 +117,7 @@ for _ in $(seq 60); do
     sleep 1
 done
 compose exec -T ejabberd ejabberdctl status >/dev/null || { echo "the server did not start"; compose logs --tail 20 ejabberd; exit 1; }
-for u in ann bob; do
+for u in ann bob carol dave; do
     compose exec -T ejabberd ejabberdctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
 done
 # a push window of 5 seconds instead of the configuration's 20, for the throttle's case
@@ -308,6 +313,40 @@ check "sealed as before, a message from bob" \
 kill "$p2" 2>/dev/null || true
 wait "$p2" 2>/dev/null || true
 rm -f "$p2log"
+
+# A subscription request to ann, offline: one push of kind subscribe;
+# the same request again, or cancelled and asked again, none; a blocked
+# sender's none. Before the read push: ann writes there, and her grace
+# period would hold the request.
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client subscribe localhost 5223 "carol@$DOMAIN" secret-carol "ann@$DOMAIN" subscribe Carol "Carol from work" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+check "carol's subscription request: one push ($(($(envelopes | wc -l) - before)))" [ "$(($(envelopes | wc -l) - before))" = 1 ]
+asked=$(opened "$(envelopes | tail -1)")
+echo "      the request's summary: $asked"
+check "kind subscribe, carol's, her nick and status" python3 -c '
+import json, sys
+assert json.loads(sys.argv[1]) == {"v": 2, "kind": "subscribe", "account": "ann@" + sys.argv[3], "chat": sys.argv[2],
+                                   "name": "Carol", "status": "Carol from work"}
+' "$asked" "carol@$DOMAIN" "$DOMAIN"
+check "apushd saw nothing of it in the clear" bash -c '! grep -q "Carol from work" <<<"$0"' "$(compose logs apushd 2>&1)"
+now=$(envelopes | wc -l)
+client subscribe localhost 5223 "carol@$DOMAIN" secret-carol "ann@$DOMAIN" subscribe - - >/dev/null
+sleep 3
+check "asked again: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]
+client subscribe localhost 5223 "carol@$DOMAIN" secret-carol "ann@$DOMAIN" unsubscribe - - >/dev/null
+client subscribe localhost 5223 "carol@$DOMAIN" secret-carol "ann@$DOMAIN" subscribe - - >/dev/null
+sleep 3
+check "cancelled and asked again: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]
+out=$(client block localhost 5223 "ann@$DOMAIN" secret-ann "dave@$DOMAIN" 2>&1 || true)
+check "ann blocks dave" grep -qxF result <<<"$out"
+client subscribe localhost 5223 "dave@$DOMAIN" secret-dave "ann@$DOMAIN" subscribe Dave "let me in" >/dev/null
+sleep 3
+check "a blocked sender's request: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]
 
 # The read push (the user, 2026-11-06: a notice on a frozen or killed phone
 # stays though the chat was read elsewhere): ann's registration asks for

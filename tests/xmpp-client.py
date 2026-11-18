@@ -34,6 +34,14 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and call TO: a XEP-0353 <propose/> for audio, with a store
       hint, then wait a second. Prints `called`.
 
+  xmpp-client.py subscribe HOST PORT JID PASSWORD TO TYPE NICK STATUS
+      log in and send TO a presence of TYPE (subscribe, unsubscribe), with
+      a XEP-0172 <nick/> NICK and a <status/> STATUS (`-`: none), then wait
+      a second. Prints `sent`.
+
+  xmpp-client.py block HOST PORT JID PASSWORD WHO
+      log in and block WHO (XEP-0191). Prints the IQ's outcome.
+
   xmpp-client.py push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
       log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
       PUSHJID/NODE with the FIELD=VALUE publish-options (a single `-`: an
@@ -716,6 +724,24 @@ def call(host, port, jid, password, to):
     time.sleep(1)
     s.close()
     print("called", flush=True)
+
+
+def subscribe(host, port, jid, password, to, type_, nick, status):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s.write("<presence to=%s type=%s>%s%s</presence>"
+            % (quoteattr(to), quoteattr(type_),
+               "" if status == "-" else "<status>%s</status>" % escape(status),
+               "" if nick == "-" else "<nick xmlns='http://jabber.org/protocol/nick'>%s</nick>" % escape(nick)))
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
+def block(host, port, jid, password, who):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    print(outcome(ask(s, "<block xmlns='urn:xmpp:blocking'><item jid=%s/></block>" % quoteattr(who), "block", "set")),
+          flush=True)
+    s.close()
 
 
 def push(host, port, jid, password, contact, name, push_jid, node, *fields):
@@ -1600,6 +1626,10 @@ if __name__ == "__main__":
         people(args[0], int(args[1]), *args[2:])
     elif cmd == "call" and len(args) == 5:
         call(args[0], int(args[1]), *args[2:])
+    elif cmd == "subscribe" and len(args) == 8:
+        subscribe(args[0], int(args[1]), *args[2:])
+    elif cmd == "block" and len(args) == 5:
+        block(args[0], int(args[1]), *args[2:])
     elif cmd == "appserver" and len(args) == 5:
         appserver(args[0], int(args[1]), *args[2:])
     elif cmd == "push" and len(args) >= 8:

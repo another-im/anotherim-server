@@ -69,6 +69,11 @@
 %%%                           mod_push deletes the registration; and a
 %%%                           non-apush registration's push to such a
 %%%                           service is dropped too (the sweep gets it)
+%%%   roster_in_subscription  a new presence subscription request (after
+%%%                           mod_roster's verdict, at 60): each apush
+%%%                           registration whose session is not active is
+%%%                           pushed one summary of kind subscribe (below);
+%%%                           user_send_packet notes the user's answer
 %%%   disco_local_features    the server's disco#info names
 %%%                           urn:tacky:push:sealed-signals:0 (below)
 %%%
@@ -162,6 +167,32 @@
 %%% forgotten; a second answer or a retract after it sends nothing. In
 %%% memory on this node.
 %%%
+%%% The subscription request. A presence subscription request reaches the
+%%% account's available sessions only: with none (the phone's app killed),
+%%% ejabberd_sm routes it nowhere and stores nothing offline (a presence is
+%%% no message), so mod_push never heard of it, and with a pending session
+%%% mod_push pushed the presence, which this module's event/2 skipped. So
+%%% on roster_in_subscription, after mod_roster's verdict -- true only for
+%%% a new pending request: not one already pending (the requester asking
+%%% again, or ejabberd sending it again at a login), not from a contact
+%%% already let see the account's presence (from, both) and not
+%%% pre-approved, which ejabberd answers itself; a sender the account
+%%% blocks never gets this far (ejabberd_sm checks the privacy list
+%%% first) -- each apush registration of the account whose session is not
+%%% active (none online, pending, or not answering: as for the read push)
+%%% is pushed one summary {"v":2,"kind":"subscribe","account":...,
+%%% "chat":<requester's bare JID>,"name":...,"status":...}: name the user's
+%%% roster name for the requester (mod_roster took the request's XEP-0172
+%%% nick for it) or the nick, status the request's <status/> text, at most
+%%% 200 characters, each absent when there is none. Sealed as any; nothing
+%%% in the clear (apushd: an alert, as a message). Not to PushKit's (calls
+%%% only), not when the requester is in apushMuted, not in the grace
+%%% period; never held by the window, and a request is no mention, so a
+%%% mentions-only list does not hold it. Once per requester: a request
+%%% asked, cancelled and asked again is not pushed again for 24 hours,
+%%% unless the user answered (subscribed or unsubscribed) meanwhile. In
+%%% memory on this node.
+%%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
 %%%
@@ -240,7 +271,7 @@
 %%%   apushEncrypted  the sealed summary (below); absent without a key
 %%%   apushKind       "voip" for a call, "wake" for a wake-up, "read" for a
 %%%                   read push, "callend" for a call-end push; absent for
-%%%                   a message
+%%%                   a message and a subscription request
 %%%   apushCollapse   a message's only: the chat's tag, so that the
 %%%                   chat's notification replaces the one before it
 %%%                   (APNs' apns-collapse-id): base64url, no padding, of
@@ -266,7 +297,7 @@
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
-	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2]).
+	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
 -export([sweep/1, disco_features/5]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -328,6 +359,13 @@
 -define(CALLS, apush_calls).    % {account, call id} -> {caller, [{push LJID, node, resource}]}
 -define(CALLS_ENDED, apush_calls_ended). % {account, call id} -> ok: its call-end push went
 -define(CALLEND, apush_callend). % process dictionary: sending this call-end summary
+-define(ASKED, apush_asked).    % {account, requester} -> ok: its subscription request was pushed
+-define(SUBSCRIBE, apush_subscribe). % process dictionary: pushing this subscription request
+%% How long a request pushed keeps another from the same requester from
+%% being pushed, unless the user answers it first.
+-define(ASKED_LIFE, timer:hours(24)).
+%% The most of a request's <status/> the summary carries, in characters.
+-define(STATUS_MAX, 200).
 %% How long a call pushed is remembered for its call-end push.
 -define(CALL_LIFE, timer:seconds(120)).
 %% The session's info (ejabberd_sm) while it is pending or not answering.
@@ -363,6 +401,7 @@ start(Host, Opts) ->
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
 	  {hook, c2s_session_pending, c2s_session_pending_done, 60}, % after it
 	  {hook, push_send_notification, push_send_notification, 50},
+	  {hook, roster_in_subscription, roster_in_subscription, 60}, % after mod_roster's verdict
 	  {hook, disco_local_features, disco_features, 50},
 	  {hook, remove_user, remove_user, 50}]}.
 
@@ -448,6 +487,7 @@ init_tables(Host, Opts) ->
 			   {cache_missed, false}]),
     ets_cache:new(?CALLS, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?CALLS_ENDED, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
+    ets_cache:new(?ASKED, [{max_size, 100000}, {life_time, ?ASKED_LIFE}, {cache_missed, false}]),
     ok.
 
 grace_ms(Host) ->
@@ -489,6 +529,10 @@ user_send_packet({#message{}, #{tacky_scheduled := true}} = Acc) ->
 user_send_packet({#message{} = Msg, #{jid := JID}} = Acc) ->
     call_answered(Msg, JID),
     note_activity(Msg, JID),
+    Acc;
+user_send_packet({#presence{type = T, to = #jid{} = To}, #{jid := JID}} = Acc)
+  when T == subscribed; T == unsubscribed ->
+    request_answered(JID, To),
     Acc;
 user_send_packet(Acc) ->
     Acc.
@@ -1001,6 +1045,98 @@ callend_verdict(_Account, _Reg, Summary) ->
     {push, Summary}.
 
 %%--------------------------------------------------------------------
+%% The subscription request
+%%--------------------------------------------------------------------
+%% A presence subscription request reaches the account's available
+%% sessions only (ejabberd_sm routes it to those with a priority): with
+%% none, nothing is routed, nothing goes offline (a presence is no
+%% message) and mod_push hears of nothing; mod_roster keeps it pending and
+%% sends it again at the next login. So here, after mod_roster's verdict
+%% (true: a new pending request, not one already pending, not from a
+%% contact the account lets see its presence already, not pre-approved,
+%% which ejabberd answers itself; a blocked sender never gets this far,
+%% ejabberd_sm checked the account's privacy list first), each apush
+%% registration of the account whose session is not active (none online,
+%% one pending, one not answering) is pushed one summary of kind
+%% `subscribe`. Once per requester: another request from them (asked,
+%% cancelled and asked again) is not pushed for ?ASKED_LIFE, unless the
+%% user answered meanwhile. In memory on this node, as the counts.
+roster_in_subscription(true, #presence{type = subscribe, from = #jid{} = From,
+				       to = #jid{luser = U, lserver = S} = To} = Pres) ->
+    Account = key(To),
+    Requester = key(From),
+    case Requester /= Account andalso
+	ets_cache:insert_new(?ASKED, {Account, Requester}, ok, [node()]) of
+	true -> subscribe_pushes(U, S, Account, Pres);
+	false -> ok
+    end,
+    true;
+roster_in_subscription(Acc, _Pres) ->
+    Acc.
+
+%% The user answered From's request (subscribed or unsubscribed): the
+%% next request from them is pushed again.
+request_answered(JID, To) ->
+    ets_cache:delete(?ASKED, {key(JID), key(To)}).
+
+%% The push to each apush registration of the account whose session is
+%% not active, through mod_push (a sibling's as a sibling's) and this
+%% hook, marked: an active app shows the request itself.
+subscribe_pushes(U, S, Account, Pres) ->
+    put(?SUBSCRIBE, Pres),
+    try
+	Active = active_ids(U, S),
+	Wants = fun(ID, X) -> is_apush(X) andalso not lists:member(ID, Active) end,
+	Regs = case (gen_mod:db_mod(S, mod_push)):lookup_sessions(U, S) of {ok, Cs} -> Cs; _ -> [] end,
+	[mod_push:notify(U, S, [C], Pres, recv) || {ID, _, _, X} = C <- Regs, Wants(ID, X)],
+	[push_sibling(S, Sib, Pres) || #apush_sibling{id = ID, xdata = X} = Sib <- siblings(U, S), Wants(ID, X)],
+	ok
+    catch Class:Reason ->
+	    ?WARNING_MSG("No subscription request push for ~ts: ~p:~p", [Account, Class, Reason])
+    after
+	erase(?SUBSCRIBE)
+    end.
+
+%% The request's push: not to PushKit's (calls only), not when the
+%% requester is muted on the device, nor in the grace period (the user is
+%% busy on another device, which shows the request). Not held by the
+%% window, nor a mention in a mentions-only room: one push per request.
+subscribe_verdict(undefined, _LServer, _Reg, _Pres) ->
+    {drop, <<"the registration names no account">>};
+subscribe_verdict(Account, LServer, Reg, #presence{from = From} = Pres) ->
+    Requester = key(From),
+    case field(<<"apushCalls">>, Reg) == <<"only">> of
+	true ->
+	    {drop, <<"a subscription request, and the registration takes only calls">>};
+	false ->
+	    case is_muted(Requester, values(<<"apushMuted">>, Reg), erlang:system_time(second)) of
+		true ->
+		    {drop, <<"the requester is muted">>};
+		false ->
+		    case held(Account, field(<<"apushResource">>, Reg), LServer) of
+			true -> {drop, <<"grace period: the user is busy on another device">>};
+			false -> {push, subscribe_summary(Account, LServer, Pres)}
+		    end
+	    end
+    end.
+
+%% The requester's bare JID as the chat, the name the user's roster gives
+%% them (mod_roster took the request's XEP-0172 nick for it, if there was
+%% one) or the nick, and the request's <status/> text, at most ?STATUS_MAX
+%% characters; name and status absent when there is none.
+subscribe_summary(Account, LServer, #presence{from = From, status = Status} = Pres) ->
+    with(status, status_text(xmpp:get_text(Status)),
+	 with(name, contact_name(Account, LServer, From, Pres),
+	      #{v => 2, kind => subscribe, account => Account, chat => key(From)})).
+
+%% The first ?STATUS_MAX characters of a request's <status/> text;
+%% none if it is not UTF-8 (the parser lets none through).
+status_text(Text) ->
+    try unicode:characters_to_binary(string:slice(Text, 0, ?STATUS_MAX))
+    catch _:_ -> undefined
+    end.
+
+%%--------------------------------------------------------------------
 %% A stanza not acknowledged
 %%--------------------------------------------------------------------
 %% A message or call sent to a session with stream management is checked
@@ -1243,8 +1379,9 @@ is_subdomain(Service, Host) ->
 %% window) and not a sibling's.
 push_siblings(#iq{from = #jid{lserver = LServer}, to = To,
 		  sub_els = [#pubsub{publish = #ps_publish{node = Node}, publish_options = Reg}]}, Pkt) ->
-    case {get(?TRAILING), get(?SIBLING), get(?READ), get(?CALLEND), field(<<"apushAccount">>, Reg)} of
-	{undefined, undefined, undefined, undefined, Account} when Account /= undefined ->
+    case {get(?TRAILING), get(?SIBLING), get(?READ), get(?CALLEND), get(?SUBSCRIBE),
+	  field(<<"apushAccount">>, Reg)} of
+	{undefined, undefined, undefined, undefined, undefined, Account} when Account /= undefined ->
 	    Service = jid:tolower(To),
 	    [push_sibling(LServer, Sib, Pkt)
 	     || #apush_sibling{primary = P, service = S} = Sib <- siblings(user(Account), LServer),
@@ -1283,10 +1420,11 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 	      undefined -> Pkt0;
 	      Queued -> Queued
 	  end,
-    Verdict = case {get(?CALLEND), get(?READ)} of
-		  {#{} = End, _} -> callend_verdict(Account, Reg, End);
-		  {_, undefined} -> verdict(Account, LServer, Reg, Pkt);
-		  {_, Chat} -> read_verdict(Account, Reg, Chat)
+    Verdict = case {get(?CALLEND), get(?READ), get(?SUBSCRIBE)} of
+		  {#{} = End, _, _} -> callend_verdict(Account, Reg, End);
+		  {_, undefined, #presence{} = Request} -> subscribe_verdict(Account, LServer, Reg, Request);
+		  {_, undefined, _} -> verdict(Account, LServer, Reg, Pkt);
+		  {_, Chat, _} -> read_verdict(Account, Reg, Chat)
 	      end,
     case Verdict of
 	{push, Summary} ->
@@ -1991,6 +2129,7 @@ notification(Reg, #{kind := Kind} = Summary) ->
 		wake -> [text_field(<<"apushKind">>, <<"wake">>)];
 		read -> [text_field(<<"apushKind">>, <<"read">>)];
 		callend -> [text_field(<<"apushKind">>, <<"callend">>)];
+		subscribe -> [];
 		message -> [text_field(<<"apushCollapse">>,
 				       collapse(maps:get(account, Summary), maps:get(chat, Summary)))]
 	    end,

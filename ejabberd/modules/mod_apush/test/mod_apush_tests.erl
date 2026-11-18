@@ -603,7 +603,10 @@ ejabberd_test_() ->
 			       {"the call-end push: answered or declined elsewhere", fun call_end_answered/0},
 			       {"the call-end push: the caller retracted", fun call_end_retracted/0},
 			       {"the call-end push: one session's second registration", fun call_end_sibling/0},
-			       {"the call-end push: PushKit, its session down", fun call_end_pushkit/0}]]
+			       {"the call-end push: PushKit, its session down", fun call_end_pushkit/0},
+			       {"a subscription request: pushed once, to a device not active", fun subscribe_request/0},
+			       {"a subscription request: who is not pushed", fun subscribe_rules/0},
+			       {"a subscription request: one session's second registration", fun subscribe_sibling/0}]]
      end}.
 
 start_ejabberd() ->
@@ -2240,3 +2243,166 @@ call_end_sibling() ->
     ?assertEqual([<<"cfirst">>, <<"csecond">>], tokens(Ends)),
     [?assertEqual(callend(<<"s1">>, <<"elsewhere">>), summary(E, Priv)) || E <- Ends],
     ejabberd_hooks:run(remove_user, ?HOST, [<<"ann">>, ?HOST]).
+
+%%--------------------------------------------------------------------
+%% The subscription request
+%%--------------------------------------------------------------------
+-define(SUE, <<"sue@example.com">>).
+-define(S_PHONE, <<"sue@example.com/phone">>).
+-define(S_VOIP, <<"sue@example.com/voip">>).
+-define(S_TABLET, <<"sue@example.com/tablet">>).
+-define(S_LAPTOP, <<"sue@example.com/laptop">>).
+
+%% A presence of Type from From's bare JID to sue, with a nick and a
+%% status when given (<<>> for none).
+presence(Type, From) -> presence(Type, From, <<>>, <<>>).
+presence(Type, From, Nick, Status) ->
+    #presence{type = Type, from = j(From), to = j(?SUE),
+	      status = [#text{data = Status} || Status /= <<>>],
+	      sub_els = [#nick{name = Nick} || Nick /= <<>>]}.
+
+%% The presence routed to sue as a server delivers it (ejabberd_sm: the
+%% privacy list, roster_in_subscription, her available sessions): what
+%% reached apushd.
+deliver(Pres) ->
+    Got = with_apushd(?HOST, fun() -> ejabberd_sm:route(Pres), collect() end),
+    [IQ || #iq{to = #jid{lserver = ?PUSH}} = IQ <- Got].
+
+subscribe_fresh() ->
+    fresh(),
+    ets_cache:clear(apush_asked).
+
+close(Full, ID) ->
+    #jid{luser = U, lserver = S, lresource = R} = j(Full),
+    ejabberd_sm:close_session({ID, self()}, U, S, R).
+
+sub_summary(From, Name, Status) ->
+    maps:from_list([{<<"v">>, 2}, {<<"kind">>, <<"subscribe">>}, {<<"account">>, ?SUE},
+		    {<<"chat">>, From}]
+		   ++ [{<<"name">>, Name} || Name /= <<>>] ++ [{<<"status">>, Status} || Status /= <<>>]).
+
+%% The user, 2026-11-18: a subscription request to a user whose app is
+%% killed made no push. Now: one push of kind subscribe to each apush
+%% registration whose session is not active (closed, or pending), the
+%% requester as the chat, their nick and their status; not to PushKit's,
+%% not to a device whose session is active; once per requester (a
+%% request pending, asked again, cancelled and asked again: nothing),
+%% again after the user answered; none from a contact who may see her
+%% presence already, a pre-approved one, or one she blocks.
+subscribe_request() ->
+    subscribe_fresh(),
+    _ = ejabberd_auth:try_register(<<"sue">>, ?HOST, <<"secret">>),
+    {Pub, Priv} = keypair(),
+    {PhoneID, _, PhoneTok, _} = enable(?S_PHONE, [{<<"pushModule">>, [<<"fcm">>]}, key_field(Pub),
+						  {<<"apushCalls">>, [<<"also">>]}]),
+    {VoipID, _, _, _} = enable(?S_VOIP, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}]),
+    {TabletID, _, TabletTok, _} = enable(?S_TABLET, [key_field(Pub)]),
+    %% the phone's and the iPhone's apps killed; the tablet online, active
+    close(?S_PHONE, PhoneID),
+    close(?S_VOIP, VoipID),
+    [IQ] = deliver(presence(subscribe, <<"carol@example.com/x">>, <<"Carol">>, <<"Hi, it's Carol from work">>)),
+    ?assertEqual([PhoneTok], tokens([IQ])),
+    ?assertEqual(sub_summary(<<"carol@example.com">>, <<"Carol">>, <<"Hi, it's Carol from work">>),
+		 summary(IQ, Priv)),
+    %% nothing in the clear but the sealed summary: no kind, no collapse tag
+    ?assertEqual([<<"FORM_TYPE">>, <<"apushEncrypted">>], lists:sort(maps:keys(notified(IQ)))),
+    ?assertEqual([<<"pushModule">>], options(IQ)),
+    %% asked again while pending: nothing (mod_roster lets it through once)
+    ?assertEqual([], deliver(presence(subscribe, <<"carol@example.com/x">>))),
+    %% cancelled and asked again: nothing either, for a day
+    ?assertEqual([], deliver(presence(unsubscribe, <<"carol@example.com/x">>))),
+    ?assertEqual([], deliver(presence(subscribe, <<"carol@example.com/x">>))),
+    %% sue declines (her answer), carol asks once more: pushed again,
+    %% with no nick or status: neither name nor body
+    mod_apush:user_send_packet({#presence{type = unsubscribed, from = j(?S_LAPTOP), to = j(<<"carol@example.com">>)},
+				#{jid => j(?S_LAPTOP)}}),
+    ?assertEqual([], deliver(presence(unsubscribe, <<"carol@example.com/x">>))),
+    [Again] = deliver(presence(subscribe, <<"carol@example.com/x">>)),
+    ?assertEqual(sub_summary(<<"carol@example.com">>, <<>>, <<>>), summary(Again, Priv)),
+    %% the tablet's app frozen (its session pending): it is pushed too
+    pend(?S_TABLET, TabletID),
+    Both = deliver(presence(subscribe, <<"frank@example.com">>, <<>>, binary:copy(<<"é"/utf8>>, 300))),
+    ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(Both)),
+    %% the status cut to 200 characters
+    ?assertEqual(binary:copy(<<"é"/utf8>>, 200), maps:get(<<"status">>, summary(hd(Both), Priv))),
+    %% blocked: never pushed (nor stored)
+    Block = #iq{type = set, id = <<"b1">>, from = j(?S_LAPTOP), to = j(?SUE),
+		sub_els = [#block{items = [#block_item{jid = j(<<"dave@example.com">>)}]}]},
+    #iq{type = result} = mod_blocking:process_iq(Block),
+    ?assertEqual([], deliver(presence(subscribe, <<"dave@example.com/spam">>))),
+    %% a contact who may see her presence (both): ejabberd answers itself
+    mod_roster:set_roster(#roster{usj = {<<"sue">>, ?HOST, {<<"bob">>, ?HOST, <<>>}}, us = {<<"sue">>, ?HOST},
+				  jid = {<<"bob">>, ?HOST, <<>>}, subscription = both}),
+    ?assertEqual([], deliver(presence(subscribe, ?BOB))),
+    %% pre-approved: ejabberd answers itself
+    mod_roster:set_roster(#roster{usj = {<<"sue">>, ?HOST, {<<"erin">>, ?HOST, <<>>}}, us = {<<"sue">>, ?HOST},
+				  jid = {<<"erin">>, ?HOST, <<>>}, subscription = none, approved = true}),
+    ?assertEqual([], deliver(presence(subscribe, <<"erin@example.com">>))),
+    %% a subscribed, an unsubscribed: no request
+    ?assertEqual([], deliver(presence(subscribed, <<"gina@example.com">>))),
+    close(?S_TABLET, TabletID),
+    ejabberd_auth:remove_user(<<"sue">>, ?HOST).
+
+%% The rules on their own: the hook's verdict passed on as it came, the
+%% account's own request, a registration naming no account, PushKit's,
+%% a muted requester, the grace period; a push that fails is no crash.
+subscribe_rules() ->
+    subscribe_fresh(),
+    Req = presence(subscribe, <<"carol@example.com/x">>),
+    ?assertEqual(false, mod_apush:roster_in_subscription(false, Req)),
+    ?assertEqual(true, mod_apush:roster_in_subscription(true, Req#presence{type = subscribed})),
+    ?assertEqual(true, mod_apush:roster_in_subscription(true, Req#presence{from = j(?S_LAPTOP)})),
+    ?assertEqual(error, ets_cache:lookup(apush_asked, {?SUE, ?SUE})),
+    Now = erlang:system_time(second),
+    ?assertEqual({drop, <<"the registration names no account">>},
+		 mod_apush:subscribe_verdict(undefined, ?HOST, form([]), Req)),
+    ?assertMatch({drop, <<"a subscription request, and the registration takes only calls">>},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"only">>]}]), Req)),
+    ?assertEqual({drop, <<"the requester is muted">>},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMuted">>, [<<"carol@example.com">>]}]), Req)),
+    %% muted until a time past: pushed
+    ?assertMatch({push, #{kind := subscribe, chat := <<"carol@example.com">>}},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST,
+					     reg(?S_PHONE, [{<<"apushMuted">>, [<<"carol@example.com ", (integer_to_binary(Now - 5))/binary>>]}]),
+					     Req)),
+    %% a mentions-only list does not hold it: a request is no mention
+    ?assertMatch({push, _},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMentionsOnly">>, [<<?ROOM/binary, " sue">>]}]), Req)),
+    %% sue busy on the laptop just now: held on the phone
+    mod_apush:user_send_packet({msg(?S_LAPTOP, ?BOB, chat, <<"hi">>, []), #{jid => j(?S_LAPTOP)}}),
+    ?assertEqual({drop, <<"grace period: the user is busy on another device">>},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"also">>]}]), Req)),
+    ?assertMatch({push, _},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_LAPTOP, [{<<"apushCalls">>, [<<"also">>]}]), Req)),
+    %% a host that is none of the server's: warned, nothing sent
+    ?assertEqual(ok, mod_apush:subscribe_pushes(<<"x">>, <<"not-a-host.example">>, <<"x@not-a-host.example">>, Req)),
+    ?assertEqual(undefined, get(apush_subscribe)),
+    %% a status that is not UTF-8 (no parser lets one through): none
+    ?assertEqual(undefined, mod_apush:status_text(<<255, 254>>)),
+    ?assertEqual(<<"ab">>, mod_apush:status_text(<<"ab">>)).
+
+%% The iOS app's two registrations of one session, its app frozen: the
+%% request goes to the alert one's sibling as to it -- but not to PushKit's.
+subscribe_sibling() ->
+    subscribe_fresh(),
+    ejabberd_hooks:run(remove_user, ?HOST, [<<"sue">>, ?HOST]),
+    _ = ejabberd_auth:try_register(<<"sue">>, ?HOST, <<"secret">>),
+    {Pub, Priv} = keypair(),
+    Full = <<"sue@example.com/iphone">>,
+    ID = session(Full),
+    ?assertEqual(result, enable_in(Full, <<"sfirst">>, [{<<"pushModule">>, [<<"alert">>]}, key_field(Pub)])),
+    ?assertEqual(result, enable_in(Full, <<"ssecond">>, [{<<"pushModule">>, [<<"alert2">>]}, key_field(Pub)])),
+    ?assertEqual(result, enable_in(Full, <<"svoip">>, [{<<"pushModule">>, [<<"voip">>]}, key_field(Pub),
+						      {<<"apushCalls">>, [<<"only">>]}])),
+    %% the session active: nothing
+    ?assertEqual([], deliver(presence(subscribe, <<"hank@example.com">>))),
+    pend(Full, ID),
+    Pushes = deliver(presence(subscribe, <<"ivy@example.com">>, <<"Ivy">>, <<>>)),
+    ?assertEqual([<<"sfirst">>, <<"ssecond">>], tokens(Pushes)),
+    [?assertEqual(sub_summary(<<"ivy@example.com">>, <<"Ivy">>, <<>>), summary(P, Priv)) || P <- Pushes],
+    %% mod_push's own push of the presence to the pending session (its
+    %% user_receive_packet) is no second push: the presence is no message
+    ?assertEqual([], received(Full, presence(subscribe, <<"ivy@example.com">>),
+			      #{push_enabled => true, push_session_id => ID, mgmt_state => pending})),
+    close(Full, ID),
+    ejabberd_auth:remove_user(<<"sue">>, ?HOST).

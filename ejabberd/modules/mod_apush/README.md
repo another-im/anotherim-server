@@ -88,7 +88,9 @@ session before left. `mod_client_access` does not list it.
 - the user reading or writing a chat on another device: a read push, to
   the registrations that asked for it (below);
 - a call it was rung for answered or declined on another device, or
-  given up by the caller: a call-end push (below).
+  given up by the caller: a call-end push (below);
+- a new presence subscription request (someone asks to see the user's
+  presence): a subscription request push (below).
 
 Nothing else: receipts, markers, chat states, key transports, errors,
 anything the account sent itself (a sent carbon, a note to self). Nor what
@@ -289,6 +291,47 @@ holding no call any more can only do by reporting one and ending it at
 once, and an app whose session is up hears the end itself. The call is
 then forgotten: a second answer, or a retract after it, sends nothing.
 
+## The subscription request
+
+A presence subscription request reaches the account's available sessions
+only: with none (the phone's app killed) ejabberd routes it nowhere and
+stores nothing offline -- a presence is no message, so `mod_push` hears
+of nothing -- and with a session held for resumption `mod_push` pushed
+the presence, which was no message here either. The request stays
+pending and comes again at the next login; until then nobody knew. So on
+`roster_in_subscription`, after `mod_roster`'s verdict (priority 60),
+a request `mod_roster` lets through -- a new pending one: not one already
+pending (the requester asking again, or a login re-sending it), not from
+a contact already allowed to see the presence (`from`, `both`), not
+pre-approved, all of which ejabberd answers or drops itself; a sender the
+account blocks never gets this far, ejabberd checks the privacy list
+first -- is pushed to each of the account's apush registrations whose
+session is not active (none online, held for resumption, or not
+answering, as for the read push; an active app shows the request
+itself):
+
+```json
+{"v": 2, "kind": "subscribe", "account": "ann@example.org",
+ "chat": "carol@example.net", "name": "Carol", "status": "Hi, it's Carol from work"}
+```
+
+- `chat`: the requester's bare JID.
+- `name`: the user's roster name for the requester (`mod_roster` takes
+  the request's XEP-0172 `<nick/>` for it), else that nick; absent when
+  there is none.
+- `status`: the request's `<status/>` text, at most 200 characters; absent
+  when there is none.
+
+Sealed as any, nothing in the clear (no `apushKind`, no collapse tag):
+apushd sends it as it sends a message, an alert. Not to a registration
+that takes calls only (PushKit), not when the requester is in the
+device's `apushMuted`, and not within the grace period (the user is busy
+on another device, which shows the request). A request is not held by
+the window, and it is no mention: a mentions-only list does not hold it.
+One push per requester: a request asked, cancelled and asked again is not
+pushed again for 24 hours, unless the user answered it (`subscribed` or
+`unsubscribed`) meanwhile. In memory on this node.
+
 ## Registrations that pile up
 
 Nothing in XEP-0357 removes a registration a client has forgotten: a
@@ -343,13 +386,15 @@ A JSON summary sealed to the device's key:
   `media` (`audio`, `video`).
 - a call over: `"kind": "callend"`, the caller's `chat`, the call's `id`
   and `reason` (`elsewhere`, `retracted`; above).
+- a subscription request: `"kind": "subscribe"`, the requester's `chat`,
+  `name` and `status` (above).
 - a wake-up: `"kind": "wake"`.
 
 Sealed as `1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 tag (16) || ciphertext`; the key is HKDF-SHA256 of the shared secret with
 a zero salt and `apush-v2` as info, and `apush-v2` is the associated data
 too: libtacky's `tackycrypto::box_open apush-v2` opens it. In the clear apushd gets only `apushKind`: `voip` for a call, `wake`
-for a wake-up, `read` for a read push, `callend` for a call-end push, and on a message `apushCollapse`, the chat's tag, which
+for a wake-up, `read` for a read push, `callend` for a call-end push (nothing for a subscription request), and on a message `apushCollapse`, the chat's tag, which
 apushd gives APNs as `apns-collapse-id` so that the chat's notification
 replaces the one before: base64url without padding of the first 16 bytes
 of HMAC-SHA256(the node's secret, account || 0 || chat), the chat as in
@@ -360,7 +405,7 @@ replaced.
 ## Not kept across a cluster
 
 The grace period, the counts, the push windows, the calls remembered for
-the call-end push and the rooms' salts are per node, in memory: a push from another node does not see the user's activity there,
+the call-end push, the subscription requests pushed and the rooms' salts are per node, in memory: a push from another node does not see the user's activity there,
 and a restart starts the counts over and loses an open window's trailing
 push.
 
