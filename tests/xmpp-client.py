@@ -101,6 +101,13 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       `streamhost:`, ask the bytestreams proxy SERVICE for its streamhost
       instead and print `streamhost: ...` as proxy65 does.
 
+  xmpp-client.py gateway HOST PORT NAME SECRET USER COUNT
+      a transport (XEP-0100) as the XEP-0114 component NAME linked by USER:
+      answers USER's subscribe (subscribed), asks for USER's presence
+      itself, then on behalf of COUNT contacts, 1@NAME..COUNT@NAME, each
+      with a nick, as a gateway does at a link; waits two seconds, closes
+      and prints `asked COUNT`.
+
   xmpp-client.py privcomp HOST PORT NAME SECRET DOMAIN
       connect as the XEP-0114 component NAME, granted nothing by
       mod_privilege, and send what a gateway sends: two results without a
@@ -930,6 +937,42 @@ def component(host, port, name, secret, service=None, search=None):
     sock.close()
 
 
+def gateway(host, port, name, secret, user, count):
+    sock = socket.create_connection((host, port), timeout=30)
+    parser = ET.XMLPullParser(events=("start", "end"))
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    depth, sid, elements = 0, None, []
+    while not elements:
+        data = sock.recv(65536)
+        if not data:
+            raise EOFError("stream closed by the server")
+        parser.feed(data)
+        for event, el in parser.read_events():
+            if event == "start":
+                depth += 1
+                if depth == 1:
+                    sid = el.get("id")
+                    sock.sendall(("<handshake>%s</handshake>"
+                                  % hashlib.sha1((sid + secret).encode()).hexdigest()).encode())
+            else:
+                depth -= 1
+                if depth == 1:
+                    elements.append(el)
+    if not elements[0].tag.endswith("handshake"):
+        raise RuntimeError("handshake refused")
+    sock.sendall(("<presence type='subscribed' from=%s to=%s/>" % (quoteattr(name), quoteattr(user))).encode())
+    sock.sendall(("<presence type='subscribe' from=%s to=%s/>" % (quoteattr(name), quoteattr(user))).encode())
+    for i in range(1, int(count) + 1):
+        sock.sendall(("<presence type='subscribe' from=%s to=%s>"
+                      "<nick xmlns='http://jabber.org/protocol/nick'>Contact %d</nick></presence>"
+                      % (quoteattr("%d@%s" % (i, name)), quoteattr(user), i)).encode())
+    time.sleep(2)
+    sock.sendall(b"</stream:stream>")
+    sock.close()
+    print("asked %s" % count, flush=True)
+
+
 def privcomp(host, port, name, secret, domain):
     sock = socket.create_connection((host, port), timeout=30)
     parser = ET.XMLPullParser(events=("start", "end"))
@@ -1691,6 +1734,8 @@ if __name__ == "__main__":
         groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) in (4, 6):
         component(args[0], int(args[1]), *args[2:])
+    elif cmd == "gateway" and len(args) == 6:
+        gateway(args[0], int(args[1]), *args[2:])
     elif cmd == "privcomp" and len(args) == 5:
         privcomp(args[0], int(args[1]), *args[2:])
     elif cmd == "proxy65" and len(args) == 7:

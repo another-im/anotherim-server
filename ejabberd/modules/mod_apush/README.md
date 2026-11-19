@@ -305,7 +305,13 @@ pending (the requester asking again, or a login re-sending it), not from
 a contact already allowed to see the presence (`from`, `both`), not
 pre-approved, all of which ejabberd answers or drops itself, and not one
 answering the user's own request (the item at `to` or `both`, or an ask
-out: the user asked first, and the client accepts it with no question); a sender the
+out: the user asked first, and the client accepts it with no question),
+and not one a transport (XEP-0100) the user is subscribed to sends on a
+contact's behalf -- the requester's domain in the roster at `to` or
+`both`, and a component of this server, not one of its hosts (a gateway
+such as tackygram asks for each of its contacts; the client approves
+those with no question; a federated server the user is subscribed to is
+no transport); a sender the
 account blocks never gets this far, ejabberd checks the privacy list
 first -- is pushed to each of the account's apush registrations whose
 session is not active (none online, held for resumption, or not
@@ -331,8 +337,10 @@ device's `apushMuted`, and not within the grace period (the user is busy
 on another device, which shows the request). A request is not held by
 the window, and it is no mention: a mentions-only list does not hold it.
 One push per requester: a request asked, cancelled and asked again is not
-pushed again for 24 hours, unless the user answered it (`subscribed` or
-`unsubscribed`) meanwhile. In memory on this node.
+pushed again for 24 hours after a push of it went (when none went -- every
+session active, or every device's verdict a drop -- the next one is
+pushed), unless the user answered it (`subscribed` or `unsubscribed`, or
+removed the roster item) meanwhile. In memory on this node.
 
 ## Registrations that pile up
 

@@ -178,7 +178,10 @@
 %%% already let see the account's presence (from, both) and not
 %%% pre-approved, which ejabberd answers itself, nor one answering the
 %%% user's own request (the item at to or both, or an ask out: the client
-%%% accepts it with no question); a sender the account
+%%% accepts it with no question), nor one a transport the user is
+%%% subscribed to sends on a contact's behalf (the requester's domain in
+%%% the roster at to or both, and a component of this server, not one of
+%%% its hosts: the client approves it with no question); a sender the account
 %%% blocks never gets this far (ejabberd_sm checks the privacy list
 %%% first) -- each apush registration of the account whose session is not
 %%% active (none online, pending, or not answering: as for the read push)
@@ -191,9 +194,10 @@
 %%% only), not when the requester is in apushMuted, not in the grace
 %%% period; never held by the window, and a request is no mention, so a
 %%% mentions-only list does not hold it. Once per requester: a request
-%%% asked, cancelled and asked again is not pushed again for 24 hours,
-%%% unless the user answered (subscribed or unsubscribed) meanwhile. In
-%%% memory on this node.
+%%% asked, cancelled and asked again is not pushed again for 24 hours
+%%% after a push of it went (none went: the next one is pushed), unless
+%%% the user answered (subscribed or unsubscribed, or removed the item)
+%%% meanwhile. In memory on this node.
 %%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
@@ -362,7 +366,8 @@
 -define(CALLS_ENDED, apush_calls_ended). % {account, call id} -> ok: its call-end push went
 -define(CALLEND, apush_callend). % process dictionary: sending this call-end summary
 -define(ASKED, apush_asked).    % {account, requester} -> ok: its subscription request was pushed
--define(SUBSCRIBE, apush_subscribe). % process dictionary: pushing this subscription request
+-define(SUBSCRIBE, apush_subscribe). % process dictionary: pushing this subscription request, and the roster
+-define(SUBSCRIBE_SENT, apush_subscribe_sent). % process dictionary: how many of its pushes went
 %% How long a request pushed keeps another from the same requester from
 %% being pushed, unless the user answers it first.
 -define(ASKED_LIFE, timer:hours(24)).
@@ -523,6 +528,7 @@ user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
 		false -> Acc
 	    end;
 	false ->
+	    roster_removed(IQ, JID),
 	    note_activity(IQ, JID),
 	    Acc
     end;
@@ -538,6 +544,19 @@ user_send_packet({#presence{type = T, to = #jid{} = To}, #{jid := JID}} = Acc)
     Acc;
 user_send_packet(Acc) ->
     Acc.
+
+%% A roster item removed (RFC 6121 2.5.2: unsubscribe and unsubscribed
+%% both ways) answers its subscription request too.
+roster_removed(IQ, JID) ->
+    try xmpp:try_subtag(IQ, #roster_query{}) of
+	#roster_query{items = Items} ->
+	    [request_answered(JID, J) || #roster_item{jid = J, subscription = remove} <- Items],
+	    ok;
+	false ->
+	    ok
+    catch _:_ ->
+	    ok
+    end.
 
 push_request(IQ) ->
     try xmpp:try_subtag(IQ, #push_enable{}) of
@@ -892,6 +911,8 @@ read_due(Key, Window) ->
 note_pushed(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
 	    #{kind := message, account := Account, chat := Chat}) ->
     ets_cache:update(?NOTICED, {Account, Chat, jid:tolower(To), Node}, {ok, ok}, fun() -> ok end);
+note_pushed(_IQ, #{kind := subscribe}) ->
+    put(?SUBSCRIBE_SENT, get(?SUBSCRIBE_SENT) + 1);
 note_pushed(_IQ, _Summary) ->
     ok.
 
@@ -1067,56 +1088,89 @@ roster_in_subscription(true, #presence{type = subscribe, from = #jid{} = From,
 				       to = #jid{luser = U, lserver = S} = To} = Pres) ->
     Account = key(To),
     Requester = key(From),
-    case Requester /= Account andalso not asked_first(U, S, From) andalso
-	ets_cache:insert_new(?ASKED, {Account, Requester}, ok, [node()]) of
-	true -> subscribe_pushes(U, S, Account, Pres);
-	false -> ok
+    case Requester /= Account andalso ets_cache:lookup(?ASKED, {Account, Requester}) == error of
+	true ->
+	    Roster = mod_roster:get_roster(U, S),
+	    case asked_first(Roster, From) orelse transport_user(Roster, From) of
+		true -> ok;
+		false -> asked(Account, Requester, subscribe_pushes(U, S, Account, Pres, Roster))
+	    end;
+	false ->
+	    ok
     end,
     true;
 roster_in_subscription(Acc, _Pres) ->
     Acc.
+
+%% A request is "pushed" once a push went: none sent (every session
+%% active, or each registration's verdict a drop) leaves the next request
+%% from them to be pushed.
+asked(_Account, _Requester, 0) ->
+    ok;
+asked(Account, Requester, _Sent) ->
+    ets_cache:insert(?ASKED, {Account, Requester}, ok, [node()]).
 
 %% Whether the user asked From first: the roster item, as mod_roster just
 %% left it, has subscription to (or both) or an ask out (pending out, or
 %% both ways). The request answers the user's own, and the client accepts
 %% it with no question (libtacky's ExpectsAsk), so there is nothing to
 %% push.
-asked_first(U, S, From) ->
+asked_first(Roster, From) ->
     Bare = jid:tolower(jid:remove_resource(From)),
     lists:any(fun(#roster{jid = J, subscription = Sub, ask = Ask}) ->
 		      J == Bare andalso (lists:member(Sub, [to, both]) orelse lists:member(Ask, [out, both]))
-	      end, mod_roster:get_roster(U, S)).
+	      end, Roster).
 
-%% The user answered From's request (subscribed or unsubscribed): the
-%% next request from them is pushed again.
+%% Whether From is a user of a transport the user is subscribed to
+%% (XEP-0100): a gateway asks for the user's presence on each of its
+%% contacts' behalf, and the client approves those with no question
+%% (libtacky's TransportAsks), so there is nothing to push. The
+%% transport: From's domain in the roster at to or both, and a component
+%% of this server, not one of its hosts -- the server's stand-in for
+%% libtacky's disco identity check, so a federated server the user
+%% happens to be subscribed to makes nobody there a transport's user.
+transport_user(_Roster, #jid{luser = <<>>}) ->
+    false;
+transport_user(Roster, #jid{lserver = Domain}) ->
+    lists:any(fun(#roster{jid = J, subscription = Sub}) ->
+		      J == {<<>>, Domain, <<>>} andalso lists:member(Sub, [to, both])
+	      end, Roster)
+	andalso ejabberd_router:is_my_route(Domain)
+	andalso not lists:member(Domain, ejabberd_option:hosts()).
+
+%% The user answered From's request (subscribed or unsubscribed, or
+%% removed the item): the next request from them is pushed again.
 request_answered(JID, To) ->
     ets_cache:delete(?ASKED, {key(JID), key(To)}).
 
 %% The push to each apush registration of the account whose session is
 %% not active, through mod_push (a sibling's as a sibling's) and this
-%% hook, marked: an active app shows the request itself.
-subscribe_pushes(U, S, Account, Pres) ->
-    put(?SUBSCRIBE, Pres),
+%% hook, marked: an active app shows the request itself. How many went.
+subscribe_pushes(U, S, Account, Pres, Roster) ->
+    put(?SUBSCRIBE, {Pres, Roster}),
+    put(?SUBSCRIBE_SENT, 0),
     try
 	Active = active_ids(U, S),
 	Wants = fun(ID, X) -> is_apush(X) andalso not lists:member(ID, Active) end,
 	Regs = case (gen_mod:db_mod(S, mod_push)):lookup_sessions(U, S) of {ok, Cs} -> Cs; _ -> [] end,
 	[mod_push:notify(U, S, [C], Pres, recv) || {ID, _, _, X} = C <- Regs, Wants(ID, X)],
 	[push_sibling(S, Sib, Pres) || #apush_sibling{id = ID, xdata = X} = Sib <- siblings(U, S), Wants(ID, X)],
-	ok
+	get(?SUBSCRIBE_SENT)
     catch Class:Reason ->
-	    ?WARNING_MSG("No subscription request push for ~ts: ~p:~p", [Account, Class, Reason])
+	    ?WARNING_MSG("No subscription request push for ~ts: ~p:~p", [Account, Class, Reason]),
+	    get(?SUBSCRIBE_SENT)
     after
-	erase(?SUBSCRIBE)
+	erase(?SUBSCRIBE),
+	erase(?SUBSCRIBE_SENT)
     end.
 
 %% The request's push: not to PushKit's (calls only), not when the
 %% requester is muted on the device, nor in the grace period (the user is
 %% busy on another device, which shows the request). Not held by the
 %% window, nor a mention in a mentions-only room: one push per request.
-subscribe_verdict(undefined, _LServer, _Reg, _Pres) ->
+subscribe_verdict(undefined, _LServer, _Reg, _Pres, _Roster) ->
     {drop, <<"the registration names no account">>};
-subscribe_verdict(Account, LServer, Reg, #presence{from = From} = Pres) ->
+subscribe_verdict(Account, LServer, Reg, #presence{from = From} = Pres, Roster) ->
     Requester = key(From),
     case field(<<"apushCalls">>, Reg) == <<"only">> of
 	true ->
@@ -1128,7 +1182,7 @@ subscribe_verdict(Account, LServer, Reg, #presence{from = From} = Pres) ->
 		false ->
 		    case held(Account, field(<<"apushResource">>, Reg), LServer) of
 			true -> {drop, <<"grace period: the user is busy on another device">>};
-			false -> {push, subscribe_summary(Account, LServer, Pres)}
+			false -> {push, subscribe_summary(Account, Pres, Roster)}
 		    end
 	    end
     end.
@@ -1136,17 +1190,22 @@ subscribe_verdict(Account, LServer, Reg, #presence{from = From} = Pres) ->
 %% The requester's bare JID as the chat, the name the user's roster gives
 %% them (mod_roster took the request's XEP-0172 nick for it, if there was
 %% one) or the nick, and the request's <status/> text, at most ?STATUS_MAX
-%% characters; name and status absent when there is none.
-subscribe_summary(Account, LServer, #presence{from = From, status = Status} = Pres) ->
+%% characters; name and status absent when there is none. The roster
+%% is the one roster_in_subscription read.
+subscribe_summary(Account, #presence{from = From, status = Status} = Pres, Roster) ->
     with(status, status_text(xmpp:get_text(Status)),
-	 with(name, contact_name(Account, LServer, From, Pres),
+	 with(name, roster_name(Roster, From, Pres),
 	      #{v => 2, kind => subscribe, account => Account, chat => key(From)})).
 
 %% The first ?STATUS_MAX characters of a request's <status/> text;
-%% none if it is not UTF-8 (the parser lets none through).
+%% none if it is not UTF-8 (the parser lets none through): string:slice
+%% refuses bytes that are not ({badarg, _}), characters_to_binary a code
+%% point that is none ({error, ...}).
 status_text(Text) ->
-    try unicode:characters_to_binary(string:slice(Text, 0, ?STATUS_MAX))
-    catch _:_ -> undefined
+    try unicode:characters_to_binary(string:slice(Text, 0, ?STATUS_MAX)) of
+	B when is_binary(B) -> B;
+	_ -> undefined
+    catch error:_ -> undefined
     end.
 
 %%--------------------------------------------------------------------
@@ -1435,7 +1494,7 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 	  end,
     Verdict = case {get(?CALLEND), get(?READ), get(?SUBSCRIBE)} of
 		  {#{} = End, _, _} -> callend_verdict(Account, Reg, End);
-		  {_, undefined, #presence{} = Request} -> subscribe_verdict(Account, LServer, Reg, Request);
+		  {_, undefined, {#presence{} = Request, Roster}} -> subscribe_verdict(Account, LServer, Reg, Request, Roster);
 		  {_, undefined, _} -> verdict(Account, LServer, Reg, Pkt);
 		  {_, Chat, _} -> read_verdict(Account, Reg, Chat)
 	      end,
@@ -2077,8 +2136,11 @@ chat(#message{from = From} = Msg) ->
 %% The user's own name for the contact (their roster), else the name the
 %% sender gave (XEP-0172) in the message.
 contact_name(Account, LServer, From, Msg) ->
+    roster_name(mod_roster:get_roster(user(Account), LServer), From, Msg).
+
+roster_name(Roster, From, Msg) ->
     Bare = jid:tolower(jid:remove_resource(From)),
-    case lists:keyfind(Bare, #roster.jid, mod_roster:get_roster(user(Account), LServer)) of
+    case lists:keyfind(Bare, #roster.jid, Roster) of
 	#roster{name = Name} when Name /= <<>> ->
 	    Name;
 	_ ->

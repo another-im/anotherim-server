@@ -606,7 +606,9 @@ ejabberd_test_() ->
 			       {"the call-end push: PushKit, its session down", fun call_end_pushkit/0},
 			       {"a subscription request: pushed once, to a device not active", fun subscribe_request/0},
 			       {"a subscription request: who is not pushed", fun subscribe_rules/0},
-			       {"a subscription request: one session's second registration", fun subscribe_sibling/0}]]
+			       {"a subscription request: one session's second registration", fun subscribe_sibling/0},
+			       {"a subscription request: a transport's user is not pushed", fun subscribe_transport/0},
+			       {"a subscription request: marked pushed only once a push went", fun subscribe_asked/0}]]
      end}.
 
 start_ejabberd() ->
@@ -2367,31 +2369,39 @@ subscribe_rules() ->
     ?assertEqual(error, ets_cache:lookup(apush_asked, {?SUE, ?SUE})),
     Now = erlang:system_time(second),
     ?assertEqual({drop, <<"the registration names no account">>},
-		 mod_apush:subscribe_verdict(undefined, ?HOST, form([]), Req)),
+		 mod_apush:subscribe_verdict(undefined, ?HOST, form([]), Req, [])),
     ?assertMatch({drop, <<"a subscription request, and the registration takes only calls">>},
-		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"only">>]}]), Req)),
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"only">>]}]), Req, [])),
     ?assertEqual({drop, <<"the requester is muted">>},
-		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMuted">>, [<<"carol@example.com">>]}]), Req)),
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMuted">>, [<<"carol@example.com">>]}]), Req, [])),
     %% muted until a time past: pushed
     ?assertMatch({push, #{kind := subscribe, chat := <<"carol@example.com">>}},
 		 mod_apush:subscribe_verdict(?SUE, ?HOST,
 					     reg(?S_PHONE, [{<<"apushMuted">>, [<<"carol@example.com ", (integer_to_binary(Now - 5))/binary>>]}]),
-					     Req)),
+					     Req, [])),
     %% a mentions-only list does not hold it: a request is no mention
     ?assertMatch({push, _},
-		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMentionsOnly">>, [<<?ROOM/binary, " sue">>]}]), Req)),
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMentionsOnly">>, [<<?ROOM/binary, " sue">>]}]), Req, [])),
     %% sue busy on the laptop just now: held on the phone
     mod_apush:user_send_packet({msg(?S_LAPTOP, ?BOB, chat, <<"hi">>, []), #{jid => j(?S_LAPTOP)}}),
     ?assertEqual({drop, <<"grace period: the user is busy on another device">>},
-		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"also">>]}]), Req)),
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),
     ?assertMatch({push, _},
-		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_LAPTOP, [{<<"apushCalls">>, [<<"also">>]}]), Req)),
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_LAPTOP, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),
     %% a host that is none of the server's: warned, nothing sent
-    ?assertEqual(ok, mod_apush:subscribe_pushes(<<"x">>, <<"not-a-host.example">>, <<"x@not-a-host.example">>, Req)),
+    ?assertEqual(0, mod_apush:subscribe_pushes(<<"x">>, <<"not-a-host.example">>, <<"x@not-a-host.example">>, Req, [])),
     ?assertEqual(undefined, get(apush_subscribe)),
+    ?assertEqual(undefined, get(apush_subscribe_sent)),
+    %% the name the user's roster gives the requester, the one read once
+    Named = #roster{usj = {<<"sue">>, ?HOST, {<<"carol">>, ?HOST, <<>>}}, us = {<<"sue">>, ?HOST},
+		    jid = {<<"carol">>, ?HOST, <<>>}, name = <<"Carol W.">>},
+    ?assertMatch({push, #{name := <<"Carol W.">>}},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_LAPTOP, []), Req, [Named])),
     %% a status that is not UTF-8 (no parser lets one through): none
     ?assertEqual(undefined, mod_apush:status_text(<<255, 254>>)),
-    ?assertEqual(<<"ab">>, mod_apush:status_text(<<"ab">>)).
+    ?assertEqual(<<"ab">>, mod_apush:status_text(<<"ab">>)),
+    %% a code point that is none: no tuple in the summary (it would not encode)
+    ?assertEqual(undefined, mod_apush:status_text([$a, 16#D800])).
 
 %% The iOS app's two registrations of one session, its app frozen: the
 %% request goes to the alert one's sibling as to it -- but not to PushKit's.
@@ -2417,4 +2427,97 @@ subscribe_sibling() ->
     ?assertEqual([], received(Full, presence(subscribe, <<"ivy@example.com">>),
 			      #{push_enabled => true, push_session_id => ID, mgmt_state => pending})),
     close(Full, ID),
+    ejabberd_auth:remove_user(<<"sue">>, ?HOST).
+
+%% Lane FS of r14 (FR-SV M1): a gateway (tackygram) asks for the
+%% user's presence on each Telegram contact's behalf, and libtacky
+%% approves those with no question (TransportAsks). Before: each one
+%% pushed, hundreds at a link with the app killed. Now none, when the
+%% requester's domain is in her roster at to or both and is a component
+%% of this server; a federated server she is subscribed to, or one of the
+%% server's hosts, is no transport: pushed as before.
+subscribe_transport() ->
+    subscribe_fresh(),
+    _ = ejabberd_auth:try_register(<<"sue">>, ?HOST, <<"secret">>),
+    {Pub, _Priv} = keypair(),
+    {PhoneID, _, _, _} = enable(?S_PHONE, [{<<"pushModule">>, [<<"fcm">>]}, key_field(Pub)]),
+    close(?S_PHONE, PhoneID),
+    Gw = <<"telegram.example.com">>,
+    ok = ejabberd_router:register_route(Gw, ?HOST),
+    Item = fun(J, Sub) ->
+		   {LU, LS, _} = jid:tolower(j(J)),
+		   mod_roster:set_roster(#roster{usj = {<<"sue">>, ?HOST, {LU, LS, <<>>}}, us = {<<"sue">>, ?HOST},
+						 jid = {LU, LS, <<>>}, subscription = Sub})
+	   end,
+    try
+	%% the gateway at both: its users' requests are no question
+	Item(Gw, both),
+	?assertEqual([], deliver(presence(subscribe, <<"1002@telegram.example.com">>, <<"Ann">>, <<>>))),
+	?assertEqual([], deliver(presence(subscribe, <<"1003@telegram.example.com/x">>))),
+	?assertEqual(error, ets_cache:lookup(apush_asked, {?SUE, <<"1002@telegram.example.com">>})),
+	%% at to as well
+	Item(Gw, to),
+	?assertEqual([], deliver(presence(subscribe, <<"1004@telegram.example.com">>))),
+	%% the gateway not subscribed to (from): a question, pushed
+	Item(Gw, from),
+	?assertEqual(1, length(deliver(presence(subscribe, <<"1005@telegram.example.com">>)))),
+	%% a federated server she is subscribed to: no transport
+	Item(<<"other.example.net">>, both),
+	?assertEqual(1, length(deliver(presence(subscribe, <<"nell@other.example.net">>)))),
+	%% one of the server's hosts: no transport either
+	Item(?HOST, both),
+	?assertEqual(1, length(deliver(presence(subscribe, <<"olga@example.com">>)))),
+	%% a domain itself asking is no transport's user
+	?assertEqual(1, length(deliver(presence(subscribe, <<"third.example.net">>))))
+    after
+	ejabberd_router:unregister_route(Gw),
+	ejabberd_auth:remove_user(<<"sue">>, ?HOST)
+    end.
+
+%% Lane FS of r14 (FR-SV M2): a request marked pushed although no push
+%% went (every session active) held the next one from the same
+%% requester off for a day, and a roster remove (an answer too) did not
+%% clear the mark. Now: marked only once a push went, cleared by a
+%% remove as by subscribed/unsubscribed.
+subscribe_asked() ->
+    subscribe_fresh(),
+    _ = ejabberd_auth:try_register(<<"sue">>, ?HOST, <<"secret">>),
+    {Pub, _Priv} = keypair(),
+    {PhoneID, _, PhoneTok, _} = enable(?S_PHONE, [{<<"pushModule">>, [<<"fcm">>]}, key_field(Pub)]),
+    Carol = <<"carol@example.com">>,
+    %% the phone online, active: nothing pushed, nothing marked
+    ?assertEqual([], deliver(presence(subscribe, Carol))),
+    ?assertEqual(error, ets_cache:lookup(apush_asked, {?SUE, Carol})),
+    %% the app killed; carol cancels and asks again: pushed, marked
+    close(?S_PHONE, PhoneID),
+    ?assertEqual([], deliver(presence(unsubscribe, Carol))),
+    [IQ] = deliver(presence(subscribe, Carol)),
+    ?assertEqual([PhoneTok], tokens([IQ])),
+    ?assertMatch({ok, ok}, ets_cache:lookup(apush_asked, {?SUE, Carol})),
+    %% she removes the item: the request answered
+    Set = fun(El) -> {#iq{type = set, id = <<"r1">>, from = j(?S_LAPTOP), to = j(?SUE), sub_els = [El]},
+		      #{jid => j(?S_LAPTOP)}}
+	  end,
+    mod_apush:user_send_packet(Set(#roster_query{items = [#roster_item{jid = j(Carol), subscription = remove}]})),
+    ?assertEqual(error, ets_cache:lookup(apush_asked, {?SUE, Carol})),
+    ?assertEqual([], deliver(presence(unsubscribe, Carol))),
+    ?assertEqual(1, length(deliver(presence(subscribe, Carol)))),
+    %% a roster set that removes nothing, another set, a query that does
+    %% not decode: the mark kept, no crash
+    mod_apush:user_send_packet(Set(#roster_query{items = [#roster_item{jid = j(Carol), subscription = none}]})),
+    mod_apush:user_send_packet(Set(#block{items = [#block_item{jid = j(<<"x@example.net">>)}]})),
+    Bad = #xmlel{name = <<"query">>, attrs = [{<<"xmlns">>, <<"jabber:iq:roster">>}],
+		 children = [#xmlel{name = <<"item">>, attrs = [{<<"jid">>, <<"@@">>}, {<<"subscription">>, <<"remove">>}]}]},
+    mod_apush:user_send_packet(Set(Bad)),
+    ?assertMatch({ok, ok}, ets_cache:lookup(apush_asked, {?SUE, Carol})),
+    %% the one device's verdict a drop (dan muted there): nothing went,
+    %% nothing marked
+    Dan = <<"dan@example.com">>,
+    ejabberd_hooks:run(remove_user, ?HOST, [<<"sue">>, ?HOST]),
+    _ = ejabberd_auth:try_register(<<"sue">>, ?HOST, <<"secret">>),
+    {TabletID, _, _, _} = enable(?S_TABLET, [{<<"pushModule">>, [<<"fcm">>]}, key_field(Pub),
+					     {<<"apushMuted">>, [Dan]}]),
+    close(?S_TABLET, TabletID),
+    ?assertEqual([], deliver(presence(subscribe, Dan))),
+    ?assertEqual(error, ets_cache:lookup(apush_asked, {?SUE, Dan})),
     ejabberd_auth:remove_user(<<"sue">>, ?HOST).

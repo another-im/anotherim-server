@@ -37,7 +37,9 @@
 # offline, carol (not in her roster) asks to see her presence with a nick
 # and a status: one push, its sealed summary of kind subscribe naming carol,
 # her nick and status, nothing in the clear; asked again: none; cancelled
-# and asked again: none; dave, whom ann blocks, asks: none.
+# and asked again: none; dave, whom ann blocks, asks: none. Then ann links
+# a gateway (a component, telegram.<domain>) that asks for her presence on
+# behalf of its contacts: no push for any; a stranger after it: one.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -117,7 +119,7 @@ for _ in $(seq 60); do
     sleep 1
 done
 compose exec -T ejabberd ejabberdctl status >/dev/null || { echo "the server did not start"; compose logs --tail 20 ejabberd; exit 1; }
-for u in ann bob carol dave; do
+for u in ann bob carol dave erin; do
     compose exec -T ejabberd ejabberdctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
 done
 # a push window of 5 seconds instead of the configuration's 20, for the throttle's case
@@ -347,6 +349,32 @@ check "ann blocks dave" grep -qxF result <<<"$out"
 client subscribe localhost 5223 "dave@$DOMAIN" secret-dave "ann@$DOMAIN" subscribe Dave "let me in" >/dev/null
 sleep 3
 check "a blocked sender's request: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]
+
+# A gateway linked (FR-SV M1, r14): ann asks telegram.$DOMAIN, a component
+# here, for its presence; it says subscribed, asks for hers, then asks on
+# behalf of each of its contacts, as tackygram does at a link while the
+# phone's app is killed. Her client approves those with no question
+# (libtacky's TransportAsks): no push for any. A stranger after it: one.
+client subscribe localhost 5223 "ann@$DOMAIN" secret-ann "telegram.$DOMAIN" subscribe - - >/dev/null
+secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
+contacts=12
+out=$(client gateway localhost 5347 "telegram.$DOMAIN" "$secret" "ann@$DOMAIN" $contacts 2>&1 || true)
+check "the gateway asked for ann's presence for $contacts contacts" grep -qxF "asked $contacts" <<<"$out"
+item=$(compose exec -T ejabberd ejabberdctl get_roster ann "$DOMAIN" 2>/dev/null | grep -F "telegram.$DOMAIN" | head -1 || true)
+check "ann's roster has the gateway at to ($item)" grep -qw to <<<"$item"
+sleep 3
+check "the gateway's $contacts requests: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]
+client subscribe localhost 5223 "erin@$DOMAIN" secret-erin "ann@$DOMAIN" subscribe Erin - >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$now" ] && break
+    sleep 1
+done
+check "a stranger's request after it: one push ($(($(envelopes | wc -l) - now)))" [ "$(($(envelopes | wc -l) - now))" = 1 ]
+check "kind subscribe, erin's" python3 -c '
+import json, sys
+s = json.loads(sys.argv[1])
+assert (s["kind"], s["chat"], s.get("name")) == ("subscribe", sys.argv[2], "Erin")
+' "$(opened "$(envelopes | tail -1)")" "erin@$DOMAIN"
 
 # The read push (the user, 2026-11-06: a notice on a frozen or killed phone
 # stays though the chat was read elsewhere): ann's registration asks for
