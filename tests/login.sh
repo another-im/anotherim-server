@@ -9,7 +9,7 @@
 # that logged in with the password may; after the change only the new
 # password works, and the token no more. And that the configuration's @DOMAIN@ keyword reached the
 # services: the MUC and upload hosts in disco, the STUN/TURN hosts, the
-# admin's commands; and that the component telegram.<domain>, the Telegram
+# admin's commands, the domain's entity time (XEP-0202); and that the component telegram.<domain>, the Telegram
 # gateway, and delta.<domain>, the Delta Chat gateway, are granted their
 # XEP-0356 privileges and no other component is.
 # And the bytestreams proxy: proxy.<domain> in the domain's items as
@@ -111,6 +111,8 @@ check "and the bytestreams proxy, proxy.$DOMAIN" grep -q "^items: .* proxy.$DOMA
 check "the STUN/TURN services are the domain's, once" has "stun/turn hosts: $DOMAIN"
 admin=$(sed -n 's/^commands: //p' <<<"$out")
 ann=$(client services localhost 5223 "ann@$DOMAIN" new-secret-ann 2>&1 | sed -n 's/^commands: //p')
+check "the domain answers XEP-0202 entity time (mod_time) in UTC" \
+    grep -qE "^time: utc [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z\$" <<<"$out"
 check "admin@$DOMAIN is the admin ($admin commands, ann $ann)" [ "${admin:-0}" -gt "${ann:-0}" ]
 
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")

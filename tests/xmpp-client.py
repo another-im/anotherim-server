@@ -13,8 +13,9 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   xmpp-client.py services HOST PORT JID PASSWORD
       what the account is offered: the domain's disco#items, the hosts of
       the STUN/TURN services (XEP-0215; all of them unless there are four),
-      the number of ad-hoc commands on the domain. One `<what>: <values>`
-      line each.
+      the number of ad-hoc commands on the domain, the domain's entity time
+      (XEP-0202, `utc <stamp>` or the error). One `<what>: <values>` line
+      each.
 
   xmpp-client.py send HOST PORT JID PASSWORD TO BODY...
       log in and send one chat message per BODY, then wait a second so they
@@ -439,6 +440,9 @@ def services(host, port, jid, password):
     cmds = ask(s, "<query xmlns='http://jabber.org/protocol/disco#items' node='http://jabber.org/protocol/commands'/>",
                "d3", to=domain)
     print("commands: %d" % len(list(cmds.iter("{http://jabber.org/protocol/disco#items}item"))), flush=True)
+    t = ask(s, "<time xmlns='urn:xmpp:time'/>", "d4", to=domain)
+    utc = t.find("{urn:xmpp:time}time/{urn:xmpp:time}utc")
+    print("time: %s" % ("utc " + utc.text if utc is not None and utc.text else outcome(t)), flush=True)
     s.close()
 
 
