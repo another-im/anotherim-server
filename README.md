@@ -66,8 +66,9 @@ archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
 
 another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`
 (libtacky 1.3 on). The first names, `urn:tacky:<name>:<n>`, which libtacky
-1.2.x and the apps on it (0.8, the Swift app) speak, are also accepted until
-the 0.8 clients are gone:
+1.2.x and the apps on it (0.8, the Swift app) speak, are deprecated,
+accepted beside the new names for clients that have not moved, and removed
+in a coming release. Until then:
 
 - **read**: every element, iq and caps feature of ours is taken under
   either name (`mod_apush`'s hints, markers, polls and Matrix invites,
@@ -87,6 +88,14 @@ the 0.8 clients are gone:
 
 The gateway's half is `mod_matrix_gw_ns` (the router's `filter_packet`):
 the gateway's own modules speak the new names only.
+
+**Deprecated (removal pending):** every `urn:tacky:*` name above, on the
+server and in apushd. A coming release drops them from what is read,
+advertised, answered and sent, `mod_matrix_gw_ns` with them; clients still
+on them (libtacky 1.2.x, the 0.8 apps, the Swift app) should move to
+`https://ns.another.im/...`. apushd's register secret keeps its HMAC label
+`urn:tacky:push:register:0` after that: it is part of the secret's format,
+not a namespace.
 
 ## Running a server
 

@@ -129,6 +129,7 @@ the image with real clients (`tests/schedule.sh`).
 
 The namespaces of ours named here are `https://ns.another.im/...`
 (libtacky 1.3 on). Their first names, `urn:tacky:...` (libtacky 1.2.x: the
-0.8 apps, the Swift app), are also accepted until the 0.8 clients are gone:
-read, advertised and answered in, as the repository's README says
-("Namespaces").
+0.8 apps, the Swift app), are deprecated, accepted beside the new names
+for clients that have not moved, and removed in a coming release; until
+then they are read, advertised and answered in, as the repository's README
+says ("Namespaces").
