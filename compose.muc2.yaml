@@ -2,8 +2,9 @@
 # muc2.<domain> (MUC2=1 at make env): rooms that hold several channels, with
 # members, roles (hats) and invite links, whose text channels every MUC
 # client joins as XEP-0045 rooms. It runs in ejabberd's network namespace,
-# as apushd and the gateways do: it reaches the component port on
-# 127.0.0.1, and nothing reaches it. It needs no privilege and no module of
+# as apushd and the gateways do: it reaches its own component listener on
+# 127.0.0.1:5348 (muc2.<domain> alone, with a secret no other component
+# has: ejabberd.yml), and nothing reaches it. It needs no privilege and no module of
 # ejabberd's: users of this server and of every other one reach
 # muc2.<domain> over XMPP, the others over federation (5269), which ejabberd
 # serves for the component's name as for its own (make dns's records, the
@@ -31,7 +32,7 @@ services:
     network_mode: service:ejabberd
     depends_on: [ejabberd]
     env_file:
-      # MUC2_DOMAIN, MUC2_SERVER, COMPONENT_SECRET
+      # MUC2_DOMAIN, MUC2_SERVER, MUC2_PORT, COMPONENT_SECRET (its own)
       - state/${DOMAIN:?}/muc2/env
     volumes:
       - muc2:/var/lib/muc2

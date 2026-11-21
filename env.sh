@@ -6,10 +6,11 @@
 # before anything is written, and a second run keeps the secrets and keys.
 #
 #   settings.env     ejabberd's macros (rewritten)
-#   secrets.env      0600, the component and STUN secrets and the Matrix
-#                    federation's signing key, made once (the key added to
-#                    an older file that lacks it); the upload store's key is
-#                    added by hand
+#   secrets.env      0600, the component and STUN secrets, the Matrix
+#                    federation's signing key and the group rooms' own
+#                    component listener (muc2.<domain> and its secret), made
+#                    once (the last two added to an older file that lacks
+#                    them); the upload store's key is added by hand
 #   compose.env      compose's variables: the project, its files, the images (rewritten)
 #   apushd/          the push daemon's, readable by all (it runs as nobody):
 #     settings.json  rewritten: the component, one module per key there is
@@ -47,8 +48,9 @@
 #                                             0: a phone only from the registry import
 #                    DIRECTORY_SELF_CODE      the same for the personal code
 #   muc2/            0700, with MUC2=1:
-#     env            0600, rewritten: muc2.<domain>, the server's domain and the
-#                    component secret (the group rooms' component)
+#     env            0600, rewritten: muc2.<domain>, the server's domain, the
+#                    port of its own listener (5348) and its own secret, not
+#                    the one the other components share
 #
 # PUBLIC_PUSH=1 opens push.<domain> to the accounts of other servers (XEP-0357
 # over federation: README.md "Push for other servers"), PUBLIC_PUSH=0 closes
@@ -68,6 +70,15 @@ set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
 CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
 MUC2=${MUC2:-}
+# the parts are 1 (on) or 0 or empty (off), as PUBLIC_PUSH
+for f in TACKYGRAM DELTAGRAM DIRECTORY MUC2; do
+    eval "v=\$$f"
+    case $v in
+        ''|0) eval "$f=" ;;
+        1) ;;
+        *) echo "make env: $f is 0 or 1, not '$v'" >&2; exit 1 ;;
+    esac
+done
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
 [ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
 [ -z "$DIRECTORY" ] || : "${DIRECTORY_IMAGE:?}"
@@ -146,7 +157,14 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
 # changed once made (the federation caches it by its name, anotherim)
 grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$state/secrets.env" ||
     echo "EJABBERD_MACRO_MATRIX_KEY=$(head -c 32 /dev/urandom | base64)" >> "$state/secrets.env"
+# the group rooms' own listener (ejabberd.yml, 5348): muc2.<domain> and no
+# other name, with a secret no other component has, since MUC2 alone parses
+# what every server sends; the macro is a hosts map, written once
+grep -q '^EJABBERD_MACRO_MUC2_COMPONENT=.' "$state/secrets.env" ||
+    echo "EJABBERD_MACRO_MUC2_COMPONENT={muc2.$DOMAIN: {password: m$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)}}" >> "$state/secrets.env"
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
+muc2_secret=$(sed -n 's/^EJABBERD_MACRO_MUC2_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
+[ -n "$muc2_secret" ] || die "$state/secrets.env: EJABBERD_MACRO_MUC2_COMPONENT is not {muc2.$DOMAIN: {password: <secret>}}"
 
 # compose
 files=compose.yaml
@@ -299,7 +317,7 @@ if [ -n "$MUC2" ]; then
     mkdir -p "$dir"
     chmod 0700 "$dir"
     (umask 077; printf '%s\n' '# make env: the group rooms, MUC2 (rewritten by every make env MUC2=1)' \
-        "MUC2_DOMAIN=muc2.$DOMAIN" "MUC2_SERVER=$DOMAIN" "COMPONENT_SECRET=$secret" > "$dir/env.tmp")
+        "MUC2_DOMAIN=muc2.$DOMAIN" "MUC2_SERVER=$DOMAIN" "MUC2_PORT=5348" "COMPONENT_SECRET=$muc2_secret" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
     echo "make env: group rooms (MUC2): muc2.$DOMAIN, open to other servers; make dns lists it, the certificate names it" >&2
 fi

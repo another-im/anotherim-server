@@ -13,6 +13,9 @@
 ###   UPLOAD_URL            the upload bucket, path style
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
 ###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
+###   MUC2_COMPONENT        the group rooms' listener's hosts map,
+###                         {muc2.<domain>: {password: <its own secret>}},
+###                         generated once, kept in secrets.env
 ###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
 ###                         base64 seed), generated once, kept in secrets.env
 ###   S3_ACCESS_KEY, S3_SECRET         the upload store's key, added by hand
@@ -164,8 +167,8 @@ listen:
     ## XEP-0114 components, on the loopback only: the apushd daemon, the
     ## XEP-0357 app server the clients enable push at as push.<domain>, the
     ## Telegram gateway as telegram.<domain>, the Delta Chat gateway as
-    ## delta.<domain>, the people directory as people.<domain> and the group
-    ## rooms as muc2.<domain>. All share this
+    ## delta.<domain> and the people directory as people.<domain> (the
+    ## group rooms have a listener of their own, below). All share this
     ## container's network namespace, so nothing else can reach the port,
     ## whatever is published or routed. The secret is for any component
     ## name (a listener's `hosts` takes no keyword, so it cannot say
@@ -175,19 +178,27 @@ listen:
     ## server's names (5269, the certificate naming it): with PUBLIC_PUSH=1
     ## apushd answers push.<domain>'s for their accounts, a secret of its
     ## own per registration (urn:tacky:push:register:0); mod_apush and
-    ## this server's accounts are not on that path. muc2.<domain> is reached
-    ## so by every other server's users. The stricter form is a `hosts:`
-    ## map naming each component with a password of its own, so that one
-    ## component's secret opens no other name (the MUC2 design's security
-    ## notes ask for it); it needs the names written out, so it belongs to
-    ## a hand-kept configuration (README.md "Group rooms (MUC2)"), not to
-    ## this template.
+    ## this server's accounts are not on that path.
     port: 5347
     ip: "127.0.0.1"
     module: ejabberd_service
     access: all
     global_routes: false
     password: COMPONENT_SECRET
+  -
+    ## The group rooms (MUC2) as muc2.<domain>, on a listener of their own:
+    ## the hosts map MUC2_COMPONENT names muc2.<domain> alone with a secret
+    ## no other component has, so the one component that parses what every
+    ## other server's users send (muc2.<domain> is reached over federation)
+    ## cannot connect under another name, nor with the gateways' secret
+    ## (whose names hold XEP-0356 privileges). On the loopback too; unused
+    ## without MUC2=1.
+    port: 5348
+    ip: "127.0.0.1"
+    module: ejabberd_service
+    access: all
+    global_routes: false
+    hosts: MUC2_COMPONENT
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is

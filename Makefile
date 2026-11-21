@@ -265,7 +265,7 @@ dns:
 	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
 	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
 	  echo '; uploads: $(or $(UPLOAD_URL),https://upload.$(DOMAIN)/files/) is the store'"'"'s, not this server'"'"'s; its host points there'; \
-	  $(if $(DELTAGRAM),$(dns_mail)) \
+	  $(if $(filter 1,$(DELTAGRAM)),$(dns_mail)) \
 	} > $(STATE)/dns.zone
 	@cat $(STATE)/dns.zone
 

@@ -7,10 +7,12 @@
 #
 #   tests/muc2.sh       `make test-muc2`
 #
-# Checked: the component's env (muc2.<domain>, the server's domain, the
-# component secret), 0600 in a 0700 directory, rewritten and the secret kept
-# by a second make env; compose.env's file list and image; make env without
-# MUC2 dropping both; make dns's A, AAAA and servers' SRV for muc2 with
+# Checked: the component's env (muc2.<domain>, the server's domain, its own
+# listener's port and its own secret, the one secrets.env's hosts map for
+# muc2.<domain> holds, not the other components'), 0600 in a 0700
+# directory, rewritten and the secret kept by a second make env;
+# compose.env's file list and image; make env without MUC2, or with
+# MUC2=0, dropping both, and MUC2=2 refused; make dns's A, AAAA and servers' SRV for muc2 with
 # MUC2=1 given and when compose.env has it, and none without; the
 # self-signed certificate naming muc2.<domain>; compose config valid with
 # the file, the component in ejabberd's network namespace with its env, the
@@ -55,7 +57,11 @@ env=$state/muc2/env
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 check "make env MUC2=1 writes the component's env: muc2.<domain>" line "$env" "MUC2_DOMAIN=muc2.$DOMAIN"
 check "the server's domain" line "$env" "MUC2_SERVER=$DOMAIN"
-check "the component secret is the server's" eval '[ -n "$secret" ] && line "$env" "COMPONENT_SECRET=$secret"'
+muc2_secret=$(sed -n 's/^EJABBERD_MACRO_MUC2_COMPONENT={muc2\.'"$DOMAIN"': {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
+check "secrets.env holds the group rooms' listener: muc2.<domain> and a secret" [ -n "$muc2_secret" ]
+check "the component's secret is that one, not the others'" \
+    eval '[ "$muc2_secret" != "$secret" ] && line "$env" "COMPONENT_SECRET=$muc2_secret"'
+check "the port is its own listener's" line "$env" "MUC2_PORT=5348"
 check "the env is 0600, its directory 0700" \
     [ "$(stat -c %a "$env") $(stat -c %a "$state/muc2")" = "600 700" ]
 check "compose.env names compose.muc2.yaml and the image" \
@@ -63,7 +69,7 @@ check "compose.env names compose.muc2.yaml and the image" \
           line "$state/compose.env" "MUC2_IMAGE=$MUC2_IMAGE"'
 check "make env says so" grep -q "^make env: group rooms (MUC2): muc2.$DOMAIN" <<<"$out"
 menv MUC2=1 CERTS=acme >/dev/null
-check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$secret"
+check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$muc2_secret"
 check "with CERTS=acme the file comes after acme's" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.acme.yaml:compose.muc2.yaml
 
@@ -102,14 +108,21 @@ assert m["network_mode"] == "service:ejabberd", m["network_mode"]
 assert m["environment"]["MUC2_DOMAIN"] == "muc2." + sys.argv[2]
 assert m["environment"]["MUC2_SERVER"] == sys.argv[2]
 assert m["environment"]["COMPONENT_SECRET"] == sys.argv[3]
+assert m["environment"]["MUC2_PORT"] == "5348"
 assert v["/var/lib/muc2"]["type"] == "volume" and "muc2" in c["volumes"]
 assert m["restart"] == "unless-stopped"
 assert "ports" not in m' \
-    "$MUC2_IMAGE" "$DOMAIN" "$secret" <<<"$cfg"
+    "$MUC2_IMAGE" "$DOMAIN" "$muc2_secret" <<<"$cfg"
 
 menv >/dev/null
 check "make env without MUC2: no file, no image" \
     eval '! grep -q "compose.muc2.yaml\|^MUC2_IMAGE=" "$state/compose.env"'
+menv MUC2=1 >/dev/null
+menv MUC2=0 >/dev/null
+check "make env MUC2=0: no file, no image" \
+    eval '! grep -q "compose.muc2.yaml\|^MUC2_IMAGE=" "$state/compose.env"'
+check "MUC2=2 is refused" grep -q "MUC2 is 0 or 1" <<<"$(menv MUC2=2 || true)"
+check "and so is DELTAGRAM=yes" grep -q "DELTAGRAM is 0 or 1" <<<"$(menv DELTAGRAM=yes || true)"
 zone=$(mdns)
 check "make dns then lists no muc2 record" eval '! grep -qE "^(muc2|_xmpp-server\._tcp\.muc2) " "$zone"'
 zone=$(mdns MUC2=1)

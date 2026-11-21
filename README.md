@@ -196,17 +196,17 @@ changes nothing, and running it again keeps the secrets and keys.
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options. A
-listener's `hosts` takes neither, so the component listener accepts its
-secret for any component name. It listens on 127.0.0.1 only, and that is
-this deployment's choice: everything that can reach the port runs in
-ejabberd's own network namespace. The stricter form, which the MUC2
-design's security notes ask for, is a `hosts:` map on the listener naming
-each component with a password of its own, so that one component's
-secret opens no other name; a listener with `hosts` accepts no name
-outside it, so the map names every component that connects (`push.`,
-`telegram.`, `delta.`, `people.`, `muc2.`). It needs the names written out,
-so it belongs to a hand-kept configuration (a server on ProcessOne's
-package, "Group rooms (MUC2)" below), not to this template.
+listener's `hosts` takes neither, so the component listener on 5347
+accepts its secret for any component name. It listens on 127.0.0.1 only,
+and that is this deployment's choice: everything that can reach the port
+runs in ejabberd's own network namespace. The group rooms (MUC2), the one
+component that parses what every other server's users send, get a
+listener of their own on 127.0.0.1:5348 in the stricter form: a `hosts:`
+map naming `muc2.<domain>` alone with a secret of its own (the macro
+`MUC2_COMPONENT`, which `make env` writes into `secrets.env` once, the
+whole map as its value), so its secret opens no other name and the
+others' secret is not in its env. A listener with `hosts` accepts no name
+outside it. The other components still share the one secret on 5347.
 
 ### DNS
 
@@ -623,8 +623,8 @@ directory-image` build another libtacky.
 
 `make env ... MUC2=1` adds [MUC2](https://dev.another.im/another-im/muc2)
 (`compose.muc2.yaml`) as the component `muc2.<domain>`, in ejabberd's
-network namespace on the loopback component port with the component
-secret. A room there holds text, voice and feed channels, members, roles
+network namespace on the loopback, on a component listener of its own
+(5348) with a secret of its own. A room there holds text, voice and feed channels, members, roles
 (hats) and invite links; each text channel is an ordinary XEP-0045 room to
 any MUC client, and the room's own JID is its first one. ejabberd needs no
 module for it and grants it no privilege. Its store is the compose volume
@@ -634,7 +634,8 @@ module for it and grants it no privilege. Its store is the compose volume
    pulls (another one: `MUC2_IMAGE=`).
 2. `make env ... MUC2=1`, at every `make env` like `TACKYGRAM=1`. It writes
    `state/<domain>/muc2/env` (0600): `MUC2_DOMAIN=muc2.<domain>`,
-   `MUC2_SERVER=<domain>` and the component secret.
+   `MUC2_SERVER=<domain>`, `MUC2_PORT=5348` and its secret, the one
+   `secrets.env`'s `MUC2_COMPONENT` holds. `MUC2=0`, or none, leaves it out.
 3. DNS and the certificate. Other servers' users reach `muc2.<domain>`
    over federation on 5269, as they reach `conference.<domain>`: `make dns`
    lists its A, AAAA and SRV records, and the certificate names it (a
@@ -666,10 +667,11 @@ once split the traffic.
 Pushes. A member who is not in a channel gets its messages at their bare
 JID as ejabberd's MUC/Sub wrapper, archived like any message, and a message
 that mentions them as XEP-0452's forward (`urn:xmpp:mmn:0`) instead.
-`mod_apush` opens both, as it opens another server's room's wrappers: the
-forward is pushed as a mention (a mentions-only room's too), and the copy of
-a member's own message, which MUC2 marks with the push hint of kind `own`,
-wakes no one. A XEP-0513 mention by occupant id is found only in this
+`mod_apush` opens both, as it opens another server's room's wrappers, when
+they come from a room's JID (not this server's own hosts or pubsub
+services): the forward is pushed as a mention when the user bookmarked the
+room or listed it mentions-only, and the copy of a member's own message,
+which MUC2 marks with the push hint of kind `own`, wakes no one. A XEP-0513 mention by occupant id is found only in this
 server's own rooms, whose salt `mod_apush` reads from `mod_muc`; MUC2's
 forward needs none.
 
@@ -706,7 +708,9 @@ listen:
 
 and the server's certificate (`certfiles`) names `muc2.<domain>`, which
 the zone points at the host (the A and SRV records `make dns MUC2=1`
-prints, for that domain). Nothing else in ejabberd changes.
+prints, for that domain). Pushes for MUC2's rooms need the
+`ejabberd-mod-apush` package of this release or later (`make module-deb`);
+an older one pushes none of them. Nothing else in ejabberd changes.
 
 ### The admin
 
