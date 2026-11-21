@@ -17,7 +17,7 @@
 -include_lib("xmpp/include/xmpp.hrl").
 -include("ejabberd_http.hrl").
 
--define(NS, <<"urn:tacky:matrix-rtc:0">>).
+-define(NS, <<"https://ns.another.im/matrix-rtc/0">>).
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
 -define(ANN, <<"ann@example.com">>).
@@ -62,7 +62,7 @@ kinds_test() ->
     ?assertEqual(0, maps:get(<<"m.call.notify">>, PL)),
     ?assertEqual(50, maps:get(<<"m.rtc.slot">>, PL)),
     ?assertEqual(9, map_size(PL)),
-    ?assertEqual([?NS], ?M:disco_features(undefined)).
+    ?assertEqual([?NS, <<"urn:tacky:matrix-rtc:0">>], ?M:disco_features(undefined)).
 
 owner_test() ->
     O = fun mod_matrix_gw_rtc:owner_ok/4,
@@ -274,7 +274,8 @@ close(Full) ->
 
 received() ->
     receive
-        {route, Pkt} -> [Pkt | received()]
+        %% each element of ours and its urn:tacky twin, checked, once
+        {route, Pkt} -> [mod_matrix_gw_ns_tests:once(Pkt) | received()]
     after 300 -> []
     end.
 

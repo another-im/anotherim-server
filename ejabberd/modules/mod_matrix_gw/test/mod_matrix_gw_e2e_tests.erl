@@ -13,7 +13,7 @@
 
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
--define(NS, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
 -define(KIM, <<"@kim:example.com">>).
 -define(BOB, <<"@bob:remote.test">>).
 -define(SINK, mod_matrix_gw_e2e_tests_sink).
@@ -98,8 +98,8 @@ csk_test_() ->
 
 disco_test_() ->
     J = fun jid:decode/1,
-    [?_assertEqual([?NS], ?E2E:disco_features(J(?GW))),
-     ?_assertEqual([?NS], ?E2E:disco_features(J(<<"bob%remote.test@", ?GW/binary>>))),
+    [?_assertEqual([?NS, <<"urn:tacky:matrix-e2e:0">>], ?E2E:disco_features(J(?GW))),
+     ?_assertEqual([?NS, <<"urn:tacky:matrix-e2e:0">>], ?E2E:disco_features(J(<<"bob%remote.test@", ?GW/binary>>))),
      ?_assertEqual([], ?E2E:disco_features(J(<<"!r%remote.test@", ?GW/binary>>))),
      ?_assertEqual([], ?E2E:disco_features(J(<<"#a%remote.test@", ?GW/binary>>)))].
 
@@ -933,7 +933,24 @@ through() ->
     receive
         {route, #iq{id = <<"q">>, type = result}} -> ok
     after 5000 -> error(timeout)
-    end.
+    end,
+    %% libtacky 1.2.x's name (urn:tacky:matrix-e2e:0, 2026-11-21): the
+    %% router's filter renames the request, and the answer is in it too;
+    %% the new name's answer in the new one
+    Old = <<"urn:tacky:matrix-e2e:0">>,
+    lists:foreach(
+      fun({Id, NS}) ->
+              ejabberd_router:route(#iq{type = get, id = Id, from = j(<<"mia@example.com/m">>), to = j(?GW),
+                                        sub_els = [#xmlel{name = <<"keys-query">>, attrs = [{<<"xmlns">>, NS}],
+                                                          children = [el(<<"user">>, [{<<"id">>, ?KIM}], [])]}]}),
+              receive
+                  {route, #iq{id = Id, type = result, sub_els = [#xmlel{name = <<"keys-query">>} = K]}} ->
+                      ?assertEqual(NS, fxml:get_tag_attr_s(<<"xmlns">>, K))
+              after 5000 -> error(timeout)
+              end
+      end, [{<<"q-old">>, Old}, {<<"q-new">>, ?NS}]),
+    %% the gateway's disco#info names both
+    ?assert(lists:member(Old, Fs)).
 
 %% AUDIT2 S15: one resource binding fresh ids over and over leaves each
 %% earlier device unbound; past the cap (3 here) the oldest goes, told to

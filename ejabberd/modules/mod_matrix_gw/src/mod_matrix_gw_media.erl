@@ -49,7 +49,7 @@
 -include("logger.hrl").
 -include("ejabberd_http.hrl").
 
--define(NS_E2E, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS_E2E, <<"https://ns.another.im/matrix-e2e/0">>).  % and urn:tacky:matrix-e2e:0 at the edge (mod_matrix_gw_ns)
 -define(NS_OOB_X, <<"jabber:x:oob">>).
 -define(NS_SFS, <<"urn:xmpp:sfs:0">>).
 -define(NS_FILE_META, <<"urn:xmpp:file:metadata:0">>).

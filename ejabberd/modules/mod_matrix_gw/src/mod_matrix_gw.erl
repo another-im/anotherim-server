@@ -896,6 +896,9 @@ init([Host]) ->
     %mod_matrix_gw_c2s:create_db(),
     Opts = gen_mod:get_module_opts(Host, ?MODULE),
     MyHost = gen_mod:get_opt(host, Opts),
+    %% the fork: our namespaces' old names (urn:tacky:) at the gateway's
+    %% edge, the router's filter_packet (mod_matrix_gw_ns)
+    mod_matrix_gw_ns:register_domain(MyHost),
     register_routes(Host, [MyHost]),
     gen_iq_handler:add_iq_handler(ejabberd_local, MyHost, ?NS_DISCO_INFO,
                                   ?MODULE, process_disco_info),
@@ -926,6 +929,7 @@ handle_info(Info, State) ->
 terminate(_Reason, #state{host = Host, server_host = ServerHost}) ->
     ejabberd_hooks:delete(ejabberd_stopping, ?MODULE, stopping, 50),
     ejabberd_hooks:delete(c2s_terminated, ServerHost, ?MODULE, c2s_terminated, 50),
+    mod_matrix_gw_ns:unregister_domain(Host),
     unregister_routes([Host]),
     gen_iq_handler:remove_iq_handler(ejabberd_local, Host, ?NS_DISCO_INFO),
     gen_iq_handler:remove_iq_handler(ejabberd_local, Host, ?NS_DISCO_ITEMS).
@@ -1386,7 +1390,7 @@ route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
   when Name == <<"delayed">>; Name == <<"transports">>; Name == <<"openid">>;
        Name == <<"livekit-token">> ->
     case fxml:get_attr_s(<<"xmlns">>, Attrs) of
-        <<"urn:tacky:matrix-rtc:0">> -> mod_matrix_gw_rtc:route_iq(IQ);
+        <<"https://ns.another.im/matrix-rtc/0">> -> mod_matrix_gw_rtc:route_iq(IQ);
         _ -> ejabberd_router:process_iq(IQ)
     end;
 %% the fork: <event-id/> (mod_matrix_gw_event)
@@ -1630,7 +1634,7 @@ mod_doc() ->
             #{value => "true | false",
               desc =>
                   ?T("Whether a direct chat that a device's encrypted "
-                     "event (urn:tacky:matrix-e2e:0, m.room.encrypted) "
+                     "event (https://ns.another.im/matrix-e2e/0, m.room.encrypted) "
                      "creates is encrypted (m.room.encryption among its "
                      "first events). A chat a plain message or another "
                      "event creates never is; one made by the device's "
@@ -1639,7 +1643,7 @@ mod_doc() ->
             #{value => "[{type: livekit, livekit_service_url: URL} | {type: m.livekit, url: URL, server_name: Name}]",
               desc =>
                   ?T("The MatrixRTC foci the gateway names to its users' "
-                     "devices (urn:tacky:matrix-rtc:0 <transports/>): an "
+                     "devices (https://ns.another.im/matrix-rtc/0 <transports/>): an "
                      "lk-jwt-service for generation A calls, a LiveKit SFU "
                      "for generation B. With none, the users join calls but "
                      "start none. The default is '[]'.")}},

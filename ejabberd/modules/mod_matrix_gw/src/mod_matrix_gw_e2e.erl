@@ -47,7 +47,7 @@
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 
--define(NS, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS, <<"https://ns.another.im/matrix-e2e/0">>).  % and urn:tacky:matrix-e2e:0 at the edge (mod_matrix_gw_ns)
 -define(OTK_ALG, <<"signed_curve25519">>).
 -define(MAX_OTKS, 100).
 -define(MAX_QUERY, 50).
@@ -133,7 +133,7 @@ create_db() ->
 %% The gateway's JID and its Matrix users' JIDs; a room's is the rooms'.
 -spec disco_features(jid()) -> [binary()].
 disco_features(#jid{luser = <<C, _/binary>>}) when C == $!; C == $# -> [];
-disco_features(#jid{}) -> [?NS].
+disco_features(#jid{}) -> mod_matrix_gw_ns:features([?NS]).
 
 %%--------------------------------------------------------------------
 %% The seam: what the other parts of the gateway read

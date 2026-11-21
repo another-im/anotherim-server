@@ -17,7 +17,7 @@
 
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
--define(NS, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
 -define(M, mod_matrix_gw_todevice).
 -define(ANN, {<<"ann">>, ?HOST}).
 

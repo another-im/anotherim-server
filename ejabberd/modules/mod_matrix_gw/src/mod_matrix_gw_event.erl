@@ -53,7 +53,7 @@
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 
--define(NS_E2E, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS_E2E, <<"https://ns.another.im/matrix-e2e/0">>).  % and urn:tacky:matrix-e2e:0 at the edge (mod_matrix_gw_ns)
 -define(NS_EME, <<"urn:xmpp:eme:0">>).
 -define(NS_RETRACT, <<"urn:xmpp:message-retract:1">>).
 -define(NS_MODERATE, <<"urn:xmpp:message-moderate:1">>).
@@ -509,7 +509,7 @@ is_local(#jid{lserver = S}) ->
 %% the users' are mod_matrix_gw_e2e's).
 -spec disco_features(jid()) -> [binary()].
 disco_features(#jid{luser = <<C, _/binary>>}) when C == $!; C == $# ->
-    [?NS_E2E];
+    mod_matrix_gw_ns:features([?NS_E2E]);
 disco_features(_) ->
     [].
 

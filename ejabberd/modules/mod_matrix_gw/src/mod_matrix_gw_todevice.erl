@@ -51,7 +51,7 @@
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 
--define(NS_E2E, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS_E2E, <<"https://ns.another.im/matrix-e2e/0">>).  % and urn:tacky:matrix-e2e:0 at the edge (mod_matrix_gw_ns)
 -define(IQ_TIMEOUT, 30000).
 -define(MAX_JSON, 65536).
 -define(TXN_TTL, 300000).
@@ -334,6 +334,9 @@ resume(Host, IQ, User, Dev, Resource) ->
     US = {User, Host},
     Queued = length(items(US, Dev)),
     Count = otk_count(Host, User, Dev),
+    %% the names the device's items go in: those it resumed in (a
+    %% libtacky 1.2.x device resumes in urn:tacky:matrix-e2e:0)
+    catch ets:insert(mem(Host), {{legacy_ns, US, Dev}, xmpp:get_meta(IQ, matrix_legacy_ns, false)}),
     %% the answer first, then the items
     ejabberd_router:route(
       xmpp:make_iq_result(
@@ -752,12 +755,29 @@ next({{User, Server} = US, Dev} = K, Res, #{host := Host, devs := Devs} = State)
         none ->
             State#{devs := Devs#{K => {idle, Res}}};
         {Seq, Item} ->
-            IQ = #iq{type = set, id = <<>>,
-                     from = jid:make(mod_matrix_gw_opt:host(Host)),
-                     to = jid:make(User, Server, Res),
-                     sub_els = [item_el(Dev, Seq, Item)]},
+            IQ0 = #iq{type = set, id = <<>>,
+                      from = jid:make(mod_matrix_gw_opt:host(Host)),
+                      to = jid:make(User, Server, Res),
+                      sub_els = [item_el(Dev, Seq, Item)]},
+            IQ = case is_legacy(Host, US, Dev, Res) of
+                     true -> mod_matrix_gw_ns:legacy(IQ0);
+                     false -> IQ0
+                 end,
             ejabberd_router:route_iq(IQ, {K, Seq}, self(), iq_timeout()),
             State#{devs := Devs#{K => {busy, Res, Seq}}}
+    end.
+
+%% Whether the device's items go in the old names (urn:tacky:): the names
+%% it last resumed in, or, before its first <resume/> since the courier
+%% started, whether its resource's caps name the old namespace only.
+is_legacy(Host, US, Dev, Res) ->
+    case catch ets:lookup(mem(Host), {legacy_ns, US, Dev}) of
+        [{_, Legacy}] ->
+            Legacy;
+        _ ->
+            {User, Server} = US,
+            Features = mod_matrix_gw_rtc:caps_features(Host, {User, Server, jid:resourceprep(Res)}),
+            mod_matrix_gw_ns:is_legacy_only(?NS_E2E, Features)
     end.
 
 log_failure({User, Server}, Dev, Seq, timeout) ->

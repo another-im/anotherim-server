@@ -63,6 +63,7 @@
 
 -ifdef(TEST).
 -export([parse_send/1, check_send/3, has_feature/2, mem/1, timers/1]).
+-export([caps_features/2]).
 -endif.
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -70,7 +71,7 @@
 -include("ejabberd_http.hrl").
 -include("ejabberd_commands.hrl").
 
--define(NS, <<"urn:tacky:matrix-rtc:0">>).
+-define(NS, <<"https://ns.another.im/matrix-rtc/0">>).  % and urn:tacky:matrix-rtc:0 at the edge (mod_matrix_gw_ns)
 -define(MAX_CONTENT, 16384).
 -define(MAX_STICKY, 3600000).
 -define(TXN_TTL, 300000).
@@ -144,7 +145,7 @@ power_levels() ->
 
 -spec disco_features(jid()) -> [binary()].
 disco_features(_) ->
-    [?NS].
+    mod_matrix_gw_ns:features([?NS]).
 
 %%--------------------------------------------------------------------
 %% The owner check at the edge (and on <send/>)
@@ -295,14 +296,22 @@ has_feature(Host, LJID) ->
     caps_feature(Host, LJID).
 -endif.
 
-caps_feature(Host, {U, S, R}) ->
+%% Either name of the feature (libtacky 1.2.x advertises the old one).
+caps_feature(Host, LJID) ->
+    Features = caps_features(Host, LJID),
+    lists:member(?NS, Features) orelse lists:member(mod_matrix_gw_ns:to_old(?NS), Features).
+
+%% The resource's XEP-0115 features as its last presence had them, [] when
+%% none is known.
+-spec caps_features(binary(), jid:ljid()) -> [binary()].
+caps_features(Host, {U, S, R}) ->
     case catch ets:lookup(mem(Host), {caps, U, S, R}) of
         [{_, Caps}] ->
-            try lists:member(?NS, mod_caps:get_features(S, Caps))
-            catch _:_ -> false
+            try mod_caps:get_features(S, Caps)
+            catch _:_ -> []
             end;
         _ ->
-            false
+            []
     end.
 
 -spec set_presence_hook(binary(), binary(), binary(), presence()) -> any().
@@ -520,7 +529,7 @@ gate(Host, #iq{from = From, lang = Lang}) ->
                     {ok, {U, Host}, R};
                 false ->
                     {error, xmpp:err_feature_not_implemented(
-                              <<"This resource does not advertise urn:tacky:matrix-rtc:0">>, Lang)}
+                              <<"This resource does not advertise https://ns.another.im/matrix-rtc/0">>, Lang)}
             end;
         _ ->
             {error, xmpp:err_not_allowed(<<"Only for the devices of this server's users">>, Lang)}

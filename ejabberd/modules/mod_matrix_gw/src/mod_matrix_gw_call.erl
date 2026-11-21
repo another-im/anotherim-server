@@ -25,7 +25,7 @@
 
 -include_lib("xmpp/include/xmpp.hrl").
 
--define(NS_MATRIX_CALLS, <<"urn:tacky:matrix-e2e:0#calls">>).
+-define(NS_MATRIX_CALLS, <<"https://ns.another.im/matrix-e2e/0#calls">>).  % and urn:tacky:matrix-e2e:0#calls (mod_matrix_gw_ns:features/1)
 
 -type fields() :: #{type := binary(), id := binary(), room := binary(),
                     sender := binary(), ts := integer() | undefined,
@@ -74,4 +74,4 @@ bare(JID) ->
 disco_features(#jid{luser = <<C, _/binary>>}) when C == $!; C == $# ->
     [];
 disco_features(#jid{}) ->
-    [?NS_MATRIX_CALLS].
+    mod_matrix_gw_ns:features([?NS_MATRIX_CALLS]).

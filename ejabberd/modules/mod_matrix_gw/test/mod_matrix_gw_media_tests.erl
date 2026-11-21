@@ -13,7 +13,7 @@
 
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
--define(NS, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
 -define(PORT, 18363).
 -define(STORE_URL, <<"http://127.0.0.1:18363/upload/">>).
 -define(STORE, mod_matrix_gw_media_tests_store).
