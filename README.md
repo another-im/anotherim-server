@@ -6,9 +6,10 @@ deployment, run by compose (Docker or Podman) with the push daemon
 [apushd](https://dev.another.im/another-im/apushd) beside it and, if you
 like, the Telegram gateway
 [tackygram](https://dev.another.im/another-im/tackygram), the Delta Chat
-gateway [deltagram](https://dev.another.im/another-im/deltagram) and the
-people directory. The Makefile builds the image and writes a deployment's
-environment and DNS zone.
+gateway [deltagram](https://dev.another.im/another-im/deltagram), the
+people directory and the group rooms of
+[MUC2](https://dev.another.im/another-im/muc2). The Makefile builds the
+image and writes a deployment's environment and DNS zone.
 
 ```
 anotherim-server/
@@ -18,6 +19,7 @@ anotherim-server/
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
   compose.deltagram.yaml   the Delta Chat gateway beside them and port 25, when DELTAGRAM=1
   compose.directory.yaml   the people directory beside them, when DIRECTORY=1
+  compose.muc2.yaml        the group rooms (MUC2) beside them, when MUC2=1
   directory/Dockerfile     the people directory's image: libtacky's tackyd, built from its source
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
@@ -54,6 +56,7 @@ anotherim-server/
 | **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. See "Delta Chat" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
+| **group rooms (MUC2)** | Optional: the component [MUC2](https://dev.another.im/another-im/muc2) as `muc2.<domain>`: rooms of text, voice and feed channels with members, roles and invite links, open to the users of every server over federation; any MUC client joins a text channel as an XEP-0045 room. See "Group rooms (MUC2)" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
 | **phone calls** | Off unless configured: `mod_asip`, the XMPP-to-SIP gateway inside ejabberd. Users call phone numbers as `<number>@sip.<domain>` from any Jingle client and the PBX (FreeSWITCH) calls them, every device ringing; the PBX registers with ejabberd's own registrar as `pbx@<domain>` with the module's `peer_password` (no XMPP account), and the calls both ways go down that connection. Media runs between the device and the PBX. It replaces the release's `mod_sip`, which stays unloaded. The listener and module blocks are in `ejabberd.yml`, commented out. Details: `ejabberd/modules/mod_asip/README.md`. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
@@ -126,12 +129,13 @@ That is all `make up` does, but for asking for the certificate once with
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/deltagram:latest` |
 | the people directory, with `DIRECTORY=1` | `make directory-image` here | `dev.another.im/another-im/people-directory:latest` |
+| MUC2, with `MUC2=1` | its own repository (`make image` there) | `dev.another.im/another-im/muc2:latest` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
 its own repository (the directory's is `make directory-publish` here),
 after you log in to dev.another.im. A server pulls what it does not have.
 Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
-`DELTAGRAM_IMAGE=` and `DIRECTORY_IMAGE=` at `make env`.
+`DELTAGRAM_IMAGE=`, `DIRECTORY_IMAGE=` and `MUC2_IMAGE=` at `make env`.
 
 ### Certificate
 
@@ -143,14 +147,15 @@ Two ways, chosen at `make env`:
   are), readable by everyone (0644), since ejabberd runs as uid 9000. With
   `TACKYGRAM=1` one of them must name `<domain>` itself, not only
   `*.<domain>`: the gateway's links are on `https://<domain>:5444`. With
-  `PUBLIC_PUSH=1` one must name `push.<domain>` (a `*.<domain>` one does).
-  For a trial, `make certs-selfsigned DOMAIN=...` makes one.
+  `PUBLIC_PUSH=1` one must name `push.<domain>` (a `*.<domain>` one does),
+  with `MUC2=1` `muc2.<domain>` the same way. For a trial, `make
+  certs-selfsigned DOMAIN=...` makes one.
 - **`CERTS=acme`.** ejabberd gets a Let's Encrypt certificate itself, for
   the domain and `conference.<domain>` (and `push.<domain>` with
-  `PUBLIC_PUSH=1`), over HTTP-01 on port 80, which then has to reach this
+  `PUBLIC_PUSH=1`, `muc2.<domain>` with `MUC2=1`), over HTTP-01 on port 80, which then has to reach this
   host for each name (`make dns`'s records). `make up` asks for it once
   ejabberd has started, when ejabberd holds none for one of the names (a
-  new database volume, or `PUBLIC_PUSH=1` newly given), and stops with
+  new database volume, or `PUBLIC_PUSH=1` or `MUC2=1` newly given), and stops with
   ejabberd's error if it fails; run it again once DNS and port 80 are
   right. The certificate and the ACME account key are kept in the
   `database` volume, beside mnesia's files, and ejabberd renews the
@@ -183,15 +188,25 @@ Two ways, chosen at `make env`:
 
 Beside them are `apushd/` (Push, below) and, with `TACKYGRAM=1`,
 `tackygram/` (Telegram, below), with `DELTAGRAM=1` `deltagram/` (Delta
-Chat, below), with `DIRECTORY=1` `directory/` (People directory, below). All of it is written by `env.sh`, which
+Chat, below), with `DIRECTORY=1` `directory/` (People directory, below), with `MUC2=1`
+`muc2/` (Group rooms, below). All of it is written by `env.sh`, which
 `make env` runs and whose header lists every file and setting. It checks
 what it is given before it writes anything, so a refused `make env`
 changes nothing, and running it again keeps the secrets and keys.
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options. A
-listener's `hosts` takes neither, so the component listener accepts its
-secret for any component name. It listens on 127.0.0.1 only.
+listener's `hosts` takes neither, so the component listener on 5347
+accepts its secret for any component name. It listens on 127.0.0.1 only,
+and that is this deployment's choice: everything that can reach the port
+runs in ejabberd's own network namespace. The group rooms (MUC2), the one
+component that parses what every other server's users send, get a
+listener of their own on 127.0.0.1:5348 in the stricter form: a `hosts:`
+map naming `muc2.<domain>` alone with a secret of its own (the macro
+`MUC2_COMPONENT`, which `make env` writes into `secrets.env` once, the
+whole map as its value), so its secret opens no other name and the
+others' secret is not in its env. A listener with `hosts` accepts no name
+outside it. The other components still share the one secret on 5347.
 
 ### DNS
 
@@ -203,7 +218,8 @@ secret for any component name. It listens on 127.0.0.1 only.
 - SRV for calls (`_stun` and `_turn`, udp and tcp, 3478);
 - with `DELTAGRAM=1`, the domain's mail: MX, SPF, DKIM and DMARC, and a
   note of the PTR to set (see "Delta Chat");
-- with `PUBLIC_PUSH=1`, A (and AAAA) and the servers' SRV for `push`.
+- with `PUBLIC_PUSH=1`, A (and AAAA) and the servers' SRV for `push`;
+- with `MUC2=1` (given, or in `compose.env`), the same for `muc2`.
 
 Matrix federation needs no record of its own: other homeservers reach the
 gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
@@ -603,6 +619,99 @@ libtacky has no image, so `make directory-image` makes one here
 `LIBTACKY_REF=` and `LIBTACKY_GIT=` (another clone) at `make
 directory-image` build another libtacky.
 
+### Group rooms (MUC2)
+
+`make env ... MUC2=1` adds [MUC2](https://dev.another.im/another-im/muc2)
+(`compose.muc2.yaml`) as the component `muc2.<domain>`, in ejabberd's
+network namespace on the loopback, on a component listener of its own
+(5348) with a secret of its own. A room there holds text, voice and feed channels, members, roles
+(hats) and invite links; each text channel is an ordinary XEP-0045 room to
+any MUC client, and the room's own JID is its first one. ejabberd needs no
+module for it and grants it no privilege. Its store is the compose volume
+`muc2`, SQLite, not encrypted at rest.
+
+1. The image, `dev.another.im/another-im/muc2:latest`, which `make up`
+   pulls (another one: `MUC2_IMAGE=`).
+2. `make env ... MUC2=1`, at every `make env` like `TACKYGRAM=1`. It writes
+   `state/<domain>/muc2/env` (0600): `MUC2_DOMAIN=muc2.<domain>`,
+   `MUC2_SERVER=<domain>`, `MUC2_PORT=5348` and its secret, the one
+   `secrets.env`'s `MUC2_COMPONENT` holds. `MUC2=0`, or none, leaves it out.
+3. DNS and the certificate. Other servers' users reach `muc2.<domain>`
+   over federation on 5269, as they reach `conference.<domain>`: `make dns`
+   lists its A, AAAA and SRV records, and the certificate names it (a
+   `*.<domain>` one does; `make certs-selfsigned` always names it; with
+   `CERTS=acme` `make up` asks for it).
+
+After `make up` the component logs `connected as muc2.<domain>`, and
+ejabberd lists `muc2.<domain>` among the domain's disco items while it is
+connected, as it lists every component: a client finds it there beside
+`conference.<domain>`, a `conference`/`text` service with MUC, MAM and
+MUC/Sub, and its `disco#items` lists the public rooms. This server's users
+may create rooms (the component's default, `-policy-create local`); who
+joins one is the room's join model. The component's other options
+(admins, who may create, limits, the invite landing page; its
+`component/main.tcl` header lists them) are its command in a compose
+override:
+
+```yaml
+services:
+  muc2:
+    command: [-data, /var/lib/muc2, -admins, admin@chat.example.org]
+```
+
+One instance runs; a second one (a standby, or beside a second ejabberd
+node) only with the lease, as `compose.muc2.yaml`'s header says: ejabberd
+routes a component's name to every connection of it, so two connected at
+once split the traffic.
+
+Pushes. A member who is not in a channel gets its messages at their bare
+JID as ejabberd's MUC/Sub wrapper, archived like any message, and a message
+that mentions them as XEP-0452's forward (`urn:xmpp:mmn:0`) instead.
+`mod_apush` opens both, as it opens another server's room's wrappers, when
+they come from a room's JID (not this server's own hosts or pubsub
+services): the forward is pushed as a mention when the user bookmarked the
+room or listed it mentions-only, and the copy of a member's own message,
+which MUC2 marks with the push hint of kind `own`, wakes no one. A XEP-0513 mention by occupant id is found only in this
+server's own rooms, whose salt `mod_apush` reads from `mod_muc`; MUC2's
+forward needs none.
+
+A server on ProcessOne's ejabberd package runs the image beside it with
+the host's network, the component port being ejabberd's on the loopback
+there:
+
+```sh
+podman run -d --name muc2 --network host --restart unless-stopped \
+    --env-file /etc/muc2/env -v muc2:/var/lib/muc2 dev.another.im/another-im/muc2:latest
+```
+
+with `/etc/muc2/env` (0600) holding `MUC2_DOMAIN=muc2.<domain>`,
+`MUC2_SERVER=<domain>` and `COMPONENT_SECRET=` (`MUC2_PORT=` when the
+listener is not on 5347). The component listens on nothing, so the host's
+network opens no port. ejabberd's `ejabberd.yml` there gets the component
+listener on `127.0.0.1` if it has none, best in the stricter form with
+`hosts:`, naming every component that connects:
+
+```yaml
+listen:
+  -
+    port: 5347
+    ip: "127.0.0.1"
+    module: ejabberd_service
+    access: all
+    global_routes: false
+    hosts:
+      muc2.chat.example.org:
+        password: "<muc2's secret>"
+      push.chat.example.org:
+        password: "<apushd's secret>"
+```
+
+and the server's certificate (`certfiles`) names `muc2.<domain>`, which
+the zone points at the host (the A and SRV records `make dns MUC2=1`
+prints, for that domain). Pushes for MUC2's rooms need the
+`ejabberd-mod-apush` package of this release or later (`make module-deb`);
+an older one pushes none of them. Nothing else in ejabberd changes.
+
 ### The admin
 
 `admin@<domain>` is the admin. To create the account:
@@ -788,6 +897,7 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 make test-matrix    # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
 make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no image needed
+make test-muc2      # make env and make dns MUC2=1, compose config, no image needed
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
@@ -913,6 +1023,14 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   records, and `compose config` with the file (ejabberd's ports all kept
   plus 25, also with `CERTS=acme`). Without `DELTAGRAM_IMAGE` it builds a
   stand-in image whose `postimeesd` is a shell script making dummy keys.
+- **`make test-muc2`** writes the deployment with `MUC2=1` for
+  `muc2rig.test` and checks it without running it: the component's env
+  (its domain, the server's, the component secret, kept by a second
+  `make env`), `compose.env`'s file and image and their absence without
+  `MUC2`, `make dns`'s A, AAAA and SRV for `muc2` (from `compose.env` or
+  given), the self-signed certificate naming it, and `compose config` with
+  the file (the component in ejabberd's network namespace with its env and
+  volume, ejabberd's ports unchanged).
 - **`make test-acme`** runs the compose deployment with `CERTS=acme`
   through `make up`, against smallstep's step-ca as the ACME server (with
   challtestsrv as its DNS) and no ports published. step-ca validates over

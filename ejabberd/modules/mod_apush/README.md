@@ -197,6 +197,21 @@ as sender, or our occupant id stamped on it by the room) is never a
 mention. A mentions-only room pushes its mentions only; a room on every
 message pushes all of them, the mentions flagged in the summary.
 
+A room's message for a member with no session there is pushed from a
+MUC/Sub wrapper of any room, `mod_muc`'s own or one that came as XML
+(another server's over s2s, a component's such as MUC2), and from a
+XEP-0452 notification (`<mentions xmlns='urn:xmpp:mmn:0'/>` around a
+`<forwarded/>` groupchat message). What came as XML is read only from a
+room's JID, `room@service`, the service neither one of this server's hosts
+(an account's PEP) nor one of its pubsub services (whose items any account
+may write), and the message inside must be a groupchat message of that
+room's. The notification is a mention when the user bookmarked the room or
+lists it in `apushMentionsOnly`; from another room it is a room's message
+like any other. A wrapper with the push hint of kind `own` is the sender's
+own copy and no push. Only `mod_muc`'s own rooms are asked for a salt. A
+carbon is opened only when it comes from the account's own bare JID
+(ejabberd lets a forged one from anyone through).
+
 A burst is one push and at most one more: per registration and chat, the
 first message push goes out at once and opens a window of `push_window`
 seconds. The message pushes after it in the window are held; when the
