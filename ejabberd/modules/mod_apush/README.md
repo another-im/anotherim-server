@@ -419,8 +419,8 @@ below 99 % of the module's lines covered.
 
 ## Namespaces
 
-The namespaces of ours named here are their names since 2026-11-21
-(`https://ns.another.im/...`, libtacky 1.3 on). Their first names
-(`urn:tacky:...`, libtacky 1.2.x: the 0.8 apps, the Swift app) are served
-alike: read, advertised and answered in, as the repository's README says
+The namespaces of ours named here are `https://ns.another.im/...`
+(libtacky 1.3 on). Their first names, `urn:tacky:...` (libtacky 1.2.x: the
+0.8 apps, the Swift app), are also accepted until the 0.8 clients are gone:
+read, advertised and answered in, as the repository's README says
 ("Namespaces").

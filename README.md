@@ -65,9 +65,9 @@ archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
 ### Namespaces
 
 another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`
-since 2026-11-21 (libtacky 1.3 on); libtacky 1.2.x and the apps on it (0.8,
-the Swift app) speak their first names, `urn:tacky:<name>:<n>`. The server
-serves both until no such client is left:
+(libtacky 1.3 on). The first names, `urn:tacky:<name>:<n>`, which libtacky
+1.2.x and the apps on it (0.8, the Swift app) speak, are also accepted until
+the 0.8 clients are gone:
 
 - **read**: every element, iq and caps feature of ours is taken under
   either name (`mod_apush`'s hints, markers, polls and Matrix invites,
@@ -561,8 +561,10 @@ given, else the one written last time, else libtacky's default:
   the program's options, given as the service's command in a compose
   override (`command: [run, -rate, "60", -domain-rate, "300"]`).
 - **Opt-in.** Nobody is listed until they list themselves: an iq
-  `<listing xmlns='urn:tacky:directory:0'>` with `<name/>`, `<phone/>` and
-  `<code/>` (what is left out is not listed), or the ad-hoc command `list`
+  `<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
+  `<phone/>` and `<code/>` (what is left out is not listed; an image built
+  at the default `LIBTACKY_REF`, v1.1.0-beta1, still speaks the namespace's
+  first name), or the ad-hoc command `list`
   on `people.<domain>`; `<unlist/>` or the command `unlist` removes the
   entry. Only users of this domain list, and only themselves. A personal
   code or a registry's phone number someone else holds is refused. A
