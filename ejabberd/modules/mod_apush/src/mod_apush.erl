@@ -229,9 +229,12 @@
 %%% mentions only; a room on every message pushes all, its mentions flagged.
 %%% A room's message for a member with no session there comes in a MUC/Sub
 %%% wrapper (mod_muc's, or as XML from another server's room or a
-%%% component's) or as a XEP-0452 notification (urn:xmpp:mmn:0), which is
-%%% a mention whatever else says; the wrapper's push hint of kind own
-%%% (https://ns.another.im/push-hint/0) marks our own message's copy, no push.
+%%% component's, from a room's JID that is no host or pubsub service of
+%%% this server's) or as a XEP-0452 notification (urn:xmpp:mmn:0), a
+%%% mention when the room is bookmarked or mentions-only; the wrapper's
+%%% push hint of kind own (https://ns.another.im/push-hint/0) marks our own
+%%% message's copy, no push. A carbon is opened only from the account's
+%%% own bare JID.
 %%%
 %%% Some messages are archived but wake no one, one push per thing the
 %%% user sees: an album (XEP-0447 in the desktop's form) is pushed for its
@@ -935,7 +938,7 @@ mark_away(State) ->
 %% the call-end push. A XEP-0353 call only: a Matrix call ends otherwise.
 note_call(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, Reg,
 	  #{kind := call, account := Account, chat := Caller, id := Sid}, Pkt) when Sid /= <<>> ->
-    case is_jmi_call(Pkt) of
+    case is_jmi_call(Pkt, Account) of
 	true ->
 	    This = {jid:tolower(To), Node, field(<<"apushResource">>, Reg)},
 	    Regs = case ets_cache:lookup(?CALLS, {Account, Sid}) of
@@ -949,8 +952,8 @@ note_call(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
 note_call(_IQ, _Reg, _Summary, _Pkt) ->
     ok.
 
-is_jmi_call(Pkt) ->
-    #message{sub_els = Els} = unwrap(Pkt),
+is_jmi_call(Pkt, Account) ->
+    #message{sub_els = Els} = unwrap(Pkt, Account),
     lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, top(Els)).
 
 %% The JMI element of a message that ends a call, and the call's id:
@@ -992,7 +995,7 @@ offline_message(Acc) ->
 %% The caller's retract (or finish) of a call to the account (To), a
 %% carbon of it too.
 call_retracted(Pkt, #jid{lserver = LServer} = To) ->
-    #message{from = From} = Msg = misc:unwrap_carbon(Pkt),
+    #message{from = From} = Msg = own_carbon(Pkt, key(To)),
     case {call_end_el(Msg), From} of
 	{{<<"retract">>, Sid}, #jid{}} -> call_ended(LServer, key(To), Sid, key(From), retracted, none);
 	{{<<"finish">>, Sid}, #jid{}} -> call_ended(LServer, key(To), Sid, key(From), elsewhere, none);
@@ -1521,7 +1524,7 @@ verdict(Account, LServer, Reg, Pkt) ->
 event(none, _Account) ->
     {wake, none};
 event(#message{} = Pkt, Account) ->
-    case unwrap(Pkt) of
+    case unwrap(Pkt, Account) of
 	#message{type = error} = Msg ->
 	    {skip, Msg};
 	#message{from = #jid{} = From, to = To, sub_els = Els, meta = Meta} = Msg ->
@@ -1550,13 +1553,19 @@ event(Pkt, _Account) ->
 %% there: a MUC/Sub wrapper (mod_muc's own, built in memory, or one that
 %% came as XML: another server's room over s2s, a component's), or a
 %% XEP-0452 notification (urn:xmpp:mmn:0) of a message that mentions the
-%% member. What came as XML is the room's own message only: from the
-%% wrapper's sender (a bare JID) or one of its occupants, its `to` the
-%% wrapper's. The room's message keeps what the wrapper said in its meta:
-%% apush_mention (XEP-0452's, a mention whatever else says) and apush_own
-%% (the push hint of kind own on the wrapper: the sender's own copy).
-unwrap(#message{} = Msg) ->
-    case misc:unwrap_carbon(Msg) of
+%% member. A carbon is opened only when it comes from the account itself
+%% (ejabberd lets a forged one from anyone through). What came as XML is
+%% opened only when it comes from a room's JID (room@service, the service
+%% neither one of this server's hosts nor a pubsub service of theirs, whose
+%% items anyone may write) and holds a groupchat message of that room's;
+%% the message's `to` is replaced by the wrapper's (MUC2 addresses a
+%% XEP-0452 copy's message to the room). The room's message keeps what the
+%% wrapper said in its meta: apush_mention (XEP-0452's; filter/3 takes it
+%% for a room the user knows) and apush_own (the push hint of kind own on
+%% the wrapper: the sender's own copy).
+unwrap(#message{} = Msg, Account) ->
+    Opened = own_carbon(Msg, Account),
+    case Opened of
 	#message{type = T} = Outer when T /= error, T /= groupchat ->
 	    case unwrap_room(Outer) of
 		{Mention, #message{meta = Meta} = Event} ->
@@ -1568,6 +1577,16 @@ unwrap(#message{} = Msg) ->
 	    Inner
     end.
 
+%% The message a carbon holds when the account's own server sent it, else
+%% the stanza as it is.
+own_carbon(#message{from = #jid{} = From} = Msg, Account) ->
+    case key(From) == Account of
+	true -> misc:unwrap_carbon(Msg);
+	false -> Msg
+    end;
+own_carbon(Msg, _Account) ->
+    Msg.
+
 unwrap_room(#message{type = normal} = Outer) ->
     case misc:unwrap_mucsub_message(Outer) of
 	#message{} = Event -> {false, Event};
@@ -1576,36 +1595,55 @@ unwrap_room(#message{type = normal} = Outer) ->
 unwrap_room(Outer) ->
     unwrap_xml(Outer).
 
-unwrap_xml(#message{from = #jid{lresource = <<>>}, type = Type} = Outer) ->
-    case xmpp:get_subtag(Outer, #ps_event{}) of
-	#ps_event{items = #ps_items{node = Node, items = [#ps_item{sub_els = Els} | _]}}
-	  when Type == normal, (Node == ?NS_MUCSUB_NODES_MESSAGES orelse Node == ?NS_MUCSUB_NODES_SUBJECT) ->
-	    case room_message(Outer, Els) of
-		#message{} = Event -> {false, Event};
-		false -> false
-	    end;
-	_ ->
-	    case [F || #xmlel{children = Cs} = El <- top(Outer#message.sub_els), is_el(El, <<"mentions">>, ?NS_MMN),
-		       F <- Cs, is_el(F, <<"forwarded">>, ?NS_FORWARD)] of
-		[#xmlel{children = Fs} | _] ->
-		    case room_message(Outer, Fs) of
-			#message{type = groupchat, from = #jid{lresource = R}} = Event when R /= <<>> -> {true, Event};
-			_ -> false
+unwrap_xml(#message{from = From, type = Type} = Outer) ->
+    case is_room_sender(From) of
+	true ->
+	    case xmpp:get_subtag(Outer, #ps_event{}) of
+		#ps_event{items = #ps_items{node = Node, items = [#ps_item{sub_els = Els} | _]}}
+		  when Type == normal, (Node == ?NS_MUCSUB_NODES_MESSAGES orelse Node == ?NS_MUCSUB_NODES_SUBJECT) ->
+		    case room_message(Outer, Els) of
+			#message{} = Event -> {false, Event};
+			false -> false
 		    end;
-		[] ->
-		    false
-	    end
+		_ ->
+		    case [F || #xmlel{children = Cs} = El <- top(Outer#message.sub_els), is_el(El, <<"mentions">>, ?NS_MMN),
+			       F <- Cs, is_el(F, <<"forwarded">>, ?NS_FORWARD)] of
+			[#xmlel{children = Fs} | _] ->
+			    case room_message(Outer, Fs) of
+				#message{from = #jid{lresource = R}} = Event when R /= <<>> -> {true, Event};
+				_ -> false
+			    end;
+			[] ->
+			    false
+		    end
+	    end;
+	false ->
+	    false
+    end.
+
+%% A room's bare JID: a node part, and a service that is not one of this
+%% server's hosts (their accounts' PEP) nor one of their mod_pubsub
+%% services. Unknown (no ejabberd to ask) is no.
+is_room_sender(#jid{luser = U, lserver = S, lresource = <<>>}) when U /= <<>> ->
+    try
+	Hosts = ejabberd_option:hosts(),
+	not lists:member(S, Hosts) andalso
+	    not lists:any(fun(Host) -> gen_mod:is_loaded(Host, mod_pubsub) andalso
+					   lists:member(S, gen_mod:get_module_opt_hosts(Host, mod_pubsub))
+			  end, Hosts)
+    catch _:_ ->
+	    false
     end;
-unwrap_xml(_Outer) ->
+is_room_sender(_) ->
     false.
 
-%% The first <message/> among Els, decoded, when the room Outer is from
-%% sent it.
+%% The first <message/> among Els, decoded, when it is a groupchat message
+%% the room Outer is from sent; its `to` replaced by Outer's.
 room_message(#message{from = Room, to = To}, Els) ->
     case [El || #xmlel{name = <<"message">>} = El <- Els] of
 	[El | _] ->
-	    try xmpp:decode(El, ?NS_CLIENT, []) of
-		#message{from = #jid{} = From, type = T} = Event when T /= error ->
+	    try xmpp:decode(El, ?NS_CLIENT, [ignore_els]) of
+		#message{from = #jid{} = From, type = groupchat} = Event ->
 		    case jid:remove_resource(jid:tolower(From)) == jid:tolower(Room) of
 			true -> Event#message{to = To};
 			false -> false
@@ -1741,7 +1779,7 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 	false when Type == groupchat ->
 	    Nicks = [Nick || V <- values(<<"apushMentionsOnly">>, Reg),
 			     [K, Nick] <- [binary:split(V, <<" ">>)], K == Chat],
-	    case {is_forwarded_mention(Msg) orelse mentions(Msg, Chat, Nicks, key(To)), Nicks} of
+	    case {is_forwarded_mention(Msg, Chat, Nicks, To) orelse mentions(Msg, Chat, Nicks, key(To)), Nicks} of
 		{true, _} -> mention;
 		{false, _} when Nicks == [] -> not_quiet(Msg, Chat, Nicks, key(To));
 		{false, _} -> <<"a mentions-only room, and no mention">>
@@ -1815,9 +1853,20 @@ mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} =
 	 orelse lists:any(fun(El) -> explicit_mention(El, Msg, Room, Account) end, Els))
 	andalso not is_own(Msg, Room, Account).
 
-%% The room said so: a XEP-0452 notification's message (unwrap/1).
-is_forwarded_mention(#message{meta = Meta}) ->
-    maps:get(apush_mention, Meta, false) == true.
+%% The room said so: a XEP-0452 notification's message (unwrap/2), from a
+%% room the user knows: on the registration's mentions-only list, or in
+%% their bookmarks. Another's is a room's message as any.
+is_forwarded_mention(#message{meta = Meta}, Room, Nicks, To) ->
+    maps:get(apush_mention, Meta, false) == true andalso
+	(Nicks /= [] orelse is_bookmarked(To, Room)).
+
+is_bookmarked(#jid{luser = LUser, lserver = LServer}, Room) ->
+    try mod_pubsub:get_item({LUser, LServer, <<>>}, ?NS_BOOKMARKS, Room) of
+	#pubsub_item{} -> true;
+	_ -> false
+    catch _:_ ->
+	    false
+    end.
 
 is_unreadable(#message{sub_els = Els}) ->
     lists:any(fun(#xmlel{name = <<"encrypted">>}) -> true;
