@@ -1,7 +1,7 @@
 # mod_schedule
 
 A message sent later: the user's own server holds it and sends it as the
-user at the time they chose. The protocol is `urn:tacky:schedule:0`
+user at the time they chose. The protocol is `https://ns.another.im/schedule/0`
 (libtacky's `docs/protocol/schedule-0.md`); this module is its server
 scheduler. Telegram contacts are scheduled by the Telegram gateway in
 Telegram itself, never here.
@@ -21,7 +21,7 @@ modules:
 ## What a client does
 
 All `<iq/>`s go from the user's full JID to the domain, which lists
-`urn:tacky:schedule:0` in its disco#info with the four limits as an
+`https://ns.another.im/schedule/0` in its disco#info with the four limits as an
 XEP-0128 form.
 
 - `<schedule at='…'><forwarded><message/></forwarded></schedule>` (set):
@@ -49,7 +49,7 @@ but the host's own users.
 
 Every change (`added`, `changed`, `cancelled`, `released`, `failed` with a
 `reason`) is told to the user's online resources by a headline from the
-domain: `<changed xmlns='urn:tacky:schedule:0' with='chat' id='S'
+domain: `<changed xmlns='https://ns.another.im/schedule/0' with='chat' id='S'
 what='…'/>`.
 
 ## The release
@@ -72,7 +72,7 @@ the item failed). Released, it is the room's message as any: in the
 room's archive, and a MucSub event to every subscriber, the user's own
 devices included.
 
-The silent marker (`urn:tacky:silent:0`) and everything else in the
+The silent marker (`https://ns.another.im/silent/0`) and everything else in the
 message go as submitted; OMEMO payloads are held as they are and never
 re-encrypted.
 
@@ -124,3 +124,11 @@ raced by twenty processes among them; the image build runs them and fails
 below 99 % of each module's lines. `make test-cluster` runs two nodes of
 the image as one cluster (`tests/cluster.sh`). `make test-schedule` runs
 the image with real clients (`tests/schedule.sh`).
+
+## Namespaces
+
+The namespaces of ours named here are their names since 2026-11-21
+(`https://ns.another.im/...`, libtacky 1.3 on). Their first names
+(`urn:tacky:...`, libtacky 1.2.x: the 0.8 apps, the Swift app) are served
+alike: read, advertised and answered in, as the repository's README says
+("Namespaces").

@@ -1,6 +1,6 @@
 %%%-------------------------------------------------------------------
 %%% File    : mod_matrix_gw_rtc.erl
-%%% Purpose : MatrixRTC calls through the gateway (urn:tacky:matrix-rtc:0)
+%%% Purpose : MatrixRTC calls through the gateway (https://ns.another.im/matrix-rtc/0)
 %%%
 %%% The fork's own file (anotherim-server, ejabberd/modules/mod_matrix_gw;
 %%% matrixrtc-design-1.3.md §2, §3, §8; libtacky's
@@ -17,7 +17,7 @@
 %%%                  process does the adding, mod_matrix_gw_room:rtc_iq/3),
 %%%                  <delayed/>, <transports/>, <openid/>, <livekit-token/>
 %%%                  to G (route_iq/1); every iq from a resource whose
-%%%                  XEP-0115 caps lack urn:tacky:matrix-rtc:0 is
+%%%                  XEP-0115 caps lack https://ns.another.im/matrix-rtc/0 is
 %%%                  feature-not-implemented
 %%%   G -> device    each RTC event a room takes (the device's own echoed)
 %%%                  as <message><state/></message> from the chat JID to

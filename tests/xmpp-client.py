@@ -205,6 +205,13 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       (or `register: error <condition>`), then one `FIELD: VALUE` line per
       field of the command's result form.
 
+  XMPP_NAMES=new (the environment) has every command speak another.im's
+  namespaces under their new names (https://ns.another.im/..., libtacky
+  1.3's, the user's ruling of 2026-11-21) instead of the urn:tacky:... ones
+  of libtacky 1.2.x: push discovery and register, the silent marker, the
+  no-push hint, polls, live locations, schedule, sealed signals, client
+  access. The people directory's stays (its own tackyd).
+
   xmpp-client.py fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
       log in, enable push (XEP-0357) at PUSHJID/NODE with the FIELD=VALUE
       publish-options, and leave: MODE `offline` closes the stream (the
@@ -220,7 +227,7 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       `sent`.
 """
 
-import base64, hashlib, hmac, os, socket, ssl, sys, time, uuid
+import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
@@ -231,8 +238,20 @@ NS_BIND2 = "urn:xmpp:bind:0"
 NS_SM = "urn:xmpp:sm:3"
 NS_PING = "urn:xmpp:ping"
 NS_DISCO_INFO = "http://jabber.org/protocol/disco#info"
-NS_PUSH_WEBPUSH = "urn:tacky:push:webpush:0"   # apushd's
-NS_PUSH_FCM = "urn:tacky:push:fcm:0"
+NEW_NAMES = os.environ.get("XMPP_NAMES") == "new"
+
+
+def T(text):
+    """text with each urn:tacky:A:B:N (#fragment kept) as
+    https://ns.another.im/A/B/N when XMPP_NAMES=new, else as it is."""
+    if not NEW_NAMES:
+        return text
+    return re.sub(r"urn:tacky:([A-Za-z0-9.:-]*[A-Za-z0-9])",
+                  lambda m: "https://ns.another.im/" + m.group(1).replace(":", "/"), text)
+
+
+NS_PUSH_WEBPUSH = T("urn:tacky:push:webpush:0")   # apushd's
+NS_PUSH_FCM = T("urn:tacky:push:fcm:0")
 
 
 def q(ns, tag):
@@ -500,7 +519,7 @@ def kinds(host, port, jid, password, to):
     ]
     for i, extra in enumerate(stanzas):
         s.write("<message to=%s type='chat' id=%s>%s</message>"
-                % (quoteattr(to), quoteattr("album-1" if i == 0 else "k%d" % time.time_ns()), extra))
+                % (quoteattr(to), quoteattr("album-1" if i == 0 else "k%d" % time.time_ns()), T(extra)))
         time.sleep(0.3)
     time.sleep(1)
     s.close()
@@ -509,7 +528,7 @@ def kinds(host, port, jid, password, to):
 
 def quiet(host, port, jid, password, to, body):
     """A message sent quietly (urn:tacky:silent:0, libtacky's docs/protocol/silent-0.md)."""
-    send(host, port, jid, password, to, body, extra="<silent xmlns='urn:tacky:silent:0'/>")
+    send(host, port, jid, password, to, body, extra=T("<silent xmlns='urn:tacky:silent:0'/>"))
 
 
 NS_MUC = "http://jabber.org/protocol/muc"
@@ -1109,8 +1128,8 @@ def proxy65(host, port, proxy, jid, password, target, target_password):
     t.close()
     s.close()
 
-NS_SCHEDULE = "urn:tacky:schedule:0"
-NS_SILENT = "urn:tacky:silent:0"
+NS_SCHEDULE = T("urn:tacky:schedule:0")
+NS_SILENT = T("urn:tacky:silent:0")
 NS_FORWARD = "urn:xmpp:forward:0"
 NS_CARBONS = "urn:xmpp:carbons:2"
 NS_MAM = "urn:xmpp:mam:2"
@@ -1199,7 +1218,7 @@ def schedule(host, port, jid, password, *steps):
                 if fields.get("FORM_TYPE") == [NS_SCHEDULE]:
                     limits = ["%s=%s" % (k, v[0]) for k, v in fields.items() if k != "FORM_TYPE"]
             print("disco: %s %s" % ("yes" if NS_SCHEDULE in features else "no", " ".join(limits)), flush=True)
-            print("sealed-signals: %s" % ("yes" if "urn:tacky:push:sealed-signals:0" in features else "no"), flush=True)
+            print("sealed-signals: %s" % ("yes" if T("urn:tacky:push:sealed-signals:0") in features else "no"), flush=True)
         elif kind in ("submit", "roomsubmit"):
             parts = rest.split(":")
             nm, to, secs = parts[:3]
@@ -1429,7 +1448,7 @@ def phone(host, port, jid, password, push_jid, node, mode, seconds, *fields):
 
 
 NS_CAM = "urn:xmpp:cam:0"
-NS_CAM_TACKY = "urn:tacky:client-access:0"
+NS_CAM_TACKY = T("urn:tacky:client-access:0")
 
 
 def cam(host, port, jid, password, other, other_password):
@@ -1586,7 +1605,7 @@ def form_fields(x):
 
 def pubreg(host, port, jid, password, push_jid, *answers):
     s = legacy_login(host, port, jid, password)
-    node = "urn:tacky:push:register:0"
+    node = T("urn:tacky:push:register:0")
     first = ask(s, "<command xmlns='%s' node='%s' action='execute'/>" % (NS_COMMANDS, node), "reg1", "set", push_jid)
     if outcome(first) != "result":
         print("register: %s" % outcome(first), flush=True)

@@ -62,7 +62,7 @@ done
 "$ENGINE" exec "$NAME" ejabberdctl register ann "$DOMAIN" secret-ann >/dev/null
 "$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
 
-out=$("$ENGINE" run --rm --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,Z" \
+out=$("$ENGINE" run --rm --network "container:$NAME" -e XMPP_NAMES="${XMPP_NAMES:-old}" -v "$here/xmpp-client.py:/c.py:ro,Z" \
     "$PYTHON_IMAGE" python3 /c.py cam localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 first=$(sed -n '/^list: /,/^revoke phone/p' <<<"$out")

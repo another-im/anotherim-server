@@ -1,4 +1,4 @@
-%%% The fork's end-to-end keys (urn:tacky:matrix-e2e:0): the public keys
+%%% The fork's end-to-end keys (https://ns.another.im/matrix-e2e/0): the public keys
 %%% of the local users' Matrix devices, served to the devices over XMPP and
 %%% to the federation over HTTP, and the remote users' keys fetched and kept.
 %%%

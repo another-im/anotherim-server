@@ -33,7 +33,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_muc.erl` | the fork's: a Matrix room as a complete MUC room (below, "Rooms"), and the aliases of the rooms made here |
 | `src/mod_matrix_gw_content.erl` | the fork's: what a message carries besides its text (replies, mentions, places, polls, stickers, receipts), both ways, as functions of their input |
 | `src/mod_matrix_gw_profile.erl` | the fork's: names and avatars, ours to the federation and Matrix users' to XMPP (vCard, XEP-0153, XEP-0172) |
-| `src/mod_matrix_gw_rtc.erl` | the fork's: MatrixRTC calls (`urn:tacky:matrix-rtc:0`): membership state both ways, `<room-state/>`, delayed events, OpenID tokens and `/openid/userinfo` (below, "MatrixRTC calls") |
+| `src/mod_matrix_gw_rtc.erl` | the fork's: MatrixRTC calls (`https://ns.another.im/matrix-rtc/0`): membership state both ways, `<room-state/>`, delayed events, OpenID tokens and `/openid/userinfo` (below, "MatrixRTC calls") |
 | `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`, `_rtc`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
@@ -143,8 +143,8 @@ stage) and checks both answers. The package depends on exactly ejabberd
 | vcard-temp get on `u%srv@matrix.<domain>`, XEP-0172 `<nick/>`, XEP-0153 | the Matrix user's `query/profile` (kept an hour) | the vCard has `FN`, `NICKNAME` and the avatar as `PHOTO` (fetched through the media module); a direct chat's message names its sender in `<nick/>` (her `m.room.member`, else the cache); a subscription to the JID is accepted and a probe answered with an unavailable presence carrying the photo's hash and `<nick/>`: the contact shows offline, by the ruling below |
 | XEP-0447 share (XEP-0446 metadata), XEP-0066 | `m.image`, `m.video`, `m.audio`, `m.file` (an `mxc://`) | both ways through the server's upload store (root README, "Matrix files"); an EncryptedFile goes to the device as its `<event/>` |
 | `<event type='m.call.*'/>` in a direct chat | the VoIP module's `m.call.*` | both ways (below, "Matrix calls"); `m.call.invite` rings a phone through mod_apush |
-| `<event xmlns='urn:tacky:matrix-e2e:0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
-| `<send xmlns='urn:tacky:matrix-rtc:0'/>`, `<state/>` | MatrixRTC's membership, slot, notification and decline events | both ways, chats and rooms, below ("MatrixRTC calls") |
+| `<event xmlns='https://ns.another.im/matrix-e2e/0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
+| `<send xmlns='https://ns.another.im/matrix-rtc/0'/>`, `<state/>` | MatrixRTC's membership, slot, notification and decline events | both ways, chats and rooms, below ("MatrixRTC calls") |
 | | `m.presence` | not carried (not mapped, by decision) |
 
 ## Kept across a restart
@@ -373,8 +373,8 @@ The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
 and ejabberd's licence header on the new files; the eunit suites and the
 rig are this repository's and not part of it. 6, 8, 9 and 10 speak
-`urn:tacky:matrix-e2e:0`, the another.im client's wire (libtacky's
-`docs/protocol/matrix-e2e-0.md`), and 11 `urn:tacky:matrix-rtc:0`
+`https://ns.another.im/matrix-e2e/0`, the another.im client's wire (libtacky's
+`docs/protocol/matrix-e2e-0.md`), and 11 `https://ns.another.im/matrix-rtc/0`
 (`docs/protocol/matrix-rtc-0.md`), which ProcessOne may not want; 1-5 and 7
 stand without it. Patches 5-10 were made from the fork's history (media on
 the federation fork, calls, rooms and content on that, the end-to-end
@@ -388,7 +388,7 @@ until it is made again.
 ## The devices' queues (`mod_matrix_gw_todevice`)
 
 What is addressed to one device of a local user (libtacky's
-`urn:tacky:matrix-e2e:0`, "Gateway to device") is an iq set from the
+`https://ns.another.im/matrix-e2e/0`, "Gateway to device") is an iq set from the
 gateway's JID to the device's full JID, never a message: an iq to a
 resource that is gone fails at once, a message could be handed to another
 resource. The items wait in `matrix_todevice` (mnesia disc_copies,
@@ -610,7 +610,7 @@ PDUs (the key before the event it opens), typing and receipts after.
 MatrixRTC (MSC4143, Element Call and Element X, DMs included) puts a call's
 media through a LiveKit SFU and its membership into the room
 (`src/mod_matrix_gw_rtc.erl`; libtacky's `docs/protocol/matrix-rtc-0.md`
-is the wire, `urn:tacky:matrix-rtc:0`). The gateway moves membership
+is the wire, `https://ns.another.im/matrix-rtc/0`). The gateway moves membership
 events, delayed events, OpenID tokens and the media keys' Olm ciphertext
 (to-device, unchanged); it never holds a media key and never sees a frame.
 
@@ -623,7 +623,7 @@ events, delayed events, OpenID tokens and the media keys' Olm ciphertext
   now (the legacy `m.call.*` mapping had it before).
 - **Matrix to XMPP**: each RTC event a direct chat or a room takes (a
   remote one or a local device's own, echoed) reaches every resource of
-  the local members whose XEP-0115 caps carry `urn:tacky:matrix-rtc:0`, as
+  the local members whose XEP-0115 caps carry `https://ns.another.im/matrix-rtc/0`, as
   `<message type='chat|groupchat' from='<chat JID>'>` with `<state type id
   room sender ts state_key? sticky_ms?>JSON</state>`, `<x
   xmlns='p1:matrix'/>`, `<no-store/>` and `<no-copy/>` (each resource is
@@ -673,7 +673,7 @@ device's call driver does.
 - **Matrix to XMPP**: every `m.call.*` event of a direct room reaches the
   local user as
   `<message type='chat' from='bob%example.org@matrix.example.com' to='ann@example.com'>`
-  with `<event xmlns='urn:tacky:matrix-e2e:0' type='m.call.invite' id='$event'
+  with `<event xmlns='https://ns.another.im/matrix-e2e/0' type='m.call.invite' id='$event'
   room='!room:example.org' sender='@bob:example.org' ts='…'>` holding the
   event's content as JSON, and upstream's `<x xmlns='p1:matrix' room_id='…'/>`.
   Her own events are not echoed back; events in multi-user rooms are not
@@ -686,7 +686,7 @@ device's call driver does.
   refused with `not-acceptable`, content that is not a JSON object with
   `bad-request`; a sender of another server is ignored.
 - **Discovery**: the gateway's disco#info and that of each Matrix user's
-  JID carry `urn:tacky:matrix-e2e:0#calls`; a client offers calls in a
+  JID carry `https://ns.another.im/matrix-e2e/0#calls`; a client offers calls in a
   Matrix chat only then.
 - **Push**: mod_apush treats a forwarded `m.call.invite` as a XEP-0353
   `<propose/>`: an apush registration that takes calls gets an `apushKind
@@ -708,7 +708,7 @@ device's call driver does.
 
 `src/mod_matrix_gw_e2e.erl` keeps the public keys of the local users'
 Matrix devices (every private key stays on the device) and speaks
-`urn:tacky:matrix-e2e:0` (libtacky's `docs/protocol/matrix-e2e-0.md`) with
+`https://ns.another.im/matrix-e2e/0` (libtacky's `docs/protocol/matrix-e2e-0.md`) with
 them: an XMPP account is the Matrix user `@<localpart>:<matrix_domain>`,
 each device (an installation) one Matrix device bound to its resource.
 
@@ -751,7 +751,7 @@ each device (an installation) one Matrix device bound to its resource.
   the servers a user's changes go to and the local users sharing a room
   with someone are read from it and from the direct chats).
 - **Discovery**: the gateway and its users' JIDs advertise
-  `urn:tacky:matrix-e2e:0` (rooms are the rooms' part).
+  `https://ns.another.im/matrix-e2e/0` (rooms are the rooms' part).
 - Nothing is logged of key material: device ids, user ids, counts.
 - **The rig**: `tests/matrix/e2ekeys.sh` (`MATRIX_ONLY=e2e-keys`): ann's
   devices (`xmppkeys.py`, keys made with vodozemac) register and upload,
@@ -760,7 +760,7 @@ each device (an installation) one Matrix device bound to its resource.
   key; ann gets kay's keys and claims one over federation.
 ## End-to-end room events
 
-The gateway half of `urn:tacky:matrix-e2e:0`'s room events
+The gateway half of `https://ns.another.im/matrix-e2e/0`'s room events
 (`matrix-e2ee-design.md` §2.4, §2.5; the device's side is libtacky's
 `docs/protocol/matrix-e2e-0.md`), in `src/mod_matrix_gw_event.erl` with
 one hook each in the room module's `route/1`, `notify_event/2`,
@@ -768,12 +768,12 @@ one hook each in the room module's `route/1`, `notify_event/2`,
 holds no key.
 
 - **XMPP to Matrix**: a local user's `<message>` with `<event
-  xmlns='urn:tacky:matrix-e2e:0' type='T'>JSON</event>` to `u%srv@G`
+  xmlns='https://ns.another.im/matrix-e2e/0' type='T'>JSON</event>` to `u%srv@G`
   (chat) or a room JID (groupchat) is the room event `T` with that content,
   for every message type (`m.room.encrypted`, `m.call.*`, `m.reaction`,
   `m.key.verification.*`, an `m.room.message` with an EncryptedFile); a
   state type (`m.room.*` other than message and encrypted) is
-  `not-acceptable`. The sender's full JID gets `<sent xmlns='urn:tacky:matrix-e2e:0'
+  `not-acceptable`. The sender's full JID gets `<sent xmlns='https://ns.another.im/matrix-e2e/0'
   id='XMPP-ID' event='$id' room='!r:srv'/>` from `G` once it is stored,
   or the error (`forbidden` when the room's auth rules refuse it). A
   direct chat that does not exist is made first (encrypted when the event
@@ -781,7 +781,7 @@ holds no key.
 - **Encrypted rooms**: in a room whose state has `m.room.encryption`, a
   body, a file, a correction or a reaction, and an `<event/>` of another
   type than `m.room.encrypted`, come back `not-acceptable` with
-  `<not-encrypted xmlns='urn:tacky:matrix-e2e:0'/>`; typing and receipts
+  `<not-encrypted xmlns='https://ns.another.im/matrix-e2e/0'/>`; typing and receipts
   still cross.
 - **Matrix to XMPP**, the forwarded set, each as `<event type id room
   sender ts>JSON</event>` beside upstream's `<x xmlns='p1:matrix'/>`:
@@ -821,7 +821,7 @@ holds no key.
   `disc_copies`, with `matrix_sent_log` and `matrix_sent_seq` for the
   bound), written for every event a local user sends with an XMPP id, at
   most 10,000 per user, the oldest dropped.
-- **Discovery**: room JIDs carry `urn:tacky:matrix-e2e:0` in disco#info
+- **Discovery**: room JIDs carry `https://ns.another.im/matrix-e2e/0` in disco#info
   (identity `conference/text`); a Matrix user's JID `u%srv@G` answers the
   identity `gateway/matrix`, without the MUC feature.
 - **The rig**: `tests/matrix/e2erooms.sh` (`MATRIX_ONLY=e2e`): gwen on
@@ -923,3 +923,11 @@ no MIX, no MUC-Sub:
 The rig's block `rooms` (`tests/matrix/rooms.sh`, `MATRIX_ONLY=rooms`) runs
 each of these against Synapse; `test/mod_matrix_gw_muc_tests.erl` the
 mapping and a whole room made from XMPP on a running gateway.
+
+## Namespaces
+
+The namespaces of ours named here are their names since 2026-11-21
+(`https://ns.another.im/...`, libtacky 1.3 on). Their first names
+(`urn:tacky:...`, libtacky 1.2.x: the 0.8 apps, the Swift app) are served
+alike: read, advertised and answered in, as the repository's README says
+("Namespaces").

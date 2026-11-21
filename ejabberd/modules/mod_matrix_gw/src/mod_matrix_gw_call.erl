@@ -1,5 +1,5 @@
 %%% The fork's Matrix 1:1 calls: the Matrix VoIP module's m.call.* room
-%%% events cross the gateway both ways as the urn:tacky:matrix-e2e:0 <event/>
+%%% events cross the gateway both ways as the https://ns.another.im/matrix-e2e/0 <event/>
 %%% of a direct chat, opaque JSON the device's call driver reads and writes.
 %%%
 %%% Inbound, mod_matrix_gw_room's notify_event_xmpp/2 hands every m.call.*
@@ -7,7 +7,7 @@
 %%%
 %%%   <message type='chat' from='bob%example.org@matrix.example.com'
 %%%            to='ann@example.com'>
-%%%     <event xmlns='urn:tacky:matrix-e2e:0' type='m.call.invite' id='$ev'
+%%%     <event xmlns='https://ns.another.im/matrix-e2e/0' type='m.call.invite' id='$ev'
 %%%            room='!r:example.org' sender='@bob:example.org'
 %%%            ts='1761390000000'>{...the event's content...}</event>
 %%%     <x xmlns='p1:matrix' room_id='!r:example.org'/>
@@ -18,7 +18,7 @@
 %%% room event like any other the device sends (mod_matrix_gw_event: the
 %%% event's type and content into the direct room, made first when there is
 %%% none, and <sent/> back). The gateway and its user JIDs advertise
-%%% urn:tacky:matrix-e2e:0#calls (disco_features/1).
+%%% https://ns.another.im/matrix-e2e/0#calls (disco_features/1).
 -module(mod_matrix_gw_call).
 
 -export([forward/3, forward_message/3, disco_features/1]).

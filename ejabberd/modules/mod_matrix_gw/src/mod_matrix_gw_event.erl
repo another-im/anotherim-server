@@ -3,13 +3,13 @@
 %%% Purpose : Room events on the end-to-end wire, both ways
 %%%
 %%% The fork's own file (anotherim-server, ejabberd/modules/mod_matrix_gw):
-%%% the urn:tacky:matrix-e2e:0 room events of matrix-e2ee-design.md §2.5
+%%% the https://ns.another.im/matrix-e2e/0 room events of matrix-e2ee-design.md §2.5
 %%% and the room iqs of §2.4, as functions of their input, which the room
 %%% module (mod_matrix_gw_room) calls from its few hooks.
 %%%
 %%% XMPP -> Matrix: a <message> from a local user carrying
 %%%
-%%%   <event xmlns='urn:tacky:matrix-e2e:0' type='T'>JSON content</event>
+%%%   <event xmlns='https://ns.another.im/matrix-e2e/0' type='T'>JSON content</event>
 %%%
 %%% to u%srv@G (chat) or a room JID (groupchat) is the room event of type T
 %%% with that content, whatever T is (m.room.encrypted, m.call.*,
@@ -17,7 +17,7 @@
 %%% EncryptedFile); a state type (m.room.* but message and encrypted) is
 %%% refused, those have their own iqs. The sender's full JID gets
 %%%
-%%%   <message from='G'><sent xmlns='urn:tacky:matrix-e2e:0' id='XMPP-ID'
+%%%   <message from='G'><sent xmlns='https://ns.another.im/matrix-e2e/0' id='XMPP-ID'
 %%%     event='$id' room='!r:srv'/><no-store xmlns='urn:xmpp:hints'/></message>
 %%%
 %%% once the event is stored, or an error. A plain body (or file, edit,

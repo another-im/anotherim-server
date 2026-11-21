@@ -97,9 +97,9 @@ anything the account sent itself (a sent carbon, a note to self). Nor what
 is archived but is no new thing to see, one push per album, poll or
 location, by its elements in the clear: an album's per-file source
 attachment (`<sources xmlns='urn:xmpp:sfs:0'/>` with XEP-0367's
-`<attach-to/>`), a poll vote (`<vote xmlns='urn:tacky:poll:0'/>`), a
+`<attach-to/>`), a poll vote (`<vote xmlns='https://ns.another.im/poll/0'/>`), a
 XEP-0308 correction bringing a poll's `<results/>`, and one moving a live
-location (`<live xmlns='urn:tacky:live-location:0'/>` or a `<geoloc/>`).
+location (`<live xmlns='https://ns.another.im/live-location/0'/>` or a `<geoloc/>`).
 Nor what changes a message already there rather than bringing one, whose
 body is a fallback or the same message again (the user, 2026-11-06: "hx26 ·
 another.im team -- 72 new messages", the room's last message not hx26's):
@@ -112,7 +112,7 @@ A caption (`<attach-to/>` with XEP-0428's whole-body fallback for
 `urn:xmpp:sfs:0`) is held like a muted chat's message unless it mentions
 us: its album or file was pushed. What only an OMEMO payload carries
 cannot be seen and is pushed as any message, unless the sender marks it:
-a message with `<no-push xmlns='urn:tacky:push-hint:0'/>` as a direct
+a message with `<no-push xmlns='https://ns.another.im/push-hint/0'/>` as a direct
 child (any `kind`; libtacky's `docs/protocol/push-hint-0.md`, put beside
 an OMEMO envelope too) is never pushed nor counted, and is picked from a
 pending queue only when no other message is there. A caption or a hinted
@@ -126,7 +126,7 @@ and not the user reading or writing the chat when the user sends one. A
 client's OMEMO 2 message carries XEP-0384's fallback body (libtacky's,
 Kaidan's), a receipt, marker, reaction or chat state sealed in the
 envelope none (Kaidan seals its receipts and chat states already). The
-server's disco#info names `urn:tacky:push:sealed-signals:0` for it, and
+server's disco#info names `https://ns.another.im/push/sealed-signals/0` for it, and
 libtacky seals its receipts, markers and reactions in an OMEMO 2 chat
 only when both servers of the chat name it. The user's own sealed
 `<displayed/>` is invisible here; the XEP-0490 read position the same
@@ -378,7 +378,7 @@ A JSON summary sealed to the device's key:
   mentions-only room or one on every message; absent otherwise, never
   `false`. The apps ring for it where a room's other pushes are silent.
 - `silent`: `true` on a message sent quietly, one carrying
-  `<silent xmlns='urn:tacky:silent:0'/>` (libtacky's
+  `<silent xmlns='https://ns.another.im/silent/0'/>` (libtacky's
   `docs/protocol/silent-0.md`) or XEP-0334's proposed `<no-notify
   xmlns='urn:xmpp:hints'/>` beside its body or `<encrypted/>`; absent
   otherwise. It is pushed all the same (counted, muted, held as any
@@ -416,3 +416,11 @@ push.
 `test/mod_apush_tests.erl`: the rules on their own, then every path on an
 ejabberd started in the test node. The image build runs them and fails
 below 99 % of the module's lines covered.
+
+## Namespaces
+
+The namespaces of ours named here are their names since 2026-11-21
+(`https://ns.another.im/...`, libtacky 1.3 on). Their first names
+(`urn:tacky:...`, libtacky 1.2.x: the 0.8 apps, the Swift app) are served
+alike: read, advertised and answered in, as the repository's README says
+("Namespaces").

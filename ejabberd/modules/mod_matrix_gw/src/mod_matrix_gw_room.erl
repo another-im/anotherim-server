@@ -310,7 +310,7 @@ route(#presence{from = From, to = #jid{luser = <<C, _/binary>>} = To,
                     ok
             end
     end;
-%% the fork: a message carrying a urn:tacky:matrix-e2e:0 <event/> is the
+%% the fork: a message carrying a https://ns.another.im/matrix-e2e/0 <event/> is the
 %% room event it names (mod_matrix_gw_event); any other comes back once,
 %% marked, for the clauses below
 route(#message{meta = Meta} = Pkt)
@@ -4124,7 +4124,7 @@ notify_event_xmpp(#event{type = ?ROOM_AVATAR, state_key = <<"">>, state_map = SM
                   end),
     fetch_avatar(Event#event.state_map, Data);
 %% the fork: m.call.* in a direct room, forwarded to the local user as the
-%% urn:tacky:matrix-e2e:0 <event/> (mod_matrix_gw_call); none in a room
+%% https://ns.another.im/matrix-e2e/0 <event/> (mod_matrix_gw_call); none in a room
 notify_event_xmpp(
   #event{type = <<"m.call.", _/binary>> = Type, id = EventID, sender = Sender,
          origin_server_ts = TS, json = JSON},

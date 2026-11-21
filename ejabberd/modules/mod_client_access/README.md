@@ -32,9 +32,9 @@ account's disco#info lists `urn:xmpp:cam:0` when its owner asks.
       <auth><fast/><password/></auth>
       <permission status='unrestricted'/>
       <user-agent><software>another.im</software><device>Pixel 8</device></user-agent>
-      <session xmlns='urn:tacky:client-access:0' resource='another.im.Ab3dE…'
+      <session xmlns='https://ns.another.im/client-access/0' resource='another.im.Ab3dE…'
                ip='203.0.113.9' state='hibernated' since='2026-10-27T07:58:41Z' conn='c2s_tls'/>
-      <push xmlns='urn:tacky:client-access:0' service='push.another.im'/>
+      <push xmlns='https://ns.another.im/client-access/0' service='push.another.im'/>
     </client>
     …
   </clients>
@@ -77,7 +77,7 @@ PLAIN), `<grant/>` for an OAuth token. `<permission/>` is `unrestricted`
 for a connected client, a token holder and a password client, `normal` for
 a grant alone.
 
-### urn:tacky:client-access:0
+### https://ns.another.im/client-access/0
 
 The XEP has no element for a session's resource and address, nor for push
 registrations, which the apps need ("this device" by its bound JID; "End
@@ -142,3 +142,11 @@ its info) is visible to the admin's `user_sessions_info` too.
 `test/mod_client_access_tests.erl` (the image build, `make test`) and
 `make test-client-access` (tests/client-access.sh, real clients against the
 image); `make test-module-deb` runs the scenario against the package.
+
+## Namespaces
+
+The namespaces of ours named here are their names since 2026-11-21
+(`https://ns.another.im/...`, libtacky 1.3 on). Their first names
+(`urn:tacky:...`, libtacky 1.2.x: the 0.8 apps, the Swift app) are served
+alike: read, advertised and answered in, as the repository's README says
+("Namespaces").

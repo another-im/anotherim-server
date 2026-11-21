@@ -28,7 +28,7 @@
 %%%                  (fewer when media_max_bytes is large: ?MEM_BUDGET over
 %%%                  it), each within ?FETCH_DEADLINE in all; the table
 %%%                  bounded by media_max_entries as matrix_media is
-%%%   the wire       <media-id/> and <media-fetch/> in urn:tacky:matrix-e2e:0
+%%%   the wire       <media-id/> and <media-fetch/> in https://ns.another.im/matrix-e2e/0
 %%%                  to the gateway's JID, for the local users (route_iq/1)
 %%%   plain chats    an XMPP share (XEP-0066 OOB, XEP-0447 with XEP-0446
 %%%                  metadata) of a file in the store is an m.image, m.video,

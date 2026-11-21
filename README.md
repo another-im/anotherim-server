@@ -30,7 +30,7 @@ anotherim-server/
       mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
       mod_s3_upload/       file upload into an S3 bucket
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
-      mod_schedule/        a message held and sent later as the user (urn:tacky:schedule:0)
+      mod_schedule/        a message held and sent later as the user (https://ns.another.im/schedule/0)
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
       mod_asip/            the XMPP-to-SIP phone gateway (numbers as <number>@sip.<domain>, the PBX
                            registered as its SIP peer); upstream.patch, mod_sip's fixes offered to ProcessOne
@@ -46,8 +46,8 @@ anotherim-server/
 | **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. |
 | **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself; the release needs a patch of ours for it (see "Patched ejabberd"). |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
-| **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`urn:tacky:silent:0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
-| **scheduled messages** | `mod_schedule` (`urn:tacky:schedule:0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
+| **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/silent/0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
+| **scheduled messages** | `mod_schedule` (`https://ns.another.im/schedule/0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
 | **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
@@ -61,6 +61,32 @@ anotherim-server/
 
 Everything but the archive is in mnesia. Past a few thousand users the
 archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
+
+### Namespaces
+
+another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`
+since 2026-11-21 (libtacky 1.3 on); libtacky 1.2.x and the apps on it (0.8,
+the Swift app) speak their first names, `urn:tacky:<name>:<n>`. The server
+serves both until no such client is left:
+
+- **read**: every element, iq and caps feature of ours is taken under
+  either name (`mod_apush`'s hints, markers, polls and Matrix invites,
+  `mod_schedule`, the Matrix gateway);
+- **advertise**: every disco feature and XEP-0128 form is listed under
+  both names (sealed signals, schedule and its limits, the gateway's
+  features, apushd's push features and commands);
+- **answer**: a reply to a request goes in the names of the request
+  (`mod_schedule`'s answers and errors, the gateway's iq answers and
+  bounces, apushd's commands);
+- **send unasked**: what is not a reply, and may reach any resource or the
+  archive, carries each element of ours under both names, the new one
+  first (`mod_schedule`'s `<changed/>`, `mod_client_access`'s extension
+  elements, the gateway's Matrix events, `<sent/>` and RTC state); an iq
+  the gateway asks of one device (its to-device queue) goes in the names
+  that device resumed in, or that its caps name.
+
+The gateway's half is `mod_matrix_gw_ns` (the router's `filter_packet`):
+the gateway's own modules speak the new names only.
 
 ## Running a server
 
@@ -239,7 +265,7 @@ copy. The module is `anotherimAndroid`. Removing `fcm.json` and running
 `make env` again turns FCM off.
 
 The clients find the Web Push key and the FCM module's name through
-apushd's disco (`urn:tacky:push:webpush:0` and `urn:tacky:push:fcm:0`), so
+apushd's disco (`https://ns.another.im/push/webpush/0` and `https://ns.another.im/push/fcm/0`), so
 nothing in the apps depends on them; an Android app on a server with no FCM
 module stays connected instead. apushd runs as nobody, so this directory is readable by
 every user of the host.
@@ -250,7 +276,7 @@ every user of the host.
 accounts on other servers too (ejabberd's `mod_push`, Prosody's
 `mod_cloud_notify`, any XEP-0357 server), the way Conversations has
 `p2.siacs.eu`; `PUBLIC_PUSH=0` turns it off. Both are kept. An account
-there runs apushd's ad-hoc command `urn:tacky:push:register:0` at
+there runs apushd's ad-hoc command `https://ns.another.im/push/register/0` at
 `push.<domain>` and gets a secret for its token, tag and server, and
 enables push at its own server with it (XEP-0357's `secret`). apushd keeps
 nothing: the secret is an HMAC with `apushd/register-1.key`, which `make
@@ -901,8 +927,8 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   - the component port listens on 127.0.0.1 only, and apushd connects with
     the deployment's secret;
   - apushd's Web Push key and its FCM module's name reach a client through
-    its disco (an apushd with `urn:tacky:push:webpush:0` and
-    `urn:tacky:push:fcm:0`);
+    its disco (an apushd with `https://ns.another.im/push/webpush/0` and
+    `https://ns.another.im/push/fcm/0`);
   - the envelope apushd receives opens with ann's key to a summary naming
     Bob as her roster does, for ann, counting one, without the text;
   - the push window (5 seconds here): three messages at once are one push
@@ -962,7 +988,7 @@ make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no imag
   registration).
 - **`make test-schedule`** runs the image as `make env` writes it, ann and
   bob registered, bob offline. It checks:
-  - the domain advertises `urn:tacky:schedule:0` with its limits;
+  - the domain advertises `https://ns.another.im/schedule/0` with its limits;
   - ann schedules six messages, five to bob; one for
     `telegram.<domain>` is redirected to the gateway (the configuration's
     `@DOMAIN@` reached `pass_through`), one past a year is `too-far`;

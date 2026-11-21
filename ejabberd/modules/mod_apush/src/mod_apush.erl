@@ -75,7 +75,7 @@
 %%%                           pushed one summary of kind subscribe (below);
 %%%                           user_send_packet notes the user's answer
 %%%   disco_local_features    the server's disco#info names
-%%%                           urn:tacky:push:sealed-signals:0 (below)
+%%%                           https://ns.another.im/push/sealed-signals/0 (below)
 %%%
 %%% A burst in one chat is one push and, at most, one more: per
 %%% registration and chat, the first message push goes out at once and
@@ -234,8 +234,8 @@
 %%% (<sources/> with XEP-0367's <attach-to/>), and its caption, or a
 %%% file's (<attach-to/> with XEP-0428's whole-body fallback for
 %%% urn:xmpp:sfs:0), only when it mentions us; a poll vote
-%%% (urn:tacky:poll:0 <vote/>), a correction bringing a poll's <results/>
-%%% and a correction moving a live location (urn:tacky:live-location:0
+%%% (https://ns.another.im/poll/0 <vote/>), a correction bringing a poll's <results/>
+%%% and a correction moving a live location (https://ns.another.im/live-location/0
 %%% <live/>, or a <geoloc/>) never are. Nor is what changes a message
 %%% already there rather than bringing one, whose body is only a fallback
 %%% or the same message again: a XEP-0308 correction (but a poll's close),
@@ -246,7 +246,7 @@
 %%% the room's last message not hx26's); libtacky alerts for none of them
 %%% either. All by elements in the clear: what
 %%% only an OMEMO payload carries is pushed as any message, unless the
-%%% sender says so (or, under OMEMO 2, it has no body beside it: below): a message with urn:tacky:push-hint:0's <no-push/> as a
+%%% sender says so (or, under OMEMO 2, it has no body beside it: below): a message with https://ns.another.im/push-hint/0's <no-push/> as a
 %%% direct child (any kind; libtacky's docs/protocol/push-hint-0.md) is
 %%% no push either, the same shapes' hint beside an OMEMO envelope. A
 %%% caption or a hinted message still is one when it mentions us or is a
@@ -261,7 +261,7 @@
 %%% (libtacky's; Kaidan's, with XEP-0428's <fallback/> for it), while a
 %%% receipt, a marker, a reaction or a chat state sealed in the envelope
 %%% (Kaidan seals its receipts and chat states) has none. The server's
-%%% disco#info names urn:tacky:push:sealed-signals:0 for it, and libtacky
+%%% disco#info names https://ns.another.im/push/sealed-signals/0 for it, and libtacky
 %%% seals its receipts, markers and reactions in an OMEMO 2 chat only when
 %%% both servers of the chat name it. Our own sealed <displayed/> is not
 %%% seen; the XEP-0490 read position the same read publishes starts the
@@ -288,7 +288,7 @@
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
 %%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
 %%% and a room's message that mentions us carries "mention":true, one sent
-%%% quietly (urn:tacky:silent:0's <silent/>, or XEP-0334's proposed
+%%% quietly (https://ns.another.im/silent/0's <silent/>, or XEP-0334's proposed
 %%% <no-notify/>) "silent":true (each absent otherwise; the device posts a
 %%% silent one with no sound and no banner, pushed all the same); sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 %%% tag (16) || ciphertext, the key HKDF-SHA256 of the shared secret with
@@ -683,7 +683,7 @@ update_siblings(US, Drop, New) ->
 remove_user(LUser, LServer) ->
     mnesia:dirty_delete(apush_sibling, {LUser, LServer}).
 
-%% The server's disco#info names urn:tacky:push:sealed-signals:0: a signal
+%% The server's disco#info names https://ns.another.im/push/sealed-signals/0: a signal
 %% sealed in an OMEMO 2 envelope (no body beside it) is no push and no
 %% count here (has_content/1), so libtacky may seal its receipts, markers
 %% and reactions when both servers of a chat name it.
@@ -1508,7 +1508,7 @@ verdict(Account, LServer, Reg, Pkt) ->
 
 %% What a stanza wakes the device for: an incoming call (a XEP-0353
 %% <propose/>, or a Matrix m.call.invite the Matrix gateway forwards as its
-%% urn:tacky:matrix-e2e:0 <event/>), an incoming message with a body or an OMEMO
+%% https://ns.another.im/matrix-e2e/0 <event/>), an incoming message with a body or an OMEMO
 %% 0.3 payload (has_content/1), or
 %% nothing (receipts, markers, chat states, key transports, errors, what
 %% the account sent itself). `none`, no stanza, is the keepalive's wake.
@@ -1554,7 +1554,7 @@ unwrap(#message{} = Msg) ->
 %% Under OMEMO 2 only a payload with a body beside it is one: a client's
 %% message carries XEP-0384's fallback body (libtacky's, Kaidan's), and
 %% one with none is a signal sealed in the envelope (a receipt, a marker,
-%% a reaction, a chat state), the urn:tacky:push:sealed-signals:0 this
+%% a reaction, a chat state), the https://ns.another.im/push/sealed-signals/0 this
 %% server names. Under OMEMO 0.3 any payload is, as ever: it seals a
 %% body's text alone, and not every client puts a fallback beside it.
 has_content(#message{body = Body, sub_els = Els}) ->
@@ -1574,8 +1574,8 @@ is_album(Els) ->
 %% What is archived but wakes no one, by its elements in the clear: an
 %% album's per-file source attachment (XEP-0447 <sources/> with
 %% XEP-0367's <attach-to/>; the announcement was pushed), a poll vote
-%% (urn:tacky:poll:0 <vote/>), and a XEP-0308 correction that only moves
-%% a live location (urn:tacky:live-location:0 <live/>, or a new
+%% (https://ns.another.im/poll/0 <vote/>), and a XEP-0308 correction that only moves
+%% a live location (https://ns.another.im/live-location/0 <live/>, or a new
 %% <geoloc/>) or brings a poll's results.
 is_quiet_kind(#message{sub_els = Els0}) ->
     Els = top(Els0),
@@ -1613,7 +1613,7 @@ is_caption(#message{sub_els = Els0}) ->
 				 fxml:get_tag_attr_s(<<"for">>, El) == ?NS_SFS
 		  end, Els).
 
-%% The sender's hint that a message is no push (urn:tacky:push-hint:0's
+%% The sender's hint that a message is no push (https://ns.another.im/push-hint/0's
 %% <no-push/>, libtacky's docs/protocol/push-hint-0.md, any kind): a
 %% direct child, outside any encryption.
 is_no_push(#message{sub_els = Els}) ->
@@ -1997,7 +1997,7 @@ message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Ment
 	    end,
     with(archive_id, archive_id(Msg, Account, Chat), with(id, Msg#message.id, Named)).
 
-%% Sent quietly: the marker of urn:tacky:silent:0 (or XEP-0334's proposed
+%% Sent quietly: the marker of https://ns.another.im/silent/0 (or XEP-0334's proposed
 %% <no-notify/>) on the message itself, outside any encryption.
 is_silent(#message{sub_els = Els}) ->
     lists:any(fun(El) -> is_el(El, <<"silent">>, ?NS_SILENT) orelse
@@ -2020,7 +2020,7 @@ call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
 	   id => Id, media => lists:usort(Media)}).
 
 %% A Matrix m.call.invite, as the Matrix gateway forwards it: <event
-%% xmlns='urn:tacky:matrix-e2e:0' type='m.call.invite'> with the event's
+%% xmlns='https://ns.another.im/matrix-e2e/0' type='m.call.invite'> with the event's
 %% content as JSON in its character data.
 is_matrix_invite(El) ->
     is_el(El, <<"event">>, ?NS_MATRIX_E2E) andalso

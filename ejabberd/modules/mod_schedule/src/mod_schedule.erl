@@ -187,7 +187,7 @@ disco_info(Acc, _Host, _Module, _Node, _Lang) ->
 %% The requests
 %%--------------------------------------------------------------------
 %% gen_iq_handler decodes the request with this: the xmpp codec knows none
-%% of urn:tacky:schedule:0, and would answer bad-request itself.
+%% of https://ns.another.im/schedule/0, and would answer bad-request itself.
 decode_iq_subel(El) ->
     El.
 
@@ -394,7 +394,7 @@ has_payload(#xmlel{children = Children}) ->
 			     orelse is_el(El, <<"file-sharing">>, ?NS_SFS)
 	      end, Children).
 
-%% The marker of urn:tacky:silent:0, or XEP-0334's proposed <no-notify/>.
+%% The marker of https://ns.another.im/silent/0, or XEP-0334's proposed <no-notify/>.
 is_silent(#xmlel{children = Children}) ->
     lists:any(fun(El) -> is_el(El, <<"silent">>, ?NS_SILENT) orelse
 			     is_el(El, <<"no-notify">>, ?NS_HINTS)
