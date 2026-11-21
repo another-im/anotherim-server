@@ -191,7 +191,16 @@ changes nothing, and running it again keeps the secrets and keys.
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options. A
 listener's `hosts` takes neither, so the component listener accepts its
-secret for any component name. It listens on 127.0.0.1 only.
+secret for any component name. It listens on 127.0.0.1 only, and that is
+this deployment's choice: everything that can reach the port runs in
+ejabberd's own network namespace. The stricter form, which the MUC2
+design's security notes ask for, is a `hosts:` map on the listener naming
+each component with a password of its own, so that one component's
+secret opens no other name; a listener with `hosts` accepts no name
+outside it, so the map names every component that connects (`push.`,
+`telegram.`, `delta.`, `people.`, `muc2.`). It needs the names written out,
+so it belongs to a hand-kept configuration (a server on ProcessOne's
+package, "Group rooms (MUC2)" below), not to this template.
 
 ### DNS
 

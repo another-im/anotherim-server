@@ -58,6 +58,10 @@
 ###   name, phone number or personal code, opt-in. It needs no module and no
 ###   privilege here; mod_disco lists it among the domain's items while it
 ###   is connected, as it lists every component.
+### * The group rooms (MUC2=1 at make env) run beside as the component
+###   muc2.<domain> (the MUC2 component): rooms of channels, plain MUC to
+###   every client, open to other servers over federation like
+###   conference.<domain>. No module and no privilege here either.
 ### * File transfer relay: mod_proxy65 (XEP-0065 SOCKS5 bytestreams) as
 ###   proxy.<domain> on port 7777, for the local users, so a Jingle file
 ###   transfer over the SOCKS5 transport (XEP-0260) still goes when the two
@@ -160,7 +164,8 @@ listen:
     ## XEP-0114 components, on the loopback only: the apushd daemon, the
     ## XEP-0357 app server the clients enable push at as push.<domain>, the
     ## Telegram gateway as telegram.<domain>, the Delta Chat gateway as
-    ## delta.<domain> and the people directory as people.<domain>. All share this
+    ## delta.<domain>, the people directory as people.<domain> and the group
+    ## rooms as muc2.<domain>. All share this
     ## container's network namespace, so nothing else can reach the port,
     ## whatever is published or routed. The secret is for any component
     ## name (a listener's `hosts` takes no keyword, so it cannot say
@@ -170,7 +175,13 @@ listen:
     ## server's names (5269, the certificate naming it): with PUBLIC_PUSH=1
     ## apushd answers push.<domain>'s for their accounts, a secret of its
     ## own per registration (urn:tacky:push:register:0); mod_apush and
-    ## this server's accounts are not on that path.
+    ## this server's accounts are not on that path. muc2.<domain> is reached
+    ## so by every other server's users. The stricter form is a `hosts:`
+    ## map naming each component with a password of its own, so that one
+    ## component's secret opens no other name (the MUC2 design's security
+    ## notes ask for it); it needs the names written out, so it belongs to
+    ## a hand-kept configuration (README.md "Group rooms (MUC2)"), not to
+    ## this template.
     port: 5347
     ip: "127.0.0.1"
     module: ejabberd_service
