@@ -666,13 +666,12 @@ once split the traffic.
 Pushes. A member who is not in a channel gets its messages at their bare
 JID as ejabberd's MUC/Sub wrapper, archived like any message, and a message
 that mentions them as XEP-0452's forward (`urn:xmpp:mmn:0`) instead.
-`mod_apush` opens neither yet, so a phone whose app is closed is not woken
-for MUC2's rooms (a connected client gets everything): ejabberd's
-`misc:unwrap_mucsub_message` opens only the wrappers of ejabberd's own
-rooms, whose message is still a record, not one that came in as XML, and
-nothing looks into XEP-0452's forward; both end as "nothing to wake for".
-A XEP-0513 mention by occupant id is found only in this server's own rooms,
-whose salt `mod_apush` reads from `mod_muc`.
+`mod_apush` opens both, as it opens another server's room's wrappers: the
+forward is pushed as a mention (a mentions-only room's too), and the copy of
+a member's own message, which MUC2 marks with the push hint of kind `own`,
+wakes no one. A XEP-0513 mention by occupant id is found only in this
+server's own rooms, whose salt `mod_apush` reads from `mod_muc`; MUC2's
+forward needs none.
 
 A server on ProcessOne's ejabberd package runs the image beside it with
 the host's network, the component port being ejabberd's on the loopback
