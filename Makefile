@@ -1,6 +1,6 @@
 # anotherim-server: ejabberd 26.09 with the organisation's modules, the push
 # daemon beside it and, when wanted, the Telegram gateway, the Delta Chat
-# gateway and the people directory, run by compose
+# gateway, the people directory and the group rooms (MUC2), run by compose
 # (docker or podman). One image and one configuration everywhere; a
 # deployment is its environment, which `make env` writes into
 # state/<domain>/ (README.md).
@@ -23,7 +23,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...]
+#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUC2=1]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make directory-import DOMAIN=... CSV=registry.csv
 #                                      a registry (jid,name,phone,code) into the running directory
@@ -32,6 +32,7 @@
 #                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
 #   make test-deltagram                make env DELTAGRAM=1 and make dns with a stand-in gateway
 #                                      image, and compose config with its file (tests/deltagram.sh)
+#   make test-muc2                     make env MUC2=1, make dns and compose config with compose.muc2.yaml (tests/muc2.sh)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #
@@ -41,15 +42,17 @@
 # acme (Let's Encrypt by ejabberd itself). TACKYGRAM=1 adds the Telegram
 # gateway as telegram.<domain>, DELTAGRAM=1 the Delta Chat gateway as
 # delta.<domain> (the domain's mail on port 25), DIRECTORY=1 the people
-# directory as people.<domain>. PUBLIC_PUSH=1 (kept) opens push.<domain> to
-# other servers' accounts: make dns then lists its records, certs-selfsigned
-# always names it, and make up with CERTS=acme asks for it too. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
+# directory as people.<domain>, MUC2=1 the group rooms as muc2.<domain>,
+# which other servers reach too. PUBLIC_PUSH=1 (kept) opens push.<domain> to
+# other servers' accounts. For both make dns then lists the name's records,
+# certs-selfsigned always names it, and make up with CERTS=acme asks for it
+# too; make dns and make up know either from compose.env when not given. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
 # UPLOAD_URL, ACME_URL, the iOS and Android push keys, the gateway's API
 # credentials, calls and HTTPS port, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-tls-sync test-deltagram test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-tls-sync test-deltagram test-muc2 test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -58,6 +61,7 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 DIRECTORY_IMAGE ?= $(REGISTRY)/people-directory:latest
+MUC2_IMAGE ?= $(REGISTRY)/muc2:latest
 STATE   = $(CURDIR)/state/$(DOMAIN)
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
 # files are changed and not committed), in federation/v1/version.
@@ -75,6 +79,8 @@ need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 # PUBLIC_PUSH as given, else as make env kept it
 public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/compose.env 2>/dev/null))
+# MUC2 as given, else 1 when make env wrote it into compose.env
+muc2 = $(or $(MUC2),$(shell grep -q '^MUC2_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
 
 image:
 	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f ejabberd/Dockerfile .
@@ -187,6 +193,11 @@ test-cluster: image
 test-deltagram:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" tests/deltagram.sh
 
+# The group rooms' deployment without its image: make env MUC2=1, make dns,
+# certs-selfsigned and compose config with compose.muc2.yaml (tests/muc2.sh).
+test-muc2:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" tests/muc2.sh
+
 # Matrix federation through the gateway fork (mod_matrix_gw), against a
 # Synapse under a test CA, both sides driven by the rig's clients (tests/matrix/).
 test-matrix: image
@@ -208,17 +219,17 @@ env:
 	$(need_domain)
 	$(need_ip)
 	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    DIRECTORY=$(DIRECTORY) ENGINE=$(ENGINE) \
+	    DIRECTORY=$(DIRECTORY) MUC2=$(MUC2) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) ./env.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) MUC2_IMAGE=$(MUC2_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's: the host and the
 # MUC service, the SRV records clients, servers and calls look up; with
 # DELTAGRAM=1 the domain's mail too: the MX (this host, whose A/AAAA are
 # above), SPF, the DKIM key make env made (its record as dkim-keygen printed
 # it, a whole line or the TXT value alone), DMARC, and the PTR to ask the
-# hosting provider for; with PUBLIC_PUSH=1 push.<domain>'s too, which
-# other servers look up.
+# hosting provider for; with PUBLIC_PUSH=1 push.<domain>'s too, and with
+# MUC2=1 muc2.<domain>'s, which other servers look up.
 dns:
 	$(need_domain)
 	$(need_ip)
@@ -243,6 +254,13 @@ dns:
 	    printf '%-30s IN SRV   0 5 5269 $(DOMAIN).\n' _xmpp-server._tcp.push; \
 	  else \
 	    echo '; push.$(DOMAIN) needs no record while only this server'"'"'s accounts push there (PUBLIC_PUSH=1 adds them)'; \
+	  fi; \
+	  if [ '$(muc2)' = 1 ]; then \
+	    echo '; muc2.$(DOMAIN): the group rooms (MUC2=1), which other servers reach on 5269;'; \
+	    echo '; its A record is for the certificate'"'"'s HTTP-01 with CERTS=acme'; \
+	    printf '%-30s IN A     %s\n' muc2 $(IP); \
+	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' muc2 $(IP6);) \
+	    printf '%-30s IN SRV   0 5 5269 $(DOMAIN).\n' _xmpp-server._tcp.muc2; \
 	  fi; \
 	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
 	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
@@ -269,22 +287,23 @@ certs-selfsigned:
 	$(need_domain)
 	mkdir -p $(STATE)/certs
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:push.$(DOMAIN)" \
+	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:push.$(DOMAIN),DNS:muc2.$(DOMAIN)" \
 	    -keyout $(STATE)/certs/key.tmp -out $(STATE)/certs/cert.tmp 2>/dev/null
 	cat $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp > $(STATE)/certs/server.pem
 	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
 	chmod 0644 $(STATE)/certs/server.pem
 
 # With CERTS=acme, once ejabberd has started: the certificate for the domain
-# and conference.<domain>, and push.<domain> with PUBLIC_PUSH=1, asked for
-# when ejabberd holds none for one of them (a fresh database volume,
-# PUBLIC_PUSH=1 newly given); it is kept there and ejabberd renews it.
+# and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and muc2.<domain>
+# with MUC2=1, asked for when ejabberd holds none for one of them (a fresh
+# database volume, PUBLIC_PUSH=1 or MUC2=1 newly given); it is kept there
+# and ejabberd renews it.
 up:
 	$(need_domain)
 	$(need_env)
 	$(compose) up -d
 	@if grep -qx CERTS=acme $(STATE)/compose.env; then \
-	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))"; \
+	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))$(if $(filter 1,$(muc2)), muc2.$(DOMAIN))"; \
 	    $(compose) exec -T ejabberd ejabberdctl started || exit 1; \
 	    held=$$($(compose) exec -T ejabberd ejabberdctl list_certificates) || exit 1; \
 	    for n in $$names; do printf '%s\n' "$$held" | grep -q "^$$n[[:space:]]" || missing=1; done; \

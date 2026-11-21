@@ -1,7 +1,7 @@
 #!/bin/sh
 # make env: everything a deployment is, in state/<domain>/ (README.md,
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
-# DELTAGRAM, DIRECTORY, ENGINE and the images; the other settings come from the environment
+# DELTAGRAM, DIRECTORY, MUC2, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
 # before anything is written, and a second run keeps the secrets and keys.
 #
@@ -46,6 +46,9 @@
 #                    DIRECTORY_SELF_PHONE     1: users list their own phone (default),
 #                                             0: a phone only from the registry import
 #                    DIRECTORY_SELF_CODE      the same for the personal code
+#   muc2/            0700, with MUC2=1:
+#     env            0600, rewritten: muc2.<domain>, the server's domain and the
+#                    component secret (the group rooms' component)
 #
 # PUBLIC_PUSH=1 opens push.<domain> to the accounts of other servers (XEP-0357
 # over federation: README.md "Push for other servers"), PUBLIC_PUSH=0 closes
@@ -64,9 +67,11 @@
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
 CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
+MUC2=${MUC2:-}
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
 [ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
 [ -z "$DIRECTORY" ] || : "${DIRECTORY_IMAGE:?}"
+[ -z "$MUC2" ] || : "${MUC2_IMAGE:?}"
 state=$(cd "$(dirname "$0")" && pwd)/state/$DOMAIN
 die() { echo "make env: $*" >&2; exit 1; }
 keep() {    # keep FILE NAME DEFAULT: the environment's, else state/<domain>/FILE's, else DEFAULT
@@ -150,6 +155,7 @@ files=compose.yaml
 [ -n "$TACKYGRAM" ] && [ "$CERTS" = acme ] && files=$files:compose.tackygram-acme.yaml
 [ -n "$DELTAGRAM" ] && files=$files:compose.deltagram.yaml
 [ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
+[ -n "$MUC2" ] && files=$files:compose.muc2.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"
@@ -165,6 +171,7 @@ files=compose.yaml
     fi
     [ -z "$DELTAGRAM" ] || echo "DELTAGRAM_IMAGE=$DELTAGRAM_IMAGE"
     [ -z "$DIRECTORY" ] || echo "DIRECTORY_IMAGE=$DIRECTORY_IMAGE"
+    [ -z "$MUC2" ] || echo "MUC2_IMAGE=$MUC2_IMAGE"
     [ -z "$public" ] || echo "PUBLIC_PUSH=$public"
     [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
 } > "$state/compose.env"
@@ -283,6 +290,18 @@ if [ -n "$DIRECTORY" ]; then
     mv "$dir/env.tmp" "$dir/env"
     echo "make env: people directory: people.$DOMAIN, country code ${country:-none}," \
         "local only $local_only, self phone $self_phone, self code $self_code" >&2
+fi
+
+# the group rooms (MUC2): its env; other servers reach muc2.<domain> over
+# federation, so make dns lists it and the certificate names it
+if [ -n "$MUC2" ]; then
+    dir=$state/muc2
+    mkdir -p "$dir"
+    chmod 0700 "$dir"
+    (umask 077; printf '%s\n' '# make env: the group rooms, MUC2 (rewritten by every make env MUC2=1)' \
+        "MUC2_DOMAIN=muc2.$DOMAIN" "MUC2_SERVER=$DOMAIN" "COMPONENT_SECRET=$secret" > "$dir/env.tmp")
+    mv "$dir/env.tmp" "$dir/env"
+    echo "make env: group rooms (MUC2): muc2.$DOMAIN, open to other servers; make dns lists it, the certificate names it" >&2
 fi
 
 grep -q '^EJABBERD_MACRO_S3_SECRET=.' "$state/secrets.env" ||
