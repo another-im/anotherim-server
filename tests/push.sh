@@ -17,6 +17,8 @@
 # it (MucSub) with her occupant id from its self-presence and puts it on
 # mentions-only; bob's plain message there is no push, his message with a
 # XEP-0513 mention of her occupant id is one, its summary saying mention.
+# Then bob forges a carbon of a room's mention of her and a XEP-0452
+# forward of his own: each pushed as his plain message, no mention.
 # Then bob writes to her quietly (urn:tacky:silent:0's <silent/>): still one
 # push, its sealed summary saying "silent": true, which the plain one before
 # did not. Then an album in the desktop's XEP-0447 form, a poll's vote and
@@ -230,6 +232,30 @@ mentioned=$(opened "$(envelopes | tail -1)")
 echo "      the mention's summary: $mentioned"
 check "it is the room's, flagged mention" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
+
+# Forgeries (review RV-SRV-MUC2 H2, M1): bob sends ann a carbon of a room's
+# message mentioning her, and a XEP-0452 forward of his own "room" message;
+# each outer stanza has a body of its own. A carbon not from ann's own bare
+# JID is not opened and a forward not from a room's JID is not read, so each
+# is pushed as bob's plain message: his chat, no mention.
+forged_mention="<message xmlns='jabber:client' from='$room/carol' to='ann@$DOMAIN' type='groupchat'><body>Ann!</body><mention xmlns='urn:xmpp:mentions:0' jid='ann@$DOMAIN'/></message>"
+for forgery in \
+    "<message to='ann@$DOMAIN' type='chat' id='forged-carbon'><body>carbon</body><received xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'>$forged_mention</forwarded></received></message>" \
+    "<message to='ann@$DOMAIN' type='chat' id='forged-mmn'><body>mmn</body><mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' from='bob@$DOMAIN/x' type='groupchat'><body>Ann!</body></message></forwarded></mentions></message>"; do
+    sleep $((window + 1))
+    before=$(envelopes | wc -l)
+    client raw localhost 5223 "bob@$DOMAIN" secret-bob "$forgery" >/dev/null
+    for _ in $(seq 10); do
+        [ "$(envelopes | wc -l)" -gt "$before" ] && break
+        sleep 1
+    done
+    kind=$(sed -n "s/.* id='forged-\([a-z]*\)'.*/\1/p" <<<"$forgery")
+    check "a forged $kind from bob: one push ($(($(envelopes | wc -l) - before)))" [ "$(($(envelopes | wc -l) - before))" = 1 ]
+    forged=$(opened "$(envelopes | tail -1)")
+    echo "      the forged $kind's summary: $forged"
+    check "it is bob's chat, no room's, no mention" \
+        bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && ! grep -q "\"mention\"" <<<"$0"' "$forged" "bob@$DOMAIN"
+done
 
 # A message sent quietly: pushed all the same (the design of 2026-10-26:
 # a quiet notification, not none), the sealed summary saying so for the

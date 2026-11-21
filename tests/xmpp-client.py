@@ -20,6 +20,8 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and send one chat message per BODY, then wait a second so they
       are routed before the stream closes. Prints `sent`.
 
+  xmpp-client.py raw HOST PORT JID PASSWORD STANZA...
+      log in and send each STANZA as written (a forgery), then wait a second
   xmpp-client.py kinds HOST PORT JID PASSWORD TO
       log in and send TO an album in the desktop's XEP-0447 form (a
       body-less announcement, two source attachments, a caption), a poll
@@ -467,6 +469,17 @@ def send(host, port, jid, password, to, *bodies, extra=""):
     for body in bodies:
         s.write("<message to=%s type='chat' id=%s><body>%s</body>%s</message>"
                 % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body), extra))
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
+
+
+def raw(host, port, jid, password, *stanzas):
+    """Sends each stanza as written (a test's forgery), after presence."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s.write("<presence/>")
+    for stanza in stanzas:
+        s.write(stanza)
     time.sleep(1)
     s.close()
     print("sent", flush=True)
@@ -1694,6 +1707,8 @@ if __name__ == "__main__":
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
+    elif cmd == "raw" and len(args) >= 5:
+        raw(args[0], int(args[1]), *args[2:])
     elif cmd == "kinds" and len(args) == 5:
         kinds(args[0], int(args[1]), *args[2:])
     elif cmd == "quiet" and len(args) == 6:
