@@ -16,7 +16,8 @@
 -define(HOST, <<"example.com">>).
 -define(FORGET, <<"forget.example">>).
 -define(NS, <<"urn:xmpp:cam:0">>).
--define(NS_TACKY, <<"urn:tacky:client-access:0">>).
+-define(NS_TACKY, <<"urn:tacky:client-access:0">>).		% libtacky 1.2.x's
+-define(NS_TACKY_NEW, <<"https://ns.another.im/client-access/0">>).	% since 2026-11-21
 -define(M, mod_client_access).
 
 j(S) -> jid:decode(S).
@@ -174,7 +175,15 @@ bare(Full) -> jid:encode(jid:remove_resource(j(Full))).
 revoke(Full, Id) ->
     iq(Full, bare(Full), set, cam(<<"revoke">>, [{<<"id">>, Id}])).
 
+%% Each client's extension elements come in both namespaces, alike; a
+%% test reads the old one's (and every list sees it so: no session, push
+%% registration or address in only one of them).
 parse(C) ->
+    Old = parse(C, ?NS_TACKY),
+    ?assertEqual(Old, parse(C, ?NS_TACKY_NEW)),
+    Old.
+
+parse(C, NsTacky) ->
     Text = fun(Path) -> case fxml:get_path_s(C, Path) of <<>> -> none; V -> V end end,
     [Auth] = [A || #xmlel{name = <<"auth">>} = A <- C#xmlel.children],
     #{id => fxml:get_tag_attr_s(<<"id">>, C),
@@ -189,12 +198,13 @@ parse(C) ->
       uri => Text([{elem, <<"user-agent">>}, {elem, <<"uri">>}, cdata]),
       sessions => [maps:from_list([{K, V} || {K, V} <- E#xmlel.attrs, K /= <<"xmlns">>])
 		   || #xmlel{name = <<"session">>} = E <- C#xmlel.children,
-		      fxml:get_tag_attr_s(<<"xmlns">>, E) == ?NS_TACKY],
+		      fxml:get_tag_attr_s(<<"xmlns">>, E) == NsTacky],
       push => [fxml:get_tag_attr_s(<<"service">>, E)
 	       || #xmlel{name = <<"push">>} = E <- C#xmlel.children,
-		  fxml:get_tag_attr_s(<<"xmlns">>, E) == ?NS_TACKY],
+		  fxml:get_tag_attr_s(<<"xmlns">>, E) == NsTacky],
       address => [fxml:get_tag_attr_s(<<"ip">>, E)
-		  || #xmlel{name = <<"last-address">>} = E <- C#xmlel.children]}.
+		  || #xmlel{name = <<"last-address">>} = E <- C#xmlel.children,
+		     fxml:get_tag_attr_s(<<"xmlns">>, E) == NsTacky]}.
 
 by_device(Device, Clients) ->
     [C] = [C || #{device := D} = C <- Clients, D == Device],

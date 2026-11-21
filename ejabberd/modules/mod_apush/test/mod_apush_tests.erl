@@ -171,7 +171,31 @@ rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
       fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0,
-      fun read_rules/0]}.
+      fun read_rules/0, fun both_namespaces/0]}.
+
+%% Since 2026-11-21 our namespaces are https://ns.another.im/... (libtacky
+%% 1.3 on); libtacky 1.2.x's urn:tacky:... names are read alike: the
+%% no-push hint, the silent marker, a poll's vote and close, a Matrix call
+%% invite.
+both_namespaces() ->
+    Me = ?ANN,
+    E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
+    lists:foreach(
+      fun({Hint, Silent, Poll, E2E}) ->
+	      ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, Hint, [{<<"kind">>, <<"vote">>}], [])])),
+	      ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Hint, [], [])]))),
+	      ?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Silent, [], [])]))),
+	      ?assert(mod_apush:is_quiet_kind(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"vote">>, Poll, [], [])]))),
+	      ?assert(mod_apush:is_poll_close(el(<<"poll">>, Poll, [], []))),
+	      ?assert(mod_apush:is_matrix_invite(el(<<"event">>, E2E, [{<<"type">>, <<"m.call.invite">>}], [])))
+      end,
+      [{<<"https://ns.another.im/push-hint/0">>, <<"https://ns.another.im/silent/0">>,
+	<<"https://ns.another.im/poll/0">>, <<"https://ns.another.im/matrix-e2e/0">>},
+       {<<"urn:tacky:push-hint:0">>, <<"urn:tacky:silent:0">>,
+	<<"urn:tacky:poll:0">>, <<"urn:tacky:matrix-e2e:0">>}]),
+    %% a name of neither generation is not it
+    ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"https://ns.another.im/silent">>, [], [])]))),
+    ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, <<"urn:tacky:push-hint">>, [], [])]))).
 
 %% Who takes a read push, and what it says: apushRead "1" (or "true") on
 %% an apush registration that is not PushKit's; the summary the chat and
@@ -1036,10 +1060,13 @@ sealed_signals_feature() ->
     Host = j(?HOST),
     {result, Features} = ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty,
 						 [From, Host, <<>>, <<"en">>]),
+    ?assert(lists:member(<<"https://ns.another.im/push/sealed-signals/0">>, Features)),
     ?assert(lists:member(<<"urn:tacky:push:sealed-signals:0">>, Features)),
-    ?assertEqual({result, [<<"urn:tacky:push:sealed-signals:0">>, <<"x">>]},
+    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>,
+			   <<"urn:tacky:push:sealed-signals:0">>, <<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<>>, <<"en">>)),
-    ?assertEqual({result, [<<"urn:tacky:push:sealed-signals:0">>]},
+    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>,
+			   <<"urn:tacky:push:sealed-signals:0">>]},
 		 mod_apush:disco_features(empty, From, Host, <<>>, <<"en">>)),
     ?assertEqual({result, [<<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<"node">>, <<"en">>)),

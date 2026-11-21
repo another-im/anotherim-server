@@ -17,7 +17,8 @@
 -define(BOB, <<"bob@example.com">>).
 -define(BOB_HOME, <<"bob@example.com/home">>).
 -define(CAROL, <<"carol@example.com">>).
--define(NS, <<"urn:tacky:schedule:0">>).
+-define(NS, <<"urn:tacky:schedule:0">>).		% libtacky 1.2.x's, most tests'
+-define(NS_NEW, <<"https://ns.another.im/schedule/0">>).
 -define(LANG, <<"en">>).
 
 %%--------------------------------------------------------------------
@@ -217,6 +218,7 @@ ejabberd_test_() ->
 	     [{timeout, 30, {Name, fun() -> fresh(), F() end}}
 	      || {Name, F} <- [{"the module's options", fun options/0},
 			       {"disco: the feature and the limits", fun disco/0},
+			       {"both namespaces, each answered in its own", fun namespaces/0},
 			       {"submit and list", fun submit_and_list/0},
 			       {"a release: bare JID, carbons, archive", fun release/0},
 			       {"a silent message keeps its marker", fun silent_release/0},
@@ -281,13 +283,59 @@ disco() ->
     ?assertMatch(#{<<"max-horizon">> := [<<"86400">>], <<"max-per-chat">> := [<<"3">>],
 		   <<"max-total">> := [<<"5">>], <<"max-bytes">> := [<<"2048">>]}, Values),
     %% mod_disco's own form is still there
-    ?assertEqual(2, length(Forms)),
+    ?assertEqual(3, length(Forms)),
+    %% and the same under the new name (2026-11-21)
+    ?assert(lists:member(?NS_NEW, Features)),
+    [NewForm] = [F || #xdata{fields = Fs} = F <- Forms,
+		      lists:member(#xdata_field{var = <<"FORM_TYPE">>, type = hidden, values = [?NS_NEW]}, Fs)],
+    NewValues = maps:from_list([{V, Vs} || #xdata_field{var = V, values = Vs} <- NewForm#xdata.fields]),
+    ?assertEqual(Values#{<<"FORM_TYPE">> := [?NS_NEW]}, NewValues),
     %% a node, another module's info, an error: left alone
     ?assertEqual({result, [<<"x">>]}, mod_schedule:disco_features({result, [<<"x">>]}, j(?PHONE), j(?HOST), <<"node">>, ?LANG)),
     ?assertEqual({error, e}, mod_schedule:disco_features({error, e}, j(?PHONE), j(?HOST), <<>>, ?LANG)),
-    ?assertEqual({result, [?NS]}, mod_schedule:disco_features(empty, j(?PHONE), j(?HOST), <<>>, ?LANG)),
+    ?assertEqual({result, [?NS_NEW, ?NS]}, mod_schedule:disco_features(empty, j(?PHONE), j(?HOST), <<>>, ?LANG)),
     ?assertEqual([], mod_schedule:disco_info([], ?HOST, mod_muc, <<>>, ?LANG)),
     ?assertEqual([], mod_schedule:disco_info([], ?HOST, mod_disco, <<"node">>, ?LANG)).
+
+%% Since 2026-11-21 https://ns.another.im/schedule/0, and libtacky 1.2.x's
+%% urn:tacky:schedule:0 alike: a request is answered in its namespace (the
+%% answer, an error's condition, a list's items), a <changed/> headline
+%% comes in both, and a silent marker of either name is kept.
+namespaces() ->
+    session(?PHONE),
+    In = fun(NS, El) -> El#xmlel{attrs = lists:keystore(<<"xmlns">>, 1, El#xmlel.attrs, {<<"xmlns">>, NS})} end,
+    lists:foreach(
+      fun(NS) ->
+	      R = ask(set, In(NS, schedule(3600, message(?BOB, <<"in ", NS/binary>>)))),
+	      #iq{type = result, sub_els = [#xmlel{name = <<"scheduled">>} = S]} = R,
+	      ?assertEqual(NS, attr(<<"xmlns">>, S)),
+	      Id = attr(<<"id">>, S),
+	      Msgs = collect(),
+	      Changed = [C || #message{type = headline, sub_els = Els} <- Msgs,
+			      #xmlel{name = <<"changed">>} = C <- Els, attr(<<"id">>, C) == Id],
+	      ?assertEqual([?NS_NEW, ?NS], [attr(<<"xmlns">>, C) || C <- Changed]),
+	      #iq{type = result, sub_els = [#xmlel{name = <<"list">>} = L]} = ask(get, sel_in(NS, <<"list">>)),
+	      ?assertEqual(NS, attr(<<"xmlns">>, L)),
+	      ?assert(lists:any(fun(#xmlel{name = <<"item">>} = I) -> attr(<<"id">>, I) == Id end, L#xmlel.children)),
+	      %% an error's condition in the request's namespace
+	      E = ask(set, In(NS, schedule(10 * 365 * 86400, message(?BOB, <<"far">>)))),
+	      #stanza_error{sub_els = [Cond]} = xmpp:get_error(E),
+	      ?assertEqual({<<"too-far">>, NS}, {Cond#xmlel.name, attr(<<"xmlns">>, Cond)}),
+	      ?assertEqual(ok, cancel_in(NS, Id))
+      end, [?NS_NEW, ?NS]),
+    %% a silent marker under the new name is one too
+    Id2 = id_of(submit(?BOB, 3600, <<"hush">>, [el(<<"silent">>, <<"https://ns.another.im/silent/0">>, [], [])])),
+    [Item] = [I || #xmlel{name = <<"item">>} = I <- list(), attr(<<"id">>, I) == Id2],
+    ?assertEqual(<<"true">>, attr(<<"silent">>, Item)),
+    ?assertEqual(ok, cancel_in(?NS, Id2)).
+
+sel_in(NS, Name) -> el(Name, NS, [], []).
+
+cancel_in(NS, Id) ->
+    case ask(set, el(<<"cancel">>, NS, [{<<"id">>, Id}], [])) of
+	#iq{type = result} -> ok;
+	Other -> Other
+    end.
 
 submit_and_list() ->
     session(?PHONE),

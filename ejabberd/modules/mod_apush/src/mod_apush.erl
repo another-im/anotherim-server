@@ -312,17 +312,21 @@
 -compile([export_all, nowarn_export_all]).
 -endif.
 
+%% Our own namespaces are each a list, [New, Old]: since 2026-11-21 the
+%% https://ns.another.im/ name (libtacky 1.3 on), and the urn:tacky: one
+%% of libtacky 1.2.x (the 0.8 apps, the Swift app), read alike and both
+%% advertised (README, "Namespaces").
 -define(NS_JMI, <<"urn:xmpp:jingle-message:0">>).
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
 -define(NS_OMEMO2, <<"urn:xmpp:omemo:2">>).
--define(NS_SEALED_SIGNALS, <<"urn:tacky:push:sealed-signals:0">>).
+-define(NS_SEALED_SIGNALS, [<<"https://ns.another.im/push/sealed-signals/0">>, <<"urn:tacky:push:sealed-signals:0">>]).
 -define(NS_MARKERS, <<"urn:xmpp:chat-markers:0">>).
 -define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
--define(NS_SILENT, <<"urn:tacky:silent:0">>).
+-define(NS_SILENT, [<<"https://ns.another.im/silent/0">>, <<"urn:tacky:silent:0">>]).
 -define(NS_SFS, <<"urn:xmpp:sfs:0">>).
 -define(NS_ATTACHING, <<"urn:xmpp:message-attaching:1">>).
 -define(NS_FALLBACK, <<"urn:xmpp:fallback:0">>).
@@ -331,12 +335,12 @@
 -define(NS_MODERATE, [<<"urn:xmpp:message-moderate:1">>, <<"urn:xmpp:message-moderate:0">>]).
 -define(NS_FASTEN, <<"urn:xmpp:fasten:0">>).
 -define(NS_REACTIONS, <<"urn:xmpp:reactions:0">>).
--define(NS_POLL, <<"urn:tacky:poll:0">>).
--define(NS_LIVE, <<"urn:tacky:live-location:0">>).
+-define(NS_POLL, [<<"https://ns.another.im/poll/0">>, <<"urn:tacky:poll:0">>]).
+-define(NS_LIVE, [<<"https://ns.another.im/live-location/0">>, <<"urn:tacky:live-location:0">>]).
 -define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
--define(NS_PUSH_HINT, <<"urn:tacky:push-hint:0">>).
+-define(NS_PUSH_HINT, [<<"https://ns.another.im/push-hint/0">>, <<"urn:tacky:push-hint:0">>]).
 -define(NS_REPLY, <<"urn:xmpp:reply:0">>).
--define(NS_MATRIX_E2E, <<"urn:tacky:matrix-e2e:0">>).
+-define(NS_MATRIX_E2E, [<<"https://ns.another.im/matrix-e2e/0">>, <<"urn:tacky:matrix-e2e:0">>]).
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
@@ -690,7 +694,7 @@ disco_features(Acc, _From, _To, <<>>, _Lang) ->
 		   {result, Fs} -> Fs;
 		   empty -> []
 	       end,
-    {result, [?NS_SEALED_SIGNALS | Features]};
+    {result, ?NS_SEALED_SIGNALS ++ Features};
 disco_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
@@ -2199,5 +2203,8 @@ values(Var, #xdata{fields = Fields}) ->
 xmlns(El) ->
     fxml:get_tag_attr_s(<<"xmlns">>, El).
 
+%% NS is one namespace or a list of them (our own are each [New, Old]:
+%% the https://ns.another.im/ name and libtacky 1.2.x's urn:tacky: one).
+is_el(#xmlel{name = Name} = El, Name, NSs) when is_list(NSs) -> lists:member(xmlns(El), NSs);
 is_el(#xmlel{name = Name} = El, Name, NS) -> xmlns(El) == NS;
 is_el(_, _, _) -> false.

@@ -1,5 +1,5 @@
 %%% mod_schedule: a message sent later, held by the user's own server
-%%% (urn:tacky:schedule:0, libtacky's docs/protocol/schedule-0.md).
+%%% (https://ns.another.im/schedule/0; urn:tacky:schedule:0 too, libtacky's docs/protocol/schedule-0.md).
 %%%
 %%% A local user submits a <message/> with the time it is to go; the server
 %%% keeps it (Mnesia by default, replicated over a cluster; SQL with
@@ -56,8 +56,15 @@
 -compile([export_all, nowarn_export_all]).
 -endif.
 
--define(NS, <<"urn:tacky:schedule:0">>).
--define(NS_SILENT, <<"urn:tacky:silent:0">>).
+%% Since 2026-11-21 the namespace is https://ns.another.im/schedule/0
+%% (libtacky 1.3 on); libtacky 1.2.x's urn:tacky:schedule:0 is served
+%% alike: both handled and advertised (the feature, the limits' form), a
+%% request answered in the namespace it came in (legacy/2), and the
+%% <changed/> headline, which no request precedes, sent in both.
+-define(NS, <<"https://ns.another.im/schedule/0">>).
+-define(NS_OLD, <<"urn:tacky:schedule:0">>).
+-define(NS_ALL, [?NS, ?NS_OLD]).
+-define(NS_SILENT, [<<"https://ns.another.im/silent/0">>, <<"urn:tacky:silent:0">>]).
 -define(NS_OMEMO, [<<"eu.siacs.conversations.axolotl">>, <<"urn:xmpp:omemo:2">>]).
 -define(NS_OPENPGP, <<"urn:xmpp:openpgp:0">>).
 -define(NS_SFS, <<"urn:xmpp:sfs:0">>).
@@ -99,6 +106,7 @@ start_store(Mod, Host, Opts) ->
     ejabberd_hooks:add(ejabberd_started, ?MODULE, ejabberd_started, 50),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{iq_handler, ejabberd_local, ?NS, process_iq},
+	  {iq_handler, ejabberd_local, ?NS_OLD, process_iq},
 	  {hook, disco_local_features, disco_features, 50},
 	  {hook, disco_info, disco_info, 110},		% after mod_disco's, which drops what came before
 	  {hook, sm_receive_packet, sm_receive_packet, 50},
@@ -131,7 +139,8 @@ mod_options(Host) ->
 
 mod_doc() ->
     #{desc => ["Holds a user's message and sends it later as the user "
-	       "(urn:tacky:schedule:0; ejabberd/modules/mod_schedule)."],
+	       "(https://ns.another.im/schedule/0, and libtacky 1.2.x's urn:tacky:schedule:0; "
+	       "ejabberd/modules/mod_schedule)."],
       opts => [{max_horizon, #{value => "Seconds", desc => "How far ahead a message may be scheduled. The default is 365 days."}},
 	       {max_per_chat, #{value => "Number", desc => "Items a user may hold for one chat. The default is '100'."}},
 	       {max_total, #{value => "Number", desc => "Items a user may hold in all. The default is '500'."}},
@@ -157,7 +166,7 @@ disco_features(Acc, _From, _To, <<>>, _Lang) ->
 		   {result, Fs} -> Fs;
 		   empty -> []
 	       end,
-    {result, [?NS | Features]};
+    {result, ?NS_ALL ++ Features};
 disco_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
@@ -166,11 +175,11 @@ disco_features(Acc, _From, _To, _Node, _Lang) ->
 disco_info(Acc, Host, mod_disco, <<>>, _Lang) ->
     Field = fun(Var, Opt) -> #xdata_field{var = Var, values = [integer_to_binary(opt(Host, Opt))]} end,
     Acc ++ [#xdata{type = result,
-		   fields = [#xdata_field{var = <<"FORM_TYPE">>, type = hidden, values = [?NS]},
+		   fields = [#xdata_field{var = <<"FORM_TYPE">>, type = hidden, values = [NS]},
 			     Field(<<"max-horizon">>, max_horizon),
 			     Field(<<"max-per-chat">>, max_per_chat),
 			     Field(<<"max-total">>, max_total),
-			     Field(<<"max-bytes">>, max_bytes)]}];
+			     Field(<<"max-bytes">>, max_bytes)]} || NS <- ?NS_ALL];
 disco_info(Acc, _Host, _Module, _Node, _Lang) ->
     Acc.
 
@@ -182,7 +191,12 @@ disco_info(Acc, _Host, _Module, _Node, _Lang) ->
 decode_iq_subel(El) ->
     El.
 
-process_iq(#iq{from = #jid{luser = U, lserver = S}, to = #jid{lserver = S},
+process_iq(#iq{sub_els = [#xmlel{} = El]} = IQ) ->
+    legacy(xmlns(El), handle_iq(IQ));
+process_iq(IQ) ->
+    handle_iq(IQ).
+
+handle_iq(#iq{from = #jid{luser = U, lserver = S}, to = #jid{lserver = S},
 	       type = Type, sub_els = Els, lang = Lang} = IQ) when U /= <<>> ->
     try
 	case {Type, Els} of
@@ -196,8 +210,32 @@ process_iq(#iq{from = #jid{luser = U, lserver = S}, to = #jid{lserver = S},
     catch throw:{error, Err} ->
 	    xmpp:make_error(IQ, Err)
     end;
-process_iq(#iq{lang = Lang} = IQ) ->
+handle_iq(#iq{lang = Lang} = IQ) ->
     xmpp:make_error(IQ, xmpp:err_forbidden(<<"This server schedules for its own users only">>, Lang)).
+
+%% The answer to a request in libtacky 1.2.x's namespace, in that one:
+%% our elements (the answer's, an error's application condition, and the
+%% request's echoed in an error) renamed, what they carry of other
+%% namespaces (a held message) as it is.
+legacy(?NS_OLD, #iq{sub_els = Els} = IQ) ->
+    IQ#iq{sub_els = [legacy_el(E) || E <- Els]};
+legacy(_, IQ) ->
+    IQ.
+
+legacy_el(#stanza_error{sub_els = Els} = Err) ->
+    Err#stanza_error{sub_els = [legacy_el(E) || E <- Els]};
+legacy_el(#xmlel{attrs = Attrs, children = Children} = El) ->
+    case fxml:get_attr(<<"xmlns">>, Attrs) of
+	{value, ?NS} ->
+	    El#xmlel{attrs = lists:keystore(<<"xmlns">>, 1, Attrs, {<<"xmlns">>, ?NS_OLD}),
+		     children = [legacy_el(C) || C <- Children]};
+	false ->
+	    El#xmlel{children = [legacy_el(C) || C <- Children]};
+	_ ->
+	    El
+    end;
+legacy_el(Other) ->
+    Other.
 
 submit(#iq{from = From, to = #jid{lserver = Host}, lang = Lang} = IQ, El) ->
     #jid{luser = LUser} = From,
@@ -526,8 +564,9 @@ parse_xml(Xml) ->
 %%--------------------------------------------------------------------
 changed(Host, LUser, Peer, Id, What, Extra) ->
     El = el(<<"changed">>, [{<<"with">>, Peer}, {<<"id">>, Id}, {<<"what">>, What} | Extra], []),
+    %% no request to answer: in both namespaces, each client reads its own
     ejabberd_router:route(#message{type = headline, from = jid:make(Host),
-				   to = jid:make(LUser, Host), sub_els = [El]}).
+				   to = jid:make(LUser, Host), sub_els = [El, legacy_el(El)]}).
 
 %%--------------------------------------------------------------------
 %% Errors for what was released
@@ -733,5 +772,6 @@ el(Name, Attrs, Children) ->
 xmlns(El) ->
     fxml:get_tag_attr_s(<<"xmlns">>, El).
 
+is_el(#xmlel{name = Name} = El, Name, NSs) when is_list(NSs) -> lists:member(xmlns(El), NSs);
 is_el(#xmlel{name = Name} = El, Name, NS) -> xmlns(El) == NS;
 is_el(_, _, _) -> false.
