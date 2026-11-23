@@ -281,7 +281,8 @@ check "mod_muc_admin (rebuilt on the header) reads the room's state: its occupan
 out=$(ctl get_room_options pow conference.$DOMAIN 2>&1 || true)
 echo "$out" | sed 's/^/      options: /'
 check "and its options" grep -q 'captcha_protected.*true' <<<"$out"
-check "no room crash in the log" in_box "! grep -q 'mod_muc_room.*terminat\|function_clause\|badrecord' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
+# (a room emptied stops with an [info] "Stopping MUC room": the guests' lobby above)
+check "no room crash in the log" in_box "! grep -h 'mod_muc_room.*terminat\|function_clause\|badrecord' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log | grep -qv 'Stopping MUC room'"
 
 # mod_privilege (ejabberd-mod-privilege.patch, processone/ejabberd#4651), as
 # production runs it: loaded, granting nothing, and no mod_component_iq,
