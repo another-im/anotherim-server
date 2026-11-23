@@ -4,3 +4,4 @@ ejabberd-captcha-pow-challenges.patch
 ejabberd-muc-captcha-grace.patch
 ejabberd-muc-captcha-subscribe.patch
 ejabberd-mod-privilege.patch
+ejabberd-sasl-anonymous.patch

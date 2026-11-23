@@ -10,6 +10,10 @@
 # serves for the component's name as for its own (make dns's records, the
 # certificate naming muc2.<domain>).
 #
+# With it make env turns on anonymous logins on the domain itself for the
+# rooms' guests (EJABBERD_MACRO_AUTH_METHOD=[mnesia, anonymous] in
+# settings.env; README.md "Guests"): nothing of them here, it is ejabberd's.
+#
 # Its store is the volume `muc2`, SQLite (muc2.db): rooms, channels,
 # members, hats, invites and the channels' archives. Nothing in it is
 # sealed; treat the volume as the server's own data.

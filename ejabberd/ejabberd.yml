@@ -12,6 +12,8 @@
 ###   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
 ###   UPLOAD_URL            the upload bucket, path style
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
+###   AUTH_METHOD           mnesia, or [mnesia, anonymous] with MUC2=1 (the
+###                         group rooms' guests log in anonymously)
 ###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
 ###   MUC2_COMPONENT        the group rooms' listener's hosts map,
 ###                         {muc2.<domain>: {password: <its own secret>}},
@@ -64,9 +66,12 @@
 ### * The group rooms (MUC2=1 at make env) run beside as the component
 ###   muc2.<domain> (the MUC2 component): rooms of channels, plain MUC to
 ###   every client, open to other servers over federation like
-###   conference.<domain>. No module and no privilege here either.
+###   conference.<domain>. No module and no privilege here either. With
+###   them the domain takes anonymous logins for their guests (a random
+###   user for one session, removed with everything it left at logout,
+###   fewer rights than an account: auth_method and the ACL anonymous).
 ### * File transfer relay: mod_proxy65 (XEP-0065 SOCKS5 bytestreams) as
-###   proxy.<domain> on port 7777, for the local users, so a Jingle file
+###   proxy.<domain> on port 7777, for the accounts, so a Jingle file
 ###   transfer over the SOCKS5 transport (XEP-0260) still goes when the two
 ###   peers cannot reach each other.
 
@@ -96,7 +101,20 @@ certfiles:
 ## every start). PostgreSQL replaces the SQLite past a few thousand users:
 ## sql_type pgsql and the four connection options, nothing else changes.
 default_db: mnesia
-auth_method: mnesia
+## AUTH_METHOD is mnesia, the accounts; with MUC2=1 [mnesia, anonymous]:
+## the domain also takes anonymous logins (SASL ANONYMOUS, RFC 4505), the
+## group rooms' guests from a link (MUC2's docs/guests.md), on the domain
+## itself and no other host. A client that offers ANONYMOUS gets a random
+## user on the domain for one session; the accounts log in as before. The
+## guest is the ACL `anonymous` below (its rights), the rest of it
+## ejabberd-sasl-anonymous.patch (README.md "Patched ejabberd"): when its
+## session ends everything ejabberd kept for it goes (roster, archive, PEP,
+## private storage, vCard, push registrations), and it can set no password.
+## SASL1 only: ejabberd 26.09 offers ANONYMOUS in SASL2 too, but only to a
+## stream naming a user, whose identity it then must be, so it never
+## succeeds there.
+auth_method: AUTH_METHOD
+anonymous_protocol: sasl_anon
 sql_type: sqlite
 sql_database: /opt/ejabberd/database/ejabberd.sqlite
 sql_schema_multihost: true
@@ -307,10 +325,25 @@ acl:
   ## upload.<domain> for a slot for each file it brings from Matrix
   matrix_gateway:
     server: "matrix.@DOMAIN@"
+  ## the anonymous users (auth_method above, with MUC2=1). ejabberd has no
+  ## ACL for how a session logged in, but it names an anonymous user by
+  ## digits alone, a random 64-bit number and a counter (xmpp_sasl_anonymous;
+  ## 16 digits or more but once in a hundred thousand logins), and
+  ## registration here refuses such a name (the access rule register), so
+  ## no account matches. Where `local` lets a user in, the access rule
+  ## `accounts` lets in only the accounts.
+  anonymous:
+    user_regexp: "^[0-9]{16,}$"
 
 access_rules:
   local:
     allow: local
+  ## this server's accounts, not its anonymous users: invitations, the
+  ## bytestreams proxy, TURN credentials (rooms on conference.<domain>,
+  ## nodes and uploads are their own rules, the same way)
+  accounts:
+    - deny: anonymous
+    - allow: local
   c2s:
     deny: blocked
     allow: all
@@ -319,11 +352,15 @@ access_rules:
   configure:
     allow: admin
   muc_create:
-    allow: local
-  ## pubsub nodes: the local users (PEP, and the admin's sticker packs in
-  ## the catalogue), and the Telegram gateway, which creates the sticker
-  ## catalogue's node on pubsub.<domain> when it imports the first set
+    - deny: anonymous
+    - allow: local
+  ## pubsub nodes: the accounts (PEP, and the admin's sticker packs in the
+  ## catalogue), and the Telegram gateway, which creates the sticker
+  ## catalogue's node on pubsub.<domain> when it imports the first set; not
+  ## an anonymous user's (its PEP, which a publish creates as it goes, is
+  ## removed with it)
   pubsub_createnode:
+    - deny: anonymous
     - allow: local
     - allow: telegram_gateway
   trusted_network:
@@ -336,20 +373,23 @@ access_rules:
   gateways:
     - allow: telegram_gateway
     - allow: delta_gateway
-  ## XEP-0363 slots: the local users, the Telegram gateway's JIDs
+  ## XEP-0363 slots: the accounts, the Telegram gateway's JIDs
   ## (<id>@telegram.<domain>), which put the stickers they send there, the
   ## Delta Chat gateway's (<address>@delta.<domain>), which put there the
   ## files that come by mail, and the Matrix gateway, which puts there the
   ## files it fetches from Matrix
   upload:
+    - deny: anonymous
     - allow: local
     - allow: telegram_gateway
     - allow: delta_gateway
     - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
-  ## the gate, not an allow-list.
+  ## the gate, not an allow-list. Not a name an anonymous user could have
+  ## (the ACL anonymous): digits alone, 16 or more.
   register:
-    allow: all
+    - deny: anonymous
+    - allow: all
 
 api_permissions:
   "console commands":
@@ -384,6 +424,11 @@ shaper:
   normal:
     rate: 3000
     burst_size: 20000
+  ## an anonymous user's connection, in bytes per second: a guest's text in
+  ## a room (its voice and video go to the room's media server, not here)
+  guest:
+    rate: 1000
+    burst_size: 10000
   fast: 100000
   ## a SOCKS5 bytestream through mod_proxy65, in bytes per second: 2 MiB/s
   ## for each transfer, so a 100 MiB file (the upload limit) takes under a
@@ -391,12 +436,18 @@ shaper:
   proxy_rate: 2097152
 
 shaper_rules:
-  max_user_sessions: 10
+  ## an anonymous user is one session (a login names no user to add a
+  ## second one to); this is no limit on how many log in, which ejabberd
+  ## has none of
+  max_user_sessions:
+    1: anonymous
+    10: all
   max_user_offline_messages:
     5000: admin
     100: all
   c2s_shaper:
     none: admin
+    guest: anonymous
     normal: all
   s2s_shaper: fast
   proxy65_shaper:
@@ -442,7 +493,7 @@ modules:
   ## makes a link; the account it registers is not asked for the proof of
   ## work. The landing page is the release's, on the 5443 listener (/invite).
   mod_invites:
-    access_create_account: local
+    access_create_account: accounts
     site_name: "@DOMAIN@"
   mod_last: {}
   ## The Matrix gateway (ejabberd/modules/mod_matrix_gw: our fork of the
@@ -540,7 +591,7 @@ modules:
   ## `hostname` when set, else `ip` as text, which here would be "::", so
   ## hostname is TURN_IP, the server's public address: the clients connect
   ## to it by address, and proxy.<domain> needs no DNS record. Only the
-  ## local users may ask for it and activate a stream; each stream is held
+  ## accounts may ask for it and activate a stream; each stream is held
   ## to proxy65_shaper (2 MiB/s, the admin unshaped) and a user to ten at
   ## once.
   mod_proxy65:
@@ -548,7 +599,7 @@ modules:
     ip: "::"
     port: 7777
     hostname: TURN_IP
-    access: local
+    access: accounts
     shaper: proxy65_shaper
     max_connections: 10
   mod_pubsub:
@@ -677,11 +728,12 @@ modules:
   ## pushes stay fast without a short ack_timeout.
   mod_stream_mgmt:
     resend_on_timeout: if_offline
-  ## XEP-0215: every client gets the STUN/TURN listener above with temporary
-  ## TURN credentials minted from this secret (the macro STUN_SECRET from
-  ## the env file).
+  ## XEP-0215: every account gets the STUN/TURN listener above with
+  ## temporary TURN credentials minted from this secret (the macro
+  ## STUN_SECRET from the env file); an anonymous user gets none.
   mod_stun_disco:
     secret: STUN_SECRET
+    access: accounts
     ## these four, by the domain's name, and not the same four again by
     ## the relay's address, which the module adds from the listeners
     offer_local_services: false

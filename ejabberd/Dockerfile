@@ -41,7 +41,10 @@
 # (processone/ejabberd#4659); and a MUC/Sub subscribe that passed it is
 # answered with ejabberd-muc-captcha-subscribe.patch. mod_privilege lets a
 # component's plain iqs through to any JID and no longer crashes on its
-# payload-less results with ejabberd-mod-privilege.patch (#4651). The build stage
+# payload-less results with ejabberd-mod-privilege.patch (#4651). A SASL
+# ANONYMOUS user (the group rooms' guests) is removed with its data when
+# its session ends, and sets no password, with ejabberd-sasl-anonymous.patch
+# (ejabberd_auth_anonymous, mod_register, mod_last). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to
@@ -178,6 +181,7 @@ RUN set -eux; \
     grep -q 'solve the proof of work' /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_captcha.beam; \
     grep -q captcha_grace_period /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_muc_opt.beam; \
     grep -q captcha_passed /opt/ejabberd-26.09/lib/ejabberd-26.9.0/include/mod_muc_room.hrl; \
+    grep -q is_anonymous_session /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_register.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

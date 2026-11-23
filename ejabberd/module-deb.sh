@@ -30,14 +30,18 @@
 #   ejabberd-patch-captcha-pow  not a module: the release's own
 #                               ejabberd_captcha, mod_register_web,
 #                               mod_muc_room, mod_muc, mod_muc_opt and
-#                               mod_privilege with ejabberd/patches/ applied
+#                               mod_privilege, ejabberd_auth_anonymous,
+#                               mod_register and mod_last with
+#                               ejabberd/patches/ applied
 #                               (a captcha-protected room's join challenge
 #                               carries captcha_pow's proof of work; a user
 #                               who solved it is let back in for
 #                               captcha_grace_period; a MUC/Sub subscribe
 #                               that passed it is answered; a component's
 #                               plain iqs and payload-less results pass
-#                               mod_privilege, processone/ejabberd#4651), the
+#                               mod_privilege, processone/ejabberd#4651; a
+#                               SASL ANONYMOUS user's data removed at
+#                               logout, no password set by it), the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
 #                               mod_mam_sql, mod_muc_admin, mod_muc_log,
@@ -393,7 +397,7 @@ EOF
 patched_beams=$(tr "\n" " " < /build/patched.list)
 patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
 cat > /tmp/README.captcha-pow <<EOF
-ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period and mod_privilege fixes, for ejabberd 26.09 (ProcessOne .deb)
+ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege and SASL ANONYMOUS fixes, for ejabberd 26.09 (ProcessOne .deb)
 
 ejabberd'"'"'s own files with anotherim-server'"'"'s ejabberd/patches/ applied
 to the 26.09 source, in this order (ejabberd/patches/series), built with the
@@ -430,6 +434,16 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    on every vhost that loads mod_privilege, not only those before the first
    that does not. ejabberd-mod-component-iq, the stopgap for #4472, is
    redundant beside it and harmless; it can be removed.
+5. ejabberd-sasl-anonymous.patch (ejabberd_auth_anonymous, mod_register,
+   mod_last): ejabberd_c2s records a SASL ANONYMOUS session'"'"'s
+   auth_module as anonymous, the mechanism'"'"'s name, which
+   ejabberd_auth_anonymous did not take for its own: such a user was never
+   known to exist and nothing it left (roster, archive, PEP, private
+   storage, vCard) was removed at logout. It now is; a password change from
+   an anonymous session is refused (the release'"'"'s made the guest an
+   account with no registration); and mod_last stores no last activity for
+   a user that no longer exists. Needed by a server with
+   auth_method: [..., anonymous] (anotherim-server: MUC2=1, its guests).
 
 The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
 
@@ -484,7 +498,8 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  solved it back in for captcha_grace_period (processone/ejabberd#4659), and
  answers a MUC/Sub subscribe let through the CAPTCHA instead of dying; a
  component'"'"'s plain iqs and payload-less results pass mod_privilege
- (processone/ejabberd#4651); the release'"'"'s modules
+ (processone/ejabberd#4651); a SASL ANONYMOUS user'"'"'s data goes at
+ logout and it sets no password; the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= BREAKS=
