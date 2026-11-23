@@ -960,7 +960,7 @@ def fence(s, what, stanza, id_):
 
 def guest_fence(s, domain, contact):
     """What a guest may not reach: another user, a subscription, another
-    server, the Matrix gateway, the components."""
+    server, the Matrix gateway, the components, the domain's TURN."""
     fence(s, "message to %s" % contact,
           "<message to=%s type='chat' id='f1'><body>spam</body></message>" % quoteattr(contact), "f1")
     fence(s, "subscription to %s" % contact, "<presence to=%s type='subscribe' id='f2'/>" % quoteattr(contact), "f2")
@@ -974,6 +974,8 @@ def guest_fence(s, domain, contact):
               % (id_, c, domain, NS_DISCO_INFO), id_)
     fence(s, "push enable", "<iq type='set' id='f8'><enable xmlns='urn:xmpp:push:0' jid='push.example.org' node='n'/></iq>",
           "f8")
+    fence(s, "external services", "<iq type='get' id='f9' to=%s><services xmlns='urn:xmpp:extdisco:2'/></iq>"
+          % quoteattr(domain), "f9")
 
 
 def guest_probes(s, domain, user):

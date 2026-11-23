@@ -23,7 +23,9 @@ ejabberd_test_() ->
 			       {"what an anonymous session is", fun anonymous/0},
 			       {"the fence lets a guest write to itself, the domain and the rooms", fun fence_allows/0},
 			       {"and refuses everyone and everything else", fun fence_refuses/0},
+			       {"the accounts' services on the domain are refused a guest", fun fence_accounts_only/0},
 			       {"an account is not fenced", fun accounts/0},
+			       {"no account of a guest's name, by any path", fun register/0},
 			       {"the proof of work is offered and checked", fun pow/0},
 			       {"a wrong, missing, used or late proof is refused", fun pow_refused/0},
 			       {"over SASL2 the same", fun pow_sasl2/0},
@@ -129,6 +131,49 @@ fence_refuses() ->
 			 ?assertMatch({stop, {drop, _}}, hook(Res)),
 			 receive {route, Pkt} -> error({unexpected, Pkt}) after 300 -> ok end
 		 end).
+
+fence_accounts_only() ->
+    Ext = #iq{type = get, id = <<"s">>, from = guest_jid(), to = j(?HOST), sub_els = [#services{}]},
+    refused(Ext),
+    Cred = #iq{type = get, id = <<"c">>, from = guest_jid(), to = j(?HOST),
+	       sub_els = [#credentials{}]},
+    refused(Cred),
+    Invite = fun(Node) -> #iq{type = set, id = <<"i">>, from = guest_jid(), to = j(?HOST),
+			      sub_els = [#adhoc_command{node = Node, action = execute}]} end,
+    refused(Invite(<<"urn:xmpp:invite#create-account">>)),
+    %% a roster invitation (the guest's own, gone with it), another
+    %% command, a get to the domain: through
+    passes(Invite(<<"urn:xmpp:invite#invite">>)),
+    passes(Invite(<<"http://jabber.org/protocol/admin#get-online-users">>)),
+    passes(#iq{type = get, id = <<"v">>, from = guest_jid(), to = j(?HOST), sub_els = [#vcard_temp{}]}),
+    passes(#iq{type = error, id = <<"z">>, from = guest_jid(), to = j(?HOST)}),
+    %% an account asks the same
+    St = state(?HOST, ejabberd_auth_mnesia),
+    ?assertEqual({Ext, St}, hook(Ext, St)),
+    ?assertEqual({Cred, St}, hook(Cred, St)).
+
+register() ->
+    Long = <<"1234567890123456">>,
+    ?assert(?M:guest_shaped(Long)),
+    ?assert(?M:guest_shaped(?GUEST)),
+    ?assertNot(?M:guest_shaped(<<"123456789012345">>)),
+    ?assertNot(?M:guest_shaped(<<"1234567890123456a">>)),
+    ?assertNot(?M:guest_shaped(<<"carol">>)),
+    %% the hook, on a host with anonymous logins and one without
+    ?assertEqual({stop, false}, ?M:check_register_user(true, Long, ?HOST, <<"pw">>)),
+    ?assertEqual(true, ?M:check_register_user(true, <<"123456789012345">>, ?HOST, <<"pw">>)),
+    ?assertEqual(true, ?M:check_register_user(true, <<"carol">>, ?HOST, <<"pw">>)),
+    ?assertEqual(false, ?M:check_register_user(false, <<"carol">>, ?HOST, <<"pw">>)),
+    ?assertEqual(true, ?M:check_register_user(true, Long, <<"plain.example">>, <<"pw">>)),
+    %% every path goes through ejabberd_auth:try_register (ejabberdctl
+    %% register and the admin API call it directly, mod_register and the
+    %% invitations through mod_register:try_register)
+    ?assertEqual({error, not_allowed}, ejabberd_auth:try_register(Long, ?HOST, <<"pw">>)),
+    ?assertNot(ejabberd_auth:user_exists(Long, ?HOST)),
+    ?assertEqual(ok, ejabberd_auth:try_register(<<"123456789012345">>, ?HOST, <<"pw">>)),
+    ?assertEqual(ok, ejabberd_auth:try_register(Long, <<"plain.example">>, <<"pw">>)),
+    ok = ejabberd_auth:remove_user(<<"123456789012345">>, ?HOST),
+    ok = ejabberd_auth:remove_user(Long, <<"plain.example">>).
 
 accounts() ->
     St = state(?HOST, ejabberd_auth_mnesia),

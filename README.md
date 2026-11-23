@@ -816,8 +816,10 @@ register and are pushed as before.
   occupants included. Anything else gets `not-allowed`: another user of
   this or any server (no s2s connection is opened), the gateways
   (`telegram.`, `delta.`, the Matrix gateway's `matrix.`), the directory,
-  push, upload, `pubsub.`; and any presence subscription and any push
-  enable, wherever it goes. A room can still relay what its rules allow
+  push, upload, `pubsub.`; any presence subscription and any push
+  enable, wherever it goes; and on the domain itself what only the
+  accounts get: TURN and the external services (XEP-0215) and an
+  invitation that creates an account (XEP-0401). A room can still relay what its rules allow
   (a mediated invitation where members may invite; MUX gives a guest
   none).
 - **Proof of work first.** While ANONYMOUS is offered, the stream's features
@@ -860,13 +862,31 @@ register and are pushed as before.
   keeps its messages), Matrix gateway rooms, a directory listing (the
   fence keeps a guest from the directory and the gateways now, but not
   what was made before), apushd's registrations.
-- **Fewer rights.** Besides the fence, the ACL `anonymous` (`user_regexp:
-  "^[0-9]{16,}$"`, the anonymous users' names; registration refuses such a
-  name, a shorter number such as a phone number's 15 digits registers) is
-  refused invitations that create an account, rooms on
-  `conference.<domain>`, nodes on `pubsub.<domain>`, upload slots, the
-  bytestreams proxy and TURN credentials. One guest in some ten million
-  logins gets a name of fewer digits and escapes the ACL, not the fence.
+- **No account of a guest's name.** ejabberd has no ACL for how a session
+  logged in, so the ACL `anonymous` names the anonymous users by their
+  names' shape, `user_regexp: "^[0-9]{16,}$"`. An account of such a name
+  would get a guest's rights from it, so none may be made: the access
+  rule `register` (`- deny: anonymous`, then `- allow: all`), which
+  `mod_register`'s `access` names, refuses it in band and through an
+  invitation (both go through `mod_register`; the client gets
+  `forbidden`); and `mod_guests` refuses it on every path,
+  `ejabberdctl register` and the admin API included, on a host where
+  anonymous logins are on (`check_register_user`). A shorter number,
+  such as a phone number's 15 digits, registers.
+- **Fewer rights, by name.** Besides the fence, the ACL `anonymous` is
+  refused rooms on `conference.<domain>` (`muc_create`), nodes on
+  `pubsub.<domain>`, upload slots, the bytestreams proxy, TURN and
+  account invitations (`accounts`), gets the shaper `guest` and one
+  session, and leaves no tombstone. What matters goes by the session
+  first: pubsub., upload, the proxy, TURN and invitations are the
+  fence's, so the ACL there only repeats it. Left to the name alone:
+  creating a room on `conference.<domain>`, the shaper and
+  `max_user_sessions`; and the tombstones and the sweep, which run with
+  no session (the sweep takes only users of digits that are neither an
+  account nor connected, so it never touches an account; the tombstones'
+  `accounts` rule can match no account, as none has the name). One guest
+  in some ten million logins gets a name of fewer digits: it can create a
+  room on `conference.<domain>` and is not shaped, nothing more.
 - **Shaped.** A guest's connection gets the shaper `guest` (1000 bytes a
   second, bursts of 10000; its voice and video go to the room's media
   server, not through ejabberd), and `max_user_sessions` is 1 for it.
@@ -889,7 +909,7 @@ A server on ProcessOne's ejabberd package gets the same with four things:
    ```yaml
    host_config:
      another.im:
-       auth_method: [sql, anonymous]  # the method the host had, then anonymous
+       auth_method: [mnesia, anonymous]  # the method the host had (Mnesia accounts), then anonymous
        anonymous_protocol: sasl_anon
    append_host_config:
      another.im:
@@ -904,9 +924,9 @@ A server on ProcessOne's ejabberd package gets the same with four things:
      anonymous:
        user_regexp: "^[0-9]{16,}$"
    access_rules:
-     register:
+     register:                 # global: harmless on a host without guests
        - deny: anonymous
-       - allow: all
+       - allow: all            # or whatever the rule allowed before
      muc_create:
        - deny: anonymous
        - allow: local
@@ -924,8 +944,16 @@ A server on ProcessOne's ejabberd package gets the same with four things:
        none: admin
        guest: anonymous
        normal: all
+   modules:
+     mod_register:
+       access: register        # ProcessOne's file names no access (so `all`):
+                               # without this line the rule above does nothing
+       # ... the options it has (captcha_protected, ip_access, ...) kept
    ```
 
+   `mod_guests` refuses a guest's name on every path anyway once it is
+   loaded for the host, but name the rule: `mod_register` answers the
+   client `forbidden` before it asks.
 3. Before that, no account named like a guest: `ejabberdctl
    registered_users <domain> | grep -E '^[0-9]{16,}$'` lists none (such an
    account would get a guest's rights from the ACL; the sweep never touches
@@ -1193,13 +1221,31 @@ in this order, the deploy itself being the operator's:
    guests: turn them on only where `mux.<domain>` runs, with the whole
    "Guests" recipe (`host_config` for the one domain, `anonymous_protocol:
    sasl_anon`, the ACL `anonymous` and the `deny: anonymous` rules,
+   `mod_register: {access: register}`,
    `mod_guests` with `services: [conference.<domain>, mux.<domain>]`, the
    shaper `guest`, `max_user_sessions`), and an explicit `anonymous_pow`
    (the image's default is `auto`, `captcha_pow` and one more: on
    production say the number, so a later change of `captcha_pow` does not
    move it unseen). Before that: `ejabberdctl registered_users <domain> |
    grep -E '^[0-9]{16,}$'` lists no account (such a name would get a
-   guest's rights). Without the group rooms, change nothing of this.
+   guest's rights). Without the group rooms, change nothing of this but
+   one: the ACL `anonymous`, the rule `register` with `- deny: anonymous`
+   first and `mod_register`'s `access: register` may go in now on any
+   host (they refuse only names of 16 digits or more), so no such account
+   is made before the guests come and the check above stays empty:
+
+   ```yaml
+   acl:
+     anonymous:
+       user_regexp: "^[0-9]{16,}$"
+   access_rules:
+     register:
+       - deny: anonymous
+       - allow: all            # or what the rule allowed before
+   modules:
+     mod_register:
+       access: register        # beside the options it has
+   ```
 3. **Tombstones.** `ejabberd-mod-tombstones` and `mod_tombstones: {access:
    accounts}` under `modules:` (with the `accounts` rule from the recipe;
    `{}` on a host without anonymous logins), on every node. Accounts
@@ -1298,8 +1344,11 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   - `mod_guests_tests`: the fence (a guest's message to itself, the domain,
     a room and its occupants passes; to another user, another server, the
     Matrix gateway, a gateway or the directory, a subscription and a push
-    enable are refused not-allowed, an error or a result dropped silently;
-    an account is not fenced), the proof of work (offered with a fresh
+    enable are refused not-allowed, as are TURN and an account's
+    invitation on the domain, an error or a result dropped silently;
+    an account is not fenced), no account of a guest's name by
+    `ejabberd_auth:try_register` (a 15-digit one, and any on a host without
+    anonymous logins, registers), the proof of work (offered with a fresh
     prefix, solved, accepted; wrong, missing, another stream's, used again
     or late refused, over SASL and SASL2; none asked, none offered, a
     trace ignored), the rate per address (an IPv6 /64 as one) and its

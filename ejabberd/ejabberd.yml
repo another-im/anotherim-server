@@ -336,12 +336,15 @@ acl:
   ## the anonymous users (auth_method above, with MUX=1). ejabberd has no
   ## ACL for how a session logged in, but it names an anonymous user by
   ## digits alone, a random 64-bit number and a counter (xmpp_sasl_anonymous;
-  ## 16 digits or more but about once in ten million logins), and
-  ## registration here refuses such a name (the access rule register), so
-  ## no account matches. Where `local` lets a user in, the access rule
-  ## `accounts` lets in only the accounts. A guest with a shorter name
-  ## escapes these rules but not mod_guests, which goes by how the session
-  ## logged in.
+  ## 16 digits or more but about once in ten million logins), and no
+  ## account can have such a name: in-band registration and invitations
+  ## refuse it (the access rule register), and mod_guests refuses it on
+  ## every path, ejabberdctl register and the admin API included, wherever
+  ## anonymous logins are on. Where `local` lets a user in, the access rule
+  ## `accounts` lets in only the accounts. What matters most goes by how
+  ## the session logged in instead (mod_guests: the fence, push, TURN,
+  ## account invitations); a guest with a shorter name escapes only the
+  ## rest (rooms on conference.<domain>, the shaper, max_user_sessions).
   anonymous:
     user_regexp: "^[0-9]{16,}$"
 
@@ -396,7 +399,9 @@ access_rules:
     - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list. Not a name an anonymous user could have
-  ## (the ACL anonymous): digits alone, 16 or more.
+  ## (the ACL anonymous): digits alone, 16 or more. mod_register's access
+  ## (below) names this rule, and an invitation's registration goes
+  ## through it too.
   register:
     - deny: anonymous
     - allow: all
@@ -499,7 +504,9 @@ modules:
   ## by how the session logged in, not by name: a guest writes only to its
   ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
   ## not-allowed anything else (another user, a gateway, the directory,
-  ## another server: no s2s), any presence subscription and enabling push;
+  ## another server: no s2s), any presence subscription, enabling push,
+  ## TURN (XEP-0215) and an account's invitation; no account of a guest's
+  ## name is registered by any path;
   ## before the session it solves a proof of work (ANONYMOUS_POW, in the
   ## stream's features, the registration's hashcash), at most 20 logins an
   ## address (an IPv6 /64) a minute and 1000 guests on the node at once;

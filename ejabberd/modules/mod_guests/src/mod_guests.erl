@@ -12,7 +12,9 @@
 %%%   other server -- is refused not-allowed, as is any presence
 %%%   subscription and enabling push (XEP-0357), so a guest reaches nobody
 %%%   outside the rooms, opens no s2s connection and is never held for a
-%%%   push's resumption;
+%%%   push's resumption; and on the domain, what only the accounts get:
+%%%   TURN and the external services (XEP-0215) and an invitation that
+%%%   creates an account (XEP-0401);
 %%% * proof of work before the session (`anonymous_pow`): while ANONYMOUS
 %%%   is offered, the stream's features carry
 %%%   <pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
@@ -27,6 +29,12 @@
 %%%   address's /64) in each `login_window` seconds, and at most
 %%%   `max_sessions` anonymous sessions on the node at once; past either,
 %%%   temporary-auth-failure;
+%%% * no account of a guest's name: on a host that takes anonymous logins
+%%%   a registration of digits alone, 16 or more (the shape of
+%%%   xmpp_sasl_anonymous' names, which the ACL anonymous matches), is
+%%%   refused by whatever path it comes (check_register_user: in band,
+%%%   an invitation, ejabberdctl register, the admin API), so no account
+%%%   gets a guest's rights from that ACL;
 %%% * at start (once ejabberd has started), the sweep: a user of digits
 %%%   alone that does not exist (no account, no session) but whose rows
 %%%   are still there -- a guest whose server stopped or crashed under
@@ -40,7 +48,7 @@
 -behaviour(gen_server).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([user_send_packet/1, c2s_stream_started/2, c2s_pre_auth_features/2,
+-export([user_send_packet/1, check_register_user/4, c2s_stream_started/2, c2s_pre_auth_features/2,
 	 c2s_handle_recv/3, c2s_auth_result/3, register_connection/3,
 	 remove_connection/3, ejabberd_started/0]).
 -export([is_anonymous/1, sweep/1, pow_difficulty/1]).
@@ -63,6 +71,7 @@ start(Host, Opts) ->
     ejabberd_hooks:add(ejabberd_started, ?MODULE, ejabberd_started, 50),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 0},
+	  {hook, check_register_user, check_register_user, 40},
 	  {hook, c2s_stream_started, c2s_stream_started, 50},
 	  {hook, c2s_pre_auth_features, c2s_pre_auth_features, 50},
 	  {hook, c2s_handle_recv, c2s_handle_recv, 50},
@@ -137,13 +146,28 @@ user_send_packet(Acc) ->
 allowed(#presence{type = T}, _, _, _) when T == subscribe; T == subscribed;
 					    T == unsubscribe; T == unsubscribed ->
     false;
-allowed(#iq{type = set} = IQ, JID, Host, Services) ->
-    case xmpp:get_subtag(IQ, #push_enable{}) of
-	false -> to_allowed(xmpp:get_to(IQ), JID, Host, Services);
-	_ -> false
-    end;
+allowed(#iq{} = IQ, JID, Host, Services) ->
+    not accounts_only(IQ) andalso to_allowed(xmpp:get_to(IQ), JID, Host, Services);
 allowed(Pkt, JID, Host, Services) ->
     to_allowed(xmpp:get_to(Pkt), JID, Host, Services).
+
+%% What the bare domain answers to the accounts alone, refused to a guest
+%% here by how it logged in (the ACL anonymous refuses them too, by name):
+%% enabling push, TURN credentials and the external services (XEP-0215,
+%% mod_stun_disco) and an invitation that creates an account (XEP-0401,
+%% mod_invites; a roster invitation is the guest's own, gone at logout).
+accounts_only(#iq{type = set} = IQ) ->
+    xmpp:get_subtag(IQ, #push_enable{}) /= false orelse create_account_command(IQ);
+accounts_only(#iq{type = get} = IQ) ->
+    xmpp:get_subtag(IQ, #services{}) /= false orelse xmpp:get_subtag(IQ, #credentials{}) /= false;
+accounts_only(_) ->
+    false.
+
+create_account_command(IQ) ->
+    case xmpp:get_subtag(IQ, #adhoc_command{}) of
+	#adhoc_command{node = <<"urn:xmpp:invite#create-account">>} -> true;
+	_ -> false
+    end.
 
 to_allowed(undefined, _, _, _) -> true;
 to_allowed(#jid{luser = U, lserver = S}, #jid{luser = U, lserver = S}, _, _) -> true;
@@ -157,6 +181,32 @@ refuse_stanza(Pkt, Lang) ->
 	result -> ok;
 	_ -> ejabberd_router:route_error(Pkt, xmpp:err_not_allowed(?FENCE_TEXT, Lang))
     end.
+
+%%% ---- no account of a guest's name
+
+%% A registration on a host that takes anonymous logins, refused for a
+%% name of the anonymous users' shape (the ACL anonymous); a shorter
+%% number (a phone number's 15 digits) registers.
+check_register_user(false, _User, _Server, _Password) ->
+    false;
+check_register_user(true, User, Server, _Password) ->
+    LServer = jid:nameprep(Server),
+    case guest_shaped(User) andalso anonymous_enabled(LServer) of
+	true ->
+	    ?INFO_MSG("Registration of ~ts@~ts refused: a guest's name (16 digits or more)",
+		      [User, LServer]),
+	    {stop, false};
+	false ->
+	    true
+    end.
+
+-spec guest_shaped(binary()) -> boolean().
+guest_shaped(User) ->
+    re:run(User, "^[0-9]{16,}$", [{capture, none}]) == match.
+
+anonymous_enabled(Host) ->
+    ejabberd_auth_anonymous:is_sasl_anonymous_enabled(Host)
+	orelse ejabberd_auth_anonymous:is_login_anonymous_enabled(Host).
 
 %%% ---- proof of work
 

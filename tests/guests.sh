@@ -18,9 +18,9 @@
 # message comes back from each; the fence (mod_guests) refuses it
 # not-allowed a message and a subscription to ann, a message to
 # victim@example.org (and no s2s connection is started), one to the Matrix
-# gateway, iqs to telegram., delta. and people.<domain> and a push enable,
-# and ann's archive holds nothing of it; it may not create an account's
-# invitation, change its password, ask for an upload slot, create a node
+# gateway, iqs to telegram., delta. and people.<domain>, a push enable and
+# the domain's TURN (XEP-0215), and ann's archive holds nothing of it; it
+# may not create an account's invitation (the fence, by the session), change its password, ask for an upload slot, create a node
 # on pubsub.<domain> nor a room on conference.<domain>. While it is
 # connected, mnesia and the archive hold its rows; after it leaves, none
 # (ejabberd-sasl-anonymous.patch), its account does not exist and its
@@ -30,7 +30,8 @@
 # temporary-auth-failure. The accounts as before: a password login gets
 # a FAST token, the token logs in and may not change the password, a
 # password session may; in-band registration with the proof of work works
-# and refuses a name of the anonymous users' kind (16 digits or more).
+# and refuses a name of the anonymous users' kind (16 digits or more), as
+# ejabberdctl register does (mod_guests' check_register_user).
 # Exit status 0 when every check holds; KEEP=1 leaves the containers behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -178,9 +179,10 @@ check "one to the Matrix gateway" has "fence message to bob%example.org@matrix.$
 check "the gateways and the directory" \
     eval 'for c in telegram delta people; do has "fence iq to $c.$DOMAIN: error not-allowed" || exit 1; done'
 check "and a push enable" has "fence push enable: error not-allowed"
+check "and TURN (the external services; by the session, not the name)" has "fence external services: error not-allowed"
 check "no s2s connection was started" eval '! "$ENGINE" logs "$NAME" 2>&1 | grep -q "Outbound s2s connection started"'
 check "ann's archive holds nothing of the guest" [ "$(from_guest ann "$guest")" = 0 ]
-check "it may not make an account's invitation" has "invite create-account: error forbidden"
+check "it may not make an account's invitation (the fence, by the session)" has "invite create-account: error not-allowed"
 check "nor change its password (and so become an account)" has "password change: error not-allowed"
 check "nor ask for an upload slot (the fence first, then the ACL)" has "upload slot: error not-allowed"
 check "nor create a node on pubsub.$DOMAIN (the same)" has "pubsub node: error not-allowed"
@@ -227,6 +229,9 @@ out=$(client register localhost 5223 $DOMAIN carol secret-carol 2>&1 || true)
 check "in-band registration with the proof of work: carol" has "register carol: result"
 out=$(client register localhost 5223 $DOMAIN 1234567890123456 secret-n 2>&1 || true)
 check "not a name of the anonymous users' kind" grep -q "^register 1234567890123456: error forbidden" <<<"$out"
+check "nor by hand: ejabberdctl register refuses it too (mod_guests, whatever the path)" \
+    eval '! "$ENGINE" exec "$NAME" ejabberdctl register 1234567890123457 "$DOMAIN" secret-n >/dev/null 2>&1 &&
+          ! "$ENGINE" exec "$NAME" ejabberdctl check_account 1234567890123457 "$DOMAIN" >/dev/null 2>&1'
 out=$(client register localhost 5223 $DOMAIN 123456789012345 secret-p 2>&1 || true)
 check "a shorter number registers (a phone number)" has "register 123456789012345: result"
 

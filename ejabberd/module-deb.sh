@@ -341,7 +341,11 @@ never on the user'"'"'s name:
 - a guest writes only to its own JIDs, the bare domain and the services
   named (the rooms); anything else, presence subscriptions and push
   enables are refused not-allowed, so nothing goes to another user, a
-  component or another server;
+  component or another server; nor, on the domain, TURN (XEP-0215) or an
+  invitation that creates an account (XEP-0401);
+- where anonymous logins are on, no account of a guest'"'"'s name (digits
+  alone, 16 or more) is registered by any path (in band, an invitation,
+  ejabberdctl register, the admin API);
 - proof of work before the session (anonymous_pow, captcha_pow'"'"'s unit;
   auto is captcha_pow + 1): a pow stream feature
   (https://ns.another.im/pow/0) solved in the ANONYMOUS trace as
