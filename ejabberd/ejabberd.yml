@@ -423,12 +423,12 @@ api_permissions:
       - "*"
       - "!stop"
       - "!start"
-  "public commands":
-    who:
-      ip: 127.0.0.1/8
-    what:
-      - status
-      - connected_users_number
+  ## No command for an address alone: status and connected_users_number
+  ## used to answer any request from the loopback unauthenticated, which
+  ## the gateways and the components in this network namespace could be
+  ## made to send (an SSRF in one of them: the tackygram audits of
+  ## 2026-10-25 and 2026-11-02). Nothing here calls the API: the Makefile,
+  ## the tests and the health checks use ejabberdctl.
 
 shaper:
   normal:

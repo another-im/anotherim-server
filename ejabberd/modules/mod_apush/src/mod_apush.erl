@@ -925,7 +925,11 @@ note_pushed(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]
 	    #{kind := message, account := Account, chat := Chat}) ->
     ets_cache:update(?NOTICED, {Account, Chat, jid:tolower(To), Node}, {ok, ok}, fun() -> ok end);
 note_pushed(_IQ, #{kind := subscribe}) ->
-    put(?SUBSCRIBE_SENT, get(?SUBSCRIBE_SENT) + 1);
+    %% within subscribe_pushes/5, which put the counter; counted nowhere else
+    case get(?SUBSCRIBE_SENT) of
+	N when is_integer(N) -> put(?SUBSCRIBE_SENT, N + 1);
+	undefined -> ok
+    end;
 note_pushed(_IQ, _Summary) ->
     ok.
 
