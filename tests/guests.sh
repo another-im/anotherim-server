@@ -133,6 +133,8 @@ check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SH
 menv MUX=1
 check "make env MUX=1: the accounts and anonymous logins" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=[mnesia, anonymous]" "$state/settings.env"
+check "and the group rooms' guests' web app for mux -web (MUX_WEB)" \
+    grep -qxF "MUX_WEB=https://web.$DOMAIN/" "$state/mux/env"
 start
 "$ENGINE" exec "$NAME" ejabberdctl register ann "$DOMAIN" secret-ann >/dev/null
 "$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null

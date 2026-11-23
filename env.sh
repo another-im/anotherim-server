@@ -9,7 +9,10 @@
 #                    takes anonymous logins too, for the group rooms' guests,
 #                    GUEST_SERVICES names mux.<domain> beside conference.,
 #                    and ANONYMOUS_POW is the environment's (auto, 0 or a
-#                    number of hex digits; default auto)
+#                    number of hex digits; default auto); mux/env's MUX_WEB
+#                    (mux -web: the web app whose guest page takes the rooms'
+#                    guests, https://web.<domain>/ unless the environment's
+#                    MUX_WEB says otherwise, empty for none)
 #   secrets.env      0600, the component and STUN secrets, the Matrix
 #                    federation's signing key and the group rooms' own
 #                    component listener (mux.<domain> and its secret), made
@@ -350,6 +353,7 @@ if [ -n "$MUX" ]; then
     # MUX; the mux image reads them with a warning); gone the next release
     (umask 077; printf '%s\n' '# make env: the group rooms, MUX (rewritten by every make env MUX=1)' \
         "MUX_DOMAIN=mux.$DOMAIN" "MUX_SERVER=$DOMAIN" "MUX_PORT=5348" "COMPONENT_SECRET=$mux_secret" \
+        "MUX_WEB=${MUX_WEB-https://web.$DOMAIN/}" \
         '# the same under the old names, for the muc2 images (MUC2 is MUX); gone the next release' \
         "MUC2_DOMAIN=mux.$DOMAIN" "MUC2_SERVER=$DOMAIN" "MUC2_PORT=5348" > "$dir/env.tmp")
     # rename-mux:keep-end

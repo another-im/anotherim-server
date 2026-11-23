@@ -75,7 +75,10 @@ services:
               "-turn-host", "${DOMAIN:?}", "-tls-cert", "/run/tls/cert.pem", "-tls-key", "/run/tls/key.pem",
               "-anonymous-users", "^guest-[0-9a-f]+$$|^[0-9]{16,}$$"]
     env_file:
-      # MUX_DOMAIN, MUX_SERVER, MUX_PORT, COMPONENT_SECRET (its own); the
+      # MUX_DOMAIN, MUX_SERVER, MUX_PORT, COMPONENT_SECRET (its own), MUX_WEB
+      # (-web: the web app whose guest page takes the rooms' guests, announced
+      # in the policy form; clients build browser guest links from it; an
+      # image without the option ignores it); the
       # same under the old MUC2_* names for the muc2 images, one release  # rename-mux:keep
       - state/${DOMAIN:?}/mux/env
     volumes:

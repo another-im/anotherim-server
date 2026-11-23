@@ -1343,7 +1343,15 @@ in this order, the deploy itself being the operator's:
    gives `-anonymous-users '^guest-[0-9a-f]+$|^[0-9]{16,}$'`, as
    compose.mux.yaml does: the 0.1 image's default knows the digits alone,
    so without it a guest that does not say `<guest/>` would be taken for
-   an account there (the image after mux c5bbf54 defaults to both).
+   an account there (the image after mux c5bbf54 defaults to both). It
+   also gives `-web https://web.another.im/` (or `MUX_WEB=` in its
+   environment, which an image without the option ignores): the web app
+   whose guest page takes the rooms' guests, announced in the policy form
+   (mux c102ecc); clients offer a room's browser guest link,
+   `https://web.another.im/m/ROOM/TOKEN`, only where the room's service
+   names one, and the page signs the guest in on another.im, the room's
+   own server. `make env MUX=1` writes `MUX_WEB=https://web.<domain>/` into
+   mux/env (the environment's `MUX_WEB` wins, empty for none).
 
 ## Tests
 
