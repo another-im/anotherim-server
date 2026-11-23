@@ -138,7 +138,7 @@ base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/com
 voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7880/tcp"; } | sort)
 check "ejabberd publishes its own ports and the voice ports, no other" \
     eval '[ -n "$base" ] && [ "$(comm -13 <(echo "$base") <(echo "$got"))" = "$voice" ] && [ -z "$(comm -23 <(echo "$base") <(echo "$got"))" ]'
-check "the component: its image, ejabberd's network, its env (both names), the box's command, the volumes, restarted" \
+check "the component: its image, ejabberd's network, its env (both names), the box's command (the guests' names too), the volumes, restarted" \
     python -c 'import json,sys
 c=json.load(sys.stdin); m=c["services"]["mux"]
 v={x["target"]: x for x in m["volumes"]}
@@ -156,6 +156,8 @@ assert cmd[:2] == ["-data", "/var/lib/mux"], cmd
 for k, val in (("-public-ip", sys.argv[4]), ("-turn", "off"), ("-voice-turn-udp", "3479"), ("-voice-turn-tls", "5349"),
                ("-turn-host", sys.argv[2]), ("-tls-cert", "/run/tls/cert.pem"), ("-tls-key", "/run/tls/key.pem")):
     assert cmd[cmd.index(k) + 1] == val, (k, cmd)
+# the guests as ejabberd.yml names them ($ as compose renders it, or kept escaped)
+assert cmd[cmd.index("-anonymous-users") + 1].replace("$$", "$") == "^guest-[0-9a-f]+$|^[0-9]{16,}$", cmd
 assert v["/var/lib/mux"]["type"] == "volume" and "mux" in c["volumes"]
 assert v["/run/tls"]["type"] == "volume" and v["/run/tls"].get("read_only") and "mux-tls" in c["volumes"]
 assert m["restart"] == "unless-stopped"

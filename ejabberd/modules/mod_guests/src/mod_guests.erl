@@ -30,15 +30,20 @@
 %%%   `max_sessions` anonymous sessions on the node at once; past either,
 %%%   temporary-auth-failure;
 %%% * no account of a guest's name: on a host that takes anonymous logins
-%%%   a registration of digits alone, 16 or more (the shape of
-%%%   xmpp_sasl_anonymous' names, which the ACL anonymous matches), is
-%%%   refused by whatever path it comes (check_register_user: in band,
-%%%   an invitation, ejabberdctl register, the admin API), so no account
-%%%   gets a guest's rights from that ACL;
-%%% * at start (once ejabberd has started), the sweep: a user of digits
-%%%   alone that does not exist (no account, no session) but whose rows
-%%%   are still there -- a guest whose server stopped or crashed under
-%%%   it, which ran no remove_user hook -- is removed as
+%%%   a registration of a name of the guests' shape, which the ACL
+%%%   anonymous matches, is refused by whatever path it comes
+%%%   (check_register_user: in band, an invitation, ejabberdctl register,
+%%%   the admin API), so no account gets a guest's rights from that ACL.
+%%%   The shape is the anonymous_username option's
+%%%   (ejabberd-anonymous-username.patch): any name that starts with its
+%%%   prefix (guest-), or with an empty prefix exactly `hex' lower-case hex
+%%%   characters; and, the option set or not, the release's names, digits
+%%%   alone, 16 or more (until no guest of that shape can be left);
+%%% * at start (once ejabberd has started), the sweep: a user of that
+%%%   shape (or of digits alone, any number of them) that does not exist
+%%%   (no account, no session) but whose rows are still there -- a guest
+%%%   whose server stopped or crashed under it, which ran no remove_user
+%%%   hook -- is removed as
 %%%   `ejabberdctl unregister` removes it (ejabberd_auth:remove_user/2).
 %%%   The users are found in mod_last's store (every session leaves its
 %%%   row there) and, on Mnesia, in the roster, private storage and
@@ -193,16 +198,40 @@ check_register_user(true, User, Server, _Password) ->
     LServer = jid:nameprep(Server),
     case guest_shaped(User) andalso anonymous_enabled(LServer) of
 	true ->
-	    ?INFO_MSG("Registration of ~ts@~ts refused: a guest's name (16 digits or more)",
-		      [User, LServer]),
+	    ?INFO_MSG("Registration of ~ts@~ts refused: a guest's name", [User, LServer]),
 	    {stop, false};
 	false ->
 	    true
     end.
 
+%% A name xmpp_sasl_anonymous gives a guest: the anonymous_username
+%% option's shape, or the release's (digits, 16 or more: a random 64-bit
+%% number and a counter; fewer but about once in ten million logins).
 -spec guest_shaped(binary()) -> boolean().
 guest_shaped(User) ->
-    re:run(User, "^[0-9]{16,}$", [{capture, none}]) == match.
+    guest_shaped(User, anonymous_username()) orelse match(User, "^[0-9]{16,}$").
+
+-spec guest_shaped(binary(), undefined | #{prefix := binary(), hex := pos_integer()}) -> boolean().
+guest_shaped(User, #{prefix := <<>>, hex := Hex}) ->
+    match(User, "^[0-9a-f]{" ++ integer_to_list(Hex) ++ "}$");
+guest_shaped(User, #{prefix := Prefix}) ->
+    binary:longest_common_prefix([User, Prefix]) == byte_size(Prefix);
+guest_shaped(_User, undefined) ->
+    false.
+
+%% What the sweep takes for a guest's leftover: that shape, or digits
+%% alone of any length (the release's names, the rare shorter one too).
+-spec leftover_shaped(binary()) -> boolean().
+leftover_shaped(User) ->
+    guest_shaped(User, anonymous_username()) orelse match(User, "^[0-9]+$").
+
+match(User, Re) ->
+    re:run(User, Re, [{capture, none}]) == match.
+
+%% The anonymous_username option (global), undefined when it is unset or
+%% the ejabberd has no such option (one without the patch).
+anonymous_username() ->
+    ejabberd_config:get_option({anonymous_username, global}, undefined).
 
 anonymous_enabled(Host) ->
     ejabberd_auth_anonymous:is_sasl_anonymous_enabled(Host)
@@ -397,7 +426,7 @@ remove_connection(SID, #jid{lserver = Host}, _Info) ->
 -spec sweep(binary()) -> non_neg_integer().
 sweep(Host) ->
     Users = lists:usort([U || U <- candidates(Host),
-			      re:run(U, "^[0-9]+$", [{capture, none}]) == match,
+			      leftover_shaped(U),
 			      not ejabberd_auth:user_exists(U, Host)]),
     lists:foreach(fun(U) -> ejabberd_auth:remove_user(U, Host) end, Users),
     Users /= [] andalso

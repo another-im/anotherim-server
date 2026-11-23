@@ -39,8 +39,11 @@
 #                               ejabberd_captcha, mod_register_web,
 #                               mod_muc_room, mod_muc, mod_muc_opt and
 #                               mod_privilege, ejabberd_auth_anonymous,
-#                               mod_register and mod_last with
-#                               ejabberd/patches/ applied
+#                               mod_register, mod_last, ejabberd_config
+#                               and the option modules with
+#                               ejabberd/patches/ applied, and its xmpp
+#                               library's xmpp, xmpp_config and
+#                               xmpp_sasl_anonymous with the xmpp-*.patch
 #                               (a captcha-protected room's join challenge
 #                               carries captcha_pow's proof of work; a user
 #                               who solved it is let back in for
@@ -51,7 +54,8 @@
 #                               stream resumption no longer waits a second for
 #                               the session it resumes, mod_stream_mgmt; a
 #                               SASL ANONYMOUS user's data removed at
-#                               logout, no password set by it), the
+#                               logout, no password set by it, its name
+#                               set by anonymous_username), the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
 #                               mod_mam_sql, mod_muc_admin, mod_muc_log,
@@ -157,13 +161,16 @@ rm -f "$here/$out"/ejabberd-mod-*_0~*.deb "$here/$out"/ejabberd-patch-*_0~*.deb
     -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" -e ASIP_VERSION="$asip_version" \
     -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
-    -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" "$tag" sh -eu -c '
+    -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" \
+    -e XMPP_DIR=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
 # beams into $dest (the release'"'"'s ebin unless set); with HEADERS, those
 # of /build/patched-include into the release'"'"'s include (diverted with
-# DIVERT, as the beams); MORE_DEPENDS and BREAKS add to the control file
+# DIVERT, as the beams); with XMPP_BEAMS, those of /build/out-xmpp into the
+# xmpp library'"'"'s ebin (XMPP_DIR, diverted too); MORE_DEPENDS and BREAKS
+# add to the control file
 dest=$RELEASE_DIR
-HEADERS= MORE_DEPENDS= BREAKS=
+HEADERS= XMPP_BEAMS= MORE_DEPENDS= BREAKS=
 pack() {
     name=$1; ver=$2; summary=$3; readme=$4; shift 4
     pkg=/tmp/pkg-$name
@@ -177,6 +184,14 @@ pack() {
         for h in $HEADERS; do
             install -m 0644 "/build/patched-include/$h" "$pkg$INCLUDE_DIR/$h"
             diverted="$diverted $INCLUDE_DIR/$h"
+        done
+    fi
+    if [ -n "$XMPP_BEAMS" ]; then
+        test -d "$XMPP_DIR"
+        mkdir -p "$pkg$XMPP_DIR"
+        for beam in $XMPP_BEAMS; do
+            install -m 0644 "/build/out-xmpp/$beam.beam" "$pkg$XMPP_DIR/$beam.beam"
+            diverted="$diverted $XMPP_DIR/$beam.beam"
         done
     fi
     install -m 0644 "$readme" "$pkg/usr/share/doc/$name/README"
@@ -343,9 +358,12 @@ never on the user'"'"'s name:
   enables are refused not-allowed, so nothing goes to another user, a
   component or another server; nor, on the domain, TURN (XEP-0215) or an
   invitation that creates an account (XEP-0401);
-- where anonymous logins are on, no account of a guest'"'"'s name (digits
-  alone, 16 or more) is registered by any path (in band, an invitation,
-  ejabberdctl register, the admin API);
+- where anonymous logins are on, no account of a guest'"'"'s name is
+  registered by any path (in band, an invitation, ejabberdctl register,
+  the admin API): none that starts with anonymous_username'"'"'s prefix
+  (guest-; with an empty prefix, none of exactly its hex characters) and,
+  for this release, none of the release'"'"'s guests'"'"' digits (16 or
+  more);
 - proof of work before the session (anonymous_pow, captcha_pow'"'"'s unit;
   auto is captcha_pow + 1): a pow stream feature
   (https://ns.another.im/pow/0) solved in the ANONYMOUS trace as
@@ -355,9 +373,24 @@ never on the user'"'"'s name:
 - at start, the rows of guests a stop or crash left behind are removed.
 
 Needs ejabberd-patch-captcha-pow of this release (its
-ejabberd-sasl-anonymous.patch removes a guest'"'"'s data when it leaves).
-In /opt/ejabberd/conf/ejabberd.yml, under the guests'"'"' host'"'"'s host_config
-(anotherim-server'"'"'s README "Guests" has the whole recipe):
+ejabberd-sasl-anonymous.patch removes a guest'"'"'s data when it leaves,
+and ejabberd-anonymous-username.patch names the guests). In
+/opt/ejabberd/conf/ejabberd.yml, at the top level (a global option):
+
+  anonymous_username:
+    prefix: guest-
+    hex: 16
+
+and the ACL anonymous for both shapes:
+
+  acl:
+    anonymous:
+      user_regexp:
+        - "^guest-[0-9a-f]+$"
+        - "^[0-9]{16,}$"
+
+and, under the guests'"'"' host'"'"'s host_config (anotherim-server'"'"'s README
+"Guests" has the whole recipe):
 
   modules:
     mod_guests:
@@ -515,6 +548,7 @@ EOF
 
 patched_beams=$(tr "\n" " " < /build/patched.list)
 patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
+patched_xmpp_beams=$(tr "\n" " " < /build/patched-xmpp.list)
 cat > /tmp/README.captcha-pow <<EOF
 ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege and SASL ANONYMOUS fixes and a resumption without the one-second wait, for ejabberd 26.09 (ProcessOne .deb)
 
@@ -576,6 +610,29 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    account with no registration); and mod_last stores no last activity for
    a user that no longer exists. Needed by a server with
    auth_method: [..., anonymous] (anotherim-server: MUX=1, its guests).
+7. ejabberd-anonymous-username.patch (ejabberd_config, ejabberd_options,
+   ejabberd_option, ejabberd_options_doc) and its library half,
+   8. xmpp-anonymous-username.patch (the xmpp library'"'"'s xmpp,
+   xmpp_config and xmpp_sasl_anonymous): a new top-level option names the
+   SASL ANONYMOUS users, a prefix and random lower-case hex characters
+   instead of the release'"'"'s digits alone:
+
+     anonymous_username:
+       prefix: guest-     # may be empty (the default)
+       hex: 16            # 8 to 64, 16 by default; below 8 is refused
+
+   gives guest-7fa598d93c1e04b2. Unset, the names are the release'"'"'s.
+   ejabberd-mod-guests refuses an account whose name starts with the
+   prefix (and, for this release, of 16 digits or more), and the ACL
+   anonymous should match both: user_regexp ["^guest-[0-9a-f]+$",
+   "^[0-9]{16,}$"].
+
+The new top-level option, for the guests'"'"' names (with the guests only;
+unset, nothing changes):
+
+  anonymous_username:
+    prefix: guest-
+    hex: 16
 
 The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
 
@@ -595,6 +652,8 @@ change themselves, the package carries (each diverted):
 
   beams:   $patched_beams
   header:  $patched_headers
+  xmpp:    $patched_xmpp_beams
+           (the xmpp library'"'"'s, in $XMPP_DIR)
 
 ejabberd-mod-apush'"'"'s mod_apush_muc reads a room'"'"'s state through that
 header too: an ejabberd-mod-apush built on this header ($HEADER_VERSION or
@@ -604,8 +663,8 @@ the installed ejabberd-mod-apush be: this package installs alone over an
 older one of the same header.
 
 The release'"'"'s files are diverted (dpkg-divert) to <file>.distrib beside
-them, in $RELEASE_DIR
-and $INCLUDE_DIR, and come back when this package is
+them, in $RELEASE_DIR,
+$INCLUDE_DIR and $XMPP_DIR, and come back when this package is
 removed (with ejabberd-mod-apush, which depends on it).
 
 captcha_pow (top level of ejabberd.yml) is what the challenges read. The
@@ -622,7 +681,7 @@ EOF
 
 # not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
 # above), so a patch package that changes no header leaves the installed one be
-DIVERT=1 HEADERS=$patched_headers BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
+DIVERT=1 HEADERS=$patched_headers XMPP_BEAMS=$patched_xmpp_beams BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
 pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), mod_privilege fixes
  ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
  mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
@@ -631,10 +690,12 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  answers a MUC/Sub subscribe let through the CAPTCHA instead of dying; a
  component'"'"'s plain iqs and payload-less results pass mod_privilege
  (processone/ejabberd#4651); a SASL ANONYMOUS user'"'"'s data goes at
- logout and it sets no password; the release'"'"'s modules
+ logout and it sets no password, and its name is anonymous_username'"'"'s
+ (a prefix and random hex; the xmpp library'"'"'s xmpp_sasl_anonymous with
+ it); the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
-DIVERT= HEADERS= BREAKS=
+DIVERT= HEADERS= XMPP_BEAMS= BREAKS=
 MORE_DEPENDS="${HEADER_VERSION:+ejabberd-patch-captcha-pow (>= $HEADER_VERSION)}"
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;

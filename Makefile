@@ -120,7 +120,9 @@ test:
 # ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege,
 # the release's other modules built on mod_muc_room.hrl and the header, over
-# the release's, by dpkg-divert; mod_stream_mgmt among them), each the build stage's beams (compiled with the release's
+# the release's, by dpkg-divert; mod_stream_mgmt, ejabberd_config and the
+# option modules among them, and the xmpp library's xmpp, xmpp_config and
+# xmpp_sasl_anonymous in its own ebin), each the build stage's beams (compiled with the release's
 # erl, eunit passed) beside the release's own modules (the Matrix gateway's
 # in a directory of its own, first on the code path by -pa), depending on
 # exactly ejabberd 26.09-1; the configuration each needs is in its README

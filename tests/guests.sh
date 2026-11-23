@@ -11,7 +11,8 @@
 # (https://ns.another.im/pow/0, 2 digits: POW_DIFFICULTY=1 and one); a
 # login with no answer or a wrong one refused not-authorized "proof of work
 # required", with the answer accepted; a guest gets a random user on the
-# domain (digits, which the ACL anonymous matches); it leaves data behind
+# domain, guest-<16 hex> (anonymous_username; the ACL anonymous matches
+# it); it leaves data behind
 # as a client would (a roster item, PEP, private storage, a vCard, an
 # archived note to itself), joins a room of conference.<domain> and, with
 # the component's image (MUX_IMAGE), a channel of mux.<domain> and its
@@ -30,8 +31,9 @@
 # temporary-auth-failure. The accounts as before: a password login gets
 # a FAST token, the token logs in and may not change the password, a
 # password session may; in-band registration with the proof of work works
-# and refuses a name of the anonymous users' kind (16 digits or more), as
-# ejabberdctl register does (mod_guests' check_register_user).
+# and refuses a name starting with guest- (a guest's, or any other) and one
+# of the release's guests' kind (16 digits or more), as ejabberdctl
+# register does (mod_guests' check_register_user).
 # Exit status 0 when every check holds; KEEP=1 leaves the containers behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -160,12 +162,12 @@ guest_pid=$!
 for _ in $(seq 60); do grep -q '^ready \|Error\|Traceback' "$work/guest.out" && break; sleep 0.5; done
 out=$(cat "$work/guest.out")
 echo "$out" | sed 's/^/      /'
-guest=$(sed -n "s/^ready \([0-9]*\)@$DOMAIN\$/\1/p" <<<"$out")
+guest=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" <<<"$out")
 check "ANONYMOUS is offered beside SCRAM (SASL1)" \
     grep -qx "sasl1: ANONYMOUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS X-OAUTH2" <<<"$out"
 check "the features ask a proof of work of 2 hex digits" has "pow: 2 digits"
-check "a guest gets a random user of 16 digits or more on the domain ($guest)" \
-    eval '[ ${#guest} -ge 16 ] && has "guest: $guest@$DOMAIN"'
+check "a guest gets a random user guest-<16 hex> on the domain ($guest)" \
+    eval 'grep -qxE "guest-[0-9a-f]{16}" <<<"$guest" && has "guest: $guest@$DOMAIN"'
 check "it keeps a roster, PEP, private storage and a vCard as a client would" \
     eval 'has "roster item: result" && has "pep node: result" && has "private storage: result" && has "vcard: result"'
 check "it joins a room of conference.$DOMAIN and its message comes back" has "lobby@conference.$DOMAIN message: echoed"
@@ -203,7 +205,7 @@ check "and its user does not exist" eval '! "$ENGINE" exec "$NAME" ejabberdctl c
 client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 120 plain >"$work/crash.out" 2>&1 &
 crash_pid=$!
 for _ in $(seq 60); do grep -q '^ready \|Error\|Traceback' "$work/crash.out" && break; sleep 0.5; done
-crashed=$(sed -n "s/^ready \([0-9]*\)@$DOMAIN\$/\1/p" "$work/crash.out")
+crashed=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" "$work/crash.out")
 before=$(rows "$crashed")
 "$ENGINE" kill --signal KILL "$NAME" >/dev/null
 wait "$crash_pid" 2>/dev/null || true
@@ -227,11 +229,21 @@ check "only the new password works then" \
     eval 'has "the old password: refused not-authorized" && has "the new password: accepted"'
 out=$(client register localhost 5223 $DOMAIN carol secret-carol 2>&1 || true)
 check "in-band registration with the proof of work: carol" has "register carol: result"
+out=$(client register localhost 5223 $DOMAIN guest-7fa598d93c1e04b2 secret-g 2>&1 || true)
+check "not a guest's name" grep -q "^register guest-7fa598d93c1e04b2: error forbidden" <<<"$out"
+out=$(client register localhost 5223 $DOMAIN guest-carol secret-g 2>&1 || true)
+check "nor any other starting with guest-" grep -q "^register guest-carol: error forbidden" <<<"$out"
+check "nor by hand: ejabberdctl register refuses them too (mod_guests, whatever the path)" \
+    eval '! "$ENGINE" exec "$NAME" ejabberdctl register guest-0123456789abcdef "$DOMAIN" secret-g >/dev/null 2>&1 &&
+          ! "$ENGINE" exec "$NAME" ejabberdctl check_account guest-0123456789abcdef "$DOMAIN" >/dev/null 2>&1 &&
+          ! "$ENGINE" exec "$NAME" ejabberdctl register guest-dave "$DOMAIN" secret-g >/dev/null 2>&1'
 out=$(client register localhost 5223 $DOMAIN 1234567890123456 secret-n 2>&1 || true)
-check "not a name of the anonymous users' kind" grep -q "^register 1234567890123456: error forbidden" <<<"$out"
-check "nor by hand: ejabberdctl register refuses it too (mod_guests, whatever the path)" \
+check "nor a name of the release's guests' kind (16 digits)" grep -q "^register 1234567890123456: error forbidden" <<<"$out"
+check "nor by hand" \
     eval '! "$ENGINE" exec "$NAME" ejabberdctl register 1234567890123457 "$DOMAIN" secret-n >/dev/null 2>&1 &&
           ! "$ENGINE" exec "$NAME" ejabberdctl check_account 1234567890123457 "$DOMAIN" >/dev/null 2>&1'
+out=$(client register localhost 5223 $DOMAIN guestbook secret-b 2>&1 || true)
+check "guestbook registers (not the prefix)" has "register guestbook: result"
 out=$(client register localhost 5223 $DOMAIN 123456789012345 secret-p 2>&1 || true)
 check "a shorter number registers (a phone number)" has "register 123456789012345: result"
 

@@ -74,8 +74,9 @@
 ###   every client, open to other servers over federation like
 ###   conference.<domain>. No module and no privilege here either. With
 ###   them the domain takes anonymous logins for their guests (a random
-###   user for one session, removed with everything it left at logout,
-###   fewer rights than an account: auth_method and the ACL anonymous).
+###   user guest-<16 hex> for one session, removed with everything it left
+###   at logout, fewer rights than an account: auth_method and the ACL
+###   anonymous).
 ### * File transfer relay: mod_proxy65 (XEP-0065 SOCKS5 bytestreams) as
 ###   proxy.<domain> on port 7777, for the accounts, so a Jingle file
 ###   transfer over the SOCKS5 transport (XEP-0260) still goes when the two
@@ -111,7 +112,8 @@ default_db: mnesia
 ## the domain also takes anonymous logins (SASL ANONYMOUS, RFC 4505), the
 ## group rooms' guests from a link (MUX's docs/guests.md), on the domain
 ## itself and no other host. A client that offers ANONYMOUS gets a random
-## user on the domain for one session; the accounts log in as before. The
+## user on the domain for one session, guest-<16 hex> (anonymous_username
+## below); the accounts log in as before. The
 ## guest is mod_guests below (where it may write, its proof of work, the
 ## rate and the cap, the sweep after a crash), the ACL `anonymous` (the
 ## rights it is refused) and ejabberd-sasl-anonymous.patch (README.md
@@ -123,6 +125,15 @@ default_db: mnesia
 ## succeeds there.
 auth_method: AUTH_METHOD
 anonymous_protocol: sasl_anon
+## The anonymous users' names: guest- and 16 random lower-case hex
+## characters, guest-7fa598d93c1e04b2 (ejabberd-anonymous-username.patch;
+## the release's are digits alone). Nothing else here gets that prefix:
+## mod_guests refuses an account whose name starts with it, by any path,
+## and the ACL anonymous below matches it. Set without MUX=1 too: it
+## names nothing then.
+anonymous_username:
+  prefix: guest-
+  hex: 16
 sql_type: sqlite
 sql_database: /opt/ejabberd/database/ejabberd.sqlite
 sql_schema_multihost: true
@@ -334,19 +345,28 @@ acl:
   matrix_gateway:
     server: "matrix.@DOMAIN@"
   ## the anonymous users (auth_method above, with MUX=1). ejabberd has no
-  ## ACL for how a session logged in, but it names an anonymous user by
-  ## digits alone, a random 64-bit number and a counter (xmpp_sasl_anonymous;
-  ## 16 digits or more but about once in ten million logins), and no
-  ## account can have such a name: in-band registration and invitations
-  ## refuse it (the access rule register), and mod_guests refuses it on
-  ## every path, ejabberdctl register and the admin API included, wherever
-  ## anonymous logins are on. Where `local` lets a user in, the access rule
-  ## `accounts` lets in only the accounts. What matters most goes by how
-  ## the session logged in instead (mod_guests: the fence, push, TURN,
-  ## account invitations); a guest with a shorter name escapes only the
-  ## rest (rooms on conference.<domain>, the shaper, max_user_sessions).
+  ## ACL for how a session logged in, but it names an anonymous user
+  ## guest-<16 hex> (anonymous_username above), and no account can have
+  ## such a name: in-band registration and invitations refuse it (the
+  ## access rule register, by guest_names), and mod_guests refuses any
+  ## name starting with guest- on every path, ejabberdctl register and the
+  ## admin API included, wherever anonymous logins are on. Where `local`
+  ## lets a user in, the access rule `accounts` lets in only the accounts.
+  ## What matters most goes by how the session logged in instead
+  ## (mod_guests: the fence, push, TURN, account invitations). The second
+  ## pattern is the release's names, digits alone, 16 or more, which a
+  ## guest of a server before anonymous_username has (kept for one
+  ## release).
   anonymous:
-    user_regexp: "^[0-9]{16,}$"
+    user_regexp:
+      - "^guest-[0-9a-f]+$"
+      - "^[0-9]{16,}$"
+  ## the names no account may have: any that starts with guest-, and the
+  ## release's guests' (the access rule register)
+  guest_names:
+    user_regexp:
+      - "^guest-"
+      - "^[0-9]{16,}$"
 
 access_rules:
   local:
@@ -399,11 +419,11 @@ access_rules:
     - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list. Not a name an anonymous user could have
-  ## (the ACL anonymous): digits alone, 16 or more. mod_register's access
-  ## (below) names this rule, and an invitation's registration goes
-  ## through it too.
+  ## (the ACL guest_names): one starting with guest-, or digits alone, 16
+  ## or more. mod_register's access (below) names this rule, and an
+  ## invitation's registration goes through it too.
   register:
-    - deny: anonymous
+    - deny: guest_names
     - allow: all
 
 api_permissions:

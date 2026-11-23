@@ -52,7 +52,12 @@
 # payload-less results with ejabberd-mod-privilege.patch (#4651). A SASL
 # ANONYMOUS user (the group rooms' guests) is removed with its data when
 # its session ends, and sets no password, with ejabberd-sasl-anonymous.patch
-# (ejabberd_auth_anonymous, mod_register, mod_last). The build stage
+# (ejabberd_auth_anonymous, mod_register, mod_last); it is named by the
+# anonymous_username option (guest-<hex> here) with
+# ejabberd-anonymous-username.patch and its library half,
+# xmpp-anonymous-username.patch (xmpp_sasl_anonymous, xmpp, xmpp_config of
+# the xmpp library 1.13.5, whose patched beams go over the release's in
+# lib/xmpp-1.13.5/ebin). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to
@@ -130,39 +135,58 @@ COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_asip /build/mod_asip
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 # ejabberd's own source of the release, for the files ejabberd/patches/
-# change: those files, patched, into /build/patched
+# change: those files, patched, into /build/patched; and the source of its
+# xmpp library (1.13.5, the hex package the release was built from), for the
+# files the patches named xmpp-*.patch change: into /build/patched-xmpp
 ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/refs/tags/26.09.tar.gz
 ARG EJABBERD_SRC_SHA256=2853a0ccafc0343ba47a3a848267fd9971c521d594a29c4caa8114bc511f10ab
+ARG XMPP_SRC_URL=https://repo.hex.pm/tarballs/xmpp-1.13.5.tar
+ARG XMPP_SRC_SHA256=aa963277baa96b7759e0952dd937f10bc2d44fe1043ca033de801314cafabc5d
 COPY ejabberd/patches /build/patches
 RUN set -eux; \
     apt-get update -q; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends patch; \
     rm -rf /var/lib/apt/lists/*; \
-    mkdir -p /build/src /build/patched; cd /build/src; \
+    mkdir -p /build/src /build/patched /build/xmpp-src /build/patched-xmpp; \
+    cd /build/xmpp-src; \
+    curl -fsSL -o xmpp.tar "$XMPP_SRC_URL"; \
+    echo "$XMPP_SRC_SHA256  xmpp.tar" | sha256sum -c -; \
+    tar xf xmpp.tar contents.tar.gz; tar xzf contents.tar.gz; rm xmpp.tar contents.tar.gz; \
+    cd /build/src; \
     curl -fsSL -o ejabberd.tar.gz "$EJABBERD_SRC_URL"; \
     echo "$EJABBERD_SRC_SHA256  ejabberd.tar.gz" | sha256sum -c -; \
     tar xzf ejabberd.tar.gz --strip-components=1; \
     series=$(grep -v '^#' /build/patches/series); \
     test "$(echo "$series" | sort)" = "$(cd /build/patches && ls *.patch | sort)"; \
-    for p in $series; do patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p"; done; \
+    for p in $series; do \
+        case $p in \
+            xmpp-*) (cd /build/xmpp-src && patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p") ;; \
+            *) patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p" ;; \
+        esac; \
+    done; \
+    ejabberd_patches=$(ls /build/patches/*.patch | grep -v '/xmpp-'); \
     mkdir -p /build/patched-include /build/patched-test; \
-    for f in $(sed -n 's|^+++ b/src/||p' /build/patches/*.patch | sort -u); do \
+    for f in $(sed -n 's|^+++ b/src/||p' $ejabberd_patches | sort -u); do \
         cp "src/$f" /build/patched/; \
     done; \
-    for h in $(sed -n 's|^+++ b/include/||p' /build/patches/*.patch | sort -u); do \
+    for h in $(sed -n 's|^+++ b/include/||p' $ejabberd_patches | sort -u); do \
         cp "include/$h" /build/patched-include/; \
         for f in $(grep -l "^-include(\"$h\")" src/*.erl); do cp "$f" /build/patched/; done; \
     done; \
-    for t in $(sed -n 's|^+++ b/test/||p' /build/patches/*.patch | sort -u); do \
+    for t in $(sed -n 's|^+++ b/test/||p' $ejabberd_patches | sort -u); do \
         cp "test/$t" /build/patched-test/; \
     done; \
-    ls /build/patched/*.erl /build/patched-include /build/patched-test; \
-    (cd /build/patched && ls *.erl | sed 's/\.erl$//') > /build/patched.list
+    for f in $(sed -n 's|^+++ b/src/||p' /build/patches/xmpp-*.patch | sort -u); do \
+        cp "/build/xmpp-src/src/$f" /build/patched-xmpp/; \
+    done; \
+    ls /build/patched/*.erl /build/patched-include /build/patched-test /build/patched-xmpp; \
+    (cd /build/patched && ls *.erl | sed 's/\.erl$//') > /build/patched.list; \
+    (cd /build/patched-xmpp && ls *.erl | sed 's/\.erl$//') > /build/patched-xmpp.list
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) and xmpp ($(tr '\n' ' ' < /build/patched-xmpp.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
@@ -170,6 +194,7 @@ FROM base
 COPY --from=build /build/eunit-passed /opt/ejabberd-26.09/eunit-passed
 COPY --from=build /build/out/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/
 COPY --from=build /build/patched-include/ /opt/ejabberd-26.09/lib/ejabberd-26.9.0/include/
+COPY --from=build /build/out-xmpp/ /opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin/
 COPY --from=build /build/matrix-gw.sha256 /opt/ejabberd-26.09/matrix-gw.sha256
 # The configuration: the same for every deployment, which differ only in the
 # environment's macros (ejabberd.yml's header).
@@ -196,6 +221,8 @@ RUN set -eux; \
     grep -q captcha_grace_period /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_muc_opt.beam; \
     grep -q captcha_passed /opt/ejabberd-26.09/lib/ejabberd-26.9.0/include/mod_muc_room.hrl; \
     grep -q is_anonymous_auth_module /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_register.beam; \
+    grep -q anonymous_username /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_options.beam; \
+    grep -q random_hex /opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin/xmpp_sasl_anonymous.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

@@ -797,7 +797,8 @@ ejabberd `auth_method: [mnesia, anonymous]` (the macro `AUTH_METHOD`) and
 `ejabberd.yml` has `anonymous_protocol: sasl_anon`. Whoever opens a room's
 link in the web app without an account joins as a guest (MUX's
 `docs/guests.md`): a client offering SASL ANONYMOUS gets a random user on
-the domain itself, `<digits>@<domain>`, for one session. No other host,
+the domain itself, `guest-<16 hex>@<domain>` (`guest-7fa598d93c1e04b2`),
+for one session. No other host,
 so no DNS record and no certificate name is added. The accounts log in,
 register and are pushed as before.
 
@@ -853,8 +854,9 @@ register and are pushed as before.
 - **After a crash.** A guest whose server stops or crashes under it runs no
   logout: its rows stay, its user no longer exists. At start (once ejabberd
   has started) `mod_guests` removes them, as `ejabberdctl unregister
-  <digits> <domain>` would for one: every user of digits alone that is
-  neither an account nor connected, found in `mod_last`'s store (each
+  <guest> <domain>` would for one: every user of a guest's name (starting
+  with `guest-`, or the release's digits alone) that is neither an account
+  nor connected, found in `mod_last`'s store (each
   session leaves a row there) and, on Mnesia, in the roster, private
   storage and vCard tables (`sweep: false` turns it off).
 - **Not purged, anywhere.** What a guest left outside ejabberd stays: its
@@ -862,17 +864,30 @@ register and are pushed as before.
   keeps its messages), Matrix gateway rooms, a directory listing (the
   fence keeps a guest from the directory and the gateways now, but not
   what was made before), apushd's registrations.
+- **Named `guest-<hex>`.** The release names an anonymous user by digits
+  alone (a random 64-bit number and a counter), which nothing tells from
+  an account's name. `ejabberd-anonymous-username.patch` with its xmpp
+  library half (Patched ejabberd, below) adds the top-level option
+  `anonymous_username`, which `ejabberd.yml` sets to `{prefix: guest-,
+  hex: 16}`: `guest-` and 16 random lower-case hex characters (64 bits,
+  the release's random part; `hex` is 8 to 64, a configuration with less
+  is refused at load; the prefix may be empty; unset, the release's
+  digits). A global option, read at every load and reload.
 - **No account of a guest's name.** ejabberd has no ACL for how a session
   logged in, so the ACL `anonymous` names the anonymous users by their
-  names' shape, `user_regexp: "^[0-9]{16,}$"`. An account of such a name
-  would get a guest's rights from it, so none may be made: the access
-  rule `register` (`- deny: anonymous`, then `- allow: all`), which
-  `mod_register`'s `access` names, refuses it in band and through an
-  invitation (both go through `mod_register`; the client gets
-  `forbidden`); and `mod_guests` refuses it on every path,
-  `ejabberdctl register` and the admin API included, on a host where
-  anonymous logins are on (`check_register_user`). A shorter number,
-  such as a phone number's 15 digits, registers.
+  names' shape, `user_regexp: ["^guest-[0-9a-f]+$", "^[0-9]{16,}$"]` (the
+  second, the release's guests, for one release: a guest still connected
+  across the upgrade). An account of such a name would get a guest's
+  rights from it, so none may be made: the access rule `register` (`-
+  deny: guest_names`, any name starting with `guest-` or of 16 digits or
+  more, then `- allow: all`), which `mod_register`'s `access` names,
+  refuses it in band and through an invitation (both go through
+  `mod_register`; the client gets `forbidden`); and `mod_guests` refuses
+  it on every path, `ejabberdctl register` and the admin API included,
+  on a host where anonymous logins are on (`check_register_user`: any
+  name starting with `anonymous_username`'s prefix, with an empty prefix
+  one of exactly its hex characters, and 16 digits or more). `guestbook`
+  and a phone number's 15 digits register.
 - **Fewer rights, by name.** Besides the fence, the ACL `anonymous` is
   refused rooms on `conference.<domain>` (`muc_create`), nodes on
   `pubsub.<domain>`, upload slots, the bytestreams proxy, TURN and
@@ -882,11 +897,10 @@ register and are pushed as before.
   fence's, so the ACL there only repeats it. Left to the name alone:
   creating a room on `conference.<domain>`, the shaper and
   `max_user_sessions`; and the tombstones and the sweep, which run with
-  no session (the sweep takes only users of digits that are neither an
-  account nor connected, so it never touches an account; the tombstones'
-  `accounts` rule can match no account, as none has the name). One guest
-  in some ten million logins gets a name of fewer digits: it can create a
-  room on `conference.<domain>` and is not shaped, nothing more.
+  no session (the sweep takes only users of a guest's name that are
+  neither an account nor connected, so it never touches an account; the
+  tombstones' `accounts` rule can match no account, as none has the
+  name).
 - **Shaped.** A guest's connection gets the shaper `guest` (1000 bytes a
   second, bursts of 10000; its voice and video go to the room's media
   server, not through ejabberd), and `max_user_sessions` is 1 for it.
@@ -898,8 +912,8 @@ A server on ProcessOne's ejabberd package gets the same with four things:
 
 1. `ejabberd-patch-captcha-pow` of this release or later and
    `ejabberd-mod-guests` (`make module-deb`), and a restart. Without the
-   patch no guest's data is ever removed; without `mod_guests` a guest
-   reaches anyone.
+   patch no guest's data is ever removed and the guests are named by
+   digits; without `mod_guests` a guest reaches anyone.
 2. In its `ejabberd.yml`, anonymous logins for the one domain only, under
    `host_config` (at the top level they would be every virtual host's),
    the host's own method kept, with `mod_guests`; the ACL and rules of
@@ -907,9 +921,12 @@ A server on ProcessOne's ejabberd package gets the same with four things:
    `anonymous`):
 
    ```yaml
+   anonymous_username:         # global: the guests' names, guest-<16 hex>
+     prefix: guest-
+     hex: 16
    host_config:
      another.im:
-       auth_method: [mnesia, anonymous]  # the method the host had (Mnesia accounts), then anonymous
+       auth_method: [sql, anonymous]  # the method the host had (production: sql, on pgsql), then anonymous
        anonymous_protocol: sasl_anon
    append_host_config:
      another.im:
@@ -922,10 +939,16 @@ A server on ProcessOne's ejabberd package gets the same with four things:
            max_sessions: 1000
    acl:
      anonymous:
-       user_regexp: "^[0-9]{16,}$"
+       user_regexp:
+         - "^guest-[0-9a-f]+$"
+         - "^[0-9]{16,}$"      # the release's guests, for one release
+     guest_names:              # what no account may be named
+       user_regexp:
+         - "^guest-"
+         - "^[0-9]{16,}$"
    access_rules:
      register:                 # global: harmless on a host without guests
-       - deny: anonymous
+       - deny: guest_names
        - allow: all            # or whatever the rule allowed before
      muc_create:
        - deny: anonymous
@@ -955,9 +978,9 @@ A server on ProcessOne's ejabberd package gets the same with four things:
    loaded for the host, but name the rule: `mod_register` answers the
    client `forbidden` before it asks.
 3. Before that, no account named like a guest: `ejabberdctl
-   registered_users <domain> | grep -E '^[0-9]{16,}$'` lists none (such an
-   account would get a guest's rights from the ACL; the sweep never touches
-   an account).
+   registered_users <domain> | grep -E '^(guest-|[0-9]{16,}$)'` prints
+   nothing (such an account would get a guest's rights from the ACL; the
+   sweep never touches an account).
 4. After a restart that left guests behind, the log says "Removed N
    guests of <domain> that a stop or crash left behind".
 
@@ -1112,7 +1135,10 @@ answer checked by the release's own `process_pow_reply`, and makes
 `mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
-grace period, the subscribe, mod_privilege, the resumption wait, SASL ANONYMOUS), compiles the files they touch with the
+grace period, the subscribe, mod_privilege, the resumption wait, SASL
+ANONYMOUS, the anonymous username; the `xmpp-*.patch` among them to the
+release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
+compiles the files they touch with the
 modules -- and every file of the release that includes a header they
 change -- and runs `ejabberd/patches/test/` and the patches' own tests on
 them; the image carries the BEAM files over the release's own, the headers
@@ -1149,6 +1175,22 @@ Mnesia; for upstream, running the removal after that hook in
 `ejabberd_sm` would avoid it). Its tests are
 `ejabberd/patches/test/sasl_anonymous_tests.erl`; a candidate for
 upstream like the others.
+`ejabberd/patches/ejabberd-anonymous-username.patch` and its library half
+`ejabberd/patches/xmpp-anonymous-username.patch` (Guests, above): the
+release names a SASL ANONYMOUS user in the xmpp library's
+`xmpp_sasl_anonymous` (a random number and a counter), where ejabberd has
+no say. The new top-level option `anonymous_username: {prefix: P, hex:
+N}` (`ejabberd_options`, `ejabberd_option`, its doc in
+`ejabberd_options_doc`) is handed by `ejabberd_config` to the library with
+the `fqdn`, through `xmpp:set_config/1` at every load and reload, and
+`xmpp_sasl_anonymous` names the user P and N random lower-case hex
+characters (`crypto:strong_rand_bytes/1`); `hex` is 8 to 64 (16 when only
+the prefix is given), the prefix a username's (nodeprep'd, may be empty);
+unset, the release's name. Written to go upstream as it is (ejabberd and
+processone/xmpp each their half). The library's three beams (`xmpp`,
+`xmpp_config`, `xmpp_sasl_anonymous`) go over the release's own in
+`lib/xmpp-1.13.5/ebin`. Its tests are
+`ejabberd/patches/test/anonymous_username_tests.erl`.
 `ejabberd/patches/ejabberd-mod-privilege.patch` is our
 processone/ejabberd#4651 (its three commits, `src/mod_privilege.erl` only;
 `ejabberd/patches/test/mod_privilege_tests.erl` stands for its common
@@ -1162,7 +1204,10 @@ A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
 same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
 `mod_muc`, `mod_muc_opt`, `mod_privilege`, `ejabberd_auth_anonymous`,
 `mod_register`, `mod_last`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
-`mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`) and the patched `mod_muc_room.hrl`
+`mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`, `ejabberd_config`,
+`ejabberd_option`, `ejabberd_options`, `ejabberd_options_doc`; the xmpp
+library's `xmpp`, `xmpp_config` and `xmpp_sasl_anonymous` in its own ebin)
+and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
 package and the image carry byte-identical files. It installs them into the
@@ -1212,35 +1257,42 @@ For a server on ProcessOne's ejabberd 26.09-1 .deb with our packages
 in this order, the deploy itself being the operator's:
 
 1. **The patch package and the guests.** `ejabberd-patch-captcha-pow` of
-   this build (the sixth patch, SASL ANONYMOUS, and the fifth, the
-   resumption wait, are in it; sixteen files diverted now) and
+   this build (the seventh and eighth patches, the guests' names
+   `guest-<hex>` with the xmpp library's half, the sixth, SASL ANONYMOUS,
+   and the fifth, the resumption wait, are in it; twenty-three files
+   diverted now, three of them in `lib/xmpp-1.13.5/ebin`) and
    `ejabberd-mod-guests`, then `ejabberd-mod-apush` of this build (the
    subscribe pushes for a transport's users, the call-end push). A restart
    of ejabberd after the patch package.
 2. **Guests only with the group rooms.** Anonymous logins are for MUX's
    guests: turn them on only where `mux.<domain>` runs, with the whole
-   "Guests" recipe (`host_config` for the one domain, `anonymous_protocol:
-   sasl_anon`, the ACL `anonymous` and the `deny: anonymous` rules,
-   `mod_register: {access: register}`,
+   "Guests" recipe (`anonymous_username: {prefix: guest-, hex: 16}` at the
+   top level, `host_config` for the one domain with `auth_method: [sql,
+   anonymous]` (production's accounts are on SQL, pgsql),
+   `anonymous_protocol: sasl_anon`, the ACLs `anonymous` and
+   `guest_names` and the `deny:` rules, `mod_register: {access: register}`,
    `mod_guests` with `services: [conference.<domain>, mux.<domain>]`, the
    shaper `guest`, `max_user_sessions`), and an explicit `anonymous_pow`
    (the image's default is `auto`, `captcha_pow` and one more: on
    production say the number, so a later change of `captcha_pow` does not
    move it unseen). Before that: `ejabberdctl registered_users <domain> |
-   grep -E '^[0-9]{16,}$'` lists no account (such a name would get a
-   guest's rights). Without the group rooms, change nothing of this but
-   one: the ACL `anonymous`, the rule `register` with `- deny: anonymous`
-   first and `mod_register`'s `access: register` may go in now on any
-   host (they refuse only names of 16 digits or more), so no such account
-   is made before the guests come and the check above stays empty:
+   grep -E '^(guest-|[0-9]{16,}$)'` prints nothing (such a name would get
+   a guest's rights). Without the group rooms, change nothing of this but
+   one: the ACL `guest_names`, the rule `register` with `- deny:
+   guest_names` first and `mod_register`'s `access: register` may go in
+   now on any host (they refuse only names starting with `guest-` or of 16
+   digits or more), so no such account is made before the guests come and
+   the check above stays empty:
 
    ```yaml
    acl:
-     anonymous:
-       user_regexp: "^[0-9]{16,}$"
+     guest_names:
+       user_regexp:
+         - "^guest-"
+         - "^[0-9]{16,}$"
    access_rules:
      register:
-       - deny: anonymous
+       - deny: guest_names
        - allow: all            # or what the rule allowed before
    modules:
      mod_register:
@@ -1251,15 +1303,19 @@ in this order, the deploy itself being the operator's:
    `{}` on a host without anonymous logins), on every node. Accounts
    removed before it has no tombstone.
 4. **The small ones.** `mod_time: {}` under `modules:` (XEP-0202; the
-   clients align their stamps to it); under `api_permissions`, no "public
+   clients align their stamps to it; production has it already); under `api_permissions`, no "public
    commands" for the loopback (`status` and `connected_users_number` were
    answered to any local request unauthenticated; nothing of ours calls
    the HTTP API, ejabberdctl does the work).
 5. **MUX** (when the group rooms go to production): the listener on 5348
-   with `hosts: {mux.<domain>: {password: ...}}`, the image `mux:0.1` by
-   the quadlet, the voice ports and `sfu.<domain>` as "Group rooms (MUX)"
-   says; `make dns MUX=1` for the records, the certificate naming
-   `mux.<domain>`.
+   with `hosts: {mux.<domain>: {password: ...}}` (production has it
+   already), the image `mux:0.1` by the quadlet, the voice ports and
+   `sfu.<domain>` as "Group rooms (MUX)" says; `make dns MUX=1` for the
+   records, the certificate naming `mux.<domain>`. The quadlet's command
+   gives `-anonymous-users '^guest-[0-9a-f]+$|^[0-9]{16,}$'`, as
+   compose.mux.yaml does: the 0.1 image's default knows the digits alone,
+   so without it a guest that does not say `<guest/>` would be taken for
+   an account there (the image after mux c5bbf54 defaults to both).
 
 ## Tests
 
@@ -1353,13 +1409,27 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     or late refused, over SASL and SASL2; none asked, none offered, a
     trace ignored), the rate per address (an IPv6 /64 as one) and its
     window, the cap, and the sweep on Mnesia and on mod_last's SQLite
-    store (a crashed guest's rows removed; an account of digits, another
-    name's leftovers and a live guest kept).
+    store (a crashed guest's rows removed, `guest-<hex>` and digits; an
+    account of digits, another name's leftovers and a live guest kept).
+    The names refused: with `anonymous_username` `guest-`, any starting
+    with it (`guest-carol` too, `guestbook` not) and 16 digits or more;
+    with an empty prefix, exactly its hex characters; unset, the digits.
   - `sasl_anonymous_tests` (`ejabberd/patches/test/`): sessions of a SASL
     ANONYMOUS user (`auth_module` `anonymous`) make it exist, and its last
     one's end removes its roster and private storage and leaves no last
     activity; a registered user's logout keeps both and stores its last
-    activity; no password change from an anonymous session.
+    activity; no password change from an anonymous session; without
+    `anonymous_username` a SASL ANONYMOUS login's name is digits alone.
+  - `anonymous_username_tests` (`ejabberd/patches/test/`, with
+    `anonymous_username: {prefix: guest-, hex: 16}`): the option as set
+    and handed to the xmpp library (`xmpp_config`), fifty SASL ANONYMOUS
+    logins (`xmpp_sasl`, as ejabberd_c2s runs it) each `guest-` and 16
+    lower-case hex characters and all different, the validation (16 when
+    only the prefix is given, 8 and 64 taken, 7, 0 and 65 refused, the
+    prefix nodeprep'd, `a@b` and an unknown key refused), a reload with
+    `hex: 7` refused and the running option kept, a reload to `visitor-`
+    and 8 renaming the next login, one without the option giving digits
+    again.
   - `mod_tombstones_tests` (Mnesia, the default) and
     `mod_tombstones_sql_tests` (`db_type: sql` on SQLite), the same cases
     on each backend: a removed account's name refused (nodeprep'd, per
@@ -1435,7 +1505,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   offered. With: ANONYMOUS beside SCRAM and the proof of work in the
   features (2 digits: `POW_DIFFICULTY=1` and one); a login without the
   answer or with a wrong one refused `not-authorized` "proof of work
-  required", with it accepted; a guest gets a user of 16 digits or more on
+  required", with it accepted; a guest gets a user `guest-<16 hex>` on
   the domain, keeps a roster item, PEP, private storage and a vCard, writes
   a note to itself (archived), joins a room of `conference.<domain>` and a
   channel of `mux.<domain>` and its messages come back; the fence refuses
@@ -1451,7 +1521,10 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   next start's sweep removes them and logs it, ann kept. Then bob's
   password login, FAST token and password change as `make test-login`
   checks them, and in-band registration with the proof of work: carol
-  registers, a 16-digit name is refused, a 15-digit one registers. Last,
+  registers, `guest-7fa598d93c1e04b2` and `guest-carol` are refused
+  `forbidden` and `ejabberdctl register` refuses `guest-0123456789abcdef`
+  and `guest-dave`, a 16-digit name is refused both ways, `guestbook` and
+  a 15-digit one register. Last,
   25 anonymous logins from one address: 20 accepted, then
   `temporary-auth-failure`.
 - **`make test-deltagram`** writes the deployment with `DELTAGRAM=1` for
@@ -1596,9 +1669,13 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   and mod_asip's registrar (passwords stored SCRAM'ed): the PBX's REGISTER
   over SIP/TCP challenged for the domain's realm and accepted with the
   digest of `peer_password`, a wrong password 401, ann's account 403, the
-  release's mod_sip not loaded.
+  release's mod_sip not loaded; and the guests (`auth_method: [mnesia,
+  anonymous]`, `anonymous_username: {prefix: guest-, hex: 16}`): a guest
+  solving its proof of work gets `guest-<16 hex>`, and `ejabberdctl
+  register guest-dave` is refused.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's fifteen beams and `mod_muc_room.hrl` diverted (sixteen files),
+  release's nineteen beams, `mod_muc_room.hrl` and the xmpp library's
+  three beams diverted (twenty-three files),
   ejabberd-mod-apush depending on it, both keyed on the header's change
   (production's pair passes it), the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join

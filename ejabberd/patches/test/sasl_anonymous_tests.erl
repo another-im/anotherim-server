@@ -9,7 +9,9 @@
 %%%  - a registered user's session (auth_module ejabberd_auth_mnesia) keeps
 %%%    its data at logout and its last activity is stored;
 %%%  - a password change is refused from an anonymous session (mod_register,
-%%%    as from a FAST token's), allowed from a password session.
+%%%    as from a FAST token's), allowed from a password session;
+%%%  - with anonymous_username unset (../ejabberd-anonymous-username.patch),
+%%%    a SASL ANONYMOUS login gets the release's name, digits alone.
 -module(sasl_anonymous_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -24,7 +26,8 @@ anonymous_test_() ->
 	      {"an anonymous user exists while connected, its data goes with its last session",
 	       fun anonymous_purged/0},
 	      {"a registered user keeps its data and its last activity", fun registered_kept/0},
-	      {"no password change from an anonymous session", fun password_change/0}]
+	      {"no password change from an anonymous session", fun password_change/0},
+	      {"without anonymous_username, the release's name: digits alone", fun digits/0}]
      end}.
 
 sessions() ->
@@ -96,3 +99,11 @@ password_change() ->
     ?assert(Change(anonymous)),
     ?assert(Change(mod_auth_fast)),
     ?assertNot(Change(ejabberd_auth_mnesia)).
+
+digits() ->
+    ?assertEqual(undefined, ejabberd_option:anonymous_username()),
+    F = fun(_) -> {false, undefined} end,
+    State = xmpp_sasl:server_new(?HOST, F, fun(_, _, _) -> false end,
+				 fun(_, _, _, _, _) -> false end, undefined),
+    {ok, Props} = xmpp_sasl:server_start(State, <<"ANONYMOUS">>, <<>>, none, true, [], undefined),
+    ?assertMatch(match, re:run(proplists:get_value(username, Props), "^[0-9]+$", [{capture, none}])).

@@ -13,11 +13,12 @@ set -eu
 root=/opt/ejabberd-26.09
 ebin=$(find "$root/lib" -mindepth 1 -maxdepth 1 -type d -name 'ejabberd-*' -print -quit)/ebin
 include=$(dirname "$ebin")/include
+xmpp_ebin=$(find "$root/lib" -mindepth 1 -maxdepth 1 -type d -name 'xmpp-*' -print -quit)/ebin
 erl=$(find "$root" -path '*/bin/erl' -type f -print -quit)
 boot=$(find "$root/releases" -name start_clean.boot -type f -print -quit)
 boot=${boot%.boot}
 eunit=$(ls -d /build/otp-lib/eunit-* | head -1)
-mkdir -p /build/lib /build/out /build/testbeam
+mkdir -p /build/lib /build/out /build/out-xmpp /build/testbeam
 ln -sfn "$eunit" /build/lib/eunit
 # the headers ejabberd/patches/ change (the Dockerfile patched them into
 # /build/patched-include) over the release's own, before anything is
@@ -55,6 +56,14 @@ for f in /build/patched/*.erl; do
     m=$(basename "$f" .erl)
     cp "/build/out/$m.beam" "$ebin/$m.beam"
 done
+# the xmpp library's files the xmpp-*.patch change (the Dockerfile copied
+# them, patched, into /build/patched-xmpp): built with the library's own
+# headers into /build/out-xmpp, and over the release's own here too
+compile /build/out-xmpp "{i, \"$(dirname "$xmpp_ebin")/include\"}" /build/patched-xmpp/*.erl
+for f in /build/patched-xmpp/*.erl; do
+    m=$(basename "$f" .erl)
+    cp "/build/out-xmpp/$m.beam" "$xmpp_ebin/$m.beam"
+done
 # again with TEST (the modules' internals exported), the suites and the
 # runner; each suite's ejabberd configuration beside its beam
 # shellcheck disable=SC2086
@@ -78,4 +87,4 @@ asip_covered=$(for f in /build/mod_asip/src/*.erl; do
 done)
 asip_covered=${asip_covered%,}
 run -pa /build/testbeam \
-    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_guests_tests, mod_tombstones_tests, mod_tombstones_sql_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, mod_matrix_gw_ns_tests, ejabberd_captcha_pow_tests, muc_captcha_grace_tests, muc_captcha_room_tests, mod_privilege_tests, sasl_anonymous_tests], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, {mod_guests, 99}, {mod_tombstones, 99}, {mod_tombstones_mnesia, 99}, {mod_tombstones_sql, 99}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}, {mod_matrix_gw_ns, 90}])."
+    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_guests_tests, mod_tombstones_tests, mod_tombstones_sql_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, mod_matrix_gw_ns_tests, ejabberd_captcha_pow_tests, muc_captcha_grace_tests, muc_captcha_room_tests, mod_privilege_tests, sasl_anonymous_tests, anonymous_username_tests], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, {mod_guests, 99}, {mod_tombstones, 99}, {mod_tombstones_mnesia, 99}, {mod_tombstones_sql, 99}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}, {mod_matrix_gw_ns, 90}])."

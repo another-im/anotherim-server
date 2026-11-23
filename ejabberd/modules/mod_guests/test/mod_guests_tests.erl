@@ -154,12 +154,30 @@ fence_accounts_only() ->
 
 register() ->
     Long = <<"1234567890123456">>,
+    Named = <<"guest-7fa598d93c1e04b2">>,
+    %% the configured shape: any name that starts with guest-
+    ?assert(?M:guest_shaped(Named)),
+    ?assert(?M:guest_shaped(<<"guest-">>)),
+    ?assert(?M:guest_shaped(<<"guest-carol">>)),
+    ?assertNot(?M:guest_shaped(<<"guest">>)),
+    ?assertNot(?M:guest_shaped(<<"guestbook">>)),
+    ?assertNot(?M:guest_shaped(<<"a-guest-7fa598d93c1e04b2">>)),
+    %% and the release's, digits alone, 16 or more
     ?assert(?M:guest_shaped(Long)),
     ?assert(?M:guest_shaped(?GUEST)),
     ?assertNot(?M:guest_shaped(<<"123456789012345">>)),
     ?assertNot(?M:guest_shaped(<<"1234567890123456a">>)),
     ?assertNot(?M:guest_shaped(<<"carol">>)),
+    %% an empty prefix: exactly that many hex characters; unset: none
+    Bare = #{prefix => <<>>, hex => 8},
+    ?assert(?M:guest_shaped(<<"7fa598d9">>, Bare)),
+    ?assertNot(?M:guest_shaped(<<"7fa598d93">>, Bare)),
+    ?assertNot(?M:guest_shaped(<<"7fa598dz">>, Bare)),
+    ?assertNot(?M:guest_shaped(<<"carol">>, Bare)),
+    ?assertNot(?M:guest_shaped(Named, undefined)),
+    ?assertEqual(#{prefix => <<"guest-">>, hex => 16}, ?M:anonymous_username()),
     %% the hook, on a host with anonymous logins and one without
+    ?assertEqual({stop, false}, ?M:check_register_user(true, Named, ?HOST, <<"pw">>)),
     ?assertEqual({stop, false}, ?M:check_register_user(true, Long, ?HOST, <<"pw">>)),
     ?assertEqual(true, ?M:check_register_user(true, <<"123456789012345">>, ?HOST, <<"pw">>)),
     ?assertEqual(true, ?M:check_register_user(true, <<"carol">>, ?HOST, <<"pw">>)),
@@ -170,6 +188,10 @@ register() ->
     %% invitations through mod_register:try_register)
     ?assertEqual({error, not_allowed}, ejabberd_auth:try_register(Long, ?HOST, <<"pw">>)),
     ?assertNot(ejabberd_auth:user_exists(Long, ?HOST)),
+    ?assertEqual({error, not_allowed}, ejabberd_auth:try_register(Named, ?HOST, <<"pw">>)),
+    ?assertNot(ejabberd_auth:user_exists(Named, ?HOST)),
+    ?assertEqual(ok, ejabberd_auth:try_register(Named, <<"plain.example">>, <<"pw">>)),
+    ok = ejabberd_auth:remove_user(Named, <<"plain.example">>),
     ?assertEqual(ok, ejabberd_auth:try_register(<<"123456789012345">>, ?HOST, <<"pw">>)),
     ?assertEqual(ok, ejabberd_auth:try_register(Long, <<"plain.example">>, <<"pw">>)),
     ok = ejabberd_auth:remove_user(<<"123456789012345">>, ?HOST),
@@ -340,6 +362,8 @@ left(User, Host) ->
 sweep() ->
     Guest = <<"4242424242424242424242">>,
     leave(Guest, ?HOST),
+    Named = <<"guest-0123456789abcdef">>,
+    leave(Named, ?HOST),
     %% an account of digits and a leftover with another name stay
     ok = ejabberd_auth:try_register(<<"5551234">>, ?HOST, <<"secret">>),
     leave(<<"5551234">>, ?HOST),
@@ -347,6 +371,7 @@ sweep() ->
     ?assertMatch({{ok, 1, <<"gone">>}, [_], [_]}, left(Guest, ?HOST)),
     ?assert(?M:sweep(?HOST) >= 1),
     ?assertEqual({not_found, [], []}, left(Guest, ?HOST)),
+    ?assertEqual({not_found, [], []}, left(Named, ?HOST)),
     ?assertMatch({{ok, _, _}, [_], [_]}, left(<<"5551234">>, ?HOST)),
     ?assertMatch({{ok, _, _}, [_], [_]}, left(<<"ghost">>, ?HOST)),
     ?assertEqual(0, ?M:sweep(?HOST)),
