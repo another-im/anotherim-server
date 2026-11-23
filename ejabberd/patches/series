@@ -8,4 +8,6 @@ ejabberd-mod-privilege.patch
 ejabberd-sm-replaced-wait.patch
 ejabberd-sasl-anonymous.patch
 ejabberd-anonymous-username.patch
+ejabberd-sasl2-anonymous.patch
 xmpp-anonymous-username.patch
+xmpp-sasl2-anonymous.patch

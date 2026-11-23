@@ -27,7 +27,13 @@
 # (ejabberd-sasl-anonymous.patch), its account does not exist and its
 # roster invitation is gone. A guest whose server is killed (SIGKILL)
 # under it leaves its rows; at the next start mod_guests' sweep removes
-# them. Last, logins from one address past 20 in a minute are refused
+# them. Over SASL2 with Bind 2 (a stream that names no user is offered
+# ANONYMOUS alone there): without the proof or with a wrong one refused as
+# over SASL, with it a guest-<16 hex> bound inline that asked for a FAST
+# token and a SCRAM upgrade and got neither, and a guest of the same rights
+# that leaves nothing behind; a stream that names an account is offered its
+# SCRAM as before, and one that names none crashes no hook. Last, logins
+# from one address past 20 in a minute are refused
 # temporary-auth-failure. The accounts as before: a password login gets
 # a FAST token, the token logs in and may not change the password, a
 # password session may; in-band registration with the proof of work works
@@ -200,6 +206,38 @@ check "after it leaves, mnesia holds nothing of it ($(rows "$guest"))" eval '[ -
 check "nor its invitation" [ "$(invites "$guest")" = 0 ]
 check "nor the archive" [ "$(archived "$guest")" = 0 ]
 check "and its user does not exist" eval '! "$ENGINE" exec "$NAME" ejabberdctl check_account "$guest" "$DOMAIN" >/dev/null 2>&1'
+
+# SASL2 (XEP-0388) with Bind 2 on a stream that names no user
+# (xmpp-sasl2-anonymous.patch): the proof of work holds there too, a guest
+# gets no FAST token nor a SCRAM upgrade (ejabberd-sasl2-anonymous.patch)
+out=$(client anon2 localhost 5223 $DOMAIN nopow 2>&1 || true)
+check "SASL2: an anonymous login without the proof of work is refused" \
+    has "anonymous2: refused not-authorized (proof of work required)"
+out=$(client anon2 localhost 5223 $DOMAIN wrong 2>&1 || true)
+check "and with a wrong one" has "anonymous2: refused not-authorized (proof of work required)"
+out=$(client anon2 localhost 5223 $DOMAIN pow 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "a stream that names no user is offered SASL2 with ANONYMOUS alone, the proof of work beside it" \
+    eval 'has "sasl2: ANONYMOUS" && has "pow offered: yes"'
+check "and no FAST nor SCRAM upgrade" eval 'has "fast offered: no" && has "upgrades offered: none"'
+check "with the proof, a guest guest-<16 hex> logs in and binds inline (Bind 2)" \
+    eval 'has "anonymous2: accepted" && grep -qxE "guest: guest-[0-9a-f]{16}@$DOMAIN/.+" <<<"$out" && has "bind2: bound" && has "roster: result"'
+check "it asked for a FAST token and a SCRAM upgrade and got neither" has "token: none"
+client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 2 sasl2 >"$work/guest2.out" 2>&1 || true
+out=$(cat "$work/guest2.out")
+guest2=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" <<<"$out")
+check "a SASL2 guest ($guest2) joins the room and its message comes back" \
+    eval 'grep -qxE "guest-[0-9a-f]{16}" <<<"$guest2" && has "token: none" && has "lobby@conference.$DOMAIN message: echoed"'
+check "the fence holds for it" \
+    eval 'has "fence message to ann@$DOMAIN: error not-allowed" && has "fence push enable: error not-allowed" && has "password change: error not-allowed"'
+sleep 2
+check "after it leaves, nothing of it stays and its user does not exist" \
+    eval '[ -z "$(rows "$guest2")" ] && [ "$(archived "$guest2")" = 0 ] && ! "$ENGINE" exec "$NAME" ejabberdctl check_account "$guest2" "$DOMAIN" >/dev/null 2>&1'
+out=$(client sasl2offer localhost 5223 "ann@$DOMAIN" 2>&1 || true)
+check "a stream that names an account is offered SASL2 with its SCRAM as before" grep -q "^sasl2: .*SCRAM-SHA-256" <<<"$out"
+out=$(client sasl2offer localhost 5223 "nobody@$DOMAIN" 2>&1 || true)
+check "one that names no account crashes no hook (mod_scram_upgrade)" \
+    eval 'grep -q "^sasl2: " <<<"$out" && ! "$ENGINE" logs "$NAME" 2>&1 | grep -q "c2s_inline_features"'
 
 # a guest whose server is killed under it, then the sweep at the next start
 client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 120 plain >"$work/crash.out" 2>&1 &

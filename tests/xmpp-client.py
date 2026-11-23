@@ -246,10 +246,12 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       with a body), `receipt` (a XEP-0184 <received/> alone), `chatstate`
       (a XEP-0085 <composing/> alone); a second's wait, then close. Prints
       `sent`.
-  xmpp-client.py guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain]
+  xmpp-client.py guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain|sasl2]
       an anonymous session (SASL ANONYMOUS, RFC 4505, the RFC 6120 way and
-      a resource bind, the proof of work solved; not SASL2, where ejabberd
-      26.09 cannot complete it): the mechanisms offered (`sasl1:`), the
+      a resource bind, the proof of work solved; with `sasl2` over SASL2
+      and Bind 2 instead, which a stock ejabberd 26.09 cannot complete and
+      xmpp-sasl2-anonymous.patch makes possible, printing `sasl2:` and
+      `token:` in place of `sasl1:`): the mechanisms offered (`sasl1:`), the
       proof's difficulty (`pow:`), the JID given (`guest: JID`), then what
       a guest leaves behind: a roster item for CONTACT, a PEP node (its
       nick), private storage, a vCard and a chat message to itself, each `<what>:
@@ -269,6 +271,18 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       one anonymous login, the proof of work solved, left out or wrong.
       Prints `anonymous: accepted` (after `pow offered: yes|no`) or
       `anonymous: refused <condition> (<text>)`.
+
+  xmpp-client.py anon2 HOST PORT DOMAIN pow|nopow|wrong
+      the same over SASL2 with Bind 2 on a stream that names no user,
+      asking inline for a FAST token and a SCRAM upgrade too. Prints
+      `sasl2: MECHS`, `pow offered:`, `fast offered:`, `upgrades offered:`,
+      `anonymous2: accepted`, `guest: JID`, `bind2: bound`, `token:
+      given|none` and `roster: <outcome>`, or `anonymous2: refused
+      <condition> (<text>)`.
+
+  xmpp-client.py sasl2offer HOST PORT JID
+      the SASL2 mechanisms a stream whose header names JID is offered
+      (`sasl2: MECHS` or `sasl2: none`); JID's account need not exist.
 
   xmpp-client.py anonflood HOST PORT DOMAIN COUNT
       COUNT anonymous logins in a row, each solving the proof. Prints
@@ -801,10 +815,10 @@ def pow_solve(prefix, label):
 
 
 def anonymous_login(host, port, domain, mode="pow"):
-    """SASL ANONYMOUS the RFC 6120 way and a resource bind. Not SASL2:
-    ejabberd 26.09 offers ANONYMOUS there to a stream whose `from` names a
-    user (the only stream it offers SASL2 to) and then refuses any identity
-    but that user's, which an anonymous one never is. When the features
+    """SASL ANONYMOUS the RFC 6120 way and a resource bind (a stock ejabberd
+    26.09 offers SASL2 only to a stream whose `from` names a user and then
+    refuses any identity but that user's; anonymous_login2 is the SASL2
+    way, with xmpp-sasl2-anonymous.patch). When the features
     carry the proof of work (https://ns.another.im/pow/0: the stream's
     prefix, the suffix), the trace is pow:PREFIX:SUFFIX:COUNTER (MODE pow), or no
     trace (nopow), or a wrong counter (wrong). Returns (stream, the SASL1
@@ -847,6 +861,92 @@ def anon(host, port, domain, mode):
         return
     print("pow offered: %s" % ("yes" if pw is not None else "no"), flush=True)
     print("anonymous: accepted", flush=True)
+    s.close()
+
+
+NS_UPGRADE = "urn:xmpp:sasl:upgrade:0"
+
+
+def anonymous_login2(host, port, domain, mode="pow"):
+    """SASL ANONYMOUS over SASL2 (XEP-0388) with Bind 2 inline, on a stream
+    whose header names no user, which ejabberd offers SASL2 with ANONYMOUS
+    alone (xmpp-sasl2-anonymous.patch). The proof of work as in
+    anonymous_login, the trace the <initial-response/>. The <authenticate/>
+    also asks, inline, for a FAST token and a SCRAM upgrade, which an
+    anonymous session must not get (ejabberd-sasl2-anonymous.patch).
+    Returns (stream, what the features and the <success/> held); raises
+    Refused with the failure's condition and text."""
+    s = Stream(host, port, domain)
+    feats = s.expect("{http://etherx.jabber.org/streams}features")
+    pw = feats.find(q(NS_POW, "pow"))
+    auth = feats.find(q(NS_SASL2, "authentication"))
+    if auth is None:
+        m1 = sorted(m.text for m in feats.iter(q(NS_SASL1, "mechanism")))
+        s.close()
+        raise Refused("no SASL2 (SASL1 %s)" % " ".join(m1))
+    info = {"mechs": sorted(m.text for m in auth.findall(q(NS_SASL2, "mechanism"))),
+            "pow": pw,
+            "fast": any(True for _ in auth.iter(q(NS_FAST, "fast"))),
+            "bind2": any(True for _ in auth.iter(q(NS_BIND2, "bind"))),
+            "upgrades": sorted(u.text for u in auth.iter(q(NS_UPGRADE, "upgrade")))}
+    if "ANONYMOUS" not in info["mechs"]:
+        s.close()
+        raise Refused("no ANONYMOUS (SASL2 %s)" % " ".join(info["mechs"]))
+    trace = "guest"
+    if pw is not None and mode != "nopow":
+        label = pw.text or ""
+        counter = pow_solve(pw.get("prefix"), label) if mode == "pow" else "x"
+        trace = "pow:%s:%s:%s" % (pw.get("prefix"), label, counter)
+    s.write("<authenticate xmlns='%s' mechanism='ANONYMOUS'><initial-response>%s</initial-response>"
+            "<user-agent id='%s'><software>xmpp-client.py</software></user-agent>"
+            "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>"
+            "<upgrade xmlns='%s'>UPGR-SCRAM-SHA-256</upgrade>"
+            "<bind xmlns='%s'><tag>guest</tag></bind></authenticate>"
+            % (NS_SASL2, b64(trace), uuid.uuid4(), NS_FAST, NS_UPGRADE, NS_BIND2))
+    el = s.read()
+    if el is None or el.tag != q(NS_SASL2, "success"):
+        s.close()
+        if el is not None and el.tag == q(NS_SASL2, "failure"):
+            cond = " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+            raise Refused("%s (%s)" % (cond, el.findtext(q(NS_SASL2, "text")) or ""))
+        raise Refused("SASL2 ANONYMOUS: %s" % (None if el is None else ET.tostring(el).decode()))
+    s.bound = el.findtext(q(NS_SASL2, "authorization-identifier"))
+    info["token"] = el.find(q(NS_FAST, "token")) is not None
+    info["bound"] = el.find(q(NS_BIND2, "bound")) is not None
+    return s, info
+
+
+def anon2(host, port, domain, mode):
+    """One anonymous login over SASL2 with Bind 2: `sasl2: MECHS`, `pow
+    offered:`, `fast offered:`, `upgrades offered:`, then `anonymous2:
+    accepted` with `guest: FULLJID`, `bind2: bound|not bound`, `token:
+    given|none`, `roster: <outcome>` (the session works), or `anonymous2:
+    refused <condition> (<text>)`."""
+    try:
+        s, info = anonymous_login2(host, port, domain, mode)
+    except Refused as e:
+        print("anonymous2: refused %s" % e, flush=True)
+        return
+    print("sasl2: %s" % " ".join(info["mechs"]), flush=True)
+    print("pow offered: %s" % ("yes" if info["pow"] is not None else "no"), flush=True)
+    print("fast offered: %s" % ("yes" if info["fast"] else "no"), flush=True)
+    print("upgrades offered: %s" % (" ".join(info["upgrades"]) or "none"), flush=True)
+    print("anonymous2: accepted", flush=True)
+    print("guest: %s" % s.bound, flush=True)
+    print("bind2: %s" % ("bound" if info["bound"] and "/" in (s.bound or "") else "not bound"), flush=True)
+    print("token: %s" % ("given" if info["token"] else "none"), flush=True)
+    print("roster: %s" % outcome(ask(s, "<query xmlns='jabber:iq:roster'/>", "r0")), flush=True)
+    s.close()
+
+
+def sasl2offer(host, port, jid):
+    """The features of a stream whose header names JID (whose account need
+    not exist): `sasl2: MECHS` or `sasl2: none`."""
+    s = Stream(host, port, jid.split("@", 1)[1], jid)
+    feats = s.expect("{http://etherx.jabber.org/streams}features")
+    auth = feats.find(q(NS_SASL2, "authentication"))
+    print("sasl2: %s" % (" ".join(sorted(m.text for m in auth.findall(q(NS_SASL2, "mechanism"))))
+                         if auth is not None else "none"), flush=True)
     s.close()
 
 
@@ -906,8 +1006,15 @@ def adhoc(s, to, node, fields, id_):
 
 
 def guest(host, port, domain, contact, room_jid, mux_room, hold, probe="probe"):
-    s, m1, pw = anonymous_login(host, port, domain)
-    print("sasl1: %s" % " ".join(m1), flush=True)
+    if probe == "sasl2":
+        s, info = anonymous_login2(host, port, domain)
+        pw = info["pow"]
+        print("sasl2: %s" % " ".join(info["mechs"]), flush=True)
+        print("token: %s" % ("given" if info["token"] else "none"), flush=True)
+        probe = "probe"
+    else:
+        s, m1, pw = anonymous_login(host, port, domain)
+        print("sasl1: %s" % " ".join(m1), flush=True)
     print("pow: %s" % ("%s digits" % len(pw.text or "") if pw is not None else "none"), flush=True)
     full = s.bound
     bare = full.split("/", 1)[0]
@@ -2128,6 +2235,10 @@ if __name__ == "__main__":
         guest(args[0], int(args[1]), *args[2:])
     elif cmd == "anon" and len(args) == 4 and args[3] in ("pow", "nopow", "wrong"):
         anon(args[0], int(args[1]), *args[2:])
+    elif cmd == "anon2" and len(args) == 4 and args[3] in ("pow", "nopow", "wrong"):
+        anon2(args[0], int(args[1]), *args[2:])
+    elif cmd == "sasl2offer" and len(args) == 3:
+        sasl2offer(args[0], int(args[1]), args[2])
     elif cmd == "anonflood" and len(args) == 4:
         anonflood(args[0], int(args[1]), *args[2:])
     elif cmd == "register" and len(args) == 5:

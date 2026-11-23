@@ -802,13 +802,18 @@ for one session. No other host,
 so no DNS record and no certificate name is added. The accounts log in,
 register and are pushed as before.
 
-- **SASL1 only.** ejabberd 26.09 lists ANONYMOUS in SASL2 too, but offers
-  SASL2 only to a stream whose `from` names a user, and then accepts no
-  identity but that user's, which an anonymous one never is: the
-  authenticate fails and the stream is closed. A guest's stream names no
-  one, gets no SASL2 and logs in the RFC 6120 way with a resource bind.
-  (Naming a user that does not exist also logs a crash report from
-  `mod_scram_upgrade` in 26.09; harmless, upstream's.)
+- **SASL2 or SASL1.** A guest's stream names no user. The release offers
+  SASL2 only to a stream whose `from` names one, and then accepts no
+  identity but that user's, which an anonymous one never is; with
+  `xmpp-sasl2-anonymous.patch` and `ejabberd-sasl2-anonymous.patch`
+  (upstream's processone/xmpp#121 and processone/ejabberd#4671, Patched
+  ejabberd, below) a stream that names no user is offered SASL2 with
+  ANONYMOUS alone (XEP-0388: what needs no stored credentials), so a guest
+  logs in and binds inline with Bind 2 as an account does, with no FAST
+  token and no SCRAM upgrade (a token would outlive the user, an upgrade
+  would make it an account). The RFC 6120 way with a resource bind works
+  as before. Naming a user that does not exist no longer logs a crash
+  report from `mod_scram_upgrade`.
 - **The fence.** `mod_guests` (ours, `ejabberd/modules/mod_guests`) goes by
   how the session logged in, not by its name. A guest's stanza goes only to
   its own JIDs, the bare domain (its roster, PEP, private storage, disco,
@@ -827,7 +832,9 @@ register and are pushed as before.
   carry `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
   prefix='PREFIX'>SUFFIX</pow>`: PREFIX random for that stream, single-use,
   good for 120 seconds, SUFFIX as many hex digits as `ANONYMOUS_POW` asks.
-  The `<auth mechanism='ANONYMOUS'>` trace must be `pow:PREFIX:SUFFIX:COUNTER`,
+  The `<auth mechanism='ANONYMOUS'>` trace (over SASL2 the
+  `<authenticate mechanism='ANONYMOUS'>`'s initial response, the same proof
+  asked the same way) must be `pow:PREFIX:SUFFIX:COUNTER`,
   SHA-256 of PREFIX followed by COUNTER ending in SUFFIX: the registration's
   hashcash (`captcha_pow`), as `tacky::hashcash` solves it. A missing,
   wrong, used or late answer is `<failure><not-authorized/><text>proof of
@@ -1136,7 +1143,8 @@ answer checked by the release's own `process_pow_reply`, and makes
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
 grace period, the subscribe, mod_privilege, the resumption wait, SASL
-ANONYMOUS, the anonymous username; the `xmpp-*.patch` among them to the
+ANONYMOUS, the anonymous username, SASL2 for anonymous logins; the
+`xmpp-*.patch` among them to the
 release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
 compiles the files they touch with the
 modules -- and every file of the release that includes a header they
@@ -1191,6 +1199,22 @@ processone/xmpp each their half). The library's three beams (`xmpp`,
 `xmpp_config`, `xmpp_sasl_anonymous`) go over the release's own in
 `lib/xmpp-1.13.5/ebin`. Its tests are
 `ejabberd/patches/test/anonymous_username_tests.erl`.
+`ejabberd/patches/xmpp-sasl2-anonymous.patch` (the xmpp library's
+`xmpp_stream_in`, upstream's processone/xmpp#121, commit 11261ae, ported to
+1.13.5) and `ejabberd/patches/ejabberd-sasl2-anonymous.patch`
+(`mod_auth_fast`, `mod_scram_upgrade`, processone/ejabberd#4671, commits
+adcc267ee and fbe336548) (Guests, above): a client stream that names no
+user is offered SASL2 with ANONYMOUS alone, when the host takes anonymous
+logins, and no FAST mechanism; the user comes from the mechanism, so there
+is none in the header to compare it with, and without ANONYMOUS the stream
+gets no SASL2, as before; a stream that names a user is unchanged.
+`mod_auth_fast` offers FAST to no such stream and gives no token to an
+anonymous session, nor does `mod_scram_upgrade` upgrade one (both asked
+inline in the `<authenticate/>`), and `mod_scram_upgrade` no longer
+crashes at a SASL2 stream whose user has no stored password. `mod_guests`
+asks its proof of work on the SASL2 `<authenticate/>` as on the SASL
+`<auth/>`. Its tests are `ejabberd/patches/test/sasl2_anonymous_tests.erl`
+and `make test-guests`' SASL2 checks.
 `ejabberd/patches/ejabberd-mod-privilege.patch` is our
 processone/ejabberd#4651 (its three commits, `src/mod_privilege.erl` only;
 `ejabberd/patches/test/mod_privilege_tests.erl` stands for its common
@@ -1205,8 +1229,9 @@ same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
 `mod_muc`, `mod_muc_opt`, `mod_privilege`, `ejabberd_auth_anonymous`,
 `mod_register`, `mod_last`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
 `mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`, `ejabberd_config`,
-`ejabberd_option`, `ejabberd_options`, `ejabberd_options_doc`; the xmpp
-library's `xmpp`, `xmpp_config` and `xmpp_sasl_anonymous` in its own ebin)
+`ejabberd_option`, `ejabberd_options`, `ejabberd_options_doc`,
+`mod_auth_fast`, `mod_scram_upgrade`; the xmpp library's `xmpp`,
+`xmpp_config`, `xmpp_sasl_anonymous` and `xmpp_stream_in` in its own ebin)
 and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
@@ -1257,10 +1282,13 @@ For a server on ProcessOne's ejabberd 26.09-1 .deb with our packages
 in this order, the deploy itself being the operator's:
 
 1. **The patch package and the guests.** `ejabberd-patch-captcha-pow` of
-   this build (the seventh and eighth patches, the guests' names
-   `guest-<hex>` with the xmpp library's half, the sixth, SASL ANONYMOUS,
-   and the fifth, the resumption wait, are in it; twenty-three files
-   diverted now, three of them in `lib/xmpp-1.13.5/ebin`) and
+   this build (the ninth and tenth patches, SASL2 for anonymous logins and
+   no FAST token or SCRAM upgrade for them, the seventh and eighth, the
+   guests' names `guest-<hex>` with the xmpp library's half, the sixth,
+   SASL ANONYMOUS, and the fifth, the resumption wait, are in it;
+   twenty-six files diverted now, four of them in `lib/xmpp-1.13.5/ebin`;
+   since server-2026-11-23b, `mod_auth_fast`, `mod_scram_upgrade` and
+   `xmpp_stream_in` are new among them) and
    `ejabberd-mod-guests`, then `ejabberd-mod-apush` of this build (the
    subscribe pushes for a transport's users, the call-end push). A restart
    of ejabberd after the patch package.
@@ -1322,7 +1350,7 @@ in this order, the deploy itself being the operator's:
 ```sh
 make test           # the modules' tests, in the image build
 make test-login     # live: tokens, the password rule, the configuration
-make test-guests    # live: anonymous logins with MUX=1: proof of work, fence, rate, sweep, nothing left
+make test-guests    # live: anonymous logins with MUX=1: proof of work (SASL and SASL2), fence, rate, sweep, nothing left
 make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
 make test-push-dead # live: pushes to phones whose connection went quiet, and to an apushd away
@@ -1518,7 +1546,15 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   connected mnesia's dump and the SQLite archive hold its rows and its
   roster invitation; once it has left, none, and its user does not exist.
   Then a guest's server killed under it (SIGKILL): its rows stay, and the
-  next start's sweep removes them and logs it, ann kept. Then bob's
+  next start's sweep removes them and logs it, ann kept. Over SASL2 with
+  Bind 2 (before that kill): a stream that names no user is offered
+  ANONYMOUS alone, the proof of work beside it, and no FAST or SCRAM
+  upgrade; without the proof or with a wrong one refused as over SASL;
+  with it a guest `guest-<16 hex>` bound inline that asked for a FAST
+  token and a SCRAM upgrade and got neither, and a SASL2 guest that joins
+  the room, meets the same fence and leaves nothing behind; a stream that
+  names ann is offered her SCRAM as before, and one that names nobody
+  crashes no hook. Then bob's
   password login, FAST token and password change as `make test-login`
   checks them, and in-band registration with the proof of work: carol
   registers, `guest-7fa598d93c1e04b2` and `guest-carol` are refused
@@ -1671,11 +1707,13 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   digest of `peer_password`, a wrong password 401, ann's account 403, the
   release's mod_sip not loaded; and the guests (`auth_method: [mnesia,
   anonymous]`, `anonymous_username: {prefix: guest-, hex: 16}`): a guest
-  solving its proof of work gets `guest-<16 hex>`, and `ejabberdctl
+  solving its proof of work gets `guest-<16 hex>`, over SASL2 too (none
+  without the proof; bound by Bind 2, no FAST token), a SASL2 stream naming
+  no account crashes no hook (`mod_scram_upgrade` loaded), and `ejabberdctl
   register guest-dave` is refused.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's nineteen beams, `mod_muc_room.hrl` and the xmpp library's
-  three beams diverted (twenty-three files),
+  release's twenty-one beams, `mod_muc_room.hrl` and the xmpp library's
+  four beams diverted (twenty-six files),
   ejabberd-mod-apush depending on it, both keyed on the header's change
   (production's pair passes it), the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
@@ -1692,10 +1730,13 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   privcomp`); and the release's files back after `dpkg -r` of the patch
   package with ejabberd-mod-apush (not without). With
   `FROM_DEBS=<directory>` (production's pair of patch package and
-  ejabberd-mod-apush), the upgrade from it each way: the new patch package
+  ejabberd-mod-apush; since 2026-11-23 the a2d824a pair in
+  `/data/another-releases/server-2026-11-23/`), the upgrade from it each
+  way (the pair first installed with as many diversions as files it
+  carries): the new patch package
   alone by `apt install` and by `dpkg -i`, both by one `apt install`, by
   one `dpkg -i`, and by two `dpkg -i` in either order, each ending with
-  everything configured and sixteen diversions. ejabberd-mod-guests and
+  everything configured and twenty-six diversions. ejabberd-mod-guests and
   ejabberd-mod-tombstones install beside them and `mod_guests` and
   `mod_tombstones` load with the others; carol, unregistered, may not be
   registered again, `list_tombstones` lists her, `remove_tombstone` frees

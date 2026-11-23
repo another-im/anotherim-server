@@ -550,7 +550,7 @@ patched_beams=$(tr "\n" " " < /build/patched.list)
 patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
 patched_xmpp_beams=$(tr "\n" " " < /build/patched-xmpp.list)
 cat > /tmp/README.captcha-pow <<EOF
-ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege and SASL ANONYMOUS fixes and a resumption without the one-second wait, for ejabberd 26.09 (ProcessOne .deb)
+ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege and SASL ANONYMOUS fixes, SASL2 for anonymous logins and a resumption without the one-second wait, for ejabberd 26.09 (ProcessOne .deb)
 
 ejabberd'"'"'s own files with anotherim-server'"'"'s ejabberd/patches/ applied
 to the 26.09 source, in this order (ejabberd/patches/series), built with the
@@ -626,6 +626,18 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    prefix (and, for this release, of 16 digits or more), and the ACL
    anonymous should match both: user_regexp ["^guest-[0-9a-f]+$",
    "^[0-9]{16,}$"].
+9. ejabberd-sasl2-anonymous.patch (mod_auth_fast, mod_scram_upgrade) and
+   its library half, 10. xmpp-sasl2-anonymous.patch (the xmpp library'"'"'s
+   xmpp_stream_in): upstream'"'"'s processone/xmpp#121 and
+   processone/ejabberd#4671. A stream whose header names no user (an
+   anonymous login, the guests) is offered SASL2 (XEP-0388) with ANONYMOUS
+   alone, so a guest logs in and binds inline with Bind 2 as an account
+   does; without ANONYMOUS on the host nothing changes. No FAST token and
+   no SCRAM upgrade is given to an anonymous session (a token would outlive
+   the user, an upgrade would make it an account), and mod_scram_upgrade
+   no longer crashes (an error logged) at a SASL2 stream of a user who has
+   no stored password. ejabberd-mod-guests asks its proof of work on the
+   SASL2 ANONYMOUS as on the SASL one.
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):
@@ -692,7 +704,9 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  (processone/ejabberd#4651); a SASL ANONYMOUS user'"'"'s data goes at
  logout and it sets no password, and its name is anonymous_username'"'"'s
  (a prefix and random hex; the xmpp library'"'"'s xmpp_sasl_anonymous with
- it); the release'"'"'s modules
+ it); an anonymous login gets SASL2 and Bind 2 but no FAST token or SCRAM
+ upgrade (xmpp_stream_in, mod_auth_fast, mod_scram_upgrade, upstream'"'"'s
+ processone/xmpp#121 and processone/ejabberd#4671); the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= XMPP_BEAMS= BREAKS=

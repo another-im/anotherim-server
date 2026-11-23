@@ -57,7 +57,11 @@
 # ejabberd-anonymous-username.patch and its library half,
 # xmpp-anonymous-username.patch (xmpp_sasl_anonymous, xmpp, xmpp_config of
 # the xmpp library 1.13.5, whose patched beams go over the release's in
-# lib/xmpp-1.13.5/ebin). The build stage
+# lib/xmpp-1.13.5/ebin); it logs in over SASL2 with Bind 2 (a stream that
+# names no user is offered SASL2 with ANONYMOUS alone) and gets no FAST
+# token or SCRAM upgrade with xmpp-sasl2-anonymous.patch (xmpp_stream_in,
+# processone/xmpp#121) and ejabberd-sasl2-anonymous.patch (mod_auth_fast,
+# mod_scram_upgrade, processone/ejabberd#4671). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to
@@ -223,6 +227,9 @@ RUN set -eux; \
     grep -q is_anonymous_auth_module /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_register.beam; \
     grep -q anonymous_username /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_options.beam; \
     grep -q random_hex /opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin/xmpp_sasl_anonymous.beam; \
+    grep -q ejabberd_auth_anonymous /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_auth_fast.beam; \
+    grep -q ejabberd_auth_anonymous /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_scram_upgrade.beam; \
+    test -f /opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin/xmpp_stream_in.beam; \
     chown -R root:root /opt/ejabberd-26.09; chmod -R a+rX /opt/ejabberd-26.09
 # The VM's filename encoding follows the locale; without one it is latin1,
 # which the release warns about at every start.

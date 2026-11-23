@@ -120,9 +120,11 @@ default_db: mnesia
 ## "Patched ejabberd"): when its session ends everything ejabberd kept for
 ## it goes (roster, archive, PEP, private storage, vCard, push
 ## registrations), and it can set no password.
-## SASL1 only: ejabberd 26.09 offers ANONYMOUS in SASL2 too, but only to a
-## stream naming a user, whose identity it then must be, so it never
-## succeeds there.
+## SASL2 and Bind 2 too: a stream that names no user is offered SASL2 with
+## ANONYMOUS alone, and a guest gets no FAST token or SCRAM upgrade
+## (xmpp-sasl2-anonymous.patch and ejabberd-sasl2-anonymous.patch; the
+## release offers SASL2 only to a stream naming a user, whose identity it
+## then must be). The proof of work is asked there as over SASL1.
 auth_method: AUTH_METHOD
 anonymous_protocol: sasl_anon
 ## The anonymous users' names: guest- and 16 random lower-case hex
