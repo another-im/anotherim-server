@@ -224,7 +224,7 @@ check "only the new password works then" \
 out=$(client register localhost 5223 $DOMAIN carol secret-carol 2>&1 || true)
 check "in-band registration with the proof of work: carol" has "register carol: result"
 out=$(client register localhost 5223 $DOMAIN 1234567890123456 secret-n 2>&1 || true)
-check "not a name of the anonymous users' kind" has "register 1234567890123456: error forbidden"
+check "not a name of the anonymous users' kind" grep -q "^register 1234567890123456: error forbidden" <<<"$out"
 out=$(client register localhost 5223 $DOMAIN 123456789012345 secret-p 2>&1 || true)
 check "a shorter number registers (a phone number)" has "register 123456789012345: result"
 

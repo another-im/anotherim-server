@@ -106,7 +106,7 @@ check "who registers again" has "register bob: result"
 out=$(ctl remove_tombstone bob "$DOMAIN" || true)
 check "a second remove: none" [ "$out" = "Error: not_found: No tombstone for bob@$DOMAIN" ]
 
-"$ENGINE" exec "$NAME" sed -i 's/^  mod_tombstones: {}$/  mod_tombstones:\n    expire: 3/' /opt/ejabberd/conf/ejabberd.yml
+"$ENGINE" exec "$NAME" sed -i -e 's/^  mod_tombstones: {}$/  mod_tombstones:\n    expire: 3/' -e 's/^  mod_tombstones:$/  mod_tombstones:\n    expire: 3/' /opt/ejabberd/conf/ejabberd.yml
 ctl reload_config >/dev/null
 sleep 4
 reg ann
