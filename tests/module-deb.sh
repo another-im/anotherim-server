@@ -51,7 +51,7 @@ NAME=anotherim-server-module-deb-test-$$
 fail=0
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
-      "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-asip_*.deb
+      "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-asip_*.deb
       "$root"/dist/ejabberd-patch-captcha-pow_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
@@ -89,18 +89,18 @@ check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush component-iq schedule client-access asip; do
+for p in apush component-iq schedule client-access guests asip; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
 patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
-patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt"
-check "the patch package carries the twelve beams and the header" \
+patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt"
+check "the patch package carries the fifteen beams and the header" \
     in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
         [ \"\$c\" = \"\$({ for m in $patch_files; do echo \$m.beam; done; echo mod_muc_room.hrl; } | sort | tr '\\n' ' ')\" ]"
-check "the release's thirteen files are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 13 ] \
+check "the release's sixteen files are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 16 ] \
         && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
         && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
 check "ejabberd-mod-apush depends on it, it breaks an older one" \
@@ -127,7 +127,7 @@ in_box "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall /tmp/ej
 check "a reinstall of ejabberd 26.09-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_component_iq.beam -a -f $ebin/mod_schedule.beam \
-        -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam \
+        -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam -a -f $ebin/mod_guests.beam \
         -a -f $ebin/mod_asip.beam -a -f $ebin/mod_asip_call.beam -a -f $ebin/mod_asip_registrar.beam \
         -a -f $ebin/mod_asip_opt.beam -a -f $ebin/mod_asip_sdp.beam -a -f $ebin/mod_asip_jingle.beam"
 check "mod_sip's beams are still the ejabberd package's" \
@@ -160,6 +160,7 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
         '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
         '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
+        '  mod_guests:' '    services: [conference.@HOST@]' \
         '  mod_asip:' '    peer_password: \"pbx-secret\"' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     printf '%s\n' 'captcha_pow: 1' >> \$c
@@ -170,15 +171,15 @@ for _ in $(seq 60); do
     if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
-check "ejabberd starts with the five modules configured" [ $started = yes ]
+check "ejabberd starts with the six modules configured" [ $started = yes ]
 [ $started = yes ] || { in_box "tail -30 /opt/ejabberd/logs/ejabberd.log" || true; exit 1; }
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_asip; do
+for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_guests mod_asip; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|asip)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|guests|asip)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
@@ -305,7 +306,7 @@ check "removing the packages brings the release's files back" \
 # package alone with apt and with dpkg -i (the installed ejabberd-mod-apush
 # stays and is not broken), both with one apt install, and both with two
 # dpkg -i in either order. After each: everything configured, dpkg --audit
-# clean, the release's thirteen files diverted, the patched mod_privilege and
+# clean, the release's sixteen files diverted, the patched mod_privilege and
 # header in place.
 if [ -n "${FROM_DEBS:-}" ]; then
     from_patch=$(ls "$FROM_DEBS"/ejabberd-patch-captcha-pow_*.deb); from_apush=$(ls "$FROM_DEBS"/ejabberd-mod-apush_*.deb)
@@ -330,7 +331,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-patch-captcha-pow)\" = '$new_patch_v install ok installed' ]
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-mod-apush)\" = '$1 install ok installed' ]
             [ -z \"\$(dpkg --audit)\" ]
-            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 13 ]
+            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 16 ]
             test -f $ebin/mod_privilege.beam.distrib && ! cmp -s $ebin/mod_privilege.beam $ebin/mod_privilege.beam.distrib
             grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
     }
@@ -339,7 +340,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
         rc=0; out=$(in_box "DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; $3" 2>&1) || rc=$?
         [ $rc = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
         check "upgrade: $1" bash -c "[ $rc = 0 ]"
-        check "upgrade: $1: both configured, thirteen diversions" upgraded "$2"
+        check "upgrade: $1: both configured, sixteen diversions" upgraded "$2"
         "$ENGINE" rm -f -t 0 "$NAME" >/dev/null
     }
     p=/dist/${new_patch##*/} a=/dist/${new_apush##*/}

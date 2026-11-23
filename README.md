@@ -34,6 +34,7 @@ anotherim-server/
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
       mod_schedule/        a message held and sent later as the user (https://ns.another.im/schedule/0)
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
+      mod_guests/          anonymous sessions (the rooms' guests): the fence, proof of work, rate, cap, sweep
       mod_asip/            the XMPP-to-SIP phone gateway (numbers as <number>@sip.<domain>, the PBX
                            registered as its SIP peer); upstream.patch, mod_sip's fixes offered to ProcessOne
     patches/               changes to ejabberd's own source, applied in the build (see "Patched ejabberd")
@@ -57,6 +58,7 @@ anotherim-server/
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
 | **group rooms (MUC2)** | Optional: the component [MUC2](https://dev.another.im/another-im/muc2) as `muc2.<domain>`: rooms of text, voice and feed channels with members, roles and invite links, open to the users of every server over federation; any MUC client joins a text channel as an XEP-0045 room. See "Group rooms (MUC2)" below. |
+| **guests** | With the group rooms: anonymous logins (SASL ANONYMOUS, RFC 4505) on the domain itself, for whoever opens a room's link without an account, after a proof of work, at most 20 an address a minute and 1000 at once. A guest is a random user for one session that writes only to itself, the domain and the rooms (`mod_guests`), and everything ejabberd kept for it goes when it leaves, or at the next start after a crash. See "Guests" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
 | **phone calls** | Off unless configured: `mod_asip`, the XMPP-to-SIP gateway inside ejabberd. Users call phone numbers as `<number>@sip.<domain>` from any Jingle client and the PBX (FreeSWITCH) calls them, every device ringing; the PBX registers with ejabberd's own registrar as `pbx@<domain>` with the module's `peer_password` (no XMPP account), and the calls both ways go down that connection. Media runs between the device and the PBX. It replaces the release's `mod_sip`, which stays unloaded. The listener and module blocks are in `ejabberd.yml`, commented out. Details: `ejabberd/modules/mod_asip/README.md`. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
@@ -180,6 +182,9 @@ Two ways, chosen at `make env`:
   | `REGISTRATION_TIMEOUT` | seconds between registrations per IP, or `infinity` | 600 |
   | `UPLOAD_URL` | the upload bucket, path style | `https://upload.<domain>/files/` |
   | `ACME_URL` | the ACME directory, with `CERTS=acme` | Let's Encrypt's |
+  | `AUTH_METHOD` | not a setting: `[mnesia, anonymous]` with `MUC2=1` (Guests, below), else `mnesia` | |
+  | `GUEST_SERVICES` | not a setting: where a guest may write, `[conference.<domain>]`, and `muc2.<domain>` with `MUC2=1` | |
+  | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY` + 1) or 0 for none | auto |
 
 - `secrets.env` (0600), made once with the component and STUN secrets. The
   upload store's key is added to it by hand (see "Uploads").
@@ -712,6 +717,149 @@ prints, for that domain). Pushes for MUC2's rooms need the
 `ejabberd-mod-apush` package of this release or later (`make module-deb`);
 an older one pushes none of them. Nothing else in ejabberd changes.
 
+### Guests
+
+With `MUC2=1` the domain also takes anonymous logins: `make env` gives
+ejabberd `auth_method: [mnesia, anonymous]` (the macro `AUTH_METHOD`) and
+`ejabberd.yml` has `anonymous_protocol: sasl_anon`. Whoever opens a room's
+link in the web app without an account joins as a guest (MUC2's
+`docs/guests.md`): a client offering SASL ANONYMOUS gets a random user on
+the domain itself, `<digits>@<domain>`, for one session. No other host,
+so no DNS record and no certificate name is added. The accounts log in,
+register and are pushed as before.
+
+- **SASL1 only.** ejabberd 26.09 lists ANONYMOUS in SASL2 too, but offers
+  SASL2 only to a stream whose `from` names a user, and then accepts no
+  identity but that user's, which an anonymous one never is: the
+  authenticate fails and the stream is closed. A guest's stream names no
+  one, gets no SASL2 and logs in the RFC 6120 way with a resource bind.
+  (Naming a user that does not exist also logs a crash report from
+  `mod_scram_upgrade` in 26.09; harmless, upstream's.)
+- **The fence.** `mod_guests` (ours, `ejabberd/modules/mod_guests`) goes by
+  how the session logged in, not by its name. A guest's stanza goes only to
+  its own JIDs, the bare domain (its roster, PEP, private storage, disco,
+  ping) and `GUEST_SERVICES`, the rooms: `conference.<domain>` and, with
+  `MUC2=1`, `muc2.<domain>` (`mux.<domain>` after the rename), their
+  occupants included. Anything else gets `not-allowed`: another user of
+  this or any server (no s2s connection is opened), the gateways
+  (`telegram.`, `delta.`, the Matrix gateway's `matrix.`), the directory,
+  push, upload, `pubsub.`; and any presence subscription and any push
+  enable, wherever it goes. A room can still relay what its rules allow
+  (a mediated invitation where members may invite; MUC2 gives a guest
+  none).
+- **Proof of work first.** While ANONYMOUS is offered, the stream's features
+  carry `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
+  prefix='PREFIX'>SUFFIX</pow>`: PREFIX random for that stream, single-use,
+  good for 120 seconds, SUFFIX as many hex digits as `ANONYMOUS_POW` asks.
+  The `<auth mechanism='ANONYMOUS'>` trace must be `pow:PREFIX:SUFFIX:COUNTER`,
+  SHA-256 of PREFIX followed by COUNTER ending in SUFFIX: the registration's
+  hashcash (`captcha_pow`), as `tacky::hashcash` solves it. A missing,
+  wrong, used or late answer is `<failure><not-authorized/><text>proof of
+  work required</text></failure>` and the stream ends; no session is made.
+  `ANONYMOUS_POW=` at `make env`: `auto` (the default: `POW_DIFFICULTY` and
+  one more, so 7 with the default 6, some sixteen times a registration's
+  work), a number of hex digits, or 0 for none (no `<pow/>` offered, a
+  trace ignored).
+- **A rate and a cap.** At most 20 anonymous logins an address (an IPv6
+  address's /64) a minute, and at most 1000 guests on the node at once;
+  past either, `temporary-auth-failure`. `mod_guests`' `max_logins_per_ip`,
+  `login_window` and `max_sessions` in `ejabberd.yml` (0: no limit). The
+  cap counts this node's guests only.
+- **Gone at logout.** When a guest's session ends, ejabberd removes
+  everything it kept for it: roster, archive, PEP, private storage,
+  vCard, push registrations, invitations, last activity. The release
+  removes none of it (its anonymous backend does not recognise a SASL
+  ANONYMOUS session as its own): `ejabberd-sasl-anonymous.patch` (Patched
+  ejabberd, below) fixes that, and also stops a guest setting a password,
+  which in the release turned it into an account with no registration.
+  A guest whose connection drops is held for resumption five minutes
+  (stream management's default): it cannot enable push, so never the 24
+  hours a push-enabled session is held.
+- **After a crash.** A guest whose server stops or crashes under it runs no
+  logout: its rows stay, its user no longer exists. At start (once ejabberd
+  has started) `mod_guests` removes them, as `ejabberdctl unregister
+  <digits> <domain>` would for one: every user of digits alone that is
+  neither an account nor connected, found in `mod_last`'s store (each
+  session leaves a row there) and, on Mnesia, in the roster, private
+  storage and vCard tables (`sweep: false` turns it off).
+- **Not purged, anywhere.** What a guest left outside ejabberd stays: its
+  rows in MUC2's store (a guest is never a member there, but the archive
+  keeps its messages), Matrix gateway rooms, a directory listing (the
+  fence keeps a guest from the directory and the gateways now, but not
+  what was made before), apushd's registrations.
+- **Fewer rights.** Besides the fence, the ACL `anonymous` (`user_regexp:
+  "^[0-9]{16,}$"`, the anonymous users' names; registration refuses such a
+  name, a shorter number such as a phone number's 15 digits registers) is
+  refused invitations that create an account, rooms on
+  `conference.<domain>`, nodes on `pubsub.<domain>`, upload slots, the
+  bytestreams proxy and TURN credentials. One guest in some ten million
+  logins gets a name of fewer digits and escapes the ACL, not the fence.
+- **Shaped.** A guest's connection gets the shaper `guest` (1000 bytes a
+  second, bursts of 10000; its voice and video go to the room's media
+  server, not through ejabberd), and `max_user_sessions` is 1 for it.
+- **In the rooms** a guest is whatever the room makes of a stranger: on
+  `conference.<domain>` a participant; MUC2 gives a guest that says so
+  (its joins carry `<guest/>`) the hat `guest`.
+
+A server on ProcessOne's ejabberd package gets the same with four things:
+
+1. `ejabberd-patch-captcha-pow` of this release or later and
+   `ejabberd-mod-guests` (`make module-deb`), and a restart. Without the
+   patch no guest's data is ever removed; without `mod_guests` a guest
+   reaches anyone.
+2. In its `ejabberd.yml`, anonymous logins for the one domain only, under
+   `host_config` (at the top level they would be every virtual host's),
+   the host's own method kept, with `mod_guests`; the ACL and rules of
+   this repository's `ejabberd.yml` for that host (search it for
+   `anonymous`):
+
+   ```yaml
+   host_config:
+     another.im:
+       auth_method: [sql, anonymous]  # the method the host had, then anonymous
+       anonymous_protocol: sasl_anon
+   append_host_config:
+     another.im:
+       modules:
+         mod_guests:
+           services: [conference.another.im, muc2.another.im]
+           anonymous_pow: auto        # captcha_pow + 1
+           max_logins_per_ip: 20
+           login_window: 60
+           max_sessions: 1000
+   acl:
+     anonymous:
+       user_regexp: "^[0-9]{16,}$"
+   access_rules:
+     register:
+       - deny: anonymous
+       - allow: all
+     muc_create:
+       - deny: anonymous
+       - allow: local
+     # ... the same deny first in the rules for pubsub nodes, uploads,
+     # mod_invites' access_create_account, mod_proxy65 and mod_stun_disco
+   shaper:
+     guest:
+       rate: 1000
+       burst_size: 10000
+   shaper_rules:
+     max_user_sessions:
+       1: anonymous
+       10: all
+     c2s_shaper:
+       none: admin
+       guest: anonymous
+       normal: all
+   ```
+
+3. Before that, no account named like a guest: `ejabberdctl
+   registered_users <domain> | grep -E '^[0-9]{16,}$'` lists none (such an
+   account would get a guest's rights from the ACL; the sweep never touches
+   an account).
+4. After a restart that left guests behind, the log says "Removed N
+   guests of <domain> that a stop or crash left behind".
+
 ### The admin
 
 `admin@<domain>` is the admin. To create the account:
@@ -722,7 +870,8 @@ docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl r
 
 ## Login
 
-Nobody types a JID and a password.
+Nobody types a JID and a password. (A guest of the group rooms types
+neither: it logs in anonymously, see "Guests".)
 
 - **Registration.** A new account is the proof of work, and the client makes
   a long random password and keeps it.
@@ -823,7 +972,7 @@ answer checked by the release's own `process_pow_reply`, and makes
 `mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
-grace period, the subscribe, mod_privilege, the resumption wait), compiles the files they touch with the
+grace period, the subscribe, mod_privilege, the resumption wait, SASL ANONYMOUS), compiles the files they touch with the
 modules -- and every file of the release that includes a header they
 change -- and runs `ejabberd/patches/test/` and the patches' own tests on
 them; the image carries the BEAM files over the release's own, the headers
@@ -847,6 +996,19 @@ every module of the release built on that header (`mod_mam`,
 is rebuilt against it and carried too -- a beam of the release's would take
 the room's state for a record of another size -- and so is our
 `mod_apush_muc`, which reads a room's salt from it.
+`ejabberd/patches/ejabberd-sasl-anonymous.patch` (Guests, above):
+ejabberd_c2s records a SASL ANONYMOUS session's `auth_module` as
+`anonymous`, the mechanism's name, where `ejabberd_auth_anonymous` looked
+for itself, so such a user was never known to exist, its first session
+ran no `register_user` hook and its last no `remove_user` hook; it now
+takes both names. `mod_register` refuses a password change from an
+anonymous session as from a FAST token's, and `mod_last` stores no last
+activity for a user that does not exist, since `unset_presence_hook`
+runs after the removal (a lookup per unavailable presence, cached on
+Mnesia; for upstream, running the removal after that hook in
+`ejabberd_sm` would avoid it). Its tests are
+`ejabberd/patches/test/sasl_anonymous_tests.erl`; a candidate for
+upstream like the others.
 `ejabberd/patches/ejabberd-mod-privilege.patch` is our
 processone/ejabberd#4651 (its three commits, `src/mod_privilege.erl` only;
 `ejabberd/patches/test/mod_privilege_tests.erl` stands for its common
@@ -858,7 +1020,8 @@ are recorded on every vhost that loads the module.
 
 A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
 same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
-`mod_muc`, `mod_muc_opt`, `mod_privilege`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
+`mod_muc`, `mod_muc_opt`, `mod_privilege`, `ejabberd_auth_anonymous`,
+`mod_register`, `mod_last`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
 `mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`) and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
@@ -907,6 +1070,7 @@ diverted like the rest); it changes no header, so the installed
 ```sh
 make test           # the modules' tests, in the image build
 make test-login     # live: tokens, the password rule, the configuration
+make test-guests    # live: anonymous logins with MUC2=1: proof of work, fence, rate, sweep, nothing left
 make test-acme      # live: the compose deployment with CERTS=acme, against step-ca
 make test-push      # live: a push end to end on the compose deployment
 make test-push-dead # live: pushes to phones whose connection went quiet, and to an apushd away
@@ -980,6 +1144,22 @@ make test-muc2      # make env and make dns MUC2=1, compose config, no image nee
     or URL, a solved answer calling the room back once, a wrong one (a
     proof for another prefix) failing it, the registration form unchanged.
     No coverage line: it is ejabberd's module, not ours.
+  - `mod_guests_tests`: the fence (a guest's message to itself, the domain,
+    a room and its occupants passes; to another user, another server, the
+    Matrix gateway, a gateway or the directory, a subscription and a push
+    enable are refused not-allowed, an error or a result dropped silently;
+    an account is not fenced), the proof of work (offered with a fresh
+    prefix, solved, accepted; wrong, missing, another stream's, used again
+    or late refused, over SASL and SASL2; none asked, none offered, a
+    trace ignored), the rate per address (an IPv6 /64 as one) and its
+    window, the cap, and the sweep on Mnesia and on mod_last's SQLite
+    store (a crashed guest's rows removed; an account of digits, another
+    name's leftovers and a live guest kept).
+  - `sasl_anonymous_tests` (`ejabberd/patches/test/`): sessions of a SASL
+    ANONYMOUS user (`auth_module` `anonymous`) make it exist, and its last
+    one's end removes its roster and private storage and leaves no last
+    activity; a registered user's logout keeps both and stores its last
+    activity; no password change from an anonymous session.
   - `muc_captcha_grace_tests` (processone/ejabberd#4659's own): the grace
     period's waiver and bookkeeping in the patched `mod_muc_room`.
   - `muc_captcha_room_tests` runs a captcha-protected room of the patched
@@ -1037,6 +1217,32 @@ make test-muc2      # make env and make dns MUC2=1, compose config, no image nee
     DIRECTORY_SELF_CODE=0` and a restart on the same store, that search
     finds her and bob's own code is refused `not-allowed`; once she
     unlists nobody finds her. Without the image it says `skip`.
+- **`make test-guests`** runs the image with `make env`'s environment for
+  `guests.test`, without and then with `MUC2=1`, and the MUC2 component
+  beside it when its image is there (`MUC2_IMAGE`, else that check says
+  `skip`). Without: the auth method is mnesia alone and no ANONYMOUS is
+  offered. With: ANONYMOUS beside SCRAM and the proof of work in the
+  features (2 digits: `POW_DIFFICULTY=1` and one); a login without the
+  answer or with a wrong one refused `not-authorized` "proof of work
+  required", with it accepted; a guest gets a user of 16 digits or more on
+  the domain, keeps a roster item, PEP, private storage and a vCard, writes
+  a note to itself (archived), joins a room of `conference.<domain>` and a
+  channel of `muc2.<domain>` and its messages come back; the fence refuses
+  it `not-allowed` a message and a subscription to ann, a message to
+  `victim@example.org` (no s2s connection in the log), one to the Matrix
+  gateway, iqs to `telegram.`, `delta.` and `people.<domain>` and a push
+  enable, and ann's archive holds nothing of it; it is refused an
+  account's invitation, a password change, an upload slot, a node on
+  `pubsub.<domain>` and a room on `conference.<domain>`. While it is
+  connected mnesia's dump and the SQLite archive hold its rows and its
+  roster invitation; once it has left, none, and its user does not exist.
+  Then a guest's server killed under it (SIGKILL): its rows stay, and the
+  next start's sweep removes them and logs it, ann kept. Then bob's
+  password login, FAST token and password change as `make test-login`
+  checks them, and in-band registration with the proof of work: carol
+  registers, a 16-digit name is refused, a 15-digit one registers. Last,
+  25 anonymous logins from one address: 20 accepted, then
+  `temporary-auth-failure`.
 - **`make test-deltagram`** writes the deployment with `DELTAGRAM=1` for
   `deltagram.test` and checks it without running it: the gateway's env,
   its two keys made once (owner and mode as the container sees them),
@@ -1181,7 +1387,7 @@ make test-muc2      # make env and make dns MUC2=1, compose config, no image nee
   digest of `peer_password`, a wrong password 401, ann's account 403, the
   release's mod_sip not loaded.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's eleven beams and `mod_muc_room.hrl` diverted (twelve files),
+  release's fifteen beams and `mod_muc_room.hrl` diverted (sixteen files),
   ejabberd-mod-apush depending on it, both keyed on the header's change
   (production's pair passes it), the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
@@ -1201,7 +1407,8 @@ make test-muc2      # make env and make dns MUC2=1, compose config, no image nee
   ejabberd-mod-apush), the upgrade from it each way: the new patch package
   alone by `apt install` and by `dpkg -i`, both by one `apt install`, by
   one `dpkg -i`, and by two `dpkg -i` in either order, each ending with
-  everything configured and twelve diversions.
+  everything configured and sixteen diversions. ejabberd-mod-guests installs
+  beside them and `mod_guests` loads with the others.
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
   - her account's disco#info lists `urn:xmpp:cam:0` to her;

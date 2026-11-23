@@ -1,0 +1,50 @@
+# The ejabberd mod_guests_tests starts: example.com with the accounts and
+# SASL ANONYMOUS, as ejabberd.yml with MUC2=1, the registration's
+# captcha_pow 1 (so the guests' proof of work is 2 digits, auto), three
+# logins per address and five guests at once; nopow.example the same with
+# no proof of work asked and no sweep; plain.example with no anonymous
+# login at all; sql.example with mod_last on SQLite, for the sweep, and no
+# limits.
+hosts:
+  - example.com
+  - nopow.example
+  - plain.example
+  - sql.example
+loglevel: warning
+default_db: mnesia
+auth_method: [mnesia, anonymous]
+anonymous_protocol: sasl_anon
+captcha_pow: 1
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+listen: []
+modules:
+  mod_last: {}
+  mod_roster: {}
+  mod_private: {}
+  mod_vcard: {}
+  mod_guests:
+    services:
+      - conference.example.com
+    max_logins_per_ip: 3
+    max_sessions: 5
+host_config:
+  nopow.example:
+    modules:
+      mod_guests:
+        anonymous_pow: 0
+        max_logins_per_ip: 3
+        max_sessions: 5
+        sweep: false
+  plain.example:
+    auth_method: mnesia
+    modules:
+      mod_guests: {}
+  sql.example:
+    modules:
+      mod_last:
+        db_type: sql
+      mod_guests:
+        max_logins_per_ip: 0
+        max_sessions: 0

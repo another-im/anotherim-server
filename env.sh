@@ -5,7 +5,11 @@
 # (make passes those given on its command line). Everything is checked
 # before anything is written, and a second run keeps the secrets and keys.
 #
-#   settings.env     ejabberd's macros (rewritten)
+#   settings.env     ejabberd's macros (rewritten); with MUC2=1 AUTH_METHOD
+#                    takes anonymous logins too, for the group rooms' guests,
+#                    GUEST_SERVICES names muc2.<domain> beside conference.,
+#                    and ANONYMOUS_POW is the environment's (auto, 0 or a
+#                    number of hex digits; default auto)
 #   secrets.env      0600, the component and STUN secrets, the Matrix
 #                    federation's signing key and the group rooms' own
 #                    component listener (muc2.<domain> and its secret), made
@@ -141,7 +145,12 @@ if [ -n "$DIRECTORY" ]; then   # libtacky's defaults (its tacky/xmpp/directory/R
     done
 fi
 
-# ejabberd
+# ejabberd; with MUC2=1 the domain takes anonymous logins too (SASL
+# ANONYMOUS beside the accounts' SCRAM and FAST): the group rooms' guests
+auth=mnesia services="[conference.$DOMAIN]"
+[ -z "$MUC2" ] || { auth='[mnesia, anonymous]'; services="[conference.$DOMAIN, muc2.$DOMAIN]"; }
+anon_pow=${ANONYMOUS_POW:-auto}
+case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
 mkdir -p "$state/certs" "$state/apushd"
 chmod 0755 "$state" "$state/apushd"
 printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
@@ -149,7 +158,9 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
     "EJABBERD_MACRO_POW_DIFFICULTY=${POW_DIFFICULTY:-6}" \
     "EJABBERD_MACRO_REGISTRATION_TIMEOUT=${REGISTRATION_TIMEOUT:-600}" \
     "EJABBERD_MACRO_UPLOAD_URL=${UPLOAD_URL:-https://upload.$DOMAIN/files/}" \
-    "EJABBERD_MACRO_ACME_URL=${ACME_URL:-https://acme-v02.api.letsencrypt.org/directory}" > "$state/settings.env"
+    "EJABBERD_MACRO_ACME_URL=${ACME_URL:-https://acme-v02.api.letsencrypt.org/directory}" \
+    "EJABBERD_MACRO_AUTH_METHOD=$auth" "EJABBERD_MACRO_GUEST_SERVICES=$services" \
+    "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" > "$state/settings.env"
 [ -f "$state/secrets.env" ] || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do
     echo "EJABBERD_MACRO_$m=$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)"
     done > "$state/secrets.env")

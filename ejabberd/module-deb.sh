@@ -16,6 +16,11 @@
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
+#   ejabberd-mod-guests         mod_guests, what an anonymous session (the
+#                               group rooms' guests) may do: write only to
+#                               itself, the domain and the rooms; proof of
+#                               work before it, a rate per address and a cap;
+#                               what a crash left swept at start
 #   ejabberd-mod-asip           mod_asip, the XMPP-to-SIP phone gateway inside
 #                               ejabberd (mod_asip_call, mod_asip_registrar,
 #                               mod_asip_opt, mod_asip_sdp, mod_asip_jingle):
@@ -30,7 +35,9 @@
 #   ejabberd-patch-captcha-pow  not a module: the release's own
 #                               ejabberd_captcha, mod_register_web,
 #                               mod_muc_room, mod_muc, mod_muc_opt and
-#                               mod_privilege with ejabberd/patches/ applied
+#                               mod_privilege, ejabberd_auth_anonymous,
+#                               mod_register and mod_last with
+#                               ejabberd/patches/ applied
 #                               (a captcha-protected room's join challenge
 #                               carries captcha_pow's proof of work; a user
 #                               who solved it is let back in for
@@ -39,7 +46,9 @@
 #                               plain iqs and payload-less results pass
 #                               mod_privilege, processone/ejabberd#4651; a
 #                               stream resumption no longer waits a second for
-#                               the session it resumes, mod_stream_mgmt), the
+#                               the session it resumes, mod_stream_mgmt; a
+#                               SASL ANONYMOUS user's data removed at
+#                               logout, no password set by it), the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
 #                               mod_mam_sql, mod_muc_admin, mod_muc_log,
@@ -126,6 +135,7 @@ apush_version=$(version ejabberd/modules/mod_apush $header_patches)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
+guests_version=$(version ejabberd/modules/mod_guests)
 asip_version=$(version ejabberd/modules/mod_asip)
 matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 captcha_pow_version=$(version ejabberd/patches)
@@ -137,7 +147,7 @@ matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD --
 "$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
-    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e ASIP_VERSION="$asip_version" \
+    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e ASIP_VERSION="$asip_version" \
     -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" "$tag" sh -eu -c '
@@ -314,6 +324,44 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
+cat > /tmp/README.guests <<EOF
+mod_guests $GUESTS_VERSION -- what anonymous sessions may do, for ejabberd 26.09 (ProcessOne .deb)
+
+For a host that takes SASL ANONYMOUS logins beside its accounts (the
+another.im group rooms'"'"' guests). Keyed on the session'"'"'s own auth_module,
+never on the user'"'"'s name:
+
+- a guest writes only to its own JIDs, the bare domain and the services
+  named (the rooms); anything else, presence subscriptions and push
+  enables are refused not-allowed, so nothing goes to another user, a
+  component or another server;
+- proof of work before the session (anonymous_pow, captcha_pow'"'"'s unit;
+  auto is captcha_pow + 1): a pow stream feature
+  (https://ns.another.im/pow/0) solved in the ANONYMOUS trace as
+  pow:LABEL:COUNTER;
+- max_logins_per_ip anonymous logins per address in each login_window,
+  max_sessions guests on the node at once;
+- at start, the rows of guests a stop or crash left behind are removed.
+
+Needs ejabberd-patch-captcha-pow of this release (its
+ejabberd-sasl-anonymous.patch removes a guest'"'"'s data when it leaves).
+In /opt/ejabberd/conf/ejabberd.yml, under the guests'"'"' host'"'"'s host_config
+(anotherim-server'"'"'s README "Guests" has the whole recipe):
+
+  modules:
+    mod_guests:
+      services: [conference.example.org, muc2.example.org]
+      max_logins_per_ip: 20
+      login_window: 60
+      max_sessions: 1000
+      anonymous_pow: auto
+
+then: ejabberdctl reload_config   (or restart ejabberd), on each node.
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+
 cat > /tmp/README.client-access <<EOF
 mod_client_access $CLIENT_ACCESS_VERSION -- XEP-0494 client access management for ejabberd 26.09 (ProcessOne .deb)
 
@@ -403,7 +451,7 @@ EOF
 patched_beams=$(tr "\n" " " < /build/patched.list)
 patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
 cat > /tmp/README.captcha-pow <<EOF
-ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege fixes and a resumption without the one-second wait, for ejabberd 26.09 (ProcessOne .deb)
+ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege and SASL ANONYMOUS fixes and a resumption without the one-second wait, for ejabberd 26.09 (ProcessOne .deb)
 
 ejabberd'"'"'s own files with anotherim-server'"'"'s ejabberd/patches/ applied
 to the 26.09 source, in this order (ejabberd/patches/series), built with the
@@ -453,6 +501,16 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    a wake). A resumed session now ends on it as a pending one does; the
    resume answers in about 100 ms (the rest is the old process'"'"'s drain of
    late routes, which a fresh bind over a pending session pays as well).
+6. ejabberd-sasl-anonymous.patch (ejabberd_auth_anonymous, mod_register,
+   mod_last): ejabberd_c2s records a SASL ANONYMOUS session'"'"'s
+   auth_module as anonymous, the mechanism'"'"'s name, which
+   ejabberd_auth_anonymous did not take for its own: such a user was never
+   known to exist and nothing it left (roster, archive, PEP, private
+   storage, vCard) was removed at logout. It now is; a password change from
+   an anonymous session is refused (the release'"'"'s made the guest an
+   account with no registration); and mod_last stores no last activity for
+   a user that no longer exists. Needed by a server with
+   auth_method: [..., anonymous] (anotherim-server: MUC2=1, its guests).
 
 The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
 
@@ -507,7 +565,8 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  solved it back in for captcha_grace_period (processone/ejabberd#4659), and
  answers a MUC/Sub subscribe let through the CAPTCHA instead of dying; a
  component'"'"'s plain iqs and payload-less results pass mod_privilege
- (processone/ejabberd#4651); the release'"'"'s modules
+ (processone/ejabberd#4651); a SASL ANONYMOUS user'"'"'s data goes at
+ logout and it sets no password; the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= BREAKS=
@@ -530,6 +589,11 @@ pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
  sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
+pack ejabberd-mod-guests "$GUESTS_VERSION" "Description: what anonymous sessions may do in ejabberd (mod_guests)
+ For SASL ANONYMOUS guests beside a host'"'"'s accounts: they write only to
+ themselves, the domain and the rooms; proof of work before the session, a
+ rate per address and a cap; what a crash left behind swept at start.
+ Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.guests mod_guests
 pack ejabberd-mod-asip "$ASIP_VERSION" "Description: the XMPP-to-SIP phone gateway inside ejabberd (mod_asip)
  Users call phone numbers as <number>@sip.<host> from any Jingle client and
  the PBX, registered with ejabberd as its SIP peer, calls them; replaces the

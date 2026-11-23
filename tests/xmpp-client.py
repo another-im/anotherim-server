@@ -235,6 +235,47 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       with a body), `receipt` (a XEP-0184 <received/> alone), `chatstate`
       (a XEP-0085 <composing/> alone); a second's wait, then close. Prints
       `sent`.
+  xmpp-client.py guest HOST PORT DOMAIN CONTACT ROOM MUC2ROOM HOLD [plain]
+      an anonymous session (SASL ANONYMOUS, RFC 4505, the RFC 6120 way and
+      a resource bind, the proof of work solved; not SASL2, where ejabberd
+      26.09 cannot complete it): the mechanisms offered (`sasl1:`), the
+      proof's difficulty (`pow:`), the JID given (`guest: JID`), then what
+      a guest leaves behind: a roster item for CONTACT, a PEP node (its
+      nick), private storage, a vCard and a chat message to itself, each `<what>:
+      <outcome>`; ROOM (an existing room of conference.DOMAIN) and MUC2ROOM
+      (a channel of the group rooms, `-` for none) joined and a message sent
+      to each, `<room> message: echoed` when the room sends it back; then
+      what the fence refuses (`fence <what>: <outcome>`: a message and a
+      subscription to CONTACT, messages to victim@example.org and to the
+      Matrix gateway, iqs to the gateways and the directory, a push
+      enable); then what an account may do and a guest should not: an invitation that
+      creates an account, a roster invitation, a password change, an upload
+      slot, a node on pubsub.DOMAIN, a room on conference.DOMAIN (not with
+      `plain`). Prints
+      `ready JID` and keeps the session HOLD seconds before it closes.
+
+  xmpp-client.py anon HOST PORT DOMAIN pow|nopow|wrong
+      one anonymous login, the proof of work solved, left out or wrong.
+      Prints `anonymous: accepted` (after `pow offered: yes|no`) or
+      `anonymous: refused <condition> (<text>)`.
+
+  xmpp-client.py anonflood HOST PORT DOMAIN COUNT
+      COUNT anonymous logins in a row, each solving the proof. Prints
+      `accepted A refused R` and `first refusal: ...`.
+
+  xmpp-client.py register HOST PORT DOMAIN USER PASSWORD
+      in-band registration (XEP-0077) of USER, the form's XEP-0158 proof of
+      work solved. Prints `register USER: <outcome>`.
+
+  xmpp-client.py mucroom HOST PORT JID PASSWORD ROOM NICK
+      log in, create ROOM as an open, persistent instant room (or join it)
+      and close the stream. Prints `room ready`.
+
+  xmpp-client.py muc2room HOST PORT JID PASSWORD SERVICE SLUG
+      log in and create the group room SLUG at SERVICE (the MUC2 component,
+      https://ns.another.im/muc2/0's <create/>), public and open to anyone.
+      Prints `created ROOMJID` or the error.
+
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -729,6 +770,267 @@ def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid
             alive = "yes" if el.get("type") == "groupchat" else "no (%s)" % el.get("type")
             break
     print("room alive after: %s" % alive, flush=True)
+
+
+NS_SASL1 = "urn:ietf:params:xml:ns:xmpp-sasl"
+NS_COMMANDS = "http://jabber.org/protocol/commands"
+
+
+NS_POW = "https://ns.another.im/pow/0"
+
+
+def pow_solve(prefix, label):
+    """The registration's hashcash (mod_register_pow, captcha_pow): the
+    first counter whose SHA-256(prefix counter), in lowercase hex, ends
+    with label."""
+    n = 0
+    while not hashlib.sha256(("%s%d" % (prefix, n)).encode()).hexdigest().endswith(label):
+        n += 1
+    return str(n)
+
+
+def anonymous_login(host, port, domain, mode="pow"):
+    """SASL ANONYMOUS the RFC 6120 way and a resource bind. Not SASL2:
+    ejabberd 26.09 offers ANONYMOUS there to a stream whose `from` names a
+    user (the only stream it offers SASL2 to) and then refuses any identity
+    but that user's, which an anonymous one never is. When the features
+    carry the proof of work (https://ns.another.im/pow/0: the stream's
+    prefix, the suffix), the trace is pow:PREFIX:SUFFIX:COUNTER (MODE pow), or no
+    trace (nopow), or a wrong counter (wrong). Returns (stream, the SASL1
+    mechanisms, the pow element or None); raises Refused with the failure's
+    condition and text."""
+    s = Stream(host, port, domain)
+    feats = s.expect("{http://etherx.jabber.org/streams}features")
+    m1 = sorted(m.text for m in feats.iter(q(NS_SASL1, "mechanism")))
+    pw = feats.find(q(NS_POW, "pow"))
+    if "ANONYMOUS" not in m1:
+        s.close()
+        raise Refused("no ANONYMOUS (SASL1 %s)" % " ".join(m1))
+    trace = "guest"
+    if pw is not None and mode != "nopow":
+        label = pw.text or ""
+        counter = pow_solve(pw.get("prefix"), label) if mode == "pow" else "x"
+        trace = "pow:%s:%s:%s" % (pw.get("prefix"), label, counter)
+    s.write("<auth xmlns='%s' mechanism='ANONYMOUS'>%s</auth>" % (NS_SASL1, b64(trace)))
+    el = s.read()
+    if el is None or el.tag != q(NS_SASL1, "success"):
+        s.close()
+        if el is not None and el.tag == q(NS_SASL1, "failure"):
+            cond = " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+            raise Refused("%s (%s)" % (cond, el.findtext(q(NS_SASL1, "text")) or ""))
+        raise Refused("ANONYMOUS: %s" % (None if el is None else ET.tostring(el).decode()))
+    s.open()
+    s.expect("{http://etherx.jabber.org/streams}features")
+    r = ask(s, "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>guest</resource></bind>", "b1", "set")
+    s.bound = r.findtext("{urn:ietf:params:xml:ns:xmpp-bind}bind/{urn:ietf:params:xml:ns:xmpp-bind}jid")
+    return s, m1, pw
+
+
+def anon(host, port, domain, mode):
+    """One anonymous login: `pow offered: yes|no`, then `anonymous:
+    accepted` or `anonymous: refused <condition> (<text>)`."""
+    try:
+        s, m1, pw = anonymous_login(host, port, domain, mode)
+    except Refused as e:
+        print("anonymous: refused %s" % e, flush=True)
+        return
+    print("pow offered: %s" % ("yes" if pw is not None else "no"), flush=True)
+    print("anonymous: accepted", flush=True)
+    s.close()
+
+
+def anonflood(host, port, domain, count):
+    """COUNT anonymous logins one after another, each solving the proof:
+    `accepted A refused R`, then the first refusal."""
+    acc, refused, first = 0, 0, ""
+    for _ in range(int(count)):
+        try:
+            s, _, _ = anonymous_login(host, port, domain)
+            s.close()
+            acc += 1
+        except Refused as e:
+            refused += 1
+            first = first or str(e)
+    print("accepted %d refused %d" % (acc, refused), flush=True)
+    print("first refusal: %s" % (first or "none"), flush=True)
+
+
+def muc_echo(s, room_jid, nick, body):
+    """Joins ROOM_JID as NICK, says BODY, and waits for the room to send it
+    back: `echoed`, or what came instead."""
+    try:
+        join(s, room_jid, nick)
+    except RuntimeError as e:
+        return "join refused (%s)" % e
+    s.write("<message to=%s type='groupchat' id='echo'><body>%s</body></message>"
+            % (quoteattr(room_jid), escape(body)))
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        el = s.read(deadline - time.time())
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "message") and el.get("from", "").startswith(room_jid + "/"):
+            if el.get("type") == "error":
+                return "error " + outcome(el)
+            if el.findtext(q(NS_CLIENT, "body")) == body:
+                return "echoed"
+    return "no echo"
+
+
+def adhoc(s, to, node, fields, id_):
+    """Executes the ad-hoc command NODE at TO and, when it answers with a
+    form, submits FIELDS: `completed`, or the error."""
+    r = ask(s, "<command xmlns='%s' node=%s action='execute'/>" % (NS_COMMANDS, quoteattr(node)), id_ + "a", "set", to)
+    if r.get("type") != "result":
+        return outcome(r)
+    cmd = r.find(q(NS_COMMANDS, "command"))
+    if cmd.get("status") == "completed":
+        return "completed"
+    x = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in fields)
+    r = ask(s, "<command xmlns='%s' node=%s sessionid=%s action='complete'><x xmlns='jabber:x:data' type='submit'>%s</x></command>"
+            % (NS_COMMANDS, quoteattr(node), quoteattr(cmd.get("sessionid") or ""), x), id_ + "b", "set", to)
+    if r.get("type") != "result":
+        return outcome(r)
+    return r.find(q(NS_COMMANDS, "command")).get("status")
+
+
+def guest(host, port, domain, contact, room_jid, muc2_room, hold, probe="probe"):
+    s, m1, pw = anonymous_login(host, port, domain)
+    print("sasl1: %s" % " ".join(m1), flush=True)
+    print("pow: %s" % ("%s digits" % len(pw.text or "") if pw is not None else "none"), flush=True)
+    full = s.bound
+    bare = full.split("/", 1)[0]
+    user = bare.split("@", 1)[0]
+    print("guest: %s" % bare, flush=True)
+    s.write("<presence/>")
+    say = lambda what, r: print("%s: %s" % (what, outcome(r)), flush=True)
+    say("roster item", ask(s, "<query xmlns='jabber:iq:roster'><item jid=%s name='Ann'/></query>" % quoteattr(contact),
+                           "r1", "set"))
+    say("pep node", ask(s, "<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='http://jabber.org/protocol/nick'>"
+                           "<item><nick xmlns='http://jabber.org/protocol/nick'>guest-%s</nick></item></publish></pubsub>" % user,
+                        "p1", "set"))
+    say("private storage", ask(s, "<query xmlns='jabber:iq:private'><note xmlns='guest:note'>guest-%s</note></query>" % user,
+                               "x1", "set"))
+    say("vcard", ask(s, "<vCard xmlns='vcard-temp'><FN>guest-%s</FN></vCard>" % user, "v1", "set"))
+    s.write("<message to=%s type='chat' id='c1'><body>a note to itself, guest-%s</body></message>" % (quoteattr(bare), user))
+    print("chat message: sent", flush=True)
+    nick = "guest-" + user[-6:]
+    print("%s message: %s" % (room_jid, muc_echo(s, room_jid, nick, "guest in the room")), flush=True)
+    if muc2_room != "-":
+        print("%s message: %s" % (muc2_room, muc_echo(s, muc2_room, nick, "guest in the channel")), flush=True)
+    if probe == "probe":
+        guest_fence(s, domain, contact)
+        guest_probes(s, domain, user)
+    print("ready %s" % bare, flush=True)
+    time.sleep(float(hold))
+    s.close()
+
+
+def answer(s, id_, seconds=10):
+    """The stanza whose id is ID_, or None."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        el = s.read(deadline - time.time())
+        if el is None:
+            return None
+        if el.get("id") == id_:
+            return el
+    return None
+
+
+def fence(s, what, stanza, id_):
+    """Sends STANZA and prints `fence WHAT: <outcome>`: the error that
+    comes back for it, or `no answer`."""
+    s.write(stanza)
+    el = answer(s, id_)
+    print("fence %s: %s" % (what, "no answer" if el is None else
+                             outcome(el) if el.get("type") in ("error", "result") else el.get("type")), flush=True)
+
+
+def guest_fence(s, domain, contact):
+    """What a guest may not reach: another user, a subscription, another
+    server, the Matrix gateway, the components."""
+    fence(s, "message to %s" % contact,
+          "<message to=%s type='chat' id='f1'><body>spam</body></message>" % quoteattr(contact), "f1")
+    fence(s, "subscription to %s" % contact, "<presence to=%s type='subscribe' id='f2'/>" % quoteattr(contact), "f2")
+    fence(s, "message to victim@example.org",
+          "<message to='victim@example.org' type='chat' id='f3'><body>spam</body></message>", "f3")
+    fence(s, "message to bob%%example.org@matrix.%s" % domain,
+          "<message to=%s type='chat' id='f4'><body>spam</body></message>"
+          % quoteattr("bob%%example.org@matrix.%s" % domain), "f4")
+    for c, id_ in (("telegram", "f5"), ("delta", "f6"), ("people", "f7")):
+        fence(s, "iq to %s.%s" % (c, domain), "<iq type='get' id='%s' to='%s.%s'><query xmlns='%s'/></iq>"
+              % (id_, c, domain, NS_DISCO_INFO), id_)
+    fence(s, "push enable", "<iq type='set' id='f8'><enable xmlns='urn:xmpp:push:0' jid='push.example.org' node='n'/></iq>",
+          "f8")
+
+
+def guest_probes(s, domain, user):
+    """What an account may do and a guest should not."""
+    say = lambda what, r: print("%s: %s" % (what, outcome(r)), flush=True)
+    print("invite create-account: %s" % adhoc(s, domain, "urn:xmpp:invite#create-account",
+                                              [("username", ""), ("roster-subscription", "0")], "i1"), flush=True)
+    print("invite roster: %s" % adhoc(s, domain, "urn:xmpp:invite#invite", [], "i2"), flush=True)
+    say("password change", ask(s, "<query xmlns='jabber:iq:register'><username>%s</username><password>pw-%s</password></query>"
+                                  % (user, user), "w1", "set", domain))
+    say("upload slot", ask(s, "<request xmlns='urn:xmpp:http:upload:0' filename='a.txt' size='10' content-type='text/plain'/>",
+                           "u1", "get", "upload." + domain))
+    say("pubsub node", ask(s, "<pubsub xmlns='http://jabber.org/protocol/pubsub'><create node='guest-%s'/></pubsub>" % user,
+                           "n1", "set", "pubsub." + domain))
+    print("room create: %s" % muc_echo(s, "guest-%s@conference.%s" % (user, domain), "guest", "mine"), flush=True)
+
+
+def mucroom(host, port, jid, password, room_jid, nick):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    self_presence = join(s, room_jid, nick)
+    if any(st.get("code") == "201" for st in self_presence.iter("{%s#user}status" % NS_MUC)):
+        made = ask(s, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
+                   "instant", "set", room_jid)
+        if outcome(made) != "result":
+            raise RuntimeError("instant room: %s" % outcome(made))
+    print("room ready", flush=True)
+    s.close()
+
+
+def muc2room(host, port, jid, password, service, slug):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    fields = [("slug", slug), ("public", "1"), ("join-model", "open")]
+    x = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in fields)
+    r = ask(s, "<create xmlns='https://ns.another.im/muc2/0'><x xmlns='jabber:x:data' type='submit'>%s</x></create>" % x,
+            "m1", "set", service)
+    if r.get("type") == "result":
+        made = next(r.iter("{https://ns.another.im/muc2/0}created"), None)
+        print("created %s" % (made.get("room") if made is not None else "?"), flush=True)
+    else:
+        print("create: %s" % outcome(r), flush=True)
+    s.close()
+
+
+def register(host, port, domain, user, password):
+    """In-band registration (XEP-0077) with the form's XEP-0158 proof of
+    work solved, as the clients' register.tcl does."""
+    s = Stream(host, port, domain)
+    s.expect("{http://etherx.jabber.org/streams}features")
+    form = ask(s, "<query xmlns='jabber:iq:register'/>", "g1")
+    xd = "{jabber:x:data}"
+    x = form.find("{jabber:iq:register}query/" + xd + "x")
+    if form.get("type") != "result" or x is None:
+        print("register %s: no form (%s)" % (user, outcome(form)), flush=True)
+        return
+    fields = {f.get("var"): f for f in x.iter(xd + "field") if f.get("var")}
+    value = lambda v: fields[v].findtext(xd + "value") or "" if v in fields else ""
+    answer = {v: value(v) for v in fields}
+    answer.update(username=user, password=password)
+    if "SHA-256" in fields:
+        label, prefix, n = fields["SHA-256"].get("label"), value("from"), 0
+        while not hashlib.sha256(("%s%d" % (prefix, n)).encode()).hexdigest().endswith(label):
+            n += 1
+        answer["SHA-256"] = "%s%d" % (prefix, n)
+    sub = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in answer.items())
+    r = ask(s, "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % sub,
+            "r1", "set")
+    print("register %s: %s" % (user, outcome(r)), flush=True)
+    s.close()
 
 
 def jid_of(s):
@@ -1762,6 +2064,18 @@ if __name__ == "__main__":
         quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])
+    elif cmd == "guest" and len(args) in (7, 8):
+        guest(args[0], int(args[1]), *args[2:])
+    elif cmd == "anon" and len(args) == 4 and args[3] in ("pow", "nopow", "wrong"):
+        anon(args[0], int(args[1]), *args[2:])
+    elif cmd == "anonflood" and len(args) == 4:
+        anonflood(args[0], int(args[1]), *args[2:])
+    elif cmd == "register" and len(args) == 5:
+        register(args[0], int(args[1]), *args[2:])
+    elif cmd == "mucroom" and len(args) == 6:
+        mucroom(args[0], int(args[1]), *args[2:])
+    elif cmd == "muc2room" and len(args) == 6:
+        muc2room(args[0], int(args[1]), *args[2:])
     elif cmd == "powroom" and len(args) in (7, 9):
         powroom(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):

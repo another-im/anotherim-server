@@ -1,0 +1,437 @@
+%%% mod_guests: what an anonymous session (SASL ANONYMOUS, the group
+%%% rooms' guests) may do on a host that takes them beside its accounts
+%%% (auth_method: [mnesia, anonymous]). Keyed on the session's own
+%%% auth_module, never on the user's name:
+%%%
+%%% * the fence (user_send_packet, first of all): a guest's stanza goes
+%%%   only to its own JIDs, the bare domain (its roster, PEP, private
+%%%   storage, disco, ping) and the services named in `services`
+%%%   (conference.<domain> and the group rooms' component), a room's
+%%%   occupants included. Anything else -- another user, any other
+%%%   component (a gateway, the directory, push, upload, pubsub.), any
+%%%   other server -- is refused not-allowed, as is any presence
+%%%   subscription and enabling push (XEP-0357), so a guest reaches nobody
+%%%   outside the rooms, opens no s2s connection and is never held for a
+%%%   push's resumption;
+%%% * proof of work before the session (`anonymous_pow`): while ANONYMOUS
+%%%   is offered, the stream's features carry
+%%%   <pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
+%%%   prefix='PREFIX'>SUFFIX</pow>, SUFFIX the hex suffix of the
+%%%   registration's captcha_pow (made as ejabberd_captcha makes it) and PREFIX
+%%%   random for this stream, single-use, good for 120 seconds; the
+%%%   <auth mechanism='ANONYMOUS'/> trace (RFC 4505) must be
+%%%   pow:PREFIX:SUFFIX:COUNTER with SHA-256(PREFIX COUNTER) ending in SUFFIX
+%%%   (checked as ejabberd_captcha checks the registration's), else <failure><not-authorized/>
+%%%   <text>proof of work required</text></failure> and the stream ends;
+%%% * at most `max_logins_per_ip` anonymous logins per address (an IPv6
+%%%   address's /64) in each `login_window` seconds, and at most
+%%%   `max_sessions` anonymous sessions on the node at once; past either,
+%%%   temporary-auth-failure;
+%%% * at start (once ejabberd has started), the sweep: a user of digits
+%%%   alone that does not exist (no account, no session) but whose rows
+%%%   are still there -- a guest whose server stopped or crashed under
+%%%   it, which ran no remove_user hook -- is removed as
+%%%   `ejabberdctl unregister` removes it (ejabberd_auth:remove_user/2).
+%%%   The users are found in mod_last's store (every session leaves its
+%%%   row there) and, on Mnesia, in the roster, private storage and
+%%%   vCard tables too.
+-module(mod_guests).
+-behaviour(gen_mod).
+-behaviour(gen_server).
+
+-export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
+-export([user_send_packet/1, c2s_stream_started/2, c2s_pre_auth_features/2,
+	 c2s_handle_recv/3, c2s_auth_result/3, register_connection/3,
+	 remove_connection/3, ejabberd_started/0]).
+-export([is_anonymous/1, sweep/1, pow_difficulty/1]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+
+-include_lib("xmpp/include/xmpp.hrl").
+-include("logger.hrl").
+
+-ifdef(TEST).
+-compile([export_all, nowarn_export_all]).
+-endif.
+
+-define(NS_POW, <<"https://ns.another.im/pow/0">>).
+-define(POW_LIFETIME_MS, 120000).
+-define(FENCE_TEXT, <<"A guest may write only to this server's rooms">>).
+
+%%% ---- gen_mod
+
+start(Host, Opts) ->
+    ejabberd_hooks:add(ejabberd_started, ?MODULE, ejabberd_started, 50),
+    {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
+    {ok, [{hook, user_send_packet, user_send_packet, 0},
+	  {hook, c2s_stream_started, c2s_stream_started, 50},
+	  {hook, c2s_pre_auth_features, c2s_pre_auth_features, 50},
+	  {hook, c2s_handle_recv, c2s_handle_recv, 50},
+	  {hook, c2s_auth_result, c2s_auth_result, 50},
+	  {hook, sm_register_connection_hook, register_connection, 50},
+	  {hook, sm_remove_connection_hook, remove_connection, 50}]}.
+
+stop(Host) ->
+    gen_mod:stop_child(?MODULE, Host),
+    case gen_mod:is_loaded_elsewhere(Host, ?MODULE) of
+	true -> ok;
+	false -> ejabberd_hooks:delete(ejabberd_started, ?MODULE, ejabberd_started, 50)
+    end.
+
+reload(_Host, _NewOpts, _OldOpts) ->
+    ok.
+
+depends(_Host, _Opts) ->
+    [{mod_last, soft}].
+
+mod_opt_type(services) -> econf:list(econf:domain());
+mod_opt_type(max_logins_per_ip) -> econf:non_neg_int();
+mod_opt_type(login_window) -> econf:pos_int();
+mod_opt_type(max_sessions) -> econf:non_neg_int();
+mod_opt_type(anonymous_pow) -> econf:either(econf:enum([auto]), econf:non_neg_int());
+mod_opt_type(sweep) -> econf:bool().
+
+mod_options(_Host) ->
+    [{services, []}, {max_logins_per_ip, 20}, {login_window, 60},
+     {max_sessions, 1000}, {anonymous_pow, auto}, {sweep, true}].
+
+mod_doc() ->
+    #{desc => ["What an anonymous session may do: write only to its own JIDs, the "
+	       "domain and the services named; proof of work before it, a rate per "
+	       "address and a cap; guests a restart left behind removed "
+	       "(ejabberd/modules/mod_guests)."],
+      opts => [{services, #{value => "[Domain]", desc => "Where a guest may write besides its own JIDs and the domain: the rooms. The default is none."}},
+	       {max_logins_per_ip, #{value => "Number", desc => "Anonymous logins per address (an IPv6 /64) in each login_window; 0 is no limit. The default is '20'."}},
+	       {login_window, #{value => "Seconds", desc => "The window of max_logins_per_ip. The default is '60'."}},
+	       {max_sessions, #{value => "Number", desc => "Anonymous sessions on this node at once; 0 is no limit. The default is '1000'."}},
+	       {anonymous_pow, #{value => "auto | Number", desc => "The proof of work's difficulty in hex digits, as captcha_pow's; 0 asks none; auto (the default) is captcha_pow's and one more, none without captcha_pow."}},
+	       {sweep, #{value => "true | false", desc => "Remove at start what guests a stop or crash left behind. The default is 'true'."}}]}.
+
+%%% ---- what a session is
+
+%% A session that logged in anonymously, by its c2s state's or its
+%% ejabberd_sm info's auth_module: `anonymous' for SASL ANONYMOUS
+%% (xmpp_sasl_anonymous), ejabberd_auth_anonymous for login_anon.
+-spec is_anonymous(map() | list() | atom()) -> boolean().
+is_anonymous(#{} = State) -> is_anonymous(maps:get(auth_module, State, undefined));
+is_anonymous(Info) when is_list(Info) -> is_anonymous(proplists:get_value(auth_module, Info));
+is_anonymous(anonymous) -> true;
+is_anonymous(ejabberd_auth_anonymous) -> true;
+is_anonymous(_) -> false.
+
+%%% ---- the fence
+
+user_send_packet({drop, _} = Acc) ->
+    Acc;
+user_send_packet({Pkt, #{lserver := Host, jid := JID} = State} = Acc) ->
+    case is_anonymous(State) andalso not allowed(Pkt, JID, Host, opt(Host, services)) of
+	true ->
+	    refuse_stanza(Pkt, maps:get(lang, State, <<"en">>)),
+	    {stop, {drop, State}};
+	false ->
+	    Acc
+    end;
+user_send_packet(Acc) ->
+    Acc.
+
+-spec allowed(stanza(), jid(), binary(), [binary()]) -> boolean().
+allowed(#presence{type = T}, _, _, _) when T == subscribe; T == subscribed;
+					    T == unsubscribe; T == unsubscribed ->
+    false;
+allowed(#iq{type = set} = IQ, JID, Host, Services) ->
+    case xmpp:get_subtag(IQ, #push_enable{}) of
+	false -> to_allowed(xmpp:get_to(IQ), JID, Host, Services);
+	_ -> false
+    end;
+allowed(Pkt, JID, Host, Services) ->
+    to_allowed(xmpp:get_to(Pkt), JID, Host, Services).
+
+to_allowed(undefined, _, _, _) -> true;
+to_allowed(#jid{luser = U, lserver = S}, #jid{luser = U, lserver = S}, _, _) -> true;
+to_allowed(#jid{luser = <<>>, lserver = Host}, _, Host, _) -> true;
+to_allowed(#jid{lserver = S}, _, _, Services) -> lists:member(S, Services).
+
+%% An error to the guest, but never for an error or a result (no loops).
+refuse_stanza(Pkt, Lang) ->
+    case xmpp:get_type(Pkt) of
+	error -> ok;
+	result -> ok;
+	_ -> ejabberd_router:route_error(Pkt, xmpp:err_not_allowed(?FENCE_TEXT, Lang))
+    end.
+
+%%% ---- proof of work
+
+%% The difficulty in hex digits, 0 for none: the option, or with `auto'
+%% captcha_pow's and one more (none without it).
+-spec pow_difficulty(binary()) -> non_neg_integer().
+pow_difficulty(Host) ->
+    case opt(Host, anonymous_pow) of
+	auto -> auto_pow(ejabberd_option:captcha_pow());
+	N -> N
+    end.
+
+auto_pow(N) when is_integer(N) -> N + 1;
+auto_pow(_) -> 0.
+
+pow_required(Host) ->
+    pow_difficulty(Host) > 0 andalso ejabberd_auth_anonymous:is_sasl_anonymous_enabled(Host).
+
+%% A stream (and each restart before it is authenticated, after STARTTLS)
+%% gets a challenge of its own, kept in this c2s process.
+c2s_stream_started(#{lserver := Host, stream_authenticated := false} = State, _StreamStart) ->
+    erase({?MODULE, pow_ok}),
+    case pow_required(Host) of
+	true ->
+	    Prefix = str:to_hexlist(crypto:strong_rand_bytes(12)),
+	    Label = pow_label(pow_difficulty(Host)),
+	    put({?MODULE, pow}, {Prefix, Label, erlang:monotonic_time(millisecond) + ?POW_LIFETIME_MS});
+	false ->
+	    erase({?MODULE, pow})
+    end,
+    State;
+c2s_stream_started(State, _StreamStart) ->
+    State.
+
+c2s_pre_auth_features(Acc, _Host) ->
+    case get({?MODULE, pow}) of
+	{Prefix, Label, _} ->
+	    [#xmlel{name = <<"pow">>,
+		    attrs = [{<<"xmlns">>, ?NS_POW}, {<<"algo">>, <<"sha-256">>}, {<<"prefix">>, Prefix}],
+		    children = [{xmlcdata, Label}]} | Acc];
+	undefined ->
+	    Acc
+    end.
+
+%% The ANONYMOUS authentication, before the mechanism runs: its trace
+%% must solve this stream's challenge, which it uses up either way.
+c2s_handle_recv(#{lserver := Host} = State, _El, #sasl_auth{mechanism = <<"ANONYMOUS">>, text = Trace}) ->
+    check_pow(State, Host, Trace, sasl);
+c2s_handle_recv(#{lserver := Host} = State, _El,
+		#sasl2_authenticate{mechanism = <<"ANONYMOUS">>, initial_response = Trace}) ->
+    check_pow(State, Host, Trace, sasl2);
+c2s_handle_recv(State, _El, _Pkt) ->
+    State.
+
+check_pow(State, Host, Trace, Kind) ->
+    case pow_required(Host) of
+	false ->
+	    State;
+	true ->
+	    Challenge = erase({?MODULE, pow}),
+	    case solved(Challenge, Trace) of
+		true ->
+		    put({?MODULE, pow_ok}, true),
+		    State;
+		false ->
+		    ?INFO_MSG("Refused an anonymous login from ~ts: no proof of work",
+			      [ip_text(State)]),
+		    refuse_login(State, Kind, 'not-authorized', <<"proof of work required">>)
+	    end
+    end.
+
+-spec solved(undefined | {binary(), binary(), integer()}, undefined | binary()) -> boolean().
+solved({Prefix, Label, Expires}, Trace) when is_binary(Trace) ->
+    case binary:split(Trace, <<":">>, [global]) of
+	[<<"pow">>, Prefix, Label, Counter] when Counter /= <<>> ->
+	    erlang:monotonic_time(millisecond) < Expires
+		andalso verify_pow(<<Prefix/binary, Counter/binary>>, Prefix, Label);
+	_ ->
+	    false
+    end;
+solved(_, _) ->
+    false.
+
+%% The registration's hashcash, as ejabberd_captcha has it (captcha_pow,
+%% processone/ejabberd#4594; there only exported for its tests): a label
+%% of N hex digits, the first 8 or more, and a solution that starts with
+%% the prefix, is at most 256 bytes and whose SHA-256 in lowercase hex
+%% ends with the label.
+-spec pow_label(pos_integer()) -> binary().
+pow_label(N) ->
+    <<B0, Rest/binary>> = crypto:strong_rand_bytes((N + 1) div 2),
+    Hex = str:to_hexlist(<<(B0 bor 16#80), Rest/binary>>),
+    binary:part(Hex, 0, N).
+
+-spec verify_pow(binary(), binary(), binary()) -> boolean().
+verify_pow(Solution, Prefix, Label) ->
+    PS = byte_size(Prefix),
+    Digest = str:to_hexlist(crypto:hash(sha256, Solution)),
+    LS = byte_size(Label),
+    byte_size(Solution) =< 256 andalso byte_size(Solution) >= PS
+	andalso binary:part(Solution, 0, PS) == Prefix
+	andalso binary:part(Digest, byte_size(Digest) - LS, LS) == Label.
+
+%%% ---- the login: proof seen, the address's rate, the cap
+
+c2s_auth_result(#{lserver := Host} = State, true, _User) ->
+    case is_anonymous(State) of
+	false ->
+	    State;
+	true ->
+	    Kind = case maps:is_key(sasl2_inline_els, State) of true -> sasl2; false -> sasl end,
+	    case admit(State, Host) of
+		ok ->
+		    erase({?MODULE, pow_ok}),
+		    State;
+		{refuse, Reason, Text} ->
+		    ?INFO_MSG("Refused an anonymous login from ~ts: ~ts", [ip_text(State), Text]),
+		    {stop, refuse_login(State, Kind, Reason, Text)}
+	    end
+    end;
+c2s_auth_result(State, _Result, _User) ->
+    State.
+
+admit(State, Host) ->
+    PowOk = get({?MODULE, pow_ok}) == true orelse not pow_required(Host),
+    MaxSessions = opt(Host, max_sessions),
+    if not PowOk ->
+	    {refuse, 'not-authorized', <<"proof of work required">>};
+       MaxSessions > 0 ->
+	    case ets:info(sessions_tab(Host), size) >= MaxSessions of
+		true -> {refuse, 'temporary-auth-failure', <<"too many guests, try again later">>};
+		false -> rate(State, Host)
+	    end;
+       true ->
+	    rate(State, Host)
+    end.
+
+rate(#{ip := {IP, _}}, Host) ->
+    case opt(Host, max_logins_per_ip) of
+	0 ->
+	    ok;
+	Max ->
+	    Key = {ip_key(IP), bucket(Host)},
+	    case ets:update_counter(logins_tab(Host), Key, 1, {Key, 0}) > Max of
+		true -> {refuse, 'temporary-auth-failure', <<"too many guests from this address, try again later">>};
+		false -> ok
+	    end
+    end;
+rate(_State, _Host) ->
+    ok.
+
+%% An IPv6 address counts by its /64, as one host has all of it.
+ip_key({A, B, C, D, _, _, _, _}) -> {A, B, C, D, 0, 0, 0, 0};
+ip_key(IP) -> IP.
+
+bucket(Host) ->
+    erlang:system_time(second) div opt(Host, login_window).
+
+ip_text(#{ip := {IP, _}}) -> misc:ip_to_list(IP);
+ip_text(_) -> <<"?">>.
+
+%% The SASL failure, then the stream ends: no session was made.
+refuse_login(State, Kind, Reason, Text) ->
+    Failure = case Kind of
+		  sasl -> #sasl_failure{reason = Reason, text = [#text{data = Text}]};
+		  sasl2 -> #sasl2_failure{reason = Reason, text = Text}
+	      end,
+    Mod = maps:get(mod, State, ejabberd_c2s),
+    State1 = Mod:send(State, Failure),
+    case State1 of
+	#{owner := Owner} when Owner == self() -> xmpp_stream_in:close(State1);
+	_ -> State1
+    end.
+
+%%% ---- the anonymous sessions of this node, for the cap
+
+register_connection(SID, #jid{lserver = Host}, Info) ->
+    is_anonymous(Info) andalso ets:insert(sessions_tab(Host), {SID}),
+    ok.
+
+remove_connection(SID, #jid{lserver = Host}, _Info) ->
+    ets:delete(sessions_tab(Host), SID),
+    ok.
+
+%%% ---- the sweep
+
+%% Removes the guests a stop or crash left behind; returns how many.
+-spec sweep(binary()) -> non_neg_integer().
+sweep(Host) ->
+    Users = lists:usort([U || U <- candidates(Host),
+			      re:run(U, "^[0-9]+$", [{capture, none}]) == match,
+			      not ejabberd_auth:user_exists(U, Host)]),
+    lists:foreach(fun(U) -> ejabberd_auth:remove_user(U, Host) end, Users),
+    Users /= [] andalso
+	?INFO_MSG("Removed ~B guests of ~ts that a stop or crash left behind", [length(Users), Host]),
+    length(Users).
+
+candidates(Host) ->
+    last_users(Host) ++
+	lists:append([mnesia_users(T, Host) || T <- [roster, private_storage, vcard]]).
+
+last_users(Host) ->
+    case gen_mod:is_loaded(Host, mod_last) andalso gen_mod:db_mod(Host, mod_last) of
+	mod_last_sql -> sql_users(Host);
+	mod_last_mnesia -> mnesia_users(last_activity, Host);
+	_ -> []
+    end.
+
+mnesia_users(Table, Host) ->
+    case lists:member(Table, mnesia:system_info(tables)) of
+	true -> [U || Key <- mnesia:dirty_all_keys(Table), {U, S} <- [user_of(Key)], S == Host];
+	false -> []
+    end.
+
+user_of({U, S}) -> {U, S};
+user_of({U, S, _}) -> {U, S};
+user_of(_) -> {<<>>, <<>>}.
+
+sql_users(Host) ->
+    Where = [[<<" where server_host='">>, ejabberd_sql:escape(Host), <<"'">>] || ejabberd_sql:use_multihost_schema()],
+    case ejabberd_sql:sql_query(Host, [<<"select username from last">> | Where]) of
+	{selected, _, Rows} -> [U || [U] <- Rows];
+	_ -> []
+    end.
+
+%%% ---- the process: the tables' owner, the window's cleaner, the sweep
+
+proc(Host) -> gen_mod:get_module_proc(Host, ?MODULE).
+logins_tab(Host) -> gen_mod:get_module_proc(Host, mod_guests_logins).
+sessions_tab(Host) -> gen_mod:get_module_proc(Host, mod_guests_sessions).
+
+opt(Host, Name) -> gen_mod:get_module_opt(Host, ?MODULE, Name).
+
+init([Host, _Opts]) ->
+    ets:new(logins_tab(Host), [named_table, public, {write_concurrency, true}]),
+    ets:new(sessions_tab(Host), [named_table, public]),
+    erlang:send_after(opt(Host, login_window) * 1000, self(), prune),
+    self() ! startup,
+    {ok, Host}.
+
+ejabberd_started() ->
+    [gen_server:cast(proc(Host), sweep) || Host <- ejabberd_option:hosts(), gen_mod:is_loaded(Host, ?MODULE)],
+    ok.
+
+%% At boot the sweep waits for ejabberd_started (the modules whose rows
+%% it removes are all started then); on a running server it runs at once.
+handle_info(startup, Host) ->
+    is_running() andalso do_sweep(Host),
+    {noreply, Host};
+handle_info(prune, Host) ->
+    Current = bucket(Host),
+    ets:select_delete(logins_tab(Host), [{{{'_', '$1'}, '_'}, [{'<', '$1', Current}], [true]}]),
+    erlang:send_after(opt(Host, login_window) * 1000, self(), prune),
+    {noreply, Host};
+handle_info(_Info, Host) ->
+    {noreply, Host}.
+
+handle_cast(sweep, Host) ->
+    do_sweep(Host),
+    {noreply, Host};
+handle_cast(_Msg, Host) ->
+    {noreply, Host}.
+
+handle_call(_Request, _From, Host) ->
+    {reply, {error, badarg}, Host}.
+
+do_sweep(Host) ->
+    opt(Host, sweep) andalso sweep(Host).
+
+%% ejabberd has started (asked while it starts, the answer may wait for it).
+is_running() ->
+    lists:keymember(ejabberd, 1, try application:which_applications(1000) catch _:_ -> [] end).
+
+terminate(_Reason, _Host) ->
+    ok.
+
+code_change(_OldVsn, Host, _Extra) ->
+    {ok, Host}.
