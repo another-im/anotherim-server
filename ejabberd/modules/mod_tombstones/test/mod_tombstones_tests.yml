@@ -1,0 +1,36 @@
+# The ejabberd mod_tombstones_tests starts: example.com with the release's
+# mod_register (no proof of work; registration_timeout off) and
+# mod_tombstones on its default Mnesia backend, tombstones kept forever;
+# expire.example with an hour's expire; nosql.example, whose sql_type is
+# ejabberd's default odbc, without the module.
+hosts:
+  - example.com
+  - expire.example
+  - nosql.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+registration_timeout: infinity
+acl:
+  anonymous:
+    user_regexp: "^[0-9]{16,}$"
+access_rules:
+  accounts:
+    - deny: anonymous
+    - allow: all
+listen: []
+modules:
+  mod_register: {}
+  mod_tombstones:
+    access: accounts
+host_config:
+  expire.example:
+    modules:
+      mod_tombstones:
+        expire: 1 hour
+  nosql.example:
+    sql_type: odbc
+    modules: {}

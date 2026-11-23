@@ -1,0 +1,36 @@
+# The ejabberd mod_tombstones_sql_tests starts: mod_tombstones_tests.yml's,
+# mod_tombstones with db_type sql (the tombstones table in the SQLite file
+# in the test's own directory, @DIR@).
+hosts:
+  - example.com
+  - expire.example
+  - nosql.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+registration_timeout: infinity
+acl:
+  anonymous:
+    user_regexp: "^[0-9]{16,}$"
+access_rules:
+  accounts:
+    - deny: anonymous
+    - allow: all
+listen: []
+modules:
+  mod_register: {}
+  mod_tombstones:
+    db_type: sql
+    access: accounts
+host_config:
+  expire.example:
+    modules:
+      mod_tombstones:
+        db_type: sql
+        expire: 1 hour
+  nosql.example:
+    sql_type: odbc
+    modules: {}

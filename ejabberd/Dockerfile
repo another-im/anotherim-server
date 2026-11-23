@@ -27,6 +27,9 @@
 #                         and the rooms; proof of work before it, a rate per
 #                         address and a cap; what a crash left swept at start
 #                         (ejabberd/modules/mod_guests)
+#   mod_tombstones        a deleted account's username never registered
+#                         again: a tombstone kept at its removal, in
+#                         Mnesia (or SQL) (ejabberd/modules/mod_tombstones)
 #   mod_asip              the XMPP-to-SIP phone gateway: numbers as
 #                         <number>@sip.<domain>, the PBX registered with
 #                         ejabberd as its SIP peer (ejabberd/modules/mod_asip;
@@ -123,6 +126,7 @@ COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
 COPY ejabberd/modules/mod_guests /build/mod_guests
+COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_asip /build/mod_asip
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 # ejabberd's own source of the release, for the files ejabberd/patches/
@@ -158,7 +162,7 @@ COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
@@ -181,6 +185,9 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule_sql.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_guests.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_tombstones.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_tombstones_mnesia.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_tombstones_sql.beam; \
     for m in mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle; do \
         test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/$m.beam; done; \
     # the fork's beams are the ones in ebin, the release's replaced

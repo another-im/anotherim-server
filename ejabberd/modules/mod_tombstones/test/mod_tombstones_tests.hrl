@@ -1,0 +1,179 @@
+%%% mod_tombstones' tests, shared by mod_tombstones_tests (the Mnesia
+%%% backend, the default) and mod_tombstones_sql_tests (db_type sql,
+%%% SQLite), each on an ejabberd started in this node with its own
+%%% configuration: example.com with tombstones kept forever and the
+%%% release's mod_register (no proof of work), expire.example with an
+%%% hour's expire, nosql.example (sql_type odbc) without the module.
+%%% example.com keeps tombstones for the accounts alone (access accounts: the
+%%% ACL anonymous, 16 digits or more, denied), expire.example for all.
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("xmpp/include/xmpp.hrl").
+
+-define(HOST, <<"example.com">>).
+-define(EXPIRE, <<"expire.example">>).
+-define(TEXT, <<"This username was used before and cannot be registered again">>).
+
+register(U) -> register(U, ?HOST).
+register(U, H) -> ejabberd_auth:try_register(U, H, <<"secret">>).
+
+%% A registration's answer as mod_register gives it to a client's stream
+%% (in-band, before authentication), and as that stream sends it.
+inband(U) ->
+    IQ = #iq{type = set, id = <<"r">>, lang = <<"en">>, from = jid:make(<<>>), to = jid:make(?HOST),
+	     sub_els = [#register{username = U, password = <<"secret">>}]},
+    Res = mod_register:process_iq(IQ),
+    {Sent, _} = mod_tombstones:c2s_filter_send({Res, #{}}),
+    Sent.
+
+err(#iq{type = error} = IQ) ->
+    #stanza_error{reason = R, text = Text} = xmpp:get_error(IQ),
+    {R, xmpp:get_text(Text)};
+err(#iq{type = result}) ->
+    result.
+
+names(Host) -> [U || {U, _} <- mod_tombstones:list_tombstones(Host)].
+
+%%--------------------------------------------------------------------
+%% The suite
+%%--------------------------------------------------------------------
+ejabberd_test_() ->
+    {setup, fun start_ejabberd/0, fun test_runner:stop_ejabberd/1,
+     fun(_) ->
+	     [{timeout, 30, {Name, fun() -> fresh(), F() end}}
+	      || {Name, F} <- [{"the module's options", fun options/0},
+			       {"a removed account's name is refused", fun removed/0},
+			       {"every removal keeps one", fun removals/0},
+			       {"not a guest's: access", fun guests/0},
+			       {"in band: a conflict that says why", fun inband/0},
+			       {"what the stream sends otherwise", fun filter/0},
+			       {"expire", fun expire/0},
+			       {"the commands", fun commands/0},
+			       {"no SQLite or PostgreSQL: no start", fun no_sql/0},
+			       {"the store failing", fun store_down/0}]]
+     end}.
+
+start_ejabberd() ->
+    test_runner:start_ejabberd(?MODULE).
+
+%% Each test with no accounts and no tombstones.
+fresh() ->
+    [ejabberd_auth:remove_user(U, H) || H <- [?HOST, ?EXPIRE], {U, _} <- ejabberd_auth:get_users(H)],
+    [mod_tombstones:remove_tombstone(U, H) || H <- [?HOST, ?EXPIRE], {U, _} <- mod_tombstones:list_tombstones(H)],
+    erase(mod_tombstones_refused),
+    ok.
+
+%%--------------------------------------------------------------------
+%% The tests
+%%--------------------------------------------------------------------
+options() ->
+    ?assertMatch(#{desc := _, opts := [_, _, _]}, mod_tombstones:mod_doc()),
+    ?assertEqual(accounts, gen_mod:get_module_opt(?HOST, mod_tombstones, access)),
+    ?assertEqual(all, gen_mod:get_module_opt(?EXPIRE, mod_tombstones, access)),
+    ?assertEqual(infinity, gen_mod:get_module_opt(?HOST, mod_tombstones, expire)),
+    ?assertEqual(3600000, gen_mod:get_module_opt(?EXPIRE, mod_tombstones, expire)),
+    ?assertEqual(?BACKEND, gen_mod:db_mod(?HOST, mod_tombstones)),
+    ?assertEqual([], mod_tombstones:depends(?HOST, #{})),
+    ?assertEqual(ok, mod_tombstones:reload(?HOST, #{}, #{})),
+    ?assertEqual(ok, mod_tombstones:stop(<<"nohost.example">>)),
+    backend_options().
+
+%% A guest's removal (an anonymous user, named by digits alone, 16 or
+%% more, removed at every logout) leaves no tombstone where `access`
+%% denies it, and the name registers again; a shorter number (a phone
+%% number's) is an account's and gets one; a host whose rule is `all`
+%% keeps every one.
+guests() ->
+    Guest = <<"12345678901234567890">>,
+    ok = register(Guest),
+    ok = ejabberd_auth:remove_user(Guest, ?HOST),
+    ?assertEqual([], names(?HOST)),
+    ?assertEqual(ok, register(Guest)),
+    ok = register(<<"372555123456">>),
+    ok = ejabberd_auth:remove_user(<<"372555123456">>, ?HOST),
+    ?assertEqual([<<"372555123456">>], names(?HOST)),
+    ok = register(Guest, ?EXPIRE),
+    ok = ejabberd_auth:remove_user(Guest, ?EXPIRE),
+    ?assertEqual([Guest], names(?EXPIRE)),
+    ?assertEqual({error, not_allowed}, register(Guest, ?EXPIRE)),
+    erase(mod_tombstones_refused).
+
+removed() ->
+    ok = register(<<"ann">>),
+    ok = register(<<"bob">>),
+    ok = ejabberd_auth:remove_user(<<"ann">>, ?HOST),
+    ?assertEqual([<<"ann">>], names(?HOST)),
+    ?assertEqual({error, not_allowed}, register(<<"ann">>)),
+    ?assertEqual({error, not_allowed}, register(<<"Ann">>)),	% the same name, nodeprep'd
+    ?assertEqual(true, erase(mod_tombstones_refused)),
+    ?assertEqual(false, ejabberd_auth:user_exists(<<"ann">>, ?HOST)),
+    ?assertEqual(ok, register(<<"carol">>)),
+    ?assertEqual(undefined, get(mod_tombstones_refused)),
+    ?assertEqual({error, exists}, register(<<"bob">>)),
+    ?assertEqual(false, mod_tombstones:check_register_user(false, <<"dave">>, ?HOST, <<>>)),
+    ?assertEqual([], names(?EXPIRE)),				% per host
+    ?assertEqual(ok, register(<<"ann">>, ?EXPIRE)).
+
+%% XEP-0077's <remove/> from another stream (with the password), and a
+%% removal of an account that was never there.
+removals() ->
+    ok = register(<<"ann">>),
+    ok = ejabberd_auth:remove_user(<<"ann">>, ?HOST, <<"secret">>),
+    ok = ejabberd_auth:remove_user(<<"nobody">>, ?HOST),
+    ?assertEqual([<<"ann">>, <<"nobody">>], names(?HOST)),
+    ?assertEqual({error, not_allowed}, register(<<"nobody">>)).
+
+inband() ->
+    ok = register(<<"ann">>),
+    ok = ejabberd_auth:remove_user(<<"ann">>, ?HOST),
+    ?assertEqual({'conflict', ?TEXT}, err(inband(<<"ann">>))),
+    ?assertEqual(undefined, get(mod_tombstones_refused)),
+    ?assertEqual(result, err(inband(<<"bob">>))),
+    ?assertEqual({'conflict', <<"User already exists">>}, err(inband(<<"bob">>))).
+
+filter() ->
+    IQ = #iq{type = set, id = <<"x">>, lang = <<"en">>},
+    NotAllowed = xmpp:make_error(IQ, xmpp:err_not_allowed()),
+    ?assertEqual({NotAllowed, s}, mod_tombstones:c2s_filter_send({NotAllowed, s})),	% no mark
+    [begin
+	 put(mod_tombstones_refused, true),
+	 ?assertEqual({Pkt, s}, mod_tombstones:c2s_filter_send({Pkt, s})),
+	 ?assertEqual(undefined, get(mod_tombstones_refused))
+     end || Pkt <- [#message{}, xmpp:make_iq_result(IQ)]],
+    %% the invitation's answer (mod_invites_register)
+    put(mod_tombstones_refused, true),
+    {Sent, s} = mod_tombstones:c2s_filter_send({xmpp:make_error(IQ, xmpp:err_internal_server_error()), s}),
+    ?assertEqual({'conflict', ?TEXT}, err(Sent)).
+
+expire() ->
+    Now = erlang:system_time(second),
+    ok = ?BACKEND:store(<<"old">>, ?EXPIRE, Now - 3601),
+    ok = ?BACKEND:store(<<"new">>, ?EXPIRE, Now - 3500),
+    ?assertEqual([<<"new">>], names(?EXPIRE)),		% the old one not listed, and dropped
+    ?assertEqual(none, ?BACKEND:lookup(<<"old">>, ?EXPIRE)),
+    ok = ?BACKEND:store(<<"old">>, ?EXPIRE, Now - 3601),
+    ?assertEqual(ok, register(<<"old">>, ?EXPIRE)),
+    ?assertEqual(none, ?BACKEND:lookup(<<"old">>, ?EXPIRE)),
+    ?assertEqual({error, not_allowed}, register(<<"new">>, ?EXPIRE)),
+    ok = ?BACKEND:store(<<"ancient">>, ?HOST, 0),		% forever on example.com
+    ?assertEqual({error, not_allowed}, register(<<"ancient">>)).
+
+commands() ->
+    ok = ?BACKEND:store(<<"ann">>, ?HOST, 1793620800),
+    ?assertEqual([{<<"ann">>, <<"2026-11-02T12:00:00Z">>}], mod_tombstones:list_tombstones(<<"Example.com">>)),
+    ?assertEqual({error, not_allowed}, register(<<"ann">>)),
+    ?assertEqual({ok, <<"Tombstone of ann@example.com removed">>}, mod_tombstones:remove_tombstone(<<"Ann">>, ?HOST)),
+    ?assertEqual([], mod_tombstones:list_tombstones(?HOST)),
+    ?assertEqual(ok, register(<<"ann">>)),
+    ?assertEqual({error, not_found, 1, <<"No tombstone for ann@example.com">>},
+		 mod_tombstones:remove_tombstone(<<"ann">>, ?HOST)),
+    ?assertEqual({error, invalid_user, 1, <<"Malformed username">>}, mod_tombstones:remove_tombstone(<<"a@b">>, ?HOST)),
+    ?assertEqual({error, invalid_host, 1, <<"mod_tombstones does not run on nosql.example">>},
+		 mod_tombstones:list_tombstones(<<"nosql.example">>)),
+    ?assertMatch({error, invalid_host, 1, _}, mod_tombstones:remove_tombstone(<<"ann">>, <<"bad host!">>)),
+    %% as ejabberdctl and the admin API run them
+    ok = ejabberd_auth:remove_user(<<"ann">>, ?HOST),
+    ?assertMatch([{<<"ann">>, _}], ejabberd_commands:execute_command2(list_tombstones, [?HOST], #{caller_module => ejabberd_ctl}, 1000000)),
+    ?assertMatch({ok, _}, ejabberd_commands:execute_command2(remove_tombstone, [<<"ann">>, ?HOST], #{caller_module => ejabberd_ctl}, 1000000)).
+
+no_sql() ->
+    ?assertEqual({error, sql_type}, mod_tombstones:start(<<"nosql.example">>, #{db_type => sql})).

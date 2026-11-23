@@ -187,6 +187,17 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       (a session of an account whose registration another session made);
       MODE `healthy` never goes quiet: it answers the server for SECONDS,
       printing `message <unix time>` for each message, then `done`.
+  xmpp-client.py register HOST PORT DOMAIN USER PASSWORD [TOKEN]
+      in-band registration (XEP-0077) before authentication, as the apps
+      register: ask for the form, solve the server's proof of work (the
+      XEP-0158 SHA-256 field, captcha_pow: a digest of the domain and a
+      nonce ending in the field's label) and submit it with USER and
+      PASSWORD; with TOKEN first redeem that invitation (XEP-0401/0445
+      <preauth/>). Prints `register USER: result` or `register USER:
+      error <condition> <text>`.
+  xmpp-client.py unregister HOST PORT JID PASSWORD
+      log in and remove the account (XEP-0077 <remove/>). Prints `remove:
+      result` or `remove: error <condition>`.
   xmpp-client.py cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
       XEP-0494 client access management (urn:xmpp:cam:0, mod_client_access)
       as JID's clients see it, each a SASL2 user agent naming its device:
@@ -1930,6 +1941,53 @@ def cam(host, port, jid, password, other, other_password):
     laptop.close()
     print("laptop token: %s" % token_login("laptop"), flush=True)
 
+NS_REGISTER = "jabber:iq:register"
+NS_XDATA = "jabber:x:data"
+NS_PARS = "urn:xmpp:pars:0"
+
+
+def register(host, port, domain, user, password, token=None):
+    s = Stream(host, port, domain)
+    s.expect("{http://etherx.jabber.org/streams}features")
+    if token:
+        r = ask(s, "<preauth xmlns='%s' token=%s/>" % (NS_PARS, quoteattr(token)), "pa", "set")
+        if r.get("type") != "result":
+            print("register %s: preauth %s" % (user, outcome(r)), flush=True)
+            return
+    form = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "r1").find(".//" + q(NS_XDATA, "x"))
+    fields = []
+    for f in form.findall(q(NS_XDATA, "field")):
+        var = f.get("var")
+        if var is None:
+            continue
+        if var == "username":
+            values = [user]
+        elif var == "password":
+            values = [password]
+        elif var == "SHA-256":
+            label, n = f.get("label"), 0
+            while not hashlib.sha256(("%s%d" % (domain, n)).encode()).hexdigest().endswith(label):
+                n += 1
+            values = ["%s%d" % (domain, n)]
+        else:
+            values = [v.text or "" for v in f.findall(q(NS_XDATA, "value"))]
+        fields.append("<field var=%s>%s</field>" % (quoteattr(var), "".join("<value>%s</value>" % escape(v) for v in values)))
+    r = ask(s, "<query xmlns='%s'><x xmlns='%s' type='submit'>%s</x></query>" % (NS_REGISTER, NS_XDATA, "".join(fields)),
+            "r2", "set")
+    line = outcome(r)
+    if r.get("type") == "error":
+        text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
+        line += " " + (text.text if text is not None else "")
+    print("register %s: %s" % (user, line), flush=True)
+    s.close()
+
+
+def unregister(host, port, jid, password):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    print("remove: %s" % outcome(ask(s, "<query xmlns='%s'><remove/></query>" % NS_REGISTER, "rm", "set",
+                                     jid.split("@", 1)[1])), flush=True)
+    s.close()
+
 
 # The foreign servers: SASL PLAIN over direct TLS and a resource bind.
 NS_STREAMS = "http://etherx.jabber.org/streams"
@@ -2102,6 +2160,10 @@ if __name__ == "__main__":
         push(args[0], int(args[1]), *args[2:])
     elif cmd == "schedule" and len(args) >= 5:
         schedule(args[0], int(args[1]), *args[2:])
+    elif cmd == "register" and len(args) in (5, 6):
+        register(args[0], int(args[1]), *args[2:])
+    elif cmd == "unregister" and len(args) == 4:
+        unregister(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:
         cam(args[0], int(args[1]), *args[2:])
     elif cmd == "bounces" and len(args) == 7:

@@ -2,7 +2,7 @@
 # The module packages on the server they are for: ProcessOne's ejabberd
 # 26.09-1 .deb installed with apt on Debian trixie (as production runs it,
 # but with no systemd in the container: ejabberdctl starts it), then the
-# six .debs `make module-deb` built in dist/, then the configuration their
+# seven .debs `make module-deb` built in dist/, then the configuration their
 # READMEs ask for added to the package's own default ejabberd.yml.
 #
 #   tests/module-deb.sh          `make test-module-deb` (after make module-deb)
@@ -16,7 +16,9 @@
 # released, she is told and gets the sent carbon, and bob, catching up from
 # his archive, has it from her bare JID; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
-# stream ended, while bob may not ask for hers; with passwords stored
+# stream ended, while bob may not ask for hers; mod_tombstones: carol,
+# unregistered, may not be registered again, list_tombstones lists her,
+# remove_tombstone frees the name; with passwords stored
 # SCRAM'ed, mod_asip's registrar takes the PBX's REGISTER over SIP/TCP with
 # the digest of peer_password (challenged for the domain's realm; a wrong
 # password 401) and no other account's (ann: 403), the release's mod_sip
@@ -51,7 +53,8 @@ NAME=anotherim-server-module-deb-test-$$
 fail=0
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
-      "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-asip_*.deb
+      "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
+      "$root"/dist/ejabberd-mod-asip_*.deb
       "$root"/dist/ejabberd-patch-captcha-pow_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
@@ -89,7 +92,7 @@ check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush component-iq schedule client-access guests asip; do
+for p in apush component-iq schedule client-access guests tombstones asip; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
@@ -128,6 +131,7 @@ check "a reinstall of ejabberd 26.09-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_component_iq.beam -a -f $ebin/mod_schedule.beam \
         -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam -a -f $ebin/mod_guests.beam \
+        -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam \
         -a -f $ebin/mod_asip.beam -a -f $ebin/mod_asip_call.beam -a -f $ebin/mod_asip_registrar.beam \
         -a -f $ebin/mod_asip_opt.beam -a -f $ebin/mod_asip_sdp.beam -a -f $ebin/mod_asip_jingle.beam"
 check "mod_sip's beams are still the ejabberd package's" \
@@ -160,7 +164,7 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
         '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
         '  mod_auth_fast: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
-        '  mod_guests:' '    services: [conference.@HOST@]' \
+        '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \
         '  mod_asip:' '    peer_password: \"pbx-secret\"' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     printf '%s\n' 'captcha_pow: 1' >> \$c
@@ -171,15 +175,15 @@ for _ in $(seq 60); do
     if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
-check "ejabberd starts with the six modules configured" [ $started = yes ]
+check "ejabberd starts with the seven modules configured" [ $started = yes ]
 [ $started = yes ] || { in_box "tail -30 /opt/ejabberd/logs/ejabberd.log" || true; exit 1; }
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_guests mod_asip; do
+for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_guests mod_tombstones mod_asip; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|guests|asip)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|guests|tombstones|asip)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
@@ -210,6 +214,19 @@ check "the phone revoked: no token, no resumption" \
 check "the desk revoked, its stream ended" has "desk: stream error policy-violation"
 check "bob may not list hers" has "other list: error forbidden"
 check "the laptop's token untouched" has "laptop token: accepted"
+
+ctl register carol $DOMAIN secret-carol >/dev/null
+ctl unregister carol $DOMAIN >/dev/null
+out=$(ctl register carol $DOMAIN secret-carol 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "carol, unregistered, may not be registered again" grep -q "Can't register user carol@$DOMAIN .*Not allowed" <<<"$out"
+out=$(ctl list_tombstones $DOMAIN 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "list_tombstones lists her" grep -qE "^carol"$'\t'"20[0-9-]{8}T" <<<"$out"
+out=$(ctl remove_tombstone carol $DOMAIN 2>&1 || true)
+check "remove_tombstone frees the name" grep -qxF "Tombstone of carol@$DOMAIN removed" <<<"$out"
+out=$(ctl register carol $DOMAIN secret-carol 2>&1 || true)
+check "and she registers again" grep -q "successfully registered" <<<"$out"
 
 sip() {
     "$ENGINE" run --rm --network "container:$NAME" -v "$here/sip-client.py:/s.py:ro,Z" \
