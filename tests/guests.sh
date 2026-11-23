@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Guests: anonymous logins on the domain itself (MUC2=1), end to end on the
+# Guests: anonymous logins on the domain itself (MUX=1), end to end on the
 # image with the environment `make env` writes, a real client and, when its
 # image is there, the group rooms' component beside the server.
 #
 #   tests/guests.sh [IMAGE]      `make test-guests`; IMAGE defaults to the Makefile's
 #
-# Checked: make env MUC2=1 gives ejabberd the auth methods mnesia and
+# Checked: make env MUX=1 gives ejabberd the auth methods mnesia and
 # anonymous, make env without it mnesia alone, and a server run so offers no
 # ANONYMOUS. With it: ANONYMOUS offered beside SCRAM with the proof of work
 # (https://ns.another.im/pow/0, 2 digits: POW_DIFFICULTY=1 and one); a
@@ -14,7 +14,7 @@
 # domain (digits, which the ACL anonymous matches); it leaves data behind
 # as a client would (a roster item, PEP, private storage, a vCard, an
 # archived note to itself), joins a room of conference.<domain> and, with
-# the component's image (MUC2_IMAGE), a channel of muc2.<domain> and its
+# the component's image (MUX_IMAGE), a channel of mux.<domain> and its
 # message comes back from each; the fence (mod_guests) refuses it
 # not-allowed a message and a subscription to ann, a message to
 # victim@example.org (and no s2s connection is started), one to the Matrix
@@ -38,7 +38,7 @@ root=$(cd "$here/.." && pwd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
 PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
-MUC2_IMAGE=${MUC2_IMAGE:-dev.another.im/another-im/muc2:latest}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:latest}
 DOMAIN=guests.test
 IP=192.0.2.9
 NAME=anotherim-server-guests-test-$$
@@ -47,8 +47,8 @@ work=$(mktemp -d)
 fail=0
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-muc2, $work"; else
-        "$ENGINE" rm -f "$NAME-muc2" >/dev/null 2>&1 || true
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-mux, $work"; else
+        "$ENGINE" rm -f "$NAME-mux" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
         rm -rf "$work" "$state"
     fi
@@ -66,10 +66,10 @@ has() {     # has LINE: the client's output holds it
 }
 menv() {    # menv SETTING...: make env for the test domain
     make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-        REGISTRATION_TIMEOUT=infinity MUC2_IMAGE="$MUC2_IMAGE" "$@" >/dev/null 2>&1
+        REGISTRATION_TIMEOUT=infinity MUX_IMAGE="$MUX_IMAGE" "$@" >/dev/null 2>&1
 }
 start() {   # start: the server with the environment make env wrote
-    "$ENGINE" rm -f "$NAME-muc2" "$NAME" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$NAME-mux" "$NAME" >/dev/null 2>&1 || true
     "$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
         -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$IMAGE" >/dev/null
     for _ in $(seq 60); do
@@ -114,34 +114,34 @@ print(sqlite3.connect("/db/ejabberd.sqlite").execute(
 
 rm -rf "$state"
 menv
-check "make env without MUC2: the accounts' auth method alone" \
+check "make env without MUX: the accounts' auth method alone" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=mnesia" "$state/settings.env"
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 start
 out=$(client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 0 plain 2>&1 || true)
 check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SHA-256 " <<<"$out"
 
-menv MUC2=1
-check "make env MUC2=1: the accounts and anonymous logins" \
+menv MUX=1
+check "make env MUX=1: the accounts and anonymous logins" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=[mnesia, anonymous]" "$state/settings.env"
 start
 "$ENGINE" exec "$NAME" ejabberdctl register ann "$DOMAIN" secret-ann >/dev/null
 "$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
 client mucroom localhost 5223 "ann@$DOMAIN" secret-ann "lobby@conference.$DOMAIN" ann >/dev/null
 channel=-
-if "$ENGINE" image inspect "$MUC2_IMAGE" >/dev/null 2>&1; then
+if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     # -turn off: ejabberd's TURN has 3478 in this network namespace
-    "$ENGINE" run -d --name "$NAME-muc2" --network "container:$NAME" --env-file "$state/muc2/env" \
-        "$MUC2_IMAGE" -data /var/lib/muc2 -turn off >/dev/null
+    "$ENGINE" run -d --name "$NAME-mux" --network "container:$NAME" --env-file "$state/mux/env" \
+        "$MUX_IMAGE" -data /var/lib/mux -turn off >/dev/null
     for _ in $(seq 30); do
-        "$ENGINE" logs "$NAME-muc2" 2>&1 | grep -q "connected as muc2.$DOMAIN" && break
+        "$ENGINE" logs "$NAME-mux" 2>&1 | grep -q "connected as mux.$DOMAIN" && break
         sleep 1
     done
-    out=$(client muc2room localhost 5223 "ann@$DOMAIN" secret-ann "muc2.$DOMAIN" hall 2>&1 || true)
-    check "ann creates the group room hall on muc2.$DOMAIN" has "created hall@muc2.$DOMAIN"
-    channel=hall@muc2.$DOMAIN
+    out=$(client muxroom localhost 5223 "ann@$DOMAIN" secret-ann "mux.$DOMAIN" hall 2>&1 || true)
+    check "ann creates the group room hall on mux.$DOMAIN" has "created hall@mux.$DOMAIN"
+    channel=hall@mux.$DOMAIN
 else
-    echo "skip  the group rooms' channel: no image $MUC2_IMAGE"
+    echo "skip  the group rooms' channel: no image $MUX_IMAGE"
 fi
 
 out=$(client anon localhost 5223 $DOMAIN nopow 2>&1 || true)

@@ -1621,7 +1621,7 @@ event(Pkt, _Account) ->
 %% opened only when it comes from a room's JID (room@service, the service
 %% neither one of this server's hosts nor a pubsub service of theirs, whose
 %% items anyone may write) and holds a groupchat message of that room's;
-%% the message's `to` is replaced by the wrapper's (MUC2 addresses a
+%% the message's `to` is replaced by the wrapper's (MUX addresses a
 %% XEP-0452 copy's message to the room). The room's message keeps what the
 %% wrapper said in its meta: apush_mention (XEP-0452's; filter/3 takes it
 %% for a room the user knows) and apush_own (the push hint of kind own on
@@ -1721,7 +1721,7 @@ room_message(#message{from = Room, to = To}, Els) ->
     end.
 
 %% A room's copy of the sender's own message, for its other resources:
-%% the push hint of kind own on the wrapper (the MUC2 design's MUC/Sub
+%% the push hint of kind own on the wrapper (the MUX design's MUC/Sub
 %% delivery).
 is_own_copy(#message{sub_els = Els}) ->
     lists:any(fun(El) -> is_el(El, <<"no-push">>, ?NS_PUSH_HINT)

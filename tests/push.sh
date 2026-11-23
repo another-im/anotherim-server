@@ -235,7 +235,7 @@ echo "      the mention's summary: $mentioned"
 check "it is the room's, flagged mention" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
 
-# Forgeries (review RV-SRV-MUC2 H2, M1): bob sends ann a carbon of a room's
+# Forgeries (review RV-SRV-MUX H2, M1): bob sends ann a carbon of a room's
 # message mentioning her, and a XEP-0452 forward of his own "room" message;
 # each outer stanza has a body of its own. A carbon not from ann's own bare
 # JID is not opened and a forward not from a room's JID is not read, so each

@@ -12,16 +12,16 @@
 ###   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
 ###   UPLOAD_URL            the upload bucket, path style
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
-###   AUTH_METHOD           mnesia, or [mnesia, anonymous] with MUC2=1 (the
+###   AUTH_METHOD           mnesia, or [mnesia, anonymous] with MUX=1 (the
 ###                         group rooms' guests log in anonymously)
 ###   GUEST_SERVICES        where a guest may write besides itself and the
-###                         domain: [conference.<domain>], and muc2.<domain>
-###                         with MUC2=1 (mod_guests)
+###                         domain: [conference.<domain>], and mux.<domain>
+###                         with MUX=1 (mod_guests)
 ###   ANONYMOUS_POW         the guests' proof of work in hex digits, auto
 ###                         (POW_DIFFICULTY and one more) unless given, 0 none
 ###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
-###   MUC2_COMPONENT        the group rooms' listener's hosts map,
-###                         {muc2.<domain>: {password: <its own secret>}},
+###   MUX_COMPONENT        the group rooms' listener's hosts map,
+###                         {mux.<domain>: {password: <its own secret>}},
 ###                         generated once, kept in secrets.env
 ###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
 ###                         base64 seed), generated once, kept in secrets.env
@@ -69,8 +69,8 @@
 ###   name, phone number or personal code, opt-in. It needs no module and no
 ###   privilege here; mod_disco lists it among the domain's items while it
 ###   is connected, as it lists every component.
-### * The group rooms (MUC2=1 at make env) run beside as the component
-###   muc2.<domain> (the MUC2 component): rooms of channels, plain MUC to
+### * The group rooms (MUX=1 at make env) run beside as the component
+###   mux.<domain> (the MUX component): rooms of channels, plain MUC to
 ###   every client, open to other servers over federation like
 ###   conference.<domain>. No module and no privilege here either. With
 ###   them the domain takes anonymous logins for their guests (a random
@@ -107,9 +107,9 @@ certfiles:
 ## every start). PostgreSQL replaces the SQLite past a few thousand users:
 ## sql_type pgsql and the four connection options, nothing else changes.
 default_db: mnesia
-## AUTH_METHOD is mnesia, the accounts; with MUC2=1 [mnesia, anonymous]:
+## AUTH_METHOD is mnesia, the accounts; with MUX=1 [mnesia, anonymous]:
 ## the domain also takes anonymous logins (SASL ANONYMOUS, RFC 4505), the
-## group rooms' guests from a link (MUC2's docs/guests.md), on the domain
+## group rooms' guests from a link (MUX's docs/guests.md), on the domain
 ## itself and no other host. A client that offers ANONYMOUS gets a random
 ## user on the domain for one session; the accounts log in as before. The
 ## guest is mod_guests below (where it may write, its proof of work, the
@@ -212,19 +212,19 @@ listen:
     global_routes: false
     password: COMPONENT_SECRET
   -
-    ## The group rooms (MUC2) as muc2.<domain>, on a listener of their own:
-    ## the hosts map MUC2_COMPONENT names muc2.<domain> alone with a secret
+    ## The group rooms (MUX) as mux.<domain>, on a listener of their own:
+    ## the hosts map MUX_COMPONENT names mux.<domain> alone with a secret
     ## no other component has, so the one component that parses what every
-    ## other server's users send (muc2.<domain> is reached over federation)
+    ## other server's users send (mux.<domain> is reached over federation)
     ## cannot connect under another name, nor with the gateways' secret
     ## (whose names hold XEP-0356 privileges). On the loopback too; unused
-    ## without MUC2=1.
+    ## without MUX=1.
     port: 5348
     ip: "127.0.0.1"
     module: ejabberd_service
     access: all
     global_routes: false
-    hosts: MUC2_COMPONENT
+    hosts: MUX_COMPONENT
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is
@@ -333,7 +333,7 @@ acl:
   ## upload.<domain> for a slot for each file it brings from Matrix
   matrix_gateway:
     server: "matrix.@DOMAIN@"
-  ## the anonymous users (auth_method above, with MUC2=1). ejabberd has no
+  ## the anonymous users (auth_method above, with MUX=1). ejabberd has no
   ## ACL for how a session logged in, but it names an anonymous user by
   ## digits alone, a random 64-bit number and a counter (xmpp_sasl_anonymous;
   ## 16 digits or more but about once in ten million logins), and
@@ -495,7 +495,7 @@ modules:
   mod_component_iq: {}
   mod_configure: {}
   mod_disco: {}
-  ## The guests, anonymous sessions (with MUC2=1; ejabberd/modules/mod_guests),
+  ## The guests, anonymous sessions (with MUX=1; ejabberd/modules/mod_guests),
   ## by how the session logged in, not by name: a guest writes only to its
   ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
   ## not-allowed anything else (another user, a gateway, the directory,

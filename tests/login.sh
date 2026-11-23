@@ -12,7 +12,7 @@
 # admin's commands, the domain's entity time (XEP-0202); and that the component telegram.<domain>, the Telegram
 # gateway, and delta.<domain>, the Delta Chat gateway, are granted their
 # XEP-0356 privileges and no other component is; and that the group rooms'
-# listener (5348) takes muc2.<domain> with its own secret, and neither the
+# listener (5348) takes mux.<domain> with its own secret, and neither the
 # other components' secret there nor its secret for another name or on 5347.
 # And the bytestreams proxy: proxy.<domain> in the domain's items as
 # proxy/bytestreams, its streamhost the deployment's IP (a TEST-NET address
@@ -129,14 +129,14 @@ check "delta.$DOMAIN gets the Delta Chat gateway's (no blocklist)" \
 out=$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "another component gets none" has "privilege: none"
-# the group rooms' own listener: muc2.<domain> with its own secret only
-muc2_secret=$(sed -n 's/^EJABBERD_MACRO_MUC2_COMPONENT={[^:]*: {password: \(.*\)}}$/\1/p' "$state/secrets.env")
+# the group rooms' own listener: mux.<domain> with its own secret only
+mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={[^:]*: {password: \(.*\)}}$/\1/p' "$state/secrets.env")
 handshake() { grep -qxF "handshake: ok" <<<"$(client component 127.0.0.1 "$1" "$2" "$3" 2>&1 || true)"; }
 refused() { ! handshake "$@"; }
-check "muc2.$DOMAIN connects on 5348 with its own secret" handshake 5348 "muc2.$DOMAIN" "$muc2_secret"
-check "and not with the others' secret" refused 5348 "muc2.$DOMAIN" "$secret"
-check "its secret opens no other name there (telegram.$DOMAIN)" refused 5348 "telegram.$DOMAIN" "$muc2_secret"
-check "nor the others' listener (5347)" refused 5347 "telegram.$DOMAIN" "$muc2_secret"
+check "mux.$DOMAIN connects on 5348 with its own secret" handshake 5348 "mux.$DOMAIN" "$mux_secret"
+check "and not with the others' secret" refused 5348 "mux.$DOMAIN" "$secret"
+check "its secret opens no other name there (telegram.$DOMAIN)" refused 5348 "telegram.$DOMAIN" "$mux_secret"
+check "nor the others' listener (5347)" refused 5347 "telegram.$DOMAIN" "$mux_secret"
 
 "$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
 out=$(client proxy65 localhost 5223 "proxy.$DOMAIN" "ann@$DOMAIN" new-secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)

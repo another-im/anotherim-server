@@ -354,7 +354,7 @@ In /opt/ejabberd/conf/ejabberd.yml, under the guests'"'"' host'"'"'s host_config
 
   modules:
     mod_guests:
-      services: [conference.example.org, muc2.example.org]
+      services: [conference.example.org, mux.example.org]
       max_logins_per_ip: 20
       login_window: 60
       max_sessions: 1000
@@ -568,7 +568,7 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    an anonymous session is refused (the release'"'"'s made the guest an
    account with no registration); and mod_last stores no last activity for
    a user that no longer exists. Needed by a server with
-   auth_method: [..., anonymous] (anotherim-server: MUC2=1, its guests).
+   auth_method: [..., anonymous] (anotherim-server: MUX=1, its guests).
 
 The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
 

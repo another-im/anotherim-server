@@ -1,5 +1,5 @@
 # The ejabberd sasl_anonymous_tests starts: the accounts' mnesia and SASL
-# ANONYMOUS on the one host, as ejabberd.yml has it with MUC2=1, and the
+# ANONYMOUS on the one host, as ejabberd.yml has it with MUX=1, and the
 # modules whose data the tests look for.
 hosts:
   - example.com

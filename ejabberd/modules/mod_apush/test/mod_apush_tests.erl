@@ -127,15 +127,15 @@ mucsub(#message{} = Inner) ->
 	     sub_els = [#ps_event{items = #ps_items{node = <<"urn:xmpp:mucsub:nodes:messages">>,
 						    items = [#ps_item{id = <<"1">>, sub_els = [Inner]}]}}]}.
 
-%% What another server's room, or a component's (MUC2), sends a member with
+%% What another server's room, or a component's (MUX), sends a member with
 %% no session there, as it arrives: XML, decoded as ejabberd decodes a
 %% stanza it receives (the item's payload stays XML). Inner is the room's
 %% message, Extra more children of the wrapper (a push hint).
--define(MUC2_ROOM, <<"proj@muc2.elsewhere.example">>).
+-define(MUX_ROOM, <<"proj@mux.elsewhere.example">>).
 xml_mucsub(#message{} = Inner, Extra) ->
     xml_mucsub(<<"urn:xmpp:mucsub:nodes:messages">>, Inner, Extra).
 xml_mucsub(Node, #message{} = Inner, Extra) ->
-    arrived(?MUC2_ROOM, [ps_event(Node, [xmpp:encode(Inner, ?NS_CLIENT)]) | Extra]).
+    arrived(?MUX_ROOM, [ps_event(Node, [xmpp:encode(Inner, ?NS_CLIENT)]) | Extra]).
 
 ps_event(Node, Payload) ->
     el(<<"event">>, <<"http://jabber.org/protocol/pubsub#event">>, [],
@@ -144,7 +144,7 @@ ps_event(Node, Payload) ->
 
 %% XEP-0452's notification of Inner, a message that mentions the member.
 mmn(#message{} = Inner, Extra) ->
-    mmn(?MUC2_ROOM, Inner, Extra).
+    mmn(?MUX_ROOM, Inner, Extra).
 mmn(Room, #message{} = Inner, Extra) ->
     arrived(Room, [el(<<"mentions">>, <<"urn:xmpp:mmn:0">>, [],
 		       [el(<<"forwarded">>, <<"urn:xmpp:forward:0">>, [],
@@ -223,50 +223,50 @@ forged_carbons() ->
     NoFrom = (carbon(<<"received">>, msg(?BOB, ?LAPTOP, chat, <<"hi">>, [])))#message{from = undefined},
     ?assertEqual(NoFrom, mod_apush:own_carbon(NoFrom, Me)),
     %% with no ejabberd to ask which services are this server's, no room
-    ?assertNot(mod_apush:is_room_sender(j(<<"proj@muc2.elsewhere.example">>))),
+    ?assertNot(mod_apush:is_room_sender(j(<<"proj@mux.elsewhere.example">>))),
     %% from another account's bare JID on this server neither
     ?assertMatch({skip, _}, mod_apush:event((carbon(<<"received">>, msg(?BOB, ?LAPTOP, chat, <<"hi">>, [])))#message{from = j(<<"bob@example.com">>)}, Me)).
 
-%% A MUC/Sub wrapper that came as XML (another server's room, MUC2's): its
+%% A MUC/Sub wrapper that came as XML (another server's room, MUX's): its
 %% room's message is the one pushed, to the wrapper's recipient; one whose
 %% message is not the room's is none, nor the sender's own copy (the push
 %% hint of kind own on the wrapper, under either name).
 room_wrappers_as_xml() ->
     Me = ?ANN,
-    Inner = in_room_msg(?MUC2_ROOM, <<"carol">>, <<"hi">>, []),
+    Inner = in_room_msg(?MUX_ROOM, <<"carol">>, <<"hi">>, []),
     Enc = xmpp:encode(Inner, ?NS_CLIENT),
     {message, Got} = mod_apush:event(xml_mucsub(Inner, []), Me),
     ?assertMatch(#message{type = groupchat, body = [#text{data = <<"hi">>}]}, Got),
     ?assertEqual(j(?PHONE), Got#message.to),
-    ?assertEqual(<<"proj@muc2.elsewhere.example/carol">>, jid:encode(Got#message.from)),
+    ?assertEqual(<<"proj@mux.elsewhere.example/carol">>, jid:encode(Got#message.from)),
     %% the wrapper as mod_muc builds it, as before
     ?assertMatch({message, #message{type = groupchat}}, mod_apush:event(mucsub(groupchat(<<"carol">>, <<"hi">>, [])), Me)),
     %% a subject too; a wrapper with no message, or one another sent, is nothing
     ?assertMatch({message, #message{type = groupchat}},
 		 mod_apush:event(xml_mucsub(<<"urn:xmpp:mucsub:nodes:subject">>, Inner, []), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(in_room_msg(<<"other@muc2.elsewhere.example">>, <<"eve">>, <<"hi">>, []), []), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(in_room_msg(<<"other@mux.elsewhere.example">>, <<"eve">>, <<"hi">>, []), []), Me)),
     ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(msg(?BOB, ?PHONE, chat, <<"hi">>, []), []), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUC2_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>, none)]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUC2_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>, [{xmlcdata, <<"x">>}])]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUX_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>, none)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUX_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>, [{xmlcdata, <<"x">>}])]), Me)),
     %% a message with no sender, or one that is no message (a bad JID)
     Bare = fun(Attrs) -> #xmlel{name = <<"message">>, attrs = [{<<"xmlns">>, ?NS_CLIENT} | Attrs],
 				children = [el(<<"body">>, ?NS_CLIENT, [], [{xmlcdata, <<"hi">>}])]} end,
-    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUC2_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>,
+    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUX_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>,
 									    [Bare([{<<"type">>, <<"groupchat">>}])])]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUC2_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>,
+    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUX_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>,
 									    [Bare([{<<"from">>, <<"@@">>}])])]), Me)),
     %% another node's events (affiliations) push nothing
-    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUC2_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:affiliations">>, [Enc])]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUX_ROOM, [ps_event(<<"urn:xmpp:mucsub:nodes:affiliations">>, [Enc])]), Me)),
     %% the inner message must be a groupchat one
-    ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(msg(<<?MUC2_ROOM/binary, "/carol">>, ?MUC2_ROOM, chat, <<"hi">>, []), []), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(msg(<<?MUX_ROOM/binary, "/carol">>, ?MUX_ROOM, chat, <<"hi">>, []), []), Me)),
     %% a sender with no node part, one of this server's pubsub services
     %% (whose items any account may write), or an account of this server
     %% (its PEP): no room
     [?assertMatch({skip, _}, mod_apush:event(arrived(Sender, [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>,
 								       [xmpp:encode(in_room_msg(Sender, <<"Support">>, <<"hi">>, []), ?NS_CLIENT)])]), Me))
-     || Sender <- [<<"muc2.elsewhere.example">>, <<"pubsub.example.com">>, <<"x@pubsub.example.com">>, <<"bob@example.com">>]],
+     || Sender <- [<<"mux.elsewhere.example">>, <<"pubsub.example.com">>, <<"x@pubsub.example.com">>, <<"bob@example.com">>]],
     [?assertMatch({skip, _}, mod_apush:event(mmn(Sender, in_room_msg(Sender, <<"Support">>, <<"look">>, []), []), Me))
-     || Sender <- [<<"muc2.elsewhere.example">>, <<"pubsub.example.com">>, <<"bob@example.com">>]],
+     || Sender <- [<<"mux.elsewhere.example">>, <<"pubsub.example.com">>, <<"bob@example.com">>]],
     %% from a full JID: no room's wrapper
     ?assertMatch({skip, _}, mod_apush:event(arrived(<<"bob@example.com/home">>,
 						     [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>,
@@ -275,45 +275,45 @@ room_wrappers_as_xml() ->
     %% the wrapper is not that, nor the hint inside the room's message
     ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(Inner, [own_copy()]), Me)),
     ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(Inner, [no_push(<<"own">>)]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(mmn(in_room_msg(?MUC2_ROOM, <<"Ann">>, <<"@Ann">>, []), [own_copy()]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(mmn(in_room_msg(?MUX_ROOM, <<"Ann">>, <<"@Ann">>, []), [own_copy()]), Me)),
     ?assertMatch({message, _}, mod_apush:event(xml_mucsub(Inner, [no_push(<<"caption">>)]), Me)),
-    ?assertMatch({message, _}, mod_apush:event(xml_mucsub(in_room_msg(?MUC2_ROOM, <<"carol">>, <<"hi">>, [own_copy()]), []), Me)),
+    ?assertMatch({message, _}, mod_apush:event(xml_mucsub(in_room_msg(?MUX_ROOM, <<"carol">>, <<"hi">>, [own_copy()]), []), Me)),
     %% a room on every message: pushed, no mention
     ?assertEqual(push, mod_apush:filter(reg([]), Got, ?NOW)),
     %% a room this server's mod_muc does not run: no salt asked, no id, not own
-    ?assertEqual(undefined, mod_apush:occupant_id(?MUC2_ROOM, Got, Me)),
-    ?assertNot(mod_apush:is_own(Got#message{sub_els = [#occupant_id{id = <<"x">>}]}, ?MUC2_ROOM, Me)).
+    ?assertEqual(undefined, mod_apush:occupant_id(?MUX_ROOM, Got, Me)),
+    ?assertNot(mod_apush:is_own(Got#message{sub_els = [#occupant_id{id = <<"x">>}]}, ?MUX_ROOM, Me)).
 
 %% XEP-0452: the room's message forwarded to a mentioned member is a
 %% mention, in a mentions-only room too, whatever the room's own ids say;
 %% only a groupchat message from an occupant of the sending room is one.
 forwarded_mentions() ->
     Me = ?ANN,
-    Inner = in_room_msg(?MUC2_ROOM, <<"carol">>, <<"look">>, []),
+    Inner = in_room_msg(?MUX_ROOM, <<"carol">>, <<"look">>, []),
     {message, Got} = mod_apush:event(mmn(Inner, []), Me),
     ?assertMatch(#message{type = groupchat, body = [#text{data = <<"look">>}], meta = #{apush_mention := true}}, Got),
     ?assertEqual(j(?PHONE), Got#message.to),
-    Only = reg([{<<"apushMentionsOnly">>, [<<?MUC2_ROOM/binary, " Ann">>]}]),
+    Only = reg([{<<"apushMentionsOnly">>, [<<?MUX_ROOM/binary, " Ann">>]}]),
     ?assertEqual(mention, mod_apush:filter(Only, Got, ?NOW)),
     %% a room the user neither bookmarked nor listed: a room's message as
     %% any, its mentions found as ever
     ?assertEqual(push, mod_apush:filter(reg([]), Got, ?NOW)),
-    {message, Named} = mod_apush:event(mmn(in_room_msg(?MUC2_ROOM, <<"carol">>, <<"look">>, [mention([{<<"jid">>, ?ANN}])]), []), Me),
+    {message, Named} = mod_apush:event(mmn(in_room_msg(?MUX_ROOM, <<"carol">>, <<"look">>, [mention([{<<"jid">>, ?ANN}])]), []), Me),
     ?assertEqual(mention, mod_apush:filter(reg([]), Named, ?NOW)),
     %% the plain wrapper of the same message in that room: no mention
     {message, Plain} = mod_apush:event(xml_mucsub(Inner, []), Me),
     ?assertEqual(<<"a mentions-only room, and no mention">>, mod_apush:filter(Only, Plain, ?NOW)),
     %% a muted room stays muted
-    ?assertEqual(<<"the chat is muted">>, mod_apush:filter(reg([{<<"apushMuted">>, [?MUC2_ROOM]}]), Got, ?NOW)),
+    ?assertEqual(<<"the chat is muted">>, mod_apush:filter(reg([{<<"apushMuted">>, [?MUX_ROOM]}]), Got, ?NOW)),
     %% an encrypted message: the marker still is the mention
-    {message, Sealed} = mod_apush:event(mmn(in_room_msg(?MUC2_ROOM, <<"carol">>, <<"x">>, [omemo(true)]), []), Me),
+    {message, Sealed} = mod_apush:event(mmn(in_room_msg(?MUX_ROOM, <<"carol">>, <<"x">>, [omemo(true)]), []), Me),
     ?assertEqual(mention, mod_apush:filter(Only, Sealed, ?NOW)),
     %% not the room's, not a groupchat message, not an occupant's, nothing inside
-    ?assertMatch({skip, _}, mod_apush:event(mmn(in_room_msg(<<"other@muc2.elsewhere.example">>, <<"eve">>, <<"x">>, []), []), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(mmn(msg(<<?MUC2_ROOM/binary, "/carol">>, ?PHONE, chat, <<"x">>, []), []), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(mmn(msg(?MUC2_ROOM, ?PHONE, groupchat, <<"x">>, []), []), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUC2_ROOM, [el(<<"mentions">>, <<"urn:xmpp:mmn:0">>, [], [])]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUC2_ROOM, [el(<<"mentions">>, <<"urn:example">>, [],
+    ?assertMatch({skip, _}, mod_apush:event(mmn(in_room_msg(<<"other@mux.elsewhere.example">>, <<"eve">>, <<"x">>, []), []), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(mmn(msg(<<?MUX_ROOM/binary, "/carol">>, ?PHONE, chat, <<"x">>, []), []), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(mmn(msg(?MUX_ROOM, ?PHONE, groupchat, <<"x">>, []), []), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUX_ROOM, [el(<<"mentions">>, <<"urn:xmpp:mmn:0">>, [], [])]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(arrived(?MUX_ROOM, [el(<<"mentions">>, <<"urn:example">>, [],
 								      [el(<<"forwarded">>, <<"urn:xmpp:forward:0">>, [],
 									  [xmpp:encode(Inner, ?NS_CLIENT)])])]), Me)),
     %% from a full JID it is no room's
@@ -1020,7 +1020,7 @@ occupant_mentions() ->
     ?assertEqual(undefined, mod_apush:occupant_id(<<"nope@conference.example.com">>, #message{to = j(?PHONE)}, ?ANN)),
     ?assertEqual(undefined, mod_apush:occupant_id(<<"x@conference.example.net">>, #message{to = j(?PHONE)}, ?ANN)).
 
-%% A MUC/Sub wrapper from a room this server does not run (MUC2's, or
+%% A MUC/Sub wrapper from a room this server does not run (MUX's, or
 %% another server's) pushes its message, named for the room; its XEP-0452
 %% notification pushes from a mentions-only room, flagged a mention; the
 %% sender's own copy pushes nothing. Only mod_muc's own services are asked
@@ -1028,18 +1028,18 @@ occupant_mentions() ->
 xml_room_pushes() ->
     {Pub, Priv} = keypair(),
     Phone = enable(?PHONE, [key_field(Pub)]),
-    Only = enable(?LAPTOP, [key_field(Pub), {<<"apushMentionsOnly">>, [<<?MUC2_ROOM/binary, " Ann">>]}]),
-    Inner = in_room_msg(?MUC2_ROOM, <<"carol">>, <<"hi">>, []),
+    Only = enable(?LAPTOP, [key_field(Pub), {<<"apushMentionsOnly">>, [<<?MUX_ROOM/binary, " Ann">>]}]),
+    Inner = in_room_msg(?MUX_ROOM, <<"carol">>, <<"hi">>, []),
     [Pushed] = pushes([Phone], xml_mucsub(Inner, [])),
     Sum = summary(Pushed, Priv),
-    ?assertMatch(#{<<"kind">> := <<"message">>, <<"chat">> := ?MUC2_ROOM}, Sum),
+    ?assertMatch(#{<<"kind">> := <<"message">>, <<"chat">> := ?MUX_ROOM}, Sum),
     ?assertNot(maps:is_key(<<"mention">>, Sum)),
     ?assertEqual([], pushes([Only], xml_mucsub(Inner, []))),
-    [Mention] = pushes([Only], mmn(in_room_msg(?MUC2_ROOM, <<"carol">>, <<"look">>, []), [])),
-    ?assertMatch(#{<<"mention">> := true, <<"chat">> := ?MUC2_ROOM}, summary(Mention, Priv)),
-    ?assertEqual([], pushes([Phone], xml_mucsub(in_room_msg(?MUC2_ROOM, <<"Ann">>, <<"mine">>, []), [own_copy()]))),
+    [Mention] = pushes([Only], mmn(in_room_msg(?MUX_ROOM, <<"carol">>, <<"look">>, []), [])),
+    ?assertMatch(#{<<"mention">> := true, <<"chat">> := ?MUX_ROOM}, summary(Mention, Priv)),
+    ?assertEqual([], pushes([Phone], xml_mucsub(in_room_msg(?MUX_ROOM, <<"Ann">>, <<"mine">>, []), [own_copy()]))),
     %% a room on every message: its forward is a mention once bookmarked
-    KnownRoom = <<"known@muc2.elsewhere.example">>,
+    KnownRoom = <<"known@mux.elsewhere.example">>,
     [NotYet] = pushes([Phone], mmn(KnownRoom, in_room_msg(KnownRoom, <<"carol">>, <<"psst">>, []), [])),
     ?assertNot(maps:is_key(<<"mention">>, summary(NotYet, Priv))),
     {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>, j(?ANN), KnownRoom,
@@ -1049,9 +1049,9 @@ xml_room_pushes() ->
     ?assertNot(mod_apush:is_bookmarked(j(<<"ann@no-such-host.example">>), KnownRoom)),
     ?assertMatch(#{<<"mention">> := true}, summary(Known, Priv)),
     ?assert(mod_apush:is_muc_room(<<"talk@conference.example.com">>)),
-    ?assertNot(mod_apush:is_muc_room(?MUC2_ROOM)),
-    ?assertNot(mod_apush:is_muc_room(<<"proj@muc2.example.com">>)),
-    ?assertEqual(error, mod_apush:room_salt(<<"proj@muc2.example.com">>)).
+    ?assertNot(mod_apush:is_muc_room(?MUX_ROOM)),
+    ?assertNot(mod_apush:is_muc_room(<<"proj@mux.example.com">>)),
+    ?assertEqual(error, mod_apush:room_salt(<<"proj@mux.example.com">>)).
 
 %% Runs F in the room's process (as a hook run there does) and returns
 %% what it gave.

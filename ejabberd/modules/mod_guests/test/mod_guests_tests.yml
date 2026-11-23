@@ -1,5 +1,5 @@
 # The ejabberd mod_guests_tests starts: example.com with the accounts and
-# SASL ANONYMOUS, as ejabberd.yml with MUC2=1, the registration's
+# SASL ANONYMOUS, as ejabberd.yml with MUX=1, the registration's
 # captcha_pow 1 (so the guests' proof of work is 2 digits, auto), three
 # logins per address and five guests at once; nopow.example the same with
 # no proof of work asked and no sweep; plain.example with no anonymous

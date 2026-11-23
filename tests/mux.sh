@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# The group rooms' deployment: make env MUX=1, make dns, make certs-selfsigned
+# and compose config with compose.mux.yaml, for the test domain muxrig.test,
+# dry (nothing runs but python3 in a container, for reading compose's
+# JSON); then, when the component's image is there (MUX_IMAGE), the overlay
+# up for real: the component connects, its certificate synced, the box's
+# voice server started, and down again.
+#
+#   tests/mux.sh       `make test-mux`
+#
+# rename-mux:keep-begin
+# Checked: the component's env (mux.<domain>, the server's domain, its own
+# listener's port and its own secret, the one secrets.env's hosts map for
+# mux.<domain> holds, not the other components'; the same under the old
+# MUC2_* names, for the muc2 images, one release), 0600 in a 0700
+# directory, rewritten and the secret kept by a second make env;
+# compose.env's file list, image and public address; make env MUC2=1 read as
+# MUX=1 with a warning, and a secrets.env from before the rename migrated
+# (MUC2_COMPONENT -> MUX_COMPONENT, the secret kept); make env without
+# MUX, or with MUX=0, dropping it all, and MUX=2 refused; make dns's A,
+# AAAA and servers' SRV for mux and the A for sfu with MUX=1 given and when
+# compose.env has it, and none without; the self-signed certificate naming
+# mux.<domain>; compose config valid with the file, the component in
+# ejabberd's network namespace with its env, the box's command (the public
+# address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
+# volumes, the voice ports published on ejabberd and no other, the mux-tls
+# sidecar with the certificates (and the database volume with CERTS=acme).
+# Live: the component logs connected as mux.<domain>, mux-tls copied the
+# certificate, the box started livekit-server. Exit status 0 when every
+# check holds.
+# rename-mux:keep-end
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+COMPOSE=${COMPOSE:-$ENGINE compose}
+IMAGE=${IMAGE:-localhost/anotherim-server:ejabberd}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
+MUX_IMAGE=${MUX_IMAGE:-localhost/mux-standin:test}
+DOMAIN=muxrig.test
+IP=192.0.2.52
+IP6=2001:db8::52
+state=$root/state/$DOMAIN
+fail=0
+
+cleanup() {
+    if [ -f "$state/compose.env" ] && [ "${up:-0}" = 1 ]; then
+        (cd "$root" && $COMPOSE --env-file "$state/compose.env" down -v >/dev/null 2>&1) || true
+    fi
+    [ "${KEEP:-0}" = 1 ] && echo "kept: $state" || rm -rf "$state"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+check() {   # check DESCRIPTION COMMAND...
+    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
+}
+line() {    # line FILE LINE: FILE holds LINE
+    grep -qxF "$2" "$1"
+}
+menv() {    # menv SETTING...: make env for the test domain
+    make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP ENGINE="$ENGINE" \
+        IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" "$@" 2>&1
+}
+mdns() {    # mdns SETTING...: make dns for the test domain, the zone's path
+    make -C "$root" --no-print-directory -s dns DOMAIN=$DOMAIN IP=$IP IP6=$IP6 "$@" >/dev/null
+    echo "$state/dns.zone"
+}
+
+rm -rf "$state"
+out=$(menv MUX=1)
+echo "$out" | sed 's/^/      /'
+env=$state/mux/env
+secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
+check "make env MUX=1 writes the component's env: mux.<domain>" line "$env" "MUX_DOMAIN=mux.$DOMAIN"
+check "the server's domain" line "$env" "MUX_SERVER=$DOMAIN"
+mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={mux\.'"$DOMAIN"': {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
+check "secrets.env holds the group rooms' listener: mux.<domain> and a secret" [ -n "$mux_secret" ]
+check "the component's secret is that one, not the others'" \
+    eval '[ "$mux_secret" != "$secret" ] && line "$env" "COMPONENT_SECRET=$mux_secret"'
+check "the port is its own listener's" line "$env" "MUX_PORT=5348"
+# rename-mux:keep-begin
+check "the same under the old names, for the muc2 images (one release)" \
+    eval 'line "$env" "MUC2_DOMAIN=mux.$DOMAIN" && line "$env" "MUC2_SERVER=$DOMAIN" && line "$env" "MUC2_PORT=5348"'
+# rename-mux:keep-end
+check "the env is 0600, its directory 0700" \
+    [ "$(stat -c %a "$env") $(stat -c %a "$state/mux")" = "600 700" ]
+check "compose.env names compose.mux.yaml, the image and the public address" \
+    eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.mux.yaml &&
+          line "$state/compose.env" "MUX_IMAGE=$MUX_IMAGE" && line "$state/compose.env" "MUX_PUBLIC_IP=$IP"'
+check "make env says so" grep -q "^make env: group rooms (MUX): mux.$DOMAIN" <<<"$out"
+menv MUX=1 CERTS=acme >/dev/null
+check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$mux_secret"
+check "with CERTS=acme the files come after acme's, the certificate overlay last" \
+    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
+
+# rename-mux:keep-begin
+# the old name, one release: MUC2=1 is MUX=1 with a warning, and a
+# secrets.env from before the rename is migrated, the secret kept
+out=$(menv MUC2=1)
+check "make env MUC2=1 is read as MUX=1, with a warning" \
+    eval 'grep -q "^make env: MUC2=1 is read as MUX=1 for this release only" <<<"$out" && line "$state/compose.env" "MUX_IMAGE=$MUX_IMAGE"'
+sed -i 's/^EJABBERD_MACRO_MUX_COMPONENT={mux\./EJABBERD_MACRO_MUC2_COMPONENT={muc2./' "$state/secrets.env"
+out=$(menv MUX=1)
+check "a secrets.env from before the rename: MUC2_COMPONENT becomes MUX_COMPONENT, the secret kept" \
+    eval 'grep -q "MUC2_COMPONENT is MUX_COMPONENT now" <<<"$out" && ! grep -q MUC2_COMPONENT "$state/secrets.env" &&
+          line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$DOMAIN: {password: $mux_secret}}" && line "$env" "COMPONENT_SECRET=$mux_secret"'
+# rename-mux:keep-end
+
+zone=$(mdns)
+sed 's/^/      /' "$zone"
+check "make dns (compose.env has MUX): mux's A and AAAA" \
+    eval 'grep -qE "^mux +IN A +$IP\$" "$zone" && grep -qE "^mux +IN AAAA +$IP6\$" "$zone"'
+check "and its servers' SRV to the domain on 5269" \
+    grep -qE "^_xmpp-server\._tcp\.mux +IN SRV +0 5 5269 $DOMAIN\.\$" "$zone"
+check "and sfu's A and AAAA, for the voice signalling's TLS proxy" \
+    eval 'grep -qE "^sfu +IN A +$IP\$" "$zone" && grep -qE "^sfu +IN AAAA +$IP6\$" "$zone"'
+
+config() {  # compose config of the deployment as make env wrote it, as JSON
+    (cd "$root" && $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null)
+}
+PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
+python() {  # python ARGS...: python3 in a container, stdin passed
+    "$ENGINE" run --rm -i --network none "$PYTHON_IMAGE" python3 "$@"
+}
+ports() {   # ejabberd's published ports, one "published:target/protocol" a line
+    python -c 'import json,sys
+for p in json.load(sys.stdin)["services"]["ejabberd"]["ports"]:
+    print("%s:%s:%s/%s" % (p.get("host_ip", ""), p.get("published"), p["target"], p.get("protocol", "tcp")))'
+}
+menv MUX=1 >/dev/null
+check "compose config is valid with compose.mux.yaml" config >/dev/null
+cfg=$(config || true)
+got=$(ports <<<"$cfg" | sort)
+base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null) |
+    ports | sort)
+voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7880/tcp"; } | sort)
+check "ejabberd publishes its own ports and the voice ports, no other" \
+    eval '[ -n "$base" ] && [ "$(comm -13 <(echo "$base") <(echo "$got"))" = "$voice" ] && [ -z "$(comm -23 <(echo "$base") <(echo "$got"))" ]'
+check "the component: its image, ejabberd's network, its env (both names), the box's command, the volumes, restarted" \
+    python -c 'import json,sys
+c=json.load(sys.stdin); m=c["services"]["mux"]
+v={x["target"]: x for x in m["volumes"]}
+assert m["image"] == sys.argv[1], m["image"]
+assert m["network_mode"] == "service:ejabberd", m["network_mode"]
+e=m["environment"]
+# rename-mux:keep-begin
+assert e["MUX_DOMAIN"] == "mux." + sys.argv[2] and e["MUC2_DOMAIN"] == e["MUX_DOMAIN"]
+assert e["MUX_SERVER"] == sys.argv[2] and e["MUC2_SERVER"] == sys.argv[2]
+assert e["COMPONENT_SECRET"] == sys.argv[3]
+assert e["MUX_PORT"] == "5348" and e["MUC2_PORT"] == "5348"
+# rename-mux:keep-end
+cmd=m["command"]
+assert cmd[:2] == ["-data", "/var/lib/mux"], cmd
+for k, val in (("-public-ip", sys.argv[4]), ("-turn", "off"), ("-voice-turn-udp", "3479"), ("-voice-turn-tls", "5349"),
+               ("-turn-host", sys.argv[2]), ("-tls-cert", "/run/tls/cert.pem"), ("-tls-key", "/run/tls/key.pem")):
+    assert cmd[cmd.index(k) + 1] == val, (k, cmd)
+assert v["/var/lib/mux"]["type"] == "volume" and "mux" in c["volumes"]
+assert v["/run/tls"]["type"] == "volume" and v["/run/tls"].get("read_only") and "mux-tls" in c["volumes"]
+assert m["restart"] == "unless-stopped"
+assert "ports" not in m
+t=c["services"]["mux-tls"]
+tv={x["target"]: x for x in t["volumes"]}
+assert t["network_mode"] == "none" and t["entrypoint"] == ["/bin/sh", "/tls-sync.sh"]
+assert tv["/certs"]["type"] == "bind" and tv["/tls"]["type"] == "volume" and "/database" not in tv
+assert t["environment"]["DOMAIN"] == sys.argv[2]' \
+    "$MUX_IMAGE" "$DOMAIN" "$mux_secret" "$IP" <<<"$cfg"
+menv MUX=1 CERTS=acme >/dev/null
+check "with CERTS=acme mux-tls reads the database volume too" \
+    python -c 'import json,sys
+t=json.load(sys.stdin)["services"]["mux-tls"]
+tv={x["target"]: x for x in t["volumes"]}
+assert tv["/database"]["type"] == "volume" and tv["/database"].get("read_only")' <<<"$(config || true)"
+
+menv >/dev/null
+check "make env without MUX: no file, no image, no address" \
+    eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
+menv MUX=1 >/dev/null
+menv MUX=0 >/dev/null
+check "make env MUX=0: no file, no image" \
+    eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=" "$state/compose.env"'
+check "MUX=2 is refused" grep -q "MUX is 0 or 1" <<<"$(menv MUX=2 || true)"
+check "and so is DELTAGRAM=yes" grep -q "DELTAGRAM is 0 or 1" <<<"$(menv DELTAGRAM=yes || true)"
+zone=$(mdns)
+check "make dns then lists no mux or sfu record" eval '! grep -qE "^(mux|sfu|_xmpp-server\._tcp\.mux) " "$zone"'
+zone=$(mdns MUX=1)
+check "make dns MUX=1 lists it all the same" grep -qE "^mux +IN A +$IP\$" "$zone"
+
+make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
+check "make certs-selfsigned names mux.<domain>" \
+    eval 'openssl x509 -in "$state/certs/server.pem" -noout -checkhost "mux.$DOMAIN" | grep -q "does match"'
+
+# Live, with the component's image: the overlay up, the component
+# connected, its certificate synced, the box's voice server started.
+if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
+    menv MUX=1 >/dev/null
+    up=1
+    (cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d >/dev/null 2>&1) || true
+    logs() { (cd "$root" && $COMPOSE --env-file "$state/compose.env" logs --no-log-prefix "$1" 2>/dev/null); }
+    for _ in $(seq 90); do
+        logs mux | grep -q "connected as mux.$DOMAIN" && break
+        sleep 1
+    done
+    logs mux | tail -8 | sed 's/^/      mux: /'
+    check "live: the component connects as mux.$DOMAIN" eval 'logs mux | grep -q "connected as mux.$DOMAIN"'
+    check "live: mux-tls copied the server's certificate for it" eval 'logs mux-tls | grep -q "tls-sync: the gateway.s certificate from"'
+    check "live: the box started its voice server (LiveKit)" eval 'logs mux | grep -qi "livekit"'
+    check "live: no usage error from the box's options" eval '! logs mux | grep -qiE "usage|cannot read /run/tls"' || true
+    (cd "$root" && $COMPOSE --env-file "$state/compose.env" down -v >/dev/null 2>&1) || true
+    up=0
+else
+    echo "skip  live: no image $MUX_IMAGE (make test-mux MUX_IMAGE=... runs the overlay)"
+fi
+
+[ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
+exit $fail

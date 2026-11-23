@@ -246,14 +246,14 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       with a body), `receipt` (a XEP-0184 <received/> alone), `chatstate`
       (a XEP-0085 <composing/> alone); a second's wait, then close. Prints
       `sent`.
-  xmpp-client.py guest HOST PORT DOMAIN CONTACT ROOM MUC2ROOM HOLD [plain]
+  xmpp-client.py guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain]
       an anonymous session (SASL ANONYMOUS, RFC 4505, the RFC 6120 way and
       a resource bind, the proof of work solved; not SASL2, where ejabberd
       26.09 cannot complete it): the mechanisms offered (`sasl1:`), the
       proof's difficulty (`pow:`), the JID given (`guest: JID`), then what
       a guest leaves behind: a roster item for CONTACT, a PEP node (its
       nick), private storage, a vCard and a chat message to itself, each `<what>:
-      <outcome>`; ROOM (an existing room of conference.DOMAIN) and MUC2ROOM
+      <outcome>`; ROOM (an existing room of conference.DOMAIN) and MUXROOM
       (a channel of the group rooms, `-` for none) joined and a message sent
       to each, `<room> message: echoed` when the room sends it back; then
       what the fence refuses (`fence <what>: <outcome>`: a message and a
@@ -282,9 +282,9 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in, create ROOM as an open, persistent instant room (or join it)
       and close the stream. Prints `room ready`.
 
-  xmpp-client.py muc2room HOST PORT JID PASSWORD SERVICE SLUG
-      log in and create the group room SLUG at SERVICE (the MUC2 component,
-      https://ns.another.im/muc2/0's <create/>), public and open to anyone.
+  xmpp-client.py muxroom HOST PORT JID PASSWORD SERVICE SLUG
+      log in and create the group room SLUG at SERVICE (the MUX component,
+      https://ns.another.im/mux/0's <create/>), public and open to anyone.
       Prints `created ROOMJID` or the error.
 
 """
@@ -905,7 +905,7 @@ def adhoc(s, to, node, fields, id_):
     return r.find(q(NS_COMMANDS, "command")).get("status")
 
 
-def guest(host, port, domain, contact, room_jid, muc2_room, hold, probe="probe"):
+def guest(host, port, domain, contact, room_jid, mux_room, hold, probe="probe"):
     s, m1, pw = anonymous_login(host, port, domain)
     print("sasl1: %s" % " ".join(m1), flush=True)
     print("pow: %s" % ("%s digits" % len(pw.text or "") if pw is not None else "none"), flush=True)
@@ -927,8 +927,8 @@ def guest(host, port, domain, contact, room_jid, muc2_room, hold, probe="probe")
     print("chat message: sent", flush=True)
     nick = "guest-" + user[-6:]
     print("%s message: %s" % (room_jid, muc_echo(s, room_jid, nick, "guest in the room")), flush=True)
-    if muc2_room != "-":
-        print("%s message: %s" % (muc2_room, muc_echo(s, muc2_room, nick, "guest in the channel")), flush=True)
+    if mux_room != "-":
+        print("%s message: %s" % (mux_room, muc_echo(s, mux_room, nick, "guest in the channel")), flush=True)
     if probe == "probe":
         guest_fence(s, domain, contact)
         guest_probes(s, domain, user)
@@ -1003,14 +1003,14 @@ def mucroom(host, port, jid, password, room_jid, nick):
     s.close()
 
 
-def muc2room(host, port, jid, password, service, slug):
+def muxroom(host, port, jid, password, service, slug):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     fields = [("slug", slug), ("public", "1"), ("join-model", "open")]
     x = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in fields)
-    r = ask(s, "<create xmlns='https://ns.another.im/muc2/0'><x xmlns='jabber:x:data' type='submit'>%s</x></create>" % x,
+    r = ask(s, "<create xmlns='https://ns.another.im/mux/0'><x xmlns='jabber:x:data' type='submit'>%s</x></create>" % x,
             "m1", "set", service)
     if r.get("type") == "result":
-        made = next(r.iter("{https://ns.another.im/muc2/0}created"), None)
+        made = next(r.iter("{https://ns.another.im/mux/0}created"), None)
         print("created %s" % (made.get("room") if made is not None else "?"), flush=True)
     else:
         print("create: %s" % outcome(r), flush=True)
@@ -2132,8 +2132,8 @@ if __name__ == "__main__":
         register(args[0], int(args[1]), *args[2:])
     elif cmd == "mucroom" and len(args) == 6:
         mucroom(args[0], int(args[1]), *args[2:])
-    elif cmd == "muc2room" and len(args) == 6:
-        muc2room(args[0], int(args[1]), *args[2:])
+    elif cmd == "muxroom" and len(args) == 6:
+        muxroom(args[0], int(args[1]), *args[2:])
     elif cmd == "powroom" and len(args) in (7, 9):
         powroom(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):

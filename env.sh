@@ -1,18 +1,18 @@
 #!/bin/sh
 # make env: everything a deployment is, in state/<domain>/ (README.md,
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
-# DELTAGRAM, DIRECTORY, MUC2, ENGINE and the images; the other settings come from the environment
+# DELTAGRAM, DIRECTORY, MUX, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
 # before anything is written, and a second run keeps the secrets and keys.
 #
-#   settings.env     ejabberd's macros (rewritten); with MUC2=1 AUTH_METHOD
+#   settings.env     ejabberd's macros (rewritten); with MUX=1 AUTH_METHOD
 #                    takes anonymous logins too, for the group rooms' guests,
-#                    GUEST_SERVICES names muc2.<domain> beside conference.,
+#                    GUEST_SERVICES names mux.<domain> beside conference.,
 #                    and ANONYMOUS_POW is the environment's (auto, 0 or a
 #                    number of hex digits; default auto)
 #   secrets.env      0600, the component and STUN secrets, the Matrix
 #                    federation's signing key and the group rooms' own
-#                    component listener (muc2.<domain> and its secret), made
+#                    component listener (mux.<domain> and its secret), made
 #                    once (the last two added to an older file that lacks
 #                    them); the upload store's key is added by hand
 #   compose.env      compose's variables: the project, its files, the images (rewritten)
@@ -51,8 +51,8 @@
 #                    DIRECTORY_SELF_PHONE     1: users list their own phone (default),
 #                                             0: a phone only from the registry import
 #                    DIRECTORY_SELF_CODE      the same for the personal code
-#   muc2/            0700, with MUC2=1:
-#     env            0600, rewritten: muc2.<domain>, the server's domain, the
+#   mux/             0700, with MUX=1:
+#     env            0600, rewritten: mux.<domain>, the server's domain, the
 #                    port of its own listener (5348) and its own secret, not
 #                    the one the other components share
 #
@@ -73,9 +73,17 @@
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
 CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
-MUC2=${MUC2:-}
+MUX=${MUX:-}
+# rename-mux:keep-begin
+# MUC2=1 is read as MUX=1 for this release, with a warning (MUC2 is MUX
+# since 2026-11-23); the next release drops the old name.
+if [ -n "${MUC2:-}" ]; then
+    [ -n "$MUX" ] || MUX=$MUC2
+    echo "make env: MUC2=$MUC2 is read as MUX=$MUC2 for this release only (MUC2 is MUX): say MUX=$MUC2" >&2
+fi
+# rename-mux:keep-end
 # the parts are 1 (on) or 0 or empty (off), as PUBLIC_PUSH
-for f in TACKYGRAM DELTAGRAM DIRECTORY MUC2; do
+for f in TACKYGRAM DELTAGRAM DIRECTORY MUX; do
     eval "v=\$$f"
     case $v in
         ''|0) eval "$f=" ;;
@@ -86,7 +94,7 @@ done
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
 [ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
 [ -z "$DIRECTORY" ] || : "${DIRECTORY_IMAGE:?}"
-[ -z "$MUC2" ] || : "${MUC2_IMAGE:?}"
+[ -z "$MUX" ] || : "${MUX_IMAGE:?}"
 state=$(cd "$(dirname "$0")" && pwd)/state/$DOMAIN
 die() { echo "make env: $*" >&2; exit 1; }
 keep() {    # keep FILE NAME DEFAULT: the environment's, else state/<domain>/FILE's, else DEFAULT
@@ -145,10 +153,10 @@ if [ -n "$DIRECTORY" ]; then   # libtacky's defaults (its tacky/xmpp/directory/R
     done
 fi
 
-# ejabberd; with MUC2=1 the domain takes anonymous logins too (SASL
+# ejabberd; with MUX=1 the domain takes anonymous logins too (SASL
 # ANONYMOUS beside the accounts' SCRAM and FAST): the group rooms' guests
 auth=mnesia services="[conference.$DOMAIN]"
-[ -z "$MUC2" ] || { auth='[mnesia, anonymous]'; services="[conference.$DOMAIN, muc2.$DOMAIN]"; }
+[ -z "$MUX" ] || { auth='[mnesia, anonymous]'; services="[conference.$DOMAIN, mux.$DOMAIN]"; }
 anon_pow=${ANONYMOUS_POW:-auto}
 case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
 mkdir -p "$state/certs" "$state/apushd"
@@ -168,14 +176,23 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
 # changed once made (the federation caches it by its name, anotherim)
 grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$state/secrets.env" ||
     echo "EJABBERD_MACRO_MATRIX_KEY=$(head -c 32 /dev/urandom | base64)" >> "$state/secrets.env"
-# the group rooms' own listener (ejabberd.yml, 5348): muc2.<domain> and no
-# other name, with a secret no other component has, since MUC2 alone parses
+# the group rooms' own listener (ejabberd.yml, 5348): mux.<domain> and no
+# other name, with a secret no other component has, since MUX alone parses
 # what every server sends; the macro is a hosts map, written once
-grep -q '^EJABBERD_MACRO_MUC2_COMPONENT=.' "$state/secrets.env" ||
-    echo "EJABBERD_MACRO_MUC2_COMPONENT={muc2.$DOMAIN: {password: m$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)}}" >> "$state/secrets.env"
+# rename-mux:keep-begin
+# a secrets.env from before the rename: its MUC2_COMPONENT line becomes the
+# MUX_COMPONENT line, the secret kept, the listener's name mux.<domain>
+if ! grep -q '^EJABBERD_MACRO_MUX_COMPONENT=.' "$state/secrets.env" &&
+    grep -q '^EJABBERD_MACRO_MUC2_COMPONENT={muc2\.' "$state/secrets.env"; then
+    sed -i 's/^EJABBERD_MACRO_MUC2_COMPONENT={muc2\./EJABBERD_MACRO_MUX_COMPONENT={mux./' "$state/secrets.env"
+    echo "make env: secrets.env: MUC2_COMPONENT is MUX_COMPONENT now, the secret kept; the rooms' component is mux.$DOMAIN (MUC2 is MUX)" >&2
+fi
+# rename-mux:keep-end
+grep -q '^EJABBERD_MACRO_MUX_COMPONENT=.' "$state/secrets.env" ||
+    echo "EJABBERD_MACRO_MUX_COMPONENT={mux.$DOMAIN: {password: m$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)}}" >> "$state/secrets.env"
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
-muc2_secret=$(sed -n 's/^EJABBERD_MACRO_MUC2_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
-[ -n "$muc2_secret" ] || die "$state/secrets.env: EJABBERD_MACRO_MUC2_COMPONENT is not {muc2.$DOMAIN: {password: <secret>}}"
+mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
+[ -n "$mux_secret" ] || die "$state/secrets.env: EJABBERD_MACRO_MUX_COMPONENT is not {mux.$DOMAIN: {password: <secret>}}"
 
 # compose
 files=compose.yaml
@@ -184,7 +201,8 @@ files=compose.yaml
 [ -n "$TACKYGRAM" ] && [ "$CERTS" = acme ] && files=$files:compose.tackygram-acme.yaml
 [ -n "$DELTAGRAM" ] && files=$files:compose.deltagram.yaml
 [ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
-[ -n "$MUC2" ] && files=$files:compose.muc2.yaml
+[ -n "$MUX" ] && files=$files:compose.mux.yaml
+[ -n "$MUX" ] && [ "$CERTS" = acme ] && files=$files:compose.mux-acme.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"
@@ -200,7 +218,7 @@ files=compose.yaml
     fi
     [ -z "$DELTAGRAM" ] || echo "DELTAGRAM_IMAGE=$DELTAGRAM_IMAGE"
     [ -z "$DIRECTORY" ] || echo "DIRECTORY_IMAGE=$DIRECTORY_IMAGE"
-    [ -z "$MUC2" ] || echo "MUC2_IMAGE=$MUC2_IMAGE"
+    [ -z "$MUX" ] || { echo "MUX_IMAGE=$MUX_IMAGE"; echo "MUX_PUBLIC_IP=$IP"; }
     [ -z "$public" ] || echo "PUBLIC_PUSH=$public"
     [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
 } > "$state/compose.env"
@@ -321,16 +339,22 @@ if [ -n "$DIRECTORY" ]; then
         "local only $local_only, self phone $self_phone, self code $self_code" >&2
 fi
 
-# the group rooms (MUC2): its env; other servers reach muc2.<domain> over
+# the group rooms (MUX): its env; other servers reach mux.<domain> over
 # federation, so make dns lists it and the certificate names it
-if [ -n "$MUC2" ]; then
-    dir=$state/muc2
+if [ -n "$MUX" ]; then
+    dir=$state/mux
     mkdir -p "$dir"
     chmod 0700 "$dir"
-    (umask 077; printf '%s\n' '# make env: the group rooms, MUC2 (rewritten by every make env MUC2=1)' \
-        "MUC2_DOMAIN=muc2.$DOMAIN" "MUC2_SERVER=$DOMAIN" "MUC2_PORT=5348" "COMPONENT_SECRET=$muc2_secret" > "$dir/env.tmp")
+    # rename-mux:keep-begin
+    # the same under the old names too, which the muc2 images read (MUC2 is
+    # MUX; the mux image reads them with a warning); gone the next release
+    (umask 077; printf '%s\n' '# make env: the group rooms, MUX (rewritten by every make env MUX=1)' \
+        "MUX_DOMAIN=mux.$DOMAIN" "MUX_SERVER=$DOMAIN" "MUX_PORT=5348" "COMPONENT_SECRET=$mux_secret" \
+        '# the same under the old names, for the muc2 images (MUC2 is MUX); gone the next release' \
+        "MUC2_DOMAIN=mux.$DOMAIN" "MUC2_SERVER=$DOMAIN" "MUC2_PORT=5348" > "$dir/env.tmp")
+    # rename-mux:keep-end
     mv "$dir/env.tmp" "$dir/env"
-    echo "make env: group rooms (MUC2): muc2.$DOMAIN, open to other servers; make dns lists it, the certificate names it" >&2
+    echo "make env: group rooms (MUX): mux.$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2
 fi
 
 grep -q '^EJABBERD_MACRO_S3_SECRET=.' "$state/secrets.env" ||

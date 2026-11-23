@@ -199,7 +199,7 @@ message pushes all of them, the mentions flagged in the summary.
 
 A room's message for a member with no session there is pushed from a
 MUC/Sub wrapper of any room, `mod_muc`'s own or one that came as XML
-(another server's over s2s, a component's such as MUC2), and from a
+(another server's over s2s, a component's such as MUX), and from a
 XEP-0452 notification (`<mentions xmlns='urn:xmpp:mmn:0'/>` around a
 `<forwarded/>` groupchat message). What came as XML is read only from a
 room's JID, `room@service`, the service neither one of this server's hosts
