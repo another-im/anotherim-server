@@ -95,12 +95,12 @@ done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
 patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
-patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl"
-check "the patch package carries the eleven beams and the header" \
+patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt"
+check "the patch package carries the twelve beams and the header" \
     in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
         [ \"\$c\" = \"\$({ for m in $patch_files; do echo \$m.beam; done; echo mod_muc_room.hrl; } | sort | tr '\\n' ' ')\" ]"
-check "the release's twelve files are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 12 ] \
+check "the release's thirteen files are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 13 ] \
         && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
         && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
 check "ejabberd-mod-apush depends on it, it breaks an older one" \
@@ -297,6 +297,7 @@ check "removing the packages brings the release's files back" \
         && for m in $patch_files; do test -f $ebin/\$m.beam && ! test -e $ebin/\$m.beam.distrib || exit 1; done \
         && ! test -e ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
 
+
 # The upgrade from production's pair (FROM_DEBS: the directory with that
 # ejabberd-patch-captcha-pow and ejabberd-mod-apush, 091648.7bd3e7f and
 # 141515.7bd3e7f) to dist/'s, each way an administrator may take it, each on
@@ -304,7 +305,7 @@ check "removing the packages brings the release's files back" \
 # package alone with apt and with dpkg -i (the installed ejabberd-mod-apush
 # stays and is not broken), both with one apt install, and both with two
 # dpkg -i in either order. After each: everything configured, dpkg --audit
-# clean, the release's twelve files diverted, the patched mod_privilege and
+# clean, the release's thirteen files diverted, the patched mod_privilege and
 # header in place.
 if [ -n "${FROM_DEBS:-}" ]; then
     from_patch=$(ls "$FROM_DEBS"/ejabberd-patch-captcha-pow_*.deb); from_apush=$(ls "$FROM_DEBS"/ejabberd-mod-apush_*.deb)
@@ -329,7 +330,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-patch-captcha-pow)\" = '$new_patch_v install ok installed' ]
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-mod-apush)\" = '$1 install ok installed' ]
             [ -z \"\$(dpkg --audit)\" ]
-            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 12 ]
+            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 13 ]
             test -f $ebin/mod_privilege.beam.distrib && ! cmp -s $ebin/mod_privilege.beam $ebin/mod_privilege.beam.distrib
             grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
     }
@@ -338,7 +339,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
         rc=0; out=$(in_box "DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; $3" 2>&1) || rc=$?
         [ $rc = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
         check "upgrade: $1" bash -c "[ $rc = 0 ]"
-        check "upgrade: $1: both configured, twelve diversions" upgraded "$2"
+        check "upgrade: $1: both configured, thirteen diversions" upgraded "$2"
         "$ENGINE" rm -f -t 0 "$NAME" >/dev/null
     }
     p=/dist/${new_patch##*/} a=/dist/${new_apush##*/}

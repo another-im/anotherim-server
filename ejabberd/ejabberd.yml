@@ -706,6 +706,8 @@ modules:
         port: 3478
         type: turn
         transport: tcp
+  ## XEP-0202: libtacky >= 1.2.23 aligns message/call stamps to the server clock.
+  mod_time: {}
   mod_vcard:
     search: false
   mod_vcard_xupdate: {}
