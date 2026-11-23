@@ -1,4 +1,4 @@
-From c127ccab9c0a1b49897d38dcb1cee7168fb72a71 Mon Sep 17 00:00:00 2001
+From c7751b6533d46410d44360e14ea008a6cfadf60c Mon Sep 17 00:00:00 2001
 From: "Paavel A." <pd@narayana.im>
 Date: Mon, 23 Nov 2026 02:54:30 +0200
 Subject: [PATCH] ejabberd_auth_anonymous: Take a SASL ANONYMOUS session for an
@@ -12,7 +12,8 @@ check), but `anonymous`, the mechanism's own name, for SASL ANONYMOUS
 (anonymous_user_exist/2), its first session ran no register_user hook
 and its last no remove_user hook: its roster, archive, PEP nodes,
 private storage and vCard stayed behind at logout, one set per
-anonymous login. is_anonymous_session/1 takes both names.
+anonymous login. is_anonymous_session/1 (an ejabberd_sm info) and
+is_anonymous_auth_module/1 (an auth_module) take both names.
 
 mod_register: no password change from an anonymous session, as from
 a FAST token's: the release let one set a password for its random
@@ -23,27 +24,34 @@ mod_last: no last activity stored for a user that does not exist. The
 remove_user hook of an anonymous user's last session runs before
 unset_presence_hook, whose mod_last stored the session's last
 activity again, a row left for good per anonymous login.
+
+The mod_last check costs a user_exists per unavailable presence (cached
+on mnesia) and, on a backend whose lookup fails, drops that last
+activity. A change for upstream might instead run the anonymous
+removal after unset_presence_hook in ejabberd_sm, or check the
+session's auth_module there.
 ---
- src/ejabberd_auth_anonymous.erl | 32 ++++++++++++++++++++++++--------
- src/mod_last.erl                | 13 +++++++++++--
+ src/ejabberd_auth_anonymous.erl | 35 +++++++++++++++++++++++++--------
+ src/mod_last.erl                | 13 ++++++++++--
  src/mod_register.erl            |  4 +++-
- 3 files changed, 38 insertions(+), 11 deletions(-)
+ 3 files changed, 41 insertions(+), 11 deletions(-)
 
 diff --git a/src/ejabberd_auth_anonymous.erl b/src/ejabberd_auth_anonymous.erl
-index 6ce31f518..f2a1a703d 100644
+index 6ce31f518..73ce27d60 100644
 --- a/src/ejabberd_auth_anonymous.erl
 +++ b/src/ejabberd_auth_anonymous.erl
-@@ -39,7 +39,8 @@
+@@ -39,7 +39,9 @@
  	 anonymous_user_exist/2,
  	 allow_multiple_connections/1,
  	 register_connection/3,
 -	 unregister_connection/3
 +	 unregister_connection/3,
-+	 is_anonymous_session/1
++	 is_anonymous_session/1,
++	 is_anonymous_auth_module/1
  	]).
  
  -export([login/2, check_password/4, user_exists/2,
-@@ -109,15 +110,30 @@ allow_multiple_connections(Host) ->
+@@ -109,15 +111,32 @@ allow_multiple_connections(Host) ->
  anonymous_user_exist(User, Server) ->
      lists:any(
        fun({_LResource, Info}) ->
@@ -60,11 +68,13 @@ index 6ce31f518..f2a1a703d 100644
 +%% PEP nodes, private storage and vCard were left behind).
 +-spec is_anonymous_session(ejabberd_sm:info()) -> boolean().
 +is_anonymous_session(Info) ->
-+    case proplists:get_value(auth_module, Info) of
-+	?MODULE -> true;
-+	anonymous -> true;
-+	_ -> false
-+    end.
++    is_anonymous_auth_module(proplists:get_value(auth_module, Info)).
++
++%% The same for an auth_module itself (a c2s state's).
++-spec is_anonymous_auth_module(atom()) -> boolean().
++is_anonymous_auth_module(?MODULE) -> true;
++is_anonymous_auth_module(anonymous) -> true;
++is_anonymous_auth_module(_) -> false.
 +
  %% Register connection
  -spec register_connection(ejabberd_sm:sid(), jid(), ejabberd_sm:info()) -> ok.
@@ -77,7 +87,7 @@ index 6ce31f518..f2a1a703d 100644
  	    % Register user only if we are first resource
  	    case ejabberd_sm:get_user_resources(LUser, LServer) of
  		[LResource] ->
-@@ -125,7 +141,7 @@ register_connection(_SID,
+@@ -125,7 +144,7 @@ register_connection(_SID,
  		_ ->
  		    ok
  	    end;
@@ -86,7 +96,7 @@ index 6ce31f518..f2a1a703d 100644
  	    ok
      end.
  
-@@ -133,8 +149,8 @@ register_connection(_SID,
+@@ -133,8 +152,8 @@ register_connection(_SID,
  -spec unregister_connection(ejabberd_sm:sid(), jid(), ejabberd_sm:info()) -> any().
  unregister_connection(_SID,
  		      #jid{luser = LUser, lserver = LServer}, Info) ->
@@ -97,7 +107,7 @@ index 6ce31f518..f2a1a703d 100644
  	    % Remove user data only if there is no more resources around
  	    case ejabberd_sm:get_user_resources(LUser, LServer) of
  		[] ->
-@@ -142,7 +158,7 @@ unregister_connection(_SID,
+@@ -142,7 +161,7 @@ unregister_connection(_SID,
  		_ ->
  		    ok
  	    end;
@@ -133,7 +143,7 @@ index 59acbccc7..e767f6e77 100644
  -spec store_last_info(binary(), binary(), non_neg_integer(), binary()) -> any().
  store_last_info(User, Server, TimeStamp, Status) ->
 diff --git a/src/mod_register.erl b/src/mod_register.erl
-index 3c43f0f57..8f751de0a 100644
+index 3c43f0f57..4307b0242 100644
 --- a/src/mod_register.erl
 +++ b/src/mod_register.erl
 @@ -100,7 +100,9 @@ user_send_packet({#iq{type = set} = IQ, C2sState} = Acc) ->
@@ -142,8 +152,8 @@ index 3c43f0f57..8f751de0a 100644
  	    case maps:get(password_change_disabled, C2sState, false) == true orelse
 -	        maps:get(auth_module, C2sState, unknown) == mod_auth_fast
 +	        maps:get(auth_module, C2sState, unknown) == mod_auth_fast orelse
-+	        ejabberd_auth_anonymous:is_anonymous_session(
-+		  [{auth_module, maps:get(auth_module, C2sState, unknown)}])
++	        ejabberd_auth_anonymous:is_anonymous_auth_module(
++		  maps:get(auth_module, C2sState, unknown))
  	    of
  		true ->
  		    {xmpp:put_meta(IQ, disable_password_change, true), C2sState};

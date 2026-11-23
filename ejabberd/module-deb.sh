@@ -16,6 +16,11 @@
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
+#   ejabberd-mod-guests         mod_guests, what an anonymous session (the
+#                               group rooms' guests) may do: write only to
+#                               itself, the domain and the rooms; proof of
+#                               work before it, a rate per address and a cap;
+#                               what a crash left swept at start
 #   ejabberd-mod-asip           mod_asip, the XMPP-to-SIP phone gateway inside
 #                               ejabberd (mod_asip_call, mod_asip_registrar,
 #                               mod_asip_opt, mod_asip_sdp, mod_asip_jingle):
@@ -120,6 +125,7 @@ apush_version=$(version ejabberd/modules/mod_apush $header_patches)
 component_iq_version=$(version ejabberd/modules/mod_component_iq)
 schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
+guests_version=$(version ejabberd/modules/mod_guests)
 asip_version=$(version ejabberd/modules/mod_asip)
 matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 captcha_pow_version=$(version ejabberd/patches)
@@ -131,7 +137,7 @@ matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD --
 "$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
-    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e ASIP_VERSION="$asip_version" \
+    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e ASIP_VERSION="$asip_version" \
     -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" "$tag" sh -eu -c '
@@ -303,6 +309,44 @@ through them.
 
 then ejabberdctl reload_config, or restart ejabberd (systemctl restart
 ejabberd), on each node.
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+
+cat > /tmp/README.guests <<EOF
+mod_guests $GUESTS_VERSION -- what anonymous sessions may do, for ejabberd 26.09 (ProcessOne .deb)
+
+For a host that takes SASL ANONYMOUS logins beside its accounts (the
+another.im group rooms'"'"' guests). Keyed on the session'"'"'s own auth_module,
+never on the user'"'"'s name:
+
+- a guest writes only to its own JIDs, the bare domain and the services
+  named (the rooms); anything else, presence subscriptions and push
+  enables are refused not-allowed, so nothing goes to another user, a
+  component or another server;
+- proof of work before the session (anonymous_pow, captcha_pow'"'"'s unit;
+  auto is captcha_pow + 1): a pow stream feature
+  (https://ns.another.im/pow/0) solved in the ANONYMOUS trace as
+  pow:LABEL:COUNTER;
+- max_logins_per_ip anonymous logins per address in each login_window,
+  max_sessions guests on the node at once;
+- at start, the rows of guests a stop or crash left behind are removed.
+
+Needs ejabberd-patch-captcha-pow of this release (its
+ejabberd-sasl-anonymous.patch removes a guest'"'"'s data when it leaves).
+In /opt/ejabberd/conf/ejabberd.yml, under the guests'"'"' host'"'"'s host_config
+(anotherim-server'"'"'s README "Guests" has the whole recipe):
+
+  modules:
+    mod_guests:
+      services: [conference.example.org, muc2.example.org]
+      max_logins_per_ip: 20
+      login_window: 60
+      max_sessions: 1000
+      anonymous_pow: auto
+
+then: ejabberdctl reload_config   (or restart ejabberd), on each node.
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
@@ -522,6 +566,11 @@ pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
  sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
+pack ejabberd-mod-guests "$GUESTS_VERSION" "Description: what anonymous sessions may do in ejabberd (mod_guests)
+ For SASL ANONYMOUS guests beside a host'"'"'s accounts: they write only to
+ themselves, the domain and the rooms; proof of work before the session, a
+ rate per address and a cap; what a crash left behind swept at start.
+ Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.guests mod_guests
 pack ejabberd-mod-asip "$ASIP_VERSION" "Description: the XMPP-to-SIP phone gateway inside ejabberd (mod_asip)
  Users call phone numbers as <number>@sip.<host> from any Jingle client and
  the PBX, registered with ejabberd as its SIP peer, calls them; replaces the

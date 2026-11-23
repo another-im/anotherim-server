@@ -1,0 +1,351 @@
+%%% mod_guests's tests, on an ejabberd started in this node
+%%% (mod_guests_tests.yml). The c2s hooks are run with a state map shaped
+%%% like ejabberd_c2s's, this module standing in for ejabberd_c2s as the
+%%% state's `mod' (what the module sends lands in the state's `sent'); a
+%%% guest's session is this test process's, opened in ejabberd_sm, so the
+%%% errors the fence routes back arrive here.
+-module(mod_guests_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("xmpp/include/xmpp.hrl").
+
+-export([send/2]).
+
+-define(M, mod_guests).
+-define(HOST, <<"example.com">>).
+-define(GUEST, <<"18446744073709551615123">>).
+
+ejabberd_test_() ->
+    {setup, fun() -> test_runner:start_ejabberd(?MODULE) end, fun test_runner:stop_ejabberd/1,
+     fun(_) ->
+	     [{timeout, 30, {Name, F}}
+	      || {Name, F} <- [{"the module's options", fun options/0},
+			       {"what an anonymous session is", fun anonymous/0},
+			       {"the fence lets a guest write to itself, the domain and the rooms", fun fence_allows/0},
+			       {"and refuses everyone and everything else", fun fence_refuses/0},
+			       {"an account is not fenced", fun accounts/0},
+			       {"the proof of work is offered and checked", fun pow/0},
+			       {"a wrong, missing, used or late proof is refused", fun pow_refused/0},
+			       {"over SASL2 the same", fun pow_sasl2/0},
+			       {"no proof asked: none offered, a trace ignored", fun no_pow/0},
+			       {"three logins per address in a window, an IPv6 /64 as one", fun rate/0},
+			       {"the window's counts go", fun prune/0},
+			       {"five guests at once", fun cap/0},
+			       {"the sweep removes what a crash left of a guest", fun sweep/0},
+			       {"and finds guests in mod_last's SQL store", fun sweep_sql/0},
+			       {"the process", fun process/0}]]
+     end}.
+
+%% ejabberd_c2s's send, for the refusals
+send(State, Pkt) -> State#{sent => Pkt}.
+
+j(S) -> jid:decode(S).
+
+guest_jid() -> jid:make(?GUEST, ?HOST, <<"web">>).
+
+state(Host, AuthModule) ->
+    #{lserver => Host, jid => jid:make(?GUEST, Host, <<"web">>), auth_module => AuthModule,
+      lang => <<"en">>, mod => ?MODULE, ip => {{192, 0, 2, 1}, 5222},
+      stream_authenticated => false}.
+state() -> state(?HOST, anonymous).
+
+options() ->
+    ?assertMatch(#{desc := [_], opts := [_ | _]}, ?M:mod_doc()),
+    ?assertMatch([{mod_last, soft}], ?M:depends(?HOST, [])),
+    ?assertEqual(ok, ?M:reload(?HOST, #{}, #{})),
+    ?assertEqual([<<"conference.example.com">>], gen_mod:get_module_opt(?HOST, ?M, services)),
+    ?assertEqual(2, ?M:pow_difficulty(?HOST)),
+    ?assertEqual(0, ?M:pow_difficulty(<<"nopow.example">>)),
+    ?assertEqual(0, ?M:auto_pow(false)),
+    ?assertEqual(<<"192.0.2.1">>, iolist_to_binary(?M:ip_text(state()))),
+    ?assertEqual(<<"?">>, ?M:ip_text(#{})),
+    ?assertEqual(60, gen_mod:get_module_opt(<<"plain.example">>, ?M, login_window)).
+
+anonymous() ->
+    ?assert(?M:is_anonymous(#{auth_module => anonymous})),
+    ?assert(?M:is_anonymous([{auth_module, ejabberd_auth_anonymous}])),
+    ?assertNot(?M:is_anonymous(#{auth_module => ejabberd_auth_mnesia})),
+    ?assertNot(?M:is_anonymous(#{})),
+    ?assertNot(?M:is_anonymous([{auth_module, mod_auth_fast}])),
+    ?assertNot(?M:is_anonymous(undefined)).
+
+msg(To) -> #message{type = chat, id = <<"m1">>, from = guest_jid(), to = j(To), body = [#text{data = <<"hi">>}]}.
+
+hook(Pkt) -> hook(Pkt, state()).
+hook(Pkt, State) -> ?M:user_send_packet({Pkt, State}).
+
+passes(Pkt) -> ?assertEqual({Pkt, state()}, hook(Pkt)).
+
+%% Refused: dropped, and the guest (this process's session) gets not-allowed.
+refused(Pkt) ->
+    with_session(fun() ->
+			 ?assertMatch({stop, {drop, _}}, hook(Pkt)),
+			 receive
+			     {route, #message{type = error} = E} -> ok = check_not_allowed(E);
+			     {route, #iq{type = error} = E} -> ok = check_not_allowed(E);
+			     {route, #presence{type = error} = E} -> ok = check_not_allowed(E)
+			 after 2000 -> error({no_error_back, Pkt})
+			 end
+		 end).
+
+check_not_allowed(E) ->
+    #stanza_error{reason = 'not-allowed'} = xmpp:get_error(E),
+    ok.
+
+with_session(F) ->
+    SID = {erlang:timestamp(), self()},
+    ejabberd_sm:open_session(SID, ?GUEST, ?HOST, <<"web">>, 0, [{auth_module, anonymous}]),
+    try F() after ejabberd_sm:close_session(SID, ?GUEST, ?HOST, <<"web">>) end.
+
+fence_allows() ->
+    passes(msg(<<?GUEST/binary, "@example.com">>)),
+    passes(msg(<<?GUEST/binary, "@example.com/other">>)),
+    passes(#iq{type = get, id = <<"d">>, from = guest_jid(), to = j(?HOST), sub_els = [#disco_info{}]}),
+    passes(#iq{type = get, id = <<"d">>, from = guest_jid(), to = j(<<"example.com/res">>), sub_els = [#ping{}]}),
+    passes(msg(<<"lobby@conference.example.com">>)),
+    passes(#presence{from = guest_jid(), to = j(<<"lobby@conference.example.com/guest">>)}),
+    passes(msg(<<"lobby@conference.example.com/ann">>)),
+    passes(#presence{from = guest_jid()}),
+    passes(#iq{type = set, id = <<"r">>, from = guest_jid(), sub_els = [#roster_query{}]}).
+
+fence_refuses() ->
+    refused(msg(<<"ann@example.com">>)),
+    refused(msg(<<"victim@example.org">>)),
+    refused(msg(<<"bob%example.org@matrix.example.com">>)),
+    refused(#iq{type = set, id = <<"t">>, from = guest_jid(), to = j(<<"telegram.example.com">>),
+		sub_els = [#disco_info{}]}),
+    refused(#iq{type = get, id = <<"p">>, from = guest_jid(), to = j(<<"people.example.com">>),
+		sub_els = [#disco_info{}]}),
+    refused(#presence{type = subscribe, from = guest_jid(), to = j(<<"ann@example.com">>)}),
+    refused(#presence{type = subscribe, from = guest_jid(), to = j(<<"lobby@conference.example.com">>)}),
+    refused(#presence{type = subscribed, from = guest_jid(), to = j(<<"ann@example.com">>)}),
+    refused(#iq{type = set, id = <<"e">>, from = guest_jid(), to = j(<<?GUEST/binary, "@example.com">>),
+		sub_els = [#push_enable{jid = j(<<"push.example.org">>), node = <<"n">>}]}),
+    %% an error or a result is dropped without an answer
+    with_session(fun() ->
+			 Err = #message{type = error, id = <<"x">>, from = guest_jid(), to = j(<<"ann@example.com">>)},
+			 ?assertMatch({stop, {drop, _}}, hook(Err)),
+			 Res = #iq{type = result, id = <<"y">>, from = guest_jid(), to = j(<<"ann@example.com">>)},
+			 ?assertMatch({stop, {drop, _}}, hook(Res)),
+			 receive {route, Pkt} -> error({unexpected, Pkt}) after 300 -> ok end
+		 end).
+
+accounts() ->
+    St = state(?HOST, ejabberd_auth_mnesia),
+    Pkt = msg(<<"victim@example.org">>),
+    ?assertEqual({Pkt, St}, hook(Pkt, St)),
+    ?assertEqual({drop, St}, hook(drop, St)),
+    ?assertEqual({drop, state()}, hook(drop, state())),
+    %% a state with no JID yet (no session) is not looked at
+    ?assertEqual({#presence{}, #{}}, ?M:user_send_packet({#presence{}, #{}})).
+
+%% The challenge of a stream, solved as the clients solve the registration's.
+challenge() ->
+    St = ?M:c2s_stream_started(state(), #stream_start{}),
+    [#xmlel{name = <<"pow">>, attrs = Attrs, children = [{xmlcdata, Label}]}] = ?M:c2s_pre_auth_features([], ?HOST),
+    ?assertEqual(<<"https://ns.another.im/pow/0">>, proplists:get_value(<<"xmlns">>, Attrs)),
+    ?assertEqual(<<"sha-256">>, proplists:get_value(<<"algo">>, Attrs)),
+    ?assertEqual(2, byte_size(Label)),
+    {St, proplists:get_value(<<"prefix">>, Attrs), Label}.
+
+solve(Prefix, Label) -> solve(Prefix, Label, 0).
+solve(Prefix, Label, N) ->
+    C = integer_to_binary(N),
+    case ?M:verify_pow(<<Prefix/binary, C/binary>>, Prefix, Label) of
+	true -> C;
+	false -> solve(Prefix, Label, N + 1)
+    end.
+
+auth(St) -> ?M:c2s_auth_result(St, true, ?GUEST).
+
+pow() ->
+    {St, Prefix, Label} = challenge(),
+    Trace = <<"pow:", Prefix/binary, ":", Label/binary, ":", (solve(Prefix, Label))/binary>>,
+    St1 = ?M:c2s_handle_recv(St, el, #sasl_auth{mechanism = <<"ANONYMOUS">>, text = Trace}),
+    ?assertNot(maps:is_key(sent, St1)),
+    St1a = St1#{ip => {{192, 0, 2, 50}, 1}},
+    ?assertEqual(St1a, auth(St1a)),
+    %% another mechanism is not looked at
+    ?assertEqual(St, ?M:c2s_handle_recv(St, el, #sasl_auth{mechanism = <<"SCRAM-SHA-256">>, text = <<>>})),
+    ?assertEqual(St, ?M:c2s_handle_recv(St, el, #iq{})),
+    %% an authenticated stream's restart makes no challenge, an account's login is not looked at
+    ?M:c2s_stream_started(St#{stream_authenticated => true}, #stream_start{}),
+    Acc = state(?HOST, ejabberd_auth_mnesia),
+    ?assertEqual(Acc, auth(Acc)),
+    ?assertEqual(Acc, ?M:c2s_auth_result(Acc, {false, <<"bad">>}, ?GUEST)).
+
+failure_text(#{sent := #sasl_failure{reason = R, text = [#text{data = T}]}}) -> {R, T};
+failure_text(#{sent := #sasl2_failure{reason = R, text = T}}) -> {R, T};
+failure_text(_) -> none.
+
+-define(NO_POW, {'not-authorized', <<"proof of work required">>}).
+
+pow_refused() ->
+    Auth = fun(St, Trace) -> ?M:c2s_handle_recv(St, el, #sasl_auth{mechanism = <<"ANONYMOUS">>, text = Trace}) end,
+    {St1, Prefix1, Label1} = challenge(),
+    ?assertEqual(?NO_POW, failure_text(Auth(St1, <<"pow:", Prefix1/binary, ":", Label1/binary, ":x">>))),
+    {St2, _, _} = challenge(),
+    ?assertEqual(?NO_POW, failure_text(Auth(St2, <<>>))),
+    {St3, Prefix3, Label3} = challenge(),
+    Good = <<"pow:", Prefix3/binary, ":", Label3/binary, ":", (solve(Prefix3, Label3))/binary>>,
+    ?assertNot(maps:is_key(sent, Auth(St3, Good))),
+    %% used up: the same answer again, on the same stream
+    ?assertEqual(?NO_POW, failure_text(Auth(St3, Good))),
+    {St4, Prefix4, Label4} = challenge(),
+    %% another stream's prefix, the right suffix and counter for it
+    Other = <<"00112233">>,
+    ?assertEqual(?NO_POW, failure_text(Auth(St4, <<"pow:", Other/binary, ":", Label4/binary, ":",
+						    (solve(Other, Label4))/binary>>))),
+    _ = Prefix4,
+    ?assertEqual(?NO_POW, failure_text(Auth(St4, <<"pow:00:ffff:1">>))),
+    ?assertEqual(?NO_POW, failure_text(Auth(St4, <<"pow::">>))),
+    %% late: a challenge past its 120 seconds
+    {St5, Prefix5, Label5} = challenge(),
+    put({?M, pow}, {Prefix5, Label5, erlang:monotonic_time(millisecond) - 1}),
+    ?assertEqual(?NO_POW, failure_text(Auth(St5, <<"pow:", Prefix5/binary, ":", Label5/binary, ":", (solve(Prefix5, Label5))/binary>>))),
+    %% a login that never showed a proof (no ANONYMOUS auth seen) is refused at its result
+    {St6, _, _} = challenge(),
+    ?assertMatch({stop, _}, auth(St6)),
+    {stop, St7} = auth(St6),
+    ?assertEqual(?NO_POW, failure_text(St7)),
+    %% the state's owner is this process: the stream is closed after the failure
+    {St8, _, _} = challenge(),
+    ?assertMatch(#{sent := _}, Auth(St8#{owner => self()}, <<>>)).
+
+pow_sasl2() ->
+    {St, Prefix, Label} = challenge(),
+    Auth = fun(S, T) -> ?M:c2s_handle_recv(S, el, #sasl2_authenticate{mechanism = <<"ANONYMOUS">>, initial_response = T}) end,
+    ?assertMatch(#{sent := #sasl2_failure{reason = 'not-authorized'}}, Auth(St, undefined)),
+    {St1, Prefix1, Label1} = challenge(),
+    _ = {Prefix, Label},
+    Good = Auth(St1, <<"pow:", Prefix1/binary, ":", Label1/binary, ":", (solve(Prefix1, Label1))/binary>>),
+    ?assertNot(maps:is_key(sent, Good)),
+    Good1 = Good#{sasl2_inline_els => [], ip => {{192, 0, 2, 51}, 1}},
+    ?assertEqual(Good1, auth(Good1)),
+    {St2, _, _} = challenge(),
+    {stop, St3} = auth(St2#{sasl2_inline_els => []}),
+    ?assertEqual(?NO_POW, failure_text(St3)).
+
+no_pow() ->
+    St = ?M:c2s_stream_started(state(<<"nopow.example">>, anonymous), #stream_start{}),
+    ?assertEqual([], ?M:c2s_pre_auth_features([], <<"nopow.example">>)),
+    ?assertEqual(St, ?M:c2s_handle_recv(St, el, #sasl_auth{mechanism = <<"ANONYMOUS">>, text = <<"pow:00:00:1">>})),
+    ?assertEqual(St, auth(St)),
+    %% no anonymous login on the host: no proof either
+    Plain = ?M:c2s_stream_started(state(<<"plain.example">>, anonymous), #stream_start{}),
+    ?assertEqual([], ?M:c2s_pre_auth_features([], <<"plain.example">>)),
+    ?assertEqual(Plain, ?M:c2s_handle_recv(Plain, el, #sasl_auth{mechanism = <<"ANONYMOUS">>, text = <<>>})).
+
+%% A login on nopow.example (no proof), from IP.
+login(IP) ->
+    St = state(<<"nopow.example">>, anonymous),
+    auth(St#{ip => {IP, 4000}}).
+
+rate() ->
+    IP = {192, 0, 2, 9},
+    St = (state(<<"nopow.example">>, anonymous))#{ip => {IP, 4000}},
+    [?assertEqual(St, login(IP)) || _ <- [1, 2, 3]],
+    {stop, Refused} = login(IP),
+    ?assertEqual({'temporary-auth-failure', <<"too many guests from this address, try again later">>},
+		 failure_text(Refused)),
+    ?assertMatch(#{}, login({192, 0, 2, 10})),
+    V6a = {16#2001, 16#db8, 1, 2, 0, 0, 0, 1},
+    V6b = {16#2001, 16#db8, 1, 2, 9, 9, 9, 9},
+    ?assertMatch(#{}, login(V6a)),
+    ?assertMatch(#{}, login(V6b)),
+    ?assertMatch(#{}, login(V6a)),
+    ?assertMatch({stop, _}, login(V6b)),
+    ?assertMatch(#{}, login({16#2001, 16#db8, 1, 3, 0, 0, 0, 1})),
+    %% a state with no address is not counted
+    ?assertEqual(ok, ?M:rate(#{}, <<"nopow.example">>)),
+    %% no limits at all on sql.example (0 and 0): its proof shown, logins from one address pass
+    SqlSt = (state(<<"sql.example">>, anonymous))#{ip => {IP, 1}},
+    [begin put({?M, pow_ok}, true), ?assertEqual(SqlSt, auth(SqlSt)) end || _ <- lists:seq(1, 5)].
+
+prune() ->
+    Tab = ?M:logins_tab(?HOST),
+    ets:insert(Tab, {{{198, 51, 100, 1}, 0}, 7}),
+    gen_mod:get_module_proc(?HOST, ?M) ! prune,
+    {error, badarg} = gen_server:call(gen_mod:get_module_proc(?HOST, ?M), sync),
+    ?assertEqual([], ets:lookup(Tab, {{198, 51, 100, 1}, 0})).
+
+cap() ->
+    Host = <<"nopow.example">>,
+    Sids = [{erlang:timestamp(), list_to_pid("<0.0." ++ integer_to_list(N) ++ ">")} || N <- lists:seq(1, 5)],
+    [ok = ?M:register_connection(S, jid:make(<<"1">>, Host), [{auth_module, anonymous}]) || S <- Sids],
+    ok = ?M:register_connection(x, jid:make(<<"a">>, Host), [{auth_module, ejabberd_auth_mnesia}]),
+    St = (state(Host, anonymous))#{ip => {{203, 0, 113, 1}, 1}},
+    {stop, Refused} = auth(St),
+    ?assertEqual({'temporary-auth-failure', <<"too many guests, try again later">>}, failure_text(Refused)),
+    ok = ?M:remove_connection(hd(Sids), jid:make(<<"1">>, Host), []),
+    ?assertEqual(St, auth(St)),
+    [?M:remove_connection(S, jid:make(<<"1">>, Host), []) || S <- Sids].
+
+%% What a guest leaves on its host, with no session ever removing it.
+leave(User, Host) ->
+    J = jid:make(User, Host),
+    mod_last:store_last_info(User, Host, 1, <<"gone">>),
+    mod_roster:set_item_and_notify_clients(J, #roster_item{jid = jid:make(<<"ann">>, Host), name = <<"Ann">>}, false),
+    ok = mod_private:set_data(J, [{<<"g:n">>, #xmlel{name = <<"n">>, attrs = [{<<"xmlns">>, <<"g:n">>}]}}]),
+    ok.
+
+left(User, Host) ->
+    {mod_last:get_last_info(User, Host), mod_roster:get_roster(User, Host), mod_private:get_data(User, Host)}.
+
+sweep() ->
+    Guest = <<"4242424242424242424242">>,
+    leave(Guest, ?HOST),
+    %% an account of digits and a leftover with another name stay
+    ok = ejabberd_auth:try_register(<<"5551234">>, ?HOST, <<"secret">>),
+    leave(<<"5551234">>, ?HOST),
+    leave(<<"ghost">>, ?HOST),
+    ?assertMatch({{ok, 1, <<"gone">>}, [_], [_]}, left(Guest, ?HOST)),
+    ?assert(?M:sweep(?HOST) >= 1),
+    ?assertEqual({not_found, [], []}, left(Guest, ?HOST)),
+    ?assertMatch({{ok, _, _}, [_], [_]}, left(<<"5551234">>, ?HOST)),
+    ?assertMatch({{ok, _, _}, [_], [_]}, left(<<"ghost">>, ?HOST)),
+    ?assertEqual(0, ?M:sweep(?HOST)),
+    %% a live guest is not swept
+    Live = <<"7777777777777777777777">>,
+    leave(Live, ?HOST),
+    SID = {erlang:timestamp(), self()},
+    ejabberd_sm:open_session(SID, Live, ?HOST, <<"r">>, 0, [{auth_module, anonymous}]),
+    ?assertEqual(0, ?M:sweep(?HOST)),
+    ejabberd_sm:close_session(SID, Live, ?HOST, <<"r">>),
+    ?assertEqual(0, ?M:sweep(?HOST)),	% its session's end removed it
+    ?assertEqual([], ?M:mnesia_users(no_such_table, ?HOST)),
+    ?assertEqual({<<>>, <<>>}, ?M:user_of(other)),
+    %% no mod_last on a host: no candidates from it
+    ?assertEqual([], ?M:last_users(<<"no.such.host">>)).
+
+sweep_sql() ->
+    Host = <<"sql.example">>,
+    Guest = <<"3131313131313131313131">>,
+    mod_last:store_last_info(Guest, Host, 1, <<"gone">>),
+    ?assert(lists:member(Guest, ?M:last_users(Host))),
+    ?assertEqual(1, ?M:sweep(Host)),
+    %% a host with no SQL of its own: nothing from it
+    ?assertEqual([], catch ?M:sql_users(<<"plain.example">>)),
+    ?assertEqual(not_found, mod_last:get_last_info(Guest, Host)).
+
+process() ->
+    Proc = gen_mod:get_module_proc(?HOST, ?M),
+    Guest = <<"5656565656565656565656">>,
+    leave(Guest, ?HOST),
+    ok = ?M:ejabberd_started(),
+    {error, badarg} = gen_server:call(Proc, sync),
+    ?assertEqual({not_found, [], []}, left(Guest, ?HOST)),
+    leave(Guest, ?HOST),
+    Proc ! startup,
+    {error, badarg} = gen_server:call(Proc, sync),
+    ?assertEqual({not_found, [], []}, left(Guest, ?HOST)),
+    gen_server:cast(Proc, other),
+    Proc ! other,
+    gen_mod:get_module_proc(<<"nopow.example">>, ?M) ! startup,
+    {error, badarg} = gen_server:call(Proc, sync),
+    ?assertEqual(ok, ?M:terminate(normal, ?HOST)),
+    ?assertEqual({ok, ?HOST}, ?M:code_change(old, ?HOST, extra)),
+    %% stopped and started again on a running server
+    ok = gen_mod:stop_module(<<"nopow.example">>, ?M),
+    _ = gen_mod:start_module(<<"nopow.example">>, ?M),
+    ?assert(gen_mod:is_loaded(<<"nopow.example">>, ?M)).

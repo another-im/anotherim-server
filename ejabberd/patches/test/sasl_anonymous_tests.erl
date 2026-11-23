@@ -32,7 +32,9 @@ sessions() ->
     ?assert(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_anonymous}])),
     ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_mnesia}])),
     ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, mod_auth_fast}])),
-    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([])).
+    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([])),
+    ?assert(ejabberd_auth_anonymous:is_anonymous_auth_module(anonymous)),
+    ?assertNot(ejabberd_auth_anonymous:is_anonymous_auth_module(unknown)).
 
 open(User, Res, AuthModule) ->
     SID = {erlang:timestamp(), self()},

@@ -14,6 +14,11 @@
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
 ###   AUTH_METHOD           mnesia, or [mnesia, anonymous] with MUC2=1 (the
 ###                         group rooms' guests log in anonymously)
+###   GUEST_SERVICES        where a guest may write besides itself and the
+###                         domain: [conference.<domain>], and muc2.<domain>
+###                         with MUC2=1 (mod_guests)
+###   ANONYMOUS_POW         the guests' proof of work in hex digits, auto
+###                         (POW_DIFFICULTY and one more) unless given, 0 none
 ###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
 ###   MUC2_COMPONENT        the group rooms' listener's hosts map,
 ###                         {muc2.<domain>: {password: <its own secret>}},
@@ -106,10 +111,12 @@ default_db: mnesia
 ## group rooms' guests from a link (MUC2's docs/guests.md), on the domain
 ## itself and no other host. A client that offers ANONYMOUS gets a random
 ## user on the domain for one session; the accounts log in as before. The
-## guest is the ACL `anonymous` below (its rights), the rest of it
-## ejabberd-sasl-anonymous.patch (README.md "Patched ejabberd"): when its
-## session ends everything ejabberd kept for it goes (roster, archive, PEP,
-## private storage, vCard, push registrations), and it can set no password.
+## guest is mod_guests below (where it may write, its proof of work, the
+## rate and the cap, the sweep after a crash), the ACL `anonymous` (the
+## rights it is refused) and ejabberd-sasl-anonymous.patch (README.md
+## "Patched ejabberd"): when its session ends everything ejabberd kept for
+## it goes (roster, archive, PEP, private storage, vCard, push
+## registrations), and it can set no password.
 ## SASL1 only: ejabberd 26.09 offers ANONYMOUS in SASL2 too, but only to a
 ## stream naming a user, whose identity it then must be, so it never
 ## succeeds there.
@@ -328,10 +335,12 @@ acl:
   ## the anonymous users (auth_method above, with MUC2=1). ejabberd has no
   ## ACL for how a session logged in, but it names an anonymous user by
   ## digits alone, a random 64-bit number and a counter (xmpp_sasl_anonymous;
-  ## 16 digits or more but once in a hundred thousand logins), and
+  ## 16 digits or more but about once in ten million logins), and
   ## registration here refuses such a name (the access rule register), so
   ## no account matches. Where `local` lets a user in, the access rule
-  ## `accounts` lets in only the accounts.
+  ## `accounts` lets in only the accounts. A guest with a shorter name
+  ## escapes these rules but not mod_guests, which goes by how the session
+  ## logged in.
   anonymous:
     user_regexp: "^[0-9]{16,}$"
 
@@ -437,8 +446,8 @@ shaper:
 
 shaper_rules:
   ## an anonymous user is one session (a login names no user to add a
-  ## second one to); this is no limit on how many log in, which ejabberd
-  ## has none of
+  ## second one to); how many log in is mod_guests' (a rate per address,
+  ## a cap)
   max_user_sessions:
     1: anonymous
     10: all
@@ -485,6 +494,21 @@ modules:
   mod_component_iq: {}
   mod_configure: {}
   mod_disco: {}
+  ## The guests, anonymous sessions (with MUC2=1; ejabberd/modules/mod_guests),
+  ## by how the session logged in, not by name: a guest writes only to its
+  ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
+  ## not-allowed anything else (another user, a gateway, the directory,
+  ## another server: no s2s), any presence subscription and enabling push;
+  ## before the session it solves a proof of work (ANONYMOUS_POW, in the
+  ## stream's features, the registration's hashcash), at most 20 logins an
+  ## address (an IPv6 /64) a minute and 1000 guests on the node at once;
+  ## at start, what guests a stop or crash left behind is removed.
+  mod_guests:
+    services: GUEST_SERVICES
+    anonymous_pow: ANONYMOUS_POW
+    max_logins_per_ip: 20
+    login_window: 60
+    max_sessions: 1000
   mod_host_meta:
     websocket_url: "wss://@DOMAIN@:5443/websocket"
   mod_http_api: {}

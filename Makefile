@@ -14,7 +14,7 @@
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_asip (+its five helper beams), the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, the release's modules on mod_muc_room.hrl, the header) as seven .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_asip (+its five helper beams), the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, ejabberd_auth_anonymous, mod_register, mod_last, the release's modules on mod_muc_room.hrl, the header) as eight .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
 #   make test-sip                      live: mod_asip in ejabberd 26.09 with a real FreeSWITCH registered over
 #                                      TLS, calls both ways (tests/sip/; needs libtacky's dist/tackyd, LIBTACKY)
