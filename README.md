@@ -1143,7 +1143,7 @@ answer checked by the release's own `process_pow_reply`, and makes
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
 grace period, the subscribe, mod_privilege, the resumption wait, SASL
-ANONYMOUS, the anonymous username, SASL2 for anonymous logins; the
+ANONYMOUS, the anonymous username, SASL2 for anonymous logins, the roster probe; the
 `xmpp-*.patch` among them to the
 release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
 compiles the files they touch with the
@@ -1230,7 +1230,7 @@ same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
 `mod_register`, `mod_last`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
 `mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`, `ejabberd_config`,
 `ejabberd_option`, `ejabberd_options`, `ejabberd_options_doc`,
-`mod_auth_fast`, `mod_scram_upgrade`; the xmpp library's `xmpp`,
+`mod_auth_fast`, `mod_scram_upgrade`, `mod_roster`; the xmpp library's `xmpp`,
 `xmpp_config`, `xmpp_sasl_anonymous` and `xmpp_stream_in` in its own ebin)
 and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
@@ -1275,6 +1275,21 @@ ships in `ejabberd-patch-captcha-pow` with the others (`mod_stream_mgmt`
 diverted like the rest); it changes no header, so the installed
 `ejabberd-mod-apush` stays.
 
+`ejabberd/patches/ejabberd-roster-probe.patch` (the eleventh in `series`,
+`src/mod_roster.erl` only, our upstream branch `fix/roster-probe-on-approval`)
+lets a contact the user approved last hear the user's PEP events (avatar,
+nick, mood, a profile cover). ejabberd notifies a contact of PEP items only
+through the caps the user's session took from the contact's presence, and
+`mod_caps` takes them only from a presence that arrives while the user's
+roster item is `from` or `both`. When the user had the contact's approval
+first (`to`) and approves the contact after, the contact's presence came
+on `to` and was skipped, and nothing came again: no notification reached the
+contact until it sent another presence or the user signed in again. Two
+people adding each other at once hit this about every other time (10 of 20
+on the rig, avatar and cover alike). On that transition (`to` to `both`)
+the user's server now probes the contact, as Prosody does, and the
+contact's presence comes again on `both` (20 of 20). It changes no header.
+
 ## Production: what this release changes (2026-11-23)
 
 For a server on ProcessOne's ejabberd 26.09-1 .deb with our packages
@@ -1282,12 +1297,13 @@ For a server on ProcessOne's ejabberd 26.09-1 .deb with our packages
 in this order, the deploy itself being the operator's:
 
 1. **The patch package and the guests.** `ejabberd-patch-captcha-pow` of
-   this build (the ninth and tenth patches, SASL2 for anonymous logins and
+   this build (the eleventh patch, the roster probe since
+   server-2026-11-24, the ninth and tenth patches, SASL2 for anonymous logins and
    no FAST token or SCRAM upgrade for them, the seventh and eighth, the
    guests' names `guest-<hex>` with the xmpp library's half, the sixth,
    SASL ANONYMOUS, and the fifth, the resumption wait, are in it;
-   twenty-six files diverted now, four of them in `lib/xmpp-1.13.5/ebin`;
-   since server-2026-11-23b, `mod_auth_fast`, `mod_scram_upgrade` and
+   twenty-seven files diverted now, four of them in `lib/xmpp-1.13.5/ebin`;
+   `mod_roster` new among them since server-2026-11-24; since server-2026-11-23b, `mod_auth_fast`, `mod_scram_upgrade` and
    `xmpp_stream_in` are new among them) and
    `ejabberd-mod-guests`, then `ejabberd-mod-apush` of this build (the
    subscribe pushes for a transport's users, the call-end push). A restart
@@ -1720,8 +1736,8 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   no account crashes no hook (`mod_scram_upgrade` loaded), and `ejabberdctl
   register guest-dave` is refused.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's twenty-one beams, `mod_muc_room.hrl` and the xmpp library's
-  four beams diverted (twenty-six files),
+  release's twenty-two beams, `mod_muc_room.hrl` and the xmpp library's
+  four beams diverted (twenty-seven files),
   ejabberd-mod-apush depending on it, both keyed on the header's change
   (production's pair passes it), the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
@@ -1744,7 +1760,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   carries): the new patch package
   alone by `apt install` and by `dpkg -i`, both by one `apt install`, by
   one `dpkg -i`, and by two `dpkg -i` in either order, each ending with
-  everything configured and twenty-six diversions. ejabberd-mod-guests and
+  everything configured and twenty-seven diversions. ejabberd-mod-guests and
   ejabberd-mod-tombstones install beside them and `mod_guests` and
   `mod_tombstones` load with the others; carol, unregistered, may not be
   registered again, `list_tombstones` lists her, `remove_tombstone` frees

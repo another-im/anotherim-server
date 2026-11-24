@@ -11,3 +11,4 @@ ejabberd-anonymous-username.patch
 ejabberd-sasl2-anonymous.patch
 xmpp-anonymous-username.patch
 xmpp-sasl2-anonymous.patch
+ejabberd-roster-probe.patch

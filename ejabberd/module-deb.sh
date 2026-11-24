@@ -39,7 +39,8 @@
 #                               ejabberd_captcha, mod_register_web,
 #                               mod_muc_room, mod_muc, mod_muc_opt and
 #                               mod_privilege, ejabberd_auth_anonymous,
-#                               mod_register, mod_last, ejabberd_config
+#                               mod_register, mod_last, mod_roster,
+#                               ejabberd_config
 #                               and the option modules with
 #                               ejabberd/patches/ applied, and its xmpp
 #                               library's xmpp, xmpp_config and
@@ -55,7 +56,9 @@
 #                               the session it resumes, mod_stream_mgmt; a
 #                               SASL ANONYMOUS user's data removed at
 #                               logout, no password set by it, its name
-#                               set by anonymous_username), the
+#                               set by anonymous_username; a contact
+#                               approved last hears the user's PEP events,
+#                               mod_roster), the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
 #                               mod_mam_sql, mod_muc_admin, mod_muc_log,
@@ -638,6 +641,15 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    no longer crashes (an error logged) at a SASL2 stream of a user who has
    no stored password. ejabberd-mod-guests asks its proof of work on the
    SASL2 ANONYMOUS as on the SASL one.
+11. ejabberd-roster-probe.patch (mod_roster): when a user approves a contact
+    it is subscribed to already (to -> both), the contact'"'"'s presence came
+    to the user'"'"'s sessions before, on '"'"'to'"'"', and mod_caps keeps a
+    contact'"'"'s caps only from a presence on '"'"'from'"'"' or '"'"'both'"'"': so the
+    user'"'"'s PEP events (avatar, nick, mood, ...) never reached that contact
+    until it sent another presence. Two people adding each other at once
+    hit it about every other time. The user'"'"'s server now probes the
+    contact on that transition, as Prosody does, and its presence comes
+    again.
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):
@@ -694,7 +706,7 @@ EOF
 # not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
 # above), so a patch package that changes no header leaves the installed one be
 DIVERT=1 HEADERS=$patched_headers XMPP_BEAMS=$patched_xmpp_beams BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
-pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), mod_privilege fixes
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), mod_privilege fixes
  ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
  mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
  challenges with the XEP-0158 proof of work (captcha_pow), lets a user who
@@ -706,7 +718,8 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  (a prefix and random hex; the xmpp library'"'"'s xmpp_sasl_anonymous with
  it); an anonymous login gets SASL2 and Bind 2 but no FAST token or SCRAM
  upgrade (xmpp_stream_in, mod_auth_fast, mod_scram_upgrade, upstream'"'"'s
- processone/xmpp#121 and processone/ejabberd#4671); the release'"'"'s modules
+ processone/xmpp#121 and processone/ejabberd#4671); a contact approved
+ last is probed, so the user'"'"'s PEP events reach it; the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= XMPP_BEAMS= BREAKS=
