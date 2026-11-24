@@ -6,3 +6,4 @@ ejabberd-muc-captcha-subscribe.patch
 ejabberd-mod-privilege.patch
 ejabberd-sm-replaced-wait.patch
 ejabberd-sasl-anonymous.patch
+ejabberd-roster-probe.patch

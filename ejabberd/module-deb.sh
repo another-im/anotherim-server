@@ -39,7 +39,7 @@
 #                               ejabberd_captcha, mod_register_web,
 #                               mod_muc_room, mod_muc, mod_muc_opt and
 #                               mod_privilege, ejabberd_auth_anonymous,
-#                               mod_register and mod_last with
+#                               mod_register, mod_last and mod_roster with
 #                               ejabberd/patches/ applied
 #                               (a captcha-protected room's join challenge
 #                               carries captcha_pow's proof of work; a user
@@ -51,7 +51,9 @@
 #                               stream resumption no longer waits a second for
 #                               the session it resumes, mod_stream_mgmt; a
 #                               SASL ANONYMOUS user's data removed at
-#                               logout, no password set by it), the
+#                               logout, no password set by it; a contact
+#                               approved last hears the user's PEP events,
+#                               mod_roster), the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
 #                               mod_mam_sql, mod_muc_admin, mod_muc_log,
@@ -572,6 +574,15 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    account with no registration); and mod_last stores no last activity for
    a user that no longer exists. Needed by a server with
    auth_method: [..., anonymous] (anotherim-server: MUX=1, its guests).
+7. ejabberd-roster-probe.patch (mod_roster): when a user approves a contact
+   it is subscribed to already (to -> both), the contact'"'"'s presence came
+   to the user'"'"'s sessions before, on '"'"'to'"'"', and mod_caps keeps a
+   contact'"'"'s caps only from a presence on '"'"'from'"'"' or '"'"'both'"'"': so the
+   user'"'"'s PEP events (avatar, nick, mood, ...) never reached that contact
+   until it sent another presence. Two people adding each other at once
+   hit it about every other time. The user'"'"'s server now probes the
+   contact on that transition, as Prosody does, and its presence comes
+   again.
 
 The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
 
@@ -619,7 +630,7 @@ EOF
 # not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
 # above), so a patch package that changes no header leaves the installed one be
 DIVERT=1 HEADERS=$patched_headers BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
-pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), mod_privilege fixes
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), mod_privilege fixes
  ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
  mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
  challenges with the XEP-0158 proof of work (captcha_pow), lets a user who
@@ -627,7 +638,8 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  answers a MUC/Sub subscribe let through the CAPTCHA instead of dying; a
  component'"'"'s plain iqs and payload-less results pass mod_privilege
  (processone/ejabberd#4651); a SASL ANONYMOUS user'"'"'s data goes at
- logout and it sets no password; the release'"'"'s modules
+ logout and it sets no password; a contact approved last is probed, so the
+ user'"'"'s PEP events reach it; the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= BREAKS=

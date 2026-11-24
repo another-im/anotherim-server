@@ -1084,7 +1084,7 @@ answer checked by the release's own `process_pow_reply`, and makes
 `mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
-grace period, the subscribe, mod_privilege, the resumption wait, SASL ANONYMOUS), compiles the files they touch with the
+grace period, the subscribe, mod_privilege, the resumption wait, SASL ANONYMOUS, the roster probe), compiles the files they touch with the
 modules -- and every file of the release that includes a header they
 change -- and runs `ejabberd/patches/test/` and the patches' own tests on
 them; the image carries the BEAM files over the release's own, the headers
@@ -1134,7 +1134,7 @@ A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
 same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
 `mod_muc`, `mod_muc_opt`, `mod_privilege`, `ejabberd_auth_anonymous`,
 `mod_register`, `mod_last`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
-`mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`) and the patched `mod_muc_room.hrl`
+`mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`, `mod_roster`) and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
 `ejabberd-patch-captcha-pow`, built from the image's build stage, so the
 package and the image carry byte-identical files. It installs them into the
@@ -1176,6 +1176,21 @@ pass without one; a fresh bind over a pending session pays the same). It
 ships in `ejabberd-patch-captcha-pow` with the others (`mod_stream_mgmt`
 diverted like the rest); it changes no header, so the installed
 `ejabberd-mod-apush` stays.
+
+`ejabberd/patches/ejabberd-roster-probe.patch` (the seventh in `series`,
+`src/mod_roster.erl` only, our upstream branch `fix/roster-probe-on-approval`)
+lets a contact the user approved last hear the user's PEP events (avatar,
+nick, mood, a profile cover). ejabberd notifies a contact of PEP items only
+through the caps the user's session took from the contact's presence, and
+`mod_caps` takes them only from a presence that arrives while the user's
+roster item is `from` or `both`. When the user had the contact's approval
+first (`to`) and approves the contact after, the contact's presence came
+on `to` and was skipped, and nothing came again: no notification reached the
+contact until it sent another presence or the user signed in again. Two
+people adding each other at once hit this about every other time (10 of 20
+on the rig, avatar and cover alike). On that transition (`to` to `both`)
+the user's server now probes the contact, as Prosody does, and the
+contact's presence comes again on `both` (20 of 20). It changes no header.
 
 ## Production: what this release changes (2026-11-23)
 
