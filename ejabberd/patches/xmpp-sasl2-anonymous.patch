@@ -1,43 +1,35 @@
 xmpp: SASL2 for a client stream that names no user (processone/xmpp#121)
 
-Upstream commit 11261ae, ported to the xmpp library 1.13.5 (ejabberd
-26.09's, the hex package): SASL2 was offered only when the stream header
-names a user in its 'from', so a client logging in anonymously (the group
-rooms' guests) could use neither SASL2 nor Bind 2. As XEP-0388 says for a
-header without 'from', such a stream is offered SASL2 with ANONYMOUS only,
-when the server lists it, and no FAST mechanisms; the user comes from the
-mechanism, so there is none in the header to compare it with. Without
-ANONYMOUS the stream gets no SASL2 feature, as before; a stream that names a
-user is unchanged. The one hunk not taken as it is: 1.13.5 sets sasl_mech
-without the user agent (no user_agent field in its state).
+Upstream commits 11261ae and 8e7facd, ported to the xmpp library 1.13.5
+(ejabberd 26.09's, the hex package): SASL2 was offered only when the
+stream header names a user in its 'from', so a client logging in
+anonymously (the group rooms' guests) could use neither SASL2 nor Bind 2.
+Such a stream is now offered SASL2 with the same mechanisms as SASL
+(ANONYMOUS, PLAIN, SCRAM, -PLUS as SASL offers them), the password looked
+up for the user the mechanism names, as SASL does, so a client that
+prefers SASL2 and names no user (Gajim) still finds its password
+mechanism; 11261ae alone offered ANONYMOUS only there and such a client
+gave up. No FAST mechanism there: FAST needs a user named in the header.
+A stream that names a user is unchanged. The one hunk not taken as it
+is: 1.13.5 sets sasl_mech without the user agent (no user_agent field in
+its state).
 
 diff --git a/src/xmpp_stream_in.erl b/src/xmpp_stream_in.erl
-index fa49d62..588555a 100644
+index fa49d62..4c07c31 100644
 --- a/src/xmpp_stream_in.erl
 +++ b/src/xmpp_stream_in.erl
-@@ -45,6 +45,10 @@
- -endif.
- 
- -include("xmpp.hrl").
-+
-+%% SASL2 mechanisms offered to a client stream that names no user
-+-define(SASL2_NO_USER_MECHS, [<<"ANONYMOUS">>]).
-+
- -type state() :: #{owner := pid(),
- 		   mod := module(),
- 		   socket := xmpp_socket:socket(),
-@@ -663,6 +667,10 @@ process_stream(#stream_start{to = #jid{server = Server, lserver = LServer},
+@@ -663,6 +663,10 @@ process_stream(#stream_start{to = #jid{server = Server, lserver = LServer},
  		 #jid{luser = LUser}
  		     when NS == ?NS_CLIENT, LUser /= <<>> ->
  		     State1#{sasl2_stream_from => From};
 +		 _ when NS == ?NS_CLIENT ->
-+		     %% No user named: offer SASL2 with the mechanisms that
-+		     %% need no stored credentials of a user (XEP-0388)
++		     %% No user named: offer SASL2 with the mechanisms of
++		     %% SASL, the user coming from the mechanism
 +		     State1#{sasl2_stream_from => undefined};
  		 _ ->
  		     State1
  	     end,
-@@ -1096,8 +1104,13 @@ process_sasl2_request(#sasl2_authenticate{mechanism = Mech, initial_response = C
+@@ -1096,8 +1100,13 @@ process_sasl2_request(#sasl2_authenticate{mechanism = Mech, initial_response = C
  					  user_agent = UA} = Pkt,
  		     #{lserver := LServer} = State) ->
      State1 = State#{sasl_mech => Mech},
@@ -53,7 +45,7 @@ index fa49d62..588555a 100644
  		end,
      {Mechs, PlusDisabled} = get_sasl_mechanisms(State1, sasl2),
      MechsAll = Mechs ++ FastMechs,
-@@ -1165,8 +1178,12 @@ process_sasl2_result({error, Reason, User}, State) ->
+@@ -1165,8 +1174,12 @@ process_sasl2_result({error, Reason, User}, State) ->
  process_sasl2_success(Props, ServerOut,
  		     #{sasl_mech := Mech,
  		       sasl2_inline_els := InlineEls,
@@ -67,7 +59,7 @@ index fa49d62..588555a 100644
      if InitUser /= User ->
  	process_sasl2_failure(not_authorized, User, State);
  	true ->
-@@ -1367,12 +1384,18 @@ send_features(#{stream_version := {1,0},
+@@ -1367,12 +1380,18 @@ send_features(#{stream_version := {1,0},
  	    case {Encrypted, Sasl2, AllowUnencryptedSasl2, TLSAvailable} of
  		{false, true, true, true} ->
  		    St = prepare_password_fun_sasl2(State2),
@@ -90,7 +82,7 @@ index fa49d62..588555a 100644
  		{false, _, _, true} ->
  		    {get_tls_feature(State2), State2};
  		_ ->
-@@ -1412,7 +1435,9 @@ prepare_password_fun_sasl2(#{sasl2_stream_from := #jid{luser = User}} = State) -
+@@ -1412,9 +1431,14 @@ prepare_password_fun_sasl2(#{sasl2_stream_from := #jid{luser = User}} = State) -
  		  fun(_) -> Res end
  	  catch _:{?MODULE, undef} -> fun(_) -> {false, undefined} end
  	  end,
@@ -100,17 +92,24 @@ index fa49d62..588555a 100644
 +    State#{sasl2_password_fun => fun(_) -> {false, undefined} end}.
  
  -spec get_password_fun_sasl2(xmpp_sasl:mechanism(), state()) -> fun().
++get_password_fun_sasl2(Mech, #{sasl2_stream_from := undefined} = State) ->
++    %% No user named: look up the one the mechanism names, as SASL does
++    get_password_fun(Mech, State);
  get_password_fun_sasl2(_Mech, #{sasl2_password_fun := Fun}) ->
-@@ -1469,6 +1494,8 @@ pass_to_mech(#scram{hash = sha512}, Acc) -> [<<"SCRAM-SHA-512">>, <<"SCRAM-SHA-5
- pass_to_mech(List, Acc) when is_list(List) ->
-     lists:foldl(fun pass_to_mech/2, Acc, List).
+     Fun.
  
-+filter_sasl2_user_mechs(Mechs, PlusDisabled, #{sasl2_stream_from := undefined}) ->
-+    {[M || M <- Mechs, lists:member(M, ?SASL2_NO_USER_MECHS)], PlusDisabled};
- filter_sasl2_user_mechs(Mechs, PlusDisabled, State) ->
-     {Pass, _} = (get_password_fun_sasl2(<<>>, State))(<<>>),
-     case pass_to_mech(Pass, []) of
-@@ -1510,9 +1537,20 @@ get_sasl_feature(_) ->
+@@ -1437,6 +1461,10 @@ get_fast_tokens_fun(Mech, State) ->
+     end.
+ 
+ -spec get_sasl_mechanisms(state(), sasl | sasl2) -> {[xmpp_sasl:mechanism()], boolean()}.
++get_sasl_mechanisms(#{sasl2_stream_from := undefined} = State, sasl2) ->
++    %% No user named, whose stored credentials could pick the mechanisms:
++    %% offer those of SASL
++    get_sasl_mechanisms(State, sasl);
+ get_sasl_mechanisms(#{stream_encrypted := Encrypted,
+ 		      xmlns := NS} = State, Type) ->
+     Mechs = if NS == ?NS_CLIENT -> xmpp_sasl:listmech();
+@@ -1510,9 +1538,20 @@ get_sasl_feature(_) ->
      [].
  
  -spec get_sasl2_feature(state()) -> [sasl2_authenticaton() | sasl_channel_binding()].
@@ -131,7 +130,7 @@ index fa49d62..588555a 100644
      {SASL2Features, Bind2Features, ExtraFeatures} =
      try callback(inline_stream_features, State)
      catch _:{?MODULE, undef} ->
-@@ -1520,9 +1558,7 @@ get_sasl2_feature(#{stream_authenticated := false} = State) ->
+@@ -1520,9 +1559,7 @@ get_sasl2_feature(#{stream_authenticated := false} = State) ->
      end,
  
      BindFeature = #bind2_bind{inline = Bind2Features},

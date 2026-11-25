@@ -121,7 +121,7 @@ default_db: mnesia
 ## it goes (roster, archive, PEP, private storage, vCard, push
 ## registrations), and it can set no password.
 ## SASL2 and Bind 2 too: a stream that names no user is offered SASL2 with
-## ANONYMOUS alone, and a guest gets no FAST token or SCRAM upgrade
+## the mechanisms of SASL, and a guest gets no FAST token or SCRAM upgrade
 ## (xmpp-sasl2-anonymous.patch and ejabberd-sasl2-anonymous.patch; the
 ## release offers SASL2 only to a stream naming a user, whose identity it
 ## then must be). The proof of work is asked there as over SASL1.

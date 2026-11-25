@@ -28,7 +28,7 @@
 # roster invitation is gone. A guest whose server is killed (SIGKILL)
 # under it leaves its rows; at the next start mod_guests' sweep removes
 # them. Over SASL2 with Bind 2 (a stream that names no user is offered
-# ANONYMOUS alone there): without the proof or with a wrong one refused as
+# the mechanisms of SASL there): without the proof or with a wrong one refused as
 # over SASL, with it a guest-<16 hex> bound inline that asked for a FAST
 # token and a SCRAM upgrade and got neither, and a guest of the same rights
 # that leaves nothing behind; a stream that names an account is offered its
@@ -219,8 +219,8 @@ out=$(client anon2 localhost 5223 $DOMAIN wrong 2>&1 || true)
 check "and with a wrong one" has "anonymous2: refused not-authorized (proof of work required)"
 out=$(client anon2 localhost 5223 $DOMAIN pow 2>&1 || true)
 echo "$out" | sed 's/^/      /'
-check "a stream that names no user is offered SASL2 with ANONYMOUS alone, the proof of work beside it" \
-    eval 'has "sasl2: ANONYMOUS" && has "pow offered: yes"'
+check "a stream that names no user is offered SASL2 with the mechanisms of SASL, ANONYMOUS and SCRAM among them, the proof of work beside it" \
+    eval 'sasl2=$(sed -n "s/^sasl2: //p" <<<"$out"); [ -n "$sasl2" ] && has "sasl1: $sasl2" && grep -qw ANONYMOUS <<<"$sasl2" && grep -qw SCRAM-SHA-256 <<<"$sasl2" && has "pow offered: yes"'
 check "and no FAST nor SCRAM upgrade" eval 'has "fast offered: no" && has "upgrades offered: none"'
 check "with the proof, a guest guest-<16 hex> logs in and binds inline (Bind 2)" \
     eval 'has "anonymous2: accepted" && grep -qxE "guest: guest-[0-9a-f]{16}@$DOMAIN/.+" <<<"$out" && has "bind2: bound" && has "roster: result"'
@@ -237,6 +237,11 @@ check "after it leaves, nothing of it stays and its user does not exist" \
     eval '[ -z "$(rows "$guest2")" ] && [ "$(archived "$guest2")" = 0 ] && ! "$ENGINE" exec "$NAME" ejabberdctl check_account "$guest2" "$DOMAIN" >/dev/null 2>&1'
 out=$(client sasl2offer localhost 5223 "ann@$DOMAIN" 2>&1 || true)
 check "a stream that names an account is offered SASL2 with its SCRAM as before" grep -q "^sasl2: .*SCRAM-SHA-256" <<<"$out"
+out=$(client nouser2 localhost 5223 "ann@$DOMAIN" secret-ann 2>&1 || true)
+check "an account logs in over SASL2 on a stream that names no user (as Gajim), bound by Bind 2" \
+    eval 'grep -qE "^nouser2: accepted ann@$DOMAIN/" <<<"$out" && has "bind2: bound" && has "roster: result"'
+out=$(client nouser2 localhost 5223 "ann@$DOMAIN" wrong-ann 2>&1 || true)
+check "and a wrong password is refused there" grep -q "^nouser2: refused" <<<"$out"
 out=$(client sasl2offer localhost 5223 "nobody@$DOMAIN" 2>&1 || true)
 check "one that names no account crashes no hook (mod_scram_upgrade)" \
     eval 'grep -q "^sasl2: " <<<"$out" && ! "$ENGINE" logs "$NAME" 2>&1 | grep -q "c2s_inline_features"'

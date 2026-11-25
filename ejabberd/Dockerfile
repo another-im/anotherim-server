@@ -58,7 +58,7 @@
 # xmpp-anonymous-username.patch (xmpp_sasl_anonymous, xmpp, xmpp_config of
 # the xmpp library 1.13.5, whose patched beams go over the release's in
 # lib/xmpp-1.13.5/ebin); it logs in over SASL2 with Bind 2 (a stream that
-# names no user is offered SASL2 with ANONYMOUS alone) and gets no FAST
+# names no user is offered SASL2 with the mechanisms of SASL) and gets no FAST
 # token or SCRAM upgrade with xmpp-sasl2-anonymous.patch (xmpp_stream_in,
 # processone/xmpp#121) and ejabberd-sasl2-anonymous.patch (mod_auth_fast,
 # mod_scram_upgrade, processone/ejabberd#4671). The build stage

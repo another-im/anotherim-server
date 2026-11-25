@@ -807,8 +807,8 @@ register and are pushed as before.
   identity but that user's, which an anonymous one never is; with
   `xmpp-sasl2-anonymous.patch` and `ejabberd-sasl2-anonymous.patch`
   (upstream's processone/xmpp#121 and processone/ejabberd#4671, Patched
-  ejabberd, below) a stream that names no user is offered SASL2 with
-  ANONYMOUS alone (XEP-0388: what needs no stored credentials), so a guest
+  ejabberd, below) a stream that names no user is offered SASL2 with the
+  mechanisms of SASL, ANONYMOUS among them, so a guest
   logs in and binds inline with Bind 2 as an account does, with no FAST
   token and no SCRAM upgrade (a token would outlive the user, an upgrade
   would make it an account). The RFC 6120 way with a resource bind works
@@ -1200,14 +1200,17 @@ processone/xmpp each their half). The library's three beams (`xmpp`,
 `lib/xmpp-1.13.5/ebin`. Its tests are
 `ejabberd/patches/test/anonymous_username_tests.erl`.
 `ejabberd/patches/xmpp-sasl2-anonymous.patch` (the xmpp library's
-`xmpp_stream_in`, upstream's processone/xmpp#121, commit 11261ae, ported to
-1.13.5) and `ejabberd/patches/ejabberd-sasl2-anonymous.patch`
+`xmpp_stream_in`, upstream's processone/xmpp#121, commits 11261ae and
+8e7facd, ported to 1.13.5) and `ejabberd/patches/ejabberd-sasl2-anonymous.patch`
 (`mod_auth_fast`, `mod_scram_upgrade`, processone/ejabberd#4671, commits
 adcc267ee and fbe336548) (Guests, above): a client stream that names no
-user is offered SASL2 with ANONYMOUS alone, when the host takes anonymous
-logins, and no FAST mechanism; the user comes from the mechanism, so there
-is none in the header to compare it with, and without ANONYMOUS the stream
-gets no SASL2, as before; a stream that names a user is unchanged.
+user is offered SASL2 with the same mechanisms as SASL (ANONYMOUS when the
+host takes anonymous logins, the password ones, -PLUS as SASL offers them)
+and no FAST mechanism; the user comes from the mechanism, whose password is
+looked up as SASL does, so there is none in the header to compare it with;
+a stream that names a user is unchanged. (11261ae alone offered ANONYMOUS
+only there, and a client that prefers SASL2 and names no user, Gajim,
+found no password mechanism and gave up.)
 `mod_auth_fast` offers FAST to no such stream and gives no token to an
 anonymous session, nor does `mod_scram_upgrade` upgrade one (both asked
 inline in the `<authenticate/>`), and `mod_scram_upgrade` no longer
@@ -1577,8 +1580,9 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   with it a guest `guest-<16 hex>` bound inline that asked for a FAST
   token and a SCRAM upgrade and got neither, and a SASL2 guest that joins
   the room, meets the same fence and leaves nothing behind; a stream that
-  names ann is offered her SCRAM as before, and one that names nobody
-  crashes no hook. Then bob's
+  names ann is offered her SCRAM as before, ann logs in over SASL2 on a
+  stream that names no user (as Gajim does) and a wrong password is refused
+  there, and one that names nobody crashes no hook. Then bob's
   password login, FAST token and password change as `make test-login`
   checks them, and in-band registration with the proof of work: carol
   registers, `guest-7fa598d93c1e04b2` and `guest-carol` are refused

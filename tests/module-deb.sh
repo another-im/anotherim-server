@@ -210,8 +210,13 @@ check "over SASL2 (xmpp_stream_in of the patch package) no guest without the pro
     has "anonymous2: refused not-authorized (proof of work required)"
 out=$(client anon2 localhost 5223 $DOMAIN pow 2>&1 || true)
 echo "$out" | sed 's/^/      /'
-check "with it a guest-<16 hex> logs in over SASL2, bound by Bind 2, and gets no FAST token" \
-    eval 'has "sasl2: ANONYMOUS" && has "fast offered: no" && grep -qE "^guest: guest-[0-9a-f]{16}@$DOMAIN/" <<<"$out" && has "bind2: bound" && has "token: none"'
+check "with it a guest-<16 hex> logs in over SASL2 (offered the mechanisms of SASL), bound by Bind 2, and gets no FAST token" \
+    eval 'sasl2=$(sed -n "s/^sasl2: //p" <<<"$out"); [ -n "$sasl2" ] && has "sasl1: $sasl2" && grep -qw ANONYMOUS <<<"$sasl2" && has "fast offered: no" && grep -qE "^guest: guest-[0-9a-f]{16}@$DOMAIN/" <<<"$out" && has "bind2: bound" && has "token: none"'
+out=$(client nouser2 localhost 5223 "ann@$DOMAIN" secret-ann 2>&1 || true)
+check "an account logs in over SASL2 on a stream that names no user (as Gajim)" \
+    eval 'grep -qE "^nouser2: accepted ann@$DOMAIN/" <<<"$out" && has "bind2: bound"'
+out=$(client nouser2 localhost 5223 "ann@$DOMAIN" wrong-ann 2>&1 || true)
+check "and a wrong password is refused there" grep -q "^nouser2: refused" <<<"$out"
 out=$(client sasl2offer localhost 5223 "nobody@$DOMAIN" 2>&1 || true)
 check "a SASL2 stream naming no account crashes no hook (mod_scram_upgrade)" \
     eval 'grep -q "^sasl2: " <<<"$out" && in_box "! grep -h c2s_inline_features /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"'

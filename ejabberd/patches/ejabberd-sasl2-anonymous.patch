@@ -14,7 +14,8 @@ session) or a SCRAM upgrade (which would store a password and make it an
 account): mod_auth_fast and mod_scram_upgrade ignore both when the
 session's auth_module is anonymous (SASL ANONYMOUS) or
 ejabberd_auth_anonymous, and mod_auth_fast offers no FAST to a stream that
-names no user.
+names no user (FAST needs the user named in the header; such a stream logs
+in with ANONYMOUS or a password mechanism).
 
 diff --git a/src/mod_auth_fast.erl b/src/mod_auth_fast.erl
 index 55f9527..b9064f3 100644
@@ -25,7 +26,7 @@ index 55f9527..b9064f3 100644
      [{{Type, CreatedAt < ToRefresh}, Token} || {Type, Token, CreatedAt} <- Mod:get_tokens(LServer, LUser, ua_hash(UA, Mech))].
  
 +c2s_inline_features(Acc, _Host, #{sasl2_stream_from := undefined}) ->
-+    %% The stream names no user, so it can only log in anonymously
++    %% The stream names no user, whose tokens FAST would need
 +    Acc;
  c2s_inline_features({Sasl, Bind, Extra}, Host, State) ->
      {Sasl ++ [#fast{mechs = get_mechanisms(Host, State)}], Bind, Extra}.
