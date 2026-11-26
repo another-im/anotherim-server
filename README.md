@@ -255,6 +255,8 @@ Published on the host:
   container: its uid may not bind 80 in a rootless one);
 - 5444 with `TACKYGRAM=1`, the Telegram gateway's media links over HTTPS
   (`TACKYGRAM_HTTPS_PORT`, see "Telegram");
+- 50300-50399 udp with `TACKYGRAM=1`, the gateway's calls
+  (`TACKYGRAM_CALL_PORTS`, clear of every other UDP range here);
 - 25 for mail, with `DELTAGRAM=1` (the gateway's 2525 in ejabberd's
   container, whose network it shares);
 - with `MUX=1`, the group rooms' voice (the box in the component's image,
@@ -442,9 +444,17 @@ contact. The gateway's engine is one end of the media towards the devices
 
 | what | default | set at `make env` with |
 |---|---|---|
-| UDP ports, published one to one on ejabberd's service (the gateway shares its network namespace) | `50000-50099` | `TACKYGRAM_CALL_PORTS=min-max` |
+| UDP ports, published one to one on ejabberd's service (the gateway shares its network namespace) | `50300-50399` | `TACKYGRAM_CALL_PORTS=min-max` |
 | the public address put in the gateway's candidates | `IP`, as for TURN | `TACKYGRAM_CALL_IP=` (comma-separated), at every `make env` |
 | the STUN server it asks for its reflexive address | `stun:<domain>:3478`, ejabberd's own listener | `TACKYGRAM_CALL_STUN=` (a URL, or empty for none) |
+| Telegram's test servers instead of production, for test accounts only (an interop stand; tackygram's `-test-dc`, read from the env by tackygram after 0.5.0-rc7) | off | `TACKYGRAM_TEST_DC=1` (`TACKYGRAM_TEST_DC=` turns it off) |
+
+`make env` refuses a range that overlaps another UDP port the server
+publishes: 3478, the TURN relay's 49160-49199 and, with `MUX=1`, the
+group rooms' voice on 50000-50200 and 3479. A deployment made before
+2026-11-27 keeps the old default, 50000-50099, in its gateway's env; with
+`MUX=1` it gives `make env ... TACKYGRAM_CALL_PORTS=50300-50399` once (and
+opens that range in the firewall instead).
 
 Open that UDP range in the firewall to wherever the users' clients are,
 beside 3478 and the TURN relay's 49160-49199, which serve the clients
@@ -455,7 +465,9 @@ are kept from one `make env` to the next; `compose.env` gets the range for
 the ports.
 
 `state/<domain>/tackygram/` holds `env` (the gateway's domain, the
-component secret, the API credentials and the calls' settings, 0600) and `key`, the master key
+component secret, the API credentials and the calls' settings, 0600;
+`make env` rewrites its own lines and keeps any other `KEY=value` line
+added by hand, such as one of tackygram's settings) and `key`, the master key
 the users' Telegram sessions are sealed under, made by the first `make env`
 with `TACKYGRAM=1` and handed to the container's user (0400). The sessions
 are in the compose volume `tackygram`, which opens nothing without the key:

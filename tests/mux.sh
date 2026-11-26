@@ -25,6 +25,11 @@
 # address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
 # volumes, the voice ports published on ejabberd and no other, the mux-tls
 # sidecar with the certificates (and the database volume with CERTS=acme).
+# With TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by
+# default and no UDP port published twice, a range overlapping the voice's
+# (given, or the old default kept from the gateway's env) or the TURN
+# relay's refused, and TACKYGRAM_TEST_DC=1 and other lines added by hand
+# to tackygram/env kept by the next make env (TACKYGRAM_TEST_DC= drops it).
 # Live: the component logs connected as mux.<domain>, mux-tls copied the
 # certificate, the box started livekit-server. Exit status 0 when every
 # check holds.
@@ -174,6 +179,45 @@ check "with CERTS=acme mux-tls reads the database volume too" \
 t=json.load(sys.stdin)["services"]["mux-tls"]
 tv={x["target"]: x for x in t["volumes"]}
 assert tv["/database"]["type"] == "volume" and tv["/database"].get("read_only")' <<<"$(config || true)"
+
+# With the Telegram gateway beside the rooms: its calls' default range
+# clear of the voice's, an overlapping one refused, and the lines added by
+# hand to its env (TACKYGRAM_TEST_DC=1 and any other) kept. The key made
+# beforehand, so make env hands nothing to the container's user.
+mkdir -p "$state/tackygram" && touch "$state/tackygram/key"
+tg=$state/tackygram/env
+out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused)
+check "make env MUX=1 TACKYGRAM=1: the gateway's calls on 50300-50399 by default" \
+    eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && line "$state/compose.env" TACKYGRAM_CALL_PORTS=50300-50399'
+check "compose config then publishes no UDP port twice" \
+    eval 'u=$(config | ports | grep /udp | cut -d: -f2); [ -n "$u" ] && [ -z "$(sort <<<"$u" | uniq -d)" ] && grep -qx 50300 <<<"$u"'
+out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50100-50199 || true)
+check "a range inside the voice's is refused" grep -q "TACKYGRAM_CALL_PORTS=50100-50199 overlaps the group rooms' voice" <<<"$out"
+sed -i 's/^TACKYGRAM_CALL_PORTS=.*/TACKYGRAM_CALL_PORTS=50000-50099/' "$tg"
+out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused || true)
+check "and so is the old default, kept from the gateway's env" \
+    eval 'grep -q "TACKYGRAM_CALL_PORTS=50000-50099 overlaps the group rooms" <<<"$out" && line "$tg" TACKYGRAM_CALL_PORTS=50000-50099'
+check "and one over the TURN relay, without MUX too" \
+    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=49100-49160 || true)"
+check "and a range upside down" \
+    grep -q "TACKYGRAM_CALL_PORTS is a range" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50399-50300 || true)"
+menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
+check "without MUX the old default stands" line "$tg" TACKYGRAM_CALL_PORTS=50000-50099
+printf '%s\n' 'TACKYGRAM_TEST_DC=1' 'TACKYGRAM_LOG=debug' '# a note' "TACKYGRAM_EXTRA=a b='c'" >> "$tg"
+out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50300-50399)
+check "a later make env keeps TACKYGRAM_TEST_DC=1 added by hand, once" \
+    eval '[ "$(grep -c "^TACKYGRAM_TEST_DC=" "$tg")" = 1 ] && line "$tg" TACKYGRAM_TEST_DC=1'
+kept() { line "$tg" TACKYGRAM_LOG=debug && line "$tg" "TACKYGRAM_EXTRA=a b='c'" &&
+    [ "$(grep -c "^TACKYGRAM_" "$tg")" = 12 ] && [ "$(grep -c "^COMPONENT_SECRET=" "$tg")" = 1 ]; }
+check "and the other KEY=value lines as they were, once each" kept
+check "its own lines rewritten (the new range), the env still 0600" \
+    eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && [ "$(stat -c %a "$tg")" = 600 ]'
+check "make env says the gateway is on Telegram's test servers" grep -q "telegram.$DOMAIN on Telegram's test servers" <<<"$out"
+menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC= >/dev/null
+check "TACKYGRAM_TEST_DC= at make env drops it, the other lines kept" \
+    eval '! grep -q "^TACKYGRAM_TEST_DC=" "$tg" && line "$tg" TACKYGRAM_LOG=debug'
+check "TACKYGRAM_TEST_DC=yes is refused" \
+    grep -q "TACKYGRAM_TEST_DC is 0 or 1" <<<"$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC=yes || true)"
 
 menv >/dev/null
 check "make env without MUX: no file, no image, no address" \

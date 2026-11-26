@@ -46,7 +46,8 @@ services:
       # TACKYGRAM_DOMAIN, COMPONENT_SECRET, TG_API_ID, TG_API_HASH,
       # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN,
       # TACKYGRAM_HTTP_LISTEN, TACKYGRAM_HTTPS_LISTEN, TACKYGRAM_TLS_CERT, TACKYGRAM_TLS_KEY,
-      # TACKYGRAM_PROXY_URL
+      # TACKYGRAM_PROXY_URL, TACKYGRAM_TEST_DC when set, and any other line
+      # added there by hand (make env keeps it)
       - state/${DOMAIN:?}/tackygram/env
     environment:
       CREDENTIALS_DIRECTORY: /run/credentials
