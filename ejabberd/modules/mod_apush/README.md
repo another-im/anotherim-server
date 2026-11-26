@@ -7,8 +7,8 @@ registration the App Server refuses), and `mod_apush` decides each push.
 The App Server is `apushd`.
 
 Only apush registrations are its: an enable whose publish-options carry
-`apushEncryptionPublicKey`, `apushCalls`, `apushMuted` or
-`apushMentionsOnly`, fields only another.im's clients set (each sends a
+`apushEncryptionPublicKey`, `apushCalls`, `apushMuted`,
+`apushMentionsOnly` or `apushQuiet`, fields only another.im's clients set (each sends a
 key or `apushCalls`). Every other registration -- Conversations' with a
 `secret` only, Monal's with its own `pushModule`, one with no form at all
 -- is `mod_push`'s alone: stored as the client sent it, and every push to
@@ -48,6 +48,7 @@ The enable's publish-options form:
 | `apushCalls` | `only` (iOS PushKit: calls and nothing else), `also` (FCM, Web Push), or absent (messages only) |
 | `apushMuted` | list: `<bare-jid>` or `<bare-jid> <unix-until>` |
 | `apushMentionsOnly` | list: `<room-bare-jid> <our-nick>` |
+| `apushQuiet` | list: `<bare-jid>`, or `<room-bare-jid> <our-nick>` for a room: chats pushed quietly (libtacky 1.3's quiet level) |
 | `apushRead` | `1` (or `true`): the device withdraws a chat's notice on a read push, silently (below); the Android app sends it, a browser or a desktop does not |
 
 At an apush enable the module adds `apushAccount` and `apushResource`, the
@@ -160,6 +161,11 @@ registration, apush or not: routed, ejabberd answers it with
 registration for that, leaving the device without pushes until its app
 enables them again. A remote service, over s2s, is left alone.
 
+A message from a chat on `apushQuiet` is pushed flagged `quiet` and
+`silent` (below), unless it is a room's message that mentions us, which is
+flagged `mention` as ever; `apushMuted` wins over it. A room's private
+message is its own chat, never quiet with the room.
+
 A message is held when its chat is muted, when it comes from a
 mentions-only room and does not mention us, or during the grace period:
 for `grace_period` seconds after the user wrote or read on one device (a
@@ -171,9 +177,13 @@ chat's count.
 
 A room's message mentions us when it has, and we did not send it:
 
-- our nick in a body the server can read, not inside a word (`@ann:`,
-  `hi ann`, not `annabel`) -- in a mentions-only room, the only place the
-  module knows our nick from;
+- our nick in a body the server can read where it addresses us, as
+  libtacky 1.3 reads it (libtacky#55): `@ann` as a whole word, or the
+  nick opening the body before a colon or comma (`ann: look`, `Ann, hi`),
+  never inside a link (`https://example.com/ann-bridge`), and not at all
+  in a message that marks its mentions (a XEP-0372 mention reference or a
+  XEP-0513 `<mention/>`): `hi ann` is none -- in a mentions-only or a
+  quiet room, the only places the module knows our nick from;
 - a XEP-0372 `<reference type='mention'/>` whose `uri` is `room/our-nick`
   (a mentions-only room) or the account's bare JID;
 - a XEP-0513 `<mention xmlns='urn:xmpp:mentions:0'/>` with `occupantid`
@@ -185,7 +195,11 @@ A room's message mentions us when it has, and we did not send it:
   server's own rooms; a room it cannot reach is no match. A push for an
   offline MucSub subscriber is decided in the room's own process, which
   cannot ask itself: there the salt is the one stored with the room, so
-  in a temporary room such a subscriber's occupant id does not match. A `<mention/>`
+  in a temporary room such a subscriber's occupant id does not match.
+  XEP-0513 0.1.1's form is read too: a `<mention/>` in a `<span/>` of
+  XEP-0394's `<markup xmlns='urn:xmpp:markup:0'/>`, of `type`
+  `urn:xmpp:mentions:0#occupant` with `target` our occupant id, or
+  `urn:xmpp:mentions:0#channel`; one with `active='true'` never counts. A `<mention/>`
   with `<noping/>` never counts, nor one with `<active/>` (a push is for a
   user who is not active), nor the groups by role, affiliation, hats,
   space or server (`#moderators`, `#member`, `#hats`, `#space`,
@@ -407,6 +421,9 @@ A JSON summary sealed to the device's key:
   otherwise. It is pushed all the same (counted, muted, held as any
   message) and the device posts it with no sound, vibration or banner.
   Nothing in the clear says so.
+- `quiet`: `true` on a message from a chat on `apushQuiet` that does not
+  mention us, with `silent` `true` too, so an app that knows `silent` only
+  posts it quietly as well; absent otherwise. Nothing in the clear says so.
 - a call: `"kind": "call"`, the caller's `chat` and `name`, its `id` and
   `media` (`audio`, `video`).
 - a call over: `"kind": "callend"`, the caller's `chat`, the call's `id`
