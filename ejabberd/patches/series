@@ -12,3 +12,6 @@ ejabberd-sasl2-anonymous.patch
 xmpp-anonymous-username.patch
 xmpp-sasl2-anonymous.patch
 ejabberd-roster-probe.patch
+ejabberd-blocking-error.patch
+ejabberd-blocked-not-archived.patch
+xmpp-scram-gs2-y.patch

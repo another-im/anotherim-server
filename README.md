@@ -1143,7 +1143,9 @@ answer checked by the release's own `process_pow_reply`, and makes
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
 grace period, the subscribe, mod_privilege, the resumption wait, SASL
-ANONYMOUS, the anonymous username, SASL2 for anonymous logins, the roster probe; the
+ANONYMOUS, the anonymous username, SASL2 for anonymous logins, the roster probe,
+XEP-0191's `<blocked/>`, no archive or carbon of a blocked message, SCRAM's
+gs2 `y` over WebSocket; the
 `xmpp-*.patch` among them to the
 release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
 compiles the files they touch with the
@@ -1292,6 +1294,27 @@ people adding each other at once hit this about every other time (10 of 20
 on the rig, avatar and cover alike). On that transition (`to` to `both`)
 the user's server now probes the contact, as Prosody does, and the
 contact's presence comes again on `both` (20 of 20). It changes no header.
+
+Three XEP-0191 and SASL fixes found by interop (2026-11-26), twelfth to
+fourteenth in `series`, none changing a header:
+`ejabberd/patches/ejabberd-blocking-error.patch` (`ejabberd_c2s`,
+`mod_blocking`; upstream branch `fix/blocking-error-blocked`) refuses a
+stanza to a JID the user blocked with `<not-acceptable/>` and, as XEP-0191
+asks, `<blocked xmlns='urn:xmpp:blocking:errors'/>` in it (the release sent
+the condition alone; a deny by another privacy list keeps the plain error);
+`ejabberd/patches/ejabberd-blocked-not-archived.patch` (`mod_mam`,
+`mod_carboncopy`; upstream `fix/mam-skip-blocked-outgoing`) stops a
+message the privacy list or blocklist refuses from being archived and
+carboned to the user's other devices, which `user_send_packet` did before
+`ejabberd_c2s` bounced it; `ejabberd/patches/xmpp-scram-gs2-y.patch` (the
+xmpp library's `xmpp_sasl_scram`; upstream processone/xmpp branch
+`fix/scram-y-without-bindings`) lets SCRAM without -PLUS take the gs2 flag
+`y` where the server has no channel binding to offer -- a WebSocket, whose
+TLS is the HTTP listener's -- instead of refusing it as a downgrade
+("Invalid channel binding"), so a client that binds over a TLS of its own
+logs in over wss://. Tests: `ejabberd/patches/test/blocking_tests.erl`,
+`scram_gs2_y_tests.erl`, and `make test-module-deb` (`xmpp-client.py
+blocked`, `wsscram`).
 
 ## Production: what this release changes (2026-11-23)
 

@@ -100,15 +100,15 @@ done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
 patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
-patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster"
+patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy"
 xmpp_ebin=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin
-xmpp_files="xmpp xmpp_config xmpp_sasl_anonymous xmpp_stream_in"
-check "the patch package carries the twenty-two beams, the header and the xmpp library's four" \
+xmpp_files="xmpp xmpp_config xmpp_sasl_anonymous xmpp_stream_in xmpp_sasl_scram"
+check "the patch package carries the twenty-five beams, the header and the xmpp library's five" \
     in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
         [ \"\$c\" = \"\$({ for m in $patch_files $xmpp_files; do echo \$m.beam; done; echo mod_muc_room.hrl; } | sort | tr '\\n' ' ')\" ] \
         && dpkg-deb -c $patch_deb | grep -q ' \\.$xmpp_ebin/xmpp_sasl_anonymous\\.beam\$'"
-check "the release's twenty-seven files are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 27 ] \
+check "the release's thirty-one files are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ] \
         && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
         && for m in $xmpp_files; do test -f $xmpp_ebin/\$m.beam.distrib || exit 1; done \
         && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
@@ -233,6 +233,18 @@ check "@HOST@ reached pass_through" has "submit tg: error redirect"
 out=$(client recv localhost 5223 "bob@$DOMAIN" secret-bob 1 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "bob has it from ann's bare JID" has "archived ann@$DOMAIN from the deb"
+# XEP-0191 (ejabberd-blocking-error.patch, ejabberd-blocked-not-archived.patch)
+out=$(client blocked localhost 5223 "carl@$DOMAIN" secret-carl "eve@$DOMAIN" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "a message and a presence to a blocked JID bounce with XEP-0191's <blocked/>" \
+    eval 'has "error: not-acceptable blocked=yes" && has "presence error: blocked=yes"'
+check "and is neither carboned to the other device nor archived" eval 'has "carbon: no" && has "archived: 0"'
+# SCRAM over the WebSocket of ProcessOne's configuration (/ws on 5443),
+# which offers no channel binding (xmpp-scram-gs2-y.patch)
+out=$(client wsscram localhost 5443 ws "ann@$DOMAIN" secret-ann n 2>&1; client wsscram localhost 5443 ws "ann@$DOMAIN" secret-ann y 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "SCRAM over a WebSocket takes the gs2 flag n, and y too (no channel binding there)" \
+    eval 'has "wsscram n: success" && has "wsscram y: success"'
 
 out=$(client cam localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
 echo "$out" | sed 's/^/      /'
@@ -357,7 +369,7 @@ check "removing the packages brings the release's files back" \
 # package alone with apt and with dpkg -i (the installed ejabberd-mod-apush
 # stays and is not broken), both with one apt install, and both with two
 # dpkg -i in either order. After each: everything configured, dpkg --audit
-# clean, the release's twenty-seven files diverted, the patched mod_privilege and
+# clean, the release's thirty-one files diverted, the patched mod_privilege and
 # header in place.
 if [ -n "${FROM_DEBS:-}" ]; then
     from_patch=$(ls "$FROM_DEBS"/ejabberd-patch-captcha-pow_*.deb); from_apush=$(ls "$FROM_DEBS"/ejabberd-mod-apush_*.deb)
@@ -382,7 +394,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-patch-captcha-pow)\" = '$new_patch_v install ok installed' ]
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-mod-apush)\" = '$1 install ok installed' ]
             [ -z \"\$(dpkg --audit)\" ]
-            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 27 ]
+            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]
             test -f $ebin/mod_privilege.beam.distrib && ! cmp -s $ebin/mod_privilege.beam $ebin/mod_privilege.beam.distrib
             grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
     }
@@ -391,7 +403,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
         rc=0; out=$(in_box "DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; $3" 2>&1) || rc=$?
         [ $rc = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
         check "upgrade: $1" bash -c "[ $rc = 0 ]"
-        check "upgrade: $1: both configured, twenty-seven diversions" upgraded "$2"
+        check "upgrade: $1: both configured, thirty-one diversions" upgraded "$2"
         "$ENGINE" rm -f -t 0 "$NAME" >/dev/null
     }
     p=/dist/${new_patch##*/} a=/dist/${new_apush##*/}
