@@ -1,0 +1,13 @@
+# The ejabberd blocking_tests starts: mnesia, the privacy list and blocking
+# command (XEP-0016, XEP-0191) and an archive storing every chat.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+modules:
+  mod_privacy: {}
+  mod_blocking: {}
+  mod_mam:
+    default: always
+  mod_carboncopy: {}

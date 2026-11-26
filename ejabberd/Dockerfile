@@ -61,7 +61,12 @@
 # names no user is offered SASL2 with the mechanisms of SASL) and gets no FAST
 # token or SCRAM upgrade with xmpp-sasl2-anonymous.patch (xmpp_stream_in,
 # processone/xmpp#121) and ejabberd-sasl2-anonymous.patch (mod_auth_fast,
-# mod_scram_upgrade, processone/ejabberd#4671). The build stage
+# mod_scram_upgrade, processone/ejabberd#4671). XEP-0191: a stanza to a
+# blocked JID is refused with <blocked/> (ejabberd-blocking-error.patch) and
+# a message to one is neither archived nor carboned
+# (ejabberd-blocked-not-archived.patch); SCRAM takes the gs2 flag y where
+# there is no channel binding, a WebSocket (xmpp-scram-gs2-y.patch,
+# xmpp_sasl_scram). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to

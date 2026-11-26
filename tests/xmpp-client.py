@@ -45,6 +45,22 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   xmpp-client.py block HOST PORT JID PASSWORD WHO
       log in and block WHO (XEP-0191). Prints the IQ's outcome.
 
+  xmpp-client.py wsscram HOST PORT PATH JID PASSWORD FLAG
+      log in over a WebSocket (RFC 7395, wss://HOST:PORT/PATH) with SASL
+      SCRAM-SHA-256 and the gs2 flag FLAG (`n`: the client cannot bind,
+      `y`: it can, but the server offered no -PLUS). Prints `wsscram FLAG:
+      success` or `wsscram FLAG: failure <condition> <text>`.
+
+  xmpp-client.py blocked HOST PORT JID PASSWORD WHO
+      log in twice (two resources, carbons on the second), block WHO
+      (XEP-0191) on the first, send it a chat message and print the error
+      that comes back as `error: <condition> blocked=yes|no` (blocked: the
+      <blocked xmlns='urn:xmpp:blocking:errors'/> of XEP-0191), the same
+      for a directed presence (`presence error: blocked=yes|no`), whether
+      the second resource got a carbon of it (`carbon: yes|no`) and how
+      many messages with WHO the archive holds (`archived: N`); then
+      unblocks WHO.
+
   xmpp-client.py push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
       log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
       PUSHJID/NODE with the FIELD=VALUE publish-options (a single `-`: an
@@ -1833,6 +1849,149 @@ def bounces(host, port, jid, password, to, count, seconds):
     c.s.close()
 
 
+def blocked(host, port, jid, password, who):
+    one = Session(host, port, jid, password)
+    one.s.write("<presence/>")
+    two = Session(host, port, jid, password)
+    two.s.write("<presence/>")
+    two.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", jid.split("/")[0])
+    one.ask("<block xmlns='urn:xmpp:blocking'><item jid=%s/></block>" % quoteattr(who), "set",
+            jid.split("/")[0])
+    two.drain(1)
+    one.s.write("<message to=%s type='chat' id='blk1'><body>to a blocked JID</body></message>" % quoteattr(who))
+    err, deadline = None, time.time() + 10
+    while err is None and time.time() < deadline:
+        el = one.s.read(deadline - time.time())
+        if el is not None and el.tag == q(NS_CLIENT, "message") and el.get("id") == "blk1":
+            err = el
+    if err is None or err.get("type") != "error":
+        print("error: none", flush=True)
+    else:
+        e = err.find(q(NS_CLIENT, "error"))
+        cond = next((x.tag.split("}")[1] for x in e
+                     if x.tag.startswith("{urn:ietf:params:xml:ns:xmpp-stanzas}") and not x.tag.endswith("}text")), "?")
+        mark = "yes" if e.find(q("urn:xmpp:blocking:errors", "blocked")) is not None else "no"
+        print("error: %s blocked=%s" % (cond, mark), flush=True)
+    one.s.write("<presence to=%s id='blk2'/>" % quoteattr(who))
+    perr, deadline = None, time.time() + 10
+    while perr is None and time.time() < deadline:
+        el = one.s.read(deadline - time.time())
+        if el is not None and el.tag == q(NS_CLIENT, "presence") and el.get("id") == "blk2":
+            perr = el
+    e = perr.find(q(NS_CLIENT, "error")) if perr is not None else None
+    print("presence error: %s" % ("none" if e is None else "blocked=%s" % (
+        "yes" if e.find(q("urn:xmpp:blocking:errors", "blocked")) is not None else "no")), flush=True)
+    two.drain(2)
+    carbon = any(el.tag == q(NS_CLIENT, "message") and el.find(q(NS_CARBONS, "sent")) is not None
+                 for el in two.events)
+    print("carbon: %s" % ("yes" if carbon else "no"), flush=True)
+    one.events.clear()
+    r = one.ask("<query xmlns='%s' queryid='blk'><x xmlns='jabber:x:data' type='submit'>"
+                "<field var='FORM_TYPE' type='hidden'><value>%s</value></field>"
+                "<field var='with'><value>%s</value></field></x></query>" % (NS_MAM, NS_MAM, escape(who)),
+                "set", jid.split("/")[0])
+    n = sum(1 for el in one.events if el.find(q(NS_MAM, "result")) is not None)
+    print("archived: %d" % n if outcome(r) == "result" else "mam: " + outcome(r), flush=True)
+    one.ask("<unblock xmlns='urn:xmpp:blocking'><item jid=%s/></unblock>" % quoteattr(who), "set",
+            jid.split("/")[0])
+    one.s.close()
+    two.s.close()
+
+
+class WebSocket:
+    """A client WebSocket (RFC 6455) speaking RFC 7395's framing: one XML
+    element per text message."""
+
+    def __init__(self, host, port, path, domain):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        self.sock = ctx.wrap_socket(socket.create_connection((host, port), timeout=30), server_hostname=domain)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall(("GET /%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                           "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n"
+                           "Sec-WebSocket-Protocol: xmpp\r\n\r\n" % (path.lstrip("/"), domain, key)).encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            data = self.sock.recv(1)
+            if not data:
+                raise EOFError("closed during the handshake")
+            head += data
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise RuntimeError("WebSocket refused: %r" % head.split(b"\r\n", 1)[0])
+
+    def send(self, text):
+        payload = text.encode()
+        mask = os.urandom(4)
+        n = len(payload)
+        head = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big"))
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def exactly(self, n):
+        data = b""
+        while len(data) < n:
+            chunk = self.sock.recv(n - len(data))
+            if not chunk:
+                raise EOFError("WebSocket closed")
+            data += chunk
+        return data
+
+    def recv(self):
+        """The next text message as an element (pings answered)."""
+        while True:
+            b0, b1 = self.exactly(2)
+            n = b1 & 0x7f
+            if n == 126:
+                n = int.from_bytes(self.exactly(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self.exactly(8), "big")
+            payload = self.exactly(n)
+            op = b0 & 0x0f
+            if op == 0x9:
+                self.sock.sendall(bytes([0x8a, 0x80]) + os.urandom(4))
+            elif op == 0x8:
+                raise EOFError("WebSocket closed by the server")
+            elif op == 0x1:
+                return ET.fromstring(payload.decode())
+
+
+def wsscram(host, port, path, jid, password, flag):
+    user, domain = jid.split("@", 1)
+    ws = WebSocket(host, port, path, domain)
+    framing = "urn:ietf:params:xml:ns:xmpp-framing"
+    sasl = "urn:ietf:params:xml:ns:xmpp-sasl"
+    ws.send("<open xmlns='%s' to=%s version='1.0'/>" % (framing, quoteattr(domain)))
+    while True:
+        el = ws.recv()
+        if el.tag == "{http://etherx.jabber.org/streams}features":
+            break
+    gs2 = "%s,," % flag
+    scram = Scram(user, password)
+    scram.first = gs2 + scram.bare
+    ws.send("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>" % (sasl, b64(scram.first)))
+    while True:
+        el = ws.recv()
+        if el.tag == q(sasl, "challenge"):
+            # Scram.final binds "n,,"; the proof covers c=, so over this gs2 header
+            server_first = base64.b64decode(el.text or "").decode()
+            attrs = dict(kv.split("=", 1) for kv in server_first.split(","))
+            salted = hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(attrs["s"]), int(attrs["i"]))
+            client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+            stored_key = hashlib.sha256(client_key).digest()
+            without_proof = "c=%s,r=%s" % (base64.b64encode(gs2.encode()).decode(), attrs["r"])
+            auth_message = ",".join([scram.bare, server_first, without_proof]).encode()
+            signature = hmac.new(stored_key, auth_message, hashlib.sha256).digest()
+            final = without_proof + ",p=" + base64.b64encode(bytes(a ^ b for a, b in zip(client_key, signature))).decode()
+            ws.send("<response xmlns='%s'>%s</response>" % (sasl, b64(final)))
+        elif el.tag == q(sasl, "success"):
+            print("wsscram %s: success" % flag, flush=True)
+            return
+        elif el.tag == q(sasl, "failure"):
+            cond = " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+            print("wsscram %s: failure %s %s" % (flag, cond, el.findtext(q(sasl, "text")) or ""), flush=True)
+            return
+
+
 def recv(host, port, jid, password, seconds):
     c = Session(host, port, jid, password)
     c.s.write("<presence/>")
@@ -2311,6 +2470,10 @@ if __name__ == "__main__":
         unregister(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:
         cam(args[0], int(args[1]), *args[2:])
+    elif cmd == "wsscram" and len(args) == 6:
+        wsscram(args[0], int(args[1]), *args[2:])
+    elif cmd == "blocked" and len(args) == 5:
+        blocked(args[0], int(args[1]), *args[2:])
     elif cmd == "bounces" and len(args) == 7:
         bounces(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
