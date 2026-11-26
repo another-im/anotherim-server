@@ -206,7 +206,8 @@ summary(IQ, Priv) ->
 rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
-      fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0, fun notification/0, fun collapse/0, fun small_things/0,
+      fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0,
+      fun nick_in_text/0, fun markup_mentions/0, fun quiet_chats/0, fun notification/0, fun collapse/0, fun small_things/0,
       fun read_rules/0, fun both_namespaces/0, fun forged_carbons/0]}.
 
 %% A carbon is the account's own server's: one from anyone else is not
@@ -665,6 +666,61 @@ mentions() ->
     ?assertNotEqual(push, F(groupchat(<<"Ann">>, <<"and also">>, [reply(<<?ROOM/binary, "/Ann">>)]))),
     %% a chat is never a mention
     ?assertEqual(push, F(msg(?BOB, ?PHONE, chat, <<"x">>, [channel()]))).
+
+%% libtacky#55: our nick in the text is a mention only where it addresses
+%% us ("@nick", or the nick opening the text before a colon or comma),
+%% never in a link, and never in a message that marks its mentions.
+nick_in_text() ->
+    Reg = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Max">>]}]),
+    F = fun(Body, Els) -> mod_apush:filter(Reg, groupchat(<<"carol">>, Body, Els), ?NOW) end,
+    ?assertEqual(mention, F(<<"@max look">>, [])),
+    ?assertEqual(mention, F(<<"  Max: look">>, [])),
+    ?assertEqual(mention, F(<<"max, look">>, [])),
+    ?assertNotEqual(mention, F(<<"Privet, Max">>, [])),
+    ?assertNotEqual(mention, F(<<"see https://example.com/max-bridge">>, [])),
+    ?assertNotEqual(mention, F(<<"see https://social.example/@max">>, [])),
+    ?assertNotEqual(mention, F(<<"mail max@example.com">>, [])),
+    ?assertNotEqual(mention, F(<<"Maximum: no">>, [])),
+    %% a message that marks someone else: our nick in its text is none
+    ?assertNotEqual(mention, F(<<"@max and @bob">>, [reference(<<"xmpp:", ?ROOM/binary, "/bob">>)])),
+    ?assertNotEqual(mention, F(<<"@max">>, [mention([{<<"jid">>, <<"bob@example.com">>}])])).
+
+%% XEP-0513 0.1.1: a <mention/> in a XEP-0394 <span/>, the whole room
+%% (#channel) or our occupant id (#occupant, the room asked for it); one
+%% marked active is none; it counts as marking the message's mentions.
+markup_mentions() ->
+    Reg = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
+    F = fun(Body, Els) -> mod_apush:filter(Reg, groupchat(<<"carol">>, Body, Els), ?NOW) end,
+    Span = fun(Attrs) ->
+		   el(<<"markup">>, <<"urn:xmpp:markup:0">>, [],
+		      [#xmlel{name = <<"span">>, attrs = [{<<"start">>, <<"0">>}, {<<"end">>, <<"4">>}],
+			      children = [el(<<"mention">>, <<"urn:xmpp:mentions:0">>, Attrs, [])]}])
+	   end,
+    ?assertEqual(mention, F(<<"@all look">>, [Span([{<<"type">>, <<"urn:xmpp:mentions:0#channel">>}])])),
+    ?assertNotEqual(mention, F(<<"@all look">>, [Span([{<<"type">>, <<"urn:xmpp:mentions:0#channel">>},
+						       {<<"active">>, <<"true">>}])])),
+    %% an occupant id, with no room to ask: no match, and the nick in the
+    %% text does not count beside it
+    ?assertNotEqual(mention, F(<<"Ann: x">>, [Span([{<<"type">>, <<"urn:xmpp:mentions:0#occupant">>},
+						    {<<"target">>, <<"abc">>}])])),
+    ?assertNotEqual(mention, F(<<"look">>, [Span([{<<"type">>, <<"urn:xmpp:mentions:0#moderators">>}])])).
+
+%% libtacky#57: a chat on apushQuiet is pushed flagged quiet, a room's
+%% mention there (by the nick it names) rings as a mention; a room's
+%% private message is its own chat.
+quiet_chats() ->
+    Reg = reg([{<<"apushQuiet">>, [<<"bob@example.com">>, <<?ROOM/binary, " Ann">>, <<"@@">>]}]),
+    ?assertEqual([<<"bob@example.com">>, <<?ROOM/binary, " Ann">>], mod_apush:values(<<"apushQuiet">>, Reg)),
+    F = fun(M) -> mod_apush:filter(Reg, M, ?NOW) end,
+    ?assertEqual(quiet, F(msg(?BOB, <<"hi">>))),
+    ?assertEqual(push, F(msg(<<"erin@example.com/x">>, <<"hi">>))),
+    ?assertEqual(quiet, F(groupchat(<<"carol">>, <<"hi all">>, []))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"@Ann look">>, []))),
+    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/Ann">>)]))),
+    ?assertEqual(push, F(msg(?ROOM_CAROL, ?PHONE, chat, <<"psst">>, [muc_user()]))),
+    %% muted wins over quiet
+    Both = reg([{<<"apushQuiet">>, [<<"bob@example.com">>]}, {<<"apushMuted">>, [<<"bob@example.com">>]}]),
+    ?assertNotEqual(quiet, mod_apush:filter(Both, msg(?BOB, <<"hi">>), ?NOW)).
 
 notification() ->
     {Pub, Priv} = keypair(),
@@ -1175,6 +1231,14 @@ silent() ->
     Room = enable(<<"ann@example.com/rooms">>, [key_field(Pub), {<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
     [Mention] = pushes([Room], groupchat(<<"carol">>, <<"Ann, tomorrow">>, [Silent])),
     ?assertMatch(#{<<"mention">> := true, <<"silent">> := true}, summary(Mention, Priv)),
+    %% a quiet chat (libtacky#57): pushed, silent and quiet; its mention rings
+    QuietReg = enable(<<"ann@example.com/quiet">>, [key_field(Pub),
+						    {<<"apushQuiet">>, [<<"bob@example.com">>, <<?ROOM/binary, " Ann">>]}]),
+    [Q1] = pushes([QuietReg], msg(?BOB, <<"later">>)),
+    ?assertMatch(#{<<"quiet">> := true, <<"silent">> := true}, summary(Q1, Priv)),
+    [Q2] = pushes([QuietReg], groupchat(<<"carol">>, <<"@Ann now">>, [])),
+    ?assertMatch(#{<<"mention">> := true}, summary(Q2, Priv)),
+    ?assertNot(maps:is_key(<<"silent">>, summary(Q2, Priv))),
     %% a muted chat stays muted
     Muted = enable(<<"ann@example.com/muted">>, [key_field(Pub), {<<"apushMuted">>, [<<"bob@example.com">>]}]),
     ?assertEqual([], pushes([Muted], msg(?BOB, ?PHONE, chat, <<"night">>, [Silent]))).

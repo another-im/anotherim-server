@@ -210,6 +210,8 @@
 %%%                             calls), or absent (messages only)
 %%%   apushMuted                "<bare-jid>" or "<bare-jid> <unix-until>"
 %%%   apushMentionsOnly         "<room-bare-jid> <our-nick>"
+%%%   apushQuiet                "<bare-jid>" or "<room-bare-jid> <our-nick>":
+%%%                             pushed flagged quiet (libtacky#57)
 %%%   apushRead                 "1": the device withdraws a chat's notice on
 %%%                             a read push, silently (the read push)
 %%%
@@ -218,12 +220,14 @@
 %%% put there: apushAccount and apushResource, who registered. Every apush*
 %%% field stays on the server: apushd gets the other fields only.
 %%%
-%%% A room's message is a mention of us when it names our nick in a body
-%%% the server can read, carries a XEP-0372 mention reference to room/nick
+%%% A room's message is a mention of us when it addresses our nick in a
+%%% body the server can read and marks no mentions ("@nick", or the nick
+%%% opening it before a colon or comma, never in a link: libtacky#55), carries a XEP-0372 mention reference to room/nick
 %%% or to the account, or a XEP-0513 <mention/> (urn:xmpp:mentions:0) with
 %%% our XEP-0421 occupant id in the room (ejabberd's own rooms only: the id
 %%% is recomputed from the room's salt), our bare JID, or the group
-%%% urn:xmpp:mentions:0#channel (everyone); a <mention/> with <noping/> or
+%%% urn:xmpp:mentions:0#channel (everyone), in 0.1.0's form or 0.1.1's (a
+%%% <mention type target/> in a XEP-0394 <span/>); a <mention/> with <noping/> or
 %%% <active/> never counts (a push is for a user who is not active), nor
 %%% do the role, affiliation, hats, space and server groups. A XEP-0461
 %%% reply to a message of ours is one too, in every room (the user's ruling
@@ -301,7 +305,8 @@
 %%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
 %%% and a room's message that mentions us carries "mention":true, one sent
 %%% quietly (https://ns.another.im/silent/0's <silent/>, or XEP-0334's proposed
-%%% <no-notify/>) "silent":true (each absent otherwise; the device posts a
+%%% <no-notify/>) "silent":true, one from a chat on apushQuiet that does not
+%%% mention us "quiet":true and "silent":true (each absent otherwise; the device posts a
 %%% silent one with no sound and no banner, pushed all the same); sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 %%% tag (16) || ciphertext, the key HKDF-SHA256 of the shared secret with
 %%% "apush-v2" as info and as associated data.
@@ -357,7 +362,8 @@
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
-			<<"apushMuted">>, <<"apushMentionsOnly">>]).
+			<<"apushMuted">>, <<"apushMentionsOnly">>, <<"apushQuiet">>]).
+-define(NS_MARKUP, <<"urn:xmpp:markup:0">>).
 -define(SECRET, {?MODULE, collapse_secret}).
 
 %% The limits on the two lists, per list.
@@ -637,7 +643,7 @@ replace(#jid{luser = LUser, lserver = LServer, lresource = Resource} = JID, Push
 bind(#push_enable{xdata = #xdata{fields = Fields0} = XData} = Enable, #jid{} = JID) ->
     Fields = [F || #xdata_field{var = V} = F <- Fields0,
 		   V /= <<"apushAccount">>, V /= <<"apushResource">>,
-		   V /= <<"apushMuted">>, V /= <<"apushMentionsOnly">>],
+		   V /= <<"apushMuted">>, V /= <<"apushMentionsOnly">>, V /= <<"apushQuiet">>],
     case {check_key(field(<<"apushEncryptionPublicKey">>, XData)),
 	  lists:member(field(<<"apushCalls">>, XData), [undefined, <<"only">>, <<"also">>])} of
 	{error, _} ->
@@ -647,7 +653,8 @@ bind(#push_enable{xdata = #xdata{fields = Fields0} = XData} = Enable, #jid{} = J
 	{ok, true} ->
 	    Lists = [list_field(V, Parse, values(V, XData))
 		     || {V, Parse} <- [{<<"apushMuted">>, fun parse_muted/1},
-				       {<<"apushMentionsOnly">>, fun parse_mentions/1}]],
+				       {<<"apushMentionsOnly">>, fun parse_mentions/1},
+				       {<<"apushQuiet">>, fun parse_quiet/1}]],
 	    Own = [text_field(<<"apushAccount">>, key(JID)),
 		   text_field(<<"apushResource">>, JID#jid.lresource)],
 	    {ok, Enable#push_enable{xdata = XData#xdata{fields = Fields ++ lists:append(Lists) ++ Own}}}
@@ -785,6 +792,14 @@ parse_mentions(Value) ->
 	    end;
 	_ ->
 	    error
+    end.
+
+%% "<bare-jid>", or "<room-bare-jid> <our-nick>" for a room (apushQuiet):
+%% a chat pushed quietly, the room's nick there to find a mention by.
+parse_quiet(Value) ->
+    case binary:split(Value, <<" ">>) of
+	[_, _] -> parse_mentions(Value);
+	[J] -> bare_key(J)
     end.
 
 %% A bare JID as the lists keep it and a sender is compared: lower case,
@@ -1568,10 +1583,10 @@ verdict(Account, LServer, Reg, Pkt) ->
 	    {push, #{v => 2, kind => wake, account => Account}};
 	{message, Msg} ->
 	    case filter(Reg, Msg, erlang:system_time(second)) of
-		Push when Push == push; Push == mention ->
+		Push when Push == push; Push == mention; Push == quiet ->
 		    case held(Account, field(<<"apushResource">>, Reg), LServer) of
 			true -> {drop, <<"grace period: the user is busy on another device">>};
-			false -> {push, message_summary(Account, LServer, Msg, Push == mention)}
+			false -> {push, message_summary(Account, LServer, Msg, Push)}
 		    end;
 		Why ->
 		    {drop, Why}
@@ -1827,7 +1842,8 @@ top(Els) ->
 %% Muted chats and mentions-only rooms
 %%--------------------------------------------------------------------
 %% `push`, `mention` (a groupchat message that mentions us: pushed, and
-%% flagged so), or why not: a message from a chat in apushMuted (with no
+%% flagged so), `quiet` (a message from a chat in apushQuiet that does not
+%% mention us: pushed, flagged silent), or why not: a message from a chat in apushMuted (with no
 %% until, or one still ahead), or a groupchat message from a room in
 %% apushMentionsOnly that does not mention us. A room's private message
 %% is its own chat, never muted with the room. In a message the server
@@ -1840,22 +1856,34 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 	true ->
 	    <<"the chat is muted">>;
 	false when Type == groupchat ->
-	    Nicks = [Nick || V <- values(<<"apushMentionsOnly">>, Reg),
-			     [K, Nick] <- [binary:split(V, <<" ">>)], K == Chat],
-	    case {is_forwarded_mention(Msg, Chat, Nicks, To) orelse mentions(Msg, Chat, Nicks, key(To)), Nicks} of
+	    Nicks = room_nicks(<<"apushMentionsOnly">>, Chat, Reg),
+	    Quiet = room_nicks(<<"apushQuiet">>, Chat, Reg),
+	    Ours = Nicks ++ Quiet,
+	    case {is_forwarded_mention(Msg, Chat, Ours, To) orelse mentions(Msg, Chat, Ours, key(To)), Nicks} of
 		{true, _} -> mention;
-		{false, _} when Nicks == [] -> not_quiet(Msg, Chat, Nicks, key(To));
+		{false, _} when Nicks == [] -> quietly(is_quiet(Chat, Reg), not_quiet(Msg, Chat, Ours, key(To)));
 		{false, _} -> <<"a mentions-only room, and no mention">>
 	    end;
 	false ->
-	    Room = case is_muc_private(Msg) of
-		       true -> key(From);
-		       false -> none
-		   end,
-	    Nicks = [Nick || V <- values(<<"apushMentionsOnly">>, Reg),
-			     [K, Nick] <- [binary:split(V, <<" ">>)], K == Room],
-	    not_quiet(Msg, Room, Nicks, key(To))
+	    {Room, Quiet} = case is_muc_private(Msg) of
+				true -> {key(From), false};
+				false -> {none, is_quiet(Chat, Reg)}
+			    end,
+	    Nicks = room_nicks(<<"apushMentionsOnly">>, Room, Reg),
+	    quietly(Quiet, not_quiet(Msg, Room, Nicks, key(To)))
     end.
+
+%% Our nicks in a room by one of the lists of "<room> <nick>".
+room_nicks(Field, Room, Reg) ->
+    [Nick || V <- values(Field, Reg), [K, Nick] <- [binary:split(V, <<" ">>)], K == Room].
+
+%% Whether the chat is on apushQuiet ("<jid>", or "<room> <nick>").
+is_quiet(Chat, Reg) ->
+    lists:any(fun(V) -> hd(binary:split(V, <<" ">>)) == Chat end, values(<<"apushQuiet">>, Reg)).
+
+%% A push of a quiet chat goes out flagged quiet.
+quietly(true, push) -> quiet;
+quietly(_, Verdict) -> Verdict.
 
 %% A caption, or a message with the no-push hint, is pushed only as a
 %% reply to us: to the account, or in a room to one of our nicks there
@@ -1910,11 +1938,44 @@ mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} =
 	       fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>]
 	++ [To || El <- Els, is_el(El, <<"reply">>, ?NS_REPLY),
 		  To <- [fxml:get_tag_attr_s(<<"to">>, El)], To /= <<>>],
+    Marked = marks_mentions(Els),
     not lists:member(Sender, Nicks) andalso
-	(lists:any(fun(Nick) -> text_mentions(Text, Nick) end, Nicks)
+	((not Marked andalso lists:any(fun(Nick) -> text_mentions(Text, Nick) end, Nicks))
 	 orelse lists:any(fun(Uri) -> names_us(Uri, Room, Nicks, Account) end, Uris)
-	 orelse lists:any(fun(El) -> explicit_mention(El, Msg, Room, Account) end, Els))
+	 orelse lists:any(fun(El) -> explicit_mention(El, Msg, Room, Account) end, Els)
+	 orelse lists:any(fun(El) -> marked_mention(El, Msg, Room, Account) end, markup_mentions(Els)))
 	andalso not is_own(Msg, Room, Account).
+
+%% Whether the message marks mentions (a XEP-0372 mention reference, or a
+%% XEP-0513 <mention/> of either form): its sender's client said whom it
+%% names, so our nick in its text is none (libtacky#55).
+marks_mentions(Els) ->
+    lists:any(fun(El) ->
+		      (is_el(El, <<"reference">>, ?NS_REFERENCE)
+		       andalso fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>)
+			  orelse is_el(El, <<"mention">>, ?NS_MENTIONS)
+	      end, Els)
+	orelse markup_mentions(Els) /= [].
+
+%% XEP-0513 0.1.1's mentions: a <mention/> in a <span/> of XEP-0394's
+%% <markup/>.
+markup_mentions(Els) ->
+    [M || #xmlel{children = Spans} = El <- Els, is_el(El, <<"markup">>, ?NS_MARKUP),
+	  #xmlel{name = <<"span">>, children = Ms} <- Spans,
+	  #xmlel{} = M <- Ms, is_el(M, <<"mention">>, ?NS_MENTIONS)].
+
+%% A 0.1.1 mention of us: our occupant id in the room (#occupant), or the
+%% whole room (#channel); one marked active never is (a push is for a
+%% user who is not active).
+marked_mention(El, Msg, Room, Account) ->
+    Type = fxml:get_tag_attr_s(<<"type">>, El),
+    Active = lists:member(fxml:get_tag_attr_s(<<"active">>, El), [<<"true">>, <<"1">>]),
+    not Active andalso
+	(Type == <<?NS_MENTIONS/binary, "#channel">>
+	 orelse (Type == <<?NS_MENTIONS/binary, "#occupant">>
+		 andalso fxml:get_tag_attr_s(<<"target">>, El) /= <<>>
+		 andalso fxml:get_tag_attr_s(<<"target">>, El)
+		     == occupant_id(Room, Msg, Account))).
 
 %% The room said so: a XEP-0452 notification's message (unwrap/2), from a
 %% room the user knows: on the registration's mentions-only list, or in
@@ -1937,11 +1998,19 @@ is_unreadable(#message{sub_els = Els}) ->
 			     is_el(El, <<"x">>, <<"jabber:x:encrypted">>)
 	      end, Els).
 
+%% Our nick in a text that marks no mentions, as libtacky reads it
+%% (message.tcl nick_addressed_in, libtacky#55): "@nick" as a whole word,
+%% or the nick opening the text before a colon or comma; never inside a
+%% link.
 text_mentions(<<>>, _Nick) ->
     false;
-text_mentions(Text, Nick) ->
-    Pattern = <<"(?<![\\p{L}\\p{N}_])\\Q", Nick/binary, "\\E(?![\\p{L}\\p{N}_])">>,
-    re:run(Text, Pattern, [unicode, ucp, caseless, {capture, none}]) == match.
+text_mentions(Text0, Nick) ->
+    Text = re:replace(Text0, <<"(?:[a-z][a-z0-9+.-]*://|www\\.|xmpp:|mailto:)\\S+">>, <<" ">>,
+		      [global, unicode, ucp, caseless, {return, binary}]),
+    At = <<"(?<![\\p{L}\\p{N}_])@\\Q", Nick/binary, "\\E(?![\\p{L}\\p{N}_])">>,
+    Lead = <<"^\\s*\\Q", Nick/binary, "\\E\\s*[:,]">>,
+    lists:any(fun(P) -> re:run(Text, P, [unicode, ucp, caseless, {capture, none}]) == match end,
+	      [At, Lead]).
 
 %% A reference's uri, or a reply's author: room@service/nick or the
 %% account's bare JID, with or without xmpp:, percent-encoded or not, a
@@ -2179,13 +2248,16 @@ trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt) ->
 %%--------------------------------------------------------------------
 %% The summary
 %%--------------------------------------------------------------------
-message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Mention) ->
+message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Verdict) ->
     Chat = chat(Msg),
     Base0 = #{v => 2, kind => message, account => Account, chat => Chat,
 	      count => bump(Account, Chat, message_key(Msg))},
-    Base1 = case Mention of
-		true -> Base0#{mention => true};
-		false -> Base0
+    Base1 = case Verdict of
+		mention -> Base0#{mention => true};
+		%% a quiet chat's push: silent, as a message sent quietly is,
+		%% and quiet to say why (libtacky#57)
+		quiet -> Base0#{quiet => true, silent => true};
+		_ -> Base0
 	    end,
     Base = case is_silent(Msg) of
 	       true -> Base1#{silent => true};

@@ -16,7 +16,8 @@
 # later (counting 4), and nothing after it. Then a room: ann subscribes to
 # it (MucSub) with her occupant id from its self-presence and puts it on
 # mentions-only; bob's plain message there is no push, his message with a
-# XEP-0513 mention of her occupant id is one, its summary saying mention.
+# XEP-0513 mention of her occupant id is one, its summary saying mention;
+# made quiet (apushQuiet), his plain message there is pushed flagged quiet.
 # Then bob forges a carbon of a room's mention of her and a XEP-0452
 # forward of his own: each pushed as his plain message, no mention.
 # Then bob writes to her quietly (urn:tacky:silent:0's <silent/>): still one
@@ -234,6 +235,24 @@ mentioned=$(opened "$(envelopes | tail -1)")
 echo "      the mention's summary: $mentioned"
 check "it is the room's, flagged mention" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
+
+# The room made quiet (libtacky 1.3's quiet level, apushQuiet): a plain
+# message is pushed, flagged quiet and silent, no mention.
+client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo "apushEncryptionPublicKey=$pub" "apushQuiet=$room Ann" >/dev/null 2>&1
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client groupchat localhost 5223 "bob@$DOMAIN" secret-bob "$room" bob "quiet please" >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+check "a plain message in the quiet room: one push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+hushed=$(opened "$(envelopes | tail -1)")
+echo "      the quiet room's summary: $hushed"
+check "it is the room's, flagged quiet and silent, no mention" \
+    bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"quiet\":true" <<<"$0" && grep -q "\"silent\":true" <<<"$0" && ! grep -q "\"mention\"" <<<"$0"' "$hushed" "$room"
 
 # Forgeries (review RV-SRV-MUX H2, M1): bob sends ann a carbon of a room's
 # message mentioning her, and a XEP-0452 forward of his own "room" message;
