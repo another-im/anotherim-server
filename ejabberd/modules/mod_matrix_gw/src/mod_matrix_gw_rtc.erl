@@ -61,9 +61,12 @@
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2,
          code_change/3]).
 
+%% the fork: a device's caps features, for mod_matrix_gw_todevice too (it
+%% was exported for the tests alone: the courier crashed on undef)
+-export([caps_features/2]).
+
 -ifdef(TEST).
 -export([parse_send/1, check_send/3, has_feature/2, mem/1, timers/1]).
--export([caps_features/2]).
 -endif.
 
 -include_lib("xmpp/include/xmpp.hrl").
