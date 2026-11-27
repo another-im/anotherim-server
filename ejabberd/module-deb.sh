@@ -74,7 +74,9 @@
 #
 # The patch package replaces files the ejabberd package owns, so it moves
 # them aside with dpkg-divert (preinst; to <file>.distrib, which the code
-# loader never reads) and puts them back when it is removed (postrm).
+# loader never reads) and puts them back when it is removed (postrm); a
+# file an older version diverted and this one no longer carries goes back
+# to the release when this one is configured (postinst).
 # mod_apush_muc reads a room's #state{} and is compiled against the patched
 # header, so ejabberd-mod-apush depends on a patch package with that header
 # (and the patch package breaks an ejabberd-mod-apush built before the
@@ -226,13 +228,34 @@ EOF
               echo "    dpkg-divert --package $name --add --rename --divert $f.distrib $f >/dev/null"
           done
           echo "fi"; } > "$pkg/DEBIAN/preinst"
-        { echo "#!/bin/sh"; echo "set -e"
-          echo "if [ \"\$1\" = remove ] || [ \"\$1\" = abort-install ] || [ \"\$1\" = disappear ]; then"
-          for f in $diverted; do
-              echo "    dpkg-divert --package $name --remove --rename --divert $f.distrib $f >/dev/null"
-          done
-          echo "fi"; } > "$pkg/DEBIAN/postrm"
-        chmod 0755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postrm"
+        # postinst, configured: a file an older version diverted and this
+        # one does not carry is the release file again (the older copy
+        # deleted first where dpkg left it); postrm, removed: every
+        # diversion the package
+        # holds, any older version left included
+        list=$(echo $diverted)
+        held="dpkg-divert --list $name | sed -n \"s|^diversion of \\([^ ]*\\) to \\([^ ]*\\) by $name\\\$|\\1 \\2|p\""
+        cat > "$pkg/DEBIAN/postinst" <<EOS
+#!/bin/sh
+set -e
+if [ "\$1" = configure ]; then
+    $held | while read -r f to; do
+        case " $list " in *" \$f "*) continue ;; esac
+        if [ -e "\$to" ]; then rm -f "\$f"; fi
+        dpkg-divert --package $name --remove --rename --divert "\$to" "\$f" >/dev/null
+    done
+fi
+EOS
+        cat > "$pkg/DEBIAN/postrm" <<EOS
+#!/bin/sh
+set -e
+if [ "\$1" = remove ] || [ "\$1" = abort-install ] || [ "\$1" = disappear ]; then
+    $held | while read -r f to; do
+        dpkg-divert --package $name --remove --rename --divert "\$to" "\$f" >/dev/null
+    done
+fi
+EOS
+        chmod 0755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postinst" "$pkg/DEBIAN/postrm"
     fi
     dpkg-deb --root-owner-group --build "$pkg" "/out/${name}_${ver}_amd64.deb"
     dpkg-deb --info "/out/${name}_${ver}_amd64.deb" | sed -n "1,12p"
@@ -336,6 +359,8 @@ table is made the same way).
 Then, under modules:
 
   mod_schedule:
+    access: accounts        # who may schedule; the default (local where no
+                            # access rule accounts is defined)
     max_horizon: 31536000   # seconds ahead: a year
     max_per_chat: 100
     max_total: 500
@@ -344,7 +369,11 @@ Then, under modules:
       - "telegram.@HOST@"   # for one is redirected there, never held here
 
 pass_through names the Telegram gateway (tackygram) as it connects to this
-server; keep the line even without the gateway. Keep mod_mam,
+server; keep the line even without the gateway. On a host that takes
+anonymous logins, access names a rule that denies them (accounts:
+- deny: anonymous, - allow: local, with an ACL anonymous matching the
+guests'"'"' names), or a guest could have a message sent as itself to anyone
+later. Keep mod_mam,
 mod_carboncopy, mod_offline and mod_privacy (all in ProcessOne'"'"'s
 default configuration): the module starts after them and releases
 through them.
@@ -364,10 +393,12 @@ another.im group rooms'"'"' guests). Keyed on the session'"'"'s own auth_module,
 never on the user'"'"'s name:
 
 - a guest writes only to its own JIDs, the bare domain and the services
-  named (the rooms); anything else, presence subscriptions and push
-  enables are refused not-allowed, so nothing goes to another user, a
-  component or another server; nor, on the domain, TURN (XEP-0215) or an
-  invitation that creates an account (XEP-0401);
+  named (the rooms); anything else, presence subscriptions, push
+  enables and scheduled messages (mod_schedule) are refused not-allowed,
+  so nothing goes to another user, a component or another server; of the
+  domain it may ask only disco, ping, time, version, last activity, the
+  server'"'"'s vCard and a roster invitation (not TURN, XEP-0215, an
+  invitation that creates an account, registration or any other iq);
 - where anonymous logins are on, no account of a guest'"'"'s name is
   registered by any path (in band, an invitation, ejabberdctl register,
   the admin API): none that starts with anonymous_username'"'"'s prefix

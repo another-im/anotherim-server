@@ -5,7 +5,9 @@
 %%%    blocking items of the default privacy list) as XEP-0191 section 6
 %%%    matches: full JID, bare JID, domain/resource, domain; not a JID
 %%%    blocked nowhere, nor one denied by a list item that blocks only
-%%%    messages (no blocking item), nor anything without a default list;
+%%%    messages (no blocking item), nor anything without a default list or
+%%%    when the list cannot be read (mod_privacy's {error, _}: its SQL
+%%%    table gone);
 %%%  - mod_mam's user_send_packet archives a chat message to a JID that is
 %%%    not blocked and leaves one to a blocked JID alone (ejabberd_c2s
 %%%    bounces it after the hook), and a state that is no c2s session's
@@ -27,7 +29,8 @@ blocking_test_() ->
 	      {"a message-only deny item is no blocking item", fun message_only/0},
 	      {"no default list, nothing blocked", fun no_list/0},
 	      {"a message to a blocked JID is not archived", fun not_archived/0},
-	      {"a state that is no c2s session's is not checked", fun other_state/0}]
+	      {"a state that is no c2s session's is not checked", fun other_state/0},
+	      {"a list that cannot be read blocks nothing", fun db_failure/0}]
      end}.
 
 block(User, LJIDs) ->
@@ -83,3 +86,12 @@ not_archived() ->
 other_state() ->
     block(<<"gil">>, [{<<"eve">>, <<"evil.example">>, <<>>}]),
     ?assert(send(<<"gil">>, <<"eve@evil.example">>, #{jid => me(<<"gil">>)})).
+
+db_failure() ->
+    Sql = <<"sql.example">>,
+    Me = jid:make(<<"hal">>, Sql, <<"phone">>),
+    Eve = jid:decode(<<"eve@evil.example">>),
+    ?assertNot(mod_blocking:is_blocked(Me, Eve)),
+    {updated, _} = ejabberd_sql:sql_query(Sql, [<<"drop table privacy_default_list">>]),
+    ?assertMatch({error, _}, mod_privacy:get_user_list(<<"hal">>, Sql, default)),
+    ?assertNot(mod_blocking:is_blocked(Me, Eve)).

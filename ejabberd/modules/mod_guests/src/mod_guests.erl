@@ -4,17 +4,21 @@
 %%% auth_module, never on the user's name:
 %%%
 %%% * the fence (user_send_packet, first of all): a guest's stanza goes
-%%%   only to its own JIDs, the bare domain (its roster, PEP, private
-%%%   storage, disco, ping) and the services named in `services`
+%%%   only to its own JIDs (its roster, PEP, private storage, vCard,
+%%%   archive), the bare domain and the services named in `services`
 %%%   (conference.<domain> and the group rooms' component), a room's
 %%%   occupants included. Anything else -- another user, any other
 %%%   component (a gateway, the directory, push, upload, pubsub.), any
 %%%   other server -- is refused not-allowed, as is any presence
-%%%   subscription and enabling push (XEP-0357), so a guest reaches nobody
-%%%   outside the rooms, opens no s2s connection and is never held for a
-%%%   push's resumption; and on the domain, what only the accounts get:
-%%%   TURN and the external services (XEP-0215) and an invitation that
-%%%   creates an account (XEP-0401);
+%%%   subscription, enabling push (XEP-0357) and scheduling a message
+%%%   (mod_schedule), so a guest reaches nobody outside the rooms, opens
+%%%   no s2s connection and is never held for a push's resumption. Of the
+%%%   bare domain a guest may ask only disco, ping, time, version, last
+%%%   activity, the server's vCard and a roster invitation (XEP-0401's
+%%%   invite command): not TURN and the external services (XEP-0215), an
+%%%   invitation that creates an account, in-band registration, the
+%%%   other ad-hoc commands, the archive at the domain, nor any module's
+%%%   iq that acts later or for the user beyond the session;
 %%% * proof of work before the session (`anonymous_pow`): while ANONYMOUS
 %%%   is offered, the stream's features carry
 %%%   <pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
@@ -69,6 +73,11 @@
 -define(NS_POW, <<"https://ns.another.im/pow/0">>).
 -define(POW_LIFETIME_MS, 120000).
 -define(FENCE_TEXT, <<"A guest may write only to this server's rooms">>).
+%% mod_schedule's, the current namespace and libtacky 1.2.x's
+-define(NS_SCHEDULE, [<<"https://ns.another.im/schedule/0">>, <<"urn:tacky:schedule:0">>]).
+%% What a guest may ask of the bare domain (domain_iq/1)
+-define(DOMAIN_NS, [?NS_DISCO_INFO, ?NS_DISCO_ITEMS, ?NS_PING, ?NS_TIME, ?NS_VERSION,
+		    ?NS_LAST, ?NS_VCARD]).
 
 %%% ---- gen_mod
 
@@ -152,21 +161,52 @@ allowed(#presence{type = T}, _, _, _) when T == subscribe; T == subscribed;
 					    T == unsubscribe; T == unsubscribed ->
     false;
 allowed(#iq{} = IQ, JID, Host, Services) ->
-    not accounts_only(IQ) andalso to_allowed(xmpp:get_to(IQ), JID, Host, Services);
+    To = xmpp:get_to(IQ),
+    not accounts_only(IQ) andalso to_allowed(To, JID, Host, Services)
+	andalso (not is_domain(To, Host) orelse domain_iq(IQ));
 allowed(Pkt, JID, Host, Services) ->
     to_allowed(xmpp:get_to(Pkt), JID, Host, Services).
 
-%% What the bare domain answers to the accounts alone, refused to a guest
-%% here by how it logged in (the ACL anonymous refuses them too, by name):
-%% enabling push, TURN credentials and the external services (XEP-0215,
-%% mod_stun_disco) and an invitation that creates an account (XEP-0401,
-%% mod_invites; a roster invitation is the guest's own, gone at logout).
+%% What the accounts alone get, refused to a guest here by how it logged
+%% in (the ACL anonymous refuses them too, by name), wherever it is sent:
+%% enabling push, scheduling a message (mod_schedule: sent later as the
+%% user, to anyone), TURN credentials and the external services
+%% (XEP-0215, mod_stun_disco) and an invitation that creates an account
+%% (XEP-0401, mod_invites; a roster invitation is the guest's own, gone at
+%% logout).
 accounts_only(#iq{type = set} = IQ) ->
-    xmpp:get_subtag(IQ, #push_enable{}) /= false orelse create_account_command(IQ);
+    xmpp:get_subtag(IQ, #push_enable{}) /= false orelse create_account_command(IQ)
+	orelse schedule(IQ);
 accounts_only(#iq{type = get} = IQ) ->
-    xmpp:get_subtag(IQ, #services{}) /= false orelse xmpp:get_subtag(IQ, #credentials{}) /= false;
+    xmpp:get_subtag(IQ, #services{}) /= false orelse xmpp:get_subtag(IQ, #credentials{}) /= false
+	orelse schedule(IQ);
 accounts_only(_) ->
     false.
+
+schedule(#iq{sub_els = Els}) ->
+    lists:any(fun(El) -> lists:member(xmpp:get_ns(El), ?NS_SCHEDULE) end, Els).
+
+%% A get or set to the bare domain (any resource of it): only these
+%% namespaces, one child, and of the ad-hoc commands the roster
+%% invitation. A result or an error (to the server's ping, its disco of
+%% the client) goes.
+domain_iq(#iq{type = T, sub_els = [El]} = IQ) when T == get; T == set ->
+    case xmpp:get_ns(El) of
+	?NS_COMMANDS ->
+	    case xmpp:get_subtag(IQ, #adhoc_command{}) of
+		#adhoc_command{node = <<"urn:xmpp:invite#invite">>} -> true;
+		_ -> false
+	    end;
+	NS ->
+	    lists:member(NS, ?DOMAIN_NS)
+    end;
+domain_iq(#iq{type = T}) when T == get; T == set ->
+    false;
+domain_iq(_) ->
+    true.
+
+is_domain(#jid{luser = <<>>, lserver = Host}, Host) -> true;
+is_domain(_, _) -> false.
 
 create_account_command(IQ) ->
     case xmpp:get_subtag(IQ, #adhoc_command{}) of

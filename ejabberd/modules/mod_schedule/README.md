@@ -9,6 +9,7 @@ Telegram itself, never here.
 ```yaml
 modules:
   mod_schedule:
+    access: accounts            # whose messages are held; the default (local where no rule accounts is defined)
     db_type: mnesia             # default_db's; sql for SQLite or PostgreSQL
     max_horizon: 31536000       # seconds ahead (a year)
     max_per_chat: 100
@@ -45,7 +46,10 @@ with `<too-far/>`, `resource-constraint` with `<too-many/>`,
 `xmpp:<gateway>` for a recipient at a `pass_through` domain, `not-allowed`
 for a groupchat message to a room of this server's MUC where the user is
 not a MUC/Sub subscriber (or that does not exist), `forbidden` for anyone
-but the host's own users.
+but the host's own users, and for a submit, a change or a send now of a
+user the `access` rule does not let in (the default `accounts`: this
+server's users but its guests, the ACL `anonymous`; `local` where no rule
+of that name is defined); such a user may still list and cancel.
 
 Every change (`added`, `changed`, `cancelled`, `released`, `failed` with a
 `reason`) is told to the user's online resources by a headline from the
@@ -59,8 +63,9 @@ client put there is dropped), no `<delay/>`, through the same
 `user_send_packet` hooks a client's own send runs: `mod_mam` archives it
 with a stanza-id, `mod_carboncopy` sends every resource of the user a
 sent carbon, `mod_apush` sees it marked `tacky_scheduled` and does not
-take it for the user being busy. First the user's privacy lists are
-checked: a recipient blocked meanwhile makes the item `failed` with
+take it for the user being busy. First the `access` rule is checked again
+(an item of a user it no longer lets in, a guest's name, is `failed` with
+`forbidden` and not sent), then the user's privacy lists: a recipient blocked meanwhile makes the item `failed` with
 `blocked`. An error returned to the user's bare JID from the chat (its
 bare JID, a room's occupant, or its domain) with the id of a message
 released in the last ten minutes makes the item `failed` with the error's

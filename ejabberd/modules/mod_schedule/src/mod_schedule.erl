@@ -125,6 +125,7 @@ reload(_Host, _NewOpts, _OldOpts) ->
 depends(_Host, _Opts) ->
     [{mod_mam, soft}, {mod_carboncopy, soft}, {mod_offline, soft}, {mod_privacy, soft}].
 
+mod_opt_type(access) -> econf:acl();
 mod_opt_type(max_horizon) -> econf:pos_int();
 mod_opt_type(max_per_chat) -> econf:pos_int();
 mod_opt_type(max_total) -> econf:pos_int();
@@ -133,7 +134,7 @@ mod_opt_type(pass_through) -> econf:list(econf:domain());
 mod_opt_type(db_type) -> econf:db_type(?MODULE).
 
 mod_options(Host) ->
-    [{max_horizon, 365 * 86400}, {max_per_chat, 100}, {max_total, 500},
+    [{access, accounts}, {max_horizon, 365 * 86400}, {max_per_chat, 100}, {max_total, 500},
      {max_bytes, 262144}, {pass_through, []},
      {db_type, ejabberd_config:default_db(Host, ?MODULE)}].
 
@@ -141,7 +142,10 @@ mod_doc() ->
     #{desc => ["Holds a user's message and sends it later as the user "
 	       "(https://ns.another.im/schedule/0, and libtacky 1.2.x's urn:tacky:schedule:0; "
 	       "ejabberd/modules/mod_schedule)."],
-      opts => [{max_horizon, #{value => "Seconds", desc => "How far ahead a message may be scheduled. The default is 365 days."}},
+      opts => [{access, #{value => "AccessName", desc => "Whose messages are held and sent: checked at a submit, "
+			   "a change, a send now and the release. The default is the access rule accounts where it is "
+			   "defined (this server's users but its guests), else local."}},
+	       {max_horizon, #{value => "Seconds", desc => "How far ahead a message may be scheduled. The default is 365 days."}},
 	       {max_per_chat, #{value => "Number", desc => "Items a user may hold for one chat. The default is '100'."}},
 	       {max_total, #{value => "Number", desc => "Items a user may hold in all. The default is '500'."}},
 	       {max_bytes, #{value => "Bytes", desc => "The largest message, serialised. The default is '262144'."}},
@@ -155,6 +159,22 @@ opt(Host, Opt) ->
 
 mod(Host) ->
     gen_mod:db_mod(Host, ?MODULE).
+
+%% The access option; its default `accounts` is `local` where no rule of
+%% that name is defined.
+access(Host) ->
+    Rule = opt(Host, access),
+    case Rule == accounts andalso not lists:keymember(accounts, 1, ejabberd_option:access_rules(Host)) of
+	true -> local;
+	false -> Rule
+    end.
+
+allowed(Host, LUser) ->
+    acl:match_rule(Host, access(Host), jid:make(LUser, Host)) == allow.
+
+may_schedule(#iq{from = #jid{luser = LUser}, to = #jid{lserver = Host}, lang = Lang}) ->
+    allowed(Host, LUser) orelse
+	throw({error, xmpp:err_forbidden(<<"This account may not schedule messages">>, Lang)}).
 
 %%--------------------------------------------------------------------
 %% Disco: the feature and the limits on the vhost
@@ -200,11 +220,11 @@ handle_iq(#iq{from = #jid{luser = U, lserver = S}, to = #jid{lserver = S},
 	       type = Type, sub_els = Els, lang = Lang} = IQ) when U /= <<>> ->
     try
 	case {Type, Els} of
-	    {set, [#xmlel{name = <<"schedule">>} = El]} -> submit(IQ, El);
+	    {set, [#xmlel{name = <<"schedule">>} = El]} -> may_schedule(IQ), submit(IQ, El);
 	    {get, [#xmlel{name = <<"list">>} = El]} -> list(IQ, El);
-	    {set, [#xmlel{name = <<"replace">>} = El]} -> replace(IQ, El);
+	    {set, [#xmlel{name = <<"replace">>} = El]} -> may_schedule(IQ), replace(IQ, El);
 	    {set, [#xmlel{name = <<"cancel">>} = El]} -> cancel(IQ, El);
-	    {set, [#xmlel{name = <<"release">>} = El]} -> release_now(IQ, El);
+	    {set, [#xmlel{name = <<"release">>} = El]} -> may_schedule(IQ), release_now(IQ, El);
 	    _ -> throw({error, xmpp:err_bad_request(<<"Unknown request">>, Lang)})
 	end
     catch throw:{error, Err} ->
@@ -722,36 +742,43 @@ safe_release(Host, LUser, Id, Peer, Xml) ->
     end.
 
 %% The release of one item, claimed first so it goes once (on a cluster,
-%% whichever node claims it): from the user's bare JID, unless the user
-%% blocked the recipient meanwhile, through the user_send_packet hooks
+%% whichever node claims it): from the user's bare JID, unless the access
+%% option no longer lets the user (a guest's name) or the user blocked the
+%% recipient meanwhile, through the user_send_packet hooks
 %% (mod_mam, mod_carboncopy, ...) and routed, ejabberd_router taking it to
 %% the recipient's session on whatever node; then released.
 release(Host, LUser, Id, Peer, Xml) ->
     Now = now_us(),
     case (mod(Host)):claim(LUser, Host, Id, Now, Now - ?RECLAIM_US) of
 	true ->
-	    Bare = jid:make(LUser, Host),
-	    State = #{jid => Bare, lserver => Host, tacky_scheduled => true},
-	    Msg = (xmpp:decode(parse_xml(Xml), ?NS_CLIENT, []))#message{from = Bare},
-	    case ejabberd_hooks:run_fold(privacy_check_packet, Host, allow, [State, Msg, out]) of
-		allow ->
-		    case ejabberd_hooks:run_fold(user_send_packet, Host, {Msg, State}, []) of
-			{#message{} = Out, _} ->
-			    %% told first: an error the route brings back at
-			    %% once is told as failed after it
-			    changed(Host, LUser, Peer, Id, <<"released">>, []),
-			    ejabberd_router:route(Out),
-			    %% failed meanwhile (an error came back at once): stays so
-			    (mod(Host)):set_status(LUser, Host, Id, [<<"releasing">>], <<"released">>, <<>>, <<>>),
-			    ok;
-			_ ->
-			    fail(Host, LUser, Id, Peer, <<"not-acceptable">>, <<>>, [<<"releasing">>])
-		    end;
-		_ ->
-		    fail(Host, LUser, Id, Peer, <<"blocked">>, <<>>, [<<"releasing">>])
+	    case allowed(Host, LUser) of
+		true -> send_item(Host, LUser, Id, Peer, Xml);
+		false -> fail(Host, LUser, Id, Peer, <<"forbidden">>, <<>>, [<<"releasing">>])
 	    end;
 	false ->
 	    ok
+    end.
+
+send_item(Host, LUser, Id, Peer, Xml) ->
+    Bare = jid:make(LUser, Host),
+    State = #{jid => Bare, lserver => Host, tacky_scheduled => true},
+    Msg = (xmpp:decode(parse_xml(Xml), ?NS_CLIENT, []))#message{from = Bare},
+    case ejabberd_hooks:run_fold(privacy_check_packet, Host, allow, [State, Msg, out]) of
+	allow ->
+	    case ejabberd_hooks:run_fold(user_send_packet, Host, {Msg, State}, []) of
+		{#message{} = Out, _} ->
+		    %% told first: an error the route brings back at
+		    %% once is told as failed after it
+		    changed(Host, LUser, Peer, Id, <<"released">>, []),
+		    ejabberd_router:route(Out),
+		    %% failed meanwhile (an error came back at once): stays so
+		    (mod(Host)):set_status(LUser, Host, Id, [<<"releasing">>], <<"released">>, <<>>, <<>>),
+		    ok;
+		_ ->
+		    fail(Host, LUser, Id, Peer, <<"not-acceptable">>, <<>>, [<<"releasing">>])
+	    end;
+	_ ->
+	    fail(Host, LUser, Id, Peer, <<"blocked">>, <<>>, [<<"releasing">>])
     end.
 
 %% Released items past the error window are forgotten.

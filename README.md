@@ -95,6 +95,15 @@ in a coming release. Until then:
 The gateway's half is `mod_matrix_gw_ns` (the router's `filter_packet`):
 the gateway's own modules speak the new names only.
 
+The people directory (`DIRECTORY=1`) is libtacky's `tackyd directory`,
+so its names are the libtacky release `directory/Dockerfile` builds:
+v1.1.0-beta1, the default `LIBTACKY_REF`, takes the listing iq under
+`urn:tacky:directory:0` only, and libtacky 1.3 hosts, which send
+`https://ns.another.im/directory/0`, are refused it (the search and the
+`list`/`unlist` commands work for both). libtacky's directory serves both
+names from the first release with its branch `fix/fr-directory-both-ns`;
+`LIBTACKY_REF` moves to that release once it is tagged.
+
 **Deprecated (removal pending):** every `urn:tacky:*` name above, on the
 server and in apushd. A coming release drops them from what is read,
 advertised, answered and sent, `mod_matrix_gw_ns` with them; clients still
@@ -305,8 +314,11 @@ copy. The module is `anotherimAndroid`. Removing `fcm.json` and running
 The clients find the Web Push key and the FCM module's name through
 apushd's disco (`https://ns.another.im/push/webpush/0` and `https://ns.another.im/push/fcm/0`), so
 nothing in the apps depends on them; an Android app on a server with no FCM
-module stays connected instead. apushd runs as nobody, so this directory is readable by
-every user of the host.
+module stays connected instead. apushd runs as 65534:65534 (nobody), so
+`make env` leaves every file of this directory to its owner and that group
+as the containers see it, mode 0640 (with rootless podman the group is one
+of the user's subordinate ids, set by `podman unshare`); no other user of
+the host reads the component secret, the keys or the FCM account.
 
 ### Push for other servers
 
@@ -611,8 +623,9 @@ given, else the one written last time, else libtacky's default:
 - **Opt-in.** Nobody is listed until they list themselves: an iq
   `<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
   `<phone/>` and `<code/>` (what is left out is not listed; an image built
-  at the default `LIBTACKY_REF`, v1.1.0-beta1, still speaks the namespace's
-  first name), or the ad-hoc command `list`
+  at the default `LIBTACKY_REF`, v1.1.0-beta1, takes it under the
+  namespace's first name `urn:tacky:directory:0` only: "Namespaces"
+  above), or the ad-hoc command `list`
   on `people.<domain>`; `<unlist/>` or the command `unlist` removes the
   entry. Only users of this domain list, and only themselves. A personal
   code or a registry's phone number someone else holds is refused. A
@@ -836,16 +849,21 @@ register and are pushed as before.
   report from `mod_scram_upgrade`.
 - **The fence.** `mod_guests` (ours, `ejabberd/modules/mod_guests`) goes by
   how the session logged in, not by its name. A guest's stanza goes only to
-  its own JIDs, the bare domain (its roster, PEP, private storage, disco,
-  ping) and `GUEST_SERVICES`, the rooms: `conference.<domain>` and, with
+  its own JIDs (its roster, PEP, private storage, vCard, archive), the bare
+  domain and `GUEST_SERVICES`, the rooms: `conference.<domain>` and, with
   `MUX=1`, `mux.<domain>` (`mux.<domain>` after the rename), their
   occupants included. Anything else gets `not-allowed`: another user of
   this or any server (no s2s connection is opened), the gateways
   (`telegram.`, `delta.`, the Matrix gateway's `matrix.`), the directory,
-  push, upload, `pubsub.`; any presence subscription and any push
-  enable, wherever it goes; and on the domain itself what only the
-  accounts get: TURN and the external services (XEP-0215) and an
-  invitation that creates an account (XEP-0401). A room can still relay what its rules allow
+  push, upload, `pubsub.`; any presence subscription, any push enable and
+  any scheduled message (`mod_schedule`, either namespace), wherever it
+  goes. Of the bare domain a guest may ask (an iq get or set) only disco,
+  ping, time, version, last activity, the server's vCard and a roster
+  invitation (XEP-0401's `invite` command); everything else there is
+  refused, so TURN and the external services (XEP-0215), an invitation
+  that creates an account, in-band registration, the other ad-hoc
+  commands and any module's iq that acts later or for the user (as
+  `mod_schedule` would) stay the accounts'. A room can still relay what its rules allow
   (a mediated invitation where members may invite; MUX gives a guest
   none).
 - **Proof of work first.** While ANONYMOUS is offered, the stream's features
@@ -1263,7 +1281,10 @@ from `make module-deb` as the package
 package and the image carry byte-identical files. It installs them into the
 release's ebin (the header into its include/) and moves the release's own
 aside with `dpkg-divert` (to `<name>.distrib`, which the code loader never
-reads); removing the package puts them back. `ejabberd-mod-apush`'s
+reads); removing the package puts them back, and an upgrade to a package
+that no longer carries a file an older one diverted (a patch dropped from
+the series once upstream has it) gives the release's file back and drops
+its diversion. `ejabberd-mod-apush`'s
 `mod_apush_muc` is compiled against the patched header, so it depends on a
 patch package with that header and the patch package breaks one built
 before it; both name the version of the header's last change (#4659,
@@ -1459,7 +1480,10 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     processes (one wins; a releasing item taken again only once stale), disco, every request and refusal, the release (bare JID,
     carbons to every resource, the archive, the silent marker kept), rooms
     (MUC/Sub subscribers only, released into the room's archive and its
-    subscribers' events, a room left meanwhile failing the item), errors
+    subscribers' events, a room left meanwhile failing the item), a guest
+    (the `access` rule `accounts`) refused a submit, a change and a send
+    now, and an item of a guest's name failed `forbidden` at its time,
+    never sent, errors
     coming back making an item failed (and others' not), a blocked
     recipient, an item due while the module was stopped, the timer set
     again by a submit, many due at once in order, a stored stanza that
@@ -1497,9 +1521,12 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     No coverage line: it is ejabberd's module, not ours.
   - `mod_guests_tests`: the fence (a guest's message to itself, the domain,
     a room and its occupants passes; to another user, another server, the
-    Matrix gateway, a gateway or the directory, a subscription and a push
-    enable are refused not-allowed, as are TURN and an account's
-    invitation on the domain, an error or a result dropped silently;
+    Matrix gateway, a gateway or the directory, a subscription, a push
+    enable and a scheduled message (either namespace, to the domain or to
+    itself) are refused not-allowed; of the domain only disco, ping, time,
+    version, last, its vCard and a roster invitation pass, TURN, an
+    account's invitation, another command, registration, the archive there
+    and an unknown namespace do not; an error or a result dropped silently;
     an account is not fenced), no account of a guest's name by
     `ejabberd_auth:try_register` (a 15-digit one, and any on a host without
     anonymous logins, registers), the proof of work (offered with a fresh
@@ -1611,7 +1638,8 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   `victim@example.org` (no s2s connection in the log), one to the Matrix
   gateway, iqs to `telegram.`, `delta.` and `people.<domain>` and a push
   enable, and ann's archive holds nothing of it; it is refused an
-  account's invitation, a password change, an upload slot, a node on
+  account's invitation, a password change, a scheduled message to ann or
+  to `victim@example.org` (both namespaces), an upload slot, a node on
   `pubsub.<domain>` and a room on `conference.<domain>`. While it is
   connected mnesia's dump and the SQLite archive hold its rows and its
   roster invitation; once it has left, none, and its user does not exist.
@@ -1799,7 +1827,10 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   component's two payload-less results crashing no hook and its plain iqs
   to `conference.<domain>` and the domain answered (`xmpp-client.py
   privcomp`); and the release's files back after `dpkg -r` of the patch
-  package with ejabberd-mod-apush (not without). With
+  package with ejabberd-mod-apush (not without); an older patch package
+  that also diverts `mod_ping`, then this one over it: the release's
+  `mod_ping` back, not diverted, the others still diverted, and nothing
+  diverted once it is removed. With
   `FROM_DEBS=<directory>` (production's pair of patch package and
   ejabberd-mod-apush; since 2026-11-23 the a2d824a pair in
   `/data/another-releases/server-2026-11-23/`), the upgrade from it each

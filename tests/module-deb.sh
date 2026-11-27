@@ -38,21 +38,20 @@
 # still read the room; with mod_privilege loaded and no mod_component_iq,
 # a component's payload-less results crash no hook and its plain iqs are
 # answered (processone/ejabberd#4651); removing the packages brings the
-# release's files back; and with FROM_DEBS, the upgrade from production's
+# release's files back; an upgrade from an older patch package that
+# diverted one more file gives that file back to the release and keeps no
+# diversion for it; and with FROM_DEBS, the upgrade from production's
 # pair each way (below). Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
+. "$here/lib.sh"
 # ejabberd/Dockerfile's pins
 DEBIAN_IMAGE=$(sed -n 's/^ARG DEBIAN_IMAGE=//p' "$root/ejabberd/Dockerfile")
 DEB_URL=$(sed -n 's/^ARG EJABBERD_DEB_URL=//p' "$root/ejabberd/Dockerfile")
 DEB_SHA256=$(sed -n 's/^ARG EJABBERD_DEB_SHA256=//p' "$root/ejabberd/Dockerfile")
 DOMAIN=deb.test
 NAME=anotherim-server-module-deb-test-$$
-fail=0
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
       "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
@@ -67,17 +66,8 @@ cleanup() {
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
     fi
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-has() {
-    grep -qxF "$1" <<<"$out"
-}
 in_box() {
     "$ENGINE" exec "$NAME" sh -c "$1"
 }
@@ -195,10 +185,6 @@ check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mo
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
 ctl register carl $DOMAIN secret-carl >/dev/null
-client() {
-    "$ENGINE" run --rm --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py "$@"
-}
 # the guests' names (anonymous_username, the patch package's xmpp library
 # half) and mod_guests refusing an account of that prefix
 client mucroom localhost 5223 "ann@$DOMAIN" secret-ann "lobby@conference.$DOMAIN" ann >/dev/null 2>&1 || true
@@ -359,6 +345,34 @@ check "removing the packages brings the release's files back" \
         && for m in $xmpp_files; do test -f $xmpp_ebin/\$m.beam && ! test -e $xmpp_ebin/\$m.beam.distrib || exit 1; done \
         && ! grep -q random_hex $xmpp_ebin/xmpp_sasl_anonymous.beam \
         && ! test -e ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
+
+# An upgrade from a patch package that diverted one more file (a patch
+# dropped from the series since): an older build of this package that also
+# carries mod_ping, then this one over it. The release's mod_ping is back
+# in place and no longer diverted, the thirty-one others still are; removed,
+# nothing is left diverted.
+in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp/older/DEBIAN/md5sums
+    sha256sum $ebin/mod_ping.beam > /tmp/mod_ping.sha256
+    { cat $ebin/mod_ping.beam; echo older; } > /tmp/older$ebin/mod_ping.beam
+    sed -i 's|^fi\$|    dpkg-divert --package ejabberd-patch-captcha-pow --add --rename --divert $ebin/mod_ping.beam.distrib $ebin/mod_ping.beam >/dev/null\nfi|' /tmp/older/DEBIAN/preinst
+    sed -i 's|^\(        case \" \)|\\1$ebin/mod_ping.beam |' /tmp/older/DEBIAN/postinst
+    sed -i 's/^Version: .*/Version: 0~20000101.000000.older+ejabberd26.09/' /tmp/older/DEBIAN/control
+    dpkg-deb --root-owner-group --build /tmp/older /tmp/older.deb >/dev/null
+    dpkg -i /tmp/older.deb >/dev/null"
+check "deb upgrade: an older patch package diverting one more file (mod_ping) installs" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ] \
+        && test -f $ebin/mod_ping.beam.distrib && grep -q older $ebin/mod_ping.beam"
+out=$(in_box "dpkg -i $patch_deb 2>&1" || true)
+check "deb upgrade: this one over it, configured, dpkg --audit clean" \
+    in_box "dpkg-query -W -f '\${Status}' ejabberd-patch-captcha-pow | grep -qx 'install ok installed' && [ -z \"\$(dpkg --audit)\" ]"
+check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-one others still are" \
+    in_box "sha256sum -c /tmp/mod_ping.sha256 >/dev/null && ! test -e $ebin/mod_ping.beam.distrib \
+        && ! dpkg-divert --list $ebin/mod_ping.beam | grep -q . \
+        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]"
+in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
+check "deb upgrade: removed, nothing is left diverted and the release's files are back" \
+    in_box "! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q . && sha256sum -c /tmp/mod_ping.sha256 >/dev/null \
+        && for m in $patch_files; do test -f $ebin/\$m.beam && ! test -e $ebin/\$m.beam.distrib || exit 1; done"
 
 
 # The upgrade from production's pair (FROM_DEBS: the directory with that

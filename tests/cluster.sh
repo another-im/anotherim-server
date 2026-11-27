@@ -16,16 +16,13 @@
 # holds; KEEP=1 leaves the containers and the network behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=cluster.test
 IP=192.0.2.7
 NAME=anotherim-server-cluster-test-$$
 state=$root/state/$DOMAIN
 cookie=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
-fail=0
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME-a $NAME-b, network $NAME"; else
@@ -33,20 +30,10 @@ cleanup() {
         "$ENGINE" network rm -f "$NAME" >/dev/null 2>&1 || true
     fi
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-
-make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity >/dev/null
-if [ ! -f "$state/certs/server.pem" ]; then
-    make -C "$root" --no-print-directory certs-selfsigned DOMAIN=$DOMAIN >/dev/null
-fi
+make_env
+certs
 "$ENGINE" network create "$NAME" >/dev/null
 
 # node X: the container $NAME-X, host node-X, ejabberd@node-X (an
@@ -75,8 +62,7 @@ started() {
 }
 client() {  # client X ARGS...: the test client in node X's network namespace
     local n=$1; shift
-    "$ENGINE" run --rm --network "container:$NAME-$n" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py "$@"
+    xmpp_client "container:$NAME-$n" "$@"
 }
 sent() {    # sent TEXT: how many times ann's archives, on both nodes, hold TEXT
     local n total=0

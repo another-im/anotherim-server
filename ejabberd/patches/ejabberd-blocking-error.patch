@@ -10,7 +10,8 @@ process_presence_out for presences) add it when mod_blocking is loaded and the
 destination matches the user's blocklist (the blocking items of the
 default privacy list, matched as XEP-0191 section 6 says: full JID, bare
 JID, domain/resource, domain; mod_blocking:is_blocked/2). A deny by an
-active privacy list that is not the blocklist keeps the plain error.
+active privacy list that is not the blocklist keeps the plain error, as
+does a blocklist that cannot be read (mod_privacy's {error, _}).
 Upstream branch fix/blocking-error-blocked.
 
 --- a/src/ejabberd_c2s.erl
@@ -80,13 +81,14 @@ Upstream branch fix/blocking-error-blocked.
  
  -include("logger.hrl").
  -include_lib("xmpp/include/xmpp.hrl").
-@@ -243,6 +244,21 @@ broadcast_event(#jid{luser = LUser, lserver = LServer} = From, Event) ->
+@@ -243,6 +244,24 @@ broadcast_event(#jid{luser = LUser, lserver = LServer} = From, Event) ->
  	      ejabberd_router:route(IQ)
        end, ejabberd_sm:get_user_resources(LUser, LServer)).
  
 +%% Whether the user's blocklist (the blocking items of the default privacy
 +%% list) holds an item matching JID, in the order of XEP-0191 section 6:
-+%% the full JID, the bare JID, domain/resource, the domain.
++%% the full JID, the bare JID, domain/resource, the domain. A list that
++%% cannot be read (a database failure) blocks nothing here.
 +-spec is_blocked(jid(), jid()) -> boolean().
 +is_blocked(#jid{luser = LUser, lserver = LServer}, JID) ->
 +    case mod_privacy:get_user_list(LUser, LServer, default) of
@@ -96,6 +98,8 @@ Upstream branch fix/blocking-error-blocked.
 +	    lists:any(fun(LJID) -> lists:member(LJID, Blocked) end,
 +		      [{U, S, R}, {U, S, <<"">>}, {<<"">>, S, R}, {<<"">>, S, <<"">>}]);
 +	error ->
++	    false;
++	{error, _} ->
 +	    false
 +    end.
 +

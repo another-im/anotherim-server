@@ -17,6 +17,7 @@
 -define(BOB, <<"bob@example.com">>).
 -define(BOB_HOME, <<"bob@example.com/home">>).
 -define(CAROL, <<"carol@example.com">>).
+-define(GUEST, <<"guest-0123456789abcdef">>).
 -define(NS, <<"urn:tacky:schedule:0">>).		% libtacky 1.2.x's, most tests'
 -define(NS_NEW, <<"https://ns.another.im/schedule/0">>).
 -define(LANG, <<"en">>).
@@ -227,6 +228,7 @@ ejabberd_test_() ->
 			       {"the limits", fun limits/0},
 			       {"what a submit refuses", fun bad_requests/0},
 			       {"who may ask, and what", fun requests/0},
+			       {"a guest: refused, and its item never sent", fun guests/0},
 			       {"rooms: MUC/Sub subscribers only", fun rooms/0},
 			       {"an error after the release: failed", fun failure/0},
 			       {"errors that are not the chat's", fun other_errors/0},
@@ -260,11 +262,14 @@ fresh() ->
 %% The tests
 %%--------------------------------------------------------------------
 options() ->
-    ?assertMatch(#{desc := _, opts := [_, _, _, _, _, _]}, mod_schedule:mod_doc()),
-    ?assertEqual([{max_horizon, 31536000}, {max_per_chat, 100}, {max_total, 500},
+    ?assertMatch(#{desc := _, opts := [_, _, _, _, _, _, _]}, mod_schedule:mod_doc()),
+    ?assertEqual([{access, accounts}, {max_horizon, 31536000}, {max_per_chat, 100}, {max_total, 500},
 		  {max_bytes, 262144}, {pass_through, []}, {db_type, mnesia}], mod_schedule:mod_options(?HOST)),
     [?assert(is_function(mod_schedule:mod_opt_type(O)))
-     || O <- [max_horizon, max_per_chat, max_total, max_bytes, pass_through, db_type]],
+     || O <- [access, max_horizon, max_per_chat, max_total, max_bytes, pass_through, db_type]],
+    %% the access rule: accounts where defined, else local
+    ?assertEqual(accounts, mod_schedule:access(?HOST)),
+    ?assertEqual(local, mod_schedule:access(<<"nosql.example">>)),
     ?assertEqual([{mod_mam, soft}, {mod_carboncopy, soft}, {mod_offline, soft}, {mod_privacy, soft}],
 		 mod_schedule:depends(?HOST, [])),
     ?assertEqual(ok, mod_schedule:reload(?HOST, #{}, #{})),
@@ -567,6 +572,43 @@ requests() ->
     Answer = receive {route, #iq{id = <<"routed">>} = A} -> A after 2000 -> none end,
     ?assertMatch(#iq{type = result, sub_els = [#xmlel{name = <<"list">>}]}, Answer),
     ?assertEqual(El, mod_schedule:decode_iq_subel(El)).
+
+%% A guest (a name the ACL anonymous matches, which the accounts' rule
+%% denies): its submit, change and send now refused forbidden, its list
+%% and cancel answered; an item of its name already held (stored before
+%% the access option) is failed forbidden at its time, never sent.
+guests() ->
+    session(?BOB_HOME),
+    From = <<?GUEST/binary, "@example.com/web">>,
+    Refused = fun(Type, El) ->
+		      err(mod_schedule:process_iq(#iq{type = Type, id = <<"g">>, from = j(From), to = j(?HOST),
+						      lang = ?LANG, sub_els = [El]}))
+	      end,
+    Spam = message(?BOB, <<"spam">>),
+    ?assertEqual({forbidden, []}, Refused(set, schedule(-5, Spam))),
+    ?assertEqual({forbidden, []}, Refused(set, (schedule(-5, Spam))#xmlel{attrs = [{<<"xmlns">>, ?NS_NEW},
+										 {<<"at">>, at(-5)}]})),
+    Held = <<"held-by-a-guest">>,
+    ok = (mod_schedule:mod(?HOST)):insert(?HOST, #{id => Held, user => ?GUEST, peer => ?BOB,
+						    msgid => attr(<<"id">>, Spam), at => now_us() + 3600000000,
+						    silent => false, xml => fxml:element_to_binary(Spam),
+						    created => now_us()}),
+    ?assertEqual({forbidden, []}, Refused(set, sel(<<"replace">>, [{<<"id">>, Held}, {<<"at">>, at(-5)}], []))),
+    ?assertEqual({forbidden, []}, Refused(set, sel(<<"release">>, [{<<"id">>, Held}], []))),
+    ?assertMatch(#iq{type = result},
+		 mod_schedule:process_iq(#iq{type = get, id = <<"g">>, from = j(From), to = j(?HOST),
+					     lang = ?LANG, sub_els = [sel(<<"list">>, [], [])]})),
+    ?assertEqual([], to_bob(collect())),
+    %% due: failed, not sent
+    ok = st_set(Held, #{at => now_us() - 1000000}),
+    mod_schedule:poke(?HOST),
+    settle(),
+    ?assertEqual([], to_bob(collect())),
+    ?assertEqual({<<"failed">>, <<"forbidden">>}, st_status(Held)),
+    %% the accounts still schedule
+    Id = id_of(submit(?BOB, -5, <<"from ann">>)),
+    ?assert(is_binary(Id)),
+    ?assertEqual([<<"from ann">>], [xmpp:get_text(B) || #message{body = B} <- to_bob(collect())]).
 
 failure() ->
     session(?PHONE),

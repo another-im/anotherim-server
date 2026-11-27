@@ -216,8 +216,9 @@ listen:
     ## servers reach a component over federation like any of this
     ## server's names (5269, the certificate naming it): with PUBLIC_PUSH=1
     ## apushd answers push.<domain>'s for their accounts, a secret of its
-    ## own per registration (urn:tacky:push:register:0); mod_apush and
-    ## this server's accounts are not on that path.
+    ## own per registration (https://ns.another.im/push/register/0, the
+    ## old urn:tacky:push:register:0 still taken); mod_apush and this
+    ## server's accounts are not on that path.
     port: 5347
     ip: "127.0.0.1"
     module: ejabberd_service
@@ -527,8 +528,10 @@ modules:
   ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
   ## not-allowed anything else (another user, a gateway, the directory,
   ## another server: no s2s), any presence subscription, enabling push,
-  ## TURN (XEP-0215) and an account's invitation; no account of a guest's
-  ## name is registered by any path;
+  ## scheduling a message; of the domain only disco, ping, time, version,
+  ## last, its vCard and a roster invitation (not TURN, XEP-0215, an
+  ## account's invitation, registration, any other iq); no account of a
+  ## guest's name is registered by any path;
   ## before the session it solves a proof of work (ANONYMOUS_POW, in the
   ## stream's features, the registration's hashcash), at most 20 logins an
   ## address (an IPv6 /64) a minute and 1000 guests on the node at once;
@@ -742,7 +745,8 @@ modules:
     access_key_secret: S3_SECRET
     max_size: 104857600
   mod_s2s_bidi: {}
-  ## Scheduled messages (urn:tacky:schedule:0, ejabberd/modules/mod_schedule):
+  ## Scheduled messages (https://ns.another.im/schedule/0, the old
+  ## urn:tacky:schedule:0 still taken; ejabberd/modules/mod_schedule):
   ## a user's message held in mnesia (default_db; replicated, and sent
   ## once, over a cluster) and sent at its time as the user, into their
   ## archive and their devices' carbons. Telegram's
@@ -750,8 +754,10 @@ modules:
   ## A message for the Telegram gateway's contacts is never held here: the
   ## gateway schedules it in Telegram itself, and a submit for one is
   ## answered redirect to telegram.<domain> (a name only the gateway takes,
-  ## whether or not it runs).
+  ## whether or not it runs). Only the accounts (access; a guest is refused
+  ## by mod_guests too, and an item of a guest's name is never sent).
   mod_schedule:
+    access: accounts
     max_horizon: 31536000
     max_per_chat: 100
     max_total: 500

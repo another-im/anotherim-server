@@ -683,7 +683,32 @@ nick_in_text() ->
     ?assertNotEqual(mention, F(<<"Maximum: no">>, [])),
     %% a message that marks someone else: our nick in its text is none
     ?assertNotEqual(mention, F(<<"@max and @bob">>, [reference(<<"xmpp:", ?ROOM/binary, "/bob">>)])),
-    ?assertNotEqual(mention, F(<<"@max">>, [mention([{<<"jid">>, <<"bob@example.com">>}])])).
+    ?assertNotEqual(mention, F(<<"@max">>, [mention([{<<"jid">>, <<"bob@example.com">>}])])),
+    %% a longer nick at the "@": a room whose occupants are not known here
+    %% (this one is not running) ends ours at no "." or "-" before a letter
+    Ann = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " ann">>]}]),
+    G = fun(Body) -> mod_apush:filter(Ann, groupchat(<<"carol">>, Body, []), ?NOW) end,
+    ?assertNotEqual(mention, G(<<"@ann.bee look">>)),
+    ?assertNotEqual(mention, G(<<"@Ann-Marie look">>)),
+    ?assertEqual(mention, G(<<"@Ann Bee look">>)),		% the client asks the occupants
+    ?assertEqual(mention, G(<<"@ann, hi">>)),
+    ?assertEqual(mention, G(<<"ann: hi">>)),
+    ?assertEqual(mention, G(<<"@ann. ok">>)),
+    ?assertEqual(mention, G(<<"look, @ann-">>)),
+    ?assertEqual(mention, G(<<"@ann.bee or @ann">>)),
+    %% with the occupants known, a longer present nick written whole is theirs
+    Present = fun(Nicks) -> fun() -> {ok, Nicks} end end,
+    Them = Present([<<"ann">>, <<"Ann Bee">>, <<"ann.bee">>, <<"Ann-Marie">>, <<"carol">>, <<"a">>]),
+    [?assertNot(mod_apush:text_mentions(B, <<"ann">>, Them))
+     || B <- [<<"@ann.bee look">>, <<"@Ann-Marie look">>, <<"@Ann Bee look">>, <<"@ANN BEE">>]],
+    [?assert(mod_apush:text_mentions(B, <<"ann">>, Them))
+     || B <- [<<"@ann look">>, <<"@ann, hi">>, <<"ann: hi">>, <<"@Ann Beer">>, <<"@ann.bee and @ann">>]],
+    ?assert(mod_apush:text_mentions(<<"@ann.bee">>, <<"ann">>, Present([]))),	% ann.bee is gone
+    ?assertNot(mod_apush:text_mentions(<<"hi ann">>, <<"ann">>, fun() -> error(asked) end)),
+    %% a nick is matched as written, never as a pattern
+    ?assert(mod_apush:text_mentions(<<"@a.(b\\E* hi">>, <<"a.(b\\E*">>, Present([<<"a.(b\\E*x">>]))),
+    ?assertNot(mod_apush:text_mentions(<<"@aX(b">>, <<"a.(b">>, Present([]))),
+    ?assertNot(mod_apush:text_mentions(<<"@a.(b) x">>, <<"a.(b">>, Present([<<"a.(b)">>, <<"[">>]))).
 
 %% XEP-0513 0.1.1: a <mention/> in a XEP-0394 <span/>, the whole room
 %% (#channel) or our occupant id (#occupant, the room asked for it); one
@@ -791,6 +816,7 @@ ejabberd_test_() ->
 			       {"names: the roster, the sender's nick, none", fun names/0},
 			       {"a room: its bookmark's name and the nick", fun room_names/0},
 			       {"XEP-0513 mentions by the room's occupant id", fun occupant_mentions/0},
+			       {"our nick, or a longer one of the room's occupants", fun present_nicks/0},
 			       {"a room's message as XML: MUC/Sub from any host, XEP-0452", fun xml_room_pushes/0},
 			       {"a room's wrapper as XML: from a room's JID, the room's message", fun room_wrappers_as_xml/0},
 			       {"XEP-0452: a mention from a room the user knows", fun forwarded_mentions/0},
@@ -1075,6 +1101,50 @@ occupant_mentions() ->
     %% a room this server does not have, or another server's: no id
     ?assertEqual(undefined, mod_apush:occupant_id(<<"nope@conference.example.com">>, #message{to = j(?PHONE)}, ?ANN)),
     ?assertEqual(undefined, mod_apush:occupant_id(<<"x@conference.example.net">>, #message{to = j(?PHONE)}, ?ANN)).
+
+%% A room on mod_muc: "@ann.bee", "@Ann-Marie" and "@Ann Bee" name those
+%% occupants while they are here, not Ann; once one has left, its "@" is
+%% Ann's again, as libtacky reads it.
+present_nicks() ->
+    Room = <<"names@conference.example.com">>,
+    Join = fun(Full, Nick) ->
+		   session(Full),
+		   ejabberd_router:route(#presence{from = j(Full), to = j(<<Room/binary, "/", Nick/binary>>), sub_els = [#muc{}]})
+	   end,
+    Join(?PHONE, <<"Ann">>),
+    _ = room_occupant_id(<<"names">>, ?PHONE, 50),
+    ejabberd_router:route(#iq{type = set, id = <<"instant">>, from = j(?PHONE), to = j(Room),
+			      sub_els = [#muc_owner{config = #xdata{type = submit}}]}),
+    Others = [{<<"bea@example.com/x">>, <<"ann.bee">>}, {<<"mar@example.com/x">>, <<"Ann-Marie">>},
+	      {<<"bee@example.com/x">>, <<"Ann Bee">>}],
+    [Join(Full, Nick) || {Full, Nick} <- Others],
+    All = lists:sort([<<"Ann">> | [N || {_, N} <- Others]]),
+    ?assertEqual({ok, All}, nicks_when(Room, All, 50)),
+    Reg = reg([{<<"apushMentionsOnly">>, [<<Room/binary, " Ann">>]}]),
+    F = fun(Body) -> mod_apush:filter(Reg, msg(<<Room/binary, "/carol">>, ?PHONE, groupchat, Body, []), ?NOW) end,
+    [?assertNotEqual(mention, F(B)) || B <- [<<"@ann.bee look">>, <<"@Ann-Marie look">>, <<"@Ann Bee look">>]],
+    [?assertEqual(mention, F(B)) || B <- [<<"@ann look">>, <<"@ann, hi">>, <<"ann: hi">>, <<"@Ann Bee and @Ann">>]],
+    %% Ann Bee has left: "@Ann Bee" is Ann
+    ejabberd_router:route(#presence{type = unavailable, from = j(<<"bee@example.com/x">>),
+				    to = j(<<Room/binary, "/Ann Bee">>)}),
+    Left = All -- [<<"Ann Bee">>],
+    ?assertEqual({ok, Left}, nicks_when(Room, Left, 50)),
+    ?assertEqual(mention, F(<<"@Ann Bee look">>)),
+    ?assertNotEqual(mention, F(<<"@ann.bee look">>)),
+    %% the room's own process, another room, another service, no JID: none known
+    Pid = mod_muc_admin:get_room_pid(<<"names">>, <<"conference.example.com">>),
+    ?assertEqual(error, in_room(Pid, fun() -> mod_apush_muc:present_nicks(Room) end)),
+    ?assertEqual(error, mod_apush_muc:present_nicks(<<"nope@conference.example.com">>)),
+    ?assertEqual(error, mod_apush:present_nicks(<<"nope@conference.example.com">>)),
+    ?assertEqual(error, mod_apush:present_nicks(?MUX_ROOM)),
+    ?assertEqual(error, mod_apush:present_nicks(<<"@">>)).
+
+%% The room's present nicks, sorted, once they are Want.
+nicks_when(Room, Want, Tries) ->
+    case mod_apush_muc:present_nicks(Room) of
+	{ok, Nicks} when Tries == 0; length(Nicks) == length(Want) -> {ok, lists:sort(Nicks)};
+	_ -> timer:sleep(20), nicks_when(Room, Want, Tries - 1)
+    end.
 
 %% A MUC/Sub wrapper from a room this server does not run (MUX's, or
 %% another server's) pushes its message, named for the room; its XEP-0452

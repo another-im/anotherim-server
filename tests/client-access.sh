@@ -20,50 +20,27 @@
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=cam.test
 IP=192.0.2.7
 NAME=anotherim-server-cam-test-$$
 state=$root/state/$DOMAIN
-fail=0
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: container $NAME"; else
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
     fi
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-has() {     # has LINE: the client's output holds it
-    grep -qxF "$1" <<<"$out"
-}
+make_env
+certs
+start_server
+ctl register ann "$DOMAIN" secret-ann >/dev/null
+ctl register bob "$DOMAIN" secret-bob >/dev/null
 
-make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity >/dev/null
-if [ ! -f "$state/certs/server.pem" ]; then
-    make -C "$root" --no-print-directory certs-selfsigned DOMAIN=$DOMAIN >/dev/null
-fi
-"$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
-    -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$IMAGE" >/dev/null
-for _ in $(seq 60); do
-    "$ENGINE" exec "$NAME" ejabberdctl status >/dev/null 2>&1 && break
-    sleep 1
-done
-"$ENGINE" exec "$NAME" ejabberdctl status >/dev/null 2>&1 || { echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1; }
-"$ENGINE" exec "$NAME" ejabberdctl register ann "$DOMAIN" secret-ann >/dev/null
-"$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
-
-out=$("$ENGINE" run --rm --network "container:$NAME" -e XMPP_NAMES="${XMPP_NAMES:-old}" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-    "$PYTHON_IMAGE" python3 /c.py cam localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
+out=$(CLIENT_NAMES=1 client cam localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 first=$(sed -n '/^list: /,/^revoke phone/p' <<<"$out")
 after=$(sed -n '/^revoke unknown/,/^other list/p' <<<"$out")

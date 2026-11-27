@@ -1,7 +1,9 @@
 # The ejabberd blocking_tests starts: mnesia, the privacy list and blocking
-# command (XEP-0016, XEP-0191) and an archive storing every chat.
+# command (XEP-0016, XEP-0191) and an archive storing every chat; on
+# sql.example the privacy lists in SQLite, uncached, for a read that fails.
 hosts:
   - example.com
+  - sql.example
 loglevel: warning
 default_db: mnesia
 listen: []
@@ -11,3 +13,11 @@ modules:
   mod_mam:
     default: always
   mod_carboncopy: {}
+host_config:
+  sql.example:
+    sql_type: sqlite
+    sql_database: "@DIR@/ejabberd.sqlite"
+    modules:
+      mod_privacy:
+        db_type: sql
+        use_cache: false
