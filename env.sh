@@ -25,7 +25,7 @@
 #                    and, with PUBLIC_PUSH=1, the public path
 #     vapid.pem      Web Push, made once
 #     register-N.key with PUBLIC_PUSH=1: the keys apushd signs the secrets of
-#                    other servers' registrations with (urn:tacky:push:register:0),
+#                    other servers' registrations with (https://ns.another.im/push/register/0),
 #                    register-1.key made once; the highest N signs, the
 #                    others are still accepted (a rotation: add N+1, remove
 #                    the old one 30 days later, make env each time)
