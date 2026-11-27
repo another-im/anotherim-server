@@ -1255,7 +1255,10 @@ from `make module-deb` as the package
 package and the image carry byte-identical files. It installs them into the
 release's ebin (the header into its include/) and moves the release's own
 aside with `dpkg-divert` (to `<name>.distrib`, which the code loader never
-reads); removing the package puts them back. `ejabberd-mod-apush`'s
+reads); removing the package puts them back, and an upgrade to a package
+that no longer carries a file an older one diverted (a patch dropped from
+the series once upstream has it) gives the release's file back and drops
+its diversion. `ejabberd-mod-apush`'s
 `mod_apush_muc` is compiled against the patched header, so it depends on a
 patch package with that header and the patch package breaks one built
 before it; both name the version of the header's last change (#4659,
@@ -1791,7 +1794,10 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   component's two payload-less results crashing no hook and its plain iqs
   to `conference.<domain>` and the domain answered (`xmpp-client.py
   privcomp`); and the release's files back after `dpkg -r` of the patch
-  package with ejabberd-mod-apush (not without). With
+  package with ejabberd-mod-apush (not without); an older patch package
+  that also diverts `mod_ping`, then this one over it: the release's
+  `mod_ping` back, not diverted, the others still diverted, and nothing
+  diverted once it is removed. With
   `FROM_DEBS=<directory>` (production's pair of patch package and
   ejabberd-mod-apush; since 2026-11-23 the a2d824a pair in
   `/data/another-releases/server-2026-11-23/`), the upgrade from it each

@@ -74,7 +74,9 @@
 #
 # The patch package replaces files the ejabberd package owns, so it moves
 # them aside with dpkg-divert (preinst; to <file>.distrib, which the code
-# loader never reads) and puts them back when it is removed (postrm).
+# loader never reads) and puts them back when it is removed (postrm); a
+# file an older version diverted and this one no longer carries goes back
+# to the release when this one is configured (postinst).
 # mod_apush_muc reads a room's #state{} and is compiled against the patched
 # header, so ejabberd-mod-apush depends on a patch package with that header
 # (and the patch package breaks an ejabberd-mod-apush built before the
@@ -226,13 +228,34 @@ EOF
               echo "    dpkg-divert --package $name --add --rename --divert $f.distrib $f >/dev/null"
           done
           echo "fi"; } > "$pkg/DEBIAN/preinst"
-        { echo "#!/bin/sh"; echo "set -e"
-          echo "if [ \"\$1\" = remove ] || [ \"\$1\" = abort-install ] || [ \"\$1\" = disappear ]; then"
-          for f in $diverted; do
-              echo "    dpkg-divert --package $name --remove --rename --divert $f.distrib $f >/dev/null"
-          done
-          echo "fi"; } > "$pkg/DEBIAN/postrm"
-        chmod 0755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postrm"
+        # postinst, configured: a file an older version diverted and this
+        # one does not carry is the release file again (the older copy
+        # deleted first where dpkg left it); postrm, removed: every
+        # diversion the package
+        # holds, any older version left included
+        list=$(echo $diverted)
+        held="dpkg-divert --list $name | sed -n \"s|^diversion of \\([^ ]*\\) to \\([^ ]*\\) by $name\\\$|\\1 \\2|p\""
+        cat > "$pkg/DEBIAN/postinst" <<EOS
+#!/bin/sh
+set -e
+if [ "\$1" = configure ]; then
+    $held | while read -r f to; do
+        case " $list " in *" \$f "*) continue ;; esac
+        if [ -e "\$to" ]; then rm -f "\$f"; fi
+        dpkg-divert --package $name --remove --rename --divert "\$to" "\$f" >/dev/null
+    done
+fi
+EOS
+        cat > "$pkg/DEBIAN/postrm" <<EOS
+#!/bin/sh
+set -e
+if [ "\$1" = remove ] || [ "\$1" = abort-install ] || [ "\$1" = disappear ]; then
+    $held | while read -r f to; do
+        dpkg-divert --package $name --remove --rename --divert "\$to" "\$f" >/dev/null
+    done
+fi
+EOS
+        chmod 0755 "$pkg/DEBIAN/preinst" "$pkg/DEBIAN/postinst" "$pkg/DEBIAN/postrm"
     fi
     dpkg-deb --root-owner-group --build "$pkg" "/out/${name}_${ver}_amd64.deb"
     dpkg-deb --info "/out/${name}_${ver}_amd64.deb" | sed -n "1,12p"
