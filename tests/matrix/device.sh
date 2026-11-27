@@ -7,7 +7,8 @@
 # encryption (tests/matrix/mxdev.py) is nina (two, then three devices),
 # otto and paul on synapse.test. The scenarios are matrix-e2ee-design.md
 # §7.3's (1-10), the rig brief's 12-14 (files, a call, a room), 16 (a room
-# of version 12), 17 (a device made before a room was shared) and 19 (a new DM's first key in the /send with its first events); 11/15
+# of version 12) and 17 (a device made before a room was shared), 18 (a Megolm room we
+# host, a late joiner) and 19 (five fresh users' first DM messages); 11/15
 # (the deb) is tests/matrix-deb.sh's, which runs scenario 1 of this block
 # on the deb (DEVICE_ONLY=1). DEVICE_ONLY="1 2" runs only those scenarios' checks
 # (each scenario sets up what the later ones need, so the steps of the
@@ -449,21 +450,24 @@ if want device; then
     run d18g dev dora1 sleep:8 "send:room:for-paul-after-join"
     run p18b mxd paul "expect:invited:body=for-paul-after-join .*enc=megolm:90" "expect:invited:body=hello-our-room .*enc=megolm:10"
     ck 18 "paul reads what dora says after his join" has "$tmp/p18b" 'body=for-paul-after-join .*enc=megolm'
-    ck 18 "and not what she said before it (no history keys shared)" has "$tmp/p18b" '^timeout body=hello-our-room'
+    # (`has` skips the timeout lines: grep for it)
+    ck 18 "and not what she said before it (no history keys shared)" \
+        sh -c "grep -q '^timeout body=hello-our-room' '$tmp/p18b' && ! grep -Ev '^(timeout |  seen: )' '$tmp/p18b' | grep -q 'body=hello-our-room'"
     fi
 
-    # ---- 19. a new DM's first room key, in the /send with the DM's first
-    # events (MG-DV's find): fresh users each open an encrypted DM to dora
-    # and write at once; her device reads every first message
     if upto 19; then
-    for q in 1 2 3 4; do
-        run q19r$q mxd dvq$q sleep:0
-        run q19$q mxd dvq$q "dm:$ANNM" send:dm:first-from-dvq$q
-    done
-    for q in 1 2 3 4; do
-        run d19$q dev dora1 "expect:dvq$q%synapse.test@$GW:body=first-from-dvq$q .*enc=matrix:90"
-        ck 19 "dvq$q's first message into a new encrypted DM reads on dora's device (its key came with the DM's first events)" \
-            has "$tmp/d19$q" "body=first-from-dvq$q .*enc=matrix"
+    # ---- 19. the first message of a DM the Matrix side opens, five times
+    # (lane MG-DV): five fresh Synapse users each make an encrypted DM with
+    # dora and write first; her device must read every first message. The
+    # room key comes in the same /send as the new room's state, and the
+    # gateway dropped it ("shares no room with it") when it took the key
+    # before the PDUs that make the room shared
+    for i in 1 2 3 4 5; do
+        u=fresh$i
+        run r19$i mxd $u sleep:0
+        run m19$i mxd $u "dm:$ANNM" "expect:dm:membership=join state_key=$ANNM:60" "send:dm:first-from-$u"
+        run d19$i dev dora1 "expect:$u%synapse.test@$GW:body=first-from-$u .*enc=matrix:45"
+        ck 19 "fresh user $i's DM: dora's device reads the first message" has "$tmp/d19$i" "body=first-from-$u .*enc=matrix"
     done
     fi
 

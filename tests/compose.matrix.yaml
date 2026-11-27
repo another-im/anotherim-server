@@ -70,6 +70,7 @@ services:
     environment:
       HOME: /tmp
       XMPP_DOMAIN: another.test
+      DEVICE_LOG_LEVEL: ${DEVICE_LOG_LEVEL:-info}
     volumes:
       - ${TACKY_SRC:-/data/another-im/wt-lt-mx6}:/src:ro
       # the native extensions of a built integ/1.2 (the fixes are Tcl):
