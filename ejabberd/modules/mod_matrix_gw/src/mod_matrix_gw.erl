@@ -235,6 +235,13 @@ process([<<"federation">>, <<"v2">>, <<"invite">>, RoomID, EventID],
                                     SEvent = sign_pruned_event(Host, PrunedEvent),
                                     ?DEBUG("sign event ~p~n", [SEvent]),
                                     ResJSON = #{<<"event">> => SEvent},
+                                    %% the fork: the invitee and the inviter
+                                    %% share the room from the invite on (a
+                                    %% room's first room key may come with
+                                    %% its first events, before any PDU of
+                                    %% theirs is processed here)
+                                    catch mod_matrix_gw_e2e:membership(Host, RoomID, UserID, <<"invite">>),
+                                    catch mod_matrix_gw_e2e:membership(Host, RoomID, Sender, <<"join">>),
                                     case Content of
                                         #{<<"is_direct">> := true} ->
                                             mod_matrix_gw_room:join_direct(Host, Origin, RoomID, Sender, UserID);
@@ -271,6 +278,10 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
             %% the PDUs, so that a Megolm event finds its key; the rest
             %% (typing, receipts of these events) after them
             {KeyEDUs, LaterEDUs} = mod_matrix_gw_xmpp:edu_order(maps:get(<<"edus">>, JSON, [])),
+            %% (a room's first key beside its first state: the rows for a
+            %% user who shares no room with the sender yet are tried again
+            %% after the PDUs, mod_matrix_gw_todevice:retry_refused/0)
+            mod_matrix_gw_todevice:collect_refused(),
             catch dispatch_edus(Host, Origin, KeyEDUs),
             %% the fork: a PDU that cannot be processed is an error of its
             %% own, never the whole transaction's (nor a crash)
@@ -293,6 +304,7 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
                                     pdu_error(PDU, <<"failed to process the PDU">>)
                             end
                     end, PDUs),
+            catch mod_matrix_gw_todevice:retry_refused(),
             %% the fork: EDUs (upstream read none), by type (dispatch_edus/3)
             catch dispatch_edus(Host, Origin, LaterEDUs),
             ?DEBUG("send res ~p~n", [Res]),

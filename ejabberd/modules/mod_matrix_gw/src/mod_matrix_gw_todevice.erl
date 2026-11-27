@@ -37,6 +37,9 @@
 
 -behaviour(gen_server).
 
+%% the fork: a /send's rows for a user who shares no room with the sender
+%% yet, tried again after the transaction's PDUs
+-export([collect_refused/0, retry_refused/0]).
 -export([create_db/0, start_link/1, procname/1, queue/4, drop/3, route_iq/1,
          inbound_edu/2, inbound_edu/3, set_presence_hook/4,
          unset_presence_hook/4, item_el/3]).
@@ -66,6 +69,8 @@
 -define(ALL_ROWS, 20000).
 -define(ALL_BYTES, 16777216).
 -define(PEER_TTL, 86400000).
+%% the fork: the process dictionary key of a /send's refused rows
+-define(REFUSED, matrix_todevice_refused).
 
 -type us() :: {binary(), binary()}.
 -type item() :: {to_device, binary(), binary(), binary(), binary() | map()} |
@@ -514,6 +519,7 @@ deliver_inbound(Host, Origin, Sender, Type, MsgID, Msgs) ->
                                       false ->
                                           ?DEBUG("Matrix to-device from ~ts for ~ts, who shares no room with it",
                                                  [Sender, MXID]),
+                                          refused({Host, Origin, Sender, Type, MsgID, MXID, Devs}),
                                           []
                                   end;
                               _ ->
@@ -540,6 +546,35 @@ deliver_inbound(Host, Origin, Sender, Type, MsgID, Msgs) ->
                 false ->
                     ok
             end
+    end.
+
+%% The fork: a /send's to-device EDUs go before its PDUs (the keys before
+%% the events they open, AUDIT2-L L16), so a key of a room whose first
+%% state comes in the same transaction finds its recipient sharing no room
+%% with the sender yet. While collect_refused/0 is on (the /send's
+%% process), such rows are kept and retry_refused/0, after the PDUs, tries
+%% them once again, under the same rule: a stranger's still go nowhere.
+-spec collect_refused() -> ok.
+collect_refused() ->
+    put(?REFUSED, []),
+    ok.
+
+-spec retry_refused() -> ok.
+retry_refused() ->
+    case erase(?REFUSED) of
+        L when is_list(L) ->
+            lists:foreach(
+              fun({Host, Origin, Sender, Type, MsgID, MXID, Devs}) ->
+                      deliver_inbound(Host, Origin, Sender, Type, MsgID, #{MXID => Devs})
+              end, lists:reverse(L));
+        _ ->
+            ok
+    end.
+
+refused(Row) ->
+    case get(?REFUSED) of
+        L when is_list(L), length(L) < ?ORIGIN_ROWS -> put(?REFUSED, [Row | L]);
+        _ -> ok
     end.
 
 %% User LU's rows of Devs (a device id or `*` to a content), the content

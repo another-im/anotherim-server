@@ -316,8 +316,13 @@ a5_invite() ->
     ?assertMatch(#room_version{}, gen_statem:call(Pid, get_room_version)),
     ?assertEqual(Rooms, mnesia:dirty_all_keys(matrix_room)),
     %% a room invite (no direct chat) is still taken: a mediated MUC invite
+    ?assertNot(lists:member(<<"ann">>, mod_matrix_gw_e2e:room_share(?HOST, <<"@mallory:far.test">>))),
     ?assertMatch({200, #{<<"event">> := _}},
                  invite(Far, <<"!b:far.test">>, <<"@mallory:far.test">>, ?ANN, Inv)),
+    %% (MG-DV's find) the invitee and the inviter share the room from the
+    %% invite on: the room's first key, in the /send with its first
+    %% events, reaches her devices
+    ?assert(lists:member(<<"ann">>, mod_matrix_gw_e2e:room_share(?HOST, <<"@mallory:far.test">>))),
     %% at most so many invites a minute from one server
     ets:delete(matrix_gw_rate, {invite, <<"far.test">>}),
     persistent_term:put({?S2S, limit, invites}, 2),

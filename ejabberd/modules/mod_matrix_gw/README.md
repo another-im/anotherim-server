@@ -330,7 +330,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as fourteen patches for ProcessOne's
+`upstream/` has the fork's changes as fifteen patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -374,7 +374,11 @@ against 26.09-1:
    `service_users`), the form's history visibility, `m.room.encrypted`
    in the MUC history, XEP-0410 self-ping (below, "Service users and
    service rooms"), made by hand on 1-13 (the fork's later namespace
-   change is not in the series).
+   change is not in the series);
+15. a new room's first room key, in the `/send` with the room's first
+   events, delivered: a received `/invite` shares the room between the
+   invitee and the inviter, and the to-device rows a `/send` refused for
+   sharing no room are tried again after its PDUs.
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
@@ -528,7 +532,12 @@ PDUs (the key before the event it opens), typing and receipts after.
     row: a local user who shares a room (joined or invited) or a direct
     chat with the sender, or one of whose devices sent the sender a
     to-device message in the last 24 hours (a verification or key request
-    across no shared room); anyone else's rows are not made.
+    across no shared room); anyone else's rows are not made. A received
+    `/invite` makes the invitee and the inviter share the room at once,
+    and a `/send`'s rows refused for sharing no room are tried once more
+    after the transaction's PDUs (its to-device EDUs go first, so a new
+    room's first key, sent with the room's first events, found nobody
+    sharing it yet: the first message stayed unreadable).
   - Beside the per-origin windows, global ones: invites 30 a minute per
     local user and 300 in all, end-to-end EDUs 1,000 a second in all,
     claims 100 a minute per local device and 1,000 in all.
