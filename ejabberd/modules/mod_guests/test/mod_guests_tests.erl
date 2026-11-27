@@ -141,16 +141,56 @@ fence_accounts_only() ->
     Invite = fun(Node) -> #iq{type = set, id = <<"i">>, from = guest_jid(), to = j(?HOST),
 			      sub_els = [#adhoc_command{node = Node, action = execute}]} end,
     refused(Invite(<<"urn:xmpp:invite#create-account">>)),
-    %% a roster invitation (the guest's own, gone with it), another
-    %% command, a get to the domain: through
+    %% a roster invitation (the guest's own, gone with it) and the
+    %% server's vCard: through; any other command is not
     passes(Invite(<<"urn:xmpp:invite#invite">>)),
-    passes(Invite(<<"http://jabber.org/protocol/admin#get-online-users">>)),
+    refused(Invite(<<"http://jabber.org/protocol/admin#get-online-users">>)),
     passes(#iq{type = get, id = <<"v">>, from = guest_jid(), to = j(?HOST), sub_els = [#vcard_temp{}]}),
     passes(#iq{type = error, id = <<"z">>, from = guest_jid(), to = j(?HOST)}),
+    passes(#iq{type = result, id = <<"z">>, from = guest_jid(), to = j(?HOST)}),
+    %% a message scheduled (sent later as the guest, to anyone), in
+    %% either namespace and to wherever: refused
+    Sched = fun(NS, To) ->
+		    #iq{type = set, id = <<"sc">>, from = guest_jid(), to = j(To),
+			sub_els = [#xmlel{name = <<"schedule">>,
+					  attrs = [{<<"xmlns">>, NS}, {<<"at">>, <<"2026-01-01T00:00:00Z">>}],
+					  children = [#xmlel{name = <<"forwarded">>,
+							     attrs = [{<<"xmlns">>, ?NS_FORWARD}],
+							     children = [#xmlel{name = <<"message">>,
+										attrs = [{<<"to">>, <<"victim@example.org">>},
+											 {<<"type">>, <<"chat">>}],
+										children = []}]}]}]}
+	    end,
+    refused(Sched(<<"https://ns.another.im/schedule/0">>, ?HOST)),
+    refused(Sched(<<"urn:tacky:schedule:0">>, ?HOST)),
+    refused(Sched(<<"https://ns.another.im/schedule/0">>, <<"example.com/res">>)),
+    refused(Sched(<<"https://ns.another.im/schedule/0">>, <<?GUEST/binary, "@example.com">>)),
+    ListOld = #iq{type = get, id = <<"sl">>, from = guest_jid(), to = j(?HOST),
+		  sub_els = [#xmlel{name = <<"list">>, attrs = [{<<"xmlns">>, <<"urn:tacky:schedule:0">>}]}]},
+    refused(ListOld),
+    %% of the bare domain only what a session needs: disco, ping, time,
+    %% version, last; not registration, the archive there, nor what no
+    %% module of the list serves
+    [passes(#iq{type = get, id = <<"g">>, from = guest_jid(), to = j(?HOST), sub_els = [El]})
+     || El <- [#disco_items{}, #ping{}, #time{}, #version{}, #last{}]],
+    refused(#iq{type = set, id = <<"w">>, from = guest_jid(), to = j(?HOST),
+		sub_els = [#register{username = ?GUEST, password = <<"pw">>}]}),
+    refused(#iq{type = set, id = <<"q">>, from = guest_jid(), to = j(?HOST), sub_els = [#mam_query{xmlns = ?NS_MAM_2}]}),
+    refused(#iq{type = get, id = <<"u">>, from = guest_jid(), to = j(?HOST),
+		sub_els = [#xmlel{name = <<"q">>, attrs = [{<<"xmlns">>, <<"urn:example:unknown">>}]}]}),
+    refused(#iq{type = get, id = <<"n">>, from = guest_jid(), to = j(?HOST), sub_els = []}),
+    %% its own JID's services stay its own (roster, private storage, the archive)
+    passes(#iq{type = set, id = <<"q">>, from = guest_jid(), to = j(<<?GUEST/binary, "@example.com">>),
+	       sub_els = [#mam_query{xmlns = ?NS_MAM_2}]}),
     %% an account asks the same
     St = state(?HOST, ejabberd_auth_mnesia),
     ?assertEqual({Ext, St}, hook(Ext, St)),
-    ?assertEqual({Cred, St}, hook(Cred, St)).
+    ?assertEqual({Cred, St}, hook(Cred, St)),
+    Own = Sched(<<"https://ns.another.im/schedule/0">>, ?HOST),
+    ?assertEqual({Own, St}, hook(Own, St)),
+    Reg = #iq{type = set, id = <<"w">>, from = guest_jid(), to = j(?HOST),
+	      sub_els = [#register{username = ?GUEST, password = <<"pw">>}]},
+    ?assertEqual({Reg, St}, hook(Reg, St)).
 
 register() ->
     Long = <<"1234567890123456">>,

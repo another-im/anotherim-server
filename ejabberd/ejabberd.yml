@@ -527,8 +527,10 @@ modules:
   ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
   ## not-allowed anything else (another user, a gateway, the directory,
   ## another server: no s2s), any presence subscription, enabling push,
-  ## TURN (XEP-0215) and an account's invitation; no account of a guest's
-  ## name is registered by any path;
+  ## scheduling a message; of the domain only disco, ping, time, version,
+  ## last, its vCard and a roster invitation (not TURN, XEP-0215, an
+  ## account's invitation, registration, any other iq); no account of a
+  ## guest's name is registered by any path;
   ## before the session it solves a proof of work (ANONYMOUS_POW, in the
   ## stream's features, the registration's hashcash), at most 20 logins an
   ## address (an IPv6 /64) a minute and 1000 guests on the node at once;
@@ -742,8 +744,10 @@ modules:
   ## A message for the Telegram gateway's contacts is never held here: the
   ## gateway schedules it in Telegram itself, and a submit for one is
   ## answered redirect to telegram.<domain> (a name only the gateway takes,
-  ## whether or not it runs).
+  ## whether or not it runs). Only the accounts (access; a guest is refused
+  ## by mod_guests too, and an item of a guest's name is never sent).
   mod_schedule:
+    access: accounts
     max_horizon: 31536000
     max_per_chat: 100
     max_total: 500
