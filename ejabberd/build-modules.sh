@@ -47,6 +47,16 @@ compile() {
 modules="/build/mod_apush/src/mod_apush.erl /build/mod_apush/src/mod_apush_muc.erl /build/mod_s3_upload/src/mod_s3_upload.erl /build/mod_component_iq/src/mod_component_iq.erl /build/mod_schedule/src/mod_schedule.erl /build/mod_schedule/src/mod_schedule_mnesia.erl /build/mod_schedule/src/mod_schedule_sql.erl /build/mod_client_access/src/mod_client_access.erl /build/mod_guests/src/mod_guests.erl /build/mod_tombstones/src/mod_tombstones.erl /build/mod_tombstones/src/mod_tombstones_mnesia.erl /build/mod_tombstones/src/mod_tombstones_sql.erl $(ls /build/mod_asip/src/*.erl | tr '\n' ' ') $(ls /build/mod_matrix_gw/src/*.erl | tr '\n' ' ')"
 # shellcheck disable=SC2086
 compile /build/out "" $modules
+# no call from one module to another of the gateway fork's names a
+# function the other does not export outside its tests (an export under
+# -ifdef(TEST) passes every suite and is undef in the image)
+run -eval "
+    xref:start(s), xref:set_default(s, [{warnings, false}, {verbose, false}]),
+    {ok, _} = xref:add_directory(s, \"/build/out\"),
+    {ok, Undef} = xref:analyze(s, undefined_function_calls),
+    Bad = [C || {_, {M, _, _}} = C <- Undef, lists:prefix(\"mod_matrix_gw\", atom_to_list(M))],
+    io:format(\"calls into the gateway fork to no export: ~p~n\", [Bad]),
+    halt(case Bad of [] -> 0; _ -> 1 end)."
 # ejabberd's own files ejabberd/patches/ change, and the release's files
 # that include a header they change (the Dockerfile copied both, patched,
 # into /build/patched): into the image's beams, and over the release's own

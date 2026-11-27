@@ -35,7 +35,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_profile.erl` | the fork's: names and avatars, ours to the federation and Matrix users' to XMPP (vCard, XEP-0153, XEP-0172) |
 | `src/mod_matrix_gw_service.erl` | the fork's: service users, an XMPP service (MUX) as one Matrix user of ours (below, "Service users and service rooms") |
 | `src/mod_matrix_gw_rtc.erl` | the fork's: MatrixRTC calls (`https://ns.another.im/matrix-rtc/0`): membership state both ways, `<room-state/>`, delayed events, OpenID tokens and `/openid/userinfo` (below, "MatrixRTC calls") |
-| `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`, `_rtc`, `_service`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least |
+| `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`, `_rtc`, `_service`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least; before them xref checks that no call from one of the fork's modules to another names a function exported for the tests alone (`mod_matrix_gw_rtc:caps_features/2` was: every device's to-device courier crashed on it in the image) |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
 The rig that tests federation itself is `tests/matrix.sh` (`make
