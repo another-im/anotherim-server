@@ -95,6 +95,15 @@ in a coming release. Until then:
 The gateway's half is `mod_matrix_gw_ns` (the router's `filter_packet`):
 the gateway's own modules speak the new names only.
 
+The people directory (`DIRECTORY=1`) is libtacky's `tackyd directory`,
+so its names are the libtacky release `directory/Dockerfile` builds:
+v1.1.0-beta1, the default `LIBTACKY_REF`, takes the listing iq under
+`urn:tacky:directory:0` only, and libtacky 1.3 hosts, which send
+`https://ns.another.im/directory/0`, are refused it (the search and the
+`list`/`unlist` commands work for both). libtacky's directory serves both
+names from the first release with its branch `fix/fr-directory-both-ns`;
+`LIBTACKY_REF` moves to that release once it is tagged.
+
 **Deprecated (removal pending):** every `urn:tacky:*` name above, on the
 server and in apushd. A coming release drops them from what is read,
 advertised, answered and sent, `mod_matrix_gw_ns` with them; clients still
@@ -614,8 +623,9 @@ given, else the one written last time, else libtacky's default:
 - **Opt-in.** Nobody is listed until they list themselves: an iq
   `<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
   `<phone/>` and `<code/>` (what is left out is not listed; an image built
-  at the default `LIBTACKY_REF`, v1.1.0-beta1, still speaks the namespace's
-  first name), or the ad-hoc command `list`
+  at the default `LIBTACKY_REF`, v1.1.0-beta1, takes it under the
+  namespace's first name `urn:tacky:directory:0` only: "Namespaces"
+  above), or the ad-hoc command `list`
   on `people.<domain>`; `<unlist/>` or the command `unlist` removes the
   entry. Only users of this domain list, and only themselves. A personal
   code or a registry's phone number someone else holds is refused. A
