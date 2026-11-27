@@ -20,6 +20,7 @@
 #                                      TLS, calls both ways (tests/sip/; needs libtacky's dist/tackyd, LIBTACKY)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
+#   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
@@ -54,7 +55,7 @@
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -219,6 +220,16 @@ test-mux:
 # Synapse under a test CA, both sides driven by the rig's clients (tests/matrix/).
 test-matrix: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-rig) tests/matrix.sh
+
+# Megolm channels with real clients (tests/megolm.sh): the Matrix rig with
+# MUX beside the server, libtacky's device, matrix-nio and Element Web in a
+# MUX channel whose traffic is Megolm in a Matrix room the gateway hosts.
+# IMAGE (the server's, default localhost/anotherim-server:mg-sv), MUX_IMAGE,
+# TACKY_SRC/TACKY_EXT (a built libtacky) as tests/megolm.sh says; nothing is
+# built here.
+test-megolm:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) \
+	    COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-megolm-rig) tests/megolm.sh
 
 # The phone gateway end to end at the signalling level: libtacky's ejabberd
 # rig (the stock 26.09 image) with mod_asip's beams of this tree and an

@@ -27,6 +27,16 @@
 #                         native code (default wt-lt-12's, integ/1.2 built)
 #   DEVICE_IMAGE          the image it runs in (localhost/libtacky-build:linux-l1)
 #   DEVICE_ONLY="1 2"     only these scenarios of the device block
+#   MATRIX_ONLY=element   the Element block (run only when named; it brings the
+#                         device block's container too): tests/matrix/element.sh
+#   ELEMENT_IMAGE         its image (tests/matrix/element.Dockerfile; bump the tag
+#                         here when that file changes)
+#   ELEMENT_SHOTS         where a failing Element step leaves its screenshot
+#                         (default state/another.test/element-shots)
+#   ELEMENT_ONLY="1 2"    only these scenarios of the Element block
+#   MATRIX_ONLY=megolm    the Megolm channels' block (tests/megolm.sh, make
+#                         test-megolm; run only when named): MUX_IMAGE beside the
+#                         server, tests/matrix/megolm-channels.sh; MEGOLM_ONLY="1 2"
 #
 # Checked, each a line (the WP1 list of matrix-e2ee-design.md §4.2):
 #  1. the federation endpoints: key/v2/server signed by the configured key,
@@ -74,6 +84,9 @@
 # and tests/matrix/fedauth.sh (MATRIX_ONLY=fedauth, last: a hostile server
 # stood in by fed.py: origins with no key, invites to refuse, a forged PDU
 # content, a one-time-key claim flood)
+# and tests/matrix/element.sh (MATRIX_ONLY=element, only when named: Element
+# Web in headless Chromium against dora's libtacky device, encrypted rooms
+# both ways, on synapse.test and hosted by us)
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -90,6 +103,27 @@ export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOS
 # the device block's container comes up only when the block runs
 if [ -z "${MATRIX_ONLY:-}" ] || [[ " $MATRIX_ONLY " == *" device "* ]]; then
     export COMPOSE_PROFILES=device
+fi
+# the Megolm channels' block (tests/matrix/megolm-channels.sh, make
+# test-megolm) runs only when named: MUX beside the server
+# (compose.megolm.yaml), the device's and Element's containers too
+MEGOLM=0
+if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
+    MEGOLM=1
+    MUX_IMAGE=${MUX_IMAGE:-localhost/mux:mg-mx}
+    export MUX_IMAGE
+    COMPOSE_FILE=$COMPOSE_FILE:$here/compose.megolm.yaml
+fi
+# the Element block (tests/matrix/element.sh) runs only when named, with
+# the device's container beside Element's
+ELEMENT_IMAGE=${ELEMENT_IMAGE:-localhost/anotherim-matrix-rig-element:1}
+export ELEMENT_IMAGE ELEMENT_SHOTS=${ELEMENT_SHOTS:-$state/element-shots}
+if [[ " ${MATRIX_ONLY:-} " == *" element "* ]] || [ "$MEGOLM" = 1 ]; then
+    export COMPOSE_PROFILES=device,element
+    [ "$MEGOLM" = 1 ] && COMPOSE_PROFILES=$COMPOSE_PROFILES,megolm
+    mkdir -p "$ELEMENT_SHOTS"
+    "$ENGINE" image exists "$ELEMENT_IMAGE" 2>/dev/null ||
+        "$ENGINE" build -q -t "$ELEMENT_IMAGE" -f "$here/matrix/element.Dockerfile" "$here/matrix" >/dev/null
 fi
 # the MatrixRTC block (tests/matrix/rtc.sh) runs only when named
 # (MATRIX_ONLY=rtc): its services are compose.matrixrtc.yaml's
@@ -110,7 +144,8 @@ fed() { compose exec -T synapse python3 /conf/fed.py "$@"; }
 
 # the deployment and the CA, made once per state directory
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity UPLOAD_URL=https://store.test:9443/files/ IMAGE="$IMAGE" >/dev/null 2>&1
+    REGISTRATION_TIMEOUT=infinity UPLOAD_URL=https://store.test:9443/files/ IMAGE="$IMAGE" \
+    $([ "$MEGOLM" = 1 ] && echo MUX=1 MUX_IMAGE="$MUX_IMAGE") >/dev/null 2>&1
 leaf() {    # leaf NAME SAN...
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$2" \
         -keyout "$ca/$1.key" -out "$ca/$1.csr" 2>/dev/null
@@ -142,6 +177,7 @@ cat "$ca/another.crt" "$ca/another.key" "$ca/ca.crt" > "$state/certs/server.pem"
 chmod 0644 "$state/certs/server.pem"
 cp "$here/matrix/homeserver.yaml" "$here/matrix/fed.py" "$ca/"
 [ "$RTC" = 1 ] && . "$here/matrix/rtc-setup.sh"
+[ "$MEGOLM" = 1 ] && . "$here/matrix/megolm-setup.sh"
 
 "$ENGINE" image exists "$CLIENT_IMAGE" 2>/dev/null ||
     "$ENGINE" build -q -t "$CLIENT_IMAGE" -f "$here/matrix/client.Dockerfile" "$here/matrix" >/dev/null
@@ -184,6 +220,8 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/audit2.sh"
 . "$here/matrix/fedauth.sh"
 . "$here/matrix/rtc.sh"
+. "$here/matrix/element.sh"
+. "$here/matrix/megolm-channels.sh"
 
 if [ "$fail" != 0 ]; then
     echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1

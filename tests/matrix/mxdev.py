@@ -59,6 +59,8 @@ field may hold colons; a ROOM is a name an earlier step gave (`dm`, a
                           prints `sas emoji=.. decimal=..` then `sas done
                           verified=KEYIDS` (or `sas cancelled CODE`)
   sas-request:MXID:DEVICE:SECONDS[:mismatch]  the same as the requester
+  name:NAME:ROOM_ID        NAME for a room this device's user is in (joined by
+                          another device of theirs)
   sleep:SECONDS
 
 An event is rendered `TYPE from=SENDER [body=BODY] [msgtype=T]
@@ -763,6 +765,13 @@ async def step(s, line):
                            peer=peer, peer_dev=parts[0])
         if not ok:
             s.failed = True
+    elif cmd == "name":
+        # a name for a room id this device did not join by a step of its own
+        # (another device of the user's did): name:NAME:ROOMID
+        name, _, room_id = rest.partition(":")
+        s.st["rooms"][name] = room_id
+        s.save()
+        print("named %s %s" % (name, room_id))
     elif cmd == "sleep":
         await asyncio.sleep(float(rest))
     else:
