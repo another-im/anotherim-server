@@ -12,6 +12,19 @@ sql_type: sqlite
 sql_database: "@DIR@/ejabberd.sqlite"
 sql_schema_multihost: true
 listen: []
+## as ejabberd.yml: the guests' names, and the accounts' rule without them
+## (mod_schedule's access, by default); nosql.example has no such rule
+## and so falls back to local
+acl:
+  local:
+    user_regexp: ""
+  anonymous:
+    user_regexp:
+      - "^guest-[0-9a-f]+$"
+access_rules:
+  accounts:
+    - deny: anonymous
+    - allow: local
 modules:
   mod_roster: {}
   mod_disco: {}
@@ -39,6 +52,7 @@ modules:
 host_config:
   nosql.example:
     sql_type: odbc
+    access_rules: {}
     modules:
       mod_disco: {}
       mod_schedule:

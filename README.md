@@ -831,16 +831,21 @@ register and are pushed as before.
   report from `mod_scram_upgrade`.
 - **The fence.** `mod_guests` (ours, `ejabberd/modules/mod_guests`) goes by
   how the session logged in, not by its name. A guest's stanza goes only to
-  its own JIDs, the bare domain (its roster, PEP, private storage, disco,
-  ping) and `GUEST_SERVICES`, the rooms: `conference.<domain>` and, with
+  its own JIDs (its roster, PEP, private storage, vCard, archive), the bare
+  domain and `GUEST_SERVICES`, the rooms: `conference.<domain>` and, with
   `MUX=1`, `mux.<domain>` (`mux.<domain>` after the rename), their
   occupants included. Anything else gets `not-allowed`: another user of
   this or any server (no s2s connection is opened), the gateways
   (`telegram.`, `delta.`, the Matrix gateway's `matrix.`), the directory,
-  push, upload, `pubsub.`; any presence subscription and any push
-  enable, wherever it goes; and on the domain itself what only the
-  accounts get: TURN and the external services (XEP-0215) and an
-  invitation that creates an account (XEP-0401). A room can still relay what its rules allow
+  push, upload, `pubsub.`; any presence subscription, any push enable and
+  any scheduled message (`mod_schedule`, either namespace), wherever it
+  goes. Of the bare domain a guest may ask (an iq get or set) only disco,
+  ping, time, version, last activity, the server's vCard and a roster
+  invitation (XEP-0401's `invite` command); everything else there is
+  refused, so TURN and the external services (XEP-0215), an invitation
+  that creates an account, in-band registration, the other ad-hoc
+  commands and any module's iq that acts later or for the user (as
+  `mod_schedule` would) stay the accounts'. A room can still relay what its rules allow
   (a mediated invitation where members may invite; MUX gives a guest
   none).
 - **Proof of work first.** While ANONYMOUS is offered, the stream's features
@@ -1457,7 +1462,10 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     processes (one wins; a releasing item taken again only once stale), disco, every request and refusal, the release (bare JID,
     carbons to every resource, the archive, the silent marker kept), rooms
     (MUC/Sub subscribers only, released into the room's archive and its
-    subscribers' events, a room left meanwhile failing the item), errors
+    subscribers' events, a room left meanwhile failing the item), a guest
+    (the `access` rule `accounts`) refused a submit, a change and a send
+    now, and an item of a guest's name failed `forbidden` at its time,
+    never sent, errors
     coming back making an item failed (and others' not), a blocked
     recipient, an item due while the module was stopped, the timer set
     again by a submit, many due at once in order, a stored stanza that
@@ -1495,9 +1503,12 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     No coverage line: it is ejabberd's module, not ours.
   - `mod_guests_tests`: the fence (a guest's message to itself, the domain,
     a room and its occupants passes; to another user, another server, the
-    Matrix gateway, a gateway or the directory, a subscription and a push
-    enable are refused not-allowed, as are TURN and an account's
-    invitation on the domain, an error or a result dropped silently;
+    Matrix gateway, a gateway or the directory, a subscription, a push
+    enable and a scheduled message (either namespace, to the domain or to
+    itself) are refused not-allowed; of the domain only disco, ping, time,
+    version, last, its vCard and a roster invitation pass, TURN, an
+    account's invitation, another command, registration, the archive there
+    and an unknown namespace do not; an error or a result dropped silently;
     an account is not fenced), no account of a guest's name by
     `ejabberd_auth:try_register` (a 15-digit one, and any on a host without
     anonymous logins, registers), the proof of work (offered with a fresh
@@ -1609,7 +1620,8 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   `victim@example.org` (no s2s connection in the log), one to the Matrix
   gateway, iqs to `telegram.`, `delta.` and `people.<domain>` and a push
   enable, and ann's archive holds nothing of it; it is refused an
-  account's invitation, a password change, an upload slot, a node on
+  account's invitation, a password change, a scheduled message to ann or
+  to `victim@example.org` (both namespaces), an upload slot, a node on
   `pubsub.<domain>` and a room on `conference.<domain>`. While it is
   connected mnesia's dump and the SQLite archive hold its rows and its
   roster invitation; once it has left, none, and its user does not exist.

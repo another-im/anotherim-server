@@ -359,6 +359,8 @@ table is made the same way).
 Then, under modules:
 
   mod_schedule:
+    access: accounts        # who may schedule; the default (local where no
+                            # access rule accounts is defined)
     max_horizon: 31536000   # seconds ahead: a year
     max_per_chat: 100
     max_total: 500
@@ -367,7 +369,11 @@ Then, under modules:
       - "telegram.@HOST@"   # for one is redirected there, never held here
 
 pass_through names the Telegram gateway (tackygram) as it connects to this
-server; keep the line even without the gateway. Keep mod_mam,
+server; keep the line even without the gateway. On a host that takes
+anonymous logins, access names a rule that denies them (accounts:
+- deny: anonymous, - allow: local, with an ACL anonymous matching the
+guests' names), or a guest could have a message sent as itself to anyone
+later. Keep mod_mam,
 mod_carboncopy, mod_offline and mod_privacy (all in ProcessOne'"'"'s
 default configuration): the module starts after them and releases
 through them.
@@ -387,10 +393,12 @@ another.im group rooms'"'"' guests). Keyed on the session'"'"'s own auth_module,
 never on the user'"'"'s name:
 
 - a guest writes only to its own JIDs, the bare domain and the services
-  named (the rooms); anything else, presence subscriptions and push
-  enables are refused not-allowed, so nothing goes to another user, a
-  component or another server; nor, on the domain, TURN (XEP-0215) or an
-  invitation that creates an account (XEP-0401);
+  named (the rooms); anything else, presence subscriptions, push
+  enables and scheduled messages (mod_schedule) are refused not-allowed,
+  so nothing goes to another user, a component or another server; of the
+  domain it may ask only disco, ping, time, version, last activity, the
+  server'"'"'s vCard and a roster invitation (not TURN, XEP-0215, an
+  invitation that creates an account, registration or any other iq);
 - where anonymous logins are on, no account of a guest'"'"'s name is
   registered by any path (in band, an invitation, ejabberdctl register,
   the admin API): none that starts with anonymous_username'"'"'s prefix
