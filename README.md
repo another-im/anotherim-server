@@ -802,6 +802,14 @@ prints, for that domain). Pushes for MUX's rooms need the
 `ejabberd-mod-apush` package of this release or later (`make module-deb`);
 an older one pushes none of them. Nothing else in ejabberd changes.
 
+Beyond that, Megolm channels (a channel whose room is a Matrix room the gateway hosts,
+open to Matrix users) need the Matrix gateway to take `mux.<domain>` as
+its Matrix user `@mux:<domain>`: the image's `mod_matrix_gw` has
+`service_users: [{host: "mux.@DOMAIN@", user: mux, name: MUX}]`, and a
+server on ProcessOne's package adds the same to its `mod_matrix_gw`
+(ejabberd/modules/mod_matrix_gw/README.md, "Service users and service
+rooms"). An account named `mux` is then refused by the gateway.
+
 ### Guests
 
 With `MUX=1` the domain also takes anonymous logins: `make env` gives

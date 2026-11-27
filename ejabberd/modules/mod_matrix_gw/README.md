@@ -330,7 +330,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as thirteen patches for ProcessOne's
+`upstream/` has the fork's changes as fourteen patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -369,12 +369,17 @@ against 26.09-1:
    previous event; a power levels event naming a creator refused, not
    raised;
 13. a remote user's copy of keys stale once a room is first shared with
-   them (the devices sharing it told) and once none is shared any more.
+   them (the devices sharing it told) and once none is shared any more;
+14. service users and service rooms (`mod_matrix_gw_service`,
+   `service_users`), the form's history visibility, `m.room.encrypted`
+   in the MUC history, XEP-0410 self-ping (below, "Service users and
+   service rooms"), made by hand on 1-13 (the fork's later namespace
+   change is not in the series).
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
 and ejabberd's licence header on the new files; the eunit suites and the
-rig are this repository's and not part of it. 6, 8, 9 and 10 speak
+rig are this repository's and not part of it. 6, 8, 9, 10 and 14 speak
 `https://ns.another.im/matrix-e2e/0`, the another.im client's wire (libtacky's
 `docs/protocol/matrix-e2e-0.md`), and 11 `https://ns.another.im/matrix-rtc/0`
 (`docs/protocol/matrix-rtc-0.md`), which ProcessOne may not want; 1-5 and 7
