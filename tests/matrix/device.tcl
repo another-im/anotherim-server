@@ -88,7 +88,8 @@
 # channel's chat is then `room` (M?join, the Matrix room's chat):
 #   muxcreate:SERVICE:NAME   a MUX room: `muxroom ROOM`
 #   muxinvite[:MROOM]     an invite token: `muxinvite token=T`
-#   muxjoin:MROOM:TOKEN   join the room with it: `muxjoined ROOM`
+#   muxjoin:MROOM[:TOKEN] join the room (a member's native join; with an
+#                         invite's token, or none for the room's owner): `muxjoined ROOM`
 #   muxleave[:MROOM]      leave it: `muxleft ROOM`
 #   megchan:SLUG          a Megolm channel (create_channel -requires
 #                         https://ns.another.im/mux-megolm/0) in the last MUX
@@ -259,6 +260,22 @@ proc mxidSplit {text} {
 set ::NS_MM https://ns.another.im/mux-megolm/0
 set ::MuxRoom ""
 set ::Chan ""
+# A request method's answer: `tacky MODULE METHOD ARGS -command -onerror`,
+# waited for up to SECS; its reply, or an error with the refusal.
+proc call {secs args} {
+    set v ::call[incr ::CallN]
+    set $v ""
+    tacky {*}$args -command [list apply {{v r} { set $v [list ok $r] }} $v] \
+        -onerror [list apply {{v e} { set $v [list error $e] }} $v]
+    until $secs {[set $v] ne ""}
+    set ans [set $v]
+    unset $v
+    if {$ans eq ""} { error "no answer in $secs s" }
+    lassign $ans verdict r
+    if {$verdict ne "ok"} { error $r }
+    return $r
+}
+set ::CallN 0
 proc muxRoomOf {ref} { expr {$ref eq "" || $ref eq "mux" ? $::MuxRoom : $ref} }
 proc chanLine {c} {
     format "channel %s kind=%s megolm=%s mls=%s mjid=%s mroom=%s malias=%s requires=%s" [dict get $c jid] \
@@ -272,7 +289,7 @@ proc megWait {slug secs} {
     set deadline [expr {[clock milliseconds] + int($secs * 1000)}]
     set seen {}
     while 1 {
-        if {![catch {tacky mux channels -acc $::Acc -room $::MuxRoom} chs]} {
+        if {![catch {call 30 mux channels -acc $::Acc -room $::MuxRoom} chs]} {
             set seen $chs
             foreach c $chs {
                 if {![string match "$slug@*" [dict get $c jid]] && ![string match "*.$slug@*" [dict get $c jid]]} continue
@@ -776,32 +793,33 @@ proc runStep {step} {
         }
         muxcreate {
             lassign [split $rest :] service name
-            if {[catch {tacky mux create -acc $::Acc -service $service -name $name} r]} { out "muxcreate error $r"; return 0 }
+            if {[catch {call 60 mux create -acc $::Acc -service $service -name $name} r]} { out "muxcreate error $r"; return 0 }
             set ::MuxRoom [dict get $r room]
             out "muxroom $::MuxRoom"
             return 1
         }
         muxinvite {
-            if {[catch {tacky mux invite -acc $::Acc -room [muxRoomOf $rest]} r]} { out "muxinvite error $r"; return 0 }
+            if {[catch {call 60 mux invite -acc $::Acc -room [muxRoomOf $rest]} r]} { out "muxinvite error $r"; return 0 }
             out "muxinvite token=[dict get $r token]"
             return 1
         }
         muxjoin {
             set parts [split $rest :]
             set room [muxRoomOf [lindex $parts 0]]
-            if {[catch {tacky mux join -acc $::Acc -room $room -token [join [lrange $parts 1 end] :]} r]} { out "muxjoin error $r"; return 0 }
+            set token [join [lrange $parts 1 end] :]
+            if {[catch {call 60 mux join -acc $::Acc -room $room {*}[expr {$token eq "" ? {} : [list -token $token]}]} r]} { out "muxjoin error $r"; return 0 }
             set ::MuxRoom $room
             out "muxjoined $room"
             return 1
         }
         muxleave {
             set room [muxRoomOf $rest]
-            if {[catch {tacky mux leave -acc $::Acc -room $room} r]} { out "muxleave error $r"; return 0 }
+            if {[catch {call 60 mux leave -acc $::Acc -room $room} r]} { out "muxleave error $r"; return 0 }
             out "muxleft $room"
             return 1
         }
         megchan {
-            if {[catch {tacky mux create_channel -acc $::Acc -room $::MuxRoom -slug $rest -name $rest \
+            if {[catch {call 90 mux create_channel -acc $::Acc -room $::MuxRoom -slug $rest -name $rest \
                     -requires [list $::NS_MM]} r]} { out "megchan error $r"; return 0 }
             out "megchan asked $rest"
             return [megWait $rest 90]
@@ -811,7 +829,7 @@ proc runStep {step} {
             return [megWait $slug [expr {$secs eq "" ? 90 : $secs}]]
         }
         channels {
-            if {[catch {tacky mux channels -acc $::Acc -room [muxRoomOf $rest]} chs]} { out "channels error $chs"; return 0 }
+            if {[catch {call 30 mux channels -acc $::Acc -room [muxRoomOf $rest]} chs]} { out "channels error $chs"; return 0 }
             foreach c $chs { out [chanLine $c] }
             return 1
         }
@@ -819,12 +837,12 @@ proc runStep {step} {
             set mx [mxidSplit $rest]
             set args [list -acc $::Acc -channel $::Chan -user [lindex $mx 0]]
             if {$cmd eq "megremove" && [llength $mx] > 1} { lappend args -reason [join [lrange $mx 1 end] :] }
-            if {[catch {tacky mux megolm_[string range $cmd 3 end] {*}$args} r]} { out "$cmd error $r"; return 0 }
+            if {[catch {call 60 mux megolm_[string range $cmd 3 end] {*}$args} r]} { out "$cmd error $r"; return 0 }
             out "$cmd ok"
             return 1
         }
         megmembers {
-            if {[catch {tacky mux megolm_members -acc $::Acc -channel $::Chan} ms]} { out "megmembers error $ms"; return 0 }
+            if {[catch {call 60 mux megolm_members -acc $::Acc -channel $::Chan} ms]} { out "megmembers error $ms"; return 0 }
             foreach m $ms {
                 out "megmember [dict get $m user] membership=[dict getdef $m membership {}] local=[expr {[dict getdef $m local 0] ? 1 : 0}]"
             }

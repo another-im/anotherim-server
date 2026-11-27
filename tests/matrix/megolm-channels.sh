@@ -68,7 +68,8 @@ if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
     run reg4 el elle up
 
     # ---- 1. a Megolm channel, two local members
-    run m1 dev dora1 up:120 caps "muxcreate:$MUXS:megroom" muxinvite
+    # the owner joins her room as a member (the native <join/>), as the app does
+    run m1 dev dora1 up:120 caps "muxcreate:$MUXS:megroom" muxjoin:mux muxinvite
     mroom=$(val "$tmp/m1" 's/^muxroom //p')
     token=$(val "$tmp/m1" 's/^muxinvite token=//p')
     run m1e dev erin1 up:120 "muxjoin:$mroom:$token"
