@@ -18,16 +18,13 @@
 # container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=ping.test
 IP=192.0.2.7
 NAME=anotherim-server-ping-test-$$
 state=$root/state/$DOMAIN
 work=$(mktemp -d)
-fail=0
 IDLE=235    # seconds each client idles: past the mute ones' end, short of a second ping
 
 cleanup() {
@@ -37,38 +34,22 @@ cleanup() {
     fi
     rm -rf "$work"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
 within() {  # within LOW VALUE HIGH
     [ -n "$2" ] && [ "$1" -le "$2" ] && [ "$2" -le "$3" ]
 }
 
-make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity >/dev/null
-if [ ! -f "$state/certs/server.pem" ]; then
-    make -C "$root" --no-print-directory certs-selfsigned DOMAIN=$DOMAIN >/dev/null
-fi
-"$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
-    -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$IMAGE" >/dev/null
-for _ in $(seq 60); do
-    "$ENGINE" exec "$NAME" ejabberdctl status >/dev/null 2>&1 && break
-    sleep 1
-done
-"$ENGINE" exec "$NAME" ejabberdctl status >/dev/null || { echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1; }
+make_env
+certs
+start_server
 for u in answer mute mutesm; do
-    "$ENGINE" exec "$NAME" ejabberdctl register $u "$DOMAIN" secret-$u >/dev/null
+    ctl register $u "$DOMAIN" secret-$u >/dev/null
 done
 
 client() {  # client NAME ARGS...: in the background, its output in $work/NAME
     local n=$1; shift
-    "$ENGINE" run --rm --name "$NAME-$n" --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py "$@" >"$work/$n" 2>&1 &
+    xmpp_client --name "$NAME-$n" "container:$NAME" "$@" >"$work/$n" 2>&1 &
 }
 client answer idle localhost 5223 "answer@$DOMAIN" secret-answer answer $IDLE
 client mute idle localhost 5223 "mute@$DOMAIN" secret-mute mute $IDLE
@@ -80,7 +61,7 @@ listed_mutesm_at_mute_gone=""
 start=$(date +%s)
 while [ $(( $(date +%s) - start )) -lt $((IDLE - 5)) ]; do
     now=$(date +%s)
-    users=$("$ENGINE" exec "$NAME" ejabberdctl connected_users 2>/dev/null || true)
+    users=$(ctl connected_users 2>/dev/null || true)
     for u in answer mute mutesm; do
         if [ -z "${gone[$u]:-}" ] && grep -q "^$u@$DOMAIN/" <<<"$users"; then
             gone[$u]=0    # seen: from now on its absence counts
@@ -91,7 +72,7 @@ while [ $(( $(date +%s) - start )) -lt $((IDLE - 5)) ]; do
     done
     sleep 2
 done
-users=$("$ENGINE" exec "$NAME" ejabberdctl connected_users 2>/dev/null || true)
+users=$(ctl connected_users 2>/dev/null || true)
 wait
 for n in answer mute mute-sm; do sed "s/^/      $n: /" "$work/$n"; done
 

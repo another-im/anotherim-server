@@ -37,13 +37,11 @@
 # text.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 mode=${1:-run}
 case $mode in run|up|down) ;; *) echo "usage: $0 [run|up|down]" >&2; exit 2 ;; esac
 DOMAIN=home.test EJ=foreign-ej.test PR=foreign-pr.test
@@ -54,7 +52,6 @@ export SX_HOME_C2S=$((base + 122)) SX_HOME_C2S_TLS=$((base + 123))
 export SX_EJ_C2S=$((base + 222)) SX_EJ_C2S_TLS=$((base + 223))
 export SX_PR_C2S=$((base + 322)) SX_PR_C2S_TLS=$((base + 323))
 export COMPOSE_FILE=compose.yaml:tests/compose.push-public.yaml
-fail=0
 cd "$root"
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 
@@ -64,12 +61,8 @@ if [ "$mode" = down ]; then
     exit 0
 fi
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-make_env() {    # make_env [SETTING=...]: make env for the home server, apushd's demo module beside
-    make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity \
-        IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" PUBLIC_PUSH=1 "$@" >/dev/null 2>&1
+home_env() {    # home_env [SETTING=...]: make env for the home server, apushd's demo module beside
+    IP=127.0.0.1 make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" PUBLIC_PUSH=1 "$@" 2>/dev/null
     # the demo module logs each push; no per-token bucket, so the domain's is the one seen
     python3 - "$state/apushd/settings.json" "${DOMAIN_RATE:-}" <<'PY'
 import json, sys
@@ -97,7 +90,7 @@ cert() {    # cert NAME SAN...: RIG/NAME.crt and .key, and .pem with both
 }
 
 [ -f "$state/compose.env" ] && compose down -v >/dev/null 2>&1 || true
-make_env PUBLIC_PUSH_DENY=
+home_env PUBLIC_PUSH_DENY=
 check "make env PUBLIC_PUSH=1 writes apushd's public path" \
     python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["public"]; assert p["enabled"] and p["secretKeyPath"] == "/etc/apushd/register-1.key", p' \
     "$state/apushd/settings.json"
@@ -123,12 +116,7 @@ cleanup() {
         compose down -v >/dev/null 2>&1 || true
     fi
 }
-trap cleanup EXIT
-# A run killed (a timeout, a closed terminal) runs no EXIT trap of its own:
-# leave through exit so it does, and the containers go.
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
 compose up -d >/dev/null 2>&1
 listening() {   # listening SERVICE: 5269 (0x1495) is listened on in it
@@ -150,9 +138,7 @@ connected() { compose logs apushd 2>&1 | grep -c 'msg=connected' || true; }
 for _ in $(seq 30); do [ "$(connected)" -ge 1 ] && break; sleep 1; done
 
 network=$(compose ps -q ejabberd | xargs "$ENGINE" inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')
-client() {
-    "$ENGINE" run --rm --network "$network" -v "$here/xmpp-client.py:/c.py:ro,Z" "$PYTHON_IMAGE" python3 /c.py "$@"
-}
+client() { xmpp_client "$network" "$@"; }
 
 if [ "$mode" = up ]; then
     cat > "$RIG/rig.env" <<EOF
@@ -201,11 +187,6 @@ pushes() {      # pushes TOKEN KIND: how many demo pushes of KIND apushd made to
 }
 refusals() {    # refusals TOKEN WHY: how many public publishes for TOKEN apushd refused, WHY a word of its line
     compose logs --no-log-prefix apushd 2>&1 | grep -F 'refusing a public push' | grep -F "$2" | grep -c -F "token=$(fp "$1")" || true
-}
-wait_for() {    # wait_for SECONDS COMMAND...: until COMMAND holds
-    local n=$1; shift
-    for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done
-    return 1
 }
 more() { [ "$($1 "$2" "$3")" -gt "$4" ]; }    # more FUNCTION TOKEN KIND N: above N
 
@@ -298,7 +279,7 @@ check "apushd logged no text of any message" \
 
 # A denied domain (make env PUBLIC_PUSH_DENY=..., apushd restarted): its
 # command and its publishes are refused, the other server's still pushed.
-make_env PUBLIC_PUSH_DENY=$PR
+home_env PUBLIC_PUSH_DENY=$PR
 check "make env PUBLIC_PUSH_DENY=$PR puts it in deniedDomains" \
     python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["public"]["deniedDomains"] == [sys.argv[2]]' \
     "$state/apushd/settings.json" "$PR"
@@ -315,7 +296,7 @@ check "bob's message to alice still a push" wait_for 15 more pushes tok-alice me
 
 # A domain over its rate (3 a minute here): the burst is cut with wait,
 # and the foreign server keeps the registration.
-DOMAIN_RATE=3 make_env PUBLIC_PUSH_DENY=
+DOMAIN_RATE=3 home_env PUBLIC_PUSH_DENY=
 n=$(connected)
 compose restart apushd >/dev/null 2>&1
 wait_for 30 eval '[ "$(connected)" -gt "$n" ]' || true

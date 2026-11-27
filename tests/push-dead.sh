@@ -42,29 +42,23 @@
 # long enough for its late pushes).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=pushdead.test
 state=$root/state/$DOMAIN
-fail=0
+IP=127.0.0.1
+CHECK_MEASURE=${MEASURE:-0}    # MEASURE=1: the times alone, nothing checked
 LATE=190     # seconds after going quiet of the idle and second nosm message
 WAIT=${WAIT:-20}    # seconds waited for their pushes (more for an older configuration)
 cd "$root"
 
-check() {   # check DESCRIPTION COMMAND...
-    if [ "${MEASURE:-0}" = 1 ]; then echo "--    $1"; return; fi
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
 within() {  # within LOW VALUE HIGH
     [ -n "$2" ] && [ "$1" -le "$2" ] && [ "$2" -le "$3" ]
 }
 
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity \
-    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" >/dev/null 2>&1
-[ -f "$state/certs/server.pem" ] || make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
+make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>/dev/null
+certs
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -73,6 +67,7 @@ json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
 export COMPOSE_FILE=compose.yaml:tests/compose.push.yaml
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
+ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
 work=$(mktemp -d)
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then
@@ -83,19 +78,11 @@ cleanup() {
     fi
     rm -rf "$work"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
-compose up -d >/dev/null 2>&1
-for _ in $(seq 60); do
-    compose exec -T ejabberd ejabberdctl status >/dev/null 2>&1 && break
-    sleep 1
-done
-compose exec -T ejabberd ejabberdctl status >/dev/null || { echo "the server did not start"; compose logs --tail 20 ejabberd; exit 1; }
+compose_up
 for u in healthy sm csi idle nosm split off bob; do
-    compose exec -T ejabberd ejabberdctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
+    ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
 done
 connected() { compose logs apushd 2>&1 | grep -c 'msg=connected' || true; }
 for _ in $(seq 30); do [ "$(connected)" -ge 1 ] && break; sleep 1; done
@@ -111,10 +98,7 @@ erl() {
 read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
     io:format("~s ~s~n", [base64:encode(P), base64:encode(S)]), halt().')
 ejabberd_ctr=$(compose ps -q ejabberd 2>/dev/null)
-client() {
-    "$ENGINE" run --rm --network "container:$ejabberd_ctr" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py "$@"
-}
+client() { xmpp_client "container:$ejabberd_ctr" "$@"; }
 send() {    # send TO BODY: bob writes; prints the time (s, two decimals) the message left
     client send localhost 5223 "bob@$DOMAIN" secret-bob "$1@$DOMAIN" "$2" >/dev/null
     # xmpp-client.py's send waits a second after writing
@@ -146,8 +130,7 @@ client push localhost 5223 "split@$DOMAIN" secret-split "bob@$DOMAIN" Bob "push.
     pushModule=demo "apushEncryptionPublicKey=$pub" >/dev/null 2>&1
 for c in healthy sm csi idle nosm split; do
     mode=$c; [ $c = idle ] && mode=sm; [ $c = split ] && mode=noenable
-    "$ENGINE" run --rm --name "pushdead-$$-$c" --network "container:$ejabberd_ctr" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py phone localhost 5223 "$c@$DOMAIN" "secret-$c" "push.$DOMAIN" "tok-$c" $mode \
+    xmpp_client --name "pushdead-$$-$c" "container:$ejabberd_ctr" phone localhost 5223 "$c@$DOMAIN" "secret-$c" "push.$DOMAIN" "tok-$c" $mode \
         $((LATE + WAIT + 60)) pushModule=demo "apushEncryptionPublicKey=$pub" >"$work/phone-$c" 2>&1 &
 done
 quiet=""

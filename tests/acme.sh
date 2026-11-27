@@ -16,15 +16,12 @@
 # when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 STEP_IMAGE=$(sed -n 's/^ *image: \(docker.io\/smallstep\/step-ca@.*\)/\1/p' "$here/compose.test.yaml")
 DOMAIN=acme.test
 state=$root/state/$DOMAIN
-fail=0
 cd "$root"
 
 export COMPOSE_FILE=compose.yaml:compose.acme.yaml:tests/compose.test.yaml
@@ -39,12 +36,7 @@ cleanup() {
         "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
     fi
 }
-trap cleanup EXIT
-# A run killed (a timeout, a closed terminal) runs no EXIT trap of its own:
-# leave through exit so it does, and the containers go.
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
 make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 PUBLIC_PUSH=0 \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
@@ -60,10 +52,7 @@ make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFF
 "$ENGINE" run --rm -v "$STEP_VOLUME:/home/step" --entrypoint cat "$STEP_IMAGE" \
     /home/step/certs/root_ca.crt > "$STEP_ROOT"
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-has() {     # has PATTERN TEXT
+matches() { # matches PATTERN TEXT
     grep -q "$1" <<<"$2"
 }
 
@@ -84,16 +73,16 @@ print(seen.pop())" 2>/dev/null
 
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
 grep '^make up' <<<"$out" | sed 's/^/      /' || true
-check "make up asks for the certificate" has "^make up: asking Let's Encrypt for $DOMAIN and conference.$DOMAIN" "$out"
+check "make up asks for the certificate" matches "^make up: asking Let's Encrypt for $DOMAIN and conference.$DOMAIN" "$out"
 listed=$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)
 echo "$listed" | sed 's/^/      /'
 check "ejabberd holds it for the domain and conference" \
-    eval 'has "^$DOMAIN[[:space:]]" "$listed" && has "^conference.$DOMAIN[[:space:]]" "$listed"'
+    eval 'matches "^$DOMAIN[[:space:]]" "$listed" && matches "^conference.$DOMAIN[[:space:]]" "$listed"'
 s=$(served || true)
 echo "      served: ${s:-nothing valid}"
 check "ejabberd serves it for both names, without a restart" [ -n "$s" ]
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
-check "a second make up asks for nothing" eval '! has "^make up: asking" "$out"'
+check "a second make up asks for nothing" eval '! matches "^make up: asking" "$out"'
 for _ in $(seq 30); do
     compose logs apushd 2>&1 | grep -q 'msg=connected' && break
     sleep 1
@@ -116,16 +105,16 @@ make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFF
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
 grep '^make up' <<<"$out" | sed 's/^/      /' || true
 check "with PUBLIC_PUSH=1 make up asks again, push.$DOMAIN too" \
-    has "^make up: asking Let's Encrypt for $DOMAIN, conference.$DOMAIN and push.$DOMAIN" "$out"
+    matches "^make up: asking Let's Encrypt for $DOMAIN, conference.$DOMAIN and push.$DOMAIN" "$out"
 listed=$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)
-check "ejabberd holds one for push.$DOMAIN" has "^push.$DOMAIN[[:space:]]" "$listed"
+check "ejabberd holds one for push.$DOMAIN" matches "^push.$DOMAIN[[:space:]]" "$listed"
 check "and serves it for that name" "$ENGINE" run --rm --network "container:$(compose ps -q ejabberd)" \
     -v "$STEP_ROOT:/root.crt:ro,z" "$PYTHON_IMAGE" python3 -c "
 import socket, ssl
 ctx = ssl.create_default_context(cafile='/root.crt')
 ctx.wrap_socket(socket.create_connection(('127.0.0.1', 5223)), server_hostname='push.$DOMAIN').close()"
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
-check "and a make up after it asks for nothing" eval '! has "^make up: asking" "$out"'
+check "and a make up after it asks for nothing" eval '! matches "^make up: asking" "$out"'
 if [ "$fail" != 0 ]; then
     compose logs --tail 40 ejabberd step-ca 2>&1 | tail -60
 fi

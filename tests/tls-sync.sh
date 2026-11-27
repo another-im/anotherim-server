@@ -18,13 +18,11 @@
 # key 0400. Exit status 0 when every check holds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
 DOMAIN=tls.test
 NAME=anotherim-server-tls-sync-test-$$
 tmp=$(mktemp -d)
-fail=0
 
 cleanup() {
     "$ENGINE" rm -f "$NAME-bg" >/dev/null 2>&1 || true
@@ -32,14 +30,7 @@ cleanup() {
     # the stand-ins' files belong to subordinate uids under rootless podman
     "$ENGINE" unshare rm -rf "$tmp" 2>/dev/null || rm -rf "$tmp"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-has() { local l; for l; do grep -qxF "$l" <<<"$out" || return 1; done; }   # has LINE...
+on_exit cleanup nohup
 
 # A test CA (root, intermediate) and leaves, made with the image's openssl.
 mk() {
