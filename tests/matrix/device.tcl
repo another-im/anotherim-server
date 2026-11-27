@@ -82,6 +82,29 @@
 #   reconnect:SECONDS     the same, from a drop this step waits for first
 #   sleep:SECONDS
 #
+# The Megolm channels' steps (tests/megolm.sh; MUX rooms of the rig's mux
+# component, a channel's Matrix room M at the gateway, mux-megolm-0): MROOM
+# is a MUX room's bare JID or `mux` (the last one made or joined); a
+# channel's chat is then `room` (M?join, the Matrix room's chat):
+#   muxcreate:SERVICE:NAME   a MUX room: `muxroom ROOM`
+#   muxinvite[:MROOM]     an invite token: `muxinvite token=T`
+#   muxjoin:MROOM:TOKEN   join the room with it: `muxjoined ROOM`
+#   muxleave[:MROOM]      leave it: `muxleft ROOM`
+#   megchan:SLUG          a Megolm channel (create_channel -requires
+#                         https://ns.another.im/mux-megolm/0) in the last MUX
+#                         room, then as megwait
+#   megwait:SLUG:SECONDS  wait until the room lists the channel SLUG as a
+#                         Megolm channel with its Matrix room and this device
+#                         has joined that room: `channel JID megolm=1
+#                         mjid=M mroom=ID malias=ALIAS` and `megjoined M`
+#                         (`timeout ...` with what it saw); `room` is then M
+#   channels[:MROOM]      `channel JID kind=K megolm=0|1 mls=0|1 mjid=M requires=R,..` each
+#   meginvite:MXID | megremove:MXID[:REASON]   the channel's Matrix guests
+#                         (the last megchan/megwait channel): `meginvite ok`,
+#                         or `meginvite error CODE`
+#   megmembers            `megmember MXID membership=M local=0|1` each
+#   caps                  `caps megolm=0|1` (our caps' mux-megolm feature)
+#
 # The MatrixRTC block's steps (tests/matrix/rtc.sh; the device-media and
 # device-nortc containers run this script with DEVICE_MEDIA=webrtc: the
 # webrtc media backend, libtackymedia_webrtc.so of the tree, on libwebrtc's
@@ -229,6 +252,46 @@ proc C {} { tacky client $::Acc }
 proc mxidSplit {text} {
     set p [split $text :]
     list [join [lrange $p 0 1] :] {*}[lrange $p 2 end]
+}
+
+# The Megolm channels' namespace (mux-megolm-0) and the steps' state: the
+# last MUX room, the last Megolm channel.
+set ::NS_MM https://ns.another.im/mux-megolm/0
+set ::MuxRoom ""
+set ::Chan ""
+proc muxRoomOf {ref} { expr {$ref eq "" || $ref eq "mux" ? $::MuxRoom : $ref} }
+proc chanLine {c} {
+    format "channel %s kind=%s megolm=%s mls=%s mjid=%s mroom=%s malias=%s requires=%s" [dict get $c jid] \
+        [dict getdef $c kind ""] [expr {[dict getdef $c megolm 0] ? 1 : 0}] [expr {[dict getdef $c mls 0] ? 1 : 0}] \
+        [dict getdef $c matrix_jid ""] [dict getdef $c matrix_room ""] [dict getdef $c matrix_alias ""] \
+        [join [dict getdef $c requires {}] ,]
+}
+# Wait until the last MUX room lists SLUG as a Megolm channel with its
+# Matrix room, and this device is in that room.
+proc megWait {slug secs} {
+    set deadline [expr {[clock milliseconds] + int($secs * 1000)}]
+    set seen {}
+    while 1 {
+        if {![catch {tacky mux channels -acc $::Acc -room $::MuxRoom} chs]} {
+            set seen $chs
+            foreach c $chs {
+                if {![string match "$slug@*" [dict get $c jid]] && ![string match "*.$slug@*" [dict get $c jid]]} continue
+                set m [dict getdef $c matrix_jid ""]
+                if {![dict getdef $c megolm 0] || $m eq ""} continue
+                if {[catch {tacky muc is_joined -acc $::Acc -jid $m} j] || $j ne "1"} continue
+                set ::Chan [dict get $c jid]
+                set ::Room $m?join
+                out [chanLine $c]
+                out "megjoined $m"
+                return 1
+            }
+        }
+        if {[clock milliseconds] >= $deadline} break
+        pause 500
+    }
+    out "timeout megolm channel $slug"
+    foreach c $seen { out "  seen: [chanLine $c]" }
+    return 0
 }
 
 proc chatOf {ref} {
@@ -709,6 +772,68 @@ proc runStep {step} {
         request_keys {
             tacky matrix request_keys -acc $::Acc -jid [chatOf $rest]
             out "requested"
+            return 1
+        }
+        muxcreate {
+            lassign [split $rest :] service name
+            if {[catch {tacky mux create -acc $::Acc -service $service -name $name} r]} { out "muxcreate error $r"; return 0 }
+            set ::MuxRoom [dict get $r room]
+            out "muxroom $::MuxRoom"
+            return 1
+        }
+        muxinvite {
+            if {[catch {tacky mux invite -acc $::Acc -room [muxRoomOf $rest]} r]} { out "muxinvite error $r"; return 0 }
+            out "muxinvite token=[dict get $r token]"
+            return 1
+        }
+        muxjoin {
+            set parts [split $rest :]
+            set room [muxRoomOf [lindex $parts 0]]
+            if {[catch {tacky mux join -acc $::Acc -room $room -token [join [lrange $parts 1 end] :]} r]} { out "muxjoin error $r"; return 0 }
+            set ::MuxRoom $room
+            out "muxjoined $room"
+            return 1
+        }
+        muxleave {
+            set room [muxRoomOf $rest]
+            if {[catch {tacky mux leave -acc $::Acc -room $room} r]} { out "muxleave error $r"; return 0 }
+            out "muxleft $room"
+            return 1
+        }
+        megchan {
+            if {[catch {tacky mux create_channel -acc $::Acc -room $::MuxRoom -slug $rest -name $rest \
+                    -requires [list $::NS_MM]} r]} { out "megchan error $r"; return 0 }
+            out "megchan asked $rest"
+            return [megWait $rest 90]
+        }
+        megwait {
+            lassign [split $rest :] slug secs
+            return [megWait $slug [expr {$secs eq "" ? 90 : $secs}]]
+        }
+        channels {
+            if {[catch {tacky mux channels -acc $::Acc -room [muxRoomOf $rest]} chs]} { out "channels error $chs"; return 0 }
+            foreach c $chs { out [chanLine $c] }
+            return 1
+        }
+        meginvite - megremove {
+            set mx [mxidSplit $rest]
+            set args [list -acc $::Acc -channel $::Chan -user [lindex $mx 0]]
+            if {$cmd eq "megremove" && [llength $mx] > 1} { lappend args -reason [join [lrange $mx 1 end] :] }
+            if {[catch {tacky mux megolm_[string range $cmd 3 end] {*}$args} r]} { out "$cmd error $r"; return 0 }
+            out "$cmd ok"
+            return 1
+        }
+        megmembers {
+            if {[catch {tacky mux megolm_members -acc $::Acc -channel $::Chan} ms]} { out "megmembers error $ms"; return 0 }
+            foreach m $ms {
+                out "megmember [dict get $m user] membership=[dict getdef $m membership {}] local=[expr {[dict getdef $m local 0] ? 1 : 0}]"
+            }
+            return 1
+        }
+        caps {
+            set own 0
+            if {![catch {[C] caps own} o] && [string first $::NS_MM $o] >= 0} { set own 1 }
+            out "caps megolm=$own"
             return 1
         }
         join {

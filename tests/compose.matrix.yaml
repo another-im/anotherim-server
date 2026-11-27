@@ -79,7 +79,24 @@ services:
       - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
       - scratch:/scratch
 
+  # The Element block's Element Web (tests/matrix/element.sh, element.mjs):
+  # a pinned release served on the container's loopback and driven by
+  # Playwright's headless Chromium in the same container (a secure context
+  # at http://localhost:8080), its browser profiles on a volume of their
+  # own, failure screenshots into ELEMENT_SHOTS. Only with
+  # COMPOSE_PROFILES=element, which tests/matrix.sh sets when the block runs.
+  element:
+    image: ${ELEMENT_IMAGE:-localhost/anotherim-matrix-rig-element:1}
+    profiles: [element]
+    command: ["node", "/rig/element.mjs", "serve"]
+    init: true
+    volumes:
+      - ./matrix:/rig:ro,z
+      - element:/scratch
+      - ${ELEMENT_SHOTS:-/tmp}:/shots:z
+
 volumes:
   database:
   synapse:
   scratch:
+  element:
