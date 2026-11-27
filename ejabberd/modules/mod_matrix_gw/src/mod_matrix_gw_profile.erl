@@ -65,6 +65,13 @@ create_db() ->
 %% is already made and makes it in the background.
 -spec local_profile(binary(), binary(), block | cached) -> map().
 local_profile(LUser, Host, Mode) ->
+    %% the fork (service users): a service's name, no avatar
+    case mod_matrix_gw_service:name(Host, LUser) of
+        {ok, ServiceName} -> #{<<"displayname">> => ServiceName};
+        none -> user_profile(LUser, Host, Mode)
+    end.
+
+user_profile(LUser, Host, Mode) ->
     VCard = vcard(LUser, Host),
     Name = case fxml:get_path_s(VCard, [{elem, <<"NICKNAME">>}, cdata]) of
                <<>> -> fxml:get_path_s(VCard, [{elem, <<"FN">>}, cdata]);

@@ -37,7 +37,8 @@
          levels/1, item/3, can_redact/2, set_user_level/3, admin_level/2,
          membership_change/4, change_item/5, change_codes/2,
          admin_action/4, target_user_id/2,
-         disco_info/1, config_form/2, config_changes/1,
+         disco_info/1, config_form/2, config_form/3, config_changes/1,
+         history_visibility_var/0, history_visibilities/0,
          invites/1, direct_invite/1, moderate_request/1, retraction/4,
          create_events/4, history_request/2, stripped_state_keys/0,
          avatar_update_el/1, room_vcard/3, status_message/3]).
@@ -389,6 +390,30 @@ disco_info(Info) ->
 %% description (the topic), the two a Matrix room's state has.
 -spec config_form(binary(), binary()) -> xdata().
 config_form(Name, Topic) ->
+    config_form(Name, Topic, undefined).
+
+%% The fork (N3): and the room's m.room.history_visibility, a list-single
+%% of the values a room made here may take (none shown when the room has
+%% none, or one of another kind)
+-spec config_form(binary(), binary(), binary() | undefined) -> xdata().
+config_form(Name, Topic, HV) ->
+    X = config_form_(Name, Topic),
+    X#xdata{fields = X#xdata.fields ++
+                [#xdata_field{var = history_visibility_var(), type = 'list-single',
+                              label = <<"History visibility">>,
+                              values = [HV || is_binary(HV)],
+                              options = [#xdata_option{value = O} || O <- history_visibilities()]}]}.
+
+%% {https://ns.another.im/matrix-e2e/0}history_visibility
+-spec history_visibility_var() -> binary().
+history_visibility_var() ->
+    <<"{https://ns.another.im/matrix-e2e/0}history_visibility">>.
+
+-spec history_visibilities() -> [binary()].
+history_visibilities() ->
+    [<<"joined">>, <<"invited">>, <<"shared">>].
+
+config_form_(Name, Topic) ->
     #xdata{type = form, title = <<"Room configuration">>,
            fields = [#xdata_field{var = <<"FORM_TYPE">>, type = hidden, values = [?ROOMCONFIG]},
                      #xdata_field{var = <<"muc#roomconfig_roomname">>, type = 'text-single',
@@ -400,13 +425,23 @@ config_form(Name, Topic) ->
 
 %% What a submitted form changes: [{name, Name}, {topic, Topic}], each
 %% only when the form has the field.
--spec config_changes(xdata() | undefined) -> [{name | topic, binary()}].
+%% The fork (N3): {history_visibility, V} too, V one of
+%% history_visibilities/0 or invalid.
+-spec config_changes(xdata() | undefined) ->
+          [{name | topic, binary()} | {history_visibility, binary() | invalid}].
 config_changes(#xdata{type = submit, fields = Fields}) ->
+    HVVar = history_visibility_var(),
     lists:flatmap(
       fun(#xdata_field{var = <<"muc#roomconfig_roomname">>, values = Vs}) ->
               [{name, iolist_to_binary(Vs)}];
          (#xdata_field{var = <<"muc#roomconfig_roomdesc">>, values = Vs}) ->
               [{topic, iolist_to_binary(Vs)}];
+         (#xdata_field{var = Var, values = Vs}) when Var == HVVar ->
+              V = iolist_to_binary(Vs),
+              [{history_visibility, case lists:member(V, history_visibilities()) of
+                                        true -> V;
+                                        false -> invalid
+                                    end}];
          (_) ->
               []
       end, Fields);

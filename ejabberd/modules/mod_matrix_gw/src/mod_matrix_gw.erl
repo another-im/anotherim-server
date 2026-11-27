@@ -52,7 +52,7 @@
          route/1]).
 
 -ifdef(TEST).
--export([e2e_edu_allowed/2, claims_allowed/2]).
+-export([e2e_edu_allowed/2, claims_allowed/2, local_or_service_user/2]).
 -endif.
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -135,7 +135,8 @@ process([<<"federation">>, <<"v1">>, <<"query">>, <<"profile">>],
                             %% avatar_url (an mxc of ours,
                             %% mod_matrix_gw_profile)
                             Host = ejabberd_config:get_myname(),
-                            case local_user(Host, UserID) of
+                            %% (service users) a service's name
+                            case local_or_service_user(Host, UserID) of
                                 {ok, LUser} ->
                                     Profile = mod_matrix_gw_profile:local_profile(LUser, Host, block),
                                     mod_matrix_gw_http:json(
@@ -740,6 +741,17 @@ http_json(Code, JSON) ->
 
 %% The fork: the local part of a user of this server's Matrix domain who
 %% exists here, or error.
+%% the fork (service users): a local user or a service user
+%% (mod_matrix_gw_service), by her local part
+local_or_service_user(Host, UserID) ->
+    case mod_matrix_gw_service:host_of(Host, UserID) of
+        {ok, _} ->
+            {ok, U, _} = mod_matrix_gw_room:parse_user_id(UserID),
+            {ok, U};
+        false ->
+            local_user(Host, UserID)
+    end.
+
 local_user(Host, UserID) ->
     MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
     case mod_matrix_gw_room:parse_user_id(UserID) of
@@ -1369,23 +1381,39 @@ is_stopping() ->
     persistent_term:get({?MODULE, stopping}, false).
 
 -spec route(stanza()) -> ok.
+%% the fork (service users, mod_matrix_gw_service): a local account named
+%% like a service user is refused; it would speak as the service
+route(Pkt) ->
+    Host = ejabberd_config:get_myname(),
+    case mod_matrix_gw_service:is_reserved(Host, xmpp:get_from(Pkt)) of
+        true -> refuse_reserved(Pkt);
+        false -> route1(Pkt)
+    end.
+
+refuse_reserved(#iq{type = T}) when T == result; T == error -> ok;
+refuse_reserved(#message{type = error}) -> ok;
+refuse_reserved(#presence{type = T}) when T == error; T == unavailable -> ok;
+refuse_reserved(Pkt) ->
+    ejabberd_router:route_error(
+      Pkt, xmpp:err_forbidden(<<"This name is reserved for a service">>, xmpp:get_lang(Pkt))).
+
 %% the fork: <media-id/> and <media-fetch/> (mod_matrix_gw_media)
-route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = <<"media-", _/binary>>}]} = IQ) ->
     mod_matrix_gw_media:route_iq(IQ);
 %% the fork: the device's keys (mod_matrix_gw_e2e)
-route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = Name}]} = IQ)
   when Name == <<"device">>; Name == <<"keys-upload">>; Name == <<"signing-keys">>;
        Name == <<"keys-query">>; Name == <<"keys-claim">> ->
     mod_matrix_gw_e2e:route_iq(IQ);
 %% the fork: <resume/> and <to-device/> (mod_matrix_gw_todevice)
-route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = Name}]} = IQ)
   when Name == <<"resume">>; Name == <<"to-device">> ->
     mod_matrix_gw_todevice:route_iq(IQ);
 %% the fork: MatrixRTC's iqs to the gateway (mod_matrix_gw_rtc)
-route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = Name, attrs = Attrs}]} = IQ)
   when Name == <<"delayed">>; Name == <<"transports">>; Name == <<"openid">>;
        Name == <<"livekit-token">> ->
@@ -1394,24 +1422,24 @@ route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
         _ -> ejabberd_router:process_iq(IQ)
     end;
 %% the fork: <event-id/> (mod_matrix_gw_event)
-route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
+route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = <<"event-id">>}]} = IQ) ->
     mod_matrix_gw_event:route_iq(IQ);
-route(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
+route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>}} = IQ) ->
     ejabberd_router:process_iq(IQ);
 %% the fork: a Matrix user's vCard and presence (mod_matrix_gw_profile)
-route(#iq{type = get, to = #jid{luser = <<C, _/binary>>},
+route1(#iq{type = get, to = #jid{luser = <<C, _/binary>>},
           sub_els = [#xmlel{name = <<"vCard">>}]} = IQ)
   when C /= $!, C /= $# ->
     mod_matrix_gw_profile:route_iq(IQ);
-route(#iq{type = get, to = #jid{luser = <<C, _/binary>>},
+route1(#iq{type = get, to = #jid{luser = <<C, _/binary>>},
           sub_els = [#vcard_temp{}]} = IQ)
   when C /= $!, C /= $# ->
     mod_matrix_gw_profile:route_iq(IQ);
-route(#presence{to = #jid{luser = <<C, _/binary>>}} = Pkt)
+route1(#presence{to = #jid{luser = <<C, _/binary>>}} = Pkt)
   when C /= $!, C /= $# ->
     mod_matrix_gw_profile:route_presence(Pkt);
-route(Pkt) ->
+route1(Pkt) ->
     mod_matrix_gw_room:route(Pkt).
 
 -spec process_disco_info(iq()) -> iq().
@@ -1496,7 +1524,10 @@ mod_opt_type(rtc_member_format) ->
 mod_opt_type(rtc_max_delay_ms) ->
     econf:pos_int();
 mod_opt_type(rtc_max_delayed_per_user) ->
-    econf:pos_int().
+    econf:pos_int();
+%% the fork: service users (mod_matrix_gw_service)
+mod_opt_type(service_users) ->
+    mod_matrix_gw_service:opt_type().
 
 -spec mod_options(binary()) -> [{key, {binary(), binary()}} |
                                 {atom(), any()}].
@@ -1524,7 +1555,9 @@ mod_options(Host) ->
      {rtc_transports, []},
      {rtc_member_format, auto},
      {rtc_max_delay_ms, 86400000},
-     {rtc_max_delayed_per_user, 10}].
+     {rtc_max_delayed_per_user, 10},
+     %% the fork: no service users
+     {service_users, []}].
 
 mod_doc() ->
     #{desc =>
@@ -1663,7 +1696,16 @@ mod_doc() ->
             #{value => "integer()",
               desc =>
                   ?T("How many delayed events a user may have scheduled at "
-                     "once. The default is 10.")}}
+                     "once. The default is 10.")}},
+	   {service_users,
+            #{value => "[{host: Host, user: User, name: Name}]",
+              desc =>
+                  ?T("XMPP services that are each one Matrix user of this "
+                     "server: every JID of 'host' is '@user:<matrix_domain>', "
+                     "named 'name'. A room such a user creates is a service "
+                     "room: its local members stay members while their "
+                     "sessions come and go. A local account named 'user' "
+                     "is refused by the gateway. The default is '[]'.")}}
           ]
      }.
 
