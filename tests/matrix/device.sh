@@ -449,7 +449,9 @@ if want device; then
     run d18g dev dora1 sleep:8 "send:room:for-paul-after-join"
     run p18b mxd paul "expect:invited:body=for-paul-after-join .*enc=megolm:90" "expect:invited:body=hello-our-room .*enc=megolm:10"
     ck 18 "paul reads what dora says after his join" has "$tmp/p18b" 'body=for-paul-after-join .*enc=megolm'
-    ck 18 "and not what she said before it (no history keys shared)" has "$tmp/p18b" '^timeout body=hello-our-room'
+    # (`has` skips the timeout lines: grep for it)
+    ck 18 "and not what she said before it (no history keys shared)" \
+        sh -c "grep -q '^timeout body=hello-our-room' '$tmp/p18b' && ! grep -Ev '^(timeout |  seen: )' '$tmp/p18b' | grep -q 'body=hello-our-room'"
     fi
 
     if [ "$fail" != 0 ]; then
