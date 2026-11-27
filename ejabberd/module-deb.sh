@@ -372,7 +372,7 @@ pass_through names the Telegram gateway (tackygram) as it connects to this
 server; keep the line even without the gateway. On a host that takes
 anonymous logins, access names a rule that denies them (accounts:
 - deny: anonymous, - allow: local, with an ACL anonymous matching the
-guests' names), or a guest could have a message sent as itself to anyone
+guests'"'"' names), or a guest could have a message sent as itself to anyone
 later. Keep mod_mam,
 mod_carboncopy, mod_offline and mod_privacy (all in ProcessOne'"'"'s
 default configuration): the module starts after them and releases
