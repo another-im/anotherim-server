@@ -305,8 +305,11 @@ copy. The module is `anotherimAndroid`. Removing `fcm.json` and running
 The clients find the Web Push key and the FCM module's name through
 apushd's disco (`https://ns.another.im/push/webpush/0` and `https://ns.another.im/push/fcm/0`), so
 nothing in the apps depends on them; an Android app on a server with no FCM
-module stays connected instead. apushd runs as nobody, so this directory is readable by
-every user of the host.
+module stays connected instead. apushd runs as 65534:65534 (nobody), so
+`make env` leaves every file of this directory to its owner and that group
+as the containers see it, mode 0640 (with rootless podman the group is one
+of the user's subordinate ids, set by `podman unshare`); no other user of
+the host reads the component secret, the keys or the FCM account.
 
 ### Push for other servers
 

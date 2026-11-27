@@ -7,7 +7,9 @@
 #   tests/push.sh      `make test-push`; IMAGE and APUSHD_IMAGE are the images to run
 #
 # make env is given a made-up Firebase key (FCM_KEY), after one it must
-# refuse, and must put the FCM module in apushd's settings and keep it there.
+# refuse, and must put the FCM module in apushd's settings and keep it there,
+# every file of apushd's 0640 (no other user of the host reads them) and
+# still apushd's to read, as the rest shows.
 # ann puts bob in her roster as "Bob" and enables push with a device key,
 # then goes offline; bob writes to her; the envelope apushd receives is
 # opened with ann's key and must name Bob, and not hold the text. Then
@@ -90,6 +92,8 @@ check "apushd's settings have the FCM module anotherimAndroid" fcm_module
 make_env
 check "a make env without FCM_KEY keeps the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
 check "and the module" fcm_module
+check "apushd's files are no other user's to read (0640, the group apushd's)" \
+    eval '[ -z "$(find "$state/apushd" -type f -perm /o+rwx)" ] && [ -z "$(find "$state/apushd" -type f ! -perm 0640)" ]'
 rm -rf "$keys"
 [ -f "$state/certs/server.pem" ] || make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 # the demo module beside the deployment's own: it logs the envelope

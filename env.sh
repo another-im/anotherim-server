@@ -19,7 +19,8 @@
 #                    once (the last two added to an older file that lacks
 #                    them); the upload store's key is added by hand
 #   compose.env      compose's variables: the project, its files, the images (rewritten)
-#   apushd/          the push daemon's, readable by all (it runs as nobody):
+#   apushd/          the push daemon's, each file 0640, its group 65534 as the
+#                    containers see it (apushd runs as 65534:65534):
 #     settings.json  rewritten: the component, one module per key there is
 #                    and, with PUBLIC_PUSH=1, the public path
 #     vapid.pem      Web Push, made once
@@ -249,13 +250,13 @@ files=compose.yaml
 # apushd: the component, Web Push always, iOS and FCM when their keys are there
 dir=$state/apushd
 if [ -n "${FCM_KEY:-}" ]; then
-    cp "$FCM_KEY" "$dir/fcm.json.tmp" && mv "$dir/fcm.json.tmp" "$dir/fcm.json"
+    (umask 077; cp "$FCM_KEY" "$dir/fcm.json.tmp") && mv "$dir/fcm.json.tmp" "$dir/fcm.json"
 fi
 [ -f "$dir/vapid.pem" ] ||
-    openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$dir/vapid.pem"
+    (umask 077; openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$dir/vapid.pem")
 if [ "$public" = 1 ]; then
     ls "$dir"/register-*.key >/dev/null 2>&1 ||
-        head -c 32 /dev/urandom | base64 > "$dir/register-1.key"
+        (umask 077; head -c 32 /dev/urandom | base64 > "$dir/register-1.key")
     keys=$(ls "$dir" | sed -n 's/^register-\([1-9][0-9]*\)\.key$/\1/p' | sort -n)
     signer=$(echo "$keys" | tail -1)
 fi
@@ -263,7 +264,7 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf ',\n    "%s": {"type": "apple", "apns": {"auth": {"type": "token", "keyFilePath": "/etc/apushd/apns.p8", "keyId": "%s", "teamId": "%s"}, "topic": "%s", "pushType": "%s", "environment": "%s"}}' \
         "$1" "$APNS_KEY_ID" "$APNS_TEAM_ID" "$2" "$3" "$4"
 }
-{
+(umask 077; {
     printf '{\n  "component": {"componentHostname": "push.%s", "componentKey": "%s",\n' "$DOMAIN" "$secret"
     printf '                "serverHostname": "127.0.0.1", "serverPort": 5347},\n'
     printf '  "pushModules": {\n'
@@ -286,9 +287,23 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
         printf '             "deniedDomains": [%s]}' "$(for d in $deny; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')"
     fi
     printf '\n}\n'
-} > "$dir/settings.json.tmp"
+} > "$dir/settings.json.tmp")
 mv "$dir/settings.json.tmp" "$dir/settings.json"
-chmod 0644 "$dir"/*
+# Every file there is a secret but for its name: 0640, the owner kept and
+# the group apushd's, 65534 as its container sees it. As root, that group;
+# with rootless podman, the one podman unshare maps it to (a subordinate
+# id of the user); else (docker, not root) through a container of the
+# server's image.
+chmod 0755 "$dir"
+apushd_group='chgrp 65534 -- "$@" && chmod 0640 -- "$@"'
+if [ "$(id -u)" = 0 ]; then
+    sh -c "$apushd_group" sh "$dir"/*
+elif [ "${ENGINE##*/}" = podman ]; then
+    "$ENGINE" unshare sh -c "$apushd_group" sh "$dir"/*
+else
+    "$ENGINE" run --rm --user 0 --entrypoint sh -v "$dir:/k:Z" "$IMAGE" \
+        -c 'cd /k && chown "$(stat -c %u settings.json):65534" -- * && chmod 0640 -- *'
+fi || die "$dir: cannot give its files to apushd's group 65534"
 services="Web Push"
 [ -f "$dir/apns.p8" ] && services="$services, iOS ($IOS_BUNDLE)"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
