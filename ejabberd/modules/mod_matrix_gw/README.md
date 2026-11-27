@@ -116,7 +116,11 @@ The release's own module answers `ejabberd/mod_matrix_gw`, version `0.1`:
 without the `-pa` line, that is what runs. `make test-matrix-deb` installs
 the package on the release as ProcessOne ships it (the Dockerfile's base
 stage) and checks both answers. The package depends on exactly ejabberd
-26.09-1: rebuild it for any other release.
+26.09-1: rebuild it for any other release. Its version is the date of the
+last commit that changed this directory, so a fix cherry-picked onto
+another branch for a hotfix package (2026-11-28: the `caps_features/2`
+export, 0~20261128.005633) sorts after the branch it came from until that
+branch changes the directory again.
 
 ## What crosses
 
