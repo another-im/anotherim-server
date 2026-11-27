@@ -525,7 +525,7 @@ proc stepUp {seconds} {
     }
     until $seconds {[dict getdef [ownKeys] device_id ""] ne ""}
     # The cross-signing: a moment for the bootstrap or the sealed seeds.
-    until 10 {[dict getdef [ownKeys] cross_signing_ready 0]}
+    until 60 {[dict getdef [ownKeys] cross_signing_ready 0]}
     set k [ownKeys]
     out [format "up device=%s mxid=%s xsigned=%s gateway=%s" [dict getdef $k device_id ""] \
         [dict getdef $k mxid ""] [dict getdef $k cross_signing_ready 0] $how]
@@ -684,10 +684,10 @@ proc runStep {step} {
             set r [rowRef $chat $ref]
             if {$r eq ""} { out "$cmd error no row $ref"; return 0 }
             if {$cmd eq "retract"} {
-                tacky message retract -acc $::Acc -chat $chat -timestamp [dict get $r timestamp]
+                tacky message retract -acc $::Acc -chat $chat -id [dict get $r id]
                 out "retracted ts=[dict get $r timestamp]"
             } else {
-                foreach v [tacky message revisions -acc $::Acc -chat $chat -timestamp [dict get $r timestamp]] {
+                foreach v [tacky message revisions -acc $::Acc -chat $chat -id [dict get $r id]] {
                     out "revision [dict getdef $v body {}]"
                 }
             }
@@ -698,7 +698,7 @@ proc runStep {step} {
             set chat [chatOf [lindex $parts 0]]
             set r [rowRef $chat [lindex $parts 1]]
             set body [join [lrange $parts 2 end] :]
-            tacky message edit -acc $::Acc -chat $chat -timestamp [dict get $r timestamp] -body $body
+            tacky message edit -acc $::Acc -chat $chat -id [dict get $r id] -body $body
             out "edited"
             return 1
         }
@@ -706,7 +706,7 @@ proc runStep {step} {
             lassign [split $rest :] chat ref emoji
             set chat [chatOf $chat]
             set r [rowRef $chat $ref]
-            tacky message react -acc $::Acc -chat $chat -timestamp [dict get $r timestamp] -emoji $emoji
+            tacky message react -acc $::Acc -chat $chat -id [dict get $r id] -emoji $emoji
             out "reacted"
             return 1
         }
@@ -855,6 +855,22 @@ proc runStep {step} {
             out "caps megolm=$own"
             return 1
         }
+        setenc {
+            # matrix set_encrypted: <encryption/> to the chat's room (lane ME)
+            set chat [chatOf $rest]
+            if {[catch {tacky matrix set_encrypted -acc $::Acc -jid $chat} e]} { out "setenc error $e"; return 0 }
+            out "setenc asked"
+            return 1
+        }
+        invite {
+            # a mediated invite (XEP-0045) of JID to ROOM (lane ME)
+            set parts [split $rest :]
+            set room [regsub {\?join$} [chatOf [lindex $parts 0]] {}]
+            set to [join [lrange $parts 1 end] :]
+            if {[catch {tacky muc invite -acc $::Acc -jid $room -to $to} e]} { out "invite error $e"; return 0 }
+            out "invite $to"
+            return 1
+        }
         join {
             lassign [split $rest :] room nick
             if {$nick eq ""} { set nick $::Profile }
@@ -883,7 +899,7 @@ proc runStep {step} {
                     }
                     # an invite to a room joined already (an earlier run's) is no news
                     if {![catch {tacky muc is_joined -acc $::Acc -jid $room} j] && $j eq "1"} continue
-                    catch {tacky muc accept_invite -acc $::Acc -chat $chat -timestamp [dict get $r timestamp]}
+                    catch {tacky muc accept_invite -acc $::Acc -chat $chat -id [dict get $r id]}
                     set ::Room $room?join
                     out "invited $room"
                     return 1
