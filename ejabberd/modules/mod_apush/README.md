@@ -180,8 +180,16 @@ A room's message mentions us when it has, and we did not send it:
 - our nick in a body the server can read where it addresses us, as
   libtacky 1.3 reads it (libtacky#55): `@ann` as a whole word, or the
   nick opening the body before a colon or comma (`ann: look`, `Ann, hi`),
-  never inside a link (`https://example.com/ann-bridge`), and not at all
-  in a message that marks its mentions (a XEP-0372 mention reference or a
+  never inside a link (`https://example.com/ann-bridge`), nor where a
+  longer nick of the room's present occupants is written whole
+  (`@ann.bee`, `@Ann-Marie`, `@Ann Bee` name those, not `ann`). The
+  occupants are read from the room's process (`mod_apush_muc`) for a room
+  of this server's `mod_muc`, and only for a message with `@our-nick` in
+  it; for any other room (another server's, a component's such as MUX),
+  and for an offline MucSub subscriber's push, which the room decides in
+  its own process, `@ann` ends at no `.` or `-` that a letter or digit
+  follows (`@ann.bee`, `@Ann-Marie` are not `ann`, `@Ann Bee` still is).
+  Not at all in a message that marks its mentions (a XEP-0372 mention reference or a
   XEP-0513 `<mention/>`): `hi ann` is none -- in a mentions-only or a
   quiet room, the only places the module knows our nick from;
 - a XEP-0372 `<reference type='mention'/>` whose `uri` is `room/our-nick`
