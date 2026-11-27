@@ -56,12 +56,17 @@ if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
 
     for u in dora erin frank; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null 2>&1; done
     compose exec -T device sh -c 'rm -rf /scratch/*' >/dev/null 2>&1
-    # mux connected (its disco answers), within a minute
-    for _ in $(seq 30); do
-        xme "dora@$DOMAIN" secret-dora/probe "iq:$MUXS:get:<query xmlns='http://jabber.org/protocol/disco#info'/>" 2>/dev/null |
-            grep -q '^iq result' && break
-        sleep 2
-    done
+    # muxup: mux connected (its disco answers), within 90 s
+    muxup() {
+        local i
+        for i in $(seq 30); do
+            xme "dora@$DOMAIN" secret-dora/probe "iq:$MUXS:get:<query xmlns='http://jabber.org/protocol/disco#info'/>" 2>/dev/null |
+                grep -q '^iq result' && return 0
+            sleep 3
+        done
+        return 1
+    }
+    muxup
     run reg mxd nina sleep:0
     run reg2 mxd otto sleep:0
     run reg3 mxd paul sleep:0
@@ -96,6 +101,7 @@ if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
     run m2 dev dora1 "meginvite:$NINAM" "meginvite:$OTTOM"
     run m2n mxd nina accept:90 history:invited
     run m2o mxd otto accept:90 history:invited
+    otto_room=$(val "$tmp/m2o" 's/^joined //p')
     run m2b dev dora1 sleep:5 megmembers "send:room:mgpt-hello-guests"
     run m2c mxd nina "expect:invited:body=mgpt-hello-guests .*enc=megolm:90"
     run m2d mxd nina "send:invited:mgpt-nina-here"
@@ -124,30 +130,38 @@ if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
 
     # ---- 4. dora's second device: the archive since her join, then live
     run m4 dev dora1 link:dora2
-    run m4b dev dora2 up:120 megwait:secret:120 \
+    run m4a dev dora2 up:120 "megwait:secret:90:$mroom"
+    # (dora's MUX membership is her account's; should this device need its
+    # own native join first, the check above fails and this one goes on)
+    grep -q '^megjoined ' "$tmp/m4a" || run m4j dev dora2 "muxjoin:$mroom"
+    run m4b dev dora2 "megwait:secret:120:$mroom" \
         "expect:room:body=mgpt-hello-erin .*enc=matrix:120" "expect:room:body=mgpt-nina-here .*enc=matrix:60"
     run m4c dev erin1 "send:room:mgpt-live-for-dora2"
     run m4d dev dora2 "expect:room:body=mgpt-live-for-dora2 .*enc=matrix:90" "nrows:room"
-    mck 4 "dora's second device lists the channel and joins M" has "$tmp/m4b" "^megjoined $(re "$M")\$"
+    mck 4 "dora's second device lists the channel and joins M, no join of its own asked" has "$tmp/m4a" "^megjoined $(re "$M")\$"
     mck 4 "it reads what was said before it existed, from C's archive (keys from dora's first device)" \
         and 'body=mgpt-hello-erin .*enc=matrix' 'body=mgpt-nina-here .*enc=matrix' "$tmp/m4b"
     mck 4 "and erin's next message live" has "$tmp/m4d" 'body=mgpt-live-for-dora2 .*enc=matrix'
 
     # ---- 5. nina removed: a new session she cannot read
     run m5 dev dora1 "megremove:$NINAM:rig" sleep:8 megmembers "send:room:mgpt-after-nina-removed"
-    run m5n mxd nina "expect:invited:membership=leave state_key=$NINAM:60" "expect:invited:body=mgpt-after-nina-removed:20"
-    run m5o mxd otto "expect:invited:body=mgpt-after-nina-removed .*enc=megolm:90" "sessions:invited:$DORAM"
+    run m5n mxd nina "expect:invited:body=mgpt-after-nina-removed:20"
+    # (nina's own driver no longer syncs a room she was put out of: otto's
+    # Synapse view is where her leave is seen)
+    run m5o mxd otto "expect:invited:membership=leave state_key=$NINAM:60" \
+        "expect:invited:body=mgpt-after-nina-removed .*enc=megolm:90" "sessions:invited:$DORAM"
     mck 5 "dora removes nina (mux's <remove/>); <members/> no longer has her joined" \
         sh -c "grep -q '^megremove ok' '$tmp/m5' && ! grep -q '^megmember $NINAM membership=join' '$tmp/m5'"
-    mck 5 "Synapse sees nina's leave" has "$tmp/m5n" "membership=leave state_key=$NINAM"
+    mck 5 "Synapse sees nina's leave (the gateway's kick over federation)" has "$tmp/m5o" "membership=leave state_key=$NINAM"
     mck 5 "dora's next message is under a new Megolm session (otto's view)" \
         differ "$tmp/m5o" mgpt-hello-guests mgpt-after-nina-removed
     mck 5 "nina cannot read it" gone "$tmp/m5n" 'body=mgpt-after-nina-removed'
 
     # ---- 6. otto's new nio device gets the next key
-    run m6 mxd otto@2 sleep:0
+    # (the room's name is otto's first device's: this one is told it)
+    run m6 mxd otto@2 "name:chan:$otto_room"
     run m6b dev dora1 sleep:8 "send:room:mgpt-for-otto2"
-    run m6c mxd otto@2 "expect:invited:body=mgpt-for-otto2 .*enc=megolm:90"
+    run m6c mxd otto@2 "expect:chan:body=mgpt-for-otto2 .*enc=megolm:90"
     mck 6 "a new Matrix device of a remaining guest decrypts dora's next message" has "$tmp/m6c" 'body=mgpt-for-otto2 .*enc=megolm'
 
     # ---- 7. late joiners see nothing from before
@@ -180,21 +194,23 @@ print(json.load(urllib.request.urlopen(r)).get("history_visibility"))' 2>&1)
         "gc:$C:mgpt-plain-at-c" "expect:type=error from=$(re "$C").*:30" "leave:$M/raw"
     mck 8 "a plain body into M is refused by the gateway (not-acceptable)" has "$tmp/m8" "type=error from=$(re "$M").*not-acceptable"
     mck 8 "a plain groupchat body to C is refused by mux (no MUC face)" has "$tmp/m8" "type=error from=$(re "$C")"
-    mkdir -p "$tmp/store"
-    compose cp mux:/var/lib/mux/. "$tmp/store/" >/dev/null 2>&1 ||
-        compose exec -T mux sh -c 'cd /var/lib/mux && tar cf - .' 2>/dev/null | tar xf - -C "$tmp/store"
-    compose exec -T ejabberd sh -c 'cat /opt/ejabberd/logs/*.log* 2>/dev/null' > "$tmp/ejlog" 2>&1
-    compose exec -T ejabberd sh -c 'cd /opt/ejabberd/database && tar cf - .' 2>/dev/null > "$tmp/ejdb.tar"
+    # (dot names: VERBOSE's dump of $tmp skips them)
+    mkdir -p "$tmp/.store"
+    compose cp mux:/var/lib/mux/. "$tmp/.store/" >/dev/null 2>&1 ||
+        compose exec -T mux sh -c 'cd /var/lib/mux && tar cf - .' 2>/dev/null | tar xf - -C "$tmp/.store"
+    compose exec -T ejabberd sh -c 'cat /opt/ejabberd/logs/*.log* 2>/dev/null' > "$tmp/.ejlog" 2>&1
+    compose exec -T ejabberd sh -c 'cd /opt/ejabberd/database && tar cf - .' 2>/dev/null > "$tmp/.ejdb.tar"
     mck 8 "mux's store is there and keeps the channel's archive as m.room.encrypted" \
-        sh -c "ls '$tmp/store' | grep -q . && grep -raq 'm.room.encrypted' '$tmp/store'"
-    mck 8 "mux's store holds no plaintext of any message (no marker)" sh -c "! grep -raq 'mgpt-' '$tmp/store'"
-    mck 8 "ejabberd's log holds none" sh -c "[ -s '$tmp/ejlog' ] && ! grep -aq 'mgpt-' '$tmp/ejlog'"
-    mck 8 "ejabberd's database (archives, the gateway's tables) holds none" sh -c "[ -s '$tmp/ejdb.tar' ] && ! grep -aq 'mgpt-' '$tmp/ejdb.tar'"
+        sh -c "ls '$tmp/.store' | grep -q . && grep -raq 'm.room.encrypted' '$tmp/.store'"
+    mck 8 "mux's store holds no plaintext of any message (no marker)" sh -c "! grep -raq 'mgpt-' '$tmp/.store'"
+    mck 8 "ejabberd's log holds none" sh -c "[ -s '$tmp/.ejlog' ] && ! grep -aq 'mgpt-' '$tmp/.ejlog'"
+    mck 8 "ejabberd's database (archives, the gateway's tables) holds none" sh -c "[ -s '$tmp/.ejdb.tar' ] && ! grep -aq 'mgpt-' '$tmp/.ejdb.tar'"
 
     # ---- 9. restarts
     run m9a dev dora2 down
     compose restart -t 30 mux >/dev/null 2>&1
-    sleep 20
+    mck 9 "mux is back after its restart (its disco answers)" muxup
+    sleep 10
     run m9 dev dora1 "send:room:mgpt-after-mux-restart"
     run m9b dev erin1 "expect:room:body=mgpt-after-mux-restart .*enc=matrix:90" "send:room:mgpt-erin-after-mux-restart"
     run m9c el elle "expect:chan:mgpt-after-mux-restart:90"
@@ -206,14 +222,23 @@ print(json.load(urllib.request.urlopen(r)).get("history_visibility"))' 2>&1)
     compose stop -t 30 mux >/dev/null 2>&1
     run m9e dev erin1 "send:room:mgpt-while-mux-down"
     compose start mux >/dev/null 2>&1
+    muxup
     sleep 75   # the self-ping's minute, the rejoin with <history since/>
-    run m9f dev dora2 up:120 megwait:secret:120 "expect:room:body=mgpt-while-mux-down .*enc=matrix:120"
+    run m9f dev dora2 up:120 "megwait:secret:120:$mroom" "expect:room:body=mgpt-while-mux-down .*enc=matrix:120"
     mck 9 "what erin said while mux was down reaches dora's device that was offline" \
         has "$tmp/m9f" 'body=mgpt-while-mux-down .*enc=matrix'
     # the gateway: ejabberd restarted (mux lives in its network namespace)
+    free -g | sed -n 2p > "$tmp/mem9"
     compose restart -t 30 ejabberd >/dev/null 2>&1
-    for _ in $(seq 60); do ctl status >/dev/null 2>&1 && break; sleep 1; done
-    compose restart -t 30 mux >/dev/null 2>&1
+    for _ in $(seq 90); do ctl status >/dev/null 2>&1 && break; sleep 1; done
+    # a half-started ejabberd (seen under host memory pressure) makes every
+    # check after it meaningless: said, with the host's memory
+    mck 9 "ejabberd is up again after its restart (host memory: $(cat "$tmp/mem9"))" ctl status
+    # mux lives in ejabberd's network namespace: a new container for the new
+    # one (a restart of the old one can fail on podman's overlay, "device or
+    # resource busy")
+    compose up -d --force-recreate --no-deps mux >/dev/null 2>&1
+    mck 9 "mux is back after the gateway's restart" muxup
     run m9g dev dora1 online:180 sleep:20 "send:room:mgpt-after-gw-restart"
     run m9h dev erin1 online:180 "expect:room:body=mgpt-after-gw-restart .*enc=matrix:120" "send:room:mgpt-erin-after-gw-restart"
     run m9i el elle "expect:chan:mgpt-after-gw-restart:120"

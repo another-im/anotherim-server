@@ -94,7 +94,7 @@
 #   megchan:SLUG          a Megolm channel (create_channel -requires
 #                         https://ns.another.im/mux-megolm/0) in the last MUX
 #                         room, then as megwait
-#   megwait:SLUG:SECONDS  wait until the room lists the channel SLUG as a
+#   megwait:SLUG:SECONDS[:MROOM]  wait until the room (MROOM, else the last) lists the channel SLUG as a
 #                         Megolm channel with its Matrix room and this device
 #                         has joined that room: `channel JID megolm=1
 #                         mjid=M mroom=ID malias=ALIAS` and `megjoined M`
@@ -825,7 +825,8 @@ proc runStep {step} {
             return [megWait $rest 90]
         }
         megwait {
-            lassign [split $rest :] slug secs
+            lassign [split $rest :] slug secs room
+            if {$room ne ""} { set ::MuxRoom $room }
             return [megWait $slug [expr {$secs eq "" ? 90 : $secs}]]
         }
         channels {
