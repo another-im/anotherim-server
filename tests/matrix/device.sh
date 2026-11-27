@@ -44,7 +44,8 @@ if want device; then
     # driver that died) is a failure, not a pass
     lacks() { has "$1" "$3" && ! grep -Ev '^(timeout |  seen: )' "$1" | grep -Eq -- "$2"; }
     last_e2e=${DEVICE_ONLY:+$(printf '%s\n' $DEVICE_ONLY | sort -n | tail -1)}
-    upto() { [ -z "$last_e2e" ] || [ "$1" -le "$last_e2e" ]; }
+    # DEVICE_SKIP="2 3": those scenarios' steps are not run at all (lane ME)
+    upto() { [[ " ${DEVICE_SKIP:-} " == *" $1 "* ]] && return 1; [ -z "$last_e2e" ] || [ "$1" -le "$last_e2e" ]; }
     # dora, the device's account: an XMPP user of her own, whom the blocks
     # before (ann's) never touched -- e2e-keys leaves ann a master key
     # no device of hers holds the seeds of

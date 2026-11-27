@@ -776,14 +776,7 @@ is_legacy(Host, US, Dev, Res) ->
             Legacy;
         _ ->
             {User, Server} = US,
-            %% mod_matrix_gw_rtc may not be loaded (an embedded release
-            %% loads a module of the fork only when it is started; a rig
-            %% or a host without MatrixRTC never starts it): no caps
-            %% then, so the new names, rather than a courier that dies
-            %% at every item (lane ME, 2026-11-27)
-            Features = try mod_matrix_gw_rtc:caps_features(Host, {User, Server, jid:resourceprep(Res)})
-                       catch error:undef -> []
-                       end,
+            Features = mod_matrix_gw_rtc:caps_features(Host, {User, Server, jid:resourceprep(Res)}),
             mod_matrix_gw_ns:is_legacy_only(?NS_E2E, Features)
     end.
 
