@@ -85,7 +85,16 @@ if want service; then
     sleep 3
     # (a node half started under memory pressure makes every check below
     # meaningless: lane ME's finding)
-    restarted() { ctl status 2>/dev/null | grep -q 'is started' && fed GET /_matrix/federation/v1/version | grep -q '^200 '; }
+    restarted() {
+        local _
+        for _ in $(seq 30); do
+            ctl status 2>/dev/null | grep -q 'is started' &&
+                fed GET /_matrix/federation/v1/version 2>/dev/null | grep -q '^200' && return 0
+            sleep 2
+        done
+        ctl status; fed GET /_matrix/federation/v1/version
+        return 1
+    }
     check "service ejabberd started again after the restart, the gateway answering" restarted
     run nio2 mxe svnio esend:invited:while-the-service-is-away
     away=$(sed -n 's/^sent //p' "$tmp/nio2")
