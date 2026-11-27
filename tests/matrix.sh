@@ -16,7 +16,7 @@
 #   CLIENT_IMAGE          the drivers' image (tests/matrix/client.Dockerfile;
 #                         bump its tag here when that file changes)
 #   SYNAPSE_IMAGE         the Synapse under test
-#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`, `fedauth`,
+#   MATRIX_ONLY="2 5"     only these blocks (numbers, or `calls`, `media`, `e2e-keys`, `todevice`, `e2e`, `rooms`, `content`, `device`, `service`, `fedauth`,
 #                         and `rtc`, the MatrixRTC block, which runs only when named: tests/matrix/rtc.sh, its knobs there)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
@@ -65,6 +65,9 @@
 # and tests/matrix/device.sh (MATRIX_ONLY=device: dora's real libtacky device,
 # tests/matrix/device.tcl, against nio's end-to-end encryption, the
 # scenarios of matrix-e2ee-design.md §7.3 and more)
+# and tests/matrix/service.sh (MATRIX_ONLY=service: a service user and its
+# service room, as MUX's Megolm channels use them: tests/matrix/svc.py as a
+# stand-in component, svnio with nio's encryption, a restart)
 # and tests/matrix/audit2.sh (MATRIX_ONLY=audit2: the second audit's logic
 # fixes a rig shows: a correction and a reaction after a restart, a
 # to-device EDU held while synapse.test is down and delivered after)
@@ -185,6 +188,7 @@ for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
 . "$here/matrix/rooms.sh"
 . "$here/matrix/content.sh"
 . "$here/matrix/device.sh"
+. "$here/matrix/service.sh"
 . "$here/matrix/audit2.sh"
 . "$here/matrix/fedauth.sh"
 . "$here/matrix/rtc.sh"

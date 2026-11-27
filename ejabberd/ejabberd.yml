@@ -562,6 +562,14 @@ modules:
     key_name: "anotherim"
     key: MATRIX_KEY
     matrix_id_as_jid: false
+    ## The group rooms' component (MUX, mux.<domain>) is the Matrix user
+    ## @mux:<domain>: it makes and owns the Matrix rooms of Megolm channels
+    ## (the gateway's README, "Service users and service rooms"). An
+    ## account named mux is refused by the gateway. Harmless without MUX=1.
+    service_users:
+      - host: "mux.@DOMAIN@"
+        user: mux
+        name: MUX
   ## The message archive, on the SQL database above (SQLite here).
   mod_mam:
     db_type: sql

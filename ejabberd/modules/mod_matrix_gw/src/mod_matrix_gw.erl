@@ -739,8 +739,6 @@ http_json(429, JSON) ->
 http_json(Code, JSON) ->
     mod_matrix_gw_http:json(Code, JSON).
 
-%% The fork: the local part of a user of this server's Matrix domain who
-%% exists here, or error.
 %% the fork (service users): a local user or a service user
 %% (mod_matrix_gw_service), by her local part
 local_or_service_user(Host, UserID) ->
@@ -752,6 +750,8 @@ local_or_service_user(Host, UserID) ->
             local_user(Host, UserID)
     end.
 
+%% The fork: the local part of a user of this server's Matrix domain who
+%% exists here, or error.
 local_user(Host, UserID) ->
     MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
     case mod_matrix_gw_room:parse_user_id(UserID) of
