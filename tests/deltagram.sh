@@ -28,15 +28,13 @@
 # when every check holds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 BASE_IMAGE=${BASE_IMAGE:-docker.io/library/debian:trixie-slim}
 DOMAIN=deltagram.test
 IP=192.0.2.25
 IP6=2001:db8::25
 state=$root/state/$DOMAIN
-fail=0
 
 if [ -z "${DELTAGRAM_IMAGE:-}" ]; then
     DELTAGRAM_IMAGE=localhost/deltagram-standin:test
@@ -73,13 +71,8 @@ wipe() {    # the test domain's state, the keys too (owned by the container's us
     "$ENGINE" run --rm --user 0 --entrypoint sh -v "$root/state:/s:Z" "$DELTAGRAM_IMAGE" -c "rm -rf /s/$DOMAIN"
 }
 cleanup() { [ "${KEEP:-0}" = 1 ] && echo "kept: $state" || wipe; }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+on_exit cleanup nohup
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
 line() {    # line FILE LINE: FILE holds LINE
     grep -qxF "$2" "$1"
 }
@@ -162,7 +155,6 @@ check "make dns without DELTAGRAM: no mail records" eval '! grep -qE "IN (MX|TXT
 config() {  # compose config of the deployment as make env wrote it, as JSON
     (cd "$root" && $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null)
 }
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 python() {  # python ARGS...: python3 in a container, stdin passed
     "$ENGINE" run --rm -i --network none "$PYTHON_IMAGE" python3 "$@"
 }

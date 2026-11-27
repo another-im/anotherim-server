@@ -48,22 +48,17 @@
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=push.test
+IP=127.0.0.1
+CLIENT_NAMES=1    # the client passes XMPP_NAMES on (default old)
 state=$root/state/$DOMAIN
-fail=0
 cd "$root"
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-make_env() {    # make_env [FCM_KEY=...]: make env for this deployment
-    make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity \
-        IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" "$@" >/dev/null 2>&1
+push_env() {    # push_env [FCM_KEY=...]: make env for this deployment
+    make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" "$@" 2>/dev/null
 }
 fcm_module() { grep -q '"anotherimAndroid": {"type": "google"' "$state/apushd/settings.json"; }
 
@@ -84,18 +79,18 @@ PY
 mkdir -p "$state/apushd"
 rm -f "$state/apushd/fcm.json"
 refused=no
-make_env FCM_KEY="$keys/user.json" || { [ -e "$state/apushd/fcm.json" ] || refused=yes; }
+push_env FCM_KEY="$keys/user.json" || { [ -e "$state/apushd/fcm.json" ] || refused=yes; }
 check "make env refuses an FCM_KEY that is not a service account's" [ "$refused" = yes ]
-make_env FCM_KEY="$keys/fcm.json"
+push_env FCM_KEY="$keys/fcm.json"
 check "make env FCM_KEY= copies the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
 check "apushd's settings have the FCM module anotherimAndroid" fcm_module
-make_env
+push_env
 check "a make env without FCM_KEY keeps the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
 check "and the module" fcm_module
 check "apushd's files are no other user's to read (0640, the group apushd's)" \
     eval '[ -z "$(find "$state/apushd" -type f -perm /o+rwx)" ] && [ -z "$(find "$state/apushd" -type f ! -perm 0640)" ]'
 rm -rf "$keys"
-[ -f "$state/certs/server.pem" ] || make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
+certs
 # the demo module beside the deployment's own: it logs the envelope
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
@@ -105,6 +100,7 @@ json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
 export COMPOSE_FILE=compose.yaml:tests/compose.push.yaml
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
+ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then
@@ -113,21 +109,11 @@ cleanup() {
         compose down -v >/dev/null 2>&1 || true
     fi
 }
-trap cleanup EXIT
-# A run killed (a timeout, a closed terminal) runs no EXIT trap of its own:
-# leave through exit so it does, and the containers go.
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
-compose up -d >/dev/null 2>&1
-for _ in $(seq 60); do
-    compose exec -T ejabberd ejabberdctl status >/dev/null 2>&1 && break
-    sleep 1
-done
-compose exec -T ejabberd ejabberdctl status >/dev/null || { echo "the server did not start"; compose logs --tail 20 ejabberd; exit 1; }
+compose_up
 for u in ann bob carol dave erin; do
-    compose exec -T ejabberd ejabberdctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
+    ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
 done
 # a push window of 5 seconds instead of the configuration's 20, for the throttle's case
 window=5
@@ -155,10 +141,7 @@ erl() {
 read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
     io:format("~s ~s~n", [base64:encode(P), base64:encode(S)]), halt().')
 
-client() {
-    "$ENGINE" run --rm --network "container:$(compose ps -q ejabberd 2>/dev/null)" -e XMPP_NAMES="${XMPP_NAMES:-old}" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py "$@"
-}
+client() { xmpp_client "container:$(compose ps -q ejabberd 2>/dev/null)" "$@"; }
 out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
     pushModule=demo "apushEncryptionPublicKey=$pub" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
@@ -441,7 +424,7 @@ secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 contacts=12
 out=$(client gateway localhost 5347 "telegram.$DOMAIN" "$secret" "ann@$DOMAIN" $contacts 2>&1 || true)
 check "the gateway asked for ann's presence for $contacts contacts" grep -qxF "asked $contacts" <<<"$out"
-item=$(compose exec -T ejabberd ejabberdctl get_roster ann "$DOMAIN" 2>/dev/null | grep -F "telegram.$DOMAIN" | head -1 || true)
+item=$(ctl get_roster ann "$DOMAIN" 2>/dev/null | grep -F "telegram.$DOMAIN" | head -1 || true)
 check "ann's roster has the gateway at to ($item)" grep -qw to <<<"$item"
 sleep 3
 check "the gateway's $contacts requests: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]

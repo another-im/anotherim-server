@@ -44,17 +44,14 @@
 # Exit status 0 when every check holds; KEEP=1 leaves the containers behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:latest}
 DOMAIN=guests.test
 IP=192.0.2.9
 NAME=anotherim-server-guests-test-$$
 state=$root/state/$DOMAIN
 work=$(mktemp -d)
-fail=0
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-mux, $work"; else
@@ -63,37 +60,17 @@ cleanup() {
         rm -rf "$work" "$state"
     fi
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-has() {     # has LINE: the client's output holds it
-    grep -qxF "$1" <<<"$out"
-}
 menv() {    # menv SETTING...: make env for the test domain
-    make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-        REGISTRATION_TIMEOUT=infinity MUX_IMAGE="$MUX_IMAGE" "$@" >/dev/null 2>&1
+    make_env MUX_IMAGE="$MUX_IMAGE" "$@" 2>/dev/null
 }
-start() {   # start: the server with the environment make env wrote
+start() {   # start: the server with the environment make env wrote, afresh
     "$ENGINE" rm -f "$NAME-mux" "$NAME" >/dev/null 2>&1 || true
-    "$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
-        -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$IMAGE" >/dev/null
-    for _ in $(seq 60); do
-        "$ENGINE" exec "$NAME" ejabberdctl status >/dev/null 2>&1 && return 0
-        sleep 1
-    done
-    echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1
-}
-client() {
-    "$ENGINE" run --rm --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py "$@"
+    start_server
 }
 rows() {    # rows USER: mnesia's records keyed by USER (its roster, PEP, private storage, ...)
-    "$ENGINE" exec "$NAME" ejabberdctl dump "/opt/ejabberd/database/rows.dump" >/dev/null
+    ctl dump "/opt/ejabberd/database/rows.dump" >/dev/null
     "$ENGINE" exec "$NAME" cat /opt/ejabberd/database/rows.dump |
         grep -E "^\{[a-z_]+,\{?\{<<\"$1\">>" | sed 's/^{\([a-z_]*\),.*/\1/' | sort -u | tr '\n' ' '
 }
@@ -137,8 +114,8 @@ check "make env MUX=1: the accounts and anonymous logins" \
 check "and the group rooms' guests' web app for mux -web (MUX_WEB)" \
     grep -qxF "MUX_WEB=https://web.$DOMAIN/" "$state/mux/env"
 start
-"$ENGINE" exec "$NAME" ejabberdctl register ann "$DOMAIN" secret-ann >/dev/null
-"$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
+ctl register ann "$DOMAIN" secret-ann >/dev/null
+ctl register bob "$DOMAIN" secret-bob >/dev/null
 client mucroom localhost 5223 "ann@$DOMAIN" secret-ann "lobby@conference.$DOMAIN" ann >/dev/null
 channel=-
 if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
@@ -210,7 +187,7 @@ sleep 2
 check "after it leaves, mnesia holds nothing of it ($(rows "$guest"))" eval '[ -z "$(rows "$guest")" ]'
 check "nor its invitation" [ "$(invites "$guest")" = 0 ]
 check "nor the archive" [ "$(archived "$guest")" = 0 ]
-check "and its user does not exist" eval '! "$ENGINE" exec "$NAME" ejabberdctl check_account "$guest" "$DOMAIN" >/dev/null 2>&1'
+check "and its user does not exist" eval '! ctl check_account "$guest" "$DOMAIN" >/dev/null 2>&1'
 
 # SASL2 (XEP-0388) with Bind 2 on a stream that names no user
 # (xmpp-sasl2-anonymous.patch): the proof of work holds there too, a guest
@@ -237,7 +214,7 @@ check "the fence holds for it" \
     eval 'has "fence message to ann@$DOMAIN: error not-allowed" && has "fence push enable: error not-allowed" && has "password change: error not-allowed"'
 sleep 2
 check "after it leaves, nothing of it stays and its user does not exist" \
-    eval '[ -z "$(rows "$guest2")" ] && [ "$(archived "$guest2")" = 0 ] && ! "$ENGINE" exec "$NAME" ejabberdctl check_account "$guest2" "$DOMAIN" >/dev/null 2>&1'
+    eval '[ -z "$(rows "$guest2")" ] && [ "$(archived "$guest2")" = 0 ] && ! ctl check_account "$guest2" "$DOMAIN" >/dev/null 2>&1'
 out=$(client sasl2offer localhost 5223 "ann@$DOMAIN" 2>&1 || true)
 check "a stream that names an account is offered SASL2 with its SCRAM as before" grep -q "^sasl2: .*SCRAM-SHA-256" <<<"$out"
 out=$(client nouser2 localhost 5223 "ann@$DOMAIN" secret-ann 2>&1 || true)
@@ -258,14 +235,14 @@ before=$(rows "$crashed")
 "$ENGINE" kill --signal KILL "$NAME" >/dev/null
 wait "$crash_pid" 2>/dev/null || true
 "$ENGINE" start "$NAME" >/dev/null
-for _ in $(seq 60); do "$ENGINE" exec "$NAME" ejabberdctl status >/dev/null 2>&1 && break; sleep 1; done
+wait_for 60 ctl status >/dev/null 2>&1 || true
 for _ in $(seq 30); do
     "$ENGINE" logs "$NAME" 2>&1 | grep -q "Removed [0-9]* guests of $DOMAIN" && break
     sleep 1
 done
 check "a guest killed with its server leaves rows ($before)" eval 'grep -qw roster <<<"$before"'
 check "the next start sweeps them" eval '"$ENGINE" logs "$NAME" 2>&1 | grep -q "Removed 1 guests of $DOMAIN that a stop or crash left behind" && [ -z "$(rows "$crashed")" ]'
-check "and keeps the accounts" eval '"$ENGINE" exec "$NAME" ejabberdctl check_account ann "$DOMAIN"'
+check "and keeps the accounts" eval 'ctl check_account ann "$DOMAIN"'
 
 out=$(client login localhost 5223 "bob@$DOMAIN" secret-bob new-secret-bob 2>&1 || true)
 echo "$out" | sed 's/^/      /'
@@ -282,14 +259,14 @@ check "not a guest's name" grep -q "^register guest-7fa598d93c1e04b2: error forb
 out=$(client register localhost 5223 $DOMAIN guest-carol secret-g 2>&1 || true)
 check "nor any other starting with guest-" grep -q "^register guest-carol: error forbidden" <<<"$out"
 check "nor by hand: ejabberdctl register refuses them too (mod_guests, whatever the path)" \
-    eval '! "$ENGINE" exec "$NAME" ejabberdctl register guest-0123456789abcdef "$DOMAIN" secret-g >/dev/null 2>&1 &&
-          ! "$ENGINE" exec "$NAME" ejabberdctl check_account guest-0123456789abcdef "$DOMAIN" >/dev/null 2>&1 &&
-          ! "$ENGINE" exec "$NAME" ejabberdctl register guest-dave "$DOMAIN" secret-g >/dev/null 2>&1'
+    eval '! ctl register guest-0123456789abcdef "$DOMAIN" secret-g >/dev/null 2>&1 &&
+          ! ctl check_account guest-0123456789abcdef "$DOMAIN" >/dev/null 2>&1 &&
+          ! ctl register guest-dave "$DOMAIN" secret-g >/dev/null 2>&1'
 out=$(client register localhost 5223 $DOMAIN 1234567890123456 secret-n 2>&1 || true)
 check "nor a name of the release's guests' kind (16 digits)" grep -q "^register 1234567890123456: error forbidden" <<<"$out"
 check "nor by hand" \
-    eval '! "$ENGINE" exec "$NAME" ejabberdctl register 1234567890123457 "$DOMAIN" secret-n >/dev/null 2>&1 &&
-          ! "$ENGINE" exec "$NAME" ejabberdctl check_account 1234567890123457 "$DOMAIN" >/dev/null 2>&1'
+    eval '! ctl register 1234567890123457 "$DOMAIN" secret-n >/dev/null 2>&1 &&
+          ! ctl check_account 1234567890123457 "$DOMAIN" >/dev/null 2>&1'
 out=$(client register localhost 5223 $DOMAIN guestbook secret-b 2>&1 || true)
 check "guestbook registers (not the prefix)" has "register guestbook: result"
 out=$(client register localhost 5223 $DOMAIN 123456789012345 secret-p 2>&1 || true)

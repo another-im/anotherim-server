@@ -74,8 +74,7 @@
 # Exit status 0 when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest}
@@ -83,7 +82,6 @@ SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-ghcr.io/element-hq/synapse@sha256:390f5e67227378e
 CLIENT_IMAGE=${CLIENT_IMAGE:-localhost/anotherim-matrix-rig-client:1}
 DOMAIN=another.test
 state=$root/state/$DOMAIN
-fail=0
 export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOSE_FILE=$here/compose.matrix.yaml
 # the device block's container comes up only when the block runs
@@ -99,9 +97,6 @@ if [[ " ${MATRIX_ONLY:-} " == *" rtc "* ]]; then
 fi
 cd "$here"
 
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
 compose() { $COMPOSE "$@"; }
 # mx USER STEP...: the Matrix driver; xmpp JID PASSWORD STEP...: the XMPP one
 mx() { compose exec -T client python3 /rig/mx.py "$@"; }
@@ -155,10 +150,7 @@ cleanup() {
         compose down -v >/dev/null 2>&1 || true
     fi
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+on_exit cleanup
 
 compose down -v >/dev/null 2>&1 || true
 compose up -d >/dev/null 2>&1

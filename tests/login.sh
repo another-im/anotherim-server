@@ -37,16 +37,13 @@
 # status 0 when every check holds; KEEP=1 leaves the containers behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
+. "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 DOMAIN=login.test
 IP=192.0.2.7    # make env's IP: what the bytestreams proxy names (TEST-NET-1)
 NAME=anotherim-server-login-test-$$
 state=$root/state/$DOMAIN
 acme=$(mktemp -d)
-fail=0
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-directory $NAME-tg, volumes $NAME-directory $NAME-tls"; else
@@ -58,42 +55,16 @@ cleanup() {
         rm -rf "$acme"
     fi
 }
-trap cleanup EXIT
-# A run killed (a timeout, a closed terminal) runs no EXIT trap of its own:
-# leave through exit so it does, and the containers go.
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
-
-check() {   # check DESCRIPTION COMMAND...
-    if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi
-}
-has() {     # has LINE: the client's output holds it
-    grep -qxF "$1" <<<"$out"
-}
+on_exit cleanup
 
 directory_env() {   # directory_env SETTING...: make env for the test domain, with the directory
-    make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-        REGISTRATION_TIMEOUT=infinity DIRECTORY=1 "$@" >/dev/null
+    make_env DIRECTORY=1 "$@"
 }
 directory_env DIRECTORY_COUNTRY_CODE=372 DIRECTORY_LOCAL_ONLY=1 DIRECTORY_SELF_PHONE=1 DIRECTORY_SELF_CODE=1
-if [ ! -f "$state/certs/server.pem" ]; then
-    make -C "$root" --no-print-directory certs-selfsigned DOMAIN=$DOMAIN >/dev/null
-fi
-"$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
-    -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$IMAGE" >/dev/null
-for _ in $(seq 60); do
-    "$ENGINE" exec "$NAME" ejabberdctl status >/dev/null 2>&1 && break
-    sleep 1
-done
-"$ENGINE" exec "$NAME" ejabberdctl status >/dev/null || { echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1; }
-"$ENGINE" exec "$NAME" ejabberdctl register ann "$DOMAIN" secret-ann >/dev/null
-"$ENGINE" exec "$NAME" ejabberdctl register admin "$DOMAIN" secret-admin >/dev/null
-
-client() {
-    "$ENGINE" run --rm --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /c.py "$@"
-}
+certs
+start_server
+ctl register ann "$DOMAIN" secret-ann >/dev/null
+ctl register admin "$DOMAIN" secret-admin >/dev/null
 
 out=$(client login localhost 5223 "ann@$DOMAIN" secret-ann new-secret-ann 2>&1 || true)
 echo "$out" | sed 's/^/      /'
@@ -138,7 +109,7 @@ check "and not with the others' secret" refused 5348 "mux.$DOMAIN" "$secret"
 check "its secret opens no other name there (telegram.$DOMAIN)" refused 5348 "telegram.$DOMAIN" "$mux_secret"
 check "nor the others' listener (5347)" refused 5347 "telegram.$DOMAIN" "$mux_secret"
 
-"$ENGINE" exec "$NAME" ejabberdctl register bob "$DOMAIN" secret-bob >/dev/null
+ctl register bob "$DOMAIN" secret-bob >/dev/null
 out=$(client proxy65 localhost 5223 "proxy.$DOMAIN" "ann@$DOMAIN" new-secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
 out+=$'\n'$(client component 127.0.0.1 5347 elsewhere.test "$secret" "proxy.$DOMAIN" streamhost: 2>&1 | grep '^streamhost' || true)
 echo "$out" | sed 's/^/      /'
@@ -150,8 +121,7 @@ check "a component of another domain may not use it" has "streamhost: error forb
 
 # The gateway's HTTPS: make env TACKYGRAM=1, the certificate's copy, a
 # stand-in on the port
-make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity TACKYGRAM=1 TACKYGRAM_IMAGE=unused IMAGE="$IMAGE" >/dev/null
+make_env TACKYGRAM=1 TACKYGRAM_IMAGE=unused IMAGE="$IMAGE"
 tgenv() { sed -n "s/^$1=//p" "$state/tackygram/env"; }
 check "make env gives the gateway its HTTPS port, 5444" grep -qx "TACKYGRAM_HTTPS_PORT=5444" "$state/compose.env"
 check "and its listener, certificate, key and links' base" \
