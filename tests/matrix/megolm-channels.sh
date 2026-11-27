@@ -45,6 +45,8 @@ if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
     msc() { [ -z "${MEGOLM_ONLY:-}" ] || [[ " $MEGOLM_ONLY " == *" $1 "* ]]; }
     mck() { local n=$1; shift; msc "$n" && check "megolm $n $1" "${@:2}"; }
     val() { sed -n "$2" "$1" | head -1; }
+    # and RE1 RE2 FILE: FILE has lines matching both
+    and() { has "$3" "$1" && has "$3" "$2"; }
     # gone FILE BODY: the driver waited its whole time (its own timeout line)
     # and never showed BODY
     gone() { grep -q "^timeout .*$2" "$1" && ! grep -Ev '^(timeout |  seen: )' "$1" | grep -q -- "$2"; }
@@ -73,8 +75,8 @@ if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
     run reg4 el elle up
 
     # ---- 1. a Megolm channel, two local members
-    # the owner joins her room as a member (the native <join/>), as the app does
-    run m1 dev dora1 up:120 caps "muxcreate:$MUXS:megroom" muxjoin:mux muxinvite
+    # (the owner asks no native <join/> of her own: she is a member from the create on)
+    run m1 dev dora1 up:120 caps "muxcreate:$MUXS:megroom" muxinvite
     mroom=$(val "$tmp/m1" 's/^muxroom //p')
     token=$(val "$tmp/m1" 's/^muxinvite token=//p')
     run m1e dev erin1 up:120 "muxjoin:$mroom:$token"
@@ -243,7 +245,13 @@ print(json.load(urllib.request.urlopen(r)).get("history_visibility"))' 2>&1)
     run m9h dev erin1 online:180 "expect:room:body=mgpt-after-gw-restart .*enc=matrix:120" "send:room:mgpt-erin-after-gw-restart"
     run m9i el elle "expect:chan:mgpt-after-gw-restart:120"
     run m9j mxd otto "expect:invited:body=mgpt-erin-after-gw-restart .*enc=megolm:120"
-    run m9k dev dora1 "megmembers"
+    # mux finds its room again by its self-ping (each minute): <members/> is
+    # service-unavailable until then; asked every 10 s for up to 3 minutes
+    for _ in $(seq 18); do
+        run m9k dev dora1 "megmembers"
+        grep -q '^megmember ' "$tmp/m9k" && break
+        sleep 10
+    done
     mck 9 "after a gateway restart dora's message reaches erin" has "$tmp/m9h" 'body=mgpt-after-gw-restart .*enc=matrix'
     mck 9 "and Element" has "$tmp/m9i" '^seen body=mgpt-after-gw-restart shown=decrypted '
     mck 9 "erin's reaches otto (nio)" has "$tmp/m9j" 'body=mgpt-erin-after-gw-restart .*enc=megolm'
