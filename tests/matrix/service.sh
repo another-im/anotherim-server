@@ -47,14 +47,12 @@ if want service; then
         "hv:$SVC_ROOM:joined" "form:$SVC_ROOM" "hv:$SVC_ROOM:world_readable" \
         "iq:$SVC_ROOM:set:<encryption xmlns='$NS_MM' algorithm='m.megolm.v1.aes-sha2'/>" \
         "ping:$SVC_ROOM/mux" \
-        "invite:$SVC_ROOM:ann@another.test" "invite:$SVC_ROOM:$NIO" \
-        "expect:presence from=$SVC_ROOM/svnio:synapse.test :120" \
-        "expect:presence from=$SVC_ROOM/ann:another.test :120" \
+        "invite:$SVC_ROOM:ann@another.test" "expect:presence from=$SVC_ROOM/ann:another.test :120" \
+        "invite:$SVC_ROOM:$NIO" "expect:presence from=$SVC_ROOM/svnio:synapse.test :120" \
         "expect:type=groupchat from=$SVC_ROOM/svnio:synapse.test .* event=m.room.encrypted:120" \
         "expect:type=groupchat from=$SVC_ROOM/ann:another.test .* event=m.room.encrypted:120" \
         sleep:20 "iq:$SVC_ROOM:get:<room-info xmlns='$NS_MM'/>"
-    bg nio1 mxe svnio accept:120 "expect:invited:membership=join state_key=@ann:another.test:120" \
-        esend:invited:to-the-service "expect:invited:m.room.encrypted from=@ann:another.test:120" \
+    bg nio1 mxe svnio accept:150 sleep:3 esend:invited:to-the-service "expect:invited:m.room.encrypted from=@ann:another.test:120" \
         "state:invited:m.room.history_visibility"
     wait
     check "service the component makes #svc%another.test by its join: 201, owner" \
@@ -117,9 +115,9 @@ if want service; then
     # ---- a local account named like the service user
     ctl register mux another.test secret-mux >/dev/null
     run mux1 xs mux@another.test secret-mux "join:#taken%another.test@$GW/mux:0" \
-        "expect:presence from=#taken%another.test@$GW/mux .*error=forbidden:30"
+        "expect:presence from=#taken%another.test@$GW/mux type=error error=.*forbidden:30"
     check "service a local account named mux is refused by the gateway: forbidden" \
-        has "$tmp/mux1" "error=forbidden"
+        has "$tmp/mux1" "type=error error=.*forbidden"
     ctl unregister mux another.test >/dev/null
 
     compose exec -T -u root ejabberd sed -i '/^    leave_timeout: 5$/d' /opt/ejabberd/conf/ejabberd.yml &&

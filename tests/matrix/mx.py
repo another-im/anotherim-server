@@ -129,6 +129,11 @@ class Session:
                 elif typ in ("m.receipt", "ReceiptEvent"):
                     for rc in getattr(ev, "receipts", []):
                         lines.append("receipt %s %s %s" % (rc.event_id, rc.user_id, rc.receipt_type))
+        # a room left (a kick, a ban): its last events, the leave among them
+        for room_id, info in r.rooms.leave.items():
+            lines = self.st["backlog"].setdefault(room_id, [])
+            for ev in info.timeline.events:
+                lines.append(render(ev.source))
         for room_id, info in r.rooms.invite.items():
             inv = self.st.setdefault("invites", [])
             if room_id not in inv:
