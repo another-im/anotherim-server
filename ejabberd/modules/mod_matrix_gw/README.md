@@ -959,7 +959,7 @@ that do not follow their members' phones.
   gateway would send it as a user (a direct chat, an invite from Matrix)
   goes to the bare host, which may drop it; another server cannot invite
   it. Its unavailable presence is its Matrix leave, at once (a component
-  has no session to lose). A local account with the same local part
+  has no session to lose); what ejabberd bounces while its stream is down (an error presence, message or iq from its JID) is no leave. A local account with the same local part
   (`mux@<domain>`) is refused (`forbidden`) whatever it sends the gateway.
 - **A service room** is a room whose creator is a service user (MUX makes
   one by joining `#<name>%<domain>@matrix.<domain>`). In it a local

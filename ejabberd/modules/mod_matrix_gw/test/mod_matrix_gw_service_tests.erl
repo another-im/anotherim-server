@@ -274,6 +274,20 @@ service_room() ->
     route(#presence{from = j(?ANN), to = occ(?ROOM, <<"ann">>), type = unavailable}),
     timer:sleep(1200),
     ?assertEqual(<<"join">>, proplists:get_value(?ANN_ID, members(?MUX, ?ROOM))),
+    %% the service's stream down: ejabberd bounces what the room sent its
+    %% JID (an error presence, message, iq from it): no leave of it
+    Bounce = #stanza_error{type = cancel, reason = 'remote-server-not-found'},
+    _ = route(#presence{from = j(?MUX), to = occ(?ROOM, <<"mux">>), type = error,
+                        sub_els = [Bounce]}),
+    _ = route(#presence{from = j(?MUX), to = occ(?ROOM, <<"ann:example.com">>), type = error,
+                        sub_els = [Bounce]}),
+    _ = route(#message{from = j(?MUX), to = occ(?ROOM, <<"mux">>), type = error,
+                       sub_els = [Bounce]}),
+    _ = route(#message{from = j(?MUX), to = j(?ROOM), type = error, sub_els = [Bounce]}),
+    _ = route(#iq{from = j(?MUX), to = j(?ROOM), type = error, id = <<"b">>, sub_els = [Bounce]}),
+    timer:sleep(1200),
+    ?assertEqual(<<"join">>, membership(element(1, room_pid(<<"#svc:example.com">>)), ?MUX_ID)),
+    ?assertMatch(#iq{type = result}, ping(?MUX, <<?ROOM/binary, "/mux">>)),
     %% N2 (b): the room's process restarted (the gateway's restart): both
     %% members still, no timers; the service is no occupant until it joins
     %% again, then is one with no new event

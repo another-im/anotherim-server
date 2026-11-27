@@ -83,6 +83,10 @@ if want service; then
     compose restart -t 30 ejabberd >/dev/null 2>&1
     for _ in $(seq 60); do ctl status >/dev/null 2>&1 && break; sleep 1; done
     sleep 3
+    # (a node half started under memory pressure makes every check below
+    # meaningless: lane ME's finding)
+    restarted() { ctl status 2>/dev/null | grep -q 'is started' && fed GET /_matrix/federation/v1/version | grep -q '^200 '; }
+    check "service ejabberd started again after the restart, the gateway answering" restarted
     run nio2 mxe svnio esend:invited:while-the-service-is-away
     away=$(sed -n 's/^sent //p' "$tmp/nio2")
     run ann2 xs ann@another.test secret-ann/svc "join:$SVC_ROOM/ann:0" \
