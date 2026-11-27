@@ -347,10 +347,10 @@ if want device; then
     run o16 mxd otto "join:#v12room:synapse.test"
     run n16b mxd nina "invite:v12room:$ANNM"
     # the device asks <room-info/> itself: the gateway's answer is what
-    # this scenario checks (a device of libtacky integ/1.3 asks nothing on
-    # joining, fix/matrix-interop-12's 7954ac56 not in it; scenario 14's
-    # passive wait shows that)
-    run d16 dev dora1 invites:90 roominfo:room "state:room" "members:room"
+    # this scenario checks, asked once the join is through (encrypted:
+    # waits for it; asked right after the accept, the gateway had no room
+    # process yet and answered item-not-found)
+    run d16 dev dora1 invites:90 encrypted:room:60 roominfo:room "state:room" "members:room"
     # a version 12 room id is the create event's hash, no server in it
     ck 16 "the room is of version 12 (its id names no server)" sh -c "case '$room16' in '!'*:*|'') exit 1;; esac"
     ck 16 "dora's device joins nina's encrypted room of 11 events before her" has "$tmp/d16" '^invited '
@@ -386,7 +386,7 @@ if want device; then
         sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1' '$tmp/x17b' && ! grep -q '$quin2' '$tmp/x17b'"
     run q17c mxd quin room:dcroom "invite:dcroom:$ANNM"
     room17=$(val "$tmp/q17c" 's/^room //p')
-    run d17 dev dora1 invites:90 roominfo:room "state:room"
+    run d17 dev dora1 invites:90 encrypted:room:60 roominfo:room "state:room"
     ck 17 "dora's device joins quin's encrypted room" and '^invited ' '^state encrypted=1 ' "$tmp/d17"
     run x17c xk17 "query:$QUINM"
     ck 17 "the room shared, the gateway asks synapse.test again: both his devices" \

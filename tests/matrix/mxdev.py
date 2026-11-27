@@ -542,6 +542,10 @@ async def step(s, line):
             s.failed = True
             return
         s.st["rooms"].setdefault(rest, r.room_id)
+        # an invite to the room joined here (by its alias) is no longer
+        # pending: a later accept takes the next one, not this one
+        if r.room_id in s.st.get("invites", []):
+            s.st["invites"].remove(r.room_id)
         print("joined %s" % r.room_id)
     elif cmd == "leave":
         r = await c.room_leave(s.room(rest))
