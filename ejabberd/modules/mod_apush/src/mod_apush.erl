@@ -1940,7 +1940,7 @@ mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} =
 		  To <- [fxml:get_tag_attr_s(<<"to">>, El)], To /= <<>>],
     Marked = marks_mentions(Els),
     not lists:member(Sender, Nicks) andalso
-	((not Marked andalso lists:any(fun(Nick) -> text_mentions(Text, Nick) end, Nicks))
+	((not Marked andalso lists:any(fun(Nick) -> text_mentions(Text, Nick, fun() -> present_nicks(Room) end) end, Nicks))
 	 orelse lists:any(fun(Uri) -> names_us(Uri, Room, Nicks, Account) end, Uris)
 	 orelse lists:any(fun(El) -> explicit_mention(El, Msg, Room, Account) end, Els)
 	 orelse lists:any(fun(El) -> marked_mention(El, Msg, Room, Account) end, markup_mentions(Els)))
@@ -2001,16 +2001,53 @@ is_unreadable(#message{sub_els = Els}) ->
 %% Our nick in a text that marks no mentions, as libtacky reads it
 %% (message.tcl nick_addressed_in, libtacky#55): "@nick" as a whole word,
 %% or the nick opening the text before a colon or comma; never inside a
-%% link.
-text_mentions(<<>>, _Nick) ->
+%% link. An "@nick" where a longer nick of the room's present occupants is
+%% written whole ("@ann.bee", "@Ann-Marie", "@Ann Bee" for "ann") names
+%% that one. Occupants is asked for them only then, and gives `error` for
+%% a room whose occupants are not known here; there "@nick" ends at no
+%% "." or "-" that a letter or digit follows ("@ann.bee", "@Ann-Marie"
+%% are not ann, "@Ann Bee" still is).
+text_mentions(<<>>, _Nick, _Occupants) ->
     false;
-text_mentions(Text0, Nick) ->
+text_mentions(Text0, Nick, Occupants) ->
     Text = re:replace(Text0, <<"(?:[a-z][a-z0-9+.-]*://|www\\.|xmpp:|mailto:)\\S+">>, <<" ">>,
 		      [global, unicode, ucp, caseless, {return, binary}]),
-    At = <<"(?<![\\p{L}\\p{N}_])@\\Q", Nick/binary, "\\E(?![\\p{L}\\p{N}_])">>,
-    Lead = <<"^\\s*\\Q", Nick/binary, "\\E\\s*[:,]">>,
-    lists:any(fun(P) -> re:run(Text, P, [unicode, ucp, caseless, {capture, none}]) == match end,
-	      [At, Lead]).
+    Opts = [unicode, ucp, caseless],
+    At = <<"(?<![\\p{L}\\p{N}_])@", (quote(Nick))/binary, "(?![\\p{L}\\p{N}_])">>,
+    Lead = <<"^\\s*", (quote(Nick))/binary, "\\s*[:,]">>,
+    case re:run(Text, At, [global, {capture, first, index} | Opts]) of
+	{match, Found} ->
+	    Ats = [Pos || [{Pos, _}] <- Found],
+	    case Occupants() of
+		{ok, Present} ->
+		    Longer = [<<"@", (quote(O))/binary, "(?![\\p{L}\\p{N}_])">>
+			      || O <- Present, string:length(O) > string:length(Nick),
+				 string:equal(string:slice(O, 0, string:length(Nick)), Nick, true)],
+		    lists:any(fun(Pos) ->
+				      not lists:any(fun(L) -> re:run(Text, L, [anchored, {offset, Pos}, {capture, none} | Opts]) == match end,
+						    Longer)
+			      end, Ats);
+		error ->
+		    Near = <<"@", (quote(Nick))/binary, "[.-][\\p{L}\\p{N}]">>,
+		    lists:any(fun(Pos) -> re:run(Text, Near, [anchored, {offset, Pos}, {capture, none} | Opts]) /= match end,
+			      Ats)
+	    end;
+	nomatch ->
+	    false
+    end orelse re:run(Text, Lead, [{capture, none} | Opts]) == match.
+
+%% A nick as a regular expression that matches it literally.
+quote(Nick) ->
+    re:replace(Nick, <<"[\\\\^$.|?*+()\\[\\]{}-]">>, <<"\\\\&">>, [global, unicode, {return, binary}]).
+
+%% The nicks of a room's present occupants, for a room of this server's
+%% mod_muc (mod_apush_muc); `error` for another, or one that cannot answer.
+present_nicks(Room) ->
+    try is_muc_room(Room) andalso mod_apush_muc:present_nicks(Room) of
+	false -> error;
+	Found -> Found
+    catch _:_ -> error
+    end.
 
 %% A reference's uri, or a reply's author: room@service/nick or the
 %% account's bare JID, with or without xmpp:, percent-encoded or not, a
