@@ -470,6 +470,11 @@ proc start {} {
     # Matrix on: off by default since libtacky 1.2.0 (an integ/1.3 tree's
     # device never registers otherwise); a 1.2 tree of the rig's brief had it on
     catch {tacky setting set -key matrix_e2e_enabled -value 1}
+    # the library's own log in the profile's tacky.log, every block (lane
+    # MG-DV: what the device shared, claimed, dropped); DEVICE_LOG_LEVEL
+    # (info by default) e.g. debug
+    catch {jlog set_level -level [expr {[info exists ::env(DEVICE_LOG_LEVEL)] ? $::env(DEVICE_LOG_LEVEL) : "info"}]}
+    catch {jlog set_file -path [file join $dir tacky.log]}
     if {$::Media eq "webrtc"} {
         # Matrix on (off by default since libtacky 1.2.0; the device block's
         # 1.2 tree defaulted it on), and the rig's focus (lk-jwt-service,
