@@ -133,6 +133,8 @@ ejabberd_test_() ->
                                {"<to-device/>: one EDU per server, our devices' rows", fun to_device_iq/0},
                                {"<to-device/>: too large, malformed, the txn deduplicated", fun to_device_refused/0},
                                {"m.direct_to_device from Matrix, * expanded", fun inbound/0},
+                               {"a room's first key beside its first state: tried again after the PDUs",
+                                fun refused_retry/0},
                                {"S6: inbound rows only for who shares a room, or wrote first", fun s6_share/0},
                                {"S6: inbound rows and bytes within the origin's and the gateway's", fun s6_budget/0},
                                {"queue/4 to all devices", fun queue_all/0},
@@ -524,6 +526,46 @@ inbound() ->
     %% malformed
     ok = ?M:inbound_edu(?HOST, <<"remote.example">>, #{<<"content">> => #{}}),
     mnesia:clear_table(matrix_todevice).
+
+%% A /send whose key comes before the PDUs that make ann share the room
+%% with bob (MG-DV's find): kept while the /send collects, delivered by the
+%% retry once the share is there; a stranger's still go nowhere, and with
+%% no collecting there is nothing to retry.
+refused_retry() ->
+    set_devices(#{?ANN => [{<<"DEV1">>, <<"r1">>}]}),
+    EDU = fun(Sender, ID) ->
+                  #{<<"edu_type">> => <<"m.direct_to_device">>,
+                    <<"content">> => #{<<"sender">> => Sender, <<"type">> => <<"m.room_key">>,
+                                       <<"message_id">> => ID,
+                                       <<"messages">> => #{<<"@ann:example.com">> => #{<<"*">> => #{<<"k">> => 1}}}}}
+          end,
+    persistent_term:put({?MODULE, shares}, #{<<"@bob:remote.example">> => [],
+                                             <<"@eve:remote.example">> => []}),
+    try
+        ok = ?M:collect_refused(),
+        ok = ?M:inbound_edu(?HOST, <<"remote.example">>, EDU(<<"@bob:remote.example">>, <<"r1">>)),
+        ok = ?M:inbound_edu(?HOST, <<"remote.example">>, EDU(<<"@eve:remote.example">>, <<"r2">>)),
+        ?assertEqual([], seqs(<<"DEV1">>)),
+        %% the PDUs: bob's room now shared with ann, eve's not
+        persistent_term:put({?MODULE, shares}, #{<<"@bob:remote.example">> => [<<"ann">>],
+                                                 <<"@eve:remote.example">> => []}),
+        ok = ?M:retry_refused(),
+        ?assertEqual(1, length(seqs(<<"DEV1">>))),
+        ?assertMatch({_, {to_device, <<"m.room_key">>, <<"@bob:remote.example">>, <<"r1">>, _}},
+                     ?M:next_item(?ANN, <<"DEV1">>)),
+        %% retried once: nothing kept after it
+        ok = ?M:retry_refused(),
+        ?assertEqual(1, length(seqs(<<"DEV1">>))),
+        %% no /send collecting (an EDU outside one): dropped, no retry
+        persistent_term:put({?MODULE, shares}, #{<<"@bob:remote.example">> => []}),
+        ok = ?M:inbound_edu(?HOST, <<"remote.example">>, EDU(<<"@bob:remote.example">>, <<"r3">>)),
+        persistent_term:put({?MODULE, shares}, #{<<"@bob:remote.example">> => [<<"ann">>]}),
+        ok = ?M:retry_refused(),
+        ?assertEqual(1, length(seqs(<<"DEV1">>)))
+    after
+        persistent_term:erase({?MODULE, shares}),
+        mnesia:clear_table(matrix_todevice)
+    end.
 
 queue_all() ->
     ?M:queue(?HOST, <<"ann">>, all, {devices_changed, [{<<"@bob:remote.example">>, 4}]}),

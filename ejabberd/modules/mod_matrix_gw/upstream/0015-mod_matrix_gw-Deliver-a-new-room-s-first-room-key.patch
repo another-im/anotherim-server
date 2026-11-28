@@ -1,0 +1,125 @@
+From f9e67b6fb6c369e8487c4784c42e3ab41d6a4e58 Mon Sep 17 00:00:00 2001
+From: "Paavel A." <pd@narayana.im>
+Date: Fri, 27 Nov 2026 23:55:46 +0200
+Subject: [PATCH 15/15] mod_matrix_gw: Deliver a new room's first room key
+
+A /send's to-device EDUs are dispatched before its PDUs (so that an
+event finds its key), and a to-device message reaches only a local user
+who shares a room with the sender. For a new room or direct chat the
+first room key comes in the transaction with the room's first events,
+when nobody here shares the room yet: it was dropped and the first
+message stayed unreadable. A received /invite now makes the invitee and
+the inviter share the room at once, and the rows a /send refused for
+sharing no room are tried once more after its PDUs, under the same rule.
+---
+ src/mod_matrix_gw.erl          | 12 ++++++++++++
+ src/mod_matrix_gw_todevice.erl | 35 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 47 insertions(+)
+
+diff --git a/src/mod_matrix_gw.erl b/src/mod_matrix_gw.erl
+index 2faf7defb..dd5d7102d 100644
+--- a/src/mod_matrix_gw.erl
++++ b/src/mod_matrix_gw.erl
+@@ -229,6 +229,13 @@ process([<<"federation">>, <<"v2">>, <<"invite">>, RoomID, EventID],
+                                     SEvent = sign_pruned_event(Host, PrunedEvent),
+                                     ?DEBUG("sign event ~p~n", [SEvent]),
+                                     ResJSON = #{<<"event">> => SEvent},
++                                    %% the invitee and the inviter
++                                    %% share the room from the invite on (a
++                                    %% room's first room key may come with
++                                    %% its first events, before any PDU of
++                                    %% theirs is processed here)
++                                    catch mod_matrix_gw_e2e:membership(Host, RoomID, UserID, <<"invite">>),
++                                    catch mod_matrix_gw_e2e:membership(Host, RoomID, Sender, <<"join">>),
+                                     case Content of
+                                         #{<<"is_direct">> := true} ->
+                                             mod_matrix_gw_room:join_direct(Host, Origin, RoomID, Sender, UserID);
+@@ -265,6 +272,10 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
+             %% the PDUs, so that a Megolm event finds its key; the rest
+             %% (typing, receipts of these events) after them
+             {KeyEDUs, LaterEDUs} = mod_matrix_gw_xmpp:edu_order(maps:get(<<"edus">>, JSON, [])),
++            %% (a room's first key beside its first state: the rows for a
++            %% user who shares no room with the sender yet are tried again
++            %% after the PDUs, mod_matrix_gw_todevice:retry_refused/0)
++            mod_matrix_gw_todevice:collect_refused(),
+             catch dispatch_edus(Host, Origin, KeyEDUs),
+             %% a PDU that cannot be processed is an error of its
+             %% own, never the whole transaction's (nor a crash)
+@@ -288,6 +299,7 @@ process([<<"federation">>, <<"v1">>, <<"send">>, _TxnID],
+                             end
+                     end, PDUs),
+             %% EDUs (26.09 read none), by type (dispatch_edus/3)
++            catch mod_matrix_gw_todevice:retry_refused(),
+             catch dispatch_edus(Host, Origin, LaterEDUs),
+             ?DEBUG("send res ~p~n", [Res]),
+             %% the spec's answer is {"pdus": {EventID: Result}}
+diff --git a/src/mod_matrix_gw_todevice.erl b/src/mod_matrix_gw_todevice.erl
+index 3962cb0a0..e2d0f007e 100644
+--- a/src/mod_matrix_gw_todevice.erl
++++ b/src/mod_matrix_gw_todevice.erl
+@@ -54,6 +54,9 @@
+ 
+ -behaviour(gen_server).
+ 
++%% a /send's rows for a user who shares no room with the sender
++%% yet, tried again after the transaction's PDUs
++-export([collect_refused/0, retry_refused/0]).
+ -export([create_db/0, start_link/1, procname/1, queue/4, drop/3, route_iq/1,
+          inbound_edu/2, inbound_edu/3, set_presence_hook/4,
+          unset_presence_hook/4, item_el/3]).
+@@ -83,6 +86,8 @@
+ -define(ALL_ROWS, 20000).
+ -define(ALL_BYTES, 16777216).
+ -define(PEER_TTL, 86400000).
++%% the process dictionary key of a /send's refused rows
++-define(REFUSED, matrix_todevice_refused).
+ 
+ -type us() :: {binary(), binary()}.
+ -type item() :: {to_device, binary(), binary(), binary(), binary() | map()} |
+@@ -528,6 +533,7 @@ deliver_inbound(Host, Origin, Sender, Type, MsgID, Msgs) ->
+                                       false ->
+                                           ?DEBUG("Matrix to-device from ~ts for ~ts, who shares no room with it",
+                                                  [Sender, MXID]),
++                                          refused({Host, Origin, Sender, Type, MsgID, MXID, Devs}),
+                                           []
+                                   end;
+                               _ ->
+@@ -556,6 +562,35 @@ deliver_inbound(Host, Origin, Sender, Type, MsgID, Msgs) ->
+             end
+     end.
+ 
++%% a /send's to-device EDUs go before its PDUs (the keys before
++%% the events they open, AUDIT2-L L16), so a key of a room whose first
++%% state comes in the same transaction finds its recipient sharing no room
++%% with the sender yet. While collect_refused/0 is on (the /send's
++%% process), such rows are kept and retry_refused/0, after the PDUs, tries
++%% them once again, under the same rule: a stranger's still go nowhere.
++-spec collect_refused() -> ok.
++collect_refused() ->
++    put(?REFUSED, []),
++    ok.
++
++-spec retry_refused() -> ok.
++retry_refused() ->
++    case erase(?REFUSED) of
++        L when is_list(L) ->
++            lists:foreach(
++              fun({Host, Origin, Sender, Type, MsgID, MXID, Devs}) ->
++                      deliver_inbound(Host, Origin, Sender, Type, MsgID, #{MXID => Devs})
++              end, lists:reverse(L));
++        _ ->
++            ok
++    end.
++
++refused(Row) ->
++    case get(?REFUSED) of
++        L when is_list(L), length(L) < ?ORIGIN_ROWS -> put(?REFUSED, [Row | L]);
++        _ -> ok
++    end.
++
+ %% User LU's rows of Devs (a device id or `*` to a content), the content
+ %% as JSON, one of over ?MAX_JSON bytes left out.
+ rows(Host, LU, MXID, Devs) ->
+-- 
+2.56.1
+

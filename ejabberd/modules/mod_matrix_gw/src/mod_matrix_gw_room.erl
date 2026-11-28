@@ -39,7 +39,8 @@
          escape/1, unescape/1,
          route/1]).
 -ifdef(TEST).
--export([process_missing_events/6, json_to_event/2, history_sender/2]).
+-export([process_missing_events/6, json_to_event/2, history_sender/2,
+         user_id_to_jid/2, user_id_from_jid/2]).
 %% the fork: the auth rules on their own (room version 12)
 -export([check_event_auth/3]).
 -endif.
@@ -269,10 +270,12 @@ route(#presence{from = From, to = #jid{luser = <<C, _/binary>>} = To,
   when C == $!;
        C == $# ->
     Host = ejabberd_config:get_myname(),
+    %% the fork (service users): a service host's JID is one of ours too
+    Ours = mod_matrix_gw_service:is_ours(Host, From),
     case room_id_from_xmpp(Host, To#jid.luser, From) of
         {ok, RoomID, Via} ->
-            case From#jid.lserver of
-                Host ->
+            case Ours of
+                true ->
                     case Type of
                         available ->
                             case get_room_pid(Host, RoomID) of
@@ -292,15 +295,15 @@ route(#presence{from = From, to = #jid{luser = <<C, _/binary>>} = To,
                         _ ->
                             ok
                     end;
-                _ ->
+                false ->
                     ok
             end;
         error ->
             %% the fork (rooms): a local user joining #name%<our domain>
             %% that does not exist creates it
             MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
-            case {Type, From#jid.lserver, mod_matrix_gw_muc:local_alias(To#jid.luser, MatrixServer)} of
-                {available, Host, {ok, Alias}} ->
+            case {Type, Ours, mod_matrix_gw_muc:local_alias(To#jid.luser, MatrixServer)} of
+                {available, true, {ok, Alias}} ->
                     create_room(Host, From, Packet, Alias);
                 _ ->
                     Lang = xmpp:get_lang(Packet),
@@ -350,13 +353,17 @@ route(#message{from = From, to = #jid{luser = <<C, _/binary>>} = To,
             ok;
         Actions ->
             case room_id_from_xmpp(Host, To#jid.luser, From) of
-                {ok, RoomID, _Via} when From#jid.lserver == Host ->
+                {ok, RoomID, _Via} ->
+                  case mod_matrix_gw_service:is_ours(Host, From) of
+                   false -> ok;
+                   true ->
                     case get_existing_room_pid(Host, RoomID) of
                         {ok, Pid} ->
                             gen_statem:cast(Pid, {xmpp_actions, From, MsgID, Actions});
                         _ ->
                             ok
-                    end;
+                    end
+                  end;
                 _ ->
                     ok
             end
@@ -481,7 +488,45 @@ route(#iq{to = #jid{luser = <<C, _/binary>>, lresource = <<>>} = To, meta = Meta
         _ ->
             route(IQ#iq{meta = Meta#{matrix_room_iq => pass}})
     end;
+%% the fork (service users): XEP-0410 self-ping of an occupant JID, the
+%% room's answer: result while the sender's resource is joined,
+%% not-acceptable when it is not
+route(#iq{type = get, to = #jid{luser = <<C, _/binary>>, lresource = R} = To,
+          sub_els = [El]} = IQ)
+  when (C == $! orelse C == $#), R /= <<>>,
+       (is_record(El, ping) orelse (is_record(El, xmlel) andalso
+                                    element(#xmlel.name, El) == <<"ping">>)) ->
+    case xmpp:get_ns(El) of
+        ?NS_PING ->
+            Host = ejabberd_config:get_myname(),
+            NotJoined = fun() ->
+                                ejabberd_router:route_error(
+                                  IQ, xmpp:err_not_acceptable(<<"You are not joined">>,
+                                                              xmpp:get_lang(IQ)))
+                        end,
+            case catch room_id_from_xmpp(Host, To#jid.luser, IQ#iq.from) of
+                {ok, RoomID, _} ->
+                    case get_existing_room_pid(Host, RoomID) of
+                        {ok, Pid} -> gen_statem:cast(Pid, {self_ping, IQ});
+                        _ -> NotJoined()
+                    end;
+                _ ->
+                    NotJoined()
+            end;
+        _ ->
+            route_iq(IQ, IQ#iq.type, IQ#iq.lang)
+    end;
 route(#iq{type = Type, lang = Lang, sub_els = [_]} = IQ0) ->
+    route_iq(IQ0, Type, Lang);
+%% the fork (AUDIT2-L L14): an iq with no child or several (RFC 6120
+%% §8.2.3) is a bad request
+route(#iq{type = Type, lang = Lang} = IQ) when Type == get; Type == set ->
+    ejabberd_router:route_error(IQ, xmpp:err_bad_request(<<"One child element expected">>, Lang)),
+    ok;
+route(_) ->
+    ok.
+
+route_iq(IQ0, Type, Lang) ->
     try xmpp:decode_els(IQ0) of
         #iq{sub_els = [SubEl]} = IQ ->
             Result =
@@ -526,14 +571,7 @@ route(#iq{type = Type, lang = Lang, sub_els = [_]} = IQ0) ->
 	    Err = xmpp:err_bad_request(ErrTxt, Lang),
 	    ejabberd_router:route_error(IQ0, Err),
 	    ok
-    end;
-%% the fork (AUDIT2-L L14): an iq with no child or several (RFC 6120
-%% §8.2.3) is a bad request
-route(#iq{type = Type, lang = Lang} = IQ) when Type == get; Type == set ->
-    ejabberd_router:route_error(IQ, xmpp:err_bad_request(<<"One child element expected">>, Lang)),
-    ok;
-route(_) ->
-    ok.
+    end.
 
 %% the fork: upstream's room creation for a first message, lifted out of
 %% route/1; Events follow the creation events; the
@@ -1121,7 +1159,10 @@ handle_event(cast, {join, UserJID, Packet, Via}, _State, Data) ->
                              <<"state_key">> => UserID,
                              <<"type">> => ?ROOM_MEMBER},
                     {History, Since} = requested_history(Packet),
-                    Users = Kind#multi.users,
+                    %% the fork (service users): a service user joining
+                    %% from its JID is no longer the placeholder a restart
+                    %% left (restore_kind/2)
+                    Users = maps:remove({<<>>, LServer}, Kind#multi.users),
                     Resources =
                         case Users of
                             #{{LUser, LServer} := {online, Rs}} -> Rs;
@@ -1292,7 +1333,17 @@ handle_event(cast, {leave, UserJID}, _State, Data) ->
             %% (XEP-0045 §7.14), which upstream never sent
             send_self_unavailable(UserJID, LeftRoomJID, Data),
             Resources2 = maps:remove(LResource, Resources),
+            %% the fork (service users, N2): a service user's unavailable
+            %% presence is its leave, at once; in a service room a local
+            %% member's sessions coming and going are no leave: she is
+            %% out of the occupants and stays a member, offline with no
+            %% timer (a reference no timer has), which keeps the room
+            IsService = mod_matrix_gw_service:user_of(Host, UserJID) /= false,
+            ServiceRoom = (not IsService) andalso is_service_room(Data),
             if
+                Resources2 == #{}, ServiceRoom ->
+                    Kind = (Data#data.kind)#multi{users = Users#{{LUser, LServer} => {offline, make_ref()}}},
+                    {keep_state, Data#data{kind = Kind}, []};
                 Resources2 == #{} ->
                     %% the fork (AUDIT2-L L6): a resource whose session is
                     %% gone (c2s closes it before it sends the unavailable
@@ -1302,6 +1353,7 @@ handle_event(cast, {leave, UserJID}, _State, Data) ->
                     %% session is still there left the room: at once
                     LeaveTimeout =
                         case ejabberd_sm:get_session_pid(LUser, LServer, LResource) of
+                            _ when IsService -> 0;
                             none -> mod_matrix_gw_opt:leave_timeout(Host) * 1000;
                             _ -> 0
                         end,
@@ -1487,6 +1539,18 @@ handle_event(cast, {edu, Item}, _State, Data) ->
     catch Class:Reason:ST ->
             ?INFO_MSG("failed EDU ~p: ~p", [Item, failure(Class, Reason, ST)])
     end,
+    keep_state_and_data;
+%% the fork (service users): XEP-0410 self-ping of an occupant JID
+handle_event(cast, {self_ping, #iq{from = From} = IQ}, _State, Data) ->
+    {LUser, LServer, LResource} = jid:tolower(From),
+    Reply = case Data#data.kind of
+                #multi{users = #{{LUser, LServer} := {online, #{LResource := _}}}} ->
+                    xmpp:make_iq_result(IQ);
+                _ ->
+                    xmpp:make_error(IQ, xmpp:err_not_acceptable(<<"You are not joined">>,
+                                                                xmpp:get_lang(IQ)))
+            end,
+    ejabberd_router:route(Reply),
     keep_state_and_data;
 %% the fork (rooms): an iq to the room (room_iq/2)
 handle_event(cast, {room_iq, IQ}, _State, Data) ->
@@ -3964,8 +4028,10 @@ notify_event_matrix(#event{sender = Sender} = Event,
                               %end,
                               DataAcc;
                           _ ->
-                              case SenderJID#jid.lserver of
-                                  Host ->
+                              %% the fork (service users): a service
+                              %% user's events are ours to send too
+                              case is_ours_jid(SenderJID, Host) of
+                                  true ->
                                       case DataAcc#data.outgoing_txns of
                                           #{Server := {T, Queue}} ->
                                               Queue2 = [Event | Queue],
@@ -4383,6 +4449,13 @@ user_id_to_jid(Str, #data{} = Data) ->
     user_id_to_jid(Str, Data#data.host);
 user_id_to_jid(Str, Host) when is_binary(Host) ->
     ServerName = mod_matrix_gw_opt:matrix_domain(Host),
+    %% the fork (service users): a service user is its host's bare JID
+    case mod_matrix_gw_service:host_of(Host, Str) of
+        {ok, ServiceHost} -> jid:make(ServiceHost);
+        false -> user_id_to_jid(Str, Host, ServerName)
+    end.
+
+user_id_to_jid(Str, Host, ServerName) ->
     case parse_user_id(Str) of
         {ok, U, ServerName} ->
             jid:make(U, Host);
@@ -4398,7 +4471,14 @@ user_id_to_jid(Str, Host) when is_binary(Host) ->
 user_id_from_jid(#jid{luser = U, lserver = Host}, Host) ->
     ServerName = mod_matrix_gw_opt:matrix_domain(Host),
     {ok, <<$@, U/binary, $:, ServerName/binary>>};
-user_id_from_jid(JID, _Host) ->
+user_id_from_jid(JID, Host) ->
+    %% the fork (service users): any JID of a service host
+    case mod_matrix_gw_service:user_of(Host, JID) of
+        {ok, MXID} -> {ok, MXID};
+        false -> remote_user_id_from_jid(JID)
+    end.
+
+remote_user_id_from_jid(JID) ->
     case binary:split(JID#jid.luser, <<"%">>) of
         [EscU, EscS] ->
             U = unescape(EscU),
@@ -4869,6 +4949,23 @@ restore_kind({direct, {LUser, LServer}, RemoteUserID, ClientState}, Data) ->
             remote_user = RemoteUserID,
             client_state = ClientState};
 restore_kind(multi, Data) ->
+    case is_service_room(Data) of
+        %% the fork (service users, N2): nobody of a service room leaves
+        %% for not coming back after the restart: each local member and
+        %% service user offline with no timer ({<<>>, ServiceHost} for a
+        %% service user until it joins from its JID again)
+        true ->
+            Host = Data#data.host,
+            #multi{users = maps:from_list(
+                             [{{U, S}, {offline, make_ref()}}
+                              || UserID <- get_joined_users(Data),
+                                 #jid{luser = U, lserver = S} = J <- [user_id_to_jid(UserID, Data)],
+                                 is_ours_jid(J, Host)])};
+        false ->
+            restore_multi(Data)
+    end.
+
+restore_multi(Data) ->
     Host = Data#data.host,
     Grace = max(mod_matrix_gw_opt:leave_timeout(Host), ?RESTORE_GRACE) * 1000,
     Users =
@@ -4985,6 +5082,9 @@ track_event(#event{id = EventID, type = Type, sender = Sender, json = JSON} = Ev
     case Type of
         ?ROOM_MESSAGE ->
             add_backlog(Event, Data2);
+        %% the fork (N4): the room's encrypted events are MUC history too
+        <<"m.room.encrypted">> ->
+            add_backlog(Event, Data2);
         ?REACTION ->
             case mod_matrix_gw_xmpp:inbound_message(JSON) of
                 {reaction, Target, Key} ->
@@ -5060,8 +5160,23 @@ add_backlog(#event{type = ?ROOM_MESSAGE, id = EventID, sender = Sender,
         _ ->
             Data
     end;
+%% the fork (N4): an m.room.encrypted event as its content, sent again as
+%% the same <event/> stanza the live path sends (send_history/5)
+add_backlog(#event{type = <<"m.room.encrypted">> = Type, id = EventID, sender = Sender,
+                   origin_server_ts = TS, json = #{<<"content">> := Content}}, Data)
+  when is_map(Content) ->
+    put_backlog({TS, EventID, Sender, {event, Type, Content}}, Data);
 add_backlog(_, Data) ->
     Data.
+
+put_backlog({_, EventID, _, _} = Entry, Data) ->
+    case lists:keymember(EventID, 2, Data#data.backlog) of
+        true ->
+            Data;
+        false ->
+            Backlog = lists:reverse(lists:keysort(1, [Entry | Data#data.backlog])),
+            Data#data{backlog = lists:sublist(Backlog, ?MAX_BACKLOG)}
+    end.
 
 %% The room's last messages before the join, from the server we join
 %% through (/backfill), for the history of a room just joined: shown, not
@@ -5211,7 +5326,21 @@ send_history(UserJID, RoomJID, MU, JoinTS, Data) ->
                  end,
     Entries = lists:sublist([E || {TS, _, _, _} = E <- Data#data.backlog, TS < JoinTS, TS >= Since], N),
     lists:foreach(
-      fun({TS, EventID, <<$@, Nick/binary>> = Sender, Body}) ->
+      fun({TS, EventID, <<$@, Nick/binary>> = Sender, {event, Type, Content}}) ->
+              %% the fork (N4): as e2e_forward/4 sends it live
+              RoomID = Data#data.room_id,
+              Fields = #{type => Type, id => EventID, room => RoomID, sender => Sender,
+                         ts => TS, content => Content},
+              Msg = mod_matrix_gw_event:forward_message(
+                      #message{id = xmpp_id_of(EventID, Data),
+                               from = jid:replace_resource(RoomJID, Nick),
+                               to = UserJID, type = groupchat,
+                               sub_els = [#stanza_id{by = RoomJID, id = EventID},
+                                          mod_matrix_gw_muc:occupant_id_el(RoomID, Sender)]},
+                      Fields, #{}, undefined),
+              ejabberd_router:route(
+                misc:add_delay_info(Msg, RoomJID, misc:usec_to_now(TS * 1000)));
+         ({TS, EventID, <<$@, Nick/binary>> = Sender, Body}) ->
               Msg = #message{id = xmpp_id_of(EventID, Data),
                              from = jid:replace_resource(RoomJID, Nick),
                              to = UserJID,
@@ -5923,7 +6052,14 @@ route_e2e_iq(#iq{from = From, to = To, lang = Lang} = IQ, Req) ->
     Host = ejabberd_config:get_myname(),
     Reply = fun(Err) -> ejabberd_router:route(xmpp:make_error(IQ, Err)) end,
     NotFound = fun() -> Reply(xmpp:err_item_not_found(<<"no such room">>, Lang)) end,
-    case From#jid.lserver of
+    %% the fork (service users): a service user's room iqs too
+    IsRoom = case To#jid.luser of <<C0, _/binary>> -> C0 == $! orelse C0 == $#; _ -> false end,
+    Sender = case From#jid.lserver of
+                 Host -> Host;
+                 _ when IsRoom -> case is_ours_jid(From, Host) of true -> Host; false -> other end;
+                 _ -> other
+             end,
+    case Sender of
         Host ->
             case To#jid.luser of
                 <<C, _/binary>> when C == $!; C == $# ->
@@ -6653,11 +6789,45 @@ for_occupants(_, _, _) ->
     ok.
 
 %% The bare JID of a local user id, {LUser, LServer}; none for another's.
+%% The fork (service users): a service user's, the JID it joined from
+%% (the room's key of its resources), {<<>>, ServiceHost} before it joined.
 local_us(UserID, Data) ->
     Host = Data#data.host,
     case user_id_to_jid(UserID, Data) of
         #jid{lserver = Host, luser = U} -> {U, Host};
+        #jid{luser = <<>>, lserver = S} = J ->
+            case mod_matrix_gw_service:user_of(Host, J) of
+                {ok, _} ->
+                    Joined = case Data#data.kind of
+                                 #multi{users = Users} ->
+                                     [US || {{_, S2} = US, {online, _}} <- maps:to_list(Users), S2 == S];
+                                 _ -> []
+                             end,
+                    case Joined of
+                        [US | _] -> US;
+                        [] -> {<<>>, S}
+                    end;
+                false ->
+                    none
+            end;
         _ -> none
+    end.
+
+%% The fork (service users): whether a JID of the event's sender is one the
+%% gateway signs for (a local user's or a service user's).
+is_ours_jid(#jid{} = JID, Host) ->
+    mod_matrix_gw_service:is_ours(Host, JID).
+
+%% The fork (service users): a room a service user created (N2): its local
+%% members' Matrix membership does not follow their XMPP sessions.
+is_service_room(Data) ->
+    try statemap_find({?ROOM_CREATE, <<"">>}, current_state_map(Data), Data) of
+        {ok, #event{sender = Sender}} ->
+            mod_matrix_gw_service:is_service_user(Data#data.host, Sender);
+        _ ->
+            false
+    catch _:_ ->
+            false
     end.
 
 %% An occupant's available presence: her item (with her JID: the room is
@@ -6924,11 +7094,15 @@ xmpp_error(_) -> xmpp:err_internal_server_error().
 %% The user id of a local member of the room From is a resource of.
 room_user(#jid{} = From, Data) ->
     case user_id_from_jid(From, Data#data.host) of
-        {ok, UserID} when From#jid.lserver == Data#data.host ->
+        {ok, UserID} ->
+          case is_ours_jid(From, Data#data.host) of
+            false -> {error, forbidden};
+            true ->
             case is_joined_member(UserID, Data) of
                 true -> {ok, UserID};
                 false -> {error, forbidden}
-            end;
+            end
+          end;
         _ ->
             {error, forbidden}
     end.
@@ -7009,7 +7183,8 @@ room_iq(#iq{type = Type, from = From, sub_els = [_]} = IQ0, Data) ->
                                       {xmpp:make_iq_result(
                                          IQ, #muc_owner{config = mod_matrix_gw_muc:config_form(
                                                                    room_name(StateMap, Data),
-                                                                   room_topic(StateMap, Data))}),
+                                                                   room_topic(StateMap, Data),
+                                                                   room_history_visibility(StateMap, Data))}),
                                        Data}
                               end);
                 {set, #muc_owner{config = #xdata{} = X, destroy = undefined}} ->
@@ -7145,7 +7320,24 @@ admin_set(IQ, Items, UserID, Data) ->
     end.
 
 %% The configuration form submitted: the room's name and topic.
+%% the fork (N3): the room's m.room.history_visibility, undefined with none
+room_history_visibility(StateMap, Data) ->
+    case state_content(?ROOM_HISTORY_VISIBILITY, <<"">>, StateMap, Data) of
+        #{<<"history_visibility">> := V} when is_binary(V) -> V;
+        _ -> undefined
+    end.
+
 config_set(IQ, X, UserID, Data) ->
+    case lists:member({history_visibility, invalid}, mod_matrix_gw_muc:config_changes(X)) of
+        true ->
+            {xmpp:make_error(IQ, xmpp:err_not_acceptable(
+                                   <<"history_visibility: joined, invited or shared">>,
+                                   IQ#iq.lang)), Data};
+        false ->
+            config_set_(IQ, X, UserID, Data)
+    end.
+
+config_set_(IQ, X, UserID, Data) ->
     StateMap = current_state_map(Data),
     JSONs = lists:flatmap(
               fun({name, Name}) ->
@@ -7157,6 +7349,12 @@ config_set(IQ, X, UserID, Data) ->
                       case room_topic(StateMap, Data) of
                           Topic -> [];
                           _ -> [state_json(?ROOM_TOPIC, UserID, #{<<"topic">> => Topic})]
+                      end;
+                 ({history_visibility, HV}) ->
+                      case room_history_visibility(StateMap, Data) of
+                          HV -> [];
+                          _ -> [state_json(?ROOM_HISTORY_VISIBILITY, UserID,
+                                           #{<<"history_visibility">> => HV})]
                       end
               end, mod_matrix_gw_muc:config_changes(X)),
     case X of

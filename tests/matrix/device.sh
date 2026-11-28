@@ -7,7 +7,8 @@
 # encryption (tests/matrix/mxdev.py) is nina (two, then three devices),
 # otto and paul on synapse.test. The scenarios are matrix-e2ee-design.md
 # §7.3's (1-10), the rig brief's 12-14 (files, a call, a room), 16 (a room
-# of version 12) and 17 (a device made before a room was shared); 11/15
+# of version 12) and 17 (a device made before a room was shared), 18 (a Megolm room we
+# host, a late joiner) and 19 (five fresh users' first DM messages); 11/15
 # (the deb) is tests/matrix-deb.sh's, which runs scenario 1 of this block
 # on the deb (DEVICE_ONLY=1). DEVICE_ONLY="1 2" runs only those scenarios' checks
 # (each scenario sets up what the later ones need, so the steps of the
@@ -44,7 +45,8 @@ if want device; then
     # driver that died) is a failure, not a pass
     lacks() { has "$1" "$3" && ! grep -Ev '^(timeout |  seen: )' "$1" | grep -Eq -- "$2"; }
     last_e2e=${DEVICE_ONLY:+$(printf '%s\n' $DEVICE_ONLY | sort -n | tail -1)}
-    upto() { [ -z "$last_e2e" ] || [ "$1" -le "$last_e2e" ]; }
+    # DEVICE_SKIP="2 3": those scenarios' steps are not run at all (lane ME)
+    upto() { [[ " ${DEVICE_SKIP:-} " == *" $1 "* ]] && return 1; [ -z "$last_e2e" ] || [ "$1" -le "$last_e2e" ]; }
     # dora, the device's account: an XMPP user of her own, whom the blocks
     # before (ann's) never touched -- e2e-keys leaves ann a master key
     # no device of hers holds the seeds of
@@ -345,10 +347,10 @@ if want device; then
     run o16 mxd otto "join:#v12room:synapse.test"
     run n16b mxd nina "invite:v12room:$ANNM"
     # the device asks <room-info/> itself: the gateway's answer is what
-    # this scenario checks (a device of libtacky integ/1.3 asks nothing on
-    # joining, fix/matrix-interop-12's 7954ac56 not in it; scenario 14's
-    # passive wait shows that)
-    run d16 dev dora1 invites:90 roominfo:room "state:room" "members:room"
+    # this scenario checks, asked once the join is through (encrypted:
+    # waits for it; asked right after the accept, the gateway had no room
+    # process yet and answered item-not-found)
+    run d16 dev dora1 invites:90 encrypted:room:60 roominfo:room "state:room" "members:room"
     # a version 12 room id is the create event's hash, no server in it
     ck 16 "the room is of version 12 (its id names no server)" sh -c "case '$room16' in '!'*:*|'') exit 1;; esac"
     ck 16 "dora's device joins nina's encrypted room of 11 events before her" has "$tmp/d16" '^invited '
@@ -384,7 +386,7 @@ if want device; then
         sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1' '$tmp/x17b' && ! grep -q '$quin2' '$tmp/x17b'"
     run q17c mxd quin room:dcroom "invite:dcroom:$ANNM"
     room17=$(val "$tmp/q17c" 's/^room //p')
-    run d17 dev dora1 invites:90 roominfo:room "state:room"
+    run d17 dev dora1 invites:90 encrypted:room:60 roominfo:room "state:room"
     ck 17 "dora's device joins quin's encrypted room" and '^invited ' '^state encrypted=1 ' "$tmp/d17"
     run x17c xk17 "query:$QUINM"
     ck 17 "the room shared, the gateway asks synapse.test again: both his devices" \
@@ -395,6 +397,78 @@ if want device; then
     ck 17 "dora's message: quin's device made before the room was shared decrypts it" \
         has "$tmp/q17d" 'body=hello-quin-both .*enc=megolm'
     ck 17 "and his first" has "$tmp/q17e" 'body=hello-quin-both .*enc=megolm'
+    fi
+
+    if upto 18; then
+    # ---- 18. a Megolm room HOSTED BY US, made from the app and joined by
+    # Matrix users (lane ME, round nb, 2026-11-27): dora's device joins
+    # #dsafe%another.test@$GW, which makes the room on the gateway (its id
+    # !..:another.test, dora its owner at 100), turns m.room.encryption on
+    # with <encryption/> (set_encrypted), invites nina and otto (XEP-0045
+    # mediated invites, the gateway's m.room.member invites over federation);
+    # they join over federation from synapse.test, and every message both
+    # ways is Megolm; otto's leave rotates dora's session; paul, invited
+    # after, joins and reads what is said after his join (shared history
+    # carries no keys: what was said before stays unreadable, as in Element)
+    DS="#dsafe%another.test@$GW"
+    run d18 dev dora1 "join:$DS:dora" "setenc:room" "encrypted:room:30" "state:room" \
+        "invite:room:$NINA" "invite:room:$OTTO"
+    ck 18 "dora's device makes #dsafe on the gateway (another.test hosts it)" has "$tmp/d18" '^join ok'
+    ck 18 "set_encrypted turns Megolm on in the room she made (<encryption/>)" has "$tmp/d18" '^encrypted 1'
+    ck 18 "the device sees its room encrypted, room id of another.test" has "$tmp/d18" '^state encrypted=1 room=![^ ]*:another.test .*direct=0'
+    run n18 mxd nina accept:90 history:invited
+    run o18 mxd otto accept:90 history:invited
+    ck 18 "nina, invited from the app, joins the room over federation" has "$tmp/n18" '^joined !.*:another.test'
+    ck 18 "otto too" has "$tmp/o18" '^joined !.*:another.test'
+    run d18b dev dora1 sleep:8 "members:room" "send:room:hello-our-room"
+    ck 18 "the device sees nina and otto as members" sh -c "grep -q '^member @nina:synapse.test' '$tmp/d18b' && grep -q '^member @otto:synapse.test' '$tmp/d18b'"
+    run n18b mxd nina "expect:invited:body=hello-our-room .*enc=megolm:90"
+    run o18b mxd otto "expect:invited:body=hello-our-room .*enc=megolm:90"
+    ck 18 "dora's message in the room we host: nina decrypts it (Megolm)" has "$tmp/n18b" 'body=hello-our-room .*enc=megolm'
+    ck 18 "and otto" has "$tmp/o18b" 'body=hello-our-room .*enc=megolm'
+    run n18c mxd nina "send:invited:nina-in-our-room"
+    run d18c dev dora1 "expect:room:body=nina-in-our-room .*enc=matrix:90"
+    ck 18 "nina's message reads on dora's device" has "$tmp/d18c" 'body=nina-in-our-room .*enc=matrix'
+    run o18c mxd otto "send:invited:otto-in-our-room"
+    run n18d mxd nina "expect:invited:body=otto-in-our-room .*enc=megolm:90"
+    ck 18 "otto's message reaches nina between two Synapse users in our room (Megolm)" has "$tmp/n18d" 'body=otto-in-our-room .*enc=megolm'
+    run d18d dev dora1 "expect:room:body=otto-in-our-room .*enc=matrix:90"
+    ck 18 "and dora's device" has "$tmp/d18d" 'body=otto-in-our-room .*enc=matrix'
+    # otto leaves: the next message is under a new session he cannot read
+    run o18d mxd otto "leave:invited"
+    run d18e dev dora1 sleep:8 "send:room:after-otto-left-ours"
+    run n18e mxd nina "expect:invited:body=after-otto-left-ours .*enc=megolm:90" "sessions:invited:$ANNM"
+    ck 18 "after otto's leave dora's next message is under a new Megolm session" \
+        sh -c "s1=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*hello-our-room$/\1/p' '$tmp/n18e'); s2=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*after-otto-left-ours$/\1/p' '$tmp/n18e'); [ -n \"\$s1\" ] && [ -n \"\$s2\" ] && [ \"\$s1\" != \"\$s2\" ]"
+    run o18e mxd otto "expect:invited:body=after-otto-left-ours .*enc=megolm:20"
+    ck 18 "and otto, gone, does not read it" \
+        sh -c "grep -q '^timeout body=after-otto-left-ours' '$tmp/o18e' && ! grep -Ev '^(timeout |  seen: )' '$tmp/o18e' | grep -q 'body=after-otto-left-ours'"
+    # paul joins late: what is said after his join reads, what was before does not
+    run d18f dev dora1 "invite:room:$PAUL"
+    run p18 mxd paul accept:90 history:invited
+    ck 18 "paul, invited late, joins" has "$tmp/p18" '^joined !.*:another.test'
+    run d18g dev dora1 sleep:8 "send:room:for-paul-after-join"
+    run p18b mxd paul "expect:invited:body=for-paul-after-join .*enc=megolm:90" "expect:invited:body=hello-our-room .*enc=megolm:10"
+    ck 18 "paul reads what dora says after his join" has "$tmp/p18b" 'body=for-paul-after-join .*enc=megolm'
+    # (`has` skips the timeout lines: grep for it)
+    ck 18 "and not what she said before it (no history keys shared)" \
+        sh -c "grep -q '^timeout body=hello-our-room' '$tmp/p18b' && ! grep -Ev '^(timeout |  seen: )' '$tmp/p18b' | grep -q 'body=hello-our-room'"
+    fi
+
+    if upto 19; then
+    # ---- 19. the first message of a DM the Matrix side opens, five times
+    # (lane MG-DV): five fresh Synapse users each make an encrypted DM with
+    # dora and write first; her device must read every first message. The
+    # room key comes in the same /send as the new room's state, and the
+    # gateway dropped it ("shares no room with it") when it took the key
+    # before the PDUs that make the room shared
+    for i in 1 2 3 4 5; do
+        u=fresh$i
+        run r19$i mxd $u sleep:0
+        run m19$i mxd $u "dm:$ANNM" "expect:dm:membership=join state_key=$ANNM:60" "send:dm:first-from-$u"
+        run d19$i dev dora1 "expect:$u%synapse.test@$GW:body=first-from-$u .*enc=matrix:45"
+        ck 19 "fresh user $i's DM: dora's device reads the first message" has "$tmp/d19$i" "body=first-from-$u .*enc=matrix"
+    done
     fi
 
     if [ "$fail" != 0 ]; then

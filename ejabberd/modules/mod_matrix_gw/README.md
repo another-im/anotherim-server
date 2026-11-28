@@ -33,8 +33,9 @@ joined and left by presence.
 | `src/mod_matrix_gw_muc.erl` | the fork's: a Matrix room as a complete MUC room (below, "Rooms"), and the aliases of the rooms made here |
 | `src/mod_matrix_gw_content.erl` | the fork's: what a message carries besides its text (replies, mentions, places, polls, stickers, receipts), both ways, as functions of their input |
 | `src/mod_matrix_gw_profile.erl` | the fork's: names and avatars, ours to the federation and Matrix users' to XMPP (vCard, XEP-0153, XEP-0172) |
+| `src/mod_matrix_gw_service.erl` | the fork's: service users, an XMPP service (MUX) as one Matrix user of ours (below, "Service users and service rooms") |
 | `src/mod_matrix_gw_rtc.erl` | the fork's: MatrixRTC calls (`https://ns.another.im/matrix-rtc/0`): membership state both ways, `<room-state/>`, delayed events, OpenID tokens and `/openid/userinfo` (below, "MatrixRTC calls") |
-| `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`, `_rtc`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least; before them xref checks that no call from one of the fork's modules to another names a function exported for the tests alone (`mod_matrix_gw_rtc:caps_features/2` was: every device's to-device courier crashed on it in the image) |
+| `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`, `_rtc`, `_service`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least; before them xref checks that no call from one of the fork's modules to another names a function exported for the tests alone (`mod_matrix_gw_rtc:caps_features/2` was: every device's to-device courier crashed on it in the image) |
 | `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
 The rig that tests federation itself is `tests/matrix.sh` (`make
@@ -77,6 +78,7 @@ modules:
 | `rtc_transports` | `[]` | the fork's: the MatrixRTC foci `<transports/>` names, a list of maps: `{type: livekit, livekit_service_url: "https://…"}` (an lk-jwt-service, generation A) and `{type: m.livekit, url: "wss://…", server_name: …}` (generation B); with none, the users join calls and start none |
 | `rtc_member_format` | `auto` | the fork's: the call membership the devices write, `legacy` (`org.matrix.msc3401.call.member`), `sticky` (`m.rtc.member`) or `auto` (the room's live members', legacy with none) |
 | `rtc_max_delay_ms`, `rtc_max_delayed_per_user` | `86400000`, `10` | the fork's: MSC4140's bounds, the longest delay of a delayed event and how many a user may have |
+| `service_users` | `[]` | the fork's: XMPP services that are each one Matrix user of ours, a list of `{host, user, name}`: every JID of `host` is `@user:<matrix_domain>`, named `name` (below, "Service users and service rooms"); the image has `{host: mux.<domain>, user: mux, name: MUX}` |
 
 The audit's limits (rates per origin, fetch deadlines, sizes; "Against a
 hostile server or user" below) are constants, not options.
@@ -114,7 +116,11 @@ The release's own module answers `ejabberd/mod_matrix_gw`, version `0.1`:
 without the `-pa` line, that is what runs. `make test-matrix-deb` installs
 the package on the release as ProcessOne ships it (the Dockerfile's base
 stage) and checks both answers. The package depends on exactly ejabberd
-26.09-1: rebuild it for any other release.
+26.09-1: rebuild it for any other release. Its version is the date of the
+last commit that changed this directory, so a fix cherry-picked onto
+another branch for a hotfix package (2026-11-28: the `caps_features/2`
+export, 0~20261128.005633) sorts after the branch it came from until that
+branch changes the directory again.
 
 ## What crosses
 
@@ -328,7 +334,7 @@ lines of a busy container.
 
 ## The patch series for ProcessOne
 
-`upstream/` has the fork's changes as thirteen patches for ProcessOne's
+`upstream/` has the fork's changes as fifteen patches for ProcessOne's
 ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
 master of 2026-10-22, beaaed620, too), each one compiling on its own
 against 26.09-1:
@@ -367,12 +373,21 @@ against 26.09-1:
    previous event; a power levels event naming a creator refused, not
    raised;
 13. a remote user's copy of keys stale once a room is first shared with
-   them (the devices sharing it told) and once none is shared any more.
+   them (the devices sharing it told) and once none is shared any more;
+14. service users and service rooms (`mod_matrix_gw_service`,
+   `service_users`), the form's history visibility, `m.room.encrypted`
+   in the MUC history, XEP-0410 self-ping (below, "Service users and
+   service rooms"), made by hand on 1-13 (the fork's later namespace
+   change is not in the series);
+15. a new room's first room key, in the `/send` with the room's first
+   events, delivered: a received `/invite` shares the room between the
+   invitee and the inviter, and the to-device rows a `/send` refused for
+   sharing no room are tried again after its PDUs.
 
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
 and ejabberd's licence header on the new files; the eunit suites and the
-rig are this repository's and not part of it. 6, 8, 9 and 10 speak
+rig are this repository's and not part of it. 6, 8, 9, 10 and 14 speak
 `https://ns.another.im/matrix-e2e/0`, the another.im client's wire (libtacky's
 `docs/protocol/matrix-e2e-0.md`), and 11 `https://ns.another.im/matrix-rtc/0`
 (`docs/protocol/matrix-rtc-0.md`), which ProcessOne may not want; 1-5 and 7
@@ -521,7 +536,12 @@ PDUs (the key before the event it opens), typing and receipts after.
     row: a local user who shares a room (joined or invited) or a direct
     chat with the sender, or one of whose devices sent the sender a
     to-device message in the last 24 hours (a verification or key request
-    across no shared room); anyone else's rows are not made.
+    across no shared room); anyone else's rows are not made. A received
+    `/invite` makes the invitee and the inviter share the room at once,
+    and a `/send`'s rows refused for sharing no room are tried once more
+    after the transaction's PDUs (its to-device EDUs go first, so a new
+    room's first key, sent with the room's first events, found nobody
+    sharing it yet: the first message stayed unreadable).
   - Beside the per-origin windows, global ones: invites 30 a minute per
     local user and 300 in all, end-to-end EDUs 1,000 a second in all,
     claims 100 a minute per local device and 1,000 in all.
@@ -918,11 +938,65 @@ no MIX, no MUC-Sub:
   `m.receipt` (so Matrix clients show where she read).
 - **History.** `<history/>` asks up to 100 messages (`maxstanzas`, `since`,
   `seconds`); the first join of a room backfills up to 100 messages in
-  `/backfill` pages, each with its event id as stanza-id.
+  `/backfill` pages, each with its event id as stanza-id. The room's
+  `m.room.encrypted` events are history too, each as the same `<event/>`
+  stanza the live path sends (with a XEP-0203 delay), so a device that
+  joins again gets the ciphertext it missed.
+- **Configuration form.** Besides the name and the description, the form
+  has `{https://ns.another.im/matrix-e2e/0}history_visibility`
+  (list-single: `joined`, `invited`, `shared`), the room's
+  `m.room.history_visibility`; another value is `not-acceptable`.
+- **Self-ping** (XEP-0410). An iq get with `<ping xmlns='urn:xmpp:ping'/>`
+  to an occupant JID of the room is answered by the room: a result while
+  the sender's own resource is joined, `not-acceptable` when it is not
+  (after a restart of the gateway, a resource has to join again).
 
 The rig's block `rooms` (`tests/matrix/rooms.sh`, `MATRIX_ONLY=rooms`) runs
 each of these against Synapse; `test/mod_matrix_gw_muc_tests.erl` the
 mapping and a whole room made from XMPP on a running gateway.
+
+## Service users and service rooms
+
+A Megolm channel of a MUX room is a Matrix room hosted here and owned by
+the MUX component: MUX needs to be a Matrix user of its own, and rooms
+that do not follow their members' phones.
+
+- **A service user** is an XMPP service named in `service_users`
+  (`src/mod_matrix_gw_service.erl`): every JID of its `host`, any local
+  part and resource, is the Matrix user `@user:<matrix_domain>`, display
+  name `name` (`query/profile`, its member events). It has no devices, so
+  it never gets a room key. It joins a room by presence from a full JID of
+  its own (MUX: the channel's JID with resource `mux`) and gets the room's
+  stanzas there, like any occupant resource; its admin and owner requests,
+  invites, `<encryption/>` and `<room-info/>` are a local member's. What the
+  gateway would send it as a user (a direct chat, an invite from Matrix)
+  goes to the bare host, which may drop it; another server cannot invite
+  it. Its unavailable presence is its Matrix leave, at once (a component
+  has no session to lose); what ejabberd bounces while its stream is down (an error presence, message or iq from its JID) is no leave. A local account with the same local part
+  (`mux@<domain>`) is refused (`forbidden`) whatever it sends the gateway.
+- **A service room** is a room whose creator is a service user (MUX makes
+  one by joining `#<name>%<domain>@matrix.<domain>`). In it a local
+  member's Matrix membership does not follow her XMPP sessions: her
+  unavailable presence, her session's end and a restart are no leave and
+  start no timer; she leaves by a kick or ban (or her own leave from
+  Matrix), and comes back by presence with no new event. The service user
+  never times out either.
+- **After a restart** the members of a service room are all still members
+  and the room is kept with none of them online; the service user is no
+  occupant until it sends its join presence again, which its self-ping
+  (XEP-0410, above) tells it: `not-acceptable`. That join is no new event,
+  and its `<history since/>` brings what it missed, the `m.room.encrypted`
+  events among them, from the room's memory of its last 100 messages.
+  That memory is not kept across a restart: the first join after it
+  backfills the room's last 100 messages from a server in the room, and
+  everything that arrived since is added. So what a restart loses is what
+  only our server had: in a room with no remote member, the messages sent
+  before the restart.
+
+The rig's block `service` (`tests/matrix/service.sh`, `MATRIX_ONLY=service`)
+runs this with a stand-in component (`tests/matrix/svc.py`) and an
+end-to-end Synapse user; `test/mod_matrix_gw_service_tests.erl` the
+mapping and a service room on a running gateway.
 
 ## Namespaces
 

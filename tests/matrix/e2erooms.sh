@@ -14,7 +14,7 @@ if want e2e; then
     ENC="#enc%synapse.test@$GW"
     mxe() { compose exec -T client python3 /rig/mxe2e.py "$@"; }
     xme() { compose exec -T client python3 /rig/xmppe2e.py "$@"; }
-    NS=urn:tacky:matrix-e2e:0
+    NS=https://ns.another.im/matrix-e2e/0
     megolm='{"algorithm":"m.megolm.v1.aes-sha2","sender_key":"c2VuZGVya2V5","device_id":"ANNDEVICEX","session_id":"c2Vzc2lvbg","ciphertext":"Y2lwaGVydGV4dA"}'
 
     # ---- a direct chat gwen makes encrypted

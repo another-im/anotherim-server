@@ -815,6 +815,14 @@ prints, for that domain). Pushes for MUX's rooms need the
 `ejabberd-mod-apush` package of this release or later (`make module-deb`);
 an older one pushes none of them. Nothing else in ejabberd changes.
 
+Beyond that, Megolm channels (a channel whose room is a Matrix room the gateway hosts,
+open to Matrix users) need the Matrix gateway to take `mux.<domain>` as
+its Matrix user `@mux:<domain>`: the image's `mod_matrix_gw` has
+`service_users: [{host: "mux.@DOMAIN@", user: mux, name: MUX}]`, and a
+server on ProcessOne's package adds the same to its `mod_matrix_gw`
+(ejabberd/modules/mod_matrix_gw/README.md, "Service users and service
+rooms"). An account named `mux` is then refused by the gateway.
+
 ### Guests
 
 With `MUX=1` the domain also takes anonymous logins: `make env` gives
@@ -1445,6 +1453,7 @@ make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 make test-tombstones     # live: a deleted username refused, freed by hand, expired
 make test-matrix    # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
+make test-megolm    # live: Megolm MUX channels with libtacky, matrix-nio and Element Web
 make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no image needed
 make test-mux      # make env and make dns MUX=1, compose config, no image needed
 ```
@@ -1587,6 +1596,21 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   named: a LiveKit SFU and lk-jwt-service behind TLS, a headless Element
   Call participant (tests/matrix/mxrtc.py) and real libtacky devices with
   and without MatrixRTC, through the scenarios of tests/matrix/rtc.sh.
+  `make test-matrix MATRIX_ONLY=element` is Element Web (a pinned release
+  in headless Chromium under Playwright, tests/matrix/element.mjs) against
+  libtacky's real device: encrypted rooms on synapse.test and hosted by
+  us, both ways, a second Element session; tests/matrix/element.sh.
+- **`make test-megolm`** (Megolm channels: the real-client rig): the
+  Matrix rig with MUX beside the server, run against images given, not
+  built (`IMAGE`, `MUX_IMAGE`, `TACKY_SRC` with a built libtacky:
+  tests/megolm.sh). A MUX channel whose traffic is Megolm in a Matrix room
+  the gateway hosts, used by libtacky's device (two members, then a
+  second device of one), matrix-nio and Element Web as Matrix guests:
+  both ways encrypted, the archive from mux for a later device, a new
+  session after a guest's removal, a new Matrix device keyed, late joiners
+  reading nothing older, no plaintext in mux's store or ejabberd's log and
+  database, a plain body refused, mux and the gateway restarted;
+  tests/matrix/megolm-channels.sh.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;
   - the token's session may not change the password, and a password
