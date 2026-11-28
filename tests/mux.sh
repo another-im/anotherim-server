@@ -198,8 +198,8 @@ if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     check "live: with -voice-bind 0.0.0.0:7880 the published port reaches the box's LiveKit" \
         eval 'curl -fs -m 5 "http://$bound/" >/dev/null'
     check "live: the box says where it listens" \
-        eval '"$ENGINE" logs "$sfu" 2>&1 | grep -q "signalling 0.0.0.0:7880"'
-    for _ in $(seq 20); do "$ENGINE" logs "$sfu-lo" 2>&1 | grep -q "signalling 127.0.0.1:7880" && break; sleep 0.5; done
+        eval '"$ENGINE" logs "$sfu" 2>&1 | grep "signalling 0.0.0.0:7880" >/dev/null'
+    for _ in $(seq 20); do "$ENGINE" logs "$sfu-lo" 2>&1 | grep "signalling 127.0.0.1:7880" >/dev/null && break; sleep 0.5; done
     check "live: without it (LiveKit on the container's loopback) the published port reaches nothing" \
         eval '! curl -fs -m 5 "http://$plain/" >/dev/null'
     "$ENGINE" rm -f -t 1 "$sfu" "$sfu-lo" >/dev/null 2>&1 || true
@@ -275,17 +275,26 @@ check "make certs-selfsigned names mux.<domain>" \
 if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     menv MUX=1 >/dev/null
     up=1
-    (cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d >/dev/null 2>&1) || true
+    upout=$(cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d 2>&1) || echo "$upout" | tail -8 | sed 's/^/      up: /'
     logs() { (cd "$root" && $COMPOSE --env-file "$state/compose.env" logs --no-log-prefix "$1" 2>/dev/null); }
     for _ in $(seq 90); do
-        logs mux | grep -q "connected as mux.$DOMAIN" && break
+        logs mux | grep "connected as mux.$DOMAIN" >/dev/null && break
         sleep 1
     done
     logs mux | tail -8 | sed 's/^/      mux: /'
-    check "live: the component connects as mux.$DOMAIN" eval 'logs mux | grep -q "connected as mux.$DOMAIN"'
-    check "live: mux-tls copied the server's certificate for it" eval 'logs mux-tls | grep -q "tls-sync: the gateway.s certificate from"'
-    check "live: the box started its voice server (LiveKit)" eval 'logs mux | grep -qi "livekit"'
-    check "live: no usage error from the box's options" eval '! logs mux | grep -qiE "usage|cannot read /run/tls"' || true
+    check "live: the component connects as mux.$DOMAIN" eval 'logs mux | grep "connected as mux.$DOMAIN" >/dev/null'
+    check "live: mux-tls copied the server's certificate for it" eval 'logs mux-tls | grep "tls-sync: the gateway.s certificate from" >/dev/null'
+    check "live: the box started its voice server (LiveKit)" eval 'logs mux | grep -i "livekit" >/dev/null'
+    # The signalling where the host's TLS proxy looks for it: the host's
+    # loopback 7880, published into ejabberd's namespace, where -voice-bind
+    # has LiveKit listen (interop #57; mux 0.1 needed the mux-sfu relay).
+    for _ in $(seq 30); do curl -fs -m 2 http://127.0.0.1:7880/ >/dev/null && break; sleep 1; done
+    check "live: the host's 127.0.0.1:7880 reaches the box's LiveKit (-voice-bind, no relay)" \
+        eval 'curl -fs -m 5 http://127.0.0.1:7880/ >/dev/null'
+    # (The first starts may say "cannot read /run/tls/cert.pem": mux-tls
+    # copies the certificate after the component starts, which restarts
+    # until it is there; the connect check above is the outcome.)
+    check "live: no usage error from the box's options" eval '! logs mux | grep -i "usage" >/dev/null'
     (cd "$root" && $COMPOSE --env-file "$state/compose.env" down -v >/dev/null 2>&1) || true
     up=0
 else
