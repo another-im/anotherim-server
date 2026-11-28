@@ -26,7 +26,10 @@
 #   TACKY_EXT             its native extensions, a _build/ext of the same
 #                         native code (default $TACKY_SRC/_build/ext); a tree
 #                         without a built core/crypto/omemo/sqlite3 there stops
-#                         the run (exit 2) before the rig comes up
+#                         the run (exit 2) before the rig comes up, and so
+#                         does a tree that does not load in DEVICE_IMAGE once
+#                         the rig is up (device.tcl's packages); the tree
+#                         used is printed as `device: libtacky <dir> at <sha>`
 #   DEVICE_IMAGE          the image it runs in (localhost/libtacky-build:linux-l1)
 #   DEVICE_ONLY="1 2"     only these scenarios of the device block
 #   MATRIX_ONLY=element   the Element block (run only when named; it brings the
@@ -218,7 +221,9 @@ cleanup() {
 on_exit cleanup
 
 compose down -v >/dev/null 2>&1 || true
-compose up -d >/dev/null 2>&1
+up_err=$(compose up -d 2>&1 >/dev/null) || {
+    echo "the rig did not come up ($COMPOSE up -d):"; echo "$up_err" | tail -20; exit 1
+}
 for _ in $(seq 60); do
     ctl status >/dev/null 2>&1 && break
     sleep 1
@@ -230,6 +235,20 @@ for _ in $(seq 60); do
     sleep 1
 done
 for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
+# the device's tree loads in its container as device.tcl loads it (an ext
+# built for another tree or image fails here, not at the first device step)
+if [[ ",${COMPOSE_PROFILES:-}," == *,device,* ]]; then
+    probe=$(compose exec -T device tclsh9.0 <<'EOF' 2>&1
+lappend auto_path /src/tacky {*}[lsort [glob -nocomplain -type d /src/_build/ext/*]] /src/tests/client /src/tests/driver
+if {[catch {package require tacky::driver; package require tacky::mockmedia; package require tacky::xmpp::client} err]} { puts "ERROR $err"; exit 1 }
+puts loaded
+EOF
+    ) || true
+    [ "$probe" = loaded ] || {
+        echo "the device's libtacky ($TACKY_SRC, ext $TACKY_EXT) does not load in ${DEVICE_IMAGE:-localhost/libtacky-build:linux-l1}: $probe" >&2
+        exit 2
+    }
+fi
 
 [ "${RIG_ONLY:-0}" = 1 ] && { KEEP=1; echo "rig up"; exit 0; }
 

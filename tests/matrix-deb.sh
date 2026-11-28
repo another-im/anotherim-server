@@ -85,7 +85,8 @@ exit $fail
 # beams back in its ebin (the fork's taken out) and the package on it
 device_image=${DEVICE_IMAGE:-localhost/libtacky-build:linux-l1}
 if [ "${MATRIX_DEB_RIG:-1}" = 1 ] && [ -n "${IMAGE:-}" ] && "$engine" image exists "$device_image" 2>/dev/null; then
-    rig=localhost/anotherim-server:matrix-deb-rig
+    # per project, so two rigs on the deb at once do not build over each other
+    rig=localhost/anotherim-server:matrix-deb-rig-${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig}
     ctx=$(mktemp -d)
     cp "$deb" "$ctx/matrix-gw.deb"
     ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
@@ -107,6 +108,7 @@ if [ "${MATRIX_DEB_RIG:-1}" = 1 ] && [ -n "${IMAGE:-}" ] && "$engine" image exis
     IMAGE=$rig MATRIX_ONLY="1 device" DEVICE_ONLY=1 \
         COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig}-deb \
         ENGINE=$engine "$here/tests/matrix.sh" || status=1
+    "$engine" rmi -f "$rig" >/dev/null 2>&1 || true
 else
     echo "skip  the rig on the deb (IMAGE unset, MATRIX_DEB_RIG=0 or no $device_image)"
 fi
