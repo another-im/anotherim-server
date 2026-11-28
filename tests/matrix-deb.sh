@@ -63,8 +63,10 @@ version() {
         ctl start >/dev/null 2>&1 && break
         sleep 5
     done
-    for _ in $(seq 60); do ctl status >/dev/null 2>&1 && break; sleep 1; done
-    for _ in $(seq 20); do
+    # condition waits, long enough for a host at load 300+ (2026-11-28: a
+    # first start there answered after the old 60 s + 20 s)
+    for _ in $(seq 180); do ctl status >/dev/null 2>&1 && break; sleep 1; done
+    for _ in $(seq 60); do
         v=$(curl -s http://127.0.0.1:8448/_matrix/federation/v1/version || true)
         [ -n "$v" ] && break
         sleep 1
