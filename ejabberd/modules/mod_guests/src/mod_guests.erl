@@ -126,7 +126,7 @@ mod_doc() ->
 	       {max_logins_per_ip, #{value => "Number", desc => "Anonymous logins per address (an IPv6 /64) in each login_window; 0 is no limit. The default is '20'."}},
 	       {login_window, #{value => "Seconds", desc => "The window of max_logins_per_ip. The default is '60'."}},
 	       {max_sessions, #{value => "Number", desc => "Anonymous sessions on this node at once; 0 is no limit. The default is '1000'."}},
-	       {anonymous_pow, #{value => "auto | Number", desc => "The proof of work's difficulty in hex digits, as captcha_pow's; 0 asks none; auto (the default) is captcha_pow's and one more, none without captcha_pow."}},
+	       {anonymous_pow, #{value => "auto | Number", desc => "The proof of work's difficulty in hex digits, as captcha_pow's; 0 asks none; auto (the default) is captcha_pow's, none without captcha_pow."}},
 	       {sweep, #{value => "true | false", desc => "Remove at start what guests a stop or crash left behind. The default is 'true'."}}]}.
 
 %%% ---- what a session is
@@ -280,7 +280,12 @@ anonymous_enabled(Host) ->
 %%% ---- proof of work
 
 %% The difficulty in hex digits, 0 for none: the option, or with `auto'
-%% captcha_pow's and one more (none without it).
+%% captcha_pow's, a registration's (none without it). Each digit is 16
+%% times the work: with the default 6 a native client's median solve is
+%% some 2.4 s (16^6 tries, the median ln 2 of that, at libtacky's 4.8 M
+%% tries/s), and a browser at a fifth of that speed outlasts libtacky's 90 s
+%% bound in under 1 % of tries; 7 had native solves time out at 90 s
+%% (interop #57).
 -spec pow_difficulty(binary()) -> non_neg_integer().
 pow_difficulty(Host) ->
     case opt(Host, anonymous_pow) of
@@ -288,7 +293,7 @@ pow_difficulty(Host) ->
 	N -> N
     end.
 
-auto_pow(N) when is_integer(N) -> N + 1;
+auto_pow(N) when is_integer(N) -> N;
 auto_pow(_) -> 0.
 
 pow_required(Host) ->

@@ -18,7 +18,7 @@
 ###                         domain: [conference.<domain>], and mux.<domain>
 ###                         with MUX=1 (mod_guests)
 ###   ANONYMOUS_POW         the guests' proof of work in hex digits, auto
-###                         (POW_DIFFICULTY and one more) unless given, 0 none
+###                         (POW_DIFFICULTY's) unless given, 0 none
 ###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
 ###   MUX_COMPONENT        the group rooms' listener's hosts map,
 ###                         {mux.<domain>: {password: <its own secret>}},

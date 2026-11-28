@@ -26,6 +26,7 @@ ejabberd_test_() ->
 			       {"the accounts' services on the domain are refused a guest", fun fence_accounts_only/0},
 			       {"an account is not fenced", fun accounts/0},
 			       {"no account of a guest's name, by any path", fun register/0},
+			       {"auto is a registration's difficulty: seconds for a client", fun pow_auto/0},
 			       {"the proof of work is offered and checked", fun pow/0},
 			       {"a wrong, missing, used or late proof is refused", fun pow_refused/0},
 			       {"over SASL2 the same", fun pow_sasl2/0},
@@ -59,6 +60,7 @@ options() ->
     ?assertEqual(2, ?M:pow_difficulty(?HOST)),
     ?assertEqual(0, ?M:pow_difficulty(<<"nopow.example">>)),
     ?assertEqual(0, ?M:auto_pow(false)),
+    ?assertEqual(6, ?M:auto_pow(6)),
     ?assertEqual(<<"192.0.2.1">>, iolist_to_binary(?M:ip_text(state()))),
     ?assertEqual(<<"?">>, ?M:ip_text(#{})),
     ?assertEqual(60, gen_mod:get_module_opt(<<"plain.example">>, ?M, login_window)).
@@ -254,6 +256,24 @@ challenge() ->
     ?assertEqual(<<"sha-256">>, proplists:get_value(<<"algo">>, Attrs)),
     ?assertEqual(2, byte_size(Label)),
     {St, proplists:get_value(<<"prefix">>, Attrs), Label}.
+
+%% The default (captcha_pow 6, ejabberd.yml's POW_DIFFICULTY): a solve
+%% takes a geometric number of tries, 16^D on average, so its median is
+%% ln 2 * 16^D / rate and the chance it outlasts T is exp(-T * rate / 16^D).
+%% At libtacky's native 4.8 M tries/s the median is between 1 and 3 s; a
+%% client five times slower (a browser) outlasts libtacky's 90 s bound in
+%% under 1 % of tries. With one digit more (the old auto, 7) the native
+%% median is 39 s and a fifth of native solves time out, as interop #57 saw.
+pow_auto() ->
+    D = ?M:auto_pow(6),
+    Tries = math:pow(16, D),
+    Median = fun(Rate) -> math:log(2) * Tries / Rate end,
+    Late = fun(Rate, T) -> math:exp(-T * Rate / Tries) end,
+    ?assert(Median(4.8e6) >= 1.0 andalso Median(4.8e6) =< 3.0),
+    ?assert(Late(4.8e6, 90) < 1.0e-10),
+    ?assert(Late(4.8e6 / 5, 90) < 0.01),
+    ?assert(math:log(2) * math:pow(16, D + 1) / 4.8e6 > 30),
+    ?assert(math:exp(-90 * 4.8e6 / math:pow(16, D + 1)) > 0.15).
 
 solve(Prefix, Label) -> solve(Prefix, Label, 0).
 solve(Prefix, Label, N) ->

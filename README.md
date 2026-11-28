@@ -194,7 +194,7 @@ Two ways, chosen at `make env`:
   | `ACME_URL` | the ACME directory, with `CERTS=acme` | Let's Encrypt's |
   | `AUTH_METHOD` | not a setting: `[mnesia, anonymous]` with `MUX=1` (Guests, below), else `mnesia` | |
   | `GUEST_SERVICES` | not a setting: where a guest may write, `[conference.<domain>]`, and `mux.<domain>` with `MUX=1` | |
-  | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY` + 1) or 0 for none | auto |
+  | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY`'s) or 0 for none | auto |
 
 - `secrets.env` (0600), made once with the component and STUN secrets. The
   upload store's key is added to it by hand (see "Uploads").
@@ -271,8 +271,9 @@ Published on the host:
 - with `MUX=1`, the group rooms' voice (the box in the component's image,
   which shares ejabberd's network): 50000-50200 udp and 7881 tcp for the
   media, 3479 udp and 5349 tcp for LiveKit's own TURN (plain, and over TLS
-  with the certificate), and 7880 on the host's loopback alone, for the
-  TLS proxy that is `wss://sfu.<domain>` (see "Group rooms (MUX)").
+  with the certificate), and 7880 on the host's loopback alone (to the
+  relay `mux-sfu`'s 7890), for the TLS proxy that is `wss://sfu.<domain>`
+  (see "Group rooms (MUX)").
 
 The component port 5347 and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
@@ -687,8 +688,12 @@ module for it and grants it no privilege. Its store is the compose volume
    TURN for the voice on 3479 udp (3478 is ejabberd's STUN/TURN, in the
    same network namespace) and 5349 tcp over TLS, all announced at the
    deployment's `IP` (`-public-ip`; the box asks no STUN server). The
-   signalling is a WebSocket on 127.0.0.1:7880, which the overlay publishes
-   on the host's loopback alone: run a TLS proxy in front of it as
+   signalling is a WebSocket on 127.0.0.1:7880 inside the namespace, where
+   a published port does not arrive (it is forwarded to the container's
+   address); the service `mux-sfu` (`sfu-relay.pl`, a few lines of Perl in
+   ejabberd's image) listens on 7890 there and carries each connection to
+   it, and the overlay publishes that on the host's loopback alone as
+   127.0.0.1:7880: run a TLS proxy in front of it as
    `wss://sfu.<domain>` (`make dns` lists `sfu`'s A record; its certificate
    is the proxy's own), for nginx:
 
@@ -877,9 +882,10 @@ register and are pushed as before.
   hashcash (`captcha_pow`), as `tacky::hashcash` solves it. A missing,
   wrong, used or late answer is `<failure><not-authorized/><text>proof of
   work required</text></failure>` and the stream ends; no session is made.
-  `ANONYMOUS_POW=` at `make env`: `auto` (the default: `POW_DIFFICULTY` and
-  one more, so 7 with the default 6, some sixteen times a registration's
-  work), a number of hex digits, or 0 for none (no `<pow/>` offered, a
+  `ANONYMOUS_POW=` at `make env`: `auto` (the default: `POW_DIFFICULTY`'s,
+  6 by default, a registration's work: a native client's median solve is
+  some 2.4 s at libtacky's 4.8 M tries/s, each digit more is 16 times
+  that), a number of hex digits, or 0 for none (no `<pow/>` offered, a
   trace ignored).
 - **A rate and a cap.** At most 20 anonymous logins an address (an IPv6
   address's /64) a minute, and at most 1000 guests on the node at once;
@@ -978,7 +984,7 @@ A server on ProcessOne's ejabberd package gets the same with four things:
        modules:
          mod_guests:
            services: [conference.another.im, mux.another.im]
-           anonymous_pow: auto        # captcha_pow + 1
+           anonymous_pow: auto        # captcha_pow's
            max_logins_per_ip: 20
            login_window: 60
            max_sessions: 1000
@@ -1367,6 +1373,22 @@ logs in over wss://. Tests: `ejabberd/patches/test/blocking_tests.erl`,
 `scram_gs2_y_tests.erl`, and `make test-module-deb` (`xmpp-client.py
 blocked`, `wsscram`).
 
+A members-only room holds no non-member (interop #64, 2026-11-28),
+fifteenth in `series`: `ejabberd/patches/ejabberd-muc-membersonly.patch`
+(`mod_muc_room`) makes a default role of none final in
+`get_occupant_initial_role` (a moderated room remembered `visitor` for a
+user whose affiliation was set to none while it was open, and let that
+user in as a visitor with affiliation none once the room was
+members-only), and `remove_nonmembers`, when a room becomes members-only,
+also ends the MUC/Sub subscription of a subscriber whose own affiliation
+is none (a subscriber counts as a member of a members-only room, so it
+stayed, went on receiving the room, and a new session of it was admitted
+as a member), before the 322 for every session. Test:
+`ejabberd/patches/test/muc_membersonly_tests.erl` (a real room: the
+sequence of #64, two sessions removed with 322 and a third refused, the
+subscription gone and its next session refused, a member still in with
+its remembered role).
+
 ## Production: what this release changes (2026-11-23)
 
 For a server on ProcessOne's ejabberd 26.09-1 .deb with our packages
@@ -1394,7 +1416,7 @@ in this order, the deploy itself being the operator's:
    `guest_names` and the `deny:` rules, `mod_register: {access: register}`,
    `mod_guests` with `services: [conference.<domain>, mux.<domain>]`, the
    shaper `guest`, `max_user_sessions`), and an explicit `anonymous_pow`
-   (the image's default is `auto`, `captcha_pow` and one more: on
+   (the image's default is `auto`, `captcha_pow`'s: on
    production say the number, so a later change of `captcha_pow` does not
    move it unseen). Before that: `ejabberdctl registered_users <domain> |
    grep -E '^(guest-|[0-9]{16,}$)'` prints nothing (such a name would get
@@ -1655,7 +1677,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   beside it when its image is there (`MUX_IMAGE`, else that check says
   `skip`). Without: the auth method is mnesia alone and no ANONYMOUS is
   offered. With: ANONYMOUS beside SCRAM and the proof of work in the
-  features (2 digits: `POW_DIFFICULTY=1` and one); a login without the
+  features (1 digit: `POW_DIFFICULTY=1`'s); a login without the
   answer or with a wrong one refused `not-authorized` "proof of work
   required", with it accepted; a guest gets a user `guest-<16 hex>` on
   the domain, keeps a roster item, PEP, private storage and a vCard, writes

@@ -1,6 +1,6 @@
 # The ejabberd mod_guests_tests starts: example.com with the accounts and
 # SASL ANONYMOUS, as ejabberd.yml with MUX=1, the registration's
-# captcha_pow 1 (so the guests' proof of work is 2 digits, auto), three
+# captcha_pow 2 (so the guests' proof of work is 2 digits, auto), three
 # logins per address and five guests at once; nopow.example the same with
 # no proof of work asked and no sweep; plain.example with no anonymous
 # login at all; sql.example with mod_last on SQLite, for the sweep, and no
@@ -18,7 +18,7 @@ anonymous_protocol: sasl_anon
 anonymous_username:
   prefix: guest-
   hex: 16
-captcha_pow: 1
+captcha_pow: 2
 sql_type: sqlite
 sql_database: "@DIR@/ejabberd.sqlite"
 sql_schema_multihost: true
