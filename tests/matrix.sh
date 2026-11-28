@@ -160,6 +160,10 @@ if [[ ",${COMPOSE_PROFILES:-}," == *,device,* ]]; then
     done
     echo "device: libtacky $TACKY_SRC at $(git -C "$TACKY_SRC" rev-parse --short HEAD 2>/dev/null || echo '?')," \
         "ext $TACKY_EXT"
+    # a tree behind its own origin/develop (local refs, no fetch) is likely
+    # stale, ../libtacky above all; a warning, never a failure
+    git -C "$TACKY_SRC" merge-base --is-ancestor origin/develop HEAD 2>/dev/null ||
+        echo "WARNING: $TACKY_SRC's HEAD does not contain its origin/develop (stale tree? name a current one with TACKY_SRC)" >&2
 fi
 cd "$here"
 
