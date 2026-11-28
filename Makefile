@@ -10,7 +10,7 @@
 #   make directory-image | directory-publish    the people directory's image, libtacky's
 #                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
 #   make test                          the server's build, stopping at the test stage
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix | test-tombstones
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
@@ -55,7 +55,7 @@
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-admin-api test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -201,6 +201,11 @@ test-ping: image
 # XEP-0494 client access management end to end: mod_client_access with real clients.
 test-client-access: image
 	ENGINE=$(ENGINE) tests/client-access.sh $(IMAGE)
+
+# The admin API: the admin's OAuth token alone, no password, nothing for the
+# loopback's address (tests/admin-api.sh). ~30 s.
+test-admin-api: image
+	ENGINE=$(ENGINE) tests/admin-api.sh $(IMAGE)
 
 # Two nodes of the image as one ejabberd cluster: mod_schedule sends each item once.
 test-cluster: image
