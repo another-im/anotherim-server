@@ -271,8 +271,8 @@ Published on the host:
 - with `MUX=1`, the group rooms' voice (the box in the component's image,
   which shares ejabberd's network): 50000-50200 udp and 7881 tcp for the
   media, 3479 udp and 5349 tcp for LiveKit's own TURN (plain, and over TLS
-  with the certificate), and 7880 on the host's loopback alone (to the
-  relay `mux-sfu`'s 7890), for the TLS proxy that is `wss://sfu.<domain>`
+  with the certificate), and 7880 on the host's loopback alone (the
+  component's `-voice-bind`), for the TLS proxy that is `wss://sfu.<domain>`
   (see "Group rooms (MUX)").
 
 The component port 5347 and the admin API on 5280 stay inside the container.
@@ -667,7 +667,7 @@ any MUC client, and the room's own JID is its first one. ejabberd needs no
 module for it and grants it no privilege. Its store is the compose volume
 `mux`, SQLite, not encrypted at rest.
 
-1. The image, `dev.another.im/another-im/mux:0.1` (`MUX_IMAGE`, pinned by
+1. The image, `dev.another.im/another-im/mux:0.2` (`MUX_IMAGE`, pinned by
    tag in the Makefile; another one: `MUX_IMAGE=`), which `make up` pulls.
    <!-- rename-mux:keep-begin -->
    0.1 is the first release under the name MUX; `muc2:0.0.2` was the last
@@ -688,12 +688,11 @@ module for it and grants it no privilege. Its store is the compose volume
    TURN for the voice on 3479 udp (3478 is ejabberd's STUN/TURN, in the
    same network namespace) and 5349 tcp over TLS, all announced at the
    deployment's `IP` (`-public-ip`; the box asks no STUN server). The
-   signalling is a WebSocket on 127.0.0.1:7880 inside the namespace, where
-   a published port does not arrive (it is forwarded to the container's
-   address); the service `mux-sfu` (`sfu-relay.pl`, a few lines of Perl in
-   ejabberd's image) listens on 7890 there and carries each connection to
-   it, and the overlay publishes that on the host's loopback alone as
-   127.0.0.1:7880: run a TLS proxy in front of it as
+   signalling is a WebSocket on port 7880; a published port arrives at the
+   container's address in the namespace, not its loopback, so the overlay
+   gives the component `-voice-bind 0.0.0.0:7880` (mux 0.2 and later; the
+   0.1 image refuses the option) and publishes 7880 on the host's loopback
+   alone as 127.0.0.1:7880: run a TLS proxy in front of it as
    `wss://sfu.<domain>` (`make dns` lists `sfu`'s A record; its certificate
    is the proxy's own), for nginx:
 
@@ -790,7 +789,9 @@ podman run -d --name mux --network host --restart unless-stopped \
 (or MUX's Podman quadlet, `deploy/mux.container`, which says the same and
 holds the box's options; its ports, the TLS proxy for `sfu.<domain>` and
 `-tls-cert`/`-tls-key` for TURN over TLS are the operator's there, and
-`-turn off` only where ejabberd's own TURN is on 3478)
+`-turn off` only where ejabberd's own TURN is on 3478; with the host's
+network LiveKit's 127.0.0.1:7880 is already the host's, so no
+`-voice-bind` and no relay)
 
 with `/etc/mux/env` (0600) holding `MUX_DOMAIN=mux.<domain>`,
 `MUX_SERVER=<domain>` and `COMPONENT_SECRET=` (`MUX_PORT=` when the

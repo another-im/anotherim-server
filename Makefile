@@ -64,7 +64,7 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 DIRECTORY_IMAGE ?= $(REGISTRY)/people-directory:latest
-MUX_IMAGE ?= $(REGISTRY)/mux:0.1
+MUX_IMAGE ?= $(REGISTRY)/mux:0.2
 STATE   = $(CURDIR)/state/$(DOMAIN)
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
 # files are changed and not committed), in federation/v1/version.
