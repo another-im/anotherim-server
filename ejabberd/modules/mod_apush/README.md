@@ -50,6 +50,7 @@ The enable's publish-options form:
 | `apushMentionsOnly` | list: `<room-bare-jid> <our-nick>` |
 | `apushQuiet` | list: `<bare-jid>`, or `<room-bare-jid> <our-nick>` for a room: chats pushed quietly (libtacky 1.3's quiet level) |
 | `apushRead` | `1` (or `true`): the device withdraws a chat's notice on a read push, silently (below); the Android app sends it, a browser or a desktop does not |
+| `apushNickMentions` | `1` (or `true`): our nick written in a room's body is a mention too, the legacy rule below (libtacky's `muc_legacy_mentions` setting); absent: only explicit mentions count |
 
 At an apush enable the module adds `apushAccount` and `apushResource`, the
 account and resource that sent it, overwriting anything the client put
@@ -175,23 +176,9 @@ devices are not woken for messages. A call is never held. A message
 time they chose) is no activity: it starts no grace period and keeps the
 chat's count.
 
-A room's message mentions us when it has, and we did not send it:
+A room's message mentions us when it says so explicitly (libtacky#55),
+and we did not send it:
 
-- our nick in a body the server can read where it addresses us, as
-  libtacky 1.3 reads it (libtacky#55): `@ann` as a whole word, or the
-  nick opening the body before a colon or comma (`ann: look`, `Ann, hi`),
-  never inside a link (`https://example.com/ann-bridge`), nor where a
-  longer nick of the room's present occupants is written whole
-  (`@ann.bee`, `@Ann-Marie`, `@Ann Bee` name those, not `ann`). The
-  occupants are read from the room's process (`mod_apush_muc`) for a room
-  of this server's `mod_muc`, and only for a message with `@our-nick` in
-  it; for any other room (another server's, a component's such as MUX),
-  and for an offline MucSub subscriber's push, which the room decides in
-  its own process, `@ann` ends at no `.` or `-` that a letter or digit
-  follows (`@ann.bee`, `@Ann-Marie` are not `ann`, `@Ann Bee` still is).
-  Not at all in a message that marks its mentions (a XEP-0372 mention reference or a
-  XEP-0513 `<mention/>`): `hi ann` is none -- in a mentions-only or a
-  quiet room, the only places the module knows our nick from;
 - a XEP-0372 `<reference type='mention'/>` whose `uri` is `room/our-nick`
   (a mentions-only room) or the account's bare JID;
 - a XEP-0513 `<mention xmlns='urn:xmpp:mentions:0'/>` with `occupantid`
@@ -211,7 +198,26 @@ A room's message mentions us when it has, and we did not send it:
   with `<noping/>` never counts, nor one with `<active/>` (a push is for a
   user who is not active), nor the groups by role, affiliation, hats,
   space or server (`#moderators`, `#member`, `#hats`, `#space`,
-  `#server`, ...).
+  `#server`, ...);
+- a XEP-0461 `<reply/>` whose `to` is `room/our-nick` or the account (a
+  reply to our message), in every room.
+
+Our nick in the body alone is no mention, unless the registration carries
+`apushNickMentions` `1` (libtacky's `muc_legacy_mentions`, off by
+default). Then the legacy rule adds our nick as a whole word anywhere in a
+body the server can read, caseless, with or without a leading `@`, whether
+or not the message marks its mentions (`Privet, Max`, `@max:` name `Max`;
+`Maximum`, `Maxi` do not), never inside a link (`https://example.com/max-bridge`,
+`www.`, `xmpp:`, `mailto:`) or a code span (`` `max` ``, a ```` ``` ```` block),
+nor where a longer nick of the room's present occupants is written whole
+(`Ann Bee`, `ann.bee`, `Ann-Marie` name those, not `ann`). The occupants
+are read from the room's process (`mod_apush_muc`) for a room of this
+server's `mod_muc`, only once our nick is found; for any other room
+(another server's, a component's such as MUX), and for an offline MucSub
+subscriber's push, which the room decides in its own process, our nick
+ends at no `.` or `-` that a letter or digit follows (`ann.bee`,
+`Ann-Marie` are not `ann`, `Ann Bee` still is). The module knows our nick
+only in a mentions-only or a quiet room.
 
 The mentions sit outside the body, so in an OMEMO room only the
 references and `<mention/>`s can match. Our own message (one of our nicks

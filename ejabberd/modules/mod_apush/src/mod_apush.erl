@@ -214,15 +214,16 @@
 %%%                             pushed flagged quiet (libtacky#57)
 %%%   apushRead                 "1": the device withdraws a chat's notice on
 %%%                             a read push, silently (the read push)
+%%%   apushNickMentions         "1": our nick written in a room's body is a
+%%%                             mention too (libtacky's muc_legacy_mentions)
 %%%
-%%% (an apush registration is one with any of the last four) and what
+%%% (an apush registration is one with the key, apushCalls or a list) and what
 %%% this module adds at enable, overwriting anything the client
 %%% put there: apushAccount and apushResource, who registered. Every apush*
 %%% field stays on the server: apushd gets the other fields only.
 %%%
-%%% A room's message is a mention of us when it addresses our nick in a
-%%% body the server can read and marks no mentions ("@nick", or the nick
-%%% opening it before a colon or comma, never in a link: libtacky#55), carries a XEP-0372 mention reference to room/nick
+%%% A room's message is a mention of us only when it says so explicitly
+%%% (libtacky#55): it carries a XEP-0372 mention reference to room/nick
 %%% or to the account, or a XEP-0513 <mention/> (urn:xmpp:mentions:0) with
 %%% our XEP-0421 occupant id in the room (ejabberd's own rooms only: the id
 %%% is recomputed from the room's salt), our bare JID, or the group
@@ -233,6 +234,10 @@
 %%% reply to a message of ours is one too, in every room (the user's ruling
 %%% of 2026-10-26, as Telegram alerts a reply even in a muted chat): its
 %%% <reply/> names the author room/nick, one of our nicks, or the account.
+%%% A registration with apushNickMentions "1" (the legacy rule) also
+%%% counts our nick as a whole word anywhere in a body the server can read,
+%%% marked or not, never in a link or a code span, nor where a longer nick
+%%% of the room's present occupants is written whole.
 %%% Our own message is never a mention. A mentions-only room pushes
 %%% mentions only; a room on every message pushes all, its mentions flagged.
 %%% A room's message for a member with no session there comes in a MUC/Sub
@@ -1849,7 +1854,8 @@ top(Els) ->
 %% is its own chat, never muted with the room. In a message the server
 %% cannot read (OMEMO, OpenPGP) only a mention in the clear counts. A room
 %% on every message has no nick of ours here, so there only the mentions
-%% that name the account or its occupant id are found.
+%% that name the account or its occupant id are found. Our nick in the
+%% body counts only for a registration with apushNickMentions (libtacky#55).
 filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
     Chat = key(From),
     case not is_muc_private(Msg) andalso is_muted(Chat, values(<<"apushMuted">>, Reg), Now) of
@@ -1859,7 +1865,8 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 	    Nicks = room_nicks(<<"apushMentionsOnly">>, Chat, Reg),
 	    Quiet = room_nicks(<<"apushQuiet">>, Chat, Reg),
 	    Ours = Nicks ++ Quiet,
-	    case {is_forwarded_mention(Msg, Chat, Ours, To) orelse mentions(Msg, Chat, Ours, key(To)), Nicks} of
+	    Legacy = wants_nick_mentions(Reg),
+	    case {is_forwarded_mention(Msg, Chat, Ours, To) orelse mentions(Msg, Chat, Ours, key(To), Legacy), Nicks} of
 		{true, _} -> mention;
 		{false, _} when Nicks == [] -> quietly(is_quiet(Chat, Reg), not_quiet(Msg, Chat, Ours, key(To)));
 		{false, _} -> <<"a mentions-only room, and no mention">>
@@ -1872,6 +1879,12 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 	    Nicks = room_nicks(<<"apushMentionsOnly">>, Room, Reg),
 	    quietly(Quiet, not_quiet(Msg, Room, Nicks, key(To)))
     end.
+
+%% A registration that asked for the legacy rule: our nick written in the
+%% body is a mention too (apushNickMentions "1", libtacky's
+%% muc_legacy_mentions).
+wants_nick_mentions(Reg) ->
+    lists:member(field(<<"apushNickMentions">>, Reg), [<<"1">>, <<"true">>]).
 
 %% Our nicks in a room by one of the lists of "<room> <nick>".
 room_nicks(Field, Room, Reg) ->
@@ -1921,41 +1934,30 @@ is_muc_private(#message{from = #jid{lresource = <<>>}}) ->
 is_muc_private(#message{sub_els = Els}) ->
     lists:any(fun(El) -> is_el(El, <<"x">>, ?NS_MUC_USER) end, Els).
 
-%% A mention of us: in a body we can read, one of our nicks not inside a
-%% word ("@ann:", "hi ann", not "annabel"); a XEP-0372 mention reference
-%% to room/nick or to the account; a XEP-0513 <mention/>; or a XEP-0461
-%% reply whose author (its `to`) is room/nick or the account. Our own
-%% message coming back from the room is no mention: sent by one of our
-%% nicks, or stamped with our occupant id.
+%% A mention of us, marked explicitly: a XEP-0372 mention reference to
+%% room/nick or to the account; a XEP-0513 <mention/>; or a XEP-0461 reply
+%% whose author (its `to`) is room/nick or the account. With Legacy (the
+%% registration's apushNickMentions) also one of our nicks as a whole word
+%% in a body we can read ("hi ann", "@ann:", not "annabel"), marked or not.
+%% Our own message coming back from the room is no mention: sent by one
+%% of our nicks, or stamped with our occupant id.
 mentions(#message{from = #jid{lresource = Sender}, body = Body, sub_els = Els} = Msg,
-	 Room, Nicks, Account) ->
-    Text = case is_unreadable(Msg) of
-	       true -> <<>>;
-	       false -> xmpp:get_text(Body)
+	 Room, Nicks, Account, Legacy) ->
+    Text = case Legacy andalso not is_unreadable(Msg) of
+	       true -> xmpp:get_text(Body);
+	       false -> <<>>
 	   end,
     Uris = [fxml:get_tag_attr_s(<<"uri">>, El)
 	    || El <- Els, is_el(El, <<"reference">>, ?NS_REFERENCE),
 	       fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>]
 	++ [To || El <- Els, is_el(El, <<"reply">>, ?NS_REPLY),
 		  To <- [fxml:get_tag_attr_s(<<"to">>, El)], To /= <<>>],
-    Marked = marks_mentions(Els),
     not lists:member(Sender, Nicks) andalso
-	((not Marked andalso lists:any(fun(Nick) -> text_mentions(Text, Nick, fun() -> present_nicks(Room) end) end, Nicks))
+	(lists:any(fun(Nick) -> text_mentions(Text, Nick, fun() -> present_nicks(Room) end) end, Nicks)
 	 orelse lists:any(fun(Uri) -> names_us(Uri, Room, Nicks, Account) end, Uris)
 	 orelse lists:any(fun(El) -> explicit_mention(El, Msg, Room, Account) end, Els)
 	 orelse lists:any(fun(El) -> marked_mention(El, Msg, Room, Account) end, markup_mentions(Els)))
 	andalso not is_own(Msg, Room, Account).
-
-%% Whether the message marks mentions (a XEP-0372 mention reference, or a
-%% XEP-0513 <mention/> of either form): its sender's client said whom it
-%% names, so our nick in its text is none (libtacky#55).
-marks_mentions(Els) ->
-    lists:any(fun(El) ->
-		      (is_el(El, <<"reference">>, ?NS_REFERENCE)
-		       andalso fxml:get_tag_attr_s(<<"type">>, El) == <<"mention">>)
-			  orelse is_el(El, <<"mention">>, ?NS_MENTIONS)
-	      end, Els)
-	orelse markup_mentions(Els) /= [].
 
 %% XEP-0513 0.1.1's mentions: a <mention/> in a <span/> of XEP-0394's
 %% <markup/>.
@@ -1998,43 +2000,46 @@ is_unreadable(#message{sub_els = Els}) ->
 			     is_el(El, <<"x">>, <<"jabber:x:encrypted">>)
 	      end, Els).
 
-%% Our nick in a text that marks no mentions, as libtacky reads it
-%% (message.tcl nick_addressed_in, libtacky#55): "@nick" as a whole word,
-%% or the nick opening the text before a colon or comma; never inside a
-%% link. An "@nick" where a longer nick of the room's present occupants is
-%% written whole ("@ann.bee", "@Ann-Marie", "@Ann Bee" for "ann") names
-%% that one. Occupants is asked for them only then, and gives `error` for
-%% a room whose occupants are not known here; there "@nick" ends at no
-%% "." or "-" that a letter or digit follows ("@ann.bee", "@Ann-Marie"
-%% are not ann, "@Ann Bee" still is).
+%% Our nick in a text, the legacy rule (apushNickMentions, libtacky's
+%% muc_legacy_mentions, libtacky#55): the nick as a whole word anywhere,
+%% caseless, with or without a leading "@" ("Privet, Max", "@max:", not
+%% "Maximum"), never inside a link or a code span (XEP-0393/Markdown
+%% `code` and ``` blocks). A spot where a longer nick of the room's present
+%% occupants is written whole ("Ann Bee", "ann.bee" for "ann") names that
+%% one. Occupants is asked for them only when the nick is found, and gives
+%% `error` for a room whose occupants are not known here; there the nick
+%% ends at no "." or "-" that a letter or digit follows ("ann.bee",
+%% "Ann-Marie" are not ann, "Ann Bee" still is).
 text_mentions(<<>>, _Nick, _Occupants) ->
     false;
 text_mentions(Text0, Nick, Occupants) ->
-    Text = re:replace(Text0, <<"(?:[a-z][a-z0-9+.-]*://|www\\.|xmpp:|mailto:)\\S+">>, <<" ">>,
-		      [global, unicode, ucp, caseless, {return, binary}]),
     Opts = [unicode, ucp, caseless],
-    At = <<"(?<![\\p{L}\\p{N}_])@", (quote(Nick))/binary, "(?![\\p{L}\\p{N}_])">>,
-    Lead = <<"^\\s*", (quote(Nick))/binary, "\\s*[:,]">>,
-    case re:run(Text, At, [global, {capture, first, index} | Opts]) of
+    Text = lists:foldl(fun(P, T) -> re:replace(T, P, <<" ">>, [global, unicode, ucp, caseless, {return, binary}]) end,
+		       Text0,
+		       [<<"(?ms)^```.*?(?:^```[^\\S\\n]*$|\\z)">>,
+			<<"(`+)[^`\\n](?:.*?[^`\\n])?\\1(?!`)">>,
+			<<"(?:[a-z][a-z0-9+.-]*://|www\\.|xmpp:|mailto:)\\S+">>]),
+    Word = fun(N) -> <<"(?<![\\p{L}\\p{N}_])", (quote(N))/binary, "(?![\\p{L}\\p{N}_])">> end,
+    case re:run(Text, Word(Nick), [global, {capture, first, index} | Opts]) of
 	{match, Found} ->
-	    Ats = [Pos || [{Pos, _}] <- Found],
+	    Spots = [Pos || [{Pos, _}] <- Found],
 	    case Occupants() of
 		{ok, Present} ->
-		    Longer = [<<"@", (quote(O))/binary, "(?![\\p{L}\\p{N}_])">>
-			      || O <- Present, string:length(O) > string:length(Nick),
-				 string:equal(string:slice(O, 0, string:length(Nick)), Nick, true)],
-		    lists:any(fun(Pos) ->
-				      not lists:any(fun(L) -> re:run(Text, L, [anchored, {offset, Pos}, {capture, none} | Opts]) == match end,
-						    Longer)
-			      end, Ats);
+		    Theirs = lists:append(
+			       [[{S, L} || [{S, L}] <- Ms]
+				|| O <- Present, string:length(O) > string:length(Nick),
+				   re:run(O, Word(Nick), [{capture, none} | Opts]) == match,
+				   {match, Ms} <- [re:run(Text, Word(O), [global, {capture, first, index} | Opts])]]),
+		    lists:any(fun(Pos) -> not lists:any(fun({S, L}) -> Pos >= S andalso Pos < S + L end, Theirs) end,
+			      Spots);
 		error ->
-		    Near = <<"@", (quote(Nick))/binary, "[.-][\\p{L}\\p{N}]">>,
+		    Near = <<(quote(Nick))/binary, "[.-][\\p{L}\\p{N}]">>,
 		    lists:any(fun(Pos) -> re:run(Text, Near, [anchored, {offset, Pos}, {capture, none} | Opts]) /= match end,
-			      Ats)
+			      Spots)
 	    end;
 	nomatch ->
 	    false
-    end orelse re:run(Text, Lead, [{capture, none} | Opts]) == match.
+    end.
 
 %% A nick as a regular expression that matches it literally.
 quote(Nick) ->
