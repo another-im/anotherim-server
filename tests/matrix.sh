@@ -20,11 +20,16 @@
 #                         and `rtc`, the MatrixRTC block, which runs only when named: tests/matrix/rtc.sh, its knobs there)
 #   KEEP=1                leave the project running; VERBOSE=1 the drivers' output
 #   RIG_ONLY=1            bring the rig up and stop (implies KEEP)
-#   TACKY_SRC             the libtacky checkout, built, whose device the device block
-#                         runs (default /data/another-im/wt-lt-mx6: libtacky
-#                         fix/matrix-interop-12, integ/1.2 + the rig's fixes)
+#   TACKY_SRC             the libtacky checkout, built, whose device the device,
+#                         Element and Megolm blocks run (default ../libtacky,
+#                         the checkout beside this repository)
 #   TACKY_EXT             its native extensions, a _build/ext of the same
-#                         native code (default wt-lt-12's, integ/1.2 built)
+#                         native code (default $TACKY_SRC/_build/ext); a tree
+#                         without a built core/crypto/omemo/sqlite3 there stops
+#                         the run (exit 2) before the rig comes up, and so
+#                         does a tree that does not load in DEVICE_IMAGE once
+#                         the rig is up (device.tcl's packages); the tree
+#                         used is printed as `device: libtacky <dir> at <sha>`
 #   DEVICE_IMAGE          the image it runs in (localhost/libtacky-build:linux-l1)
 #   DEVICE_ONLY="1 2"     only these scenarios of the device block
 #   MATRIX_ONLY=element   the Element block (run only when named; it brings the
@@ -132,6 +137,34 @@ if [[ " ${MATRIX_ONLY:-} " == *" rtc "* ]]; then
     RTC=1
     COMPOSE_FILE=$COMPOSE_FILE:$here/compose.matrixrtc.yaml
 fi
+# the libtacky device (the device and Element blocks, test-megolm,
+# test-matrix-deb): TACKY_SRC, a libtacky checkout, by default the one
+# beside this repository (../libtacky), and TACKY_EXT, its build's native
+# extensions (by default its own _build/ext). Checked before the rig comes
+# up: a tree without a built ext would give a device that never starts
+# and a block of FAILs from its first step.
+TACKY_SRC=${TACKY_SRC:-$(cd "$root/.." && pwd)/libtacky}
+TACKY_EXT=${TACKY_EXT:-$TACKY_SRC/_build/ext}
+export TACKY_SRC TACKY_EXT
+if [[ ",${COMPOSE_PROFILES:-}," == *,device,* ]]; then
+    [ -f "$TACKY_SRC/tacky/xmpp/client/client.tcl" ] || {
+        echo "TACKY_SRC=$TACKY_SRC is no libtacky checkout (the device's tree; see tests/matrix.sh's knobs)" >&2
+        exit 2
+    }
+    for p in core crypto omemo sqlite3; do
+        [ -f "$TACKY_EXT/$p/pkgIndex.tcl" ] && ls "$TACKY_EXT/$p"/*.so >/dev/null 2>&1 || {
+            echo "TACKY_EXT=$TACKY_EXT has no built $p extension: build libtacky there first" \
+                "(docker/run.sh make all in $TACKY_SRC) or name a built tree with TACKY_SRC/TACKY_EXT" >&2
+            exit 2
+        }
+    done
+    echo "device: libtacky $TACKY_SRC at $(git -C "$TACKY_SRC" rev-parse --short HEAD 2>/dev/null || echo '?')," \
+        "ext $TACKY_EXT"
+    # a tree behind its own origin/develop (local refs, no fetch) is likely
+    # stale, ../libtacky above all; a warning, never a failure
+    git -C "$TACKY_SRC" merge-base --is-ancestor origin/develop HEAD 2>/dev/null ||
+        echo "WARNING: $TACKY_SRC's HEAD does not contain its origin/develop (stale tree? name a current one with TACKY_SRC)" >&2
+fi
 cd "$here"
 
 compose() { $COMPOSE "$@"; }
@@ -192,7 +225,9 @@ cleanup() {
 on_exit cleanup
 
 compose down -v >/dev/null 2>&1 || true
-compose up -d >/dev/null 2>&1
+up_err=$(compose up -d 2>&1 >/dev/null) || {
+    echo "the rig did not come up ($COMPOSE up -d):"; echo "$up_err" | tail -20; exit 1
+}
 for _ in $(seq 60); do
     ctl status >/dev/null 2>&1 && break
     sleep 1
@@ -204,6 +239,20 @@ for _ in $(seq 60); do
     sleep 1
 done
 for u in ann; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
+# the device's tree loads in its container as device.tcl loads it (an ext
+# built for another tree or image fails here, not at the first device step)
+if [[ ",${COMPOSE_PROFILES:-}," == *,device,* ]]; then
+    probe=$(compose exec -T device tclsh9.0 <<'EOF' 2>&1
+lappend auto_path /src/tacky {*}[lsort [glob -nocomplain -type d /src/_build/ext/*]] /src/tests/client /src/tests/driver
+if {[catch {package require tacky::driver; package require tacky::mockmedia; package require tacky::xmpp::client} err]} { puts "ERROR $err"; exit 1 }
+puts loaded
+EOF
+    ) || true
+    [ "$probe" = loaded ] || {
+        echo "the device's libtacky ($TACKY_SRC, ext $TACKY_EXT) does not load in ${DEVICE_IMAGE:-localhost/libtacky-build:linux-l1}: $probe" >&2
+        exit 2
+    }
+fi
 
 [ "${RIG_ONLY:-0}" = 1 ] && { KEEP=1; echo "rig up"; exit 0; }
 

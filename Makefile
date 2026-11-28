@@ -230,8 +230,8 @@ test-matrix: image
 # MUX beside the server, libtacky's device, matrix-nio and Element Web in a
 # MUX channel whose traffic is Megolm in a Matrix room the gateway hosts.
 # IMAGE (the server's, default localhost/anotherim-server:mg-sv), MUX_IMAGE,
-# TACKY_SRC/TACKY_EXT (a built libtacky) as tests/megolm.sh says; nothing is
-# built here.
+# TACKY_SRC/TACKY_EXT (a built libtacky, by default ../libtacky and its
+# _build/ext, checked by tests/matrix.sh); nothing is built here.
 test-megolm:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) \
 	    COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-megolm-rig) tests/megolm.sh

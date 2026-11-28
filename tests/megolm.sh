@@ -13,7 +13,7 @@
 #                         (default localhost/anotherim-server:mg-sv)
 #   MUX_IMAGE             mux's image, with -matrix-gateway (default localhost/mux:mg-mx)
 #   TACKY_SRC, TACKY_EXT  the libtacky checkout, built, whose device runs, and
-#                         its native extensions (default /data/another-im/wt-lt-mgm)
+#                         its native extensions (tests/matrix.sh's defaults and check)
 #   COMPOSE_PROJECT_NAME  the compose project (default anotherim-megolm-rig)
 #   MEGOLM_ONLY="1 2"     only these scenarios' checks
 #   KEEP=1, VERBOSE=1, ELEMENT_SHOTS   as tests/matrix.sh has them
@@ -23,13 +23,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export IMAGE=${IMAGE:-localhost/anotherim-server:mg-sv}
 export MUX_IMAGE=${MUX_IMAGE:-localhost/mux:mg-mx}
-export TACKY_SRC=${TACKY_SRC:-/data/another-im/wt-lt-mgm}
-export TACKY_EXT=${TACKY_EXT:-$TACKY_SRC/_build/ext}
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-megolm-rig}
 export MATRIX_ONLY=megolm
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 for i in "$IMAGE" "$MUX_IMAGE"; do
     "$ENGINE" image exists "$i" 2>/dev/null || { echo "no image $i (the server's: make image; mux's: its make image)"; exit 1; }
 done
-[ -d "$TACKY_EXT" ] || { echo "no built libtacky at $TACKY_SRC ($TACKY_EXT missing)"; exit 1; }
 exec "$here/matrix.sh"

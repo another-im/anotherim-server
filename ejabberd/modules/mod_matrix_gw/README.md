@@ -312,8 +312,12 @@ the Matrix side), `rooms` (complete MUC rooms), `9`/`content` (profiles,
 replies, mentions, places, polls, stickers, receipts), `device`
 (libtacky's real device against the gateway, compose profile `device`:
 `tests/matrix/device.tcl` runs dora's two installations in the
-libtacky-build image over a libtacky checkout, `TACKY_SRC`, with its
-`_build/ext`, `TACKY_EXT`; `mxdev.py` is matrix-nio with its encryption;
+libtacky-build image over a libtacky checkout, `TACKY_SRC` (default
+`../libtacky`, the checkout beside this repository), with its built
+`_build/ext`, `TACKY_EXT` (default `$TACKY_SRC/_build/ext`; `matrix.sh`
+stops with exit 2 before the rig comes up when the tree or its built
+`core`, `crypto`, `omemo` or `sqlite3` extension is missing, and again once
+the rig is up when the tree does not load in the device's container); `mxdev.py` is matrix-nio with its encryption;
 `matrix-e2ee-design.md` §7.3's scenarios and files, a call and a room,
 16 a room of version 12 with more events before the device's join than
 `get_missing_events` brings, `DEVICE_ONLY` picks scenarios) and, last, `fedauth` (a hostile server:

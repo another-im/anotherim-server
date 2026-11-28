@@ -1635,8 +1635,11 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   us, both ways, a second Element session; tests/matrix/element.sh.
 - **`make test-megolm`** (Megolm channels: the real-client rig): the
   Matrix rig with MUX beside the server, run against images given, not
-  built (`IMAGE`, `MUX_IMAGE`, `TACKY_SRC` with a built libtacky:
-  tests/megolm.sh). A MUX channel whose traffic is Megolm in a Matrix room
+  built (`IMAGE`, `MUX_IMAGE`, `TACKY_SRC` with a built libtacky,
+  default `../libtacky`, its native extensions `TACKY_EXT`, default
+  `$TACKY_SRC/_build/ext`, checked before the rig starts: tests/megolm.sh,
+  tests/matrix.sh). The Element block and `make test-matrix-deb` run the
+  same device and take the same two knobs. A MUX channel whose traffic is Megolm in a Matrix room
   the gateway hosts, used by libtacky's device (two members, then a
   second device of one), matrix-nio and Element Web as Matrix guests:
   both ways encrypted, the archive from mux for a later device, a new
