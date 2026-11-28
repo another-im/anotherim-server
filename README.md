@@ -1037,6 +1037,16 @@ A server on ProcessOne's ejabberd package gets the same with four things:
 docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl register admin <domain> <password>
 ```
 
+The admin API on the loopback's 5280 takes the admin's OAuth token alone
+(no password, nothing for the address; the sidecars share that loopback):
+
+```sh
+docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl oauth_issue_token admin@<domain> 3600 ejabberd:admin
+curl -H "Authorization: Bearer <token>" -d '{"host":"<domain>"}' http://127.0.0.1:5280/api/registered_users   # inside the container's network
+```
+
+No sidecar calls the API; ejabberdctl does the work.
+
 ### Deleted accounts
 
 Whoever registered the username of a deleted account would inherit what
@@ -1451,6 +1461,7 @@ make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-cluster   # live: mod_schedule on two nodes joined as one cluster
 make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 make test-tombstones     # live: a deleted username refused, freed by hand, expired
+make test-admin-api      # live: the admin API takes the admin's OAuth token alone
 make test-matrix    # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
 make test-megolm    # live: Megolm MUX channels with libtacky, matrix-nio and Element Web
@@ -1871,6 +1882,13 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     frees bob, who registers again, and a second one says there is none;
   - with `expire` made three seconds (`reload_config`), ann's name is free
     once they are past, and nothing expired is listed.
+- **`make test-admin-api`** runs the image as `make env` writes it and
+  calls the API from the server's own loopback, where the sidecars are. No
+  credentials (registered_users, status, change_password) and the admin's
+  right password by Basic auth are refused; the admin's token with the
+  scope `ejabberd:admin` is answered; bob's token, the admin's with
+  another scope, a made-up one and a revoked one are refused; ejabberdctl
+  still answers.
 - **`make test-client-access`** runs the image as `make env` writes it,
   ann's devices each a SASL2 user agent naming its device. It checks:
   - her account's disco#info lists `urn:xmpp:cam:0` to her;

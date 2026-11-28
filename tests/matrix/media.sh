@@ -46,8 +46,8 @@ if want 8 || want media; then
     # AUDIT-A A1: a hostile Matrix server (tests/matrix/evil.py as
     # store.test:9444, under store.test's certificate) names the gateway's
     # own admin API (http://127.0.0.1:5280/api/register) as its file's
-    # Location (and its status, which the loopback reads with no
-    # credentials), as the legacy endpoint's redirect, and an https address
+    # Location (and its status; the API itself answers neither without
+    # the admin's token), as the legacy endpoint's redirect, and an https address
     # of the rig's private network; the gateway fetches none of them (a
     # refusal logged, not-allowed to ann, no account made), and still
     # follows a Location into the store (the control: the server was asked)

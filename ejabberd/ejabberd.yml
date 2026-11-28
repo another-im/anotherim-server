@@ -435,12 +435,20 @@ api_permissions:
       - ejabberd_ctl
     who: all
     what: "*"
+  ## The HTTP API (the 5280 listener) takes an OAuth token alone, of the
+  ## admin, with the scope ejabberd:admin: `ejabberdctl oauth_issue_token
+  ## admin@<domain> <seconds> ejabberd:admin`. No password (Basic auth),
+  ## and the address alone is nothing: the sidecars share ejabberd's network namespace, so
+  ## a request from the loopback says nothing of who sent it (an SSRF in
+  ## one of them: the tackygram audits of 2026-10-25 and 2026-11-02, the
+  ## review R6-8 of 2026-11-28), and a token is never in a URL an SSRF can
+  ## name. The loopback stays a condition beside the token, for a listener
+  ## that is not on 127.0.0.1 alone. No sidecar calls the API (apushd, the
+  ## gateways, MUX, the directory: XMPP and ejabberdctl only), so none has
+  ## a token; one that needs a command gets its own entry here and a token
+  ## scoped to that command's name.
   "admin access":
     who:
-      access:
-        allow:
-          - acl: loopback
-          - acl: admin
       oauth:
         scope: "ejabberd:admin"
         access:
@@ -451,12 +459,6 @@ api_permissions:
       - "*"
       - "!stop"
       - "!start"
-  ## No command for an address alone: status and connected_users_number
-  ## used to answer any request from the loopback unauthenticated, which
-  ## the gateways and the components in this network namespace could be
-  ## made to send (an SSRF in one of them: the tackygram audits of
-  ## 2026-10-25 and 2026-11-02). Nothing here calls the API: the Makefile,
-  ## the tests and the health checks use ejabberdctl.
 
 shaper:
   normal:

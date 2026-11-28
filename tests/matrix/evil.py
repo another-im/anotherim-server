@@ -6,9 +6,10 @@ verified TLS takes it): mxc://store.test:PORT/ID downloads answer
 
   ssrf      the spec's multipart whose second part is a Location to the
             gateway's own admin API on the loopback (a registration)
-  ssrfread  the same to the admin API's status, which the loopback may
-            read with no credentials (the old gateway put its answer in
-            the store and gave ann the link)
+  ssrfread  the same to the admin API's status, which the loopback once
+            read with no credentials and the API now refuses without the
+            admin's token (the old gateway put its answer in the store and
+            gave ann the link)
   ssrfold   M_UNRECOGNIZED, then the legacy endpoint's 307 to the same
   private   a Location to an https address in the rig's private network
             (synapse.test's federation port)
