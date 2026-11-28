@@ -25,11 +25,10 @@
 # address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
 # volumes, the voice ports published on ejabberd and no other, the mux-tls
 # sidecar with the certificates (and the database volume with CERTS=acme);
-# the voice signalling published as 127.0.0.1:7880 to the relay mux-sfu
-# (sfu-relay.pl) in ejabberd's namespace, and, with ejabberd's image, the
-# relay carrying a connection from the host's loopback to a stand-in on
-# 127.0.0.1:7880 inside a container, where the port published straight to
-# 7880 reaches nothing.
+# the voice signalling published as 127.0.0.1:7880 to the component's own
+# -voice-bind 0.0.0.0:7880, no relay service; with the component's image
+# (MUX_IMAGE), its box's LiveKit in a container of its own answering a
+# port published to the host's loopback with -voice-bind, and not without.
 # With TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by
 # default and no UDP port published twice, a range overlapping the voice's
 # (given, or the old default kept from the gateway's env) or the TURN
@@ -137,7 +136,7 @@ cfg=$(config || true)
 got=$(ports <<<"$cfg" | sort)
 base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null) |
     ports | sort)
-voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7890/tcp"; } | sort)
+voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7880/tcp"; } | sort)
 check "ejabberd publishes its own ports and the voice ports, no other" \
     eval '[ -n "$base" ] && [ "$(comm -13 <(echo "$base") <(echo "$got"))" = "$voice" ] && [ -z "$(comm -23 <(echo "$base") <(echo "$got"))" ]'
 check "the component: its image, ejabberd's network, its env (both names), the box's command (the guests' names too), the volumes, restarted" \
@@ -155,7 +154,7 @@ assert e["MUX_PORT"] == "5348" and e["MUC2_PORT"] == "5348"
 # rename-mux:keep-end
 cmd=m["command"]
 assert cmd[:2] == ["-data", "/var/lib/mux"], cmd
-for k, val in (("-public-ip", sys.argv[4]), ("-turn", "off"), ("-voice-turn-udp", "3479"), ("-voice-turn-tls", "5349"),
+for k, val in (("-public-ip", sys.argv[4]), ("-voice-bind", "0.0.0.0:7880"), ("-turn", "off"), ("-voice-turn-udp", "3479"), ("-voice-turn-tls", "5349"),
                ("-turn-host", sys.argv[2]), ("-tls-cert", "/run/tls/cert.pem"), ("-tls-key", "/run/tls/key.pem")):
     assert cmd[cmd.index(k) + 1] == val, (k, cmd)
 # the guests as ejabberd.yml names them ($ as compose renders it, or kept escaped)
@@ -170,37 +169,42 @@ assert t["network_mode"] == "none" and t["entrypoint"] == ["/bin/sh", "/tls-sync
 assert tv["/certs"]["type"] == "bind" and tv["/tls"]["type"] == "volume" and "/database" not in tv
 assert t["environment"]["DOMAIN"] == sys.argv[2]' \
     "$MUX_IMAGE" "$DOMAIN" "$mux_secret" "$IP" <<<"$cfg"
-check "the voice signalling's relay: mux-sfu in ejabberd's namespace, sfu-relay.pl in ejabberd's image, read-only, no capability" \
+check "no relay service for the voice signalling (the component binds it)" \
     python -c 'import json,sys
-s=json.load(sys.stdin)["services"]["mux-sfu"]
-v={x["target"]: x for x in s["volumes"]}
-assert s["image"] == sys.argv[1] and s["network_mode"] == "service:ejabberd", s
-assert s["entrypoint"] == ["/usr/bin/perl", "/sfu-relay.pl"] and s["read_only"] and s["cap_drop"] == ["ALL"]
-assert v["/sfu-relay.pl"]["type"] == "bind" and v["/sfu-relay.pl"].get("read_only")
-assert "ports" not in s and s["restart"] == "unless-stopped"' "$IMAGE" <<<"$cfg"
-# The relay itself, with ejabberd's image: a stand-in for LiveKit on
-# 127.0.0.1:7880 inside a container, the port published to the host's
-# loopback (a free one) reaching it through sfu-relay.pl in that
-# container's namespace; published straight to 7880, as the overlay did
-# before (interop #57), it reaches nothing.
-if "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then
-    sfu=anotherim-test-sfu-$$
-    "$ENGINE" rm -f "$sfu" "$sfu-relay" >/dev/null 2>&1 || true
-    "$ENGINE" run -d --name "$sfu" -p 127.0.0.1::7890 -p 127.0.0.1::7880 --entrypoint /usr/bin/perl "$IMAGE" -MIO::Socket::INET -e \
-        '$s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 7880, Listen => 5, ReuseAddr => 1) or die $!;
-         while ($c = $s->accept) { <$c>; print $c "HTTP/1.0 200 OK\r\nContent-Length: 9\r\n\r\nlivekit\r\n"; close $c }' >/dev/null
-    "$ENGINE" run -d --name "$sfu-relay" --network "container:$sfu" --read-only --cap-drop ALL --user 9000 \
-        -v "$root/sfu-relay.pl:/sfu-relay.pl:ro,z" --entrypoint /usr/bin/perl "$IMAGE" /sfu-relay.pl >/dev/null
-    relayed=$("$ENGINE" port "$sfu" 7890/tcp | head -1)
-    straight=$("$ENGINE" port "$sfu" 7880/tcp | head -1)
-    for _ in $(seq 20); do curl -s -m 2 "http://$relayed/" | grep -q livekit && break; sleep 0.5; done
-    check "live: the published port reaches the signalling through sfu-relay.pl" \
-        eval 'curl -s -m 5 "http://$relayed/" | grep -q livekit && curl -s -m 5 "http://$relayed/" | grep -q livekit'
-    check "live: published straight to 127.0.0.1:7880 inside, it reaches nothing" \
-        eval '! curl -s -m 5 "http://$straight/" | grep -q livekit'
-    "$ENGINE" rm -f -t 1 "$sfu-relay" "$sfu" >/dev/null 2>&1 || true
+s=json.load(sys.stdin)["services"]
+assert "mux-sfu" not in s and set(s) >= {"ejabberd", "mux", "mux-tls"}, sorted(s)' <<<"$cfg"
+# The component's own bind, with its image: the box's LiveKit in a
+# container of its own (no server to connect to: the box starts first),
+# 7880 published to a free port of the host's loopback. With -voice-bind
+# 0.0.0.0:7880 the published port reaches the signalling; without it
+# LiveKit has the container's loopback alone, which the port never
+# reaches (interop #57, before the option).
+if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
+    sfu=anotherim-test-muxbind-$$
+    lk() {  # lk NAME ARGS...: the image's box, voice alone, 7880 published
+        local name=$1; shift
+        "$ENGINE" rm -f "$name" >/dev/null 2>&1 || true
+        "$ENGINE" run -d --name "$name" -p 127.0.0.1::7880 -e COMPONENT_SECRET=rig-secret-$$ \
+            -e MUX_DOMAIN=mux.$DOMAIN "$MUX_IMAGE" -data /var/lib/mux -port 9 -public-ip "$IP" \
+            -voice builtin -turn off -voice-turn-udp 0 "$@" >/dev/null
+        "$ENGINE" port "$name" 7880/tcp | head -1
+    }
+    bound=$(lk "$sfu" -voice-bind 0.0.0.0:7880)
+    plain=$(lk "$sfu-lo")
+    for _ in $(seq 40); do
+        curl -fs -m 2 "http://$bound/" >/dev/null && break
+        sleep 0.5
+    done
+    check "live: with -voice-bind 0.0.0.0:7880 the published port reaches the box's LiveKit" \
+        eval 'curl -fs -m 5 "http://$bound/" >/dev/null'
+    check "live: the box says where it listens" \
+        eval '"$ENGINE" logs "$sfu" 2>&1 | grep "signalling 0.0.0.0:7880" >/dev/null'
+    for _ in $(seq 20); do "$ENGINE" logs "$sfu-lo" 2>&1 | grep "signalling 127.0.0.1:7880" >/dev/null && break; sleep 0.5; done
+    check "live: without it (LiveKit on the container's loopback) the published port reaches nothing" \
+        eval '! curl -fs -m 5 "http://$plain/" >/dev/null'
+    "$ENGINE" rm -f -t 1 "$sfu" "$sfu-lo" >/dev/null 2>&1 || true
 else
-    echo "skip  live: the relay, no image $IMAGE"
+    echo "skip  live: the component's bind, no image $MUX_IMAGE"
 fi
 menv MUX=1 CERTS=acme >/dev/null
 check "with CERTS=acme mux-tls reads the database volume too" \
@@ -271,17 +275,26 @@ check "make certs-selfsigned names mux.<domain>" \
 if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     menv MUX=1 >/dev/null
     up=1
-    (cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d >/dev/null 2>&1) || true
+    upout=$(cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d 2>&1) || echo "$upout" | tail -8 | sed 's/^/      up: /'
     logs() { (cd "$root" && $COMPOSE --env-file "$state/compose.env" logs --no-log-prefix "$1" 2>/dev/null); }
     for _ in $(seq 90); do
-        logs mux | grep -q "connected as mux.$DOMAIN" && break
+        logs mux | grep "connected as mux.$DOMAIN" >/dev/null && break
         sleep 1
     done
     logs mux | tail -8 | sed 's/^/      mux: /'
-    check "live: the component connects as mux.$DOMAIN" eval 'logs mux | grep -q "connected as mux.$DOMAIN"'
-    check "live: mux-tls copied the server's certificate for it" eval 'logs mux-tls | grep -q "tls-sync: the gateway.s certificate from"'
-    check "live: the box started its voice server (LiveKit)" eval 'logs mux | grep -qi "livekit"'
-    check "live: no usage error from the box's options" eval '! logs mux | grep -qiE "usage|cannot read /run/tls"' || true
+    check "live: the component connects as mux.$DOMAIN" eval 'logs mux | grep "connected as mux.$DOMAIN" >/dev/null'
+    check "live: mux-tls copied the server's certificate for it" eval 'logs mux-tls | grep "tls-sync: the gateway.s certificate from" >/dev/null'
+    check "live: the box started its voice server (LiveKit)" eval 'logs mux | grep -i "livekit" >/dev/null'
+    # The signalling where the host's TLS proxy looks for it: the host's
+    # loopback 7880, published into ejabberd's namespace, where -voice-bind
+    # has LiveKit listen (interop #57; mux 0.1 needed the mux-sfu relay).
+    for _ in $(seq 30); do curl -fs -m 2 http://127.0.0.1:7880/ >/dev/null && break; sleep 1; done
+    check "live: the host's 127.0.0.1:7880 reaches the box's LiveKit (-voice-bind, no relay)" \
+        eval 'curl -fs -m 5 http://127.0.0.1:7880/ >/dev/null'
+    # (The first starts may say "cannot read /run/tls/cert.pem": mux-tls
+    # copies the certificate after the component starts, which restarts
+    # until it is there; the connect check above is the outcome.)
+    check "live: no usage error from the box's options" eval '! logs mux | grep -i "usage" >/dev/null'
     (cd "$root" && $COMPOSE --env-file "$state/compose.env" down -v >/dev/null 2>&1) || true
     up=0
 else
