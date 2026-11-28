@@ -515,7 +515,9 @@ no_push_hint() ->
     Rooms = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
     ?assertNotEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint]))),
     ?assertEqual(mention, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reference(<<"xmpp:", ?ANN/binary>>)]))),
-    ?assertEqual(mention, F(Rooms, groupchat(<<"carol">>, <<"Ann, look">>, [Hint]))),
+    ?assertNotEqual(push, F(Rooms, groupchat(<<"carol">>, <<"Ann, look">>, [Hint]))),
+    Legacy = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}, {<<"apushNickMentions">>, [<<"1">>]}]),
+    ?assertEqual(mention, F(Legacy, groupchat(<<"carol">>, <<"Ann, look">>, [Hint]))),
     ?assertEqual(mention, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reply(?ANN)]))),
     ?assertNotEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint, reply(<<?ROOM/binary, "/Ann">>)]))),
     %% a private message of the mentions-only room, replying to our nick there
@@ -596,7 +598,9 @@ captions() ->
     ?assertEqual(push, mod_apush:filter(reg([]), msg(?BOB, ?PHONE, chat, <<"Holidays">>, [attach_to(<<"A">>)]), ?NOW)),
     ?assertNotEqual(push, mod_apush:filter(reg([]), groupchat(<<"carol">>, <<"Holidays">>, Caption), ?NOW)),
     Rooms = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
-    ?assertEqual(mention, mod_apush:filter(Rooms, groupchat(<<"carol">>, <<"Ann, look">>, Caption), ?NOW)),
+    ?assertNotEqual(push, mod_apush:filter(Rooms, groupchat(<<"carol">>, <<"Ann, look">>, Caption), ?NOW)),
+    Legacy = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}, {<<"apushNickMentions">>, [<<"1">>]}]),
+    ?assertEqual(mention, mod_apush:filter(Legacy, groupchat(<<"carol">>, <<"Ann, look">>, Caption), ?NOW)),
     ?assertEqual(mention, mod_apush:filter(reg([]), groupchat(<<"carol">>, <<"x">>, [reference(<<"xmpp:ann@example.com">>) | Caption]), ?NOW)).
 
 filter() ->
@@ -614,8 +618,9 @@ filter() ->
 mentions() ->
     Reg = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
     F = fun(M) -> mod_apush:filter(Reg, M, ?NOW) end,
-    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"hey @ann: look">>, []))),
-    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"Ann, hi">>, []))),
+    %% our nick in the body alone is none (libtacky#55; nick_in_text/0)
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"hey @ann: look">>, []))),
+    ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"Ann, hi">>, []))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"annabel is here">>, []))),
     ?assertNotEqual(push, F(groupchat(<<"carol">>, <<"nothing for you">>, []))),
     %% our own message coming back from the room
@@ -667,26 +672,42 @@ mentions() ->
     %% a chat is never a mention
     ?assertEqual(push, F(msg(?BOB, ?PHONE, chat, <<"x">>, [channel()]))).
 
-%% libtacky#55: our nick in the text is a mention only where it addresses
-%% us ("@nick", or the nick opening the text before a colon or comma),
-%% never in a link, and never in a message that marks its mentions.
+%% libtacky#55: our nick in the text alone is no mention; only a
+%% registration with apushNickMentions "1" (libtacky's muc_legacy_mentions)
+%% counts it, as a whole word anywhere, marked or not, never in a link or
+%% a code span; an unreadable body only by its markers.
 nick_in_text() ->
-    Reg = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Max">>]}]),
+    Default = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Max">>]}]),
+    D = fun(Body, Els) -> mod_apush:filter(Default, groupchat(<<"carol">>, Body, Els), ?NOW) end,
+    [?assertNotEqual(mention, D(B, [])) || B <- [<<"Privet, Max">>, <<"@Max hi">>, <<"Max: hi">>, <<"max, look">>]],
+    ?assertEqual(mention, D(<<"Max: hi">>, [reference(<<"xmpp:", ?ROOM/binary, "/Max">>)])),
+    ?assertEqual(mention, D(<<"hi">>, [mention([{<<"jid">>, ?ANN}])])),
+    ?assertEqual(mention, D(<<"right">>, [reply(<<?ROOM/binary, "/Max">>)])),
+    %% the field is kept by bind and never goes to apushd
+    Reg = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Max">>]}, {<<"apushNickMentions">>, [<<"1">>]}]),
+    ?assertEqual(<<"1">>, mod_apush:field(<<"apushNickMentions">>, Reg)),
+    ?assertNot(lists:member(<<"apushNickMentions">>, [V || #xdata_field{var = V} <- (mod_apush:public(Reg))#xdata.fields])),
+    ?assert(mod_apush:wants_nick_mentions(reg([{<<"apushNickMentions">>, [<<"true">>]}]))),
+    ?assertNot(mod_apush:wants_nick_mentions(reg([{<<"apushNickMentions">>, [<<"0">>]}]))),
+    ?assertNot(mod_apush:wants_nick_mentions(Default)),
     F = fun(Body, Els) -> mod_apush:filter(Reg, groupchat(<<"carol">>, Body, Els), ?NOW) end,
-    ?assertEqual(mention, F(<<"@max look">>, [])),
-    ?assertEqual(mention, F(<<"  Max: look">>, [])),
-    ?assertEqual(mention, F(<<"max, look">>, [])),
-    ?assertNotEqual(mention, F(<<"Privet, Max">>, [])),
-    ?assertNotEqual(mention, F(<<"see https://example.com/max-bridge">>, [])),
-    ?assertNotEqual(mention, F(<<"see https://social.example/@max">>, [])),
-    ?assertNotEqual(mention, F(<<"mail max@example.com">>, [])),
-    ?assertNotEqual(mention, F(<<"Maximum: no">>, [])),
-    %% a message that marks someone else: our nick in its text is none
-    ?assertNotEqual(mention, F(<<"@max and @bob">>, [reference(<<"xmpp:", ?ROOM/binary, "/bob">>)])),
-    ?assertNotEqual(mention, F(<<"@max">>, [mention([{<<"jid">>, <<"bob@example.com">>}])])),
+    [?assertEqual(mention, F(B, [])) || B <- [<<"Privet, Max">>, <<"@max look">>, <<"  Max: look">>, <<"max, look">>,
+					      <<"hi MAX!">>, <<"ну, Max?"/utf8>>, <<"`code` and max">>]],
+    [?assertNotEqual(mention, F(B, [])) || B <- [<<"see https://example.com/max-bridge">>,
+						 <<"see https://social.example/@max">>, <<"www.max.example">>,
+						 <<"xmpp:max@example.com">>, <<"mailto:max@example.com">>,
+						 <<"run `max`">>, <<"run ``max -v``">>,
+						 <<"```\nmax\n```\nok">>, <<"```sh\nmax --help">>,
+						 <<"Maximum">>, <<"Maxi">>, <<"Maximilian: no">>]],
+    %% marked or not: our nick counts beside another's mark
+    ?assertEqual(mention, F(<<"@max and @bob">>, [reference(<<"xmpp:", ?ROOM/binary, "/bob">>)])),
+    ?assertEqual(mention, F(<<"@max">>, [mention([{<<"jid">>, <<"bob@example.com">>}])])),
+    %% OMEMO: the body is not read, only the markers count
+    ?assertNotEqual(mention, F(<<"Max">>, [omemo(true)])),
+    ?assertEqual(mention, F(<<"x">>, [omemo(true), reference(<<?ROOM/binary, "/Max">>)])),
     %% a longer nick at the "@": a room whose occupants are not known here
     %% (this one is not running) ends ours at no "." or "-" before a letter
-    Ann = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " ann">>]}]),
+    Ann = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " ann">>]}, {<<"apushNickMentions">>, [<<"1">>]}]),
     G = fun(Body) -> mod_apush:filter(Ann, groupchat(<<"carol">>, Body, []), ?NOW) end,
     ?assertNotEqual(mention, G(<<"@ann.bee look">>)),
     ?assertNotEqual(mention, G(<<"@Ann-Marie look">>)),
@@ -696,15 +717,21 @@ nick_in_text() ->
     ?assertEqual(mention, G(<<"@ann. ok">>)),
     ?assertEqual(mention, G(<<"look, @ann-">>)),
     ?assertEqual(mention, G(<<"@ann.bee or @ann">>)),
+    ?assertNotEqual(mention, G(<<"ask ann.bee">>)),
+    ?assertEqual(mention, G(<<"hi ann">>)),
     %% with the occupants known, a longer present nick written whole is theirs
     Present = fun(Nicks) -> fun() -> {ok, Nicks} end end,
     Them = Present([<<"ann">>, <<"Ann Bee">>, <<"ann.bee">>, <<"Ann-Marie">>, <<"carol">>, <<"a">>]),
     [?assertNot(mod_apush:text_mentions(B, <<"ann">>, Them))
-     || B <- [<<"@ann.bee look">>, <<"@Ann-Marie look">>, <<"@Ann Bee look">>, <<"@ANN BEE">>]],
+     || B <- [<<"@ann.bee look">>, <<"@Ann-Marie look">>, <<"@Ann Bee look">>, <<"@ANN BEE">>, <<"hi Ann Bee">>,
+	      <<"ann.bee: x">>]],
     [?assert(mod_apush:text_mentions(B, <<"ann">>, Them))
-     || B <- [<<"@ann look">>, <<"@ann, hi">>, <<"ann: hi">>, <<"@Ann Beer">>, <<"@ann.bee and @ann">>]],
+     || B <- [<<"@ann look">>, <<"@ann, hi">>, <<"ann: hi">>, <<"@Ann Beer">>, <<"@ann.bee and @ann">>, <<"hi ann">>]],
+    %% a longer nick with ours inside it, not at its start
+    ?assertNot(mod_apush:text_mentions(<<"hi Lee Ann">>, <<"ann">>, Present([<<"Lee Ann">>]))),
+    ?assert(mod_apush:text_mentions(<<"Lee Ann and ann">>, <<"ann">>, Present([<<"Lee Ann">>]))),
     ?assert(mod_apush:text_mentions(<<"@ann.bee">>, <<"ann">>, Present([]))),	% ann.bee is gone
-    ?assertNot(mod_apush:text_mentions(<<"hi ann">>, <<"ann">>, fun() -> error(asked) end)),
+    ?assertNot(mod_apush:text_mentions(<<"hi annabel">>, <<"ann">>, fun() -> error(asked) end)),
     %% a nick is matched as written, never as a pattern
     ?assert(mod_apush:text_mentions(<<"@a.(b\\E* hi">>, <<"a.(b\\E*">>, Present([<<"a.(b\\E*x">>]))),
     ?assertNot(mod_apush:text_mentions(<<"@aX(b">>, <<"a.(b">>, Present([]))),
@@ -740,8 +767,10 @@ quiet_chats() ->
     ?assertEqual(quiet, F(msg(?BOB, <<"hi">>))),
     ?assertEqual(push, F(msg(<<"erin@example.com/x">>, <<"hi">>))),
     ?assertEqual(quiet, F(groupchat(<<"carol">>, <<"hi all">>, []))),
-    ?assertEqual(mention, F(groupchat(<<"carol">>, <<"@Ann look">>, []))),
+    ?assertEqual(quiet, F(groupchat(<<"carol">>, <<"@Ann look">>, []))),
     ?assertEqual(mention, F(groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ROOM/binary, "/Ann">>)]))),
+    Legacy = reg([{<<"apushQuiet">>, [<<?ROOM/binary, " Ann">>]}, {<<"apushNickMentions">>, [<<"1">>]}]),
+    ?assertEqual(mention, mod_apush:filter(Legacy, groupchat(<<"carol">>, <<"@Ann look">>, []), ?NOW)),
     ?assertEqual(push, F(msg(?ROOM_CAROL, ?PHONE, chat, <<"psst">>, [muc_user()]))),
     %% muted wins over quiet
     Both = reg([{<<"apushQuiet">>, [<<"bob@example.com">>]}, {<<"apushMuted">>, [<<"bob@example.com">>]}]),
@@ -1120,10 +1149,12 @@ present_nicks() ->
     [Join(Full, Nick) || {Full, Nick} <- Others],
     All = lists:sort([<<"Ann">> | [N || {_, N} <- Others]]),
     ?assertEqual({ok, All}, nicks_when(Room, All, 50)),
-    Reg = reg([{<<"apushMentionsOnly">>, [<<Room/binary, " Ann">>]}]),
+    Reg = reg([{<<"apushMentionsOnly">>, [<<Room/binary, " Ann">>]}, {<<"apushNickMentions">>, [<<"1">>]}]),
     F = fun(Body) -> mod_apush:filter(Reg, msg(<<Room/binary, "/carol">>, ?PHONE, groupchat, Body, []), ?NOW) end,
-    [?assertNotEqual(mention, F(B)) || B <- [<<"@ann.bee look">>, <<"@Ann-Marie look">>, <<"@Ann Bee look">>]],
-    [?assertEqual(mention, F(B)) || B <- [<<"@ann look">>, <<"@ann, hi">>, <<"ann: hi">>, <<"@Ann Bee and @Ann">>]],
+    [?assertNotEqual(mention, F(B)) || B <- [<<"@ann.bee look">>, <<"@Ann-Marie look">>, <<"@Ann Bee look">>,
+					      <<"hi Ann Bee">>, <<"ann.bee, look">>]],
+    [?assertEqual(mention, F(B)) || B <- [<<"@ann look">>, <<"@ann, hi">>, <<"ann: hi">>, <<"@Ann Bee and @Ann">>,
+					   <<"Privet, Ann">>, <<"Ann Bee and Ann">>]],
     %% Ann Bee has left: "@Ann Bee" is Ann
     ejabberd_router:route(#presence{type = unavailable, from = j(<<"bee@example.com/x">>),
 				    to = j(<<Room/binary, "/Ann Bee">>)}),
@@ -1298,7 +1329,8 @@ silent() ->
     [Other] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"urn:example">>, [], [])])),
     ?assertNot(maps:is_key(<<"silent">>, summary(Other, Priv))),
     %% a room's mention, sent quietly: both flags
-    Room = enable(<<"ann@example.com/rooms">>, [key_field(Pub), {<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
+    Room = enable(<<"ann@example.com/rooms">>, [key_field(Pub), {<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]},
+						{<<"apushNickMentions">>, [<<"1">>]}]),
     [Mention] = pushes([Room], groupchat(<<"carol">>, <<"Ann, tomorrow">>, [Silent])),
     ?assertMatch(#{<<"mention">> := true, <<"silent">> := true}, summary(Mention, Priv)),
     %% a quiet chat (libtacky#57): pushed, silent and quiet; its mention rings
@@ -1306,7 +1338,7 @@ silent() ->
 						    {<<"apushQuiet">>, [<<"bob@example.com">>, <<?ROOM/binary, " Ann">>]}]),
     [Q1] = pushes([QuietReg], msg(?BOB, <<"later">>)),
     ?assertMatch(#{<<"quiet">> := true, <<"silent">> := true}, summary(Q1, Priv)),
-    [Q2] = pushes([QuietReg], groupchat(<<"carol">>, <<"@Ann now">>, [])),
+    [Q2] = pushes([QuietReg], groupchat(<<"carol">>, <<"@Ann now">>, [reference(<<?ROOM/binary, "/Ann">>)])),
     ?assertMatch(#{<<"mention">> := true}, summary(Q2, Priv)),
     ?assertNot(maps:is_key(<<"silent">>, summary(Q2, Priv))),
     %% a muted chat stays muted
