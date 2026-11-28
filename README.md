@@ -50,7 +50,7 @@ anotherim-server/
 | | |
 |---|---|
 | **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. The username of a deleted account is never registered again (`mod_tombstones`, see "Deleted accounts" below). |
-| **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself; the release needs a patch of ours for it (see "Patched ejabberd"). |
+| **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself, or, for a client that cannot, a web browser on the challenge's page (`/captcha` on 5443, linked from the challenge); the release needs patches of ours for it (see "Patched ejabberd"). |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/silent/0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **scheduled messages** | `mod_schedule` (`https://ns.another.im/schedule/0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
@@ -1195,10 +1195,9 @@ image, and with no `captcha_cmd`, as here, a room cannot be made
 CAPTCHA-protected at all and anyone joins. `ejabberd/patches/ejabberd-captcha-pow-challenges.patch`
 gives `ejabberd_captcha:create_captcha/6`, the message challenge of
 `mod_muc_room` (and `mod_block_strangers`), the SHA-256 field beside the
-image (or alone, its body then naming no URL), bound to the occupant JID, the
+image (or alone), bound to the occupant JID, the
 answer checked by the release's own `process_pow_reply`, and makes
-`is_feature_available/0` true with `captcha_pow` alone, while
-`mod_register_web`'s HTML form keeps asking for `captcha_cmd`. The build
+`is_feature_available/0` true with `captcha_pow` alone. The build
 stage applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
 grace period, the subscribe, mod_privilege, the resumption wait, SASL
@@ -1377,6 +1376,53 @@ TLS is the HTTP listener's -- instead of refusing it as a downgrade
 logs in over wss://. Tests: `ejabberd/patches/test/blocking_tests.erl`,
 `scram_gs2_y_tests.erl`, and `make test-module-deb` (`xmpp-client.py
 blocked`, `wsscram`).
+
+The proof of work in a web browser (2026-11-28), last in `series`:
+`ejabberd/patches/ejabberd-captcha-pow-web.patch` (`ejabberd_captcha`,
+`mod_register_web`; upstream branch `fix/captcha-pow-web`) is for the
+clients that do not compute the XEP-0158 hashcash in band: libtacky's
+`register.tcl` does, Conversations 2.21.5, Gajim 2.7.0 and Dino 0.5.1 have
+no code for it (Gajim and Dino show the SHA-256 field as a text field
+labelled with the hex suffix, Conversations fails a registration form
+without an image). The challenge's web page, `<captcha_url>/<id>`, carries
+the proof of work when the challenge has one, beside the image when
+`captcha_cmd` is set too: a script in the page finds the counter the
+in-band answer carries (hex sha256(`from` + counter) ending with the
+field's label, the same binding) and shows the answer, `from` and the
+counter, with a Copy button, to be entered in the field the client shows
+(Gajim, Dino: the client answers in band and its join or registration
+goes on as it expects). A challenge that calls something back (a room's
+join, a stranger's subscription request) has a Send button too, for a
+client that shows no form (Conversations, Dino in a room: the link in the
+body): the page posts the counter and `check_captcha_counter/2` checks it
+through the release's `check_captcha_pow`, so the join or the request
+goes on exactly as when answered in band. The page is sent with a
+Content-Security-Policy allowing that one inline script by its hash and
+nothing else (no eval, nothing loaded from elsewhere, forms only to the
+server, no framing), sets no cookie, `no-store`, `no-referrer`, and fits
+a phone. SHA-256 runs in plain JavaScript, about 3 million tries a second
+in a desktop Chromium where WebCrypto's asynchronous digest does 0.4
+million, and in pages served over http, which have no WebCrypto; where
+the page has WebCrypto it checks the answer once more. Production's
+difficulty (6 hex digits, 16.7 million tries on average) takes seconds on
+a desktop and tens of seconds on a phone, inside the challenge's 120
+seconds. With `captcha_pow` alone and a page to send the user to
+(`captcha_url` set, or `auto` and a listener serving `ejabberd_captcha`;
+this image's 5443 listener does, at `https://<domain>:5443/captcha`), the
+message challenge names the page in its body and as OOB, and the message
+challenge's form and the in-band registration form name it in their
+x:data instructions (which Gajim and Dino show, with the link clickable;
+no OOB in the registration result, which Dino would take for "register on
+the web" and hide the form); without a page they read as before.
+`mod_register_web` with `captcha_pow` alone puts the proof of work on its
+new-account form, solved while the form is filled in and sent once solved,
+and refuses a registration without it (it registered with no CAPTCHA at
+all before). A wrong counter fails the challenge, an expired or used one
+is gone (404). Conversations still cannot register in band on a
+`captcha_pow` server (it needs an `ocr` image field). Tests:
+`ejabberd/patches/test/ejabberd_captcha_web_tests.erl` and `make
+test-module-deb` (`xmpp-client.py webroom`, `webregister`, `websub`,
+Chromium in `tests/captcha/`).
 
 A members-only room holds no non-member (interop #64, 2026-11-28),
 fifteenth in `series`: `ejabberd/patches/ejabberd-muc-membersonly.patch`
@@ -1558,6 +1604,15 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     or URL, a solved answer calling the room back once, a wrong one (a
     proof for another prefix) failing it, the registration form unchanged.
     No coverage line: it is ejabberd's module, not ours.
+  - `ejabberd_captcha_web_tests`, the same with `captcha_url` set and
+    `mod_register_web`: the challenge names its page (body and OOB), the
+    page carries the binding, the label and the one script its
+    Content-Security-Policy allows by hash; the page's counter calls the
+    room (or `mod_block_strangers`' callback) back once, a replay, a wrong
+    counter and an expired challenge are refused; `mod_register_web`
+    asks for the proof of work, registers with the counter and refuses
+    none, a wrong one, a replay and a challenge used up by mismatched
+    passwords.
   - `mod_guests_tests`: the fence (a guest's message to itself, the domain,
     a room and its occupants passes; to another user, another server, the
     Matrix gateway, a gateway or the directory, a subscription, a push
@@ -1879,7 +1934,24 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   resource after his stream ended and rejoining with no new challenge
   (`captcha_grace_period`), his subscribe as an occupant unchallenged and
   answered, the subscriber joining unchallenged, the room alive after them
-  and `mod_muc_admin` reading it; then, ejabberd restarted with
+  and `mod_muc_admin` reading it; the web proof of work at production's
+  difficulty (`captcha_pow: 6`, on ProcessOne's own 5443 listener with
+  `/captcha` and `/register: mod_register_web` added), Playwright's
+  Chromium (`tests/captcha/`, the page's own script its only solver):
+  dave's join of a captcha-protected room named the page in body, OOB and
+  the form's instructions, solved on a phone's browser (a secure context
+  with WebCrypto, no policy violation) and sent from the page, dave in, the
+  counter refused when sent again (404); gina's answer, shown on the page,
+  pasted into the form and answered in band, gina in; a wrong counter
+  refused (401) and carl's join with it `not-authorized`, the page gone
+  after (`xmpp-client.py webroom`); hank's in-band registration form naming
+  the page in its instructions, the page showing the answer with no Send,
+  the answer pasted and hank registered (`webregister`); erin2 registered through
+  `mod_register_web`'s page, its form sent once solved, and a POST without
+  the proof registering nobody; with `mod_block_strangers` (`captcha:
+  true`, `allow_local_users: false`) frank's subscription to ann challenged
+  with the page and delivered to ann once solved (`xmpp-client.py
+  websub`); then, ejabberd restarted with
   `mod_privilege` and no `mod_component_iq` (as production runs), a
   component's two payload-less results crashing no hook and its plain iqs
   to `conference.<domain>` and the domain answered (`xmpp-client.py

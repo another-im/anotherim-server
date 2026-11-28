@@ -242,7 +242,10 @@ listen:
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is
-    ## the deployment's business, not the server's.
+    ## the deployment's business, not the server's. /captcha: a challenge's
+    ## web page (captcha_url auto finds it here), where a client that cannot
+    ## solve the proof of work in band (a captcha_protected room's join) has
+    ## the browser solve it (ejabberd-captcha-pow-web.patch).
     port: 5443
     ip: "::"
     module: ejabberd_http
@@ -252,6 +255,7 @@ listen:
       /.well-known/host-meta: mod_host_meta
       /.well-known/host-meta.json: mod_host_meta
       /invite: mod_invites_http
+      /captcha: ejabberd_captcha
   -
     ## Matrix federation (mod_matrix_gw below): other homeservers reach the
     ## users here as @user:<domain> on <domain>:8448, the Matrix default

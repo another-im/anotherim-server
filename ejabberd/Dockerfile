@@ -68,7 +68,10 @@
 # there is no channel binding, a WebSocket (xmpp-scram-gs2-y.patch,
 # xmpp_sasl_scram); a members-only room holds no non-member, neither by a
 # role it remembered nor as a MUC/Sub subscriber
-# (ejabberd-muc-membersonly.patch, mod_muc_room). The build stage
+# (ejabberd-muc-membersonly.patch, mod_muc_room); a client that cannot
+# solve captcha_pow in band has a web browser solve it on the challenge's
+# page, and mod_register_web asks for it (ejabberd-captcha-pow-web.patch,
+# ejabberd_captcha and mod_register_web). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to
@@ -229,6 +232,7 @@ RUN set -eux; \
     # the fork's beams are the ones in ebin, the release's replaced
     (cd /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin && sha256sum -c --quiet /opt/ejabberd-26.09/matrix-gw.sha256); \
     grep -q 'solve the proof of work' /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_captcha.beam; \
+    grep -q pow-counter /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/ejabberd_captcha.beam; \
     grep -q captcha_grace_period /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_muc_opt.beam; \
     grep -q captcha_passed /opt/ejabberd-26.09/lib/ejabberd-26.9.0/include/mod_muc_room.hrl; \
     grep -q is_anonymous_auth_module /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_register.beam; \

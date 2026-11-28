@@ -16,3 +16,4 @@ ejabberd-blocking-error.patch
 ejabberd-blocked-not-archived.patch
 xmpp-scram-gs2-y.patch
 ejabberd-muc-membersonly.patch
+ejabberd-captcha-pow-web.patch

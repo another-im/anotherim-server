@@ -1,0 +1,16 @@
+# The ejabberd ejabberd_captcha_web_tests starts: captcha_pow (a small
+# difficulty), no captcha_cmd, the challenges' web pages at captcha_url,
+# mod_muc and mod_register_web; registrations one after the other.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+captcha_pow: 4
+captcha_url: "https://example.com:5443/captcha"
+registration_timeout: infinity
+modules:
+  mod_muc:
+    host: "conference.example.com"
+  mod_register: {}
+  mod_register_web: {}
