@@ -8,7 +8,7 @@
 # Checked: make env MUX=1 gives ejabberd the auth methods mnesia and
 # anonymous, make env without it mnesia alone, and a server run so offers no
 # ANONYMOUS. With it: ANONYMOUS offered beside SCRAM with the proof of work
-# (https://ns.another.im/pow/0, 2 digits: POW_DIFFICULTY=1 and one); a
+# (https://ns.another.im/pow/0, 1 digit: POW_DIFFICULTY=1's); a
 # login with no answer or a wrong one refused not-authorized "proof of work
 # required", with the answer accepted; a guest gets a random user on the
 # domain, guest-<16 hex> (anonymous_username; the ACL anonymous matches
@@ -151,7 +151,7 @@ echo "$out" | sed 's/^/      /'
 guest=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" <<<"$out")
 check "ANONYMOUS is offered beside SCRAM (SASL1)" \
     grep -qx "sasl1: ANONYMOUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS X-OAUTH2" <<<"$out"
-check "the features ask a proof of work of 2 hex digits" has "pow: 2 digits"
+check "the features ask a proof of work of 1 hex digit" has "pow: 1 digits"
 check "a guest gets a random user guest-<16 hex> on the domain ($guest)" \
     eval 'grep -qxE "guest-[0-9a-f]{16}" <<<"$guest" && has "guest: $guest@$DOMAIN"'
 check "it keeps a roster, PEP, private storage and a vCard as a client would" \

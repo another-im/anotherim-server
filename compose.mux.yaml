@@ -18,9 +18,13 @@
 # server's own data.
 #
 # Voice, in the box: the component starts livekit-server itself. Its
-# signalling and API listen on 127.0.0.1:7880 inside this namespace,
-# published to the host's loopback alone (127.0.0.1:7880) for the TLS proxy
-# the operator runs as wss://sfu.<domain> (README, "Group rooms (MUX)"); the
+# signalling and API listen on 127.0.0.1:7880 inside this namespace, which
+# a published port never reaches (the runtime forwards it to the
+# container's own address): mux-sfu (sfu-relay.pl, in ejabberd's image)
+# listens on 7890 there and carries each connection to 127.0.0.1:7880, and
+# 7890 is what is published, to the host's loopback alone (127.0.0.1:7880),
+# for the TLS proxy the operator runs as wss://sfu.<domain> (README, "Group
+# rooms (MUX)"); the
 # media goes straight to the host on UDP 50000-50200 and TCP 7881, announced
 # at -public-ip (MUX_PUBLIC_IP in compose.env, the deployment's IP: the box
 # asks no STUN server), published here on the ejabberd service, since a
@@ -65,7 +69,7 @@ services:
       - "7881:7881"                   # voice media over TCP
       - "3479:3479/udp"               # LiveKit's TURN for the voice (3478 is ejabberd's)
       - "5349:5349"                   # the same over TLS, with the certificate
-      - "127.0.0.1:7880:7880"         # voice signalling, for the host's TLS proxy (wss://sfu.<domain>) only
+      - "127.0.0.1:7880:7890"         # voice signalling (mux-sfu), for the host's TLS proxy (wss://sfu.<domain>) only
   mux:
     image: ${MUX_IMAGE:?}
     network_mode: service:ejabberd
@@ -84,6 +88,17 @@ services:
     volumes:
       - mux:/var/lib/mux
       - mux-tls:/run/tls:ro
+    restart: unless-stopped
+  mux-sfu:
+    image: ${IMAGE:?}
+    network_mode: service:ejabberd
+    depends_on: [ejabberd]
+    user: "9000"
+    cap_drop: [ALL]
+    read_only: true
+    entrypoint: ["/usr/bin/perl", "/sfu-relay.pl"]
+    volumes:
+      - ./sfu-relay.pl:/sfu-relay.pl:ro,z
     restart: unless-stopped
   mux-tls:
     image: ${IMAGE:?}

@@ -66,7 +66,9 @@
 # a message to one is neither archived nor carboned
 # (ejabberd-blocked-not-archived.patch); SCRAM takes the gs2 flag y where
 # there is no channel binding, a WebSocket (xmpp-scram-gs2-y.patch,
-# xmpp_sasl_scram). The build stage
+# xmpp_sasl_scram); a members-only room holds no non-member, neither by a
+# role it remembered nor as a MUC/Sub subscriber
+# (ejabberd-muc-membersonly.patch, mod_muc_room). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to

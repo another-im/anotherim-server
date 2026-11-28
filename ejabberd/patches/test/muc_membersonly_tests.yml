@@ -1,0 +1,9 @@
+# The ejabberd muc_membersonly_tests starts: mod_muc with its defaults.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+modules:
+  mod_muc:
+    host: "conference.example.com"

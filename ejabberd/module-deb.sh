@@ -406,7 +406,7 @@ never on the user'"'"'s name:
   for this release, none of the release'"'"'s guests'"'"' digits (16 or
   more);
 - proof of work before the session (anonymous_pow, captcha_pow'"'"'s unit;
-  auto is captcha_pow + 1): a pow stream feature
+  auto is captcha_pow'"'"'s): a pow stream feature
   (https://ns.another.im/pow/0) solved in the ANONYMOUS trace as
   pow:LABEL:COUNTER;
 - max_logins_per_ip anonymous logins per address in each login_window,
@@ -703,6 +703,14 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     to offer, a WebSocket (its TLS is the HTTP listener'"'"'s): a client that
     binds over a TLS of its own could not log in over wss://. It is taken
     there now, and still refused as a downgrade where bindings exist.
+15. ejabberd-muc-membersonly.patch (mod_muc_room): a moderated room
+    remembered a visitor role for a user whose affiliation was taken
+    away while it was open, and once the room was members-only let the
+    user in as a visitor with affiliation none; a default role of none
+    (no member of a members-only room, an outcast) is now final. A room
+    made members-only removes a MUC/Sub subscriber that is no member
+    (a subscriber counted as a member there, kept receiving the room
+    and any new session of it got in) with the room'"'"'s other non-members.
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):

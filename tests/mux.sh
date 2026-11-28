@@ -24,7 +24,12 @@
 # ejabberd's network namespace with its env, the box's command (the public
 # address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
 # volumes, the voice ports published on ejabberd and no other, the mux-tls
-# sidecar with the certificates (and the database volume with CERTS=acme).
+# sidecar with the certificates (and the database volume with CERTS=acme);
+# the voice signalling published as 127.0.0.1:7880 to the relay mux-sfu
+# (sfu-relay.pl) in ejabberd's namespace, and, with ejabberd's image, the
+# relay carrying a connection from the host's loopback to a stand-in on
+# 127.0.0.1:7880 inside a container, where the port published straight to
+# 7880 reaches nothing.
 # With TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by
 # default and no UDP port published twice, a range overlapping the voice's
 # (given, or the old default kept from the gateway's env) or the TURN
@@ -132,7 +137,7 @@ cfg=$(config || true)
 got=$(ports <<<"$cfg" | sort)
 base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null) |
     ports | sort)
-voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7880/tcp"; } | sort)
+voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7890/tcp"; } | sort)
 check "ejabberd publishes its own ports and the voice ports, no other" \
     eval '[ -n "$base" ] && [ "$(comm -13 <(echo "$base") <(echo "$got"))" = "$voice" ] && [ -z "$(comm -23 <(echo "$base") <(echo "$got"))" ]'
 check "the component: its image, ejabberd's network, its env (both names), the box's command (the guests' names too), the volumes, restarted" \
@@ -165,6 +170,38 @@ assert t["network_mode"] == "none" and t["entrypoint"] == ["/bin/sh", "/tls-sync
 assert tv["/certs"]["type"] == "bind" and tv["/tls"]["type"] == "volume" and "/database" not in tv
 assert t["environment"]["DOMAIN"] == sys.argv[2]' \
     "$MUX_IMAGE" "$DOMAIN" "$mux_secret" "$IP" <<<"$cfg"
+check "the voice signalling's relay: mux-sfu in ejabberd's namespace, sfu-relay.pl in ejabberd's image, read-only, no capability" \
+    python -c 'import json,sys
+s=json.load(sys.stdin)["services"]["mux-sfu"]
+v={x["target"]: x for x in s["volumes"]}
+assert s["image"] == sys.argv[1] and s["network_mode"] == "service:ejabberd", s
+assert s["entrypoint"] == ["/usr/bin/perl", "/sfu-relay.pl"] and s["read_only"] and s["cap_drop"] == ["ALL"]
+assert v["/sfu-relay.pl"]["type"] == "bind" and v["/sfu-relay.pl"].get("read_only")
+assert "ports" not in s and s["restart"] == "unless-stopped"' "$IMAGE" <<<"$cfg"
+# The relay itself, with ejabberd's image: a stand-in for LiveKit on
+# 127.0.0.1:7880 inside a container, the port published to the host's
+# loopback (a free one) reaching it through sfu-relay.pl in that
+# container's namespace; published straight to 7880, as the overlay did
+# before (interop #57), it reaches nothing.
+if "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then
+    sfu=anotherim-test-sfu-$$
+    "$ENGINE" rm -f "$sfu" "$sfu-relay" >/dev/null 2>&1 || true
+    "$ENGINE" run -d --name "$sfu" -p 127.0.0.1::7890 -p 127.0.0.1::7880 --entrypoint /usr/bin/perl "$IMAGE" -MIO::Socket::INET -e \
+        '$s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 7880, Listen => 5, ReuseAddr => 1) or die $!;
+         while ($c = $s->accept) { <$c>; print $c "HTTP/1.0 200 OK\r\nContent-Length: 9\r\n\r\nlivekit\r\n"; close $c }' >/dev/null
+    "$ENGINE" run -d --name "$sfu-relay" --network "container:$sfu" --read-only --cap-drop ALL --user 9000 \
+        -v "$root/sfu-relay.pl:/sfu-relay.pl:ro,z" --entrypoint /usr/bin/perl "$IMAGE" /sfu-relay.pl >/dev/null
+    relayed=$("$ENGINE" port "$sfu" 7890/tcp | head -1)
+    straight=$("$ENGINE" port "$sfu" 7880/tcp | head -1)
+    for _ in $(seq 20); do curl -s -m 2 "http://$relayed/" | grep -q livekit && break; sleep 0.5; done
+    check "live: the published port reaches the signalling through sfu-relay.pl" \
+        eval 'curl -s -m 5 "http://$relayed/" | grep -q livekit && curl -s -m 5 "http://$relayed/" | grep -q livekit'
+    check "live: published straight to 127.0.0.1:7880 inside, it reaches nothing" \
+        eval '! curl -s -m 5 "http://$straight/" | grep -q livekit'
+    "$ENGINE" rm -f -t 1 "$sfu-relay" "$sfu" >/dev/null 2>&1 || true
+else
+    echo "skip  live: the relay, no image $IMAGE"
+fi
 menv MUX=1 CERTS=acme >/dev/null
 check "with CERTS=acme mux-tls reads the database volume too" \
     python -c 'import json,sys
