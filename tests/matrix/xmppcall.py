@@ -6,7 +6,7 @@
 Every xmpp.py step, and
 
   event:TO:TYPE:JSON      a chat message to TO carrying the gateway's
-                          <event xmlns='urn:tacky:matrix-e2e:0' type=TYPE>
+                          <event xmlns='https://ns.another.im/megolm/0' type=TYPE>
                           with JSON as its text (a call's Matrix event, as
                           a device sends it); prints `sent ID`
 
@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import xmpp
 
-NS = "urn:tacky:matrix-e2e:0"
+NS = "https://ns.another.im/megolm/0"
 _render = xmpp.render
 
 

@@ -27,7 +27,7 @@ from xml.sax.saxutils import escape, quoteattr
 import xmppcall
 import xmpp
 
-NS = "urn:tacky:matrix-e2e:0"
+NS = "https://ns.another.im/megolm/0"
 _render = xmpp.render
 
 

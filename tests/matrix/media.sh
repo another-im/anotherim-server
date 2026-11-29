@@ -54,7 +54,7 @@ if want 8 || want media; then
     compose exec -T client sh -c 'nohup python3 /rig/evil.py 9444 /store.crt /store.key >/tmp/evil.log 2>&1 &'
     sleep 2
     xme() { compose exec -T client python3 /rig/xmppe2e.py "$@"; }
-    mf() { printf "iq:$GW:get:<media-fetch xmlns='urn:tacky:matrix-e2e:0' mxc='mxc://store.test:9444/%s'/>" "$1"; }
+    mf() { printf "iq:$GW:get:<media-fetch xmlns='https://ns.another.im/megolm/0' mxc='mxc://store.test:9444/%s'/>" "$1"; }
     run ssrf xme $ANN "$(mf ssrf)" "$(mf ssrfread)" "$(mf ssrfold)" "$(mf private)" "$(mf store)"
     check "8 A1: the admin API on the loopback (Location, legacy redirect) and a private https address: not-allowed" \
         test "$(grep -c '^iq error not-allowed' "$tmp/ssrf")" = 4

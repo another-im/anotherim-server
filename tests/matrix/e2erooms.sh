@@ -1,6 +1,6 @@
 # tests/matrix.sh's end-to-end rooms block, sourced after scenarios.sh (its
 # functions and variables: check, has, run, bg, rx, compose, ANN, GW, tmp,
-# want). Room events cross the fork as the urn:tacky:matrix-e2e:0 <event/>
+# want). Room events cross the fork as the https://ns.another.im/megolm/0 <event/>
 # (mod_matrix_gw_event.erl, README "End-to-end room events"): gwen on
 # synapse.test has end-to-end encryption on (mxe2e.py, matrix-nio's Megolm;
 # ann has no device keys here, so her room key goes to no device of ann's
@@ -14,7 +14,7 @@ if want e2e; then
     ENC="#enc%synapse.test@$GW"
     mxe() { compose exec -T client python3 /rig/mxe2e.py "$@"; }
     xme() { compose exec -T client python3 /rig/xmppe2e.py "$@"; }
-    NS=https://ns.another.im/matrix-e2e/0
+    NS=https://ns.another.im/megolm/0
     megolm='{"algorithm":"m.megolm.v1.aes-sha2","sender_key":"c2VuZGVya2V5","device_id":"ANNDEVICEX","session_id":"c2Vzc2lvbg","ciphertext":"Y2lwaGVydGV4dA"}'
 
     # ---- a direct chat gwen makes encrypted

@@ -110,7 +110,7 @@ if [[ " ${MATRIX_ONLY:-} " == *" element "* ]]; then
     run e5 el elle leave:ours
     members_until "$tmp/e5b" no
     run e5c compose exec -T client python3 /rig/xmppe2e.py dora@another.test secret-dora/ri \
-        "iq:$ES:get:<room-info xmlns='https://ns.another.im/matrix-e2e/0'/>"
+        "iq:$ES:get:<room-info xmlns='https://ns.another.im/megolm/0'/>"
     eck 5 "the gateway's <room-info/> has elle's leave" sh -c "grep -q '^iq result room-info' '$tmp/e5c' &&
         { grep -q 'member=$ELLEM:leave' '$tmp/e5c' || ! grep -q 'member=$ELLEM:' '$tmp/e5c'; }"
     eck 5 "Element leaves our room; dora's device no longer lists her" \

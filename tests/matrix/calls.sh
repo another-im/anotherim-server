@@ -1,6 +1,6 @@
 # tests/matrix.sh's Matrix 1:1 calls block, sourced after scenarios.sh (its
 # functions and variables: check, has, run, bg, compose, ANN, GW, tmp, want).
-# The calls cross the fork as the urn:tacky:matrix-e2e:0 <event/> of a
+# The calls cross the fork as the https://ns.another.im/megolm/0 <event/> of a
 # direct chat (mod_matrix_gw_call.erl and mod_matrix_gw_event.erl, README
 # "Matrix calls"); the gateway
 # reads none of their JSON, so the events here carry a call's fields and no

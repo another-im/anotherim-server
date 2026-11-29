@@ -20,7 +20,7 @@ if want service; then
     SVC_ROOM="#svc%another.test@$GW"
     SVC_FROM=svc.chan@mux.another.test/mux
     NIO=svnio%synapse.test@$GW
-    NS_MM=https://ns.another.im/matrix-e2e/0
+    NS_MM=https://ns.another.im/megolm/0
     megolm='{"algorithm":"m.megolm.v1.aes-sha2","sender_key":"c2VuZGVya2V5","device_id":"ANNDEVICEX","session_id":"c2Vzc2lvbg","ciphertext":"Y2lwaGVydGV4dA"}'
     svc_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}}$/\1/p' "$STATE/secrets.env")
     # svc ARGS...: svc.py as the component, in ejabberd's network namespace

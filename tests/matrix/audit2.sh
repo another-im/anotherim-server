@@ -50,9 +50,9 @@ if want audit2; then
         > "$tmp/a1erl" 2>&1
     check "audit2 L1 the EDU retries shortened in ejabberd's node (erl_call)" has "$tmp/a1erl" "ok"
     compose stop -t 10 synapse >/dev/null 2>&1
-    run a1 xmpp $ANNL1 "device:$ANNDEV" \
+    run a1 xmpp $ANNL1 \
         "todevice:m.dummy:l1-$$:${bobdev:-NONE}:@bob:synapse.test {\"x\":\"held-key\"}" sleep:2
-    check "audit2 L1 ann's <to-device/> taken while synapse.test is down" has "$tmp/a1" "^to-device result"
+    check "audit2 L1 ann's <to-device/> taken while synapse.test is down" has "$tmp/a1" "^to-device sent "
     check "audit2 L1 out of tries, the EDUs are held, not dropped" logged 'EDUs held' 'synapse.test'
     sleep 5
     compose start synapse >/dev/null 2>&1

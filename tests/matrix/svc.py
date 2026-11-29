@@ -3,7 +3,7 @@
 the MUX component, a service user of the gateway (XEP-0114 on the
 component listener ejabberd keeps on its loopback, so it runs in
 ejabberd's network namespace), or a client of another.test, both speaking
-the gateway's https://ns.another.im/matrix-e2e/0:
+the gateway's https://ns.another.im/megolm/0:
 
   svc.py component DOMAIN SECRET FROM STEP...
   svc.py JID PASSWORD[/RESOURCE] STEP...
@@ -37,7 +37,7 @@ import xmpp
 import xmppcall
 import xmppe2e
 
-NS = "https://ns.another.im/matrix-e2e/0"
+NS = "https://ns.another.im/megolm/0"
 xmppcall.NS = NS
 xmppe2e.NS = NS
 xmpp.NS_E2E = NS
