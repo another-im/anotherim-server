@@ -2,7 +2,7 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Nine packages, one per concern:
+# image. Ten packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
@@ -29,6 +29,11 @@
 #                               mod_asip_opt, mod_asip_sdp, mod_asip_jingle):
 #                               numbers as <number>@sip.<domain>, the PBX
 #                               registered with ejabberd as its SIP peer
+#   ejabberd-mod-megolm         mod_megolm, the server's side of
+#                               https://ns.another.im/megolm/0: the claim of
+#                               the accounts' devices' one-time keys from
+#                               their PEP pool, needed with or without the
+#                               Matrix gateway (which depends on it)
 #   ejabberd-mod-matrix-gw      the fork of the release's Matrix gateway
 #                               (mod_matrix_gw*, upstream's names), in a
 #                               directory of its own that ejabberdctl.cfg puts
@@ -158,6 +163,7 @@ guests_version=$(version ejabberd/modules/mod_guests)
 tombstones_version=$(version ejabberd/modules/mod_tombstones)
 asip_version=$(version ejabberd/modules/mod_asip)
 matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
+megolm_version=$(version ejabberd/modules/mod_megolm)
 captcha_pow_version=$(version ejabberd/patches)
 
 # the fork's federation/v1/version names its last commit, as in the image (the Makefile's)
@@ -171,7 +177,7 @@ mkdir -p "$here/$out"
 rm -f "$here/$out"/ejabberd-mod-*_0~*.deb "$here/$out"/ejabberd-patch-*_0~*.deb
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
     -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" -e ASIP_VERSION="$asip_version" \
-    -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
+    -e MEGOLM_VERSION="$megolm_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" \
     -e XMPP_DIR=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin "$tag" sh -eu -c '
@@ -821,14 +827,54 @@ pack ejabberd-mod-asip "$ASIP_VERSION" "Description: the XMPP-to-SIP phone gatew
  the PBX, registered with ejabberd as its SIP peer, calls them; replaces the
  release'"'"'s mod_sip. Built for ProcessOne'"'"'s ejabberd 26.09-1 package
  (/opt/ejabberd-26.09)." /tmp/README.asip mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle
+cat > /tmp/README.megolm <<EOF
+mod_megolm $MEGOLM_VERSION -- the server'"'"'s side of https://ns.another.im/megolm/0 for ejabberd 26.09 (ProcessOne .deb)
+
+Devices that speak Megolm over XMPP (libtacky'"'"'s docs/protocol/megolm-0.md)
+keep their public keys in their account'"'"'s PEP and a pool of one-time
+keys in the node https://ns.another.im/megolm/0#otk. PEP has no atomic
+"take one", so the server hands the pool out: an iq get
+<claim xmlns='"'"'https://ns.another.im/megolm/0'"'"'><key device='"'"'D'"'"'/></claim>
+to an account'"'"'s bare JID, from anyone, takes one item of that device'"'"'s
+pool, retracts it and answers it (one claim at a time per account); with
+the pool empty the device'"'"'s fallback key (fallback='"'"'1'"'"'); with no such
+device <missing/>. The feature https://ns.another.im/megolm/0#claim is in
+the disco#info of the server and of every account. The module reads the
+two nodes of local accounts and retracts the one pool item it hands out,
+inside the server; it keeps no key and no device (rate counters only, in
+memory). The Matrix gateway (ejabberd-mod-matrix-gw) uses the same claim
+for the federation'"'"'s /user/keys/claim and depends on this package.
+
+Without the module a device publishes no pool and its peers take its
+fallback key (the protocol'"'"'s 4.3): Megolm works, the first message of a
+new Olm session has less forward secrecy.
+
+In /opt/ejabberd/conf/ejabberd.yml, under modules (mod_pubsub with the pep
+plugin, as ProcessOne'"'"'s default configuration has it):
+
+  mod_megolm:
+    claims_per_minute: 60    # keys one bare JID may claim a minute (its domain x10)
+    keys_per_minute: 100     # one-time keys of one account a minute, then the fallback
+
+then: ejabberdctl reload_config   (or restart ejabberd), on each node.
+
+This package depends on exactly ejabberd $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+pack ejabberd-mod-megolm "$MEGOLM_VERSION" "Description: the one-time-key claim of https://ns.another.im/megolm/0 for ejabberd (mod_megolm)
+ Hands out the one-time keys a Megolm device keeps in its PEP pool, one
+ claimer at a time, then its fallback key; no keys are kept by the server.
+ Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.megolm mod_megolm
 { printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd 26.09 (ProcessOne .deb)"
   cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw
 dest=$MATRIX_GW_DIR
+MORE_DEPENDS="ejabberd-mod-megolm (= $MEGOLM_VERSION)"
 pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation for ejabberd, another.im'"'"'s fork of mod_matrix_gw
  ProcessOne'"'"'s Matrix gateway made to federate (spec-shaped answers, EDUs,
  verified TLS, rooms kept across restarts), with files, 1:1 calls, rooms as
  complete MUC rooms, replies, mentions, polls and profiles, and end-to-end
- encryption carried for the devices (keys, to-device, room events); its
+ encryption translated for the devices (https://ns.another.im/megolm/0: keys
+ from their PEP, to-device messages, room events; no key held); its
  beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.matrix-gw \
     $(cd /build/out && for b in mod_matrix_gw*.beam; do echo "${b%.beam}"; done)

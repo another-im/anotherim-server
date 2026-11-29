@@ -575,6 +575,14 @@ modules:
       - host: "mux.@DOMAIN@"
         user: mux
         name: MUX
+  ## https://ns.another.im/megolm/0's one-time-key claim (ejabberd/modules/
+  ## mod_megolm): an iq to an account's bare JID takes one key of a
+  ## device's PEP pool (…megolm/0#otk), retracts it and answers it, one
+  ## claim at a time per account, else the device's fallback key. With or
+  ## without the Matrix gateway, which uses it for /user/keys/claim.
+  mod_megolm:
+    claims_per_minute: 60
+    keys_per_minute: 100
   ## The message archive, on the SQL database above (SQLite here).
   mod_mam:
     db_type: sql

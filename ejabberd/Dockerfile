@@ -34,6 +34,9 @@
 #                         <number>@sip.<domain>, the PBX registered with
 #                         ejabberd as its SIP peer (ejabberd/modules/mod_asip;
 #                         replaces the release's mod_sip, which stays unloaded)
+#   mod_megolm            the server's side of https://ns.another.im/megolm/0:
+#                         the claim of the devices' one-time keys from their
+#                         PEP pool (ejabberd/modules/mod_megolm)
 #   mod_matrix_gw         our fork of the release's Matrix gateway, under
 #                         upstream's module names: its beams replace the
 #                         release's own in ebin (ejabberd/modules/mod_matrix_gw)
@@ -144,6 +147,7 @@ COPY ejabberd/modules/mod_client_access /build/mod_client_access
 COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_asip /build/mod_asip
+COPY ejabberd/modules/mod_megolm /build/mod_megolm
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 # ejabberd's own source of the release, for the files ejabberd/patches/
 # change: those files, patched, into /build/patched; and the source of its
@@ -197,7 +201,7 @@ COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) and xmpp ($(tr '\n' ' ' < /build/patched-xmpp.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) and xmpp ($(tr '\n' ' ' < /build/patched-xmpp.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
@@ -224,6 +228,7 @@ RUN set -eux; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_tombstones.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_tombstones_mnesia.beam; \
     test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_tombstones_sql.beam; \
+    test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_megolm.beam; \
     for m in mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle; do \
         test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/$m.beam; done; \
     # the fork's beams are the ones in ebin, the release's replaced
