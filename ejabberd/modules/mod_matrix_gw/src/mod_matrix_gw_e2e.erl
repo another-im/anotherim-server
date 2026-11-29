@@ -59,6 +59,11 @@
 -define(CLAIMS_PER_MINUTE, 100).
 -define(MAX_CLAIM, 20).
 -define(LOCAL_CLAIMS_PER_MINUTE, 200).
+%% the fork: a Matrix user's node's items one local user may ask for a
+%% minute (each may ask her server), and how long a failed fetch of a
+%% user's keys is not tried again (the copy, old or none, answers)
+-define(LOCAL_ITEMS_PER_MINUTE, 60).
+-define(KEYS_RETRY_MS, 60000).
 %% the events of a remote user's changed devices sent a minute
 -define(NOTIFY_PER_MINUTE, 10).
 
@@ -457,7 +462,7 @@ remote_iq(Host, From, MXID, #iq{type = get, lang = Lang, sub_els = [El]} = IQ) -
     case xml(El) of
         #xmlel{name = <<"pubsub">>} = P ->
             case xmlns(P) of
-                ?NS_PUBSUB -> items_iq(Host, MXID, IQ, P);
+                ?NS_PUBSUB -> items_iq(Host, From, MXID, IQ, P);
                 _ -> xmpp:make_error(IQ, xmpp:err_service_unavailable())
             end;
         #xmlel{name = <<"claim">>} = C ->
@@ -478,26 +483,37 @@ xml(El) -> try xmpp:encode(El) catch _:_ -> none end.
 
 xmlns(El) -> fxml:get_tag_attr_s(<<"xmlns">>, El).
 
-%% <items node='…megolm/0'/> (a list of <item id/> picks those).
-items_iq(Host, MXID, #iq{lang = Lang} = IQ, Pubsub) ->
+%% <items node='…megolm/0'/> (a list of <item id/> picks those), within
+%% the local user's queries a minute.
+items_iq(Host, #jid{luser = LUser}, MXID, #iq{lang = Lang} = IQ, Pubsub) ->
     case fxml:get_subtag(Pubsub, <<"items">>) of
         #xmlel{} = ItemsEl ->
             case fxml:get_tag_attr_s(<<"node">>, ItemsEl) of
                 ?NODE ->
-                    Want = [fxml:get_tag_attr_s(<<"id">>, I) || #xmlel{name = <<"item">>} = I <- ItemsEl#xmlel.children],
-                    {_, Obj} = remote_keys(Host, MXID),
-                    Items = [I || #xmlel{attrs = A} = I <- remote_items(Obj),
-                                  Want == [] orelse lists:member(proplists:get_value(<<"id">>, A), Want)],
-                    xmpp:make_iq_result(
-                      IQ, #xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
-                                 children = [#xmlel{name = <<"items">>, attrs = [{<<"node">>, ?NODE}],
-                                                    children = Items}]});
+                    case mod_matrix_gw_s2s:rate({items_local, LUser, Host},
+                                                mod_matrix_gw_s2s:limit(local_items, ?LOCAL_ITEMS_PER_MINUTE),
+                                                60000, 1) of
+                        true ->
+                            items_result(Host, MXID, IQ, ItemsEl);
+                        false ->
+                            xmpp:make_error(IQ, xmpp:err_resource_constraint(<<"Too many key queries">>, Lang))
+                    end;
                 _ ->
                     xmpp:make_error(IQ, xmpp:err_item_not_found(<<"No such node">>, Lang))
             end;
         false ->
             xmpp:make_error(IQ, xmpp:err_feature_not_implemented(<<"Items only">>, Lang))
     end.
+
+items_result(Host, MXID, IQ, ItemsEl) ->
+    Want = [fxml:get_tag_attr_s(<<"id">>, I) || #xmlel{name = <<"item">>} = I <- ItemsEl#xmlel.children],
+    {_, Obj} = remote_keys(Host, MXID),
+    Items = [I || #xmlel{attrs = A} = I <- remote_items(Obj),
+                  Want == [] orelse lists:member(proplists:get_value(<<"id">>, A), Want)],
+    xmpp:make_iq_result(
+      IQ, #xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+                 children = [#xmlel{name = <<"items">>, attrs = [{<<"node">>, ?NODE}],
+                                    children = Items}]}).
 
 %% A copy of keys, as items of §2: a device's <keys/>, and `cross-signing`
 %% when the master key is there.
@@ -581,10 +597,28 @@ remote_keys(Host, MXID) ->
                [#matrix_remote_user{stale = false, fetched_at = T}] -> Now - T > ?FRESH_MS;
                _ -> true
            end,
-    Fetched = Need andalso fetch_remote(Host, [MXID]) == [MXID],
+    Fetched = Need andalso fetch_user(Host, MXID),
     case remote_copy(MXID, Now) of
         {ok, _Stream, Obj} -> {Fetched orelse not Need, Obj};
         error -> {false, #{<<"device_keys">> => #{}}}
+    end.
+
+%% A user's keys fetched from her server, unless a fetch of hers failed
+%% within keys_retry_ms: repeats are then answered from the copy (old, or
+%% none) and ask nobody.
+fetch_user(Host, MXID) ->
+    Key = {keys_failed, MXID},
+    case mod_matrix_gw_s2s:held(Key) of
+        true ->
+            false;
+        false ->
+            case fetch_remote(Host, [MXID]) == [MXID] of
+                true ->
+                    true;
+                false ->
+                    mod_matrix_gw_s2s:hold(Key, mod_matrix_gw_s2s:limit(keys_retry_ms, ?KEYS_RETRY_MS)),
+                    false
+            end
     end.
 
 %% The cached copy, its use noted (the LRU).

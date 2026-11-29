@@ -471,6 +471,10 @@ the event it opens), typing and receipts after.
 - `/user/keys/claim`: 100 keys of our devices a minute per origin
   (`M_LIMIT_EXCEEDED`, 429); a `<keys-claim/>` names at most 100 keys and a
   user claims at most 200 of our devices' keys a minute.
+- A Matrix user's megolm/0 node (`<items/>` to `u%srv@matrix.<domain>`):
+  at most 60 queries a minute per local user (`resource-constraint`
+  beyond); a failed `/user/keys/query` of a user is not tried again for a
+  minute, the copy (old, or none) answering meanwhile.
 - `/event`, `/backfill`: an event only to a server joined to its room.
 - No account enumeration: `/user/devices` and `/user/keys/claim` answer for
   a user of our domain who is not here as for one without devices.

@@ -148,6 +148,7 @@ ejabberd_test_() ->
                                {"the federation's claim and the users' iq at once: no key twice", fun claim_race/0},
                                {"a Matrix user's keys as her node's items", fun remote_items/0},
                                {"remote keys: fetched, cached, stale, failed, bounded", fun remote/0},
+                               {"remote keys: a failed fetch held, the local user's queries a minute", fun remote_held/0},
                                {"a Matrix user's claim", fun remote_claim/0},
                                {"the iqs to a Matrix user's JID: the refusals", fun remote_refused/0},
                                {"EDUs in: the origin, the stale copy, the node's event", fun edus_in/0},
@@ -446,6 +447,13 @@ remote_items() ->
     sunk().
 
 remote() ->
+    %% every fetch tried (a failed one not held: remote_held/0 has that)
+    persistent_term:put({mod_matrix_gw_s2s, limit, keys_retry_ms}, 0),
+    try remote1()
+    after persistent_term:erase({mod_matrix_gw_s2s, limit, keys_retry_ms})
+    end.
+
+remote1() ->
     Answer = bob_keys(),
     fed({ok, Answer}),
     mnesia:dirty_delete(matrix_remote_user, ?BOB),
@@ -496,6 +504,50 @@ remote() ->
     after
         ?E2E:set_remote_max(10000)
     end,
+    sunk().
+
+remote_held() ->
+    K = <<"kim@example.com/phone">>,
+    Eve = <<"eve%hold.test@matrix.example.com">>,
+    %% a fetch that failed: asked again, by her or another user, the copy
+    %% (none here) answers and nobody is asked
+    fed(error),
+    ?assertEqual([], items(iq(K, Eve, get, items_el(?NS)))),
+    ?assertEqual(1, length(fed_calls())),
+    ?assertEqual([], items(iq(K, Eve, get, items_el(?NS)))),
+    ?assertEqual([], items(iq(<<"lee@example.com/pc">>, Eve, get, items_el(?NS)))),
+    ?assertEqual([], fed_calls()),
+    %% held for keys_retry_ms: once that is over her server is asked again
+    persistent_term:put({mod_matrix_gw_s2s, limit, keys_retry_ms}, 200),
+    try
+        Fay = <<"fay%hold.test@matrix.example.com">>,
+        ?assertEqual([], items(iq(K, Fay, get, items_el(?NS)))),
+        ?assertEqual(1, length(fed_calls())),
+        ?assertEqual([], items(iq(K, Fay, get, items_el(?NS)))),
+        ?assertEqual([], fed_calls()),
+        timer:sleep(300),
+        ?assertEqual([], items(iq(K, Fay, get, items_el(?NS)))),
+        ?assertEqual(1, length(fed_calls()))
+    after
+        persistent_term:erase({mod_matrix_gw_s2s, limit, keys_retry_ms})
+    end,
+    %% the local user's queries a minute (one window: not near its end)
+    persistent_term:put({mod_matrix_gw_s2s, limit, local_items}, 2),
+    try
+        ets:delete(matrix_gw_rate, {items_local, <<"oli">>, ?HOST}),
+        Left = 60000 - erlang:monotonic_time(millisecond) rem 60000,
+        Left > 10000 orelse timer:sleep(Left + 10),
+        O = <<"oli@example.com/phone">>,
+        ?assertMatch(#iq{type = result}, iq(O, Eve, get, items_el(?NS))),
+        ?assertMatch(#iq{type = result}, iq(O, Eve, get, items_el(?NS))),
+        ?assertEqual('resource-constraint', reason(iq(O, Eve, get, items_el(?NS)))),
+        %% another node is no query of keys; another user has her own
+        ?assertEqual('item-not-found', reason(iq(O, Eve, get, items_el(<<"urn:x">>)))),
+        ?assertMatch(#iq{type = result}, iq(<<"ned@example.com/phone">>, Eve, get, items_el(?NS)))
+    after
+        persistent_term:erase({mod_matrix_gw_s2s, limit, local_items})
+    end,
+    fed_calls(),
     sunk().
 
 remote_claim() ->

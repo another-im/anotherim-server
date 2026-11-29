@@ -32,6 +32,8 @@
          cacerts/1]).
 %% the fork: the limits against a hostile server (AUDIT-A A4, A6, A18)
 -export([rate/4, limit/2, valid_server_name/1]).
+%% the fork: a key held for a while (a failed fetch not repeated at once)
+-export([hold/2, held/1]).
 %% the fork: EDUs held for a server that was down (AUDIT2-L L1)
 -export([held_edus/1]).
 -ifdef(TEST).
@@ -202,6 +204,31 @@ rate(Key, Max, Period, Cost) ->
             true
     catch error:badarg ->
             true
+    end.
+
+%% The fork: Key held for Ms, a row of the negative cache's shape in the
+%% rate table (purged with it); held/1 says whether it still is. With no
+%% table nothing is held.
+-spec hold(term(), non_neg_integer()) -> ok.
+hold(Key, Ms) ->
+    Now = erlang:monotonic_time(millisecond),
+    try
+        case ets:info(?RATE_TAB, size) >= limit(rate_max_keys, ?RATE_MAX_KEYS) of
+            true -> purge_rates(Now);
+            false -> ok
+        end,
+        ets:insert(?RATE_TAB, {Key, Now + Ms, negative}),
+        ok
+    catch error:badarg ->
+            ok
+    end.
+
+-spec held(term()) -> boolean().
+held(Key) ->
+    Now = erlang:monotonic_time(millisecond),
+    case catch ets:lookup(?RATE_TAB, Key) of
+        [{_, Until, negative}] when Until > Now -> true;
+        _ -> false
     end.
 
 %% The rows of the rate table whose time is over; then, while the table is
