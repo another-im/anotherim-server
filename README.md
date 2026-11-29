@@ -20,7 +20,9 @@ anotherim-server/
   compose.deltagram.yaml   the Delta Chat gateway beside them and port 25, when DELTAGRAM=1
   compose.directory.yaml   the people directory beside them, when DIRECTORY=1
   compose.mux.yaml        the group rooms (MUX) beside them, when MUX=1
-  directory/Dockerfile     the people directory's image: libtacky's tackyd, built from its source
+  directory/               the people directory: its component (Tcl on libtacky's component API),
+                           protocol (docs/directory-0.md), suites and image (libtacky's tackyd
+                           built from its source, the component appended)
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
     Dockerfile             ejabberd 26.09-1 on Debian trixie; the modules compiled with the
@@ -95,14 +97,9 @@ in a coming release. Until then:
 The gateway's half is `mod_matrix_gw_ns` (the router's `filter_packet`):
 the gateway's own modules speak the new names only.
 
-The people directory (`DIRECTORY=1`) is libtacky's `tackyd directory`,
-so its names are the libtacky release `directory/Dockerfile` builds:
-v1.1.0-beta1, the default `LIBTACKY_REF`, takes the listing iq under
-`urn:tacky:directory:0` only, and libtacky 1.3 hosts, which send
-`https://ns.another.im/directory/0`, are refused it (the search and the
-`list`/`unlist` commands work for both). libtacky's directory serves both
-names from the first release with its branch `fix/fr-directory-both-ns`;
-`LIBTACKY_REF` moves to that release once it is tagged.
+The people directory (`DIRECTORY=1`, `directory/`) advertises and takes
+the listing iq under both `https://ns.another.im/directory/0` and its first
+name `urn:tacky:directory:0` (libtacky 1.2.x hosts).
 
 **Deprecated (removal pending):** every `urn:tacky:*` name above, on the
 server and in apushd. A coming release drops them from what is read,
@@ -594,14 +591,14 @@ with them.
 ### People directory
 
 `make env ... DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372` adds the people
-directory (`compose.directory.yaml`), libtacky's `tackyd directory` as the
+directory (`compose.directory.yaml`), `people-directory` (`directory/`) as the
 component `people.<domain>` in ejabberd's network namespace, on the
 loopback component port with the component secret. ejabberd lists it among
 the domain's disco items while it is connected; a client finds it there as
 a `directory`/`user` service with `jabber:iq:search`. Like `TACKYGRAM=1`,
 `DIRECTORY=1` is given at every `make env`; `env.sh` writes
 `state/<domain>/directory/env` (0600), and each setting below is the one
-given, else the one written last time, else libtacky's default:
+given, else the one written last time, else the directory's default:
 
 | setting | | default |
 |---|---|---|
@@ -623,10 +620,9 @@ given, else the one written last time, else libtacky's default:
   override (`command: [run, -rate, "60", -domain-rate, "300"]`).
 - **Opt-in.** Nobody is listed until they list themselves: an iq
   `<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
-  `<phone/>` and `<code/>` (what is left out is not listed; an image built
-  at the default `LIBTACKY_REF`, v1.1.0-beta1, takes it under the
-  namespace's first name `urn:tacky:directory:0` only: "Namespaces"
-  above), or the ad-hoc command `list`
+  `<phone/>` and `<code/>` (what is left out is not listed; its first
+  name `urn:tacky:directory:0` is taken too: "Namespaces" above), or the
+  ad-hoc command `list`
   on `people.<domain>`; `<unlist/>` or the command `unlist` removes the
   entry. Only users of this domain list, and only themselves. A personal
   code or a registry's phone number someone else holds is refused. A
@@ -647,14 +643,22 @@ given, else the one written last time, else libtacky's default:
 The store is the compose volume `directory`, a plain SQLite file
 (`people.db`): names, phone numbers and personal codes are **not
 encrypted at rest**, so treat the volume as the server's own data. The
-directory logs counts only, never what was searched or listed. libtacky's
-`tacky/xmpp/directory/README.md` has the wire in full.
+directory logs counts only, never what was searched or listed.
+`directory/docs/directory-0.md` is the protocol in full, the single
+source of truth (libtacky keeps only the client's side), and
+`directory/README.md` the program, its options and the personal-code
+lookup (`people-directory broker`).
 
-libtacky has no image, so `make directory-image` makes one here
-(`directory/Dockerfile`): it builds libtacky's `tackyd` from its source at
-`LIBTACKY_REF`, with no media backend, and puts it on Debian's slim base.
-`LIBTACKY_REF=` and `LIBTACKY_GIT=` (another clone) at `make
-directory-image` build another libtacky.
+The directory is a Tcl component on libtacky's public component API
+(`tacky::xmpp::component`); until libtacky 1.3 it was libtacky's own
+`tackyd directory`. `make directory-image` (`directory/Dockerfile`) builds
+libtacky's `tackyd` from its source at `LIBTACKY_REF`, with no media
+backend, appends `directory/component/` to it as the program
+`people-directory`, and puts it on Debian's slim base. `LIBTACKY_REF=`
+and `LIBTACKY_GIT=` (another clone) at `make directory-image` build
+another libtacky. `make directory-test` runs its suites in libtacky's
+build image against a built libtacky checkout (`LIBTACKY`, default
+`../libtacky`).
 
 ### Group rooms (MUX)
 

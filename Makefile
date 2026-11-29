@@ -7,8 +7,11 @@
 #
 #   make image                         the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
-#   make directory-image | directory-publish    the people directory's image, libtacky's
-#                                      tackyd built at LIBTACKY_REF (directory/Dockerfile)
+#   make directory-image | directory-publish    the people directory's image: libtacky's
+#                                      tackyd built at LIBTACKY_REF, directory/component/
+#                                      appended (directory/Dockerfile)
+#   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
+#                                      in libtacky's build image, against a built checkout
 #   make test                          the server's build, stopping at the test stage
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api
 #                                      live tests of the image (tests/)
@@ -55,7 +58,7 @@
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-admin-api test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-schedule test-ping test-offline test-cluster test-client-access test-admin-api test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -94,8 +97,9 @@ image:
 publish:
 	$(ENGINE) push $(IMAGE)
 
-# The people directory's image builds libtacky's tackyd from its source:
-# LIBTACKY_REF and LIBTACKY_GIT, when given, replace directory/Dockerfile's.
+# The people directory's image builds libtacky's tackyd from its source and
+# appends directory/component/ to it: LIBTACKY_REF and LIBTACKY_GIT, when
+# given, replace directory/Dockerfile's.
 directory-image:
 	$(ENGINE) build -t $(DIRECTORY_IMAGE) $(if $(LIBTACKY_REF),--build-arg LIBTACKY_REF=$(LIBTACKY_REF)) \
 	    $(if $(LIBTACKY_GIT),--build-arg LIBTACKY_GIT=$(LIBTACKY_GIT)) directory
@@ -108,7 +112,17 @@ directory-import:
 	$(need_domain)
 	$(need_env)
 	$(if $(CSV),,$(error CSV=<the registry, jid,name,phone,code> is required))
-	$(compose) exec -T directory tackyd directory import - < $(CSV)
+	$(compose) exec -T directory people-directory import - < $(CSV)
+
+# The directory's unit suites (directory/tests/run.tcl) in libtacky's build
+# image (its docker/run.sh), against LIBTACKY, a built libtacky checkout
+# (default ../libtacky: its tacky/, _build/ext and tests/client's fakepeer);
+# this checkout is mounted beside it, and DIRECTORY_RUN_EXTRA adds mounts
+# (a worktree whose _build is a symlink needs its target).
+DIRECTORY_LIBTACKY = $(abspath $(or $(LIBTACKY),../libtacky))
+directory-test:
+	cd $(DIRECTORY_LIBTACKY) && LIBTACKY_RUN_ARGS="-v $(CURDIR):$(CURDIR) $(DIRECTORY_RUN_EXTRA)" \
+	    docker/run.sh bash -c 'DIRECTORY_LIBTACKY=/src tclsh9.0 $(CURDIR)/directory/tests/run.tcl $(SUITES)'
 
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .

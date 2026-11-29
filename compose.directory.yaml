@@ -1,5 +1,5 @@
-# The people directory, people.<domain> (DIRECTORY=1 at make env): libtacky's
-# `tackyd directory`, an XEP-0114 component that finds a person by name,
+# The people directory, people.<domain> (DIRECTORY=1 at make env):
+# `people-directory` (directory/), an XEP-0114 component that finds a person by name,
 # phone number or personal code among those who listed themselves, and an
 # imported registry (README.md, "People directory"). It runs in ejabberd's
 # network namespace, as apushd does: it reaches the component port on
