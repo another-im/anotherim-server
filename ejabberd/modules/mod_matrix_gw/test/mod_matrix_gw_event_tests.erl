@@ -13,7 +13,7 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
--define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
+-define(NS, <<"https://ns.another.im/megolm/0">>).
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
 -define(ANN, <<"ann@example.com">>).
@@ -270,8 +270,8 @@ answers() ->
     ?assertMatch(#xmlel{name = <<"message">>}, xmpp:encode(E)).
 
 disco() ->
-    ?assertEqual([?NS, <<"urn:tacky:matrix-e2e:0">>], mod_matrix_gw_event:disco_features(j(<<"!abc%remote.invalid@", ?GW/binary>>))),
-    ?assertEqual([?NS, <<"urn:tacky:matrix-e2e:0">>], mod_matrix_gw_event:disco_features(j(<<"#room%remote.invalid@", ?GW/binary>>))),
+    ?assertEqual([?NS], mod_matrix_gw_event:disco_features(j(<<"!abc%remote.invalid@", ?GW/binary>>))),
+    ?assertEqual([?NS], mod_matrix_gw_event:disco_features(j(<<"#room%remote.invalid@", ?GW/binary>>))),
     ?assertEqual([], mod_matrix_gw_event:disco_features(j(<<"bob%remote.invalid@", ?GW/binary>>))),
     ?assertEqual([], mod_matrix_gw_event:disco_features(j(?GW))).
 

@@ -8,7 +8,8 @@ replace the release's own, and every change reads as a diff against
 26.09.1 that can be offered back to ProcessOne.
 
 A user of the server is `@user:<domain>` to the federation (`matrix_domain`
-is the XMPP domain). A Matrix user `@bob:example.org` is the JID
+is the XMPP domain; a local part's bytes but `a-z 0-9 . _ - / +` written
+`=xx`, libtacky's megolm-0 §1.1). A Matrix user `@bob:example.org` is the JID
 `bob%example.org@matrix.<domain>` to the clients here, and a direct chat
 with that JID is a Matrix direct room; a Matrix room `#room:example.org`
 (or `!id:example.org`) is the MUC room `#room%example.org@matrix.<domain>`,
@@ -27,8 +28,8 @@ joined and left by presence.
 | `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
 | `src/mod_matrix_gw_media.erl` | the fork's: files, images, audio and video through the server's upload store (root README, "Matrix files") |
 | `src/mod_matrix_gw_call.erl` | the fork's: 1:1 calls, `m.call.*` of a direct chat to the local user (below, "Matrix calls") |
-| `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys of the local users' devices, served to the devices and the federation (below) |
-| `src/mod_matrix_gw_todevice.erl` | the fork's: each local device's queue (to-device messages, device list changes, key counts) delivered by iq, `<resume/>`, `<to-device/>`, `m.direct_to_device` both ways (below) |
+| `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys translated, the devices' PEP items to the federation and Matrix users' keys to XMPP; the claim through `mod_megolm` (below) |
+| `src/mod_matrix_gw_todevice.erl` | the fork's: to-device messages, `<message><to-device/></message>` to a bare JID and `m.direct_to_device`, both ways (below) |
 | `src/mod_matrix_gw_event.erl` | the fork's: room events on the end-to-end wire both ways, the room iqs, `matrix_sent` (below, "End-to-end room events") |
 | `src/mod_matrix_gw_muc.erl` | the fork's: a Matrix room as a complete MUC room (below, "Rooms"), and the aliases of the rooms made here |
 | `src/mod_matrix_gw_content.erl` | the fork's: what a message carries besides its text (replies, mentions, places, polls, stickers, receipts), both ways, as functions of their input |
@@ -70,7 +71,7 @@ modules:
 | `notary_servers` | `[]` | upstream's |
 | `leave_timeout` | `600` | seconds a member whose last session in a room ended (her client gone, not her leave) keeps her Matrix membership before the gateway leaves for her; a leave of the room from a session that goes on is the Matrix leave at once (the fork's: upstream waited this for both, 0 by default, so every lost phone session was a leave) |
 | `tls_cacertfile` | (the system's store) | the fork's: a PEM file of the CAs other servers' certificates are verified against (a test CA) |
-| `todevice_max` | `10000` | the fork's: items kept per device until it takes them; past it the oldest go, with a warning once an hour (was `unlimited` before the second audit) |
+| `todevice_max` | `10000` | accepted and ignored since megolm/0 (no queue per device any more) |
 | `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the fork's: the store's base URL; only a file under it crosses to Matrix, and the files fetched from Matrix are put there through XEP-0363 slots the gateway asks `upload.<domain>` for (the ACL `matrix_gateway` in the access rule `upload`) |
 | `media_max_bytes` | `104857600` | the fork's: the largest file fetched from Matrix or served from the store; also how many fetches run at once (256 MiB / it, at most 4, at least 1) |
 | `media_max_entries` | `100000` | the fork's: how many of the users' files have an `mxc://` id, and how many fetched remote files are remembered; past it the oldest are forgotten |
@@ -149,7 +150,7 @@ branch changes the directory again.
 | vcard-temp get on `u%srv@matrix.<domain>`, XEP-0172 `<nick/>`, XEP-0153 | the Matrix user's `query/profile` (kept an hour) | the vCard has `FN`, `NICKNAME` and the avatar as `PHOTO` (fetched through the media module); a direct chat's message names its sender in `<nick/>` (her `m.room.member`, else the cache); a subscription to the JID is accepted and a probe answered with an unavailable presence carrying the photo's hash and `<nick/>`: the contact shows offline, by the ruling below |
 | XEP-0447 share (XEP-0446 metadata), XEP-0066 | `m.image`, `m.video`, `m.audio`, `m.file` (an `mxc://`) | both ways through the server's upload store (root README, "Matrix files"); an EncryptedFile goes to the device as its `<event/>` |
 | `<event type='m.call.*'/>` in a direct chat | the VoIP module's `m.call.*` | both ways (below, "Matrix calls"); `m.call.invite` rings a phone through mod_apush |
-| `<event xmlns='https://ns.another.im/matrix-e2e/0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
+| `<event xmlns='https://ns.another.im/megolm/0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
 | `<send xmlns='https://ns.another.im/matrix-rtc/0'/>`, `<state/>` | MatrixRTC's membership, slot, notification and decline events | both ways, chats and rooms, below ("MatrixRTC calls") |
 | | `m.presence` | not carried (not mapped, by decision) |
 
@@ -193,8 +194,7 @@ backup`. `disc_copies` unless said:
 |---|---|---|
 | `matrix_room_meta`, `matrix_room_event` (`disc_only_copies`) | store | each room's version, kind, state events, extremities |
 | `matrix_media`, `matrix_media_remote` | media | our files' `mxc` ids; the files fetched from Matrix and their copies' URLs |
-| `matrix_device`, `matrix_otk`, `matrix_xsign`, `matrix_user_stream`, `matrix_remote_user`, `matrix_room_share` | e2e | the local devices' public keys, one-time and fallback keys, cross-signing keys, device-list stream ids, the remote users' keys (a cache), who shares a room with whom |
-| `matrix_todevice`, `matrix_todevice_seq` | todevice | each device's queue and its counter (losing the counter makes a device drop items as seen) |
+| `matrix_user_stream`, `matrix_remote_user`, `matrix_room_share` | e2e | the local users' device-list stream ids, the remote users' keys (a cache), who shares a room with whom (the devices' keys are their PEP, the server's own backup) |
 | `matrix_sent`, `matrix_sent_log`, `matrix_sent_seq` | event | the event ids of what local users sent, by XMPP id (indexed by event id too) |
 | `matrix_edu_retry` | s2s | the EDU transactions a server did not take in their tries, held until it does |
 | `matrix_room_alias` | muc | the aliases of the rooms made here |
@@ -204,10 +204,8 @@ backup`. `disc_copies` unless said:
 `matrix_room`, `matrix_direct` and the s2s tables are `ram_copies`, rebuilt
 at start. The federation's signing key is `MATRIX_KEY` (`secrets.env`),
 never to be changed: back it up with the deployment's secrets. Losing the
-e2e tables makes every device re-register and re-upload its keys (it does
-so by itself) and the other servers see new device lists; losing the
-queues loses the to-device messages not yet delivered (room keys among
-them: a message may then stay unreadable until a key request).
+e2e tables makes the other servers fetch the local users' device lists
+again (the stream ids start over) and the gateway fetch the remote users'.
 
 ## Diagnosis (2026-10-25)
 
@@ -388,11 +386,16 @@ against 26.09-1:
    invitee and the inviter, and the to-device rows a `/send` refused for
    sharing no room are tried again after its PDUs.
 
+The end-to-end part of the series (6, 8, 9, 10, 14, 15) is matrix-e2e/0's, the
+gateway as a key store and a queue per device; the translator of
+megolm-0 (`mod_matrix_gw_e2e`, `mod_matrix_gw_todevice` since, with
+`mod_megolm`) is not in it yet.
+
 The series is the fork's code as of its making, with the fork's version
 name (`-tacky`, the build stamp) and its "the fork:" comments taken out
 and ejabberd's licence header on the new files; the eunit suites and the
 rig are this repository's and not part of it. 6, 8, 9, 10 and 14 speak
-`https://ns.another.im/matrix-e2e/0`, the another.im client's wire (libtacky's
+`https://ns.another.im/megolm/0`, the another.im client's wire (libtacky's
 `docs/protocol/matrix-e2e-0.md`), and 11 `https://ns.another.im/matrix-rtc/0`
 (`docs/protocol/matrix-rtc-0.md`), which ProcessOne may not want; 1-5 and 7
 stand without it. Patches 5-10 were made from the fork's history (media on
@@ -404,47 +407,37 @@ and 12 its room version 12 fix on 1-11. The user offers it upstream;
 nothing here submits it. A later change to the fork is not in the series
 until it is made again.
 
-## The devices' queues (`mod_matrix_gw_todevice`)
+## To-device messages (`mod_matrix_gw_todevice`)
 
-What is addressed to one device of a local user (libtacky's
-`https://ns.another.im/matrix-e2e/0`, "Gateway to device") is an iq set from the
-gateway's JID to the device's full JID, never a message: an iq to a
-resource that is gone fails at once, a message could be handed to another
-resource. The items wait in `matrix_todevice` (mnesia disc_copies,
-ordered_set, key `{{User, Host}, DeviceId, Seq}`); `matrix_todevice_seq`
-holds each device's counter, which never goes back, so the device's own
-dedup on `seq` holds across restarts. Every lane writes through
-`mod_matrix_gw_todevice:queue(Host, User, DeviceId | all, Item)`, Item one of
-`{to_device, Type, SenderMXID, MessageId, ContentJSON}`, `{devices_changed,
-[{MXID, StreamId}]}`, `{keys_count, Algorithm, Count, FallbackUsed}`,
-`{device_deleted, DeviceId}`; on the wire `<to-device seq type sender
-message_id device>JSON</to-device>`, `<devices-changed seq><user id
-stream_id/>…</devices-changed>`, `<keys-count seq algorithm count
-fallback_used='1'?/>`, `<device-deleted seq id/>`.
-
-A courier per host (a child of `mod_matrix_gw_sup`) serves each device:
-`<resume/>` from the device's resource (answered `<resume device queued
-count/>`) or that resource's available presence (`set_presence_hook`)
-starts it; one iq in flight, its result deletes the row and sends the next;
-an error or 30 s without an answer stops it until the next `<resume/>` or
-presence (a `<not-mine/>` is logged and the item kept: the binding will
-change), unless the device came back (presence or `<resume/>`) while the
-item was in flight: then the item is sent again; unavailable stops it, but
-not a replaced session's late hook when a newer session holds the
-resource. A `devices_changed` or `keys_count` item takes the place of the
-device's queued one of its kind (state, not messages: users at their
-highest stream, the latest count with `fallback_used` kept), and a device
-replaced on its own resource has its queue dropped (nobody to tell). A restarted courier serves again the devices
-online with items. `<to-device type txn>` from a local device is one
-`m.direct_to_device` EDU per remote server (`message_id` = `txn`, through
-the s2s EDU queue) and rows for local users (`*` on our own user: every
-other device of the user); over 64 KiB of JSON is `not-acceptable`
-`<too-large/>`, and a `txn` seen in the last five minutes is answered and
-not sent again. `m.direct_to_device` from a `/send` whose sender is of the
-transaction's origin becomes a row per named local device (`*`: each); the
-same `message_id` again within five minutes is dropped. The devices and
-their resources are `mod_matrix_gw_e2e`'s (`devices_of/2`), the one-time-key
-count of `<resume/>` too (`otk_count/3`).
+What Matrix sends "to device" is, on the XMPP side, a `<message/>` between
+bare JIDs naming the devices inside (megolm-0 §3); the gateway keeps no
+queue and knows no device. A local user's `<message
+to='u%srv@G'><to-device xmlns='https://ns.another.im/megolm/0' type
+txn><device id>JSON</device>…</to-device></message>` (from any of her
+resources) is one `m.direct_to_device` EDU through the s2s EDU queue, each
+content unchanged, `message_id` the `txn` and a digest of the recipient
+(Matrix servers tell to-device messages apart by sender and message id,
+and a device writes one `txn` for every user it sends one type to); the
+same sender, recipient and `txn` within five minutes is not sent again.
+No `type` or `txn`, no `<device/>`, a content that is no JSON object or a
+device id empty or over 255 bytes is `bad-request`, over 64 KiB of JSON
+`not-acceptable` with `<too-large/>`, a JID of our own domain at `G`
+`item-not-found`, a sender of another server `forbidden` (each as a message
+error to the sender). An `m.direct_to_device` from a `/send` whose sender is
+of the transaction's origin is, for each local user it names, the same
+`<to-device type txn='message_id'>` from the sender's JID `u%srv@G` to her
+bare JID with `<store xmlns='urn:xmpp:hints'/>`, at most 40000 bytes of
+JSON a stanza (more stanzas otherwise): the server delivers it to her
+online resources and keeps it in her archive for the others, where a
+device finds it at its catch-up. The device ids are Matrix's as given,
+`*` included; a row over 64 KiB is dropped, and the same `message_id`
+again within five minutes. Only a local user who shares a room or a direct
+chat with the sender, or who wrote to the sender in the last day, is
+written to (AUDIT2 S6), within the origin's and the gateway's rows and
+bytes a minute; a room's first key that comes in the `/send` with the
+room's first state is tried again after the PDUs. The process of the
+module (one per host, a child of `mod_matrix_gw_sup`) owns the memory of
+the `txn`s seen and of who wrote to whom (ets).
 
 The EDU queue (`mod_matrix_gw_s2s`, one per remote server): EDUs go in
 transactions of up to 100, each tried five times 30 s apart (a request may
@@ -456,9 +449,9 @@ under its own transaction id after a minute, then two, four, up to a day,
 and at once after any transaction to that server gets through; a new
 connection to the server (after an idle stop or a restart) sends what was
 held. Room keys (`m.direct_to_device`) so reach a server that was down;
-the gateway logs the outage once and the server's return once, the device
-is told nothing. In a `/send` the to-device EDUs are handed on before the
-PDUs (the key before the event it opens), typing and receipts after.
+the gateway logs the outage once and the server's return once. In a
+`/send` the to-device EDUs are handed on before the PDUs (the key before
+the event it opens), typing and receipts after.
 
 ## Against a hostile server or user (the audit, 2026-11-02)
 
@@ -697,7 +690,7 @@ device's call driver does.
 - **Matrix to XMPP**: every `m.call.*` event of a direct room reaches the
   local user as
   `<message type='chat' from='bob%example.org@matrix.example.com' to='ann@example.com'>`
-  with `<event xmlns='https://ns.another.im/matrix-e2e/0' type='m.call.invite' id='$event'
+  with `<event xmlns='https://ns.another.im/megolm/0' type='m.call.invite' id='$event'
   room='!room:example.org' sender='@bob:example.org' ts='…'>` holding the
   event's content as JSON, and upstream's `<x xmlns='p1:matrix' room_id='…'/>`.
   Her own events are not echoed back; events in multi-user rooms are not
@@ -710,7 +703,7 @@ device's call driver does.
   refused with `not-acceptable`, content that is not a JSON object with
   `bad-request`; a sender of another server is ignored.
 - **Discovery**: the gateway's disco#info and that of each Matrix user's
-  JID carry `https://ns.another.im/matrix-e2e/0#calls`; a client offers calls in a
+  JID carry `https://ns.another.im/megolm/0#calls`; a client offers calls in a
   Matrix chat only then.
 - **Push**: mod_apush treats a forwarded `m.call.invite` as a XEP-0353
   `<propose/>`: an apush registration that takes calls gets an `apushKind
@@ -730,61 +723,72 @@ device's call driver does.
 
 ## End-to-end keys
 
-`src/mod_matrix_gw_e2e.erl` keeps the public keys of the local users'
-Matrix devices (every private key stays on the device) and speaks
-`https://ns.another.im/matrix-e2e/0` (libtacky's `docs/protocol/matrix-e2e-0.md`) with
-them: an XMPP account is the Matrix user `@<localpart>:<matrix_domain>`,
-each device (an installation) one Matrix device bound to its resource.
+`src/mod_matrix_gw_e2e.erl` translates; it holds no key and no device
+(libtacky's `docs/protocol/megolm-0.md` §10). A local account `L@D` is the
+Matrix user `@enc(L):D` (megolm-0 §1.1: the local part's bytes but
+`a-z 0-9 . _ - / +` written `=xx`; the server name is the XMPP domain, so
+the gateway warns at start when `matrix_domain` is another), the id its
+devices sign their keys under before any gateway exists. Its devices are
+the items of its PEP node `https://ns.another.im/megolm/0` and their
+one-time keys its pool `…megolm/0#otk`, both read through `mod_megolm`
+(`ejabberd/modules/mod_megolm`, in the server: `mod_pubsub`'s own
+functions, no XEP-0356 grant; the gateway reads those two nodes of local
+accounts and nothing else, and retracts only the one pool item a claim
+hands out).
 
-- **The device's iqs** to the gateway's JID (from a local user's full JID;
-  `mod_matrix_gw`'s `route/1` hands them over by element name):
-  `<device id name replaces?/>` binds the device id to the resource
-  (`conflict` with `<bound-elsewhere resource/>` while another live
-  resource holds it; `replaces` retires the old device: `deleted: true` to
-  the federation, `<device-deleted/>` queued to it); `<keys-upload/>`
-  checks the DeviceKeys' own signature over canonical JSON and its user and
-  device, and the one-time and fallback keys' signatures by that device
-  (`not-acceptable` `<bad-signature/>`), keeps at most 100 one-time keys
-  and the latest fallback key, answers the count; `<signing-keys/>` takes
-  the master key and a self-signing key signed by it; `<keys-query/>` (at
-  most 50 users) answers ours from the tables and a remote user's from a
-  copy fetched with `/user/keys/query`, fresh for an hour or until an EDU
-  says it changed or the user comes to share a room with a local user for
-  the first time (their server tells device changes only to the servers
-  already sharing a room: the copy is then fetched again and the local
-  devices sharing the room get `<devices-changed/>`; a remote invite taken
-  up the same) or shares one no longer, `fresh='0'` when the server cannot
-  be reached;
-  `<keys-claim/>` hands one one-time key out per device in a transaction,
-  else the fallback key (kept), else `<missing/>`, and claims remote keys
-  with `/user/keys/claim`, a request per server.
-- **The federation**: `GET /user/devices/{userId}`, `POST /user/keys/query`
-  and `POST /user/keys/claim` from the same tables (no device names, as
-  Synapse's default). `m.device_list_update` (a `stream_id` per user,
-  `prev_id` the last one) and `m.signing_key_update` go to every server the
-  user shares a room or a direct chat with; received ones mark the copy
-  stale and queue `<devices-changed/>` (`mod_matrix_gw_todevice`) to the
-  local devices that share a room with that user.
-- **Tables** (mnesia `disc_copies`): `matrix_device` (a user's devices:
-  resource, name, DeviceKeys; a replaced one kept until it was told),
-  `matrix_otk` (one-time and fallback keys, apart: vodozemac gives the
-  first of each the same id), `matrix_xsign`, `matrix_user_stream`,
+- **The federation**: `GET /user/devices/{userId}` and `POST
+  /user/keys/query` answer each device's `<keys/>` object as published
+  (its `unsigned`, the device's name, left out, as Synapse's default; the
+  signed fields as they are: what the device signed over canonical JSON
+  is what the other server verifies), the master and self-signing keys of
+  the `cross-signing` item (never the user-signing key). `POST
+  /user/keys/claim` is `mod_megolm`'s claim, the one an XMPP peer's
+  `<claim/>` to the account takes: one pool item, retracted, else the
+  fallback key, one claim at a time per account, within the origin's
+  budget. A change of the node (`mod_megolm`'s hook `megolm_node_changed`)
+  goes to every server the user shares a room or a direct chat with: a
+  device's item published is `m.device_list_update` with its keys, one
+  retracted the same with `deleted: true`, the cross-signing item
+  `m.signing_key_update`; `stream_id` is a counter per user (`prev_id` the
+  last one), the gateway's one note of a user besides her rooms.
+- **A Matrix user `u%srv@G`** to the local users: her node's items (an iq
+  `<pubsub><items node='https://ns.another.im/megolm/0'/></pubsub>` to her
+  JID) are her server's `/user/keys/query` as §2's items (a device's
+  `<keys/>`, the `cross-signing` item; no fallback key, no `<omemo/>`),
+  from a copy fresh for an hour or until her server says it changed or she
+  comes to share a room with a local user for the first time (her server
+  tells device changes only to the servers already sharing a room) or
+  shares one no longer; `<claim/>` to her JID is her server's
+  `/user/keys/claim`, answered as §4.1's; when her devices change (an
+  `m.device_list_update` or `m.signing_key_update` from her server, or the
+  first room shared) the local users sharing a room with her get her node's
+  event, a headline `<event xmlns='http://jabber.org/protocol/pubsub#event'>`
+  from her JID with every item and a `<retract/>` for each device gone
+  (at most ten a minute for one user).
+- **Tables** (mnesia `disc_copies`): `matrix_user_stream`,
   `matrix_remote_user` (remote users' keys, at most 10,000, the least
   recently served dropped), `matrix_room_share` (who is in which room, fed
-  by `membership/4`, which the rooms call on every `m.room.member` change;
-  the servers a user's changes go to and the local users sharing a room
-  with someone are read from it and from the direct chats).
-- **Discovery**: the gateway and its users' JIDs advertise
-  `https://ns.another.im/matrix-e2e/0` (rooms are the rooms' part).
+  by `membership/4`, which the rooms call on every `m.room.member` change).
+  `matrix_device`, `matrix_otk`, `matrix_xsign` (and the queue's
+  `matrix_todevice`, `matrix_todevice_seq`) are matrix-e2e/0's and no
+  longer made nor read; a node upgraded from it keeps them on disk until
+  they are deleted (`ejabberdctl debug`, `mnesia:delete_table/1`).
+- **Discovery**: the gateway advertises `https://ns.another.im/megolm/0`,
+  its users' JIDs that and `…megolm/0#claim` (rooms are the rooms' part);
+  the server and every account's bare JID advertise `…megolm/0#claim`
+  (`mod_megolm`).
 - Nothing is logged of key material: device ids, user ids, counts.
 - **The rig**: `tests/matrix/e2ekeys.sh` (`MATRIX_ONLY=e2e-keys`): ann's
-  devices (`xmppkeys.py`, keys made with vodozemac) register and upload,
-  Synapse fetches and claims them for kay (`mxkeys.py`, its client API),
-  follows her second device by `m.device_list_update` and gets her master
-  key; ann gets kay's keys and claims one over federation.
+  devices (`xmppkeys.py`, keys made with vodozemac, published in her PEP
+  with §1.2's device ids) are fetched and claimed by Synapse for kay
+  (`mxkeys.py`, its client API), her second device and her retracted one
+  followed by `m.device_list_update`, her master key by
+  `m.signing_key_update`; ann reads kay's node at the gateway, claims one
+  of his keys over federation and one of her own device's through her
+  server.
 ## End-to-end room events
 
-The gateway half of `https://ns.another.im/matrix-e2e/0`'s room events
+The gateway half of `https://ns.another.im/megolm/0`'s room events
 (`matrix-e2ee-design.md` §2.4, §2.5; the device's side is libtacky's
 `docs/protocol/matrix-e2e-0.md`), in `src/mod_matrix_gw_event.erl` with
 one hook each in the room module's `route/1`, `notify_event/2`,
@@ -792,12 +796,12 @@ one hook each in the room module's `route/1`, `notify_event/2`,
 holds no key.
 
 - **XMPP to Matrix**: a local user's `<message>` with `<event
-  xmlns='https://ns.another.im/matrix-e2e/0' type='T'>JSON</event>` to `u%srv@G`
+  xmlns='https://ns.another.im/megolm/0' type='T'>JSON</event>` to `u%srv@G`
   (chat) or a room JID (groupchat) is the room event `T` with that content,
   for every message type (`m.room.encrypted`, `m.call.*`, `m.reaction`,
   `m.key.verification.*`, an `m.room.message` with an EncryptedFile); a
   state type (`m.room.*` other than message and encrypted) is
-  `not-acceptable`. The sender's full JID gets `<sent xmlns='https://ns.another.im/matrix-e2e/0'
+  `not-acceptable`. The sender's full JID gets `<sent xmlns='https://ns.another.im/megolm/0'
   id='XMPP-ID' event='$id' room='!r:srv'/>` from `G` once it is stored,
   or the error (`forbidden` when the room's auth rules refuse it). A
   direct chat that does not exist is made first (encrypted when the event
@@ -805,7 +809,7 @@ holds no key.
 - **Encrypted rooms**: in a room whose state has `m.room.encryption`, a
   body, a file, a correction or a reaction, and an `<event/>` of another
   type than `m.room.encrypted`, come back `not-acceptable` with
-  `<not-encrypted xmlns='https://ns.another.im/matrix-e2e/0'/>`; typing and receipts
+  `<not-encrypted xmlns='https://ns.another.im/megolm/0'/>`; typing and receipts
   still cross.
 - **Matrix to XMPP**, the forwarded set, each as `<event type id room
   sender ts>JSON</event>` beside upstream's `<x xmlns='p1:matrix'/>`:
@@ -845,7 +849,7 @@ holds no key.
   `disc_copies`, with `matrix_sent_log` and `matrix_sent_seq` for the
   bound), written for every event a local user sends with an XMPP id, at
   most 10,000 per user, the oldest dropped.
-- **Discovery**: room JIDs carry `https://ns.another.im/matrix-e2e/0` in disco#info
+- **Discovery**: room JIDs carry `https://ns.another.im/megolm/0` in disco#info
   (identity `conference/text`); a Matrix user's JID `u%srv@G` answers the
   identity `gateway/matrix`, without the MUC feature.
 - **The rig**: `tests/matrix/e2erooms.sh` (`MATRIX_ONLY=e2e`): gwen on
@@ -947,7 +951,7 @@ no MIX, no MUC-Sub:
   stanza the live path sends (with a XEP-0203 delay), so a device that
   joins again gets the ciphertext it missed.
 - **Configuration form.** Besides the name and the description, the form
-  has `{https://ns.another.im/matrix-e2e/0}history_visibility`
+  has `{https://ns.another.im/megolm/0}history_visibility`
   (list-single: `joined`, `invited`, `shared`), the room's
   `m.room.history_visibility`; another value is `not-acceptable`.
 - **Self-ping** (XEP-0410). An iq get with `<ping xmlns='urn:xmpp:ping'/>`

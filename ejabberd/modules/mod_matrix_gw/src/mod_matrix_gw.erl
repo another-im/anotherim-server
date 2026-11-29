@@ -768,13 +768,14 @@ local_user(Host, UserID) ->
     MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
     case mod_matrix_gw_room:parse_user_id(UserID) of
         {ok, U, MatrixServer} ->
-            case jid:nodeprep(U) of
-                LUser when is_binary(LUser), LUser /= <<>> ->
+            %% (megolm-0 §1.1: the local part is enc(L))
+            case mod_matrix_gw_room:local_part(U) of
+                {ok, LUser} ->
                     case ejabberd_auth:user_exists(LUser, Host) of
                         true -> {ok, LUser};
                         false -> error
                     end;
-                _ -> error
+                error -> error
             end;
         _ -> error
     end.
@@ -861,9 +862,9 @@ start(Host, _Opts) ->
 	{ok, _} ->
             {ok, [{hook, s2s_out_bounce_packet, s2s_out_bounce_packet, 50},
                   {hook, user_receive_packet, user_receive_packet, 50},
-                  %% the fork: a device online gets its queue (mod_matrix_gw_todevice)
-                  {hook, set_presence_hook, mod_matrix_gw_todevice, set_presence_hook, 50},
-                  {hook, unset_presence_hook, mod_matrix_gw_todevice, unset_presence_hook, 50},
+                  %% the fork (megolm-0 §10): a change of a local user's
+                  %% node is told to the federation (mod_matrix_gw_e2e)
+                  {hook, megolm_node_changed, mod_matrix_gw_e2e, node_changed, 50},
                   %% the fork: MatrixRTC's caps gate and delayed events (mod_matrix_gw_rtc)
                   {hook, set_presence_hook, mod_matrix_gw_rtc, set_presence_hook, 50},
                   {hook, unset_presence_hook, mod_matrix_gw_rtc, unset_presence_hook, 50},
@@ -898,8 +899,6 @@ init([Host]) ->
     mod_matrix_gw_media:create_db(),
     %% the fork: the end-to-end keys (mod_matrix_gw_e2e)
     mod_matrix_gw_e2e:create_db(),
-    %% the fork: each device's queue (to-device messages, key counts)
-    mod_matrix_gw_todevice:create_db(),
     %% the fork: the events local users sent, by XMPP id (<event-id/>)
     mod_matrix_gw_event:create_db(),
     %% the fork: MatrixRTC's delayed events and OpenID tokens
@@ -923,6 +922,14 @@ init([Host]) ->
     %% the fork: our namespaces' old names (urn:tacky:) at the gateway's
     %% edge, the router's filter_packet (mod_matrix_gw_ns)
     mod_matrix_gw_ns:register_domain(MyHost),
+    %% the fork (megolm-0 §1.1): the devices sign their keys under
+    %% @enc(L):<the XMPP domain>, so the Matrix server name must be it
+    case {mod_megolm:ace(mod_matrix_gw_opt:matrix_domain(Host)), mod_megolm:ace(Host)} of
+        {Same, Same} -> ok;
+        _ -> ?WARNING_MSG("Matrix gateway: matrix_domain ~ts is not the XMPP domain ~ts: the devices' "
+                          "keys name the domain, and the federation will refuse them",
+                          [mod_matrix_gw_opt:matrix_domain(Host), Host])
+    end,
     register_routes(Host, [MyHost]),
     gen_iq_handler:add_iq_handler(ejabberd_local, MyHost, ?NS_DISCO_INFO,
                                   ?MODULE, process_disco_info),
@@ -1413,17 +1420,6 @@ refuse_reserved(Pkt) ->
 route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = <<"media-", _/binary>>}]} = IQ) ->
     mod_matrix_gw_media:route_iq(IQ);
-%% the fork: the device's keys (mod_matrix_gw_e2e)
-route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
-          sub_els = [#xmlel{name = Name}]} = IQ)
-  when Name == <<"device">>; Name == <<"keys-upload">>; Name == <<"signing-keys">>;
-       Name == <<"keys-query">>; Name == <<"keys-claim">> ->
-    mod_matrix_gw_e2e:route_iq(IQ);
-%% the fork: <resume/> and <to-device/> (mod_matrix_gw_todevice)
-route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
-          sub_els = [#xmlel{name = Name}]} = IQ)
-  when Name == <<"resume">>; Name == <<"to-device">> ->
-    mod_matrix_gw_todevice:route_iq(IQ);
 %% the fork: MatrixRTC's iqs to the gateway (mod_matrix_gw_rtc)
 route1(#iq{to = #jid{luser = <<"">>, lresource = <<"">>},
           sub_els = [#xmlel{name = Name, attrs = Attrs}]} = IQ)
@@ -1451,6 +1447,24 @@ route1(#iq{type = get, to = #jid{luser = <<C, _/binary>>},
 route1(#presence{to = #jid{luser = <<C, _/binary>>}} = Pkt)
   when C /= $!, C /= $# ->
     mod_matrix_gw_profile:route_presence(Pkt);
+%% the fork (megolm-0 §10): a Matrix user's keys as her node's items, and
+%% the claim of her devices' one-time keys (mod_matrix_gw_e2e)
+route1(#iq{to = #jid{luser = <<C, _/binary>>, lresource = <<"">>},
+          sub_els = [#xmlel{name = Name}]} = IQ)
+  when C /= $!, C /= $#, (Name == <<"pubsub">> orelse Name == <<"claim">>) ->
+    mod_matrix_gw_e2e:route_iq(IQ);
+route1(#iq{to = #jid{luser = <<C, _/binary>>, lresource = <<"">>},
+          sub_els = [#pubsub{}]} = IQ)
+  when C /= $!, C /= $# ->
+    mod_matrix_gw_e2e:route_iq(IQ);
+%% the fork (megolm-0 §3): a to-device message to a Matrix user
+%% (mod_matrix_gw_todevice)
+route1(#message{to = #jid{luser = <<C, _/binary>>}} = Pkt)
+  when C /= $!, C /= $# ->
+    case mod_matrix_gw_todevice:route_message(Pkt) of
+        ok -> ok;
+        pass -> mod_matrix_gw_room:route(Pkt)
+    end;
 route1(Pkt) ->
     mod_matrix_gw_room:route(Pkt).
 
@@ -1491,8 +1505,10 @@ process_disco_items(#iq{lang = Lang} = IQ) ->
     xmpp:make_error(IQ, xmpp:err_service_unavailable(Txt, Lang)).
 
 
+%% the fork (megolm-0): the devices' keys are their PEP items, which
+%% mod_megolm reads, and the one-time keys its claim hands out
 depends(_Host, _Opts) ->
-    [].
+    [{mod_megolm, soft}].
 
 mod_opt_type(host) ->
     econf:host();
@@ -1670,16 +1686,14 @@ mod_doc() ->
 	   {todevice_max,
             #{value => "integer() | unlimited",
               desc =>
-                  ?T("How many items (to-device messages, device list "
-                     "changes, key counts) the gateway keeps for one device "
-                     "of a local user until the device takes them; past it "
-                     "the oldest are dropped and a warning is logged once an "
-                     "hour. The default is 10000.")}},
+                  ?T("Accepted and ignored: the gateway keeps no queue per "
+                     "device since https://ns.another.im/megolm/0 (to-device "
+                     "messages are messages to the user's bare JID).")}},
 	   {matrix_encrypt_dms,
             #{value => "true | false",
               desc =>
                   ?T("Whether a direct chat that a device's encrypted "
-                     "event (https://ns.another.im/matrix-e2e/0, m.room.encrypted) "
+                     "event (https://ns.another.im/megolm/0, m.room.encrypted) "
                      "creates is encrypted (m.room.encryption among its "
                      "first events). A chat a plain message or another "
                      "event creates never is; one made by the device's "

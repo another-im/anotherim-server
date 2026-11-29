@@ -22,9 +22,7 @@
 %%%                      ours twice, the new and the old name, each client
 %%%                      reading its own (a message may reach every
 %%%                      resource and the archive; who reads it is not
-%%%                      known). An iq the gateway asks (the to-device
-%%%                      courier) is named by the module that sends it, for
-%%%                      the device it is for (mod_matrix_gw_todevice)
+%%%                      known)
 %%%
 %%% The disco features are listed under both names (features/1). The
 %%% filter costs one persistent_term read for a stanza neither to nor from
@@ -39,8 +37,10 @@
 -include_lib("xmpp/include/xmpp.hrl").
 
 %% {New, Old} of each namespace the gateway speaks
--define(PAIRS, [{<<"https://ns.another.im/matrix-e2e/0">>, <<"urn:tacky:matrix-e2e:0">>},
-                {<<"https://ns.another.im/matrix-rtc/0">>, <<"urn:tacky:matrix-rtc:0">>}]).
+%% (https://ns.another.im/matrix-e2e/0 retired with megolm-0: its devices
+%% and the gateway do not interoperate, megolm-0.md §11, so neither its
+%% name nor its first one is renamed)
+-define(PAIRS, [{<<"https://ns.another.im/matrix-rtc/0">>, <<"urn:tacky:matrix-rtc:0">>}]).
 -define(NS_EME, <<"urn:xmpp:eme:0">>).
 -define(META, matrix_legacy_ns).
 -define(DOMAINS, {?MODULE, domains}).

@@ -404,10 +404,10 @@ config_form(Name, Topic, HV) ->
                               values = [HV || is_binary(HV)],
                               options = [#xdata_option{value = O} || O <- history_visibilities()]}]}.
 
-%% {https://ns.another.im/matrix-e2e/0}history_visibility
+%% {https://ns.another.im/megolm/0}history_visibility
 -spec history_visibility_var() -> binary().
 history_visibility_var() ->
-    <<"{https://ns.another.im/matrix-e2e/0}history_visibility">>.
+    <<"{https://ns.another.im/megolm/0}history_visibility">>.
 
 -spec history_visibilities() -> [binary()].
 history_visibilities() ->

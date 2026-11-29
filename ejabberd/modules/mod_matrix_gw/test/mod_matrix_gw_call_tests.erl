@@ -9,8 +9,8 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
--define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
--define(CALLS, <<"https://ns.another.im/matrix-e2e/0#calls">>).
+-define(NS, <<"https://ns.another.im/megolm/0">>).
+-define(CALLS, <<"https://ns.another.im/megolm/0#calls">>).
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
 -define(ANN, <<"ann@example.com">>).
@@ -86,8 +86,8 @@ forward_ignored() ->
     ?assertEqual(ok, mod_matrix_gw_call:forward(error, j(?ANN), F)).
 
 disco() ->
-    ?assertEqual([?CALLS, <<"urn:tacky:matrix-e2e:0#calls">>], mod_matrix_gw_call:disco_features(j(?GW))),
-    ?assertEqual([?CALLS, <<"urn:tacky:matrix-e2e:0#calls">>], mod_matrix_gw_call:disco_features(j(<<"bob%remote.invalid@", ?GW/binary>>))),
+    ?assertEqual([?CALLS], mod_matrix_gw_call:disco_features(j(?GW))),
+    ?assertEqual([?CALLS], mod_matrix_gw_call:disco_features(j(<<"bob%remote.invalid@", ?GW/binary>>))),
     ?assertEqual([], mod_matrix_gw_call:disco_features(j(<<"!abc%remote.invalid@", ?GW/binary>>))),
     ?assertEqual([], mod_matrix_gw_call:disco_features(j(<<"#room%remote.invalid@", ?GW/binary>>))).
 

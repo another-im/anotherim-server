@@ -157,7 +157,13 @@ sha1(Bytes) ->
 member_content(Host, MXID, Content) ->
     MatrixDomain = mod_matrix_gw_opt:matrix_domain(Host),
     case catch mod_matrix_gw_room:parse_user_id(MXID) of
-        {ok, LUser, MatrixDomain} ->
+        {ok, U, MatrixDomain} ->
+            %% (megolm-0 §1.1: the local part is enc(L); a service user's
+            %% name is its own)
+            LUser = case mod_matrix_gw_room:local_part(U) of
+                        {ok, L} -> L;
+                        error -> U
+                    end,
             try maps:merge(Content, local_profile(LUser, Host, cached))
             catch _:_ -> Content
             end;

@@ -10,8 +10,13 @@
 -include_lib("xmpp/include/xmpp.hrl").
 
 -define(NS, mod_matrix_gw_ns).
--define(E2E, <<"https://ns.another.im/matrix-e2e/0">>).
--define(E2E_OLD, <<"urn:tacky:matrix-e2e:0">>).
+%% since megolm-0 the one pair left is matrix-rtc/0's: the renaming is
+%% checked on it under both macros
+-define(E2E, <<"https://ns.another.im/matrix-rtc/0">>).
+-define(E2E_OLD, <<"urn:tacky:matrix-rtc:0">>).
+-define(MEGOLM, <<"https://ns.another.im/megolm/0">>).
+-define(RETIRED, <<"https://ns.another.im/matrix-e2e/0">>).
+-define(RETIRED_OLD, <<"urn:tacky:matrix-e2e:0">>).
 -define(RTC, <<"https://ns.another.im/matrix-rtc/0">>).
 -define(RTC_OLD, <<"urn:tacky:matrix-rtc:0">>).
 -define(GW, <<"matrix.example.com">>).
@@ -31,7 +36,12 @@ with_gateway(F) ->
     try F() after persistent_term:erase({?NS, domains}) end.
 
 names_test_() ->
-    [?_assertEqual(?E2E, ?NS:to_new(?E2E_OLD)),
+    [%% megolm/0 has one name; matrix-e2e/0's two are renamed to nothing
+     ?_assertEqual(?MEGOLM, ?NS:to_old(?MEGOLM)),
+     ?_assertEqual(?RETIRED, ?NS:to_new(?RETIRED_OLD) =:= ?RETIRED_OLD andalso ?RETIRED),
+     ?_assertEqual(?RETIRED, ?NS:to_old(?RETIRED)),
+     ?_assertEqual([?MEGOLM, <<?MEGOLM/binary, "#claim">>], ?NS:features([?MEGOLM, <<?MEGOLM/binary, "#claim">>])),
+?_assertEqual(?E2E, ?NS:to_new(?E2E_OLD)),
      ?_assertEqual(?RTC, ?NS:to_new(?RTC_OLD)),
      ?_assertEqual(?E2E_OLD, ?NS:to_old(?E2E)),
      ?_assertEqual(?RTC_OLD, ?NS:to_old(?RTC)),

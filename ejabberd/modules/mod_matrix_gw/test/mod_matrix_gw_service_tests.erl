@@ -17,7 +17,7 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
--define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
+-define(NS, <<"https://ns.another.im/megolm/0">>).
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
 -define(SVC, <<"mux.example.com">>).
@@ -32,7 +32,7 @@
 -define(BEN_ID, <<"@ben:example.com">>).
 -define(CY, <<"cy@example.com/pc">>).
 -define(MEGOLM, <<"m.megolm.v1.aes-sha2">>).
--define(HV, <<"{https://ns.another.im/matrix-e2e/0}history_visibility">>).
+-define(HV, <<"{https://ns.another.im/megolm/0}history_visibility">>).
 
 j(S) -> jid:decode(S).
 

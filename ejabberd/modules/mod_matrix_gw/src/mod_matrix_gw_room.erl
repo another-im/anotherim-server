@@ -39,11 +39,12 @@
          escape/1, unescape/1,
          route/1]).
 -ifdef(TEST).
--export([process_missing_events/6, json_to_event/2, history_sender/2,
-         user_id_to_jid/2, user_id_from_jid/2]).
+-export([process_missing_events/6, json_to_event/2, history_sender/2]).
 %% the fork: the auth rules on their own (room version 12)
 -export([check_event_auth/3]).
 -endif.
+%% the fork (megolm-0): ids both ways, for the end-to-end modules
+-export([user_id_to_jid/2, user_id_from_jid/2, local_user_id/2, local_part/1]).
 %% the fork's
 -export([process_edus/3, get_state/4, make_leave/3,
          get_known_room_version/1, restore_rooms/1]).
@@ -313,7 +314,7 @@ route(#presence{from = From, to = #jid{luser = <<C, _/binary>>} = To,
                     ok
             end
     end;
-%% the fork: a message carrying a https://ns.another.im/matrix-e2e/0 <event/> is the
+%% the fork: a message carrying a https://ns.another.im/megolm/0 <event/> is the
 %% room event it names (mod_matrix_gw_event); any other comes back once,
 %% marked, for the clauses below
 route(#message{meta = Meta} = Pkt)
@@ -439,9 +440,7 @@ route(#message{from = From, to = To, id = MsgID, lang = Lang} = Pkt) ->
                         [] ->
                             ok;
                         [_ | _] ->
-                            MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
-                            FromMatrixID =
-                                <<$@, (From#jid.luser)/binary, $:, MatrixServer/binary>>,
+                            FromMatrixID = local_user_id(From#jid.luser, Host),
                             case new_direct_room(Host, FromMatrixID, ToMatrixID, []) of
                                 {ok, Pid} ->
                                     gen_statem:cast(Pid, {xmpp_actions, From, MsgID, Actions});
@@ -1640,8 +1639,7 @@ handle_event(internal, update_client, _State,
             {leave, LeaveReason, Data2} ->
                 ?INFO_MSG("leaving ~p: ~p", [Data#data.room_id, LeaveReason]),
                 Host = Data#data.host,
-                MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
-                LocalUserID = <<$@, (JID#jid.luser)/binary, $:, MatrixServer/binary>>,
+                LocalUserID = local_user_id(JID#jid.luser, Host),
                 JSON = #{<<"content">> =>
                              #{<<"membership">> => <<"leave">>},
                          <<"sender">> => LocalUserID,
@@ -4190,7 +4188,7 @@ notify_event_xmpp(#event{type = ?ROOM_AVATAR, state_key = <<"">>, state_map = SM
                   end),
     fetch_avatar(Event#event.state_map, Data);
 %% the fork: m.call.* in a direct room, forwarded to the local user as the
-%% https://ns.another.im/matrix-e2e/0 <event/> (mod_matrix_gw_call); none in a room
+%% https://ns.another.im/megolm/0 <event/> (mod_matrix_gw_call); none in a room
 notify_event_xmpp(
   #event{type = <<"m.call.", _/binary>> = Type, id = EventID, sender = Sender,
          origin_server_ts = TS, json = JSON},
@@ -4458,7 +4456,11 @@ user_id_to_jid(Str, Host) when is_binary(Host) ->
 user_id_to_jid(Str, Host, ServerName) ->
     case parse_user_id(Str) of
         {ok, U, ServerName} ->
-            jid:make(U, Host);
+            %% the fork (megolm-0 §1.1): the local part is enc(L)
+            case local_part(U) of
+                {ok, L} -> jid:make(L, Host);
+                error -> error
+            end;
         {ok, U, S} ->
             ServiceHost = mod_matrix_gw_opt:host(Host),
             EscU = escape(U),
@@ -4469,13 +4471,38 @@ user_id_to_jid(Str, Host, ServerName) ->
     end.
 
 user_id_from_jid(#jid{luser = U, lserver = Host}, Host) ->
-    ServerName = mod_matrix_gw_opt:matrix_domain(Host),
-    {ok, <<$@, U/binary, $:, ServerName/binary>>};
+    {ok, local_user_id(U, Host)};
 user_id_from_jid(JID, Host) ->
     %% the fork (service users): any JID of a service host
     case mod_matrix_gw_service:user_of(Host, JID) of
         {ok, MXID} -> {ok, MXID};
         false -> remote_user_id_from_jid(JID)
+    end.
+
+%% The fork (megolm-0 §1.1): a local user's Matrix id, "@" enc(L) ":" the
+%% Matrix domain (in its A-label form), the id her devices sign their keys
+%% under, so the same with federation on or off.
+-spec local_user_id(binary(), binary()) -> binary().
+local_user_id(LUser, Host) ->
+    Domain = mod_matrix_gw_opt:matrix_domain(Host),
+    D = case mod_megolm:ace(Domain) of
+            {ok, A} -> A;
+            error -> Domain
+        end,
+    <<$@, (mod_megolm:enc(LUser))/binary, $:, D/binary>>.
+
+%% The local part whose user id has the localpart U, when U is enc/1's
+%% form of a prepared local part.
+-spec local_part(binary()) -> {ok, binary()} | error.
+local_part(U) ->
+    case mod_megolm:dec(U) of
+        {ok, L} when L /= <<>> ->
+            case jid:nodeprep(L) of
+                L -> {ok, L};
+                _ -> error
+            end;
+        _ ->
+            error
     end.
 
 remote_user_id_from_jid(JID) ->
@@ -4551,8 +4578,7 @@ update_client(#data{kind = #direct{client_state = undefined,
                                    local_user = JID,
                                    remote_user = RemoteUserID}} = Data) ->
     Host = Data#data.host,
-    MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
-    LocalUserID = <<$@, (JID#jid.luser)/binary, $:, MatrixServer/binary>>,
+    LocalUserID = local_user_id(JID#jid.luser, Host),
     Users = get_joined_users(Data),
     case lists:member(LocalUserID, Users) of
         true ->
@@ -4575,8 +4601,7 @@ update_client(#data{kind = #direct{client_state = established,
                                    local_user = JID,
                                    remote_user = RemoteUserID}} = Data) ->
     Host = Data#data.host,
-    MatrixServer = mod_matrix_gw_opt:matrix_domain(Host),
-    LocalUserID = <<$@, (JID#jid.luser)/binary, $:, MatrixServer/binary>>,
+    LocalUserID = local_user_id(JID#jid.luser, Host),
     Users = get_joined_users(Data),
     case lists:member(LocalUserID, Users) of
         true ->

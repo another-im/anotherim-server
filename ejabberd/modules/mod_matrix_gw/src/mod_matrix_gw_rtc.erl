@@ -61,7 +61,7 @@
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2,
          code_change/3]).
 
-%% the fork: a device's caps features, for mod_matrix_gw_todevice too (it
+%% the fork: a device's caps features (it
 %% was exported for the tests alone: the courier crashed on undef)
 -export([caps_features/2]).
 
@@ -745,12 +745,12 @@ membership(Host, Room, MXID, Membership) when Membership == <<"leave">>; Members
     Domain = mod_matrix_gw_opt:matrix_domain(Host),
     case mod_matrix_gw_room:parse_user_id(MXID) of
         {ok, U, Domain} ->
-            case jid:nodeprep(U) of
-                LU when is_binary(LU), LU /= <<>> ->
+            case mod_matrix_gw_room:local_part(U) of
+                {ok, LU} ->
                     [drop_row(Host, ID) || #matrix_delayed{id = ID, room = R} <- rows_of({LU, Host}),
                                            R == Room],
                     ok;
-                _ ->
+                error ->
                     ok
             end;
         _ ->
@@ -830,24 +830,24 @@ app(Err, Name) ->
     Err#stanza_error{sub_els = [#xmlel{name = Name, attrs = [{<<"xmlns">>, ?NS}]}]}.
 
 mxid(Host, LUser) ->
-    <<"@", LUser/binary, ":", (mod_matrix_gw_opt:matrix_domain(Host))/binary>>.
+    mod_matrix_gw_room:local_user_id(LUser, Host).
 
-%% The Matrix device bound to the resource, or none.
-device_of(Host, LUser, LRes) ->
-    case [D || {D, R} <- devices_of(Host, LUser), jid:resourceprep(R) == LRes] of
-        [Dev | _] -> Dev;
-        [] -> none
-    end.
-
+%% The Matrix device of the session LUser/LRes (megolm-0 §1.2: the item of
+%% her node whose id is that resource's with its Ed25519 key), or none.
 -ifdef(TEST).
-devices_of(Host, LUser) ->
+device_of(Host, LUser, LRes) ->
     case persistent_term:get({?MODULE, devices}, undefined) of
-        undefined -> mod_matrix_gw_e2e:devices_of(Host, LUser);
-        Fun -> Fun(Host, LUser)
+        undefined ->
+            mod_megolm:device_of(Host, LUser, LRes);
+        Fun ->
+            case [D || {D, R} <- Fun(Host, LUser), jid:resourceprep(R) == LRes] of
+                [Dev | _] -> Dev;
+                [] -> none
+            end
     end.
 -else.
-devices_of(Host, LUser) ->
-    mod_matrix_gw_e2e:devices_of(Host, LUser).
+device_of(Host, LUser, LRes) ->
+    mod_megolm:device_of(Host, LUser, LRes).
 -endif.
 
 now_ms() ->

@@ -300,7 +300,8 @@ mention_mxid(<<"xmpp:", Rest/binary>>, Host, Gateway, MatrixDomain) ->
                     error
             end;
         #jid{luser = U, lserver = Host} when U /= <<>> ->
-            {ok, <<$@, U/binary, $:, MatrixDomain/binary>>};
+            %% (megolm-0 §1.1: the local part is enc(L))
+            {ok, <<$@, (mod_megolm:enc(U))/binary, $:, MatrixDomain/binary>>};
         _ ->
             error
     end;

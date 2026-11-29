@@ -1,11 +1,15 @@
-%%% The Matrix gateway fork's end-to-end keys (mod_matrix_gw_e2e): the
-%%% signature checks as functions of their input; then, on an ejabberd
-%%% started with the gateway, the device's iqs as a device sends them
-%%% (<device/>, <keys-upload/>, <signing-keys/>, <keys-query/>,
-%%% <keys-claim/>), the federation's three endpoints, the remote keys
-%%% (fetched, cached, stale, failed, bounded) with the federation stood in
-%%% for by a function, the EDUs both ways and the queue items, caught by a
-%%% function of the suite (set_sink/1).
+%%% The Matrix gateway fork's end-to-end keys as a translator
+%%% (mod_matrix_gw_e2e, megolm-0.md §10), on an ejabberd started with PEP,
+%%% mod_megolm and the gateway: a local user's devices published in her
+%%% node as a device does, served to the federation (/user/devices,
+%%% /user/keys/query: each signed object the same canonical JSON as
+%%% published), her pool claimed through /user/keys/claim (also against the
+%%% users' own iq at once: no key twice), each change of the node an EDU
+%%% to the servers sharing a room with her; a Matrix user's keys as the
+%%% items of her JID at the gateway, her claim, her server's device-list
+%%% changes as the node's event to the local users sharing a room with her;
+%%% who shares a room with whom. The federation is stood in for by a
+%%% function (set_federation/1), what goes out caught by one (set_sink/1).
 -module(mod_matrix_gw_e2e_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -13,9 +17,11 @@
 
 -define(HOST, <<"example.com">>).
 -define(GW, <<"matrix.example.com">>).
--define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
+-define(NS, <<"https://ns.another.im/megolm/0">>).
+-define(NODE_OTK, <<"https://ns.another.im/megolm/0#otk">>).
 -define(KIM, <<"@kim:example.com">>).
 -define(BOB, <<"@bob:remote.test">>).
+-define(BOB_JID, <<"bob%remote.test@matrix.example.com">>).
 -define(SINK, mod_matrix_gw_e2e_tests_sink).
 -define(FED, mod_matrix_gw_e2e_tests_fed).
 
@@ -40,7 +46,10 @@ device_keys(User, Dev, {Pub, Priv}) ->
     sign(#{<<"user_id">> => User, <<"device_id">> => Dev,
            <<"algorithms">> => [<<"m.olm.v1.curve25519-aes-sha2">>, <<"m.megolm.v1.aes-sha2">>],
            <<"keys">> => #{<<"curve25519:", Dev/binary>> => b64(crypto:strong_rand_bytes(32)),
-                           <<"ed25519:", Dev/binary>> => b64(Pub)}},
+                           <<"ed25519:", Dev/binary>> => b64(Pub)},
+           %% a field Matrix does not name, a string to escape, a number:
+           %% all signed, all to cross as they are
+           <<"org.example.extra">> => #{<<"s">> => <<"a\"b\\c/ü€😀\n"/utf8>>, <<"n">> => 12345678901}},
          User, <<"ed25519:", Dev/binary>>, Priv).
 
 key_object(User, Dev, {_, Priv}, Fallback) ->
@@ -48,71 +57,78 @@ key_object(User, Dev, {_, Priv}, Fallback) ->
     sign(case Fallback of true -> O#{<<"fallback">> => true}; false -> O end,
          User, <<"ed25519:", Dev/binary>>, Priv).
 
-otks(User, Dev, Ed, Prefix, N) ->
-    maps:from_list([{iolist_to_binary(["signed_curve25519:", Prefix, io_lib:format("~3..0B", [I])]),
-                     key_object(User, Dev, Ed, false)} || I <- lists:seq(1, N)]).
-
-fallback(User, Dev, Ed, ID) ->
-    #{<<"signed_curve25519:", ID/binary>> => key_object(User, Dev, Ed, true)}.
-
 csk(User, Usage, Pub) ->
     #{<<"user_id">> => User, <<"usage">> => [Usage], <<"keys">> => #{<<"ed25519:", (b64(Pub))/binary>> => b64(Pub)}}.
 
-%%--------------------------------------------------------------------
-%% On their own
-%%--------------------------------------------------------------------
+%% The device's item as it publishes it (§2.1), the JSON texts as they go.
+device_item(Dev, KeysText, FallbackText) ->
+    [#xmlel{name = <<"device">>, attrs = [{<<"xmlns">>, ?NS}, {<<"id">>, Dev}],
+            children = [#xmlel{name = <<"keys">>, children = [{xmlcdata, KeysText}]},
+                        #xmlel{name = <<"fallback">>, children = [{xmlcdata, FallbackText}]},
+                        #xmlel{name = <<"omemo">>, attrs = [{<<"device">>, <<"31415">>}, {<<"sig">>, <<"x">>}]}]}].
 
-signatures_test_() ->
-    Ed = {Pub, _} = keypair(),
-    DK = device_keys(?KIM, <<"DEVA">>, Ed),
-    Keys = maps:get(<<"keys">>, DK),
-    Tampered = DK#{<<"keys">> => Keys#{<<"curve25519:DEVA">> => b64(crypto:strong_rand_bytes(32))}},
-    C = fun ?E2E:check_device_keys/3,
-    [?_assertEqual({ok, b64(Pub)}, C(DK, ?KIM, <<"DEVA">>)),
-     %% unsigned is outside the signature
-     ?_assertEqual({ok, b64(Pub)}, C(DK#{<<"unsigned">> => #{<<"x">> => 1}}, ?KIM, <<"DEVA">>)),
-     ?_assertEqual(error, C(Tampered, ?KIM, <<"DEVA">>)),
-     ?_assertEqual(error, C(DK, ?BOB, <<"DEVA">>)),
-     ?_assertEqual(error, C(DK, ?KIM, <<"DEVB">>)),
-     ?_assertEqual(error, C(maps:remove(<<"signatures">>, DK), ?KIM, <<"DEVA">>)),
-     ?_assertEqual(error, C(DK#{<<"keys">> => Keys#{<<"ed25519:DEVA">> => <<"short">>}}, ?KIM, <<"DEVA">>)),
-     ?_assertEqual(error, C(<<"no object">>, ?KIM, <<"DEVA">>)),
-     %% a signature that is no base64 at all
-     ?_assertNot(?E2E:verify_json(DK#{<<"signatures">> => #{?KIM => #{<<"ed25519:DEVA">> => <<"a">>}}},
-                                  ?KIM, <<"ed25519:DEVA">>, b64(Pub))),
-     ?_assertNot(?E2E:verify_json(#{}, ?KIM, <<"ed25519:DEVA">>, b64(Pub)))].
+publish(U, Node, ItemID, Payload) ->
+    {result, _} = mod_pubsub:publish_item({U, ?HOST, <<>>}, ?HOST, Node, jid:make(U, ?HOST), ItemID,
+                                          Payload, [{max_items, 1000}, {access_model, open}], all),
+    ok.
 
-csk_test_() ->
-    {Pub, _} = keypair(),
-    C = fun ?E2E:check_csk/3,
-    M = csk(?KIM, <<"master">>, Pub),
-    [?_assertEqual({ok, b64(Pub)}, C(M, ?KIM, <<"master">>)),
-     ?_assertEqual(error, C(M, ?KIM, <<"self_signing">>)),
-     ?_assertEqual(error, C(M, ?BOB, <<"master">>)),
-     ?_assertEqual(error, C(M#{<<"keys">> => #{<<"ed25519:x">> => b64(Pub)}}, ?KIM, <<"master">>)),
-     ?_assertEqual(error, C(M#{<<"keys">> => #{<<"ed25519:abc">> => <<"abc">>}}, ?KIM, <<"master">>)),
-     ?_assertEqual(error, C(M#{<<"keys">> => (maps:get(<<"keys">>, M))#{<<"ed25519:y">> => <<"y">>}},
-                            ?KIM, <<"master">>)),
-     ?_assertEqual(error, C(M#{<<"usage">> => <<"master">>}, ?KIM, <<"master">>)),
-     ?_assertEqual(error, C(#{}, ?KIM, <<"master">>))].
+retract(U, Node, ItemID) ->
+    {result, _} = mod_pubsub:delete_item({U, ?HOST, <<>>}, Node, jid:make(U, ?HOST), ItemID),
+    ok.
+
+%% A device of U published, with N pool keys: {DeviceKeys, KeysText, Ed}.
+device(U, Dev, N) ->
+    UID = mod_matrix_gw_room:local_user_id(U, ?HOST),
+    Ed = keypair(),
+    DK0 = device_keys(UID, Dev, Ed),
+    DK = DK0#{<<"unsigned">> => #{<<"device_display_name">> => <<"Phone">>}},
+    Text = misc:json_encode(DK),
+    FB = misc:json_encode(#{<<"signed_curve25519:AAAAAQ">> => key_object(UID, Dev, Ed, true)}),
+    publish(U, ?NS, Dev, device_item(Dev, Text, FB)),
+    [begin
+         KeyID = iolist_to_binary(io_lib:format("signed_curve25519:P~3..0B", [I])),
+         publish(U, ?NODE_OTK, <<Dev/binary, $., KeyID/binary>>,
+                 [#xmlel{name = <<"key">>, attrs = [{<<"xmlns">>, ?NS}, {<<"device">>, Dev}, {<<"id">>, KeyID}],
+                         children = [{xmlcdata, misc:json_encode(key_object(UID, Dev, Ed, false))}]}]),
+         timer:sleep(2)
+     end || I <- lists:seq(1, N)],
+    {DK, Text, Ed}.
+
+cross_signing(U) ->
+    UID = mod_matrix_gw_room:local_user_id(U, ?HOST),
+    {MPub, MPriv} = keypair(),
+    {SPub, _} = keypair(),
+    {UPub, _} = keypair(),
+    Master = csk(UID, <<"master">>, MPub),
+    Self = sign(csk(UID, <<"self_signing">>, SPub), UID, <<"ed25519:", (b64(MPub))/binary>>, MPriv),
+    User = sign(csk(UID, <<"user_signing">>, UPub), UID, <<"ed25519:", (b64(MPub))/binary>>, MPriv),
+    publish(U, ?NS, <<"cross-signing">>,
+            [#xmlel{name = <<"cross-signing">>, attrs = [{<<"xmlns">>, ?NS}],
+                    children = [#xmlel{name = N, children = [{xmlcdata, misc:json_encode(O)}]}
+                                || {N, O} <- [{<<"master">>, Master}, {<<"self-signing">>, Self},
+                                              {<<"user-signing">>, User}]]}]),
+    {Master, Self}.
+
+canon(Obj) -> mod_matrix_gw:encode_canonical_json(Obj).
+
+%%--------------------------------------------------------------------
+%% On a server
+%%--------------------------------------------------------------------
 
 disco_test_() ->
-    J = fun jid:decode/1,
-    [?_assertEqual([?NS, <<"urn:tacky:matrix-e2e:0">>], ?E2E:disco_features(J(?GW))),
-     ?_assertEqual([?NS, <<"urn:tacky:matrix-e2e:0">>], ?E2E:disco_features(J(<<"bob%remote.test@", ?GW/binary>>))),
-     ?_assertEqual([], ?E2E:disco_features(J(<<"!r%remote.test@", ?GW/binary>>))),
-     ?_assertEqual([], ?E2E:disco_features(J(<<"#a%remote.test@", ?GW/binary>>)))].
-
-%%--------------------------------------------------------------------
-%% On a running gateway
-%%--------------------------------------------------------------------
+    J = fun(U) -> #jid{luser = U, lserver = ?GW, lresource = <<>>} end,
+    [?_assertEqual([?NS], ?E2E:disco_features(J(<<>>))),
+     ?_assertEqual([?NS, <<?NS/binary, "#claim">>], ?E2E:disco_features(J(<<"bob%remote.test">>))),
+     ?_assertEqual([], ?E2E:disco_features(J(<<"!r%remote.test">>))),
+     ?_assertEqual([], ?E2E:disco_features(J(<<"#a%remote.test">>)))].
 
 ejabberd_test_() ->
     {setup,
      fun() ->
              Holder = holder(),
              Dir = test_runner:start_ejabberd(?MODULE),
-             [ok = reg(U) || U <- [<<"kim">>, <<"lee">>, <<"mia">>, <<"ned">>, <<"oli">>]],
+             [ok = reg(U) || U <- [<<"kim">>, <<"lee">>, <<"mia">>, <<"ned">>, <<"oli">>,
+                                   <<"jürgen"/utf8>>]],
              ?E2E:set_sink(fun(X) -> ets:insert(?SINK, {erlang:unique_integer([monotonic]), X}) end),
              {Dir, Holder}
      end,
@@ -125,24 +141,20 @@ ejabberd_test_() ->
      end,
      fun(_) ->
              [{timeout, 60, {Name, F}}
-              || {Name, F} <- [{"<device/>: bind, conflict, rebind, refusals", fun device/0},
-                               {"<keys-upload/>: count, bound, signatures, the stream", fun upload/0},
-                               {"<signing-keys/>", fun signing/0},
-                               {"<keys-query/> of our own users", fun query_local/0},
-                               {"<keys-claim/> of our own devices; fallback; missing", fun claim_local/0},
-                               {"a claim is atomic: two claims, one key", fun claim_atomic/0},
-                               {"replaces and <not-mine/>: the old device told and deleted", fun replaces/0},
-                               {"A15: a device replaced on its own resource: queue and row gone", fun a15_same_resource/0},
-                               {"A6: claims from one server within its minute's budget", fun a6_claim_rate/0},
-                               {"the federation's endpoints", fun federation/0},
+              || {Name, F} <- [{"/user/devices and /user/keys/query from the node, as published", fun federation/0},
+                               {"a local part escaped (§1.1): her id, her keys", fun escaped/0},
+                               {"a change of the node: the EDUs, the stream", fun node_changes/0},
+                               {"/user/keys/claim: the pool, the fallback, missing, the budget", fun keys_claim/0},
+                               {"the federation's claim and the users' iq at once: no key twice", fun claim_race/0},
+                               {"a Matrix user's keys as her node's items", fun remote_items/0},
                                {"remote keys: fetched, cached, stale, failed, bounded", fun remote/0},
-                               {"remote claims, a request per server", fun remote_claim/0},
-                               {"EDUs in: the origin, the stale copy, the fan-out", fun edus_in/0},
+                               {"a Matrix user's claim", fun remote_claim/0},
+                               {"the iqs to a Matrix user's JID: the refusals", fun remote_refused/0},
+                               {"EDUs in: the origin, the stale copy, the node's event", fun edus_in/0},
                                {"membership: peer servers and who shares a room", fun membership/0},
-                               {"a remote user newly shared: the copy stale, the room's devices told", fun newly_shared/0},
+                               {"a remote user newly shared: the copy stale, the event", fun newly_shared/0},
                                {"the last shared room gone: the copy stale, nobody told", fun unshared/0},
-                               {"the gateway's disco#info and the iqs through mod_matrix_gw", fun through/0},
-                               {"S15: past the cap a new device retires the oldest unbound one", fun s15_device_cap/0}]]
+                               {"through mod_matrix_gw: disco, items, claim", fun through/0}]]
      end}.
 
 reg(U) ->
@@ -168,529 +180,306 @@ sunk() ->
     ets:delete_all_objects(?SINK),
     L.
 
+edus_sunk() -> [{S, E} || {edu, S, E} <- sunk()].
+
 j(S) -> jid:decode(S).
-
-el(Name, Attrs, Children) ->
-    #xmlel{name = Name, attrs = [{<<"xmlns">>, ?NS} | Attrs], children = Children}.
-
-json_el(Name, JSON) ->
-    #xmlel{name = Name, children = [{xmlcdata, misc:json_encode(JSON)}]}.
 
 session(Full) ->
     case get({session, Full}) of
-        undefined -> put({session, Full}, true), open(Full);
-        _ -> ok
+        undefined ->
+            put({session, Full}, true),
+            #jid{luser = U, lserver = S, lresource = R} = j(Full),
+            ejabberd_sm:open_session({erlang:timestamp(), self()}, U, S, R, 0, []);
+        _ ->
+            ok
     end.
 
-open(Full) ->
-    #jid{luser = U, lserver = S, lresource = R} = j(Full),
-    SID = {erlang:timestamp(), self()},
-    persistent_term:put({?MODULE, sid, Full}, SID),
-    ejabberd_sm:open_session(SID, U, S, R, 0, []).
-
-iq(Full, Type, El) ->
+%% An iq of Full's to To, its answer.
+iq(Full, To, Type, El) ->
     session(Full),
     Id = p1_rand:get_string(),
-    ejabberd_router:route(#iq{type = Type, id = Id, from = j(Full), to = j(?GW), sub_els = [El]}),
+    ejabberd_router:route(#iq{type = Type, id = Id, from = j(Full), to = j(To), sub_els = [El]}),
     receive
         {route, #iq{id = Id} = IQ} -> IQ
     after 15000 -> timeout
     end.
 
-%% A result's element; an error's {reason, app child name}.
-answer(#iq{type = result, sub_els = [El]}) -> El;
-answer(#iq{type = result, sub_els = []}) -> empty;
-answer(#iq{type = error} = IQ) ->
-    #stanza_error{reason = R, sub_els = Els} = xmpp:get_error(IQ),
-    {R, [N || #xmlel{name = N} <- Els]}.
+items_el(Node) ->
+    #xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+           children = [#xmlel{name = <<"items">>, attrs = [{<<"node">>, Node}]}]}.
 
-attrs(#xmlel{attrs = A}) -> maps:from_list([{K, V} || {K, V} <- A, K /= <<"xmlns">>]).
+claim_el(Devs) ->
+    #xmlel{name = <<"claim">>, attrs = [{<<"xmlns">>, ?NS}],
+           children = [#xmlel{name = <<"key">>, attrs = [{<<"device">>, D}]} || D <- Devs]}.
 
-bind(Full, ID) -> bind(Full, ID, []).
-bind(Full, ID, More) ->
-    answer(iq(Full, set, el(<<"device">>, [{<<"id">>, ID}, {<<"name">>, jid_res(Full)} | More], []))).
+%% The items of a result: [{ItemID, [{Name, JSONText}]}].
+items(#iq{type = result, sub_els = [P]}) ->
+    #xmlel{name = <<"items">>, children = Is} = fxml:get_subtag(P, <<"items">>),
+    [{fxml:get_tag_attr_s(<<"id">>, I),
+      [{N, fxml:get_tag_cdata(C)} || #xmlel{children = Cs} <- I#xmlel.children,
+                                     #xmlel{name = N} = C <- Cs]}
+     || #xmlel{name = <<"item">>} = I <- Is].
 
-jid_res(Full) -> (j(Full))#jid.lresource.
+reason(#iq{type = error} = IQ) -> (xmpp:get_error(IQ))#stanza_error.reason;
+reason(Other) -> Other.
 
-upload(Full, Parts) ->
-    answer(iq(Full, set, el(<<"keys-upload">>, [], [json_el(N, J) || {N, J} <- Parts]))).
-
-count(#xmlel{name = <<"keys-upload">>, children = [#xmlel{name = <<"count">>} = C]}) ->
-    binary_to_integer(fxml:get_tag_cdata(C));
-count(Other) -> Other.
-
-device() ->
-    Phone = <<"kim@example.com/phone">>,
-    ?assertEqual(#{<<"id">> => <<"KIMPHONE">>, <<"user">> => ?KIM, <<"stream_id">> => <<"0">>},
-                 attrs(bind(Phone, <<"KIMPHONE">>))),
-    ?assertEqual([{<<"KIMPHONE">>, <<"phone">>}], ?E2E:devices_of(?HOST, <<"kim">>)),
-    ?assertEqual({ok, <<"phone">>}, ?E2E:resource_of(?HOST, <<"kim">>, <<"KIMPHONE">>)),
-    ?assertEqual(error, ?E2E:resource_of(?HOST, <<"kim">>, <<"NOSUCH">>)),
-    %% again from the same resource: the same binding
-    ?assertMatch(#xmlel{name = <<"device">>}, bind(Phone, <<"KIMPHONE">>)),
-    %% another live resource asking for it: conflict, and where it is
-    ?assertEqual({'conflict', [<<"bound-elsewhere">>]}, bind(<<"kim@example.com/laptop">>, <<"KIMPHONE">>)),
-    ?assertEqual(#{<<"resource">> => <<"phone">>},
-                 begin
-                     #iq{} = I = iq(<<"kim@example.com/laptop">>, set,
-                                    el(<<"device">>, [{<<"id">>, <<"KIMPHONE">>}], [])),
-                     #stanza_error{sub_els = [B]} = xmpp:get_error(I),
-                     attrs(B)
-                 end),
-    %% the laptop gets its own
-    ?assertMatch(#xmlel{}, bind(<<"kim@example.com/laptop">>, <<"KIMLAPTOP">>)),
-    %% a resource that is gone gives its id up to another
-    ?assertMatch(#xmlel{}, bind(<<"kim@example.com/tablet">>, <<"KIMTAB">>)),
-    close(<<"kim@example.com/tablet">>),
-    ?assertMatch(#xmlel{}, bind(<<"kim@example.com/tablet2">>, <<"KIMTAB">>)),
-    ?assertEqual({ok, <<"tablet2">>}, ?E2E:resource_of(?HOST, <<"kim">>, <<"KIMTAB">>)),
-    %% a resource binding another id leaves its old device unbound
-    ?assertMatch(#xmlel{}, bind(<<"kim@example.com/tablet2">>, <<"KIMTAB2">>)),
-    ?assertEqual(error, ?E2E:resource_of(?HOST, <<"kim">>, <<"KIMTAB">>)),
-    ?assert(lists:member({<<"KIMTAB">>, <<>>}, ?E2E:devices_of(?HOST, <<"kim">>))),
-    %% refusals
-    ?assertEqual({'bad-request', []}, bind(Phone, <<"bad id">>)),
-    ?assertEqual({'bad-request', []}, bind(Phone, <<>>)),
-    ?assertEqual({'bad-request', []}, bind(Phone, <<"KIMPHONE">>, [{<<"replaces">>, <<"a b">>}])),
-    ?assertEqual({'not-allowed', []}, bind(<<"nobody@example.com/x">>, <<"NOBODY">>)),
-    %% a get is no request of ours
-    ?assertEqual({'service-unavailable', []},
-                 answer(iq(Phone, get, el(<<"device">>, [{<<"id">>, <<"KIMPHONE">>}], [])))),
-    %% the server itself is no user
-    ?assertEqual(ok, ?E2E:route_iq(#iq{type = set, id = <<"s">>, from = j(?HOST), to = j(?GW),
-                                       sub_els = [el(<<"device">>, [{<<"id">>, <<"X">>}], [])]})),
-    ?assertEqual(ok, ?E2E:route_iq(#iq{type = get, id = <<"s">>, from = j(?HOST), to = j(?GW),
-                                       sub_els = [el(<<"keys-query">>, [], [])]})),
-    %% another namespace is not ours
-    ?assertMatch(ok, ?E2E:route_iq(#iq{type = set, id = <<"s">>, from = j(Phone), to = j(?GW),
-                                       sub_els = [#xmlel{name = <<"device">>, attrs = [{<<"xmlns">>, <<"x">>}]}]})),
-    ?assertMatch(ok, ?E2E:route_iq(#iq{type = set, id = <<"s">>, from = j(Phone), to = j(?GW), sub_els = []})),
+federation() ->
+    {DK, Text, _} = device(<<"kim">>, <<"KIMPHONE">>, 0),
+    {DK2, _, _} = device(<<"kim">>, <<"KIMLAPTOP">>, 0),
+    {Master, Self} = cross_signing(<<"kim">>),
+    %% an item that is not a device's is not served
+    publish(<<"kim">>, ?NS, <<"JUNK">>, [#xmlel{name = <<"device">>, attrs = [{<<"xmlns">>, ?NS}]}]),
+    {200, #{<<"user_id">> := ?KIM, <<"stream_id">> := S, <<"devices">> := Ds} = UD} =
+        ?E2E:user_devices(?HOST, ?KIM),
+    ?assert(is_integer(S)),
+    ?assertEqual([<<"KIMLAPTOP">>, <<"KIMPHONE">>], [D || #{<<"device_id">> := D} <- Ds]),
+    [Phone] = [K || #{<<"device_id">> := <<"KIMPHONE">>, <<"keys">> := K} <- Ds],
+    %% the signed object as published, byte for byte in canonical JSON, the
+    %% device's name (unsigned) not over federation
+    Published = misc:json_decode(Text),
+    ?assertEqual(canon(maps:without([<<"unsigned">>], Published)), canon(Phone)),
+    ?assertEqual(canon(maps:without([<<"unsigned">>], DK)), canon(Phone)),
+    ?assertNot(maps:is_key(<<"unsigned">>, Phone)),
+    ?assertEqual(canon(Master), canon(maps:get(<<"master_key">>, UD))),
+    ?assertEqual(canon(Self), canon(maps:get(<<"self_signing_key">>, UD))),
+    %% and what crossed verifies under the device's key, as Synapse checks
+    #{<<"keys">> := #{<<"ed25519:KIMPHONE">> := Ed}} = Phone,
+    #{<<"signatures">> := #{?KIM := #{<<"ed25519:KIMPHONE">> := Sig}}} = Phone,
+    ?assert(crypto:verify(eddsa, none, canon(maps:without([<<"signatures">>, <<"unsigned">>],
+                                                          misc:json_decode(misc:json_encode(Phone)))),
+                          mod_matrix_gw:base64_decode(Sig), [mod_matrix_gw:base64_decode(Ed), ed25519])),
+    %% /user/keys/query: all, or the devices named; no user_signing key
+    {200, #{<<"device_keys">> := #{?KIM := All}, <<"master_keys">> := #{?KIM := M2},
+            <<"self_signing_keys">> := #{?KIM := _}} = Q} =
+        ?E2E:keys_query(?HOST, #{<<"device_keys">> => #{?KIM => []}}),
+    ?assertEqual([<<"KIMLAPTOP">>, <<"KIMPHONE">>], lists:sort(maps:keys(All))),
+    ?assertEqual(canon(maps:without([<<"unsigned">>], DK2)), canon(maps:get(<<"KIMLAPTOP">>, All))),
+    ?assertEqual(canon(Master), canon(M2)),
+    ?assertNot(maps:is_key(<<"user_signing_keys">>, Q)),
+    {200, #{<<"device_keys">> := #{?KIM := One}}} =
+        ?E2E:keys_query(?HOST, #{<<"device_keys">> => #{?KIM => [<<"KIMPHONE">>, 5]}}),
+    ?assertEqual([<<"KIMPHONE">>], maps:keys(One)),
+    %% a user of ours who is not here, and one with no devices: none
+    {200, #{<<"device_keys">> := #{<<"@nobody:example.com">> := #{}, <<"@ned:example.com">> := #{}}}} =
+        ?E2E:keys_query(?HOST, #{<<"device_keys">> => #{<<"@nobody:example.com">> => [],
+                                                        <<"@ned:example.com">> => []}}),
+    {200, #{<<"devices">> := []}} = ?E2E:user_devices(?HOST, <<"@nobody:example.com">>),
+    {200, #{<<"devices">> := [], <<"stream_id">> := 0}} = ?E2E:user_devices(?HOST, <<"@ned:example.com">>),
+    {404, _} = ?E2E:user_devices(?HOST, ?BOB),
+    {400, _} = ?E2E:keys_query(?HOST, #{}),
+    retract(<<"kim">>, ?NS, <<"JUNK">>),
     sunk().
 
-%% The session session/1 opened for Full closed: the resource is gone.
-close(Full) ->
-    #jid{luser = U, lserver = S, lresource = R} = j(Full),
-    erase({session, Full}),
-    ejabberd_sm:close_session(persistent_term:get({?MODULE, sid, Full}), U, S, R).
-
-upload() ->
-    Phone = <<"kim@example.com/phone">>,
-    Ed = keypair(),
-    persistent_term:put({?MODULE, kim_ed}, Ed),
-    DK = device_keys(?KIM, <<"KIMPHONE">>, Ed),
-    %% a peer server, so that the changes go somewhere
-    ?E2E:membership(?HOST, <<"!r1:remote.test">>, ?KIM, <<"join">>),
-    ?E2E:membership(?HOST, <<"!r1:remote.test">>, ?BOB, join),
-    sunk(),
-    ?assertEqual(3, count(upload(Phone, [{<<"device-keys">>, DK},
-                                          {<<"one-time-keys">>, otks(?KIM, <<"KIMPHONE">>, Ed, "a", 3)},
-                                          {<<"fallback-keys">>, fallback(?KIM, <<"KIMPHONE">>, Ed, <<"fb1">>)}]))),
-    Out1 = sunk(),
-    [#{<<"stream_id">> := S1, <<"prev_id">> := P1, <<"keys">> := K1}] =
-        [C || {edu, <<"remote.test">>, #{<<"edu_type">> := <<"m.device_list_update">>, <<"content">> := C}} <- Out1],
-    ?assertEqual({1, [], DK}, {S1, P1, K1}),
-    %% kim's other devices hear of it, the phone does not
-    Told = lists:sort([D || {queue, <<"kim">>, D, {devices_changed, [{?KIM, 1}]}} <- Out1]),
-    ?assertEqual([<<"KIMLAPTOP">>, <<"KIMTAB">>, <<"KIMTAB2">>], Told),
-    %% the same keys again: no change, no stream
-    ?assertEqual(3, count(upload(Phone, [{<<"device-keys">>, DK#{<<"unsigned">> => #{<<"a">> => 1}}}]))),
-    ?assertEqual([], sunk()),
-    %% more keys; ids already held are not taken twice
-    ?assertEqual(5, count(upload(Phone, [{<<"one-time-keys">>, otks(?KIM, <<"KIMPHONE">>, Ed, "a", 5)}]))),
-    %% at most 100
-    ?assertEqual(100, count(upload(Phone, [{<<"one-time-keys">>, otks(?KIM, <<"KIMPHONE">>, Ed, "b", 120)}]))),
-    ?assertEqual(100, ?E2E:otk_count(?HOST, <<"kim">>, <<"KIMPHONE">>)),
-    %% a tampered DeviceKeys, another device's or another user's: refused
-    Keys = maps:get(<<"keys">>, DK),
-    Bad = {'not-acceptable', [<<"bad-signature">>]},
-    ?assertEqual(Bad, upload(Phone, [{<<"device-keys">>, DK#{<<"keys">> => Keys#{<<"curve25519:KIMPHONE">> => b64(<<0:256>>)}}}])),
-    ?assertEqual(Bad, upload(Phone, [{<<"device-keys">>, device_keys(?KIM, <<"KIMLAPTOP">>, Ed)}])),
-    ?assertEqual(Bad, upload(Phone, [{<<"device-keys">>, device_keys(<<"@lee:example.com">>, <<"KIMPHONE">>, Ed)}])),
-    %% a one-time key not signed by the device
-    ?assertEqual(Bad, upload(Phone, [{<<"one-time-keys">>, otks(?KIM, <<"KIMPHONE">>, keypair(), "c", 1)}])),
-    ?assertEqual(Bad, upload(Phone, [{<<"one-time-keys">>, #{<<"curve25519:x">> => key_object(?KIM, <<"KIMPHONE">>, Ed, false)}}])),
-    ?assertEqual(Bad, upload(Phone, [{<<"one-time-keys">>, #{<<"signed_curve25519:x">> => #{<<"key">> => <<"short">>}}}])),
-    %% keys of a device that has none yet
-    ?assertEqual(Bad, upload(<<"kim@example.com/laptop">>,
-                             [{<<"one-time-keys">>, otks(?KIM, <<"KIMLAPTOP">>, Ed, "a", 1)}])),
-    ?assertEqual(100, ?E2E:otk_count(?HOST, <<"kim">>, <<"KIMPHONE">>)),
-    %% not JSON objects
-    ?assertEqual({'bad-request', []},
-                 answer(iq(Phone, set, el(<<"keys-upload">>, [], [#xmlel{name = <<"device-keys">>,
-                                                                       children = [{xmlcdata, <<"[1]">>}]}])))),
-    ?assertEqual({'bad-request', []},
-                 answer(iq(Phone, set, el(<<"keys-upload">>, [], [#xmlel{name = <<"device-keys">>,
-                                                                       children = [{xmlcdata, <<"{">>}]}])))),
-    %% no device bound to the resource
-    ?assertEqual({'not-authorized', []}, upload(<<"kim@example.com/other">>, [])),
-    %% new device keys: the stream goes on, prev_id the last one
-    DK2 = device_keys(?KIM, <<"KIMPHONE">>, Ed),
-    ?assertEqual(100, count(upload(Phone, [{<<"device-keys">>, DK2}]))),
-    [#{<<"stream_id">> := 2, <<"prev_id">> := [1]}] =
-        [C || {edu, _, #{<<"edu_type">> := <<"m.device_list_update">>, <<"content">> := C}} <- sunk()],
-    %% the fallback key replaced
-    ?assertEqual(100, count(upload(Phone, [{<<"fallback-keys">>, fallback(?KIM, <<"KIMPHONE">>, Ed, <<"fb2">>)}]))),
-    ?assertEqual(100, count(upload(Phone, [{<<"fallback-keys">>, fallback(?KIM, <<"KIMPHONE">>, Ed, <<"fb2">>)}]))),
-    {ok, Up} = ?E2E:upload(?HOST, <<"kim">>, <<"KIMPHONE">>, #{}, <<"phone">>),
-    ?assertEqual(100, Up),
+%% A local part that is not Matrix's as it is: her id is §1.1's, her keys
+%% are found under it, and the id goes back to her JID.
+escaped() ->
+    U = <<"jürgen"/utf8>>,
+    UID = <<"@j=c3=bcrgen:example.com">>,
+    ?assertEqual(UID, mod_matrix_gw_room:local_user_id(U, ?HOST)),
+    ?assertEqual({ok, UID}, mod_matrix_gw_room:user_id_from_jid(jid:make(U, ?HOST), ?HOST)),
+    ?assertEqual(jid:make(U, ?HOST), mod_matrix_gw_room:user_id_to_jid(UID, ?HOST)),
+    %% not the form: no user here
+    ?assertEqual(error, mod_matrix_gw_room:user_id_to_jid(<<"@J=C3=BCrgen:example.com">>, ?HOST)),
+    ?assertEqual(error, mod_matrix_gw_room:user_id_to_jid(<<"@jürgen:example.com"/utf8>>, ?HOST)),
+    device(U, <<"JDEV">>, 0),
+    {200, #{<<"devices">> := [#{<<"device_id">> := <<"JDEV">>, <<"keys">> := #{<<"user_id">> := UID}}]}} =
+        ?E2E:user_devices(?HOST, UID),
     sunk().
 
-signing() ->
-    Phone = <<"kim@example.com/phone">>,
-    {MPub, MPriv} = keypair(),
-    {SPub, _} = keypair(),
-    Master = csk(?KIM, <<"master">>, MPub),
-    Self = sign(csk(?KIM, <<"self_signing">>, SPub), ?KIM, <<"ed25519:", (b64(MPub))/binary>>, MPriv),
-    persistent_term:put({?MODULE, kim_xsign}, {Master, Self}),
-    SK = fun(M, S) -> answer(iq(Phone, set, el(<<"signing-keys">>, [], [json_el(<<"master">>, M),
-                                                                       json_el(<<"self-signing">>, S)]))) end,
+node_changes() ->
+    %% lee shares a room with bob of remote.test: her changes go there
+    ?E2E:membership(?HOST, <<"!nc:remote.test">>, <<"@lee:example.com">>, join),
+    ?E2E:membership(?HOST, <<"!nc:remote.test">>, ?BOB, join),
     sunk(),
-    ?assertEqual(empty, SK(Master, Self)),
-    Out = sunk(),
-    ?assertEqual([#{<<"user_id">> => ?KIM, <<"master_key">> => Master, <<"self_signing_key">> => Self}],
-                 [C || {edu, <<"remote.test">>, #{<<"edu_type">> := <<"m.signing_key_update">>,
-                                                  <<"content">> := C}} <- Out]),
-    ?assert(lists:member({queue, <<"kim">>, <<"KIMPHONE">>, {devices_changed, [{?KIM, 3}]}}, Out)),
-    %% the same again: nothing goes out
-    ?assertEqual(empty, SK(Master, Self)),
-    ?assertEqual([], sunk()),
-    Bad = {'not-acceptable', [<<"bad-signature">>]},
-    %% a self-signing key the master did not sign, or of the wrong use
-    ?assertEqual(Bad, SK(Master, csk(?KIM, <<"self_signing">>, SPub))),
-    ?assertEqual(Bad, SK(Master, sign(csk(?KIM, <<"user_signing">>, SPub), ?KIM,
-                                      <<"ed25519:", (b64(MPub))/binary>>, MPriv))),
-    ?assertEqual(Bad, SK(csk(?KIM, <<"self_signing">>, MPub), Self)),
-    ?assertEqual(Bad, SK(csk(?BOB, <<"master">>, MPub), Self)),
-    ?assertEqual(Bad, answer(iq(Phone, set, el(<<"signing-keys">>, [], [json_el(<<"master">>, Master)])))),
-    ?assertEqual({'not-authorized', []},
-                 answer(iq(<<"kim@example.com/other">>, set, el(<<"signing-keys">>, [], [])))),
-    ?assertEqual([], sunk()).
+    {DK, _, _} = device(<<"lee">>, <<"LEEPHONE">>, 0),
+    [{<<"remote.test">>, #{<<"edu_type">> := <<"m.device_list_update">>,
+                           <<"content">> := #{<<"user_id">> := <<"@lee:example.com">>, <<"device_id">> := <<"LEEPHONE">>,
+                                              <<"stream_id">> := S1, <<"prev_id">> := P1, <<"keys">> := K}}}] =
+        edus_sunk(),
+    ?assertEqual(canon(maps:without([<<"unsigned">>], DK)), canon(K)),
+    %% the pool's items are none of the federation's business
+    publish(<<"lee">>, ?NODE_OTK, <<"LEEPHONE.x">>, [#xmlel{name = <<"key">>, attrs = [{<<"xmlns">>, ?NS}]}]),
+    ?assertEqual([], edus_sunk()),
+    %% the cross-signing item: m.signing_key_update
+    {Master, Self} = cross_signing(<<"lee">>),
+    [{<<"remote.test">>, #{<<"edu_type">> := <<"m.signing_key_update">>,
+                           <<"content">> := #{<<"user_id">> := <<"@lee:example.com">>,
+                                              <<"master_key">> := M, <<"self_signing_key">> := SS} = C}}] = edus_sunk(),
+    ?assertEqual({canon(Master), canon(Self)}, {canon(M), canon(SS)}),
+    ?assertNot(maps:is_key(<<"user_signing_key">>, C)),
+    %% retracted: deleted, the stream on; the cross-signing item's, nothing
+    retract(<<"lee">>, ?NS, <<"LEEPHONE">>),
+    [{<<"remote.test">>, #{<<"content">> := #{<<"device_id">> := <<"LEEPHONE">>, <<"deleted">> := true,
+                                              <<"stream_id">> := S3, <<"prev_id">> := [S2]}}}] = edus_sunk(),
+    ?assert(S2 > S1 andalso S3 == S2 + 1),
+    ?assertEqual([S1 - 1 || S1 > 1], P1),
+    retract(<<"lee">>, ?NS, <<"cross-signing">>),
+    ?assertEqual([], edus_sunk()),
+    %% the stream /user/devices names is the last one sent
+    {200, #{<<"stream_id">> := S3}} = ?E2E:user_devices(?HOST, <<"@lee:example.com">>),
+    %% a device item gone by the time the hook reads it, a cross-signing
+    %% item with no self-signing key, nonsense: nothing
+    ?assertEqual(ok, ?E2E:node_changed(?HOST, <<"lee">>, {published, <<"NOSUCH">>})),
+    publish(<<"lee">>, ?NS, <<"cross-signing">>,
+            [#xmlel{name = <<"cross-signing">>, attrs = [{<<"xmlns">>, ?NS}], children = []}]),
+    ?assertEqual(ok, ?E2E:node_changed(?HOST, <<"lee">>, what)),
+    ?assertEqual([], edus_sunk()),
+    %% nobody shares a room with lee any more: nowhere to send
+    ?E2E:membership(?HOST, <<"!nc:remote.test">>, <<"@lee:example.com">>, leave),
+    device(<<"lee">>, <<"LEEOTHER">>, 0),
+    ?assertEqual([], edus_sunk()),
+    ?E2E:membership(?HOST, <<"!nc:remote.test">>, ?BOB, leave),
+    sunk().
 
-query(Full, Users) ->
-    answer(iq(Full, get, el(<<"keys-query">>, [], [el(<<"user">>, [{<<"id">>, U}], []) || U <- Users]))).
-
-users(#xmlel{name = <<"keys-query">>, children = Cs}) ->
-    maps:from_list([{maps:get(<<"id">>, attrs(C)),
-                     {attrs(C), misc:json_decode(fxml:get_tag_cdata(C))}} || C <- Cs]);
-users(Other) -> Other.
-
-query_local() ->
-    Laptop = <<"kim@example.com/laptop">>,
-    #{?KIM := {#{<<"stream_id">> := <<"3">>, <<"fresh">> := <<"1">>}, Obj},
-      <<"@lee:example.com">> := {#{<<"fresh">> := <<"1">>}, #{<<"device_keys">> := #{}}},
-      <<"@nobody:example.com">> := {_, #{<<"device_keys">> := Empty}}} =
-        users(query(Laptop, [?KIM, <<"@lee:example.com">>, <<"@nobody:example.com">>, ?KIM])),
-    ?assertEqual(#{}, Empty),
-    {Master, Self} = persistent_term:get({?MODULE, kim_xsign}),
-    ?assertMatch(#{<<"master_key">> := Master, <<"self_signing_key">> := Self}, Obj),
-    #{<<"device_keys">> := #{<<"KIMPHONE">> := DK} = DKs} = Obj,
-    %% only devices with keys; the name for our own devices
-    ?assertEqual([<<"KIMPHONE">>], maps:keys(DKs)),
-    ?assertEqual(#{<<"device_display_name">> => <<"phone">>}, maps:get(<<"unsigned">>, DK)),
-    ?assertMatch({ok, _}, ?E2E:check_device_keys(DK, ?KIM, <<"KIMPHONE">>)),
-    %% A9: another user asking gets no device names
-    #{?KIM := {_, #{<<"device_keys">> := #{<<"KIMPHONE">> := DKOther}}}} =
-        users(query(<<"mia@example.com/q">>, [?KIM])),
-    ?assertNot(maps:is_key(<<"unsigned">>, DKOther)),
-    ?assertEqual(maps:without([<<"unsigned">>], DK), DKOther),
-    %% more than 50 users
-    ?assertEqual({'resource-constraint', []},
-                 query(Laptop, [<<"@u", (integer_to_binary(I))/binary, ":example.com">> || I <- lists:seq(1, 51)])),
-    ?assertEqual({'not-allowed', []}, query(<<"nobody@example.com/x">>, [?KIM])).
-
-claim(Full, Keys) ->
-    answer(iq(Full, get, el(<<"keys-claim">>, [],
-                            [el(<<"key">>, [{<<"user">>, U}, {<<"device">>, D}, {<<"algorithm">>, A}], [])
-                             || {U, D, A} <- Keys]))).
-
-claimed(#xmlel{name = <<"keys-claim">>, children = Cs}) ->
-    [{N, attrs(C), case N of
-                       <<"key">> -> misc:json_decode(fxml:get_tag_cdata(C));
-                       _ -> none
-                   end} || #xmlel{name = N} = C <- Cs].
-
-claim_local() ->
-    Laptop = <<"kim@example.com/laptop">>,
-    sunk(),
-    S = <<"signed_curve25519">>,
-    [{<<"missing">>, #{<<"device">> := <<"KIMLAPTOP">>}, none},
-     {<<"key">>, #{<<"id">> := <<"signed_curve25519:a001">>, <<"fallback">> := <<"0">>,
-                   <<"user">> := ?KIM, <<"device">> := <<"KIMPHONE">>}, KO},
-     {<<"missing">>, #{<<"device">> := <<"KIMTAB">>}, none},
-     {<<"missing">>, #{<<"device">> := <<"KIMPHONE">>, <<"user">> := <<"@nobody:example.com">>}, none}] =
-        claimed(claim(Laptop, [{?KIM, <<"KIMPHONE">>, S}, {?KIM, <<"KIMLAPTOP">>, S},
-                               {<<"@nobody:example.com">>, <<"KIMPHONE">>, S},
-                               {?KIM, <<"KIMTAB">>, <<"other_algorithm">>}])),
-    %% the KeyObject as the device signed it
-    {EdPub, _} = persistent_term:get({?MODULE, kim_ed}),
-    ?assert(?E2E:verify_json(KO, ?KIM, <<"ed25519:KIMPHONE">>, b64(EdPub))),
-    ?assertEqual([{queue, <<"kim">>, <<"KIMPHONE">>, {keys_count, S, 99, false}}], sunk()),
-    ?assertEqual(99, ?E2E:otk_count(?HOST, <<"kim">>, <<"KIMPHONE">>)),
-    %% drained: then the fallback key, kept for the next
-    [?E2E:claim_local(?HOST, <<"kim">>, <<"KIMPHONE">>) || _ <- lists:seq(1, 99)],
-    sunk(),
-    [{<<"key">>, #{<<"id">> := <<"signed_curve25519:fb2">>, <<"fallback">> := <<"1">>}, #{<<"fallback">> := true}}] =
-        claimed(claim(Laptop, [{?KIM, <<"KIMPHONE">>, S}])),
-    ?assertEqual([{queue, <<"kim">>, <<"KIMPHONE">>, {keys_count, S, 0, true}}], sunk()),
-    ?assertMatch({ok, <<"signed_curve25519:fb2">>, _}, ?E2E:claim_local(?HOST, <<"kim">>, <<"KIMPHONE">>)),
-    ?assertEqual(none, ?E2E:claim_local(?HOST, <<"kim">>, <<"KIMLAPTOP">>)),
-    ?assertEqual({'not-allowed', []}, claim(<<"nobody@example.com/x">>, [])),
-    %% A16: at most 100 keys an iq, and our devices' keys within the
-    %% user's budget a minute (remote ones are their servers' to count)
-    ?assertEqual({'resource-constraint', []},
-                 claim(Laptop, [{?KIM, <<"D", (integer_to_binary(I))/binary>>, S} || I <- lists:seq(1, 101)])),
-    ets:delete(matrix_gw_rate, {claims_local, <<"kim">>, ?HOST}),
-    persistent_term:put({mod_matrix_gw_s2s, limit, local_claims}, 2),
+keys_claim() ->
+    device(<<"mia">>, <<"MIAPHONE">>, 2),
+    Claim = fun(Origin, Asked) -> ?E2E:keys_claim(?HOST, Origin, #{<<"one_time_keys">> => Asked}) end,
+    MIA = <<"@mia:example.com">>,
+    Ask = #{MIA => #{<<"MIAPHONE">> => <<"signed_curve25519">>}},
+    Got = [begin
+               {200, #{<<"one_time_keys">> := #{MIA := #{<<"MIAPHONE">> := K}}}} = Claim(<<"remote.test">>, Ask),
+               [{KeyID, Obj}] = maps:to_list(K),
+               {KeyID, maps:get(<<"fallback">>, Obj, false)}
+           end || _ <- [1, 2, 3, 4]],
+    %% the pool's two, oldest first, then the fallback key, again and again
+    ?assertEqual([{<<"signed_curve25519:P001">>, false}, {<<"signed_curve25519:P002">>, false},
+                  {<<"signed_curve25519:AAAAAQ">>, true}, {<<"signed_curve25519:AAAAAQ">>, true}], Got),
+    %% another algorithm, a device not there, a user who is not here, a
+    %% user of another server: nothing for them
+    {200, #{<<"one_time_keys">> := OTKs}} =
+        Claim(<<"remote.test">>, #{MIA => #{<<"MIAPHONE">> => <<"curve25519">>, <<"NOSUCH">> => <<"signed_curve25519">>},
+                                   <<"@nobody:example.com">> => #{<<"X">> => <<"signed_curve25519">>},
+                                   <<"@x:other.test">> => #{<<"X">> => <<"signed_curve25519">>},
+                                   <<"bad">> => 5}),
+    ?assertEqual(#{MIA => #{}, <<"@nobody:example.com">> => #{}}, OTKs),
+    {400, _} = Claim(<<"remote.test">>, nope),
+    {400, _} = ?E2E:keys_claim(?HOST, #{}),
+    {200, _} = ?E2E:keys_claim(?HOST, #{<<"one_time_keys">> => Ask}),
+    %% the origin's budget (AUDIT-A A6): past it nothing claimed, 429
+    persistent_term:put({mod_matrix_gw_s2s, limit, claims}, 1),
     try
-        ?assertEqual({'resource-constraint', []},
-                     claim(Laptop, [{?KIM, D, S} || D <- [<<"X1">>, <<"X2">>, <<"X3">>]]))
+        {200, _} = Claim(<<"budget.test">>, Ask),
+        {429, #{<<"errcode">> := <<"M_LIMIT_EXCEEDED">>}} = Claim(<<"budget.test">>, Ask)
     after
-        persistent_term:erase({mod_matrix_gw_s2s, limit, local_claims})
+        persistent_term:erase({mod_matrix_gw_s2s, limit, claims})
     end,
     sunk().
 
-claim_atomic() ->
-    Full = <<"ned@example.com/one">>,
-    Ed = keypair(),
+claim_race() ->
+    device(<<"ned">>, <<"NEDPHONE">>, 12),
     NED = <<"@ned:example.com">>,
-    ?assertMatch(#xmlel{}, bind(Full, <<"NEDONE">>)),
-    Race = fun() ->
-                   Self = self(),
-                   [spawn(fun() -> Self ! {claimed, ?E2E:claim_local(?HOST, <<"ned">>, <<"NEDONE">>)} end)
-                    || _ <- lists:seq(1, 10)],
-                   [receive {claimed, R} -> R after 5000 -> timeout end || _ <- lists:seq(1, 10)]
-           end,
-    %% one key and no fallback: one claim has it, nine have nothing
-    ?assertEqual(1, count(upload(Full, [{<<"device-keys">>, device_keys(NED, <<"NEDONE">>, Ed)},
-                                        {<<"one-time-keys">>, otks(NED, <<"NEDONE">>, Ed, "x", 1)}]))),
-    R1 = Race(),
-    ?assertEqual(1, length([K || {ok, K, _} <- R1])),
-    ?assertEqual(9, length([none || none <- R1])),
-    %% five keys and a fallback: five distinct keys, the others the fallback
-    ?assertEqual(5, count(upload(Full, [{<<"one-time-keys">>, otks(NED, <<"NEDONE">>, Ed, "y", 5)},
-                                        {<<"fallback-keys">>, fallback(NED, <<"NEDONE">>, Ed, <<"f">>)}]))),
-    R2 = [K || {ok, K, _} <- Race()],
-    ?assertEqual(10, length(R2)),
-    ?assertEqual(5, length(lists:usort([K || K <- R2, K /= <<"signed_curve25519:f">>]))),
-    ?assertEqual(5, length([K || K <- R2, K == <<"signed_curve25519:f">>])),
-    %% a one-time key and a fallback key under the same id (vodozemac's
-    %% first of each): two keys, the one-time one first
-    Two = <<"ned@example.com/two">>,
-    ?assertMatch(#xmlel{}, bind(Two, <<"NEDTWO">>)),
-    ?assertEqual(1, count(upload(Two, [{<<"device-keys">>, device_keys(NED, <<"NEDTWO">>, Ed)},
-                                       {<<"one-time-keys">>, #{<<"signed_curve25519:AAAA">> =>
-                                                                   key_object(NED, <<"NEDTWO">>, Ed, false)}},
-                                       {<<"fallback-keys">>, fallback(NED, <<"NEDTWO">>, Ed, <<"AAAA">>)}]))),
-    ?assertMatch({ok, <<"signed_curve25519:AAAA">>, #{<<"key">> := _} = O} when not is_map_key(<<"fallback">>, O),
-                 ?E2E:claim_local(?HOST, <<"ned">>, <<"NEDTWO">>)),
-    ?assertMatch({ok, <<"signed_curve25519:AAAA">>, #{<<"fallback">> := true}},
-                 ?E2E:claim_local(?HOST, <<"ned">>, <<"NEDTWO">>)),
+    Self = self(),
+    Fed = [spawn(fun() ->
+                         {200, #{<<"one_time_keys">> := #{NED := #{<<"NEDPHONE">> := K}}}} =
+                             ?E2E:keys_claim(?HOST, <<"race", (integer_to_binary(I))/binary, ".test">>,
+                                             #{<<"one_time_keys">> => #{NED => #{<<"NEDPHONE">> => <<"signed_curve25519">>}}}),
+                         [{KeyID, _}] = maps:to_list(K),
+                         Self ! {got, KeyID}
+                 end) || I <- lists:seq(1, 10)],
+    IQs = [spawn(fun() ->
+                         #iq{type = result, sub_els = [#xmlel{children = [Key]}]} =
+                             mod_megolm:process_iq(#iq{type = get, id = <<"c">>,
+                                                       from = jid:make(<<"c", (integer_to_binary(I))/binary>>, <<"xmpp.test">>, <<"r">>),
+                                                       to = jid:make(<<"ned">>, ?HOST),
+                                                       sub_els = [claim_el([<<"NEDPHONE">>])]}),
+                         Self ! {got, fxml:get_tag_attr_s(<<"id">>, Key)}
+                 end) || I <- lists:seq(1, 10)],
+    Got = [receive {got, K} -> K after 10000 -> timeout end || _ <- Fed ++ IQs],
+    OTKs = [K || K <- Got, K /= <<"signed_curve25519:AAAAAQ">>],
+    ?assertEqual(12, length(OTKs)),
+    ?assertEqual(12, length(lists:usort(OTKs))),
+    ?assertEqual(8, length(Got) - length(OTKs)),
     sunk().
 
-replaces() ->
-    Old = <<"lee@example.com/old">>,
-    New = <<"lee@example.com/new">>,
-    LEE = <<"@lee:example.com">>,
-    Ed = keypair(),
-    ?E2E:membership(?HOST, <<"!r2:remote.test">>, LEE, invite),
-    ?E2E:membership(?HOST, <<"!r2:remote.test">>, <<"@carl:far.test">>, join),
-    ?assertMatch(#xmlel{}, bind(Old, <<"LEEOLD">>)),
-    ?assertEqual(2, count(upload(Old, [{<<"device-keys">>, device_keys(LEE, <<"LEEOLD">>, Ed)},
-                                       {<<"one-time-keys">>, otks(LEE, <<"LEEOLD">>, Ed, "a", 2)}]))),
-    sunk(),
-    ?assertEqual(#{<<"id">> => <<"LEENEW">>, <<"user">> => LEE, <<"stream_id">> => <<"2">>},
-                 attrs(bind(New, <<"LEENEW">>, [{<<"replaces">>, <<"LEEOLD">>}]))),
-    Out = sunk(),
-    ?assert(lists:member({queue, <<"lee">>, <<"LEEOLD">>, {device_deleted, <<"LEEOLD">>}}, Out)),
-    ?assertEqual([#{<<"user_id">> => LEE, <<"device_id">> => <<"LEEOLD">>, <<"stream_id">> => 2,
-                    <<"prev_id">> => [1], <<"deleted">> => true}],
-                 [C || {edu, <<"far.test">>, #{<<"content">> := C}} <- Out]),
-    ?assertEqual([{<<"LEENEW">>, <<"new">>}], ?E2E:devices_of(?HOST, <<"lee">>)),
-    ?assertEqual(0, ?E2E:otk_count(?HOST, <<"lee">>, <<"LEEOLD">>)),
-    %% the old binding is still known, to be told
-    ?assertEqual({ok, <<"old">>}, ?E2E:resource_of(?HOST, <<"lee">>, <<"LEEOLD">>)),
-    ?E2E:forget_device(?HOST, <<"lee">>, <<"LEEOLD">>),
-    ?assertEqual(error, ?E2E:resource_of(?HOST, <<"lee">>, <<"LEEOLD">>)),
-    %% an active device is not forgotten so
-    ?E2E:forget_device(?HOST, <<"lee">>, <<"LEENEW">>),
-    ?assertEqual({ok, <<"new">>}, ?E2E:resource_of(?HOST, <<"lee">>, <<"LEENEW">>)),
-    %% replacing what is not there: nothing told
-    ?assertMatch(#xmlel{}, bind(New, <<"LEENEW">>, [{<<"replaces">>, <<"LEEGONE">>}])),
-    ?assertEqual([], sunk()),
-    %% <not-mine/>: the device deleted
-    ?E2E:delete_device(?HOST, <<"lee">>, <<"LEENEW">>),
-    [#{<<"deleted">> := true, <<"device_id">> := <<"LEENEW">>, <<"stream_id">> := 3}] =
-        [C || {edu, <<"far.test">>, #{<<"content">> := C}} <- sunk()],
-    ?assertEqual([], ?E2E:devices_of(?HOST, <<"lee">>)),
-    ?E2E:delete_device(?HOST, <<"lee">>, <<"LEENEW">>),
-    ?assertEqual([], sunk()),
-    %% and a deleted id bound again starts over
-    ?assertMatch(#xmlel{}, bind(New, <<"LEENEW">>)),
-    ?assertEqual([{<<"LEENEW">>, <<"new">>}], ?E2E:devices_of(?HOST, <<"lee">>)),
-    sunk().
-
-federation() ->
-    {200, Devs} = ?E2E:user_devices(?HOST, ?KIM),
-    {Master, Self} = persistent_term:get({?MODULE, kim_xsign}),
-    ?assertMatch(#{<<"user_id">> := ?KIM, <<"stream_id">> := 3, <<"master_key">> := Master,
-                   <<"self_signing_key">> := Self,
-                   <<"devices">> := [#{<<"device_id">> := <<"KIMPHONE">>, <<"keys">> := _}]}, Devs),
-    [#{<<"keys">> := DK}] = maps:get(<<"devices">>, Devs),
-    %% no device name over federation
-    ?assertNot(maps:is_key(<<"unsigned">>, DK)),
-    %% A24: one of our domain who is not here looks like one with no devices
-    ?assertMatch({200, #{<<"devices">> := [], <<"stream_id">> := 0}},
-                 ?E2E:user_devices(?HOST, <<"@nobody:example.com">>)),
-    ?assertMatch({404, _}, ?E2E:user_devices(?HOST, ?BOB)),
-    ?assertMatch({200, #{<<"devices">> := [], <<"stream_id">> := 0}},
-                 ?E2E:user_devices(?HOST, <<"@mia:example.com">>)),
-    %% keys/query: all devices, some, none; the unknown {}
-    {200, Q} = ?E2E:keys_query(?HOST, #{<<"device_keys">> => #{?KIM => [], <<"@lee:example.com">> => [<<"X">>],
-                                                                 ?BOB => [], <<"@nobody:example.com">> => []}}),
-    ?assertMatch(#{<<"device_keys">> := #{?KIM := #{<<"KIMPHONE">> := DK}, <<"@lee:example.com">> := #{},
-                                          ?BOB := #{}, <<"@nobody:example.com">> := #{}},
-                   <<"master_keys">> := #{?KIM := Master}, <<"self_signing_keys">> := #{?KIM := Self}}, Q),
-    ?assertEqual(1, maps:size(maps:get(<<"master_keys">>, Q))),
-    {200, Q2} = ?E2E:keys_query(?HOST, #{<<"device_keys">> => #{?KIM => [<<"OTHER">>]}}),
-    ?assertEqual(#{?KIM => #{}}, maps:get(<<"device_keys">>, Q2)),
-    {200, Q3} = ?E2E:keys_query(?HOST, #{<<"device_keys">> => #{?KIM => <<"not a list">>}}),
-    ?assertMatch(#{?KIM := #{<<"KIMPHONE">> := _}}, maps:get(<<"device_keys">>, Q3)),
-    ?assertMatch({400, _}, ?E2E:keys_query(?HOST, #{})),
-    %% keys/claim: ned's device has none left but its fallback
-    sunk(),
-    {200, C} = ?E2E:keys_claim(?HOST, #{<<"one_time_keys">> =>
-                                            #{<<"@ned:example.com">> => #{<<"NEDONE">> => <<"signed_curve25519">>,
-                                                                          <<"NOSUCH">> => <<"signed_curve25519">>,
-                                                                          <<"X">> => <<"other">>},
-                                              ?BOB => #{<<"B">> => <<"signed_curve25519">>},
-                                              <<"@kim:example.com">> => <<"bad">>}}),
-    ?assertMatch(#{<<"one_time_keys">> := #{<<"@ned:example.com">> :=
-                                                #{<<"NEDONE">> := #{<<"signed_curve25519:f">> := #{<<"fallback">> := true}}}}},
-                 C),
-    ?assertEqual([<<"@ned:example.com">>], maps:keys(maps:get(<<"one_time_keys">>, C))),
-    ?assertEqual(1, maps:size(maps:get(<<"@ned:example.com">>, maps:get(<<"one_time_keys">>, C)))),
-    ?assertMatch([{queue, <<"ned">>, <<"NEDONE">>, {keys_count, _, 0, true}}], sunk()),
-    ?assertMatch({400, _}, ?E2E:keys_claim(?HOST, #{})),
-    %% A24: a user of ours who is not here is answered as one without keys
-    {200, #{<<"one_time_keys">> := C2}} =
-        ?E2E:keys_claim(?HOST, #{<<"one_time_keys">> => #{<<"@nobody:example.com">> => #{<<"X">> => <<"signed_curve25519">>},
-                                                           ?BOB => #{<<"B">> => <<"signed_curve25519">>}}}),
-    ?assertEqual(#{<<"@nobody:example.com">> => #{}}, C2),
-    ?assertMatch({400, _}, ?E2E:keys_claim(?HOST, <<"o.test">>, #{})).
-
-a15_same_resource() ->
-    Full = <<"lee@example.com/same">>,
-    Ed = keypair(),
-    LEE = <<"@lee:example.com">>,
-    ?assertMatch(#xmlel{}, bind(Full, <<"LEEA">>)),
-    ?assertEqual(1, count(upload(Full, [{<<"device-keys">>, device_keys(LEE, <<"LEEA">>, Ed)},
-                                        {<<"one-time-keys">>, otks(LEE, <<"LEEA">>, Ed, "a", 1)}]))),
-    sunk(),
-    %% the installation on that resource takes another id, replacing its old
-    ?assertMatch(#xmlel{}, bind(Full, <<"LEEB">>, [{<<"replaces">>, <<"LEEA">>}])),
-    Out = sunk(),
-    %% nobody to tell: its queue dropped, no <device-deleted/> for it
-    ?assert(lists:member({drop, <<"lee">>, <<"LEEA">>}, Out)),
-    ?assertEqual([], [I || {queue, _, <<"LEEA">>, I} <- Out]),
-    %% the federation still hears of it
-    ?assertMatch([_], [C || {edu, <<"far.test">>, #{<<"content">> := #{<<"device_id">> := <<"LEEA">>,
-                                                                        <<"deleted">> := true} = C}} <- Out]),
-    %% and its row is gone, tombstone and all
-    ?assertEqual([], mnesia:dirty_read(matrix_device, {{<<"lee">>, ?HOST}, <<"LEEA">>})),
-    ?assertEqual(error, ?E2E:resource_of(?HOST, <<"lee">>, <<"LEEA">>)),
-    ?assertEqual(0, ?E2E:otk_count(?HOST, <<"lee">>, <<"LEEA">>)),
-    sunk().
-
-a6_claim_rate() ->
-    Full = <<"oli@example.com/o">>,
-    OLI = <<"@oli:example.com">>,
-    Ed = keypair(),
-    ?assertMatch(#xmlel{}, bind(Full, <<"OLIDEV">>)),
-    ?assertEqual(10, count(upload(Full, [{<<"device-keys">>, device_keys(OLI, <<"OLIDEV">>, Ed)},
-                                         {<<"one-time-keys">>, otks(OLI, <<"OLIDEV">>, Ed, "a", 10)}]))),
-    sunk(),
-    Ask = #{<<"one_time_keys">> => #{OLI => #{<<"OLIDEV">> => <<"signed_curve25519">>}}},
-    ets:delete(matrix_gw_rate, {claims, <<"o.test">>}),
-    persistent_term:put({mod_matrix_gw_s2s, limit, claims}, 3),
-    Res = try [?E2E:keys_claim(?HOST, <<"o.test">>, Ask) || _ <- lists:seq(1, 8)]
-          after persistent_term:erase({mod_matrix_gw_s2s, limit, claims})
-          end,
-    Ok = [R || {200, _} = R <- Res],
-    Refused = [R || {429, #{<<"errcode">> := <<"M_LIMIT_EXCEEDED">>}} = R <- Res],
-    %% (a minute's window may turn once meanwhile: at most twice the budget)
-    ?assert(length(Ok) =< 6),
-    ?assertEqual(8, length(Ok) + length(Refused)),
-    %% a refused claim takes no key and tells the device nothing
-    ?assertEqual(10 - length(Ok), ?E2E:otk_count(?HOST, <<"oli">>, <<"OLIDEV">>)),
-    ?assertEqual(length(Ok), length([K || {queue, <<"oli">>, _, {keys_count, _, _, _} = K} <- sunk()])),
-    %% another server has a budget of its own; the endpoint's arity two none
-    ?assertMatch({200, _}, ?E2E:keys_claim(?HOST, <<"p.test">>, Ask)),
-    ?assertMatch({200, _}, ?E2E:keys_claim(?HOST, Ask)),
-    sunk().
-
-%% Bob's server, as the suite stands it in: Fed(Server, Path, JSON) noted.
-bob_keys() ->
-    BobEd = keypair(),
-    DK = device_keys(?BOB, <<"BOBDEV">>, BobEd),
-    {MPub, _} = keypair(),
-    #{<<"device_keys">> => #{?BOB => #{<<"BOBDEV">> => DK,
-                                       %% an entry that names another device: dropped
-                                       <<"LIAR">> => DK}},
-      <<"master_keys">> => #{?BOB => csk(?BOB, <<"master">>, MPub)}}.
+%% Owns the federation stand-in's answers.
+fed(Res) ->
+    ?E2E:set_federation(fun(Server, Path, JSON) ->
+                                ets:insert(?FED, {call, {Server, Path, JSON}}),
+                                case Res of
+                                    F when is_function(F, 3) -> F(Server, Path, JSON);
+                                    _ -> Res
+                                end
+                        end).
 
 fed_calls() ->
     L = ets:lookup(?FED, call),
     ets:delete(?FED, call),
     [X || {call, X} <- L].
 
-remote() ->
-    Laptop = <<"kim@example.com/laptop">>,
+bob_keys() ->
+    BobEd = keypair(),
+    DK = device_keys(?BOB, <<"BOBDEV">>, BobEd),
+    {MPub, MPriv} = keypair(),
+    {SPub, _} = keypair(),
+    Self = sign(csk(?BOB, <<"self_signing">>, SPub), ?BOB, <<"ed25519:", (b64(MPub))/binary>>, MPriv),
+    #{<<"device_keys">> => #{?BOB => #{<<"BOBDEV">> => DK,
+                                       %% an entry that names another device: dropped
+                                       <<"LIAR">> => DK}},
+      <<"master_keys">> => #{?BOB => csk(?BOB, <<"master">>, MPub)},
+      <<"self_signing_keys">> => #{?BOB => Self}}.
+
+remote_items() ->
     Answer = bob_keys(),
-    Up = fun(Res) ->
-                 ?E2E:set_federation(fun(Server, Path, JSON) ->
-                                             ets:insert(?FED, {call, {Server, Path, JSON}}),
-                                             Res
-                                     end)
-         end,
-    Up({ok, Answer}),
-    CARL = <<"@carl:far.test">>,
-    #{?BOB := {#{<<"fresh">> := <<"1">>, <<"stream_id">> := <<"0">>}, Obj},
-      CARL := {#{<<"fresh">> := <<"1">>}, #{<<"device_keys">> := #{}}},
-      <<"bad">> := {#{<<"fresh">> := <<"0">>}, _}} = users(query(Laptop, [?BOB, CARL, <<"bad">>])),
-    ?assertEqual([<<"BOBDEV">>], maps:keys(maps:get(<<"device_keys">>, Obj))),
-    ?assert(maps:is_key(<<"master_key">>, Obj)),
-    ?assertNot(maps:is_key(<<"self_signing_key">>, Obj)),
-    ?assertEqual(lists:sort([{<<"remote.test">>, [<<"user">>, <<"keys">>, <<"query">>],
-                              #{<<"device_keys">> => #{?BOB => []}}},
-                             {<<"far.test">>, [<<"user">>, <<"keys">>, <<"query">>],
-                              #{<<"device_keys">> => #{CARL => []}}}]),
-                 lists:sort(fed_calls())),
-    %% within the hour: the copy, nobody asked
-    #{?BOB := {#{<<"fresh">> := <<"1">>}, Obj}} = users(query(Laptop, [?BOB])),
+    fed({ok, Answer}),
+    mnesia:dirty_delete(matrix_remote_user, ?BOB),
+    IQ = iq(<<"kim@example.com/phone">>, ?BOB_JID, get, items_el(?NS)),
+    ?assertMatch([<<"BOBDEV">>, <<"cross-signing">>], [I || {I, _} <- items(IQ)]),
+    [{_, [{<<"keys">>, KText}]}, {_, XS}] = items(IQ),
+    #{<<"device_keys">> := #{?BOB := #{<<"BOBDEV">> := DK}}, <<"master_keys">> := #{?BOB := M},
+      <<"self_signing_keys">> := #{?BOB := S}} = Answer,
+    ?assertEqual(canon(DK), canon(misc:json_decode(KText))),
+    ?assertEqual([{<<"master">>, canon(M)}, {<<"self-signing">>, canon(S)}],
+                 [{N, canon(misc:json_decode(T))} || {N, T} <- XS]),
+    ?assertEqual([{<<"remote.test">>, [<<"user">>, <<"keys">>, <<"query">>], #{<<"device_keys">> => #{?BOB => []}}}],
+                 fed_calls()),
+    %% within the hour: the copy, nobody asked; the items named picked
+    IQ2 = iq(<<"kim@example.com/phone">>, ?BOB_JID, get,
+             #xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+                    children = [#xmlel{name = <<"items">>, attrs = [{<<"node">>, ?NS}],
+                                       children = [#xmlel{name = <<"item">>, attrs = [{<<"id">>, <<"BOBDEV">>}]}]}]}),
+    ?assertMatch([{<<"BOBDEV">>, _}], items(IQ2)),
     ?assertEqual([], fed_calls()),
-    %% stale (an EDU said so), the server down: the copy, fresh='0'
+    %% a user with no master key and no device: no items
+    fed({ok, #{<<"device_keys">> => #{}}}),
+    ?assertEqual([], items(iq(<<"kim@example.com/phone">>, <<"cid%far.test@matrix.example.com">>, get, items_el(?NS)))),
+    ?assertEqual([], ?E2E:remote_items(#{})),
+    sunk().
+
+remote() ->
+    Answer = bob_keys(),
+    fed({ok, Answer}),
+    mnesia:dirty_delete(matrix_remote_user, ?BOB),
+    Count = fun() -> length([I || {I, _} <- items(iq(<<"kim@example.com/phone">>, ?BOB_JID, get, items_el(?NS)))]) end,
+    ?assertEqual(2, Count()),
+    fed_calls(),
+    %% stale (an EDU said so), the server down: the copy
     ?assertEqual(ok, ?E2E:inbound_edu(?HOST, <<"remote.test">>,
                                       #{<<"edu_type">> => <<"m.device_list_update">>,
                                         <<"content">> => #{<<"user_id">> => ?BOB, <<"stream_id">> => 7}})),
-    Up(error),
-    #{?BOB := {#{<<"fresh">> := <<"0">>, <<"stream_id">> := <<"7">>}, Obj}} = users(query(Laptop, [?BOB])),
+    sunk(),
+    fed(error),
+    ?assertEqual(2, Count()),
     ?assertEqual(1, length(fed_calls())),
-    %% a server that answers nonsense is down too
-    Up({ok, #{<<"x">> => 1}}),
-    #{?BOB := {#{<<"fresh">> := <<"0">>}, _}} = users(query(Laptop, [?BOB])),
-    Up(crash),
-    #{?BOB := {#{<<"fresh">> := <<"0">>}, _}} = users(query(Laptop, [?BOB])),
+    [R] = mnesia:dirty_read(matrix_remote_user, ?BOB),
+    ?assertEqual(7, element(3, R)),
+    %% a server that answers nonsense is down too; one that crashes
+    fed({ok, #{<<"x">> => 1}}),
+    ?assertEqual(2, Count()),
+    fed(fun(_, _, _) -> error(crash) end),
+    ?assertEqual(2, Count()),
     %% back: fresh again, the stream kept
-    Up({ok, Answer}),
-    #{?BOB := {#{<<"fresh">> := <<"1">>, <<"stream_id">> := <<"7">>}, _}} = users(query(Laptop, [?BOB])),
-    %% never fetched and the server down: nothing, fresh='0'
-    Up(error),
-    #{<<"@dan:down.test">> := {#{<<"fresh">> := <<"0">>}, #{<<"device_keys">> := #{}}}} =
-        users(query(Laptop, [<<"@dan:down.test">>])),
+    fed({ok, Answer}),
+    ?assertEqual(2, Count()),
+    [R2] = mnesia:dirty_read(matrix_remote_user, ?BOB),
+    ?assertEqual({7, false}, {element(3, R2), element(8, R2)}),
+    %% never fetched and the server down: no items
+    fed(error),
+    ?assertEqual([], items(iq(<<"kim@example.com/phone">>, <<"dan%down.test@matrix.example.com">>, get, items_el(?NS)))),
     fed_calls(),
     %% the bound: the least recently served go first
     ?E2E:set_remote_max(3),
     try
+        mnesia:clear_table(matrix_remote_user),
         Now = erlang:system_time(millisecond),
         [begin
              timer:sleep(2),
@@ -706,55 +495,113 @@ remote() ->
         ?assertMatch({ok, 0, #{<<"device_keys">> := #{}}}, ?E2E:remote_copy(<<"@u4:lru.test">>, Now))
     after
         ?E2E:set_remote_max(10000)
-    end.
+    end,
+    sunk().
 
 remote_claim() ->
-    Laptop = <<"kim@example.com/laptop">>,
     BobEd = keypair(),
     KO = key_object(?BOB, <<"BOBDEV">>, BobEd, false),
     FB = key_object(?BOB, <<"BOB2">>, BobEd, true),
-    ?E2E:set_federation(
-       fun(<<"remote.test">> = S, Path, JSON) ->
-               ets:insert(?FED, {call, {S, Path, JSON}}),
-               {ok, #{<<"one_time_keys">> => #{?BOB => #{<<"BOBDEV">> => #{<<"signed_curve25519:k1">> => KO},
-                                                         <<"BOB2">> => #{<<"signed_curve25519:fb">> => FB},
-                                                         <<"BOB3">> => #{<<"bad id">> => KO}}}}};
-          (_, _, _) ->
-               error
-       end),
-    S = <<"signed_curve25519">>,
-    Got = claimed(claim(Laptop, [{?BOB, <<"BOBDEV">>, S}, {?BOB, <<"BOB2">>, S}, {?BOB, <<"BOB3">>, S},
-                                 {<<"@carl:far.test">>, <<"C">>, S}, {<<"nonsense">>, <<"D">>, S}])),
-    ?assertMatch([{<<"key">>, #{<<"device">> := <<"BOB2">>, <<"id">> := <<"signed_curve25519:fb">>,
-                                <<"fallback">> := <<"1">>}, FB},
-                  {<<"missing">>, #{<<"device">> := <<"BOB3">>}, none},
-                  {<<"key">>, #{<<"device">> := <<"BOBDEV">>, <<"id">> := <<"signed_curve25519:k1">>,
-                                <<"fallback">> := <<"0">>}, KO},
-                  {<<"missing">>, #{<<"user">> := <<"@carl:far.test">>}, none},
-                  {<<"missing">>, #{<<"user">> := <<"nonsense">>}, none}], Got),
+    fed(fun(<<"remote.test">>, _, _) ->
+                {ok, #{<<"one_time_keys">> => #{?BOB => #{<<"BOBDEV">> => #{<<"signed_curve25519:k1">> => KO},
+                                                          <<"BOB2">> => #{<<"signed_curve25519:fb">> => FB},
+                                                          <<"BOB3">> => #{<<"bad id">> => KO}}}}};
+           (_, _, _) ->
+                error
+        end),
+    #iq{type = result, sub_els = [#xmlel{name = <<"claim">>, children = Els}]} =
+        iq(<<"kim@example.com/phone">>, ?BOB_JID, get, claim_el([<<"BOBDEV">>, <<"BOB2">>, <<"BOB3">>])),
+    ?assertMatch([{<<"key">>, [{<<"device">>, <<"BOB2">>}, {<<"id">>, <<"signed_curve25519:fb">>}, {<<"fallback">>, <<"1">>}]},
+                  {<<"missing">>, [{<<"device">>, <<"BOB3">>}]},
+                  {<<"key">>, [{<<"device">>, <<"BOBDEV">>}, {<<"id">>, <<"signed_curve25519:k1">>}, {<<"fallback">>, <<"0">>}]}],
+                 [{N, A} || #xmlel{name = N, attrs = A} <- Els]),
+    [_, _, #xmlel{children = [{xmlcdata, KText}]}] = Els,
+    ?assertEqual(canon(KO), canon(misc:json_decode(KText))),
     ?assertEqual([{<<"remote.test">>, [<<"user">>, <<"keys">>, <<"claim">>],
-                   #{<<"one_time_keys">> => #{?BOB => #{<<"BOBDEV">> => S, <<"BOB2">> => S, <<"BOB3">> => S}}}}],
-                 fed_calls()).
+                   #{<<"one_time_keys">> => #{?BOB => #{<<"BOBDEV">> => <<"signed_curve25519">>,
+                                                         <<"BOB2">> => <<"signed_curve25519">>,
+                                                         <<"BOB3">> => <<"signed_curve25519">>}}}}],
+                 fed_calls()),
+    %% a server down: missing
+    #iq{type = result, sub_els = [#xmlel{children = [#xmlel{name = <<"missing">>}]}]} =
+        iq(<<"kim@example.com/phone">>, <<"carl%far.test@matrix.example.com">>, get, claim_el([<<"C">>])),
+    %% the local user's keys a minute
+    persistent_term:put({mod_matrix_gw_s2s, limit, local_claims}, 1),
+    try
+        ?assertEqual('resource-constraint',
+                     reason(iq(<<"kim@example.com/phone">>, ?BOB_JID, get, claim_el([<<"BOBDEV">>, <<"BOB2">>]))))
+    after
+        persistent_term:erase({mod_matrix_gw_s2s, limit, local_claims})
+    end,
+    %% no key, too many, a key naming nothing
+    ?assertEqual('bad-request', reason(iq(<<"kim@example.com/phone">>, ?BOB_JID, get, claim_el([])))),
+    ?assertEqual('bad-request', reason(iq(<<"kim@example.com/phone">>, ?BOB_JID, get,
+                                          claim_el([integer_to_binary(I) || I <- lists:seq(1, 21)])))),
+    ?assertEqual('bad-request', reason(iq(<<"kim@example.com/phone">>, ?BOB_JID, get, claim_el([<<>>])))),
+    sunk().
+
+remote_refused() ->
+    fed({ok, #{<<"device_keys">> => #{}}}),
+    K = <<"kim@example.com/phone">>,
+    %% another node, a publish, another namespace, no items asked
+    ?assertEqual('item-not-found', reason(iq(K, ?BOB_JID, get, items_el(<<"urn:xmpp:omemo:2:devices">>)))),
+    ?assertEqual('forbidden', reason(iq(K, ?BOB_JID, set, items_el(?NS)))),
+    ?assertEqual('service-unavailable',
+                 reason(iq(K, ?BOB_JID, get, #xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, <<"urn:x">>}]}))),
+    ?assertEqual('service-unavailable',
+                 reason(iq(K, ?BOB_JID, get, #xmlel{name = <<"claim">>, attrs = [{<<"xmlns">>, <<"urn:x">>}]}))),
+    ?assertEqual('feature-not-implemented',
+                 reason(iq(K, ?BOB_JID, get, #xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}]}))),
+    %% a user of our own domain at the gateway, nonsense
+    ?assertEqual('item-not-found', reason(iq(K, <<"mia%example.com@matrix.example.com">>, get, items_el(?NS)))),
+    ?assertEqual('item-not-found', reason(iq(K, <<"nopercent@matrix.example.com">>, get, items_el(?NS)))),
+    %% asked by someone not of this server
+    session(<<"kim@example.com/phone">>),
+    ?E2E:route_iq(#iq{type = get, id = <<"x">>, from = j(<<"eve@evil.test/r">>), to = j(?BOB_JID),
+                      sub_els = [items_el(?NS)]}),
+    %% (the error goes to evil.test, nowhere here)
+    receive {route, #iq{id = <<"x">>}} -> error(answered) after 300 -> ok end,
+    %% the record form, as another module may have decoded it
+    ?assertMatch([], items(iq(K, ?BOB_JID, get, #pubsub{items = #ps_items{node = ?NS}}))),
+    sunk().
 
 edus_in() ->
-    ?E2E:store_remote(?HOST, ?BOB, #{devices => #{}}),
+    %% kim shares a room with bob
+    ?E2E:membership(?HOST, <<"!ei:remote.test">>, ?KIM, join),
+    ?E2E:membership(?HOST, <<"!ei:remote.test">>, ?BOB, join),
+    Answer = bob_keys(),
+    fed({ok, Answer}),
+    ?E2E:store_remote(?HOST, ?BOB, #{devices => #{<<"OLDDEV">> => #{<<"user_id">> => ?BOB, <<"device_id">> => <<"OLDDEV">>}}}),
     sunk(),
-    %% kim shares !r1 with bob (upload/0); bob's server says his devices changed
     Edu = fun(Origin, Type, C) -> ?E2E:inbound_edu(?HOST, Origin, #{<<"edu_type">> => Type, <<"content">> => C}) end,
     ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.device_list_update">>,
                          #{<<"user_id">> => ?BOB, <<"device_id">> => <<"B">>, <<"stream_id">> => 9})),
-    Out = sunk(),
-    ?assertEqual(lists:sort([{queue, <<"kim">>, D, {devices_changed, [{?BOB, 9}]}}
-                             || {D, _} <- ?E2E:devices_of(?HOST, <<"kim">>)]),
-                 lists:sort(Out)),
-    %% the copy is stale now
+    %% kim gets bob's node's event: his items now, OLDDEV retracted
+    [{route, #message{type = headline, from = From, to = To, sub_els = [Ev]}}] = sunk(),
+    ?assertEqual({?BOB_JID, <<"kim@example.com">>}, {jid:encode(From), jid:encode(To)}),
+    #xmlel{name = <<"event">>, children = [#xmlel{name = <<"items">>, attrs = [{<<"node">>, ?NS}], children = Is}]} = Ev,
+    ?assertEqual([{<<"item">>, <<"BOBDEV">>}, {<<"item">>, <<"cross-signing">>}, {<<"retract">>, <<"OLDDEV">>}],
+                 [{N, fxml:get_tag_attr_s(<<"id">>, I)} || #xmlel{name = N} = I <- Is]),
+    %% the copy fresh now, its stream the EDU's
     [R] = mnesia:dirty_read(matrix_remote_user, ?BOB),
-    ?assertEqual({true, 9}, {element(8, R), element(3, R)}),
-    %% a signing key update: the stream the copy has
+    ?assertEqual({9, false}, {element(3, R), element(8, R)}),
+    %% a signing key update: told too (within the user's events a minute)
     ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.signing_key_update">>, #{<<"user_id">> => ?BOB})),
-    ?assertMatch([{queue, <<"kim">>, _, {devices_changed, [{?BOB, 9}]}} | _], sunk()),
-    %% an unknown user: stream 0 if none given, nobody shares a room with him
-    ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.signing_key_update">>, #{<<"user_id">> => <<"@zed:remote.test">>})),
+    ?assertMatch([{route, #message{}}], sunk()),
+    %% past the user's events a minute: not told again
+    persistent_term:put({mod_matrix_gw_s2s, limit, megolm_notify}, 0),
+    try
+        ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.device_list_update">>, #{<<"user_id">> => ?BOB})),
+        ?assertEqual([], sunk())
+    after
+        persistent_term:erase({mod_matrix_gw_s2s, limit, megolm_notify})
+    end,
+    %% the server down: nothing told
+    fed(error),
+    ets:delete(matrix_gw_rate, {megolm_notify, ?BOB}),
+    ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.device_list_update">>, #{<<"user_id">> => ?BOB})),
+    ?assertEqual([], sunk()),
+    %% an unknown user nobody shares a room with: nothing kept, nobody told
     ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.device_list_update">>,
                          #{<<"user_id">> => <<"@zed:remote.test">>, <<"stream_id">> => 4})),
     ?assertEqual([], mnesia:dirty_read(matrix_remote_user, <<"@zed:remote.test">>)),
@@ -765,10 +612,13 @@ edus_in() ->
     ?assertEqual(pass, ?E2E:inbound_edu(?HOST, <<"remote.test">>, #{<<"edu_type">> => <<"m.typing">>,
                                                                     <<"content">> => #{}})),
     ?assertEqual(pass, ?E2E:inbound_edu(?HOST, <<"remote.test">>, #{<<"edu_type">> => <<"m.device_list_update">>,
-                                                                    <<"content">> => #{}})).
+                                                                    <<"content">> => #{}})),
+    [?E2E:membership(?HOST, <<"!ei:remote.test">>, U, leave) || U <- [?KIM, ?BOB]],
+    sunk().
 
 membership() ->
     M = fun(R, U, Ms) -> ?E2E:membership(?HOST, R, U, Ms) end,
+    fed(error),
     MIA = <<"@mia:example.com">>,
     ?assertEqual([], ?E2E:peer_servers(?HOST, <<"mia">>)),
     M(<<"!a:one.test">>, MIA, join),
@@ -793,74 +643,56 @@ membership() ->
     mnesia:dirty_delete(matrix_direct, {{<<"mia">>, ?HOST}, <<"@d:three.test">>}),
     %% nonsense is no member
     ?assertEqual(ok, M(undefined, MIA, join)),
-    M(<<"!a:one.test">>, MIA, leave),
-    M(<<"!b:one.test">>, MIA, leave),
-    ?assertEqual([], ?E2E:peer_servers(?HOST, <<"mia">>)).
+    [M(R, U, leave) || R <- [<<"!a:one.test">>, <<"!b:one.test">>], U <- [MIA, ?KIM, <<"@x:one.test">>]],
+    ?assertEqual([], ?E2E:peer_servers(?HOST, <<"mia">>)),
+    sunk().
 
 %% Matrix servers send m.device_list_update only to the servers already
 %% sharing a room with the user: a copy taken before is stale once a room
 %% is shared (the sandbox's mx2: a device made while no room was shared
-%% never reached the gateway).
+%% never reached the gateway), and the local users are told.
 newly_shared() ->
     M = fun(R, U, Ms) -> ?E2E:membership(?HOST, R, U, Ms) end,
     OLI = <<"@oli:example.com">>,
     ZOE = <<"@zoe:new.test">>,
+    fed({ok, #{<<"device_keys">> => #{}}}),
     Stale = fun(U) -> [R] = mnesia:dirty_read(matrix_remote_user, U), element(8, R) end,
-    ?assertMatch(#xmlel{}, bind(<<"oli@example.com/a">>, <<"OLIA">>)),
-    ?assertMatch(#xmlel{}, bind(<<"oli@example.com/b">>, <<"OLIB">>)),
-    %% zoe's keys fetched while no room is shared with her (a <keys-query/>)
+    Told = fun() -> [jid:encode(T) || {route, #message{to = T}} <- sunk()] end,
     ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
-    [R0] = mnesia:dirty_read(matrix_remote_user, ZOE),
-    mnesia:dirty_write(setelement(3, R0, 5)),
     ?assertEqual(false, Stale(ZOE)),
     sunk(),
     %% the room as a join's state brings it: zoe's row first, nobody local yet
     M(<<"!n1:new.test">>, ZOE, join),
     ?assertEqual(false, Stale(ZOE)),
-    ?assertEqual([], sunk()),
-    %% then oli's: zoe newly shared, the copy stale, oli's devices told
+    ?assertEqual([], Told()),
+    %% then oli's: zoe newly shared; oli told (the copy fetched again)
     M(<<"!n1:new.test">>, OLI, join),
-    ?assertEqual(true, Stale(ZOE)),
-    Olis = lists:sort([D || {D, _} <- ?E2E:devices_of(?HOST, <<"oli">>)]),
-    ?assert(lists:member(<<"OLIA">>, Olis) andalso lists:member(<<"OLIB">>, Olis)),
-    ?assertEqual([{queue, <<"oli">>, D, {devices_changed, [{ZOE, 5}]}} || D <- Olis],
-                 lists:sort(sunk())),
-    %% fetched again: fresh; the same state again (rows there) changes nothing
-    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
+    ?assertEqual([<<"oli@example.com">>], Told()),
     ?assertEqual(false, Stale(ZOE)),
+    %% the same state again (rows there) changes nothing
     M(<<"!n1:new.test">>, OLI, join),
     M(<<"!n1:new.test">>, ZOE, invite),
-    ?assertEqual(false, Stale(ZOE)),
-    ?assertEqual([], sunk()),
+    ?assertEqual([], Told()),
     %% another room with her while one is shared: nothing
     M(<<"!n2:new.test">>, OLI, join),
     M(<<"!n2:new.test">>, ZOE, invite),
-    ?assertEqual(false, Stale(ZOE)),
-    ?assertEqual([], sunk()),
-    %% her invite taken up (a join on her row): stale and told, as an EDU would
+    ?assertEqual([], Told()),
+    %% her invite taken up (a join on her row): told, as an EDU would
     M(<<"!n2:new.test">>, ZOE, join),
+    ?assertEqual([<<"oli@example.com">>], Told()),
+    %% the server down when told: the copy stays stale, nobody told
+    fed(error),
+    ets:delete(matrix_gw_rate, {megolm_notify, ZOE}),
+    [M(R, ZOE, leave) || R <- [<<"!n1:new.test">>, <<"!n2:new.test">>]],
     ?assertEqual(true, Stale(ZOE)),
-    ?assertEqual(length(Olis), length([x || {queue, <<"oli">>, _, {devices_changed, [{Z, 5}]}} <- sunk(), Z == ZOE])),
-    %% a remote user joining a room a local user is in: her own new row
-    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
-    M(<<"!n1:new.test">>, ZOE, leave),
-    M(<<"!n2:new.test">>, ZOE, leave),
-    ?assertEqual(true, Stale(ZOE)),
-    ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
-    sunk(),
     M(<<"!n2:new.test">>, ZOE, invite),
     ?assertEqual(true, Stale(ZOE)),
-    ?assertEqual(length(Olis), length([x || {queue, <<"oli">>, _, {devices_changed, [{Z, _}]}} <- sunk(), Z == ZOE])),
-    %% a user never fetched: no copy made, the devices told (stream 0)
-    QUI = <<"@qui:new.test">>,
-    M(<<"!n2:new.test">>, QUI, join),
-    ?assertEqual([], mnesia:dirty_read(matrix_remote_user, QUI)),
-    ?assertEqual(length(Olis), length([x || {queue, <<"oli">>, _, {devices_changed, [{Q, 0}]}} <- sunk(), Q == QUI])),
+    ?assertEqual([], Told()),
     %% local users' rows among themselves and nonsense: nothing
     M(<<"!n2:new.test">>, ?KIM, join),
     M(<<"!n2:new.test">>, <<"not an id">>, join),
-    ?assertEqual([], sunk()),
-    [M(<<"!n2:new.test">>, U, leave) || U <- [ZOE, QUI, ?KIM, <<"not an id">>, OLI]],
+    ?assertEqual([], Told()),
+    [M(<<"!n2:new.test">>, U, leave) || U <- [ZOE, ?KIM, <<"not an id">>, OLI]],
     M(<<"!n1:new.test">>, OLI, leave),
     sunk().
 
@@ -868,6 +700,7 @@ newly_shared() ->
 %% more, so no EDU keeps the copy fresh.
 unshared() ->
     M = fun(R, U, Ms) -> ?E2E:membership(?HOST, R, U, Ms) end,
+    fed(error),
     OLI = <<"@oli:example.com">>,
     MIA = <<"@mia:example.com">>,
     ZOE = <<"@zoe:new.test">>,
@@ -879,20 +712,17 @@ unshared() ->
     M(<<"!u2:new.test">>, ZOE, join),
     ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
     sunk(),
-    %% oli leaves; mia still shares both rooms
     M(<<"!u1:new.test">>, OLI, leave),
     ?assertEqual(false, Stale(ZOE)),
-    %% mia leaves one; the other room is still shared
     M(<<"!u1:new.test">>, MIA, leave),
     ?assertEqual(false, Stale(ZOE)),
-    %% a leave of a row never there: nothing
     M(<<"!u3:new.test">>, ZOE, leave),
     ?assertEqual(false, Stale(ZOE)),
     %% zoe leaves the last shared room (she stays in u1 with nobody local)
     M(<<"!u2:new.test">>, ZOE, leave),
     ?assertEqual(true, Stale(ZOE)),
     ?assertEqual([], sunk()),
-    %% the local side going does the same: back in u2, fetched, then mia goes
+    %% the local side going does the same
     M(<<"!u2:new.test">>, ZOE, join),
     ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
     sunk(),
@@ -915,74 +745,25 @@ through() ->
         mod_matrix_gw:process_disco_info(#iq{type = get, id = <<"d">>, from = j(<<"kim@example.com/phone">>),
                                              to = j(?GW), sub_els = [#disco_info{node = <<>>}]}),
     ?assert(lists:member(?NS, Fs)),
-    %% a Matrix user's JID at the gateway, as a client asks
+    ?assertNot(lists:member(<<"https://ns.another.im/matrix-e2e/0">>, Fs)),
+    ?assertNot(lists:member(<<"urn:tacky:matrix-e2e:0">>, Fs)),
+    %% a Matrix user's JID, as a client asks
     session(<<"kim@example.com/phone">>),
     ejabberd_router:route(#iq{type = get, id = <<"d2">>, from = j(<<"kim@example.com/phone">>),
-                              to = j(<<"bob%remote.test@", ?GW/binary>>),
-                              sub_els = [xmpp:encode(#disco_info{node = <<>>})]}),
+                              to = j(?BOB_JID), sub_els = [xmpp:encode(#disco_info{node = <<>>})]}),
     receive
         {route, #iq{id = <<"d2">>, type = result, sub_els = [El]}} ->
             #disco_info{features = UFs} = xmpp:decode(El),
-            ?assert(lists:member(?NS, UFs))
+            ?assert(lists:member(<<?NS/binary, "#claim">>, UFs))
     after 5000 -> error(timeout)
     end,
-    %% mod_matrix_gw's route/1 hands the iqs here
-    session(<<"mia@example.com/m">>),
-    ejabberd_router:route(#iq{type = get, id = <<"q">>, from = j(<<"mia@example.com/m">>), to = j(?GW),
-                              sub_els = [el(<<"keys-query">>, [], [el(<<"user">>, [{<<"id">>, ?KIM}], [])])]}),
-    receive
-        {route, #iq{id = <<"q">>, type = result}} -> ok
-    after 5000 -> error(timeout)
-    end,
-    %% libtacky 1.2.x's name (urn:tacky:matrix-e2e:0, 2026-11-21): the
-    %% router's filter renames the request, and the answer is in it too;
-    %% the new name's answer in the new one
-    Old = <<"urn:tacky:matrix-e2e:0">>,
-    lists:foreach(
-      fun({Id, NS}) ->
-              ejabberd_router:route(#iq{type = get, id = Id, from = j(<<"mia@example.com/m">>), to = j(?GW),
-                                        sub_els = [#xmlel{name = <<"keys-query">>, attrs = [{<<"xmlns">>, NS}],
-                                                          children = [el(<<"user">>, [{<<"id">>, ?KIM}], [])]}]}),
-              receive
-                  {route, #iq{id = Id, type = result, sub_els = [#xmlel{name = <<"keys-query">>} = K]}} ->
-                      ?assertEqual(NS, fxml:get_tag_attr_s(<<"xmlns">>, K))
-              after 5000 -> error(timeout)
-              end
-      end, [{<<"q-old">>, Old}, {<<"q-new">>, ?NS}]),
-    %% the gateway's disco#info names both
-    ?assert(lists:member(Old, Fs)).
-
-%% AUDIT2 S15: one resource binding fresh ids over and over leaves each
-%% earlier device unbound; past the cap (3 here) the oldest goes, told to
-%% the federation and the user's devices as a deleted device.
-s15_device_cap() ->
-    ok = reg(<<"pat">>),
-    persistent_term:put({?E2E, max_devices}, 3),
-    try
-        Full = <<"pat@example.com/one">>,
-        Other = <<"pat@example.com/two">>,
-        Ids = fun() -> lists:sort([D || {D, _} <- ?E2E:devices_of(?HOST, <<"pat">>)]) end,
-        [begin ?assertMatch(#xmlel{}, bind(Full, D)), timer:sleep(5) end
-         || D <- [<<"PATA">>, <<"PATB">>, <<"PATC">>]],
-        ?assertEqual([<<"PATA">>, <<"PATB">>, <<"PATC">>], Ids()),
-        _ = sunk(),
-        %% the fourth: PATA, the oldest unbound, is retired
-        ?assertMatch(#xmlel{}, bind(Full, <<"PATD">>)),
-        ?assertEqual([<<"PATB">>, <<"PATC">>, <<"PATD">>], Ids()),
-        Sunk = sunk(),
-        %% its queue dropped, the others told the list changed
-        ?assert(lists:member({drop, <<"pat">>, <<"PATA">>}, Sunk)),
-        ?assert(lists:any(fun({queue, <<"pat">>, <<"PATB">>, {devices_changed, _}}) -> true;
-                             (_) -> false
-                          end, Sunk)),
-        ?assertEqual(error, ?E2E:resource_of(?HOST, <<"pat">>, <<"PATA">>)),
-        %% the same id again is no new device: nothing retired
-        ?assertMatch(#xmlel{}, bind(Full, <<"PATD">>)),
-        ?assertEqual([<<"PATB">>, <<"PATC">>, <<"PATD">>], Ids()),
-        %% another resource: the oldest unbound again (PATB), the bound
-        %% and online PATD stays
-        ?assertMatch(#xmlel{}, bind(Other, <<"PATE">>)),
-        ?assertEqual([<<"PATC">>, <<"PATD">>, <<"PATE">>], Ids())
-    after
-        persistent_term:erase({?E2E, max_devices})
-    end.
+    %% the old device iqs are gone: no answer of theirs
+    Old = #xmlel{name = <<"keys-query">>, attrs = [{<<"xmlns">>, <<"https://ns.another.im/matrix-e2e/0">>}]},
+    ?assertMatch(#iq{type = error}, iq(<<"kim@example.com/phone">>, ?GW, get, Old)),
+    ?assertMatch(#iq{type = error}, iq(<<"kim@example.com/phone">>, ?GW, set,
+                                       #xmlel{name = <<"device">>, attrs = [{<<"xmlns">>, ?NS}]})),
+    %% the server's own claim (mod_megolm) is in the server's disco#info
+    {result, HFs} = ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty,
+                                            [j(<<"kim@example.com/phone">>), j(?HOST), <<>>, <<"en">>]),
+    ?assert(lists:member(<<?NS/binary, "#claim">>, HFs)),
+    sunk().
