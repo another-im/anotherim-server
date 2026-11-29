@@ -1,7 +1,7 @@
 #!/bin/sh
 # make env: everything a deployment is, in state/<domain>/ (README.md,
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
-# DELTAGRAM, DIRECTORY, MUX, ENGINE and the images; the other settings come from the environment
+# DELTAGRAM, DIRECTORY, MUX, MATRIX_GW, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
 # before anything is written, and a second run keeps the secrets and keys.
 #
@@ -12,7 +12,10 @@
 #                    number of hex digits; default auto); mux/env's MUX_WEB
 #                    (mux -web: the web app whose guest page takes the rooms'
 #                    guests, https://web.<domain>/ unless the environment's
-#                    MUX_WEB says otherwise, empty for none)
+#                    MUX_WEB says otherwise, empty for none); with
+#                    MATRIX_GW=1 the line MATRIX_GW=1, which turns the Matrix
+#                    gateway on (ejabberd/matrix-gw.yml; compose.matrix-gw.yaml
+#                    publishes its 8448)
 #   secrets.env      0600, the component and STUN secrets, the Matrix
 #                    federation's signing key and the group rooms' own
 #                    component listener (mux.<domain> and its secret), made
@@ -83,7 +86,7 @@
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
 CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
-MUX=${MUX:-}
+MUX=${MUX:-} MATRIX_GW=${MATRIX_GW:-}
 # rename-mux:keep-begin
 # MUC2=1 is read as MUX=1 for this release, with a warning (MUC2 is MUX
 # since 2026-11-23); the next release drops the old name.
@@ -93,7 +96,7 @@ if [ -n "${MUC2:-}" ]; then
 fi
 # rename-mux:keep-end
 # the parts are 1 (on) or 0 or empty (off), as PUBLIC_PUSH
-for f in TACKYGRAM DELTAGRAM DIRECTORY MUX; do
+for f in TACKYGRAM DELTAGRAM DIRECTORY MUX MATRIX_GW; do
     eval "v=\$$f"
     case $v in
         ''|0) eval "$f=" ;;
@@ -193,11 +196,15 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
     "EJABBERD_MACRO_ACME_URL=${ACME_URL:-https://acme-v02.api.letsencrypt.org/directory}" \
     "EJABBERD_MACRO_AUTH_METHOD=$auth" "EJABBERD_MACRO_GUEST_SERVICES=$services" \
     "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" > "$state/settings.env"
+# the Matrix gateway, off unless asked for: the image's entry point reads
+# MATRIX_GW (ejabberd/matrix-gw.yml)
+[ -z "$MATRIX_GW" ] || echo "MATRIX_GW=1" >> "$state/settings.env"
 [ -f "$state/secrets.env" ] || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do
     echo "EJABBERD_MACRO_$m=$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)"
     done > "$state/secrets.env")
 # the Matrix federation's ed25519 key: a 32-byte seed in base64, never
-# changed once made (the federation caches it by its name, anotherim)
+# changed once made (the federation caches it by its name, anotherim);
+# made with the gateway off too, so turning it on later keeps one key
 grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$state/secrets.env" ||
     echo "EJABBERD_MACRO_MATRIX_KEY=$(head -c 32 /dev/urandom | base64)" >> "$state/secrets.env"
 # the group rooms' own listener (ejabberd.yml, 5348): mux.<domain> and no
@@ -227,6 +234,7 @@ files=compose.yaml
 [ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
 [ -n "$MUX" ] && files=$files:compose.mux.yaml
 [ -n "$MUX" ] && [ "$CERTS" = acme ] && files=$files:compose.mux-acme.yaml
+[ -n "$MATRIX_GW" ] && files=$files:compose.matrix-gw.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"

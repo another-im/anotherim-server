@@ -1,0 +1,10 @@
+# The Matrix gateway (MATRIX_GW=1 at make env): ejabberd's own mod_matrix_gw,
+# off by default. make env writes MATRIX_GW=1 into settings.env, and the
+# image's entry point then runs ejabberd on ejabberd/matrix-gw.yml (the
+# federation listener on 8448, the module, its ACL); this file publishes
+# that port, the Matrix default, so other homeservers reach the domain's
+# users as @user:<domain> with no .well-known delegation.
+services:
+  ejabberd:
+    ports:
+      - "8448:8448"                   # Matrix federation

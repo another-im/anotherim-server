@@ -11,13 +11,13 @@
 # camera) and `device-nortc` (the same tree as a WITH_MATRIXRTC=0 build has
 # it: its _build/ext without matrixrtc/, which is what deps.mk's
 # prune-off-exts leaves a Tcl program, tacky/core/build.tcl). ejabberd runs
-# the image's configuration with the gateway's rtc options added
-# (RTC_EJABBERD_YML, rtc.sh makes it). Everything on the rig's network,
+# the gateway's configuration (ejabberd/matrix-gw.yml, MATRIX_GW=1) with its
+# rtc options added (RTC_EJABBERD_YML, rtc-setup.sh makes it). Everything on the rig's network,
 # nothing published on the host.
 services:
   ejabberd:
     volumes:
-      - ${RTC_EJABBERD_YML:?}:/opt/ejabberd/conf/ejabberd.yml:ro,z
+      - ${RTC_EJABBERD_YML:?}:/opt/ejabberd/conf/matrix-gw.yml:ro,z
 
   livekit:
     image: ${LIVEKIT_IMAGE:-docker.io/livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20}

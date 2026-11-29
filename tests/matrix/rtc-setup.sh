@@ -3,7 +3,7 @@
 # $root are matrix.sh's), before the rig comes up:
 #  - Synapse gets homeserver-rtc.yaml's flags and focus (the other blocks run
 #    it without them)
-#  - ejabberd gets the image's ejabberd.yml with the gateway's RTC options
+#  - ejabberd gets the gateway's matrix-gw.yml with its RTC options
 #    (RTC_GW_OPTS, below) after mod_matrix_gw's own, mounted over the image's
 #    (compose.matrixrtc.yaml, RTC_EJABBERD_YML); none when the image has no
 #    mod_matrix_gw_rtc (a gateway before MatrixRTC: the block's checks fail
@@ -24,7 +24,7 @@ if [ ! -f "$ca/rtc.crt" ]; then
     chmod 0644 "$ca"/rtc.*
 fi
 
-RTC_EJABBERD_YML=$state/ejabberd-rtc.yml
+RTC_EJABBERD_YML=$state/matrix-gw-rtc.yml
 if [ -z "${RTC_GW_OPTS+x}" ]; then
     if "$ENGINE" run --rm --entrypoint sh "$IMAGE" -c 'ls /opt/ejabberd-*/lib/ejabberd-*/ebin/mod_matrix_gw_rtc.beam' >/dev/null 2>&1; then
         RTC_GW_OPTS="    rtc_transports:
@@ -37,7 +37,7 @@ if [ -z "${RTC_GW_OPTS+x}" ]; then
     fi
 fi
 awk -v opts="$RTC_GW_OPTS" '{ print } /^    matrix_id_as_jid: false$/ && opts != "" { print opts }' \
-    "$root/ejabberd/ejabberd.yml" > "$RTC_EJABBERD_YML"
+    "$root/ejabberd/matrix-gw.yml" > "$RTC_EJABBERD_YML"
 chmod 0644 "$RTC_EJABBERD_YML"
 export RTC_EJABBERD_YML
 

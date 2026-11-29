@@ -27,7 +27,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1]   (MUC2=1 still read, with a warning, for one release) (rename-mux:keep)
+#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]   (MUC2=1 still read, with a warning, for one release) (rename-mux:keep)
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make directory-import DOMAIN=... CSV=registry.csv
 #                                      a registry (jid,name,phone,code) into the running directory
@@ -49,7 +49,8 @@
 # delta.<domain> (the domain's mail on port 25), DIRECTORY=1 the people
 # directory as people.<domain>, MUX=1 the group rooms as mux.<domain>,
 # which other servers reach too, and anonymous logins on the domain for
-# their guests. PUBLIC_PUSH=1 (kept) opens push.<domain> to
+# their guests. MATRIX_GW=1 turns the Matrix gateway on (off by default:
+# ejabberd/matrix-gw.yml, 8448 published). PUBLIC_PUSH=1 (kept) opens push.<domain> to
 # other servers' accounts. For both make dns then lists the name's records,
 # certs-selfsigned always names it, and make up with CERTS=acme asks for it
 # too; make dns and make up know either from compose.env when not given. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
@@ -267,7 +268,7 @@ env:
 	$(need_ip)
 # rename-mux:keep-begin (MUC2 passed on, the old name, for one release)
 	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    DIRECTORY=$(DIRECTORY) MUX=$(MUX) MUC2=$(MUC2) ENGINE=$(ENGINE) \
+	    DIRECTORY=$(DIRECTORY) MUX=$(MUX) MUC2=$(MUC2) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) MUX_IMAGE=$(MUX_IMAGE) ./env.sh
 # rename-mux:keep-end

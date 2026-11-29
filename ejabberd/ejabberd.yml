@@ -24,7 +24,8 @@
 ###                         {mux.<domain>: {password: <its own secret>}},
 ###                         generated once, kept in secrets.env
 ###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
-###                         base64 seed), generated once, kept in secrets.env
+###                         base64 seed), generated once, kept in secrets.env;
+###                         read by matrix-gw.yml alone
 ###   S3_ACCESS_KEY, S3_SECRET         the upload store's key, added by hand
 ###
 ### A macro replaces a whole value and never part of one, and ejabberd
@@ -64,6 +65,11 @@
 ###   component telegram.<domain>, and the Delta Chat gateway (deltagram)
 ###   as delta.<domain>, with the XEP-0356 privileges mod_privilege grants
 ###   those two names alone.
+### * The Matrix gateway (mod_matrix_gw, MATRIX_GW=1 at make env) is off
+###   here: its listener on 8448, its module and its ACL are in
+###   matrix-gw.yml, which includes this file and which the image's
+###   entry point starts ejabberd on when the container's MATRIX_GW is 1.
+###   mod_megolm (megolm/0's key claim) is on either way.
 ### * The people directory (DIRECTORY=1 at make env) runs beside as the
 ###   component people.<domain> (libtacky's `tackyd directory`): search by
 ###   name, phone number or personal code, opt-in. It needs no module and no
@@ -253,18 +259,6 @@ listen:
       /.well-known/host-meta.json: mod_host_meta
       /invite: mod_invites_http
   -
-    ## Matrix federation (mod_matrix_gw below): other homeservers reach the
-    ## users here as @user:<domain> on <domain>:8448, the Matrix default
-    ## port, so the server name is the XMPP domain with no .well-known
-    ## delegation; TLS with the domain's certificate, which the other side
-    ## verifies.
-    port: 8448
-    ip: "::"
-    module: ejabberd_http
-    tls: true
-    request_handlers:
-      /_matrix: mod_matrix_gw
-  -
     ## The ACME HTTP-01 challenges (acme above), plain HTTP: the host's port
     ## 80 with CERTS=acme (compose.acme.yaml), unpublished otherwise. 8080
     ## because ejabberd's uid may not bind 80 in a rootless container.
@@ -343,10 +337,6 @@ acl:
   ## one it trusts
   delta_gateway:
     server: "delta.@DOMAIN@"
-  ## the Matrix gateway's own JID (mod_matrix_gw's host), which asks
-  ## upload.<domain> for a slot for each file it brings from Matrix
-  matrix_gateway:
-    server: "matrix.@DOMAIN@"
   ## the anonymous users (auth_method above, with MUX=1). ejabberd has no
   ## ACL for how a session logged in, but it names an anonymous user
   ## guest-<16 hex> (anonymous_username above), and no account can have
@@ -413,7 +403,8 @@ access_rules:
   ## (<id>@telegram.<domain>), which put the stickers they send there, the
   ## Delta Chat gateway's (<address>@delta.<domain>), which put there the
   ## files that come by mail, and the Matrix gateway, which puts there the
-  ## files it fetches from Matrix
+  ## files it fetches from Matrix (the ACL matrix_gateway is matrix-gw.yml's:
+  ## with the gateway off it is undefined and matches nobody)
   upload:
     - deny: anonymous
     - allow: local
@@ -555,31 +546,12 @@ modules:
     access_create_account: accounts
     site_name: "@DOMAIN@"
   mod_last: {}
-  ## The Matrix gateway (ejabberd/modules/mod_matrix_gw: our fork of the
-  ## release's, under its names): a local user is @user:<domain> to the
-  ## Matrix federation (matrix_domain left at its default, the XMPP domain),
-  ## and a Matrix user @bob:example.org is the JID
-  ## bob%example.org@matrix.<domain> to the clients here; a Matrix room
-  ## is a MUC room on matrix.<domain>. Federation on the 8448 listener
-  ## above, signed with MATRIX_KEY; its own requests verify the other
-  ## server's certificate against the system's CA store.
-  mod_matrix_gw:
-    key_name: "anotherim"
-    key: MATRIX_KEY
-    matrix_id_as_jid: false
-    ## The group rooms' component (MUX, mux.<domain>) is the Matrix user
-    ## @mux:<domain>: it makes and owns the Matrix rooms of Megolm channels
-    ## (the gateway's README, "Service users and service rooms"). An
-    ## account named mux is refused by the gateway. Harmless without MUX=1.
-    service_users:
-      - host: "mux.@DOMAIN@"
-        user: mux
-        name: MUX
   ## https://ns.another.im/megolm/0's one-time-key claim (ejabberd/modules/
   ## mod_megolm): an iq to an account's bare JID takes one key of a
   ## device's PEP pool (…megolm/0#otk), retracts it and answers it, one
   ## claim at a time per account, else the device's fallback key. With or
-  ## without the Matrix gateway, which uses it for /user/keys/claim.
+  ## without the Matrix gateway (matrix-gw.yml, MATRIX_GW=1), which uses it
+  ## for /user/keys/claim.
   mod_megolm:
     claims_per_minute: 60
     keys_per_minute: 100

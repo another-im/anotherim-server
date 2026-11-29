@@ -7,6 +7,16 @@
 # seconds of writes lost) and every dets table repaired at the next start.
 # Here a SIGTERM (or SIGINT) of a foreground run is `ejabberdctl stop`, the
 # VM's own orderly shutdown, waited for.
+#
+# MATRIX_GW=1 in the environment (make env MATRIX_GW=1) turns the Matrix
+# gateway on: ejabberd runs on conf/matrix-gw.yml, which is ejabberd.yml
+# with the gateway's listener, ACL and module added. Off (0 or unset) it
+# runs on ejabberd.yml, with no mod_matrix_gw and nothing on 8448.
+case "${MATRIX_GW:-}" in
+    1) export EJABBERD_CONFIG_PATH=/opt/ejabberd/conf/matrix-gw.yml ;;
+    ''|0) ;;
+    *) echo "ejabberd-entrypoint: MATRIX_GW is 0 or 1, not '$MATRIX_GW'" >&2; exit 1 ;;
+esac
 case "${1:-}" in
     foreground|foreground-quiet) ;;
     *) exec ejabberdctl "$@" ;;

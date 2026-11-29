@@ -1,0 +1,61 @@
+### The Matrix gateway's configuration, as the image carries it at
+### /opt/ejabberd/conf/matrix-gw.yml: ejabberd.yml (included whole) and the
+### gateway's own parts added to it. The gateway is off unless the
+### container's environment has MATRIX_GW=1 (`make env MATRIX_GW=1` writes
+### it into settings.env); ejabberd-entrypoint then starts ejabberd on this
+### file in place of ejabberd.yml. ejabberd merges a top-level option given
+### twice (listen, acl, modules): the lists below are added to
+### ejabberd.yml's. Its macros are ejabberd.yml's, and MATRIX_KEY (the
+### federation's ed25519 signing key, a base64 seed, made once in
+### secrets.env).
+###
+### mod_megolm (https://ns.another.im/megolm/0's one-time-key claim) is in
+### ejabberd.yml and on either way; the gateway uses it for
+### /user/keys/claim.
+
+include_config_file:
+  - /opt/ejabberd/conf/ejabberd.yml
+
+listen:
+  -
+    ## Matrix federation (mod_matrix_gw below): other homeservers reach the
+    ## users here as @user:<domain> on <domain>:8448, the Matrix default
+    ## port, so the server name is the XMPP domain with no .well-known
+    ## delegation; TLS with the domain's certificate, which the other side
+    ## verifies.
+    port: 8448
+    ip: "::"
+    module: ejabberd_http
+    tls: true
+    request_handlers:
+      /_matrix: mod_matrix_gw
+
+acl:
+  ## the Matrix gateway's own JID (mod_matrix_gw's host), which asks
+  ## upload.<domain> for a slot for each file it brings from Matrix (the
+  ## access rule upload in ejabberd.yml names it; without this file the
+  ## name matches nobody)
+  matrix_gateway:
+    server: "matrix.@DOMAIN@"
+
+modules:
+  ## The Matrix gateway (ejabberd/modules/mod_matrix_gw: our fork of the
+  ## release's, under its names): a local user is @user:<domain> to the
+  ## Matrix federation (matrix_domain left at its default, the XMPP domain),
+  ## and a Matrix user @bob:example.org is the JID
+  ## bob%example.org@matrix.<domain> to the clients here; a Matrix room
+  ## is a MUC room on matrix.<domain>. Federation on the 8448 listener
+  ## above, signed with MATRIX_KEY; its own requests verify the other
+  ## server's certificate against the system's CA store.
+  mod_matrix_gw:
+    key_name: "anotherim"
+    key: MATRIX_KEY
+    matrix_id_as_jid: false
+    ## The group rooms' component (MUX, mux.<domain>) is the Matrix user
+    ## @mux:<domain>: it makes and owns the Matrix rooms of Megolm channels
+    ## (the gateway's README, "Service users and service rooms"). An
+    ## account named mux is refused by the gateway. Harmless without MUX=1.
+    service_users:
+      - host: "mux.@DOMAIN@"
+        user: mux
+        name: MUX

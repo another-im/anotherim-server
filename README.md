@@ -192,6 +192,7 @@ Two ways, chosen at `make env`:
   | `AUTH_METHOD` | not a setting: `[mnesia, anonymous]` with `MUX=1` (Guests, below), else `mnesia` | |
   | `GUEST_SERVICES` | not a setting: where a guest may write, `[conference.<domain>]`, and `mux.<domain>` with `MUX=1` | |
   | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY`'s) or 0 for none | auto |
+  | `MATRIX_GW` | `1` turns the Matrix gateway on: the image then runs `ejabberd/matrix-gw.yml` (`ejabberd.yml` plus `mod_matrix_gw` and its 8448 listener) and `compose.matrix-gw.yaml` publishes 8448; `mod_megolm` is on either way | off |
 
 - `secrets.env` (0600), made once with the component and STUN secrets. The
   upload store's key is added to it by hand (see "Uploads").
@@ -233,7 +234,7 @@ outside it. The other components still share the one secret on 5347.
 - with `PUBLIC_PUSH=1`, A (and AAAA) and the servers' SRV for `push`;
 - with `MUX=1` (given, or in `compose.env`), the same for `mux`.
 
-Matrix federation needs no record of its own: other homeservers reach the
+Matrix federation (`MATRIX_GW=1`) needs no record of its own: other homeservers reach the
 gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
 open 8448 on the domain delegates with `/.well-known/matrix/server`
 instead, ejabberd/modules/mod_matrix_gw/README.md).
@@ -251,8 +252,8 @@ Published on the host:
 - 5222 and 5223 for clients (STARTTLS and direct TLS);
 - 5269 for other servers;
 - 5443 for the WebSocket and the `.well-known` documents;
-- 8448 for Matrix federation (the Matrix gateway, our fork of
-  `mod_matrix_gw`: ejabberd/modules/mod_matrix_gw/README.md);
+- 8448 for Matrix federation with `MATRIX_GW=1` (the Matrix gateway, our
+  fork of `mod_matrix_gw`: ejabberd/modules/mod_matrix_gw/README.md);
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
 - 7777 tcp for the SOCKS5 bytestreams proxy (file transfers between peers
   that cannot connect to each other); open it in the firewall to wherever
@@ -827,7 +828,7 @@ an older one pushes none of them. Nothing else in ejabberd changes.
 
 Beyond that, Megolm channels (a channel whose room is a Matrix room the gateway hosts,
 open to Matrix users) need the Matrix gateway to take `mux.<domain>` as
-its Matrix user `@mux:<domain>`: the image's `mod_matrix_gw` has
+its Matrix user `@mux:<domain>`: the image's `mod_matrix_gw` (`MATRIX_GW=1`, `ejabberd/matrix-gw.yml`) has
 `service_users: [{host: "mux.@DOMAIN@", user: mux, name: MUX}]`, and a
 server on ProcessOne's package adds the same to its `mod_matrix_gw`
 (ejabberd/modules/mod_matrix_gw/README.md, "Service users and service

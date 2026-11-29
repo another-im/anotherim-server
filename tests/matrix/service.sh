@@ -34,7 +34,7 @@ if want service; then
     mxe() { compose exec -T client python3 /rig/mxe2e.py "$@"; }
     # a small leave timeout for this block, put back at its end
     compose exec -T -u root ejabberd sed -i 's/^    matrix_id_as_jid: false$/&\n    leave_timeout: 5/' \
-        /opt/ejabberd/conf/ejabberd.yml && ctl reload_config >/dev/null
+        /opt/ejabberd/conf/matrix-gw.yml && ctl reload_config >/dev/null
 
     # ---- the room, its two members, events both ways, a session's end
     # (ann online first: a Bind 2 session gets nothing kept offline)
@@ -133,6 +133,6 @@ if want service; then
         has "$tmp/mux1" "type=error error=.*forbidden"
     ctl unregister mux another.test >/dev/null
 
-    compose exec -T -u root ejabberd sed -i '/^    leave_timeout: 5$/d' /opt/ejabberd/conf/ejabberd.yml &&
+    compose exec -T -u root ejabberd sed -i '/^    leave_timeout: 5$/d' /opt/ejabberd/conf/matrix-gw.yml &&
         ctl reload_config >/dev/null
 fi
