@@ -22,7 +22,7 @@
 # into the same file, `broker ...` for the personal-code lookup.
 FROM docker.io/library/debian:trixie-slim AS build
 ARG LIBTACKY_GIT=https://dev.another.im/another-im/libtacky.git
-ARG LIBTACKY_REF=09a7f683f9305d2520b60b74751e64d53468720f
+ARG LIBTACKY_REF=03fe5942ce5c41aeeec134f06e74508faf2c8c1f
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         build-essential pkg-config cmake ninja-build git curl ca-certificates \
