@@ -2411,7 +2411,19 @@ def register(host, port, domain, user, password, token=None):
         if r.get("type") != "result":
             print("register %s: preauth %s" % (user, outcome(r)), flush=True)
             return
-    form = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "r1").find(".//" + q(NS_XDATA, "x"))
+    got = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "r1")
+    form = got.find(".//" + q(NS_XDATA, "x"))
+    if form is None and got.find(".//" + q(NS_REGISTER, "username")) is not None:
+        # the plain form (an invitation's: no proof of work)
+        r = ask(s, "<query xmlns='%s'><username>%s</username><password>%s</password></query>"
+                % (NS_REGISTER, escape(user), escape(password)), "r2", "set")
+        line = outcome(r)
+        if r.get("type") == "error":
+            text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
+            line += " " + (text.text if text is not None else "")
+        print("register %s: %s" % (user, line), flush=True)
+        s.close()
+        return
     fields = []
     for f in form.findall(q(NS_XDATA, "field")):
         var = f.get("var")
@@ -2436,6 +2448,57 @@ def register(host, port, domain, user, password, token=None):
         text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
         line += " " + (text.text if text is not None else "")
     print("register %s: %s" % (user, line), flush=True)
+    s.close()
+
+
+def invitereg(host, port, domain, user, password, token):
+    """An invitation's in-band registration as Conversations 2.21.5 makes it
+    (XmppConnection.register, RegistrationManager): with the stream feature
+    <register xmlns='urn:xmpp:ibr-token:0'/>, the token in a <preauth/> set
+    (item-not-found: an invalid token; another error is ignored), then the
+    register get. Its answer with <username/> and <password/> is a plain
+    registration, set with those two; a data form of FORM_TYPE
+    jabber:iq:register or urn:xmpp:captcha without an `ocr` field is the
+    client's dead end ("Missing OCR form field"). Token "-": none sent."""
+    s = Stream(host, port, domain)
+    features = s.expect("{http://etherx.jabber.org/streams}features")
+    ibr = features.find(q("http://jabber.org/features/iq-register", "register")) is not None
+    ibr_token = features.find(q("urn:xmpp:ibr-token:0", "register")) is not None
+    print("features: register=%s ibr-token=%s" % ("yes" if ibr else "no", "yes" if ibr_token else "no"), flush=True)
+    if token != "-" and ibr_token:
+        r = ask(s, "<preauth xmlns='%s' token=%s/>" % (NS_PARS, quoteattr(token)), "pa", "set", domain)
+        print("preauth: %s" % outcome(r), flush=True)
+        if r.get("type") == "error" and r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}item-not-found") is not None:
+            print("register %s: invalid token" % user, flush=True)
+            s.close()
+            return
+    g = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "g1", "get", domain)
+    query = g.find(q(NS_REGISTER, "query"))
+    if g.get("type") != "result" or query is None:
+        print("form: %s" % outcome(g), flush=True)
+        s.close()
+        return
+    x = query.find(q(NS_XDATA, "x"))
+    if query.find(q(NS_REGISTER, "username")) is not None and query.find(q(NS_REGISTER, "password")) is not None:
+        print("form: plain%s" % (" username=" + query.findtext(q(NS_REGISTER, "username"))
+                                 if query.findtext(q(NS_REGISTER, "username")) else ""), flush=True)
+    elif x is not None:
+        vars_ = [f.get("var") for f in x.findall(q(NS_XDATA, "field")) if f.get("var")]
+        print("form: data form %s%s" % (",".join(vars_), "" if "ocr" in vars_ else " (Missing OCR form field)"),
+              flush=True)
+        s.close()
+        return
+    else:
+        print("form: other", flush=True)
+        s.close()
+        return
+    r = ask(s, "<query xmlns='%s'><username>%s</username><password>%s</password></query>"
+            % (NS_REGISTER, escape(user), escape(password)), "r1", "set", domain)
+    line = outcome(r)
+    if r.get("type") == "error":
+        text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
+        line += " " + (text.text if text is not None else "")
+    print("register %s: %s" % (user, line.rstrip()), flush=True)
     s.close()
 
 
@@ -2631,6 +2694,8 @@ if __name__ == "__main__":
         schedule(args[0], int(args[1]), *args[2:])
     elif cmd == "register" and len(args) in (5, 6):
         register(args[0], int(args[1]), *args[2:])
+    elif cmd == "invitereg" and len(args) == 6:
+        invitereg(args[0], int(args[1]), *args[2:])
     elif cmd == "unregister" and len(args) == 4:
         unregister(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:

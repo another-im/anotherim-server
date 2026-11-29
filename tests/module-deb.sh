@@ -26,7 +26,7 @@
 # its proof of work, without a FAST token) and a SASL2 stream naming no
 # account crashes no hook; ejabberd-patch-captcha-pow diverts the release's
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt,
-# mod_privilege, mod_auth_fast, mod_scram_upgrade, xmpp_stream_in, the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
+# mod_privilege, mod_auth_fast, mod_scram_upgrade, mod_invites_register, xmpp_stream_in, the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
 # mod_muc_admin, mod_muc_log, mod_muc_rtbl) and the header itself, its
 # files (the image's own) survive a reinstall of ejabberd 26.09-1, and
 # ejabberd-mod-apush depends on it; a captcha_pow server with no
@@ -35,7 +35,8 @@
 # lives on (the release's mod_muc_room died there), a user who solved the
 # CAPTCHA rejoins from a new resource unchallenged (captcha_grace_period),
 # an occupant's subscribe is not challenged, mod_muc_admin and mod_mam
-# still read the room; with mod_privilege loaded and no mod_component_iq,
+# still read the room; an invitation (mod_invites) registers in band with
+# no proof of work, as Conversations makes that registration; with mod_privilege loaded and no mod_component_iq,
 # a component's payload-less results crash no hook and its plain iqs are
 # answered (processone/ejabberd#4651); removing the packages brings the
 # release's files back; an upgrade from an older patch package that
@@ -90,15 +91,15 @@ done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
 patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
-patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy"
+patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy mod_invites_register"
 xmpp_ebin=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin
 xmpp_files="xmpp xmpp_config xmpp_sasl_anonymous xmpp_stream_in xmpp_sasl_scram"
-check "the patch package carries the twenty-five beams, the header and the xmpp library's five" \
+check "the patch package carries the twenty-six beams, the header and the xmpp library's five" \
     in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
         [ \"\$c\" = \"\$({ for m in $patch_files $xmpp_files; do echo \$m.beam; done; echo mod_muc_room.hrl; } | sort | tr '\\n' ' ')\" ] \
         && dpkg-deb -c $patch_deb | grep -q ' \\.$xmpp_ebin/xmpp_sasl_anonymous\\.beam\$'"
-check "the release's thirty-one files are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ] \
+check "the release's thirty-two files are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ] \
         && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
         && for m in $xmpp_files; do test -f $xmpp_ebin/\$m.beam.distrib || exit 1; done \
         && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
@@ -404,6 +405,38 @@ check "mod_register_web with captcha_pow alone: the form waits for its proof of 
 check "erin2 exists" ctl check_account erin2 $DOMAIN
 check "a POST without the proof of work registers nobody" \
     eval '[ "$(in_box "curl -sk -o /dev/null -w %{http_code} --resolve $DOMAIN:5443:127.0.0.1 --data username=nopow --data host=$DOMAIN --data password=secret-nopow --data password2=secret-nopow https://$DOMAIN:5443/register/new/")" = 404 ] && ! ctl check_account nopow $DOMAIN >/dev/null 2>&1'
+# Invitations (XEP-0401, XEP-0445) with the same captcha_pow 6 and
+# captcha_protected (ejabberd-invite-preauth-captcha.patch): the release's
+# mod_invites, an invitation made with ejabberdctl generate_invite, and
+# the registration Conversations 2.21.5 makes with it (xmpp-client.py
+# invitereg): the token in a <preauth/>, the register get, which must be
+# the plain <username/> and <password/> (the client gives up on any data
+# form without an ocr field), their set. The token then used is refused;
+# without one the form still asks for the proof of work.
+in_box "sed -i 's/^modules:\$/modules:\n  mod_invites:\n    access_create_account: local/' /opt/ejabberd/conf/ejabberd.yml"
+ctl reload_config >/dev/null
+check "mod_invites is loaded" [ "$(ctl restart_module $DOMAIN mod_invites 2>/dev/null | tr -d '[:space:]')" = 0 ]
+token=$(ctl generate_invite $DOMAIN 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p' | head -1)
+check "ejabberdctl generate_invite makes an invitation" [ -n "$token" ]
+out=$(client invitereg localhost 5223 $DOMAIN ivan secret-ivan-pw "$token" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "the stream offers in-band registration and the invitation's (urn:xmpp:ibr-token:0)" \
+    has "features: register=yes ibr-token=yes"
+check "the token is taken and the register form is the plain one, no proof of work (Conversations)" \
+    has "preauth: result" "form: plain"
+check "the plain set registers ivan" eval 'has "register ivan: result" && ctl check_account ivan $DOMAIN'
+out=$(client invitereg localhost 5223 $DOMAIN ivan2 secret-ivan-pw "$token" 2>&1 || true)
+check "the used token is refused (item-not-found)" has "register ivan2: invalid token"
+out=$(client invitereg localhost 5223 $DOMAIN ivan3 secret-ivan-pw - 2>&1 || true)
+check "without a token the form still asks for the proof of work" \
+    has "form: data form FORM_TYPE,username,password,from,challenge,sid,SHA-256 (Missing OCR form field)"
+token=$(ctl generate_invite_with_username nina $DOMAIN 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p' | head -1)
+out=$(client invitereg localhost 5223 $DOMAIN nina secret-nina-pw "$token" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "an invitation for a name fills it in and registers it" \
+    eval 'has "form: plain username=nina" "register nina: result" && ctl check_account nina $DOMAIN'
+check "no error of the invitations in the log" \
+    in_box "! grep -hE '\\[(error|critical)\\].*(mod_invites|mod_register)' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 in_box "cp /opt/ejabberd/conf/ejabberd.yml /tmp/ejabberd.yml.before-strangers && sed -i 's/^modules:\$/modules:\n  mod_block_strangers:\n    drop: true\n    captcha: true\n    allow_local_users: false\n    access:\n      allow:\n        - user: ann/' /opt/ejabberd/conf/ejabberd.yml"
 ctl reload_config 2>&1 | sed 's/^/      reload: /'
 check "mod_block_strangers is loaded, with its CAPTCHA" [ "$(ctl restart_module $DOMAIN mod_block_strangers 2>/dev/null | tr -d '[:space:]')" = 0 ]
@@ -474,7 +507,7 @@ check "removing the packages brings the release's files back" \
 # An upgrade from a patch package that diverted one more file (a patch
 # dropped from the series since): an older build of this package that also
 # carries mod_ping, then this one over it. The release's mod_ping is back
-# in place and no longer diverted, the thirty-one others still are; removed,
+# in place and no longer diverted, the thirty-two others still are; removed,
 # nothing is left diverted.
 in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp/older/DEBIAN/md5sums
     sha256sum $ebin/mod_ping.beam > /tmp/mod_ping.sha256
@@ -485,15 +518,15 @@ in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp
     dpkg-deb --root-owner-group --build /tmp/older /tmp/older.deb >/dev/null
     dpkg -i /tmp/older.deb >/dev/null"
 check "deb upgrade: an older patch package diverting one more file (mod_ping) installs" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ] \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 33 ] \
         && test -f $ebin/mod_ping.beam.distrib && grep -q older $ebin/mod_ping.beam"
 out=$(in_box "dpkg -i $patch_deb 2>&1" || true)
 check "deb upgrade: this one over it, configured, dpkg --audit clean" \
     in_box "dpkg-query -W -f '\${Status}' ejabberd-patch-captcha-pow | grep -qx 'install ok installed' && [ -z \"\$(dpkg --audit)\" ]"
-check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-one others still are" \
+check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-two others still are" \
     in_box "sha256sum -c /tmp/mod_ping.sha256 >/dev/null && ! test -e $ebin/mod_ping.beam.distrib \
         && ! dpkg-divert --list $ebin/mod_ping.beam | grep -q . \
-        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]"
+        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ]"
 in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
 check "deb upgrade: removed, nothing is left diverted and the release's files are back" \
     in_box "! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q . && sha256sum -c /tmp/mod_ping.sha256 >/dev/null \
@@ -508,7 +541,7 @@ check "deb upgrade: removed, nothing is left diverted and the release's files ar
 # package alone with apt and with dpkg -i (the installed ejabberd-mod-apush
 # stays and is not broken), both with one apt install, and both with two
 # dpkg -i in either order. After each: everything configured, dpkg --audit
-# clean, the release's thirty-one files diverted, the patched mod_privilege and
+# clean, the release's thirty-two files diverted, the patched mod_privilege and
 # header in place.
 if [ -n "${FROM_DEBS:-}" ]; then
     from_patch=$(ls "$FROM_DEBS"/ejabberd-patch-captcha-pow_*.deb); from_apush=$(ls "$FROM_DEBS"/ejabberd-mod-apush_*.deb)
@@ -533,7 +566,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-patch-captcha-pow)\" = '$new_patch_v install ok installed' ]
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-mod-apush)\" = '$1 install ok installed' ]
             [ -z \"\$(dpkg --audit)\" ]
-            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]
+            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ]
             test -f $ebin/mod_privilege.beam.distrib && ! cmp -s $ebin/mod_privilege.beam $ebin/mod_privilege.beam.distrib
             grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
     }
@@ -542,7 +575,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
         rc=0; out=$(in_box "DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; $3" 2>&1) || rc=$?
         [ $rc = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
         check "upgrade: $1" bash -c "[ $rc = 0 ]"
-        check "upgrade: $1: both configured, thirty-one diversions" upgraded "$2"
+        check "upgrade: $1: both configured, thirty-two diversions" upgraded "$2"
         "$ENGINE" rm -f -t 0 "$NAME" >/dev/null
     }
     p=/dist/${new_patch##*/} a=/dist/${new_apush##*/}

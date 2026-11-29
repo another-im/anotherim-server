@@ -1203,7 +1203,8 @@ SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
 grace period, the subscribe, mod_privilege, the resumption wait, SASL
 ANONYMOUS, the anonymous username, SASL2 for anonymous logins, the roster probe,
 XEP-0191's `<blocked/>`, no archive or carbon of a blocked message, SCRAM's
-gs2 `y` over WebSocket; the
+gs2 `y` over WebSocket, the members-only room, the web proof of work, the
+invitation without a CAPTCHA; the
 `xmpp-*.patch` among them to the
 release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
 compiles the files they touch with the
@@ -1419,10 +1420,37 @@ new-account form, solved while the form is filled in and sent once solved,
 and refuses a registration without it (it registered with no CAPTCHA at
 all before). A wrong counter fails the challenge, an expired or used one
 is gone (404). Conversations still cannot register in band on a
-`captcha_pow` server (it needs an `ocr` image field). Tests:
+`captcha_pow` server without an invitation (it needs an `ocr` image
+field; with one, see below). Tests:
 `ejabberd/patches/test/ejabberd_captcha_web_tests.erl` and `make
 test-module-deb` (`xmpp-client.py webroom`, `webregister`, `websub`,
 Chromium in `tests/captcha/`).
+
+An invitation registers with no CAPTCHA (2026-11-30), last in `series`:
+`ejabberd/patches/ejabberd-invite-preauth-captcha.patch` (`mod_register`,
+`mod_invites_register`; upstream branch `fix/invite-preauth-captcha`).
+The release's `mod_invites` (XEP-0401, XEP-0445) let a pre-authenticated
+in-band registration skip only `redirect_url`: with `captcha_protected` the
+register get still handed out the CAPTCHA form and the submit checked it,
+so a client following an invitation link still had to solve the proof of
+work, and Conversations 2.21.5, which takes an invitation
+(`xmpp:<domain>?register;preauth=<token>`: the token in a `<preauth/>`,
+then the register get) but fills only an image CAPTCHA's `ocr` field, gave
+up ("Missing OCR form field"). Once a valid token is on the stream the get
+now answers with the plain `<username/>` and `<password/>` (an invitation
+for a name fills it in), and the submit takes them (or a data form's two)
+with no CAPTCHA while the token still makes an account: it is checked
+again at the submit by the rule of the `<preauth/>`, so a token used
+meanwhile, expired, or whose inviter may no longer invite is refused
+there (`not-allowed`) unless the CAPTCHA is solved. A failed CAPTCHA on
+that path is answered instead of crashing the hook (the release returned
+a bare error iq where `{error, IQ}` was matched). Without a token nothing
+changes. Who makes invitations: an account (the ad-hoc commands
+`urn:xmpp:invite#invite` and `#create-account`, `access_create_account`,
+here `accounts`), an admin with `ejabberdctl generate_invite <domain>`
+(or `generate_invite_with_username`), or the landing page on `/invite`.
+Tests: `ejabberd/patches/test/invite_preauth_captcha_tests.erl` and `make
+test-module-deb` (`xmpp-client.py invitereg`, Conversations' steps).
 
 A members-only room holds no non-member (interop #64, 2026-11-28),
 fifteenth in `series`: `ejabberd/patches/ejabberd-muc-membersonly.patch`
@@ -1613,6 +1641,15 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     asks for the proof of work, registers with the counter and refuses
     none, a wrong one, a replay and a challenge used up by mismatched
     passwords.
+  - `invite_preauth_captcha_tests`, with `captcha_pow`, `mod_register`'s
+    `captcha_protected` and `mod_invites`, the stream the hooks of an
+    unauthenticated iq: without a token the form asks for the proof of
+    work and a plain submit is refused; with a valid one the form is the
+    plain `<username/>` and `<password/>` (an invitation's name filled
+    in) and the plain submit, or a data form's, registers; the used token
+    is then item-not-found; a token used or expired between the
+    `<preauth/>` and the submit is refused there, and a failed CAPTCHA on
+    it answered, not crashed.
   - `mod_guests_tests`: the fence (a guest's message to itself, the domain,
     a room and its occupants passes; to another user, another server, the
     Matrix gateway, a gateway or the directory, a subscription, a push
@@ -1951,7 +1988,13 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   the proof registering nobody; with `mod_block_strangers` (`captcha:
   true`, `allow_local_users: false`) frank's subscription to ann challenged
   with the page and delivered to ann once solved (`xmpp-client.py
-  websub`); then, ejabberd restarted with
+  websub`); with `mod_invites` added, an invitation from `ejabberdctl
+  generate_invite` registering ivan the way Conversations 2.21.5 does
+  (`xmpp-client.py invitereg`: the `urn:xmpp:ibr-token:0` stream feature,
+  the `<preauth/>`, the plain form, its plain submit) at the same
+  difficulty, the used token then refused, the form without a token still
+  the proof of work, and an invitation for a name (`nina`) filled in and
+  registered; then, ejabberd restarted with
   `mod_privilege` and no `mod_component_iq` (as production runs), a
   component's two payload-less results crashing no hook and its plain iqs
   to `conference.<domain>` and the domain answered (`xmpp-client.py
