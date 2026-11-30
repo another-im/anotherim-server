@@ -1,18 +1,19 @@
 # tests/megolm.sh's rig (make test-megolm), over compose.matrix.yaml: MUX
 # beside the server as mux.another.test, in ejabberd's network namespace on
 # its own component listener (make env MUX=1's mux/env: 127.0.0.1:5348 and
-# its own secret), as compose.mux.yaml runs it in a deployment, with the
-# Matrix gateway named (-matrix-gateway): its Megolm channels are Matrix
-# rooms of the gateway (mux-megolm-0). No voice (-voice off), so no box and
-# no published port. Only with COMPOSE_PROFILES naming megolm, which
-# tests/matrix.sh sets when the megolm block runs.
+# its own secret), as compose.mux.yaml runs it in a deployment. Its Megolm
+# channels need no gateway (megolm-0 §5.2: the events at the channel
+# itself), so none is named. No voice server (-voice off: a voice
+# channel's chat needs none), so no box and no published port. Only with
+# COMPOSE_PROFILES naming megolm, which tests/matrix.sh sets when the
+# megolm block runs.
 services:
   mux:
     image: ${MUX_IMAGE:?}
     profiles: [megolm]
     network_mode: service:ejabberd
     depends_on: [ejabberd]
-    command: ["-data", "/var/lib/mux", "-voice", "off", "-matrix-gateway", "matrix.another.test", "-log", "debug"]
+    command: ["-data", "/var/lib/mux", "-voice", "off", "-log", "debug"]
     env_file:
       - ${STATE:?}/mux/env
     volumes:

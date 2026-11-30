@@ -111,21 +111,21 @@ if [ -z "${MATRIX_ONLY:-}" ] || [[ " $MATRIX_ONLY " == *" device "* ]]; then
 fi
 # the Megolm channels' block (tests/matrix/megolm-channels.sh, make
 # test-megolm) runs only when named: MUX beside the server
-# (compose.megolm.yaml), the device's and Element's containers too
+# (compose.megolm.yaml), the device's container too
 MEGOLM=0
 if [[ " ${MATRIX_ONLY:-} " == *" megolm "* ]]; then
     MEGOLM=1
-    MUX_IMAGE=${MUX_IMAGE:-localhost/mux:mg-mx}
+    MUX_IMAGE=${MUX_IMAGE:-localhost/mux:megolm-0}
     export MUX_IMAGE
     COMPOSE_FILE=$COMPOSE_FILE:$here/compose.megolm.yaml
+    export COMPOSE_PROFILES=device,megolm
 fi
 # the Element block (tests/matrix/element.sh) runs only when named, with
 # the device's container beside Element's
 ELEMENT_IMAGE=${ELEMENT_IMAGE:-localhost/anotherim-matrix-rig-element:1}
 export ELEMENT_IMAGE ELEMENT_SHOTS=${ELEMENT_SHOTS:-$state/element-shots}
-if [[ " ${MATRIX_ONLY:-} " == *" element "* ]] || [ "$MEGOLM" = 1 ]; then
+if [[ " ${MATRIX_ONLY:-} " == *" element "* ]]; then
     export COMPOSE_PROFILES=device,element
-    [ "$MEGOLM" = 1 ] && COMPOSE_PROFILES=$COMPOSE_PROFILES,megolm
     mkdir -p "$ELEMENT_SHOTS"
     "$ENGINE" image exists "$ELEMENT_IMAGE" 2>/dev/null ||
         "$ENGINE" build -q -t "$ELEMENT_IMAGE" -f "$here/matrix/element.Dockerfile" "$here/matrix" >/dev/null
@@ -211,7 +211,6 @@ cat "$ca/another.crt" "$ca/another.key" "$ca/ca.crt" > "$state/certs/server.pem"
 chmod 0644 "$state/certs/server.pem"
 cp "$here/matrix/homeserver.yaml" "$here/matrix/fed.py" "$ca/"
 [ "$RTC" = 1 ] && . "$here/matrix/rtc-setup.sh"
-[ "$MEGOLM" = 1 ] && . "$here/matrix/megolm-setup.sh"
 
 "$ENGINE" image exists "$CLIENT_IMAGE" 2>/dev/null ||
     "$ENGINE" build -q -t "$CLIENT_IMAGE" -f "$here/matrix/client.Dockerfile" "$here/matrix" >/dev/null

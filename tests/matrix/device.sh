@@ -2,8 +2,10 @@
 # scenarios.sh, calls.sh and media.sh (their functions and variables: check,
 # has, run, bg, re, want, compose, ctl, GW, tmp). dora's REAL device -- the
 # libtacky backend of TACKY_SRC (tests/matrix/device.tcl in the `device`
-# container) -- signs in to another.test and speaks urn:tacky:matrix-e2e:0
-# with the gateway fork; on the Matrix side matrix-nio with its end-to-end
+# container) -- signs in to another.test and speaks
+# https://ns.another.im/megolm/0 (libtacky docs/protocol/megolm-0.md): its
+# keys in its account's PEP, read by the gateway fork, which translates and
+# holds no device state; on the Matrix side matrix-nio with its end-to-end
 # encryption (tests/matrix/mxdev.py) is nina (two, then three devices),
 # otto and paul on synapse.test. The scenarios are matrix-e2ee-design.md
 # §7.3's (1-10), the rig brief's 12-14 (files, a call, a room), 16 (a room
@@ -60,12 +62,16 @@ if want device; then
     run reg2 mxd otto sleep:0
     run reg3 mxd paul sleep:0
 
-    # ---- 1. dora's device registers; Synapse sees its keys
+    # ---- 1. dora's device publishes its keys; Synapse sees them through the
+    # gateway (megolm/0 §2 and §10: the item at the account's node, read by
+    # the gateway for /keys/query; the device id §1.2's, sixteen base32
+    # characters computed from the resource and the Ed25519 key)
     run d1 dev dora1 up:90 keys
-    dev1=$(val "$tmp/d1" 's/^up device=\([A-Z]*\) .*/\1/p')
+    dev1=$(val "$tmp/d1" 's/^up device=\([A-Z2-7]*\) .*/\1/p')
     ck 1 "dora's libtacky device finds the gateway by itself (gateway/matrix in disco)" has "$tmp/d1" '^up .* gateway=auto'
-    ck 1 "it registers its Matrix device with the gateway (<device/>, ten letters)" test -n "$dev1"
-    ck 1 "it makes the account's cross-signing keys and is signed by them (<signing-keys/>)" has "$tmp/d1" '^up .* xsigned=1'
+    ck 1 "it publishes its Matrix device in its PEP (megolm/0 §1.2's id, sixteen base32 characters)" \
+        sh -c "[ \$(printf %s '$dev1' | wc -c) = 16 ]"
+    ck 1 "it makes the account's cross-signing keys and is signed by them (the node's cross-signing item)" has "$tmp/d1" '^up .* xsigned=1'
     run k1 mxd nina "keys:$ANNM"
     ck 1 "Synapse's /keys/query (nio) shows dora's device, self-signed" hasid "$tmp/k1" '^device ' "$dev1 selfsigned=1"
     ck 1 "and cross-signed under her self-signing key" hasid "$tmp/k1" '^device ' "$dev1 selfsigned=1 xsigned=1"
@@ -102,7 +108,7 @@ if want device; then
     # ---- 3. dora's second device, linked from the first
     run l3 dev dora1 link:dora2
     run d3 dev dora2 up:120 keys
-    dev2=$(val "$tmp/d3" 's/^up device=\([A-Z]*\) .*/\1/p')
+    dev2=$(val "$tmp/d3" 's/^up device=\([A-Z2-7]*\) .*/\1/p')
     ck 3 "dora's second device signs in from the first's device link (XEP-0484 token, OMEMO link)" has "$tmp/l3" '^link '
     ck 3 "it registers a Matrix device of its own" sh -c "[ -n '$dev2' ] && [ '$dev2' != '$dev1' ]"
     run d3x dev dora2 xsigned:90
@@ -159,7 +165,7 @@ if want device; then
     # ---- 6. nina adds a device: dora's devices are told and share with it
     run n6 mxd nina@2 sleep:0
     run d6 dev dora1 sleep:8 "devices:$NINAM"
-    ck 6 "nina's new device reaches dora's device (<devices-changed/> from m.device_list_update)" \
+    ck 6 "nina's new device reaches dora's device (m.device_list_update as the gateway's PEP notification)" \
         sh -c "[ \$(grep -c '^device $NINAM ' '$tmp/d6') -ge 2 ]"
     run d6b dev dora1 "send:$NINA:for-ninas-new-device"
     run n6b mxd nina@2 "expect:${nina_dm:-dm}:body=for-ninas-new-device .*enc=megolm:90"
@@ -369,10 +375,12 @@ if want device; then
     if upto 17; then
     # ---- 17. a device made while no room was shared (the LAN sandbox's
     # mx2): Synapse sends m.device_list_update only to the servers already
-    # sharing a room with the user, so the gateway's copy of quin's keys,
-    # taken before any room was shared, misses the device he signs in
-    # with after; once he shares a room with dora the copy is stale and her
-    # device told, and the room key reaches that new device too
+    # sharing a room with the user, so quin's keys as the gateway serves
+    # them (megolm/0 §10: the pubsub items at quin%synapse.test@GW, a key
+    # query of synapse.test within its budget), read before any room was
+    # shared, miss the device he signs in with after; once he shares a room
+    # with dora they are asked again and her device told, and the room key
+    # reaches that new device too
     QUINM=@quin:synapse.test
     xk17() { compose exec -T client python3 /rig/xmppkeys.py dora@another.test secret-dora/k17 "$@" 2>&1; }
     run q17 mxd quin sleep:0
@@ -381,16 +389,16 @@ if want device; then
     run x17b xk17 "query:$QUINM"
     quin2=$(compose exec -T client python3 -c 'import json; print(json.load(open("/tmp/mxdev-quin-2/session.json"))["device"])' 2>/dev/null)
     ck 17 "the gateway took quin's keys while no room was shared with him (one device)" \
-        has "$tmp/x17" "^user $QUINM .*fresh=1 devices=[A-Z]+\$"
+        has "$tmp/x17" "^user $QUINM devices=[A-Z]+\$"
     ck 17 "his second device, made after, is not in the copy the gateway serves within the hour" \
-        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1' '$tmp/x17b' && ! grep -q '$quin2' '$tmp/x17b'"
+        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM devices=' '$tmp/x17b' && ! grep -q '$quin2' '$tmp/x17b'"
     run q17c mxd quin room:dcroom "invite:dcroom:$ANNM"
     room17=$(val "$tmp/q17c" 's/^room //p')
     run d17 dev dora1 invites:90 encrypted:room:60 roominfo:room "state:room"
     ck 17 "dora's device joins quin's encrypted room" and '^invited ' '^state encrypted=1 ' "$tmp/d17"
     run x17c xk17 "query:$QUINM"
     ck 17 "the room shared, the gateway asks synapse.test again: both his devices" \
-        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM .*fresh=1 .*$quin2' '$tmp/x17c'"
+        sh -c "[ -n '$quin2' ] && grep -q '^user $QUINM devices=.*$quin2' '$tmp/x17c'"
     run d17b dev dora1 "send:room:hello-quin-both"
     run q17d mxd quin@2 "expect:${room17:-dcroom}:body=hello-quin-both .*enc=megolm:90"
     run q17e mxd quin "expect:dcroom:body=hello-quin-both .*enc=megolm:90"

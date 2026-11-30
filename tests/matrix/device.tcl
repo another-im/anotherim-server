@@ -24,8 +24,9 @@
 # newest of the chat), `seen` (the last expect's) or `sent` (the last send's).
 #
 #   up[:SECONDS]          start (or find) the daemon, signed in and caught
-#                         up; then wait until the Matrix device is registered
-#                         with the gateway: prints `up device=ID mxid=MXID
+#                         up; then wait until the Matrix device has its
+#                         megolm/0 id and keys (published in the account's
+#                         PEP, which the gateway reads): prints `up device=ID mxid=MXID
 #                         xsigned=0|1 gateway=auto|asked|none`
 #   down                  sign out politely (the stream closed, the OMEMO
 #                         device kept) and stop the daemon
@@ -83,28 +84,30 @@
 #   sleep:SECONDS
 #
 # The Megolm channels' steps (tests/megolm.sh; MUX rooms of the rig's mux
-# component, a channel's Matrix room M at the gateway, mux-megolm-0): MROOM
-# is a MUX room's bare JID or `mux` (the last one made or joined); a
-# channel's chat is then `room` (M?join, the Matrix room's chat):
+# component, channels in Megolm mode: libtacky's docs/protocol/megolm-0.md
+# §5.2, mux-0 §6.2, events as groupchat stanzas at the channel itself):
+# MROOM is a MUX room's bare JID or `mux` (the last one made or joined); a
+# channel's chat is then `room` (C?join, the channel's own chat):
 #   muxcreate:SERVICE:NAME   a MUX room: `muxroom ROOM`
 #   muxinvite[:MROOM]     an invite token: `muxinvite token=T`
 #   muxjoin:MROOM[:TOKEN] join the room (a member's native join; with an
 #                         invite's token, or none for the room's owner): `muxjoined ROOM`
 #   muxleave[:MROOM]      leave it: `muxleft ROOM`
-#   megchan:SLUG          a Megolm channel (create_channel -requires
-#                         https://ns.another.im/mux-megolm/0) in the last MUX
-#                         room, then as megwait
-#   megwait:SLUG:SECONDS[:MROOM]  wait until the room (MROOM, else the last) lists the channel SLUG as a
-#                         Megolm channel with its Matrix room and this device
-#                         has joined that room: `channel JID megolm=1
-#                         mjid=M mroom=ID malias=ALIAS` and `megjoined M`
-#                         (`timeout ...` with what it saw); `room` is then M
-#   channels[:MROOM]      `channel JID kind=K megolm=0|1 mls=0|1 mjid=M requires=R,..` each
-#   meginvite:MXID | megremove:MXID[:REASON]   the channel's Matrix guests
-#                         (the last megchan/megwait channel): `meginvite ok`,
-#                         or `meginvite error CODE`
-#   megmembers            `megmember MXID membership=M local=0|1` each
-#   caps                  `caps megolm=0|1` (our caps' mux-megolm feature)
+#   megchan:SLUG[:KIND]   a Megolm channel (create_channel -requires
+#                         https://ns.another.im/megolm/0, KIND text, the
+#                         default, or voice: a voice channel's chat, mux-voice-0
+#                         §12) in the last MUX room, then as megwait
+#   megwait:SLUG:SECONDS[:MROOM]  wait until the room (MROOM, else the last) lists
+#                         the channel SLUG as requiring megolm/0 and this
+#                         device has joined its chat (a bookmark with
+#                         autojoin, as the app keeps one): `channel JID
+#                         kind=K megolm=1 requires=R,..` and `megjoined C`
+#                         (`timeout ...` with what it saw); `room` is then C
+#   channels[:MROOM]      `channel JID kind=K megolm=0|1 requires=R,..` each
+#   outsessions:CHAT      `outsession SESSION_ID` per Megolm event this
+#                         device wrote to CHAT, oldest first (its stream's
+#                         console)
+#   caps                  `caps megolm=0|1` (our caps name megolm/0)
 #
 # The MatrixRTC block's steps (tests/matrix/rtc.sh; the device-media and
 # device-nortc containers run this script with DEVICE_MEDIA=webrtc: the
@@ -259,9 +262,9 @@ proc mxidSplit {text} {
     list [join [lrange $p 0 1] :] {*}[lrange $p 2 end]
 }
 
-# The Megolm channels' namespace (mux-megolm-0) and the steps' state: the
-# last MUX room, the last Megolm channel.
-set ::NS_MM https://ns.another.im/mux-megolm/0
+# megolm/0's namespace and the steps' state: the last MUX room, the last
+# Megolm channel.
+set ::NS_MG https://ns.another.im/megolm/0
 set ::MuxRoom ""
 set ::Chan ""
 # A request method's answer: `tacky MODULE METHOD ARGS -command -onerror`,
@@ -281,14 +284,14 @@ proc call {secs args} {
 }
 set ::CallN 0
 proc muxRoomOf {ref} { expr {$ref eq "" || $ref eq "mux" ? $::MuxRoom : $ref} }
+proc isMegolm {c} { expr {$::NS_MG in [dict getdef $c requires {}]} }
 proc chanLine {c} {
-    format "channel %s kind=%s megolm=%s mls=%s mjid=%s mroom=%s malias=%s requires=%s" [dict get $c jid] \
-        [dict getdef $c kind ""] [expr {[dict getdef $c megolm 0] ? 1 : 0}] [expr {[dict getdef $c mls 0] ? 1 : 0}] \
-        [dict getdef $c matrix_jid ""] [dict getdef $c matrix_room ""] [dict getdef $c matrix_alias ""] \
-        [join [dict getdef $c requires {}] ,]
+    format "channel %s kind=%s megolm=%s requires=%s" [dict get $c jid] \
+        [dict getdef $c kind ""] [isMegolm $c] [join [dict getdef $c requires {}] ,]
 }
-# Wait until the last MUX room lists SLUG as a Megolm channel with its
-# Matrix room, and this device is in that room.
+# Wait until the last MUX room lists SLUG as a channel requiring megolm/0,
+# and this device has joined its chat (a bookmark with autojoin, as the
+# app keeps one; a MUC join of its own after 20 s).
 proc megWait {slug secs} {
     set deadline [expr {[clock milliseconds] + int($secs * 1000)}]
     set seen {}
@@ -296,11 +299,18 @@ proc megWait {slug secs} {
         if {![catch {call 30 mux channels -acc $::Acc -room $::MuxRoom} chs]} {
             set seen $chs
             foreach c $chs {
-                if {![string match "$slug@*" [dict get $c jid]] && ![string match "*.$slug@*" [dict get $c jid]]} continue
-                set m [dict getdef $c matrix_jid ""]
-                if {![dict getdef $c megolm 0] || $m eq ""} continue
+                set m [dict get $c jid]
+                if {![string match "$slug@*" $m] && ![string match "*.$slug@*" $m]} continue
+                if {![isMegolm $c]} continue
+                if {![info exists ::Marked($m)]} {
+                    catch {tacky bookmarks item -acc $::Acc -jid $m -autojoin 1}
+                    set ::Marked($m) [clock milliseconds]
+                } elseif {[clock milliseconds] - $::Marked($m) > 20000 && ![info exists ::Asked($m)]} {
+                    set ::Asked($m) 1
+                    catch {tacky muc join -acc $::Acc -jid $m -nick $::Profile}
+                }
                 if {[catch {tacky muc is_joined -acc $::Acc -jid $m} j] || $j ne "1"} continue
-                set ::Chan [dict get $c jid]
+                set ::Chan $m
                 set ::Room $m?join
                 out [chanLine $c]
                 out "megjoined $m"
@@ -516,7 +526,7 @@ proc start {} {
     tacky account enable -acc $Acc
 }
 
-# up[:SECONDS]: connected, then the Matrix device registered.
+# up[:SECONDS]: connected, then the Matrix device's keys there (megolm/0 §2).
 proc stepUp {seconds} {
     if {$seconds eq ""} { set seconds 60 }
     if {![until 60 {$::Connected}]} {
@@ -524,6 +534,8 @@ proc stepUp {seconds} {
         return 0
     }
     set c [C]
+    # the stream's console kept (outsessions reads the events it wrote)
+    catch {$c conn console_backlog 2000}
     set how auto
     # The device finds the gateway itself (the server's disco#items, the
     # roster's transports); asked by hand after 15 s, and said so.
@@ -828,10 +840,23 @@ proc runStep {step} {
             return 1
         }
         megchan {
-            if {[catch {call 90 mux create_channel -acc $::Acc -room $::MuxRoom -slug $rest -name $rest \
-                    -requires [list $::NS_MM]} r]} { out "megchan error $r"; return 0 }
-            out "megchan asked $rest"
-            return [megWait $rest 90]
+            lassign [split $rest :] slug kind
+            if {$kind eq ""} { set kind text }
+            if {[catch {call 90 mux create_channel -acc $::Acc -room $::MuxRoom -slug $slug -name $slug \
+                    -kind $kind -requires [list $::NS_MG]} r]} { out "megchan error $r"; return 0 }
+            out "megchan asked $slug kind=$kind"
+            return [megWait $slug 90]
+        }
+        outsessions {
+            set to [regsub {\?join$} [chatOf $rest] {}]
+            set n 0
+            foreach f [[C] conn console 1] {
+                if {![string match out* [dict get $f dir]]} continue
+                set x [dict get $f xml]
+                if {![string match "*<event*$::NS_MG*" $x] || ![string match "*to='$to*" $x] && ![string match "*to=\"$to*" $x]} continue
+                if {[regexp {session_id(?:"|&quot;):(?:"|&quot;)([^"&]+)} $x -> sid]} { out "outsession $sid"; incr n }
+            }
+            return [expr {$n > 0}]
         }
         megwait {
             lassign [split $rest :] slug secs room
@@ -843,24 +868,9 @@ proc runStep {step} {
             foreach c $chs { out [chanLine $c] }
             return 1
         }
-        meginvite - megremove {
-            set mx [mxidSplit $rest]
-            set args [list -acc $::Acc -channel $::Chan -user [lindex $mx 0]]
-            if {$cmd eq "megremove" && [llength $mx] > 1} { lappend args -reason [join [lrange $mx 1 end] :] }
-            if {[catch {call 60 mux megolm_[string range $cmd 3 end] {*}$args} r]} { out "$cmd error $r"; return 0 }
-            out "$cmd ok"
-            return 1
-        }
-        megmembers {
-            if {[catch {call 60 mux megolm_members -acc $::Acc -channel $::Chan} ms]} { out "megmembers error $ms"; return 0 }
-            foreach m $ms {
-                out "megmember [dict get $m user] membership=[dict getdef $m membership {}] local=[expr {[dict getdef $m local 0] ? 1 : 0}]"
-            }
-            return 1
-        }
         caps {
             set own 0
-            if {![catch {[C] caps own} o] && [string first $::NS_MM $o] >= 0} { set own 1 }
+            if {![catch {[C] caps own} o] && [string first $::NS_MG $o] >= 0} { set own 1 }
             out "caps megolm=$own"
             return 1
         }

@@ -243,9 +243,10 @@ test-matrix: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-rig) tests/matrix.sh
 
 # Megolm channels with real clients (tests/megolm.sh): the Matrix rig with
-# MUX beside the server, libtacky's device, matrix-nio and Element Web in a
-# MUX channel whose traffic is Megolm in a Matrix room the gateway hosts.
-# IMAGE (the server's, default localhost/anotherim-server:mg-sv), MUX_IMAGE,
+# MUX beside the server and libtacky's device in MUX channels in Megolm mode
+# (a text channel, a voice channel's chat), the one-time keys claimed
+# through mod_megolm. IMAGE (the server's, default
+# localhost/anotherim-server:latest), MUX_IMAGE (default localhost/mux:megolm-0),
 # TACKY_SRC/TACKY_EXT (a built libtacky, by default ../libtacky and its
 # _build/ext, checked by tests/matrix.sh); nothing is built here.
 test-megolm:

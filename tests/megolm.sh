@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
 # Megolm channels with real clients (make test-megolm): tests/matrix.sh's
-# federation rig with MUX beside the server (compose.megolm.yaml) and its
-# Megolm channels' block alone (tests/matrix/megolm-channels.sh): libtacky's
-# real device (dora, erin, frank), matrix-nio with E2EE (nina, otto, paul)
-# and Element Web in headless Chromium (elle) in a MUX channel whose traffic
-# is Megolm in a Matrix room the gateway hosts (mux-megolm-0).
+# rig with MUX beside the server (compose.megolm.yaml) and its Megolm
+# channels' block alone (tests/matrix/megolm-channels.sh): libtacky's real
+# device (dora, erin, frank) in MUX channels in Megolm mode (libtacky's
+# megolm-0 §5.2: a text channel and a voice channel's chat), the one-time
+# keys claimed through the server (mod_megolm); the gateway on as
+# MATRIX_GW=1 turns it on, and no part of a channel.
 #
 #   tests/megolm.sh     `make test-megolm`
 #
 # Knobs (environment, make passes them through; tests/matrix.sh's too):
-#   IMAGE                 the server image, with the gateway's service users
-#                         (default localhost/anotherim-server:mg-sv)
-#   MUX_IMAGE             mux's image, with -matrix-gateway (default localhost/mux:mg-mx)
+#   IMAGE                 the server image (default localhost/anotherim-server:latest)
+#   MUX_IMAGE             mux's image with the channel mode (feat/megolm-0-rc9 e935abf
+#                         or later; default localhost/mux:megolm-0)
 #   TACKY_SRC, TACKY_EXT  the libtacky checkout, built, whose device runs, and
 #                         its native extensions (tests/matrix.sh's defaults and check)
 #   COMPOSE_PROJECT_NAME  the compose project (default anotherim-megolm-rig)
 #   MEGOLM_ONLY="1 2"     only these scenarios' checks
-#   KEEP=1, VERBOSE=1, ELEMENT_SHOTS   as tests/matrix.sh has them
+#   KEEP=1, VERBOSE=1     as tests/matrix.sh has them
 # Exit status 0 when every check holds; the rig is taken down (its own
 # project only) unless KEEP=1.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-export IMAGE=${IMAGE:-localhost/anotherim-server:mg-sv}
-export MUX_IMAGE=${MUX_IMAGE:-localhost/mux:mg-mx}
+export IMAGE=${IMAGE:-localhost/anotherim-server:latest}
+export MUX_IMAGE=${MUX_IMAGE:-localhost/mux:megolm-0}
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-megolm-rig}
 export MATRIX_ONLY=megolm
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}

@@ -48,7 +48,7 @@ if [[ " ${MATRIX_ONLY:-} " == *" element "* ]]; then
     run e1 el elle up
     run e1b el elle up
     elle1=$(val "$tmp/e1" 's/^up user=[^ ]* device=\([^ ]*\) .*/\1/p')
-    eck 1 "dora's device is up on another.test" has "$tmp/e0" '^up device=[A-Z]+ '
+    eck 1 "dora's device is up on another.test" has "$tmp/e0" '^up device=[A-Z2-7]+ '
     eck 1 "Element Web signs elle in on synapse.test through its login form" has "$tmp/e1" "^up user=$ELLEM device=[A-Za-z0-9]+ .*login=form"
     eck 1 "the browser profile keeps the session: the next run is the same device" \
         sh -c "[ -n '$elle1' ] && grep -q '^up user=$ELLEM device=$elle1 .*login=kept' '$tmp/e1b'"
