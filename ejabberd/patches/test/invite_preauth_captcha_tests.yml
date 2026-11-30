@@ -1,0 +1,26 @@
+# The ejabberd invite_preauth_captcha_tests starts: production's shape for
+# registration -- captcha_pow alone (a small difficulty, no captcha_cmd),
+# mod_register with captcha_protected -- and mod_invites, whose tokens an
+# account may make (but outsider); registrations one after the other.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+captcha_pow: 4
+registration_timeout: infinity
+acl:
+  local:
+    user_regexp: ""
+  outsider:
+    user: "outsider@example.com"
+access_rules:
+  invite:
+    - deny: outsider
+    - allow: local
+modules:
+  mod_adhoc: {}
+  mod_register:
+    captcha_protected: true
+  mod_invites:
+    access_create_account: invite

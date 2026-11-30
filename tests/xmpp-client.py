@@ -75,6 +75,33 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       the stream. Prints `occupant id: ID`, the XEP-0421 id the room's
       self-presence carries, then `subscribed`.
 
+  xmpp-client.py webroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [paste]
+      OWNER makes ROOM (instant) captcha_protected; JOINER joins and is
+      challenged, and solves nothing itself: the challenge is solved on its
+      web page (a browser, tests/captcha/solve.mjs), which answers it, or,
+      with `paste`, shows the answer, which JOINER reads from its stdin as a
+      user would paste it into the form's field and answers in band.
+      Prints `body url: URL` (the URL in the message's body, or `none`),
+      `oob: URL` (its jabber:x:oob URL, or `none`), `fields: FIELD,...`
+      and `instructions: TEXT` (the form's), with `paste` `answer: result`
+      (or the error), then within 100 seconds `joined: yes` or `join
+      error: CONDITION`.
+
+  xmpp-client.py webregister HOST PORT DOMAIN USER PASSWORD
+      in-band registration (XEP-0077) of a client that cannot solve the
+      proof of work: prints the form's `fields: FIELD,...` and `form
+      instructions: TEXT` (each), reads the answer from its stdin (as a
+      user pastes what the page those instructions name shows) and submits
+      it: `register USER: result` or the error.
+
+  xmpp-client.py websub HOST PORT USER USERPASSWORD STRANGER STRANGERPASSWORD
+      USER is online; STRANGER, not in USER's roster, asks for USER's
+      presence; with mod_block_strangers' captcha the request is held and
+      STRANGER challenged, solved on the web page as for webroom. Prints the
+      challenge's `from: JID`, `body url:`, `oob:` and `fields:` lines, then
+      within 100 seconds `subscribe delivered: yes` (USER got the request)
+      or `subscribe delivered: no`.
+
   xmpp-client.py powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [SUBSCRIBER SUBSCRIBERPASSWORD]
       OWNER makes ROOM (instant) and turns its captcha_protected option on;
       JOINER joins and is challenged (XEP-0158): the challenge's fields,
@@ -700,6 +727,131 @@ def pow_answer(s, form, room_jid, prefix_line):
     r = ask(s, "<captcha xmlns='urn:xmpp:captcha'><x xmlns='jabber:x:data' type='submit'>%s</x></captcha>" % answer,
             "pow", "set", room_jid)
     print("%sanswer: %s" % (prefix_line, outcome(r)), flush=True)
+
+
+URL_RE = re.compile(r"https?://\S+")
+
+
+def web_challenge(el, prefix=""):
+    """Prints what a challenge message carries for a client without the proof
+    of work: the URL its body names, its OOB URL, its form's fields."""
+    xd = "{jabber:x:data}"
+    body = el.findtext(q(NS_CLIENT, "body")) or ""
+    m = URL_RE.search(body)
+    oob = el.findtext("{jabber:x:oob}x/{jabber:x:oob}url")
+    form = next(el.iter(xd + "x"), None)
+    fields = [f.get("var") for f in form.iter(xd + "field")] if form is not None else []
+    print("%sbody url: %s" % (prefix, m.group(0) if m else "none"), flush=True)
+    print("%soob: %s" % (prefix, oob or "none"), flush=True)
+    print("%sfields: %s" % (prefix, ",".join(v for v in fields if v)), flush=True)
+    for i in (form.findall(xd + "instructions") if form is not None else []):
+        print("%sinstructions: %s" % (prefix, i.text or ""), flush=True)
+    return form
+
+
+def webroom(host, port, owner, owner_password, joiner, joiner_password, room_jid, mode=""):
+    o, _ = sasl2_password(host, port, owner, owner_password, str(uuid.uuid4()))
+    join(o, room_jid, "owner")
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
+        "instant", "set", room_jid)
+    got = ask(o, "<query xmlns='%s#owner'/>" % NS_MUC, "cfg", "get", room_jid)
+    names = [f.get("var") for f in got.iter("{jabber:x:data}field")]
+    var = next((v for v in names if v and v.endswith("captcha_protected")), None)
+    if not var:
+        raise RuntimeError("no captcha_protected option")
+    fs = "<field var='FORM_TYPE'><value>%s#roomconfig</value></field>" % NS_MUC
+    fs += "<field var=%s><value>1</value></field>" % quoteattr(var)
+    ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % (NS_MUC, fs),
+        "set", "set", room_jid)
+    s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
+    s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
+    deadline = time.time() + 100
+    result = "join error: none within 100 s"
+    while time.time() < deadline:
+        el = s.read(max(1, deadline - time.time()))
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "message") and next(el.iter("{jabber:x:data}x"), None) is not None:
+            form = web_challenge(el)
+            if mode == "paste":
+                xd = "{jabber:x:data}"
+                fields = {f.get("var"): f for f in form.iter(xd + "field")}
+                value = lambda v: fields[v].findtext(xd + "value") or ""
+                pasted = sys.stdin.readline().strip()
+                answer = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(v), escape(x))
+                                 for v, x in [("FORM_TYPE", "urn:xmpp:captcha"), ("from", value("from")),
+                                              ("challenge", value("challenge")), ("sid", value("sid")),
+                                              ("SHA-256", pasted)])
+                r = ask(s, "<captcha xmlns='urn:xmpp:captcha'><x xmlns='jabber:x:data' type='submit'>%s</x>"
+                        "</captcha>" % answer, "pow", "set", room_jid)
+                print("answer: %s" % outcome(r), flush=True)
+        elif el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            if el.get("type") == "error":
+                err = el.find(q(NS_CLIENT, "error"))
+                cond = next((c.tag.split("}")[1] for c in err if c.tag.startswith("{urn:ietf:params:xml:ns:xmpp-stanzas}") and not c.tag.endswith("}text")), "?") \
+                    if err is not None else "?"
+                result = "join error: %s" % cond
+                break
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                result = "joined: yes"
+                break
+    print(result, flush=True)
+    s.close()
+    o.close()
+
+
+def webregister(host, port, domain, user, password):
+    s = Stream(host, port, domain)
+    s.expect("{http://etherx.jabber.org/streams}features")
+    form = ask(s, "<query xmlns='jabber:iq:register'/>", "g1")
+    xd = "{jabber:x:data}"
+    x = form.find("{jabber:iq:register}query/" + xd + "x")
+    if form.get("type") != "result" or x is None:
+        print("register %s: no form (%s)" % (user, outcome(form)), flush=True)
+        return
+    fields = {f.get("var"): f for f in x.iter(xd + "field") if f.get("var")}
+    print("fields: %s" % ",".join(fields), flush=True)
+    for i in x.findall(xd + "instructions"):
+        print("form instructions: %s" % (i.text or ""), flush=True)
+    answer = {v: fields[v].findtext(xd + "value") or "" for v in fields}
+    answer.update(username=user, password=password)
+    answer["SHA-256"] = sys.stdin.readline().strip()
+    sub = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in answer.items())
+    r = ask(s, "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % sub,
+            "r1", "set")
+    print("register %s: %s" % (user, outcome(r)), flush=True)
+    s.close()
+
+
+def websub(host, port, user, user_password, stranger, stranger_password):
+    u, _ = sasl2_password(host, port, user, user_password, str(uuid.uuid4()))
+    u.write("<presence/>")
+    st, _ = sasl2_password(host, port, stranger, stranger_password, str(uuid.uuid4()))
+    # available: the challenge goes to the stranger's bare JID (a
+    # subscription request carries it), offline storage otherwise
+    st.write("<presence/>")
+    st.write("<presence to=%s type='subscribe'/>" % quoteattr(user))
+    while True:
+        el = st.read(20)
+        if el is None:
+            raise RuntimeError("no challenge")
+        if el.tag == q(NS_CLIENT, "message") and next(el.iter("{jabber:x:data}x"), None) is not None:
+            print("from: %s" % el.get("from"), flush=True)
+            web_challenge(el)
+            break
+    deadline = time.time() + 100
+    delivered = "no"
+    while time.time() < deadline:
+        el = u.read(max(1, deadline - time.time()))
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "presence") and el.get("type") == "subscribe" \
+                and el.get("from", "").split("/")[0] == stranger:
+            delivered = "yes"
+            break
+    print("subscribe delivered: %s" % delivered, flush=True)
+    st.close()
+    u.close()
 
 
 def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid,
@@ -2259,7 +2411,19 @@ def register(host, port, domain, user, password, token=None):
         if r.get("type") != "result":
             print("register %s: preauth %s" % (user, outcome(r)), flush=True)
             return
-    form = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "r1").find(".//" + q(NS_XDATA, "x"))
+    got = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "r1")
+    form = got.find(".//" + q(NS_XDATA, "x"))
+    if form is None and got.find(".//" + q(NS_REGISTER, "username")) is not None:
+        # the plain form (an invitation's: no proof of work)
+        r = ask(s, "<query xmlns='%s'><username>%s</username><password>%s</password></query>"
+                % (NS_REGISTER, escape(user), escape(password)), "r2", "set")
+        line = outcome(r)
+        if r.get("type") == "error":
+            text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
+            line += " " + (text.text if text is not None else "")
+        print("register %s: %s" % (user, line), flush=True)
+        s.close()
+        return
     fields = []
     for f in form.findall(q(NS_XDATA, "field")):
         var = f.get("var")
@@ -2284,6 +2448,57 @@ def register(host, port, domain, user, password, token=None):
         text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
         line += " " + (text.text if text is not None else "")
     print("register %s: %s" % (user, line), flush=True)
+    s.close()
+
+
+def invitereg(host, port, domain, user, password, token):
+    """An invitation's in-band registration as Conversations 2.21.5 makes it
+    (XmppConnection.register, RegistrationManager): with the stream feature
+    <register xmlns='urn:xmpp:ibr-token:0'/>, the token in a <preauth/> set
+    (item-not-found: an invalid token; another error is ignored), then the
+    register get. Its answer with <username/> and <password/> is a plain
+    registration, set with those two; a data form of FORM_TYPE
+    jabber:iq:register or urn:xmpp:captcha without an `ocr` field is the
+    client's dead end ("Missing OCR form field"). Token "-": none sent."""
+    s = Stream(host, port, domain)
+    features = s.expect("{http://etherx.jabber.org/streams}features")
+    ibr = features.find(q("http://jabber.org/features/iq-register", "register")) is not None
+    ibr_token = features.find(q("urn:xmpp:ibr-token:0", "register")) is not None
+    print("features: register=%s ibr-token=%s" % ("yes" if ibr else "no", "yes" if ibr_token else "no"), flush=True)
+    if token != "-" and ibr_token:
+        r = ask(s, "<preauth xmlns='%s' token=%s/>" % (NS_PARS, quoteattr(token)), "pa", "set", domain)
+        print("preauth: %s" % outcome(r), flush=True)
+        if r.get("type") == "error" and r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}item-not-found") is not None:
+            print("register %s: invalid token" % user, flush=True)
+            s.close()
+            return
+    g = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "g1", "get", domain)
+    query = g.find(q(NS_REGISTER, "query"))
+    if g.get("type") != "result" or query is None:
+        print("form: %s" % outcome(g), flush=True)
+        s.close()
+        return
+    x = query.find(q(NS_XDATA, "x"))
+    if query.find(q(NS_REGISTER, "username")) is not None and query.find(q(NS_REGISTER, "password")) is not None:
+        print("form: plain%s" % (" username=" + query.findtext(q(NS_REGISTER, "username"))
+                                 if query.findtext(q(NS_REGISTER, "username")) else ""), flush=True)
+    elif x is not None:
+        vars_ = [f.get("var") for f in x.findall(q(NS_XDATA, "field")) if f.get("var")]
+        print("form: data form %s%s" % (",".join(vars_), "" if "ocr" in vars_ else " (Missing OCR form field)"),
+              flush=True)
+        s.close()
+        return
+    else:
+        print("form: other", flush=True)
+        s.close()
+        return
+    r = ask(s, "<query xmlns='%s'><username>%s</username><password>%s</password></query>"
+            % (NS_REGISTER, escape(user), escape(password)), "r1", "set", domain)
+    line = outcome(r)
+    if r.get("type") == "error":
+        text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
+        line += " " + (text.text if text is not None else "")
+    print("register %s: %s" % (user, line.rstrip()), flush=True)
     s.close()
 
 
@@ -2445,6 +2660,12 @@ if __name__ == "__main__":
         mucroom(args[0], int(args[1]), *args[2:])
     elif cmd == "muxroom" and len(args) == 6:
         muxroom(args[0], int(args[1]), *args[2:])
+    elif cmd == "webroom" and len(args) in (7, 8):
+        webroom(args[0], int(args[1]), *args[2:])
+    elif cmd == "webregister" and len(args) == 5:
+        webregister(args[0], int(args[1]), *args[2:])
+    elif cmd == "websub" and len(args) == 6:
+        websub(args[0], int(args[1]), *args[2:])
     elif cmd == "powroom" and len(args) in (7, 9):
         powroom(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):
@@ -2473,6 +2694,8 @@ if __name__ == "__main__":
         schedule(args[0], int(args[1]), *args[2:])
     elif cmd == "register" and len(args) in (5, 6):
         register(args[0], int(args[1]), *args[2:])
+    elif cmd == "invitereg" and len(args) == 6:
+        invitereg(args[0], int(args[1]), *args[2:])
     elif cmd == "unregister" and len(args) == 4:
         unregister(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:

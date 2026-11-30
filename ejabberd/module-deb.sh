@@ -44,7 +44,8 @@
 #                               ejabberd_captcha, mod_register_web,
 #                               mod_muc_room, mod_muc, mod_muc_opt and
 #                               mod_privilege, ejabberd_auth_anonymous,
-#                               mod_register, mod_last, mod_roster,
+#                               mod_register, mod_invites_register,
+#                               mod_last, mod_roster,
 #                               ejabberd_c2s, mod_blocking, mod_mam,
 #                               mod_carboncopy, ejabberd_config
 #                               and the option modules with
@@ -69,7 +70,10 @@
 #                               refused with XEP-0191's <blocked/>, and a
 #                               message to one neither archived nor
 #                               carboned; SCRAM takes the gs2 flag 'y' where
-#                               there is no channel binding, a WebSocket),
+#                               there is no channel binding, a WebSocket;
+#                               captcha_pow solved on the challenge's web
+#                               page; an invitation registers with no
+#                               CAPTCHA),
 #                               the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
@@ -717,6 +721,16 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     made members-only removes a MUC/Sub subscriber that is no member
     (a subscriber counted as a member there, kept receiving the room
     and any new session of it got in) with the room'"'"'s other non-members.
+16. ejabberd-captcha-pow-web.patch (ejabberd_captcha, mod_register_web):
+    a client that cannot compute captcha_pow in band has a web browser
+    solve it on the challenge'"'"'s page (captcha_url/<id>; ProcessOne'"'"'s
+    5443 listener serves /captcha); the message challenge names the page,
+    and mod_register_web asks for the proof of work.
+17. ejabberd-invite-preauth-captcha.patch (mod_register,
+    mod_invites_register): an invitation'"'"'s in-band registration (XEP-0401,
+    XEP-0445, mod_invites) is asked no CAPTCHA while its token is valid
+    and unused: the register form is the plain username and password, as
+    Conversations needs it.
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):
@@ -789,7 +803,9 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  last is probed, so the user'"'"'s PEP events reach it; a stanza to a
  blocked JID gets XEP-0191'"'"'s <blocked/> error and a message to one is
  neither archived nor carboned; SCRAM takes the gs2 flag y where there is
- no channel binding (WebSocket); the release'"'"'s modules
+ no channel binding (WebSocket); captcha_pow can be solved on the
+ challenge'"'"'s web page; an invitation registers in band with no CAPTCHA;
+ the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= XMPP_BEAMS= BREAKS=

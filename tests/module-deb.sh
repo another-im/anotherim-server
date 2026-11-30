@@ -26,7 +26,7 @@
 # its proof of work, without a FAST token) and a SASL2 stream naming no
 # account crashes no hook; ejabberd-patch-captcha-pow diverts the release's
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt,
-# mod_privilege, mod_auth_fast, mod_scram_upgrade, xmpp_stream_in, the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
+# mod_privilege, mod_auth_fast, mod_scram_upgrade, mod_invites_register, xmpp_stream_in, the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
 # mod_muc_admin, mod_muc_log, mod_muc_rtbl) and the header itself, its
 # files (the image's own) survive a reinstall of ejabberd 26.09-1, and
 # ejabberd-mod-apush depends on it; a captcha_pow server with no
@@ -35,7 +35,8 @@
 # lives on (the release's mod_muc_room died there), a user who solved the
 # CAPTCHA rejoins from a new resource unchallenged (captcha_grace_period),
 # an occupant's subscribe is not challenged, mod_muc_admin and mod_mam
-# still read the room; with mod_privilege loaded and no mod_component_iq,
+# still read the room; an invitation (mod_invites) registers in band with
+# no proof of work, as Conversations makes that registration; with mod_privilege loaded and no mod_component_iq,
 # a component's payload-less results crash no hook and its plain iqs are
 # answered (processone/ejabberd#4651); removing the packages brings the
 # release's files back; an upgrade from an older patch package that
@@ -90,15 +91,15 @@ done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
 patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
-patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy"
+patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy mod_invites_register"
 xmpp_ebin=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin
 xmpp_files="xmpp xmpp_config xmpp_sasl_anonymous xmpp_stream_in xmpp_sasl_scram"
-check "the patch package carries the twenty-five beams, the header and the xmpp library's five" \
+check "the patch package carries the twenty-six beams, the header and the xmpp library's five" \
     in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
         [ \"\$c\" = \"\$({ for m in $patch_files $xmpp_files; do echo \$m.beam; done; echo mod_muc_room.hrl; } | sort | tr '\\n' ' ')\" ] \
         && dpkg-deb -c $patch_deb | grep -q ' \\.$xmpp_ebin/xmpp_sasl_anonymous\\.beam\$'"
-check "the release's thirty-one files are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ] \
+check "the release's thirty-two files are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ] \
         && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
         && for m in $xmpp_files; do test -f $xmpp_ebin/\$m.beam.distrib || exit 1; done \
         && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
@@ -156,13 +157,15 @@ check "each version is 0~date.time.hash+ejabberd26.09, a later time sorting afte
 in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
     sed -i '/^hosts:/{n;s/^  - .*/  - $DOMAIN/}' \$c
     sed -i 's/^listen:/listen:\n  -\n    port: 5060\n    ip: \"::\"\n    module: ejabberd_sip/' \$c
+    grep -qx '      /captcha: ejabberd_captcha' \$c
+    sed -i 's|^      /captcha: ejabberd_captcha\$|&\n      /register: mod_register_web|' \$c
     sed -i 's/^  mod_push: {}/  mod_push:\n    notify_on: all\n    include_body: false\n    include_sender: false/' \$c
     printf '%s\n' '  mod_apush:' '    grace_period: 120' '    push_window: 20' '  mod_component_iq: {}' \
         '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
         '  mod_auth_fast: {}' '  mod_scram_upgrade: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
         '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \
-        '  mod_asip:' '    peer_password: \"pbx-secret\"' '  mod_megolm: {}' \
+        '  mod_asip:' '    peer_password: \"pbx-secret\"' '  mod_megolm: {}' '  mod_register_web: {}' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     printf '%s\n' 'captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon' \
         'anonymous_username:' '  prefix: guest-' '  hex: 16' >> \$c
@@ -300,6 +303,161 @@ check "and its options" grep -q 'captcha_protected.*true' <<<"$out"
 # (a room emptied stops with an [info] "Stopping MUC room": the guests' lobby above)
 check "no room crash in the log" in_box "! grep -h 'mod_muc_room.*terminat\|function_clause\|badrecord' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log | grep -qv 'Stopping MUC room'"
 
+# The proof of work solved in a web browser (ejabberd-captcha-pow-web.patch),
+# at production's difficulty (6 hex digits): the challenge's page on
+# ProcessOne's own 5443 listener (/captcha: ejabberd_captcha, the auto URL),
+# opened by Playwright's Chromium (tests/captcha/), whose only solver is the
+# page's script. Two ways through a captcha-protected room: dave's client
+# shows no form (Conversations, Dino: the body's link), the page sends the
+# answer and he is in; gina's shows the form (Gajim: its instructions'
+# link), she pastes the answer the page shows and her client answers in
+# band. The counter sent again is refused, as is a wrong one (and carl's
+# join with it). In-band registration: hank's client shows the form and
+# its instructions' link, pastes the page's answer and is registered.
+# mod_register_web with captcha_pow alone registers erin2 through its
+# page's proof of work and refuses a POST without one. Then
+# mod_block_strangers with its CAPTCHA: frank, a stranger to ann, asks for
+# her presence; the request reaches her once frank's page is solved.
+BROWSER_IMAGE=${BROWSER_IMAGE:-localhost/anotherim-captcha-browser:1}
+has_in() {   # has_in TEXT LINE...: TEXT holds each LINE, whole
+    local t=$1 l; shift
+    for l; do grep -qxF "$l" <<<"$t" || return 1; done
+}
+"$ENGINE" image exists "$BROWSER_IMAGE" 2>/dev/null \
+    || "$ENGINE" build -q -t "$BROWSER_IMAGE" -f "$here/captcha/browser.Dockerfile" "$here/captcha" >/dev/null
+browser() {
+    "$ENGINE" run --rm --network "container:$NAME" --memory 2g -e "HOSTS=MAP $DOMAIN 127.0.0.1" \
+        -v "$here/captcha/solve.mjs:/opt/pw/solve.mjs:ro,Z" "$BROWSER_IMAGE" node /opt/pw/solve.mjs "$@" 2>&1 || true
+}
+# url_in FILE PREFIX: the challenge page's URL on FILE's line starting with PREFIX (30 s)
+url_in() {
+    local u
+    for _ in $(seq 60); do
+        u=$(sed -n "s|^$2.*\\(https://[^ ]*/captcha/[A-Za-z0-9]*\\).*|\\1|p" "$1" | head -1)
+        [ -n "$u" ] && { echo "$u"; return; }
+        sleep 0.5
+    done
+    echo none
+}
+post_counter() {   # post_counter URL COUNTER: the HTTP status of the counter sent to URL
+    in_box "curl -sk -o /dev/null -w '%{http_code}' --resolve $DOMAIN:5443:127.0.0.1 --data-urlencode counter=$2 '$1'"
+}
+# stdin_client OUT FIFO ARGS...: xmpp-client.py ARGS... in the background, its
+# stdin read from FIFO (opened for writing as fd 3 here), its output in OUT
+stdin_client() {
+    local o=$1 f=$2; shift 2
+    "$ENGINE" run --rm -i --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,Z" \
+        "$PYTHON_IMAGE" python3 /c.py "$@" <"$f" >"$o" 2>&1 &
+    cpid=$!
+    exec 3>"$f"
+}
+in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml; sed -i 's/^captcha_pow: 1\$/captcha_pow: 6/' \$c
+    grep -qx '    ip_access: trusted_network' \$c
+    sed -i 's/^    ip_access: trusted_network\$/&\n    captcha_protected: true/' \$c
+    echo 'registration_timeout: infinity' >> \$c"
+ctl reload_config >/dev/null
+for u in dave frank gina; do ctl register $u $DOMAIN secret-$u >/dev/null; done
+web=$(mktemp); fifo=$(mktemp -u); mkfifo "$fifo"
+client webroom localhost 5223 "ann@$DOMAIN" secret-ann "dave@$DOMAIN" secret-dave "web@conference.$DOMAIN" >"$web" 2>&1 &
+cpid=$!
+url=$(url_in "$web" "body url: ")
+out=$(browser page "$url" phone send); echo "$out" | sed 's/^/      /'
+wait $cpid || true
+out2=$(cat "$web"); echo "$out2" | sed 's/^/      /'
+check "the room's challenge with captcha_pow alone names its page: body, OOB and the form's instructions" \
+    eval 'grep -qE "^body url: https://$DOMAIN:5443/captcha/[A-Za-z0-9]+\$" <<<"$out2" && has_in "$out2" "oob: $url" "fields: FORM_TYPE,from,challenge,sid,SHA-256" && grep -q "^instructions: .*$url" <<<"$out2"'
+check "a phone's browser runs the page's script, in a secure context with WebCrypto, nothing refused by the policy" \
+    eval 'has "secure context: yes" "webcrypto: yes" "csp violations: 0" && ! grep -q "needs JavaScript" <<<"$out"'
+check "the page shows the answer (the occupant JID and the counter) and offers to send it" \
+    eval 'grep -qE "^shown: web@conference\\.$DOMAIN/joiner[0-9]+\$" <<<"$out" && has "send button: yes"'
+check "sent from the page, the counter is taken (a client that shows no form: Conversations, Dino)" \
+    eval 'grep -qE "^posted: counter=[0-9]+\$" <<<"$out" && grep -q "^answer: 200 The CAPTCHA is valid" <<<"$out"'
+check "and dave is in the room" has_in "$out2" "joined: yes"
+counter=$(sed -n 's/^posted: counter=//p' <<<"$out")
+check "the same counter again is refused: the challenge is gone (404)" [ "$(post_counter "$url" "$counter")" = 404 ]
+stdin_client "$web" "$fifo" webroom localhost 5223 "ann@$DOMAIN" secret-ann "gina@$DOMAIN" secret-gina "web3@conference.$DOMAIN" paste
+url=$(url_in "$web" "instructions: ")
+out=$(browser page "$url"); echo "$out" | sed 's/^/      /'
+sed -n 's/^shown: //p' <<<"$out" >&3; exec 3>&-
+wait $cpid || true
+out2=$(cat "$web"); echo "$out2" | sed 's/^/      /'
+check "the answer shown on the page of the form's instructions, pasted into the form, answers in band (Gajim)" \
+    eval 'grep -qE "^shown: web3@conference\\.$DOMAIN/joiner[0-9]+\$" <<<"$out" && has_in "$out2" "answer: result" "joined: yes"'
+client webroom localhost 5223 "ann@$DOMAIN" secret-ann "carl@$DOMAIN" secret-carl "web2@conference.$DOMAIN" >"$web" 2>&1 &
+cpid=$!
+url=$(url_in "$web" "body url: ")
+check "a wrong counter is refused (401)" [ "$(post_counter "$url" 1)" = 401 ]
+wait $cpid || true
+check "and carl's join with it, not-authorized" has_in "$(cat "$web")" "join error: not-authorized"
+check "after which the page is gone (404)" [ "$(post_counter "$url" 1)" = 404 ]
+stdin_client "$web" "$fifo" webregister localhost 5223 $DOMAIN hank secret-hank-pw
+url=$(url_in "$web" "form instructions: ")
+out=$(browser page "$url"); echo "$out" | sed 's/^/      /'
+sed -n 's/^shown: //p' <<<"$out" >&3; exec 3>&-
+wait $cpid || true
+out2=$(cat "$web"); echo "$out2" | sed 's/^/      /'
+check "the in-band registration form names the page in its instructions, which shows the answer and sends nothing" \
+    eval 'grep -q "^form instructions: .*https://$DOMAIN:5443/captcha/" <<<"$out2" && grep -qE "^shown: $DOMAIN[0-9]+\$" <<<"$out" && has "send button: no"'
+check "the answer pasted into the form registers hank (Gajim, Dino)" \
+    eval 'has_in "$out2" "register hank: result" && ctl check_account hank $DOMAIN'
+out=$(browser register "https://$DOMAIN:5443/register/new/" erin2 secret-erin2-pw); echo "$out" | sed 's/^/      /'
+check "mod_register_web with captcha_pow alone: the form waits for its proof of work and registers" \
+    eval 'grep -qE "^posted: counter=[0-9]+\$" <<<"$out" && has "register: 200 Your XMPP account was successfully registered." "csp violations: 0"'
+check "erin2 exists" ctl check_account erin2 $DOMAIN
+check "a POST without the proof of work registers nobody" \
+    eval '[ "$(in_box "curl -sk -o /dev/null -w %{http_code} --resolve $DOMAIN:5443:127.0.0.1 --data username=nopow --data host=$DOMAIN --data password=secret-nopow --data password2=secret-nopow https://$DOMAIN:5443/register/new/")" = 404 ] && ! ctl check_account nopow $DOMAIN >/dev/null 2>&1'
+# Invitations (XEP-0401, XEP-0445) with the same captcha_pow 6 and
+# captcha_protected (ejabberd-invite-preauth-captcha.patch): the release's
+# mod_invites, an invitation made with ejabberdctl generate_invite, and
+# the registration Conversations 2.21.5 makes with it (xmpp-client.py
+# invitereg): the token in a <preauth/>, the register get, which must be
+# the plain <username/> and <password/> (the client gives up on any data
+# form without an ocr field), their set. The token then used is refused;
+# without one the form still asks for the proof of work.
+in_box "sed -i 's/^modules:\$/modules:\n  mod_invites:\n    access_create_account: local/' /opt/ejabberd/conf/ejabberd.yml"
+ctl reload_config >/dev/null
+check "mod_invites is loaded" [ "$(ctl restart_module $DOMAIN mod_invites 2>/dev/null | tr -d '[:space:]')" = 0 ]
+token=$(ctl generate_invite $DOMAIN 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p' | head -1)
+check "ejabberdctl generate_invite makes an invitation" [ -n "$token" ]
+out=$(client invitereg localhost 5223 $DOMAIN ivan secret-ivan-pw "$token" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "the stream offers in-band registration and the invitation's (urn:xmpp:ibr-token:0)" \
+    has "features: register=yes ibr-token=yes"
+check "the token is taken and the register form is the plain one, no proof of work (Conversations)" \
+    has "preauth: result" "form: plain"
+check "the plain set registers ivan" eval 'has "register ivan: result" && ctl check_account ivan $DOMAIN'
+out=$(client invitereg localhost 5223 $DOMAIN ivan2 secret-ivan-pw "$token" 2>&1 || true)
+check "the used token is refused (item-not-found)" has "register ivan2: invalid token"
+out=$(client invitereg localhost 5223 $DOMAIN ivan3 secret-ivan-pw - 2>&1 || true)
+check "without a token the form still asks for the proof of work" \
+    has "form: data form FORM_TYPE,username,password,from,challenge,sid,SHA-256 (Missing OCR form field)"
+token=$(ctl generate_invite_with_username nina $DOMAIN 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p' | head -1)
+out=$(client invitereg localhost 5223 $DOMAIN nina secret-nina-pw "$token" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "an invitation for a name fills it in and registers it" \
+    eval 'has "form: plain username=nina" "register nina: result" && ctl check_account nina $DOMAIN'
+check "no error of the invitations in the log" \
+    in_box "! grep -hE '\\[(error|critical)\\].*(mod_invites|mod_register)' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
+in_box "cp /opt/ejabberd/conf/ejabberd.yml /tmp/ejabberd.yml.before-strangers && sed -i 's/^modules:\$/modules:\n  mod_block_strangers:\n    drop: true\n    captcha: true\n    allow_local_users: false\n    access:\n      allow:\n        - user: ann/' /opt/ejabberd/conf/ejabberd.yml"
+ctl reload_config 2>&1 | sed 's/^/      reload: /'
+check "mod_block_strangers is loaded, with its CAPTCHA" [ "$(ctl restart_module $DOMAIN mod_block_strangers 2>/dev/null | tr -d '[:space:]')" = 0 ]
+client websub localhost 5223 "ann@$DOMAIN" secret-ann "frank@$DOMAIN" secret-frank >"$web" 2>&1 &
+cpid=$!
+url=$(url_in "$web" "body url: ")
+out=$(browser page "$url" send); echo "$out" | sed 's/^/      /'
+wait $cpid || true
+out2=$(cat "$web"); echo "$out2" | sed 's/^/      /'
+check "mod_block_strangers challenges frank's subscription from ann, naming the page" \
+    eval 'has_in "$out2" "from: ann@$DOMAIN" "oob: $url" && grep -qE "^body url: https://$DOMAIN:5443/captcha/" <<<"$out2"'
+check "the page's counter is taken and the subscription request reaches ann" \
+    eval 'grep -q "^answer: 200 The CAPTCHA is valid" <<<"$out" && has_in "$out2" "subscribe delivered: yes"'
+in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml; cp /tmp/ejabberd.yml.before-strangers \$c
+    sed -i 's/^captcha_pow: 6\$/captcha_pow: 1/; /^    captcha_protected: true\$/d; /^registration_timeout: infinity\$/d' \$c"
+ctl reload_config >/dev/null
+rm -f "$web" "$fifo"
+check "no error of the web CAPTCHA in the log" \
+    in_box "! grep -hE '\\[(error|critical)\\].*(ejabberd_captcha|mod_register_web|mod_block_strangers)' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
+
 # mod_privilege (ejabberd-mod-privilege.patch, processone/ejabberd#4651), as
 # production runs it: loaded, granting nothing, and no mod_component_iq,
 # whose hook (ahead of mod_privilege's) would let the plain iqs through
@@ -350,7 +508,7 @@ check "removing the packages brings the release's files back" \
 # An upgrade from a patch package that diverted one more file (a patch
 # dropped from the series since): an older build of this package that also
 # carries mod_ping, then this one over it. The release's mod_ping is back
-# in place and no longer diverted, the thirty-one others still are; removed,
+# in place and no longer diverted, the thirty-two others still are; removed,
 # nothing is left diverted.
 in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp/older/DEBIAN/md5sums
     sha256sum $ebin/mod_ping.beam > /tmp/mod_ping.sha256
@@ -361,15 +519,15 @@ in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp
     dpkg-deb --root-owner-group --build /tmp/older /tmp/older.deb >/dev/null
     dpkg -i /tmp/older.deb >/dev/null"
 check "deb upgrade: an older patch package diverting one more file (mod_ping) installs" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ] \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 33 ] \
         && test -f $ebin/mod_ping.beam.distrib && grep -q older $ebin/mod_ping.beam"
 out=$(in_box "dpkg -i $patch_deb 2>&1" || true)
 check "deb upgrade: this one over it, configured, dpkg --audit clean" \
     in_box "dpkg-query -W -f '\${Status}' ejabberd-patch-captcha-pow | grep -qx 'install ok installed' && [ -z \"\$(dpkg --audit)\" ]"
-check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-one others still are" \
+check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-two others still are" \
     in_box "sha256sum -c /tmp/mod_ping.sha256 >/dev/null && ! test -e $ebin/mod_ping.beam.distrib \
         && ! dpkg-divert --list $ebin/mod_ping.beam | grep -q . \
-        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]"
+        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ]"
 in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
 check "deb upgrade: removed, nothing is left diverted and the release's files are back" \
     in_box "! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q . && sha256sum -c /tmp/mod_ping.sha256 >/dev/null \
@@ -384,7 +542,7 @@ check "deb upgrade: removed, nothing is left diverted and the release's files ar
 # package alone with apt and with dpkg -i (the installed ejabberd-mod-apush
 # stays and is not broken), both with one apt install, and both with two
 # dpkg -i in either order. After each: everything configured, dpkg --audit
-# clean, the release's thirty-one files diverted, the patched mod_privilege and
+# clean, the release's thirty-two files diverted, the patched mod_privilege and
 # header in place.
 if [ -n "${FROM_DEBS:-}" ]; then
     from_patch=$(ls "$FROM_DEBS"/ejabberd-patch-captcha-pow_*.deb); from_apush=$(ls "$FROM_DEBS"/ejabberd-mod-apush_*.deb)
@@ -409,7 +567,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-patch-captcha-pow)\" = '$new_patch_v install ok installed' ]
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-mod-apush)\" = '$1 install ok installed' ]
             [ -z \"\$(dpkg --audit)\" ]
-            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]
+            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ]
             test -f $ebin/mod_privilege.beam.distrib && ! cmp -s $ebin/mod_privilege.beam $ebin/mod_privilege.beam.distrib
             grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
     }
@@ -418,7 +576,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
         rc=0; out=$(in_box "DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; $3" 2>&1) || rc=$?
         [ $rc = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
         check "upgrade: $1" bash -c "[ $rc = 0 ]"
-        check "upgrade: $1: both configured, thirty-one diversions" upgraded "$2"
+        check "upgrade: $1: both configured, thirty-two diversions" upgraded "$2"
         "$ENGINE" rm -f -t 0 "$NAME" >/dev/null
     }
     p=/dist/${new_patch##*/} a=/dist/${new_apush##*/}
