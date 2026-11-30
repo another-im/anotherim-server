@@ -721,6 +721,37 @@ s7_global() ->
                   ?assertMatch({429, _}, Claim(Far, [<<"S7d">>]))
           end),
     ?assert(mod_matrix_gw:claims_allowed(?HOST, #{<<"one_time_keys">> => #{<<"@a:elsewhere">> => #{<<"D">> => <<"x">>}}})),
+    %% FR13 S3: users asked by /user/keys/query and /user/devices, per
+    %% origin and in all; at most so many in one query
+    Query = fun(S, Users) ->
+                    call(S, 'POST', [<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"query">>], [],
+                         #{<<"device_keys">> => maps:from_list([{U, []} || U <- Users])})
+            end,
+    Devs = fun(S) -> call(S, 'GET', [<<"federation">>, <<"v1">>, <<"user">>, <<"devices">>, ?ANN], [], none) end,
+    [ets:delete(matrix_gw_rate, K) || K <- [{queries, name(Far)}, {queries, name(Other)}, queries_all]],
+    limit(queries, 3,
+          fun() ->
+                  ?assertMatch({200, _}, Query(Far, [?ANN, <<"@x:example.com">>])),
+                  ?assertMatch({200, _}, Devs(Far)),
+                  ?assertMatch({429, #{<<"errcode">> := <<"M_LIMIT_EXCEEDED">>}}, Query(Far, [?ANN])),
+                  ?assertMatch({429, _}, Devs(Far)),
+                  %% another origin is another budget
+                  ?assertMatch({200, _}, Query(Other, [?ANN]))
+          end),
+    [ets:delete(matrix_gw_rate, K) || K <- [{queries, name(Far)}, {queries, name(Other)}, queries_all]],
+    limit(queries_all, 2,
+          fun() ->
+                  ?assertMatch({200, _}, Query(Other, [?ANN])),
+                  ?assertMatch({200, _}, Devs(Far)),
+                  ?assertMatch({429, _}, Query(Far, [?ANN]))
+          end),
+    [ets:delete(matrix_gw_rate, K) || K <- [{queries, name(Far)}, queries_all]],
+    limit(query_max_users, 2,
+          fun() ->
+                  ?assertMatch({400, #{<<"errcode">> := <<"M_INVALID_PARAM">>}},
+                               Query(Far, [?ANN, <<"@x:example.com">>, <<"@y:example.com">>])),
+                  ?assertMatch({200, _}, Query(Far, [?ANN, <<"@x:example.com">>]))
+          end),
     %% invites: ann's a minute, whatever the origin
     Inv = #{<<"membership">> => <<"invite">>},
     [ets:delete(matrix_gw_rate, K) || K <- [{invite, name(Far)}, {invite, name(Other)}, {invite_user, <<"ann">>}]],

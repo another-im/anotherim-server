@@ -52,7 +52,7 @@
          route/1]).
 
 -ifdef(TEST).
--export([e2e_edu_allowed/2, claims_allowed/2, local_or_service_user/2]).
+-export([e2e_edu_allowed/2, claims_allowed/2, queries_allowed/2, local_or_service_user/2]).
 -endif.
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -76,6 +76,11 @@
 -define(E2E_EDUS_ALL, 1000).
 -define(CLAIMS_PER_DEVICE, 100).
 -define(CLAIMS_ALL, 1000).
+%% the fork (FR13 S3): users one /user/keys/query may name; users asked a
+%% minute by /user/keys/query and /user/devices, per origin and in all
+-define(QUERY_MAX_USERS, 1000).
+-define(QUERIES_PER_MINUTE, 5000).
+-define(QUERIES_ALL, 20000).
 
 %% The fork's version, as federation/v1/version gives it: the build stamps
 %% the fork's last commit (build-modules.sh, MATRIX_GW_STAMP).
@@ -158,21 +163,41 @@ process([<<"federation">>, <<"v1">>, <<"query">>, <<"profile">>],
 process([<<"federation">>, <<"v1">>, <<"user">>, <<"devices">>, UserID],
         #request{method = 'GET', host = _Host} = Request) ->
     case preprocess_federation_request(Request) of
-        {ok, _JSON, _Origin} ->
+        {ok, _JSON, Origin} ->
             %% the fork: the local user's devices and cross-signing keys
-            %% (mod_matrix_gw_e2e); M_NOT_FOUND for one who is not here
-            {Code, Res} = mod_matrix_gw_e2e:user_devices(ejabberd_config:get_myname(), UserID),
-            mod_matrix_gw_http:json(Code, Res);
+            %% (mod_matrix_gw_e2e); M_NOT_FOUND for one who is not here;
+            %% (FR13 S3) within the users asked a minute
+            case queries_allowed(Origin, 1) of
+                true ->
+                    {Code, Res} = mod_matrix_gw_e2e:user_devices(ejabberd_config:get_myname(), UserID),
+                    mod_matrix_gw_http:json(Code, Res);
+                false ->
+                    queries_limited(Origin)
+            end;
         {result, HTTPResult} ->
             HTTPResult
     end;
 process([<<"federation">>, <<"v1">>, <<"user">>, <<"keys">>, <<"query">>],
         #request{method = 'POST', host = _Host} = Request) ->
     case preprocess_federation_request(Request) of
-        {ok, #{<<"device_keys">> := _} = JSON, _Origin} ->
-            %% the fork: the local users' keys (mod_matrix_gw_e2e)
-            {Code, Res} = mod_matrix_gw_e2e:keys_query(ejabberd_config:get_myname(), JSON),
-            mod_matrix_gw_http:json(Code, Res);
+        {ok, #{<<"device_keys">> := Asked} = JSON, Origin} ->
+            %% the fork: the local users' keys (mod_matrix_gw_e2e); (FR13
+            %% S3) at most ?QUERY_MAX_USERS users in one query, within the
+            %% users asked a minute
+            Cost = case Asked of #{} -> maps:size(Asked); _ -> 0 end,
+            case Cost > mod_matrix_gw_s2s:limit(query_max_users, ?QUERY_MAX_USERS) of
+                true ->
+                    http_json(400, #{<<"errcode">> => <<"M_INVALID_PARAM">>,
+                                     <<"error">> => <<"too many users in one query">>});
+                false ->
+                    case queries_allowed(Origin, Cost) of
+                        true ->
+                            {Code, Res} = mod_matrix_gw_e2e:keys_query(ejabberd_config:get_myname(), JSON),
+                            mod_matrix_gw_http:json(Code, Res);
+                        false ->
+                            queries_limited(Origin)
+                    end
+            end;
         {ok, _JSON, _Origin} ->
             {400, [], <<"400 Bad Request: invalid format">>};
         {result, HTTPResult} ->
@@ -731,6 +756,21 @@ claims_allowed(Host, #{<<"one_time_keys">> := #{} = Asked}) ->
                                   Devices));
 claims_allowed(_Host, _JSON) ->
     true.
+
+%% The fork (FR13 S3): Cost users more asked by Origin's /user/keys/query
+%% and /user/devices within its users a minute and all origins'.
+-spec queries_allowed(binary(), non_neg_integer()) -> boolean().
+queries_allowed(Origin, Cost) ->
+    mod_matrix_gw_s2s:rate({queries, Origin}, mod_matrix_gw_s2s:limit(queries, ?QUERIES_PER_MINUTE),
+                           60000, Cost)
+        andalso mod_matrix_gw_s2s:rate(queries_all, mod_matrix_gw_s2s:limit(queries_all, ?QUERIES_ALL),
+                                       60000, Cost).
+
+queries_limited(Origin) ->
+    ?INFO_MSG("Matrix gateway: key queries from ~s over the users a minute: refused", [Origin]),
+    http_json(429, #{<<"errcode">> => <<"M_LIMIT_EXCEEDED">>,
+                     <<"error">> => <<"too many key queries">>,
+                     <<"retry_after_ms">> => 60000}).
 
 direct_invite_check(Host, LUser, Sender, RoomID) ->
     case mnesia:dirty_read(matrix_room, RoomID) of
