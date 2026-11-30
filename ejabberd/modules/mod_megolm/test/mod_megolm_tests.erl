@@ -225,7 +225,7 @@ server_test_() ->
     {setup,
      fun() ->
              Dir = test_runner:start_ejabberd(?MODULE),
-             [ok = reg(U) || U <- [<<"mgann">>, <<"mgbob">>, <<"mgcat">>, <<"mgdan">>, <<"mgeve">>]],
+             [ok = reg(U) || U <- [<<"mgann">>, <<"mgbob">>, <<"mgcat">>, <<"mgdan">>, <<"mgeve">>, <<"mgfay">>]],
              Dir
      end,
      fun(Dir) -> test_runner:stop_ejabberd(Dir) end,
@@ -237,6 +237,8 @@ server_test_() ->
                                {"the iq: answers and refusals", fun iq/0},
                                {"concurrent claimers each get a key of their own", fun concurrent/0},
                                {"the claimer's keys a minute; the account's", fun rates/0},
+                               {"a device's pool keys an hour: per claimer, all claimers", fun budgets/0},
+                               {"nodes not open are not read", fun not_open/0},
                                {"the account's lock not had: the fallback keys", fun lock_held/0},
                                {"the device of a session (§1.2)", fun device_of/0},
                                {"disco#info of the server and of an account", fun disco/0},
@@ -413,6 +415,73 @@ rates() ->
     ?assertMatch({ok, [{_, {key, _, _, true}}]}, ?M:claim(?HOST, <<"mgann">>, [<<"ANNTAB">>], claimer(5001))),
     ?assertEqual(1, length(?M:pool(?HOST, <<"mgann">>, <<"ANNTAB">>))).
 
+%% FR13 S1: no claimer, nor all of them, empties a pool between its device's
+%% connects. keys_per_claimer and keys_per_hour at their defaults (3, 25).
+budgets() ->
+    ?assertEqual(3, proplists:get_value(keys_per_claimer, ?M:mod_options(?HOST))),
+    ?assertEqual(25, proplists:get_value(keys_per_hour, ?M:mod_options(?HOST))),
+    ?assertEqual(20, proplists:get_value(keys_per_minute, ?M:mod_options(?HOST))),
+    device(<<"mgfay">>, <<"FAYPHONE">>, 30),
+    Kind = fun({ok, [{_, {key, _, _, false}}]}) -> pool;
+              ({ok, [{_, {key, _, _, true}}]}) -> fallback
+           end,
+    Claim = fun(C) -> Kind(?M:claim(?HOST, <<"mgfay">>, [<<"FAYPHONE">>], C)) end,
+    %% one claimer: three pool keys an hour, then the fallback
+    One = claimer(9000),
+    ?assertEqual([pool, pool, pool, fallback, fallback], [Claim(One) || _ <- lists:seq(1, 5)]),
+    ?assertEqual(27, length(?M:pool(?HOST, <<"mgfay">>, <<"FAYPHONE">>))),
+    %% all claimers: twenty-five of the device's an hour; the fallback is not counted
+    ?assertEqual(lists:duplicate(22, pool) ++ [fallback, fallback],
+                 [Claim(claimer(9100 + I)) || I <- lists:seq(1, 24)]),
+    ?assertEqual(5, length(?M:pool(?HOST, <<"mgfay">>, <<"FAYPHONE">>))),
+    %% another device of the account has its own
+    device(<<"mgfay">>, <<"FAYDESK">>, 5),
+    ?assertMatch({ok, [{_, {key, _, _, false}}]}, ?M:claim(?HOST, <<"mgfay">>, [<<"FAYDESK">>], One)),
+    %% a remote server's accounts are one claimer: fresh local parts get nothing more
+    device(<<"mgfay">>, <<"FAYTAB">>, 10),
+    To = jid:make(<<"mgfay">>, ?HOST),
+    IQ = fun(From) ->
+                 #iq{type = result, sub_els = [#xmlel{children = [K]}]} =
+                     ?M:process_iq(#iq{type = get, from = From, to = To,
+                                       sub_els = [#xmlel{name = <<"claim">>, attrs = [{<<"xmlns">>, ?NS}],
+                                                         children = [#xmlel{name = <<"key">>,
+                                                                            attrs = [{<<"device">>, <<"FAYTAB">>}]}]}]}),
+                 fxml:get_tag_attr_s(<<"fallback">>, K)
+         end,
+    ?assertEqual([<<"0">>, <<"0">>, <<"0">>, <<"1">>, <<"1">>],
+                 [IQ(jid:make(<<"spam", (integer_to_binary(I))/binary>>, <<"evil.test">>, <<"r">>))
+                  || I <- lists:seq(1, 5)]),
+    ?assertEqual(7, length(?M:pool(?HOST, <<"mgfay">>, <<"FAYTAB">>))),
+    %% a local account is its own claimer, whatever the others took
+    ?assertEqual([<<"0">>, <<"0">>, <<"0">>, <<"1">>],
+                 [IQ(jid:make(<<"mgann">>, ?HOST, R)) || R <- [<<"a">>, <<"b">>, <<"c">>, <<"d">>]]),
+    ?assertEqual(<<"0">>, IQ(jid:make(<<"mgbob">>, ?HOST, <<"a">>))),
+    ?assertEqual(3, length(?M:pool(?HOST, <<"mgfay">>, <<"FAYTAB">>))).
+
+%% FR13 S6: a node left at PEP's default access model (presence) is
+%% answered as none: no device, no cross-signing, no pool key.
+not_open() ->
+    U = <<"mggus">>,
+    ok = reg(U),
+    {Pub, _} = keypair(),
+    Dev = <<"GUSPHONE">>,
+    Opts = [{max_items, 1000}, {access_model, presence}],
+    {result, _} = mod_pubsub:publish_item({U, ?HOST, <<>>}, ?HOST, ?NS, jid:make(U, ?HOST), Dev,
+                                          device_payload(uid(U), Dev, Pub), Opts, all),
+    {result, _} = mod_pubsub:publish_item({U, ?HOST, <<>>}, ?HOST, ?NODE_OTK, jid:make(U, ?HOST),
+                                          <<Dev/binary, ".signed_curve25519:K1">>,
+                                          key_payload(Dev, <<"signed_curve25519:K1">>,
+                                                      misc:json_encode(#{<<"key">> => <<"k">>})),
+                                          Opts, all),
+    ?assertEqual([], ?M:devices(?HOST, U)),
+    ?assertEqual(#{}, ?M:cross_signing(?HOST, U)),
+    ?assertEqual([], ?M:pool(?HOST, U, Dev)),
+    ?assertEqual({ok, [{Dev, missing}]}, ?M:claim(?HOST, U, [Dev], claimer(9900))),
+    %% the device's node open, its pool not: the fallback, the pool untouched
+    {result, _} = mod_pubsub:set_configure({U, ?HOST, <<>>}, ?NS, jid:make(U, ?HOST), [{access_model, open}], <<"en">>),
+    ?assertMatch([#{id := Dev}], ?M:devices(?HOST, U)),
+    ?assertMatch({ok, [{Dev, {key, _, _, true}}]}, ?M:claim(?HOST, U, [Dev], claimer(9901))).
+
 lock_held() ->
     device(<<"mgbob">>, <<"LOCKFB">>, 2),
     {Pub, _} = keypair(),
@@ -510,6 +579,12 @@ process() ->
     ?M:purge(?HOST, Now),
     ?assertEqual([], ets:lookup(Tab, {old, Now div 60000 - 2})),
     ?assertEqual(1, length(ets:lookup(Tab, {new, Now div 60000}))),
+    %% and an hour's window two hours old, the current hour's stays
+    ets:insert(Tab, {{oldh, {3600000, Now div 3600000 - 2}}, 1}),
+    ets:insert(Tab, {{newh, {3600000, Now div 3600000}}, 1}),
+    ?M:purge(?HOST, Now),
+    ?assertEqual([], ets:lookup(Tab, {oldh, {3600000, Now div 3600000 - 2}})),
+    ?assertEqual(1, length(ets:lookup(Tab, {newh, {3600000, Now div 3600000}}))),
     ?assertEqual(ok, ?M:reload(?HOST, [], [])),
     ?assertMatch(#{desc := _}, ?M:mod_doc()),
     ?assert(is_pid(whereis(Proc))),

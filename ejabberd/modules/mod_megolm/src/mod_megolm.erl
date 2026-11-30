@@ -18,11 +18,25 @@
 %%% from anyone, to an account's bare JID: one item of the device's pool,
 %%% retracted and answered (its JSON exactly as published), one claim at a
 %%% time per account (a global lock, so across a cluster too); with the
-%%% pool empty, or the account's one-time keys of the minute spent, the
-%%% device's fallback key (fallback='1'); with no such device <missing/>.
-%%% A claimer past its keys of the minute gets each device's fallback key
-%%% (fallback='1') and no pool key is taken (the supervisor's ruling D2). The feature https://ns.another.im/megolm/0#claim is in
-%%% the disco#info of the server and of every account's bare JID.
+%%% pool empty, or one of the pool's budgets spent, the device's fallback
+%%% key (fallback='1'); with no such device <missing/>. A claimer past its
+%%% keys of the minute gets each device's fallback key (fallback='1') and
+%%% no pool key is taken (the supervisor's ruling D2). The feature
+%%% https://ns.another.im/megolm/0#claim is in the disco#info of the server
+%%% and of every account's bare JID.
+%%%
+%%% The budgets (FR13 S1: a stranger must not empty a pool, which its device
+%%% refills only at its next connect): a claimer is a local account's bare
+%%% JID, or a remote server's domain (all its accounts, and a Matrix
+%%% server's /keys/claim, count as one); it gets claims_per_minute keys a
+%%% minute across all targets (a remote domain ten times as many). A pool
+%%% key of one device goes to one claimer at most keys_per_claimer times an
+%%% hour, and to all claimers together at most keys_per_hour times an hour
+%%% (half the fifty a device keeps) and keys_per_minute times a minute per
+%%% account. Past any of them the fallback key, which works the same.
+%%% The counters are this node's (an ETS table): in a cluster each node
+%%% gives its own budgets (FR13 S8, accepted: the account's lock is global,
+%%% so a key is still handed out once).
 %%%
 %%% What the module reads and changes of the users' PEP, and nothing else:
 %%% the items of those two nodes of a local account (mod_pubsub's own
@@ -73,6 +87,7 @@
 %% a claimer's domain may claim this many times a claimer's keys a minute
 -define(DOMAIN_FACTOR, 10).
 -define(MINUTE, 60000).
+-define(HOUR, 3600000).
 
 %%--------------------------------------------------------------------
 %% gen_mod
@@ -104,11 +119,17 @@ depends(_Host, _Opts) ->
 mod_opt_type(claims_per_minute) ->
     econf:pos_int();
 mod_opt_type(keys_per_minute) ->
+    econf:pos_int();
+mod_opt_type(keys_per_hour) ->
+    econf:pos_int();
+mod_opt_type(keys_per_claimer) ->
     econf:pos_int().
 
 mod_options(_Host) ->
     [{claims_per_minute, 60},
-     {keys_per_minute, 100}].
+     {keys_per_minute, 20},
+     {keys_per_hour, 25},
+     {keys_per_claimer, 3}].
 
 mod_doc() ->
     #{desc =>
@@ -118,12 +139,24 @@ mod_doc() ->
       opts =>
           [{claims_per_minute,
             #{value => ?T("Number"),
-              desc => ?T("Keys one bare JID may claim a minute (its domain ten times as many); "
-                         "past it the claim is refused. The default is 60.")}},
+              desc => ?T("Keys one local account may claim a minute, of all accounts "
+                         "together (a remote server, all its accounts as one, and its "
+                         "domain ten times as many); past it each device's fallback key "
+                         "is answered. The default is 60.")}},
            {keys_per_minute,
             #{value => ?T("Number"),
               desc => ?T("One-time keys of one account handed out a minute; past it the "
-                         "device's fallback key is answered. The default is 100.")}}]}.
+                         "device's fallback key is answered. The default is 20.")}},
+           {keys_per_hour,
+            #{value => ?T("Number"),
+              desc => ?T("One-time keys of one device handed out an hour, to all claimers "
+                         "together; past it the fallback key. Below the fifty a device "
+                         "keeps, so no one empties a pool between its device's connects. "
+                         "The default is 25.")}},
+           {keys_per_claimer,
+            #{value => ?T("Number"),
+              desc => ?T("One-time keys of one device handed out to one claimer an hour; "
+                         "past it the fallback key. The default is 3.")}}]}.
 
 %%--------------------------------------------------------------------
 %% The process: it owns the counters of the rate limits
@@ -156,10 +189,13 @@ terminate(_Reason, _Host) ->
 code_change(_OldVsn, Host, _Extra) ->
     {ok, Host}.
 
-%% The windows before the last two gone.
+%% The windows before the last two gone: a minute's {Key, W}, a longer
+%% window's {Key, {Window, W}}.
 purge(Host, Now) ->
     W = Now div ?MINUTE,
-    catch ets:select_delete(table(Host), [{{{'_', '$1'}, '_'}, [{'<', '$1', W - 1}], [true]}]),
+    catch ets:select_delete(table(Host), [{{{'_', '$1'}, '_'}, [{is_integer, '$1'}, {'<', '$1', W - 1}], [true]},
+                                          {{{'_', {'$1', '$2'}}, '_'},
+                                           [{'<', '$2', {'-', {'div', Now, '$1'}, 1}}], [true]}]),
     ok.
 
 %% Whether Cost more of Key fit within Max a minute (a fixed window), counted
@@ -167,16 +203,36 @@ purge(Host, Now) ->
 %% limited.
 -spec rate(binary(), term(), pos_integer(), non_neg_integer()) -> boolean().
 rate(Host, Key, Max, Cost) ->
-    W = erlang:system_time(millisecond) div ?MINUTE,
-    K = {Key, W},
-    try ets:update_counter(table(Host), K, {2, 0}, {K, 0}) of
-        N when N + Cost > Max ->
-            false;
-        _ ->
-            ets:update_counter(table(Host), K, {2, Cost}),
-            true
+    case fits(Host, [{Key, Max, ?MINUTE}], Cost) of
+        true -> count(Host, [{Key, Max, ?MINUTE}], Cost), true;
+        false -> false
+    end.
+
+window_key(Key, ?MINUTE, Now) -> {Key, Now div ?MINUTE};
+window_key(Key, Window, Now) -> {Key, {Window, Now div Window}}.
+
+%% Whether Cost more fit in each {Key, Max, Window} (fixed windows of Window
+%% ms), nothing counted; true without the module's table.
+fits(Host, Budgets, Cost) ->
+    Now = erlang:system_time(millisecond),
+    try
+        lists:all(fun({Key, Max, Window}) ->
+                          K = window_key(Key, Window, Now),
+                          ets:update_counter(table(Host), K, {2, 0}, {K, 0}) + Cost =< Max
+                  end, Budgets)
     catch error:badarg ->
             true
+    end.
+
+%% Cost counted in each budget.
+count(Host, Budgets, Cost) ->
+    Now = erlang:system_time(millisecond),
+    try
+        [ets:update_counter(table(Host), K, {2, Cost}, {K, 0})
+         || {Key, _, Window} <- Budgets, K <- [window_key(Key, Window, Now)]],
+        ok
+    catch error:badarg ->
+            ok
     end.
 
 opt(Host, Name) ->
@@ -477,10 +533,24 @@ valid_key(Text) ->
     catch _:_ -> false
     end.
 
+%% The node's items, when its access model is open (§2, §4.1 ask for it):
+%% mod_pubsub:get_items/2 applies none, and a node a client left at PEP's
+%% default (presence) is not for strangers nor the federation (FR13 S6).
 items(Host, LUser, Node) ->
-    try mod_pubsub:get_items({LUser, Host, <<>>}, Node) of
-        L when is_list(L) -> L;
-        _ -> []
+    PH = {LUser, Host, <<>>},
+    try mod_pubsub:tree_action(PH, get_node, [PH, Node]) of
+        #pubsub_node{options = Opts} ->
+            case proplists:get_value(access_model, Opts) of
+                open ->
+                    case mod_pubsub:get_items(PH, Node) of
+                        L when is_list(L) -> L;
+                        _ -> []
+                    end;
+                _ ->
+                    []
+            end;
+        _ ->
+            []
     catch _:_ ->
             []
     end.
@@ -506,11 +576,13 @@ b64_decode(B) ->
 %% §4.1 The claim
 %%--------------------------------------------------------------------
 
-%% Keys of the devices Devs of LUser@Host for Claimer (any term: a bare
-%% JID's {LUser, LServer}, {server, Origin} for the federation): within the
-%% claimer's keys a minute (and its domain's, ClaimerDomain), each
-%% {Dev, {key, KeyID, JSON, Fallback}} or {Dev, missing}; past them each
-%% device's fallback key, no pool key taken.
+%% Keys of the devices Devs of LUser@Host for Claimer (any term: a local
+%% bare JID's {LUser, LServer, <<>>}, {server, Domain} for a remote server's
+%% accounts and for the federation): within the claimer's keys a minute (and
+%% its domain's, ClaimerDomain), each {Dev, {key, KeyID, JSON, Fallback}} or
+%% {Dev, missing}; past them each device's fallback key, no pool key taken.
+%% A pool key only within the device's budgets (keys_per_claimer,
+%% keys_per_hour, the account's keys_per_minute), else the fallback.
 -spec claim(binary(), binary(), [binary()], {term(), binary()}) ->
           {ok, [{binary(), {key, binary(), binary(), boolean()} | missing}]}.
 claim(Host, LUser, Devs, {Claimer, ClaimerDomain}) ->
@@ -525,7 +597,7 @@ claim(Host, LUser, Devs, {Claimer, ClaimerDomain}) ->
         rate(Host, {domain, ClaimerDomain}, Max * ?DOMAIN_FACTOR, N) of
         true ->
             Lock = {{?MODULE, LUser, Host}, self()},
-            case global:trans(Lock, fun() -> [{D, take(Host, LUser, D)} || D <- Devs] end,
+            case global:trans(Lock, fun() -> [{D, take(Host, LUser, D, Claimer)} || D <- Devs] end,
                               [node() | nodes()], lock_retries()) of
                 L when is_list(L) ->
                     {ok, L};
@@ -552,14 +624,19 @@ fallback_of(Host, LUser, Dev) ->
         _ -> missing
     end.
 
-%% Under the account's lock: a key of its pool (retracted), or the
-%% fallback key, of a device the node has.
-take(Host, LUser, Dev) ->
+%% Under the account's lock: a key of its pool (retracted) within the
+%% device's budgets, or the fallback key, of a device the node has. The
+%% budgets count only keys handed out, and the lock makes check and count
+%% one step for this account.
+take(Host, LUser, Dev, Claimer) ->
     case device(Host, LUser, Dev) of
         {ok, #{fallback := Fallback}} ->
-            case rate(Host, {account, LUser}, opt(Host, keys_per_minute), 1) andalso
-                take_pool(Host, LUser, pool(Host, LUser, Dev)) of
+            Budgets = [{{pair, Claimer, LUser, Dev}, opt(Host, keys_per_claimer), ?HOUR},
+                       {{device, LUser, Dev}, opt(Host, keys_per_hour), ?HOUR},
+                       {{account, LUser}, opt(Host, keys_per_minute), ?MINUTE}],
+            case fits(Host, Budgets, 1) andalso take_pool(Host, LUser, pool(Host, LUser, Dev)) of
                 {ok, KeyID, Text} ->
+                    count(Host, Budgets, 1),
                     {key, KeyID, Text, false};
                 _ ->
                     case Fallback of
@@ -613,13 +690,22 @@ process_iq(#iq{type = get, from = From, to = #jid{luser = LUser, lserver = Host}
                 true ->
                     xmpp:make_error(IQ, xmpp:err_bad_request(<<"A <key/> names no device">>, Lang));
                 false ->
-                    Claimer = {jid:remove_resource(jid:tolower(From)), From#jid.lserver},
+                    Claimer = claimer(From),
                     {ok, Got} = claim(Host, LUser, Devs, Claimer),
                     xmpp:make_iq_result(IQ, claim_el(Got))
             end
     end;
 process_iq(#iq{lang = Lang} = IQ) ->
     xmpp:make_error(IQ, xmpp:err_bad_request(<<"A get with <claim/> to an account">>, Lang)).
+
+%% A local account by its bare JID; a remote server's accounts as the
+%% server (FR13 S1: fresh local parts there cost nothing), as the
+%% federation's claims are.
+claimer(#jid{lserver = LServer} = From) ->
+    case ejabberd_router:is_my_host(LServer) of
+        true -> {jid:remove_resource(jid:tolower(From)), LServer};
+        false -> {{server, LServer}, LServer}
+    end.
 
 -spec claim_el([{binary(), {key, binary(), binary(), boolean()} | missing}]) -> xmlel().
 claim_el(Got) ->
