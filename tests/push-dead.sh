@@ -91,7 +91,7 @@ compose exec -T ejabberd sh -c "grep -A5 -E '^  mod_(ping|stream_mgmt):' conf/ej
     | grep -E '^  mod_ping|^  mod_stream_mgmt|^    (send_pings|ping_interval|ping_ack_timeout|ack_timeout|resume_timeout):' | sed 's/^/        /'
 
 erl() {
-    compose exec -T ejabberd sh -c 'cd /opt/ejabberd-26.09/bin && e=$(find .. -path "*/bin/erl" -type f | head -1) &&
+    compose exec -T ejabberd sh -c 'cd /opt/ejabberd-[0-9]*/bin && e=$(find .. -path "*/bin/erl" -type f | head -1) &&
         b=$(find ../releases -name start_clean.boot | head -1) &&
         "$e" -boot "${b%.boot}" -boot_var RELEASE_LIB ../lib -noshell -pa ../lib/*/ebin -eval "$0"' "$1"
 }

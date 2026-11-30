@@ -30,12 +30,21 @@ anonymous_test_() ->
 	      {"without anonymous_username, the release's name: digits alone", fun digits/0}]
      end}.
 
+%% is_anonymous_session/1 is the 26.09 patch's export; upstream's master
+%% (processone/ejabberd#4667) keeps its own internal, which
+%% anonymous_purged/0 checks by what it does.
 sessions() ->
-    ?assert(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, anonymous}])),
-    ?assert(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_anonymous}])),
-    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_mnesia}])),
-    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, mod_auth_fast}])),
-    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([])),
+    {module, _} = code:ensure_loaded(ejabberd_auth_anonymous),
+    case erlang:function_exported(ejabberd_auth_anonymous, is_anonymous_session, 1) of
+	true ->
+	    ?assert(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, anonymous}])),
+	    ?assert(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_anonymous}])),
+	    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_mnesia}])),
+	    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, mod_auth_fast}])),
+	    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([]));
+	false ->
+	    ok
+    end,
     ?assert(ejabberd_auth_anonymous:is_anonymous_auth_module(anonymous)),
     ?assertNot(ejabberd_auth_anonymous:is_anonymous_auth_module(unknown)).
 

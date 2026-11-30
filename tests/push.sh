@@ -134,7 +134,7 @@ check "apushd connected as push.$DOMAIN" sh -c "$COMPOSE --env-file '$state/comp
 
 # Erlang in ejabberd's container: the device's key, and opening an envelope
 erl() {
-    compose exec -T ejabberd sh -c 'cd /opt/ejabberd-26.09/bin && e=$(find .. -path "*/bin/erl" -type f | head -1) &&
+    compose exec -T ejabberd sh -c 'cd /opt/ejabberd-[0-9]*/bin && e=$(find .. -path "*/bin/erl" -type f | head -1) &&
         b=$(find ../releases -name start_clean.boot | head -1) &&
         "$e" -boot "${b%.boot}" -boot_var RELEASE_LIB ../lib -noshell -pa ../lib/*/ebin -eval "$0"' "$1"
 }

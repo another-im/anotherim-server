@@ -186,7 +186,9 @@ and we did not send it:
   `mentions='urn:xmpp:mentions:0#channel'` (everyone). The occupant id is
   recomputed as `mod_muc` makes it, from the room's salt (read from the
   room's process by `mod_apush_muc`, a beam shipped beside `mod_apush`'s,
-  and kept 10 minutes per room), so it matches only in this
+  and kept 10 minutes per room; 26.09's form, or upstream master's since
+  b33f2cc64, which drops the room's JID and keeps the salt base64 in the
+  stored room: the release's `#state{}` tells which), so it matches only in this
   server's own rooms; a room it cannot reach is no match. A push for an
   offline MucSub subscriber is decided in the room's own process, which
   cannot ask itself: there the salt is the one stored with the room, so

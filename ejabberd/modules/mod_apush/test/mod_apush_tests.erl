@@ -208,7 +208,21 @@ rules_test_() ->
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
       fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0,
       fun nick_in_text/0, fun markup_mentions/0, fun quiet_chats/0, fun notification/0, fun collapse/0, fun small_things/0,
-      fun read_rules/0, fun both_namespaces/0, fun forged_carbons/0]}.
+      fun read_rules/0, fun both_namespaces/0, fun forged_carbons/0, fun occupant_id_forms/0]}.
+
+%% Both of mod_muc_room's occupant ids, whichever this release computes
+%% (the running room's is checked against it in occupant_mentions/0), and
+%% the salt as master stores it, base64, or as 26.09 does, raw.
+occupant_id_forms() ->
+    Salt = <<"0123456789abcdef">>,
+    Room = <<"talk@conference.example.com">>,
+    ?assertEqual(base64:encode(crypto:hash(sha256, <<Salt/binary, 0, "ann@example.com">>)),
+		 mod_apush_muc:occupant_id(true, Room, Salt, <<"ann@example.com">>)),
+    ?assertEqual(misc:term_to_base64(crypto:hash(sha256, <<Salt/binary, ":", Room/binary, ":ann@example.com">>)),
+		 mod_apush_muc:occupant_id(false, Room, Salt, <<"ann@example.com">>)),
+    ?assertEqual(Salt, mod_apush_muc:stored(true, base64:encode(Salt))),
+    ?assertEqual(<<"not base64!">>, mod_apush_muc:stored(true, <<"not base64!">>)),
+    ?assertEqual(Salt, mod_apush_muc:stored(false, Salt)).
 
 %% A carbon is the account's own server's: one from anyone else is not
 %% opened (ejabberd does not drop it), so what it holds pushes nothing.
@@ -1503,7 +1517,7 @@ pending() ->
 		  Q = lists:foldl(fun({N, P}, Acc) -> p1_queue:in({N, erlang:timestamp(), P}, Acc) end,
 				  p1_queue:new(), lists:enumerate(Stanzas)),
 		  State0 = #{push_enabled => true, push_session_id => ID, mgmt_queue => Q,
-			     jid => j(<<"ann@example.com/pending">>)},
+			     jid => j(<<"ann@example.com/pending">>), lserver => ?HOST},
 		  State = case get(apush_test_done) of
 			      undefined -> State0;
 			      Done -> State0#{apush_pushed => Done}
@@ -2141,9 +2155,19 @@ to_pending(Full, ID, Pkt) ->
     #jid{lserver = S} = From = j(Full),
     State = #{jid => From, push_enabled => true, push_session_id => ID, mgmt_state => pending},
     with_apushd(S, fun() ->
-	ejabberd_hooks:run_fold(c2s_handle_send, S, State, [Pkt, ok]),
+	to_session(S, State, Pkt),
 	collect()
     end).
+
+%% Pkt handed to the session of State (pending) as ejabberd_c2s hands it
+%% on to mod_push: 26.09's pushes from the c2s_handle_send hook, upstream's
+%% master (after 26.09) from user_receive_packet, before the send.
+to_session(S, State, Pkt) ->
+    {module, mod_push} = code:ensure_loaded(mod_push),
+    case erlang:function_exported(mod_push, user_receive_packet, 1) of
+	true -> ejabberd_hooks:run_fold(user_receive_packet, S, {Pkt, State#{lserver => S}}, []);
+	false -> ejabberd_hooks:run_fold(c2s_handle_send, S, State, [Pkt, ok])
+    end.
 
 %% The same, with no session: mod_push's archive and offline paths, which
 %% push through every registration of the account; here those of session ID.
@@ -2227,7 +2251,7 @@ one_session_window() ->
     ?assertEqual(result, enable_in(Full, <<"alert">>, [key_field(Pub)])),
     with_apushd(?THROTTLE, fun() ->
 	State = #{jid => j(Full), push_enabled => true, push_session_id => ID, mgmt_state => pending},
-	Send = fun(Pkt) -> ejabberd_hooks:run_fold(c2s_handle_send, ?THROTTLE, State, [Pkt, ok]), collect() end,
+	Send = fun(Pkt) -> to_session(?THROTTLE, State, Pkt), collect() end,
 	?assertEqual([<<"alert">>], tokens(Send(msg(Bob, Full, chat, <<"1">>, [])))),
 	?assertEqual([], Send(msg(Bob, Full, chat, <<"2">>, []))),
 	[Trailing] = window_end(),
@@ -2267,7 +2291,7 @@ reads(Pub) ->
 pend(Full, ID) ->
     #jid{lserver = S} = From = j(Full),
     ejabberd_hooks:run_fold(c2s_session_pending, S,
-			    #{jid => From, push_enabled => true, push_session_id => ID,
+			    #{jid => From, lserver => S, push_enabled => true, push_session_id => ID,
 			      mgmt_queue => p1_queue:new()}, []),
     ok.
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # make test-matrix-deb: ejabberd-mod-matrix-gw (make module-deb) on ejabberd
-# 26.09 as ProcessOne's package ships it (the Dockerfile's base stage: the
+# 26.09 as ProcessOne's package ships it (ejabberd/deb.Dockerfile's base stage: the
 # release unpacked, none of this repository's modules), configured as the
 # package's README says, asked its federation version over HTTP: the fork's
 # name with -pa in ejabberdctl.cfg, and the release's own without it, so the
@@ -23,7 +23,7 @@ deb=$(ls "$here/$dist"/ejabberd-mod-matrix-gw_*_amd64.deb 2>/dev/null | tail -1)
 megolm_deb=$(ls "$here/$dist"/ejabberd-mod-megolm_*_amd64.deb 2>/dev/null | tail -1)
 [ -n "$megolm_deb" ] || { echo "no ejabberd-mod-megolm .deb in $dist: make module-deb"; exit 1; }
 tag=anotherim-ejabberd-stock:local
-"$engine" build -q --target base -t "$tag" -f "$here/ejabberd/Dockerfile" "$here" >/dev/null
+"$engine" build -q --target base -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here" >/dev/null
 
 status=0
 "$engine" run --rm --user root --entrypoint sh -v "$deb:/tmp/matrix-gw.deb:ro,z" -v "$megolm_deb:/tmp/megolm.deb:ro,z" "$tag" -eu -c '

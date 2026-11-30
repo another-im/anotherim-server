@@ -1,8 +1,9 @@
 # anotherim-server
 
-The XMPP server for the AnotherIM clients: ejabberd 26.09 (ProcessOne's
-release) with two modules of ours and one configuration for every
-deployment, run by compose (Docker or Podman) with the push daemon
+The XMPP server for the AnotherIM clients: ejabberd (upstream's master at
+a pinned commit, with the patches it lacks; production's own runs
+ProcessOne's 26.09 .deb with our packages) with the modules of ours and one
+configuration for every deployment, run by compose (Docker or Podman) with the push daemon
 [apushd](https://dev.another.im/another-im/apushd) beside it and, if you
 like, the Telegram gateway
 [tackygram](https://dev.another.im/another-im/tackygram), the Delta Chat
@@ -25,8 +26,10 @@ anotherim-server/
                            built from its source, the component appended)
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
-    Dockerfile             ejabberd 26.09-1 on Debian trixie; the modules compiled with the
+    Dockerfile             the image: ejabberd master at a pinned commit, built from source with
+                           patches-master/, on Debian trixie; the modules compiled with the
                            release's erl, their tests run in the build
+    deb.Dockerfile         the .debs' build (make module-deb): ProcessOne's 26.09-1 with patches/
     ejabberd.yml           the configuration, carried by the image
     build-modules.sh       compiles the modules and runs their tests
     test_runner.erl        runs the tests under cover; starts the ejabberd they test on
@@ -40,7 +43,8 @@ anotherim-server/
       mod_tombstones/      a deleted account's username never registered again
       mod_asip/            the XMPP-to-SIP phone gateway (numbers as <number>@sip.<domain>, the PBX
                            registered as its SIP peer); upstream.patch, mod_sip's fixes offered to ProcessOne
-    patches/               changes to ejabberd's own source, applied in the build (see "Patched ejabberd")
+    patches/               changes to ejabberd 26.09's own source, for the .debs (see "Patched ejabberd")
+    patches-master/        those master does not have yet, for the image (see "Patched ejabberd")
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
@@ -1190,6 +1194,50 @@ None of them needs a line in ejabberd.yml here.
 
 ## Patched ejabberd
 
+Two ejabberds, two sets of patches (2026-11-30):
+
+- **The image** (`make image`, `ejabberd/Dockerfile`) is upstream's master
+  at a pinned commit (`EJABBERD_COMMIT`: 8dabd0932 of 2026-11-29, which
+  upstream's configure calls 26.09.179), built from its source (pinned by
+  SHA-256) as upstream's own release (`make rel`, its Erlang/OTP 28 runtime
+  included, in `/opt/ejabberd-26.09.179`), with the patches master does
+  not have yet: `ejabberd/patches-master/`, in the order of its `series`,
+  the `xmpp-*.patch` to the xmpp library the commit's rebar.lock pins
+  (1f05bf01, checked). The build stage runs `ejabberd/patches/test/` on
+  it, and upstream's own suites for what it took of ours
+  (`muc_captcha_grace_tests`, `captcha_pow_tests`).
+- **Production's .debs** (`make module-deb`, `ejabberd/deb.Dockerfile`)
+  stay on ProcessOne's 26.09-1 and `ejabberd/patches/`, the 26.09 set
+  described below.
+
+A newer master: set `EJABBERD_COMMIT`, `EJABBERD_SRC_SHA256`,
+`EJABBERD_VERSION` (`git describe --tags` there, `-g...` dropped, the
+first `-` a dot) and `XMPP_COMMIT` in `ejabberd/Dockerfile`, and drop from
+`ejabberd/patches-master/` what upstream has taken. Where each patch of
+the 26.09 set stands on master 8dabd0932:
+
+| 26.09 patch | on master |
+|---|---|
+| ejabberd-captcha-pow-challenges | upstream: #4669 (ed8909029, reworked) |
+| ejabberd-muc-captcha-grace | upstream: #4659 (5d0dc669a, 715e21bc1, 950c9a8a8; a kick or ban also revokes the pass) |
+| ejabberd-muc-captcha-subscribe | upstream: #4660 (c805c5c91), but for the solve noted for the grace period: patches-master's ejabberd-muc-captcha-subscribe-grace (the two PRs went in apart) |
+| ejabberd-mod-privilege | upstream: #4651 (39e941c2a, 63e521f01, 8f7be78b9, the same) |
+| ejabberd-sm-replaced-wait | patches-master (upstream branch fix/sm-resume-replaced-wait, no PR yet) |
+| ejabberd-sasl-anonymous | upstream: #4667 (809fbe766), #4668 (a3f5d0600); `mod_last`'s part by hook order in `ejabberd_sm` |
+| ejabberd-anonymous-username | patches-master (upstream took an `anonymous_user` ACL rule instead, #4670, 95111b78e) |
+| ejabberd-sasl2-anonymous | upstream: #4671 (93ab163ca, the same; and 2af76a482) |
+| xmpp-anonymous-username | patches-master (the library's half of the option) |
+| xmpp-sasl2-anonymous | upstream: processone/xmpp#121 (a06129d, the same) |
+| ejabberd-roster-probe | patches-master (#4674, open) |
+| ejabberd-blocking-error | patches-master (the export list on master's `mod_blocking`) |
+| ejabberd-blocked-not-archived | patches-master |
+| xmpp-scram-gs2-y | patches-master |
+| ejabberd-muc-membersonly | patches-master (master's `set_role/5`, `#affiliation{}`) |
+| ejabberd-captcha-pow-web | patches-master (upstream branch fix/captcha-pow-web, 19b21af3f, with its doc and eunit cases) |
+| ejabberd-invite-preauth-captcha | patches-master (upstream branch fix/invite-preauth-captcha) |
+
+The rest of this section is the 26.09 set.
+
 The release's `captcha_pow` (our processone/ejabberd#4594) reaches only the
 registration form: a CAPTCHA-protected room's join challenge has only the
 image, and with no `captcha_cmd`, as here, a room cannot be made
@@ -1198,8 +1246,8 @@ gives `ejabberd_captcha:create_captcha/6`, the message challenge of
 `mod_muc_room` (and `mod_block_strangers`), the SHA-256 field beside the
 image (or alone), bound to the occupant JID, the
 answer checked by the release's own `process_pow_reply`, and makes
-`is_feature_available/0` true with `captcha_pow` alone. The build
-stage applies the patches to the release's 26.09 source (pinned by
+`is_feature_available/0` true with `captcha_pow` alone. The .debs' build
+stage (`ejabberd/deb.Dockerfile`) applies the patches to the release's 26.09 source (pinned by
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
 grace period, the subscribe, mod_privilege, the resumption wait, SASL
 ANONYMOUS, the anonymous username, SASL2 for anonymous logins, the roster probe,
@@ -1211,8 +1259,8 @@ release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
 compiles the files they touch with the
 modules -- and every file of the release that includes a header they
 change -- and runs `ejabberd/patches/test/` and the patches' own tests on
-them; the image carries the BEAM files over the release's own, the headers
-over its include/. No configuration changes:
+them; the patch package carries the BEAM files over the release's own, the
+headers over its include/. No configuration changes:
 `captcha_pow` is already set. The patch is written against upstream
 (`git format-patch`, it applies to master as well) and is a candidate for a
 pull request to processone/ejabberd; once a release has it, the patches
@@ -1299,8 +1347,8 @@ same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
 `xmpp_config`, `xmpp_sasl_anonymous` and `xmpp_stream_in` in its own ebin)
 and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
-`ejabberd-patch-captcha-pow`, built from the image's build stage, so the
-package and the image carry byte-identical files. It installs them into the
+`ejabberd-patch-captcha-pow`, built from `ejabberd/deb.Dockerfile`'s build
+stage, the beams its eunit suites passed on. It installs them into the
 release's ebin (the header into its include/) and moves the release's own
 aside with `dpkg-divert` (to `<name>.distrib`, which the code loader never
 reads); removing the package puts them back, and an upgrade to a package
@@ -1572,8 +1620,10 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
 ```
 
 - **`make test`.** The modules' eunit suites run against the release while
-  the image builds, and fail the build below 99 % of any module's lines
-  covered.
+  the image builds (upstream's master with `ejabberd/patches-master/`), and
+  fail the build below 99 % of any module's lines covered; `make
+  module-deb` runs the same suites against ProcessOne's 26.09-1 with the
+  26.09 set before it packs a beam.
   - `mod_apush_tests` checks the rules, then every path on a running
     ejabberd.
   - `mod_s3_upload_tests` checks the signature against AWS's published

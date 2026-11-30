@@ -3,14 +3,19 @@
 # change with the release's own erl and runs their eunit suites under cover
 # (at least 99 % of each module's lines, all of them for mod_asip's pure
 # translators, 90 % of the Matrix gateway fork's own files; the runner is
-# test_runner.erl, beside this script). The Dockerfile's build stage runs
-# it; the modules are in /build/<name>, OTP's eunit in /build/otp-lib.
-# Writes /build/out (the image's beams). The fork of mod_matrix_gw keeps
+# test_runner.erl, beside this script). The build stages of
+# ejabberd/Dockerfile (the image: upstream's master, built from patched
+# source) and ejabberd/deb.Dockerfile (the .debs: ProcessOne's 26.09, whose
+# patched files /build/patched* hold) run it, with the release in
+# EJABBERD_ROOT; the modules are in /build/<name>, OTP's eunit in
+# /build/otp-lib, the patches' suites in /build/patches/test (and
+# /build/patched-test, /build/upstream-test: those of a patch's own and
+# upstream's). Writes /build/out (the image's beams). The fork of mod_matrix_gw keeps
 # upstream's module names, so its beams replace the release's own in the
 # image; its version string carries MATRIX_GW_STAMP (the fork's last
 # commit, from the Makefile).
 set -eu
-root=/opt/ejabberd-26.09
+root=${EJABBERD_ROOT:-/opt/ejabberd-26.09}
 ebin=$(find "$root/lib" -mindepth 1 -maxdepth 1 -type d -name 'ejabberd-*' -print -quit)/ebin
 include=$(dirname "$ebin")/include
 xmpp_ebin=$(find "$root/lib" -mindepth 1 -maxdepth 1 -type d -name 'xmpp-*' -print -quit)/ebin
@@ -24,7 +29,10 @@ ln -sfn "$eunit" /build/lib/eunit
 # /build/patched-include) over the release's own, before anything is
 # compiled: our modules that include one (mod_apush_muc reads a room's
 # #state{}) are built against the record the patched mod_muc_room keeps
-cp /build/patched-include/*.hrl "$include/"
+# (none on master, whose release is built from the patched source)
+# files PATTERN...: those that exist
+files() { for f in "$@"; do [ -e "$f" ] && printf '%s\n' "$f"; done; return 0; }
+for h in $(files /build/patched-include/*.hrl); do cp "$h" "$include/"; done
 
 run() {
     (cd "$root/bin" && "$erl" -boot "$boot" -boot_var RELEASE_LIB ../lib -noshell \
@@ -61,27 +69,40 @@ run -eval "
 # that include a header they change (the Dockerfile copied both, patched,
 # into /build/patched): into the image's beams, and over the release's own
 # here too, so the suites below run on the ejabberd the image carries
-compile /build/out "" /build/patched/*.erl
-for f in /build/patched/*.erl; do
-    m=$(basename "$f" .erl)
-    cp "/build/out/$m.beam" "$ebin/$m.beam"
-done
+patched=$(files /build/patched/*.erl)
+if [ -n "$patched" ]; then
+    # shellcheck disable=SC2086
+    compile /build/out "" $patched
+    for f in $patched; do
+        m=$(basename "$f" .erl)
+        cp "/build/out/$m.beam" "$ebin/$m.beam"
+    done
+fi
 # the xmpp library's files the xmpp-*.patch change (the Dockerfile copied
 # them, patched, into /build/patched-xmpp): built with the library's own
 # headers into /build/out-xmpp, and over the release's own here too
-compile /build/out-xmpp "{i, \"$(dirname "$xmpp_ebin")/include\"}" /build/patched-xmpp/*.erl
-for f in /build/patched-xmpp/*.erl; do
-    m=$(basename "$f" .erl)
-    cp "/build/out-xmpp/$m.beam" "$xmpp_ebin/$m.beam"
-done
+patched_xmpp=$(files /build/patched-xmpp/*.erl)
+if [ -n "$patched_xmpp" ]; then
+    # shellcheck disable=SC2086
+    compile /build/out-xmpp "{i, \"$(dirname "$xmpp_ebin")/include\"}" $patched_xmpp
+    for f in $patched_xmpp; do
+        m=$(basename "$f" .erl)
+        cp "/build/out-xmpp/$m.beam" "$xmpp_ebin/$m.beam"
+    done
+fi
 # again with TEST (the modules' internals exported), the suites and the
-# runner; each suite's ejabberd configuration beside its beam
+# runner; each suite's ejabberd configuration beside its beam. The
+# patches' suites: every *_tests.erl of theirs.
+patch_suites=$(files /build/patches/test/*_tests.erl /build/patched-test/*_tests.erl /build/upstream-test/*_tests.erl)
 # shellcheck disable=SC2086
 compile /build/testbeam "{d, 'TEST'}" $modules /build/test_runner.erl \
-    /build/mod_*/test/*.erl /build/patches/test/*.erl /build/patched-test/*.erl
-# mod_muc_room with TEST too: the grace period's internals for
-# muc_captcha_grace_tests (from ejabberd-muc-captcha-grace.patch)
-compile /build/testbeam "{d, 'TEST'}" /build/patched/mod_muc_room.erl
+    /build/mod_*/test/*.erl $patch_suites
+# the release's files whose internals the suites call, with TEST too:
+# mod_muc_room's grace period for muc_captcha_grace_tests
+# (ejabberd-muc-captcha-grace.patch's on 26.09), and on master those beside
+# upstream's suites (mod_muc_room, ejabberd_captcha for captcha_pow_tests)
+# shellcheck disable=SC2046
+compile /build/testbeam "{d, 'TEST'}" $(files /build/patched/mod_muc_room.erl /build/upstream-test/*.erl | grep -v '_tests\.erl$')
 cp /build/mod_*/test/*.yml /build/patches/test/*.yml /build/testbeam/
 # mod_asip's SDP fixtures (a browser's offer, FreeSWITCH's) beside its suites
 rm -rf /build/testbeam/asip-fixtures
@@ -96,5 +117,10 @@ asip_covered=$(for f in /build/mod_asip/src/*.erl; do
     esac
 done)
 asip_covered=${asip_covered%,}
+# upstream's suites last: captcha_pow_tests leaves ejabberd_captcha's table
+# behind, owned by the test, where no ejabberd may start after it
+patch_suite_list=$( (for f in $patch_suites; do case $f in /build/upstream-test/*) ;; *) basename "$f" .erl ;; esac; done | sort
+                     for f in $patch_suites; do case $f in /build/upstream-test/*) basename "$f" .erl ;; esac; done | sort) |
+                   tr '\n' ',' | sed 's/,$//; s/,/, /g')
 run -pa /build/testbeam \
-    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_guests_tests, mod_tombstones_tests, mod_tombstones_sql_tests, mod_megolm_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, mod_matrix_gw_ns_tests, mod_matrix_gw_service_tests, ejabberd_captcha_pow_tests, ejabberd_captcha_web_tests, muc_captcha_grace_tests, muc_captcha_room_tests, mod_privilege_tests, sasl_anonymous_tests, anonymous_username_tests, sasl2_anonymous_tests, blocking_tests, scram_gs2_y_tests, muc_membersonly_tests, invite_preauth_captcha_tests], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, {mod_guests, 99}, {mod_tombstones, 99}, {mod_tombstones_mnesia, 99}, {mod_tombstones_sql, 99}, {mod_megolm, 95}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}, {mod_matrix_gw_ns, 90}, {mod_matrix_gw_service, 90}])."
+    -eval "test_runner:run([mod_apush_tests, mod_s3_upload_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_guests_tests, mod_tombstones_tests, mod_tombstones_sql_tests, mod_megolm_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, mod_matrix_gw_ns_tests, mod_matrix_gw_service_tests, $patch_suite_list], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_s3_upload, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, {mod_guests, 99}, {mod_tombstones, 99}, {mod_tombstones_mnesia, 99}, {mod_tombstones_sql, 99}, {mod_megolm, 95}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}, {mod_matrix_gw_ns, 90}, {mod_matrix_gw_service, 90}])."

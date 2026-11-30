@@ -1,0 +1,17 @@
+# The order ejabberd/Dockerfile applies these to the source of ejabberd
+# master at its pinned commit (EJABBERD_COMMIT), one per line; each after
+# the ones above it. Those named xmpp-*.patch go to the source of the xmpp
+# library that commit's rebar.lock pins (XMPP_COMMIT) instead. These are the
+# patches of ejabberd/patches/ (the 26.09 set, the .debs') that upstream
+# master does not have; README.md, "Patched ejabberd", says which went upstream.
+ejabberd-muc-captcha-subscribe-grace.patch
+ejabberd-sm-replaced-wait.patch
+ejabberd-anonymous-username.patch
+xmpp-anonymous-username.patch
+ejabberd-roster-probe.patch
+ejabberd-blocking-error.patch
+ejabberd-blocked-not-archived.patch
+xmpp-scram-gs2-y.patch
+ejabberd-muc-membersonly.patch
+ejabberd-captcha-pow-web.patch
+ejabberd-invite-preauth-captcha.patch

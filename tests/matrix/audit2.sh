@@ -17,7 +17,7 @@ if want audit2; then
     # erl EXPR: EXPR evaluated in ejabberd's node
     erl() {
         compose exec -T ejabberd sh -c \
-            'printf "%s\n" "$1" | "$(ls /opt/ejabberd-26.09/erts-*/bin/erl_call | head -1)" -sname ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e' \
+            'printf "%s\n" "$1" | "$(ls /opt/ejabberd-[0-9]*/erts-*/bin/erl_call | head -1)" -sname ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e' \
             sh "$1"
     }
 

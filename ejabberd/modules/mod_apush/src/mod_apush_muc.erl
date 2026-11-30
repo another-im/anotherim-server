@@ -1,9 +1,11 @@
 %%% mod_apush_muc: what mod_apush reads of one of this server's rooms.
 %%%
-%%% A room's XEP-0421 occupant ids are built into ejabberd 26.09's mod_muc:
-%%% the base64 of SHA-256 over "<salt>:<room JID>:<bare JID>", the salt
-%%% the room's own (made with it, kept with it), in mod_muc_room's
-%%% calculate_occupant_id/2, which is not exported. This module reads the
+%%% A room's XEP-0421 occupant ids are built into ejabberd's mod_muc, in
+%%% mod_muc_room's calculate_occupant_id/2, which is not exported: 26.09's
+%%% the base64 of SHA-256 over "<salt>:<room JID>:<bare JID>", upstream's
+%%% master since b33f2cc64 (after 26.09) the base64 of SHA-256 over
+%%% "<salt>\0<bare JID>"; the salt the room's own (made with it, kept with
+%%% it; master's 16 random bytes, stored base64). This module reads the
 %%% salt and the nicks of the present occupants from the room's process,
 %%% and nothing else; it is the only one to include mod_muc_room.hrl (its
 %%% #state{}), which cannot sit beside pubsub.hrl, since both define the
@@ -19,6 +21,10 @@
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
 -endif.
+
+%% Whether the release's mod_muc_room computes occupant ids as master's:
+%% its #state{} has `mods` from the same commit (b33f2cc64) on.
+-define(MASTER_MUC, lists:member(mods, record_info(fields, state))).
 
 %% The room's JID as the room encodes it and its salt, from the room's
 %% process (mod_muc_admin finds it, waking a hibernated room); `error` for
@@ -42,14 +48,29 @@ room_salt(Room) ->
 stored_salt(Name, Service) ->
     Opts = mod_muc:restore_room(ejabberd_router:host_of_route(Service), Service, Name),
     case is_list(Opts) andalso lists:keyfind(salt, 1, Opts) of
-	{salt, Salt} when is_binary(Salt), Salt /= <<>> -> {ok, {jid:encode(jid:make(Name, Service)), Salt}};
+	{salt, Salt} when is_binary(Salt), Salt /= <<>> ->
+	    {ok, {jid:encode(jid:make(Name, Service)), stored(?MASTER_MUC, Salt)}};
 	_ -> error
     end.
+
+%% The salt as the room keeps it in its process, from its stored options:
+%% master stores it base64 (and decodes it as its set_opts does).
+stored(true, Salt) ->
+    try base64:decode(Salt)
+    catch _:_ -> Salt
+    end;
+stored(false, Salt) ->
+    Salt.
 
 %% The occupant id of the bare JID User in the room room_salt/1 gave, as
 %% mod_muc_room computes it.
 -spec occupant_id(binary(), binary(), binary()) -> binary().
 occupant_id(RoomJID, Salt, User) ->
+    occupant_id(?MASTER_MUC, RoomJID, Salt, User).
+
+occupant_id(true, _RoomJID, Salt, User) ->
+    base64:encode(crypto:hash(sha256, <<Salt/binary, 0, User/binary>>));
+occupant_id(false, RoomJID, Salt, User) ->
     misc:term_to_base64(crypto:hash(sha256, <<Salt/binary, ":", RoomJID/binary, ":", User/binary>>)).
 
 %% The nicks of the room's present occupants, from the room's process;

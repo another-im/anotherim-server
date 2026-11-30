@@ -97,9 +97,10 @@
 # release has a new ebin directory anyway): remove the package first, and
 # rebuild it for that release while upstream does not carry the change.
 #
-# The beams are the image's own: the Dockerfile's build stage compiles them
+# The beams are ejabberd/deb.Dockerfile's build stage's: it compiles them
 # with the release's erl and runs their eunit suites, and this packs that
-# stage's output, so the packages and the image cannot drift apart. They go
+# stage's output. (The image, ejabberd/Dockerfile, builds the same module
+# sources against upstream's master and the patches master lacks.) They go
 # beside the release's own modules (/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin),
 # which is on the code path without any configuration (the Matrix gateway's
 # in /opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin); each package depends
@@ -174,7 +175,7 @@ captcha_pow_version=$(version ejabberd/patches)
 matrix_gw_stamp=$(git -C "$here" log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null || true)
 matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
 
-"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
+"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here"
 mkdir -p "$here/$out"
 # the packages of an earlier build go: each build is versioned by its commit,
 # and two sets in dist/ would make the test's globs ambiguous

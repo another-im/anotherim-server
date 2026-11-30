@@ -1,5 +1,6 @@
-# anotherim-server: ejabberd 26.09 with the organisation's modules, the push
-# daemon beside it and, when wanted, the Telegram gateway, the Delta Chat
+# anotherim-server: ejabberd (upstream's master at a pinned commit, with the
+# patches master lacks; ejabberd/Dockerfile) with the organisation's modules,
+# the push daemon beside it and, when wanted, the Telegram gateway, the Delta Chat
 # gateway, the people directory and the group rooms (MUX), run by compose
 # (docker or podman). One image and one configuration everywhere; a
 # deployment is its environment, which `make env` writes into
@@ -12,7 +13,7 @@
 #                                      appended (directory/Dockerfile)
 #   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
 #                                      in libtacky's build image, against a built checkout
-#   make test                          the server's build, stopping at the test stage
+#   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
