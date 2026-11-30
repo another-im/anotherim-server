@@ -432,7 +432,8 @@ api_permissions:
     what: "*"
   ## The HTTP API (the 5280 listener) takes an OAuth token alone, of the
   ## admin, with the scope ejabberd:admin: `ejabberdctl oauth_issue_token
-  ## admin@<domain> <seconds> ejabberd:admin`. No password (Basic auth),
+  ## admin <domain> <seconds> ejabberd:admin` (the image's ejabberd is
+  ## master's; on ProcessOne's 26.09: `admin@<domain> <seconds> ...`). No password (Basic auth),
   ## and the address alone is nothing: the sidecars share ejabberd's network namespace, so
   ## a request from the loopback says nothing of who sent it (an SSRF in
   ## one of them: the tackygram audits of 2026-10-25 and 2026-11-02, the

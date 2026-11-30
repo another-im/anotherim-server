@@ -1057,11 +1057,14 @@ The admin API on the loopback's 5280 takes the admin's OAuth token alone
 (no password, nothing for the address; the sidecars share that loopback):
 
 ```sh
-docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl oauth_issue_token admin@<domain> 3600 ejabberd:admin
+docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl oauth_issue_token admin <domain> 3600 ejabberd:admin
 curl -H "Authorization: Bearer <token>" -d '{"host":"<domain>"}' http://127.0.0.1:5280/api/registered_users   # inside the container's network
 ```
 
-No sidecar calls the API; ejabberdctl does the work.
+No sidecar calls the API; ejabberdctl does the work. (The image's
+ejabberd is master's, whose `oauth_issue_token` takes the user and the
+host apart; on ProcessOne's 26.09 it is `oauth_issue_token
+admin@<domain> 3600 ejabberd:admin`.)
 
 ### Deleted accounts
 

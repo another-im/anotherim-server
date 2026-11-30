@@ -68,8 +68,9 @@ says() {    # says PATTERN: $out matches the extended regexp PATTERN
 call() {    # call ARGS...: http ARGS..., its answer in $out and printed
     out=$(http "$@"); echo "      $out"
 }
-token() {   # token USER SCOPE: an OAuth token of USER@DOMAIN, an hour
-    ctl oauth_issue_token "$1@$DOMAIN" 3600 "$2" | awk '{print $1; exit}'
+token() {   # token USER SCOPE: an OAuth token of USER@DOMAIN, an hour (master's
+            # command takes the user and the host apart; 26.09's took the JID)
+    ctl oauth_issue_token "$1" "$DOMAIN" 3600 "$2" | awk '{print $1; exit}'
 }
 users="{\"host\":\"$DOMAIN\"}"
 refused='^40[13] '
