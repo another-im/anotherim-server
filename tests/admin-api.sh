@@ -9,7 +9,8 @@
 # Checked: with no credentials, registered_users, status and change_password
 # are refused and the password stays; the admin's right password by Basic
 # auth is refused too, as is bob's; a token of the admin with the scope
-# ejabberd:admin is answered, also for change_password; a token of bob with
+# ejabberd:admin is answered, also for change_password; bob is issued no
+# token at all (oauth_access: the admin alone); a token of bob with
 # that scope, one of the admin with another scope (a command's name) and a
 # revoked one are refused; ejabberdctl (the console) still works. About
 # 30 seconds. Exit status 0 when every check holds; KEEP=1 leaves the
@@ -94,6 +95,8 @@ call POST change_password "bearer:$admin" \
     "{\"user\":\"bob\",\"host\":\"$DOMAIN\",\"newpass\":\"secret-bob-2\"}"
 check "the admin's token: change_password answered" says '^200 '
 check "and bob's password is the new one" ctl check_password bob "$DOMAIN" secret-bob-2
+notoken() { ! ctl oauth_issue_token bob "$DOMAIN" 3600 ejabberd:admin 2>&1 | grep -Eq '^[A-Za-z0-9]{20,}([[:space:]]|$)'; }
+check "bob is issued no token (oauth_access: the admin alone)" notoken
 call POST registered_users "bearer:$(token bob ejabberd:admin)" "$users"
 check "bob's token (ejabberd:admin): refused" says "$refused"
 call POST registered_users "bearer:$(token admin registered_users)" "$users"

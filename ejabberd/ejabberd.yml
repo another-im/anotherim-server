@@ -158,7 +158,11 @@ captcha_pow: POW_DIFFICULTY
 registration_timeout: REGISTRATION_TIMEOUT
 
 ## ejabberd's own OAuth (X-OAUTH2 tokens for the API; not a login flow).
-oauth_access: all
+## Tokens for the admin alone (`ejabberdctl oauth_issue_token`, above the
+## admin API): no other account is issued one, whatever scope it asks, should
+## a listener ever mount ejabberd_oauth (FR13 S7).
+oauth_access:
+  allow: admin
 oauth_expire: 3600
 
 ## Let's Encrypt, by ejabberd itself, with CERTS=acme: `make up` asks once
@@ -537,8 +541,11 @@ modules:
   ## in-band registration): an account here, or the admin over the API,
   ## makes a link; the account it registers is not asked for the proof of
   ## work. The landing page is the release's, on the 5443 listener (/invite).
+  ## An account makes at most ten account invitations, used or pending (the
+  ## admin any number): each is an account with no proof of work (FR13 S9).
   mod_invites:
     access_create_account: accounts
+    max_invites: 10
     site_name: "@DOMAIN@"
   mod_last: {}
   ## https://ns.another.im/megolm/0's one-time-key claim (ejabberd/modules/
@@ -547,9 +554,15 @@ modules:
   ## claim at a time per account, else the device's fallback key. With or
   ## without the Matrix gateway (matrix-gw.yml, MATRIX_GW=1), which uses it
   ## for /user/keys/claim.
+  ## The budgets (FR13 S1): keys a minute per claimer (a remote server's
+  ## accounts are one), a device's pool keys an hour per claimer and in all
+  ## (below the fifty it keeps), an account's a minute; past any of them the
+  ## device's fallback key.
   mod_megolm:
     claims_per_minute: 60
-    keys_per_minute: 100
+    keys_per_claimer: 3
+    keys_per_hour: 25
+    keys_per_minute: 20
   ## The message archive, on the SQL database above (SQLite here).
   mod_mam:
     db_type: sql
