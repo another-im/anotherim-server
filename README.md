@@ -925,43 +925,36 @@ register and are pushed as before.
   keeps its messages), Matrix gateway rooms, a directory listing (the
   fence keeps a guest from the directory and the gateways now, but not
   what was made before), apushd's registrations.
-- **Named `guest-<hex>`.** The release names an anonymous user by digits
-  alone (a random 64-bit number and a counter), which nothing tells from
-  an account's name. `ejabberd-anonymous-username.patch` with its xmpp
-  library half (Patched ejabberd, below) adds the top-level option
-  `anonymous_username`, which `ejabberd.yml` sets to `{prefix: guest-,
-  hex: 16}`: `guest-` and 16 random lower-case hex characters (64 bits,
-  the release's random part; `hex` is 8 to 64, a configuration with less
-  is refused at load; the prefix may be empty; unset, the release's
-  digits). A global option, read at every load and reload.
-- **No account of a guest's name.** ejabberd has no ACL for how a session
-  logged in, so the ACL `anonymous` names the anonymous users by their
-  names' shape, `user_regexp: ["^guest-[0-9a-f]+$", "^[0-9]{16,}$"]` (the
-  second, the release's guests, for one release: a guest still connected
-  across the upgrade). An account of such a name would get a guest's
-  rights from it, so none may be made: the access rule `register` (`-
-  deny: guest_names`, any name starting with `guest-` or of 16 digits or
-  more, then `- allow: all`), which `mod_register`'s `access` names,
-  refuses it in band and through an invitation (both go through
-  `mod_register`; the client gets `forbidden`); and `mod_guests` refuses
-  it on every path, `ejabberdctl register` and the admin API included,
-  on a host where anonymous logins are on (`check_register_user`: any
-  name starting with `anonymous_username`'s prefix, with an empty prefix
-  one of exactly its hex characters, and 16 digits or more). `guestbook`
-  and a phone number's 15 digits register.
-- **Fewer rights, by name.** Besides the fence, the ACL `anonymous` is
+- **Named by ejabberd, told apart by the session.** The image's ejabberd
+  (upstream's master) names an anonymous user by digits alone (a random
+  number and a counter) and has the ACL rule `anonymous_user: true`
+  (processone/ejabberd#4670): the ACL `anonymous` is that rule, which
+  matches a session by how it logged in and a JID by its user's live
+  anonymous sessions. (ProcessOne's 26.09 has no such rule: a server on
+  the .debs names its guests `guest-<16 hex>` with the patch package's
+  option `anonymous_username` and matches them by name, below.)
+- **No account of a guest's name.** An account named as a guest could be
+  taken for one while that guest is connected, so none may be made: the
+  access rule `register` (`- deny: guest_names`, 16 digits or more, then
+  `- allow: all`), which `mod_register`'s `access` names, refuses it in
+  band and through an invitation (both go through `mod_register`; the
+  client gets `forbidden`); and `mod_guests` refuses it on every path,
+  `ejabberdctl register` and the admin API included, on a host where
+  anonymous logins are on (`check_register_user`: 16 digits or more, and
+  with `anonymous_username` set, any name starting with its prefix).
+  `guest-carol`, `guestbook` and a phone number's 15 digits register.
+- **Fewer rights.** Besides the fence, the ACL `anonymous` is
   refused rooms on `conference.<domain>` (`muc_create`), nodes on
   `pubsub.<domain>`, upload slots, the bytestreams proxy, TURN and
   account invitations (`accounts`), gets the shaper `guest` and one
   session, and leaves no tombstone. What matters goes by the session
   first: pubsub., upload, the proxy, TURN and invitations are the
-  fence's, so the ACL there only repeats it. Left to the name alone:
+  fence's, so the ACL there only repeats it. Left to the ACL alone:
   creating a room on `conference.<domain>`, the shaper and
-  `max_user_sessions`; and the tombstones and the sweep, which run with
-  no session (the sweep takes only users of a guest's name that are
-  neither an account nor connected, so it never touches an account; the
-  tombstones' `accounts` rule can match no account, as none has the
-  name).
+  `max_user_sessions`; the tombstones and the sweep run with no session
+  (the sweep takes only users of a guest's name that are neither an
+  account nor connected, so it never touches an account; an anonymous
+  user leaves no tombstone).
 - **Shaped.** A guest's connection gets the shaper `guest` (1000 bytes a
   second, bursts of 10000; its voice and video go to the room's media
   server, not through ejabberd), and `max_user_sessions` is 1 for it.
@@ -1227,11 +1220,11 @@ the 26.09 set stands on master 8dabd0932:
 | ejabberd-mod-privilege | upstream: #4651 (39e941c2a, 63e521f01, 8f7be78b9, the same) |
 | ejabberd-sm-replaced-wait | patches-master (upstream branch fix/sm-resume-replaced-wait, no PR yet) |
 | ejabberd-sasl-anonymous | upstream: #4667 (809fbe766), #4668 (a3f5d0600); `mod_last`'s part by hook order in `ejabberd_sm` |
-| ejabberd-anonymous-username | patches-master (upstream took an `anonymous_user` ACL rule instead, #4670, 95111b78e) |
+| ejabberd-anonymous-username | not on master: upstream's `anonymous_user` ACL rule (#4670, 95111b78e) in the image's ejabberd.yml instead; its guests have upstream's names, digits alone |
 | ejabberd-sasl2-anonymous | upstream: #4671 (93ab163ca, the same; and 2af76a482) |
-| xmpp-anonymous-username | patches-master (the library's half of the option) |
+| xmpp-anonymous-username | not on master (the option's half, as above) |
 | xmpp-sasl2-anonymous | upstream: processone/xmpp#121 (a06129d, the same) |
-| ejabberd-roster-probe | patches-master (#4674, open) |
+| ejabberd-roster-probe | upstream: #4663 (af2dfeeb9: mod_caps keeps a contact's caps until we approve its subscription), the same problem fixed; #4674 closed for it |
 | ejabberd-blocking-error | patches-master (the export list on master's `mod_blocking`) |
 | ejabberd-blocked-not-archived | patches-master |
 | xmpp-scram-gs2-y | patches-master |
@@ -1617,7 +1610,7 @@ make test-tombstones     # live: a deleted username refused, freed by hand, expi
 make test-admin-api      # live: the admin API takes the admin's OAuth token alone
 make test-matrix    # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
-make test-megolm    # live: Megolm MUX channels with libtacky, matrix-nio and Element Web
+make test-megolm    # live: MUX channels in Megolm mode with libtacky's device
 make test-deltagram # make env and make dns DELTAGRAM=1, compose config, no image needed
 make test-mux      # make env and make dns MUX=1, compose config, no image needed
 ```
@@ -1793,13 +1786,16 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   default `../libtacky`, its native extensions `TACKY_EXT`, default
   `$TACKY_SRC/_build/ext`, checked before the rig starts: tests/megolm.sh,
   tests/matrix.sh). The Element block and `make test-matrix-deb` run the
-  same device and take the same two knobs. A MUX channel whose traffic is Megolm in a Matrix room
-  the gateway hosts, used by libtacky's device (two members, then a
-  second device of one), matrix-nio and Element Web as Matrix guests:
-  both ways encrypted, the archive from mux for a later device, a new
-  session after a guest's removal, a new Matrix device keyed, late joiners
-  reading nothing older, no plaintext in mux's store or ejabberd's log and
-  database, a plain body refused, mux and the gateway restarted;
+  same device and take the same two knobs. MUX channels in Megolm mode
+  (libtacky's megolm-0 §5.2, mux feat/megolm-0-rc9 e935abf or later: the
+  events at the channel itself, no gateway in the way), used by libtacky's
+  device (dora, erin, frank, then a second device of dora's): a text
+  channel and a voice channel's chat both ways encrypted, one-time keys
+  claimed through mod_megolm, the archive for a later device, a new
+  session after a member leaves, a late joiner reading nothing older, no
+  plaintext in mux's store or ejabberd's log and database, a plain body
+  refused, mux and ejabberd restarted; and the gateway off in the image's
+  configuration, on in the rig by `MATRIX_GW=1`;
   tests/matrix/megolm-channels.sh.
 - **`make test-login`** checks:
   - a password login gets a FAST token, and the token logs in;

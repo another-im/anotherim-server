@@ -109,8 +109,12 @@ password_change() ->
     ?assert(Change(mod_auth_fast)),
     ?assertNot(Change(ejabberd_auth_mnesia)).
 
+%% (anonymous_username is the 26.09 patch's option; upstream's master has
+%% none, its names are always digits)
 digits() ->
-    ?assertEqual(undefined, ejabberd_option:anonymous_username()),
+    {module, _} = code:ensure_loaded(ejabberd_option),
+    erlang:function_exported(ejabberd_option, anonymous_username, 0) andalso
+	?assertEqual(undefined, ejabberd_option:anonymous_username()),
     F = fun(_) -> {false, undefined} end,
     State = xmpp_sasl:server_new(?HOST, F, fun(_, _, _) -> false end,
 				 fun(_, _, _, _, _) -> false end, undefined),

@@ -11,8 +11,8 @@
 # (https://ns.another.im/pow/0, 1 digit: POW_DIFFICULTY=1's); a
 # login with no answer or a wrong one refused not-authorized "proof of work
 # required", with the answer accepted; a guest gets a random user on the
-# domain, guest-<16 hex> (anonymous_username; the ACL anonymous matches
-# it); it leaves data behind
+# domain, ejabberd's own random name, digits alone, 16 or more (the ACL
+# anonymous is ejabberd's anonymous_user rule, by the session); it leaves data behind
 # as a client would (a roster item, PEP, private storage, a vCard, an
 # archived note to itself), joins a room of conference.<domain> and, with
 # the component's image (MUX_IMAGE), a channel of mux.<domain> and its
@@ -25,12 +25,12 @@
 # schedule a message (mod_schedule, either namespace), ask for an upload slot, create a node
 # on pubsub.<domain> nor a room on conference.<domain>. While it is
 # connected, mnesia and the archive hold its rows; after it leaves, none
-# (ejabberd-sasl-anonymous.patch), its account does not exist and its
+# (upstream since #4667), its account does not exist and its
 # roster invitation is gone. A guest whose server is killed (SIGKILL)
 # under it leaves its rows; at the next start mod_guests' sweep removes
 # them. Over SASL2 with Bind 2 (a stream that names no user is offered
 # the mechanisms of SASL there): without the proof or with a wrong one refused as
-# over SASL, with it a guest-<16 hex> bound inline that asked for a FAST
+# over SASL, with it a guest of that name bound inline that asked for a FAST
 # token and a SCRAM upgrade and got neither, and a guest of the same rights
 # that leaves nothing behind; a stream that names an account is offered its
 # SCRAM as before, and one that names none crashes no hook. Last, logins
@@ -38,9 +38,9 @@
 # temporary-auth-failure. The accounts as before: a password login gets
 # a FAST token, the token logs in and may not change the password, a
 # password session may; in-band registration with the proof of work works
-# and refuses a name starting with guest- (a guest's, or any other) and one
-# of the release's guests' kind (16 digits or more), as ejabberdctl
-# register does (mod_guests' check_register_user).
+# and refuses a name of the guests' kind (16 digits or more), as
+# ejabberdctl register does (mod_guests' check_register_user); a name
+# starting with guest- is any account's (the guests are not named so).
 # Exit status 0 when every check holds; KEEP=1 leaves the containers behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -152,8 +152,8 @@ guest=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" <<<"$out")
 check "ANONYMOUS is offered beside SCRAM (SASL1)" \
     grep -qx "sasl1: ANONYMOUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS X-OAUTH2" <<<"$out"
 check "the features ask a proof of work of 1 hex digit" has "pow: 1 digits"
-check "a guest gets a random user guest-<16 hex> on the domain ($guest)" \
-    eval 'grep -qxE "guest-[0-9a-f]{16}" <<<"$guest" && has "guest: $guest@$DOMAIN"'
+check "a guest gets a random user of 16 or more digits on the domain ($guest)" \
+    eval 'grep -qxE "[0-9]{16,}" <<<"$guest" && has "guest: $guest@$DOMAIN"'
 check "it keeps a roster, PEP, private storage and a vCard as a client would" \
     eval 'has "roster item: result" && has "pep node: result" && has "private storage: result" && has "vcard: result"'
 check "it joins a room of conference.$DOMAIN and its message comes back" has "lobby@conference.$DOMAIN message: echoed"
@@ -202,14 +202,14 @@ echo "$out" | sed 's/^/      /'
 check "a stream that names no user is offered SASL2 with the mechanisms of SASL, ANONYMOUS and SCRAM among them, the proof of work beside it" \
     eval 'sasl2=$(sed -n "s/^sasl2: //p" <<<"$out"); [ -n "$sasl2" ] && has "sasl1: $sasl2" && grep -qw ANONYMOUS <<<"$sasl2" && grep -qw SCRAM-SHA-256 <<<"$sasl2" && has "pow offered: yes"'
 check "and no FAST nor SCRAM upgrade" eval 'has "fast offered: no" && has "upgrades offered: none"'
-check "with the proof, a guest guest-<16 hex> logs in and binds inline (Bind 2)" \
-    eval 'has "anonymous2: accepted" && grep -qxE "guest: guest-[0-9a-f]{16}@$DOMAIN/.+" <<<"$out" && has "bind2: bound" && has "roster: result"'
+check "with the proof, a guest (16 or more digits) logs in and binds inline (Bind 2)" \
+    eval 'has "anonymous2: accepted" && grep -qxE "guest: [0-9]{16,}@$DOMAIN/.+" <<<"$out" && has "bind2: bound" && has "roster: result"'
 check "it asked for a FAST token and a SCRAM upgrade and got neither" has "token: none"
 client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 2 sasl2 >"$work/guest2.out" 2>&1 || true
 out=$(cat "$work/guest2.out")
 guest2=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" <<<"$out")
 check "a SASL2 guest ($guest2) joins the room and its message comes back" \
-    eval 'grep -qxE "guest-[0-9a-f]{16}" <<<"$guest2" && has "token: none" && has "lobby@conference.$DOMAIN message: echoed"'
+    eval 'grep -qxE "[0-9]{16,}" <<<"$guest2" && has "token: none" && has "lobby@conference.$DOMAIN message: echoed"'
 check "the fence holds for it" \
     eval 'has "fence message to ann@$DOMAIN: error not-allowed" && has "fence push enable: error not-allowed" && has "password change: error not-allowed"'
 sleep 2
@@ -254,17 +254,11 @@ check "only the new password works then" \
     eval 'has "the old password: refused not-authorized" && has "the new password: accepted"'
 out=$(client register localhost 5223 $DOMAIN carol secret-carol 2>&1 || true)
 check "in-band registration with the proof of work: carol" has "register carol: result"
-out=$(client register localhost 5223 $DOMAIN guest-7fa598d93c1e04b2 secret-g 2>&1 || true)
-check "not a guest's name" grep -q "^register guest-7fa598d93c1e04b2: error forbidden" <<<"$out"
 out=$(client register localhost 5223 $DOMAIN guest-carol secret-g 2>&1 || true)
-check "nor any other starting with guest-" grep -q "^register guest-carol: error forbidden" <<<"$out"
-check "nor by hand: ejabberdctl register refuses them too (mod_guests, whatever the path)" \
-    eval '! ctl register guest-0123456789abcdef "$DOMAIN" secret-g >/dev/null 2>&1 &&
-          ! ctl check_account guest-0123456789abcdef "$DOMAIN" >/dev/null 2>&1 &&
-          ! ctl register guest-dave "$DOMAIN" secret-g >/dev/null 2>&1'
+check "a name starting with guest- is any account's (the guests are not named so)" has "register guest-carol: result"
 out=$(client register localhost 5223 $DOMAIN 1234567890123456 secret-n 2>&1 || true)
-check "nor a name of the release's guests' kind (16 digits)" grep -q "^register 1234567890123456: error forbidden" <<<"$out"
-check "nor by hand" \
+check "not a guest's name (16 digits or more)" grep -q "^register 1234567890123456: error forbidden" <<<"$out"
+check "nor by hand: ejabberdctl register refuses it too (mod_guests, whatever the path)" \
     eval '! ctl register 1234567890123457 "$DOMAIN" secret-n >/dev/null 2>&1 &&
           ! ctl check_account 1234567890123457 "$DOMAIN" >/dev/null 2>&1'
 out=$(client register localhost 5223 $DOMAIN guestbook secret-b 2>&1 || true)

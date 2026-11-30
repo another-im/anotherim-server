@@ -80,7 +80,7 @@
 ###   every client, open to other servers over federation like
 ###   conference.<domain>. No module and no privilege here either. With
 ###   them the domain takes anonymous logins for their guests (a random
-###   user guest-<16 hex> for one session, removed with everything it left
+###   user of digits for one session, removed with everything it left
 ###   at logout, fewer rights than an account: auth_method and the ACL
 ###   anonymous).
 ### * File transfer relay: mod_proxy65 (XEP-0065 SOCKS5 bytestreams) as
@@ -118,30 +118,20 @@ default_db: mnesia
 ## the domain also takes anonymous logins (SASL ANONYMOUS, RFC 4505), the
 ## group rooms' guests from a link (MUX's docs/guests.md), on the domain
 ## itself and no other host. A client that offers ANONYMOUS gets a random
-## user on the domain for one session, guest-<16 hex> (anonymous_username
-## below); the accounts log in as before. The
+## user on the domain for one session, ejabberd's own random name of
+## digits; the accounts log in as before. The
 ## guest is mod_guests below (where it may write, its proof of work, the
 ## rate and the cap, the sweep after a crash), the ACL `anonymous` (the
 ## rights it is refused) and ejabberd-sasl-anonymous.patch (README.md
 ## "Patched ejabberd"): when its session ends everything ejabberd kept for
 ## it goes (roster, archive, PEP, private storage, vCard, push
-## registrations), and it can set no password.
+## registrations), and it can set no password (upstream since #4667,
+## #4668).
 ## SASL2 and Bind 2 too: a stream that names no user is offered SASL2 with
 ## the mechanisms of SASL, and a guest gets no FAST token or SCRAM upgrade
-## (xmpp-sasl2-anonymous.patch and ejabberd-sasl2-anonymous.patch; the
-## release offers SASL2 only to a stream naming a user, whose identity it
-## then must be). The proof of work is asked there as over SASL1.
+## (upstream since #4671). The proof of work is asked there as over SASL1.
 auth_method: AUTH_METHOD
 anonymous_protocol: sasl_anon
-## The anonymous users' names: guest- and 16 random lower-case hex
-## characters, guest-7fa598d93c1e04b2 (ejabberd-anonymous-username.patch;
-## the release's are digits alone). Nothing else here gets that prefix:
-## mod_guests refuses an account whose name starts with it, by any path,
-## and the ACL anonymous below matches it. Set without MUX=1 too: it
-## names nothing then.
-anonymous_username:
-  prefix: guest-
-  hex: 16
 sql_type: sqlite
 sql_database: /opt/ejabberd/database/ejabberd.sqlite
 sql_schema_multihost: true
@@ -341,28 +331,21 @@ acl:
   ## one it trusts
   delta_gateway:
     server: "delta.@DOMAIN@"
-  ## the anonymous users (auth_method above, with MUX=1). ejabberd has no
-  ## ACL for how a session logged in, but it names an anonymous user
-  ## guest-<16 hex> (anonymous_username above), and no account can have
-  ## such a name: in-band registration and invitations refuse it (the
-  ## access rule register, by guest_names), and mod_guests refuses any
-  ## name starting with guest- on every path, ejabberdctl register and the
-  ## admin API included, wherever anonymous logins are on. Where `local`
-  ## lets a user in, the access rule `accounts` lets in only the accounts.
-  ## What matters most goes by how the session logged in instead
-  ## (mod_guests: the fence, push, TURN, account invitations). The second
-  ## pattern is the release's names, digits alone, 16 or more, which a
-  ## guest of a server before anonymous_username has (kept for one
-  ## release).
+  ## the anonymous users (auth_method above, with MUX=1): ejabberd's ACL
+  ## rule anonymous_user (processone/ejabberd#4670) matches a session that
+  ## logged in anonymously, by how it did, and a JID by the user's live
+  ## anonymous sessions. Where `local` lets a user in, the access rule
+  ## `accounts` lets in only the accounts. mod_guests goes by the session
+  ## too (the fence, push, TURN, account invitations).
   anonymous:
-    user_regexp:
-      - "^guest-[0-9a-f]+$"
-      - "^[0-9]{16,}$"
-  ## the names no account may have: any that starts with guest-, and the
-  ## release's guests' (the access rule register)
+    anonymous_user: true
+  ## the names no account may have: the guests' (ejabberd's random names,
+  ## digits alone, 16 or more), so that no account takes a guest's JID
+  ## (the access rule register; mod_guests refuses them on every path,
+  ## ejabberdctl register and the admin API included, wherever anonymous
+  ## logins are on)
   guest_names:
     user_regexp:
-      - "^guest-"
       - "^[0-9]{16,}$"
 
 access_rules:
@@ -417,12 +400,19 @@ access_rules:
     - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list. Not a name an anonymous user could have
-  ## (the ACL guest_names): one starting with guest-, or digits alone, 16
-  ## or more. mod_register's access (below) names this rule, and an
+  ## (the ACL guest_names): digits alone, 16 or more. mod_register's access (below) names this rule, and an
   ## invitation's registration goes through it too.
   register:
     - deny: guest_names
     - allow: all
+  ## Whose removal leaves a tombstone (mod_tombstones below): the accounts.
+  ## A guest is removed once its session has ended, when the ACL anonymous
+  ## (by the session) no longer knows it, so by its name too, which no
+  ## account has (guest_names); the sweep's leftovers the same.
+  tombstones:
+    - deny: guest_names
+    - deny: anonymous
+    - allow: local
 
 api_permissions:
   "console commands":
@@ -825,9 +815,10 @@ modules:
   ## list_tombstones <domain>` lists them; `ejabberdctl remove_tombstone
   ## <user> <domain>` frees a name by hand. Only for the accounts: a guest
   ## (an anonymous user, removed at every logout and by mod_guests' sweep)
-  ## leaves none, or the table would grow by one row per guest login.
+  ## leaves none, or the table would grow by one row per guest login (the
+  ## access rule tombstones).
   mod_tombstones:
-    access: accounts
+    access: tombstones
   mod_vcard:
     search: false
   mod_vcard_xupdate: {}

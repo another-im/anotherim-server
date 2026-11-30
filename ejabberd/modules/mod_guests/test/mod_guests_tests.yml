@@ -4,8 +4,10 @@
 # logins per address and five guests at once; nopow.example the same with
 # no proof of work asked and no sweep; plain.example with no anonymous
 # login at all; sql.example with mod_last on SQLite, for the sweep, and no
-# limits. The guests are named guest-<16 hex> (anonymous_username), as
-# ejabberd.yml names them.
+# limits. No anonymous_username (the 26.09 patch's option, which upstream's
+# master has not): the guests have the release's names, digits alone, on
+# both ejabberds the suite runs on; the option's shapes are checked
+# through guest_shaped/2.
 hosts:
   - example.com
   - nopow.example
@@ -15,9 +17,6 @@ loglevel: warning
 default_db: mnesia
 auth_method: [mnesia, anonymous]
 anonymous_protocol: sasl_anon
-anonymous_username:
-  prefix: guest-
-  hex: 16
 captcha_pow: 2
 sql_type: sqlite
 sql_database: "@DIR@/ejabberd.sqlite"

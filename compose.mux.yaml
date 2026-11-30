@@ -41,9 +41,9 @@
 # certificate): it is restarted until they are, "cannot read
 # /run/tls/cert.pem" in its log meanwhile.
 #
-# -anonymous-users names this server's guests as ejabberd.yml names them
-# (anonymous_username: guest-<16 hex>; and the release's digits, for one
-# release): such a JID is a guest in every room whatever its join says.
+# -anonymous-users names this server's guests as its ejabberd names them
+# (upstream's random names, digits alone, 16 or more): such a JID is a
+# guest in every room whatever its join says.
 # The mux image's own default is the same since mux c5bbf54; the 0.1
 # image's is the digits alone, so the option is given here ($$ is compose's
 # escape for $).
@@ -76,7 +76,7 @@ services:
     command: ["-data", "/var/lib/mux", "-public-ip", "${MUX_PUBLIC_IP:?}",
               "-voice-bind", "0.0.0.0:7880", "-turn", "off", "-voice-turn-udp", "3479", "-voice-turn-tls", "5349",
               "-turn-host", "${DOMAIN:?}", "-tls-cert", "/run/tls/cert.pem", "-tls-key", "/run/tls/key.pem",
-              "-anonymous-users", "^guest-[0-9a-f]+$$|^[0-9]{16,}$$"]
+              "-anonymous-users", "^[0-9]{16,}$$"]
     env_file:
       # MUX_DOMAIN, MUX_SERVER, MUX_PORT, COMPONENT_SECRET (its own), MUX_WEB
       # (-web: the web app whose guest page takes the rooms' guests, announced

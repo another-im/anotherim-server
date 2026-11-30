@@ -993,6 +993,15 @@ def pow_solve(prefix, label):
     return str(n)
 
 
+def pow_wrong(prefix, label):
+    """A counter that does not solve it ("x" alone does once in 16 at a
+    one-digit label)."""
+    n = 0
+    while hashlib.sha256(("%sx%d" % (prefix, n)).encode()).hexdigest().endswith(label):
+        n += 1
+    return "x%d" % n
+
+
 def anonymous_login(host, port, domain, mode="pow"):
     """SASL ANONYMOUS the RFC 6120 way and a resource bind (a stock ejabberd
     26.09 offers SASL2 only to a stream whose `from` names a user and then
@@ -1013,7 +1022,7 @@ def anonymous_login(host, port, domain, mode="pow"):
     trace = "guest"
     if pw is not None and mode != "nopow":
         label = pw.text or ""
-        counter = pow_solve(pw.get("prefix"), label) if mode == "pow" else "x"
+        counter = pow_solve(pw.get("prefix"), label) if mode == "pow" else pow_wrong(pw.get("prefix"), label)
         trace = "pow:%s:%s:%s" % (pw.get("prefix"), label, counter)
     s.write("<auth xmlns='%s' mechanism='ANONYMOUS'>%s</auth>" % (NS_SASL1, b64(trace)))
     el = s.read()
@@ -1075,7 +1084,7 @@ def anonymous_login2(host, port, domain, mode="pow"):
     trace = "guest"
     if pw is not None and mode != "nopow":
         label = pw.text or ""
-        counter = pow_solve(pw.get("prefix"), label) if mode == "pow" else "x"
+        counter = pow_solve(pw.get("prefix"), label) if mode == "pow" else pow_wrong(pw.get("prefix"), label)
         trace = "pow:%s:%s:%s" % (pw.get("prefix"), label, counter)
     s.write("<authenticate xmlns='%s' mechanism='ANONYMOUS'><initial-response>%s</initial-response>"
             "<user-agent id='%s'><software>xmpp-client.py</software></user-agent>"

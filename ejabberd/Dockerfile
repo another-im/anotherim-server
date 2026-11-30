@@ -48,15 +48,17 @@
 # it (#4660), mod_privilege (#4651), a SASL ANONYMOUS user's data removed at
 # logout and no password set by it (#4667, #4668), SASL2 for a stream that
 # names no user with no FAST token or SCRAM upgrade for a guest (#4671,
-# processone/xmpp#121). ejabberd/patches-master/ adds the rest: a
+# processone/xmpp#121); and in its own way two more: a contact approved
+# last hears the user's PEP events by mod_caps keeping the contact's caps
+# (#4663, in place of our roster probe), and the anonymous users are told
+# apart by the ACL rule `anonymous_user: true` (#4670, in place of our
+# anonymous_username option: a guest has upstream's name, digits alone).
+# ejabberd/patches-master/ adds the rest: a
 # subscribe's CAPTCHA solve counts for the grace period, as a join's
 # (ejabberd-muc-captcha-subscribe-grace.patch: #4659 and #4660 went in
 # apart, without it); a resumed
 # session no longer waits a second for the one it replaces
-# (ejabberd-sm-replaced-wait.patch); the anonymous_username option
-# (guest-<hex> here; ejabberd-anonymous-username.patch and the library's
-# half, xmpp-anonymous-username.patch); a contact approved last hears the
-# user's PEP events (ejabberd-roster-probe.patch, #4674); XEP-0191's
+# (ejabberd-sm-replaced-wait.patch); XEP-0191's
 # <blocked/> error and no archive or carbon of a message to a blocked JID
 # (ejabberd-blocking-error.patch, ejabberd-blocked-not-archived.patch);
 # SCRAM's gs2 flag y without channel binding (xmpp-scram-gs2-y.patch); a
@@ -163,16 +165,13 @@ RUN set -eux; \
 RUN set -eux; \
     ebin=/build/rel/lib/ejabberd-$EJABBERD_VERSION/ebin; \
     has() { gzip -dcf "$1" | grep -q "$2" || { echo "$1 has no $2" >&2; exit 1; }; }; \
-    has "$ebin/ejabberd_options.beam" anonymous_username; \
-    has "$ebin/mod_roster.beam" maybe_probe_contact; \
     has "$ebin/ejabberd_c2s.beam" blocked_error; \
     has "$ebin/mod_blocking.beam" is_blocked; \
     has "$ebin/mod_mam.beam" is_privacy_allowed; \
     has "$ebin/mod_carboncopy.beam" is_privacy_allowed; \
     has "$ebin/mod_muc_room.beam" own_affiliation; \
     has "$ebin/ejabberd_captcha.beam" pow_page_url; \
-    has "$ebin/mod_invites_register.beam" stands_for_captcha; \
-    has /build/rel/lib/xmpp-*/ebin/xmpp_sasl_anonymous.beam random_hex
+    has "$ebin/mod_invites_register.beam" stands_for_captcha
 
 # ---- the runtime: the release and tini
 FROM ${DEBIAN_IMAGE} AS base
@@ -227,6 +226,9 @@ COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 # the patches' eunit suites (ejabberd/patches/test, the 26.09 set's, which
 # test what master has of it too) and upstream's for what it took of ours
 COPY ejabberd/patches/test /build/patches/test
+# (anonymous_username_tests are the 26.09 set's option's, which master has
+# not: its anonymous users are named upstream's way)
+RUN rm /build/patches/test/anonymous_username_tests.*
 COPY --from=release /build/upstream-test /build/upstream-test
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)

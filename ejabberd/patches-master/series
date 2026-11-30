@@ -6,9 +6,6 @@
 # master does not have; README.md, "Patched ejabberd", says which went upstream.
 ejabberd-muc-captcha-subscribe-grace.patch
 ejabberd-sm-replaced-wait.patch
-ejabberd-anonymous-username.patch
-xmpp-anonymous-username.patch
-ejabberd-roster-probe.patch
 ejabberd-blocking-error.patch
 ejabberd-blocked-not-archived.patch
 xmpp-scram-gs2-y.patch

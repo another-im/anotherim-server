@@ -158,7 +158,7 @@ for k, val in (("-public-ip", sys.argv[4]), ("-voice-bind", "0.0.0.0:7880"), ("-
                ("-turn-host", sys.argv[2]), ("-tls-cert", "/run/tls/cert.pem"), ("-tls-key", "/run/tls/key.pem")):
     assert cmd[cmd.index(k) + 1] == val, (k, cmd)
 # the guests as ejabberd.yml names them ($ as compose renders it, or kept escaped)
-assert cmd[cmd.index("-anonymous-users") + 1].replace("$$", "$") == "^guest-[0-9a-f]+$|^[0-9]{16,}$", cmd
+assert cmd[cmd.index("-anonymous-users") + 1].replace("$$", "$") == "^[0-9]{16,}$", cmd
 assert v["/var/lib/mux"]["type"] == "volume" and "mux" in c["volumes"]
 assert v["/run/tls"]["type"] == "volume" and v["/run/tls"].get("read_only") and "mux-tls" in c["volumes"]
 assert m["restart"] == "unless-stopped"
