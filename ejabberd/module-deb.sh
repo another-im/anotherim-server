@@ -723,7 +723,8 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     mod_invites_register): an invitation'"'"'s in-band registration (XEP-0401,
     XEP-0445, mod_invites) is asked no CAPTCHA while its token is valid
     and unused: the register form is the plain username and password, as
-    Conversations needs it.
+    Conversations needs it. One hop: only while the token'"'"'s inviter did
+    not register through an invitation itself.
 17. ejabberd-muc-captcha-kick.patch (mod_muc_room): upstream'"'"'s 715e21bc1.
     A kick or a ban takes away the CAPTCHA pass the occupant earned, so a
     kicked user solves the CAPTCHA again to come back (it walked back in

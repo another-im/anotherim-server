@@ -8,7 +8,9 @@
 %%% c2s_filter_send. Each case is a step of Conversations 2.21.5's
 %%% registration by invitation (XmppConnection.register,
 %%% RegistrationManager): the <preauth/>, the register get, which must be
-%%% the plain <username/> and <password/>, and their set.
+%%% the plain <username/> and <password/>, and their set. One hop
+%%% (anotherim-server, FR13 S9): the token of an inviter who registered
+%%% through an invitation itself asks for the CAPTCHA.
 -module(invite_preauth_captcha_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -42,7 +44,9 @@ ejabberd_test_() ->
 			       {"one of an inviter who may not: the form and the submit ask for the CAPTCHA",
 				fun roster_denied/0},
 			       {"a failed CAPTCHA on a used token is answered, not crashed",
-				fun used_wrong_captcha/0}]]
+				fun used_wrong_captcha/0},
+			       {"one hop: an invited account's invitations ask for the CAPTCHA",
+				fun one_hop/0}]]
      end}.
 
 %% What ejabberd_c2s:send/2 would write: sent here instead.
@@ -224,3 +228,31 @@ roster_denied() ->
     {_, R} = send(S2, set, <<"s7">>, plain(<<"otto">>, <<"secret-otto">>)),
     ?assertEqual('not-allowed', reason(R)),
     ?assertNot(exists(<<"otto">>)).
+
+%% Registered with the admin's link, ida's own invitations (an account
+%% invitation, a roster one) ask for the CAPTCHA; pia, who registered
+%% without one, invites with no CAPTCHA.
+one_hop() ->
+    {S1, _} = preauth(stream(), token()),
+    {_, R1} = send(S1, set, <<"h1">>, plain(<<"ida">>, <<"secret-ida">>)),
+    ?assertEqual(result, reason(R1)),
+    IdaToken = element(2, mod_invites:create_account_invite(?HOST, {<<"ida">>, ?HOST}, <<>>, false)),
+    {S2, P2} = preauth(stream(), IdaToken),
+    ?assertEqual(result, reason(P2)),
+    {S3, Form} = send(S2, get, <<"h2">>, #register{}),
+    [Reg] = Form#iq.sub_els,
+    ?assert(pow_form(Reg)),
+    {_, R3} = send(S3, set, <<"h3">>, plain(<<"ivo">>, <<"secret-ivo">>)),
+    ?assertEqual('not-allowed', reason(R3)),
+    ?assertNot(exists(<<"ivo">>)),
+    {_, IdaRoster} = roster_token(<<"ida">>),
+    {S4, _} = preauth(stream(), IdaRoster),
+    {_, R4} = send(S4, set, <<"h4">>, plain(<<"iris">>, <<"secret-iris">>)),
+    ?assertEqual('not-allowed', reason(R4)),
+    ?assertNot(exists(<<"iris">>)),
+    ok = ejabberd_auth:try_register(<<"pia">>, ?HOST, <<"secret-pia">>),
+    PiaToken = element(2, mod_invites:create_account_invite(?HOST, {<<"pia">>, ?HOST}, <<>>, false)),
+    {S5, _} = preauth(stream(), PiaToken),
+    {_, R5} = send(S5, set, <<"h5">>, plain(<<"pete">>, <<"secret-pete">>)),
+    ?assertEqual(result, reason(R5)),
+    ?assert(exists(<<"pete">>)).

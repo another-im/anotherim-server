@@ -542,7 +542,9 @@ modules:
   ## makes a link; the account it registers is not asked for the proof of
   ## work. The landing page is the release's, on the 5443 listener (/invite).
   ## An account makes at most ten account invitations, used or pending (the
-  ## admin any number): each is an account with no proof of work (FR13 S9).
+  ## admin any number): each is an account with no proof of work (FR13 S9),
+  ## and only one hop: the invitations of an account that registered through
+  ## one ask for the proof of work (ejabberd-invite-preauth-captcha.patch).
   mod_invites:
     access_create_account: accounts
     max_invites: 10
