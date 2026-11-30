@@ -126,6 +126,10 @@
 #   rtc_media:CHAT:SECONDS:N   wait until the subscriber pc decoded N video
 #                         frames: `rtcmedia incoming=N rx=PKTS tx=PKTS` (the
 #                         publisher's sent RTP packets)
+#   rtc_subs:CHAT:SECONDS:N  the subscriber connections at the other
+#                         members' SFUs (multi_sfu): `rtcsub focus=URL
+#                         incoming=N rx=PKTS` each once all decoded N video
+#                         frames, or `rtcsub none`
 #   rtc_iq:get|set:TO:XML  an iq with that payload (XML text) to TO (`gw`
 #                         for the gateway, `room` the last room): `iq ok XML`
 #                         or `iq error CONDITION APP`
@@ -1092,6 +1096,39 @@ proc runStep {step} {
             catch {set tx [dict get [::tacky::media::rtc::stats $::tacky::media::native::B $pub] rtpPacketsSent]}
             out "rtcmedia incoming=[dict getdef $stats incoming 0] rx=$rx tx=$tx"
             return [expr {[dict getdef $stats incoming 0] >= $n}]
+        }
+        rtc_subs {
+            # the subscriber connections at the other members' SFUs
+            # (multi_sfu): `rtcsub focus=URL incoming=N rx=PKTS` each, once
+            # every one decoded N video frames or SECONDS ran out
+            lassign [split $rest :] chat secs n
+            set parts [split $rest :]
+            set chat [chatOf [lindex $parts 0]]
+            regsub {\?join$} $chat {} chat
+            set secs [lindex $parts end-1]
+            set n [lindex $parts end]
+            set deadline [expr {[clock milliseconds] + int($secs * 1000)}]
+            while 1 {
+                set subs {}
+                catch {set subs [[C] matrixrtc SubPcs $chat]}
+                set low 0
+                dict for {f pc} $subs {
+                    set st {incoming 0}
+                    catch {set st [::tacky::media::native::TestStreams $pc]}
+                    if {[dict getdef $st incoming 0] < $n} { set low 1 }
+                }
+                if {([dict size $subs] && !$low) || [clock milliseconds] >= $deadline} break
+                pause 500
+            }
+            if {![dict size $subs]} { out "rtcsub none"; return 0 }
+            dict for {f pc} $subs {
+                set st {incoming 0}
+                catch {set st [::tacky::media::native::TestStreams $pc]}
+                set rx 0
+                catch {set rx [dict get [::tacky::media::rtc::stats $::tacky::media::native::B $pc] rtpPacketsReceived]}
+                out "rtcsub focus=$f incoming=[dict getdef $st incoming 0] rx=$rx"
+            }
+            return [expr {!$low}]
         }
         rtc_iq {
             set parts [split $rest :]
