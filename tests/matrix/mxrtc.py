@@ -67,6 +67,11 @@ step gave (`dm`, `plaindm`, a `room` step's NAME, `invited`) or a room id.
                             (one connection each, the keys on all)
   subs                      `sub room=R focus=URL state=S` per subscriber
                             connection
+  camera:ROOM:on|off        our camera's track unpublished (off) or
+                            published again: `camera on|off`
+  screen:ROOM:on|off        a shared screen (a second moving pattern,
+                            TrackSource SCREEN_SHARE) published or
+                            unpublished: `screen on|off sid=SID`
   keyshape:current|v44      our key content from now on: Element Call
                             0.29.0's (default) or js-sdk v44's (keys alone)
   keyb64:std|unpadded|url   our next key's text: padded standard base64
@@ -819,11 +824,31 @@ class Daemon:
         await lk.local_participant.publish_track(atrack, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
         call["tasks"].append(asyncio.ensure_future(self.tone(asrc)))
         if video:
-            vsrc = rtc.VideoSource(320, 240)
-            vtrack = rtc.LocalVideoTrack.create_video_track("cam", vsrc)
-            await lk.local_participant.publish_track(vtrack, rtc.TrackPublishOptions(
-                source=rtc.TrackSource.SOURCE_CAMERA, video_codec=rtc.VideoCodec.VP8))
-            call["tasks"].append(asyncio.ensure_future(self.pattern(vsrc)))
+            await self.publish_video(call, "camera")
+
+    async def publish_video(self, call, kind):
+        """Our camera, or a shared screen (TrackSource SCREEN_SHARE): a
+        moving pattern on a track of its own, kept in call[kind] as
+        (publication, task)."""
+        from livekit import rtc
+        vsrc = rtc.VideoSource(320, 240)
+        vtrack = rtc.LocalVideoTrack.create_video_track("cam" if kind == "camera" else "screen", vsrc)
+        # the SDK's enum names it SOURCE_SCREENSHARE (protocol SCREEN_SHARE)
+        source = rtc.TrackSource.SOURCE_CAMERA if kind == "camera" else rtc.TrackSource.SOURCE_SCREENSHARE
+        pub = await call["lk"].local_participant.publish_track(vtrack, rtc.TrackPublishOptions(
+            source=source, video_codec=rtc.VideoCodec.VP8))
+        task = asyncio.ensure_future(self.pattern(vsrc))
+        call["tasks"].append(task)
+        call[kind] = (pub, task)
+        return pub.sid
+
+    async def unpublish_video(self, call, kind):
+        pub, task = call.pop(kind, (None, None))
+        if pub is None:
+            return ""
+        task.cancel()
+        await call["lk"].local_participant.unpublish_track(pub.sid)
+        return pub.sid
 
     def on_e2ee(self, identity, state):
         from livekit.rtc._proto import e2ee_pb2
@@ -1096,6 +1121,18 @@ class Daemon:
             for room_id, call in self.calls.items():
                 for f, sub in call.get("subs", {}).items():
                     self.say("sub room=%s focus=%s state=%s" % (room_id, f, "connecting" if sub == "connecting" else "connected"))
+            return True
+        if cmd in ("camera", "screen"):
+            ref, _, on = rest.rpartition(":")
+            call = self.calls.get(self.room(ref))
+            if call is None or call.get("lk") is None:
+                self.say("%s error not in a call" % cmd)
+                return False
+            if on == "on":
+                sid = call[cmd][0].sid if cmd in call else await self.publish_video(call, cmd)
+            else:
+                sid = await self.unpublish_video(call, cmd)
+            self.say("%s %s sid=%s" % (cmd, on, sid))
             return True
         if cmd == "keyshape":
             if rest not in ("current", "v44"):

@@ -133,6 +133,21 @@
 #                         members' SFUs (multi_sfu): `rtcsub focus=URL
 #                         incoming=N rx=PKTS` each once all decoded N video
 #                         frames, or `rtcsub none`
+#   rtc_rx:CHAT:SECONDS   what each subscriber pc (the call's own, `main`,
+#                         and one per other member's SFU) received over
+#                         SECONDS: `rtcrx conn=main|FOCUS rx=PKTS frames=N
+#                         level=L` (RTP packets and decoded video frames in
+#                         that time, the loudest audio level at its end)
+#   rtc_levels:CHAT:SECONDS:NICKRE  wait for a groupcall <AudioLevels> naming
+#                         a member whose nick matches NICKRE as speaking:
+#                         `rtclevel nick=N level=L`, or `timeout rtc_levels`
+#   rtc_deafen:CHAT:0|1   groupcall set_deafen: `rtc_deafen ok` or `rtc_deafen
+#                         error CODE MSG`
+#   rtc_listen:CHAT:NICKRE:0|1  groupcall set_listen of the member whose nick
+#                         matches NICKRE, by its row's occupant_id:
+#                         `rtc_listen ok occ=ID` or `rtc_listen error ...`
+#   rtc_watch:CHAT:NICK:0|1  groupcall watch_stream -nick NICK: `rtc_watch ok`
+#                         or `rtc_watch error CODE MSG`
 #   rtc_iq:get|set:TO:XML  an iq with that payload (XML text) to TO (`gw`
 #                         for the gateway, `room` the last room): `iq ok XML`
 #                         or `iq error CONDITION APP`
@@ -500,7 +515,7 @@ proc start {} {
         catch {jlog set_file -path [file join $dir tacky.log]}
         catch {tacky setting set -key matrix_rtc_private_focus -value 1}
         foreach ev {<Invited> <Started> <Joined> <Left> <State> <Warning> <StartFailed>
-                    <PeerJoined> <PeerLeft> <Changed>} {
+                    <PeerJoined> <PeerLeft> <Changed> <AudioLevels> <ScreenShare> <StreamWatch>} {
             catch {tacky listen groupcall $ev -acc $Acc [list onGc $ev]}
         }
     } else {
@@ -1080,9 +1095,9 @@ proc runStep {step} {
             if {[catch {tacky groupcall get -acc $::Acc -jid $chat} sts]} { out "rtcstate error $sts"; return 0 }
             if {![llength $sts]} { out "rtcstate none"; return 1 }
             set st [lindex $sts 0]
-            out "rtcstate phase=[dict getdef $st phase ?] count=[dict getdef $st count ?] kind=[dict getdef $st kind {}] focus=[dict getdef [dict getdef $st focus {}] url {}]"
+            out "rtcstate phase=[dict getdef $st phase ?] count=[dict getdef $st count ?] kind=[dict getdef $st kind {}] focus=[dict getdef [dict getdef $st focus {}] url {}] deafened=[dict getdef $st deafened 0] muted=[dict getdef $st muted 0] listen_off=[join [dict getdef $st listen_off {}] ,]"
             foreach p [dict getdef $st participants {}] {
-                out "rtcpeer jid=[dict getdef $p jid ?] joined=[dict getdef $p joined ?] leg=[dict getdef $p leg ?] encrypted=[dict getdef $p encrypted 0]"
+                out "rtcpeer jid=[dict getdef $p jid ?] joined=[dict getdef $p joined ?] leg=[dict getdef $p leg ?] encrypted=[dict getdef $p encrypted 0] stream=[expr {[dict getdef $p stream {}] ne {}}] screen=[expr {[dict getdef $p screen {}] ne {}}] watching=[dict getdef $p watching 0] occupant=[dict getdef $p occupant_id {}]"
             }
             return 1
         }
@@ -1139,6 +1154,129 @@ proc runStep {step} {
                 out "rtcsub focus=$f incoming=[dict getdef $st incoming 0] rx=$rx"
             }
             return [expr {!$low}]
+        }
+        rtc_rx {
+            # rtc_rx:CHAT:SECONDS  each subscriber pc's RTP packets, decoded
+            # video frames and loudest audio level over SECONDS
+            set parts [split $rest :]
+            set chat [chatOf [lindex $parts 0]]
+            regsub {\?join$} $chat {} chat
+            set secs [lindex $parts end]
+            set pcs {}
+            catch {dict set pcs main [[C] matrixrtc Pc $chat sub]}
+            catch {dict for {f pc} [[C] matrixrtc SubPcs $chat] { dict set pcs $f $pc }}
+            set snap {apply {{pc} {
+                set rx -1; set fr -1; set lv -1
+                catch {set st [::tacky::media::rtc::stats $::tacky::media::native::B $pc]
+                    set rx [dict get $st rtpPacketsReceived]; set lv [dict get $st audioLevelReceived]}
+                catch {set fr [dict get [::tacky::media::native::TestStreams $pc] incoming]}
+                list $rx $fr $lv
+            }}}
+            set before {}
+            dict for {k pc} $pcs { dict set before $k [{*}$snap $pc] }
+            pause [expr {int($secs * 1000)}]
+            if {![dict size $pcs]} { out "rtcrx none"; return 0 }
+            dict for {k pc} $pcs {
+                lassign [dict get $before $k] rx0 fr0
+                lassign [{*}$snap $pc] rx1 fr1 lv1
+                out "rtcrx conn=$k rx=[expr {$rx1 - $rx0}] frames=[expr {$fr1 - $fr0}] level=[format %.3f $lv1]"
+            }
+            return 1
+        }
+        rtc_levels {
+            # rtc_levels:CHAT:SECONDS:NICKRE  a groupcall <AudioLevels> with a
+            # member whose nick matches NICKRE speaking
+            set parts [split $rest :]
+            set chat [chatOf [lindex $parts 0]]
+            regsub {\?join$} $chat {} chat
+            set secs [lindex $parts 1]
+            set re [join [lrange $parts 2 end] :]
+            set deadline [expr {[clock milliseconds] + int($secs * 1000)}]
+            while 1 {
+                foreach e $::GcLog {
+                    lassign $e name d
+                    if {$name ne "<AudioLevels>" || [dict getdef $d -jid ""] ne $chat} continue
+                    foreach l [dict getdef $d -levels {}] {
+                        if {[regexp -- $re [dict getdef $l nick ""]] && [dict getdef $l level 0] > 0} {
+                            out "rtclevel nick=[dict get $l nick] level=[dict get $l level]"
+                            return 1
+                        }
+                    }
+                }
+                if {[clock milliseconds] >= $deadline} break
+                pause 200
+            }
+            out "timeout rtc_levels $re"
+            set seen 0
+            foreach e [lreverse $::GcLog] {
+                lassign $e name d
+                if {$name ne "<AudioLevels>"} continue
+                out "  seen: levels self=[dict getdef $d -self ?] [lmap l [dict getdef $d -levels {}] { list [dict getdef $l nick ?] [dict getdef $l level ?] }]"
+                if {[incr seen] >= 3} break
+            }
+            if {!$seen} { out "  seen: no <AudioLevels> at all" }
+            return 0
+        }
+        rtc_sess {
+            # rtc_sess:CHAT:KEY,..  the call's session keys as they stand
+            # (a diagnosis aid): `rtcsess KEY=VALUE` each
+            lassign [split $rest :] chat keys
+            set chat [chatOf $chat]
+            regsub {\?join$} $chat {} chat
+            set sess {}
+            catch {set sess [dict get [set [[C] matrixrtc info vars Sess]] $chat]}
+            foreach k [split $keys ,] {
+                if {[string match subs.* $k]} {
+                    set f [string range $k 5 end]
+                    dict for {key c} [dict getdef $sess subs {}] { out "rtcsess subs($key).$f=[dict getdef $c $f ?]" }
+                } else {
+                    out "rtcsess $k=[dict getdef $sess $k ?]"
+                }
+            }
+            return 1
+        }
+        rtc_deafen {
+            lassign [split $rest :] chat on
+            set chat [chatOf $chat]
+            regsub {\?join$} $chat {} chat
+            if {[catch {tacky groupcall set_deafen -acc $::Acc -jid $chat -enabled $on} err opts]} {
+                out "rtc_deafen error [dict getdef $opts -errorcode {}] $err"
+                return 0
+            }
+            out "rtc_deafen ok"
+            return 1
+        }
+        rtc_listen {
+            set parts [split $rest :]
+            set chat [chatOf [lindex $parts 0]]
+            regsub {\?join$} $chat {} chat
+            set on [lindex $parts end]
+            set re [join [lrange $parts 1 end-1] :]
+            set occ ""
+            catch {
+                foreach p [dict getdef [lindex [tacky groupcall get -acc $::Acc -jid $chat] 0] participants {}] {
+                    if {[regexp -- $re [dict getdef $p nick ""]]} { set occ [dict getdef $p occupant_id ""]; break }
+                }
+            }
+            if {[catch {tacky groupcall set_listen -acc $::Acc -jid $chat -occupant_id $occ -enabled $on} err opts]} {
+                out "rtc_listen error [dict getdef $opts -errorcode {}] $err"
+                return 0
+            }
+            out "rtc_listen ok occ=$occ"
+            return 1
+        }
+        rtc_watch {
+            set parts [split $rest :]
+            set chat [chatOf [lindex $parts 0]]
+            regsub {\?join$} $chat {} chat
+            set on [lindex $parts end]
+            set nick [join [lrange $parts 1 end-1] :]
+            if {[catch {tacky groupcall watch_stream -acc $::Acc -jid $chat -nick $nick -enabled $on} err opts]} {
+                out "rtc_watch error [dict getdef $opts -errorcode {}] $err"
+                return 0
+            }
+            out "rtc_watch ok"
+            return 1
         }
         rtc_iq {
             set parts [split $rest :]

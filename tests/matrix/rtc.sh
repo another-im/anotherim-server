@@ -46,7 +46,11 @@
 #     follows the oldest member (rita) and names that focus; rita and sam
 #     decode vera, vera decodes rita; vera decoding sam on the second SFU
 #     needs one connection per SFU (checked; RTC_MULTI_SFU=0, a device with
-#     one connection, has it pending)
+#     one connection, has it pending); with it, the call's controls cover
+#     the second SFU too (libtacky 1.3.0-rc11): sam speaking there is in
+#     <AudioLevels>, set_deafen and set_listen stop his sound there (and
+#     bring it back), his screen there is <ScreenShare> but not received
+#     until watched (watch_stream), and its stop ends the watch
 # 15  a build without MatrixRTC: no feature in caps, no <state/> forwarded
 #     to it, <room-state/> feature-not-implemented, groupcall start
 #     {TACKY NOT_BUILT matrixrtc}, a legacy call still rings, the library
@@ -372,6 +376,43 @@ except Exception as e: print("000", e)' "$@"
         run v16c dv vera1 "rtc_subs:room:90:30"
         ck 16 "vera's device subscribes on sam's SFU too and decodes sam there (one connection per SFU)" \
             has "$tmp/v16c" '^rtcsub focus=https://rtc2.test incoming=([3-9][0-9]|[1-9][0-9][0-9]+) '
+        # the call's controls at the second SFU: rtc_rx's counts at rtc2 (sam's
+        # audio alone there once his camera is off: about 50 packets a second)
+        rx2() { sed -n "s|^rtcrx conn=https://rtc2.test.* $2=\([0-9-]*\) .*|\1|p" "$1" | tail -1; }
+        rx2ge() { local v; v=$(rx2 "$1" "$2"); [ -n "$v" ] && [ "$v" -ge "$3" ]; }
+        rx2lt() { local v; v=$(rx2 "$1" "$2"); [ -n "$v" ] && [ "$v" -lt "$3" ]; }
+        SAMRE=$(re "$SAMM")
+        run v16f dv vera1 "rtc_levels:room:60:^$SAMRE\$"
+        ck 16 "sam speaking at the second SFU shows as speaking (<AudioLevels>)" \
+            has "$tmp/v16f" "^rtclevel nick=$SAMRE level=(0\.[0-9]*[1-9]|1)"
+        run s16f mr sam camera:invited:off
+        run v16g dv vera1 sleep:3 rtc_rx:room:5
+        ck 16 "sam's camera off: his sound alone comes from the second SFU" \
+            sh -c "$(declare -f rx2 rx2ge); rx2ge '$tmp/v16g' rx 100 && [ \"\$(rx2 '$tmp/v16g' frames)\" = 0 ]"
+        run v16h dv vera1 rtc_deafen:room:1 sleep:3 rtc_rx:room:5 rtc_state:room
+        ck 16 "deafened: nothing more from the second SFU, the state deafened and muted" \
+            sh -c "$(declare -f rx2 rx2lt); rx2lt '$tmp/v16h' rx 15 && grep -q '^rtcstate .*deafened=1 muted=1' '$tmp/v16h'"
+        run v16i dv vera1 rtc_deafen:room:0 sleep:3 rtc_rx:room:5 rtc_state:room
+        ck 16 "undeafened: sam's sound from the second SFU again, unmuted" \
+            sh -c "$(declare -f rx2 rx2ge); rx2ge '$tmp/v16i' rx 100 && grep -q '^rtcstate .*deafened=0 muted=0' '$tmp/v16i'"
+        run v16j dv vera1 "rtc_listen:room:^$SAMRE\$:0" sleep:3 rtc_rx:room:5 rtc_state:room
+        ck 16 "sam muted for us alone (set_listen): nothing from the second SFU, listen_off names him" \
+            sh -c "$(declare -f rx2 rx2lt); rx2lt '$tmp/v16j' rx 15 && grep -q '^rtcstate .*listen_off=$SAMRE|' '$tmp/v16j'"
+        run v16k dv vera1 "rtc_listen:room:^$SAMRE\$:1" sleep:3 rtc_rx:room:5
+        ck 16 "and heard again" sh -c "$(declare -f rx2 rx2ge); rx2ge '$tmp/v16k' rx 100"
+        run s16g mr sam screen:invited:on
+        run v16l dv vera1 "rtc_ev:ScreenShare:nick=$SAMRE .*enabled=1:30" sleep:3 rtc_rx:room:5 rtc_state:room
+        ck 16 "sam's screen at the second SFU is told (<ScreenShare>)" has "$tmp/v16l" "^gc ScreenShare .*nick=$SAMRE .*enabled=1"
+        ck 16 "and not received until watched: no frames from the second SFU, his row's screen empty" \
+            sh -c "$(declare -f rx2); [ \"\$(rx2 '$tmp/v16l' frames)\" = 0 ] && grep -q '^rtcpeer jid=[^ ]*sam.* screen=0 watching=0' '$tmp/v16l'"
+        run v16m dv vera1 "rtc_watch:room:$SAMM:1" "rtc_ev:StreamWatch:nick=$SAMRE .*watching=1:90" rtc_rx:room:5 rtc_state:room \
+            rtc_sess:room:screens,streams,track_src,track_ids,gated,watch,sharing,screen_sids,subs.held,subs.sub_sdp
+        ck 16 "watched: <StreamWatch> 1, its frames from the second SFU, his row's screen" \
+            sh -c "$(declare -f rx2 rx2ge); grep -q '^gc StreamWatch .*watching=1' '$tmp/v16m' && rx2ge '$tmp/v16m' frames 5 && grep -q '^rtcpeer jid=[^ ]*sam.* screen=1 watching=1' '$tmp/v16m'"
+        run s16h mr sam screen:invited:off
+        run v16n dv vera1 "rtc_ev:StreamWatch:nick=$SAMRE .*watching=0:30" "rtc_ev:ScreenShare:nick=$SAMRE .*enabled=0:30"
+        ck 16 "the share stopped ends the watch (<StreamWatch> 0, <ScreenShare> off)" \
+            sh -c "grep -q '^gc StreamWatch .*watching=0' '$tmp/v16n' && grep -q '^gc ScreenShare .*enabled=0' '$tmp/v16n'"
     else
         sc 16 && echo "note  rtc 16 one SFU connection: vera's view of sam: $(grep '^rtcpeer jid=[^ ]*sam' "$tmp/v16b" | head -1)"
         pending 16 "vera decoding sam on the second SFU: one connection per SFU (RTC_MULTI_SFU=1)"
