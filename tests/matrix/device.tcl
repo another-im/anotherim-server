@@ -112,7 +112,7 @@
 # dummy audio and synthetic camera, and `matrix_rtc_private_focus` on, the
 # rig's focus being on its private network):
 #   rtccaps               `rtccaps own=0|1 gw=0|1 protocols=P,..`: our caps
-#                         carry urn:tacky:matrix-rtc:0, the gateway's disco
+#                         carry https://ns.another.im/matrix-rtc/0, the gateway's disco
 #                         does, the build's protocols (library version)
 #   rtc_start:CHAT[:audio]  groupcall start on a Matrix chat (video unless
 #                         audio): `rtc_start ok`, or `rtc_start error CODE MSG`
@@ -993,7 +993,7 @@ proc runStep {step} {
             return 1
         }
         rtccaps {
-            set ns urn:tacky:matrix-rtc:0
+            set ns https://ns.another.im/matrix-rtc/0
             set own 0
             if {![catch {[C] caps own} o] && [string first $ns $o] >= 0} { set own 1 }
             set gw 0

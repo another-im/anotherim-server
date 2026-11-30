@@ -52,9 +52,18 @@ step gave (`dm`, `plaindm`, a `room` step's NAME, `invited`) or a room id.
                             checked, our own test pattern; tone: the 440 Hz)
   peers                     every remote participant's counters, as media
   e2ee                      `e2ee ID STATE failures=N` per participant
-  keys                      the call keys taken over Olm: `key from=S
-                            device=D index=I room=R claimed=C olm=1`, and
-                            `clearkey ...` for one that came in the clear
+  keys                      the call keys taken (read as Element Call
+                            0.29 reads them): `key from=S device=D index=I
+                            room=R claimed=C via=media_key|keys v44=ok|bad
+                            pad=0|1 alpha=std|url|either key=K` (v44: what
+                            js-sdk v38..v44 make of the content), `clearkey
+                            ...` for one that came in the clear, and
+                            `refusedkey from=S device=D clear=0|1 reason=R`
+                            for one Element Call would refuse
+  keyshape:current|v44      our key content from now on: Element Call
+                            0.29.0's (default) or js-sdk v44's (keys alone)
+  keyb64:std|unpadded|url   our next key's text: padded standard base64
+                            (Element Call's, default), unpadded, URL-safe
   sentkeys                  `sentkey to=S device=D index=I` per key we sent
   ourkey                    `ourkey index=I key=B64`, the key we encrypt with
   forge:ROOM:STATE_KEY      a membership under another user's state key
@@ -174,7 +183,71 @@ def unpadded(b):
 
 
 def b64dec(s):
+    """matrix-js-sdk's decodeBase64: either alphabet, padding loose."""
+    s = s.replace("-", "+").replace("_", "/")
     return base64.b64decode(s + "=" * (-len(s) % 4))
+
+
+def key_text(b, enc):
+    """A call key as text: `std` padded standard base64, what Element Call
+    writes (matrix-js-sdk RTCEncryptionManager: encodeBase64), `unpadded`,
+    or `url` (unpadded URL-safe)."""
+    t = base64.b64encode(b).decode()
+    if enc == "unpadded":
+        return t.rstrip("=")
+    if enc == "url":
+        return t.rstrip("=").replace("+", "-").replace("/", "_")
+    return t
+
+
+def js_media_key(v):
+    """ToDeviceKeyTransport's parseMediaKey: an object with a non-empty
+    string key and a number index (a JSON array or string is none)."""
+    if not isinstance(v, dict):
+        return None
+    k, i = v.get("key"), v.get("index")
+    if not isinstance(k, str) or k == "" or isinstance(i, bool) or not isinstance(i, (int, float)):
+        return None
+    return v
+
+
+def js_key_content(content):
+    """matrix-js-sdk ToDeviceKeyTransport.getValidEventContent as Element
+    Call 0.29.0 has it (js-sdk 6c8b1b41): (media_key, member_id, claimed
+    device, the field read) or (None, reason). media_key, else the
+    deprecated keys object; member_id, else member.id; member.claimed_device_id
+    required. (The room is matched by the caller.)"""
+    if not content.get("room_id"):
+        return None, "no roomId"
+    mk, via = js_media_key(content.get("media_key")), "media_key"
+    if mk is None:
+        mk, via = js_media_key(content.get("keys")), "keys"
+    if mk is None:
+        return None, "Missing media key"
+    member = content.get("member") if isinstance(content.get("member"), dict) else {}
+    mid = content.get("member_id", member.get("id"))
+    if mid is not None and not isinstance(mid, str):
+        return None, "Invalid member id"
+    dev = member.get("claimed_device_id")
+    if not dev or not isinstance(dev, str):
+        return None, "Missing claimed_device_id"
+    return (mk, mid, dev, via), ""
+
+
+def js44_key_content_ok(content):
+    """The same reader before media_key (matrix-js-sdk v38..v44, Element Call
+    up to 0.27): content.keys an object with key and a number index, and
+    member.claimed_device_id."""
+    k = content.get("keys")
+    member = content.get("member") if isinstance(content.get("member"), dict) else {}
+    return (isinstance(k, dict) and bool(k.get("key")) and isinstance(k.get("index"), int)
+            and not isinstance(k.get("index"), bool) and bool(member.get("claimed_device_id")))
+
+
+def key_form(t):
+    """pad=0|1 alpha=std|url|either of a key's text."""
+    alpha = "url" if ("-" in t or "_" in t) else "std" if ("+" in t or "/" in t) else "either"
+    return "pad=%d alpha=%s" % (1 if t.endswith("=") else 0, alpha)
 
 
 def b64url(b):
@@ -291,7 +364,10 @@ class Daemon:
         self.backlog = {}       # room_id -> [line]
         self.invites = []
         self.joined = set()
-        self.keys = []          # (sender, device, index, room, claimed, b64, clear)
+        self.keys = []          # (sender, device, index, room, claimed, b64, clear, via, v44)
+        self.badkeys = []       # (sender, device, clear, reason)
+        self.key_shape = "current"  # what our key content looks like: current | v44
+        self.key_enc = "std"        # our key's text: std (padded) | unpadded | url
         self.sent = []          # (to, device, index)
         self.calls = {}         # room_id -> call dict
         self.peers = {}         # identity -> Peer
@@ -420,12 +496,17 @@ class Daemon:
 
     # ---- keys
     def take_key(self, sender, dev, content, clear):
-        mk = content.get("media_key") or (content.get("keys") or [{}])[0]
-        claimed = (content.get("member") or {}).get("claimed_device_id") or content.get("device_id")
-        index = mk.get("index", 0)
-        key = mk.get("key", "")
-        self.keys.append((sender, dev, index, content.get("room_id"), claimed, key, clear))
-        self.say_log("key from %s %s idx %s clear=%s claimed=%s" % (sender, dev, index, clear, claimed))
+        got, why = js_key_content(content)
+        if got is None:
+            self.badkeys.append((sender, dev, clear, why))
+            self.say_log("key from %s %s refused as Element Call refuses it: %s" % (sender, dev, why))
+            return
+        mk, _mid, claimed, via = got
+        index = int(mk["index"])
+        key = mk["key"]
+        v44 = "ok" if js44_key_content_ok(content) else "bad"
+        self.keys.append((sender, dev, index, content.get("room_id"), claimed, key, clear, via, v44))
+        self.say_log("key from %s %s idx %s clear=%s claimed=%s via=%s v44=%s" % (sender, dev, index, clear, claimed, via, v44))
         if clear or dev is None or claimed != dev:
             return
         call = self.calls.get(content.get("room_id"))
@@ -454,11 +535,19 @@ class Daemon:
         return "" if not hasattr(r, "status_code") else str(r)
 
     def key_content(self, room_id, call, index, key, claimed=None):
+        """io.element.call.encryption_keys as Element Call writes it: 0.29.0
+        (matrix-js-sdk 6c8b1b41 ToDeviceKeyTransport.sendKey; `current`) or
+        before media_key (js-sdk v38..v44; `v44`)."""
         dev = self.client.device_id
         k = {"index": index, "key": key}
-        return {"room_id": room_id, "keys": [k], "media_key": k,
-                "member": {"claimed_device_id": claimed or dev, "id": call["member_id"]},
-                "call_id": "", "device_id": claimed or dev, "sent_ts": int(time.time() * 1000)}
+        member_id = "%s:%s" % (self.mxid, dev)
+        if self.key_shape == "v44":
+            return {"keys": k, "room_id": room_id,
+                    "member": {"claimed_device_id": claimed or dev, "id": member_id},
+                    "session": {"call_id": "", "application": "m.call", "scope": "m.room"},
+                    "sent_ts": int(time.time() * 1000)}
+        return {"room_id": room_id, "member_id": member_id, "media_key": k, "keys": k,
+                "member": {"claimed_device_id": claimed or dev, "id": member_id}}
 
     async def send_key_to(self, room_id, call, mxid, device):
         idx, key = call["index"], call["key"]
@@ -502,7 +591,7 @@ class Daemon:
         if call is None or call.get("lk") is None:
             return
         call["index"] = (call["index"] + 1) % 256
-        call["key"] = unpadded(secrets.token_bytes(32))
+        call["key"] = key_text(secrets.token_bytes(32), self.key_enc)
         lk = call["lk"]
         me = lk.local_participant.identity
         lk.e2ee_manager.key_provider.set_key(me, b64dec(call["key"]), call["index"])
@@ -547,9 +636,8 @@ class Daemon:
         return {"application": "m.call", "call_id": "", "scope": "m.room", "device_id": dev,
                 "membershipID": "%s:%s" % (self.mxid, dev), "created_ts": call["created"],
                 "expires": call.get("expires", 14400000),
-                "focus_active": {"type": "livekit", "focus_selection": "oldest_membership"},
-                "foci_preferred": [{"type": "livekit", "livekit_service_url": call["focus"],
-                                    "livekit_alias": room_id}],
+                "focus_active": {"type": "livekit", "focus_selection": "multi_sfu"},
+                "foci_preferred": [{"type": "livekit", "livekit_service_url": call["focus"]}],
                 "m.call.intent": intent}
 
     def state_key(self):
@@ -581,7 +669,7 @@ class Daemon:
             return "no focus"
         call = {"focus": focus, "created": int(time.time() * 1000), "members": members,
                 "member_id": secrets.token_urlsafe(12), "index": 0,
-                "key": unpadded(secrets.token_bytes(32)), "lk": None, "their": {}}
+                "key": key_text(secrets.token_bytes(32), self.key_enc), "lk": None, "their": {}}
         self.calls[room_id] = call
         st, j = await self.put_member(room_id, {}, delay=DELAY_MS)
         if st == 200:
@@ -924,9 +1012,25 @@ class Daemon:
                 self.say("e2ee %s %s failures=%d" % (p.identity, p.e2ee, p.failures))
             return True
         if cmd == "keys":
-            for sender, dev, idx, room, claimed, key, clear in self.keys:
-                self.say("%s from=%s device=%s index=%s room=%s claimed=%s key=%s" % (
-                    "clearkey" if clear else "key", sender, dev, idx, room, claimed, key))
+            for sender, dev, idx, room, claimed, key, clear, via, v44 in self.keys:
+                self.say("%s from=%s device=%s index=%s room=%s claimed=%s via=%s v44=%s %s key=%s" % (
+                    "clearkey" if clear else "key", sender, dev, idx, room, claimed, via, v44, key_form(key), key))
+            for sender, dev, clear, why in self.badkeys:
+                self.say("refusedkey from=%s device=%s clear=%d reason=%s" % (sender, dev, clear, why.replace(" ", "_")))
+            return True
+        if cmd == "keyshape":
+            if rest not in ("current", "v44"):
+                self.say("keyshape error %s" % rest)
+                return False
+            self.key_shape = rest
+            self.say("keyshape %s" % rest)
+            return True
+        if cmd == "keyb64":
+            if rest not in ("std", "unpadded", "url"):
+                self.say("keyb64 error %s" % rest)
+                return False
+            self.key_enc = rest
+            self.say("keyb64 %s" % rest)
             return True
         if cmd == "sentkeys":
             for to, dev, idx in self.sent:
@@ -952,7 +1056,7 @@ class Daemon:
             ref, mxid, dev = parts[0], ":".join(parts[1:3]), parts[3]
             room_id = self.room(ref)
             call = self.calls.get(room_id) or {"member_id": "x", "index": 0}
-            key = unpadded(secrets.token_bytes(32))
+            key = key_text(secrets.token_bytes(32), self.key_enc)
             if cmd == "badkey":
                 err = await self.olm_send(mxid, dev, T_KEY[0], self.key_content(room_id, call, 7, key, claimed="FORGED"))
             else:

@@ -48,7 +48,7 @@
 
 if [ "${RTC:-0}" = 1 ]; then
     set +e
-    NS=urn:tacky:matrix-rtc:0
+    NS=https://ns.another.im/matrix-rtc/0
     VERA=@vera:another.test
     RITA=rita%synapse.test@$GW
     SAM=sam%synapse.test@$GW
@@ -91,12 +91,12 @@ except Exception as e: print("000", e)' "$@"
     run s0 mr sam up
     run t0 mr tom up
     run v0 dv vera1 up:120
-    vdev=$(val "$tmp/v0" 's/^up device=\([A-Z]*\) .*/\1/p')
+    vdev=$(val "$tmp/v0" 's/^up device=\([A-Z0-9]*\) .*/\1/p')
     check "rtc vera's device (MatrixRTC built, webrtc backend) registers its Matrix device" test -n "$vdev"
 
     # ---- 1. discovery
     run v1 dv vera1 sleep:3 rtccaps "rtc_iq:get:gw:<transports xmlns='$NS'/>"
-    ck 1 "the device advertises urn:tacky:matrix-rtc:0 in its caps" has "$tmp/v1" '^rtccaps own=1 '
+    ck 1 "the device advertises https://ns.another.im/matrix-rtc/0 in its caps" has "$tmp/v1" '^rtccaps own=1 '
     ck 1 "the gateway's disco#info carries it (the device's view)" has "$tmp/v1" '^rtccaps .* gw=1 '
     ck 1 "<transports/> names the rig's focus (livekit, https://rtc.test)" \
         has "$tmp/v1" "^iq ok <transports .*<transport (livekit_service_url=.https://rtc.test. type=.livekit.|type=.livekit. livekit_service_url=.https://rtc.test.)"
@@ -141,6 +141,11 @@ except Exception as e: print("000", e)' "$@"
     ck 3 "rita decodes vera's device's video (30 frames, E2EE ok)" has "$tmp/r3c" "^media from=$VERA:$vdev video=[0-9]+ .*e2ee=ok"
     ck 3 "vera's key came to rita over Olm, claiming the Olm-authenticated device" \
         has "$tmp/r3c" "^key from=$VERA device=$vdev index=0 .* claimed=$vdev "
+    ck 3 "it reads as Element Call 0.29 reads it (matrix-js-sdk's reader: media_key)" \
+        has "$tmp/r3c" "^key from=$VERA device=$vdev index=0 .* via=media_key "
+    ck 3 "and as Element Call before media_key reads it (js-sdk <= v44: keys an object)" \
+        has "$tmp/r3c" "^key from=$VERA device=$vdev index=0 .* v44=ok "
+    ck 3 "the key written in unpadded standard base64" has "$tmp/r3c" "^key from=$VERA device=$vdev index=0 .* pad=0 alpha=(std|either) "
     run v3c dv vera1 "rtc_media:$RITA:60:30" "rtc_state:$RITA"
     ck 3 "vera's device decodes rita's video (30 frames through its cryptor)" decoded "$tmp/v3c" 30
     ck 3 "the call's state shows rita encrypted" has "$tmp/v3c" "^rtcpeer jid=$(re "$RITA") .*encrypted=1"
@@ -181,10 +186,16 @@ except Exception as e: print("000", e)' "$@"
     run s4e mr sam leave:invited
     fi
 
-    # ---- 5. the dead man's switch
+    # ---- 5. the dead man's switch (rita's key here as Element Call before media_key wrote
+    # it, in URL-safe base64: the device reads both)
     if upto 5; then
-    run r5 mr rita join:dm:video
+    tl5=$(compose exec -T device-media sh -c 'wc -l < /scratch/vera1/tacky.log' 2>/dev/null)
+    run r5 mr rita keyshape:v44 keyb64:url join:dm:video
     run v5 dv vera1 "rtc_join:$RITA" "rtc_ev:Joined:jid=$(re "$RITA"):60" "rtc_media:$RITA:60:10"
+    compose exec -T device-media sh -c "tail -n +$(( ${tl5:-0} + 1 )) /scratch/vera1/tacky.log" > "$tmp/vlog5" 2>/dev/null
+    ck 5 "rita's key in js-sdk v44's shape (keys an object) and URL-safe base64 is taken" \
+        grep -q "call key 0 of $RITAM [A-Z0-9]* taken" "$tmp/vlog5"
+    ck 5 "and vera's device decodes rita's frames under it" decoded "$tmp/v5" 10
     run r5b mr rita "expect:dm:^member from=$VERA:60"
     ck 5 "vera's device is in rita's call again" has "$tmp/r5b" "^member from=$VERA "
     run r5f mr rita flush:dm
@@ -196,7 +207,7 @@ except Exception as e: print("000", e)' "$@"
     ck 5 "within the delay (8 s) and the slack (+5 s for the rig's polling) after the death" \
         sh -c "[ $((t1 - t0)) -le 15 ]"
     run v5d dv vera1 up:120
-    run r5d mr rita leave:dm
+    run r5d mr rita leave:dm keyshape:current keyb64:std
     fi
 
     # ---- 6. expiry and room state
@@ -296,12 +307,19 @@ except Exception as e: print("000", e)' "$@"
     run r11b mr tom "event:plaindm:m.call.invite:{\"call_id\":\"tomlegacy1\",\"party_id\":\"ritaparty\",\"version\":\"1\",\"lifetime\":60000,\"invitee\":\"$VERA\",\"offer\":{\"type\":\"offer\",\"sdp\":\"$sdp\"}}"
     run v11 dv vera1 "callev:Incoming:60"
     ck 11 "a legacy m.call.invite still rings the device's calls module" has "$tmp/v11" '^callev Incoming sid=tomlegacy1'
-    run r11c mr tom start:plaindm:video
-    run v11b dv vera1 "rtc_ev:Invited:jid=$(re "$TOM"):60" "callev:Ended:20"
-    ck 11 "a MatrixRTC call in the same DM rings groupcall" has "$tmp/v11b" '^gc Invited '
-    ck 11 "and wins: the legacy call is ended at once (well before its 60 s lifetime)" has "$tmp/v11b" '^callev Ended sid=tomlegacy1'
-    run r11d mr tom "expect:plaindm:^m.call.(hangup|reject) from=$VERA call_id=tomlegacy1:30" leave:plaindm
-    ck 11 "tom's legacy call is answered with a hangup or reject" has "$tmp/r11d" '^m.call.(hangup|reject) '
+    # The first call rings, the second is turned away (matrixrtc.tcl Crossing): the peer's
+    # MatrixRTC ring while its legacy call rings here is declined (MSC4310) and the legacy
+    # call rings on; tom then hangs his legacy call up.
+    run r11c mr tom flush:plaindm start:plaindm:video
+    run v11b dv vera1 "rtc_ev:Warning:jid=$(re "$TOM").*code=call-crossed:60" sleep:3 "callev:Ended:2"
+    ck 11 "a MatrixRTC call in the same DM while the legacy call rings is turned away (groupcall <Warning> call-crossed)" \
+        has "$tmp/v11b" '^gc Warning .*code=call-crossed'
+    ck 11 "and the legacy call rings on (not ended by it)" lacks "$tmp/v11b" '^callev Ended sid=tomlegacy1' '^gc Warning '
+    run r11d mr tom "expect:plaindm:^org.matrix.msc4310.rtc.decline from=$VERA:30"
+    ck 11 "tom's ring is answered with MSC4310's decline" has "$tmp/r11d" '^org.matrix.msc4310.rtc.decline from='
+    run r11e mr tom leave:plaindm "event:plaindm:m.call.hangup:{\"call_id\":\"tomlegacy1\",\"party_id\":\"ritaparty\",\"version\":\"1\",\"reason\":\"user_hangup\"}"
+    run v11c dv vera1 "callev:Ended:30"
+    ck 11 "tom hangs the legacy call up: it ends on the device" has "$tmp/v11c" '^callev Ended sid=tomlegacy1'
     fi
 
     # ---- 12. resume
@@ -348,9 +366,9 @@ except Exception as e: print("000", e)' "$@"
     # ---- 15. a build without MatrixRTC
     if sc 15; then
     run n15 dn nora1 up:120 sleep:3 rtccaps
-    ndev=$(val "$tmp/n15" 's/^up device=\([A-Z]*\) .*/\1/p')
+    ndev=$(val "$tmp/n15" 's/^up device=\([A-Z0-9]*\) .*/\1/p')
     ck 15 "nora's device (no MatrixRTC) registers its Matrix device" test -n "$ndev"
-    ck 15 "its caps lack urn:tacky:matrix-rtc:0" has "$tmp/n15" '^rtccaps own=0 '
+    ck 15 "its caps lack https://ns.another.im/matrix-rtc/0" has "$tmp/n15" '^rtccaps own=0 '
     ck 15 "the library names no matrixrtc among its protocols" lacks "$tmp/n15" 'protocols=.*matrixrtc' '^rtccaps '
     ctl set_loglevel debug >/dev/null 2>&1
     run r15 mr rita "dm:@nora:another.test" "joined:dm:@nora:another.test:90" start:dm:video sleep:5

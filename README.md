@@ -1725,8 +1725,11 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   release, both described in ejabberd/modules/mod_matrix_gw/README.md.
   `make test-matrix MATRIX_ONLY=rtc` is the MatrixRTC block, run only when
   named: a LiveKit SFU and lk-jwt-service behind TLS, a headless Element
-  Call participant (tests/matrix/mxrtc.py) and real libtacky devices with
-  and without MatrixRTC, through the scenarios of tests/matrix/rtc.sh.
+  Call participant (tests/matrix/mxrtc.py, writing and reading the call
+  keys and memberships as Element Call 0.29.0 does) and real libtacky
+  megolm/0 devices with and without MatrixRTC (RTC_TACKY_SRC, a tree built
+  with the webrtc media backend; its _build/ext may sit on another disk),
+  through the scenarios of tests/matrix/rtc.sh.
   `make test-matrix MATRIX_ONLY=element` is Element Web (a pinned release
   in headless Chromium under Playwright, tests/matrix/element.mjs) against
   libtacky's real device: encrypted rooms on synapse.test and hosted by

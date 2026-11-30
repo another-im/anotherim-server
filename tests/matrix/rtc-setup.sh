@@ -14,6 +14,10 @@
 #  - the mxrtc image (rtc.Dockerfile, RTC_CLIENT_IMAGE; bump its tag here
 #    when that file changes)
 RTC_TACKY_SRC=${RTC_TACKY_SRC:-/data/another-im/wt-lt-rtc-fix}
+# its _build/ext, mounted apart: a tree whose _build is a symlink to another
+# disk has none under /src in the container
+RTC_TACKY_EXT=${RTC_TACKY_EXT:-$(readlink -f "$RTC_TACKY_SRC/_build/ext")}
+export RTC_TACKY_EXT
 RTC_CLIENT_IMAGE=${RTC_CLIENT_IMAGE:-localhost/anotherim-matrix-rig-rtc:1}
 RTC_FOCUS=${RTC_FOCUS:-https://rtc.test}
 export RTC_TACKY_SRC RTC_CLIENT_IMAGE RTC_FOCUS
@@ -43,9 +47,13 @@ export RTC_EJABBERD_YML
 
 RTC_NORTC_EXT=$state/nortc-ext
 if [ ! -d "$RTC_NORTC_EXT" ] || [ "$RTC_TACKY_SRC/_build/ext/core/tackycore.so" -nt "$RTC_NORTC_EXT/core/tackycore.so" ] \
-        || ! cmp -s "$RTC_TACKY_SRC/_build/ext/core/tackycore.so" "$RTC_NORTC_EXT/core/tackycore.so"; then
+        || ! cmp -s "$RTC_TACKY_SRC/_build/ext/core/tackycore.so" "$RTC_NORTC_EXT/core/tackycore.so" \
+        || [ -e "$RTC_NORTC_EXT/ext" ]; then
     rm -rf "$RTC_NORTC_EXT"
-    cp -al "$RTC_TACKY_SRC/_build/ext" "$RTC_NORTC_EXT" 2>/dev/null || cp -a "$RTC_TACKY_SRC/_build/ext" "$RTC_NORTC_EXT"
+    # hard links where the tree is on the same disk, else a copy (a failed
+    # cp -al leaves a partial tree behind, which the copy must not land in)
+    cp -al "$RTC_TACKY_SRC/_build/ext" "$RTC_NORTC_EXT" 2>/dev/null ||
+        { rm -rf "$RTC_NORTC_EXT"; cp -a "$RTC_TACKY_SRC/_build/ext" "$RTC_NORTC_EXT"; }
     rm -rf "$RTC_NORTC_EXT/matrixrtc"
 fi
 export RTC_NORTC_EXT
