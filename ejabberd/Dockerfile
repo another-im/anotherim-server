@@ -60,8 +60,7 @@
 # session no longer waits a second for the one it replaces
 # (ejabberd-sm-replaced-wait.patch); XEP-0191's
 # <blocked/> error and no archive or carbon of a message to a blocked JID
-# (ejabberd-blocking-error.patch, ejabberd-blocked-not-archived.patch);
-# SCRAM's gs2 flag y without channel binding (xmpp-scram-gs2-y.patch); a
+# (ejabberd-blocking-error.patch, ejabberd-blocked-not-archived.patch); a
 # members-only room holds no non-member (ejabberd-muc-membersonly.patch);
 # captcha_pow solved in a web browser (ejabberd-captcha-pow-web.patch); an
 # invitation registers with no CAPTCHA

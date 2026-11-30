@@ -1227,7 +1227,6 @@ the 26.09 set stands on master 8dabd0932:
 | ejabberd-roster-probe | upstream: #4663 (af2dfeeb9: mod_caps keeps a contact's caps until we approve its subscription), the same problem fixed; #4674 closed for it |
 | ejabberd-blocking-error | patches-master (the export list on master's `mod_blocking`) |
 | ejabberd-blocked-not-archived | patches-master |
-| xmpp-scram-gs2-y | patches-master |
 | ejabberd-muc-membersonly | patches-master (master's `set_role/5`, `#affiliation{}`) |
 | ejabberd-captcha-pow-web | patches-master (upstream branch fix/captcha-pow-web, 19b21af3f, with its doc and eunit cases) |
 | ejabberd-invite-preauth-captcha | patches-master (upstream branch fix/invite-preauth-captcha) |
@@ -1247,8 +1246,8 @@ stage (`ejabberd/deb.Dockerfile`) applies the patches to the release's 26.09 sou
 SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
 grace period, the subscribe, mod_privilege, the resumption wait, SASL
 ANONYMOUS, the anonymous username, SASL2 for anonymous logins, the roster probe,
-XEP-0191's `<blocked/>`, no archive or carbon of a blocked message, SCRAM's
-gs2 `y` over WebSocket, the members-only room, the web proof of work, the
+XEP-0191's `<blocked/>`, no archive or carbon of a blocked message, the
+members-only room, the web proof of work, the
 invitation without a CAPTCHA; the
 `xmpp-*.patch` among them to the
 release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
@@ -1402,8 +1401,8 @@ on the rig, avatar and cover alike). On that transition (`to` to `both`)
 the user's server now probes the contact, as Prosody does, and the
 contact's presence comes again on `both` (20 of 20). It changes no header.
 
-Three XEP-0191 and SASL fixes found by interop (2026-11-26), twelfth to
-fourteenth in `series`, none changing a header:
+Two XEP-0191 fixes found by interop (2026-11-26), twelfth and thirteenth
+in `series`, neither changing a header:
 `ejabberd/patches/ejabberd-blocking-error.patch` (`ejabberd_c2s`,
 `mod_blocking`; upstream branch `fix/blocking-error-blocked`) refuses a
 stanza to a JID the user blocked with `<not-acceptable/>` and, as XEP-0191
@@ -1413,15 +1412,12 @@ the condition alone; a deny by another privacy list keeps the plain error);
 `mod_carboncopy`; upstream `fix/mam-skip-blocked-outgoing`) stops a
 message the privacy list or blocklist refuses from being archived and
 carboned to the user's other devices, which `user_send_packet` did before
-`ejabberd_c2s` bounced it; `ejabberd/patches/xmpp-scram-gs2-y.patch` (the
-xmpp library's `xmpp_sasl_scram`; upstream processone/xmpp branch
-`fix/scram-y-without-bindings`) lets SCRAM without -PLUS take the gs2 flag
-`y` where the server has no channel binding to offer -- a WebSocket, whose
-TLS is the HTTP listener's -- instead of refusing it as a downgrade
-("Invalid channel binding"), so a client that binds over a TLS of its own
-logs in over wss://. Tests: `ejabberd/patches/test/blocking_tests.erl`,
-`scram_gs2_y_tests.erl`, and `make test-module-deb` (`xmpp-client.py
-blocked`, `wsscram`).
+`ejabberd_c2s` bounced it. Tests:
+`ejabberd/patches/test/blocking_tests.erl` and `make test-module-deb`
+(`xmpp-client.py blocked`). SCRAM without -PLUS refuses the gs2 flag `y`
+on every listener, a WebSocket's too (the release's own check; our patch
+that took it there was dropped on 2026-11-30, see CHANGELOG.md), and
+`make test-module-deb` checks that (`xmpp-client.py wsscram`).
 
 The proof of work in a web browser (2026-11-28), last in `series`:
 `ejabberd/patches/ejabberd-captcha-pow-web.patch` (`ejabberd_captcha`,
@@ -1498,7 +1494,7 @@ Tests: `ejabberd/patches/test/invite_preauth_captcha_tests.erl` and `make
 test-module-deb` (`xmpp-client.py invitereg`, Conversations' steps).
 
 A members-only room holds no non-member (interop #64, 2026-11-28),
-fifteenth in `series`: `ejabberd/patches/ejabberd-muc-membersonly.patch`
+fourteenth in `series`: `ejabberd/patches/ejabberd-muc-membersonly.patch`
 (`mod_muc_room`) makes a default role of none final in
 `get_occupant_initial_role` (a moderated room remembered `visitor` for a
 user whose affiliation was set to none while it was open, and let that
@@ -2013,8 +2009,8 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   no account crashes no hook (`mod_scram_upgrade` loaded), and `ejabberdctl
   register guest-dave` is refused.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's twenty-two beams, `mod_muc_room.hrl` and the xmpp library's
-  four beams diverted (twenty-seven files),
+  release's twenty-six beams, `mod_muc_room.hrl` and the xmpp library's
+  four beams diverted (thirty-one files),
   ejabberd-mod-apush depending on it, both keyed on the header's change
   (production's pair passes it), the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
@@ -2063,7 +2059,9 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   carries): the new patch package
   alone by `apt install` and by `dpkg -i`, both by one `apt install`, by
   one `dpkg -i`, and by two `dpkg -i` in either order, each ending with
-  everything configured and twenty-seven diversions. ejabberd-mod-guests and
+  everything configured and thirty-one diversions (a pair that diverted
+  `xmpp_sasl_scram`, before 2026-11-30: the release's file back and no
+  diversion left for it). ejabberd-mod-guests and
   ejabberd-mod-tombstones install beside them and `mod_guests` and
   `mod_tombstones` load with the others; carol, unregistered, may not be
   registered again, `list_tombstones` lists her, `remove_tombstone` frees

@@ -51,8 +51,8 @@
 #                               and the option modules with
 #                               ejabberd/patches/ applied, and its xmpp
 #                               library's xmpp, xmpp_config and
-#                               xmpp_sasl_anonymous, xmpp_stream_in and
-#                               xmpp_sasl_scram with the xmpp-*.patch
+#                               xmpp_sasl_anonymous and xmpp_stream_in
+#                               with the xmpp-*.patch
 #                               (a captcha-protected room's join challenge
 #                               carries captcha_pow's proof of work; a user
 #                               who solved it is let back in for
@@ -69,11 +69,9 @@
 #                               mod_roster; a stanza to a blocked JID is
 #                               refused with XEP-0191's <blocked/>, and a
 #                               message to one neither archived nor
-#                               carboned; SCRAM takes the gs2 flag 'y' where
-#                               there is no channel binding, a WebSocket;
-#                               captcha_pow solved on the challenge's web
-#                               page; an invitation registers with no
-#                               CAPTCHA),
+#                               carboned; captcha_pow solved on the
+#                               challenge's web page; an invitation
+#                               registers with no CAPTCHA),
 #                               the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
@@ -708,13 +706,7 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     message the privacy list or blocklist refuses was archived and copied
     to the user'"'"'s other devices (carbons) before ejabberd_c2s bounced it;
     it no longer is.
-14. xmpp-scram-gs2-y.patch (the xmpp library'"'"'s xmpp_sasl_scram): SCRAM
-    without -PLUS refused the gs2 flag '"'"'y'"'"' (the client can bind, it
-    thinks the server cannot) even where the server has no channel binding
-    to offer, a WebSocket (its TLS is the HTTP listener'"'"'s): a client that
-    binds over a TLS of its own could not log in over wss://. It is taken
-    there now, and still refused as a downgrade where bindings exist.
-15. ejabberd-muc-membersonly.patch (mod_muc_room): a moderated room
+14. ejabberd-muc-membersonly.patch (mod_muc_room): a moderated room
     remembered a visitor role for a user whose affiliation was taken
     away while it was open, and once the room was members-only let the
     user in as a visitor with affiliation none; a default role of none
@@ -722,12 +714,12 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     made members-only removes a MUC/Sub subscriber that is no member
     (a subscriber counted as a member there, kept receiving the room
     and any new session of it got in) with the room'"'"'s other non-members.
-16. ejabberd-captcha-pow-web.patch (ejabberd_captcha, mod_register_web):
+15. ejabberd-captcha-pow-web.patch (ejabberd_captcha, mod_register_web):
     a client that cannot compute captcha_pow in band has a web browser
     solve it on the challenge'"'"'s page (captcha_url/<id>; ProcessOne'"'"'s
     5443 listener serves /captcha); the message challenge names the page,
     and mod_register_web asks for the proof of work.
-17. ejabberd-invite-preauth-captcha.patch (mod_register,
+16. ejabberd-invite-preauth-captcha.patch (mod_register,
     mod_invites_register): an invitation'"'"'s in-band registration (XEP-0401,
     XEP-0445, mod_invites) is asked no CAPTCHA while its token is valid
     and unused: the register form is the plain username and password, as
@@ -788,7 +780,7 @@ EOF
 # not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
 # above), so a patch package that changes no header leaves the installed one be
 DIVERT=1 HEADERS=$patched_headers XMPP_BEAMS=$patched_xmpp_beams BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
-pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), XEP-0191 fixes, SCRAM over WebSocket, mod_privilege fixes
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), XEP-0191 fixes, mod_privilege fixes
  ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
  mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
  challenges with the XEP-0158 proof of work (captcha_pow), lets a user who
@@ -803,8 +795,7 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  processone/xmpp#121 and processone/ejabberd#4671); a contact approved
  last is probed, so the user'"'"'s PEP events reach it; a stanza to a
  blocked JID gets XEP-0191'"'"'s <blocked/> error and a message to one is
- neither archived nor carboned; SCRAM takes the gs2 flag y where there is
- no channel binding (WebSocket); captcha_pow can be solved on the
+ neither archived nor carboned; captcha_pow can be solved on the
  challenge'"'"'s web page; an invitation registers in band with no CAPTCHA;
  the release'"'"'s modules
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.

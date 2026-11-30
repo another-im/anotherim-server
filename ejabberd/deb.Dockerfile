@@ -73,10 +73,8 @@
 # mod_scram_upgrade, processone/ejabberd#4671). XEP-0191: a stanza to a
 # blocked JID is refused with <blocked/> (ejabberd-blocking-error.patch) and
 # a message to one is neither archived nor carboned
-# (ejabberd-blocked-not-archived.patch); SCRAM takes the gs2 flag y where
-# there is no channel binding, a WebSocket (xmpp-scram-gs2-y.patch,
-# xmpp_sasl_scram); a members-only room holds no non-member, neither by a
-# role it remembered nor as a MUC/Sub subscriber
+# (ejabberd-blocked-not-archived.patch); a members-only room holds no
+# non-member, neither by a role it remembered nor as a MUC/Sub subscriber
 # (ejabberd-muc-membersonly.patch, mod_muc_room); a client that cannot
 # solve captcha_pow in band has a web browser solve it on the challenge's
 # page, and mod_register_web asks for it (ejabberd-captcha-pow-web.patch,

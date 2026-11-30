@@ -48,7 +48,8 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   xmpp-client.py wsscram HOST PORT PATH JID PASSWORD FLAG
       log in over a WebSocket (RFC 7395, wss://HOST:PORT/PATH) with SASL
       SCRAM-SHA-256 and the gs2 flag FLAG (`n`: the client cannot bind,
-      `y`: it can, but the server offered no -PLUS). Prints `wsscram FLAG:
+      `y`: it can, but the server offered no -PLUS, which ejabberd refuses
+      as a downgrade, a WebSocket's too). Prints `wsscram FLAG:
       success` or `wsscram FLAG: failure <condition> <text>`.
 
   xmpp-client.py blocked HOST PORT JID PASSWORD WHO
