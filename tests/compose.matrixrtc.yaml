@@ -38,6 +38,27 @@ services:
       # the OpenID userinfo checks reach both servers' federation under the rig CA
       - ${MATRIX_CA:?}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro,z
 
+  # A second SFU and its JWT service (wss://livekit2.test, https://rtc2.test),
+  # another homeserver's focus as far as the call is concerned: scenario 16,
+  # members on two SFUs (Element Call's multi_sfu)
+  livekit2:
+    image: ${LIVEKIT_IMAGE:-docker.io/livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20}
+    command: ["--config", "/livekit.yaml"]
+    volumes:
+      - ./matrix/livekit.yaml:/livekit.yaml:ro,z
+
+  lk-jwt2:
+    image: ${LK_JWT_IMAGE:-ghcr.io/element-hq/lk-jwt-service@sha256:b821befeb148929825f1a9059253d9faa0764991f45c07a91db5ad21a81c2dde}
+    environment:
+      LIVEKIT_URL: wss://livekit2.test
+      LIVEKIT_KEY: devkey
+      LIVEKIT_SECRET: rig-livekit-secret-0123456789abcdef0123
+      LIVEKIT_FULL_ACCESS_HOMESERVERS: synapse.test,another.test
+      LIVEKIT_JWT_BIND: ":8080"
+      LIVEKIT_LOG_LEVEL: debug
+    volumes:
+      - ${MATRIX_CA:?}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro,z
+
   # TLS in front of both, under the rig CA, as every deployment has it
   # (libtacky's HTTP takes plain http to its own machine only):
   # https://rtc.test -> lk-jwt:8080, wss://livekit.test -> livekit:7880
@@ -49,10 +70,10 @@ services:
       - ./matrix/rtc-tls.conf.template:/etc/nginx/templates/rtc.conf.template:ro,z
       - ${MATRIX_CA:?}/rtc.crt:/certs/rtc.crt:ro,z
       - ${MATRIX_CA:?}/rtc.key:/certs/rtc.key:ro,z
-    depends_on: [lk-jwt, livekit]
+    depends_on: [lk-jwt, livekit, lk-jwt2, livekit2]
     networks:
       default:
-        aliases: [rtc.test, livekit.test]
+        aliases: [rtc.test, livekit.test, rtc2.test, livekit2.test]
 
   mxrtc:
     image: ${RTC_CLIENT_IMAGE:-localhost/anotherim-matrix-rig-rtc:1}

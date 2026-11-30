@@ -1,6 +1,7 @@
 # The MatrixRTC block's TLS front (compose.matrixrtc.yaml rtc-tls, the nginx
 # image's template, under the image's own nginx.conf): one certificate of
-# the rig CA for rtc.test and livekit.test (rtc-setup.sh). The upstreams are
+# the rig CA for rtc.test, livekit.test and the second SFU's rtc2.test and
+# livekit2.test (rtc-setup.sh). The upstreams are
 # looked up again every few seconds (the container's resolver), so a
 # restarted LiveKit (scenario 12) is found at its new address.
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
@@ -21,6 +22,29 @@ server {
     server_name livekit.test;
     location / {
         set $up http://livekit:7880;
+        proxy_pass $up;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name rtc2.test;
+    location / {
+        set $up http://lk-jwt2:8080;
+        proxy_pass $up;
+        proxy_set_header Host $host;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name livekit2.test;
+    location / {
+        set $up http://livekit2:7880;
         proxy_pass $up;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;

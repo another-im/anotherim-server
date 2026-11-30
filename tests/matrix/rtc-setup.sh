@@ -23,8 +23,8 @@ RTC_FOCUS=${RTC_FOCUS:-https://rtc.test}
 export RTC_TACKY_SRC RTC_CLIENT_IMAGE RTC_FOCUS
 cat "$here/matrix/homeserver-rtc.yaml" >> "$ca/homeserver.yaml"
 # rtc-tls's certificate (matrix.sh's leaf)
-if [ ! -f "$ca/rtc.crt" ]; then
-    leaf rtc rtc.test livekit.test
+if [ ! -f "$ca/rtc.crt" ] || ! openssl x509 -noout -ext subjectAltName -in "$ca/rtc.crt" 2>/dev/null | grep -q livekit2.test; then
+    leaf rtc rtc.test livekit.test rtc2.test livekit2.test
     chmod 0644 "$ca"/rtc.*
 fi
 

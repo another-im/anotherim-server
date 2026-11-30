@@ -41,6 +41,11 @@
 #     call and media flows again
 # 13  slot encryption (generation B): pending, 1.3.x
 # 14  push mapping of a ring: pending (mod_apush's harness)
+# 16  two SFUs (Element Call's multi_sfu): rita publishes on rtc.test, sam on
+#     the second SFU rtc2.test, both subscribe on each other's; vera's device
+#     follows the oldest member (rita) and names that focus; rita and sam
+#     decode vera, vera decodes rita; vera decoding sam on the second SFU
+#     needs one connection per SFU (RTC_MULTI_SFU=1 checks it, else pending)
 # 15  a build without MatrixRTC: no feature in caps, no <state/> forwarded
 #     to it, <room-state/> feature-not-implemented, groupcall start
 #     {TACKY NOT_BUILT matrixrtc}, a legacy call still rings, the library
@@ -340,6 +345,38 @@ except Exception as e: print("000", e)' "$@"
         grep -q "a token for $(re "$RITA")" "$tmp/vlog12"
     run v12c dv vera1 "rtc_leave:$RITA"
     run r12c mr rita leave:dm
+    fi
+
+    # ---- 16. two SFUs: sam publishes on the second (multi_sfu, as Element Call 0.28+)
+    if sc 16; then
+    run r16 mr rita flush:dm room:mroom "invite:mroom:$VERA" "invite:mroom:$SAMM"
+    run s16 mr sam focus:https://rtc2.test accept:60
+    run v16 dv vera1 invites:90
+    ck 16 "vera's device joins rita's second room" has "$tmp/v16" '^invited '
+    run r16b mr rita "joined:mroom:$VERA:60" "joined:mroom:$SAMM:60" start:mroom:video
+    run s16b mr sam join:invited:video sleep:3 subs
+    ck 16 "sam publishes on the second SFU and subscribes on rita's (rtc.test)" \
+        has "$tmp/s16b" '^sub room=.* focus=https://rtc.test state=connected'
+    run v16b dv vera1 sleep:3 rtc_join:room "rtc_ev:Joined:jid=!:60" "rtc_media:room:60:30" sleep:5 rtc_state:room
+    ck 16 "vera's device follows the oldest member's focus (multi_sfu: rita's, wss://livekit.test)" \
+        has "$tmp/v16b" '^rtcstate phase=live .*focus=wss://livekit.test'
+    ck 16 "vera's device decodes rita's frames there" decoded "$tmp/v16b" 30
+    run r16c mr rita subs "media:90:^$VERA:$vdev\$:30" "media:90:^$SAMM:.*:30"
+    run s16c mr sam "media:90:^$VERA:$vdev\$:30" "media:90:^$RITAM:.*:30"
+    ck 16 "rita subscribes on the second SFU and decodes sam there (the rig's second SFU)" \
+        sh -c "grep -q '^sub room=.* focus=https://rtc2.test state=connected' '$tmp/r16c' && grep -Eq '^media from=$SAMM:.* e2ee=ok' '$tmp/r16c'"
+    ck 16 "rita decodes vera's device (our membership names rita's focus)" has "$tmp/r16c" "^media from=$VERA:$vdev .*e2ee=ok"
+    ck 16 "sam, on the second SFU, decodes vera's device on rita's" has "$tmp/s16c" "^media from=$VERA:$vdev .*e2ee=ok"
+    if [ "${RTC_MULTI_SFU:-0}" = 1 ]; then
+        ck 16 "vera's device has sam's leg on the second SFU active and encrypted" \
+            has "$tmp/v16b" '^rtcpeer jid=[^ ]*sam[^ ]* joined=1 leg=active encrypted=1'
+    else
+        sc 16 && echo "note  rtc 16 one SFU connection: vera's view of sam: $(grep '^rtcpeer jid=[^ ]*sam' "$tmp/v16b" | head -1)"
+        pending 16 "vera decoding sam on the second SFU: one connection per SFU (RTC_MULTI_SFU=1)"
+    fi
+    run v16e dv vera1 rtc_leave:room
+    run s16e mr sam leave:invited focus:default
+    run r16e mr rita leave:mroom
     fi
 
     # ---- 10. limits (last of the device's: its user is rate-limited a minute after)

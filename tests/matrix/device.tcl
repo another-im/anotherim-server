@@ -1075,6 +1075,7 @@ proc runStep {step} {
         rtc_media {
             lassign [split $rest :] chat secs n
             set chat [chatOf $chat]
+            regsub {\?join$} $chat {} chat
             set sub ""
             set pub ""
             set stats {incoming 0}

@@ -60,6 +60,13 @@ step gave (`dm`, `plaindm`, a `room` step's NAME, `invited`) or a room id.
                             ...` for one that came in the clear, and
                             `refusedkey from=S device=D clear=0|1 reason=R`
                             for one Element Call would refuse
+  focus:URL|default         our own focus (the JWT service we publish on),
+                            else the homeserver's .well-known one; as
+                            Element Call 0.28+ (multi_sfu) we publish there
+                            and subscribe on every other member's focus
+                            (one connection each, the keys on all)
+  subs                      `sub room=R focus=URL state=S` per subscriber
+                            connection
   keyshape:current|v44      our key content from now on: Element Call
                             0.29.0's (default) or js-sdk v44's (keys alone)
   keyb64:std|unpadded|url   our next key's text: padded standard base64
@@ -244,6 +251,14 @@ def js44_key_content_ok(content):
             and not isinstance(k.get("index"), bool) and bool(member.get("claimed_device_id")))
 
 
+def member_focus(c):
+    """A generation A membership's first livekit focus (its JWT service)."""
+    for f in c.get("foci_preferred") or []:
+        if isinstance(f, dict) and f.get("type") == "livekit" and f.get("livekit_service_url"):
+            return f["livekit_service_url"]
+    return None
+
+
 def key_form(t):
     """pad=0|1 alpha=std|url|either of a key's text."""
     alpha = "url" if ("-" in t or "_" in t) else "std" if ("+" in t or "/" in t) else "either"
@@ -367,6 +382,8 @@ class Daemon:
         self.keys = []          # (sender, device, index, room, claimed, b64, clear, via, v44)
         self.badkeys = []       # (sender, device, clear, reason)
         self.key_shape = "current"  # what our key content looks like: current | v44
+        self.focus = None           # our own focus (focus:URL), else the homeserver's
+        self.member_foci = {}
         self.key_enc = "std"        # our key's text: std (padded) | unpadded | url
         self.sent = []          # (to, device, index)
         self.calls = {}         # room_id -> call dict
@@ -514,8 +531,9 @@ class Daemon:
             return
         identity = "%s:%s" % (sender, claimed)
         call.setdefault("their", {})[identity] = (index, key)
-        if call.get("lk") is not None:
-            call["lk"].e2ee_manager.key_provider.set_key(identity, b64dec(key), index)
+        for lk in [call.get("lk")] + list(call.get("subs", {}).values()):
+            if lk is not None and lk != "connecting":
+                lk.e2ee_manager.key_provider.set_key(identity, b64dec(key), index)
 
     async def olm_send(self, mxid, device, typ, content):
         c = self.client
@@ -582,8 +600,13 @@ class Daemon:
             return
         new = sk not in call["members"]
         call["members"][sk] = (src.get("sender"), c.get("device_id"))
+        f = member_focus(c)
+        if f:
+            call.setdefault("foci", {})[sk] = f
         if new and call.get("lk") is not None:
             asyncio.ensure_future(self.send_key_to(room_id, call, src.get("sender"), c.get("device_id")))
+        if call.get("lk") is not None and f and f != call["focus"] and f not in call.get("subs", {}):
+            asyncio.ensure_future(self.subscribe_foci(room_id, call))
 
     async def on_leave(self, room_id, who):
         """A leave rotates our key at once (index + 1), used after 1 s."""
@@ -606,6 +629,7 @@ class Daemon:
     async def read_members(self, room_id):
         st, j = await self.http("GET", "/_matrix/client/v3/rooms/%s/state" % urllib.parse.quote(room_id))
         out = {}
+        foci = {}
         oldest = None
         for ev in (j or []) if st == 200 else []:
             if ev.get("type") != T_MEMBER or not ev.get("content"):
@@ -619,11 +643,17 @@ class Daemon:
                 continue
             out[ev["state_key"]] = (ev["sender"], c.get("device_id"))
             ts = int(c.get("created_ts") or ev.get("origin_server_ts", 0))
+            f = member_focus(c)
+            if f:
+                foci[ev["state_key"]] = f
             if oldest is None or ts < oldest[0]:
-                oldest = (ts, (c.get("foci_preferred") or [{}])[0].get("livekit_service_url"))
+                oldest = (ts, f)
+        self.member_foci = foci
         return out, (oldest[1] if oldest else None)
 
     async def our_focus(self):
+        if self.focus:
+            return self.focus
         st, j = await self.http("GET", "/.well-known/matrix/client", auth=False)
         foci = (j or {}).get("org.matrix.msc4143.rtc_foci") or []
         for f in foci:
@@ -662,12 +692,14 @@ class Daemon:
     async def call_join(self, room_id, intent, ring):
         if room_id in self.calls:
             return "already in the call"
-        members, focus = await self.read_members(room_id)
-        if focus is None:
-            focus = await self.our_focus()
+        members, _oldest = await self.read_members(room_id)
+        # Element Call 0.28+ (multi_sfu): we publish on our own focus and
+        # subscribe on every other member's (subscribe_foci)
+        focus = await self.our_focus()
         if not focus:
             return "no focus"
         call = {"focus": focus, "created": int(time.time() * 1000), "members": members,
+                "foci": dict(self.member_foci), "subs": {},
                 "member_id": secrets.token_urlsafe(12), "index": 0,
                 "key": key_text(secrets.token_bytes(32), self.key_enc), "lk": None, "their": {}}
         self.calls[room_id] = call
@@ -692,9 +724,11 @@ class Daemon:
         if st != 200:
             return "sfu/get %s %s" % (st, sfu)
         call["sfu"], call["jwt"] = sfu["url"], sfu["jwt"]
+        call["oid"] = oid
         await self.lk_connect(room_id, call, intent == "video")
         for _sk, (mxid, dev) in list(call["members"].items()):
             await self.send_key_to(room_id, call, mxid, dev)
+        await self.subscribe_foci(room_id, call)
         return "joined room=%s sfu=%s identity=%s lkroom=%s" % (
             room_id, call["sfu"], call["lk"].local_participant.identity, call["lk"].name)
 
@@ -723,9 +757,45 @@ class Daemon:
             t.cancel()
         if call.get("lk") is not None:
             await call["lk"].disconnect()
+        for sub in call.get("subs", {}).values():
+            if sub != "connecting":
+                await sub.disconnect()
         return "left"
 
     # ---- LiveKit
+    async def subscribe_foci(self, room_id, call):
+        """One subscriber connection per other member's focus that is not
+        ours (Element Call's ConnectionMap): its JWT from that focus's
+        /sfu/get with our OpenID token, auto-subscribe, the members' keys
+        set on it as on the publisher's."""
+        from livekit import rtc
+        from livekit.rtc._proto import e2ee_pb2
+        for f in sorted(set(call.get("foci", {}).values())):
+            if f == call["focus"] or f in call["subs"]:
+                continue
+            call["subs"][f] = "connecting"
+            st, oid = await self.http("POST", "/_matrix/client/v3/user/%s/openid/request_token"
+                                      % urllib.parse.quote(self.mxid), {})
+            st2, sfu = (await self.http("POST", f.rstrip("/") + "/sfu/get",
+                                        {"room": room_id, "openid_token": oid, "device_id": self.client.device_id},
+                                        auth=False, base="")) if st == 200 else (st, oid)
+            if st2 != 200:
+                self.say_log("subscribe %s: %s %s" % (f, st2, sfu))
+                call["subs"].pop(f, None)
+                continue
+            kpo = rtc.KeyProviderOptions(shared_key=None, ratchet_window_size=8, key_ring_size=256,
+                                         key_derivation_function=e2ee_pb2.KeyDerivationFunction.HKDF)
+            e2ee = rtc.E2EEOptions(key_provider_options=kpo, encryption_type=e2ee_pb2.EncryptionType.GCM)
+            sub = rtc.Room()
+            sub.on("track_subscribed", lambda track, pub, p: call["tasks"].append(
+                asyncio.ensure_future(self.consume(track, p.identity))))
+            sub.on("e2ee_state_changed", lambda p, state: self.on_e2ee(p.identity, state))
+            await sub.connect(sfu["url"], sfu["jwt"], rtc.RoomOptions(auto_subscribe=True, encryption=e2ee))
+            for identity, (idx, key) in call["their"].items():
+                sub.e2ee_manager.key_provider.set_key(identity, b64dec(key), idx)
+            call["subs"][f] = sub
+            self.say_log("subscribed on %s (%s, room %s)" % (f, sfu["url"], sub.name))
+
     async def lk_connect(self, room_id, call, video):
         from livekit import rtc
         from livekit.rtc._proto import e2ee_pb2
@@ -1017,6 +1087,15 @@ class Daemon:
                     "clearkey" if clear else "key", sender, dev, idx, room, claimed, via, v44, key_form(key), key))
             for sender, dev, clear, why in self.badkeys:
                 self.say("refusedkey from=%s device=%s clear=%d reason=%s" % (sender, dev, clear, why.replace(" ", "_")))
+            return True
+        if cmd == "focus":
+            self.focus = None if rest in ("", "default") else rest
+            self.say("focus %s" % (self.focus or "default"))
+            return True
+        if cmd == "subs":
+            for room_id, call in self.calls.items():
+                for f, sub in call.get("subs", {}).items():
+                    self.say("sub room=%s focus=%s state=%s" % (room_id, f, "connecting" if sub == "connecting" else "connected"))
             return True
         if cmd == "keyshape":
             if rest not in ("current", "v44"):
