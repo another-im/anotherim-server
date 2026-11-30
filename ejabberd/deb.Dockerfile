@@ -81,7 +81,10 @@
 # ejabberd_captcha and mod_register_web); an invitation's in-band
 # registration (XEP-0445) is asked no CAPTCHA while its token is valid and
 # unused (ejabberd-invite-preauth-captcha.patch, mod_register and
-# mod_invites_register). The build stage
+# mod_invites_register); a kick or ban takes away the CAPTCHA pass
+# (ejabberd-muc-captcha-kick.patch, upstream's 715e21bc1), and a room keeps
+# passes only when captcha-protected, at most 10000
+# (ejabberd-muc-captcha-pass-bound.patch, mod_muc_room). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to

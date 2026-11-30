@@ -1230,6 +1230,8 @@ the 26.09 set stands on master 8dabd0932:
 | ejabberd-muc-membersonly | patches-master (master's `set_role/5`, `#affiliation{}`) |
 | ejabberd-captcha-pow-web | patches-master (upstream branch fix/captcha-pow-web, 19b21af3f, with its doc and eunit cases) |
 | ejabberd-invite-preauth-captcha | patches-master (upstream branch fix/invite-preauth-captcha) |
+| ejabberd-muc-captcha-kick | upstream: 715e21bc1 (the same) |
+| ejabberd-muc-captcha-pass-bound | patches-master (master's `remove_online_user/3`, the muc_remove_online_user hook) |
 
 The rest of this section is the 26.09 set.
 

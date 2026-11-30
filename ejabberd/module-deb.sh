@@ -724,6 +724,14 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     XEP-0445, mod_invites) is asked no CAPTCHA while its token is valid
     and unused: the register form is the plain username and password, as
     Conversations needs it.
+17. ejabberd-muc-captcha-kick.patch (mod_muc_room): upstream'"'"'s 715e21bc1.
+    A kick or a ban takes away the CAPTCHA pass the occupant earned, so a
+    kicked user solves the CAPTCHA again to come back (it walked back in
+    for captcha_grace_period).
+18. ejabberd-muc-captcha-pass-bound.patch (mod_muc_room): a leave stamps a
+    pass only in a captcha-protected room (it did in every room), and a
+    room keeps at most 10000 passes, those that expire first going: a
+    flood of fresh JIDs through a public room no longer grows its state.
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):

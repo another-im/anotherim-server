@@ -8,7 +8,11 @@
 %%%  - then a join from another resource of that user is not challenged
 %%%    (the solve was noted for captcha_grace_period, by bare JID);
 %%%  - an occupant (who solved the join's CAPTCHA) that subscribes is not
-%%%    challenged again, and the room lives on.
+%%%    challenged again, and the room lives on;
+%%%  - a kicked occupant loses the pass and is challenged at its rejoin
+%%%    (../ejabberd-muc-captcha-kick.patch, upstream's 715e21bc1);
+%%%  - a leave in a room with no CAPTCHA stamps no pass
+%%%    (../ejabberd-muc-captcha-pass-bound.patch).
 -module(muc_captcha_room_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -25,7 +29,9 @@ muc_test_() ->
 	      || {Name, F} <- [{"the grace period is an hour by default", fun default_grace/0},
 			       {"a subscribe passes the CAPTCHA, is answered, the room lives; "
 				"a rejoin on a new resource is not challenged", fun subscribe_then_rejoin/0},
-			       {"an occupant's subscribe is not challenged", fun occupant_subscribes/0}]]
+			       {"an occupant's subscribe is not challenged", fun occupant_subscribes/0},
+			       {"a kicked occupant is challenged again", fun kicked_is_challenged/0},
+			       {"a leave in a room with no CAPTCHA stamps no pass", fun open_room_leave/0}]]
      end}.
 
 default_grace() ->
@@ -182,5 +188,60 @@ occupant_subscribes() ->
 	      ?assert(alive(Pid)),
 	      {ok, S} = mod_muc_room:get_state(Pid),
 	      ?assert(subscribed(Bob, S)),
+	      destroy(Pid)
+      end).
+
+kicked_is_challenged() ->
+    with_route(
+      fun() ->
+	      Name = <<"kick">>,
+	      Owner = user(<<"owner">>, <<"r">>),
+	      ok = mod_muc:create_room(?MUC, Name, [{captcha_protected, true}, {persistent, true},
+						    {members_by_default, false},
+						    {affiliations, [{{<<"owner">>, ?CLIENTS, <<>>}, {owner, <<>>}}]}]),
+	      {ok, Pid} = mod_muc:find_online_room(Name, ?MUC),
+	      Room = jid:make(Name, ?MUC),
+	      join(Room, Owner, <<"owner">>),
+	      ?assertMatch(#presence{}, recv(Owner, fun self_presence/1)),
+	      Dan = user(<<"dan">>, <<"r1">>),
+	      join(Room, Dan, <<"dan">>),
+	      Challenge = recv(Dan, fun is_challenge/1),
+	      ?assertMatch(#iq{type = result}, answer(Room, Dan, Challenge)),
+	      ?assertMatch(#presence{}, recv(Dan, fun self_presence/1)),
+	      DanBare = {<<"dan">>, ?CLIENTS, <<>>},
+	      {ok, #state{captcha_passed = P1}} = mod_muc_room:get_state(Pid),
+	      ?assert(maps:is_key(DanBare, P1)),
+	      %% the owner kicks dan: the pass goes with him
+	      ejabberd_router:route(#iq{type = set, id = <<"kick-1">>, from = Owner, to = Room,
+					sub_els = [#muc_admin{items = [#muc_item{nick = <<"dan">>, role = none}]}]}),
+	      ?assertMatch(#iq{type = result}, recv(Owner, is_iq(<<"kick-1">>))),
+	      {ok, #state{captcha_passed = P2} = S2} = mod_muc_room:get_state(Pid),
+	      ?assertNot(maps:is_key(DanBare, P2)),
+	      ?assertNot(maps:is_key(jid:tolower(Dan), S2#state.users)),
+	      %% his rejoin, from another resource too, is challenged
+	      Dan2 = user(<<"dan">>, <<"r2">>),
+	      join(Room, Dan2, <<"dan">>),
+	      ?assertMatch(#message{}, recv(Dan2, fun is_challenge/1)),
+	      ?assert(alive(Pid)),
+	      destroy(Pid)
+      end).
+
+open_room_leave() ->
+    with_route(
+      fun() ->
+	      Name = <<"open">>,
+	      ok = mod_muc:create_room(?MUC, Name, [{captcha_protected, false}, {persistent, true}]),
+	      {ok, Pid} = mod_muc:find_online_room(Name, ?MUC),
+	      Room = jid:make(Name, ?MUC),
+	      Eve = user(<<"eve">>, <<"r">>),
+	      join(Room, Eve, <<"eve">>),
+	      ?assertMatch(#presence{}, recv(Eve, fun self_presence/1)),
+	      ejabberd_router:route(#presence{type = unavailable, from = Eve,
+					      to = jid:replace_resource(Room, <<"eve">>)}),
+	      ?assertMatch(#presence{type = unavailable},
+			   recv(Eve, fun(#presence{type = unavailable}) -> true; (_) -> false end)),
+	      {ok, #state{captcha_passed = Passed} = S} = mod_muc_room:get_state(Pid),
+	      ?assertNot(maps:is_key(jid:tolower(Eve), S#state.users)),
+	      ?assertEqual(#{}, Passed),
 	      destroy(Pid)
       end).

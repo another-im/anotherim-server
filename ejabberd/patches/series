@@ -17,3 +17,5 @@ ejabberd-blocked-not-archived.patch
 ejabberd-muc-membersonly.patch
 ejabberd-captcha-pow-web.patch
 ejabberd-invite-preauth-captcha.patch
+ejabberd-muc-captcha-kick.patch
+ejabberd-muc-captcha-pass-bound.patch
