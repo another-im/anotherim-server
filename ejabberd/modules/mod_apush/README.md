@@ -169,9 +169,15 @@ message is its own chat, never quiet with the room.
 
 A message is held when its chat is muted, when it comes from a
 mentions-only room and does not mention us, or during the grace period:
-for `grace_period` seconds after the user wrote or read on one device (a
-message, a `<displayed/>` marker, a XEP-0490 read position), their other
-devices are not woken for messages. A call is never held. A message
+for `grace_period` seconds after the user was busy on one device (a
+message, a `<displayed/>` marker, a XEP-0490 read position, typing --
+XEP-0085 composing, paused or active --, a reaction, a correction or a
+retraction, a signal sealed in OMEMO 2 from a session that is XEP-0352
+active, or a XEP-0352 `<active/>` itself), their other devices are not
+woken for messages. Each resource keeps its own time, so the phone's own
+app reading after a push does not end the laptop's. What a client sends by
+itself is no activity: a receipt, `<inactive/>`, `<gone/>`, a sealed signal
+from a session that is inactive. A call is never held. A message
 `mod_schedule` releases for the user (sent as the user's bare JID at the
 time they chose) is no activity: it starts no grace period and keeps the
 chat's count.
@@ -281,9 +287,9 @@ else in it (no name, no count, no id), and `apushKind: read` in the clear,
 no collapse tag. apushd sends it over FCM as a data message at normal
 priority, over APNs as a silent background push (never an alert, never to
 PushKit), over Web Push as a body of kind `read`. It is never held by the
-window or the grace period, and goes at most once per chat and
-registration in `grace_period` or `push_window` seconds, the longer; the
-next needs a message pushed there again. In memory on this node, as the
+window or the grace period, and goes once per message push at most: the
+next needs a message pushed there again (no time window, so a notice pushed
+right after a read push still goes at the next read). In memory on this node, as the
 counts. `read_push: false` turns it off.
 
 The chat is the one the summaries name. A room's private message is its

@@ -870,6 +870,7 @@ ejabberd_test_() ->
 			       {"the sealed-signals feature on the server's disco#info", fun sealed_signals_feature/0},
 			       {"a Matrix call invite rings as a call", fun matrix_calls/0},
 			       {"the grace period", fun grace/0},
+			       {"busy on another device: typing, CSI, each resource's own time", fun busy_elsewhere/0},
 			       {"a scheduled release is no activity", fun scheduled_release/0},
 			       {"no grace period on nograce.example", fun no_grace/0},
 			       {"reading a chat starts its count over", fun read_position/0},
@@ -984,9 +985,6 @@ lifecycle() ->
     ?assert(is_function(mod_apush:mod_opt_type(read_push))),
     ?assert(mod_apush:read_push_on(?HOST)),
     ?assertNot(mod_apush:read_push_on(?NOGRACE)),
-    %% the read window: the grace period or the push window, the longer
-    ?assertEqual(120000, mod_apush:read_window_ms(?HOST)),
-    ?assertEqual(20000, mod_apush:read_window_ms(?NOGRACE)),
     ?assert(is_function(mod_apush:mod_opt_type(stale_after))),
     ?assert(is_function(mod_apush:mod_opt_type(unacked_message))),
     ?assert(is_function(mod_apush:mod_opt_type(unacked_call))),
@@ -1312,12 +1310,80 @@ grace() ->
     ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))),
     Shared = enable(?PHONE, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
     ?assertEqual(1, length(pushes([Shared], propose(?BOB)))),
-    %% a chat state is no activity, nor a headline
+    %% <inactive/> or <gone/> is no activity (a client sends them by
+    %% itself), nor a headline
     Tablet = <<"ann@example.com/tablet">>,
-    mod_apush:user_send_packet({msg(Tablet, ?BOB, chat, <<>>, [el(<<"active">>, <<"http://jabber.org/protocol/chatstates">>, [], [])]),
-				#{jid => j(Tablet)}}),
+    [mod_apush:user_send_packet({msg(Tablet, ?BOB, chat, <<>>, [chatstate(State)]), #{jid => j(Tablet)}})
+     || State <- [<<"inactive">>, <<"gone">>]],
     mod_apush:user_send_packet({msg(Tablet, ?BOB, headline, <<"news">>, []), #{jid => j(Tablet)}}),
     ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))).
+
+%% A XEP-0085 chat state.
+chatstate(Name) ->
+    el(Name, <<"http://jabber.org/protocol/chatstates">>, [], []).
+
+%% The owner, 2026-12-03: the chat open on the laptop, typing, sending,
+%% and the phone buzzed for the peer's answer anyway. What says the user
+%% is busy on another device holds the phone: typing, a sealed signal from
+%% a session in use, XEP-0352 active; each resource keeps its own time, so
+%% the phone's own app (woken by a push, reading) does not wipe out the
+%% laptop's. What a client sends by itself holds nothing.
+busy_elsewhere() ->
+    {Pub, _} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    Bob = <<"bob@example.com">>,
+    Laptop = j(?LAPTOP),
+    Send = fun(Pkt, State) -> mod_apush:user_send_packet({Pkt, State#{jid => xmpp:get_from(Pkt)}}) end,
+    %% ann writes on the laptop, then the phone's own app reads the chat:
+    %% the laptop's time stands (one slot for the account lost it)
+    Send(msg(?LAPTOP, Bob, chat, <<"hi">>, []), #{}),
+    Send(displayed(?PHONE, Bob), #{}),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"1">>))),
+    %% typing on the laptop
+    fresh(),
+    Send(msg(?LAPTOP, Bob, chat, <<>>, [chatstate(<<"composing">>)]), #{}),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"2">>))),
+    fresh(),
+    Send(msg(?LAPTOP, Bob, chat, <<>>, [chatstate(<<"paused">>)]), #{}),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"3">>))),
+    %% a reaction
+    fresh(),
+    Send(msg(?LAPTOP, Bob, chat, <<"+1">>, [el(<<"reactions">>, <<"urn:xmpp:reactions:0">>, [{<<"id">>, <<"m">>}], [])]), #{}),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"4">>))),
+    %% what a client sends by itself: a receipt, <inactive/>, <gone/>, a
+    %% sealed signal from a session marked inactive, or from one with no
+    %% CSI state
+    fresh(),
+    Receipt = msg(?LAPTOP, Bob, chat, <<>>, [el(<<"received">>, <<"urn:xmpp:receipts">>, [{<<"id">>, <<"m">>}], [])]),
+    [Send(P, St) || P <- [Receipt, msg(?LAPTOP, Bob, chat, <<>>, [chatstate(<<"inactive">>)]),
+			  msg(?LAPTOP, Bob, chat, <<>>, [chatstate(<<"gone">>)]),
+			  sealed_signal(?LAPTOP, Bob)],
+		    St <- [#{csi_state => inactive}, #{}]],
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"5">>)))),
+    %% a sealed signal from a session in use
+    Send(sealed_signal(?LAPTOP, Bob), #{csi_state => active}),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"6">>))),
+    %% XEP-0352: the laptop says it is in use; inactive is nothing
+    fresh(),
+    State = #{jid => Laptop},
+    ?assertEqual(State, mod_apush:csi_activity(State, inactive)),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"7">>)))),
+    ?assertEqual(State, mod_apush:csi_activity(State, active)),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"8">>))),
+    %% the phone's own activity holds nothing of its own
+    fresh(),
+    ?assertEqual(#{jid => j(?PHONE)}, mod_apush:csi_activity(#{jid => j(?PHONE)}, active)),
+    Send(msg(?PHONE, Bob, chat, <<>>, [chatstate(<<"composing">>)]), #{}),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"9">>)))),
+    %% a resource seen longer ago than the grace period goes when another
+    %% is seen
+    fresh(),
+    Old = erlang:monotonic_time(millisecond) - 121000,
+    ets_cache:update(apush_grace, ?ANN, {ok, #{<<"old">> => Old}}, fun() -> ok end),
+    Send(msg(?PHONE, Bob, chat, <<>>, [chatstate(<<"composing">>)]), #{}),
+    ?assertMatch({ok, #{<<"phone">> := _}}, ets_cache:lookup(apush_grace, ?ANN)),
+    ?assertNotMatch({ok, #{<<"old">> := _}}, ets_cache:lookup(apush_grace, ?ANN)),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"10">>)))).
 
 %% A message sent quietly (urn:tacky:silent:0, or XEP-0334's proposed
 %% <no-notify/>) is pushed as any, its summary saying "silent": true; a
@@ -2338,10 +2404,12 @@ read_push() ->
     ?assertNot(lists:member(<<"apushRead">>, options(Read))),
     %% read again: nothing was pushed since
     ?assertEqual([], sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>))),
-    %% pushed again, read again inside the read window: none
+    %% pushed again and read again at once: the read push again, with no
+    %% time window (prod 2026-12-03: the notice of a message pushed after
+    %% a read push stayed until the next read 94 s later)
     ets_cache:clear(apush_grace),
     [_] = pushes([Phone], msg(?CAROL, <<"2">>)),
-    ?assertEqual([], sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>))),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>)))),
     %% the window over: the read push for what is still noticed, here on a
     %% message she writes (writing is reading)
     ets_cache:clear(apush_grace),
