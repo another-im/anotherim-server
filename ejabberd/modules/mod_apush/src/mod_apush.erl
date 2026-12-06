@@ -75,8 +75,11 @@
 %%%                           registration whose session is not active is
 %%%                           pushed one summary of kind subscribe (below);
 %%%                           user_send_packet notes the user's answer
-%%%   csi_activity            a XEP-0352 <active/> starts the grace period on
-%%%                           the session's resource
+%%%   csi_activity,           a XEP-0352 <active/> after <inactive/> starts the
+%%%   c2s_copy_session        grace period on the session's resource; the last
+%%%                           word is kept in the session's state and carried
+%%%                           over to a resumed session, so an <active/> said
+%%%                           again after a resumption is none
 %%%   disco_local_features    the server's disco#info names
 %%%                           https://ns.another.im/push/sealed-signals/0 (below)
 %%%
@@ -324,7 +327,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
--export([sweep/1, disco_features/5, csi_activity/2]).
+-export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -437,6 +440,7 @@ start(Host, Opts) ->
 	  {hook, roster_in_subscription, roster_in_subscription, 60}, % after mod_roster's verdict
 	  {hook, disco_local_features, disco_features, 50},
 	  {hook, csi_activity, csi_activity, 60},                   % after mod_client_state's
+	  {hook, c2s_copy_session, c2s_copy_session, 60},
 	  {hook, remove_user, remove_user, 50}]}.
 
 stop(Host) ->
@@ -2210,11 +2214,27 @@ is_typing(#message{sub_els = Els}) ->
 
 %% XEP-0352: the client says it is in use (the desktop's window focused or
 %% in view, the phone's app in front): the grace period starts on its
-%% resource.
-csi_activity(#{jid := #jid{lserver = S, lresource = R} = JID} = State, active) ->
-    busy(S, key(JID), R),
-    State;
+%% resource -- on a change from inactive to active only (push review S3).
+%% libtacky says its word again after every stream resumption, and a
+%% focused desktop with nobody at it said <active/> on each reconnect or
+%% wake from suspend. So the last word is kept in the session's state
+%% (apush_csi; carried over to the resumed session, c2s_copy_session/2),
+%% and an <active/> after <active/>, or as a session's first word, is no
+%% activity.
+csi_activity(#{jid := #jid{lserver = S, lresource = R} = JID} = State, Word)
+  when Word == active; Word == inactive ->
+    case {maps:get(apush_csi, State, undefined), Word} of
+	{inactive, active} -> busy(S, key(JID), R);
+	_ -> ok
+    end,
+    State#{apush_csi => Word};
 csi_activity(State, _) ->
+    State.
+
+%% A session resumed (XEP-0198): the CSI word the old one said last.
+c2s_copy_session(State, #{apush_csi := Word}) ->
+    State#{apush_csi => Word};
+c2s_copy_session(State, _Old) ->
     State.
 
 now_ms() ->

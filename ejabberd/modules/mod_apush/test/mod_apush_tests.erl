@@ -1361,16 +1361,34 @@ busy_elsewhere() ->
 		    St <- [#{csi_state => inactive}, #{csi_state => active}, #{}]],
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"5">>)))),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"6">>)))),
-    %% XEP-0352: the laptop says it is in use; inactive is nothing
+    %% XEP-0352 (push review S3): the laptop's first <active/>, or one said
+    %% again (as after every resumption), is nothing; inactive is nothing;
+    %% inactive -> active is the user back at it
     fresh(),
-    State = #{jid => Laptop},
-    ?assertEqual(State, mod_apush:csi_activity(State, inactive)),
+    S0 = mod_apush:csi_activity(#{jid => Laptop}, active),
+    ?assertEqual(#{jid => Laptop, apush_csi => active}, S0),
+    S1 = mod_apush:csi_activity(S0, active),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"7">>)))),
-    ?assertEqual(State, mod_apush:csi_activity(State, active)),
+    S2 = mod_apush:csi_activity(S1, inactive),
+    ?assertEqual(#{jid => Laptop, apush_csi => inactive}, S2),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"7a">>)))),
+    S3 = mod_apush:csi_activity(S2, active),
     ?assertEqual([], pushes([Phone], msg(?BOB, <<"8">>))),
+    %% the word survives a resumption: <active/> said again there is nothing,
+    %% after <inactive/> it is the user
+    fresh(),
+    Resumed = mod_apush:c2s_copy_session(#{jid => Laptop}, S3),
+    ?assertEqual(active, maps:get(apush_csi, Resumed)),
+    mod_apush:csi_activity(Resumed, active),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"8a">>)))),
+    Back = mod_apush:csi_activity(mod_apush:c2s_copy_session(#{jid => Laptop}, S2), active),
+    ?assertEqual(active, maps:get(apush_csi, Back)),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"8b">>))),
+    ?assertEqual(#{jid => Laptop}, mod_apush:c2s_copy_session(#{jid => Laptop}, #{})),
+    ?assertEqual(#{}, mod_apush:csi_activity(#{}, active)),
     %% the phone's own activity holds nothing of its own
     fresh(),
-    ?assertEqual(#{jid => j(?PHONE)}, mod_apush:csi_activity(#{jid => j(?PHONE)}, active)),
+    mod_apush:csi_activity(#{jid => j(?PHONE), apush_csi => inactive}, active),
     Send(msg(?PHONE, Bob, chat, <<>>, [chatstate(<<"composing">>)]), #{}),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"9">>)))),
     %% a resource seen longer ago than the grace period goes when another
