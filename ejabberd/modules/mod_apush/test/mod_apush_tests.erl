@@ -1324,8 +1324,8 @@ chatstate(Name) ->
 
 %% The owner, 2026-12-03: the chat open on the laptop, typing, sending,
 %% and the phone buzzed for the peer's answer anyway. What says the user
-%% is busy on another device holds the phone: typing, a sealed signal from
-%% a session in use, XEP-0352 active; each resource keeps its own time, so
+%% is busy on another device holds the phone: typing, XEP-0352 active
+%% after inactive (not a sealed signal: push review S4); each resource keeps its own time, so
 %% the phone's own app (woken by a push, reading) does not wipe out the
 %% laptop's. What a client sends by itself holds nothing.
 busy_elsewhere() ->
@@ -1351,18 +1351,16 @@ busy_elsewhere() ->
     Send(msg(?LAPTOP, Bob, chat, <<"+1">>, [el(<<"reactions">>, <<"urn:xmpp:reactions:0">>, [{<<"id">>, <<"m">>}], [])]), #{}),
     ?assertEqual([], pushes([Phone], msg(?BOB, <<"4">>))),
     %% what a client sends by itself: a receipt, <inactive/>, <gone/>, a
-    %% sealed signal from a session marked inactive, or from one with no
-    %% CSI state
+    %% sealed signal (push review S4: from a session in use too, as
+    %% libtacky seals the receipt of each incoming message)
     fresh(),
     Receipt = msg(?LAPTOP, Bob, chat, <<>>, [el(<<"received">>, <<"urn:xmpp:receipts">>, [{<<"id">>, <<"m">>}], [])]),
     [Send(P, St) || P <- [Receipt, msg(?LAPTOP, Bob, chat, <<>>, [chatstate(<<"inactive">>)]),
 			  msg(?LAPTOP, Bob, chat, <<>>, [chatstate(<<"gone">>)]),
 			  sealed_signal(?LAPTOP, Bob)],
-		    St <- [#{csi_state => inactive}, #{}]],
+		    St <- [#{csi_state => inactive}, #{csi_state => active}, #{}]],
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"5">>)))),
-    %% a sealed signal from a session in use
-    Send(sealed_signal(?LAPTOP, Bob), #{csi_state => active}),
-    ?assertEqual([], pushes([Phone], msg(?BOB, <<"6">>))),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"6">>)))),
     %% XEP-0352: the laptop says it is in use; inactive is nothing
     fresh(),
     State = #{jid => Laptop},

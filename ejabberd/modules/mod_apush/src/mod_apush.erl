@@ -2187,17 +2187,16 @@ busy(LServer, Account, Resource) ->
 %% What else a device sends that says the user is at it, beyond what
 %% reads or writes a chat (note_activity/2): typing (XEP-0085 composing,
 %% paused or active, in the clear), a reaction, a correction, a
-%% retraction or a vote, and a signal sealed in an OMEMO 2 envelope (a
-%% chat state, marker or reaction the server cannot read) from a session
-%% that says it is in use (XEP-0352 active). Not what a client sends by
-%% itself: a receipt in the clear, <inactive/> or <gone/>, nor a sealed
-%% signal from a session marked inactive (a receipt sent in the
-%% background). Activity only: the chat's count and its read push stay
+%% retraction or a vote. Not what a client sends by itself: a receipt in
+%% the clear, <inactive/> or <gone/>, nor a signal sealed in an OMEMO 2
+%% envelope, whatever the session's CSI state (push review S4: libtacky
+%% seals the receipt it sends for each incoming message, so a focused
+%% desktop with nobody at it held the phone for every message after the
+%% first). Activity only: the chat's count and its read push stay
 %% note_activity/2's.
-note_busy(#message{type = T, to = #jid{}} = Msg, #{jid := #jid{lserver = S, lresource = R} = JID} = State)
+note_busy(#message{type = T, to = #jid{}} = Msg, #{jid := #jid{lserver = S, lresource = R} = JID})
   when T == chat; T == groupchat ->
-    case is_typing(Msg) orelse is_quiet_kind(Msg) orelse
-	(is_sealed_signal(Msg) andalso maps:get(csi_state, State, inactive) == active) of
+    case is_typing(Msg) orelse is_quiet_kind(Msg) of
 	true -> busy(S, key(JID), R);
 	false -> ok
     end;
@@ -2208,11 +2207,6 @@ is_typing(#message{sub_els = Els}) ->
     lists:any(fun(El) -> lists:any(fun(Name) -> is_el(El, Name, ?NS_CHATSTATES) end,
 				   [<<"composing">>, <<"paused">>, <<"active">>])
 	      end, top(Els)).
-
-%% An OMEMO 2 envelope with no body beside it (has_content/1's signal).
-is_sealed_signal(#message{sub_els = Els} = Msg) ->
-    not has_content(Msg) andalso
-	lists:any(fun(El) -> is_el(El, <<"encrypted">>, ?NS_OMEMO2) end, top(Els)).
 
 %% XEP-0352: the client says it is in use (the desktop's window focused or
 %% in view, the phone's app in front): the grace period starts on its
