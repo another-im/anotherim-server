@@ -50,7 +50,9 @@
 %%%   c2s_handle_send,        a message or call sent to a session with stream
 %%%   c2s_handle_info         management that the client has not acknowledged
 %%%                           unacked_message (unacked_call) seconds later is
-%%%                           pushed, the session left as it is: a phone's
+%%%                           pushed, the session marked away until the client
+%%%                           acknowledges (it holds no other device in the
+%%%                           grace period meanwhile), and left open: a phone's
 %%%                           app the system froze or cut off keeps a
 %%%                           connection that looks open until ack_timeout
 %%%                           or mod_ping end it; the summary's id lets the
@@ -90,8 +92,14 @@
 %%% goes out with the count it has then (the trailing push), and the window
 %%% ends. A room's mention of us is never held: it goes out at once, opens
 %%% the window or keeps the open one, and stands for what was held so far. Reading or writing the chat (what clears its count) cancels the
-%%% trailing push and the window; so does the grace period, checked again
-%%% when the window closes. Calls and wake-ups are never held and open no
+%%% trailing push and the window; the grace period, checked again when the
+%%% window closes, defers it. A message push the grace period holds (the
+%%% user busy on another device that is still connected) is deferred, not
+%%% dropped: the latest per registration and chat is parked in the same
+%%% process until the grace period ends (or a session of the account is
+%%% marked away or closes) and is then sent as a trailing push, unless the
+%%% user read or wrote the chat meanwhile or the registration's session is
+%%% active again (held/3). Calls and wake-ups are never held and open no
 %%% window. The windows are a process per host (an ets table it owns, at
 %%% most ?MAX_WINDOWS, each gone when it closes), in memory on this node
 %%% like the counts: a restart loses at most a window's trailing push. The
@@ -335,7 +343,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
--export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2]).
+-export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2, session_closed/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -449,6 +457,7 @@ start(Host, Opts) ->
 	  {hook, disco_local_features, disco_features, 50},
 	  {hook, csi_activity, csi_activity, 60},                   % after mod_client_state's
 	  {hook, c2s_copy_session, c2s_copy_session, 60},
+	  {hook, sm_remove_connection_hook, session_closed, 50},
 	  {hook, remove_user, remove_user, 50}]}.
 
 stop(Host) ->
@@ -484,7 +493,10 @@ mod_doc() ->
       opts => [{grace_period,
 		#{value => "Seconds",
 		  desc => "For this long after the user wrote or read a message on one "
-			  "of their devices, the others are not woken for messages. "
+			  "of their devices, while that device stays connected and "
+			  "answering, the others are not woken for messages: the push "
+			  "is deferred to the period's end (or until that device goes) "
+			  "and dropped if the user read the chat meanwhile. "
 			  "'0' turns it off. The default is '120'."}},
 	       {push_window,
 		#{value => "Seconds",
@@ -497,7 +509,7 @@ mod_doc() ->
 		#{value => "Seconds",
 		  desc => "A message sent to a session with stream management that "
 			  "the client has not acknowledged this long after is pushed, "
-			  "the session left as it is. '0' turns it off. The default is '5'."}},
+			  "the session marked away until the client acknowledges it. '0' turns it off. The default is '5'."}},
 	       {unacked_call,
 		#{value => "Seconds",
 		  desc => "The same for a call. The default is '2'."}},
@@ -976,12 +988,22 @@ read_push_on(Host) ->
     try mod_apush_opt(Host, read_push) catch _:_ -> false end.
 
 %% The session (this process) is pending or does not answer: marked away
-%% in its info, for the read push; a resumed session is a new one.
-mark_away(#{jid := #jid{luser = U, lserver = S, lresource = R}} = State) ->
+%% in its info, for the read push and the grace period (held/3 counts no
+%% activity of a session away); a resumed session is a new one. The
+%% account's pushes the grace period deferred are looked at again: the
+%% user may have been busy on this very session.
+mark_away(#{jid := #jid{luser = U, lserver = S, lresource = R} = JID} = State) ->
     ejabberd_sm:set_user_info(U, S, R, ?AWAY, true),
+    recheck(S, key(JID)),
     State#{?AWAY => true};
 mark_away(State) ->
     State.
+
+%% sm_remove_connection_hook: a session closed (gone, or replaced by its
+%% resumption): the grace period's deferred pushes looked at again, as
+%% for a session marked away.
+session_closed(_SID, #jid{lserver = S} = JID, _Info) ->
+    recheck(S, key(JID)).
 
 %%--------------------------------------------------------------------
 %% The call-end push
@@ -1259,7 +1281,9 @@ status_text(Text) ->
 %% A message or call sent to a session with stream management is checked
 %% unacked_message (unacked_call) seconds later: if the client has not
 %% acknowledged it by then (it is still in the session's queue), it is
-%% pushed, the session left as it is. A phone's app the system froze or
+%% pushed, the session marked away first (mark_away/1: what the user did
+%% on it no longer holds the account's other devices, push review S1) and
+%% otherwise left as it is. A phone's app the system froze or
 %% cut off keeps a connection that looks open until ack_timeout or
 %% mod_ping end it; a client that is fine acknowledges at once, and a push
 %% it gets anyway is dropped by the app (the summary's id). One check per
@@ -1352,17 +1376,17 @@ unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
 	    State;
 	_ ->
 	    #jid{luser = LUser, lserver = LServer} = JID,
-	    State1 = case registrations(State) of
-			 [] ->
-			     State;
-			 Clients ->
-			     ?DEBUG("~B stanza(s) to ~ts not acknowledged: pushed", [length(Due), jid:encode(JID)]),
-			     [mod_push:notify(LUser, LServer, clients(Clients, P), P, recv) || P <- Due],
-			     case Clients of
-				 {own, _} -> mark_away(State);
-				 {free, _} -> State
-			     end
-		     end,
+	    %% marked away first, whether it has a registration or not: what
+	    %% the user did on this session no longer holds the account's
+	    %% other devices (held/3), and these pushes are not held by it
+	    State1 = mark_away(State),
+	    case registrations(State1) of
+		[] ->
+		    ok;
+		Clients ->
+		    ?DEBUG("~B stanza(s) to ~ts not acknowledged: pushed", [length(Due), jid:encode(JID)]),
+		    [mod_push:notify(LUser, LServer, clients(Clients, P), P, recv) || P <- Due]
+	    end,
 	    State1#{apush_pushed => N}
     end;
 unacked(State, _N) ->
@@ -1576,6 +1600,11 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 		    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
 						   publish_options = public(Reg)}]}
 	    end;
+	{defer, Chat, Ms} ->
+	    ?DEBUG("Push to ~ts (~ts) deferred ~B ms: the user is busy on another device",
+		   [Account, field(<<"pushModule">>, Reg), Ms]),
+	    park(LServer, IQ, Account, Chat, Pkt, Ms),
+	    drop;
 	{drop, Why} ->
 	    ?DEBUG("No push to ~ts (~ts): ~ts", [Account, field(<<"pushModule">>, Reg), Why]),
 	    drop
@@ -1616,9 +1645,14 @@ verdict(Account, LServer, Reg, Pkt) ->
 	{message, Msg} ->
 	    case filter(Reg, Msg, erlang:system_time(second)) of
 		Push when Push == push; Push == mention; Push == quiet ->
-		    case held(Account, field(<<"apushResource">>, Reg), LServer) of
-			true -> {drop, <<"grace period: the user is busy on another device">>};
-			false -> {push, message_summary(Account, LServer, Msg, Push)}
+		    case held_ms(Account, field(<<"apushResource">>, Reg), LServer) of
+			0 -> {push, message_summary(Account, LServer, Msg, Push)};
+			Ms ->
+			    %% counted now: the push that goes for it later
+			    %% (or for a later one) tells of it
+			    Chat = chat(Msg),
+			    bump(Account, Chat, message_key(Msg)),
+			    {defer, Chat, Ms}
 		    end;
 		Why ->
 		    {drop, Why}
@@ -2167,21 +2201,49 @@ is_muc_room(Room) ->
 %%--------------------------------------------------------------------
 %% While the user is busy on one device, their others are not woken for
 %% messages: held when the account was active within the grace period on
-%% any resource other than the one this registration is from. Each
+%% any resource other than the one this registration is from, and that
+%% resource is still there: a session online in ejabberd_sm, not pending
+%% and not marked away for want of an ack (push review S1: a laptop whose
+%% lid closed held the phone for the rest of the grace period). Each
 %% resource keeps its own time: one slot for the account, overwritten by
 %% whichever resource was seen last, let the phone's own activity (its
 %% app woken by a push, resuming, reading) wipe out the laptop's, and the
 %% phone was pushed again while the user wrote on the laptop.
+%%
+%% A message push held is deferred, not dropped: parked in the host's
+%% process (the window's table, below) until the grace period ends, the
+%% latest per registration and chat, then sent as a trailing push is --
+%% through this hook again, so held again if the user is still busy, and
+%% not at all if the user read or wrote the chat meanwhile (that cancels
+%% it, as it cancels a window) or the registration's own session is
+%% active by then (its app has the message). A session of the account
+%% marked away or closed looks at the account's parked pushes at once.
 held(Account, Resource, LServer) ->
+    held_ms(Account, Resource, LServer) > 0.
+
+%% 0, or how long the grace period holds the registration's pushes yet:
+%% until the latest time a live resource other than Resource was active
+%% plus the grace period.
+held_ms(Account, Resource, LServer) ->
     case {grace_ms(LServer), ets_cache:lookup(?GRACE, Account)} of
 	{0, _} ->
-	    false;
+	    0;
 	{Grace, {ok, #{} = Seen}} ->
 	    Now = now_ms(),
-	    lists:any(fun({R, When}) -> R /= Resource andalso Now - When < Grace end,
-		      maps:to_list(Seen));
+	    User = user(Account),
+	    lists:max([0 | [When + Grace - Now || {R, When} <- maps:to_list(Seen),
+						 R /= Resource, Now - When < Grace,
+						 is_live(User, LServer, R)]]);
 	_ ->
-	    false
+	    0
+    end.
+
+%% The resource has a session online that is neither pending nor marked
+%% away (mark_away/1).
+is_live(User, LServer, Resource) ->
+    case ejabberd_sm:get_user_info(User, LServer, Resource) of
+	offline -> false;
+	Info -> not proplists:get_bool(?AWAY, Info)
     end.
 
 %% The account was active on Resource now: its grace period starts over.
@@ -2264,13 +2326,16 @@ now_ms() ->
 %% mention flag rides its own push.
 throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
 	 #{kind := message, account := Account, chat := Chat} = Summary, Pkt) ->
+    Key = {Account, Chat, jid:tolower(To), Node},
     case {window_ms(LServer), get(?TRAILING)} of
-	{0, _} ->
+	{0, undefined} ->
+	    %% with no window, the process holds only pushes the grace
+	    %% period deferred: this one stands for the key's
+	    unpark(LServer, Key),
 	    send;
 	{_, true} ->
 	    send;
 	{Ms, undefined} ->
-	    Key = {Account, Chat, jid:tolower(To), Node},
 	    What = case Summary of
 		       #{mention := true} -> mention;
 		       _ -> message
@@ -2282,12 +2347,42 @@ throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = N
 throttle(_LServer, _IQ, _Summary, _Pkt) ->
     send.
 
-%% The user read or wrote the chat: its windows close with nothing sent.
-%% Asked of the process only when it has one open.
+%% The user read or wrote the chat: its windows close with nothing sent,
+%% and its pushes the grace period deferred go. Asked of the process only
+%% when it has one.
 cancel(LServer, Account, Chat) ->
     Proc = proc(LServer),
-    case catch ets:select_count(Proc, [{{{Account, Chat, '_', '_'}, '_', '_'}, [], [true]}]) of
+    case catch ets:select_count(Proc, [{{{Account, Chat, '_', '_'}, '_', '_', '_'}, [], [true]}]) of
 	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {read, Account, Chat});
+	_ -> ok
+    end.
+
+%% A push the grace period holds (verdict/4), parked in the process until
+%% Ms from now: the latest per registration and chat. Lost, with a
+%% warning, when the process cannot take it.
+park(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
+     Account, Chat, Pkt, Ms) ->
+    Key = {Account, Chat, jid:tolower(To), Node},
+    case catch gen_server:call(proc(LServer), {park, Key, Pkt, Ms}) of
+	ok -> ok;
+	Err -> ?WARNING_MSG("A push to ~ts held by the grace period is lost: ~p", [Account, Err])
+    end.
+
+%% A push sent for Key: the one the grace period deferred for it, older,
+%% goes. Asked of the process only when it has one.
+unpark(LServer, Key) ->
+    Proc = proc(LServer),
+    case catch ets:select_count(Proc, [{{Key, '_', '_', grace}, [], [true]}]) of
+	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {unpark, Key});
+	_ -> ok
+    end.
+
+%% A session of the account is away or gone: its parked pushes are looked
+%% at again now. Asked of the process only when it has one.
+recheck(LServer, Account) ->
+    Proc = proc(LServer),
+    case catch ets:select_count(Proc, [{{{Account, '_', '_', '_'}, '_', '_', grace}, [], [true]}]) of
+	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {recheck, Account});
 	_ -> ok
     end.
 
@@ -2295,8 +2390,11 @@ proc(Host) ->
     gen_mod:get_module_proc(Host, ?MODULE).
 
 %% The host's process: an ordered set of {{Account, Chat, PushLJID, Node},
-%% Ref, Held}, Held the latest message held (or none), Ref the timer's,
-%% so that a closed window's timer does not close a newer one.
+%% Ref, Held, Kind}, Held the latest message held (or none), Ref the
+%% timer's, so that a closed window's timer does not close a newer one,
+%% Kind `window` (the push window) or `grace` (a push the grace period
+%% deferred: no window, a message push for the key goes out at once and
+%% takes its place).
 init([Host, _Opts]) ->
     Tab = ets:new(proc(Host), [named_table, protected, ordered_set, {read_concurrency, true}]),
     erlang:send_after(?SWEEP_FIRST, self(), sweep),
@@ -2304,22 +2402,30 @@ init([Host, _Opts]) ->
 
 handle_call({What, Key, Pkt, Ms}, _From, {_Host, Tab} = State) when What == message; What == mention ->
     Reply = case ets:lookup(Tab, Key) of
-		[{Key, Ref, _}] when What == mention ->
-		    ets:insert(Tab, {Key, Ref, none}),
+		[{Key, Ref, _, window}] when What == mention ->
+		    ets:insert(Tab, {Key, Ref, none, window}),
 		    send;
-		[{Key, Ref, _}] ->
-		    ets:insert(Tab, {Key, Ref, Pkt}),
+		[{Key, Ref, _, window}] ->
+		    ets:insert(Tab, {Key, Ref, Pkt, window}),
 		    hold;
-		[] ->
-		    case ets:info(Tab, size) < ?MAX_WINDOWS of
-			true ->
-			    Ref = make_ref(),
-			    ets:insert(Tab, {Key, Ref, none}),
-			    erlang:send_after(Ms, self(), {close, Key, Ref});
-			false ->
-			    ok
-		    end,
+		Found ->
+		    %% none, or a deferred push this one stands for
+		    open(Tab, Key, none, window, Ms, Found /= []),
 		    send
+	    end,
+    {reply, Reply, State};
+handle_call({park, Key, Pkt, Ms}, _From, {_Host, Tab} = State) ->
+    Reply = case ets:lookup(Tab, Key) of
+		[{Key, Ref, _, Kind}] ->
+		    %% an open window's trailing push, or the deferred one,
+		    %% is this one now, at its own time
+		    ets:insert(Tab, {Key, Ref, Pkt, Kind}),
+		    ok;
+		[] ->
+		    case open(Tab, Key, Pkt, grace, Ms, false) of
+			true -> ok;
+			false -> full
+		    end
 	    end,
     {reply, Reply, State};
 handle_call(Request, _From, State) ->
@@ -2327,7 +2433,16 @@ handle_call(Request, _From, State) ->
     {reply, {error, badarg}, State}.
 
 handle_cast({read, Account, Chat}, {_Host, Tab} = State) ->
-    ets:match_delete(Tab, {{Account, Chat, '_', '_'}, '_', '_'}),
+    ets:match_delete(Tab, {{Account, Chat, '_', '_'}, '_', '_', '_'}),
+    {noreply, State};
+handle_cast({unpark, Key}, {_Host, Tab} = State) ->
+    ets:match_delete(Tab, {Key, '_', '_', grace}),
+    {noreply, State};
+handle_cast({recheck, Account}, {Host, Tab} = State) ->
+    lists:foreach(fun({Key, _, Held, grace}) ->
+			  ets:delete(Tab, Key),
+			  spawn(fun() -> trailing(Host, Key, Held, grace) end)
+		  end, ets:match_object(Tab, {{Account, '_', '_', '_'}, '_', '_', grace})),
     {noreply, State};
 handle_cast(Msg, State) ->
     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
@@ -2335,9 +2450,9 @@ handle_cast(Msg, State) ->
 
 handle_info({close, Key, Ref}, {Host, Tab} = State) ->
     case ets:lookup(Tab, Key) of
-	[{Key, Ref, Held}] ->
+	[{Key, Ref, Held, Kind}] ->
 	    ets:delete(Tab, Key),
-	    Held /= none andalso spawn(fun() -> trailing(Host, Key, Held) end);
+	    Held /= none andalso spawn(fun() -> trailing(Host, Key, Held, Kind) end);
 	_ ->
 	    ok
     end,
@@ -2352,6 +2467,19 @@ handle_info(Info, State) ->
 
 terminate(_Reason, _State) ->
     ok.
+
+%% A window or a deferred push for Key, closing in Ms; whether it was
+%% opened: past ?MAX_WINDOWS, only in place of one there (Replaces).
+open(Tab, Key, Held, Kind, Ms, Replaces) ->
+    case Replaces orelse ets:info(Tab, size) < ?MAX_WINDOWS of
+	true ->
+	    Ref = make_ref(),
+	    ets:insert(Tab, {Key, Ref, Held, Kind}),
+	    erlang:send_after(Ms, self(), {close, Key, Ref}),
+	    true;
+	false ->
+	    false
+    end.
 
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
@@ -2371,18 +2499,25 @@ stale_days(Host) ->
 %% The trailing push, as mod_push sends any: to the registration as it is
 %% stored now (none if it was disabled or dropped meanwhile), through this
 %% hook again -- marked, so it is sent and opens no window, but still
-%% dropped if muted or within the grace period -- and mod_push's own
-%% handling of the answer.
-trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt) ->
+%% dropped if muted, and deferred again within the grace period -- and
+%% mod_push's own handling of the answer. A push the grace period
+%% deferred (Kind grace) is not sent to a registration whose session is
+%% active by now: its app has the message.
+trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt, Kind) ->
     LUser = user(Account),
     Mod = gen_mod:db_mod(LServer, mod_push),
     case Mod:lookup_sessions(LUser, LServer, PushLJID) of
 	{ok, Sessions} ->
+	    Active = case Kind of
+			 grace -> active_ids(LUser, LServer);
+			 window -> []
+		     end,
 	    put(?TRAILING, true),
-	    mod_push:notify(LUser, LServer, [S || {_, _, N, _} = S <- Sessions, N == Node], Pkt, recv),
+	    mod_push:notify(LUser, LServer, [S || {ID, _, N, _} = S <- Sessions, N == Node,
+						  not lists:member(ID, Active)], Pkt, recv),
 	    [push_sibling(LServer, Sib, Pkt)
-	     || #apush_sibling{node = N, service = P} = Sib <- siblings(LUser, LServer),
-		N == Node, P == PushLJID];
+	     || #apush_sibling{id = ID, node = N, service = P} = Sib <- siblings(LUser, LServer),
+		N == Node, P == PushLJID, not lists:member(ID, Active)];
 	{error, _} = Err ->
 	    ?WARNING_MSG("No trailing push to ~ts: ~p", [Account, Err])
     end.

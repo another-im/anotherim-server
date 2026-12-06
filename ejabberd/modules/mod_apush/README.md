@@ -140,7 +140,9 @@ nothing.
 
 A message or call sent to a session with stream management that the
 client has not acknowledged `unacked_message` seconds later (a call
-`unacked_call`) is pushed, the session left as it is: a phone's app the
+`unacked_call`) is pushed, the session marked away first (until the
+client acknowledges; what the user did there holds no other device in
+the grace period meanwhile) and otherwise left as it is: a phone's app the
 system froze or cut off keeps a connection that looks open until
 stream management's `ack_timeout` or `mod_ping` end it, and `mod_push`
 pushes only for a session held for resumption. A client that is fine
@@ -172,12 +174,27 @@ mentions-only room and does not mention us, or during the grace period:
 for `grace_period` seconds after the user was busy on one device (a
 message, a `<displayed/>` marker, a XEP-0490 read position, typing --
 XEP-0085 composing, paused or active --, a reaction, a correction or a
-retraction, a signal sealed in OMEMO 2 from a session that is XEP-0352
-active, or a XEP-0352 `<active/>` itself), their other devices are not
-woken for messages. Each resource keeps its own time, so the phone's own
-app reading after a push does not end the laptop's. What a client sends by
-itself is no activity: a receipt, `<inactive/>`, `<gone/>`, a sealed signal
-from a session that is inactive. A call is never held. A message
+retraction, or a XEP-0352 `<active/>` after `<inactive/>`), their other
+devices are not woken for messages -- as long as that device is still
+there: a session online, not held for resumption and answering (not
+marked away for want of an ack, below). Each resource keeps its own time,
+so the phone's own app reading after a push does not end the laptop's.
+What a client sends by itself is no activity: a receipt, `<inactive/>`,
+`<gone/>`, any signal sealed in OMEMO 2 (libtacky seals the receipt of
+each incoming message), and an `<active/>` said again after `<active/>`
+or as a session's first word (libtacky says its CSI word again after
+every resumption; the last word is kept in the session and carried over
+to the resumed one). A call is never held.
+
+A message held by the grace period is deferred, not dropped: the latest
+per registration and chat is parked in the host's window process and
+looked at again when the grace period ends, or at once when a session of
+the account is marked away or closes. Then it goes out as a trailing push
+does (counted when it was held), unless the user read or wrote the chat
+meanwhile, the registration's own session is active again (its app has
+the message), or the user is still busy elsewhere (deferred again). A
+message push that goes for the same registration and chat meanwhile
+takes its place. A message
 `mod_schedule` releases for the user (sent as the user's bare JID at the
 time they chose) is no activity: it starts no grace period and keeps the
 chat's count.
@@ -282,7 +299,8 @@ apush registrations that
   until the client acknowledges it; an active app hears the read itself,
 
 is sent one push for the chat: the summary
-`{"v":2,"kind":"read","account":...,"chat":...}`, sealed as any, nothing
+`{"v":2,"kind":"read","account":...,"chat":...,"t":...}`, `t` the
+server's time of the read in unix milliseconds, sealed as any, nothing
 else in it (no name, no count, no id), and `apushKind: read` in the clear,
 no collapse tag. apushd sends it over FCM as a data message at normal
 priority, over APNs as a silent background push (never an alert, never to
@@ -424,8 +442,15 @@ A JSON summary sealed to the device's key:
 ```json
 {"v": 2, "kind": "message", "account": "ann@example.org",
  "chat": "bob@example.org", "name": "Bob", "count": 3,
- "id": "m1", "archive_id": "1712345"}
+ "id": "m1", "archive_id": "1712345", "t": 1764979200000}
 ```
+
+- `t`: the server's time in unix milliseconds when the summary was made
+  (every message summary, mentions and quiet ones too). A read push
+  carries the read's `t`; a device withdraws a notice on a read only
+  when its `t` is not older than the newest message push's `t` it showed
+  for the chat, since a read push at normal priority can arrive after a
+  later message's. A summary without `t` is from an older server.
 
 - `name`: the user's roster name for the contact, else the sender's
   XEP-0172 nick; for a room, its name in the user's bookmarks (XEP-0402),

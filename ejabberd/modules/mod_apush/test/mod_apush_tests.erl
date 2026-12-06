@@ -892,7 +892,8 @@ ejabberd_test_() ->
 			       {"a window per registration and chat", fun window_per_chat/0},
 			       {"a mention is never held", fun window_mention/0},
 			       {"reading the chat cancels the trailing push", fun window_read/0},
-			       {"the grace period at the window's end", fun window_grace/0},
+			       {"the grace period at the window's end: deferred", fun window_grace/0},
+			       {"the grace period: the busy device still there, the push deferred", fun grace_deferred/0},
 			       {"calls are never held", fun window_calls/0},
 			       {"a trailing push refused: the registration dropped", fun window_refused/0},
 			       {"the window's process", fun window_process/0},
@@ -922,6 +923,11 @@ stop_ejabberd(Dir) ->
 %% Each test from no activity and no counts, as if the user had not been
 %% seen: what one test's user wrote must not hold the next test's pushes.
 fresh() ->
+    [begin
+	 Proc = mod_apush:proc(H),
+	 [gen_server:cast(Proc, {read, A, C}) || {{A, C, _, _}, _, _, _} <- ets:tab2list(Proc)],
+	 sys:get_state(Proc)
+     end || H <- [?HOST, ?NOGRACE, ?THROTTLE]],
     ets_cache:clear(apush_grace),
     ets_cache:clear(apush_counts),
     ets_cache:clear(apush_rooms),
@@ -2147,19 +2153,123 @@ window_read() ->
 	?assertEqual([], window_end())
     end).
 
+%% Push review S1: the trailing push the grace period holds is deferred,
+%% not dropped; so is a push held while the window is open, and one held
+%% while one is parked takes its place. The laptop away (not answering),
+%% the latest goes out at once.
 window_grace() ->
-    {Pub, _} = keypair(),
+    {Pub, Priv} = keypair(),
     Phone = enable(?T_PHONE, [key_field(Pub)]),
     Bob = <<"bob@throttle.example/home">>,
     Laptop = <<"ann@throttle.example/laptop">>,
+    session(Laptop),
+    %% the phone's app not answering (its session would be active else)
+    ejabberd_sm:set_user_info(<<"ann">>, ?THROTTLE, <<"phone">>, apush_away, true),
+    Proc = mod_apush:proc(?THROTTLE),
+    Parked = fun() -> ets:match_object(Proc, {'_', '_', '_', grace}) end,
     with_apushd(?THROTTLE, fun() ->
 	[_] = push_now([Phone], t_msg(Bob, <<"1">>)),
 	?assertEqual([], push_now([Phone], t_msg(Bob, <<"2">>))),
 	%% ann writes to carol on the laptop: the grace period, not bob's chat
 	mod_apush:user_send_packet({msg(Laptop, <<"carol@throttle.example">>, chat, <<"hi">>, []),
 				    #{jid => j(Laptop)}}),
+	%% held in the open window by the grace period: it is the trailing
+	%% push now, and at the window's end deferred again, parked
+	Third = t_msg(Bob, <<"3">>),
+	?assertEqual([], push_now([Phone], Third)),
+	?assertEqual([], window_end()),
+	?assertMatch([_], Parked()),
+	%% a later one held takes its place
+	Fourth = t_msg(Bob, <<"4">>),
+	?assertEqual([], push_now([Phone], Fourth)),
+	?assertMatch([{_, _, Fourth, grace}], Parked()),
+	%% the laptop stops answering: the latest goes now, with the count
+	mod_apush:mark_away(#{jid => j(Laptop)}),
+	[Late] = collect(500),
+	?assertEqual(Fourth#message.id, maps:get(<<"id">>, summary(Late, Priv))),
+	?assertMatch(#{<<"count">> := 4}, summary(Late, Priv)),
+	?assertEqual([], Parked()),
 	?assertEqual([], window_end())
     end).
+
+%% Push review S1: the grace period holds a device only while the busy
+%% one is still there (online, not pending, answering), and what it holds
+%% is deferred: sent when the busy device goes away or its session
+%% closes, or when the grace period ends; never when the chat was read
+%% meanwhile, nor to a registration whose own session is active by then.
+grace_deferred() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    %% the phone's app not answering (its session would be active else)
+    PhoneAway = fun(true) -> ejabberd_sm:set_user_info(<<"ann">>, ?HOST, <<"phone">>, apush_away, true);
+		   (false) -> ejabberd_sm:del_user_info(<<"ann">>, ?HOST, <<"phone">>, apush_away)
+		end,
+    PhoneAway(true),
+    Bob = <<"bob@example.com">>,
+    #jid{luser = U, lserver = S, lresource = R} = Laptop = j(?LAPTOP),
+    Proc = mod_apush:proc(?HOST),
+    Parked = fun() -> ets:match_object(Proc, {'_', '_', '_', grace}) end,
+    Write = fun() -> mod_apush:user_send_packet({msg(?LAPTOP, Bob, chat, <<"hi">>, []), #{jid => Laptop}}) end,
+    Away = fun() -> with_apushd(?HOST, fun() -> mod_apush:mark_away(#{jid => Laptop}), collect() end) end,
+    Back = fun() -> ejabberd_sm:del_user_info(U, S, R, apush_away) end,
+    %% no session on the laptop: its activity holds nothing
+    ejabberd_sm:get_user_info(U, S, R) /= offline andalso
+	[ejabberd_sm:close_session(SID, U, S, R) || SID <- ejabberd_sm:get_session_sids(U, S, R)],
+    Write(),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"1">>)))),
+    %% online: deferred; marked away: sent at once
+    Sid = session(?LAPTOP),
+    Write(),
+    M2 = msg(?BOB, <<"2">>),
+    ?assertEqual([], pushes([Phone], M2)),
+    ?assertMatch([_], Parked()),
+    [Sent] = Away(),
+    ?assertEqual(M2#message.id, maps:get(<<"id">>, summary(Sent, Priv))),
+    ?assertMatch(#{<<"t">> := _}, summary(Sent, Priv)),
+    %% while away it holds nothing
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"3">>)))),
+    %% answering again, then its session closes: sent at once
+    Back(),
+    Write(),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"4">>))),
+    [_] = with_apushd(?HOST, fun() -> ejabberd_sm:close_session({Sid, self()}, U, S, R), collect() end),
+    %% read meanwhile (a <displayed/> on the laptop): nothing is sent
+    session(?LAPTOP),
+    Write(),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"5">>))),
+    mod_apush:user_send_packet({displayed(?LAPTOP, Bob), #{jid => Laptop}}),
+    timer:sleep(20),
+    ?assertEqual([], Parked()),
+    ?assertEqual([], Away()),
+    %% the phone's own session active by then: not sent
+    Back(),
+    Write(),
+    ?assertEqual([], pushes([Phone], msg(?BOB, <<"6">>))),
+    PhoneAway(false),
+    try ?assertEqual([], Away())
+    after PhoneAway(true)
+    end,
+    %% the grace period's end: the push looked at again (here at once, the
+    %% laptop still busy: deferred again)
+    Back(),
+    Write(),
+    M7 = msg(?BOB, <<"7">>),
+    ?assertEqual([], pushes([Phone], M7)),
+    [{Key, _, M7, grace}] = Parked(),
+    ok = gen_server:call(Proc, {park, Key, M7, 0}),
+    ?assertEqual([], with_apushd(?HOST, fun() -> Proc ! {close, Key, element(2, hd(Parked()))}, collect(500) end)),
+    ?assertMatch([{Key, _, M7, grace}], Parked()),
+    %% a push the grace period does not hold for the key goes at once and
+    %% takes the parked one's place
+    ejabberd_sm:set_user_info(U, S, R, apush_away, true),
+    [Now] = pushes([Phone], msg(?BOB, <<"8">>)),
+    ?assertMatch(#{<<"count">> := _}, summary(Now, Priv)),
+    sys:get_state(Proc),
+    ?assertEqual([], Parked()),
+    %% nothing parked: a session marked away or closed asks nothing
+    ?assertEqual(ok, mod_apush:recheck(?HOST, ?ANN)),
+    ?assertEqual(ok, mod_apush:session_closed(sid, Laptop, [])),
+    Back().
 
 window_calls() ->
     {Pub, Priv} = keypair(),
@@ -2213,14 +2323,20 @@ window_process() ->
     ?assertEqual({ok, state}, mod_apush:code_change(old, state, extra)),
     %% a full table: sent, and no window opened
     Tab = ets:new(full, [ordered_set]),
-    ets:insert(Tab, [{{N}, ref, none} || N <- lists:seq(1, 10000)]),
+    ets:insert(Tab, [{{N}, ref, none, window} || N <- lists:seq(1, 10000)]),
     ?assertMatch({reply, send, _}, mod_apush:handle_call({message, key, pkt, 1000}, from, {?THROTTLE, Tab})),
+    %% nor a push deferred
+    ?assertMatch({reply, full, _}, mod_apush:handle_call({park, key, pkt, 1000}, from, {?THROTTLE, Tab})),
     ?assertEqual(10000, ets:info(Tab, size)),
     ets:delete(Tab),
     %% the process gone: sent
     Pid = whereis(Proc),
     unregister(Proc),
     try
+	%% a push deferred: lost, with a warning
+	?assertEqual(ok, mod_apush:park(?THROTTLE, #iq{to = j(<<"push.throttle.example">>),
+						       sub_els = [#pubsub{publish = #ps_publish{node = <<"n">>}}]},
+					?ANN, <<"bob@throttle.example">>, pkt, 1000)),
 	{Pub, _} = keypair(),
 	Phone = enable(?T_PHONE, [key_field(Pub)]),
 	with_apushd(?THROTTLE, fun() ->
@@ -2901,11 +3017,17 @@ subscribe_rules() ->
     ?assertMatch({push, _},
 		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMentionsOnly">>, [<<?ROOM/binary, " sue">>]}]), Req, [])),
     %% sue busy on the laptop just now: held on the phone
+    session(?S_LAPTOP),
     mod_apush:user_send_packet({msg(?S_LAPTOP, ?BOB, chat, <<"hi">>, []), #{jid => j(?S_LAPTOP)}}),
     ?assertEqual({drop, <<"grace period: the user is busy on another device">>},
 		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),
     ?assertMatch({push, _},
 		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_LAPTOP, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),
+    %% the laptop not answering: it holds nothing (push review S1)
+    ejabberd_sm:set_user_info(<<"sue">>, ?HOST, <<"laptop">>, apush_away, true),
+    ?assertMatch({push, _},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),
+    ejabberd_sm:del_user_info(<<"sue">>, ?HOST, <<"laptop">>, apush_away),
     %% a host that is none of the server's: warned, nothing sent
     ?assertEqual(0, mod_apush:subscribe_pushes(<<"x">>, <<"not-a-host.example">>, <<"x@not-a-host.example">>, Req, [])),
     ?assertEqual(undefined, get(apush_subscribe)),
