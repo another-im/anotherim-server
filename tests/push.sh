@@ -37,7 +37,7 @@
 # reach the clients. Last, the read push: ann's registration asks for it
 # (apushRead), bob's message is pushed, ann answers him from another
 # device, and the registration gets one push of kind read for bob's chat,
-# its sealed summary the chat and the account only; her second answer none.
+# its sealed summary the chat, the account and t only; her second answer none.
 # Before it, a subscription request (the user, 2026-11-18: none pushed): ann
 # offline, carol (not in her roster) asks to see her presence with a nick
 # and a status: one push, its sealed summary of kind subscribe naming carol,
@@ -445,7 +445,8 @@ assert (s["kind"], s["chat"], s.get("name")) == ("subscribe", sys.argv[2], "Erin
 # read pushes (apushRead=1, as the Android app sends it); bob writes to her
 # and it is pushed; ann answers him from another device (writing is
 # reading): the registration gets one push of kind read for bob's chat,
-# sealed, the chat and the account in it and nothing else. Her second
+# sealed, the chat, the account and the read's server time (t) in it and
+# nothing else. Her second
 # answer: none, nothing was pushed since.
 out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
     pushModule=demo "apushEncryptionPublicKey=$pub" apushRead=1 2>&1 || true)
@@ -467,11 +468,13 @@ check "ann answers from another device: one more push ($(($(envelopes | wc -l) -
     [ "$(($(envelopes | wc -l) - before - 1))" = 1 ]
 readpush=$(opened "$(envelopes | tail -1)")
 echo "      the read push's summary: $readpush"
-check "it is a read push for bob's chat, nothing else in it" \
-    bash -c '[ "$0" = "{\"v\":2,\"kind\":\"read\",\"account\":\"ann@$2\",\"chat\":\"$1\"}" ] || python3 -c "
-import json, sys
-assert json.loads(sys.argv[1]) == {\"v\": 2, \"kind\": \"read\", \"account\": \"ann@\" + sys.argv[3], \"chat\": sys.argv[2]}
-" "$0" "$1" "$2"' "$readpush" "bob@$DOMAIN" "$DOMAIN"
+check "it is a read push for bob's chat, the read's server time, nothing else in it" python3 -c '
+import json, sys, time
+s = json.loads(sys.argv[1])
+t = s.pop("t")
+assert isinstance(t, int) and abs(t - time.time() * 1000) < 120000, t
+assert s == {"v": 2, "kind": "read", "account": "ann@" + sys.argv[3], "chat": sys.argv[2]}
+' "$readpush" "bob@$DOMAIN" "$DOMAIN"
 now=$(envelopes | wc -l)
 client send localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" "still here" >/dev/null
 sleep 3
