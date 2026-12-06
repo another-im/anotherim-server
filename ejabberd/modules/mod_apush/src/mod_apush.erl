@@ -125,7 +125,8 @@
 %%% of the account's apush registrations that asked for it (apushRead) and
 %%% was pushed a message of that chat since, made by another resource, is
 %%% sent one push of kind `read` for the chat: the summary
-%%% {"v":2,"kind":"read","account":...,"chat":...}, sealed as any, nothing
+%%% {"v":2,"kind":"read","account":...,"chat":...,"t":...}, t the server's
+%%% time of the read or write in unix milliseconds, sealed as any, nothing
 %%% else in it, `apushKind: read` in the clear (apushd: FCM at normal
 %%% priority, data only; APNs a background push, never an alert, never
 %%% PushKit; Web Push a body of kind read). Never a registration that takes
@@ -312,8 +313,15 @@
 %%%
 %%% The sealed summary is JSON, for example
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
-%%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1"}
-%%% and a room's message that mentions us carries "mention":true, one sent
+%%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1",
+%%%    "t":1764979200000}
+%%% t the server's time in unix milliseconds when the summary was made
+%%% (a message's, a mention's or a quiet one's; and the read push's, the
+%%% time of the read): a device withdraws a notice on a read push only
+%%% when the read's t is not older than the newest message push's t it
+%%% showed for the chat, since a read push at normal priority can arrive
+%%% after a later message's (push review S2; a summary without t is from
+%%% a server before it). And a room's message that mentions us carries "mention":true, one sent
 %%% quietly (https://ns.another.im/silent/0's <silent/>, or XEP-0334's proposed
 %%% <no-notify/>) "silent":true, one from a chat on apushQuiet that does not
 %%% mention us "quiet":true and "silent":true (each absent otherwise; the device posts a
@@ -902,11 +910,13 @@ read_pushes(#jid{luser = U, lserver = S, lresource = R}, Account, Chats) ->
 		Regs = case (gen_mod:db_mod(S, mod_push)):lookup_sessions(U, S) of {ok, Cs} -> Cs; _ -> [] end,
 		Own = [C || {ID, _, _, X} = C <- Regs, Wants(ID, X)],
 		Sibs = [Sib || #apush_sibling{id = ID, xdata = X} = Sib <- siblings(U, S), Wants(ID, X)],
+		%% the read's server time, the summary's t (S2)
+		T = erlang:system_time(millisecond),
 		lists:foreach(
 		  fun(Chat) ->
-			  [read_push(Chat, fun() -> mod_push:notify(U, S, [C], none, recv) end)
+			  [read_push({Chat, T}, fun() -> mod_push:notify(U, S, [C], none, recv) end)
 			   || {_, P, N, _} = C <- Own, read_due({Account, Chat, P, N})],
-			  [read_push(Chat, fun() -> push_sibling(S, Sib, none) end)
+			  [read_push({Chat, T}, fun() -> push_sibling(S, Sib, none) end)
 			   || #apush_sibling{service = P, node = N} = Sib <- Sibs,
 			      read_due({Account, Chat, P, N})]
 		  end, Chats)
@@ -915,8 +925,8 @@ read_pushes(#jid{luser = U, lserver = S, lresource = R}, Account, Chats) ->
 	    end
     end.
 
-read_push(Chat, Send) ->
-    put(?READ, Chat),
+read_push(ChatT, Send) ->
+    put(?READ, ChatT),
     try Send() after erase(?READ) end.
 
 %% A registration that asked for read pushes: an apush one with apushRead,
@@ -1549,7 +1559,7 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 		  {#{} = End, _, _} -> callend_verdict(Account, Reg, End);
 		  {_, undefined, {#presence{} = Request, Roster}} -> subscribe_verdict(Account, LServer, Reg, Request, Roster);
 		  {_, undefined, _} -> verdict(Account, LServer, Reg, Pkt);
-		  {_, Chat, _} -> read_verdict(Account, Reg, Chat)
+		  {_, ChatT, _} -> read_verdict(Account, Reg, ChatT)
 	      end,
     case Verdict of
 	{push, Summary} ->
@@ -1571,13 +1581,14 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 	    drop
     end.
 
-%% The read push's: the chat and the account, nothing else, for a
-%% registration that asked for it (read_pushes/3 chose it; checked again).
-read_verdict(undefined, _Reg, _Chat) ->
+%% The read push's: the chat, the account and the read's server time
+%% (t, unix ms), nothing else, for a registration that asked for it
+%% (read_pushes/3 chose it; checked again).
+read_verdict(undefined, _Reg, _ChatT) ->
     {drop, <<"the registration names no account">>};
-read_verdict(Account, Reg, Chat) ->
+read_verdict(Account, Reg, {Chat, T}) ->
     case wants_read(Reg) of
-	true -> {push, #{v => 2, kind => read, account => Account, chat => Chat}};
+	true -> {push, #{v => 2, kind => read, account => Account, chat => Chat, t => T}};
 	false -> {drop, <<"a read push, and the registration takes none">>}
     end.
 
@@ -2382,7 +2393,8 @@ trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt) ->
 message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Verdict) ->
     Chat = chat(Msg),
     Base0 = #{v => 2, kind => message, account => Account, chat => Chat,
-	      count => bump(Account, Chat, message_key(Msg))},
+	      count => bump(Account, Chat, message_key(Msg)),
+	      t => erlang:system_time(millisecond)},
     Base1 = case Verdict of
 		mention -> Base0#{mention => true};
 		%% a quiet chat's push: silent, as a message sent quietly is,

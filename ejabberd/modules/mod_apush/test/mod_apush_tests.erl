@@ -374,14 +374,15 @@ read_rules() ->
     ?assert(mod_apush:wants_read(reg([key_field(Pub), {<<"apushRead">>, [<<"1">>]}, {<<"apushCalls">>, [<<"also">>]}]))),
     %% another client's registration (no apush field) never
     ?assertNot(mod_apush:wants_read(form([{<<"apushRead">>, [<<"1">>]}]))),
-    ?assertEqual({drop, <<"the registration names no account">>}, mod_apush:read_verdict(undefined, Reads, <<"c@x">>)),
-    ?assertMatch({drop, _}, mod_apush:read_verdict(?ANN, reg([key_field(Pub)]), <<"c@x">>)),
-    {push, Summary} = mod_apush:read_verdict(?ANN, Reads, <<"carol@example.com">>),
-    ?assertEqual(#{v => 2, kind => read, account => ?ANN, chat => <<"carol@example.com">>}, Summary),
+    T = ?NOW * 1000,
+    ?assertEqual({drop, <<"the registration names no account">>}, mod_apush:read_verdict(undefined, Reads, {<<"c@x">>, T})),
+    ?assertMatch({drop, _}, mod_apush:read_verdict(?ANN, reg([key_field(Pub)]), {<<"c@x">>, T})),
+    {push, Summary} = mod_apush:read_verdict(?ANN, Reads, {<<"carol@example.com">>, T}),
+    ?assertEqual(#{v => 2, kind => read, account => ?ANN, chat => <<"carol@example.com">>, t => T}, Summary),
     N = mod_apush:notification(Reads, Summary),
     [Env] = mod_apush:values(<<"apushEncrypted">>, N),
     ?assertEqual(#{<<"v">> => 2, <<"kind">> => <<"read">>, <<"account">> => ?ANN,
-		   <<"chat">> => <<"carol@example.com">>}, open(Env, Priv)),
+		   <<"chat">> => <<"carol@example.com">>, <<"t">> => T}, open(Env, Priv)),
     ?assertEqual([<<"read">>], mod_apush:values(<<"apushKind">>, N)),
     ?assertEqual([], mod_apush:values(<<"apushCollapse">>, N)),
     %% apushd never sees apushRead
@@ -1017,10 +1018,14 @@ message_flow() ->
     mod_roster:set_roster(#roster{usj = {<<"ann">>, ?HOST, {<<"bob">>, ?HOST, <<>>}}, us = {<<"ann">>, ?HOST},
 				  jid = {<<"bob">>, ?HOST, <<>>}, name = <<"Bob">>, subscription = both}),
     M1 = (msg(?BOB, <<"hi">>))#message{sub_els = [#stanza_id{by = j(?ANN), id = <<"arch-1">>}]},
+    Before = erlang:system_time(millisecond),
     [IQ] = pushes([Phone], M1),
     %% apushd gets the push module and nothing of ours
     ?assertEqual([<<"pushModule">>], options(IQ)),
     S1 = summary(IQ, Priv),
+    %% t: the server's time the summary was made, unix ms (S2)
+    #{<<"t">> := T1} = S1,
+    ?assert(T1 >= Before andalso T1 =< erlang:system_time(millisecond)),
     ?assertMatch(#{<<"v">> := 2, <<"kind">> := <<"message">>, <<"account">> := ?ANN,
 		   <<"chat">> := <<"bob@example.com">>, <<"name">> := <<"Bob">>, <<"count">> := 1,
 		   <<"archive_id">> := <<"arch-1">>}, S1),
@@ -2434,11 +2439,15 @@ read_push() ->
     pend(<<"ann@example.com/rquiet">>, QuietID),
     %% carol writes: each device is pushed (mod_push's archive path)
     ?assertEqual(3, length(pushes([Phone, Quiet, Laptop], msg(?CAROL, <<"1">>)))),
-    %% ann reads on the laptop: the phone alone gets a read push
+    %% ann reads on the laptop: the phone alone gets a read push, t the
+    %% read's server time (S2)
+    Before = erlang:system_time(millisecond),
     [Read] = sends(?R_LAPTOP, displayed(?R_LAPTOP, <<"carol@example.com">>)),
     ?assertEqual([PhoneTok], tokens([Read])),
+    #{<<"t">> := ReadT} = ReadSummary = summary(Read, Priv),
+    ?assert(ReadT >= Before andalso ReadT =< erlang:system_time(millisecond)),
     ?assertEqual(#{<<"v">> => 2, <<"kind">> => <<"read">>, <<"account">> => ?ANN,
-		   <<"chat">> => <<"carol@example.com">>}, summary(Read, Priv)),
+		   <<"chat">> => <<"carol@example.com">>, <<"t">> => ReadT}, ReadSummary),
     ?assertEqual([<<"FORM_TYPE">>, <<"apushEncrypted">>, <<"apushKind">>], lists:sort(maps:keys(notified(Read)))),
     ?assertEqual([<<"read">>], maps:get(<<"apushKind">>, notified(Read))),
     ?assertNot(lists:member(<<"apushRead">>, options(Read))),
