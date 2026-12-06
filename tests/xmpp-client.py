@@ -45,6 +45,21 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   xmpp-client.py block HOST PORT JID PASSWORD WHO
       log in and block WHO (XEP-0191). Prints the IQ's outcome.
 
+  xmpp-client.py updist HOST PORT JID PASSWORD UP_JID SECONDS INSTANCE[:gone]...
+      a UnifiedPush distributor over XMPP, as Conversations is
+      (http://gultsch.de/xmpp/drafts/unified-push): log in, ask UP_JID's
+      disco#info (`up feature: yes|no`), register each INSTANCE (with the
+      application `app-INSTANCE`) and print `registered INSTANCE ENDPOINT
+      EXPIRATION` or `refused INSTANCE <condition>`, then for SECONDS print
+      each push as `push INSTANCE <base64>` (`push from <jid>` when it is
+      not UP_JID's) and answer it: a result, or item-not-found for an
+      INSTANCE marked `:gone` (the application unregistered).
+
+  xmpp-client.py http METHOD URL [BODY]
+      one HTTP request; BODY is `bytes:N` (N bytes 0, 1, ... 255, 0, ...)
+      or text. Prints `status <code> ttl <TTL header> retry <Retry-After>`
+      and, for a 200, the body.
+
   xmpp-client.py wsscram HOST PORT PATH JID PASSWORD FLAG
       log in over a WebSocket (RFC 7395, wss://HOST:PORT/PATH) with SASL
       SCRAM-SHA-256 and the gs2 flag FLAG (`n`: the client cannot bind,
@@ -1832,6 +1847,68 @@ NS_CARBONS = "urn:xmpp:carbons:2"
 NS_MAM = "urn:xmpp:mam:2"
 
 
+NS_UP = "http://gultsch.de/xmpp/drafts/unified-push"
+
+
+def updist(host, port, jid, password, up_jid, seconds, *instances):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s.write("<presence/>")
+    info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "info", to=up_jid)
+    feats = [f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature")]
+    print("up feature: %s" % ("yes" if NS_UP in feats else "no"), flush=True)
+    gone = set()
+    for n, spec in enumerate(instances):
+        inst, _, mark = spec.partition(":")
+        if mark == "gone":
+            gone.add(inst)
+        r = ask(s, "<register xmlns='%s' application=%s instance=%s/>"
+                % (NS_UP, quoteattr("app-" + inst), quoteattr(inst)), "reg%d" % n, "set", up_jid)
+        reg = r.find(q(NS_UP, "registered"))
+        if r.get("type") == "result" and reg is not None:
+            print("registered %s %s %s" % (inst, reg.get("endpoint"), reg.get("expiration")), flush=True)
+        else:
+            print("refused %s %s" % (inst, outcome(r)), flush=True)
+    deadline = time.time() + float(seconds)
+    while time.time() < deadline:
+        el = s.read(max(0.1, deadline - time.time()))
+        if el is None or el.tag != q(NS_CLIENT, "iq") or el.get("type") != "set":
+            continue
+        p = el.find(q(NS_UP, "push"))
+        if p is None:
+            continue
+        inst = p.get("instance")
+        if el.get("from") != up_jid:
+            print("push from %s" % el.get("from"), flush=True)
+        else:
+            print("push %s %s" % (inst, (p.text or "").strip() or "-"), flush=True)
+        if inst in gone:
+            s.write("<iq type='error' id=%s to=%s><error type='cancel'>"
+                    "<item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
+                    % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
+        else:
+            s.write("<iq type='result' id=%s to=%s/>" % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
+    s.close()
+
+
+def http_request(method, url, body=None):
+    import urllib.request, urllib.error
+    data = None
+    if body is not None:
+        if body.startswith("bytes:"):
+            data = bytes(i % 256 for i in range(int(body[6:])))
+        else:
+            data = body.encode()
+    req = urllib.request.Request(url, data=data, method=method)
+    try:
+        resp = urllib.request.urlopen(req, timeout=30)
+        code, headers, text = resp.status, resp.headers, resp.read().decode()
+    except urllib.error.HTTPError as e:
+        code, headers, text = e.code, e.headers, ""
+    print("status %d ttl %s retry %s" % (code, headers.get("TTL", "-"), headers.get("Retry-After", "-")), flush=True)
+    if code == 200:
+        print(text, flush=True)
+
+
 def iso(seconds):
     """XEP-0082 UTC, SECONDS from now."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + float(seconds)))
@@ -2710,6 +2787,10 @@ if __name__ == "__main__":
         unregister(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:
         cam(args[0], int(args[1]), *args[2:])
+    elif cmd == "updist" and len(args) >= 7:
+        updist(args[0], int(args[1]), *args[2:])
+    elif cmd == "http" and len(args) in (2, 3):
+        http_request(*args)
     elif cmd == "wsscram" and len(args) == 6:
         wsscram(args[0], int(args[1]), *args[2:])
     elif cmd == "blocked" and len(args) == 5:

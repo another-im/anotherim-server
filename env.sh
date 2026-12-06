@@ -1,7 +1,7 @@
 #!/bin/sh
 # make env: everything a deployment is, in state/<domain>/ (README.md,
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
-# DELTAGRAM, DIRECTORY, MUX, MATRIX_GW, ENGINE and the images; the other settings come from the environment
+# DELTAGRAM, DIRECTORY, MUX, MATRIX_GW, UP_GATEWAY, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
 # before anything is written, and a second run keeps the secrets and keys.
 #
@@ -25,13 +25,17 @@
 #   apushd/          the push daemon's, each file 0640, its group 65534 as the
 #                    containers see it (apushd runs as 65534:65534):
 #     settings.json  rewritten: the component, one module per key there is
-#                    and, with PUBLIC_PUSH=1, the public path
+#                    and, with PUBLIC_PUSH=1, the public path; with
+#                    UP_GATEWAY=1 the UnifiedPush gateway (up.<domain>)
 #     vapid.pem      Web Push, made once
 #     register-N.key with PUBLIC_PUSH=1: the keys apushd signs the secrets of
 #                    other servers' registrations with (https://ns.another.im/push/register/0),
 #                    register-1.key made once; the highest N signs, the
 #                    others are still accepted (a rotation: add N+1, remove
 #                    the old one 30 days later, make env each time)
+#     up.key         with UP_GATEWAY=1: the key the UnifiedPush endpoints'
+#                    tokens are sealed with, made once (a new one voids
+#                    every endpoint; the apps then register again)
 #     apns.p8        iOS, put there by hand; needs APNS_KEY_ID, APNS_TEAM_ID, IOS_BUNDLE
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   tackygram/       0700, with TACKYGRAM=1:
@@ -72,6 +76,16 @@
 # commas; a domain's subdomains too). Both are the environment's when given,
 # else kept from compose.env, else off and none.
 #
+# UP_GATEWAY=1 adds the UnifiedPush gateway (README.md "UnifiedPush
+# gateway"): apushd's second component up.<domain>, for Conversations,
+# Monocles and Cheogram as UnifiedPush distributors, and its HTTP endpoint
+# on the host's loopback (UP_GATEWAY_PORT, default 8091) for the TLS proxy
+# that is https://up.<domain> (UP_GATEWAY_URL says otherwise).
+# UP_GATEWAY_OPEN=1 lets other servers' accounts register there (over
+# federation), 0 (the default) this server's alone; UP_GATEWAY_DENY lists
+# server domains refused (as PUBLIC_PUSH_DENY). The three are the
+# environment's when given, else kept from compose.env, else their defaults.
+#
 # TG_API_ID, TG_API_HASH, TACKYGRAM_CALL_PORTS (default 50300-50399),
 # TACKYGRAM_CALL_STUN, TACKYGRAM_TEST_DC and TACKYGRAM_HTTPS_PORT are
 # the environment's when given (empty too), else kept from tackygram/env,
@@ -86,7 +100,7 @@
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
 CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
-MUX=${MUX:-} MATRIX_GW=${MATRIX_GW:-}
+MUX=${MUX:-} MATRIX_GW=${MATRIX_GW:-} UP_GATEWAY=${UP_GATEWAY:-}
 # rename-mux:keep-begin
 # MUC2=1 is read as MUX=1 for this release, with a warning (MUC2 is MUX
 # since 2026-11-23); the next release drops the old name.
@@ -96,7 +110,7 @@ if [ -n "${MUC2:-}" ]; then
 fi
 # rename-mux:keep-end
 # the parts are 1 (on) or 0 or empty (off), as PUBLIC_PUSH
-for f in TACKYGRAM DELTAGRAM DIRECTORY MUX MATRIX_GW; do
+for f in TACKYGRAM DELTAGRAM DIRECTORY MUX MATRIX_GW UP_GATEWAY; do
     eval "v=\$$f"
     case $v in
         ''|0) eval "$f=" ;;
@@ -123,6 +137,25 @@ deny=$(echo $deny)     # one space between names
 for d in $deny; do
     case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*) die "PUBLIC_PUSH_DENY: '$d' is not a domain" ;; esac
 done
+if [ -n "$UP_GATEWAY" ]; then
+    up_open=$(keep compose.env UP_GATEWAY_OPEN 0)
+    case $up_open in 0|1) ;; *) die "UP_GATEWAY_OPEN is 0 or 1, not '$up_open'" ;; esac
+    up_deny=$(keep compose.env UP_GATEWAY_DENY '' | tr ',' ' ')
+    up_deny=$(echo $up_deny)
+    for d in $up_deny; do
+        case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*) die "UP_GATEWAY_DENY: '$d' is not a domain" ;; esac
+    done
+    up_port=$(keep compose.env UP_GATEWAY_PORT 8091)
+    case $up_port in ''|0*|*[!0-9]*) die "UP_GATEWAY_PORT is a port, not '$up_port'" ;; esac
+    [ "$up_port" -le 65535 ] || die "UP_GATEWAY_PORT is a port, not '$up_port'"
+    up_url=$(keep compose.env UP_GATEWAY_URL "https://up.$DOMAIN")
+    case $up_url in
+        https://*|http://*) ;;
+        *) die "UP_GATEWAY_URL is the endpoint's https:// URL, not '$up_url'" ;;
+    esac
+    case $up_url in *[[:space:]\"\'?#]*) die "UP_GATEWAY_URL is a URL without a query, not '$up_url'" ;; esac
+    up_url=${up_url%/}
+fi
 if [ "$public" = 1 ] && ls "$state/apushd"/register-*.key >/dev/null 2>&1; then
     ls "$state/apushd" | grep -q '^register-[1-9][0-9]*\.key$' ||
         die "$state/apushd has register-*.key files and none named register-<number>.key"
@@ -235,6 +268,7 @@ files=compose.yaml
 [ -n "$MUX" ] && files=$files:compose.mux.yaml
 [ -n "$MUX" ] && [ "$CERTS" = acme ] && files=$files:compose.mux-acme.yaml
 [ -n "$MATRIX_GW" ] && files=$files:compose.matrix-gw.yaml
+[ -n "$UP_GATEWAY" ] && files=$files:compose.up-gateway.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"
@@ -253,6 +287,13 @@ files=compose.yaml
     [ -z "$MUX" ] || { echo "MUX_IMAGE=$MUX_IMAGE"; echo "MUX_PUBLIC_IP=$IP"; }
     [ -z "$public" ] || echo "PUBLIC_PUSH=$public"
     [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
+    if [ -n "$UP_GATEWAY" ]; then
+        echo "UP_GATEWAY=1"
+        echo "UP_GATEWAY_PORT=$up_port"
+        echo "UP_GATEWAY_URL=$up_url"
+        echo "UP_GATEWAY_OPEN=$up_open"
+        [ -z "$up_deny" ] || echo "UP_GATEWAY_DENY=$up_deny"
+    fi
 } > "$state/compose.env"
 
 # apushd: the component, Web Push always, iOS and FCM when their keys are there
@@ -267,6 +308,9 @@ if [ "$public" = 1 ]; then
         (umask 077; head -c 32 /dev/urandom | base64 > "$dir/register-1.key")
     keys=$(ls "$dir" | sed -n 's/^register-\([1-9][0-9]*\)\.key$/\1/p' | sort -n)
     signer=$(echo "$keys" | tail -1)
+fi
+if [ -n "$UP_GATEWAY" ] && [ ! -f "$dir/up.key" ]; then
+    (umask 077; head -c 32 /dev/urandom | base64 > "$dir/up.key")
 fi
 apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf ',\n    "%s": {"type": "apple", "apns": {"auth": {"type": "token", "keyFilePath": "/etc/apushd/apns.p8", "keyId": "%s", "teamId": "%s"}, "topic": "%s", "pushType": "%s", "environment": "%s"}}' \
@@ -294,6 +338,17 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
             printf '"%s": "/etc/apushd/register-%s.key"\n' "$n" "$n"; done | paste -sd, - | sed 's/,/, /g')"
         printf '             "deniedDomains": [%s]}' "$(for d in $deny; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')"
     fi
+    if [ -n "$UP_GATEWAY" ]; then
+        # the UnifiedPush gateway: its component on the shared secret, its
+        # endpoint on every address of the namespace (a published port
+        # arrives at the container's address, not its loopback), the
+        # revocations in the apushd-up volume
+        printf ',\n  "unifiedPush": {"enabled": true, "componentHostname": "up.%s", "listen": "0.0.0.0:8091",\n' "$DOMAIN"
+        printf '                  "publicUrl": "%s", "tokenKeyPath": "/etc/apushd/up.key",\n' "$up_url"
+        printf '                  "statePath": "/var/lib/apushd/up-revoked.json", "otherServers": %s,\n' \
+            "$([ "$up_open" = 1 ] && echo true || echo false)"
+        printf '                  "deniedDomains": [%s]}' "$(for d in $up_deny; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')"
+    fi
     printf '\n}\n'
 } > "$dir/settings.json.tmp")
 mv "$dir/settings.json.tmp" "$dir/settings.json"
@@ -317,6 +372,8 @@ services="Web Push"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
 [ "$public" = 1 ] && services="$services; open to other servers' accounts (key $signer${deny:+, refusing $deny})"
 echo "make env: push: $services" >&2
+[ -z "$UP_GATEWAY" ] || echo "make env: UnifiedPush gateway: up.$DOMAIN, endpoints $up_url/push/..., for $([ "$up_open" = 1 ] &&
+    echo "every server's accounts${up_deny:+ but $up_deny}" || echo "this server's accounts"); $up_url wants your TLS proxy to 127.0.0.1:$up_port" >&2
 
 # tackygram: its env, and its key handed to the container's user through a
 # container of the server's image (the gateway refuses a key others can read)
