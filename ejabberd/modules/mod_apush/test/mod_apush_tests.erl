@@ -1582,7 +1582,11 @@ pending() ->
     Run = fun(Stanzas) ->
 		  Q = lists:foldl(fun({N, P}, Acc) -> p1_queue:in({N, erlang:timestamp(), P}, Acc) end,
 				  p1_queue:new(), lists:enumerate(Stanzas)),
-		  State0 = #{push_enabled => true, push_session_id => ID, mgmt_queue => Q,
+		  Id = case get(apush_test_id) of
+			   undefined -> ID;
+			   Other -> Other
+		       end,
+		  State0 = #{push_enabled => true, push_session_id => Id, mgmt_queue => Q,
 			     jid => j(<<"ann@example.com/pending">>), lserver => ?HOST},
 		  State = case get(apush_test_done) of
 			      undefined -> State0;
@@ -1617,7 +1621,27 @@ pending() ->
     erase(apush_test_done),
     %% a session without push is left alone
     ?assertEqual(#{}, mod_apush:c2s_session_pending(#{})),
-    _ = Shared.
+    _ = Shared,
+    pending_muted(Pub, Priv, Run).
+
+%% The pick follows the session's own mute lists: a muted chat's message,
+%% or a mentions-only room's without a mention, does not stand for the
+%% queue when one worth a push is behind it (S5); alone it is still picked
+%% and dropped.
+pending_muted(Pub, Priv, Run0) ->
+    {ID, _, _, _} = enable(<<"ann@example.com/pending">>, <<"tok-muted">>,
+			   [key_field(Pub), {<<"apushMuted">>, [<<"bob@example.com">>]},
+			    {<<"apushMentionsOnly">>, [<<?ROOM/binary, " ann">>]}]),
+    Run = fun(Stanzas) -> put(apush_test_id, ID), Run0(Stanzas) end,
+    Real = msg(<<"dave@example.com/x">>, <<"real">>),
+    [One] = Run([msg(?BOB, <<"muted">>), Real]),
+    ?assertMatch(#{<<"chat">> := <<"dave@example.com">>}, summary(One, Priv)),
+    [Two] = Run([groupchat(<<"carol">>, <<"chatter">>, []), Real]),
+    ?assertMatch(#{<<"chat">> := <<"dave@example.com">>}, summary(Two, Priv)),
+    [Three] = Run([msg(?BOB, <<"muted">>), groupchat(<<"carol">>, <<"look">>, [reference(<<"xmpp:", ?ANN/binary>>)])]),
+    ?assertMatch(#{<<"chat">> := ?ROOM, <<"mention">> := true}, summary(Three, Priv)),
+    ?assertEqual([], Run([msg(?BOB, <<"muted">>), groupchat(<<"carol">>, <<"chatter">>, [])])),
+    erase(apush_test_id).
 
 %% A message or call to a session with stream management, not
 %% acknowledged when the check comes: pushed, once; acknowledged, or not

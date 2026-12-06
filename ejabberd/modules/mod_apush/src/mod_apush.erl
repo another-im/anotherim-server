@@ -1391,9 +1391,19 @@ clients({free, Cs}, _Pkt) -> Cs.
 %% wakes the device with no stanza at all. What is picked here instead --
 %% a call if there is one, else a message worth a push, else nothing --
 %% is what push_send_notification/2 then sees. What was pushed already
-%% (not acknowledged, above) is not picked again.
+%% (not acknowledged, above) is not picked again. A message the session's
+%% own registration lets through (filter/3: not muted, a mention in a
+%% mentions-only room) goes before one it would drop, so a muted chat's
+%% message neither stands for the queue nor hides a real one behind it.
 c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = State) ->
     Account = key(JID),
+    Passes = case registrations(State) of
+		 {own, [{_, _, _, Reg} | _]} ->
+		     Now = erlang:system_time(second),
+		     fun(M) -> lists:member(filter(Reg, M, Now), [push, mention, quiet]) end;
+		 _ ->
+		     fun(_) -> true end
+	     end,
     Done = maps:get(apush_pushed, State, -1),
     Left = [P || {Num, _, P} <- p1_queue:to_list(Queue), Num > Done,
 		 not xmpp:get_meta(P, mod_push_notified, false)],
@@ -1405,14 +1415,22 @@ c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = S
 	   end,
     Pick = case Find(fun(P) -> element(1, event(P, Account)) == call end) of
 	       none ->
-		   %% a message with the no-push hint (one of a room's that may
-		   %% still mention us) only when there is no other
-		   case Find(fun(P) -> case event(P, Account) of
-					   {message, M} -> not is_no_push(M);
-					   _ -> false
-				       end
-			     end) of
-		       none -> Find(fun(P) -> element(1, event(P, Account)) == message end);
+		   %% a message the registration lets through, else one with
+		   %% the no-push hint (one of a room's that may still mention
+		   %% us) only when there is no other
+		   Message = fun(Wanted) ->
+				     Find(fun(P) -> case event(P, Account) of
+							{message, M} -> Wanted(M);
+							_ -> false
+						    end
+					  end)
+			     end,
+		   case Message(Passes) of
+		       none ->
+			   case Message(fun(M) -> not is_no_push(M) end) of
+			       none -> Message(fun(_) -> true end);
+			       Msg -> Msg
+			   end;
 		       Msg -> Msg
 		   end;
 	       Call -> Call
