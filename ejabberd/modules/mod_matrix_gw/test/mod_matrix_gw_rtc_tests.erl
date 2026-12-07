@@ -1,4 +1,4 @@
-%%% mod_matrix_gw_rtc's tests (urn:tacky:matrix-rtc:0, libtacky's
+%%% mod_matrix_gw_rtc's tests (https://ns.another.im/matrix-rtc/0, libtacky's
 %%% docs/protocol/matrix-rtc-0.md): the types, the owner check, stickiness,
 %%% <state/>, <send/>'s parsing and checks as functions of their input;
 %%% then, on an ejabberd started with the gateway on (two foci, small
@@ -62,7 +62,7 @@ kinds_test() ->
     ?assertEqual(0, maps:get(<<"m.call.notify">>, PL)),
     ?assertEqual(50, maps:get(<<"m.rtc.slot">>, PL)),
     ?assertEqual(9, map_size(PL)),
-    ?assertEqual([?NS, <<"urn:tacky:matrix-rtc:0">>], ?M:disco_features(undefined)).
+    ?assertEqual([?NS], ?M:disco_features(undefined)).
 
 owner_test() ->
     O = fun mod_matrix_gw_rtc:owner_ok/4,
@@ -127,11 +127,11 @@ redact_log_test() ->
     ?assertEqual(<<"[redacted]">>, proplists:get_value(<<"access_token">>, Attrs)),
     ?assertEqual(<<"Bearer">>, proplists:get_value(<<"token_type">>, Attrs)),
     %% the stream's Send XML, the HTTP query, a JSON body, an iolist
-    [X1, X2, X3, X4] = R([<<"<openid xmlns='urn:tacky:matrix-rtc:0' access_token='", Tok/binary, "' token_type='Bearer'/>">>,
+    [X1, X2, X3, X4] = R([<<"<openid xmlns='https://ns.another.im/matrix-rtc/0' access_token='", Tok/binary, "' token_type='Bearer'/>">>,
                           <<"/_matrix/federation/v1/openid/userinfo?access_token=", Tok/binary, "&x=1">>,
                           <<"{\"access_token\": \"", Tok/binary, "\"}">>,
                           [<<"a">> | <<"access_token=", Tok/binary>>]]),
-    ?assertEqual(<<"<openid xmlns='urn:tacky:matrix-rtc:0' access_token='[redacted]' token_type='Bearer'/>">>, X1),
+    ?assertEqual(<<"<openid xmlns='https://ns.another.im/matrix-rtc/0' access_token='[redacted]' token_type='Bearer'/>">>, X1),
     ?assertEqual(<<"/_matrix/federation/v1/openid/userinfo?access_token=[redacted]&x=1">>, X2),
     ?assertEqual(<<"{\"access_token\": \"[redacted]\"}">>, X3),
     ?assertEqual([<<"a">> | <<"access_token=[redacted]">>], X4),
@@ -274,8 +274,7 @@ close(Full) ->
 
 received() ->
     receive
-        %% each element of ours and its urn:tacky twin, checked, once
-        {route, Pkt} -> [mod_matrix_gw_ns_tests:once(Pkt) | received()]
+        {route, Pkt} -> [Pkt | received()]
     after 300 -> []
     end.
 

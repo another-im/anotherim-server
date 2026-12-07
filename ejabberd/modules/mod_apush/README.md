@@ -511,8 +511,7 @@ below 99 % of the module's lines covered.
 ## Namespaces
 
 The namespaces of ours named here are `https://ns.another.im/...`
-(libtacky 1.3 on). Their first names, `urn:tacky:...` (libtacky 1.2.x: the
-0.8 apps, the Swift app), are deprecated, accepted beside the new names
-for clients that have not moved, and removed in a coming release; until
-then they are read, advertised and answered in, as the repository's README
-says ("Namespaces").
+(libtacky 1.3 on), and only these: their first names, `urn:tacky:...`
+(libtacky 1.2.x), deprecated since 2026-11-21, are no longer read,
+advertised or answered in, as the repository's README says
+("Namespaces").

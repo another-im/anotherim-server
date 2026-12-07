@@ -80,41 +80,20 @@ archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
 ### Namespaces
 
 another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`
-(libtacky 1.3 on). The first names, `urn:tacky:<name>:<n>`, which libtacky
-1.2.x and the apps on it (0.8, the Swift app) speak, are deprecated,
-accepted beside the new names for clients that have not moved, and removed
-in a coming release. Until then:
+(libtacky 1.3 on), and only these: every module, the Matrix gateway, the
+people directory and apushd read, advertise, answer and send them alone.
 
-- **read**: every element, iq and caps feature of ours is taken under
-  either name (`mod_apush`'s hints, markers, polls and Matrix invites,
-  `mod_schedule`, the Matrix gateway);
-- **advertise**: every disco feature and XEP-0128 form is listed under
-  both names (sealed signals, schedule and its limits, the gateway's
-  features, apushd's push features and commands);
-- **answer**: a reply to a request goes in the names of the request
-  (`mod_schedule`'s answers and errors, the gateway's iq answers and
-  bounces, apushd's commands);
-- **send unasked**: what is not a reply, and may reach any resource or the
-  archive, carries each element of ours under both names, the new one
-  first (`mod_schedule`'s `<changed/>`, `mod_client_access`'s extension
-  elements, the gateway's Matrix events, `<sent/>` and RTC state); an iq
-  the gateway asks of one device (its to-device queue) goes in the names
-  that device resumed in, or that its caps name.
-
-The gateway's half is `mod_matrix_gw_ns` (the router's `filter_packet`):
-the gateway's own modules speak the new names only.
-
-The people directory (`DIRECTORY=1`, `directory/`) advertises and takes
-the listing iq under both `https://ns.another.im/directory/0` and its first
-name `urn:tacky:directory:0` (libtacky 1.2.x hosts).
-
-**Deprecated (removal pending):** every `urn:tacky:*` name above, on the
-server and in apushd. A coming release drops them from what is read,
-advertised, answered and sent, `mod_matrix_gw_ns` with them; clients still
-on them (libtacky 1.2.x, the 0.8 apps, the Swift app) should move to
-`https://ns.another.im/...`. apushd's register secret keeps its HMAC label
-`urn:tacky:push:register:0` after that: it is part of the secret's format,
-not a namespace.
+**Removed:** the first names, `urn:tacky:<name>:<n>`, deprecated since
+2026-11-21, are no longer read, advertised, answered or sent
+(`mod_matrix_gw_ns`, which renamed them at the gateway's edge, is gone).
+Clients on libtacky 1.2.x / app 0.8.x (and the Swift app before its move)
+lose, on this server: push hints, quiet and sealed-signal handling and poll
+and live-location kinds in `mod_apush`, scheduled messages
+(`mod_schedule`), the extension elements of `mod_client_access`, the
+Matrix gateway's MatrixRTC iq, the people directory's listing iq, and
+apushd's Web Push key, FCM module and register command. apushd's register
+secret keeps its HMAC label `urn:tacky:push:register:0`: a crypto label,
+part of the secret's format, never on the wire.
 
 ## Running a server
 
@@ -691,8 +670,7 @@ given, else the one written last time, else the directory's default:
   override (`command: [run, -rate, "60", -domain-rate, "300"]`).
 - **Opt-in.** Nobody is listed until they list themselves: an iq
   `<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
-  `<phone/>` and `<code/>` (what is left out is not listed; its first
-  name `urn:tacky:directory:0` is taken too: "Namespaces" above), or the
+  `<phone/>` and `<code/>` (what is left out is not listed), or the
   ad-hoc command `list`
   on `people.<domain>`; `<unlist/>` or the command `unlist` removes the
   entry. Only users of this domain list, and only themselves. A personal

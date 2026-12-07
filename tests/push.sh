@@ -22,11 +22,11 @@
 # made quiet (apushQuiet), his plain message there is pushed flagged quiet.
 # Then bob forges a carbon of a room's mention of her and a XEP-0452
 # forward of his own: each pushed as his plain message, no mention.
-# Then bob writes to her quietly (urn:tacky:silent:0's <silent/>): still one
+# Then bob writes to her quietly (https://ns.another.im/silent/0's <silent/>): still one
 # push, its sealed summary saying "silent": true, which the plain one before
 # did not. Then an album in the desktop's XEP-0447 form, a poll's vote and
 # results, a live location's move and an OMEMO vote with the no-push hint
-# (urn:tacky:push-hint:0) beside its envelope: one push, for the album's
+# (https://ns.another.im/push-hint/0) beside its envelope: one push, for the album's
 # announcement, and none at the window's end.
 # Then other clients' registrations, at a stand-in App Server: one with a
 # secret only (Conversations) and one with no form; bob's call and message
@@ -53,7 +53,6 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
 DOMAIN=push.test
 IP=127.0.0.1
-CLIENT_NAMES=1    # the client passes XMPP_NAMES on (default old)
 state=$root/state/$DOMAIN
 cd "$root"
 
@@ -146,8 +145,8 @@ out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "pus
     pushModule=demo "apushEncryptionPublicKey=$pub" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "ann enabled push" grep -qxF enabled <<<"$out"
-check "apushd's Web Push key (urn:tacky:push:webpush:0) reaches her" grep -qxF "webpush key: yes" <<<"$out"
-check "and its FCM module's name (urn:tacky:push:fcm:0)" grep -qxF "fcm module: anotherimAndroid" <<<"$out"
+check "apushd's Web Push key (https://ns.another.im/push/webpush/0) reaches her" grep -qxF "webpush key: yes" <<<"$out"
+check "and its FCM module's name (https://ns.another.im/push/fcm/0)" grep -qxF "fcm module: anotherimAndroid" <<<"$out"
 client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "hello ann" >/dev/null
 
 envelopes() {   # the envelopes apushd's demo module logged, one per line
@@ -285,7 +284,7 @@ check "apushd saw nothing of it in the clear" bash -c '! grep -qi silent <<<"$0"
 
 # An album (the body-less announcement, two source attachments, a caption),
 # a poll's vote and results correction, a live location's move and an
-# OMEMO-wrapped vote carrying <no-push xmlns='urn:tacky:push-hint:0'/> (the
+# OMEMO-wrapped vote carrying <no-push xmlns='https://ns.another.im/push-hint/0'/> (the
 # user, 2026-10-26: one push per album; votes, results and moves none),
 # then a correction, a retraction and a reaction, each with a body (the
 # user, 2026-11-06: "72 new messages" named after who edited): one push,
@@ -304,38 +303,6 @@ album=$(opened "$(envelopes | sed -n "$((before + 1))p")")
 echo "      the album's summary: $album"
 check "it is bob's message, the announcement" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"kind\":\"message\"" <<<"$0" && grep -q "\"id\":\"album-1\"" <<<"$0"' "$album" "bob@$DOMAIN"
-
-# The same with the namespaces' new names (https://ns.another.im/..., the
-# user's ruling of 2026-11-21, libtacky 1.3's): apushd's Web Push key and
-# FCM module found under them, a quiet message's silent marker read, and
-# the album, votes, results, moves and the hinted OMEMO vote one push.
-# libtacky 1.2.x's names (above) keep working beside them.
-out=$(XMPP_NAMES=new client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
-    pushModule=demo "apushEncryptionPublicKey=$pub" 2>&1 || true)
-echo "$out" | sed 's/^/      /'
-check "new names: ann enabled push" grep -qxF enabled <<<"$out"
-check "new names: apushd's Web Push key (https://ns.another.im/push/webpush/0) reaches her" grep -qxF "webpush key: yes" <<<"$out"
-check "new names: and its FCM module's name (https://ns.another.im/push/fcm/0)" grep -qxF "fcm module: anotherimAndroid" <<<"$out"
-sleep $((window + 1))
-before=$(envelopes | wc -l)
-XMPP_NAMES=new client quiet localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "sleep well" >/dev/null
-for _ in $(seq 10); do
-    [ "$(envelopes | wc -l)" -gt "$before" ] && break
-    sleep 1
-done
-check "new names: a message sent quietly, one push ($(($(envelopes | wc -l) - before)))" \
-    [ "$(($(envelopes | wc -l) - before))" = 1 ]
-check "new names: flagged silent (https://ns.another.im/silent/0)" grep -q '"silent":true' <<<"$(opened "$(envelopes | tail -1)")"
-sleep $((window + 1))
-before=$(envelopes | wc -l)
-XMPP_NAMES=new client kinds localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" >/dev/null
-for _ in $(seq 10); do
-    [ "$(envelopes | wc -l)" -gt "$before" ] && break
-    sleep 1
-done
-sleep $((window + 2))
-check "new names: the album, the poll, the move, the hinted OMEMO vote...: one push ($(($(envelopes | wc -l) - before)))" \
-    [ "$(($(envelopes | wc -l) - before))" = 1 ]
 
 # Other clients' registrations are mod_push's alone: a Conversations-style
 # enable (publish-options with only a secret) and one with no form at all,

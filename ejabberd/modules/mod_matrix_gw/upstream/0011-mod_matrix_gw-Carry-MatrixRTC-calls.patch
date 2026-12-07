@@ -7,7 +7,7 @@ MatrixRTC (MSC4143; Element Call and Element X, DMs included) runs a
 call's media through a LiveKit SFU and its membership through the room.
 The gateway now moves what a call needs between the federation and its
 users' devices, over the another.im client's wire
-(urn:tacky:matrix-rtc:0), and never holds a media key or sees a frame:
+(https://ns.another.im/matrix-rtc/0), and never holds a media key or sees a frame:
 
 - Membership both ways in direct chats and rooms: the device's
   org.matrix.msc3401.call.member state events under its own state key
@@ -95,7 +95,7 @@ index c6679238e..270a8ed72 100644
 +  when Name == <<"delayed">>; Name == <<"transports">>; Name == <<"openid">>;
 +       Name == <<"livekit-token">> ->
 +    case fxml:get_attr_s(<<"xmlns">>, Attrs) of
-+        <<"urn:tacky:matrix-rtc:0">> -> mod_matrix_gw_rtc:route_iq(IQ);
++        <<"https://ns.another.im/matrix-rtc/0">> -> mod_matrix_gw_rtc:route_iq(IQ);
 +        _ -> ejabberd_router:process_iq(IQ)
 +    end;
  %% <event-id/> (mod_matrix_gw_event)
@@ -154,7 +154,7 @@ index c6679238e..270a8ed72 100644
 +            #{value => "[{type: livekit, livekit_service_url: URL} | {type: m.livekit, url: URL, server_name: Name}]",
 +              desc =>
 +                  ?T("The MatrixRTC foci the gateway names to its users' "
-+                     "devices (urn:tacky:matrix-rtc:0 <transports/>): an "
++                     "devices (https://ns.another.im/matrix-rtc/0 <transports/>): an "
 +                     "lk-jwt-service for generation A calls, a LiveKit SFU "
 +                     "for generation B. With none, the users join calls but "
 +                     "start none. The default is '[]'.")}},
@@ -611,7 +611,7 @@ index 000000000..023a8a1fa
 +%%%-------------------------------------------------------------------
 +%%% File    : mod_matrix_gw_rtc.erl
 +%%% Author  : Paavel A. <pd@narayana.im>
-+%%% Purpose : MatrixRTC calls through the gateway (urn:tacky:matrix-rtc:0)
++%%% Purpose : MatrixRTC calls through the gateway (https://ns.another.im/matrix-rtc/0)
 +%%% Created : 11 Nov 2026 by Paavel A. <pd@narayana.im>
 +%%%
 +%%% MatrixRTC (MSC4143) for the gateway's users (the another.im client's
@@ -628,7 +628,7 @@ index 000000000..023a8a1fa
 +%%%                  process does the adding, mod_matrix_gw_room:rtc_iq/3),
 +%%%                  <delayed/>, <transports/>, <openid/>, <livekit-token/>
 +%%%                  to G (route_iq/1); every iq from a resource whose
-+%%%                  XEP-0115 caps lack urn:tacky:matrix-rtc:0 is
++%%%                  XEP-0115 caps lack https://ns.another.im/matrix-rtc/0 is
 +%%%                  feature-not-implemented
 +%%%   G -> device    each RTC event a room takes (the device's own echoed)
 +%%%                  as <message><state/></message> from the chat JID to
@@ -699,7 +699,7 @@ index 000000000..023a8a1fa
 +-include("ejabberd_http.hrl").
 +-include("ejabberd_commands.hrl").
 +
-+-define(NS, <<"urn:tacky:matrix-rtc:0">>).
++-define(NS, <<"https://ns.another.im/matrix-rtc/0">>).
 +-define(MAX_CONTENT, 16384).
 +-define(MAX_STICKY, 3600000).
 +-define(TXN_TTL, 300000).
@@ -1149,7 +1149,7 @@ index 000000000..023a8a1fa
 +                    {ok, {U, Host}, R};
 +                false ->
 +                    {error, xmpp:err_feature_not_implemented(
-+                              <<"This resource does not advertise urn:tacky:matrix-rtc:0">>, Lang)}
++                              <<"This resource does not advertise https://ns.another.im/matrix-rtc/0">>, Lang)}
 +            end;
 +        _ ->
 +            {error, xmpp:err_not_allowed(<<"Only for the devices of this server's users">>, Lang)}

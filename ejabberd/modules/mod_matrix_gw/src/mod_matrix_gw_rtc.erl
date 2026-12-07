@@ -74,7 +74,7 @@
 -include("ejabberd_http.hrl").
 -include("ejabberd_commands.hrl").
 
--define(NS, <<"https://ns.another.im/matrix-rtc/0">>).  % and urn:tacky:matrix-rtc:0 at the edge (mod_matrix_gw_ns)
+-define(NS, <<"https://ns.another.im/matrix-rtc/0">>).
 -define(MAX_CONTENT, 16384).
 -define(MAX_STICKY, 3600000).
 -define(TXN_TTL, 300000).
@@ -148,7 +148,7 @@ power_levels() ->
 
 -spec disco_features(jid()) -> [binary()].
 disco_features(_) ->
-    mod_matrix_gw_ns:features([?NS]).
+    [?NS].
 
 %%--------------------------------------------------------------------
 %% The owner check at the edge (and on <send/>)
@@ -302,7 +302,7 @@ has_feature(Host, LJID) ->
 %% Either name of the feature (libtacky 1.2.x advertises the old one).
 caps_feature(Host, LJID) ->
     Features = caps_features(Host, LJID),
-    lists:member(?NS, Features) orelse lists:member(mod_matrix_gw_ns:to_old(?NS), Features).
+    lists:member(?NS, Features).
 
 %% The resource's XEP-0115 features as its last presence had them, [] when
 %% none is known.

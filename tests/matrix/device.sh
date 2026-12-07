@@ -188,7 +188,7 @@ if want device; then
     ck 7 "nina's side checks dora's device key and master key MACs" has "$tmp/n7" "^sas done verified=.*ed25519:$dev1.* master=1"
     ck 7 "dora's device shows nina's device verified" has "$tmp/d7" "^device $NINAM $ninadev trust=verified"
     # the verification reaches dora's other device: the master keys she
-    # verified are synced sealed (urn:tacky:matrix-verified:0)
+    # verified are synced sealed (https://ns.another.im/matrix-verified/0)
     run d7s dev dora2 sleep:10 "devices:$NINAM"
     ck 7 "dora's second device shows nina's cross-signed device verified too (the synced verified list)" \
         has "$tmp/d7s" "^device $NINAM $ninadev trust=verified"

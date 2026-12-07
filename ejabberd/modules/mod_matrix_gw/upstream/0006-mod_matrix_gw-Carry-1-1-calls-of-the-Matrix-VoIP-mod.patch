@@ -11,14 +11,14 @@ room; the gateway reads none of their JSON, the client's call driver
 does (the new mod_matrix_gw_call):
 
 - From Matrix: every m.call.* event of a direct room reaches the local
-  user as a chat message carrying <event xmlns='urn:tacky:matrix-e2e:0'
+  user as a chat message carrying <event xmlns='https://ns.another.im/matrix-e2e/0'
   type id room sender ts> with the event's content as JSON.
 - From XMPP: such an <event/> from a local user to a Matrix user's JID is
   added to their direct room, made first as a first text message makes
   it (the creation is now one function, new_direct_room/4, which also
   takes the first message's actions, a text or a file).
 - Disco: the gateway and its users' JIDs carry
-  urn:tacky:matrix-e2e:0#calls.
+  https://ns.another.im/matrix-e2e/0#calls.
 
 The namespace is the another.im client's wire for Matrix through a
 gateway; nothing else of the gateway depends on it.
@@ -58,7 +58,7 @@ index 000000000..21bacb7e9
 +%%% Created : 25 Oct 2026 by Paavel A. <pd@narayana.im>
 +%%%
 +%%% The gateway's Matrix 1:1 calls: the Matrix VoIP module's m.call.* room
-+%%% events cross the gateway both ways as the urn:tacky:matrix-e2e:0
++%%% events cross the gateway both ways as the https://ns.another.im/matrix-e2e/0
 +%%% <event/> of a direct chat, opaque JSON the device's call driver reads
 +%%% and writes.
 +%%%
@@ -67,7 +67,7 @@ index 000000000..21bacb7e9
 +%%%
 +%%%   <message type='chat' from='bob%example.org@matrix.example.com'
 +%%%            to='ann@example.com'>
-+%%%     <event xmlns='urn:tacky:matrix-e2e:0' type='m.call.invite' id='$ev'
++%%%     <event xmlns='https://ns.another.im/matrix-e2e/0' type='m.call.invite' id='$ev'
 +%%%            room='!r:example.org' sender='@bob:example.org'
 +%%%            ts='1761390000000'>{...the event's content...}</event>
 +%%%     <x xmlns='p1:matrix' room_id='!r:example.org'/>
@@ -81,7 +81,7 @@ index 000000000..21bacb7e9
 +%%% first as the first text message creates it; any other <event/> type is
 +%%% refused (not-acceptable), content that is not a JSON object too
 +%%% (bad-request). The gateway and its user JIDs advertise
-+%%% urn:tacky:matrix-e2e:0#calls (disco_features/1).
++%%% https://ns.another.im/matrix-e2e/0#calls (disco_features/1).
 +%%%
 +%%%
 +%%% ejabberd, Copyright (C) 2002-2026   ProcessOne
@@ -108,8 +108,8 @@ index 000000000..21bacb7e9
 +
 +-include_lib("xmpp/include/xmpp.hrl").
 +
-+-define(NS_MATRIX_E2E, <<"urn:tacky:matrix-e2e:0">>).
-+-define(NS_MATRIX_CALLS, <<"urn:tacky:matrix-e2e:0#calls">>).
++-define(NS_MATRIX_E2E, <<"https://ns.another.im/matrix-e2e/0">>).
++-define(NS_MATRIX_CALLS, <<"https://ns.another.im/matrix-e2e/0#calls">>).
 +
 +-type fields() :: #{type := binary(), id := binary(), room := binary(),
 +                    sender := binary(), ts := integer() | undefined,
@@ -242,7 +242,7 @@ index 16d252426..2d401f28a 100644
              ejabberd_router:route_error(Packet, Err),
              ok
      end;
-+%% a message carrying a urn:tacky:matrix-e2e:0 <event/> is
++%% a message carrying a https://ns.another.im/matrix-e2e/0 <event/> is
 +%% mod_matrix_gw_call's; any other comes back once, marked, for the
 +%% clauses below
 +route(#message{to = To, meta = Meta} = Pkt)
@@ -454,7 +454,7 @@ index 16d252426..2d401f28a 100644
              Data
      end;
 +%% m.call.* in a direct room, forwarded to the local user as the
-+%% urn:tacky:matrix-e2e:0 <event/> (mod_matrix_gw_call); none in a room
++%% https://ns.another.im/matrix-e2e/0 <event/> (mod_matrix_gw_call); none in a room
 +notify_event_xmpp(
 +  #event{type = <<"m.call.", _/binary>> = Type, id = EventID, sender = Sender,
 +         origin_server_ts = TS, json = JSON},

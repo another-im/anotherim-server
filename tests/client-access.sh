@@ -40,7 +40,7 @@ start_server
 ctl register ann "$DOMAIN" secret-ann >/dev/null
 ctl register bob "$DOMAIN" secret-bob >/dev/null
 
-out=$(CLIENT_NAMES=1 client cam localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
+out=$(client cam localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 first=$(sed -n '/^list: /,/^revoke phone/p' <<<"$out")
 after=$(sed -n '/^revoke unknown/,/^other list/p' <<<"$out")

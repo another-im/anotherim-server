@@ -37,12 +37,10 @@ wait_for() {
 }
 
 # xmpp_client [--name CONTAINER] NETWORK ARGS...: tests/xmpp-client.py in
-# PYTHON_IMAGE on NETWORK (container:X or a network's name); with
-# CLIENT_NAMES=1 XMPP_NAMES (default old) is passed in.
+# PYTHON_IMAGE on NETWORK (container:X or a network's name).
 xmpp_client() {
     local run=()
     if [ "$1" = --name ]; then run=(--name "$2"); shift 2; fi
-    [ "${CLIENT_NAMES:-0}" = 1 ] && run+=(-e "XMPP_NAMES=${XMPP_NAMES:-old}")
     local net=$1; shift
     "$ENGINE" run --rm ${run[@]+"${run[@]}"} --network "$net" -v "$here/xmpp-client.py:/c.py:ro,Z" \
         "$PYTHON_IMAGE" python3 /c.py "$@"

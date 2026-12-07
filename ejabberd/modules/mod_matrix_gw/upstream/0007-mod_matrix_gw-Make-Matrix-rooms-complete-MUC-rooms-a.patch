@@ -2181,7 +2181,7 @@ index 2d401f28a..423480f5a 100644
 +                    ok
 +            end
      end;
- %% a message carrying a urn:tacky:matrix-e2e:0 <event/> is
+ %% a message carrying a https://ns.another.im/matrix-e2e/0 <event/> is
  %% mod_matrix_gw_call's; any other comes back once, marked, for the
 @@ -262,6 +295,20 @@ route(#message{to = To, meta = Meta} = Pkt)
          pass -> route(Pkt#message{meta = Meta#{matrix_e2e_event => pass}});
@@ -2701,7 +2701,7 @@ index 2d401f28a..423480f5a 100644
 +                  end),
 +    fetch_avatar(Event#event.state_map, Data);
  %% m.call.* in a direct room, forwarded to the local user as the
- %% urn:tacky:matrix-e2e:0 <event/> (mod_matrix_gw_call); none in a room
+ %% https://ns.another.im/matrix-e2e/0 <event/> (mod_matrix_gw_call); none in a room
  notify_event_xmpp(
 @@ -3548,48 +3681,28 @@ notify_event_xmpp(_Event, Data) ->
  send_initial_presences(JID, RoomJID, Event, Data) ->

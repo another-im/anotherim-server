@@ -959,9 +959,6 @@ init([Host]) ->
     %mod_matrix_gw_c2s:create_db(),
     Opts = gen_mod:get_module_opts(Host, ?MODULE),
     MyHost = gen_mod:get_opt(host, Opts),
-    %% the fork: our namespaces' old names (urn:tacky:) at the gateway's
-    %% edge, the router's filter_packet (mod_matrix_gw_ns)
-    mod_matrix_gw_ns:register_domain(MyHost),
     %% the fork (megolm-0 §1.1): the devices sign their keys under
     %% @enc(L):<the XMPP domain>, so the Matrix server name must be it
     case {mod_megolm:ace(mod_matrix_gw_opt:matrix_domain(Host)), mod_megolm:ace(Host)} of
@@ -1000,7 +997,6 @@ handle_info(Info, State) ->
 terminate(_Reason, #state{host = Host, server_host = ServerHost}) ->
     ejabberd_hooks:delete(ejabberd_stopping, ?MODULE, stopping, 50),
     ejabberd_hooks:delete(c2s_terminated, ServerHost, ?MODULE, c2s_terminated, 50),
-    mod_matrix_gw_ns:unregister_domain(Host),
     unregister_routes([Host]),
     gen_iq_handler:remove_iq_handler(ejabberd_local, Host, ?NS_DISCO_INFO),
     gen_iq_handler:remove_iq_handler(ejabberd_local, Host, ?NS_DISCO_ITEMS).

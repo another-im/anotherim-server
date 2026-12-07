@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scheduled messages end to end (mod_schedule, urn:tacky:schedule:0): the
+# Scheduled messages end to end (mod_schedule, https://ns.another.im/schedule/0): the
 # image with its own configuration and the environment `make env` writes,
 # real clients over SASL2.
 #
@@ -29,7 +29,6 @@ DOMAIN=schedule.test
 IP=192.0.2.7
 NAME=anotherim-server-schedule-test-$$
 state=$root/state/$DOMAIN
-CLIENT_NAMES=1    # the client passes XMPP_NAMES on (default old)
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: container $NAME"; else

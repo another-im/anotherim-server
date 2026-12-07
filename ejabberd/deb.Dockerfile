@@ -22,7 +22,7 @@
 #                         ejabberd-mod-privilege.patch, kept until
 #                         production has that (it changes nothing there)
 #   mod_schedule          a message held and sent later as the user
-#                         (urn:tacky:schedule:0), in Mnesia (or SQL), once
+#                         (https://ns.another.im/schedule/0), in Mnesia (or SQL), once
 #                         over a cluster (ejabberd/modules/mod_schedule)
 #   mod_client_access     XEP-0494 Client Access Management for the user's
 #                         own account: sessions (live, hibernated), FAST

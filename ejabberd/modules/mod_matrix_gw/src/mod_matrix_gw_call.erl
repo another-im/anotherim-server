@@ -74,4 +74,4 @@ bare(JID) ->
 disco_features(#jid{luser = <<C, _/binary>>}) when C == $!; C == $# ->
     [];
 disco_features(#jid{}) ->
-    mod_matrix_gw_ns:features([?NS_MATRIX_CALLS]).
+    [?NS_MATRIX_CALLS].

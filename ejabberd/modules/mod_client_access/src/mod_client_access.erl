@@ -8,7 +8,6 @@
 %%%          <user-agent><software/>?<device/>?<uri/>?</user-agent>?
 %%%          <session xmlns='https://ns.another.im/client-access/0' resource ip? state since conn?/>*
 %%%          <push xmlns='https://ns.another.im/client-access/0' service/>*
-%%%          (each of these again in urn:tacky:client-access:0, libtacky 1.2.x's)
 %%%        </client>…</clients>
 %%%   iq set <revoke xmlns='urn:xmpp:cam:0' id='…'/>   -> empty result
 %%%
@@ -64,12 +63,10 @@
 -endif.
 
 -define(NS, <<"urn:xmpp:cam:0">>).
-%% Our extension of each <client/>: since 2026-11-21 in
-%% https://ns.another.im/client-access/0 (libtacky 1.3 on) and, for
-%% libtacky 1.2.x, in urn:tacky:client-access:0 as well. The request
-%% (urn:xmpp:cam:0) says nothing of the client's names, so each element
-%% comes in both namespaces, each client reading its own.
--define(NS_TACKY, [<<"https://ns.another.im/client-access/0">>, <<"urn:tacky:client-access:0">>]).
+%% Our extension of each <client/>, in https://ns.another.im/client-access/0
+%% (libtacky 1.3 on; libtacky 1.2.x's urn:tacky:client-access:0, deprecated
+%% since 2026-11-21, is no longer sent).
+-define(NS_TACKY, [<<"https://ns.another.im/client-access/0">>]).
 %% mod_auth_fast's key of a user agent per mechanism: the letter, then
 %% the agent id's SHA-256 (its ua_hash/2).
 -define(FAST_PREFIXES, [<<"N">>, <<"U">>, <<"E">>, <<"P">>]).

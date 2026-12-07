@@ -509,7 +509,7 @@ is_local(#jid{lserver = S}) ->
 %% the users' are mod_matrix_gw_e2e's).
 -spec disco_features(jid()) -> [binary()].
 disco_features(#jid{luser = <<C, _/binary>>}) when C == $!; C == $# ->
-    mod_matrix_gw_ns:features([?NS_E2E]);
+    [?NS_E2E];
 disco_features(_) ->
     [].
 

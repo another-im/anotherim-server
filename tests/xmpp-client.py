@@ -27,10 +27,10 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and send TO an album in the desktop's XEP-0447 form (a
       body-less announcement, two source attachments, a caption), a poll
       vote, a poll results correction, a live location's move and an
-      OMEMO message with urn:tacky:push-hint:0's <no-push/>. Prints
+      OMEMO message with https://ns.another.im/push-hint/0's <no-push/>. Prints
       `sent`.
   xmpp-client.py quiet HOST PORT JID PASSWORD TO BODY
-      as send, one chat message sent quietly: with urn:tacky:silent:0's
+      as send, one chat message sent quietly: with https://ns.another.im/silent/0's
       <silent/> beside the body. Prints `sent`.
 
   xmpp-client.py call HOST PORT JID PASSWORD TO
@@ -81,9 +81,9 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
       PUSHJID/NODE with the FIELD=VALUE publish-options (a single `-`: an
       enable with no form at all), and close the stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
-      PUSHJID's disco#info carries a VAPID key in its urn:tacky:push:webpush:0
+      PUSHJID's disco#info carries a VAPID key in its https://ns.another.im/push/webpush/0
       form, then `fcm module: NAME` (or `none`): the module its
-      urn:tacky:push:fcm:0 form names.
+      https://ns.another.im/push/fcm/0 form names.
 
   xmpp-client.py room HOST PORT JID PASSWORD ROOM NICK
       log in, join ROOM as NICK (creating it as an instant room if it is
@@ -189,7 +189,7 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
 
   xmpp-client.py people HOST PORT JID PASSWORD SERVICE STEP...
       log in and talk to the people directory SERVICE, one line per STEP:
-      `list:NAME:PHONE:CODE` (the listing iq, urn:tacky:directory:0; an
+      `list:NAME:PHONE:CODE` (the listing iq, https://ns.another.im/directory/0; an
       empty part is left out) prints `list: result` or `list: error
       <condition>`; `find:FIELD:VALUE` (a XEP-0055 form search on name,
       phone or code) prints `find FIELD: <jid>...` (none: nothing after the
@@ -200,7 +200,7 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
 
   xmpp-client.py schedule HOST PORT JID PASSWORD STEP...
       log in with presence and carbons, and talk to the domain's scheduler
-      (urn:tacky:schedule:0, mod_schedule), one line per STEP; items are
+      (https://ns.another.im/schedule/0, mod_schedule), one line per STEP; items are
       named by the test, NAME standing for the id the server gave:
       `disco` prints `disco: <feature yes|no> <limit>=<value>...`;
       `submit:NAME:TO:SECONDS:BODY[:silent]` (a chat message SECONDS from
@@ -280,17 +280,10 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
   bind, since a stock server need not offer SASL2:
 
   xmpp-client.py pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
-      log in and run the ad-hoc command urn:tacky:push:register:0 at
+      log in and run the ad-hoc command https://ns.another.im/push/register/0 at
       PUSHJID with the FIELD=VALUE answers. Prints `register: completed`
       (or `register: error <condition>`), then one `FIELD: VALUE` line per
       field of the command's result form.
-
-  XMPP_NAMES=new (the environment) has every command speak another.im's
-  namespaces under their new names (https://ns.another.im/..., libtacky
-  1.3's, the user's ruling of 2026-11-21) instead of the urn:tacky:... ones
-  of libtacky 1.2.x: push discovery and register, the silent marker, the
-  no-push hint, polls, live locations, schedule, sealed signals, client
-  access. The people directory's stays (its own tackyd).
 
   xmpp-client.py fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
       log in, enable push (XEP-0357) at PUSHJID/NODE with the FIELD=VALUE
@@ -379,20 +372,10 @@ NS_BIND2 = "urn:xmpp:bind:0"
 NS_SM = "urn:xmpp:sm:3"
 NS_PING = "urn:xmpp:ping"
 NS_DISCO_INFO = "http://jabber.org/protocol/disco#info"
-NEW_NAMES = os.environ.get("XMPP_NAMES") == "new"
 
 
-def T(text):
-    """text with each urn:tacky:A:B:N (#fragment kept) as
-    https://ns.another.im/A/B/N when XMPP_NAMES=new, else as it is."""
-    if not NEW_NAMES:
-        return text
-    return re.sub(r"urn:tacky:([A-Za-z0-9.:-]*[A-Za-z0-9])",
-                  lambda m: "https://ns.another.im/" + m.group(1).replace(":", "/"), text)
-
-
-NS_PUSH_WEBPUSH = T("urn:tacky:push:webpush:0")   # apushd's
-NS_PUSH_FCM = T("urn:tacky:push:fcm:0")
+NS_PUSH_WEBPUSH = "https://ns.another.im/push/webpush/0"   # apushd's
+NS_PUSH_FCM = "https://ns.another.im/push/fcm/0"
 
 
 def q(ns, tag):
@@ -656,19 +639,19 @@ def kinds(host, port, jid, password, to):
     ] + [
         "<body>holidays</body><attach-to xmlns='urn:xmpp:message-attaching:1' id='album-1'/>"
         "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body/></fallback>",
-        "<vote xmlns='urn:tacky:poll:0' poll='poll-1'><choice>1</choice></vote><store xmlns='urn:xmpp:hints'/>",
+        "<vote xmlns='https://ns.another.im/poll/0' poll='poll-1'><choice>1</choice></vote><store xmlns='urn:xmpp:hints'/>",
         "<body>Lunch?\n1. Pizza: 0\n2. Ramen: 1</body><replace xmlns='urn:xmpp:message-correct:0' id='poll-1'/>"
-        "<poll xmlns='urn:tacky:poll:0'><question>Lunch?</question><option id='0'>Pizza</option>"
+        "<poll xmlns='https://ns.another.im/poll/0'><question>Lunch?</question><option id='0'>Pizza</option>"
         "<option id='1'>Ramen</option><results total='1'><option id='0' voters='0'/><option id='1' voters='1'/>"
-        "</results></poll><fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:poll:0'/>",
+        "</results></poll><fallback xmlns='urn:xmpp:fallback:0' for='https://ns.another.im/poll/0'/>",
         "<body>geo:52.5164,13.3777</body><replace xmlns='urn:xmpp:message-correct:0' id='geo-1'/>"
         "<geoloc xmlns='http://jabber.org/protocol/geoloc'><lat>52.5164</lat><lon>13.3777</lon></geoloc>"
-        "<live xmlns='urn:tacky:live-location:0' until='2030-01-01T00:00:00Z'/>",
+        "<live xmlns='https://ns.another.im/live-location/0' until='2030-01-01T00:00:00Z'/>",
         # a vote under OMEMO: its elements are in the payload, the sender's
-        # urn:tacky:push-hint:0 <no-push/> beside the envelope
+        # https://ns.another.im/push-hint/0 <no-push/> beside the envelope
         "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'><key rid='2'>a2V5</key>"
         "<iv>aXZpdml2aXZpdml2</iv></header><payload>cGF5bG9hZA==</payload></encrypted>"
-        "<no-push xmlns='urn:tacky:push-hint:0' kind='vote'/><store xmlns='urn:xmpp:hints'/>",
+        "<no-push xmlns='https://ns.another.im/push-hint/0' kind='vote'/><store xmlns='urn:xmpp:hints'/>",
         # what changes a message already there: a correction, a retraction
         # with its fallback body, a reaction
         "<body>holidays!</body><replace xmlns='urn:xmpp:message-correct:0' id='album-1'/>",
@@ -679,7 +662,7 @@ def kinds(host, port, jid, password, to):
     ]
     for i, extra in enumerate(stanzas):
         s.write("<message to=%s type='chat' id=%s>%s</message>"
-                % (quoteattr(to), quoteattr("album-1" if i == 0 else "k%d" % time.time_ns()), T(extra)))
+                % (quoteattr(to), quoteattr("album-1" if i == 0 else "k%d" % time.time_ns()), extra))
         time.sleep(0.3)
     time.sleep(1)
     s.close()
@@ -687,8 +670,8 @@ def kinds(host, port, jid, password, to):
 
 
 def quiet(host, port, jid, password, to, body):
-    """A message sent quietly (urn:tacky:silent:0, libtacky's docs/protocol/silent-0.md)."""
-    send(host, port, jid, password, to, body, extra=T("<silent xmlns='urn:tacky:silent:0'/>"))
+    """A message sent quietly (https://ns.another.im/silent/0, libtacky's docs/protocol/silent-0.md)."""
+    send(host, port, jid, password, to, body, extra="<silent xmlns='https://ns.another.im/silent/0'/>")
 
 
 NS_MUC = "http://jabber.org/protocol/muc"
@@ -1317,7 +1300,7 @@ def guest_probes(s, domain, user):
     say("password change", ask(s, "<query xmlns='jabber:iq:register'><username>%s</username><password>pw-%s</password></query>"
                                   % (user, user), "w1", "set", domain))
     for what, ns, to, id_ in (("schedule", "https://ns.another.im/schedule/0", "ann@" + domain, "s1"),
-                              ("schedule (old namespace)", "urn:tacky:schedule:0", "victim@example.org", "s2")):
+                              ("schedule (retired name)", "urn:tacky:schedule:0", "victim@example.org", "s2")):
         say("%s to %s" % (what, to),
             ask(s, "<schedule xmlns='%s' at='2000-01-01T00:00:00Z'><forwarded xmlns='urn:xmpp:forward:0'>"
                    "<message xmlns='jabber:client' to=%s type='chat' id='%s'><body>spam</body>"
@@ -1715,7 +1698,7 @@ def privcomp(host, port, name, secret, domain):
     sock.close()
 
 
-NS_DIR = "urn:tacky:directory:0"
+NS_DIR = "https://ns.another.im/directory/0"
 NS_SEARCH = "jabber:iq:search"
 NS_DATA = "jabber:x:data"
 
@@ -1840,8 +1823,8 @@ def proxy65(host, port, proxy, jid, password, target, target_password):
     t.close()
     s.close()
 
-NS_SCHEDULE = T("urn:tacky:schedule:0")
-NS_SILENT = T("urn:tacky:silent:0")
+NS_SCHEDULE = "https://ns.another.im/schedule/0"
+NS_SILENT = "https://ns.another.im/silent/0"
 NS_FORWARD = "urn:xmpp:forward:0"
 NS_CARBONS = "urn:xmpp:carbons:2"
 NS_MAM = "urn:xmpp:mam:2"
@@ -1992,7 +1975,7 @@ def schedule(host, port, jid, password, *steps):
                 if fields.get("FORM_TYPE") == [NS_SCHEDULE]:
                     limits = ["%s=%s" % (k, v[0]) for k, v in fields.items() if k != "FORM_TYPE"]
             print("disco: %s %s" % ("yes" if NS_SCHEDULE in features else "no", " ".join(limits)), flush=True)
-            print("sealed-signals: %s" % ("yes" if T("urn:tacky:push:sealed-signals:0") in features else "no"), flush=True)
+            print("sealed-signals: %s" % ("yes" if "https://ns.another.im/push/sealed-signals/0" in features else "no"), flush=True)
         elif kind in ("submit", "roomsubmit"):
             parts = rest.split(":")
             nm, to, secs = parts[:3]
@@ -2365,7 +2348,7 @@ def phone(host, port, jid, password, push_jid, node, mode, seconds, *fields):
 
 
 NS_CAM = "urn:xmpp:cam:0"
-NS_CAM_TACKY = T("urn:tacky:client-access:0")
+NS_CAM_TACKY = "https://ns.another.im/client-access/0"
 
 
 def cam(host, port, jid, password, other, other_password):
@@ -2632,7 +2615,7 @@ def form_fields(x):
 
 def pubreg(host, port, jid, password, push_jid, *answers):
     s = legacy_login(host, port, jid, password)
-    node = T("urn:tacky:push:register:0")
+    node = "https://ns.another.im/push/register/0"
     first = ask(s, "<command xmlns='%s' node='%s' action='execute'/>" % (NS_COMMANDS, node), "reg1", "set", push_jid)
     if outcome(first) != "result":
         print("register: %s" % outcome(first), flush=True)

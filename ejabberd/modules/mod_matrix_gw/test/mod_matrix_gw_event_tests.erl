@@ -322,8 +322,7 @@ close(Full) ->
 
 received() ->
     receive
-        %% each element of ours and its urn:tacky twin, checked, once
-        {route, Pkt} -> [mod_matrix_gw_ns_tests:once(Pkt) | received()]
+        {route, Pkt} -> [Pkt | received()]
     after 300 -> []
     end.
 

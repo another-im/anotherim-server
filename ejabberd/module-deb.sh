@@ -12,7 +12,7 @@
 #                               upload.<domain> under mod_privilege
 #   ejabberd-mod-schedule       mod_schedule with its Mnesia and SQL
 #                               backends, scheduled messages
-#                               (urn:tacky:schedule:0)
+#                               (https://ns.another.im/schedule/0)
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
@@ -344,7 +344,7 @@ cat > /tmp/README.schedule <<EOF
 mod_schedule $SCHEDULE_VERSION -- scheduled messages for ejabberd 26.09 (ProcessOne .deb)
 
 A user'"'"'s message held by the server and sent at the time they chose, as
-the user (urn:tacky:schedule:0, the another.im apps'"'"' "Schedule message"):
+the user (https://ns.another.im/schedule/0, the another.im apps'"'"' "Schedule message"):
 from the user'"'"'s bare JID, into their archive (mod_mam) and as a sent carbon
 to each of their devices (mod_carboncopy). Listed, changed, cancelled or
 sent now from any device; every change is told to all of them. In rooms
@@ -823,7 +823,7 @@ pack ejabberd-mod-component-iq "$COMPONENT_IQ_VERSION" "Description: a privilege
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.component-iq mod_component_iq
 pack ejabberd-mod-schedule "$SCHEDULE_VERSION" "Description: scheduled messages for ejabberd (mod_schedule)
  Holds a user'"'"'s message and sends it later as the user, into the archive and
- the carbons (urn:tacky:schedule:0, another.im); kept in Mnesia, sent once over
+ the carbons (https://ns.another.im/schedule/0, another.im); kept in Mnesia, sent once over
  a cluster. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.schedule mod_schedule mod_schedule_mnesia mod_schedule_sql
 pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 client access management for ejabberd (mod_client_access)
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push

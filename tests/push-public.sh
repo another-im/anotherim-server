@@ -17,7 +17,7 @@
 #   tests/push-public.sh down   the rig's containers and volumes go
 #
 # IMAGE and APUSHD_IMAGE are the images to run (apushd with the public
-# path: urn:tacky:push:register:0). SX_PORT_BASE (56000) places the
+# path: https://ns.another.im/push/register/0). SX_PORT_BASE (56000) places the
 # clients' ports on the host's loopback: the home server's 5222/5223 at
 # +122/+123, foreign-ej.test's at +222/+223, foreign-pr.test's at +322/+323.
 #

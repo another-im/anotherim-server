@@ -16,8 +16,8 @@
 -define(HOST, <<"example.com">>).
 -define(FORGET, <<"forget.example">>).
 -define(NS, <<"urn:xmpp:cam:0">>).
--define(NS_TACKY, <<"urn:tacky:client-access:0">>).		% libtacky 1.2.x's
--define(NS_TACKY_NEW, <<"https://ns.another.im/client-access/0">>).	% since 2026-11-21
+-define(NS_TACKY, <<"https://ns.another.im/client-access/0">>).
+-define(NS_TACKY_OLD, <<"urn:tacky:client-access:0">>).	% retired: never sent
 -define(M, mod_client_access).
 
 j(S) -> jid:decode(S).
@@ -175,13 +175,12 @@ bare(Full) -> jid:encode(jid:remove_resource(j(Full))).
 revoke(Full, Id) ->
     iq(Full, bare(Full), set, cam(<<"revoke">>, [{<<"id">>, Id}])).
 
-%% Each client's extension elements come in both namespaces, alike; a
-%% test reads the old one's (and every list sees it so: no session, push
-%% registration or address in only one of them).
+%% Each client's extension elements are in https://ns.another.im/client-access/0
+%% alone: none in libtacky 1.2.x's retired urn:tacky name.
 parse(C) ->
-    Old = parse(C, ?NS_TACKY),
-    ?assertEqual(Old, parse(C, ?NS_TACKY_NEW)),
-    Old.
+    ?assertEqual([], [E || #xmlel{} = E <- C#xmlel.children,
+			   fxml:get_tag_attr_s(<<"xmlns">>, E) == ?NS_TACKY_OLD]),
+    parse(C, ?NS_TACKY).
 
 parse(C, NsTacky) ->
     Text = fun(Path) -> case fxml:get_path_s(C, Path) of <<>> -> none; V -> V end end,

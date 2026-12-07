@@ -173,7 +173,7 @@ check "ann's archive holds nothing of the guest" [ "$(from_guest ann "$guest")" 
 check "it may not make an account's invitation (the fence, by the session)" has "invite create-account: error not-allowed"
 check "nor change its password (and so become an account)" has "password change: error not-allowed"
 check "nor schedule a message (sent later as it, to anyone), in either namespace" \
-    eval 'has "schedule to ann@$DOMAIN: error not-allowed" && has "schedule (old namespace) to victim@example.org: error not-allowed"'
+    eval 'has "schedule to ann@$DOMAIN: error not-allowed" && has "schedule (retired name) to victim@example.org: error not-allowed"'
 check "nor ask for an upload slot (the fence first, then the ACL)" has "upload slot: error not-allowed"
 check "nor create a node on pubsub.$DOMAIN (the same)" has "pubsub node: error not-allowed"
 check "nor a room on conference.$DOMAIN" grep -q "^room create: join refused .*Room creation is denied" <<<"$out"

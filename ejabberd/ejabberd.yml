@@ -221,8 +221,8 @@ listen:
     ## servers reach a component over federation like any of this
     ## server's names (5269, the certificate naming it): with PUBLIC_PUSH=1
     ## apushd answers push.<domain>'s for their accounts, a secret of its
-    ## own per registration (https://ns.another.im/push/register/0, the
-    ## old urn:tacky:push:register:0 still taken); mod_apush and this
+    ## own per registration (https://ns.another.im/push/register/0);
+    ## mod_apush and this
     ## server's accounts are not on that path.
     port: 5347
     ip: "127.0.0.1"
@@ -742,8 +742,8 @@ modules:
     access_key_secret: S3_SECRET
     max_size: 104857600
   mod_s2s_bidi: {}
-  ## Scheduled messages (https://ns.another.im/schedule/0, the old
-  ## urn:tacky:schedule:0 still taken; ejabberd/modules/mod_schedule):
+  ## Scheduled messages (https://ns.another.im/schedule/0;
+  ## ejabberd/modules/mod_schedule):
   ## a user's message held in mnesia (default_db; replicated, and sent
   ## once, over a cluster) and sent at its time as the user, into their
   ## archive and their devices' carbons. Telegram's

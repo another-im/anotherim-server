@@ -136,8 +136,7 @@ close(Full) ->
 %% What reached this process within a moment.
 received() ->
     receive
-        %% each element of ours and its urn:tacky twin, checked, once
-        {route, Pkt} -> [mod_matrix_gw_ns_tests:once(Pkt) | received()]
+        {route, Pkt} -> [Pkt | received()]
     after 300 -> []
     end.
 

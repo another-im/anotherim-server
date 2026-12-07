@@ -6,7 +6,7 @@
 | **Status** | Implemented (service: `people::directory`, this repository's `directory/component/`; client: libtacky's `search listing`, `search unlist`, under its XEP-0055 row) |
 | **Since** | libtacky v1.1.0-beta1; the service lives here since libtacky 1.3.0, which keeps only the client side |
 | **Code** | `directory/component/service.tcl`, `store.tcl`, `directory.tcl` (this repository); libtacky's `tacky/xmpp/modules/search.tcl` (the client) |
-| **Disco feature** | `https://ns.another.im/directory/0`, advertised by the directory service (`service.tcl:serve`), not by clients; the service also advertises and takes the first name `urn:tacky:directory:0` (libtacky 1.2.x hosts) while those hosts last |
+| **Disco feature** | `https://ns.another.im/directory/0`, advertised by the directory service (`service.tcl:serve`), not by clients; the first name `urn:tacky:directory:0` (libtacky 1.2.x) is retired |
 | **Depends on** | XEP-0030, XEP-0004, XEP-0050 (the same operations as commands), XEP-0055 (the search), XEP-0114 (the service runs as a component) |
 
 The service's operations, options and store are described in

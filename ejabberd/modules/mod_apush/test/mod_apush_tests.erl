@@ -80,12 +80,12 @@ propose(From) ->
 	     || M <- [<<"video">>, <<"audio">>, <<"audio">>]])]).
 
 %% A Matrix room event as the Matrix gateway forwards it to the user: the
-%% urn:tacky:matrix-e2e:0 <event/> with the content as JSON.
+%% https://ns.another.im/matrix-e2e/0 <event/> with the content as JSON.
 -define(MXBOB, <<"bob%example.org@matrix.example.com">>).
 mx_event(Type, Json) -> mx_event(Type, Json, <<>>).
 mx_event(Type, Json, Body) ->
     msg(?MXBOB, ?PHONE, chat, Body,
-	[el(<<"event">>, <<"urn:tacky:matrix-e2e:0">>,
+	[el(<<"event">>, <<"https://ns.another.im/matrix-e2e/0">>,
 	    [{<<"type">>, Type}, {<<"id">>, <<"$ev1">>}, {<<"room">>, <<"!r:example.org">>},
 	     {<<"sender">>, <<"@bob:example.org">>}, {<<"ts">>, <<"1700000000000">>}],
 	    [{xmlcdata, Json}]),
@@ -208,7 +208,7 @@ rules_test_() ->
      [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
       fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0,
       fun nick_in_text/0, fun markup_mentions/0, fun quiet_chats/0, fun notification/0, fun collapse/0, fun small_things/0,
-      fun read_rules/0, fun both_namespaces/0, fun forged_carbons/0, fun occupant_id_forms/0]}.
+      fun read_rules/0, fun new_namespaces_only/0, fun forged_carbons/0, fun occupant_id_forms/0]}.
 
 %% Both of mod_muc_room's occupant ids, whichever this release computes
 %% (the running room's is checked against it in occupant_mentions/0), and
@@ -336,29 +336,34 @@ forwarded_mentions() ->
     %% an error is none
     ?assertMatch({skip, _}, mod_apush:event((mmn(Inner, []))#message{type = error}, Me)).
 
-%% Since 2026-11-21 our namespaces are https://ns.another.im/... (libtacky
-%% 1.3 on); libtacky 1.2.x's urn:tacky:... names are read alike: the
-%% no-push hint, the silent marker, a poll's vote and close, a Matrix call
-%% invite.
-both_namespaces() ->
+%% Our namespaces are https://ns.another.im/... (libtacky 1.3 on) and only
+%% those: libtacky 1.2.x's urn:tacky:... names, deprecated since 2026-11-21,
+%% are not read: the no-push hint, the silent marker, a poll's vote and
+%% close, a Matrix call invite.
+new_namespaces_only() ->
     Me = ?ANN,
     E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
-    lists:foreach(
-      fun({Hint, Silent, Poll, E2E}) ->
-	      ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, Hint, [{<<"kind">>, <<"vote">>}], [])])),
-	      ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Hint, [], [])]))),
-	      ?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Silent, [], [])]))),
-	      ?assert(mod_apush:is_quiet_kind(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"vote">>, Poll, [], [])]))),
-	      ?assert(mod_apush:is_poll_close(el(<<"poll">>, Poll, [], []))),
-	      ?assert(mod_apush:is_matrix_invite(el(<<"event">>, E2E, [{<<"type">>, <<"m.call.invite">>}], [])))
-      end,
-      [{<<"https://ns.another.im/push-hint/0">>, <<"https://ns.another.im/silent/0">>,
-	<<"https://ns.another.im/poll/0">>, <<"https://ns.another.im/matrix-e2e/0">>},
-       {<<"urn:tacky:push-hint:0">>, <<"urn:tacky:silent:0">>,
-	<<"urn:tacky:poll:0">>, <<"urn:tacky:matrix-e2e:0">>}]),
-    %% a name of neither generation is not it
-    ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"https://ns.another.im/silent">>, [], [])]))),
-    ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, <<"urn:tacky:push-hint">>, [], [])]))).
+    Hint = <<"https://ns.another.im/push-hint/0">>,
+    Silent = <<"https://ns.another.im/silent/0">>,
+    Poll = <<"https://ns.another.im/poll/0">>,
+    E2E = <<"https://ns.another.im/matrix-e2e/0">>,
+    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, Hint, [{<<"kind">>, <<"vote">>}], [])])),
+    ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Hint, [], [])]))),
+    ?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Silent, [], [])]))),
+    ?assert(mod_apush:is_quiet_kind(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"vote">>, Poll, [], [])]))),
+    ?assert(mod_apush:is_poll_close(el(<<"poll">>, Poll, [], []))),
+    ?assert(mod_apush:is_matrix_invite(el(<<"event">>, E2E, [{<<"type">>, <<"m.call.invite">>}], []))),
+    %% the retired names are not it
+    OldHint = <<"urn:tacky:push-hint:0">>,
+    OldPoll = <<"urn:tacky:poll:0">>,
+    ?assertEqual(message, E(<<"x">>, [el(<<"no-push">>, OldHint, [{<<"kind">>, <<"vote">>}], [])])),
+    ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, OldHint, [], [])]))),
+    ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"urn:tacky:silent:0">>, [], [])]))),
+    ?assertNot(mod_apush:is_quiet_kind(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"vote">>, OldPoll, [], [])]))),
+    ?assertNot(mod_apush:is_poll_close(el(<<"poll">>, OldPoll, [], []))),
+    ?assertNot(mod_apush:is_matrix_invite(el(<<"event">>, <<"urn:tacky:matrix-e2e:0">>, [{<<"type">>, <<"m.call.invite">>}], []))),
+    %% nor a near miss
+    ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"https://ns.another.im/silent">>, [], [])]))).
 
 %% Who takes a read push, and what it says: apushRead "1" (or "true") on
 %% an apush registration that is not PushKit's; the summary the chat and
@@ -454,7 +459,7 @@ event() ->
     ?assertMatch({message, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(true)]), Me)),
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(false)]), Me)),
     %% OMEMO 2: a message carries XEP-0384's fallback body; a payload with
-    %% no body beside it is a sealed signal (urn:tacky:push:sealed-signals:0)
+    %% no body beside it is a sealed signal (https://ns.another.im/push/sealed-signals/0)
     ?assertMatch({message, _}, mod_apush:event(omemo2_message(?BOB, ?PHONE), Me)),
     ?assertMatch({skip, _}, mod_apush:event(sealed_signal(?BOB, ?PHONE), Me)),
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [store(), omemo2(true)]), Me)),
@@ -493,15 +498,15 @@ sfs_fallback() ->
 oob(Url) -> el(<<"x">>, <<"jabber:x:oob">>, [], [#xmlel{name = <<"url">>, attrs = [], children = [{xmlcdata, Url}]}]).
 replace(Id) -> el(<<"replace">>, <<"urn:xmpp:message-correct:0">>, [{<<"id">>, Id}], []).
 poll(Results) ->
-    el(<<"poll">>, <<"urn:tacky:poll:0">>, [{<<"multiple">>, <<"1">>}],
+    el(<<"poll">>, <<"https://ns.another.im/poll/0">>, [{<<"multiple">>, <<"1">>}],
        [#xmlel{name = <<"question">>, attrs = [], children = [{xmlcdata, <<"Lunch?">>}]}] ++
 	   [#xmlel{name = <<"results">>, attrs = [{<<"total">>, <<"7">>}], children = []} || Results]).
 vote() ->
-    el(<<"vote">>, <<"urn:tacky:poll:0">>, [{<<"poll">>, <<"P">>}],
+    el(<<"vote">>, <<"https://ns.another.im/poll/0">>, [{<<"poll">>, <<"P">>}],
        [#xmlel{name = <<"choice">>, attrs = [], children = [{xmlcdata, <<"1">>}]}]).
 geoloc() -> el(<<"geoloc">>, <<"http://jabber.org/protocol/geoloc">>, [], []).
-live(Attrs) -> el(<<"live">>, <<"urn:tacky:live-location:0">>, Attrs, []).
-no_push(Kind) -> el(<<"no-push">>, <<"urn:tacky:push-hint:0">>, [{<<"kind">>, Kind}], []).
+live(Attrs) -> el(<<"live">>, <<"https://ns.another.im/live-location/0">>, Attrs, []).
+no_push(Kind) -> el(<<"no-push">>, <<"https://ns.another.im/push-hint/0">>, [{<<"kind">>, Kind}], []).
 reply(To) -> el(<<"reply">>, <<"urn:xmpp:reply:0">>, [{<<"to">>, To}, {<<"id">>, <<"r1">>}], []).
 retract(NS) -> el(<<"retract">>, NS, [{<<"id">>, <<"X">>}], []).
 fallback_for(NS) -> el(<<"fallback">>, <<"urn:xmpp:fallback:0">>, [{<<"for">>, NS}], []).
@@ -517,7 +522,7 @@ no_push_hint() ->
     E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
     ?assertEqual(skip, E(<<>>, [omemo(true), no_push(<<"vote">>)])),
     ?assertEqual(skip, E(<<"x">>, [no_push(<<"anything">>)])),
-    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, <<"urn:tacky:push-hint:0">>, [], [])])),
+    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, <<"https://ns.another.im/push-hint/0">>, [], [])])),
     ?assertEqual(skip, E(<<"x">>, [no_push(<<"caption">>), reply(<<"carol@example.com">>)])),
     ?assertEqual(message, E(<<"x">>, [no_push(<<"caption">>), reply(?ANN)])),
     ?assertEqual(message, E(<<"x">>, [no_push(<<"caption">>), reply(?LAPTOP)])),
@@ -1412,14 +1417,14 @@ busy_elsewhere() ->
     ?assertNotMatch({ok, #{<<"old">> := _}}, ets_cache:lookup(apush_grace, ?ANN)),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"10">>)))).
 
-%% A message sent quietly (urn:tacky:silent:0, or XEP-0334's proposed
+%% A message sent quietly (https://ns.another.im/silent/0, or XEP-0334's proposed
 %% <no-notify/>) is pushed as any, its summary saying "silent": true; a
 %% mention in a room stays a mention and is silent too. Nothing in the
 %% clear says so.
 silent() ->
     {Pub, Priv} = keypair(),
     Phone = enable(?PHONE, [key_field(Pub)]),
-    Silent = el(<<"silent">>, <<"urn:tacky:silent:0">>, [], []),
+    Silent = el(<<"silent">>, <<"https://ns.another.im/silent/0">>, [], []),
     NoNotify = el(<<"no-notify">>, <<"urn:xmpp:hints">>, [], []),
     [Quiet] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [Silent])),
     ?assertMatch(#{<<"kind">> := <<"message">>, <<"silent">> := true}, summary(Quiet, Priv)),
@@ -1480,7 +1485,7 @@ quiet_flow() ->
 
 %% interop#9 S15, the user's ruling of 2026-11-09: in an OMEMO 2 chat
 %% libtacky seals receipts, markers and reactions in the envelope when
-%% both servers name urn:tacky:push:sealed-signals:0. Such a signal (no
+%% both servers name https://ns.another.im/push/sealed-signals/0. Such a signal (no
 %% body beside the envelope) is no push and no count, from libtacky or
 %% from Kaidan, whose messages carry a fallback body and are pushed and
 %% counted as before; OMEMO 0.3 is as it was. Our own sealed <displayed/>
@@ -1520,12 +1525,10 @@ sealed_signals_feature() ->
     {result, Features} = ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty,
 						 [From, Host, <<>>, <<"en">>]),
     ?assert(lists:member(<<"https://ns.another.im/push/sealed-signals/0">>, Features)),
-    ?assert(lists:member(<<"urn:tacky:push:sealed-signals:0">>, Features)),
-    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>,
-			   <<"urn:tacky:push:sealed-signals:0">>, <<"x">>]},
+    ?assertNot(lists:member(<<"urn:tacky:push:sealed-signals:0">>, Features)),
+    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>, <<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<>>, <<"en">>)),
-    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>,
-			   <<"urn:tacky:push:sealed-signals:0">>]},
+    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>]},
 		 mod_apush:disco_features(empty, From, Host, <<>>, <<"en">>)),
     ?assertEqual({result, [<<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<"node">>, <<"en">>)),

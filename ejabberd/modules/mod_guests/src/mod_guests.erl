@@ -73,8 +73,8 @@
 -define(NS_POW, <<"https://ns.another.im/pow/0">>).
 -define(POW_LIFETIME_MS, 120000).
 -define(FENCE_TEXT, <<"A guest may write only to this server's rooms">>).
-%% mod_schedule's, the current namespace and libtacky 1.2.x's
--define(NS_SCHEDULE, [<<"https://ns.another.im/schedule/0">>, <<"urn:tacky:schedule:0">>]).
+%% mod_schedule's namespace
+-define(NS_SCHEDULE, [<<"https://ns.another.im/schedule/0">>]).
 %% What a guest may ask of the bare domain (domain_iq/1)
 -define(DOMAIN_NS, [?NS_DISCO_INFO, ?NS_DISCO_ITEMS, ?NS_PING, ?NS_TIME, ?NS_VERSION,
 		    ?NS_LAST, ?NS_VCARD]).

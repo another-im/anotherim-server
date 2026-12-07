@@ -7,7 +7,7 @@ Subject: [PATCH 08/10] mod_matrix_gw: End-to-end encryption through the
 The gateway reads no ciphertext and holds no private key: an XMPP
 account is one Matrix user, each of its client installations one Matrix
 device that does Olm and Megolm itself, and the gateway carries keys and
-events between the device and the federation (urn:tacky:matrix-e2e:0,
+events between the device and the federation (https://ns.another.im/matrix-e2e/0,
 the another.im client's wire).
 
 - Keys (mod_matrix_gw_e2e): a device binds its id to its resource and
@@ -199,7 +199,7 @@ index 2dad13b0e..27da3c1d2 100644
 +            #{value => "true | false",
 +              desc =>
 +                  ?T("Whether a direct chat that a device's encrypted "
-+                     "event (urn:tacky:matrix-e2e:0, m.room.encrypted) "
++                     "event (https://ns.another.im/matrix-e2e/0, m.room.encrypted) "
 +                     "creates is encrypted (m.room.encryption among its "
 +                     "first events). A chat a plain message or another "
 +                     "event creates never is; one made by the device's "
@@ -239,7 +239,7 @@ index 21bacb7e9..62dcf31b2 100644
 +%%% room event like any other the device sends (mod_matrix_gw_event: the
 +%%% event's type and content into the direct room, made first when there is
 +%%% none, and <sent/> back). The gateway and its user JIDs advertise
- %%% urn:tacky:matrix-e2e:0#calls (disco_features/1).
+ %%% https://ns.another.im/matrix-e2e/0#calls (disco_features/1).
  %%%
  %%%
 @@ -50,12 +47,10 @@
@@ -252,8 +252,8 @@ index 21bacb7e9..62dcf31b2 100644
  
  -include_lib("xmpp/include/xmpp.hrl").
  
---define(NS_MATRIX_E2E, <<"urn:tacky:matrix-e2e:0">>).
- -define(NS_MATRIX_CALLS, <<"urn:tacky:matrix-e2e:0#calls">>).
+--define(NS_MATRIX_E2E, <<"https://ns.another.im/matrix-e2e/0">>).
+ -define(NS_MATRIX_CALLS, <<"https://ns.another.im/matrix-e2e/0#calls">>).
  
  -type fields() :: #{type := binary(), id := binary(), room := binary(),
 @@ -82,12 +77,9 @@ forward_message(#jid{} = SenderJID, #jid{} = UserJID,
@@ -354,7 +354,7 @@ index 000000000..9f7f00ef2
 +%%% Purpose : The end-to-end keys of the local users' Matrix devices
 +%%% Created : 2 Nov 2026 by Paavel A. <pd@narayana.im>
 +%%%
-+%%% The gateway's end-to-end keys (urn:tacky:matrix-e2e:0): the public keys
++%%% The gateway's end-to-end keys (https://ns.another.im/matrix-e2e/0): the public keys
 +%%% of the local users' Matrix devices, served to the devices over XMPP and
 +%%% to the federation over HTTP, and the remote users' keys fetched and
 +%%% kept.
@@ -423,7 +423,7 @@ index 000000000..9f7f00ef2
 +-include_lib("xmpp/include/xmpp.hrl").
 +-include("logger.hrl").
 +
-+-define(NS, <<"urn:tacky:matrix-e2e:0">>).
++-define(NS, <<"https://ns.another.im/matrix-e2e/0">>).
 +-define(OTK_ALG, <<"signed_curve25519">>).
 +-define(MAX_OTKS, 100).
 +-define(MAX_QUERY, 50).
@@ -1519,13 +1519,13 @@ index 000000000..8fa2a5cc2
 +%%% Purpose : Room events on the end-to-end wire, both ways
 +%%% Created : 2 Nov 2026 by Paavel A. <pd@narayana.im>
 +%%%
-+%%% The urn:tacky:matrix-e2e:0 room events of matrix-e2ee-design.md §2.5 and
++%%% The https://ns.another.im/matrix-e2e/0 room events of matrix-e2ee-design.md §2.5 and
 +%%% the room iqs of §2.4, as functions of their input, which the room module
 +%%% (mod_matrix_gw_room) calls from its few hooks.
 +%%%
 +%%% XMPP -> Matrix: a <message> from a local user carrying
 +%%%
-+%%%   <event xmlns='urn:tacky:matrix-e2e:0' type='T'>JSON content</event>
++%%%   <event xmlns='https://ns.another.im/matrix-e2e/0' type='T'>JSON content</event>
 +%%%
 +%%% to u%srv@G (chat) or a room JID (groupchat) is the room event of type T
 +%%% with that content, whatever T is (m.room.encrypted, m.call.*,
@@ -1533,7 +1533,7 @@ index 000000000..8fa2a5cc2
 +%%% EncryptedFile); a state type (m.room.* but message and encrypted) is
 +%%% refused, those have their own iqs. The sender's full JID gets
 +%%%
-+%%%   <message from='G'><sent xmlns='urn:tacky:matrix-e2e:0' id='XMPP-ID'
++%%%   <message from='G'><sent xmlns='https://ns.another.im/matrix-e2e/0' id='XMPP-ID'
 +%%%     event='$id' room='!r:srv'/><no-store xmlns='urn:xmpp:hints'/></message>
 +%%%
 +%%% once the event is stored, or an error. A plain body (or file, edit,
@@ -1587,7 +1587,7 @@ index 000000000..8fa2a5cc2
 +-include_lib("xmpp/include/xmpp.hrl").
 +-include("logger.hrl").
 +
-+-define(NS_E2E, <<"urn:tacky:matrix-e2e:0">>).
++-define(NS_E2E, <<"https://ns.another.im/matrix-e2e/0">>).
 +-define(NS_EME, <<"urn:xmpp:eme:0">>).
 +-define(NS_RETRACT, <<"urn:xmpp:message-retract:1">>).
 +-define(NS_MODERATE, <<"urn:xmpp:message-moderate:1">>).
@@ -2112,11 +2112,11 @@ index 423480f5a..c823db87e 100644
                      ok
              end
      end;
--%% a message carrying a urn:tacky:matrix-e2e:0 <event/> is
+-%% a message carrying a https://ns.another.im/matrix-e2e/0 <event/> is
 -%% mod_matrix_gw_call's; any other comes back once, marked, for the
 -%% clauses below
 -route(#message{to = To, meta = Meta} = Pkt)
-+%% a message carrying a urn:tacky:matrix-e2e:0 <event/> is the
++%% a message carrying a https://ns.another.im/matrix-e2e/0 <event/> is the
 +%% room event it names (mod_matrix_gw_event); any other comes back once,
 +%% marked, for the clauses below
 +route(#message{meta = Meta} = Pkt)
@@ -3072,7 +3072,7 @@ index 000000000..ffb396741
 +-include_lib("xmpp/include/xmpp.hrl").
 +-include("logger.hrl").
 +
-+-define(NS_E2E, <<"urn:tacky:matrix-e2e:0">>).
++-define(NS_E2E, <<"https://ns.another.im/matrix-e2e/0">>).
 +-define(IQ_TIMEOUT, 30000).
 +-define(MAX_JSON, 65536).
 +-define(TXN_TTL, 300000).

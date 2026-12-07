@@ -18,8 +18,8 @@
 -define(BOB_HOME, <<"bob@example.com/home">>).
 -define(CAROL, <<"carol@example.com">>).
 -define(GUEST, <<"guest-0123456789abcdef">>).
--define(NS, <<"urn:tacky:schedule:0">>).		% libtacky 1.2.x's, most tests'
--define(NS_NEW, <<"https://ns.another.im/schedule/0">>).
+-define(NS, <<"https://ns.another.im/schedule/0">>).
+-define(NS_OLD, <<"urn:tacky:schedule:0">>).		% retired 2026-12-07: not served
 -define(LANG, <<"en">>).
 
 %%--------------------------------------------------------------------
@@ -36,7 +36,7 @@ uid() -> <<"m-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>
 
 origin(Id) -> el(<<"origin-id">>, ?NS_SID_0, [{<<"id">>, Id}], []).
 body(Text) -> #xmlel{name = <<"body">>, children = [{xmlcdata, Text}]}.
-silent() -> el(<<"silent">>, <<"urn:tacky:silent:0">>, [], []).
+silent() -> el(<<"silent">>, <<"https://ns.another.im/silent/0">>, [], []).
 
 %% A chat message to To with Body (none for <<>>) and Extra children.
 message(To, Body) -> message(To, Body, []).
@@ -219,7 +219,7 @@ ejabberd_test_() ->
 	     [{timeout, 30, {Name, fun() -> fresh(), F() end}}
 	      || {Name, F} <- [{"the module's options", fun options/0},
 			       {"disco: the feature and the limits", fun disco/0},
-			       {"both namespaces, each answered in its own", fun namespaces/0},
+			       {"the namespace, answered in it, the retired name not served", fun namespaces/0},
 			       {"submit and list", fun submit_and_list/0},
 			       {"a release: bare JID, carbons, archive", fun release/0},
 			       {"a silent message keeps its marker", fun silent_release/0},
@@ -288,47 +288,41 @@ disco() ->
     ?assertMatch(#{<<"max-horizon">> := [<<"86400">>], <<"max-per-chat">> := [<<"3">>],
 		   <<"max-total">> := [<<"5">>], <<"max-bytes">> := [<<"2048">>]}, Values),
     %% mod_disco's own form is still there
-    ?assertEqual(3, length(Forms)),
-    %% and the same under the new name (2026-11-21)
-    ?assert(lists:member(?NS_NEW, Features)),
-    [NewForm] = [F || #xdata{fields = Fs} = F <- Forms,
-		      lists:member(#xdata_field{var = <<"FORM_TYPE">>, type = hidden, values = [?NS_NEW]}, Fs)],
-    NewValues = maps:from_list([{V, Vs} || #xdata_field{var = V, values = Vs} <- NewForm#xdata.fields]),
-    ?assertEqual(Values#{<<"FORM_TYPE">> := [?NS_NEW]}, NewValues),
+    ?assertEqual(2, length(Forms)),
+    %% nothing under the retired urn:tacky name
+    ?assertNot(lists:member(?NS_OLD, Features)),
+    ?assertEqual([], [F || #xdata{fields = Fs} = F <- Forms,
+			   lists:member(#xdata_field{var = <<"FORM_TYPE">>, type = hidden, values = [?NS_OLD]}, Fs)]),
     %% a node, another module's info, an error: left alone
     ?assertEqual({result, [<<"x">>]}, mod_schedule:disco_features({result, [<<"x">>]}, j(?PHONE), j(?HOST), <<"node">>, ?LANG)),
     ?assertEqual({error, e}, mod_schedule:disco_features({error, e}, j(?PHONE), j(?HOST), <<>>, ?LANG)),
-    ?assertEqual({result, [?NS_NEW, ?NS]}, mod_schedule:disco_features(empty, j(?PHONE), j(?HOST), <<>>, ?LANG)),
+    ?assertEqual({result, [?NS]}, mod_schedule:disco_features(empty, j(?PHONE), j(?HOST), <<>>, ?LANG)),
     ?assertEqual([], mod_schedule:disco_info([], ?HOST, mod_muc, <<>>, ?LANG)),
     ?assertEqual([], mod_schedule:disco_info([], ?HOST, mod_disco, <<"node">>, ?LANG)).
 
-%% Since 2026-11-21 https://ns.another.im/schedule/0, and libtacky 1.2.x's
-%% urn:tacky:schedule:0 alike: a request is answered in its namespace (the
-%% answer, an error's condition, a list's items), a <changed/> headline
-%% comes in both, and a silent marker of either name is kept.
+%% https://ns.another.im/schedule/0 only: a request is answered in it (the
+%% answer, an error's condition, a list's items) and a <changed/> headline
+%% comes once, in it; nothing in libtacky 1.2.x's retired urn:tacky name.
 namespaces() ->
     session(?PHONE),
-    In = fun(NS, El) -> El#xmlel{attrs = lists:keystore(<<"xmlns">>, 1, El#xmlel.attrs, {<<"xmlns">>, NS})} end,
-    lists:foreach(
-      fun(NS) ->
-	      R = ask(set, In(NS, schedule(3600, message(?BOB, <<"in ", NS/binary>>)))),
-	      #iq{type = result, sub_els = [#xmlel{name = <<"scheduled">>} = S]} = R,
-	      ?assertEqual(NS, attr(<<"xmlns">>, S)),
-	      Id = attr(<<"id">>, S),
-	      Msgs = collect(),
-	      Changed = [C || #message{type = headline, sub_els = Els} <- Msgs,
-			      #xmlel{name = <<"changed">>} = C <- Els, attr(<<"id">>, C) == Id],
-	      ?assertEqual([?NS_NEW, ?NS], [attr(<<"xmlns">>, C) || C <- Changed]),
-	      #iq{type = result, sub_els = [#xmlel{name = <<"list">>} = L]} = ask(get, sel_in(NS, <<"list">>)),
-	      ?assertEqual(NS, attr(<<"xmlns">>, L)),
-	      ?assert(lists:any(fun(#xmlel{name = <<"item">>} = I) -> attr(<<"id">>, I) == Id end, L#xmlel.children)),
-	      %% an error's condition in the request's namespace
-	      E = ask(set, In(NS, schedule(10 * 365 * 86400, message(?BOB, <<"far">>)))),
-	      #stanza_error{sub_els = [Cond]} = xmpp:get_error(E),
-	      ?assertEqual({<<"too-far">>, NS}, {Cond#xmlel.name, attr(<<"xmlns">>, Cond)}),
-	      ?assertEqual(ok, cancel_in(NS, Id))
-      end, [?NS_NEW, ?NS]),
-    %% a silent marker under the new name is one too
+    NS = ?NS,
+    R = ask(set, schedule(3600, message(?BOB, <<"in ", NS/binary>>))),
+    #iq{type = result, sub_els = [#xmlel{name = <<"scheduled">>} = S]} = R,
+    ?assertEqual(NS, attr(<<"xmlns">>, S)),
+    Id = attr(<<"id">>, S),
+    Msgs = collect(),
+    Changed = [C || #message{type = headline, sub_els = Els} <- Msgs,
+		    #xmlel{name = <<"changed">>} = C <- Els, attr(<<"id">>, C) == Id],
+    ?assertEqual([NS], [attr(<<"xmlns">>, C) || C <- Changed]),
+    #iq{type = result, sub_els = [#xmlel{name = <<"list">>} = L]} = ask(get, sel_in(NS, <<"list">>)),
+    ?assertEqual(NS, attr(<<"xmlns">>, L)),
+    ?assert(lists:any(fun(#xmlel{name = <<"item">>} = I) -> attr(<<"id">>, I) == Id end, L#xmlel.children)),
+    %% an error's condition in the namespace
+    E = ask(set, schedule(10 * 365 * 86400, message(?BOB, <<"far">>))),
+    #stanza_error{sub_els = [Cond]} = xmpp:get_error(E),
+    ?assertEqual({<<"too-far">>, NS}, {Cond#xmlel.name, attr(<<"xmlns">>, Cond)}),
+    ?assertEqual(ok, cancel_in(NS, Id)),
+    %% a silent marker is one too
     Id2 = id_of(submit(?BOB, 3600, <<"hush">>, [el(<<"silent">>, <<"https://ns.another.im/silent/0">>, [], [])])),
     [Item] = [I || #xmlel{name = <<"item">>} = I <- list(), attr(<<"id">>, I) == Id2],
     ?assertEqual(<<"true">>, attr(<<"silent">>, Item)),
@@ -421,7 +415,7 @@ silent_release() ->
     session(?BOB_HOME),
     ask(set, schedule(0, message(?BOB, <<"shh">>, [silent()]))),
     [ToBob] = to_bob(collect()),
-    ?assert(lists:any(fun(#xmlel{name = <<"silent">>} = E) -> attr(<<"xmlns">>, E) == <<"urn:tacky:silent:0">>;
+    ?assert(lists:any(fun(#xmlel{name = <<"silent">>} = E) -> attr(<<"xmlns">>, E) == <<"https://ns.another.im/silent/0">>;
 			 (_) -> false
 		      end, ToBob#message.sub_els)).
 
@@ -586,8 +580,6 @@ guests() ->
 	      end,
     Spam = message(?BOB, <<"spam">>),
     ?assertEqual({forbidden, []}, Refused(set, schedule(-5, Spam))),
-    ?assertEqual({forbidden, []}, Refused(set, (schedule(-5, Spam))#xmlel{attrs = [{<<"xmlns">>, ?NS_NEW},
-										 {<<"at">>, at(-5)}]})),
     Held = <<"held-by-a-guest">>,
     ok = (mod_schedule:mod(?HOST)):insert(?HOST, #{id => Held, user => ?GUEST, peer => ?BOB,
 						    msgid => attr(<<"id">>, Spam), at => now_us() + 3600000000,
