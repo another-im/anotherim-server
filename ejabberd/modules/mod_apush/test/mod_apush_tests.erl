@@ -1269,7 +1269,7 @@ calls() ->
     ?assertEqual(2, length(Ring)),
     [Call | _] = Ring,
     ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<"call-1">>, <<"name">> := <<"Bob">>,
-		   <<"media">> := [<<"audio">>, <<"video">>]}, summary(Call, Priv)),
+		   <<"media">> := [<<"audio">>, <<"video">>]}, untimed(Call, Priv)),
     ?assertMatch(#{<<"apushKind">> := [<<"voip">>]}, notified(Call)),
     ?assertNot(maps:is_key(<<"apushCollapse">>, notified(Call))),
     %% a message: the alert and the shared registration, not PushKit
@@ -2707,6 +2707,12 @@ call_devices(Pub) ->
     {enable(?C_PHONE, Also), enable(?C_TABLET, Also),
      enable(?C_VOIP, [key_field(Pub), {<<"apushCalls">>, [<<"only">>]}])}.
 
+%% A call or call-end summary with its `t` (the server's unix ms) checked and taken off.
+untimed(Sent, Priv) ->
+    #{<<"t">> := T} = S = summary(Sent, Priv),
+    ?assert(is_integer(T) andalso T > 0),
+    maps:remove(<<"t">>, S).
+
 callend(Id, Reason) ->
     #{<<"v">> => 2, <<"kind">> => <<"callend">>, <<"account">> => ?ANN,
       <<"chat">> => <<"bob@example.com">>, <<"id">> => Id, <<"reason">> => Reason}.
@@ -2724,7 +2730,7 @@ call_end_answered() ->
     %% the laptop answers: the phone and the tablet are told
     Ends = sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"c1">>)),
     ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(Ends)),
-    [?assertEqual(callend(<<"c1">>, <<"elsewhere">>), summary(E, Priv)) || E <- Ends],
+    [?assertEqual(callend(<<"c1">>, <<"elsewhere">>), untimed(E, Priv)) || E <- Ends],
     [?assertEqual([<<"FORM_TYPE">>, <<"apushEncrypted">>, <<"apushKind">>], lists:sort(maps:keys(notified(E))))
      || E <- Ends],
     [?assertEqual([<<"callend">>], maps:get(<<"apushKind">>, notified(E))) || E <- Ends],
@@ -2737,7 +2743,7 @@ call_end_answered() ->
     ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"c2">>)))),
     Rejects = sends(?LAPTOP, jmi(<<"reject">>, ?LAPTOP, ?BOB, <<"c2">>)),
     ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(Rejects)),
-    ?assertEqual(callend(<<"c2">>, <<"elsewhere">>), summary(hd(Rejects), Priv)),
+    ?assertEqual(callend(<<"c2">>, <<"elsewhere">>), untimed(hd(Rejects), Priv)),
     %% answered on the phone itself: the tablet is told, the phone not
     ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"c3">>)))),
     ?assertEqual([TabletTok], tokens(sends(?C_PHONE, jmi(<<"proceed">>, ?C_PHONE, ?BOB, <<"c3">>)))),
@@ -2790,7 +2796,7 @@ call_end_retracted() ->
     Pending = #{push_enabled => true, push_session_id => PhoneID, mgmt_state => pending},
     [End] = received(?C_PHONE, Retract(<<"r1">>), Pending),
     ?assertEqual([PhoneTok], tokens([End])),
-    ?assertEqual(callend(<<"r1">>, <<"retracted">>), summary(End, Priv)),
+    ?assertEqual(callend(<<"r1">>, <<"retracted">>), untimed(End, Priv)),
     ?assertEqual([], received(?LAPTOP, Retract(<<"r1">>))),
     %% the phone's app killed (no session), the laptop online: there
     #jid{luser = U, lserver = S, lresource = R} = j(?C_PHONE),
@@ -2798,7 +2804,7 @@ call_end_retracted() ->
     ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r2">>)))),
     [End2] = received(?LAPTOP, Retract(<<"r2">>)),
     ?assertEqual([PhoneTok], tokens([End2])),
-    ?assertEqual(callend(<<"r2">>, <<"retracted">>), summary(End2, Priv)),
+    ?assertEqual(callend(<<"r2">>, <<"retracted">>), untimed(End2, Priv)),
     %% a carbon of it too
     ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r3">>)))),
     [_] = received(?LAPTOP, carbon(<<"received">>, Retract(<<"r3">>))),
@@ -2811,12 +2817,12 @@ call_end_retracted() ->
 	collect()
     end),
     [End4] = [IQ || #iq{to = #jid{lserver = ?PUSH}} = IQ <- Offline],
-    ?assertEqual(callend(<<"r4">>, <<"retracted">>), summary(End4, Priv)),
+    ?assertEqual(callend(<<"r4">>, <<"retracted">>), untimed(End4, Priv)),
     ?assertEqual({bounce, ok}, mod_apush:offline_message({bounce, ok})),
     %% the caller's finish (the call taken elsewhere): reason elsewhere
     ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r5">>)))),
     [End5] = received(?LAPTOP, jmi(<<"finish">>, ?BOB, ?ANN, <<"r5">>)),
-    ?assertEqual(callend(<<"r5">>, <<"elsewhere">>), summary(End5, Priv)),
+    ?assertEqual(callend(<<"r5">>, <<"elsewhere">>), untimed(End5, Priv)),
     %% someone else's retract of bob's call, or a proceed to ann: nothing
     ?assertEqual(2, length(pushes([Phone, PushKit], call(<<"r6">>)))),
     ?assertEqual([], received(?LAPTOP, jmi(<<"retract">>, ?CAROL, ?ANN, <<"r6">>))),
@@ -2843,7 +2849,7 @@ call_end_pushkit() ->
     Ends = sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"k2">>)),
     ?assertEqual(lists:sort([PhoneTok, TabletTok, VoipTok]), tokens(Ends)),
     [VoipEnd] = [E || E <- Ends, tokens([E]) == [VoipTok]],
-    ?assertEqual(callend(<<"k2">>, <<"elsewhere">>), summary(VoipEnd, Priv)),
+    ?assertEqual(callend(<<"k2">>, <<"elsewhere">>), untimed(VoipEnd, Priv)),
     ?assertEqual([<<"callend">>], maps:get(<<"apushKind">>, notified(VoipEnd))),
     %% declined on the laptop: the same
     ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k3">>)))),
@@ -2854,7 +2860,7 @@ call_end_pushkit() ->
     ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k4">>)))),
     Retracts = received(?LAPTOP, jmi(<<"retract">>, ?BOB, ?ANN, <<"k4">>)),
     ?assert(lists:member(VoipTok, tokens(Retracts))),
-    [?assertEqual(callend(<<"k4">>, <<"retracted">>), summary(E, Priv)) || E <- Retracts],
+    [?assertEqual(callend(<<"k4">>, <<"retracted">>), untimed(E, Priv)) || E <- Retracts],
     %% answered on the iPhone itself: everyone else, not it
     ?assertEqual(3, length(pushes([Phone, Tablet, PushKit], call(<<"k5">>)))),
     ?assertEqual(lists:sort([PhoneTok, TabletTok]), tokens(sends(?C_VOIP, jmi(<<"proceed">>, ?C_VOIP, ?BOB, <<"k5">>)))),
@@ -2877,7 +2883,7 @@ call_end_sibling() ->
     ?assertEqual([<<"cfirst">>, <<"csecond">>, <<"cvoip">>], tokens(to_pending(Full, ID, call(<<"s1">>)))),
     Ends = sends(?LAPTOP, jmi(<<"proceed">>, ?LAPTOP, ?BOB, <<"s1">>)),
     ?assertEqual([<<"cfirst">>, <<"csecond">>], tokens(Ends)),
-    [?assertEqual(callend(<<"s1">>, <<"elsewhere">>), summary(E, Priv)) || E <- Ends],
+    [?assertEqual(callend(<<"s1">>, <<"elsewhere">>), untimed(E, Priv)) || E <- Ends],
     ejabberd_hooks:run(remove_user, ?HOST, [<<"ann">>, ?HOST]).
 
 %%--------------------------------------------------------------------

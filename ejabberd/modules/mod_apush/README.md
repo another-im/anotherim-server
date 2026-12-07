@@ -342,7 +342,8 @@ sends one push of kind `callend`:
 
 ```json
 {"v": 2, "kind": "callend", "account": "ann@example.org",
- "chat": "bob@example.org", "id": "call-1", "reason": "elsewhere"}
+ "chat": "bob@example.org", "id": "call-1", "reason": "elsewhere",
+ "t": 1764979200000}
 ```
 
 sealed as any, `apushKind: callend` in the clear, no collapse tag.
@@ -450,7 +451,10 @@ A JSON summary sealed to the device's key:
   carries the read's `t`; a device withdraws a notice on a read only
   when its `t` is not older than the newest message push's `t` it showed
   for the chat, since a read push at normal priority can arrive after a
-  later message's. A summary without `t` is from an older server.
+  later message's. A call's and a call end's carry it too: a device rings
+  for a call push only while the call could still be ringing, so one
+  sent again later rings nothing. A summary without `t` is from an older
+  server.
 
 - `name`: the user's roster name for the contact, else the sender's
   XEP-0172 nick; for a room, its name in the user's bookmarks (XEP-0402),

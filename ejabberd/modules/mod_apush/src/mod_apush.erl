@@ -165,7 +165,7 @@
 %%%     path (offline_message_hook): "reason":"retracted" ("elsewhere" for
 %%%     a finish), to each remembered registration
 %%% sends one push of kind `callend`: the summary {"v":2,"kind":"callend",
-%%% "account":...,"chat":<caller>,"id":<call id>,"reason":...}, sealed as
+%%% "account":...,"chat":<caller>,"id":<call id>,"reason":...,"t":...}, sealed as
 %%% any, `apushKind: callend` in the clear, no collapse tag (apushd: FCM
 %%% at high priority, data only; APNs a background push, never an alert,
 %%% and through a PushKit module a VoIP push; Web Push a body of kind
@@ -1089,7 +1089,7 @@ call_ended(LServer, Account, Sid, From, Reason, Except) ->
 		true ->
 		    ets_cache:delete(?CALLS, Key),
 		    Summary = #{v => 2, kind => callend, account => Account, chat => Caller,
-				id => Sid, reason => Reason},
+				id => Sid, reason => Reason, t => erlang:system_time(millisecond)},
 		    callend_pushes(LServer, Summary, [{P, N} || {P, N, R} <- Regs, R /= Except]);
 		false ->
 		    ok
@@ -2570,7 +2570,7 @@ call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
 		  end,
     with(name, contact_name(Account, LServer, From, Msg),
 	 #{v => 2, kind => call, account => Account, chat => key(From),
-	   id => Id, media => lists:usort(Media)}).
+	   id => Id, media => lists:usort(Media), t => erlang:system_time(millisecond)}).
 
 %% A Matrix m.call.invite, as the Matrix gateway forwards it: <event
 %% xmlns='https://ns.another.im/matrix-e2e/0' type='m.call.invite'> with the event's
