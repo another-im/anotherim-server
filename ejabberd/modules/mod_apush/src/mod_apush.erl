@@ -84,6 +84,9 @@
 %%%                           again after a resumption is none
 %%%   disco_local_features    the server's disco#info names
 %%%                           https://ns.another.im/push/sealed-signals/0 (below)
+%%%   c2s_filter_send         the account's own XEP-0490 read position reaches
+%%%                           a session that is XEP-0352 inactive at once
+%%%                           (the read push, below)
 %%%
 %%% A burst in one chat is one push and, at most, one more: per
 %%% registration and chat, the first message push goes out at once and
@@ -142,9 +145,26 @@
 %%% registration's session is active: online, not pending (held for
 %%% resumption) and answering (a stanza pushed here for want of an ack
 %%% marks it away until the client acknowledges it), since that app hears
-%%% the read itself. At most one per message push to the registration:
+%%% the read itself: a carbon of what was written or marked displayed
+%%% there, or the account's XEP-0490 read position, which mod_client_state
+%%% would hold back from a session that said it is not in use (its PEP
+%%% queue, flushed only by the device's <active/>, a resumption or a
+%%% stanza from the account itself) and is sent at once here
+%%% (c2s_filter_send/1): a room read on the desktop says nothing else, and
+%%% its notice stayed on a phone that keeps its session (the owner,
+%%% 2026-12-08). At most one per message push to the registration:
 %%% the next needs a message of the chat pushed there again. read_push: false turns it off. In memory on this node, as the
 %%% counts.
+%%%
+%%% A message push that goes late -- for a message a session did not
+%%% acknowledge (unacked_message), the message a session going pending
+%%% picks, a push the grace period deferred -- is not sent when the user
+%%% read or wrote the chat on any device after the message came: the read
+%%% push for that read went before it (or none, nothing pushed yet), and
+%%% the notice it put up stayed (the owner, 2026-12-08: the laptop read
+%%% the reply at once, the phone, not answering, was pushed it two minutes
+%%% later, at the grace period's end). When it came is the session's
+%%% queue's time, or now for a push that goes as the message comes.
 %%%
 %%% The call-end push. A 1:1 call rings every device of the account; one
 %%% whose app is frozen or killed was rung by a call push, and nothing told
@@ -343,7 +363,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
--export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2, session_closed/3]).
+-export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -407,6 +427,7 @@
 -define(NOTICED, apush_noticed). % {account, chat, push LJID, node} -> ok: a message pushed there
 -define(READS, apush_reads).    % the same key -> when (ms) its last read push went
 -define(READ, apush_read).      % process dictionary: sending the read push for this chat
+-define(READ_AT, apush_read_at). % {account, chat} -> when (unix ms) the user last read or wrote there
 -define(CALLS, apush_calls).    % {account, call id} -> {caller, [{push LJID, node, resource}]}
 -define(CALLS_ENDED, apush_calls_ended). % {account, call id} -> ok: its call-end push went
 -define(CALLEND, apush_callend). % process dictionary: sending this call-end summary
@@ -457,6 +478,7 @@ start(Host, Opts) ->
 	  {hook, disco_local_features, disco_features, 50},
 	  {hook, csi_activity, csi_activity, 60},                   % after mod_client_state's
 	  {hook, c2s_copy_session, c2s_copy_session, 60},
+	  {hook, c2s_filter_send, c2s_filter_send, 40},             % before mod_client_state's 50
 	  {hook, sm_remove_connection_hook, session_closed, 50},
 	  {hook, remove_user, remove_user, 50}]}.
 
@@ -543,6 +565,10 @@ init_tables(Host, Opts) ->
 			     {cache_missed, false}]),
     ets_cache:new(?READS, [{max_size, 100000}, {life_time, timer:hours(1)},
 			   {cache_missed, false}]),
+    %% as long as a session's queue may hold a message for a push (a
+    %% pending session's resume_timeout, a day on this deployment)
+    ets_cache:new(?READ_AT, [{max_size, 100000}, {life_time, timer:hours(25)},
+			     {cache_missed, false}]),
     ets_cache:new(?CALLS, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?CALLS_ENDED, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?ASKED, [{max_size, 100000}, {life_time, ?ASKED_LIFE}, {cache_missed, false}]),
@@ -858,8 +884,10 @@ ascii(Domain) ->
     end.
 
 %% Writing or reading a chat: the grace period starts on this resource,
-%% the chat's count starts over, and the chat's notices elsewhere go (the
-%% read push), for a chat that had a count.
+%% the chat's count starts over, the chat's notices elsewhere go (the
+%% read push), for a chat that had a count, and its time is kept: a
+%% message of the chat that came before it is pushed no more
+%% (read_since/3).
 note_activity(Pkt, #jid{lserver = LServer, lresource = Resource} = JID) ->
     case read_or_written(Pkt) of
 	[] ->
@@ -868,6 +896,8 @@ note_activity(Pkt, #jid{lserver = LServer, lresource = Resource} = JID) ->
 	    Account = key(JID),
 	    Counted = [Chat || Chat <- Chats, ets_cache:lookup(?COUNTS, {Account, Chat}) /= error],
 	    [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
+	    Now = erlang:system_time(millisecond),
+	    [ets_cache:update(?READ_AT, {Account, Chat}, {ok, Now}, fun() -> ok end) || Chat <- Chats],
 	    read_pushes(JID, Account, Counted),
 	    [cancel(LServer, Account, Chat) || Chat <- Chats],
 	    busy(LServer, Account, Resource)
@@ -1369,8 +1399,8 @@ arm(State, N, Ms) ->
 %% pushed before, in the order sent.
 unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
     Done = maps:get(apush_pushed, State, -1),
-    Due = [P || {Num, _, P} <- p1_queue:to_list(Queue), Num =< N, Num > Done,
-		ack_kind(P, JID) /= none],
+    Due = [queued(E) || {Num, _, P} = E <- p1_queue:to_list(Queue), Num =< N, Num > Done,
+			ack_kind(P, JID) /= none],
     case Due of
 	[] ->
 	    State;
@@ -1443,8 +1473,10 @@ c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = S
 		     fun(_) -> true end
 	     end,
     Done = maps:get(apush_pushed, State, -1),
-    Left = [P || {Num, _, P} <- p1_queue:to_list(Queue), Num > Done,
-		 not xmpp:get_meta(P, mod_push_notified, false)],
+    %% nor a message the user read or wrote the chat after (read_since/3)
+    Left = [Q || {Num, _, P} = E <- p1_queue:to_list(Queue), Num > Done,
+		 not xmpp:get_meta(P, mod_push_notified, false),
+		 Q <- [queued(E)], not is_read(Q, Account)],
     Find = fun(F) ->
 		   case lists:search(F, Left) of
 		       {value, P} -> P;
@@ -1603,7 +1635,7 @@ apush_notification(#iq{from = #jid{lserver = LServer},
 	{defer, Chat, Ms} ->
 	    ?DEBUG("Push to ~ts (~ts) deferred ~B ms: the user is busy on another device",
 		   [Account, field(<<"pushModule">>, Reg), Ms]),
-	    park(LServer, IQ, Account, Chat, Pkt, Ms),
+	    park(LServer, IQ, Account, Chat, stamped(Pkt), Ms),
 	    drop;
 	{drop, Why} ->
 	    ?DEBUG("No push to ~ts (~ts): ~ts", [Account, field(<<"pushModule">>, Reg), Why]),
@@ -1643,20 +1675,66 @@ verdict(Account, LServer, Reg, Pkt) ->
 	{wake, _} ->
 	    {push, #{v => 2, kind => wake, account => Account}};
 	{message, Msg} ->
-	    case filter(Reg, Msg, erlang:system_time(second)) of
-		Push when Push == push; Push == mention; Push == quiet ->
-		    case held_ms(Account, field(<<"apushResource">>, Reg), LServer) of
-			0 -> {push, message_summary(Account, LServer, Msg, Push)};
-			Ms ->
-			    %% counted now: the push that goes for it later
-			    %% (or for a later one) tells of it
-			    Chat = chat(Msg),
-			    bump(Account, Chat, message_key(Msg)),
-			    {defer, Chat, Ms}
-		    end;
-		Why ->
-		    {drop, Why}
+	    case read_since(Account, chat(Msg), arrived(Pkt)) of
+		true ->
+		    %% a push that goes late (not acknowledged, a session
+		    %% gone pending, the grace period's deferral) for what the
+		    %% user has read or answered since on another device: its
+		    %% read push went before it, so its notice would stay
+		    {drop, <<"read or written on a device of the account since it came">>};
+		false ->
+		    message_verdict(Account, LServer, Reg, Msg)
 	    end
+    end.
+
+%% A message's verdict: muted, a mention, held by the grace period.
+message_verdict(Account, LServer, Reg, Msg) ->
+    case filter(Reg, Msg, erlang:system_time(second)) of
+	Push when Push == push; Push == mention; Push == quiet ->
+	    case held_ms(Account, field(<<"apushResource">>, Reg), LServer) of
+		0 -> {push, message_summary(Account, LServer, Msg, Push)};
+		Ms ->
+		    %% counted now: the push that goes for it later
+		    %% (or for a later one) tells of it
+		    Chat = chat(Msg),
+		    bump(Account, Chat, message_key(Msg)),
+		    {defer, Chat, Ms}
+	    end;
+	Why ->
+	    {drop, Why}
+    end.
+
+%% When the message came, unix ms: what the session's queue noted
+%% (queued/1), or what park/6 noted for a push held for later; else now,
+%% as a push that goes when the message comes.
+arrived(#message{meta = #{apush_at := At}}) -> At;
+arrived(_) -> erlang:system_time(millisecond).
+
+%% A stanza of the session's queue, its time in its meta (arrived/1).
+queued({_Num, {Mega, Sec, Micro}, #message{meta = Meta} = Msg}) ->
+    Msg#message{meta = Meta#{apush_at => (Mega * 1000000 + Sec) * 1000 + Micro div 1000}};
+queued({_Num, _, Pkt}) ->
+    Pkt.
+
+%% A message the user read or wrote the chat after it came.
+is_read(Pkt, Account) ->
+    case event(Pkt, Account) of
+	{message, Msg} -> read_since(Account, chat(Msg), arrived(Pkt));
+	_ -> false
+    end.
+
+%% A message held for later keeps when it came (arrived/1).
+stamped(#message{meta = #{apush_at := _}} = Msg) -> Msg;
+stamped(#message{meta = Meta} = Msg) -> Msg#message{meta = Meta#{apush_at => erlang:system_time(millisecond)}};
+stamped(Pkt) -> Pkt.
+
+%% Whether the account read or wrote the chat (note_activity/2) after At:
+%% a room's private chat is read as the room, as the read names it.
+read_since(Account, Chat, At) ->
+    Key = try key(jid:decode(Chat)) catch _:_ -> Chat end,
+    case ets_cache:lookup(?READ_AT, {Account, Key}) of
+	{ok, When} -> When > At;
+	_ -> false
     end.
 
 %% What a stanza wakes the device for: an incoming call (a XEP-0353
@@ -2309,6 +2387,26 @@ c2s_copy_session(State, #{apush_csi := Word}) ->
     State#{apush_csi => Word};
 c2s_copy_session(State, _Old) ->
     State.
+
+%% The account's own XEP-0490 read position (a PEP event of its MDS node,
+%% from its bare JID), to a session that said it is not in use (XEP-0352
+%% inactive): sent now, past mod_client_state's queue, which would hold
+%% it until the device says <active/>, resumes or is sent a stanza from
+%% the account itself. It is what a device that keeps its session (an
+%% Android app staying connected, its session online and answering, so
+%% given no read push) hears a chat read elsewhere by: for a room, the
+%% only word of it. As mod_client_state does not hold the account's own
+%% chat states either: they keep its devices in step.
+c2s_filter_send({#message{from = #jid{luser = U, lserver = S, lresource = <<>>}, meta = Meta} = Msg,
+		 #{csi_state := inactive, jid := #jid{luser = U, lserver = S}} = State} = Acc) ->
+    case xmpp:get_subtag(Msg, #ps_event{}) of
+	#ps_event{items = #ps_items{node = ?NS_MDS}} ->
+	    {Msg#message{meta = Meta#{csi_resend => true}}, State};
+	_ ->
+	    Acc
+    end;
+c2s_filter_send(Acc) ->
+    Acc.
 
 now_ms() ->
     erlang:monotonic_time(millisecond).

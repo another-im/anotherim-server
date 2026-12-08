@@ -199,6 +199,17 @@ takes its place. A message
 time they chose) is no activity: it starts no grace period and keeps the
 chat's count.
 
+A message push that goes late is not sent for a message the user read or
+wrote the chat after it came, on any device: one a session did not
+acknowledge (`unacked_message`), the one a session going pending picks
+(it picks one not read since), one the grace period deferred. Its read
+push, if any, went before it, so the notice it put up stayed (the owner,
+2026-12-08: a reply read on the laptop at once, the phone, staying
+connected but not answering, pushed it two minutes later at the grace
+period's end). When the message came is the time the session's queue
+noted, or now for a push that goes as it comes; the user's last read or
+write per chat is kept in memory on this node for 25 hours.
+
 A room's message mentions us when it says so explicitly (libtacky#55),
 and we did not send it:
 
@@ -296,7 +307,13 @@ apush registrations that
   registration: a window's trailing push and a sibling's count too), and
 - has no active session: none online, or one held for resumption, or one
   that has not acknowledged what was pushed for want of an ack (above)
-  until the client acknowledges it; an active app hears the read itself,
+  until the client acknowledges it; an active app hears the read itself:
+  the carbon of what was written or marked there, or the account's
+  XEP-0490 read position, which this module sends on at once to a session
+  that is XEP-0352 inactive (`c2s_filter_send`), where `mod_client_state`
+  would queue it with the PEP events until the device says `<active/>` --
+  for a room the read position is all there is, and a phone that keeps
+  its session kept the room's notice (the owner, 2026-12-08),
 
 is sent one push for the chat: the summary
 `{"v":2,"kind":"read","account":...,"chat":...,"t":...}`, `t` the

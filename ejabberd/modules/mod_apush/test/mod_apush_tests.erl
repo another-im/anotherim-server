@@ -908,6 +908,8 @@ ejabberd_test_() ->
 			       {"the read push: a session not answering, then answering", fun read_push_unacked/0},
 			       {"the read push: one session's second registration", fun read_push_sibling/0},
 			       {"the read push turned off", fun read_push_off/0},
+			       {"a late push for a message read since: none", fun late_push_after_read/0},
+			       {"the account's own read position past the CSI queue", fun mds_past_csi/0},
 			       {"the call-end push: answered or declined elsewhere", fun call_end_answered/0},
 			       {"the call-end push: the caller retracted", fun call_end_retracted/0},
 			       {"the call-end push: one session's second registration", fun call_end_sibling/0},
@@ -937,7 +939,8 @@ fresh() ->
     ets_cache:clear(apush_counts),
     ets_cache:clear(apush_rooms),
     ets_cache:clear(apush_noticed),
-    ets_cache:clear(apush_reads).
+    ets_cache:clear(apush_reads),
+    ets_cache:clear(apush_read_at).
 
 %% A session for the full JID, as ejabberd_c2s would open it; its id.
 session(Full) ->
@@ -2185,7 +2188,9 @@ window_grace() ->
 	%% a later one held takes its place
 	Fourth = t_msg(Bob, <<"4">>),
 	?assertEqual([], push_now([Phone], Fourth)),
-	?assertMatch([{_, _, Fourth, grace}], Parked()),
+	%% (parked with when it came in its meta)
+	Id4 = Fourth#message.id,
+	?assertMatch([{_, _, #message{id = Id4}, grace}], Parked()),
 	%% the laptop stops answering: the latest goes now, with the count
 	mod_apush:mark_away(#{jid => j(Laptop)}),
 	[Late] = collect(500),
@@ -2258,10 +2263,11 @@ grace_deferred() ->
     Write(),
     M7 = msg(?BOB, <<"7">>),
     ?assertEqual([], pushes([Phone], M7)),
-    [{Key, _, M7, grace}] = Parked(),
+    Id7 = M7#message.id,
+    [{Key, _, #message{id = Id7}, grace}] = Parked(),
     ok = gen_server:call(Proc, {park, Key, M7, 0}),
     ?assertEqual([], with_apushd(?HOST, fun() -> Proc ! {close, Key, element(2, hd(Parked()))}, collect(500) end)),
-    ?assertMatch([{Key, _, M7, grace}], Parked()),
+    ?assertMatch([{Key, _, #message{id = Id7}, grace}], Parked()),
     %% a push the grace period does not hold for the key goes at once and
     %% takes the parked one's place
     ejabberd_sm:set_user_info(U, S, R, apush_away, true),
@@ -2653,6 +2659,137 @@ read_push_unacked() ->
     ets_cache:clear(apush_reads),
     [_] = to_offline(Full, ID, msg(?CAROL, Full, chat, <<"again">>, [])),
     ?assertEqual([], sends(?LAPTOP, displayed(?LAPTOP, <<"carol@example.com">>))).
+
+%% The owner, 2026-12-08: a reply read on the laptop at once, and the
+%% phone, staying connected but not answering, was pushed it two minutes
+%% later, at the grace period's end -- a notice for a chat read already,
+%% which no read push took down (none had a message pushed to answer).
+%% A push that goes late for a message the user read or wrote in the chat
+%% since, on any device: none, whichever way it is late (not
+%% acknowledged, picked as a session goes pending, deferred by the grace
+%% period); a message that came after the read goes as before.
+late_push_after_read() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/lphone">>,
+    Laptop = <<"ann@example.com/llaptop">>,
+    Carol = <<"carol@example.com">>,
+    {ID, _, Tok, _} = enable(Full, reads(Pub)),
+    session(Laptop),
+    Proc = mod_apush:proc(?HOST),
+    Parked = fun() -> ets:match_object(Proc, {'_', '_', '_', grace}) end,
+    Base = #{mgmt_state => active, mgmt_stanzas_out => 0, mgmt_queue => p1_queue:new(),
+	     jid => j(Full), lserver => ?HOST, push_session_id => ID},
+    Send = fun(St, Pkt) ->
+		   N = maps:get(mgmt_stanzas_out, St) + 1,
+		   St1 = St#{mgmt_stanzas_out => N,
+			     mgmt_queue => p1_queue:in({N, erlang:timestamp(), Pkt}, maps:get(mgmt_queue, St))},
+		   mod_apush:c2s_handle_send(St1, Pkt, ok)
+	   end,
+    Check = fun(St) ->
+		    {_, _, TRef} = maps:get(apush_ack, St),
+		    erlang:cancel_timer(TRef),
+		    with_apushd(?HOST, fun() ->
+			{stop, St1} = mod_apush:c2s_handle_info(St, {timeout, TRef, apush_ack}),
+			{St1, collect()}
+		    end)
+	    end,
+    %% carol writes; the phone does not acknowledge; ann reads on the
+    %% laptop at once: no read push, nothing was pushed
+    Hi = msg(?CAROL, Full, chat, <<"hi">>, []),
+    S1 = Send(Base, Hi),
+    timer:sleep(5),
+    ?assertEqual([], sends(Laptop, displayed(Laptop, Carol))),
+    %% the check: not pushed, nor deferred to the grace period's end (the
+    %% laptop reading is busy): it was read
+    {S2, Unacked} = Check(S1),
+    ?assertEqual([], Unacked),
+    ?assertEqual([], Parked()),
+    ?assertEqual(true, maps:get(apush_away, S2)),
+    %% the laptop goes, the grace period with it: nothing left to send
+    ?assertEqual([], with_apushd(?HOST, fun() -> mod_apush:mark_away(#{jid => j(Laptop)}), collect() end)),
+    %% carol's next message came after the read: pushed
+    timer:sleep(5),
+    Again = msg(?CAROL, Full, chat, <<"again">>, []),
+    {_, [Pushed]} = Check(Send(S2, Again)),
+    ?assertEqual([Tok], tokens([Pushed])),
+    ?assertEqual(Again#message.id, maps:get(<<"id">>, summary(Pushed, Priv))),
+    %% and its read push follows a read on the laptop
+    ?assertEqual([Tok], tokens(sends(Laptop, displayed(Laptop, Carol)))),
+    %% the session going pending with what was read still in its queue:
+    %% nothing; with a message that came after: that one
+    Old = msg(?CAROL, Full, chat, <<"old">>, []),
+    Before = erlang:timestamp(),
+    timer:sleep(5),
+    ?assertEqual([], sends(Laptop, msg(Laptop, Carol, chat, <<"seen it">>, []))),
+    Pending = fun(Stanzas) ->
+		      Q = lists:foldl(fun({N, {T, P}}, Acc) -> p1_queue:in({N, T, P}, Acc) end,
+				      p1_queue:new(), lists:enumerate(Stanzas)),
+		      with_apushd(?HOST, fun() ->
+			  ejabberd_hooks:run_fold(c2s_session_pending, ?HOST,
+						  #{push_enabled => true, push_session_id => ID, mgmt_queue => Q,
+						    jid => j(Full), lserver => ?HOST}, []),
+			  collect()
+		      end)
+	      end,
+    ?assertEqual([], Pending([{Before, Old}])),
+    New = msg(?CAROL, Full, chat, <<"new">>, []),
+    [Picked] = Pending([{Before, Old}, {erlang:timestamp(), New}]),
+    ?assertEqual(New#message.id, maps:get(<<"id">>, summary(Picked, Priv))),
+    %% a room's private message: read as the room is
+    timer:sleep(5),
+    Pm = msg(?ROOM_CAROL, Full, chat, <<"psst">>, [el(<<"x">>, <<"http://jabber.org/protocol/muc#user">>, [], [])]),
+    Then = erlang:timestamp(),
+    timer:sleep(5),
+    ?assertEqual([], sends(Laptop, mds(Laptop, ?ROOM))),
+    ?assertEqual([], Pending([{Then, Pm}])),
+    ?assert(mod_apush:read_since(?ANN, ?ROOM_CAROL, 0)),
+    ?assertNot(mod_apush:read_since(?ANN, <<"dave@example.com">>, 0)),
+    ?assertNot(mod_apush:read_since(?ANN, ?ROOM, erlang:system_time(millisecond) + 1000)),
+    %% what is not a message keeps no time: a presence in the queue, the
+    %% keepalive's wake-up held for later
+    Pres = #presence{from = j(?BOB), to = j(Full)},
+    ?assertEqual(Pres, mod_apush:queued({1, erlang:timestamp(), Pres})),
+    ?assertEqual(none, mod_apush:stamped(none)),
+    Stamped = mod_apush:stamped(Old),
+    ?assertEqual(Stamped, mod_apush:stamped(Stamped)).
+
+%% Prod 2026-12-08: a room read on the laptop stayed on the phone that
+%% keeps its session. That phone (online, answering: no read push for it)
+%% hears a read elsewhere by the account's XEP-0490 read position, a PEP
+%% event of its own, which mod_client_state queues while the phone says
+%% it is not in use, until it says <active/>: for a room nothing else
+%% tells of the read. mod_apush sends it on: marked as mod_client_state
+%% marks what it resends, which its filters let through.
+mds_past_csi() ->
+    Phone = j(?PHONE),
+    Event = fun(From, Node) ->
+		    #message{from = j(From), to = Phone,
+			     sub_els = [#ps_event{items = #ps_items{node = Node,
+								    items = [#ps_item{id = <<"carol@example.com">>}]}}]}
+	    end,
+    Mds = Event(?ANN, <<"urn:xmpp:mds:displayed:0">>),
+    Started = mod_client_state:c2s_stream_started(#{jid => Phone, lserver => ?HOST}, #stream_start{}),
+    Inactive = Started#{csi_state => inactive},
+    %% mod_client_state alone queues it
+    ?assertMatch({stop, {drop, _}}, mod_client_state:filter_pep({Mds, Inactive})),
+    %% through mod_apush first: sent now
+    {Out, Inactive} = mod_apush:c2s_filter_send({Mds, Inactive}),
+    ?assert(xmpp:get_meta(Out, csi_resend, false)),
+    ?assertEqual(Mds#message.sub_els, Out#message.sub_els),
+    ?assertMatch({#message{}, _}, mod_client_state:filter_pep({Out, Inactive})),
+    ?assertMatch({#message{}, _}, mod_client_state:filter_other({Out, Inactive})),
+    %% not: the session in use, another node of ours, someone else's
+    %% event, a full JID, not an event
+    [?assertEqual(Acc, mod_apush:c2s_filter_send(Acc))
+     || Acc <- [{Mds, Inactive#{csi_state => active}},
+		{Event(?ANN, <<"urn:xmpp:avatar:metadata">>), Inactive},
+		{Event(<<"bob@example.com">>, <<"urn:xmpp:mds:displayed:0">>), Inactive},
+		{Event(?LAPTOP, <<"urn:xmpp:mds:displayed:0">>), Inactive},
+		{msg(?BOB, <<"hi">>), Inactive},
+		{#presence{from = j(?ANN), to = Phone}, Inactive},
+		{drop, Inactive}]],
+    %% mod_client_state not loaded (no CSI state): as it came
+    ?assertEqual({Mds, #{jid => Phone}}, mod_apush:c2s_filter_send({Mds, #{jid => Phone}})).
 
 %% One session's two registrations (the iOS app's): the read push goes to
 %% the one that asked, never to PushKit's.
