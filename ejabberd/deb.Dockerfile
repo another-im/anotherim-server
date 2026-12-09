@@ -84,7 +84,10 @@
 # mod_invites_register); a kick or ban takes away the CAPTCHA pass
 # (ejabberd-muc-captcha-kick.patch, upstream's 715e21bc1), and a room keeps
 # passes only when captcha-protected, at most 10000
-# (ejabberd-muc-captcha-pass-bound.patch, mod_muc_room). The build stage
+# (ejabberd-muc-captcha-pass-bound.patch, mod_muc_room); a join retried
+# after an unanswered challenge is not failed at the old challenge's
+# deadline (ejabberd-muc-captcha-retry.patch, mod_muc_room and
+# ejabberd_captcha). The build stage
 # applies them to the 26.09 source in the order of ejabberd/patches/series,
 # compiles the files they touch with the rest -- and every source file of
 # the release that includes a header they change (#4659 adds a field to

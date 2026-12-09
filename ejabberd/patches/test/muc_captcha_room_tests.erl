@@ -12,7 +12,10 @@
 %%%  - a kicked occupant loses the pass and is challenged at its rejoin
 %%%    (../ejabberd-muc-captcha-kick.patch, upstream's 715e21bc1);
 %%%  - a leave in a room with no CAPTCHA stamps no pass
-%%%    (../ejabberd-muc-captcha-pass-bound.patch).
+%%%    (../ejabberd-muc-captcha-pass-bound.patch);
+%%%  - a join retried before the challenge it abandoned expires is not failed
+%%%    at that challenge's deadline, and the retry's challenge lets it in
+%%%    (../ejabberd-muc-captcha-retry.patch).
 -module(muc_captcha_room_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -31,7 +34,9 @@ muc_test_() ->
 				"a rejoin on a new resource is not challenged", fun subscribe_then_rejoin/0},
 			       {"an occupant's subscribe is not challenged", fun occupant_subscribes/0},
 			       {"a kicked occupant is challenged again", fun kicked_is_challenged/0},
-			       {"a leave in a room with no CAPTCHA stamps no pass", fun open_room_leave/0}]]
+			       {"a leave in a room with no CAPTCHA stamps no pass", fun open_room_leave/0},
+			       {"an abandoned challenge's deadline does not fail the retry",
+				fun retry_outlives_abandoned/0}]]
      end}.
 
 default_grace() ->
@@ -77,6 +82,17 @@ no_challenge(To) ->
 	    case xmpp:get_to(Pkt) == To andalso is_challenge(Pkt) of
 		true -> {challenged, Pkt};
 		false -> no_challenge(To)
+	    end
+    after 500 -> none
+    end.
+
+%% An error the room sends To in the next half second.
+no_error(To) ->
+    receive
+	{route, Pkt} ->
+	    case xmpp:get_to(Pkt) == To andalso xmpp:get_type(Pkt) == error of
+		true -> {error, Pkt};
+		false -> no_error(To)
 	    end
     after 500 -> none
     end.
@@ -243,5 +259,27 @@ open_room_leave() ->
 	      {ok, #state{captcha_passed = Passed} = S} = mod_muc_room:get_state(Pid),
 	      ?assertNot(maps:is_key(jid:tolower(Eve), S#state.users)),
 	      ?assertEqual(#{}, Passed),
+	      destroy(Pid)
+      end).
+
+retry_outlives_abandoned() ->
+    with_route(
+      fun() ->
+	      {Room, Pid} = room(<<"retry">>),
+	      Fay = user(<<"fay">>, <<"r">>),
+	      join(Room, Fay, <<"fay">>),
+	      #message{id = Old} = recv(Fay, fun is_challenge/1),
+	      %% fay leaves that challenge unanswered and joins again
+	      join(Room, Fay, <<"fay">>),
+	      #message{id = New} = Challenge = recv(Fay, fun is_challenge/1),
+	      ?assertNotEqual(Old, New),
+	      %% the abandoned challenge's deadline (its CAPTCHA_LIFETIME timer)
+	      ejabberd_captcha ! {remove_id, Old},
+	      ?assertEqual(none, no_error(Fay)),
+	      ?assert(alive(Pid)),
+	      ?assertMatch(#iq{type = result}, answer(Room, Fay, Challenge)),
+	      ?assertMatch(#presence{}, recv(Fay, fun self_presence/1)),
+	      {ok, S} = mod_muc_room:get_state(Pid),
+	      ?assert(maps:is_key(jid:tolower(Fay), S#state.users)),
 	      destroy(Pid)
       end).

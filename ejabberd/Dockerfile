@@ -64,7 +64,10 @@
 # members-only room holds no non-member (ejabberd-muc-membersonly.patch);
 # captcha_pow solved in a web browser (ejabberd-captcha-pow-web.patch); an
 # invitation registers with no CAPTCHA
-# (ejabberd-invite-preauth-captcha.patch). README.md, "Patched ejabberd".
+# (ejabberd-invite-preauth-captcha.patch); a room keeps CAPTCHA passes only
+# when captcha-protected (ejabberd-muc-captcha-pass-bound.patch); a retried
+# join is not failed by the challenge it abandoned
+# (ejabberd-muc-captcha-retry.patch). README.md, "Patched ejabberd".
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is

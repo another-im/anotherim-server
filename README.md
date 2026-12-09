@@ -1276,6 +1276,7 @@ the 26.09 set stands on master 8dabd0932:
 | ejabberd-invite-preauth-captcha | patches-master (upstream branch fix/invite-preauth-captcha) |
 | ejabberd-muc-captcha-kick | upstream: 715e21bc1 (the same) |
 | ejabberd-muc-captcha-pass-bound | patches-master (master's `remove_online_user/3`, the muc_remove_online_user hook) |
+| ejabberd-muc-captcha-retry | patches-master (the same; no PR yet) |
 
 The rest of this section is the 26.09 set.
 

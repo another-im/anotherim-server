@@ -733,6 +733,10 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     pass only in a captcha-protected room (it did in every room), and a
     room keeps at most 10000 passes, those that expire first going: a
     flood of fresh JIDs through a public room no longer grows its state.
+19. ejabberd-muc-captcha-retry.patch (mod_muc_room, ejabberd_captcha): a
+    join retried after an unanswered room challenge drops that challenge,
+    whose deadline failed the retry 120 s after the first try ("The
+    CAPTCHA verification has failed" while the new one was being solved).
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):
