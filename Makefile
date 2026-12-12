@@ -51,6 +51,8 @@ ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo doc
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
 IMAGE        ?= $(REGISTRY)/anotherim-server:latest
+# the release, 0.1.0 at the tag v0.1.0 (else as git describe has it): make publish tags the image with it there
+VERSION      ?= $(shell git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null | sed 's/^v//')
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
@@ -86,6 +88,8 @@ image:
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
 	$(ENGINE) push $(IMAGE)
+	@v='$(VERSION)'; case $$v in ''|*-*) ;; *) for t in $$v $${v%.*}; do \
+	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/anotherim-server:$$t && $(ENGINE) push $(REGISTRY)/anotherim-server:$$t || exit 1; done ;; esac
 
 # The people directory's image builds libtacky's tackyd from its source and
 # appends directory/component/ to it: LIBTACKY_REF and LIBTACKY_GIT, when

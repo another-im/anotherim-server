@@ -1,11 +1,23 @@
 # Changelog
 
-## Unreleased
+Versions are semantic from 0.1.0 (the tags before it were dates: v2026.10.26, v2026.11.07). The image is
+`dev.another.im/another-im/anotherim-server:<version>`, `:<major.minor>` and `:latest`.
+
+## 0.1.0 — 2026-12-12
+
+The minimized server: ejabberd upstream master 2897ef11a (26.09.196) with nine patches (the 26.09 .debs: twenty-one),
+six modules of ours (`mod_apush`, `mod_client_access`, `mod_guests`, `mod_tombstones`, `mod_megolm`,
+`mod_account_quota`) and the Matrix gateway fork. Gone since v2026.11.07: `mod_asip`, `mod_schedule`,
+`mod_component_iq`, `mod_s3_upload`, `mod_pep_quota` (now `mod_account_quota`), the urn:tacky names, MUX's old name,
+the gateway's stale upstream patch series and about 1,500 lines of docs. Hardened after an audit of what stays: a
+guest cannot have a room relay for it, TURN relays to no private address, every component has a listener and a
+secret of its own, federation has a stanza limit. **A compose deployment: `make env` (same settings) before `make up`**
+(new component secrets and ports).
 
 - ejabberd.yml: the access rule `local`, which no option names (the ACL `local` stays), is gone; no behaviour change.
 - `mod_apush` no longer looks for `mod_schedule`'s release marker (`tacky_scheduled`), which nothing sets any more; its own namespaces are plain names, not one-element lists.
 - `mod_guests` no longer names `mod_schedule`'s namespace: with the module gone, a guest's schedule iq to the domain is refused by the domain allow-list as any unknown iq; `make test-guests` drops its schedule probes.
-- Removed: `mod_asip` (the SIP phone gateway), `mod_schedule` (server-side scheduled messages) and `mod_component_iq` (the owner, 2026-12-12: ship less). Their sources, eunit suites and coverage lines, the image's beams, the packages `ejabberd-mod-asip`, `ejabberd-mod-schedule` and `ejabberd-mod-component-iq` (`make module-deb` builds eight .debs now), their ejabberd.yml blocks (the commented-out `ejabberd_sip` listener and `mod_asip`, `mod_schedule`, `mod_component_iq`) and `make test-sip`, `make test-schedule` and `make test-cluster` (which tested `mod_schedule` on two nodes) are gone. `mod_component_iq` is redundant beside the patched `mod_privilege` (processone/ejabberd#4651, in `ejabberd-patch-captcha-pow` and upstream's master). The domain no longer advertises `https://ns.another.im/schedule/0`; held messages in the `schedule` table are not sent (the table stays in Mnesia, unused). `mod_guests` still refuses a guest's schedule request, and `mod_apush` still skips a message marked as a scheduled release; nothing else changes. On a server with the .debs: take `mod_asip`, `mod_schedule` and `mod_component_iq` (and an `ejabberd_sip` listener) out of `/opt/ejabberd/conf/ejabberd.yml`, `ejabberdctl reload_config` (or restart ejabberd), then `apt remove ejabberd-mod-asip ejabberd-mod-schedule ejabberd-mod-component-iq`.
+- Removed: `mod_asip` (the SIP phone gateway), `mod_schedule` (server-side scheduled messages) and `mod_component_iq` (the owner, 2026-12-12: ship less). Their sources, eunit suites and coverage lines, the image's beams, the packages `ejabberd-mod-asip`, `ejabberd-mod-schedule` and `ejabberd-mod-component-iq` (`make module-deb` builds eight .debs now), their ejabberd.yml blocks (the commented-out `ejabberd_sip` listener and `mod_asip`, `mod_schedule`, `mod_component_iq`) and `make test-sip`, `make test-schedule` and `make test-cluster` (which tested `mod_schedule` on two nodes) are gone. `mod_component_iq` is redundant beside the patched `mod_privilege` (processone/ejabberd#4651, in `ejabberd-patch-captcha-pow` and upstream's master). The domain no longer advertises `https://ns.another.im/schedule/0`; held messages in the `schedule` table are not sent (the table stays in Mnesia, unused). Nothing else changes. On a server with the .debs: take `mod_asip`, `mod_schedule` and `mod_component_iq` (and an `ejabberd_sip` listener) out of `/opt/ejabberd/conf/ejabberd.yml`, `ejabberdctl reload_config` (or restart ejabberd), then `apt remove ejabberd-mod-asip ejabberd-mod-schedule ejabberd-mod-component-iq`.
 - ejabberd.yml: dead and default-valued lines removed, no behaviour change: the `c2s` rule (its ACL `blocked` was never defined) and its listeners' `access`, the unused rules `trusted_network` and `delta_gateway`, the components' `access: all` and the push listener's `global_routes: false`, TURN's `auth_type`/`auth_realm` (S1).
 - Federation (5269): a stanza over 512 KiB is refused and each incoming s2s connection is shaped to 100 kB/s (`s2s_shaper`, `fast`), as stock ejabberd sets it; both were unlimited (M3).
 - TURN no longer relays to loopback, private, shared (100.64/10) or link-local peers (`turn_blacklist` on both 3478 listeners): any account's credentials could reach the container's own services, the host's LAN and cloud metadata (H1). A LAN-only deployment whose clients sit in those ranges removes its range there.
