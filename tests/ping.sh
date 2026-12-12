@@ -12,8 +12,10 @@
 # mute client without stream management is offline two minutes and the
 # ping's 32 seconds after its presence; the mute one with it, asked for an
 # acknowledgement (<r/>) in place of the ping, is still listed then, held
-# for resumption when its 15 seconds (mod_stream_mgmt's ack_timeout) are
-# up, and offline when the 30 seconds of resumption are. About four
+# for resumption when its 60 seconds (mod_stream_mgmt's ack_timeout, its
+# default, which ejabberd.yml keeps on purpose: 15 s cut sessions on a
+# congested uplink) are up, and offline when the 30 seconds of resumption
+# are: 120 + 60 + 30 = 210 s after its presence. About four
 # minutes. Exit status 0 when every check holds; KEEP=1 leaves the
 # container behind.
 set -euo pipefail
@@ -99,5 +101,7 @@ check "the mute client with stream management enabled resumption" grep -qx "sm: 
 check "still listed when the one without stream management was gone" [ "${listed_mutesm_at_mute_gone:-0}" -ge 1 ]
 check "held for resumption when its acknowledgement did not come" \
     grep -q "Closing c2s connection for mutesm@$DOMAIN/.*Timed out waiting for stream acknowledgement; waiting 30 seconds for stream resumption" <<<"$log"
-check "offline two minutes, the 15 and the 30 seconds after its presence" within 160 "$t_mutesm" 180
+# 210 s (120 + 60 + 30), less the 2 s of polling and a little early timer
+# down to 200, up to 225 (the loop watches until IDLE - 5 = 230)
+check "offline two minutes, the 60 and the 30 seconds after its presence" within 200 "$t_mutesm" 225
 exit "$fail"
