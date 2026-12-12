@@ -38,7 +38,8 @@ ejabberd_test_() ->
 			       {"what is remembered, and for how long", fun remembered/0},
 			       {"keep_for 0: nothing remembered, no FAST, no push", fun forget_host/0},
 			       {"the caps node when the agent names no software", fun caps/0},
-			       {"the session's side, odd cases", fun odd_cases/0}]]
+			       {"the session's side, odd cases", fun odd_cases/0},
+			       {"the store in SQL, FAST tokens in SQL, the Mnesia table copied in", fun sql_store/0}]]
      end}.
 
 %%--------------------------------------------------------------------
@@ -240,8 +241,9 @@ reset(U, S) ->
 %% The tests
 %%--------------------------------------------------------------------
 options() ->
-    ?assertMatch(#{desc := [_], opts := [_, _]}, ?M:mod_doc()),
-    ?assertEqual([{keep_for, 2592000000}, {store_ip, false}], ?M:mod_options(?HOST)),
+    ?assertMatch(#{desc := [_], opts := [_, _, _]}, ?M:mod_doc()),
+    ?assertEqual([{keep_for, 2592000000}, {store_ip, false}, {db_type, mnesia}], ?M:mod_options(?HOST)),
+    ?assert(is_function(?M:mod_opt_type(db_type))),
     ?assertEqual([{mod_auth_fast, soft}, {mod_push, soft}], ?M:depends(?HOST, [])),
     ?assertEqual(ok, ?M:reload(?HOST, #{}, #{})),
     ?assert(gen_mod:is_loaded(?HOST, ?M)),
@@ -577,3 +579,46 @@ odd_cases() ->
 								  <<"ip">> := <<"198.51.100.1">>}]}, C),
     ?assertEqual($s, binary:first(maps:get(id, C))),
     ejabberd_sm:close_session(SID, <<"carol">>, ?HOST, <<"old">>).
+
+%% sql.example: the clients in SQL, a row each, a change writing only its
+%% own; FAST tokens in mod_auth_fast's SQL store, a stranger's found there
+%% too. An old Mnesia table's records of the host are copied in once and
+%% deleted there; the table goes with its last record when no host keeps
+%% it in Mnesia.
+-define(SQL, <<"sql.example">>).
+sql_store() ->
+    reset(<<"ann">>, ?SQL),
+    Phone = session(<<"ann@sql.example/phone">>, #{ua => <<"ua-phone">>, device => <<"Pixel">>}),
+    Exp = erlang:system_time(second) + 3600,
+    ok = mod_auth_fast_sql:set_token(?SQL, <<"ann">>, <<"N", (sha(<<"ua-phone">>))/binary>>, current, <<"t1">>, Exp),
+    ok = mod_auth_fast_sql:set_token(?SQL, <<"ann">>, <<"U", (sha(<<"ua-old">>))/binary>>, current, <<"t2">>, Exp),
+    Clients = list(<<"ann@sql.example/phone">>),
+    ?assertMatch(#{auth := [<<"fast">>, <<"password">>]}, by_device(<<"Pixel">>, Clients)),
+    [Old] = by_id(?M:client_id(<<"ann">>, ?SQL, sha(<<"ua-old">>)), Clients),
+    ?assertMatch(#{auth := [<<"fast">>], connected := <<"false">>}, Old),
+    ?assert(recent(maps:get(first, Old))),
+    stop(Phone),
+    Id = ?M:client_id(<<"ann">>, ?SQL, sha(<<"ua-phone">>)),
+    ?assertMatch(#{Id := #{device := <<"Pixel">>}}, ?M:stored(<<"ann">>, ?SQL, erlang:system_time(second))),
+    %% a change of one client leaves the other's row alone
+    ok = ?M:upsert(<<"ann">>, ?SQL, <<"cother">>, fun(C) -> C#{last => erlang:system_time(second)} end),
+    ok = ?M:forget(<<"ann">>, ?SQL, Id),
+    ?assertEqual([<<"cother">>], maps:keys(?M:stored(<<"ann">>, ?SQL, erlang:system_time(second)))),
+    ?assertMatch({error, _}, ?M:change(<<"ann">>, ?SQL, fun(_) -> error(broken) end)),
+    ?assertEqual(ok, ?M:remove_user(<<"ann">>, ?SQL)),
+    ?assertEqual(#{}, ?M:stored(<<"ann">>, ?SQL, erlang:system_time(second))),
+    %% the Mnesia table of before: the host's records copied, twice is once
+    Now = erlang:system_time(second),
+    Rec = #{first => Now, last => Now, auth => [password]},
+    ok = mnesia:dirty_write({client_access, {<<"bob">>, ?SQL}, #{<<"cbob">> => Rec}}),
+    ?assertEqual(ok, ?M:init_store(?SQL, sql)),
+    ok = mnesia:dirty_write({client_access, {<<"bob">>, ?SQL}, #{<<"cbob">> => Rec}}),
+    ?assertEqual(ok, ?M:init_store(?SQL, sql)),
+    ?assertEqual(#{<<"cbob">> => Rec}, ?M:stored(<<"bob">>, ?SQL, Now)),
+    ?assertEqual([], mnesia:dirty_read(client_access, {<<"bob">>, ?SQL})),
+    ?assertEqual(ok, ?M:drop_table([?HOST])),
+    {atomic, ok} = mnesia:clear_table(client_access),
+    ?assertEqual(ok, ?M:drop_table([])),
+    ?assertNot(lists:member(client_access, mnesia:system_info(tables))),
+    {atomic, ok} = mnesia:create_table(client_access, [{disc_copies, [node()]}, {attributes, [us, clients]}]),
+    ?assertEqual(ok, ?M:remove_user(<<"bob">>, ?SQL)).
