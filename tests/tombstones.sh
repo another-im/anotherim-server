@@ -66,9 +66,8 @@ out=$(ctl generate_invite "$DOMAIN" 2>&1)
 token=$(sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p' <<<"$out" | head -1)
 check "an invitation is made" [ -n "$token" ]
 reg carol "$token"
-# (on SQL mod_invites' transaction loses the conflict's text: not-allowed)
-check "carol, removed, may not come back by an invitation" \
-    eval 'has "register carol: error conflict $used" || has "register carol: error not-allowed Not allowed"'
+check "carol, removed, may not come back by an invitation (a conflict that says why)" \
+    has "register carol: error conflict $used"
 reg dave "$token"
 check "the invitation still serves dave" has "register dave: result"
 
