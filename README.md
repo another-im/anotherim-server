@@ -38,7 +38,7 @@ anotherim-server/
     test_runner.erl        runs the tests under cover; starts the ejabberd they test on
     modules/
       mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
-      mod_pep_quota/       a byte quota on each account's PEP: a publish past it refused, nothing evicted
+      mod_account_quota/   one storage quota per account: the oldest archived messages trimmed past it, a PEP publish refused
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
       mod_guests/          anonymous sessions (the rooms' guests): the fence, proof of work, rate, cap, sweep
       mod_tombstones/      a deleted account's username never registered again
@@ -58,7 +58,7 @@ anotherim-server/
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/silent/0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by the release's own `mod_http_upload`, the files in the `uploads` volume, behind the operator's TLS proxy. See "Uploads" below. |
-| **PEP quota** | Everything an account keeps in its PEP (XEP-0163: the sync store, shared items, bookmarks, OMEMO, the avatar…) within 10 MiB (`mod_pep_quota`): a publish past it is refused with `<resource-constraint/>`, nothing is evicted. Details: `ejabberd/modules/mod_pep_quota/README.md`. |
+| **account quota** | 128 MiB per account over what the server keeps for it (`mod_account_quota`): PEP (XEP-0163: the avatar, OMEMO, bookmarks, the sync store, sticker packs, saved items…), the vCard, private storage, the offline spool and the message archive; not uploads. Soft: hourly, an account past it loses its oldest archived messages until it is within it, and nothing else is ever deleted; a PEP publish that would take PEP + vCard + private storage past it is refused with `<resource-constraint/>`. `ejabberdctl account_quota_usage USER HOST`, `account_quota_cleanup`, `account_quota_cleanup_account USER HOST`. Details: `ejabberd/modules/mod_account_quota/README.md`. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. See "Delta Chat" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
@@ -1555,7 +1555,7 @@ make test-up-gateway   # live: the UnifiedPush gateway, a distributor and pushes
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 make test-tombstones     # live: a deleted username refused, freed by hand, expired
-make test-pep-quota      # live: the PEP quota to the byte
+make test-account-quota  # live: the account quota: PEP to the byte, the archive trimmed
 make test-admin-api      # live: the admin API takes the admin's OAuth token alone
 make test-matrix    # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
@@ -1658,17 +1658,26 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     SQLite or PostgreSQL, and the store failing (a registration refused,
     the commands' errors), and `access`: a name the rule denies (a guest's
     digits) gets no tombstone.
-  - `mod_pep_quota_tests` (PEP on Mnesia) and `mod_pep_quota_sql_tests`
-    (PEP on SQL, SQLite), the same cases: publishes routed as a client's
-    iqs through `filter_packet` to `mod_pubsub`; the ledger after a
-    publish, a replace, a retract, a node deleted, a purge (no hook: found
-    by the refusal's rebuild), a removed account; the refusal at the exact
-    byte with the items there still readable; a full account replacing
-    with no more; the rebuild after a start and its pause; an item evicted
-    by `max_items` (a node of one, of three) counted as freed; a node that
+  - `mod_account_quota_tests` (PEP on Mnesia, no archive) and
+    `mod_account_quota_sql_tests` (PEP and the archive on SQL, SQLite),
+    the same cases: publishes routed as a client's iqs through
+    `filter_packet` to `mod_pubsub`; the ledger after a publish, a
+    replace, a retract, a node deleted, a purge (no hook: found by the
+    refusal's rebuild), a removed account; the refusal at the exact byte
+    with the items there still readable; a full account replacing with no
+    more; the rebuild after a start and its pause; an item evicted by
+    `max_items` (a node of one, of three) counted as freed; a node that
     keeps no item, one that keeps its last; `max_items_node: unlimited`;
     an account the access rule leaves free; no `mod_pubsub`; the SQL store
-    failing under the rebuild.
+    failing under the rebuild; the vCard and private storage leaving PEP
+    less room; usage by part (an offline message too); the three
+    commands and their errors; the timer, its reload and `infinity`. On
+    SQL, rows in `mod_mam_sql`'s table: the cleanup in pages of accounts
+    trimming the oldest rows in pages to the byte (the archive alone, PEP
+    beside it, a vCard past the limit alone: the whole archive, the
+    account still refused), a room's archive, a free account and one
+    within the quota untouched, the commands, the archive's table gone
+    and its deletes refused.
   - `muc_captcha_grace_tests` (processone/ejabberd#4659's own): the grace
     period's waiver and bookkeeping in the patched `mod_muc_room`.
   - `muc_captcha_room_tests` runs a captcha-protected room of the patched
@@ -1894,7 +1903,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
 - **`make test-module-deb`** builds the module packages and the patch
   package (`make module-deb`: ejabberd-mod-apush,
   ejabberd-mod-client-access, ejabberd-mod-guests, ejabberd-mod-tombstones,
-  ejabberd-mod-megolm, ejabberd-mod-pep-quota, ejabberd-mod-matrix-gw
+  ejabberd-mod-megolm, ejabberd-mod-account-quota, ejabberd-mod-matrix-gw
   and ejabberd-patch-captcha-pow, for a server on ProcessOne's own
   ejabberd 26.09-1 .deb) and installs all but the Matrix gateway's (make
   test-matrix-deb has that one) beside that .deb, installed with apt on Debian
@@ -1983,14 +1992,20 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     frees bob, who registers again, and a second one says there is none;
   - with `expire` made three seconds (`reload_config`), ann's name is free
     once they are past, and nothing expired is listed.
-- **`make test-pep-quota`** runs the image as `make env` writes it, real
-  stanzas from `tests/xmpp-client.py`: the admin's PEP (no shaper slows
-  it) takes 52 items of 200000 bytes and refuses the 53rd
-  (`resource-constraint`, `wait`); an item to the very byte of 10 MiB is
-  taken, one more refused; the items there read back; a replace one byte
-  larger is refused, smaller and back to the limit taken; a retract makes
-  room for one item and no more; a node of one item takes a new id in the
-  old one's place, not a bigger one.
+- **`make test-account-quota`** runs the image as `make env` writes it,
+  the quota lowered to 4 MiB in the running server (`reload_config`),
+  real stanzas from `tests/xmpp-client.py`: the admin's PEP (no shaper
+  slows it) takes 20 items of 200000 bytes and refuses the 21st
+  (`resource-constraint`, `wait`); an item to the very byte is taken, one
+  more refused; a replace one byte larger is refused, smaller taken; a
+  retract makes room for one item and no more. bob keeps a vCard and a PEP
+  item, then gets 30 messages of 200000 bytes from the admin:
+  `account_quota_usage` has him past the limit,
+  `account_quota_cleanup_account` deletes his oldest messages and no more
+  than it takes, the rest of his archive and his vCard and PEP item read
+  back. The timer (`cleanup_interval` made 3 s) empties the admin's
+  archive, his PEP alone being near the limit, and a publish of his that
+  PEP alone would take past it is refused.
 - **`make test-admin-api`** runs the image as `make env` writes it and
   calls the API from the server's own loopback, where the sidecars are. No
   credentials (registered_users, status, change_password) and the admin's

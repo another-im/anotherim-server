@@ -1,7 +1,8 @@
-# The ejabberd mod_pep_quota_tests starts: example.com with PEP (mod_pubsub's
-# pep plugin, on mnesia) and the quota at 1000 bytes, for everyone but the
-# ACL free; unlimited.example the same with max_items_node unlimited;
-# nopubsub.example the quota without mod_pubsub. No listener: the suite
+# The ejabberd mod_account_quota_tests starts: example.com with PEP
+# (mod_pubsub's pep plugin, on mnesia), the vCard, private storage and the
+# offline spool, no archive, and the quota at 1000 bytes, for everyone but
+# the ACL free; unlimited.example the same with max_items_node unlimited
+# and no timer; nopubsub.example the quota alone. No listener: the suite
 # routes its IQs itself. @DIR@ is the test's own directory.
 hosts:
   - example.com
@@ -24,9 +25,15 @@ modules:
     plugins:
       - flat
       - pep
-  mod_pep_quota:
+  mod_vcard:
+    search: false
+  mod_private: {}
+  mod_offline: {}
+  mod_account_quota:
     limit: 1000
     access: quota
+    cleanup_batch: 2
+    delete_batch: 2
 host_config:
   unlimited.example:
     modules:
@@ -36,9 +43,10 @@ host_config:
           - flat
           - pep
         max_items_node: unlimited
-      mod_pep_quota:
+      mod_account_quota:
         limit: 1000
+        cleanup_interval: infinity
   nopubsub.example:
     modules:
-      mod_pep_quota:
+      mod_account_quota:
         limit: 1000

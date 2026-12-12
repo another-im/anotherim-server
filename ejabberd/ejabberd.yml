@@ -38,8 +38,8 @@
 ###   modules of ours compiled in: mod_apush (a plugin for the stock
 ###   mod_push: what a device is woken for, sealed to its key, published to
 ###   the apushd daemon on the component port), mod_tombstones (a
-###   deleted account's username never registered again) and mod_pep_quota
-###   (a byte quota on each account's PEP); XEP-0363 uploads are the
+###   deleted account's username never registered again) and mod_account_quota
+###   (one storage quota per account); XEP-0363 uploads are the
 ###   release's own mod_http_upload, the files on the server's disk.
 ### * Registration: in band (XEP-0077) and only behind the proof of work --
 ###   the release's mod_register with captcha_protected and the top-level
@@ -636,8 +636,8 @@ modules:
   ## PEP and pubsub.<domain>. max_items_node is what a node asked for
   ## pubsub#max_items `max` keeps (ejabberd's default 1000): the nodes the
   ## apps grow (bookmarks, read positions, the sync store, shared items)
-  ## would drop their oldest item past it, silently; mod_pep_quota bounds
-  ## the bytes instead.
+  ## would drop their oldest item past it, silently; mod_account_quota
+  ## bounds the bytes instead.
   mod_pubsub:
     access_createnode: pubsub_createnode
     max_items_node: 10000
@@ -647,12 +647,16 @@ modules:
     force_node_config:
       storage:bookmarks:
         access_model: whitelist
-  ## Everything an account keeps in its PEP within 10 MiB
-  ## (ejabberd/modules/mod_pep_quota): a publish past it is refused with
-  ## <resource-constraint/>, nothing evicted; a replace with no more bytes
-  ## always passes.
-  mod_pep_quota:
-    limit: 10485760
+  ## One storage quota per account, 128 MiB, over what the server keeps
+  ## for it: PEP, the vCard, private storage, the offline spool and the
+  ## archive (ejabberd/modules/mod_account_quota; uploads are not in it).
+  ## Hourly, an account past it loses its oldest archived messages until
+  ## it is within it again; nothing else is deleted. A PEP publish that
+  ## would take PEP + vCard + private storage past it is refused with
+  ## <resource-constraint/>. ejabberdctl account_quota_usage USER HOST,
+  ## account_quota_cleanup, account_quota_cleanup_account USER HOST.
+  mod_account_quota:
+    limit: 134217728
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
   ## apps and seals it; other clients' registrations are mod_push's alone.

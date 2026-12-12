@@ -22,12 +22,30 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and send one chat message per BODY, then wait a second so they
       are routed before the stream closes. Prints `sent`.
 
-  xmpp-client.py pepquota HOST PORT JID PASSWORD
-      fill the account's PEP (mod_pep_quota) with items of 200000 bytes
-      until a publish is refused; then read the first and the last back,
-      replace one with less, retract one and publish again, and a
-      max_items 1 node's new item that replaces its old. Prints
-      `<what>: <outcome>` lines.
+  xmpp-client.py pepquota HOST PORT JID PASSWORD [LIMIT]
+      fill the account's PEP (mod_account_quota, LIMIT bytes, 10485760 by
+      default) with items of 200000 bytes until a publish is refused; then
+      read the first and the last back, replace one with less, retract
+      one and publish again, and a max_items 1 node's new item that
+      replaces its old. Prints `<what>: <outcome>` lines.
+
+  xmpp-client.py mamfill HOST PORT JID PASSWORD TO COUNT SIZE
+      send TO COUNT chat messages whose bodies are `m<i>:` and padding to
+      SIZE characters, then a ping for them to be routed. Prints `sent
+      COUNT`.
+
+  xmpp-client.py keep HOST PORT JID PASSWORD
+      what an account keeps beside its archive: a vCard with a PHOTO of
+      20000 base64 characters and a PEP item of 30000 bytes (node
+      urn:test:keep, id k1). Prints `vcard: <outcome>`, `pep: <outcome>`.
+
+  xmpp-client.py held HOST PORT JID PASSWORD
+      what the account still has: `vcard photo: <characters>`, `pep k1:
+      yes|no` and `mam: <count> first <m..> last <m..>` (the archive, its
+      bodies' `m<i>` prefixes).
+
+  xmpp-client.py publish1 HOST PORT JID PASSWORD NODE SIZE
+      one PEP item of SIZE bytes into NODE. Prints `publish: <outcome>`.
 
   xmpp-client.py upload HOST PORT JID PASSWORD SERVICE BASE...
       a XEP-0363 slot from SERVICE, its PUT and GET URLs printed (`put
@@ -2606,6 +2624,70 @@ def pepquota(host, port, jid, password, limit=10485760):
     s.close()
 
 
+NS_MAM2 = "urn:xmpp:mam:2"
+NS_RSM = "http://jabber.org/protocol/rsm"
+
+
+def mamfill(host, port, jid, password, to, count, size):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    for i in range(int(count)):
+        head = "m%d:" % i
+        s.write("<message to=%s type='chat' id='f%d'><body>%s</body></message>"
+                % (quoteattr(to), i, head + "a" * (int(size) - len(head))))
+    ask(s, "<ping xmlns='urn:xmpp:ping'/>", "ping1", "get", jid.split("@", 1)[1])
+    s.close()
+    print("sent %s" % count, flush=True)
+
+
+def keep(host, port, jid, password):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    photo = base64.b64encode(os.urandom(15000)).decode()
+    print("vcard: %s" % condition(ask(s, "<vCard xmlns='vcard-temp'><FN>kept</FN><PHOTO><TYPE>image/png</TYPE>"
+                                         "<BINVAL>%s</BINVAL></PHOTO></vCard>" % photo, "v1", "set")), flush=True)
+    print("pep: %s" % condition(publish_item(s, "urn:test:keep", "k1", 30000, "k1")), flush=True)
+    s.close()
+
+
+def held(host, port, jid, password):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    v = ask(s, "<vCard xmlns='vcard-temp'/>", "v2")
+    binval = v.find("{vcard-temp}vCard/{vcard-temp}PHOTO/{vcard-temp}BINVAL")
+    print("vcard photo: %d" % (len(binval.text) if binval is not None and binval.text else 0), flush=True)
+    got = ask(s, "<pubsub xmlns='%s'><items node='urn:test:keep'><item id='k1'/></items></pubsub>" % NS_PUBSUB, "g1")
+    print("pep k1: %s" % ("yes" if list(got.iter("{%s}item" % NS_PUBSUB)) else "no"), flush=True)
+    bodies, after = [], None
+    while True:
+        rsm = "<max>100</max>" + ("<after>%s</after>" % after if after else "")
+        qid = "q%d" % len(bodies)
+        s.write("<iq type='set' id='%s'><query xmlns='%s' queryid='%s'><set xmlns='%s'>%s</set></query></iq>"
+                % (qid, NS_MAM2, qid, NS_RSM, rsm))
+        while True:
+            el = s.read()
+            if el is None:
+                raise RuntimeError("no answer to the archive's query")
+            if el.tag == q(NS_CLIENT, "message"):
+                b = el.find("{%s}result/{urn:xmpp:forward:0}forwarded/{%s}message/{%s}body"
+                            % (NS_MAM2, NS_CLIENT, NS_CLIENT))
+                if b is not None:
+                    bodies.append(b.text.split(":", 1)[0])
+            elif el.tag == q(NS_CLIENT, "iq") and el.get("id") == qid:
+                break
+        fin = el.find("{%s}fin" % NS_MAM2)
+        last = fin.find("{%s}set/{%s}last" % (NS_RSM, NS_RSM)) if fin is not None else None
+        if fin is None or fin.get("complete") == "true" or last is None:
+            break
+        after = last.text
+    print("mam: %d first %s last %s" % (len(bodies), bodies[0] if bodies else "-", bodies[-1] if bodies else "-"),
+          flush=True)
+    s.close()
+
+
+def publish1(host, port, jid, password, node, size):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    print("publish: %s" % condition(publish_item(s, node, "one", int(size), "p1")), flush=True)
+    s.close()
+
+
 def upload(host, port, jid, password, service, *bases):
     import urllib.request, urllib.error, urllib.parse
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
@@ -2731,8 +2813,16 @@ if __name__ == "__main__":
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
-    elif cmd == "pepquota" and len(args) == 4:
-        pepquota(args[0], int(args[1]), *args[2:])
+    elif cmd == "mamfill" and len(args) == 7:
+        mamfill(args[0], int(args[1]), *args[2:])
+    elif cmd == "keep" and len(args) == 4:
+        keep(args[0], int(args[1]), *args[2:])
+    elif cmd == "held" and len(args) == 4:
+        held(args[0], int(args[1]), *args[2:])
+    elif cmd == "publish1" and len(args) == 6:
+        publish1(args[0], int(args[1]), *args[2:])
+    elif cmd == "pepquota" and len(args) in (4, 5):
+        pepquota(args[0], int(args[1]), *args[2:4], *[int(a) for a in args[4:]])
     elif cmd == "peplast" and len(args) == 3:
         peplast(args[0], int(args[1]), args[2])
     elif cmd == "upload" and len(args) >= 6:

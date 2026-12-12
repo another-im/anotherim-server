@@ -1,18 +1,21 @@
-%%% mod_pep_quota's tests, on an ejabberd started in this node with PEP
+%%% mod_account_quota's tests, on an ejabberd started in this node with PEP
 %%% and the quota at 1000 bytes (the suite's .yml): publishes routed as a
 %%% client's IQs, through the router's filter_packet to mod_pubsub, and the
 %%% ledger against what the storage keeps -- a publish, a replace, a
 %%% retract, a purge, a node deleted, the refusal at the exact boundary
 %%% (the items there still readable), a shrink of a full account, the
 %%% rebuild, an item a node's max_items evicted, a node that keeps no item,
-%%% an account the access rule leaves free, a removed account.
+%%% an account the access rule leaves free, a removed account; the
+%%% vCard and private storage in the kept part, usage by part, the
+%%% commands and the timer. The archive's tests are the suites' own
+%%% (mam/0, mam_down/0): MAM on SQL in mod_account_quota_sql_tests.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 -include("pubsub.hrl").
 
 -define(HOST, <<"example.com">>).
--define(M, mod_pep_quota).
+-define(M, mod_account_quota).
 -define(LIMIT, 1000).
 
 %%--------------------------------------------------------------------
@@ -45,8 +48,8 @@ server_test_() ->
     {setup,
      fun() ->
 	     Dir = test_runner:start_ejabberd(?MODULE),
-	     {atomic, ok} = mnesia:clear_table(pep_quota_item),
-	     {atomic, ok} = mnesia:clear_table(pep_quota_account),
+	     {atomic, ok} = mnesia:clear_table(account_quota_item),
+	     {atomic, ok} = mnesia:clear_table(account_quota_account),
 	     ?M:set_pause(0),
 	     Dir
      end,
@@ -67,7 +70,13 @@ server_test_() ->
 			       {"a removed account", fun removed/0},
 			       {"what is not a publish to an account passes", fun others/0},
 			       {"no mod_pubsub: nothing to read, the ledger decides", fun no_pubsub/0},
-			       {"the storage failing under the rebuild", fun store_down/0}]]
+			       {"the storage failing under the rebuild", fun store_down/0},
+			       {"the vCard and private storage count in the kept part", fun kept/0},
+			       {"usage by part", fun usage/0},
+			       {"the commands", fun commands/0},
+			       {"the timer", fun timer/0},
+			       {"the archive: measured and trimmed", fun mam/0},
+			       {"the archive's store failing", fun mam_down/0}]]
      end}.
 
 jid(U) -> jid:make(U, ?HOST).
@@ -181,7 +190,8 @@ pause() ->
 	%% the ledger was rebuilt a moment ago: refused on it alone
 	?assertEqual(full(), publish(U, <<"n1">>, <<"c">>, el(300))),
 	%% a rebuild long ago: done again
-	mnesia:dirty_write({pep_quota_account, {U, ?HOST}, erlang:system_time(millisecond) - 3600000}),
+	[A] = mnesia:dirty_read(account_quota_account, {U, ?HOST}),
+	mnesia:dirty_write(setelement(3, A, erlang:system_time(millisecond) - 3600000)),
 	?assertEqual(result, publish(U, <<"n1">>, <<"c">>, el(300)))
     after
 	?M:set_pause(0)
@@ -195,8 +205,8 @@ rebuild() ->
     ?assertEqual(result, publish(U, <<"n2">>, <<"b">>, el(300))),
     Before = ?M:ledger(U, ?HOST),
     %% as after a start: the ledger empty
-    {atomic, ok} = mnesia:clear_table(pep_quota_item),
-    {atomic, ok} = mnesia:clear_table(pep_quota_account),
+    {atomic, ok} = mnesia:clear_table(account_quota_item),
+    {atomic, ok} = mnesia:clear_table(account_quota_account),
     ?assertEqual([], ?M:ledger(U, ?HOST)),
     ?assertEqual(full(), publish(U, <<"n2">>, <<"c">>, el(301))),
     ?assertEqual(Before, ?M:ledger(U, ?HOST)),
@@ -266,7 +276,7 @@ removed() ->
     ?assertNotEqual([], ?M:ledger(U, ?HOST)),
     ok = ejabberd_auth:remove_user(U, ?HOST),
     ?assertEqual([], ?M:ledger(U, ?HOST)),
-    ?assertEqual([], mnesia:dirty_read(pep_quota_account, {U, ?HOST})).
+    ?assertEqual([], mnesia:dirty_read(account_quota_account, {U, ?HOST})).
 
 others() ->
     Ann = jid:make(<<"ann">>, ?HOST, <<"phone">>),
@@ -297,9 +307,8 @@ others() ->
 					   <<"i">>)),
     ?assertEqual(ok, ?M:pubsub_delete_node(?HOST, <<"pubsub.", ?HOST/binary>>, <<"n">>, 1)),
     %% the module's options and the rest of gen_mod
-    ?assertEqual(ok, ?M:reload(?HOST, #{}, #{})),
-    ?assertEqual([{mod_pubsub, soft}], ?M:depends(?HOST, #{})),
-    ?assertMatch(#{desc := _, opts := [_, _]}, ?M:mod_doc()).
+    ?assertEqual([{mod_pubsub, soft}, {mod_mam, soft}], ?M:depends(?HOST, #{})),
+    ?assertMatch(#{desc := _, opts := [_, _, _, _, _]}, ?M:mod_doc()).
 
 no_pubsub() ->
     S = <<"nopubsub.example">>,
@@ -320,3 +329,107 @@ no_pubsub() ->
     ?assertEqual([], ?M:node_rows({U, S}, #pubsub_node{nodeid = {{U, S, <<>>}, <<"n1">>}, id = 1,
 							type = <<"pep">>})),
     ?assertEqual(ok, ?M:stop(S)).
+
+%%--------------------------------------------------------------------
+%% The kept part, usage, the commands, the timer
+%%--------------------------------------------------------------------
+
+vcard_el(N) ->
+    %% a vCard of N bytes as stored: <vCard xmlns='vcard-temp'><FN>...</FN></vCard>
+    Pad = N - byte_size(<<"<vCard xmlns='vcard-temp'><FN></FN></vCard>">>),
+    #vcard_temp{fn = binary:copy(<<"v">>, Pad)}.
+
+set_vcard(U, N) ->
+    ok = mod_vcard:set_vcard(U, ?HOST, vcard_el(N)),
+    ?assertEqual(N, ?M:payload_size(mod_vcard:get_vcard(U, ?HOST))).
+
+%% private storage of N bytes under one namespace
+private_el(N) ->
+    Pad = N - byte_size(<<"<p xmlns='urn:test:private'></p>">>),
+    #xmlel{name = <<"p">>, attrs = [{<<"xmlns">>, <<"urn:test:private">>}],
+	   children = [{xmlcdata, binary:copy(<<"p">>, Pad)}]}.
+
+set_private(U, N) ->
+    ok = mod_private:set_data(jid(U), [{<<"urn:test:private">>, private_el(N)}]).
+
+kept() ->
+    U = <<"ken">>,
+    set_vcard(U, 300),
+    set_private(U, 200),
+    ok = node(U, <<"n1">>, [{max_items, max}]),
+    %% the first publish reads the account: 500 kept beside PEP
+    ?assertEqual(full(), publish(U, <<"n1">>, <<"a">>, el(501))),
+    ?assertEqual(result, publish(U, <<"n1">>, <<"a">>, el(500))),
+    ?assertEqual(full(), publish(U, <<"n1">>, <<"b">>, el(20))),
+    %% a smaller vCard: the refusal's rebuild reads it again
+    set_vcard(U, 100),
+    ?assertEqual(result, publish(U, <<"n1">>, <<"b">>, el(200))),
+    ?assertEqual(full(), publish(U, <<"n1">>, <<"c">>, el(20))),
+    Usage = ?M:usage(U, ?HOST),
+    ?assertEqual(700, proplists:get_value(pep, Usage)),
+    ?assertEqual(100, proplists:get_value(vcard, Usage)),
+    ?assertEqual(200, proplists:get_value(private, Usage)).
+
+usage() ->
+    U = <<"lea">>,
+    _ = ejabberd_auth:try_register(U, ?HOST, <<"secret">>),	% registered by the suite before, maybe
+    set_vcard(U, 150),
+    set_private(U, 120),
+    ?assertEqual(result, publish(U, <<"n1">>, <<"a">>, el(90))),
+    Msg = #message{id = <<"m1">>, type = chat, from = jid:make(<<"ann">>, ?HOST, <<"phone">>), to = jid(U),
+		   body = [#text{data = <<"hello">>}]},
+    ejabberd_router:route(Msg),
+    Usage = wait_usage(U, fun(Us) -> proplists:get_value(offline, Us) > 0 end),
+    ?assertMatch([{pep, 90}, {vcard, 150}, {private, 120}, {offline, _}, {mam, _}, {total, _}, {limit, ?LIMIT}],
+		 Usage),
+    ?assertEqual(lists:sum([B || {P, B} <- Usage, P /= total, P /= limit]), proplists:get_value(total, Usage)),
+    %% no pubsub: PEP by the ledger
+    S = <<"nopubsub.example">>,
+    ?assertMatch([{pep, 100}, {vcard, 0}, {private, 0}, {offline, 0}, {mam, 0}, {total, 100}, {limit, ?LIMIT}],
+		 ?M:usage(<<"hal">>, S)).
+
+wait_usage(U, Ready) ->
+    wait_usage(U, Ready, 50).
+wait_usage(U, Ready, N) ->
+    Us = ?M:usage(U, ?HOST),
+    case Ready(Us) orelse N == 0 of
+	true -> Us;
+	false -> timer:sleep(100), wait_usage(U, Ready, N - 1)
+    end.
+
+commands() ->
+    {ok, _} = ?M:account_quota_cleanup(),
+    {ok, Text} = ?M:account_quota_cleanup_account(<<"lea">>, ?HOST),
+    ?assertMatch({_, _}, binary:match(Text, <<"lea@example.com: ">>)),
+    Usage = ?M:account_quota_usage(<<"Lea">>, ?HOST),
+    ?assertMatch([{<<"pep">>, 90}, {<<"vcard">>, 150} | _], Usage),
+    ?assertEqual({<<"limit">>, ?LIMIT}, lists:last(Usage)),
+    ?assertMatch({error, invalid_user, 1, _}, ?M:account_quota_usage(<<"a@b">>, ?HOST)),
+    ?assertMatch({error, invalid_user, 1, _}, ?M:account_quota_cleanup_account(<<>>, ?HOST)),
+    ?assertMatch({error, invalid_host, 1, _}, ?M:account_quota_usage(<<"lea">>, <<"a", 0, "b">>)),
+    ?assertMatch({error, invalid_host, 1, _}, ?M:account_quota_usage(<<"lea">>, <<"elsewhere.example">>)).
+
+timer() ->
+    Proc = gen_mod:get_module_proc(?HOST, ?M),
+    {?HOST, TRef} = sys:get_state(Proc),
+    ?assert(is_reference(TRef)),
+    %% the timer's message: a cleanup, and the next one scheduled
+    Proc ! {timeout, TRef, cleanup},
+    {?HOST, TRef2} = sys:get_state(Proc),
+    ?assert(is_reference(TRef2) andalso TRef2 /= TRef),
+    %% a stale timer's message, anything else: nothing
+    Proc ! {timeout, TRef, cleanup},
+    Proc ! other,
+    ?assertEqual(ok, gen_server:call(Proc, anything)),
+    gen_server:cast(Proc, anything),
+    ?assertEqual({?HOST, TRef2}, sys:get_state(Proc)),
+    %% reload: scheduled again
+    ok = ?M:reload(?HOST, #{}, #{}),
+    {?HOST, TRef3} = sys:get_state(Proc),
+    ?assert(TRef3 /= TRef2),
+    %% cleanup_interval infinity: none
+    ?assertEqual({<<"unlimited.example">>, undefined},
+		 sys:get_state(gen_mod:get_module_proc(<<"unlimited.example">>, ?M))),
+    ?assert(?M:leader()),
+    ?assertEqual(ok, ?M:terminate(normal, x)),
+    ?assertEqual({ok, x}, ?M:code_change(old, x, extra)).

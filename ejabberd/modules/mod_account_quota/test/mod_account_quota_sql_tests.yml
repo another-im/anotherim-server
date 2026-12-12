@@ -1,6 +1,7 @@
-# The ejabberd mod_pep_quota_sql_tests starts: mod_pep_quota_tests.yml's
-# with mod_pubsub on SQL (SQLite in the test's own directory, @DIR@), as a
-# server with its PEP in SQL runs it: the rebuild reads the SQL plugins.
+# The ejabberd mod_account_quota_sql_tests starts: mod_account_quota_tests.yml's
+# with mod_pubsub and mod_mam on SQL (SQLite in the test's own directory,
+# @DIR@), as a server with its PEP and archive in SQL runs it: the rebuild
+# reads the SQL plugins, the cleanup mod_mam_sql's table.
 hosts:
   - example.com
   - unlimited.example
@@ -26,9 +27,18 @@ modules:
     plugins:
       - flat
       - pep
-  mod_pep_quota:
+  mod_vcard:
+    search: false
+  mod_private: {}
+  mod_offline: {}
+  mod_mam:
+    db_type: sql
+    default: always
+  mod_account_quota:
     limit: 1000
     access: quota
+    cleanup_batch: 2
+    delete_batch: 2
 host_config:
   unlimited.example:
     modules:
@@ -39,9 +49,10 @@ host_config:
           - flat
           - pep
         max_items_node: unlimited
-      mod_pep_quota:
+      mod_account_quota:
         limit: 1000
+        cleanup_interval: infinity
   nopubsub.example:
     modules:
-      mod_pep_quota:
+      mod_account_quota:
         limit: 1000

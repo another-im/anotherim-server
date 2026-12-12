@@ -24,9 +24,10 @@
 #   mod_megolm            the server's side of https://ns.another.im/megolm/0:
 #                         the claim of the devices' one-time keys from their
 #                         PEP pool (ejabberd/modules/mod_megolm)
-#   mod_pep_quota         a byte quota on what an account keeps in its PEP:
-#                         a publish past it refused, nothing evicted
-#                         (ejabberd/modules/mod_pep_quota)
+#   mod_account_quota     one storage quota per account (PEP, vCard, private
+#                         storage, offline, archive): the oldest archived
+#                         messages trimmed past it, a PEP publish refused
+#                         (ejabberd/modules/mod_account_quota)
 #   mod_matrix_gw         our fork of the release's Matrix gateway, under
 #                         upstream's module names: its beams replace the
 #                         release's own in ebin (ejabberd/modules/mod_matrix_gw)
@@ -196,7 +197,7 @@ COPY ejabberd/modules/mod_client_access /build/mod_client_access
 COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_megolm /build/mod_megolm
-COPY ejabberd/modules/mod_pep_quota /build/mod_pep_quota
+COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 # the patches' eunit suites (ejabberd/patches/test, the 26.09 set's, which
 # test what master has of it too) and upstream's for what it took of ours
@@ -212,7 +213,7 @@ ARG EJABBERD_VERSION
 ARG EJABBERD_COMMIT
 RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION MATRIX_GW_STAMP=$MATRIX_GW_STAMP \
         /build/build-modules.sh \
- && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_matrix_gw and the patches' eunit passed against ejabberd $EJABBERD_VERSION (master $EJABBERD_COMMIT)" > /build/eunit-passed \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota, mod_matrix_gw and the patches' eunit passed against ejabberd $EJABBERD_VERSION (master $EJABBERD_COMMIT)" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image

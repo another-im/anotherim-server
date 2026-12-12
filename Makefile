@@ -14,11 +14,11 @@
 #   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
 #                                      in libtacky's build image, against a built checkout
 #   make test                          the image's build, stopping at the test stage (eunit)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-pep-quota
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_client_access, mod_guests, mod_tombstones (+its two backends), mod_megolm, mod_pep_quota, the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, mod_stream_mgmt, ejabberd_auth_anonymous, mod_register, mod_last, mod_auth_fast, mod_scram_upgrade, mod_roster, mod_pubsub, the release's modules on mod_muc_room.hrl, the header; the xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous, xmpp_stream_in) as eight .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_client_access, mod_guests, mod_tombstones (+its two backends), mod_megolm, mod_account_quota (+mod_account_quota_sql), the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, mod_stream_mgmt, ejabberd_auth_anonymous, mod_register, mod_last, mod_auth_fast, mod_scram_upgrade, mod_roster, mod_pubsub, the release's modules on mod_muc_room.hrl, the header; the xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous, xmpp_stream_in) as eight .debs for ProcessOne's ejabberd 26.09-1
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
@@ -65,7 +65,7 @@
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README. make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-pep-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -140,7 +140,7 @@ test:
 # ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
 # (mod_apush with mod_apush_muc), ejabberd-mod-client-access,
 # ejabberd-mod-guests, ejabberd-mod-tombstones, ejabberd-mod-megolm,
-# ejabberd-mod-pep-quota, ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
+# ejabberd-mod-account-quota, ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege,
 # the release's other modules built on mod_muc_room.hrl and the header, over
 # the release's, by dpkg-divert; mod_stream_mgmt, ejabberd_config and the
@@ -210,9 +210,10 @@ test-guests: image
 test-tombstones: image
 	ENGINE=$(ENGINE) tests/tombstones.sh $(IMAGE)
 
-# The PEP quota end to end: mod_pep_quota to the byte, with real stanzas.
-test-pep-quota: image
-	ENGINE=$(ENGINE) tests/pep-quota.sh $(IMAGE)
+# The account quota end to end (mod_account_quota): PEP to the byte, an
+# archive trimmed oldest first by the command and by the timer, real stanzas.
+test-account-quota: image
+	ENGINE=$(ENGINE) tests/account-quota.sh $(IMAGE)
 
 # Offline delivery past max_user_offline_messages: an archived message is
 # never bounced as "offline message queue is full" (anotherim-server#3). ~30 s.

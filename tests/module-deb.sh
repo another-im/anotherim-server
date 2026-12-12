@@ -50,7 +50,7 @@ NAME=anotherim-server-module-deb-test-$$
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb
       "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
-      "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-pep-quota_*.deb
+      "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-account-quota_*.deb
       "$root"/dist/ejabberd-patch-captcha-pow_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
@@ -79,7 +79,7 @@ check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush client-access guests tombstones megolm pep-quota; do
+for p in apush client-access guests tombstones megolm account-quota; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
@@ -122,7 +122,7 @@ check "a reinstall of ejabberd 26.09-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_client_access.beam -a -f $ebin/mod_guests.beam \
         -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam \
-        -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_pep_quota.beam"
+        -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_account_quota.beam -a -f $ebin/mod_account_quota_sql.beam"
 check "each depends on exactly ejabberd 26.09-1" \
     in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.09-1\\)(, ejabberd-patch-captcha-pow \\(>= [^)]+\\)|, ejabberd-mod-megolm \\(= [^)]+\\))?' || exit 1; done"
 # The version: the module's last commit's date and time, then the hash, so
@@ -146,7 +146,7 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
     printf '%s\n' '  mod_apush:' '    grace_period: 120' '    push_window: 20' \
         '  mod_auth_fast: {}' '  mod_scram_upgrade: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
         '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \
-        '  mod_megolm: {}' '  mod_pep_quota: {}' '  mod_register_web: {}' \
+        '  mod_megolm: {}' '  mod_account_quota: {}' '  mod_register_web: {}' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     printf '%s\n' 'captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon' \
         'anonymous_username:' '  prefix: guest-' '  hex: 16' >> \$c
@@ -162,14 +162,22 @@ check "ejabberd starts with the modules configured" [ $started = yes ]
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_client_access mod_guests mod_tombstones mod_megolm mod_pep_quota; do
+for m in mod_apush mod_client_access mod_guests mod_tombstones mod_megolm mod_account_quota; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|client_access|guests|tombstones|megolm|pep_quota)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|client_access|guests|tombstones|megolm|account_quota)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
 ctl register carl $DOMAIN secret-carl >/dev/null
+# mod_account_quota's commands on the package's configuration (mod_mam on
+# Mnesia there: the archive counted 0, nothing trimmed)
+out=$(ctl account_quota_usage ann $DOMAIN 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "ejabberdctl account_quota_usage: each part, the limit 128 MiB" \
+    has "$(printf 'pep\t0')" "$(printf 'mam\t0')" "$(printf 'limit\t134217728')"
+out=$(ctl account_quota_cleanup 2>&1 || true)
+check "ejabberdctl account_quota_cleanup runs" has "0 accounts trimmed: 0 archived messages (0 bytes) deleted"
 # the guests' names (anonymous_username, the patch package's xmpp library
 # half) and mod_guests refusing an account of that prefix
 client mucroom localhost 5223 "ann@$DOMAIN" secret-ann "lobby@conference.$DOMAIN" ann >/dev/null 2>&1 || true
@@ -431,7 +439,7 @@ check "no error of the web CAPTCHA in the log" \
 # conference.<domain> and to the domain (the release dropped both: "IQ not
 # forwarded: Component seems disconnected", #4472).
 in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
-    sed -i 's/^  mod_pep_quota: {}\$/&\n  mod_privilege: {}/' \$c
+    sed -i 's/^  mod_account_quota: {}\$/&\n  mod_privilege: {}/' \$c
     sed -i 's/^listen:/listen:\n  -\n    port: 5347\n    ip: \"::\"\n    module: ejabberd_service\n    hosts:\n      privcomp.$DOMAIN:\n        password: comp-secret/' \$c
     grep -qx '  mod_privilege: {}' \$c"
 ctl stop >/dev/null 2>&1 || true
