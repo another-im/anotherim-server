@@ -870,9 +870,8 @@ register and are pushed as before.
   occupants included. Anything else gets `not-allowed`: another user of
   this or any server (no s2s connection is opened), the gateways
   (`telegram.`, `delta.`, the Matrix gateway's `matrix.`), the directory,
-  push, upload, `pubsub.`; any presence subscription, any push enable and
-  any scheduled message (`https://ns.another.im/schedule/0`, either name), wherever it
-  goes. Of the bare domain a guest may ask (an iq get or set) only disco,
+  push, upload, `pubsub.`; any presence subscription and any push enable,
+  wherever it goes. Of the bare domain a guest may ask (an iq get or set) only disco,
   ping, time, version, last activity, the server's vCard and a roster
   invitation (XEP-0401's `invite` command); everything else there is
   refused, so TURN and the external services (XEP-0215), an invitation

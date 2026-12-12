@@ -321,8 +321,8 @@ another.im group rooms'"'"' guests). Keyed on the session'"'"'s own auth_module,
 never on the user'"'"'s name:
 
 - a guest writes only to its own JIDs, the bare domain and the services
-  named (the rooms); anything else, presence subscriptions, push
-  enables and scheduled messages are refused not-allowed,
+  named (the rooms); anything else, presence subscriptions and push
+  enables are refused not-allowed,
   so nothing goes to another user, a component or another server; of the
   domain it may ask only disco, ping, time, version, last activity, the
   server'"'"'s vCard and a roster invitation (not TURN, XEP-0215, an

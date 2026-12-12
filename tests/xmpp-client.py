@@ -1321,13 +1321,6 @@ def guest_probes(s, domain, user):
     print("invite roster: %s" % adhoc(s, domain, "urn:xmpp:invite#invite", [], "i2"), flush=True)
     say("password change", ask(s, "<query xmlns='jabber:iq:register'><username>%s</username><password>pw-%s</password></query>"
                                   % (user, user), "w1", "set", domain))
-    for what, ns, to, id_ in (("schedule", "https://ns.another.im/schedule/0", "ann@" + domain, "s1"),
-                              ("schedule (retired name)", "urn:tacky:schedule:0", "victim@example.org", "s2")):
-        say("%s to %s" % (what, to),
-            ask(s, "<schedule xmlns='%s' at='2000-01-01T00:00:00Z'><forwarded xmlns='urn:xmpp:forward:0'>"
-                   "<message xmlns='jabber:client' to=%s type='chat' id='%s'><body>spam</body>"
-                   "<origin-id xmlns='urn:xmpp:sid:0' id='%s'/></message></forwarded></schedule>"
-                   % (ns, quoteattr(to), id_, id_), id_, "set", domain))
     say("upload slot", ask(s, "<request xmlns='urn:xmpp:http:upload:0' filename='a.txt' size='10' content-type='text/plain'/>",
                            "u1", "get", "upload." + domain))
     say("pubsub node", ask(s, "<pubsub xmlns='http://jabber.org/protocol/pubsub'><create node='guest-%s'/></pubsub>" % user,

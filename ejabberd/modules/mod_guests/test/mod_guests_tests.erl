@@ -180,26 +180,6 @@ fence_accounts_only() ->
     passes(#iq{type = get, id = <<"v">>, from = guest_jid(), to = j(?HOST), sub_els = [#vcard_temp{}]}),
     passes(#iq{type = error, id = <<"z">>, from = guest_jid(), to = j(?HOST)}),
     passes(#iq{type = result, id = <<"z">>, from = guest_jid(), to = j(?HOST)}),
-    %% a message scheduled (sent later as the guest, to anyone), in
-    %% either namespace and to wherever: refused
-    Sched = fun(NS, To) ->
-		    #iq{type = set, id = <<"sc">>, from = guest_jid(), to = j(To),
-			sub_els = [#xmlel{name = <<"schedule">>,
-					  attrs = [{<<"xmlns">>, NS}, {<<"at">>, <<"2026-01-01T00:00:00Z">>}],
-					  children = [#xmlel{name = <<"forwarded">>,
-							     attrs = [{<<"xmlns">>, ?NS_FORWARD}],
-							     children = [#xmlel{name = <<"message">>,
-										attrs = [{<<"to">>, <<"victim@example.org">>},
-											 {<<"type">>, <<"chat">>}],
-										children = []}]}]}]}
-	    end,
-    refused(Sched(<<"https://ns.another.im/schedule/0">>, ?HOST)),
-    refused(Sched(<<"urn:tacky:schedule:0">>, ?HOST)),
-    refused(Sched(<<"https://ns.another.im/schedule/0">>, <<"example.com/res">>)),
-    refused(Sched(<<"https://ns.another.im/schedule/0">>, <<?GUEST/binary, "@example.com">>)),
-    ListOld = #iq{type = get, id = <<"sl">>, from = guest_jid(), to = j(?HOST),
-		  sub_els = [#xmlel{name = <<"list">>, attrs = [{<<"xmlns">>, <<"urn:tacky:schedule:0">>}]}]},
-    refused(ListOld),
     %% of the bare domain only what a session needs: disco, ping, time,
     %% version, last; not registration, the archive there, nor what no
     %% module of the list serves
@@ -218,8 +198,6 @@ fence_accounts_only() ->
     St = state(?HOST, ejabberd_auth_mnesia),
     ?assertEqual({Ext, St}, hook(Ext, St)),
     ?assertEqual({Cred, St}, hook(Cred, St)),
-    Own = Sched(<<"https://ns.another.im/schedule/0">>, ?HOST),
-    ?assertEqual({Own, St}, hook(Own, St)),
     Reg = #iq{type = set, id = <<"w">>, from = guest_jid(), to = j(?HOST),
 	      sub_els = [#register{username = ?GUEST, password = <<"pw">>}]},
     ?assertEqual({Reg, St}, hook(Reg, St)).

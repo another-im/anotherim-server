@@ -10,9 +10,9 @@
 %%%   occupants included. Anything else -- another user, any other
 %%%   component (a gateway, the directory, push, upload, pubsub.), any
 %%%   other server -- is refused not-allowed, as is any presence
-%%%   subscription, enabling push (XEP-0357), scheduling a message
-%%%   (mod_schedule), a room invite or decline (relayed to the JID it
-%%%   names) and subscribing another JID to a room (MucSub), so a guest reaches nobody outside the rooms, opens
+%%%   subscription, enabling push (XEP-0357), a room invite or decline
+%%%   (relayed to the JID it names) and subscribing another JID to a
+%%%   room (MucSub), so a guest reaches nobody outside the rooms, opens
 %%%   no s2s connection and is never held for a push's resumption. Of the
 %%%   bare domain a guest may ask only disco, ping, time, version, last
 %%%   activity, the server's vCard and a roster invitation (XEP-0401's
@@ -74,8 +74,6 @@
 -define(NS_POW, <<"https://ns.another.im/pow/0">>).
 -define(POW_LIFETIME_MS, 120000).
 -define(FENCE_TEXT, <<"A guest may write only to this server's rooms">>).
-%% mod_schedule's namespace
--define(NS_SCHEDULE, [<<"https://ns.another.im/schedule/0">>]).
 %% What a guest may ask of the bare domain (domain_iq/1)
 -define(DOMAIN_NS, [?NS_DISCO_INFO, ?NS_DISCO_ITEMS, ?NS_PING, ?NS_TIME, ?NS_VERSION,
 		    ?NS_LAST, ?NS_VCARD]).
@@ -186,17 +184,15 @@ muc_relay_el(_) -> true.
 
 %% What the accounts alone get, refused to a guest here by how it logged
 %% in (the ACL anonymous refuses them too, by name), wherever it is sent:
-%% enabling push, scheduling a message (mod_schedule: sent later as the
-%% user, to anyone), TURN credentials and the external services
+%% enabling push, TURN credentials and the external services
 %% (XEP-0215, mod_stun_disco) and an invitation that creates an account
 %% (XEP-0401, mod_invites; a roster invitation is the guest's own, gone at
 %% logout).
 accounts_only(#iq{type = set} = IQ) ->
     xmpp:get_subtag(IQ, #push_enable{}) /= false orelse create_account_command(IQ)
-	orelse schedule(IQ) orelse mucsub_other(IQ);
+	orelse mucsub_other(IQ);
 accounts_only(#iq{type = get} = IQ) ->
-    xmpp:get_subtag(IQ, #services{}) /= false orelse xmpp:get_subtag(IQ, #credentials{}) /= false
-	orelse schedule(IQ);
+    xmpp:get_subtag(IQ, #services{}) /= false orelse xmpp:get_subtag(IQ, #credentials{}) /= false;
 accounts_only(_) ->
     false.
 
@@ -207,9 +203,6 @@ mucsub_other(IQ) ->
 	#muc_subscribe{jid = #jid{}} -> true;
 	_ -> false
     end.
-
-schedule(#iq{sub_els = Els}) ->
-    lists:any(fun(El) -> lists:member(xmpp:get_ns(El), ?NS_SCHEDULE) end, Els).
 
 %% A get or set to the bare domain (any resource of it): only these
 %% namespaces, one child, and of the ad-hoc commands the roster
