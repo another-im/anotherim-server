@@ -351,10 +351,6 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       COUNT anonymous logins in a row, each solving the proof. Prints
       `accepted A refused R` and `first refusal: ...`.
 
-  xmpp-client.py register HOST PORT DOMAIN USER PASSWORD
-      in-band registration (XEP-0077) of USER, the form's XEP-0158 proof of
-      work solved. Prints `register USER: <outcome>`.
-
   xmpp-client.py mucroom HOST PORT JID PASSWORD ROOM NICK
       log in, create ROOM as an open, persistent instant room (or join it)
       and close the stream. Prints `room ready`.
@@ -1344,33 +1340,6 @@ def muxroom(host, port, jid, password, service, slug):
         print("created %s" % (made.get("room") if made is not None else "?"), flush=True)
     else:
         print("create: %s" % outcome(r), flush=True)
-    s.close()
-
-
-def register(host, port, domain, user, password):
-    """In-band registration (XEP-0077) with the form's XEP-0158 proof of
-    work solved, as the clients' register.tcl does."""
-    s = Stream(host, port, domain)
-    s.expect("{http://etherx.jabber.org/streams}features")
-    form = ask(s, "<query xmlns='jabber:iq:register'/>", "g1")
-    xd = "{jabber:x:data}"
-    x = form.find("{jabber:iq:register}query/" + xd + "x")
-    if form.get("type") != "result" or x is None:
-        print("register %s: no form (%s)" % (user, outcome(form)), flush=True)
-        return
-    fields = {f.get("var"): f for f in x.iter(xd + "field") if f.get("var")}
-    value = lambda v: fields[v].findtext(xd + "value") or "" if v in fields else ""
-    answer = {v: value(v) for v in fields}
-    answer.update(username=user, password=password)
-    if "SHA-256" in fields:
-        label, prefix, n = fields["SHA-256"].get("label"), value("from"), 0
-        while not hashlib.sha256(("%s%d" % (prefix, n)).encode()).hexdigest().endswith(label):
-            n += 1
-        answer["SHA-256"] = "%s%d" % (prefix, n)
-    sub = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in answer.items())
-    r = ask(s, "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % sub,
-            "r1", "set")
-    print("register %s: %s" % (user, outcome(r)), flush=True)
     s.close()
 
 
@@ -2788,8 +2757,6 @@ if __name__ == "__main__":
         sasl2offer(args[0], int(args[1]), args[2])
     elif cmd == "anonflood" and len(args) == 4:
         anonflood(args[0], int(args[1]), *args[2:])
-    elif cmd == "register" and len(args) == 5:
-        register(args[0], int(args[1]), *args[2:])
     elif cmd == "mucroom" and len(args) == 6:
         mucroom(args[0], int(args[1]), *args[2:])
     elif cmd == "muxroom" and len(args) == 6:
