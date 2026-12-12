@@ -25,19 +25,33 @@
 #    push and its leaving releases it; a read push for a chat read on
 #    another node; a call answered on another node ends with one callend;
 #    three messages through three nodes at once are one push and one
-#    trailing one at the push window's end (5 s here).
-# 6. a component (a stub on the MUX port, which the rig's nodes listen on
+#    trailing one at the push window's end (5 s here); a push the grace
+#    period held, for a chat then read on the laptop's node, never goes;
+#    a call retracted through another node than its proposal's, one
+#    callend; a subscription request pushed once, asked again through
+#    another node not, answered on a third and asked again pushed again;
+#    a chat's count across three nodes 1, 2, 3, read on another, 1; the
+#    collapse tag's secret the same on every node.
+# 6. an account whose decisions are made on ejabberd2 (mod_apush's
+#    owner): the count kept there alone; ejabberd2 stopped, a push still
+#    goes, once, decided on another node; back, once again, decided there;
+#    the three pushes carry one collapse tag.
+# 7. a captcha_protected room's challenge, its web page through another
+#    node than the one keeping it, its answer (the counter the page's
+#    script finds) through the third, and the join done;
+#    mod_register_web's form through one node, sent through another.
+# 8. a component (a stub on the MUX port, which the rig's nodes listen on
 #    at 0.0.0.0 as MODE=cluster has them) answers users on every node; its
 #    node stopped, it connects to another and answers again; meanwhile a
 #    push for a registration made through the stopped node still arrives,
 #    once (the other nodes' apushd carry it).
-# 7. ejabberd2 stopped (gracefully, then killed): its sessions leave the
+# 9. ejabberd2 stopped (gracefully, then killed): its sessions leave the
 #    cluster's session table, a message sent meanwhile reaches its user
 #    through another node, and ejabberd2 started again is in the cluster
 #    by itself and serves.
-# 8. the load smoke on a three-node rig of its own (tests/load.sh NODES=3,
+# 10. the load smoke on a three-node rig of its own (tests/load.sh NODES=3,
 #    CLIENTS 3000, a minute of messages): numbers per node; LOAD=0 skips it.
-# Some ten minutes. Exit status 0 when every check holds; KEEP=1 leaves the
+# Some fifteen minutes. Exit status 0 when every check holds; KEEP=1 leaves the
 # rig running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -273,7 +287,175 @@ sleep $((window + 4))
 check "three messages through three nodes at once: one push at once ($first), one at the window's end ($(($(count $before) - first)))" \
     eval '[ "$first" = 1 ] && [ "$(count $before)" = 2 ]'
 
-echo "6. a component, and a push, with a node stopped"
+# a deferred push for a chat read on another node: pg's laptop on
+# ejabberd1 writes bob (its grace period); bob through ejabberd2 writes
+# pg, which the grace period holds; the laptop reads bob's chat (a
+# <displayed/> marker) and leaves: nothing is pushed then (read since).
+# bob's next message: one push, counting one.
+on 1 register pg "$DOMAIN" "$(pw pg)" >/dev/null
+check "pg's phone registers through ejabberd3" register pg 3
+holdlog=$(mktemp)
+x hold ejabberd1 5223 "pg@$DOMAIN" secret-pg 16 "<message to='bob@$DOMAIN' type='chat' id='g1'><body>on the laptop</body></message>" \
+    +8 "<message to='bob@$DOMAIN' type='chat' id='g2'><displayed xmlns='urn:xmpp:chat-markers:0' id='x'/></message>" \
+    >"$holdlog" 2>&1 & bg_pids+=($!)
+wait_for 20 grep -qxF ready "$holdlog" || true
+before=$(envelopes | wc -l)
+x send ejabberd2 5223 "bob@$DOMAIN" secret-bob "pg@$DOMAIN" "held one" >/dev/null
+wait_for 20 grep -qxF sent "$holdlog" || true
+check "pg's laptop on ejabberd1 reads bob's chat after bob's message came ($(count $before) pushes meanwhile)" \
+    eval 'grep -qxF sent "$holdlog" && [ "$(count $before)" = 0 ]'
+wait_for 20 grep -qxF closed "$holdlog" || true
+sleep 10
+check "the laptop gone: no push for the message read there ($(count $before))" [ "$(count $before)" = 0 ]
+rm -f "$holdlog"
+x send ejabberd2 5223 "bob@$DOMAIN" secret-bob "pg@$DOMAIN" "a new one" >/dev/null
+more "$before" 15; sleep 2
+check "bob's next message: one push ($(count $before))" [ "$(count $before)" = 1 ]
+check "counting one" grep -q '"count":1' <<<"$(summaries $before)"
+
+# a call retracted on another node than it was proposed through
+before=$(envelopes | wc -l)
+call=call2-$$
+x raw ejabberd2 5223 "bob@$DOMAIN" secret-bob "<message to='pe@$DOMAIN' type='chat' id='c3'><propose xmlns='urn:xmpp:jingle-message:0' id='$call'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/></propose><store xmlns='urn:xmpp:hints'/></message>" >/dev/null
+more "$before"
+check "bob calls pe again through ejabberd2: one push ($(count $before))" [ "$(count $before)" = 1 ]
+x raw ejabberd1 5223 "bob@$DOMAIN" secret-bob "<message to='pe@$DOMAIN' type='chat' id='c4'><retract xmlns='urn:xmpp:jingle-message:0' id='$call'/></message>" >/dev/null
+more $((before + 1))
+sleep 3
+check "bob retracts through ejabberd1: one more push ($(($(count $before) - 1)))" [ "$(count $before)" = 2 ]
+check "of kind callend, retracted" has_all "$(summaries $((before + 1)))" '"kind":"callend"' '"reason":"retracted"'
+
+# a subscription request answered on another node: pushed once (asked
+# again through another node: not again), answered on a third, asked
+# again: pushed again
+on 1 register pi "$DOMAIN" "$(pw pi)" >/dev/null
+check "pi's phone registers through ejabberd1" register pi 1
+before=$(envelopes | wc -l)
+x subscribe ejabberd2 5223 "carol@$DOMAIN" secret-carol "pi@$DOMAIN" subscribe Carol - >/dev/null
+more "$before"; sleep 2
+check "carol asks pi for her presence through ejabberd2: one push ($(count $before))" [ "$(count $before)" = 1 ]
+check "of kind subscribe, carol's" has_all "$(summaries $before)" '"kind":"subscribe"' "\"chat\":\"carol@$DOMAIN\""
+x subscribe ejabberd3 5223 "carol@$DOMAIN" secret-carol "pi@$DOMAIN" subscribe - - >/dev/null
+sleep 4
+check "asked again through ejabberd3: no push ($(($(count $before) - 1)))" [ "$(count $before)" = 1 ]
+x subscribe ejabberd1 5223 "pi@$DOMAIN" secret-pi "carol@$DOMAIN" unsubscribed - - >/dev/null
+sleep 1
+x subscribe ejabberd3 5223 "carol@$DOMAIN" secret-carol "pi@$DOMAIN" subscribe - - >/dev/null
+more $((before + 1)); sleep 2
+check "pi's laptop on ejabberd1 says no, carol asks again through ejabberd3: one push ($(($(count $before) - 1)))" \
+    [ "$(count $before)" = 2 ]
+
+# a chat's count across nodes: bob through ejabberd1, 2, 1 (the window
+# out between), counting 1, 2, 3; ph reads the chat on ejabberd3; the
+# next counts 1
+on 1 register ph "$DOMAIN" "$(pw ph)" >/dev/null
+check "ph's phone registers through ejabberd2" register ph 2
+counts=
+for n in 1 2 1; do
+    before=$(envelopes | wc -l)
+    x send ejabberd$n 5223 "bob@$DOMAIN" secret-bob "ph@$DOMAIN" "through $n" >/dev/null
+    more "$before"
+    counts="$counts $(summaries $before | sed -n 's/.*"count":\([0-9]*\).*/\1/p' | tr '\n' ,)"
+    sleep $((window + 1))
+done
+check "bob's messages through ejabberd1, 2, 1: one push each, counting 1, 2, 3 (${counts# })" [ "$counts" = " 1, 2, 3," ]
+x raw ejabberd3 5223 "ph@$DOMAIN" secret-ph "<message to='bob@$DOMAIN' type='chat' id='r1'><displayed xmlns='urn:xmpp:chat-markers:0' id='x'/></message>" >/dev/null
+sleep 2
+before=$(envelopes | wc -l)
+x send ejabberd2 5223 "bob@$DOMAIN" secret-bob "ph@$DOMAIN" "after the read" >/dev/null
+more "$before" 15; sleep 2
+check "read on ejabberd3, the next message through ejabberd2: one push ($(count $before)), counting one" \
+    eval '[ "$(count $before)" = 1 ] && grep -q "\"count\":1" <<<"$(summaries $before)"'
+
+# the collapse tag's secret: the same on every node (the cookie's), by its hash
+secrets=$(for n in 1 2 3; do echo 'erlang:phash2(persistent_term:get({mod_apush, collapse_secret}, none)).' |
+    erl_eval $n; echo; done | sort -u)
+unset_one=$(echo 'erlang:phash2(none).' | erl_eval 1)
+check "the collapse tag's secret is the same on the three nodes ($secrets)" \
+    eval '[ "$(wc -l <<<"$secrets")" = 1 ] && grep -qx "{ok, *[0-9]*}" <<<"$secrets" && [ "$secrets" != "$unset_one" ]'
+
+echo "6. an account's node down (mod_apush decides on one node per account)"
+# the first of po1..po40 whose node (mod_apush's owner/2: the highest
+# hash of the account and a running node) is ejabberd2
+po=$(echo 'Ns = ejabberd_cluster:get_nodes(),
+    Owner = fun(A) -> element(2, lists:max([{erlang:phash2({A, N}), N} || N <- Ns])) end,
+    binary_to_list(hd([U || I <- lists:seq(1, 40), U <- [<<"po", (integer_to_binary(I))/binary>>],
+                            Owner(<<U/binary, "@'"$DOMAIN"'">>) == '"'ejabberd@ejabberd2'"'])).' | erl_eval 1 |
+    sed -n 's/^{ok, *"\(po[0-9]*\)"}$/\1/p')
+check "an account of ejabberd2's: ${po:-none}" [ -n "$po" ]
+po=${po:-po1}
+on 1 register "$po" "$DOMAIN" "$(pw $po)" >/dev/null
+check "$po's phone registers through ejabberd1" register "$po" 1
+# held_on N: node N keeps a count of bob's chat for po
+held_on() { grep -q '^{ok, *{ok' <<<"$(echo "ets_cache:lookup(apush_counts, {<<\"$po@$DOMAIN\">>, <<\"bob@$DOMAIN\">>})." | erl_eval "$1")"; }
+fp=$(printf %s "tok-$po" | sha256sum | cut -c1-8)
+tags() {        # the collapse tags of po's message pushes, as apushd logged them, in time's order
+    compose logs --no-log-prefix apushd1 apushd2 apushd3 2>&1 | { grep "msg=pushed .*token=\"\{0,1\}#$fp\"\{0,1\} kind=message" || true; } |
+        sort | sed -n 's/.* collapse=\([A-Za-z0-9_-]*\).*/\1/p'
+}
+before=$(envelopes | wc -l)
+x send ejabberd3 5223 "bob@$DOMAIN" secret-bob "$po@$DOMAIN" "before" >/dev/null
+more "$before"; sleep 2
+check "bob through ejabberd3: one push ($(count $before))" [ "$(count $before)" = 1 ]
+check "the chat's count is kept on ejabberd2 alone" eval 'held_on 2 && ! held_on 1 && ! held_on 3'
+stop_node 2
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+x send ejabberd3 5223 "bob@$DOMAIN" secret-bob "$po@$DOMAIN" "while it is down" >/dev/null
+more "$before" 15; sleep 3
+check "ejabberd2 stopped: bob through ejabberd3, one push ($(count $before))" [ "$(count $before)" = 1 ]
+check "the count kept on another node now" eval 'held_on 1 || held_on 3'
+start_node 2
+wait_for 60 three 2 || true
+check "ejabberd2 back in the cluster" three 2
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+x send ejabberd1 5223 "bob@$DOMAIN" secret-bob "$po@$DOMAIN" "it is back" >/dev/null
+more "$before" 15; sleep 3
+check "ejabberd2 back: bob through ejabberd1, one push ($(count $before))" [ "$(count $before)" = 1 ]
+check "the count on ejabberd2 again" held_on 2
+t=$(tags)
+check "the three pushes, decided on two nodes, carry one collapse tag ($(tr '\n' ' ' <<<"$t"))" \
+    eval '[ "$(wc -l <<<"$t")" = 3 ] && [ "$(sort -u <<<"$t" | wc -l)" = 1 ] && [ -n "$(head -1 <<<"$t")" ]'
+
+echo "7. web captchas across nodes"
+# a captcha_protected room's challenge, its page through another node
+# than the one keeping it and its answer (the counter the page's script
+# finds) through the third; mod_register_web's form through one node,
+# sent through another
+on 1 register ca1 "$DOMAIN" "$(pw ca1)" >/dev/null
+on 1 register ca2 "$DOMAIN" "$(pw ca2)" >/dev/null
+weblog=$(mktemp); fifo=$(mktemp -u); mkfifo "$fifo"
+"$ENGINE" run --rm -i --network "$net" -v "$here/xmpp-client.py:/c.py:ro,Z" "$PYTHON_IMAGE" python3 /c.py \
+    xwebroom ejabberd1 5223 "ca1@$DOMAIN" secret-ca1 "ca2@$DOMAIN" secret-ca2 "web@conference.$DOMAIN" \
+    <"$fifo" >"$weblog" 2>&1 & webpid=$!; bg_pids+=($webpid)
+exec 3>"$fifo"
+wait_for 30 grep -q '^challenge: ' "$weblog" || true
+cid=$(sed -n 's/^challenge: \([A-Za-z0-9]*\)$/\1/p' "$weblog")
+keeper=
+for n in 1 2 3; do
+    [ -n "$cid" ] && grep -q '^{ok, *true}$' <<<"$(echo "ets:member(captcha, <<\"$cid\">>)." | erl_eval $n)" && keeper=$n
+done
+check "ca2's join challenged, the challenge kept on ejabberd${keeper:-?}" [ -n "$keeper" ]
+read -r pn an <<<"$(printf '%s\n' 1 2 3 | grep -vx "${keeper:-1}" | tr '\n' ' ')"
+echo "https://ejabberd$pn:5443 https://ejabberd$an:5443" >&3; exec 3>&-
+wait "$webpid" || true
+out=$(cat "$weblog"); echo "$out" | sed 's/^/      /'
+check "its page through ejabberd$pn: 200, the proof of work in it" has "page through https://ejabberd$pn:5443: 200 pow=yes"
+check "its answer through ejabberd$an taken" grep -q "^answer through https://ejabberd$an:5443: 200 .*valid" <<<"$out"
+check "and ca2 is in the room" has "joined: yes"
+rm -f "$weblog" "$fifo"
+for n in 1 2 3; do
+    compose exec -T ejabberd$n sh -c "sed -i 's|^      /captcha: ejabberd_captcha\$|&\n      /register: mod_register_web|' conf/ejabberd.yml &&
+        ejabberdctl reload_config" >/dev/null
+done
+out=$(x xwebreg https://ejabberd1:5443 https://ejabberd2:5443 "$DOMAIN" webreg1 secret-webreg1 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "mod_register_web's form through ejabberd1, its proof of work in it" has "form through https://ejabberd1:5443: 200 pow=yes"
+check "sent through ejabberd2: registered" grep -q "^register through https://ejabberd2:5443: 200 .*successfully registered" <<<"$out"
+check "the account is there (seen from ejabberd3)" on 3 check_account webreg1 "$DOMAIN"
+
+echo "8. a component, and a push, with a node stopped"
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 complog=$(mktemp)
 x stubcomp ejabberd1,ejabberd2,ejabberd3 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 180 >"$complog" 2>&1 & bg_pids+=($!)
@@ -302,7 +484,7 @@ wait_for 60 three 1 || true
 check "ejabberd1 back in the cluster" three 1
 rm -f "$complog"
 
-echo "7. a node stopped and killed"
+echo "9. a node stopped and killed"
 for mode in stop kill; do
     u=$([ $mode = stop ] && echo gus || echo ivy)
     holdlog=$(mktemp)
@@ -325,7 +507,7 @@ for mode in stop kill; do
 done
 
 if [ "${LOAD:-1}" = 1 ]; then
-    echo "8. the load smoke on three nodes (a rig of its own)"
+    echo "10. the load smoke on three nodes (a rig of its own)"
     cleanup
     trap - EXIT
     rc=0
