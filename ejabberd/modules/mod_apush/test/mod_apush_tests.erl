@@ -80,12 +80,12 @@ propose(From) ->
 	     || M <- [<<"video">>, <<"audio">>, <<"audio">>]])]).
 
 %% A Matrix room event as the Matrix gateway forwards it to the user: the
-%% https://ns.another.im/matrix-e2e/0 <event/> with the content as JSON.
+%% https://ns.another.im/megolm/0 <event/> with the content as JSON.
 -define(MXBOB, <<"bob%example.org@matrix.example.com">>).
 mx_event(Type, Json) -> mx_event(Type, Json, <<>>).
 mx_event(Type, Json, Body) ->
     msg(?MXBOB, ?PHONE, chat, Body,
-	[el(<<"event">>, <<"https://ns.another.im/matrix-e2e/0">>,
+	[el(<<"event">>, <<"https://ns.another.im/megolm/0">>,
 	    [{<<"type">>, Type}, {<<"id">>, <<"$ev1">>}, {<<"room">>, <<"!r:example.org">>},
 	     {<<"sender">>, <<"@bob:example.org">>}, {<<"ts">>, <<"1700000000000">>}],
 	    [{xmlcdata, Json}]),
@@ -338,30 +338,36 @@ forwarded_mentions() ->
 
 %% Our namespaces are https://ns.another.im/... (libtacky 1.3 on) and only
 %% those: libtacky 1.2.x's urn:tacky:... names, deprecated since 2026-11-21,
-%% are not read: the no-push hint, the silent marker, a poll's vote and
-%% close, a Matrix call invite.
+%% are not read: the no-push hint, the silent marker, a Matrix call
+%% invite. Nor are two of the https:// names, dropped on 2026-12-12:
+%% libtacky's own poll/0 (urn:fluux:poll:0 since libtacky 1.2.0), whose
+%% <vote/> is a message again and whose close by correction is quiet as
+%% any correction, and the gateway's matrix-e2e/0 (megolm/0 since), whose
+%% <event/> rings for nobody.
 new_namespaces_only() ->
     Me = ?ANN,
     E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
     Hint = <<"https://ns.another.im/push-hint/0">>,
     Silent = <<"https://ns.another.im/silent/0">>,
-    Poll = <<"https://ns.another.im/poll/0">>,
-    E2E = <<"https://ns.another.im/matrix-e2e/0">>,
+    Megolm = <<"https://ns.another.im/megolm/0">>,
     ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, Hint, [{<<"kind">>, <<"vote">>}], [])])),
     ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Hint, [], [])]))),
     ?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Silent, [], [])]))),
-    ?assert(mod_apush:is_quiet_kind(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"vote">>, Poll, [], [])]))),
-    ?assert(mod_apush:is_poll_close(el(<<"poll">>, Poll, [], []))),
-    ?assert(mod_apush:is_matrix_invite(el(<<"event">>, E2E, [{<<"type">>, <<"m.call.invite">>}], []))),
+    ?assert(mod_apush:is_matrix_invite(el(<<"event">>, Megolm, [{<<"type">>, <<"m.call.invite">>}], []))),
     %% the retired names are not it
     OldHint = <<"urn:tacky:push-hint:0">>,
-    OldPoll = <<"urn:tacky:poll:0">>,
     ?assertEqual(message, E(<<"x">>, [el(<<"no-push">>, OldHint, [{<<"kind">>, <<"vote">>}], [])])),
     ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, OldHint, [], [])]))),
     ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"urn:tacky:silent:0">>, [], [])]))),
-    ?assertNot(mod_apush:is_quiet_kind(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"vote">>, OldPoll, [], [])]))),
-    ?assertNot(mod_apush:is_poll_close(el(<<"poll">>, OldPoll, [], []))),
     ?assertNot(mod_apush:is_matrix_invite(el(<<"event">>, <<"urn:tacky:matrix-e2e:0">>, [{<<"type">>, <<"m.call.invite">>}], []))),
+    %% poll/0 and matrix-e2e/0, dropped
+    Poll = <<"https://ns.another.im/poll/0">>,
+    E2E = <<"https://ns.another.im/matrix-e2e/0">>,
+    ?assertEqual(message, E(<<"voted">>, [el(<<"vote">>, Poll, [{<<"poll">>, <<"P">>}], [])])),
+    ?assertEqual(skip, E(<<"Lunch? (closed)">>, [replace(<<"P">>), el(<<"poll">>, Poll, [], [])])),
+    ?assertNot(mod_apush:is_matrix_invite(el(<<"event">>, E2E, [{<<"type">>, <<"m.call.invite">>}], []))),
+    ?assertMatch({message, _}, mod_apush:event(msg(?MXBOB, ?PHONE, chat, <<"Call">>,
+						   [el(<<"event">>, E2E, [{<<"type">>, <<"m.call.invite">>}], [{xmlcdata, <<"{}">>}])]), Me)),
     %% nor a near miss
     ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"https://ns.another.im/silent">>, [], [])]))).
 
@@ -497,13 +503,11 @@ sfs_fallback() ->
        [#xmlel{name = <<"body">>, attrs = [], children = []}]).
 oob(Url) -> el(<<"x">>, <<"jabber:x:oob">>, [], [#xmlel{name = <<"url">>, attrs = [], children = [{xmlcdata, Url}]}]).
 replace(Id) -> el(<<"replace">>, <<"urn:xmpp:message-correct:0">>, [{<<"id">>, Id}], []).
-poll(Results) ->
-    el(<<"poll">>, <<"https://ns.another.im/poll/0">>, [{<<"multiple">>, <<"1">>}],
-       [#xmlel{name = <<"question">>, attrs = [], children = [{xmlcdata, <<"Lunch?">>}]}] ++
-	   [#xmlel{name = <<"results">>, attrs = [{<<"total">>, <<"7">>}], children = []} || Results]).
-vote() ->
-    el(<<"vote">>, <<"https://ns.another.im/poll/0">>, [{<<"poll">>, <<"P">>}],
-       [#xmlel{name = <<"choice">>, attrs = [], children = [{xmlcdata, <<"1">>}]}]).
+%% A poll as Fluux and libtacky send it (urn:fluux:poll:0); its votes are
+%% XEP-0444 reactions.
+poll() ->
+    el(<<"poll">>, <<"urn:fluux:poll:0">>, [{<<"id">>, <<"P">>}],
+       [#xmlel{name = <<"title">>, attrs = [], children = [{xmlcdata, <<"Lunch?">>}]}]).
 geoloc() -> el(<<"geoloc">>, <<"http://jabber.org/protocol/geoloc">>, [], []).
 live(Attrs) -> el(<<"live">>, <<"https://ns.another.im/live-location/0">>, Attrs, []).
 no_push(Kind) -> el(<<"no-push">>, <<"https://ns.another.im/push-hint/0">>, [{<<"kind">>, Kind}], []).
@@ -564,15 +568,9 @@ quiet_kinds() ->
     %% only both together: a single file with inline sources, a sources without attach-to
     ?assertEqual(message, E(Url, [oob(Url), sfs_share(<<"F">>), sfs_fallback()])),
     ?assertEqual(message, E(Url, [sources(<<"F1">>)])),
-    %% a vote, with or without a body
-    ?assertEqual(skip, E(<<>>, [vote()])),
-    ?assertEqual(skip, E(<<"voted">>, [vote()])),
-    %% a poll is pushed, and so is its correction that closes it; its results are not
-    ?assertEqual(message, E(<<"Lunch?">>, [poll(false)])),
-    ?assertEqual(message, E(<<"Lunch? (closed)">>, [replace(<<"P">>), poll(false)])),
-    ?assertEqual(skip, E(<<"Lunch?
-1. Pizza: 2">>, [replace(<<"P">>), poll(true)])),
-    ?assertEqual(message, E(<<"Lunch?">>, [poll(true)])),
+    %% a poll is pushed, a vote (a reaction) not
+    ?assertEqual(message, E(<<"Lunch?">>, [poll()])),
+    ?assertEqual(skip, E(<<>>, [reactions()])),
     %% a live location: the first message pushed, its moves and its stop not
     Until = {<<"until">>, <<"2026-10-26T18:00:00Z">>},
     ?assertEqual(message, E(<<"geo:1,2">>, [geoloc(), live([Until])])),
@@ -606,9 +604,9 @@ quiet_kinds() ->
     ?assertEqual(message, E(<<"x">>, [el(<<"apply-to">>, <<"urn:xmpp:fasten:0">>, [{<<"id">>, <<"X">>}],
 					  [el(<<"external">>, <<"urn:xmpp:fasten:0">>, [], [])])])),
     ?assertEqual(message, E(<<"x">>, [el(<<"apply-to">>, <<"urn:example">>, [], [retract(<<"urn:xmpp:message-retract:0">>)])])),
-    %% OMEMO: what the payload carries is not seen; a vote beside it is
+    %% OMEMO: what the payload carries is not seen; a reaction beside it is
     ?assertEqual(message, E(<<>>, [omemo(true)])),
-    ?assertEqual(skip, E(<<>>, [omemo(true), vote()])).
+    ?assertEqual(skip, E(<<>>, [omemo(true), reactions()])).
 
 %% A caption (attach-to with the whole-body sfs fallback) is no push of its
 %% own: its album or file was pushed. A mention in it still is.
@@ -1472,10 +1470,9 @@ quiet_flow() ->
     ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, Url, [oob(Url), attach_to(<<"A">>), sources(<<"F1">>)]))),
     ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, Url, [oob(Url), attach_to(<<"A">>), sources(<<"F2">>)]))),
     ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<"Holidays">>, [attach_to(<<"A">>), sfs_fallback()]))),
-    [Poll] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"Lunch?">>, [poll(false)])),
+    [Poll] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"Lunch?">>, [poll()])),
     ?assertMatch(#{<<"count">> := 2}, summary(Poll, Priv)),
-    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [vote()]))),
-    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<"Lunch?">>, [replace(<<"P">>), poll(true)]))),
+    ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<>>, [reactions()]))),
     [Geo] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"geo:1,2">>, [geoloc(), live([])])),
     ?assertMatch(#{<<"count">> := 3}, summary(Geo, Priv)),
     ?assertEqual([], pushes([Phone], msg(?BOB, ?PHONE, chat, <<"geo:1.1,2">>, [replace(<<"L">>), geoloc(), live([])]))),

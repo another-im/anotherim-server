@@ -288,12 +288,11 @@
 %%% body-less announcement, never for its per-file source attachments
 %%% (<sources/> with XEP-0367's <attach-to/>), and its caption, or a
 %%% file's (<attach-to/> with XEP-0428's whole-body fallback for
-%%% urn:xmpp:sfs:0), only when it mentions us; a poll vote
-%%% (https://ns.another.im/poll/0 <vote/>), a correction bringing a poll's <results/>
-%%% and a correction moving a live location (https://ns.another.im/live-location/0
+%%% urn:xmpp:sfs:0), only when it mentions us; a correction moving a
+%%% live location (https://ns.another.im/live-location/0
 %%% <live/>, or a <geoloc/>) never are. Nor is what changes a message
 %%% already there rather than bringing one, whose body is only a fallback
-%%% or the same message again: a XEP-0308 correction (but a poll's close),
+%%% or the same message again: a XEP-0308 correction,
 %%% a XEP-0424 retraction, a XEP-0425 moderation (also in XEP-0422's
 %%% <apply-to/>) and a XEP-0444 reaction -- each was a push and one more of
 %%% the chat's count, named after whoever edited, retracted or reacted
@@ -398,13 +397,12 @@
 -define(NS_MODERATE, [<<"urn:xmpp:message-moderate:1">>, <<"urn:xmpp:message-moderate:0">>]).
 -define(NS_FASTEN, <<"urn:xmpp:fasten:0">>).
 -define(NS_REACTIONS, <<"urn:xmpp:reactions:0">>).
--define(NS_POLL, [<<"https://ns.another.im/poll/0">>]).
 -define(NS_LIVE, [<<"https://ns.another.im/live-location/0">>]).
 -define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
 -define(NS_PUSH_HINT, [<<"https://ns.another.im/push-hint/0">>]).
 -define(NS_REPLY, <<"urn:xmpp:reply:0">>).
 -define(NS_MMN, <<"urn:xmpp:mmn:0">>).
--define(NS_MATRIX_E2E, [<<"https://ns.another.im/matrix-e2e/0">>]).
+-define(NS_MEGOLM, <<"https://ns.another.im/megolm/0">>).
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
@@ -1739,7 +1737,7 @@ read_since(Account, Chat, At) ->
 
 %% What a stanza wakes the device for: an incoming call (a XEP-0353
 %% <propose/>, or a Matrix m.call.invite the Matrix gateway forwards as its
-%% https://ns.another.im/matrix-e2e/0 <event/>), an incoming message with a body or an OMEMO
+%% https://ns.another.im/megolm/0 <event/>), an incoming message with a body or an OMEMO
 %% 0.3 payload (has_content/1), or
 %% nothing (receipts, markers, chat states, key transports, errors, what
 %% the account sent itself). `none`, no stanza, is the keepalive's wake.
@@ -1909,26 +1907,23 @@ is_album(Els) ->
 
 %% What is archived but wakes no one, by its elements in the clear: an
 %% album's per-file source attachment (XEP-0447 <sources/> with
-%% XEP-0367's <attach-to/>; the announcement was pushed), a poll vote
-%% (https://ns.another.im/poll/0 <vote/>), and a XEP-0308 correction that only moves
-%% a live location (https://ns.another.im/live-location/0 <live/>, or a new
-%% <geoloc/>) or brings a poll's results.
+%% XEP-0367's <attach-to/>; the announcement was pushed), a XEP-0308
+%% correction (one that only moves a live location,
+%% https://ns.another.im/live-location/0 <live/> or a new <geoloc/>, among
+%% them), a retraction, a moderation, a fastened change and a reaction.
+%% A poll (urn:fluux:poll:0) votes by reactions; libtacky's own
+%% https://ns.another.im/poll/0 (<vote/>, a close by correction), which
+%% libtacky 1.2.0 replaced, is no longer read.
 is_quiet_kind(#message{sub_els = Els0}) ->
     Els = top(Els0),
     Has = fun(Name, NS) -> lists:any(fun(El) -> is_el(El, Name, NS) end, Els) end,
     HasAny = fun(Name, NSs) -> lists:any(fun(NS) -> Has(Name, NS) end, NSs) end,
     (Has(<<"attach-to">>, ?NS_ATTACHING) andalso Has(<<"sources">>, ?NS_SFS))
-	orelse Has(<<"vote">>, ?NS_POLL)
-	orelse (Has(<<"replace">>, ?NS_CORRECT)
-		andalso not lists:any(fun is_poll_close/1, Els))
+	orelse Has(<<"replace">>, ?NS_CORRECT)
 	orelse HasAny(<<"retract">>, ?NS_RETRACT)
 	orelse HasAny(<<"moderated">>, ?NS_MODERATE)
 	orelse lists:any(fun is_fastened_change/1, Els)
 	orelse Has(<<"reactions">>, ?NS_REACTIONS).
-
-%% A poll's close: its question again, with no <results/>.
-is_poll_close(El) ->
-    is_el(El, <<"poll">>, ?NS_POLL) andalso fxml:get_subtag(El, <<"results">>) == false.
 
 %% XEP-0422's <apply-to/> holding a retraction or a moderation (the
 %% XEP-0424 and XEP-0425 forms before their own elements).
@@ -2670,11 +2665,13 @@ call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
 	 #{v => 2, kind => call, account => Account, chat => key(From),
 	   id => Id, media => lists:usort(Media), t => erlang:system_time(millisecond)}).
 
-%% A Matrix m.call.invite, as the Matrix gateway forwards it: <event
-%% xmlns='https://ns.another.im/matrix-e2e/0' type='m.call.invite'> with the event's
-%% content as JSON in its character data.
+%% A Matrix m.call.invite, as the Matrix gateway forwards it
+%% (mod_matrix_gw_call): <event xmlns='https://ns.another.im/megolm/0'
+%% type='m.call.invite'> with the event's content as JSON in its character
+%% data. The gateway's first name for it, https://ns.another.im/matrix-e2e/0,
+%% is no longer read.
 is_matrix_invite(El) ->
-    is_el(El, <<"event">>, ?NS_MATRIX_E2E) andalso
+    is_el(El, <<"event">>, ?NS_MEGOLM) andalso
 	fxml:get_tag_attr_s(<<"type">>, El) == <<"m.call.invite">>.
 
 %% Whether From is the Matrix gateway of To's server: mod_matrix_gw's host

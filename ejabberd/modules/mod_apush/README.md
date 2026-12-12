@@ -99,13 +99,13 @@ anything the account sent itself (a sent carbon, a note to self). Nor what
 is archived but is no new thing to see, one push per album, poll or
 location, by its elements in the clear: an album's per-file source
 attachment (`<sources xmlns='urn:xmpp:sfs:0'/>` with XEP-0367's
-`<attach-to/>`), a poll vote (`<vote xmlns='https://ns.another.im/poll/0'/>`), a
-XEP-0308 correction bringing a poll's `<results/>`, and one moving a live
+`<attach-to/>`), and a
+XEP-0308 correction moving a live
 location (`<live xmlns='https://ns.another.im/live-location/0'/>` or a `<geoloc/>`).
 Nor what changes a message already there rather than bringing one, whose
 body is a fallback or the same message again (the user, 2026-11-06: "hx26 ·
 another.im team -- 72 new messages", the room's last message not hx26's):
-any other XEP-0308 correction (a poll's close still pushes), a XEP-0424
+any other XEP-0308 correction, a XEP-0424
 retraction (`<retract/>` of `urn:xmpp:message-retract:1` or `:0`, also in
 XEP-0422's `<apply-to/>`), a XEP-0425 moderation (`<moderated/>`, likewise)
 and a XEP-0444 `<reactions/>`, with a body or none. None of them is pushed
@@ -531,4 +531,8 @@ The namespaces of ours named here are `https://ns.another.im/...`
 (libtacky 1.3 on), and only these: their first names, `urn:tacky:...`
 (libtacky 1.2.x), deprecated since 2026-11-21, are no longer read,
 advertised or answered in, as the repository's README says
-("Namespaces").
+("Namespaces"). Two of the `https://ns.another.im/` names are dropped as well
+(2026-12-12): libtacky's own `poll/0` (`<vote/>`, a close by correction;
+polls are `urn:fluux:poll:0` since libtacky 1.2.0, votes XEP-0444
+reactions) and the Matrix gateway's `matrix-e2e/0` (its call invite
+`<event/>` is `https://ns.another.im/megolm/0`'s since).
