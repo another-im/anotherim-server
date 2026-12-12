@@ -80,8 +80,8 @@ modules:
 | `rtc_max_delay_ms`, `rtc_max_delayed_per_user` | `86400000`, `10` | the fork's: MSC4140's bounds, the longest delay of a delayed event and how many a user may have |
 | `service_users` | `[]` | the fork's: XMPP services that are each one Matrix user of ours, a list of `{host, user, name}`: every JID of `host` is `@user:<matrix_domain>`, named `name` (below, "Service users and service rooms"); the image has `{host: mux.<domain>, user: mux, name: MUX}` |
 
-The audit's limits (rates per origin, fetch deadlines, sizes; "Against a
-hostile server or user" below) are constants, not options.
+The limits against a hostile server (rates per origin, fetch deadlines,
+sizes; "Against a hostile server or user" below) are constants, not options.
 
 The server name is the domain and federation listens on `<domain>:8448`,
 so no delegation is needed. A deployment whose apex cannot listen on 8448
@@ -206,87 +206,6 @@ never to be changed: back it up with the deployment's secrets. Losing the
 e2e tables makes the other servers fetch the local users' device lists
 again (the stream ids start over) and the gateway fetch the remote users'.
 
-## Diagnosis (2026-10-25)
-
-What fails with the module as ejabberd 26.09.1 ships it, measured on the
-rig (`make test-matrix`) against Synapse with upstream's sources built into
-the same image in place of the fork's (the commit that imported them,
-`git show <first fork commit>:ejabberd/modules/mod_matrix_gw`, eunit off),
-and against prod from outside. Each item below is a group of rig checks
-that fail upstream and pass with the fork.
-
-Prod (another.im, from outside): `/.well-known/matrix/server` on the apex
-delegates to `matrix.another.im:8448`, which answers over a valid
-certificate (`*.another.im`) on IPv4 and IPv6; `key/v2/server` is signed
-for `another.im` (`ed25519:key1`) and `federation/v1/version` is the
-release's own (`ejabberd/mod_matrix_gw` 0.1). So other servers reach the
-gateway; what fails is what it does with them, below.
-
-The rig (Synapse pinned by digest, its rooms of version 12 by default;
-ejabberd's OTP 28):
-
-Upstream passes 23 of the rig's 56 checks and the fork all 56 (`make
-test-matrix`, 2026-10-26). What fails upstream, by the rig's block:
-
-1. **Profiles.** `query/profile` answers `{}` for every user, known or not
-   (no `displayname`, no `M_NOT_FOUND`), so Element shows a local user as her
-   bare Matrix id; `federation/v1/version` cannot tell the fork from the
-   release.
-2. **Corrections and reactions.** An XEP-0308 correction becomes a new
-   message on the Matrix side and an `m.replace` a new message on the XMPP
-   side; reactions (XEP-0444, `m.reaction`) are dropped both ways. Text
-   itself crosses both ways in direct chats.
-3. **Room history.** A MUC join gets the members, its own presence and the
-   subject, but none of the room's last messages.
-4. **Restarts (the likeliest reason prod "just does not work").** Every
-   room lives only in its process and in `ram_copies` tables: after a
-   restart of ejabberd (an upgrade, a crash, a host reboot) bob's next
-   message in his direct chat with ann is refused (the room is unknown,
-   the PDU dropped), ann's answer makes a new direct room (a new invite
-   on bob's side, the conversation split), and a room ann was in takes no
-   further event until she joins it again from scratch. A container
-   stop also killed ejabberd outright (`ejabberdctl foreground` under
-   tini: the shell dies of the SIGTERM, the VM with the container), so
-   nothing was ever shut down cleanly (`entrypoint.sh` fixes that for the
-   image). Two block-4 checks pass upstream only because the room is
-   gone: there is nobody left to leave.
-5. **Typing and receipts.** `/send`'s `edus` are never read and no EDU is
-   ever sent: no `m.typing`, no `m.receipt` either way (the block's
-   direct-chat messages are also lost to block 4's restart upstream).
-6. **Conformance.** `/send` answers `{}` or `{"$id": {}}` instead of
-   `{"pdus": {...}}`; a request signed for another destination is served;
-   `/state`, `/state_ids`, `/query/directory` and every endpoint not served
-   answer 404 with an HTML page, or 400 with a text body, never the spec's
-   JSON with an `errcode`; there is no `make_leave`/`send_leave`, so a
-   remote user declining an invite of ours is a leave on her server only and
-   stays invited here; `/user/devices` lists a made-up device
-   (`ejabberd/mod_matrix_gw`, no keys) that other servers' clients take for
-   one of the user's devices.
-7. **Robustness.** One PDU the module cannot read (here a message event
-   with no sender) crashes the HTTP handler (`no function clause matching
-   mod_matrix_gw:prune_event/2`): the whole transaction answers 500, the
-   other server retries the same transaction and backs off from this
-   server altogether, so nothing else it sends arrives meanwhile; an
-   unknown room version is `400 Bad Request` text instead of
-   `M_INCOMPATIBLE_ROOM_VERSION`, a body over the limit `400` instead of
-   `413 M_TOO_LARGE`. The block's two direct-chat checks fail upstream
-   because of block 4's restart, not of what this block sends.
-
-Not measured on the rig, from reading: Element creates direct chats
-encrypted by default, and with no device keys served (`/user/devices`,
-`/user/keys/query`, `/user/keys/claim`) its messages to a local user are
-`m.room.encrypted` the gateway shows as nothing; end-to-end encryption is
-the next package's (`mod_matrix_gw_e2e`).
-
-What upstream does right on the rig, contrary to a first reading: a
-direct chat's text both ways (bob's `is_direct` invite joined, ten
-messages each way, ann writing first to a new user), a room's join with its
-members and ann's own presence, a mediated invite joined, and federation
-TLS: OTP 28's `httpc` verifies the peer against the system's CA store by
-default, so a certificate for another name is refused (the fork makes it
-explicit, adds `tls_cacertfile`, SNI and the Host header for SRV and
-delegated names, and the spec's discovery order).
-
 ## The rig
 
 `make test-matrix` (`tests/matrix.sh`, `tests/compose.matrix.yaml`,
@@ -381,116 +300,16 @@ the gateway logs the outage once and the server's return once. In a
 `/send` the to-device EDUs are handed on before the PDUs (the key before
 the event it opens), typing and receipts after.
 
-## Against a hostile server or user (the audit, 2026-11-02)
+## Against a hostile server or user
 
-- Requests: an origin that is no server name is refused unchecked; an
-  unknown origin gets a connection (`mod_matrix_gw_s2s`, its key fetch)
-  only within 300 new servers a minute, a connection made for a request
-  that did not verify is stopped and that server left alone for a minute;
-  every connection unused for an hour with nothing queued stops. A failed
-  signature logs the method, path, origin and size, once a minute.
-- `/send`: a PDU's content hash is checked (content that does not match is
-  kept redacted, the spec's step 3); the end-to-end EDUs (device lists,
-  to-device) at most 100 a second from one origin.
-- `/v2/invite`: an `m.room.member` invite of a user here, sent by a user of
-  the origin, at most 30 a minute from one origin; a direct invite naming
-  a room the gateway has (other than that very chat) is refused, and a
-  direct chat whose `make_join` fails ends its room process.
-- `/user/keys/claim`: 100 keys of our devices a minute per origin
-  (`M_LIMIT_EXCEEDED`, 429); a `<keys-claim/>` names at most 100 keys and a
-  user claims at most 200 of our devices' keys a minute.
-- A Matrix user's megolm/0 node (`<items/>` to `u%srv@matrix.<domain>`):
-  at most 60 queries a minute per local user (`resource-constraint`
-  beyond); a failed `/user/keys/query` of a user is not tried again for a
-  minute, the copy (old, or none) answering meanwhile.
-- `/event`, `/backfill`: an event only to a server joined to its room.
-- No account enumeration: `/user/devices` and `/user/keys/claim` answer for
-  a user of our domain who is not here as for one without devices.
-- `<keys-query/>`: device names go only to their own user.
-- Remote files (`mod_matrix_gw_media`, `mod_matrix_gw_http:safe_url/1,2`):
-  a URL a remote server names (a media `Location`, a redirect, an avatar)
-  is fetched only over https from a name whose every address is public
-  (RFC 6890; v4-mapped, NAT64 and 6to4 forms of private addresses too),
-  connected to by the address checked (no rebinding), or from the store
-  (`upload_url`); anything else is refused (`not-allowed`, a warning with
-  scheme and host only). At most 4 fetches at once (fewer for a large
-  `media_max_bytes`), each with a 300 s deadline; `matrix_media_remote` is
-  bounded by `media_max_entries`.
-- Rooms: a direct chat only for local users (a remote XMPP user cannot open
-  or take over one); member lists, the owner form and the room vCard only
-  for members (admin lists for moderators); no event over the spec's 64 KiB
-  (`<too-large/>`); a redaction of an event the gateway does not know
-  (nor `matrix_sent`: a local user's) is forwarded as its `<event/>`
-  without a XEP-0424 retraction, and only when the redactor's power reaches
-  the room's `redact` level (the half of the rule that needs no target),
-  else dropped with an INFO line (AUDIT2-L L4); the room avatar read back
-  at most 1 MiB over verified TLS.
-- Queues: an item a device refuses three times is dropped with a warning.
-- mod_apush: an `m.call.invite` rings only when it comes from the Matrix
-  gateway's host and not in a groupchat.
-- The second audit (AUDIT2, security):
-  - Connections: `mod_matrix_gw_s2s:get_connection/2` is the one gate,
-    whoever asks (a PDU's sender, an alias's server, a local query): a
-    server name, not refused a minute ago, within 1,200 new connections a
-    minute and 10,000 live ones (`{error, refused}` beyond, logged once a
-    minute). A `/send` PDU whose sender is neither of the origin nor of a
-    server joined to the room (nor the sender's own join or knock) is
-    refused before any key is fetched; a stanza of another XMPP server to
-    `#alias%<server>@…` reads the alias cache only.
-  - Answers: every federation answer is read through
-    `mod_matrix_gw_http:request/5`, streamed and bounded: 64 MiB
-    `send_join`/`state`, 16 MiB `get_missing_events`/`backfill`/`state_ids`,
-    4 MiB `/user/…`, 1 MiB the rest (keys, profiles, events, directory,
-    invites, transactions), 64 KiB `.well-known`; the timeout is the whole
-    answer's. (A non-2xx answer with neither a length nor chunks, ended by
-    the connection's close, is read whole by httpc until that timeout.)
-  - PDUs: every field of the type the spec gives it (at most 20 prev and
-    10 auth event ids, content an object, `state_key` a string) before a
-    room process sees it; a remote event, whatever brought it (`/send`, a
-    gap's missing events, a `/state` filler), passes the auth rules
-    against the state before it and is soft-failed against the current
-    state; a missing event of another room is dropped; the history a join
-    backfills shows only senders with a membership that is not a ban.
-  - `/v2/invite` names the room by the signed event's id (through the
-    origin); the `invite_room_state` alias and name are only the invite's
-    reason.
-  - The legacy `/_matrix/media/v3/download` reads a file only in one of
-    the fetches' slots (503 `M_LIMIT_EXCEEDED` after 10 s) and only up to
-    8 MiB (502 `M_TOO_LARGE`; `allow_redirect=true` still gets the store's
-    URL).
-  - Inbound `m.direct_to_device`: a row per targeted device (`*` counted
-    per device), at most 64 KiB a row, within 1,000 rows and 1 MiB a minute
-    from one origin and 20,000 rows and 16 MiB a minute in all (the EDU
-    dropped whole beyond, logged once a minute). The rule for who gets a
-    row: a local user who shares a room (joined or invited) or a direct
-    chat with the sender, or one of whose devices sent the sender a
-    to-device message in the last 24 hours (a verification or key request
-    across no shared room); anyone else's rows are not made. A received
-    `/invite` makes the invitee and the inviter share the room at once,
-    and a `/send`'s rows refused for sharing no room are tried once more
-    after the transaction's PDUs (its to-device EDUs go first, so a new
-    room's first key, sent with the room's first events, found nobody
-    sharing it yet: the first message stayed unreadable).
-  - Beside the per-origin windows, global ones: invites 30 a minute per
-    local user and 300 in all, end-to-end EDUs 1,000 a second in all,
-    claims 100 a minute per local device and 1,000 in all.
-- The second audit's Lows (AUDIT2 S10-S17): the rate table, when full,
-  drops the windows and negative entries that are over, then the tenth
-  that ends first, never every window at once; a `/key/v2` answer is taken
-  only when every key in its `verify_keys` signed it, and a notary's only
-  with the notary's own signature too; typing and receipts only from a
-  user joined to the room; a direct chat joined from an invite becomes the
-  user's chat with its sender once the join is stored (a failed join
-  leaves the one she had); at most 20 active devices per account (a new
-  one past it retires the oldest unbound device, else the oldest whose
-  resource is offline, told as deleted); a failure logs its class and its
-  reason's name with ids only at INFO, the stack (arities, no arguments)
-  at DEBUG; a `/send_join` or `/send_leave` event whose sender, state_key,
-  `origin_server_ts`, depth or event lists are of the wrong type answers
-  400 `M_BAD_JSON`.
-- The limits are `mod_matrix_gw_s2s:rate/4` (fixed windows in an ets table
-  of the module's process) and constants of the media module, not
-  options.
+Every request is signed and checked, new connections and key fetches are
+rate-limited per origin and in all, every federation answer is read
+streamed with a size bound, PDUs pass type checks and the auth rules,
+remote media is fetched over https from public addresses only, and
+invites, to-device rows, key claims and queries have windows per origin,
+per user and in all. The limits are `mod_matrix_gw_s2s:rate/4` and
+constants of the media module, not options; `make test-matrix
+MATRIX_ONLY=fedauth` and `mod_matrix_gw_fed_tests` exercise them.
 
 ## Not done here
 
