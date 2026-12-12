@@ -79,7 +79,7 @@ A get answers the form:
       <instructions>What others may find you by. A field left empty is not listed.</instructions>
       <field var='FORM_TYPE' type='hidden'><value>jabber:iq:register</value></field>
       <field var='name' type='text-single' label='Name'><value>Riho Moisaar</value></field>
-      <field var='phone' type='text-single' label='Phone number'><value>+37251234567</value></field>
+      <field var='phone' type='text-single' label='Phone number'><value>37251234567</value></field>
       <field var='code' type='text-single' label='Personal code'/>
     </x>
   </query>
@@ -87,9 +87,9 @@ A get answers the form:
 ```
 
 `<registered/>` and the values are there when the sender is listed (the
-phone as kept, normalised); the `phone` or `code` field is left out under
-`-self-phone 0` or `-self-code 0` (`service.tcl:OnRegisterForm`). A set
-with the submitted form lists:
+phone as kept, normalised: digits, no `+`); the `phone` or `code` field
+is left out under `-self-phone 0` or `-self-code 0`
+(`service.tcl:OnRegisterForm`). A set with the submitted form lists:
 
 ```xml
 <iq type='set' to='people.example.org' id='l1'>
@@ -186,10 +186,10 @@ own SQLite file (README, "The store").
   bare JID; it must have a localpart and the server's domain
   (`service.tcl:Lister`, `Local`).
 - Values are normalised before they are kept and matched
-  (`store.tcl:phone`, `Name`, `Code`): a phone keeps `+` and digits (spaces,
-  dots, hyphens, brackets, slashes dropped); a leading `+` or `00` is
-  international; without one, a number starting with the service's country
-  code and long enough is international, any other is national (one trunk
+  (`store.tcl:phone`, `Name`, `Code`): a phone is kept as digits alone, no `+`
+  (spaces, dots, hyphens, brackets, slashes dropped); a leading `+` or `00`
+  marks it international and is dropped; without one, a number starting
+  with the service's country code and long enough is international, any other is national (one trunk
   `0` dropped, the country code put in front). Names collapse white space;
   the search form folds case and splits words on white space and hyphens.
 - A registry (provisioned) entry: name and code stay the registry's; a phone

@@ -659,7 +659,7 @@ given, else the one written last time, else the directory's default:
 
 - **Search** (XEP-0055, a data form): `name` (each word starts a word of
   the listed name, case aside; the longest word at least two letters),
-  `phone` (exact, after normalising to `+` and digits; a number written
+  `phone` (exact, after normalising to digits, no `+`; a number written
   without a country code is taken in `DIRECTORY_COUNTRY_CODE`, so `+372
   5123 4567`, `37251234567` and `5123 4567` are one number), `code` (the
   personal code, exact). The answer gives the address and the name, never

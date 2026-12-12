@@ -55,10 +55,11 @@ A submitted form:
   fields and elements are searched as a name. The query's longest word
   must have at least 2 letters (`-min-name`), else the answer is
   `not-acceptable`: one letter would page through the directory.
-- `phone`: exact after normalisation: digits only, a leading `+` (or
-  `00`) kept as international; a number with neither is taken in the
-  service's country code (`-country-code`), one trunk `0` dropped, so
-  `+372 5123 4567`, `37251234567` and `5123 4567` (with 372) are one entry.
+- `phone`: exact after normalisation: digits only, kept and matched
+  without `+`; a leading `+` (or `00`) marks the number international;
+  a number with neither is taken in the service's country code
+  (`-country-code`), one trunk `0` dropped, so `+372 5123 4567`,
+  `37251234567` and `5123 4567` (with 372) are one entry.
 - `code`: exact.
 - Every field given must hold. All fields empty answers no rows (never a
   dump). At most 30 rows, sorted by name.

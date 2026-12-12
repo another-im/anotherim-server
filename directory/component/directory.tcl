@@ -14,7 +14,7 @@
 #       open (or make) the file; CC, digits, is the country code a number
 #       written without one is taken to be in
 #   people::directory::close S
-#   people::directory::phone TEXT ?CC?                       -> +DIGITS
+#   people::directory::phone TEXT ?CC?                       -> DIGITS
 #       a phone number as it is kept and matched; an error when it is none
 #   people::directory::search S {name N phone P code C}      -> {{jid J name N} ..}
 #       at most 30 rows; every criterion given must hold; none given answers none

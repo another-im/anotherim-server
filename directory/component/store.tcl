@@ -59,7 +59,17 @@ proc ::people::directory::open {path args} {
         );
         CREATE UNIQUE INDEX IF NOT EXISTS people_code ON people(code) WHERE code IS NOT NULL;
         CREATE INDEX IF NOT EXISTS people_phone ON people(phone_normalised);
-        PRAGMA user_version = 1;
+    }
+    # Version 2 keeps a phone as its digits alone: a version 1 file's
+    # "+DIGITS" lose the "+" once, before anything reads them.
+    if {[$S onecolumn {PRAGMA user_version}] < 2} {
+        $S transaction {
+            $S eval {
+                UPDATE people SET phone_normalised = ltrim(trim(phone_normalised), '+')
+                    WHERE phone_normalised IS NOT NULL;
+                PRAGMA user_version = 2;
+            }
+        }
     }
     set Stores($S) [dict create country_code $cc]
     return $S
@@ -79,7 +89,7 @@ proc ::people::directory::Store {S} {
     return $Stores($S)
 }
 
-# A phone number as the store keeps it: "+" and its digits. Spaces, dots,
+# A phone number as the store keeps it: its digits, no "+". Spaces, dots,
 # hyphens and brackets are dropped; anything else is not a number. A "+" or
 # "00" in front is international; without, a number that starts with the
 # country code and is long enough to hold one is international too, and any
@@ -107,7 +117,7 @@ proc ::people::directory::phone {text {cc ""}} {
     if {[string length $n] < 7 || [string length $n] > 15 || [string match 0* $n]} {
         error "not a phone number"
     }
-    return +$n
+    return $n
 }
 
 # A name as a search matches it: lower case, words split on white space and
@@ -183,7 +193,9 @@ proc ::people::directory::entry {S jid} {
     Store $S
     set out ""
     $S eval {SELECT * FROM people WHERE jid = $jid} r {
-        set out [dict create jid $r(jid) name $r(name) phone $r(phone_normalised) \
+        # A phone is digits alone, whatever an older writer left.
+        set out [dict create jid $r(jid) name $r(name) \
+            phone [string trimleft [string trim $r(phone_normalised)] +] \
             code $r(code) provisioned $r(provisioned) \
             phone_provisioned $r(phone_provisioned) listed_at $r(listed_at)]
     }

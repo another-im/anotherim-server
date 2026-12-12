@@ -254,7 +254,7 @@ namespace eval ::test::people_int {
                 [xsearch [lindex $removed 1] -get @type] $gone \
                 $again \
                 [xsearch [lindex $old 1] -get @type] [find {name capulet}]
-        } -result [list {ok {}} 1 {{name {{Romeo Montague}}} {phone +37251234567} {code {}}} \
+        } -result [list {ok {}} 1 {{name {{Romeo Montague}}} {phone 37251234567} {code {}}} \
             result {} {ok {}} result {{jid name} {{juliet@example.local {Juliet Capulet}}}}]
 
     componentDown

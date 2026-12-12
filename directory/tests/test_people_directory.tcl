@@ -74,12 +74,44 @@ test people-phone-three-spellings-are-one-number \
     lmap t {{+372 5123 4567} 37251234567 {5123 4567} 0037251234567 {(0) 5123-4567}} {
         people::directory::phone $t 372
     }
-} -result {+37251234567 +37251234567 +37251234567 +37251234567 +37251234567}
+} -result {37251234567 37251234567 37251234567 37251234567 37251234567}
 
 test people-phone-without-a-country-code-is-international \
-    {without a country code a number is taken as written, its digits behind a +} -body {
+    {without a country code a number is taken as written, its digits alone} -body {
     list [people::directory::phone 37251234567] [people::directory::phone {+1 (555) 010-9999}]
-} -result {+37251234567 +15550109999}
+} -result {37251234567 15550109999}
+
+test people-phone-is-kept-without-a-plus \
+    {a phone is kept, shown and matched as digits alone: "+372 5123 4567" is 37251234567, and a search with or without "+" finds it} -setup {
+    freshdb -country-code 372
+    lst riho@example.test name "Riho Moisaar" phone " +372 5123 4567 "
+} -body {
+    list [dict get [people::directory::entry $::S riho@example.test] phone] \
+        [$::S onecolumn {SELECT phone_normalised FROM people}] \
+        [jids [find phone +37251234567]] [jids [find phone " +372 5123 4567"]] [jids [find phone 37251234567]]
+} -cleanup closedb -result {37251234567 37251234567 riho@example.test riho@example.test riho@example.test}
+
+test people-phone-plus-of-an-older-file-is-dropped \
+    {a version 1 file's "+DIGITS" phones lose the "+" when it is opened: shown and found as digits} -setup {
+    set f [file join $::Dir db[incr ::DbN].sqlite]
+    sqlite3 old $f
+    old eval {
+        CREATE TABLE people (jid TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
+            name_folded TEXT NOT NULL DEFAULT '', phone_normalised TEXT, code TEXT,
+            provisioned INTEGER NOT NULL DEFAULT 0, phone_provisioned INTEGER NOT NULL DEFAULT 0,
+            listed_at INTEGER NOT NULL);
+        INSERT INTO people VALUES ('riho@example.test', 'Riho', 'riho', '+37251234567', NULL, 0, 0, 1);
+        INSERT INTO people VALUES ('mari@example.test', 'Mari', 'mari', NULL, NULL, 0, 0, 1);
+        PRAGMA user_version = 1;
+    }
+    old close
+    set ::S [people::directory::open $f -country-code 372]
+} -body {
+    list [dict get [people::directory::entry $::S riho@example.test] phone] \
+        [dict get [people::directory::entry $::S mari@example.test] phone] \
+        [$::S onecolumn {PRAGMA user_version}] \
+        [jids [find phone +37251234567]] [jids [find phone 51234567]]
+} -cleanup closedb -result {37251234567 {} 2 riho@example.test riho@example.test}
 
 test people-phone-refuses-what-is-no-number \
     {letters, too few or too many digits are no phone number} -body {
@@ -160,6 +192,15 @@ test people-unlist-removes {unlist removes the entry; unlisting nothing is no er
     list [find name riho] [refusal {people::directory::unlist $::S riho@example.test}]
 } -cleanup closedb -result {{} ok}
 
+test people-import-keeps-a-phone-without-a-plus \
+    {an imported "+372 5123 4567" is kept as 37251234567 and found with or without "+"} -setup {
+    freshdb -country-code 372
+} -body {
+    importText "jid,name,phone,code\nriho@example.test,Riho Moisaar, +372 5123 4567 ,38001011234\n"
+    list [dict get [people::directory::entry $::S riho@example.test] phone] \
+        [jids [find phone +37251234567]] [jids [find phone 37251234567]]
+} -cleanup closedb -result {37251234567 riho@example.test riho@example.test}
+
 test people-import-provisions-rows \
     {an import writes the registry's rows: a header skipped, quoted fields read, phones normalised} -setup {
     freshdb -country-code 372
@@ -210,7 +251,7 @@ test people-reimport-keeps-a-persons-own-phone \
     importText "riho@example.test,Riho Moisaar-Tamm,,38001011234\n"
     set e [people::directory::entry $::S riho@example.test]
     list [dict get $e name] [dict get $e phone] [jids [find name tamm]]
-} -cleanup closedb -result {{Riho Moisaar-Tamm} +37251234567 riho@example.test}
+} -cleanup closedb -result {{Riho Moisaar-Tamm} 37251234567 riho@example.test}
 
 # -- unverified claims (the audit of 2026-10-21, Medium 3) --------------------------------
 
@@ -536,6 +577,22 @@ test people-wire-adhoc-list-and-unlist \
         [people::directory::entry $::S riho@example.test]
 } -result {{{name Riho} {phone {}} {code {}}} completed riho@example.test completed {}}
 
+test people-wire-adhoc-list-shows-the-phone-without-a-plus \
+    {the list command's form shows a phone listed as "+372 5123 4567" as 37251234567, and one listed through it with "+" is kept so} \
+    {*}$wire -body {
+    lst riho@example.test name "Riho Moisaar" phone "+372 5123 4567"
+    set r [ask [commandXml c1 riho@example.test/r list]]
+    set cmd [xsearch $r command -ns $::NS_COMMANDS -get node]
+    set form [::tacky::forms::parse [xsearch $cmd x -ns jabber:x:data -get node]]
+    set shown [lmap f [dict get $form fields] {list [dict get $f var] [dict get $f value]}]
+    set r2 [ask [commandXml c2 mari@example.test/r list]]
+    set sid [attr [xsearch $r2 command -ns $::NS_COMMANDS -get node] sessionid]
+    ask [commandXml c3 mari@example.test/r list -sessionid $sid -action complete \
+        -values {name Mari phone {+372 5555 1111}}]
+    list $shown [dict get [people::directory::entry $::S mari@example.test] phone] \
+        [jids [find phone +37255551111]]
+} -result {{{name {{Riho Moisaar}}} {phone 37251234567} {code {}}} 37255551111 mari@example.test}
+
 test people-wire-adhoc-is-for-local-users {a foreign user is refused the commands} {*}$wire -body {
     condition [ask [commandXml c1 eve@elsewhere.test/r list]]
 } -result forbidden
@@ -623,7 +680,16 @@ test people-wire-register-form-shows-the-entry \
     lst riho@example.test name "Riho Moisaar" phone "+372 5123 4567" code 38001011234
     set after [regForm [ask [regGet g2 riho@example.test/r]]]
     list $before $after
-} -result {{0 {{FORM_TYPE jabber:iq:register} {name {}} {phone {}} {code {}}}} {1 {{FORM_TYPE jabber:iq:register} {name {{Riho Moisaar}}} {phone +37251234567} {code 38001011234}}}}
+} -result {{0 {{FORM_TYPE jabber:iq:register} {name {}} {phone {}} {code {}}}} {1 {{FORM_TYPE jabber:iq:register} {name {{Riho Moisaar}}} {phone 37251234567} {code 38001011234}}}}
+
+test people-wire-register-keeps-a-phone-without-a-plus \
+    {a registration with "+372 5123 4567" is kept as 37251234567, shown so in the form, found with or without "+"} \
+    {*}$wire -body {
+    ask [regSet p1 riho@example.test/r {name {Riho Moisaar} phone {+372 5123 4567}}]
+    list [dict get [people::directory::entry $::S riho@example.test] phone] \
+        [regForm [ask [regGet p2 riho@example.test/r]]] \
+        [jids [find phone +37251234567]] [rows [ask [searchXml p3 u@example.test/r {phone {+372 5123 4567}}]]]
+} -result {37251234567 {1 {{FORM_TYPE jabber:iq:register} {name {{Riho Moisaar}}} {phone 37251234567} {code {}}}} riho@example.test {{jid name} {{jid riho@example.test name {Riho Moisaar}}}}}
 
 test people-wire-register-lists-replaces-and-removes \
     {a submitted registration form lists the sender, a second replaces it whole (a field left out is not listed), and <remove/> unlists} \
