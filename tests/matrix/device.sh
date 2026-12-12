@@ -310,13 +310,21 @@ if want device; then
     ck 14 "dora's message in the room: nina reads it" has "$tmp/n14b" 'body=hello-room-e2e'
     ck 14 "and otto (the room key to every member's devices)" has "$tmp/o14b" 'body=hello-room-e2e'
     run n14c mxd nina send:e2eroom:nina-in-room
-    run d14c dev dora1 "expect:room:body=nina-in-room .*enc=matrix:90"
+    run d14c dev dora1 "expect:room:body=nina-in-room .*enc=matrix:90" "devices:$NINAM"
     ck 14 "nina's message in the room reads on dora's device" has "$tmp/d14c" 'body=nina-in-room'
-    # nina's third device joins her account: the next room key goes to it too
+    # nina's third device joins her account. dora verified nina (7), so the
+    # new device, which nobody verified, gets m.room_key.withheld m.unverified
+    # in place of the key (libtacky d17ad3163: Megolm trust as OMEMO's, the
+    # owner's ruling of 2026-11-30)
     run n14x mxd nina@3 sleep:0
-    run d14x dev dora1 sleep:8 "send:room:for-nina3"
-    run n14y mxd nina@3 "expect:${room14:-e2eroom}:body=for-nina3 .*enc=megolm:90"
-    ck 14 "nina's device added mid-room gets dora's next key" has "$tmp/n14y" 'body=for-nina3'
+    run d14x dev dora1 sleep:8 "send:room:for-nina3" "devices:$NINAM"
+    run n14y mxd nina@3 "expect:${room14:-e2eroom}:body=for-nina3 .*enc=megolm:20"
+    # the one dora's device did not list before
+    nina3=$(sed -n "s/^device $(re "$NINAM") \([^ ]*\) trust=unverified .*/\1/p" "$tmp/d14x" |
+        grep -vxF -f <(sed -n "s/^device $(re "$NINAM") \([^ ]*\) .*/\1/p" "$tmp/d14c"; echo -) | head -1)
+    ck 14 "nina's device added mid-room, not verified, is listed so on dora's device" test -n "$nina3"
+    ck 14 "and gets no key of dora's next message (withheld m.unverified)" \
+        sh -c "grep -q '^timeout body=for-nina3' '$tmp/n14y' && ! grep -Ev '^(timeout |  seen: )' '$tmp/n14y' | grep -q 'body=for-nina3'"
     # otto leaves: dora's next message is under a new session
     run o14c mxd otto "leave:${room14:-invited}"
     run d14d dev dora1 sleep:8 "send:room:after-otto-left"
