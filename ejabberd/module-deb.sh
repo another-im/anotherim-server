@@ -48,7 +48,7 @@
 #                               mod_muc_room, mod_muc, mod_muc_opt and
 #                               mod_privilege, ejabberd_auth_anonymous,
 #                               mod_register, mod_invites_register,
-#                               mod_last, mod_roster,
+#                               mod_last, mod_roster, mod_pubsub,
 #                               ejabberd_c2s, mod_blocking, mod_mam,
 #                               mod_carboncopy, ejabberd_config
 #                               and the option modules with
@@ -74,7 +74,10 @@
 #                               message to one neither archived nor
 #                               carboned; captcha_pow solved on the
 #                               challenge's web page; an invitation
-#                               registers with no CAPTCHA),
+#                               registers with no CAPTCHA; a local contact
+#                               coming online gets the user's last PEP
+#                               items, and an explicit subscriber gets them
+#                               from the owner's JID, mod_pubsub),
 #                               the
 #                               release's other files that include the
 #                               patched mod_muc_room.hrl (mod_mam,
@@ -741,6 +744,20 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     join retried after an unanswered room challenge drops that challenge,
     whose deadline failed the retry 120 s after the first try ("The
     CAPTCHA verification has failed" while the new one was being solved).
+20. ejabberd-pubsub-pep-from.patch (mod_pubsub): upstream'"'"'s a816495f8. A
+    user subscribed explicitly to another user'"'"'s PEP node got its last
+    item, as it came online, from the domain'"'"'s pubsub service JID; it
+    comes from the node owner'"'"'s bare JID.
+21. ejabberd-pubsub-pep-last-items.patch (mod_pubsub): upstream'"'"'s
+    c1119a136. A user coming online sends its presence probes before its
+    presence, so a local contact'"'"'s session took the probe before it knew
+    the user'"'"'s caps and dropped its last PEP items (with a big roster,
+    nearly always: Conversations then lacked contacts'"'"' OMEMO keys). They
+    are sent when the user'"'"'s presence with caps arrives instead.
+    ignore_pep_from_offline works again for local contacts (true, the
+    default: the last items of a contact that comes online later are not
+    sent to a user already online; false sends them, at the cost of each
+    user sending its last items to all its online contacts at each login).
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):
@@ -797,7 +814,7 @@ EOF
 # not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
 # above), so a patch package that changes no header leaves the installed one be
 DIVERT=1 HEADERS=$patched_headers XMPP_BEAMS=$patched_xmpp_beams BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
-pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), XEP-0191 fixes, mod_privilege fixes
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), last PEP items on login (mod_pubsub), XEP-0191 fixes, mod_privilege fixes
  ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
  mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
  challenges with the XEP-0158 proof of work (captcha_pow), lets a user who

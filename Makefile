@@ -18,7 +18,7 @@
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones (+its two backends), mod_asip (+its five helper beams), mod_megolm, mod_pep_quota, the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, mod_stream_mgmt, ejabberd_auth_anonymous, mod_register, mod_last, mod_auth_fast, mod_scram_upgrade, mod_roster, the release's modules on mod_muc_room.hrl, the header; the xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous, xmpp_stream_in) as eleven .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones (+its two backends), mod_asip (+its five helper beams), mod_megolm, mod_pep_quota, the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, mod_stream_mgmt, ejabberd_auth_anonymous, mod_register, mod_last, mod_auth_fast, mod_scram_upgrade, mod_roster, mod_pubsub, the release's modules on mod_muc_room.hrl, the header; the xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous, xmpp_stream_in) as eleven .debs for ProcessOne's ejabberd 26.09-1
 #   make test-cluster                  live: mod_schedule on a two-node cluster of the image
 #   make test-sip                      live: mod_asip in ejabberd 26.09 with a real FreeSWITCH registered over
 #                                      TLS, calls both ways (tests/sip/; needs libtacky's dist/tackyd, LIBTACKY)
@@ -149,7 +149,7 @@ test:
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege,
 # the release's other modules built on mod_muc_room.hrl and the header, over
 # the release's, by dpkg-divert; mod_stream_mgmt, ejabberd_config and the
-# option modules, mod_auth_fast, mod_scram_upgrade and mod_roster among them, and the
+# option modules, mod_auth_fast, mod_scram_upgrade, mod_roster and mod_pubsub among them, and the
 # xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous and xmpp_stream_in
 # in its own ebin), each the build stage's beams (compiled with the release's
 # erl, eunit passed) beside the release's own modules (the Matrix gateway's

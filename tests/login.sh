@@ -22,6 +22,8 @@
 # And XEP-0363 uploads (mod_http_upload): a slot's URLs under UPLOAD_URL,
 # the file put through the upload listener (5445) and read back there and
 # through 5443's /files, a PUT of another size refused, CORS for any origin.
+# And mod_pubsub's last PEP items: a contact with a big roster coming online
+# gets them, an explicit subscriber too, both from the owner's bare JID.
 # And the Telegram gateway's own HTTPS listener as compose runs it
 # (TACKYGRAM=1): make env writes its port (5444), listener, certificate and
 # key paths and https://<domain>:5444/tg/ as its links' base, its plain
@@ -135,6 +137,25 @@ check "a PUT of another size refused, the slot's taken on 5445" has "put wrong s
 check "the file read back on 5445 and on 5443's /files" \
     has "get through http://127.0.0.1:5445: 200 same" "get through https://127.0.0.1:5443: 200 same"
 check "CORS: any origin" has "cors: *"
+
+# mod_pubsub (ejabberd/patches-master/ejabberd-pubsub-pep-last-items.patch,
+# upstream c1119a136; a816495f8 is in the pinned commit): eli, dora's
+# contact with 500 more, comes online again and gets dora's last PEP item
+# from her bare JID; fay, subscribed explicitly to dora's open node, too
+for u in dora eli fay; do ctl register $u "$DOMAIN" secret-$u >/dev/null; done
+ctl add_rosteritem dora "$DOMAIN" eli "$DOMAIN" eli friends both >/dev/null
+ctl add_rosteritem eli "$DOMAIN" dora "$DOMAIN" dora friends both >/dev/null
+fakes=$(mktemp)
+{ echo '['; for i in $(seq 499); do echo "{\"pep-fake-$i\", \"$DOMAIN\", \"fakes\", \"f$i\"},"; done
+  echo "{\"pep-fake-500\", \"$DOMAIN\", \"fakes\", \"f500\"}]."; } > "$fakes"
+chmod 644 "$fakes"; "$ENGINE" cp "$fakes" "$NAME:/tmp/fakes.roster"; rm -f "$fakes"
+ctl push_roster /tmp/fakes.roster eli "$DOMAIN" >/dev/null
+out=$(client peplast localhost 5223 "$DOMAIN" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "mod_pubsub: a contact (of 501) coming online gets the last PEP item, from the owner's bare JID" \
+    has "eli gets dora's last item as she comes online: yes from dora@$DOMAIN"
+check "mod_pubsub: an explicit subscriber gets the node's last item from the owner's bare JID" \
+    has "fay subscribes to dora's open node: result" "fay gets the open node's last item as she comes online: yes from dora@$DOMAIN"
 
 # The gateway's HTTPS: make env TACKYGRAM=1, the certificate's copy, a
 # stand-in on the port

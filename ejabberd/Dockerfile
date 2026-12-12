@@ -68,7 +68,10 @@
 # (ejabberd-invite-preauth-captcha.patch); a room keeps CAPTCHA passes only
 # when captcha-protected (ejabberd-muc-captcha-pass-bound.patch); a retried
 # join is not failed by the challenge it abandoned
-# (ejabberd-muc-captcha-retry.patch). README.md, "Patched ejabberd".
+# (ejabberd-muc-captcha-retry.patch); a local contact coming online gets
+# the user's last PEP items (ejabberd-pubsub-pep-last-items.patch, upstream
+# c1119a136, which master took after the pinned commit). README.md,
+# "Patched ejabberd".
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is
@@ -174,7 +177,8 @@ RUN set -eux; \
     has "$ebin/mod_carboncopy.beam" is_privacy_allowed; \
     has "$ebin/mod_muc_room.beam" own_affiliation; \
     has "$ebin/ejabberd_captcha.beam" pow_page_url; \
-    has "$ebin/mod_invites_register.beam" stands_for_captcha
+    has "$ebin/mod_invites_register.beam" stands_for_captcha; \
+    has "$ebin/mod_pubsub.beam" maybe_send_last_pep
 
 # ---- the runtime: the release and tini
 FROM ${DEBIAN_IMAGE} AS base

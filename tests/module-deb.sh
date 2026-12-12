@@ -26,7 +26,7 @@
 # its proof of work, without a FAST token) and a SASL2 stream naming no
 # account crashes no hook; ejabberd-patch-captcha-pow diverts the release's
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt,
-# mod_privilege, mod_auth_fast, mod_scram_upgrade, mod_invites_register, xmpp_stream_in, the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
+# mod_privilege, mod_auth_fast, mod_scram_upgrade, mod_invites_register, mod_pubsub, xmpp_stream_in, the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
 # mod_muc_admin, mod_muc_log, mod_muc_rtbl) and the header itself, its
 # files (the image's own) survive a reinstall of ejabberd 26.09-1, and
 # ejabberd-mod-apush depends on it; a captcha_pow server with no
@@ -91,15 +91,15 @@ done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
 patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
-patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy mod_invites_register"
+patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy mod_invites_register mod_pubsub"
 xmpp_ebin=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin
 xmpp_files="xmpp xmpp_config xmpp_sasl_anonymous xmpp_stream_in"
-check "the patch package carries the twenty-six beams, the header and the xmpp library's four" \
+check "the patch package carries the twenty-seven beams, the header and the xmpp library's four" \
     in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
         [ \"\$c\" = \"\$({ for m in $patch_files $xmpp_files; do echo \$m.beam; done; echo mod_muc_room.hrl; } | sort | tr '\\n' ' ')\" ] \
         && dpkg-deb -c $patch_deb | grep -q ' \\.$xmpp_ebin/xmpp_sasl_anonymous\\.beam\$'"
-check "the release's thirty-one files are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ] \
+check "the release's thirty-two files are diverted to .distrib" \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ] \
         && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
         && for m in $xmpp_files; do test -f $xmpp_ebin/\$m.beam.distrib || exit 1; done \
         && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
@@ -499,6 +499,34 @@ check "its payload-less results crash no hook" \
     in_box "! grep -h 'component_send_packet crashed' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 check "and mod_privilege dropped nothing" in_box "! grep -h 'IQ not forwarded' /opt/ejabberd/logs/ejabberd.log"
 
+# mod_pubsub (ejabberd-pubsub-pep-last-items.patch, upstream c1119a136, and
+# ejabberd-pubsub-pep-from.patch, upstream a816495f8): dora online with an
+# item on her PEP node, eli (her contact both ways) comes online again with
+# caps the server already knows and is sent that last item, from dora's
+# bare JID (the release dropped it: the probe ran before eli's presence
+# told dora's session her caps); fay, subscribed explicitly to dora's open
+# node, comes online and gets its last item from dora's bare JID, not from
+# the domain.
+for u in dora eli fay; do ctl register $u $DOMAIN secret-$u >/dev/null; done
+ctl add_rosteritem dora $DOMAIN eli $DOMAIN eli friends both >/dev/null
+ctl add_rosteritem eli $DOMAIN dora $DOMAIN dora friends both >/dev/null
+# eli's 500 more contacts (both ways, no such accounts), as upstream's
+# test has them: her probes go out before her presence, so dora's session
+# takes the probe well before it learns eli's caps
+fakes=$(mktemp)
+{ echo '['; for i in $(seq 499); do echo "{\"pep-fake-$i\", \"$DOMAIN\", \"fakes\", \"f$i\"},"; done
+  echo "{\"pep-fake-500\", \"$DOMAIN\", \"fakes\", \"f500\"}]."; } > "$fakes"
+"$ENGINE" cp "$fakes" "$NAME:/tmp/fakes.roster"; rm -f "$fakes"
+in_box "chmod 644 /tmp/fakes.roster"
+ctl push_roster /tmp/fakes.roster eli $DOMAIN >/dev/null
+check "eli has 501 contacts" [ "$(ctl get_roster_count eli $DOMAIN 2>/dev/null | tr -d '[:space:]')" = 501 ]
+out=$(client peplast localhost 5223 $DOMAIN 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "mod_pubsub: a contact coming online gets the last PEP item, from the owner's bare JID" \
+    has "eli gets dora's last item as she comes online: yes from dora@$DOMAIN"
+check "mod_pubsub: an explicit subscriber gets the node's last item from the owner's bare JID" \
+    has "fay subscribes to dora's open node: result" "fay gets the open node's last item as she comes online: yes from dora@$DOMAIN"
+
 ctl stop >/dev/null 2>&1 || true
 check "the patch package is not removed under ejabberd-mod-apush" in_box "! dpkg -r ejabberd-patch-captcha-pow >/dev/null 2>&1"
 in_box "dpkg -r ejabberd-mod-apush ejabberd-patch-captcha-pow >/dev/null"
@@ -512,7 +540,7 @@ check "removing the packages brings the release's files back" \
 # An upgrade from a patch package that diverted one more file (a patch
 # dropped from the series since): an older build of this package that also
 # carries mod_ping, then this one over it. The release's mod_ping is back
-# in place and no longer diverted, the thirty-one others still are; removed,
+# in place and no longer diverted, the thirty-two others still are; removed,
 # nothing is left diverted.
 in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp/older/DEBIAN/md5sums
     sha256sum $ebin/mod_ping.beam > /tmp/mod_ping.sha256
@@ -523,15 +551,15 @@ in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp
     dpkg-deb --root-owner-group --build /tmp/older /tmp/older.deb >/dev/null
     dpkg -i /tmp/older.deb >/dev/null"
 check "deb upgrade: an older patch package diverting one more file (mod_ping) installs" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ] \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 33 ] \
         && test -f $ebin/mod_ping.beam.distrib && grep -q older $ebin/mod_ping.beam"
 out=$(in_box "dpkg -i $patch_deb 2>&1" || true)
 check "deb upgrade: this one over it, configured, dpkg --audit clean" \
     in_box "dpkg-query -W -f '\${Status}' ejabberd-patch-captcha-pow | grep -qx 'install ok installed' && [ -z \"\$(dpkg --audit)\" ]"
-check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-one others still are" \
+check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-two others still are" \
     in_box "sha256sum -c /tmp/mod_ping.sha256 >/dev/null && ! test -e $ebin/mod_ping.beam.distrib \
         && ! dpkg-divert --list $ebin/mod_ping.beam | grep -q . \
-        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]"
+        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ]"
 in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
 check "deb upgrade: removed, nothing is left diverted and the release's files are back" \
     in_box "! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q . && sha256sum -c /tmp/mod_ping.sha256 >/dev/null \
@@ -546,7 +574,7 @@ check "deb upgrade: removed, nothing is left diverted and the release's files ar
 # package alone with apt and with dpkg -i (the installed ejabberd-mod-apush
 # stays and is not broken), both with one apt install, and both with two
 # dpkg -i in either order. After each: everything configured, dpkg --audit
-# clean, the release's thirty-one files diverted, the patched mod_privilege and
+# clean, the release's thirty-two files diverted, the patched mod_privilege and
 # header in place, and the xmpp library's xmpp_sasl_scram the release's own
 # and not diverted (a pair before 2026-11-30 diverted it for
 # xmpp-scram-gs2-y.patch: the new postinst gives it back).
@@ -573,7 +601,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-patch-captcha-pow)\" = '$new_patch_v install ok installed' ]
             [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-mod-apush)\" = '$1 install ok installed' ]
             [ -z \"\$(dpkg --audit)\" ]
-            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 31 ]
+            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 32 ]
             [ -z \"\$(dpkg-divert --list $xmpp_ebin/xmpp_sasl_scram.beam)\" ]
             test ! -e $xmpp_ebin/xmpp_sasl_scram.beam.distrib
             cd /
@@ -587,7 +615,7 @@ if [ -n "${FROM_DEBS:-}" ]; then
         rc=0; out=$(in_box "DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; $3" 2>&1) || rc=$?
         [ $rc = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
         check "upgrade: $1" bash -c "[ $rc = 0 ]"
-        check "upgrade: $1: both configured, thirty-one diversions, xmpp_sasl_scram the release's" upgraded "$2"
+        check "upgrade: $1: both configured, thirty-two diversions, xmpp_sasl_scram the release's" upgraded "$2"
         "$ENGINE" rm -f -t 0 "$NAME" >/dev/null
     }
     p=/dist/${new_patch##*/} a=/dist/${new_apush##*/}

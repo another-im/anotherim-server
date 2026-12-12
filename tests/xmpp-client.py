@@ -36,6 +36,16 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       BASE (`get through <BASE>: <status> <same|different>`) and an
       OPTIONS's CORS header (`cors: <Access-Control-Allow-Origin>`).
 
+  xmpp-client.py peplast HOST PORT DOMAIN
+      the last PEP items a user gets as it comes online (mod_pubsub):
+      dora@DOMAIN (online) has published to urn:test:pep, eli@DOMAIN (her
+      contact, subscription both; caps with urn:test:pep+notify, answered
+      once so that the server knows them) logs in again and is sent her
+      last item, from her bare JID; fay@DOMAIN, subscribed explicitly to
+      dora's open node urn:test:pep:open and not her contact, gets its
+      last item from dora's bare JID too when she comes online. Every
+      password is secret-<name>. Prints `<what>: <outcome>` lines.
+
   xmpp-client.py raw HOST PORT JID PASSWORD STANZA...
       log in and send each STANZA as written (a forgery), then wait a second
   xmpp-client.py kinds HOST PORT JID PASSWORD TO
@@ -2815,6 +2825,82 @@ def upload(host, port, jid, password, service, *bases):
     print("cors: %s" % (h.get("Access-Control-Allow-Origin") if h else None), flush=True)
 
 
+NS_CAPS = "http://jabber.org/protocol/caps"
+NS_PUBSUB_EVENT = "http://jabber.org/protocol/pubsub#event"
+
+
+def peplast(host, port, domain):
+    pw = lambda u: "secret-" + u
+    node, open_node = "urn:test:pep", "urn:test:pep:open"
+    feats = sorted([NS_DISCO_INFO, node + "+notify"])
+    ident = ("client", "pc", "", "peplast")
+    ver = base64.b64encode(hashlib.sha1(("%s/%s/%s/%s<" % ident + "".join(f + "<" for f in feats)).encode())
+                           .digest()).decode()
+    caps_node = "https://test.example/peplast"
+    caps = "<c xmlns='%s' hash='sha-1' node='%s' ver='%s'/>" % (NS_CAPS, caps_node, ver)
+
+    def pump(st, seconds, want=None):
+        """Answers disco#info for the caps; returns the first message with
+        items of node WANT (or None after SECONDS)."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            el = st.read(max(0.1, deadline - time.time()))
+            if el is None:
+                continue
+            if el.tag == q(NS_CLIENT, "iq") and el.get("type") == "get" \
+                    and el.find(q(NS_DISCO_INFO, "query")) is not None:
+                qn = el.find(q(NS_DISCO_INFO, "query")).get("node", "")
+                st.write("<iq type='result' id=%s to=%s><query xmlns='%s' node=%s>"
+                         "<identity category='%s' type='%s' name='%s'/>%s</query></iq>"
+                         % (quoteattr(el.get("id", "")), quoteattr(el.get("from", "")), NS_DISCO_INFO,
+                            quoteattr(qn), ident[0], ident[1], ident[3],
+                            "".join("<feature var=%s/>" % quoteattr(f) for f in feats)))
+            elif el.tag == q(NS_CLIENT, "message") and want:
+                items = el.find("{%s}event/{%s}items" % (NS_PUBSUB_EVENT, NS_PUBSUB_EVENT))
+                if items is not None and items.get("node") == want:
+                    return el
+        return None
+
+    say = lambda what, iq: print("%s: %s" % (what, condition(iq)), flush=True)
+    dora, _ = sasl2_password(host, port, "dora@" + domain, pw("dora"), str(uuid.uuid4()))
+    dora.write("<presence/>")
+    say("dora publishes", ask(dora, "<pubsub xmlns='%s'><publish node='%s'><item id='current'>"
+                                    "<x xmlns='%s'>dora-1</x></item></publish></pubsub>" % (NS_PUBSUB, node, node),
+                              "d1", "set"))
+    say("dora publishes to an open node", ask(dora, (
+        "<pubsub xmlns='%s'><publish node='%s'><item id='current'><x xmlns='%s'>open-1</x></item></publish>"
+        "<publish-options><x xmlns='jabber:x:data' type='submit'>"
+        "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+        "<field var='pubsub#access_model'><value>open</value></field></x></publish-options></pubsub>")
+        % (NS_PUBSUB, open_node, open_node), "d2", "set"))
+    # eli once, so that the server knows her caps' features
+    eli, _ = sasl2_password(host, port, "eli@" + domain, pw("eli"), str(uuid.uuid4()))
+    eli.write("<presence>%s</presence>" % caps)
+    pump(eli, 3)
+    eli.close()
+    time.sleep(1)
+    # and again: dora's last item, as eli comes online
+    eli, _ = sasl2_password(host, port, "eli@" + domain, pw("eli"), str(uuid.uuid4()))
+    eli.write("<presence>%s</presence>" % caps)
+    got = pump(eli, 8, node)
+    print("eli gets dora's last item as she comes online: %s" % (
+        "yes from %s" % got.get("from") if got is not None else "no"), flush=True)
+    eli.close()
+    # fay: an explicit subscription, no roster
+    fay, _ = sasl2_password(host, port, "fay@" + domain, pw("fay"), str(uuid.uuid4()))
+    say("fay subscribes to dora's open node", ask(fay, "<pubsub xmlns='%s'><subscribe node='%s' jid='fay@%s'/></pubsub>"
+                                                  % (NS_PUBSUB, open_node, domain), "f1", "set", "dora@" + domain))
+    fay.close()
+    time.sleep(1)
+    fay, _ = sasl2_password(host, port, "fay@" + domain, pw("fay"), str(uuid.uuid4()))
+    fay.write("<presence/>")
+    got = pump(fay, 8, open_node)
+    print("fay gets the open node's last item as she comes online: %s" % (
+        "yes from %s" % got.get("from") if got is not None else "no"), flush=True)
+    fay.close()
+    dora.close()
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
@@ -2825,6 +2911,8 @@ if __name__ == "__main__":
         send(args[0], int(args[1]), *args[2:])
     elif cmd == "pepquota" and len(args) == 4:
         pepquota(args[0], int(args[1]), *args[2:])
+    elif cmd == "peplast" and len(args) == 3:
+        peplast(args[0], int(args[1]), args[2])
     elif cmd == "upload" and len(args) >= 6:
         upload(args[0], int(args[1]), *args[2:])
     elif cmd == "raw" and len(args) >= 5:

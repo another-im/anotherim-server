@@ -1295,6 +1295,8 @@ the 26.09 set stands on master 8dabd0932:
 | ejabberd-muc-captcha-kick | upstream: 715e21bc1 (the same) |
 | ejabberd-muc-captcha-pass-bound | patches-master (master's `remove_online_user/3`, the muc_remove_online_user hook) |
 | ejabberd-muc-captcha-retry | patches-master (the same; no PR yet) |
+| ejabberd-pubsub-pep-from | upstream: a816495f8 (the same), in the pinned commit |
+| ejabberd-pubsub-pep-last-items | upstream: c1119a136 (the same), after the pinned commit: patches-master too |
 
 The rest of this section is the 26.09 set.
 
@@ -1403,7 +1405,7 @@ same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
 `mod_register`, `mod_last`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
 `mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`, `ejabberd_config`,
 `ejabberd_option`, `ejabberd_options`, `ejabberd_options_doc`,
-`mod_auth_fast`, `mod_scram_upgrade`, `mod_roster`; the xmpp library's `xmpp`,
+`mod_auth_fast`, `mod_scram_upgrade`, `mod_roster`, `mod_pubsub`; the xmpp library's `xmpp`,
 `xmpp_config`, `xmpp_sasl_anonymous` and `xmpp_stream_in` in its own ebin)
 and the patched `mod_muc_room.hrl`
 from `make module-deb` as the package
@@ -1465,6 +1467,23 @@ people adding each other at once hit this about every other time (10 of 20
 on the rig, avatar and cover alike). On that transition (`to` to `both`)
 the user's server now probes the contact, as Prosody does, and the
 contact's presence comes again on `both` (20 of 20). It changes no header.
+
+`ejabberd/patches/ejabberd-pubsub-pep-from.patch` and
+`ejabberd-pubsub-pep-last-items.patch` (the last two in `series`,
+`src/mod_pubsub.erl` only) are upstream's a816495f8 and c1119a136 as they
+are. The first sends the last item of another user's PEP node to a user
+subscribed to it explicitly from the node owner's bare JID, not from the
+domain's pubsub service. The second sends a user's last PEP items to a
+local contact when the contact's presence with new caps reaches the user's
+session, instead of when its probe does: a client coming online probes all
+its contacts before it sends its presence, so the probe came before the
+caps and the items were dropped (with a few hundred contacts nearly always;
+Conversations then missed contacts' OMEMO keys). `ignore_pep_from_offline`
+(`mod_pubsub`, default true) is honoured again for local contacts. The
+image has the first in its pinned master and takes the second from
+`ejabberd/patches-master/`. `tests/module-deb.sh` and `make test-login`
+check both live: a contact with 500 more in her roster gets the last item
+from the owner's bare JID, and so does an explicit subscriber.
 
 Two XEP-0191 fixes found by interop (2026-11-26), twelfth and thirteenth
 in `series`, neither changing a header:
@@ -2098,8 +2117,8 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   no account crashes no hook (`mod_scram_upgrade` loaded), and `ejabberdctl
   register guest-dave` is refused.
   For the patch package (with `captcha_pow: 1` and no `captcha_cmd`): the
-  release's twenty-six beams, `mod_muc_room.hrl` and the xmpp library's
-  four beams diverted (thirty-one files),
+  release's twenty-seven beams, `mod_muc_room.hrl` and the xmpp library's
+  four beams diverted (thirty-two files),
   ejabberd-mod-apush depending on it, both keyed on the header's change
   (production's pair passes it), the patched ones surviving a reinstall of
   ejabberd 26.09-1, ann making a captcha-protected room and bob's join
@@ -2148,7 +2167,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   carries): the new patch package
   alone by `apt install` and by `dpkg -i`, both by one `apt install`, by
   one `dpkg -i`, and by two `dpkg -i` in either order, each ending with
-  everything configured and thirty-one diversions (a pair that diverted
+  everything configured and thirty-two diversions (a pair that diverted
   `xmpp_sasl_scram`, before 2026-11-30: the release's file back and no
   diversion left for it). ejabberd-mod-guests and
   ejabberd-mod-tombstones install beside them and `mod_guests` and

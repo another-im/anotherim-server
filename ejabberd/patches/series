@@ -20,3 +20,5 @@ ejabberd-invite-preauth-captcha.patch
 ejabberd-muc-captcha-kick.patch
 ejabberd-muc-captcha-pass-bound.patch
 ejabberd-muc-captcha-retry.patch
+ejabberd-pubsub-pep-from.patch
+ejabberd-pubsub-pep-last-items.patch
