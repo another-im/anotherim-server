@@ -109,7 +109,7 @@ mx bob dm:@ann:another.test send:dm:hello-1 > "$tmp/b1" 2>&1
 wait
 check "bob's direct chat reaches ann (Synapse and ann on ejabberd1)" seen "$tmp/a1" "body=hello-1"
 r=$(rooms 2); echo "      rooms seen from ejabberd2: $r"
-check "one room process, on ejabberd1, seen from ejabberd2" test "$r" = "{ok, [{ejabberd@ejabberd1,true}]}"
+check "one room process, on ejabberd1, seen from ejabberd2" test "$r" = "{ok, [{ejabberd@ejabberd1, true}]}"
 
 echo "3. Synapse on ejabberd2, the room on ejabberd1"
 to 8448 2
@@ -119,14 +119,14 @@ wait
 check "bob's message through ejabberd2 reaches ann on ejabberd1" seen "$tmp/a2" "body=hello-2"
 check "ann's answer reaches bob" seen "$tmp/b2" "body=answer-2"
 r=$(rooms 1); echo "      rooms seen from ejabberd1: $r"
-check "still one room process, on ejabberd1" test "$r" = "{ok, [{ejabberd@ejabberd1,true}]}"
+check "still one room process, on ejabberd1" test "$r" = "{ok, [{ejabberd@ejabberd1, true}]}"
 
 echo "4. ejabberd1 stopped"
 to 5223 2
 compose stop -t 30 ejabberd1 >/dev/null 2>&1
 sleep 5
 r=$(rooms 2); echo "      rooms seen from ejabberd2: $r"
-check "the room is started again on ejabberd2" test "$r" = "{ok, [{ejabberd@ejabberd2,true}]}"
+check "the room is started again on ejabberd2" test "$r" = "{ok, [{ejabberd@ejabberd2, true}]}"
 rx a3 "expect:type=chat from=$BOB/?.* body=hello-3:60" sleep:2 "send:$BOB:answer-3"
 mx bob send:dm:hello-3 "expect:dm:body=answer-3:60" > "$tmp/b3" 2>&1
 wait
@@ -140,7 +140,7 @@ wait_for 120 two 1 || true
 sleep 5
 check "ejabberd1 is in the cluster again" two 1
 r=$(rooms 1); echo "      rooms seen from ejabberd1: $r"
-check "the room is still one process, on ejabberd2" test "$r" = "{ok, [{ejabberd@ejabberd2,true}]}"
+check "the room is still one process, on ejabberd2" test "$r" = "{ok, [{ejabberd@ejabberd2, true}]}"
 
 if [ "$fail" != 0 ]; then
     for s in ejabberd1 ejabberd2; do echo "--- $s:"; compose logs --tail 30 $s 2>&1; done
