@@ -162,12 +162,8 @@ create_db() ->
       [{ram_copies, [node()]},
        {type, set},
        {attributes, record_info(fields, matrix_s2s)}]),
-    %% the fork (AUDIT2-L L1): EDU transactions held for a server
-    ejabberd_mnesia:create(
-      ?MODULE, matrix_edu_retry,
-      [{disc_copies, [node()]},
-       {type, ordered_set},
-       {attributes, record_info(fields, matrix_edu_retry)}]),
+    %% the fork (AUDIT2-L L1): EDU transactions held for a server are
+    %% matrix_edu_retry rows of mod_matrix_gw_store
     %% the fork: the counters of rate/4, owned by the module's process
     %% (mod_matrix_gw's init/1 calls this)
     case ets:info(?RATE_TAB) of
@@ -281,15 +277,16 @@ valid_server_name(_) ->
 %% once a minute. The caller retries as it does for a server that does not
 %% answer (a room's transaction, an EDU's), or reports the server unreachable.
 get_connection(Host, MatrixServer) ->
-    case mnesia:dirty_read(matrix_s2s, MatrixServer) of
-	[] ->
+    case mod_matrix_gw_store:lookup(matrix_s2s, MatrixServer) of
+	{error, not_found} ->
             case admit(MatrixServer) of
                 ok ->
                     try
                         Proc = gen_mod:get_module_proc_check(Host, mod_matrix_gw_s2s_sup),
                         supervisor:start_child(Proc, [Host, MatrixServer])
                     of
-                        {ok, undefined} -> {error, ignored};
+                        %% another node's (or process's) came first
+                        {ok, undefined} -> mod_matrix_gw_store:lookup(matrix_s2s, MatrixServer);
                         Res -> Res
                     catch
                         error:badarg ->
@@ -305,7 +302,7 @@ get_connection(Host, MatrixServer) ->
                     end,
                     {error, refused}
             end;
-        [#matrix_s2s{pid = Pid}] ->
+        {ok, Pid} ->
             {ok, Pid}
     end.
 
@@ -440,10 +437,10 @@ check_auth(Host, MatrixServer, Destination, AuthParams, Content, Request) ->
     end.
 
 auth_connection(Host, MatrixServer) ->
-    case mnesia:dirty_read(matrix_s2s, MatrixServer) of
-        [#matrix_s2s{pid = Pid}] ->
+    case mod_matrix_gw_store:lookup(matrix_s2s, MatrixServer) of
+        {ok, Pid} ->
             {ok, Pid, false};
-        [] ->
+        {error, not_found} ->
             Now = erlang:monotonic_time(millisecond),
             case catch ets:lookup(?RATE_TAB, {negative, MatrixServer}) of
                 [{_, Until, negative}] when Until > Now ->
@@ -570,9 +567,13 @@ check_signature(Host, JSON, RoomVersion) ->
 %%--------------------------------------------------------------------
 -spec init(Args :: term()) -> gen_statem:init_result(term()).
 init([Host, MatrixServer]) ->
-    mnesia:dirty_write(
-      #matrix_s2s{to = MatrixServer,
-                  pid = self()}),
+    %% one connection per server in a cluster
+    case mod_matrix_gw_store:register(matrix_s2s, MatrixServer, self()) of
+        ok -> init_registered(Host, MatrixServer);
+        {exists, _} -> ignore
+    end.
+
+init_registered(Host, MatrixServer) ->
     %% the fork (AUDIT-A A4): the keys are fetched after init, so that the
     %% supervisor, which starts every connection, is not held by one
     %% server's discovery; and an unused connection stops
@@ -924,8 +925,7 @@ maybe_send_edus(Data) ->
 %% first.
 -spec held_edus(binary()) -> [#matrix_edu_retry{}].
 held_edus(MatrixServer) ->
-    try mnesia:dirty_select(matrix_edu_retry,
-                            [{#matrix_edu_retry{key = {MatrixServer, '_', '_'}, _ = '_'}, [], ['$_']}])
+    try mod_matrix_gw_store:group(matrix_edu_retry, MatrixServer)
     catch _:_ -> []
     end.
 
@@ -939,7 +939,7 @@ edu_txn_done(#data{edu_held = none, edu_backoff = 0} = Data) ->
 edu_txn_done(#data{edu_held = Key} = Data) ->
     case Key of
         none -> ok;
-        _ -> mnesia:dirty_delete(matrix_edu_retry, Key)
+        _ -> mod_matrix_gw_store:delete(matrix_edu_retry, Key)
     end,
     case held_edus(Data#data.matrix_server) of
         [] ->
@@ -965,15 +965,15 @@ hold_edus(TxnID, EDUs, Tries, Res, Data) ->
             ok;
         _ ->
             Now = erlang:system_time(microsecond),
-            mnesia:dirty_write(#matrix_edu_retry{key = {Server, Now, erlang:unique_integer([positive])},
-                                                 txn_id = TxnID, edus = Keep}),
+            mod_matrix_gw_store:write(#matrix_edu_retry{key = {Server, Now, erlang:unique_integer([positive])},
+                                                        txn_id = TxnID, edus = Keep}),
             Held = held_edus(Server),
             case length(Held) - limit(max_held_edus, ?MAX_HELD) of
                 Over when Over > 0 ->
                     ?WARNING_MSG("Matrix gateway: over ~B EDU transactions held for ~s; "
                                  "the oldest ~B dropped",
                                  [limit(max_held_edus, ?MAX_HELD), Server, Over]),
-                    [mnesia:dirty_delete(matrix_edu_retry, K)
+                    [mod_matrix_gw_store:delete(matrix_edu_retry, K)
                      || #matrix_edu_retry{key = K} <- lists:sublist(Held, Over)];
                 _ ->
                     ok

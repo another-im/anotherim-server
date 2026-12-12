@@ -31,6 +31,8 @@
 %% yet, tried again after the transaction's PDUs
 -export([collect_refused/0, retry_refused/0]).
 -export([start_link/1, procname/1, route_message/1, inbound_edu/2, inbound_edu/3]).
+%% the fork (cluster): asked by the other nodes
+-export([peer_here/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2,
          code_change/3]).
 
@@ -337,8 +339,15 @@ sharing(Host, Sender) ->
     catch _:_ -> []
     end.
 
-%% Whether LU sent Sender a to-device message lately.
+%% Whether LU sent Sender a to-device message lately: on this node, or
+%% (a cluster) on the others, where her sessions sent it.
 peer(Host, LU, Sender) ->
+    peer_here(Host, LU, Sender) orelse
+        lists:any(fun({ok, true}) -> true; (_) -> false end,
+                  erpc:multicall(ejabberd_cluster:get_nodes() -- [node()],
+                                 ?MODULE, peer_here, [Host, LU, Sender], 5000)).
+
+peer_here(Host, LU, Sender) ->
     Now = now_ms(),
     case catch ets:lookup(mem(Host), {peer, LU, Sender}) of
         [{_, T, peer}] -> Now - T < ?PEER_TTL;

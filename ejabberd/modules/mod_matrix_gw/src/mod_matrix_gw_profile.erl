@@ -40,11 +40,6 @@
          mxc :: binary()}).
 
 create_db() ->
-    ejabberd_mnesia:create(
-      ?MODULE, matrix_local_avatar,
-      [{disc_copies, [node()]},
-       {type, set},
-       {attributes, record_info(fields, matrix_local_avatar)}]),
     case ets:info(?CACHE) of
         undefined ->
             %% owned by mod_matrix_gw's process, which outlives the
@@ -97,7 +92,7 @@ avatar_mxc(LUser, Host, VCard, Mode) ->
             <<>>;
         {Mime, Bytes} ->
             Hash = sha1(Bytes),
-            case mnesia:dirty_read(matrix_local_avatar, {LUser, Host}) of
+            case mod_matrix_gw_store:read(matrix_local_avatar, {LUser, Host}) of
                 [#matrix_local_avatar{hash = Hash, mxc = MXC}] ->
                     MXC;
                 _ when Mode == cached ->
@@ -132,8 +127,8 @@ make_avatar(LUser, Host, Hash, Mime, Bytes) ->
             case mod_matrix_gw_media:mint(Host, URL, #{name => Name, mime => Mime,
                                                        size => byte_size(Bytes)}) of
                 {ok, MXC} ->
-                    mnesia:dirty_write(#matrix_local_avatar{us = {LUser, Host}, hash = Hash,
-                                                            mxc = MXC}),
+                    mod_matrix_gw_store:write(#matrix_local_avatar{us = {LUser, Host}, hash = Hash,
+                                                                   mxc = MXC}),
                     MXC;
                 {error, _} ->
                     <<>>

@@ -41,8 +41,7 @@
 %%%-------------------------------------------------------------------
 -module(mod_matrix_gw_event).
 
--export([create_db/0,
-         parse_message/2, acceptable_type/1, content_action/1,
+-export([parse_message/2, acceptable_type/1, content_action/1,
          forwarded/3, event_el/2, plain_event_el/4, forward_message/4,
          retraction_els/3, encryption_content/0, encryption_event/1,
          sent_message/5, sent_el/1, room_info_el/1, room_iq/1,
@@ -70,33 +69,13 @@
                       event_id :: binary(),
                       room :: binary(),
                       seq :: non_neg_integer()}).
-%% the order of a user's rows, for the bound
--record(matrix_sent_log, {key :: {{binary(), binary()}, non_neg_integer()},
-                          xmpp_id :: binary()}).
-%% the first and the next seq of a user's rows
--record(matrix_sent_seq, {user :: {binary(), binary()},
-                          first = 0 :: non_neg_integer(),
-                          next = 0 :: non_neg_integer()}).
+%% (matrix_sent_seq, a counter of the store: the next seq of a user's rows)
 
 -type fields() :: #{type := binary(), id := binary(), room := binary(),
                     sender := binary(), ts := integer() | undefined,
                     content := term(), redacts => binary(),
                     state_key => binary()}.
 
-create_db() ->
-    %% the fork (AUDIT2-L L2): indexed by event id too, for the XMPP id
-    %% and the sender of an event the room no longer holds
-    ejabberd_mnesia:create(?MODULE, matrix_sent,
-                           [{disc_copies, [node()]}, {type, set},
-                            {index, [event_id]},
-                            {attributes, record_info(fields, matrix_sent)}]),
-    ejabberd_mnesia:create(?MODULE, matrix_sent_log,
-                           [{disc_copies, [node()]}, {type, ordered_set},
-                            {attributes, record_info(fields, matrix_sent_log)}]),
-    ejabberd_mnesia:create(?MODULE, matrix_sent_seq,
-                           [{disc_copies, [node()]}, {type, set},
-                            {attributes, record_info(fields, matrix_sent_seq)}]),
-    ok.
 
 %%--------------------------------------------------------------------
 %% XMPP -> Matrix
@@ -420,43 +399,22 @@ int(_, Default) -> integer_to_binary(Default).
 record_sent(_US, <<>>, _EventID, _RoomID) ->
     ok;
 record_sent(US, XmppID, EventID, RoomID) ->
-    F = fun() ->
-                #matrix_sent_seq{first = First, next = Next} =
-                    case mnesia:read(matrix_sent_seq, US, write) of
-                        [S] -> S;
-                        [] -> #matrix_sent_seq{user = US}
-                    end,
-                mnesia:write(#matrix_sent{key = {US, XmppID}, event_id = EventID,
-                                          room = RoomID, seq = Next}),
-                mnesia:write(#matrix_sent_log{key = {US, Next}, xmpp_id = XmppID}),
-                First2 = trim(US, First, Next + 1),
-                mnesia:write(#matrix_sent_seq{user = US, first = First2, next = Next + 1})
-        end,
-    case mnesia:transaction(F) of
-        {atomic, _} -> ok;
-        {aborted, Reason} ->
+    try
+        Seq = mod_matrix_gw_store:incr(matrix_sent_seq, US),
+        mod_matrix_gw_store:write(#matrix_sent{key = {US, XmppID}, event_id = EventID,
+                                               room = RoomID, seq = Seq}),
+        mod_matrix_gw_store:trim_group(matrix_sent, US, max_sent())
+    catch _:Reason ->
             ?WARNING_MSG("matrix_sent not written: ~p", [Reason]),
             ok
     end.
 
-trim(US, First, Next) when Next - First > ?MAX_SENT ->
-    case mnesia:read(matrix_sent_log, {US, First}, write) of
-        [#matrix_sent_log{xmpp_id = X}] ->
-            mnesia:delete({matrix_sent_log, {US, First}}),
-            case mnesia:read(matrix_sent, {US, X}, write) of
-                [#matrix_sent{seq = First}] -> mnesia:delete({matrix_sent, {US, X}});
-                _ -> ok
-            end;
-        [] ->
-            ok
-    end,
-    trim(US, First + 1, Next);
-trim(_US, First, _Next) ->
-    First.
+max_sent() ->
+    persistent_term:get({?MODULE, max_sent}, ?MAX_SENT).
 
 -spec lookup_sent({binary(), binary()}, binary()) -> {ok, binary(), binary()} | error.
 lookup_sent(US, XmppID) ->
-    case mnesia:dirty_read(matrix_sent, {US, XmppID}) of
+    case mod_matrix_gw_store:read(matrix_sent, {US, XmppID}) of
         [#matrix_sent{event_id = E, room = R}] -> {ok, E, R};
         [] -> error
     end.
@@ -465,7 +423,7 @@ lookup_sent(US, XmppID) ->
 %% (AUDIT2-L L2: what a room that no longer holds the event knows of it).
 -spec sent_event(binary()) -> {ok, {binary(), binary()}, binary(), binary()} | error.
 sent_event(EventID) ->
-    case catch mnesia:dirty_index_read(matrix_sent, EventID, #matrix_sent.event_id) of
+    case catch mod_matrix_gw_store:index_read(matrix_sent, EventID) of
         [#matrix_sent{key = {US, XmppID}, room = R} | _] -> {ok, US, XmppID, R};
         _ -> error
     end.

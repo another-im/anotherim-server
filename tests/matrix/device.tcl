@@ -272,6 +272,19 @@ proc until {seconds script} {
 proc C {} { tacky client $::Acc }
 
 # "@user:server:A:B" as {@user:server A B}: an MXID holds a colon.
+# The Megolm session ids of the events the stream's console shows going to
+# the chat TO, oldest first.
+proc outSessions {to} {
+    set sids {}
+    foreach f [[C] conn console 1] {
+        if {![string match out* [dict get $f dir]]} continue
+        set x [dict get $f xml]
+        if {![string match "*<event*$::NS_MG*" $x] || ![string match "*to='$to*" $x] && ![string match "*to=\"$to*" $x]} continue
+        if {[regexp {session_id(?:"|&quot;):(?:"|&quot;)([^"&]+)} $x -> sid]} { lappend sids $sid }
+    }
+    return $sids
+}
+
 proc mxidSplit {text} {
     set p [split $text :]
     list [join [lrange $p 0 1] :] {*}[lrange $p 2 end]
@@ -863,15 +876,13 @@ proc runStep {step} {
             return [megWait $slug 90]
         }
         outsessions {
+            # a first message waits for the members' keys and the claims
+            # before its event goes: up to 30 s for one in the console
             set to [regsub {\?join$} [chatOf $rest] {}]
-            set n 0
-            foreach f [[C] conn console 1] {
-                if {![string match out* [dict get $f dir]]} continue
-                set x [dict get $f xml]
-                if {![string match "*<event*$::NS_MG*" $x] || ![string match "*to='$to*" $x] && ![string match "*to=\"$to*" $x]} continue
-                if {[regexp {session_id(?:"|&quot;):(?:"|&quot;)([^"&]+)} $x -> sid]} { out "outsession $sid"; incr n }
-            }
-            return [expr {$n > 0}]
+            until 30 {[llength [outSessions $to]] > 0}
+            set sids [outSessions $to]
+            foreach sid $sids { out "outsession $sid" }
+            return [expr {[llength $sids] > 0}]
         }
         megwait {
             lassign [split $rest :] slug secs room

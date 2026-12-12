@@ -25,7 +25,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_opt.erl`, `src/mod_matrix_gw_sup.erl`, `include/mod_matrix_gw.hrl` | upstream's |
 | `src/mod_matrix_gw_http.erl` | the fork's: server discovery, verified TLS, the API's JSON answers |
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
-| `src/mod_matrix_gw_store.erl` | the fork's: what a room keeps across a restart (mnesia) |
+| `src/mod_matrix_gw_store.erl` | the fork's: everything the gateway keeps, in SQL (one table), and the cluster's room and connection registries |
 | `src/mod_matrix_gw_media.erl` | the fork's: files, images, audio and video through the server's upload store (root README, "Matrix files") |
 | `src/mod_matrix_gw_call.erl` | the fork's: 1:1 calls, `m.call.*` of a direct chat to the local user (below, "Matrix calls") |
 | `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys translated, the devices' PEP items to the federation and Matrix users' keys to XMPP; the claim through `mod_megolm` (below) |
@@ -158,8 +158,8 @@ branch changes the directory again.
 Upstream kept everything in its room processes and in `ram_copies`
 tables. `mod_matrix_gw_store` keeps each room's version, its kind (a
 direct room with its two users, or a multi-user room), every state event
-with its state map and the forward extremities, in mnesia
-(`matrix_room_meta` disc_copies, `matrix_room_event` disc_only_copies); a
+with its state map and the forward extremities, in SQL
+(`matrix_room_meta`, `matrix_room_event` rows; below); a
 message event is dropped once it stops being an extremity. At start every
 kept room's process comes back: a direct chat continues in its room (the
 direct lookup is rebuilt), a room takes its next event; a local member of a
@@ -169,7 +169,7 @@ presence before the gateway leaves the room for her, as she gets
 after a restart is the XMPP archive's (direct chats) or a new backfill
 (rooms: the first join of a resource after the restart fetches the room's
 last messages again, from a server in the room). The XMPP ids of what local
-users sent are in `matrix_sent` (disc), so a correction, a reaction, a
+users sent are in `matrix_sent`, so a correction, a reaction, a
 marker, `<redact/>` or a XEP-0425 moderation of a message from before the
 restart still names its event, and a redaction from Matrix of it retracts
 it under its XMPP id.
@@ -177,34 +177,56 @@ it under its XMPP id.
 A shutdown is no leave: the sessions ejabberd closes when it stops (with
 the `system-shutdown` stream error, which `ejabberdctl stop` sends a second
 before the `ejabberd_stopping` hook runs) make nobody leave a Matrix room,
-and the members have the grace above to come back. A room's version and
-kind and every state event (a join, a leave) are synced to disk as they are
-saved, so a crash (the VM killed) loses at most the last messages, which
-only makes the next event's `prev_events` older. The image's entry point
+and the members have the grace above to come back. Every row is written
+to SQL as it is saved, so a crash (the VM killed) loses nothing kept. The image's entry point
 (`ejabberd/entrypoint.sh`) turns a container stop into `ejabberdctl stop`.
 
 ## What the gateway keeps (back these up)
 
-Every table is mnesia on the node (`/opt/ejabberd/database`, the image's
-volume): back up the whole directory, ejabberd stopped or with `ejabberdctl
-backup`. `disc_copies` unless said:
+Everything is SQL, in the server's database (`sql_type` and the rest of
+ejabberd's SQL options: PostgreSQL in the image and on production; the
+gateway does not start without SQL): one table, `matrix_gw`, which the
+module makes at start (`ejabberd/sql/modules.sql` has the same DDL). A
+row is `tab` (what it is), `k` (its key), `grp`/`idx`/`ord` (what it is
+listed, found and ordered by; Erlang terms in text) and `val` (the record,
+`term_to_binary` in base64); `pg_dump` backs it up with the rest. `tab`:
 
-| table | module | what |
+| `tab` | module | what |
 |---|---|---|
-| `matrix_room_meta`, `matrix_room_event` (`disc_only_copies`) | store | each room's version, kind, state events, extremities |
+| `matrix_room_meta`, `matrix_room_event` | store | each room's version, kind, state events, extremities |
 | `matrix_media`, `matrix_media_remote` | media | our files' `mxc` ids; the files fetched from Matrix and their copies' URLs |
-| `matrix_user_stream`, `matrix_remote_user`, `matrix_room_share` | e2e | the local users' device-list stream ids, the remote users' keys (a cache), who shares a room with whom (the devices' keys are their PEP, the server's own backup) |
-| `matrix_sent`, `matrix_sent_log`, `matrix_sent_seq` | event | the event ids of what local users sent, by XMPP id (indexed by event id too) |
+| `matrix_user_stream` (a counter), `matrix_remote_user`, `matrix_room_share` | e2e | the local users' device-list stream ids, the remote users' keys (a cache), who shares a room with whom (the devices' keys are their PEP, the server's own backup) |
+| `matrix_sent`, `matrix_sent_seq` (a counter) | event | the event ids of what local users sent, by XMPP id (found by event id too) |
 | `matrix_edu_retry` | s2s | the EDU transactions a server did not take in their tries, held until it does |
 | `matrix_room_alias` | muc | the aliases of the rooms made here |
 | `matrix_local_avatar` | profile | our users' avatars as `mxc` ids |
 | `matrix_delayed`, `matrix_openid` | rtc | the users' delayed events (MSC4140) and the OpenID tokens minted for them (an hour each) |
 
-`matrix_room`, `matrix_direct` and the s2s tables are `ram_copies`, rebuilt
-at start. The federation's signing key is `MATRIX_KEY` (`secrets.env`),
+An older gateway's Mnesia tables (`disc_copies` in `/opt/ejabberd/database`)
+are copied in at the first start and then deleted from Mnesia.
+`matrix_room`, `matrix_direct` and `matrix_s2s` stay Mnesia `ram_copies`
+(the live room processes, the direct chats' lookup, the connections),
+rebuilt at start. The federation's signing key is `MATRIX_KEY` (`secrets.env`),
 never to be changed: back it up with the deployment's secrets. Losing the
-e2e tables makes the other servers fetch the local users' device lists
+e2e rows makes the other servers fetch the local users' device lists
 again (the stream ids start over) and the gateway fetch the remote users'.
+
+## In a cluster
+
+Every node runs the gateway (the same `MATRIX_KEY`, the same database);
+`<domain>:8448` may reach any of them. A room is one process in the
+cluster: `matrix_room` (replicated in RAM) names it, a node that gets a
+PDU or a stanza for a room another node runs hands it there, and two
+nodes asked for the same room at once start it once (a Mnesia transaction).
+A node that goes down leaves its rooms with no process: the others start
+them again from SQL (at once, and on the next PDU or stanza), as a node
+does at start for every room no live node has. One connection per Matrix
+server in the cluster likewise (`matrix_s2s`). A delayed event is armed on
+every node and sent by the one that takes its row (once); a file is fetched
+from Matrix once under a cluster-wide lock. Per node: the rate windows, the
+fetch slots, the profiles' cache, the to-device transaction ids (a
+resource's retry comes back to its node) and the resources' caps (a room
+on another node asks the session's node).
 
 ## The rig
 
@@ -290,7 +312,7 @@ The EDU queue (`mod_matrix_gw_s2s`, one per remote server): EDUs go in
 transactions of up to 100, each tried five times 30 s apart (a request may
 take a minute; a server whose discovery failed is looked up again before
 the next try). A transaction out of tries keeps what is not `m.typing` or
-`m.receipt` (those are of the moment) in `matrix_edu_retry` (disc, at most
+`m.receipt` (those are of the moment) in `matrix_edu_retry` (SQL, at most
 1,000 transactions a server, the oldest dropped with a warning): sent again
 under its own transaction id after a minute, then two, four, up to a day,
 and at once after any transaction to that server gets through; a new
@@ -411,7 +433,7 @@ events, delayed events, OpenID tokens and the media keys' Olm ciphertext
   does. Rooms the gateway makes give level 0 to the member and ring types
   and 50 to the slots.
 - **Delayed events** (MSC4140, our users have no client API): kept on
-  disc with the resource that made them, a timer each; `restart`, `send`,
+  in SQL with the resource that made them, a timer each; `restart`, `send`,
   `cancel`, the list. A row fires through the room with the room's auth
   of that moment, whether or not its resource is still online: the dead
   man's switch that leaves a call for a device that vanished. Rows go
@@ -516,13 +538,13 @@ hands out).
   event, a headline `<event xmlns='http://jabber.org/protocol/pubsub#event'>`
   from her JID with every item and a `<retract/>` for each device gone
   (at most ten a minute for one user).
-- **Tables** (mnesia `disc_copies`): `matrix_user_stream`,
+- **Tables** (rows of `mod_matrix_gw_store`, in SQL): `matrix_user_stream`,
   `matrix_remote_user` (remote users' keys, at most 10,000, the least
   recently served dropped), `matrix_room_share` (who is in which room, fed
   by `membership/4`, which the rooms call on every `m.room.member` change).
   `matrix_device`, `matrix_otk`, `matrix_xsign` (and the queue's
-  `matrix_todevice`, `matrix_todevice_seq`) are matrix-e2e/0's and no
-  longer made nor read; a node upgraded from it keeps them on disk until
+  `matrix_todevice`, `matrix_todevice_seq`) are matrix-e2e/0's Mnesia tables,
+  no longer made nor read; a node upgraded from it keeps them on disk until
   they are deleted (`ejabberdctl debug`, `mnesia:delete_table/1`).
 - **Discovery**: the gateway advertises `https://ns.another.im/megolm/0`,
   its users' JIDs that and `…megolm/0#claim` (rooms are the rooms' part);
@@ -596,9 +618,8 @@ holds no key.
   or anyone's for one with the redact power (the auth rules need no
   target), else `item-not-found`; answers `<sent event/>`).
 - **`<event-id id='XMPP-ID'/>`** (get, to `G`): `<event-id event room/>`
-  from `matrix_sent` {{user, xmpp_id}, event_id, room} (mnesia
-  `disc_copies`, with `matrix_sent_log` and `matrix_sent_seq` for the
-  bound), written for every event a local user sends with an XMPP id, at
+  from `matrix_sent` {{user, xmpp_id}, event_id, room} (in SQL, with
+  `matrix_sent_seq` for the bound), written for every event a local user sends with an XMPP id, at
   most 10,000 per user, the oldest dropped.
 - **Discovery**: room JIDs carry `https://ns.another.im/megolm/0` in disco#info
   (identity `conference/text`); a Matrix user's JID `u%srv@G` answers the

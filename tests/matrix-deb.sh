@@ -38,6 +38,9 @@ check "its README says how to configure it" \
 cat > /opt/ejabberd/conf/ejabberd.yml <<EOF
 hosts: [another.test]
 loglevel: info
+## the gateway keeps its rows in SQL (production: PostgreSQL)
+sql_type: sqlite
+sql_database: /opt/ejabberd/database/matrix-gw.db
 listen:
   -
     port: 8448

@@ -771,20 +771,23 @@ exchange_iq(IQ) ->
     Got.
 
 sent_bound() ->
+    %% the bound is ?MAX_SENT; five here (each row a few SQL statements)
+    persistent_term:put({mod_matrix_gw_event, max_sent}, 5),
     US = {<<"zed">>, ?HOST},
     [mod_matrix_gw_event:record_sent(US, integer_to_binary(I), <<"$e", (integer_to_binary(I))/binary>>,
-                                     <<"!r:s">>) || I <- lists:seq(1, 10005)],
+                                     <<"!r:s">>) || I <- lists:seq(1, 10)],
     ?assertEqual(error, mod_matrix_gw_event:lookup_sent(US, <<"5">>)),
     ?assertEqual({ok, <<"$e6">>, <<"!r:s">>}, mod_matrix_gw_event:lookup_sent(US, <<"6">>)),
-    ?assertEqual({ok, <<"$e10005">>, <<"!r:s">>}, mod_matrix_gw_event:lookup_sent(US, <<"10005">>)),
+    ?assertEqual({ok, <<"$e10">>, <<"!r:s">>}, mod_matrix_gw_event:lookup_sent(US, <<"10">>)),
     %% an id sent again moves to the newest; its old place drops nothing of it
     ok = mod_matrix_gw_event:record_sent(US, <<"6">>, <<"$again">>, <<"!r:s">>),
     ok = mod_matrix_gw_event:record_sent(US, <<"new">>, <<"$n">>, <<"!r:s">>),
     ?assertEqual({ok, <<"$again">>, <<"!r:s">>}, mod_matrix_gw_event:lookup_sent(US, <<"6">>)),
     ?assertEqual(error, mod_matrix_gw_event:lookup_sent(US, <<"7">>)),
     ?assertEqual(ok, mod_matrix_gw_event:record_sent(US, <<>>, <<"$x">>, <<"!r:s">>)),
-    ?assertEqual(10000, length([K || {matrix_sent, {U, _} = K, _, _, _} <- ets:tab2list(matrix_sent),
-                                     U == US])).
+    ?assertEqual(5, length([K || {matrix_sent, {U, _} = K, _, _, _} <- mod_matrix_gw_store:all(matrix_sent),
+                                  U == US])),
+    persistent_term:erase({mod_matrix_gw_event, max_sent}).
 
 %% The JSON of the room's last event.
 last_json(Pid) ->
@@ -959,7 +962,7 @@ l6_leave_grace() ->
     ?assertEqual(Before, last_id(Pid)),
     %% she leaves, her session going on: the leave at once, and the room,
     %% with no local member left, is forgotten
-    Shares = fun() -> mnesia:dirty_index_read(matrix_room_share, <<"!multi:example.com">>, 3) end,
+    Shares = fun() -> mod_matrix_gw_store:group(matrix_room_share, <<"!multi:example.com">>) end,
     %% (a restored room's members are noted on their next change; noted here)
     ok = mod_matrix_gw_event:membership(?HOST, <<"!multi:example.com">>, peer_id(<<"otto">>), <<"join">>),
     ?assertMatch([_ | _], Shares()),

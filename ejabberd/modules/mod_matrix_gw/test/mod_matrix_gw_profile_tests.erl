@@ -207,7 +207,7 @@ bob_cached() ->
     %% a remote avatar fetched before (the media module's table) and the
     %% profile as /query/profile gave it
     ets:insert(?STORE, {<<"/upload/far/bob.png">>, <<"BOBPNG">>}),
-    mnesia:dirty_write({matrix_media_remote, {<<"far.example">>, <<"bobav">>},
+    mod_matrix_gw_store:write({matrix_media_remote, {<<"far.example">>, <<"bobav">>},
                         <<?STORE_URL/binary, "far/bob.png">>, <<"bob.png">>, <<"image/png">>, 6, 0}),
     ets:insert(?CACHE, {<<"@bob:far.example">>, erlang:system_time(millisecond),
                         #{<<"displayname">> => <<"Bob B">>, <<"avatar_url">> => <<"mxc://far.example/bobav">>},
@@ -245,7 +245,7 @@ remote_vcard() ->
               ets:insert(?CACHE, {<<"@eve:far.example">>, erlang:system_time(millisecond),
                                   #{<<"displayname">> => <<"Eve">>, <<"avatar_url">> => <<"mxc://far.example/none">>},
                                   undefined}),
-              mnesia:dirty_write({matrix_media_remote, {<<"far.example">>, <<"none">>},
+              mod_matrix_gw_store:write({matrix_media_remote, {<<"far.example">>, <<"none">>},
                                   <<?STORE_URL/binary, "far/missing.png">>, <<"m.png">>, <<"image/png">>, 6, 0}),
               ejabberd_router:route(#iq{type = get, id = <<"v4">>, from = ann(),
                                         to = jid:make(<<"eve%far.example">>, ?GW), sub_els = [#vcard_temp{}]}),

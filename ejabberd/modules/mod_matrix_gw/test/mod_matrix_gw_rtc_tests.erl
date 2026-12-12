@@ -249,7 +249,7 @@ ejabberd_test_() ->
 fresh() ->
     flush(),
     [close(F) || F <- [?PHONE, ?OLD, <<"ann@example.com/tab">>]],
-    mnesia:clear_table(matrix_delayed),
+    mod_matrix_gw_store:clear(matrix_delayed),
     [persistent_term:erase({mod_matrix_gw_s2s, limit, L})
      || L <- [rtc_state_user, rtc_openid_user, rtc_userinfo_ip, rtc_delayed_user, rtc_state_origin]],
     catch ets:delete(matrix_gw_rate, {rtc_state_user, {<<"ann">>, ?HOST}}),
@@ -417,7 +417,7 @@ openid() ->
     ?assertEqual(<<"M_UNKNOWN_TOKEN">>, maps:get(<<"errcode">>, misc:json_decode(Body))),
     {401, _, _} = ?M:userinfo(Req([], [])),
     %% expired
-    mnesia:dirty_write({matrix_openid, <<"old">>, ?ANN_ID, 1}),
+    mod_matrix_gw_store:write({matrix_openid, <<"old">>, ?ANN_ID, 1}),
     {401, _, _} = ?M:userinfo(Req([{<<"access_token">>, <<"old">>}], [])),
     {405, _, _} = ?M:userinfo((Req([], []))#request{method = 'POST'}),
     persistent_term:put({mod_matrix_gw_s2s, limit, rtc_userinfo_ip}, 1),
@@ -432,8 +432,8 @@ openid() ->
     %% the hourly purge takes the expired one
     mod_matrix_gw_rtc:procname(?HOST) ! purge_openid,
     timer:sleep(100),
-    ?assertEqual([], mnesia:dirty_read(matrix_openid, <<"old">>)),
-    ?assertMatch([_], mnesia:dirty_read(matrix_openid, Token)).
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_openid, <<"old">>)),
+    ?assertMatch([_], mod_matrix_gw_store:read(matrix_openid, Token)).
 
 %% ann's phone joins a call with bob: the direct chat is made, the member
 %% event is in it with its state key, <sent event/> answers, and the echo
@@ -570,7 +570,7 @@ delayed() ->
     ?assertEqual([], (child(iq(?PHONE, ?GW, get, el(<<"delayed">>, [], []))))#xmlel.children),
     ?assertNot(maps:is_key(ID2, ?M:timers(?HOST))),
     %% another user's row is not found by ann
-    mnesia:dirty_write({matrix_delayed, <<"d-ben">>, {<<"ben">>, ?HOST}, <<"r">>, RoomID, ?NOTIFY,
+    mod_matrix_gw_store:write({matrix_delayed, <<"d-ben">>, {<<"ben">>, ?HOST}, <<"r">>, RoomID, ?NOTIFY,
                         undefined, #{}, 1000, erlang:system_time(millisecond) + 99999, 0}),
     ?assertEqual({'item-not-found', []}, err(A(<<"d-ben">>, <<"cancel">>))),
     %% the rate of actions
@@ -589,7 +589,7 @@ delayed_due() ->
                                             {<<"delay_ms">>, <<"300">>}], #{}))),
     ID = fxml:get_tag_attr_s(<<"delay_id">>, S),
     timer:sleep(900),
-    ?assertEqual([], mnesia:dirty_read(matrix_delayed, ID)),
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_delayed, ID)),
     ?assertEqual(N0 + 1, length(chain(Pid))),
     %% three rows at most (the suite's bound)
     [child(iq(?PHONE, Bob, set, send_el([{<<"type">>, ?NOTIFY}, {<<"delay_ms">>, <<"60000">>}], #{})))
@@ -597,14 +597,14 @@ delayed_due() ->
     ?assertEqual({'resource-constraint', [<<"limit">>]},
                  err(iq(?PHONE, Bob, set, send_el([{<<"type">>, ?NOTIFY}, {<<"delay_ms">>, <<"60000">>}], #{})))),
     %% a row whose room is gone: dropped when it fires
-    mnesia:dirty_write({matrix_delayed, <<"d-gone">>, {<<"ann">>, ?HOST}, <<"phone">>, <<"!gone:x">>,
+    mod_matrix_gw_store:write({matrix_delayed, <<"d-gone">>, {<<"ann">>, ?HOST}, <<"phone">>, <<"!gone:x">>,
                         ?NOTIFY, undefined, #{}, 10, erlang:system_time(millisecond), 0}),
     gen_server:cast(?M:procname(?HOST), {arm, <<"d-gone">>}),
     timer:sleep(200),
-    ?assertEqual([], mnesia:dirty_read(matrix_delayed, <<"d-gone">>)),
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_delayed, <<"d-gone">>)),
     %% a timer whose row was restarted later arms again
     Later = erlang:system_time(millisecond) + 60000,
-    mnesia:dirty_write({matrix_delayed, <<"d-later">>, {<<"ann">>, ?HOST}, <<"phone">>, <<"!gone:x">>,
+    mod_matrix_gw_store:write({matrix_delayed, <<"d-later">>, {<<"ann">>, ?HOST}, <<"phone">>, <<"!gone:x">>,
                         ?NOTIFY, undefined, #{}, 10, Later, 0}),
     ?M:procname(?HOST) ! {fire, <<"d-later">>},
     ?M:procname(?HOST) ! {fire, <<"d-none">>},
@@ -624,32 +624,32 @@ delayed_drop() ->
     ok = ?M:membership(?HOST, RoomID, <<"@rtcbob:remote.invalid">>, <<"leave">>),
     ok = ?M:membership(?HOST, RoomID, ?ANN_ID, <<"join">>),
     ok = ?M:membership(?HOST, RoomID, <<"@:example.com">>, <<"leave">>),
-    ?assertMatch([_], mnesia:dirty_read(matrix_delayed, ID1)),
+    ?assertMatch([_], mod_matrix_gw_store:read(matrix_delayed, ID1)),
     ok = ?M:membership(?HOST, <<"!other:x">>, ?ANN_ID, <<"leave">>),
-    ?assertMatch([_], mnesia:dirty_read(matrix_delayed, ID1)),
+    ?assertMatch([_], mod_matrix_gw_store:read(matrix_delayed, ID1)),
     %% ann's leave of the room
     ok = ?M:membership(?HOST, RoomID, ?ANN_ID, <<"leave">>),
-    ?assertEqual([], mnesia:dirty_read(matrix_delayed, ID1)),
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_delayed, ID1)),
     %% the offline switch: a row due later than its delay from now is
     %% brought back to it when its resource goes
     Far = erlang:system_time(millisecond) + 99999999,
-    mnesia:dirty_write({matrix_delayed, <<"d-far">>, {<<"ann">>, ?HOST}, <<"phone">>, RoomID,
+    mod_matrix_gw_store:write({matrix_delayed, <<"d-far">>, {<<"ann">>, ?HOST}, <<"phone">>, RoomID,
                         ?NOTIFY, undefined, #{}, 60000, Far, 0}),
     ID2 = New(),
     ?M:unset_presence_hook(<<"ann">>, ?HOST, <<"phone">>, <<>>),
     timer:sleep(100),
-    [{matrix_delayed, _, _, _, _, _, _, _, _, Due, _}] = mnesia:dirty_read(matrix_delayed, <<"d-far">>),
+    [{matrix_delayed, _, _, _, _, _, _, _, _, Due, _}] = mod_matrix_gw_store:read(matrix_delayed, <<"d-far">>),
     ?assert(Due < Far),
-    ?assertMatch([_], mnesia:dirty_read(matrix_delayed, ID2)),
+    ?assertMatch([_], mod_matrix_gw_store:read(matrix_delayed, ID2)),
     %% the account deleted: its rows and tokens go
-    mnesia:dirty_write({matrix_openid, <<"tok">>, ?ANN_ID, erlang:system_time(millisecond) + 99999}),
+    mod_matrix_gw_store:write({matrix_openid, <<"tok">>, ?ANN_ID, erlang:system_time(millisecond) + 99999}),
     ok = ?M:remove_user(<<"ann">>, ?HOST),
-    ?assertEqual([], mnesia:dirty_read(matrix_delayed, ID2)),
-    ?assertEqual([], mnesia:dirty_read(matrix_openid, <<"tok">>)).
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_delayed, ID2)),
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_openid, <<"tok">>)).
 
 delayed_restart() ->
     Due = erlang:system_time(millisecond) + 60000,
-    mnesia:dirty_write({matrix_delayed, <<"d-keep">>, {<<"ann">>, ?HOST}, <<"phone">>, <<"!r:x">>,
+    mod_matrix_gw_store:write({matrix_delayed, <<"d-keep">>, {<<"ann">>, ?HOST}, <<"phone">>, <<"!r:x">>,
                         ?NOTIFY, undefined, #{}, 60000, Due, 0}),
     Old = whereis(?M:procname(?HOST)),
     exit(Old, kill),

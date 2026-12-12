@@ -8,6 +8,9 @@ hosts:
   - example.com
 loglevel: warning
 default_db: mnesia
+## the gateway keeps its rows in SQL (mod_matrix_gw_store)
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
 listen: []
 modules:
   mod_caps: {}

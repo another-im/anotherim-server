@@ -234,8 +234,10 @@ a3_content_hash() ->
                                ?HOST, <<"far.test">>,
                                JSON3#{<<"depth">> => 8})).
 
+%% the servers with a live connection (a row of one gone is none)
 s2s_rows() ->
-    lists:sort(mnesia:dirty_all_keys(matrix_s2s)).
+    lists:sort([S || S <- mnesia:dirty_all_keys(matrix_s2s),
+                     element(1, mod_matrix_gw_store:lookup(matrix_s2s, S)) == ok]).
 
 children() ->
     proplists:get_value(active, supervisor:count_children(?S2S:supervisor(?HOST))).

@@ -93,17 +93,6 @@
 -type info() :: #{atom() => binary() | integer()}.
 
 create_db() ->
-    ejabberd_mnesia:create(
-      ?MODULE, matrix_media,
-      [{disc_copies, [node()]},
-       {type, set},
-       {index, [url]},
-       {attributes, record_info(fields, matrix_media)}]),
-    ejabberd_mnesia:create(
-      ?MODULE, matrix_media_remote,
-      [{disc_copies, [node()]},
-       {type, set},
-       {attributes, record_info(fields, matrix_media_remote)}]),
     %% the fetch slots: owned by the caller, mod_matrix_gw's process
     case ets:info(?SLOTS) of
         undefined -> ets:new(?SLOTS, [named_table, public, set]);
@@ -181,18 +170,19 @@ mint(Host, URL, Meta) ->
                                 mime = maps:get(mime, Meta, mime_of(maps:get(name, Meta, url_name(URL)))),
                                 size = maps:get(size, Meta, undefined),
                                 created = erlang:system_time(millisecond)},
-            {atomic, ID} =
-                mnesia:transaction(
-                  fun() ->
-                          case mnesia:index_read(matrix_media, URL, #matrix_media.url) of
-                              [#matrix_media{id = Old} | _] ->
-                                  Old;
-                              [] ->
-                                  mnesia:write(New),
-                                  New#matrix_media.id
-                          end
-                  end),
-            bound(matrix_media, #matrix_media.created, mod_matrix_gw_opt:media_max_entries(Host)),
+            %% one id per file: a cluster's nodes mint under one lock
+            ID = global:trans(
+                   {{?MODULE, URL}, self()},
+                   fun() ->
+                           case mod_matrix_gw_store:index_read(matrix_media, URL) of
+                               [#matrix_media{id = Old} | _] ->
+                                   Old;
+                               [] ->
+                                   mod_matrix_gw_store:write(New),
+                                   New#matrix_media.id
+                           end
+                   end, [node() | nodes()]),
+            bound(matrix_media, mod_matrix_gw_opt:media_max_entries(Host)),
             {ok, mxc(mod_matrix_gw_opt:matrix_domain(Host), ID)}
     end.
 
@@ -201,17 +191,8 @@ mxc(Server, ID) ->
 
 %% Keeps Table at Max entries: above it, the oldest tenth goes (at least
 %% what is over), so the scan is not made at every insert.
-bound(Table, Pos, Max) ->
-    Size = mnesia:table_info(Table, size),
-    case Size > Max of
-        false ->
-            ok;
-        true ->
-            Ages = mnesia:dirty_select(Table, [{'$1', [], [{{{element, Pos, '$1'},
-                                                             {element, 2, '$1'}}}]}]),
-            Drop = lists:sublist(lists:sort(Ages), max(Size - Max, Max div 10)),
-            lists:foreach(fun({_, Key}) -> mnesia:dirty_delete(Table, Key) end, Drop)
-    end.
+bound(Table, Max) ->
+    mod_matrix_gw_store:trim(Table, Max, Max div 10).
 
 %% {Server, MediaID} of an mxc URI, or error.
 -spec parse_mxc(binary()) -> {binary(), binary()} | error.
@@ -248,7 +229,7 @@ resolve(Host, MXC, Hints) ->
     Local = mod_matrix_gw_opt:matrix_domain(Host),
     case parse_mxc(MXC) of
         {Local, ID} ->
-            case mnesia:dirty_read(matrix_media, ID) of
+            case mod_matrix_gw_store:read(matrix_media, ID) of
                 [M] -> {ok, info(M)};
                 [] -> {error, not_found}
             end;
@@ -258,22 +239,22 @@ resolve(Host, MXC, Hints) ->
                 {ok, Info} ->
                     {ok, Info};
                 error ->
-                    %% one fetch per file: whoever comes second waits and
-                    %% finds the first one's copy
+                    %% one fetch per file (in a cluster too): whoever
+                    %% comes second waits and finds the first one's copy
                     global:trans({{?MODULE, Key}, self()},
                                  fun() ->
                                          case cached(Key) of
                                              {ok, Info} -> {ok, Info};
                                              error -> fetch(Host, Origin, ID, Hints)
                                          end
-                                 end, [node()])
+                                 end, [node() | nodes()])
             end;
         error ->
             {error, not_found}
     end.
 
 cached(Key) ->
-    case mnesia:dirty_read(matrix_media_remote, Key) of
+    case mod_matrix_gw_store:read(matrix_media_remote, Key) of
         [R] -> {ok, info(R)};
         [] -> error
     end.
@@ -294,7 +275,7 @@ fetch(Host, Origin, ID, Hints) ->
                                store => upload_url(Host),
                                upload => fun(Name, Mime, Bytes) -> upload(Host, Name, Mime, Bytes) end},
                       Res = fetch(Origin, ID, Hints, Max, Http),
-                      bound(matrix_media_remote, #matrix_media_remote.fetched,
+                      bound(matrix_media_remote,
                             mod_matrix_gw_opt:media_max_entries(Host)),
                       Res
               end).
@@ -366,7 +347,7 @@ fetch(Origin, ID, Hints, Max, Http) ->
                     R = #matrix_media_remote{key = {Origin, ID}, url = URL, name = Name,
                                              mime = Mime, size = byte_size(Bytes),
                                              fetched = erlang:system_time(millisecond)},
-                    mnesia:dirty_write(R),
+                    mod_matrix_gw_store:write(R),
                     {ok, info(R)};
                 {error, _} = Err ->
                     Err
@@ -695,7 +676,7 @@ not_found() ->
 
 %% Our file of that id; for a thumbnail, an image (the original stands in).
 own(ID, Kind) ->
-    case mnesia:dirty_read(matrix_media, ID) of
+    case mod_matrix_gw_store:read(matrix_media, ID) of
         [#matrix_media{mime = <<"image/", _/binary>>} = M] -> {ok, M};
         [M] when Kind == <<"download">> -> {ok, M};
         _ -> error

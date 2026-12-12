@@ -25,14 +25,14 @@
 %%%                                     longer know them fresh), to the local
 %%%                                     users sharing a room with her
 %%%
-%%% Tables (mnesia disc_copies): matrix_user_stream (a local user's
+%%% Tables (mod_matrix_gw_store's): matrix_user_stream (a local user's
 %%% device-list stream id, bumped by each change sent), matrix_remote_user
 %%% (the remote users' keys, a cache of at most remote_max() rows, the least
 %%% recently served dropped), matrix_room_share (who is in which room, fed by
 %%% membership/4). Nothing here logs key material: ids and sizes only.
 -module(mod_matrix_gw_e2e).
 
--export([create_db/0, route_iq/1, disco_features/1,
+-export([route_iq/1, disco_features/1,
          user_devices/2, keys_query/2, keys_claim/2, keys_claim/3,
          inbound_edu/3, membership/4, node_changed/3,
          peer_servers/2, room_share/2]).
@@ -69,10 +69,8 @@
 
 -type us() :: {binary(), binary()}.
 
-%% The user's device-list stream: bumped by every device or signing change.
--record(matrix_user_stream,
-        {us :: us(),
-         stream_id = 0 :: non_neg_integer()}).
+%% The user's device-list stream (matrix_user_stream, a counter of the
+%% store) is bumped by every device or signing change.
 
 -record(matrix_remote_user,
         {mxid :: binary(),
@@ -93,16 +91,6 @@
 %% The tables of matrix-e2e/0 (matrix_device, matrix_otk, matrix_xsign)
 %% are no longer made nor read; a node upgraded from it keeps them on disk
 %% until they are deleted by hand (README).
-create_db() ->
-    Tables = [{matrix_user_stream, record_info(fields, matrix_user_stream), []},
-              {matrix_remote_user, record_info(fields, matrix_remote_user), []},
-              {matrix_room_share, record_info(fields, matrix_room_share), [room, mxid]}],
-    lists:foreach(
-      fun({Name, Fields, Index}) ->
-              ejabberd_mnesia:create(?MODULE, Name,
-                                     [{disc_copies, [node()]}, {type, set},
-                                      {index, Index}, {attributes, Fields}])
-      end, Tables).
 
 %%--------------------------------------------------------------------
 %% Discovery
@@ -136,11 +124,11 @@ disco_features(#jid{}) -> [?NS, ?FEATURE_CLAIM].
 -spec membership(binary(), binary(), binary(), binary() | atom()) -> ok.
 membership(Host, RoomID, MXID, Membership) when is_binary(RoomID), is_binary(MXID) ->
     Key = {RoomID, MXID},
-    Had = mnesia:dirty_read(matrix_room_share, Key) /= [],
+    Had = mod_matrix_gw_store:read(matrix_room_share, Key) /= [],
     case to_bin(Membership) of
         M when M == <<"join">>; M == <<"invite">> ->
             Before = unshared(Host, sharing_with(Host, RoomID, MXID, Had)),
-            mnesia:dirty_write(#matrix_room_share{room_mxid = Key, room = RoomID, mxid = MXID}),
+            mod_matrix_gw_store:write(#matrix_room_share{room_mxid = Key, room = RoomID, mxid = MXID}),
             Now = Before -- unshared(Host, Before),
             Took = case {Had, M, kind(Host, MXID)} of
                        {true, <<"join">>, remote} -> [MXID];
@@ -149,7 +137,7 @@ membership(Host, RoomID, MXID, Membership) when is_binary(RoomID), is_binary(MXI
             [devices_unknown(Host, X, true) || X <- lists:usort(Now ++ Took)];
         _ when Had ->
             Affected = sharing_with(Host, RoomID, MXID, false),
-            mnesia:dirty_delete(matrix_room_share, Key),
+            mod_matrix_gw_store:delete(matrix_room_share, Key),
             [devices_unknown(Host, X, false) || X <- unshared(Host, Affected)];
         _ ->
             ok
@@ -213,8 +201,8 @@ shared(Host, X, Memo) ->
 %% next items request fetches it); Tell: the local users sharing a room
 %% with MXID told its devices changed.
 devices_unknown(Host, MXID, Tell) ->
-    case mnesia:dirty_read(matrix_remote_user, MXID) of
-        [#matrix_remote_user{} = R] -> mnesia:dirty_write(R#matrix_remote_user{stale = true});
+    case mod_matrix_gw_store:read(matrix_remote_user, MXID) of
+        [#matrix_remote_user{} = R] -> mod_matrix_gw_store:write(R#matrix_remote_user{stale = true});
         [] -> ok
     end,
     ?DEBUG("matrix e2e: the device list of ~s no longer known fresh (shared ~p)", [MXID, Tell]),
@@ -227,12 +215,10 @@ to_bin(A) when is_atom(A) -> atom_to_binary(A, utf8);
 to_bin(B) -> B.
 
 rooms_of(MXID) ->
-    [R || #matrix_room_share{room = R} <- mnesia:dirty_index_read(matrix_room_share, MXID,
-                                                                  #matrix_room_share.mxid)].
+    [R || #matrix_room_share{room = R} <- mod_matrix_gw_store:index_read(matrix_room_share, MXID)].
 
 members_of(RoomID) ->
-    [M || #matrix_room_share{mxid = M} <- mnesia:dirty_index_read(matrix_room_share, RoomID,
-                                                                  #matrix_room_share.room)].
+    [M || #matrix_room_share{mxid = M} <- mod_matrix_gw_store:group(matrix_room_share, RoomID)].
 
 %% The remote servers a local user shares a room or a direct chat with:
 %% where its device-list changes go.
@@ -304,15 +290,12 @@ device_changed(Host, LUser, DeviceID, Keys) ->
 strip(Keys) -> maps:without([<<"unsigned">>], Keys).
 
 stream(US) ->
-    case mnesia:dirty_read(matrix_user_stream, US) of
-        [#matrix_user_stream{stream_id = S}] -> S;
-        [] -> 0
-    end.
+    mod_matrix_gw_store:counter(matrix_user_stream, US).
 
 %% {Previous, New}
 -spec bump_stream(us()) -> {non_neg_integer(), pos_integer()}.
 bump_stream(US) ->
-    New = mnesia:dirty_update_counter(matrix_user_stream, US, 1),
+    New = mod_matrix_gw_store:incr(matrix_user_stream, US),
     {New - 1, New}.
 
 send_edu(Host, LUser, EDU) ->
@@ -345,10 +328,10 @@ inbound_edu(Host, Origin, #{<<"edu_type">> := Type, <<"content">> := #{<<"user_i
                          #{<<"stream_id">> := S} when is_integer(S), S >= 0 -> S;
                          _ -> none
                      end,
-            case mnesia:dirty_read(matrix_remote_user, MXID) of
+            case mod_matrix_gw_store:read(matrix_remote_user, MXID) of
                 [#matrix_remote_user{} = R] ->
                     Stream2 = case Stream of none -> R#matrix_remote_user.stream_id; _ -> Stream end,
-                    mnesia:dirty_write(R#matrix_remote_user{stale = true, stream_id = Stream2});
+                    mod_matrix_gw_store:write(R#matrix_remote_user{stale = true, stream_id = Stream2});
                 [] ->
                     ok
             end,
@@ -389,7 +372,7 @@ notify(Host, MXID) ->
     end.
 
 notify(Host, MXID, Users) ->
-    Before = case mnesia:dirty_read(matrix_remote_user, MXID) of
+    Before = case mod_matrix_gw_store:read(matrix_remote_user, MXID) of
                  [#matrix_remote_user{devices = Ds}] -> maps:keys(Ds);
                  [] -> []
              end,
@@ -593,7 +576,7 @@ local_keys(Host, LUser, Devices) ->
 %% {Fresh, Obj}.
 remote_keys(Host, MXID) ->
     Now = erlang:system_time(millisecond),
-    Need = case mnesia:dirty_read(matrix_remote_user, MXID) of
+    Need = case mod_matrix_gw_store:read(matrix_remote_user, MXID) of
                [#matrix_remote_user{stale = false, fetched_at = T}] -> Now - T > ?FRESH_MS;
                _ -> true
            end,
@@ -624,9 +607,9 @@ fetch_user(Host, MXID) ->
 %% The cached copy, its use noted (the LRU).
 -spec remote_copy(binary(), integer()) -> {ok, non_neg_integer(), map()} | error.
 remote_copy(MXID, Now) ->
-    case mnesia:dirty_read(matrix_remote_user, MXID) of
+    case mod_matrix_gw_store:read(matrix_remote_user, MXID) of
         [#matrix_remote_user{stream_id = S, devices = Ds, master = M, self_signing = SS} = R] ->
-            mnesia:dirty_write(R#matrix_remote_user{used_at = Now}),
+            mod_matrix_gw_store:write(R#matrix_remote_user{used_at = Now}),
             Obj = maps:from_list([{<<"device_keys">>, Ds}] ++
                                      [{<<"master_key">>, M} || is_map(M)] ++
                                      [{<<"self_signing_key">>, SS} || is_map(SS)]),
@@ -683,31 +666,18 @@ store_remote(_Host, MXID, #{devices := Ds} = Got) ->
                   _ -> #{}
               end,
     CSK = fun(K) -> case maps:get(K, Got, none) of #{} = M -> M; _ -> none end end,
-    Stream = case mnesia:dirty_read(matrix_remote_user, MXID) of
+    Stream = case mod_matrix_gw_store:read(matrix_remote_user, MXID) of
                  [#matrix_remote_user{stream_id = S}] -> S;
                  [] -> 0
              end,
-    mnesia:dirty_write(#matrix_remote_user{mxid = MXID, stream_id = Stream, devices = Devices,
+    mod_matrix_gw_store:write(#matrix_remote_user{mxid = MXID, stream_id = Stream, devices = Devices,
                                            master = CSK(master), self_signing = CSK(self_signing),
                                            fetched_at = Now, used_at = Now}),
     trim(),
     ok.
 
 trim() ->
-    Max = remote_max(),
-    case mnesia:table_info(matrix_remote_user, size) of
-        N when N > Max ->
-            Old = lists:sublist(
-                    lists:sort(mnesia:dirty_select(
-                                       matrix_remote_user,
-                                       [{#matrix_remote_user{mxid = '$1', used_at = '$2', _ = '_'},
-                                         [], [{{'$2', '$1'}}]}])),
-                    N - Max),
-            [mnesia:dirty_delete(matrix_remote_user, M) || {_, M} <- Old],
-            ok;
-        _ ->
-            ok
-    end.
+    mod_matrix_gw_store:trim(matrix_remote_user, remote_max(), 0).
 
 remote_max() ->
     persistent_term:get({?MODULE, remote_max}, ?REMOTE_MAX).

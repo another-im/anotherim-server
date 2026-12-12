@@ -170,8 +170,8 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
   runs beside every node; MUX, the gateways and the directory run once,
   connected to any node, and every node's users reach them. The Matrix
-  gateway (`MATRIX_GW=1`) keeps its state in mnesia on one node: not in a
-  cluster yet.
+  gateway (`MATRIX_GW=1`) runs on every node, its rows in PostgreSQL
+  (ejabberd/modules/mod_matrix_gw/README.md, "In a cluster").
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
 - Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
   the load), `SQL_POOL=32`, PostgreSQL with `max_connections` above the

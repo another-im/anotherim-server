@@ -355,7 +355,7 @@ mint() ->
     timer:sleep(5),
     [{ok, _} = mod_matrix_gw_media:mint(?HOST, <<?STORE_URL/binary, "b/", (integer_to_binary(N))/binary>>, #{})
      || N <- lists:seq(1, 25)],
-    ?assert(mnesia:table_info(matrix_media, size) =< 20),
+    ?assert(mod_matrix_gw_store:count(matrix_media) =< 20),
     ?assertEqual({error, not_found}, mod_matrix_gw_media:resolve(?HOST, MXC, #{})),
     {ok, Last} = mod_matrix_gw_media:mint(?HOST, <<?STORE_URL/binary, "b/25">>, #{}),
     ?assertMatch({ok, _}, mod_matrix_gw_media:resolve(?HOST, Last, #{})).
@@ -626,7 +626,7 @@ resolve() ->
     %% a remote server that is not there: the federation's own request fails
     ?assertEqual({error, unreachable}, mod_matrix_gw_media:resolve(?HOST, <<"mxc://127.0.0.1:1/abc">>, #{})),
     %% a remote file fetched before: the store's copy, no request
-    mnesia:dirty_write({matrix_media_remote, {<<"far.example">>, <<"c1">>}, <<"https://s/c1">>,
+    mod_matrix_gw_store:write({matrix_media_remote, {<<"far.example">>, <<"c1">>}, <<"https://s/c1">>,
                         <<"c.png">>, <<"image/png">>, 9, 0}),
     ?assertEqual({ok, #{url => <<"https://s/c1">>, name => <<"c.png">>, mime => <<"image/png">>, size => 9}},
                  mod_matrix_gw_media:resolve(?HOST, <<"mxc://far.example/c1">>, #{})).
@@ -675,11 +675,11 @@ bounds() ->
     ?assert(erlang:monotonic_time(millisecond) - T0 < 3000),
     timer:sleep(300),
     %% the remote table holds media_max_entries (20) at most
-    [mnesia:dirty_write({matrix_media_remote, {<<"far.example">>, integer_to_binary(I)}, <<"https://s/r">>,
+    [mod_matrix_gw_store:write({matrix_media_remote, {<<"far.example">>, integer_to_binary(I)}, <<"https://s/r">>,
                          <<"r">>, <<"m/t">>, 1, I}) || I <- lists:seq(1, 30)],
     _ = mod_matrix_gw_media:fetch(?HOST, <<"127.0.0.1:1">>, <<"none">>, #{}),
-    ?assert(mnesia:table_info(matrix_media_remote, size) =< 20),
-    ?assertEqual([], mnesia:dirty_read(matrix_media_remote, {<<"far.example">>, <<"1">>})).
+    ?assert(mod_matrix_gw_store:count(matrix_media_remote) =< 20),
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_media_remote, {<<"far.example">>, <<"1">>})).
 
 %% Ann's session is this process: what the gateway answers her comes here.
 ask(From, Name, Attrs) ->
@@ -740,7 +740,7 @@ media_fetch_iq() ->
     {ID, URL} = own(<<"f.png">>, <<"image/png">>),
     ?assertEqual(#{<<"url">> => URL, <<"name">> => <<"f.png">>, <<"mime">> => <<"image/png">>},
                  result(ask(Ann, <<"media-fetch">>, [{<<"mxc">>, <<"mxc://example.com/", ID/binary>>}]))),
-    mnesia:dirty_write({matrix_media_remote, {<<"far.example">>, <<"c2">>}, <<"https://s/c2">>,
+    mod_matrix_gw_store:write({matrix_media_remote, {<<"far.example">>, <<"c2">>}, <<"https://s/c2">>,
                         <<"c.png">>, <<"image/png">>, 9, 0}),
     ?assertEqual(#{<<"url">> => <<"https://s/c2">>, <<"name">> => <<"c.png">>, <<"mime">> => <<"image/png">>,
                    <<"size">> => <<"9">>},
