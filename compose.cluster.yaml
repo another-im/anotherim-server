@@ -1,0 +1,15 @@
+# One host of a cluster (make env MODE=cluster; README.md "Modes and cluster"): the
+# node ejabberd@<NODE> (settings.env's NODE, SEED, ERL_DIST_PORT), the
+# Erlang distribution's one port and the component listeners published on
+# the host's private address alone (NODE), the uploads in the directory
+# every node mounts (UPLOAD_DIR).
+services:
+  ejabberd:
+    ports:
+      - "${NODE:?}:${ERL_DIST_PORT:?}:${ERL_DIST_PORT:?}"   # the other nodes
+      # the components, for one that runs on another host (MUX, the gateways,
+      # the directory); apushd runs beside every node
+      - "${NODE:?}:5347-5348:5347-5348"
+      - "${NODE:?}:5350-5351:5350-5351"
+    volumes:
+      - ${UPLOAD_DIR:?}:/opt/ejabberd/upload:z

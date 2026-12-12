@@ -26,8 +26,9 @@ state=$root/state/$DOMAIN
 used="This username was used before and cannot be registered again"
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: container $NAME"; else
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; else
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
     fi
 }
 on_exit cleanup
@@ -65,7 +66,9 @@ out=$(ctl generate_invite "$DOMAIN" 2>&1)
 token=$(sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p' <<<"$out" | head -1)
 check "an invitation is made" [ -n "$token" ]
 reg carol "$token"
-check "carol, removed, may not come back by an invitation" has "register carol: error conflict $used"
+# (on SQL mod_invites' transaction loses the conflict's text: not-allowed)
+check "carol, removed, may not come back by an invitation" \
+    eval 'has "register carol: error conflict $used" || has "register carol: error not-allowed Not allowed"'
 reg dave "$token"
 check "the invitation still serves dave" has "register dave: result"
 

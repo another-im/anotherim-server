@@ -59,10 +59,10 @@ anotherim-server/
 | **guests** | With the group rooms: anonymous logins (SASL ANONYMOUS, RFC 4505) on the domain itself, for whoever opens a room's link without an account, after a proof of work, at most 20 an address a minute and 1000 at once. A guest is a random user for one session that writes only to itself, the domain and the rooms (`mod_guests`), and everything ejabberd kept for it goes when it leaves, or at the next start after a crash. See "Guests" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
-| **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 15 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
+| **the rest** | Message archive (MAM), MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 15 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
-Everything but the archive is in mnesia. Past a few thousand users the
-archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
+Everything that lasts is in PostgreSQL ("PostgreSQL" below); mnesia holds
+only what lives in RAM (sessions, routes, the online rooms).
 
 ### Namespaces
 
@@ -89,6 +89,91 @@ docker compose --env-file state/chat.example.org/compose.env up -d    # or podma
 That is all `make up` does, but for asking for the certificate once with
 `CERTS=acme` (below), so compose can be used the same way by hand.
 `IP` is the server's public IPv4 address: the TURN relay's, and the zone's.
+
+### PostgreSQL
+
+ejabberd keeps everything that lasts in PostgreSQL: accounts, rosters,
+vCards, the archive, offline messages, PEP, rooms, push registrations,
+FAST tokens, invitations, tombstones (every module's stock SQL backend,
+`default_db: sql`); its tables it makes itself at start
+(`update_sql_schema`). mnesia keeps only what is rebuilt: sessions, routes,
+the online rooms, caches.
+
+- By default `make env` adds a PostgreSQL of its own (`compose.postgres.yaml`,
+  PostgreSQL 17 pinned in the Makefile's `POSTGRES_IMAGE`): the service
+  `postgres`, its data in the volume `postgres`, nothing published, its
+  password generated once into `secrets.env`. Nothing to prepare; ejabberd
+  starts once it answers.
+- `make env ... SQL_HOST=db.example SQL_PASSWORD=...` uses yours instead (a
+  managed PostgreSQL, or your own): `SQL_PORT` (5432), `SQL_DATABASE` and
+  `SQL_USER` (`ejabberd`), `SQL_SSL=1` for TLS. The database and the user
+  exist and the user owns the database; then `make pg-schema DOMAIN=...`
+  applies `ejabberd/sql/` before ejabberd first starts on it. `SQL_HOST=postgres`
+  goes back to the bundled one.
+- `SQL_POOL` is the connections a node opens (10; 32 past tens of
+  thousands of users); `max_connections` must hold every node's pool
+  (the bundled one has 200).
+
+Backups are PostgreSQL's (`pg_dump`); the `database` volume holds mnesia's
+RAM tables' schema, the ACME certificate and nothing else that lasts. A
+deployment of an older image (mnesia and SQLite) moves with `ejabberdctl
+export2sql <domain> <file>`, then `psql -f <file>` into the new database;
+not automated.
+
+### Modes and cluster
+
+`make env MODE=single` (the default) is one node, `ejabberd@localhost`.
+`MODE=cluster` makes this host one node of several on one PostgreSQL;
+everything else (the image, `ejabberd.yml`, the parts) is the same. The
+nodes hold nothing that lasts (mnesia has only RAM tables), so a broken
+node is wiped and joins again.
+
+```sh
+# the first host (10.0.0.1), its bundled PostgreSQL published on 10.0.0.1
+# for the others; or SQL_HOST=... of your own on every node
+make env DOMAIN=chat.example IP=203.0.113.7 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR=/srv/uploads
+make up DOMAIN=chat.example
+# each other host: the first's state/<domain>/ copied (the same secrets,
+# cookie, keys and certificate), then
+make env DOMAIN=chat.example IP=203.0.113.8 MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 \
+    SQL_HOST=10.0.0.1 UPLOAD_DIR=/srv/uploads
+make up DOMAIN=chat.example
+make status DOMAIN=chat.example        # list_cluster shows every node
+make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
+```
+
+- `NODE` is the host's private IPv4 address; the node is `ejabberd@<NODE>`
+  and listens for the others on `ERL_DIST_PORT` (4370) alone, published on
+  `NODE` (`compose.cluster.yaml`; no epmd). Open it, and 5432 to the
+  PostgreSQL, between the nodes only (a private network or WireGuard); the
+  cookie is `ERLANG_COOKIE` in `secrets.env`. Erlang's distribution is not
+  encrypted: TLS for it (`-proto_dist inet_tls` with the server's
+  certificate, through `ERL_OPTIONS`) is the operator's, off by default.
+- `SEED`: a node with no cluster yet joins the seed's at start
+  (`ejabberdctl join_cluster`), once; after a restart it finds itself
+  listed. `make leave` takes this node out (it stops; `make env` without
+  `SEED` before starting it again). A node that was single first starts
+  with an empty `database` volume (its mnesia names the old node).
+- Clients: `make dns ... NODES=` gives every node an A record and an SRV
+  target of equal weight, or put a TCP balancer in front of 5222, 5223 and
+  5443. A session lives on the node its connection reached; resumption and
+  routing work across nodes. `CERTS=files` only (one certificate on every
+  node: ejabberd's ACME answers on one); TURN and the bytestreams proxy are
+  per node (`IP` is the node's public address).
+- Uploads: `UPLOAD_DIR`, a directory every node mounts (NFS, CephFS),
+  writable by uid 9000; `upload.<domain>` proxies to any node.
+- Components: the component listeners take connections on `NODE` too
+  (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
+  runs beside every node; MUX, the gateways and the directory run once,
+  connected to any node, and every node's users reach them. The Matrix
+  gateway (`MATRIX_GW=1`) keeps its state in mnesia on one node: not in a
+  cluster yet.
+- Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
+- Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
+  the load), `SQL_POOL=32`, PostgreSQL with `max_connections` above the
+  pools' sum; `NOFILE` (compose.env, 524288) descriptors per node (rootless
+  podman: the user's own hard limit at most); the image's ejabberdctl.cfg
+  raises Erlang's ports and processes.
 
 ### Images
 
@@ -150,13 +235,16 @@ Two ways, chosen at `make env`:
   | `REGISTRATION_TIMEOUT` | seconds between registrations per IP, or `infinity` | 600 |
   | `UPLOAD_URL` | where a slot's PUT and GET URLs point: the TLS proxy to the upload listener ("Uploads") | `https://upload.<domain>/files/` |
   | `ACME_URL` | the ACME directory, with `CERTS=acme` | Let's Encrypt's |
-  | `AUTH_METHOD` | not a setting: `[mnesia, anonymous]` with `MUX=1` (Guests, below), else `mnesia` | |
+  | `AUTH_METHOD` | not a setting: `[sql, anonymous]` with `MUX=1` (Guests, below), else `sql` | |
+  | `SQL_HOST`, `SQL_PORT`, `SQL_DATABASE`, `SQL_USER`, `SQL_POOL`, `SQL_SSL` | the PostgreSQL ("PostgreSQL" above); `SQL_HOST` not given or `postgres`: the bundled one | `postgres`, 5432, `ejabberd`, `ejabberd`, 10, 0 |
   | `GUEST_SERVICES` | not a setting: where a guest may write, `[conference.<domain>]`, and `mux.<domain>` with `MUX=1` | |
   | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY`'s) or 0 for none | auto |
   | `MATRIX_GW` | `1` turns the Matrix gateway on: the image then runs `ejabberd/matrix-gw.yml` (`ejabberd.yml` plus `mod_matrix_gw` and its 8448 listener) and `compose.matrix-gw.yaml` publishes 8448; `mod_megolm` is on either way | off |
 
-- `secrets.env` (0600): the STUN secret and each component listener's
-  `hosts` map (below), each made once.
+- `secrets.env` (0600): the PostgreSQL's password (`SQL_PASSWORD`), the
+  STUN secret and each component listener's `hosts` map (below), each made
+  once; `postgres.env` (0600), the bundled PostgreSQL's user, database and
+  password.
 - `compose.env`, compose's own variables: the project's name, the compose
   files, the domain, the images and `UPLOAD_PORT` (the upload listener on
   the host's loopback, 5445 unless given).
@@ -724,7 +812,7 @@ rooms"). An account named `mux` is then refused by the gateway.
 ### Guests
 
 With `MUX=1` the domain also takes anonymous logins: `make env` gives
-ejabberd `auth_method: [mnesia, anonymous]` (the macro `AUTH_METHOD`) and
+ejabberd `auth_method: [sql, anonymous]` (the macro `AUTH_METHOD`) and
 `ejabberd.yml` has `anonymous_protocol: sasl_anon`. Whoever opens a room's
 link in the web app without an account joins as a guest (MUX's
 `docs/guests.md`): a client offering SASL ANONYMOUS gets a random user on
@@ -947,7 +1035,7 @@ the name still owns elsewhere: the Telegram gateway's link (when the
 account was deleted while the gateway was down), room affiliations,
 entries in other people's rosters, bookmarks, OMEMO trust. So
 `mod_tombstones` (ours, `ejabberd/modules/mod_tombstones`) keeps a
-tombstone, in mnesia, for every account removed, by whatever path:
+tombstone, in PostgreSQL (`default_db`), for every account removed, by whatever path:
 XEP-0077 `<remove/>` from a client, `ejabberdctl unregister`, the admin
 API, `delete_old_users` (an `unregister` of a name that never existed
 leaves one too). A registration of a tombstoned name is refused, by
@@ -968,9 +1056,9 @@ docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl r
 ```
 
 A tombstone is kept forever; `expire` under `mod_tombstones` (e.g.
-`365days`) would let names come back after that long. `db_type: sql`
-keeps them in SQL instead (SQLite or PostgreSQL; with another `sql_type`
-the module does not start). A server on ProcessOne's own .deb gets the
+`365days`) would let names come back after that long. `db_type: mnesia`
+keeps them in mnesia instead; on SQL it takes SQLite or PostgreSQL (with
+another `sql_type` the module does not start). A server on ProcessOne's own .deb gets the
 module as the package ejabberd-mod-tombstones (`make module-deb`); its
 README has the one line to add under `modules:`. Accounts removed before
 the module ran have no tombstone. A guest of the group rooms (an anonymous

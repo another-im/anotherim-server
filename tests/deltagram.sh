@@ -104,7 +104,7 @@ check "LEGACY_MX as given, SMARTHOST none" \
 check "the env is 0600, its directory 0700" \
     [ "$(stat -c %a "$env") $(stat -c %a "$state/deltagram")" = "600 700" ]
 check "compose.env names compose.deltagram.yaml and the image" \
-    eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.deltagram.yaml &&
+    eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.deltagram.yaml &&
           line "$state/compose.env" "DELTAGRAM_IMAGE=$DELTAGRAM_IMAGE"'
 first=$(keys)
 echo "$first" | sed 's/^/      /'

@@ -19,7 +19,7 @@
 # release, /opt/ejabberd the home (conf, database, logs, .erlang.cookie),
 # user ejabberd with uid and gid 9000, `tini -- ejabberdctl foreground`
 # (through entrypoint.sh, which makes a container stop ejabberd's own),
-# ERLANG_NODE=ejabberd@localhost, SPOOL_DIR pinned to /opt/ejabberd/database
+# ERLANG_NODE=ejabberd@localhost (ejabberd@<NODE> in a cluster), SPOOL_DIR pinned to /opt/ejabberd/database
 # itself so a mounted volume is the mnesia directory. <version> is what
 # upstream's configure makes of `git describe` at the commit (26.09.196:
 # 26.09 and 196 commits).
@@ -129,9 +129,17 @@ RUN set -eux; \
     mkdir -p /opt/ejabberd/conf /opt/ejabberd/database /opt/ejabberd/logs /opt/ejabberd/upload; \
     printf '%s\n' \
         '# ejabberdctl.cfg: the release defaults, except the mnesia directory,' \
-        '# which is the mounted volume itself.' \
+        '# which is the mounted volume itself, the node, its limits and the' \
+        '# distribution, from the environment (README.md "Modes and cluster"): NODE names' \
+        '# a cluster node, ejabberd@<NODE>, which listens for the other nodes on' \
+        '# ERL_DIST_PORT alone (no epmd); else ejabberd@localhost. +zhft: the' \
+        '# halt waits 10 s at most for a peer that stopped reading.' \
         'SPOOL_DIR=/opt/ejabberd/database' \
-        'ERLANG_NODE=ejabberd@localhost' \
+        'ERLANG_NODE=ejabberd@${NODE:-localhost}' \
+        '[ -z "${NODE:-}" ] || ERL_DIST_PORT=${ERL_DIST_PORT:-4370}' \
+        'ERL_MAX_PORTS=${ERL_MAX_PORTS:-1048576}' \
+        'ERL_PROCESSES=${ERL_PROCESSES:-2000000}' \
+        'ERL_OPTIONS="+zhft 10000 +sbwt none ${ERL_OPTIONS:-}"' \
         > /opt/ejabberd/conf/ejabberdctl.cfg; \
     chown -R ejabberd:ejabberd /opt/ejabberd; \
     chmod 755 /opt/ejabberd; \

@@ -51,7 +51,7 @@ export RIG=$state/rig
 export SX_HOME_C2S=$((base + 122)) SX_HOME_C2S_TLS=$((base + 123))
 export SX_EJ_C2S=$((base + 222)) SX_EJ_C2S_TLS=$((base + 223))
 export SX_PR_C2S=$((base + 322)) SX_PR_C2S_TLS=$((base + 323))
-export COMPOSE_FILE=compose.yaml:tests/compose.push-public.yaml
+export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:tests/compose.push-public.yaml
 cd "$root"
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 

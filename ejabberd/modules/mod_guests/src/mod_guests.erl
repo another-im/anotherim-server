@@ -504,14 +504,16 @@ sweep(Host) ->
     length(Users).
 
 candidates(Host) ->
-    last_users(Host) ++
-	lists:append([mnesia_users(T, Host) || T <- [roster, private_storage, vcard]]).
+    lists:append([users(Host, M, T, S) || {M, T, S} <- [{mod_last, last_activity, <<"last">>},
+							{mod_roster, roster, <<"rosterusers">>},
+							{mod_private, private_storage, <<"private_storage">>},
+							{mod_vcard, vcard, <<"vcard">>}]]).
 
-last_users(Host) ->
-    case gen_mod:is_loaded(Host, mod_last) andalso gen_mod:db_mod(Host, mod_last) of
-	mod_last_sql -> sql_users(Host);
-	mod_last_mnesia -> mnesia_users(last_activity, Host);
-	_ -> []
+%% The users a module keeps rows of: its SQL table's or its mnesia table's.
+users(Host, Mod, MnesiaTable, SqlTable) ->
+    case gen_mod:is_loaded(Host, Mod) andalso lists:suffix("_sql", atom_to_list(gen_mod:db_mod(Host, Mod))) of
+	true -> sql_users(Host, SqlTable);
+	false -> mnesia_users(MnesiaTable, Host)
     end.
 
 mnesia_users(Table, Host) ->
@@ -524,9 +526,9 @@ user_of({U, S}) -> {U, S};
 user_of({U, S, _}) -> {U, S};
 user_of(_) -> {<<>>, <<>>}.
 
-sql_users(Host) ->
+sql_users(Host, Table) ->
     Where = [[<<" where server_host='">>, ejabberd_sql:escape(Host), <<"'">>] || ejabberd_sql:use_multihost_schema()],
-    case ejabberd_sql:sql_query(Host, [<<"select username from last">> | Where]) of
+    case ejabberd_sql:sql_query(Host, [<<"select distinct username from ">>, Table | Where]) of
 	{selected, _, Rows} -> [U || [U] <- Rows];
 	_ -> []
     end.

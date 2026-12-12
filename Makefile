@@ -9,6 +9,7 @@
 #   make image                         the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
+#   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
@@ -21,21 +22,27 @@
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
+#            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
+#            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
-#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1]
+#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1] [NODES="ip1 ip2 ..."]
 #                                      state/<domain>/dns.zone: the records the domain needs
+#                                      (with NODES a cluster's: an A record and SRV target per node)
 #                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
 #   make test-deltagram                make env DELTAGRAM=1 and make dns with a stand-in gateway
 #                                      image, and compose config with its file (tests/deltagram.sh)
 #   make test-mux                     make env MUX=1, make dns and compose config with compose.mux.yaml;
 #                                      with MUX_IMAGE present, the overlay up for real (tests/mux.sh)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
+#   make pg-schema DOMAIN=...          ejabberd/sql/ (ejabberd/sql/init.sh) into the PostgreSQL: the
+#                                      operator's (SQL_HOST) before ejabberd first starts, or the bundled one
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
+#   make leave DOMAIN=...              this host's node leaves its cluster (README.md "Modes and cluster")
 #
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -46,6 +53,8 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 MUX_IMAGE ?= $(REGISTRY)/mux:0.2
+# the bundled PostgreSQL (compose.postgres.yaml): 17.12
+POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 STATE   = $(CURDIR)/state/$(DOMAIN)
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
 # files are changed and not committed), in federation/v1/version.
@@ -139,6 +148,12 @@ test-account-quota: image
 test-offline: image
 	ENGINE=$(ENGINE) tests/offline.sh $(IMAGE)
 
+# A cluster on one host (tests/compose.cluster-test.yaml): three nodes on
+# the bundled PostgreSQL joining by SEED, a login on another node than the
+# registration's (tests/cluster.sh). ~2 min.
+test-cluster: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) POSTGRES_IMAGE=$(POSTGRES_IMAGE) tests/cluster.sh $(IMAGE)
+
 # Server pings: a client that stops answering is offline (or, with stream
 # management, held for resumption and then offline) within minutes. ~4 min.
 test-ping: image
@@ -188,7 +203,8 @@ env:
 	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
 	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) ./env.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
+	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's: the host and the
 # MUC service, the SRV records clients, servers and calls look up; with
@@ -206,13 +222,21 @@ dns:
 	  echo '$$ORIGIN $(DOMAIN).'; \
 	  echo '$$TTL 3600'; \
 	  for h in @ conference; do \
-	    printf '%-30s IN A     %s\n' $$h $(IP); \
+	    for a in $(or $(NODES),$(IP)); do printf '%-30s IN A     %s\n' $$h $$a; done; \
 	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' $$h $(IP6);) \
 	  done; \
-	  printf '%-30s IN SRV   0 5 %s $(DOMAIN).\n' \
-	    _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
-	    _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
-	    _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478; \
+	  targets='$(DOMAIN).'; \
+	  if [ -n '$(NODES)' ]; then \
+	    echo '; a cluster: each node by name, one SRV target each (equal priority and weight)'; \
+	    i=0 targets=; for a in $(NODES); do i=$$((i + 1)); \
+	      printf '%-30s IN A     %s\n' node$$i $$a; targets="$$targets node$$i.$(DOMAIN)."; done; \
+	  fi; \
+	  for t in $$targets; do \
+	    printf "%-30s IN SRV   0 5 %s $$t\n" \
+	      _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
+	      _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
+	      _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478; \
+	  done; \
 	  if [ '$(public_push)' = 1 ]; then \
 	    echo '; push.$(DOMAIN): the App Server of other servers'"'"' accounts (PUBLIC_PUSH=1), reached on 5269;'; \
 	    echo '; its A record is for the certificate'"'"'s HTTP-01 with CERTS=acme'; \
@@ -270,6 +294,26 @@ certs-selfsigned:
 	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
 	chmod 0644 $(STATE)/certs/server.pem
 
+# ejabberd/sql/ into the PostgreSQL (ejabberd/sql/init.sh; each file
+# idempotent): the bundled one through its service (its first start did
+# it already; again after an update that adds a file), the operator's
+# (SQL_HOST) from this host with psql in POSTGRES_IMAGE, the password from
+# secrets.env, before ejabberd first starts on it.
+pg-schema:
+	$(need_domain)
+	$(need_env)
+	@if [ -f $(STATE)/postgres.env ]; then \
+	    $(compose) up -d postgres && \
+	    for _ in $$(seq 60); do $(compose) exec -T postgres pg_isready -q -h 127.0.0.1 && break; sleep 1; done; \
+	    $(compose) exec -T postgres /anotherim-sql/init.sh; \
+	else \
+	    $(ENGINE) run --rm --network host --env-file $(STATE)/settings.env --env-file $(STATE)/secrets.env \
+	        -v $(CURDIR)/ejabberd/sql:/anotherim-sql:ro,z --entrypoint sh $(POSTGRES_IMAGE) -c \
+	        'export PGHOST=$$EJABBERD_MACRO_SQL_HOST PGPORT=$$EJABBERD_MACRO_SQL_PORT PGDATABASE=$$EJABBERD_MACRO_SQL_DATABASE \
+	            PGUSER=$$EJABBERD_MACRO_SQL_USER PGPASSWORD=$$EJABBERD_MACRO_SQL_PASSWORD \
+	            PGSSLMODE=$$([ "$$EJABBERD_MACRO_SQL_SSL" = true ] && echo require || echo prefer); exec /anotherim-sql/init.sh'; \
+	fi
+
 # With CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
@@ -305,3 +349,12 @@ status:
 	$(need_env)
 	$(compose) ps
 	$(compose) exec ejabberd ejabberdctl status
+	$(compose) exec ejabberd ejabberdctl list_cluster
+
+# This host's node leaves its cluster: its mnesia's copy goes and the node
+# stops (ejabberdctl leave_cluster); then make env without SEED (or
+# MODE=single) before make up, or it joins again.
+leave:
+	$(need_domain)
+	$(need_env)
+	$(compose) exec -T ejabberd sh -c 'ejabberdctl leave_cluster "ejabberd@$$NODE"'

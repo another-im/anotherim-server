@@ -30,8 +30,9 @@ state=$root/state/$DOMAIN
 LIMIT=4194304
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: container $NAME"; else
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; else
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
     fi
 }
 on_exit cleanup

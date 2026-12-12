@@ -13,8 +13,16 @@
 ###   UPLOAD_URL            where uploads are put and read: https://upload.<domain>/files/,
 ###                         the operator's TLS proxy to the upload listener (5445)
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
-###   AUTH_METHOD           mnesia, or [mnesia, anonymous] with MUX=1 (the
+###   AUTH_METHOD           sql, or [sql, anonymous] with MUX=1 (the
 ###                         group rooms' guests log in anonymously)
+###   SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER, SQL_POOL, SQL_SSL
+###                         the PostgreSQL everything durable is kept in:
+###                         the bundled one (`postgres`, compose.postgres.yaml)
+###                         or the operator's (SQL_HOST at make env)
+###   COMPONENT_LISTEN      where the component listeners listen: 127.0.0.1,
+###                         0.0.0.0 in a cluster (MODE=cluster)
+###   SQL_PASSWORD          its password, generated once for the bundled one,
+###                         kept in secrets.env
 ###   GUEST_SERVICES        where a guest may write besides itself and the
 ###                         domain: [conference.<domain>], and mux.<domain>
 ###                         with MUX=1 (mod_guests)
@@ -59,8 +67,9 @@
 ###   a device's token is never enough to take the account. RFC 6120 SASL1
 ###   cannot be turned off in ejabberd, so a legacy client sees the same two
 ###   mechanisms and no PLAIN.
-### * Not here, by decision: a database other than mnesia (PostgreSQL for
-###   mod_mam is the first thing to add past a few thousand users), TLS
+### * Storage: PostgreSQL for everything that lasts, mnesia for what is
+###   in RAM and rebuilt (sessions, routes, the online rooms), one node or
+###   a cluster of them (README.md "Modes and cluster"). Not here, by decision: TLS
 ###   for upload.<domain> (the operator's proxy, README.md "Uploads").
 ### * Gateways: the Telegram gateway (tackygram) runs beside, as the
 ###   component telegram.<domain>, and the Delta Chat gateway (deltagram)
@@ -105,15 +114,33 @@ loglevel: info
 certfiles:
   - /opt/ejabberd/conf/certs/*.pem
 
-## mnesia for what is small and replicates (accounts, rosters, vCards,
-## offline, private storage, pubsub, rooms, the push registrations);
-## SQLite in the database volume for the message
-## archive, which mnesia is
-## not for (its 2 GB limit and the corruption at it; ejabberd warns so at
-## every start). PostgreSQL replaces the SQLite past a few thousand users:
-## sql_type pgsql and the four connection options, nothing else changes.
-default_db: mnesia
-## AUTH_METHOD is mnesia, the accounts; with MUX=1 [mnesia, anonymous]:
+## PostgreSQL for everything that lasts (accounts, rosters, vCards, the
+## archive, offline, private storage, pubsub, rooms, the push
+## registrations, FAST tokens, invitations, tombstones): every module's
+## stock SQL backend, the tables made by ejabberd itself at start
+## (update_sql_schema), the new schema with server_host. mnesia keeps only
+## what lives in RAM and is rebuilt (sessions, routes, the online rooms,
+## caches): on a cluster's nodes too, so that a node holds nothing a
+## wiped and rejoined one would miss (README.md "Modes and cluster"). The pool is
+## SQL_POOL connections a node (10; 32 past tens of thousands of users);
+## ejabberd reconnects by itself when PostgreSQL comes back. The caches
+## keep the reads of rosters, accounts and vCards off it.
+default_db: sql
+default_ram_db: mnesia
+sql_type: pgsql
+sql_server: SQL_HOST
+sql_port: SQL_PORT
+sql_database: SQL_DATABASE
+sql_username: SQL_USER
+sql_password: SQL_PASSWORD
+sql_pool_size: SQL_POOL
+sql_ssl: SQL_SSL
+sql_schema_multihost: true
+update_sql_schema: true
+use_cache: true
+cache_size: 100000
+cache_life_time: 2h
+## AUTH_METHOD is sql, the accounts; with MUX=1 [sql, anonymous]:
 ## the domain also takes anonymous logins (SASL ANONYMOUS, RFC 4505), the
 ## group rooms' guests from a link (MUX's docs/guests.md), on the domain
 ## itself and no other host. A client that offers ANONYMOUS gets a random
@@ -131,9 +158,6 @@ default_db: mnesia
 ## (upstream since #4671). The proof of work is asked there as over SASL1.
 auth_method: AUTH_METHOD
 anonymous_protocol: sasl_anon
-sql_type: sqlite
-sql_database: /opt/ejabberd/database/ejabberd.sqlite
-sql_schema_multihost: true
 auth_password_format: scram
 auth_stored_password_types:
   - scram_sha256
@@ -201,7 +225,9 @@ listen:
     module: ejabberd_s2s_in
     max_stanza_size: 524288
     shaper: s2s_shaper
-  ## XEP-0114 components, on the loopback only, each on a listener of its
+  ## XEP-0114 components, on the loopback only (COMPONENT_LISTEN; in a
+  ## cluster every address, compose.cluster.yaml publishing them on the
+  ## node's private one, for a component on another host), each on a listener of its
   ## own: a listener takes a stanza from any name in its hosts map, so names
   ## sharing one could speak as each other (and the gateways' names hold
   ## XEP-0356 privileges). Each map is a macro make env writes once into
@@ -210,10 +236,10 @@ listen:
   ## mux.<domain> on 5348, the Telegram gateway telegram.<domain> on 5350,
   ## the Delta Chat gateway delta.<domain> on 5351. Other servers reach
   ## a component over federation (5269), like any of this server's names.
-  - {port: 5347, ip: "127.0.0.1", module: ejabberd_service, global_routes: false, hosts: PUSH_COMPONENT}
-  - {port: 5348, ip: "127.0.0.1", module: ejabberd_service, hosts: MUX_COMPONENT}
-  - {port: 5350, ip: "127.0.0.1", module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
-  - {port: 5351, ip: "127.0.0.1", module: ejabberd_service, hosts: DELTA_COMPONENT}
+  - {port: 5347, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: PUSH_COMPONENT}
+  - {port: 5348, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MUX_COMPONENT}
+  - {port: 5350, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
+  - {port: 5351, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: DELTA_COMPONENT}
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is
@@ -529,9 +555,8 @@ modules:
     keys_per_claimer: 3
     keys_per_hour: 25
     keys_per_minute: 20
-  ## The message archive, on the SQL database above (SQLite here).
+  ## The message archive, in PostgreSQL as everything else.
   mod_mam:
-    db_type: sql
     assume_mam_usage: true
     default: always
   mod_muc:
@@ -776,7 +801,7 @@ modules:
   ## A deleted account's username is never registered again
   ## (ejabberd/modules/mod_tombstones): its removal, by whatever path
   ## (XEP-0077, ejabberdctl unregister, the admin API), leaves a tombstone
-  ## in mnesia, and a registration of the name, by whatever path, is
+  ## in PostgreSQL, and a registration of the name, by whatever path, is
   ## refused -- in band with a conflict that says so -- so nobody inherits
   ## what the name still owns elsewhere (a gateway's link, room
   ## affiliations, other people's rosters, OMEMO trust). `ejabberdctl
