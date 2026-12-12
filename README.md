@@ -1201,344 +1201,60 @@ None of them needs a line in ejabberd.yml here.
 
 ## Patched ejabberd
 
-Two ejabberds, two sets of patches (2026-11-30):
+Two ejabberds, two sets of patches:
 
 - **The image** (`make image`, `ejabberd/Dockerfile`) is upstream's master
   at a pinned commit (`EJABBERD_COMMIT`: 2897ef11a of 2026-12-10, which
   upstream's configure calls 26.09.196), built from its source (pinned by
-  SHA-256) as upstream's own release (`make rel`, its Erlang/OTP 28 runtime
-  included, in `/opt/ejabberd-26.09.196`), with the patches master does
-  not have yet: `ejabberd/patches-master/`, in the order of its `series`
-  (ejabberd's own files only). The build stage runs `ejabberd/patches/test/` on
-  it, and upstream's own suites for what it took of ours
-  (`muc_captcha_grace_tests`, `captcha_pow_tests`).
+  SHA-256) as upstream's own release in `/opt/ejabberd-26.09.196`, with
+  `ejabberd/patches-master/` applied in the order of its `series`.
 - **Production's .debs** (`make module-deb`, `ejabberd/deb.Dockerfile`)
-  stay on ProcessOne's 26.09-1 and `ejabberd/patches/`, the 26.09 set
-  described below.
+  stay on ProcessOne's 26.09-1 with `ejabberd/patches/` (the 26.09 set).
 
 A newer master: set `EJABBERD_COMMIT`, `EJABBERD_SRC_SHA256`,
 `EJABBERD_VERSION` (`git describe --tags` there, `-g...` dropped, the
 first `-` a dot) in `ejabberd/Dockerfile`, and drop from
-`ejabberd/patches-master/` what upstream has taken. Where each patch of
-the 26.09 set stands on master 2897ef11a:
+`ejabberd/patches-master/` what upstream has taken. Each patch's own
+header says what it changes and why.
 
-| 26.09 patch | on master |
-|---|---|
-| ejabberd-captcha-pow-challenges | upstream: #4669 (ed8909029, reworked) |
-| ejabberd-muc-captcha-grace | upstream: #4659 (5d0dc669a, 715e21bc1, 950c9a8a8; a kick or ban also revokes the pass) |
-| ejabberd-muc-captcha-subscribe | upstream: #4660 (c805c5c91), but for the solve noted for the grace period: patches-master's ejabberd-muc-captcha-subscribe-grace (the two PRs went in apart) |
-| ejabberd-mod-privilege | upstream: #4651 (39e941c2a, 63e521f01, 8f7be78b9, the same) |
-| ejabberd-sm-replaced-wait | patches-master (upstream branch fix/sm-resume-replaced-wait, no PR yet) |
-| ejabberd-sasl-anonymous | upstream: #4667 (809fbe766), #4668 (a3f5d0600); `mod_last`'s part by hook order in `ejabberd_sm` |
-| ejabberd-anonymous-username | not on master: upstream's `anonymous_user` ACL rule (#4670, 95111b78e) in the image's ejabberd.yml instead; its guests have upstream's names, digits alone |
-| ejabberd-sasl2-anonymous | upstream: #4671 (93ab163ca, the same; and 2af76a482) |
-| xmpp-anonymous-username | not on master (the option's half, as above) |
-| xmpp-sasl2-anonymous | upstream: processone/xmpp#121 (a06129d, the same) |
-| ejabberd-roster-probe | upstream: #4663 (af2dfeeb9: mod_caps keeps a contact's caps until we approve its subscription), the same problem fixed; #4674 closed for it |
-| ejabberd-blocking-error | patches-master (the export list on master's `mod_blocking`) |
-| ejabberd-blocked-not-archived | patches-master |
-| ejabberd-muc-membersonly | patches-master (master's `set_role/5`, `#affiliation{}`) |
-| ejabberd-captcha-pow-web | patches-master (upstream branch fix/captcha-pow-web, 19b21af3f, with its doc and eunit cases) |
-| ejabberd-invite-preauth-captcha | patches-master (upstream branch fix/invite-preauth-captcha) |
-| ejabberd-muc-captcha-kick | upstream: 715e21bc1 (the same) |
-| ejabberd-muc-captcha-pass-bound | patches-master (master's `remove_online_user/3`, the muc_remove_online_user hook) |
-| ejabberd-muc-captcha-retry | patches-master (the same; no PR yet) |
-| ejabberd-pubsub-pep-from | upstream: a816495f8 (the same), in the pinned commit |
-| ejabberd-pubsub-pep-last-items | upstream: c1119a136 (the same), in the pinned commit |
+| patch | what it fixes | upstream | 26.09 set | master set |
+|---|---|---|---|---|
+| captcha-pow-challenges | `captcha_pow` in room and subscription challenges too | #4669 merged in master | yes | no |
+| muc-captcha-grace | no new challenge for a user who just solved one | #4659 merged in master | yes | no |
+| muc-captcha-subscribe | a MUC/Sub subscribe through the CAPTCHA answered, room alive | #4660 merged in master | yes | no |
+| muc-captcha-subscribe-grace | a subscribe's solve counts for the grace period | #4683 open | no | yes |
+| mod-privilege | plain component iqs pass; no crash on payload-less results | #4651 merged in master | yes | no |
+| sm-replaced-wait | stream resumption no longer waits a second | #4662 open | yes | yes |
+| sasl-anonymous | an anonymous session's user exists and is removed after | #4667, #4668 merged in master | yes | no |
+| anonymous-username | guests named prefix plus random hex (`anonymous_username`) | none (master: #4670 `anonymous_user` ACL instead) | yes | no |
+| xmpp-anonymous-username | the xmpp library's half of the above | none | yes | no |
+| sasl2-anonymous | SASL2 for anonymous logins; no FAST or upgrade for them | #4671 merged in master | yes | no |
+| xmpp-sasl2-anonymous | SASL2 offered to a stream that names no user | processone/xmpp#121 merged | yes | no |
+| roster-probe | a contact approved last hears the user's PEP events | #4663 merged in master (other fix), #4674 closed | yes | no |
+| blocking-error | XEP-0191's `<blocked/>` in the error | #4684 open | yes | yes |
+| blocked-not-archived | a blocked message neither archived nor carboned | #4685 open | yes | yes |
+| muc-membersonly | a members-only room holds no non-member | #4686 open | yes | yes |
+| captcha-pow-web | the proof of work solved in a web page | #4682 open | yes | yes |
+| invite-preauth-captcha | an invitation registers without a CAPTCHA | #4680 open | yes | yes |
+| muc-captcha-kick | a kick or ban revokes the CAPTCHA pass | 715e21bc1 merged in master | yes | no |
+| muc-captcha-pass-bound | CAPTCHA passes only in captcha rooms, at most 10000 | none | yes | yes |
+| muc-captcha-retry | a retried join not failed by its abandoned challenge | none | yes | yes |
+| pubsub-pep-from | a PEP node's last item from the owner's bare JID | a816495f8 merged in master | yes | no |
+| pubsub-pep-last-items | contacts' last PEP items sent when their caps arrive | c1119a136 merged in master | yes | no |
 
-The rest of this section is the 26.09 set.
+Every name is `ejabberd-<patch>.patch` but the two `xmpp-*`, which go to
+the release's xmpp library (1.13.5).
 
-The release's `captcha_pow` (our processone/ejabberd#4594) reaches only the
-registration form: a CAPTCHA-protected room's join challenge has only the
-image, and with no `captcha_cmd`, as here, a room cannot be made
-CAPTCHA-protected at all and anyone joins. `ejabberd/patches/ejabberd-captcha-pow-challenges.patch`
-gives `ejabberd_captcha:create_captcha/6`, the message challenge of
-`mod_muc_room` (and `mod_block_strangers`), the SHA-256 field beside the
-image (or alone), bound to the occupant JID, the
-answer checked by the release's own `process_pow_reply`, and makes
-`is_feature_available/0` true with `captcha_pow` alone. The .debs' build
-stage (`ejabberd/deb.Dockerfile`) applies the patches to the release's 26.09 source (pinned by
-SHA-256) in the order of `ejabberd/patches/series` (the pow challenges, the
-grace period, the subscribe, mod_privilege, the resumption wait, SASL
-ANONYMOUS, the anonymous username, SASL2 for anonymous logins, the roster probe,
-XEP-0191's `<blocked/>`, no archive or carbon of a blocked message, the
-members-only room, the web proof of work, the
-invitation without a CAPTCHA; the
-`xmpp-*.patch` among them to the
-release's xmpp library, 1.13.5, the hex package pinned by SHA-256),
-compiles the files they touch with the
-modules -- and every file of the release that includes a header they
-change -- and runs `ejabberd/patches/test/` and the patches' own tests on
-them; the patch package carries the BEAM files over the release's own, the
-headers over its include/. No configuration changes:
-`captcha_pow` is already set. The patch is written against upstream
-(`git format-patch`, it applies to master as well) and is a candidate for a
-pull request to processone/ejabberd; once a release has it, the patches
-directory goes. `ejabberd/patches/ejabberd-muc-captcha-subscribe.patch`
-makes `mod_muc_room` answer a MUC/Sub subscribe that passed a
-captcha-protected room's CAPTCHA; the release's took the answer for the
-room's state and the room died at its next stanza, every occupant with it;
-it goes after `ejabberd/patches/ejabberd-muc-captcha-grace.patch`, upstream's
-processone/ejabberd#4659 (pounceandmiss) carried to 26.09: a room does not
-challenge again, for `captcha_grace_period` (a new mod_muc option, default
-3600 seconds, `0` challenges every join, `infinity` never again), a user
-(bare JID) who solved its CAPTCHA, nor a current occupant or subscriber;
-the subscribe patch notes a subscribe's solve for it as a join's is. The
-grace patch adds a field to the room's `#state{}` (`mod_muc_room.hrl`), so
-every module of the release built on that header (`mod_mam`,
-`mod_mam_sql`, `mod_muc`, `mod_muc_admin`, `mod_muc_log`, `mod_muc_rtbl`)
-is rebuilt against it and carried too -- a beam of the release's would take
-the room's state for a record of another size -- and so is our
-`mod_apush_muc`, which reads a room's salt from it.
-`ejabberd/patches/ejabberd-sasl-anonymous.patch` (Guests, above):
-ejabberd_c2s records a SASL ANONYMOUS session's `auth_module` as
-`anonymous`, the mechanism's name, where `ejabberd_auth_anonymous` looked
-for itself, so such a user was never known to exist, its first session
-ran no `register_user` hook and its last no `remove_user` hook; it now
-takes both names. `mod_register` refuses a password change from an
-anonymous session as from a FAST token's, and `mod_last` stores no last
-activity for a user that does not exist, since `unset_presence_hook`
-runs after the removal (a lookup per unavailable presence, cached on
-Mnesia; for upstream, running the removal after that hook in
-`ejabberd_sm` would avoid it). Its tests are
-`ejabberd/patches/test/sasl_anonymous_tests.erl`; a candidate for
-upstream like the others.
-`ejabberd/patches/ejabberd-anonymous-username.patch` and its library half
-`ejabberd/patches/xmpp-anonymous-username.patch` (Guests, above): the
-release names a SASL ANONYMOUS user in the xmpp library's
-`xmpp_sasl_anonymous` (a random number and a counter), where ejabberd has
-no say. The new top-level option `anonymous_username: {prefix: P, hex:
-N}` (`ejabberd_options`, `ejabberd_option`, its doc in
-`ejabberd_options_doc`) is handed by `ejabberd_config` to the library with
-the `fqdn`, through `xmpp:set_config/1` at every load and reload, and
-`xmpp_sasl_anonymous` names the user P and N random lower-case hex
-characters (`crypto:strong_rand_bytes/1`); `hex` is 8 to 64 (16 when only
-the prefix is given), the prefix a username's (nodeprep'd, may be empty);
-unset, the release's name. Written to go upstream as it is (ejabberd and
-processone/xmpp each their half). The library's three beams (`xmpp`,
-`xmpp_config`, `xmpp_sasl_anonymous`) go over the release's own in
-`lib/xmpp-1.13.5/ebin`. Its tests are
-`ejabberd/patches/test/anonymous_username_tests.erl`.
-`ejabberd/patches/xmpp-sasl2-anonymous.patch` (the xmpp library's
-`xmpp_stream_in`, upstream's processone/xmpp#121, commits 11261ae and
-8e7facd, ported to 1.13.5) and `ejabberd/patches/ejabberd-sasl2-anonymous.patch`
-(`mod_auth_fast`, `mod_scram_upgrade`, processone/ejabberd#4671, commits
-adcc267ee and fbe336548) (Guests, above): a client stream that names no
-user is offered SASL2 with the same mechanisms as SASL (ANONYMOUS when the
-host takes anonymous logins, the password ones, -PLUS as SASL offers them)
-and no FAST mechanism; the user comes from the mechanism, whose password is
-looked up as SASL does, so there is none in the header to compare it with;
-a stream that names a user is unchanged. (11261ae alone offered ANONYMOUS
-only there, and a client that prefers SASL2 and names no user, Gajim,
-found no password mechanism and gave up.)
-`mod_auth_fast` offers FAST to no such stream and gives no token to an
-anonymous session, nor does `mod_scram_upgrade` upgrade one (both asked
-inline in the `<authenticate/>`), and `mod_scram_upgrade` no longer
-crashes at a SASL2 stream whose user has no stored password. `mod_guests`
-asks its proof of work on the SASL2 `<authenticate/>` as on the SASL
-`<auth/>`. Its tests are `ejabberd/patches/test/sasl2_anonymous_tests.erl`
-and `make test-guests`' SASL2 checks.
-`ejabberd/patches/ejabberd-mod-privilege.patch` is our
-processone/ejabberd#4651 (its three commits, `src/mod_privilege.erl` only;
-`ejabberd/patches/test/mod_privilege_tests.erl` stands for its common
-tests): a component's plain iqs go as they are to any JID (#4472), a
-component's result iq without a payload (a push service's answer to a
-publish, tackygram's answer to a ping) no longer crashes the
-`component_send_packet` hook, logged at error each time, and privileges
-are recorded on every vhost that loads the module.
-
-A server on ProcessOne's own ejabberd 26.09-1 .deb (production) gets the
-same beams (`ejabberd_captcha`, `mod_register_web`, `mod_muc_room`,
-`mod_muc`, `mod_muc_opt`, `mod_privilege`, `ejabberd_auth_anonymous`,
-`mod_register`, `mod_last`, `mod_mam`, `mod_mam_sql`, `mod_muc_admin`,
-`mod_muc_log`, `mod_muc_rtbl`, `mod_stream_mgmt`, `ejabberd_config`,
-`ejabberd_option`, `ejabberd_options`, `ejabberd_options_doc`,
-`mod_auth_fast`, `mod_scram_upgrade`, `mod_roster`, `mod_pubsub`; the xmpp library's `xmpp`,
-`xmpp_config`, `xmpp_sasl_anonymous` and `xmpp_stream_in` in its own ebin)
-and the patched `mod_muc_room.hrl`
-from `make module-deb` as the package
-`ejabberd-patch-captcha-pow`, built from `ejabberd/deb.Dockerfile`'s build
-stage, the beams its eunit suites passed on. It installs them into the
-release's ebin (the header into its include/) and moves the release's own
-aside with `dpkg-divert` (to `<name>.distrib`, which the code loader never
-reads); removing the package puts them back, and an upgrade to a package
-that no longer carries a file an older one diverted (a patch dropped from
-the series once upstream has it) gives the release's file back and drops
-its diversion. `ejabberd-mod-apush`'s
-`mod_apush_muc` is compiled against the patched header, so it depends on a
-patch package with that header and the patch package breaks one built
-before it; both name the version of the header's last change (#4659,
-`0~20261118.091648`), not either package's own, so a patch package that
-changes no header (#4651) installs alone beside the installed
-`ejabberd-mod-apush`, and a new `ejabberd-mod-apush` beside the installed
-patch package (`apt install ./<patch>.deb ./<apush>.deb` takes both at once;
-`dpkg -i` either alone or both, in either order). Remove the two together. While it is installed, a reinstall of ejabberd
-26.09-1 leaves the patched beams in place; it depends on exactly 26.09-1,
-so before moving to another ejabberd release remove it (`apt remove
-ejabberd-patch-captcha-pow`) and, until upstream carries the change,
-rebuild it for that release. The code is loaded at start: restart ejabberd
-(`systemctl restart ejabberd`) after installing or removing it. No
-configuration: `captcha_pow` is what it reads.
-
-`ejabberd/patches/ejabberd-sm-replaced-wait.patch` (the fifth in `series`,
-`src/mod_stream_mgmt.erl` only, our upstream branch
-`fix/sm-resume-replaced-wait`) takes a second off every stream resumption
-(XEP-0198, inline in SASL2 or after the features). The release's new c2s
-process takes the old one's state and then opens its session while the old
-process is still registered under the same resource, so `ejabberd_sm` tells
-the old process it is replaced and waits for it to end, up to
-`replaced_connection_timeout` (1 s by default, 0 refused). `ejabberd_sm`
-answers `replaced` with a conflict stream error; `mod_stream_mgmt` ends a
-pending session on an outgoing stream error, since it has no stream to
-carry it, but did nothing for a resumed one, so the wait ran its full
-course and the client saw its `<success/>` a second late (a phone's
-"Authenticating…" after a wake). With the patch a resumed session ends on
-it the same way. Measured with libtacky's client against the rig: a resume
-answered in 1001 ms before, in about 100 ms after (what remains is the old
-process's `bounce_message_queue`, which drains late routes until 100 ms
-pass without one; a fresh bind over a pending session pays the same). It
-ships in `ejabberd-patch-captcha-pow` with the others (`mod_stream_mgmt`
-diverted like the rest); it changes no header, so the installed
-`ejabberd-mod-apush` stays.
-
-`ejabberd/patches/ejabberd-roster-probe.patch` (the eleventh in `series`,
-`src/mod_roster.erl` only, our upstream branch `fix/roster-probe-on-approval`)
-lets a contact the user approved last hear the user's PEP events (avatar,
-nick, mood, a profile cover). ejabberd notifies a contact of PEP items only
-through the caps the user's session took from the contact's presence, and
-`mod_caps` takes them only from a presence that arrives while the user's
-roster item is `from` or `both`. When the user had the contact's approval
-first (`to`) and approves the contact after, the contact's presence came
-on `to` and was skipped, and nothing came again: no notification reached the
-contact until it sent another presence or the user signed in again. Two
-people adding each other at once hit this about every other time (10 of 20
-on the rig, avatar and cover alike). On that transition (`to` to `both`)
-the user's server now probes the contact, as Prosody does, and the
-contact's presence comes again on `both` (20 of 20). It changes no header.
-
-`ejabberd/patches/ejabberd-pubsub-pep-from.patch` and
-`ejabberd-pubsub-pep-last-items.patch` (the last two in `series`,
-`src/mod_pubsub.erl` only) are upstream's a816495f8 and c1119a136 as they
-are. The first sends the last item of another user's PEP node to a user
-subscribed to it explicitly from the node owner's bare JID, not from the
-domain's pubsub service. The second sends a user's last PEP items to a
-local contact when the contact's presence with new caps reaches the user's
-session, instead of when its probe does: a client coming online probes all
-its contacts before it sends its presence, so the probe came before the
-caps and the items were dropped (with a few hundred contacts nearly always;
-Conversations then missed contacts' OMEMO keys). `ignore_pep_from_offline`
-(`mod_pubsub`, default true) is honoured again for local contacts. The
-image has both in its pinned master. `tests/module-deb.sh` and `make test-login`
-check both live: a contact with 500 more in her roster gets the last item
-from the owner's bare JID, and so does an explicit subscriber.
-
-Two XEP-0191 fixes found by interop (2026-11-26), twelfth and thirteenth
-in `series`, neither changing a header:
-`ejabberd/patches/ejabberd-blocking-error.patch` (`ejabberd_c2s`,
-`mod_blocking`; upstream branch `fix/blocking-error-blocked`) refuses a
-stanza to a JID the user blocked with `<not-acceptable/>` and, as XEP-0191
-asks, `<blocked xmlns='urn:xmpp:blocking:errors'/>` in it (the release sent
-the condition alone; a deny by another privacy list keeps the plain error);
-`ejabberd/patches/ejabberd-blocked-not-archived.patch` (`mod_mam`,
-`mod_carboncopy`; upstream `fix/mam-skip-blocked-outgoing`) stops a
-message the privacy list or blocklist refuses from being archived and
-carboned to the user's other devices, which `user_send_packet` did before
-`ejabberd_c2s` bounced it. Tests:
-`ejabberd/patches/test/blocking_tests.erl` and `make test-module-deb`
-(`xmpp-client.py blocked`). SCRAM without -PLUS refuses the gs2 flag `y`
-on every listener, a WebSocket's too (the release's own check; our patch
-that took it there was dropped on 2026-11-30, see CHANGELOG.md), and
-`make test-module-deb` checks that (`xmpp-client.py wsscram`).
-
-The proof of work in a web browser (2026-11-28), last in `series`:
-`ejabberd/patches/ejabberd-captcha-pow-web.patch` (`ejabberd_captcha`,
-`mod_register_web`; upstream branch `fix/captcha-pow-web`) is for the
-clients that do not compute the XEP-0158 hashcash in band: libtacky's
-`register.tcl` does, Conversations 2.21.5, Gajim 2.7.0 and Dino 0.5.1 have
-no code for it (Gajim and Dino show the SHA-256 field as a text field
-labelled with the hex suffix, Conversations fails a registration form
-without an image). The challenge's web page, `<captcha_url>/<id>`, carries
-the proof of work when the challenge has one, beside the image when
-`captcha_cmd` is set too: a script in the page finds the counter the
-in-band answer carries (hex sha256(`from` + counter) ending with the
-field's label, the same binding) and shows the answer, `from` and the
-counter, with a Copy button, to be entered in the field the client shows
-(Gajim, Dino: the client answers in band and its join or registration
-goes on as it expects). A challenge that calls something back (a room's
-join, a stranger's subscription request) has a Send button too, for a
-client that shows no form (Conversations, Dino in a room: the link in the
-body): the page posts the counter and `check_captcha_counter/2` checks it
-through the release's `check_captcha_pow`, so the join or the request
-goes on exactly as when answered in band. The page is sent with a
-Content-Security-Policy allowing that one inline script by its hash and
-nothing else (no eval, nothing loaded from elsewhere, forms only to the
-server, no framing), sets no cookie, `no-store`, `no-referrer`, and fits
-a phone. SHA-256 runs in plain JavaScript, about 3 million tries a second
-in a desktop Chromium where WebCrypto's asynchronous digest does 0.4
-million, and in pages served over http, which have no WebCrypto; where
-the page has WebCrypto it checks the answer once more. Production's
-difficulty (6 hex digits, 16.7 million tries on average) takes seconds on
-a desktop and tens of seconds on a phone, inside the challenge's 120
-seconds. With `captcha_pow` alone and a page to send the user to
-(`captcha_url` set, or `auto` and a listener serving `ejabberd_captcha`;
-this image's 5443 listener does, at `https://<domain>:5443/captcha`), the
-message challenge names the page in its body and as OOB, and the message
-challenge's form and the in-band registration form name it in their
-x:data instructions (which Gajim and Dino show, with the link clickable;
-no OOB in the registration result, which Dino would take for "register on
-the web" and hide the form); without a page they read as before.
-`mod_register_web` with `captcha_pow` alone puts the proof of work on its
-new-account form, solved while the form is filled in and sent once solved,
-and refuses a registration without it (it registered with no CAPTCHA at
-all before). A wrong counter fails the challenge, an expired or used one
-is gone (404). Conversations still cannot register in band on a
-`captcha_pow` server without an invitation (it needs an `ocr` image
-field; with one, see below). Tests:
-`ejabberd/patches/test/ejabberd_captcha_web_tests.erl` and `make
-test-module-deb` (`xmpp-client.py webroom`, `webregister`, `websub`,
-Chromium in `tests/captcha/`).
-
-An invitation registers with no CAPTCHA (2026-11-30), last in `series`:
-`ejabberd/patches/ejabberd-invite-preauth-captcha.patch` (`mod_register`,
-`mod_invites_register`; upstream branch `fix/invite-preauth-captcha`).
-The release's `mod_invites` (XEP-0401, XEP-0445) let a pre-authenticated
-in-band registration skip only `redirect_url`: with `captcha_protected` the
-register get still handed out the CAPTCHA form and the submit checked it,
-so a client following an invitation link still had to solve the proof of
-work, and Conversations 2.21.5, which takes an invitation
-(`xmpp:<domain>?register;preauth=<token>`: the token in a `<preauth/>`,
-then the register get) but fills only an image CAPTCHA's `ocr` field, gave
-up ("Missing OCR form field"). Once a valid token is on the stream the get
-now answers with the plain `<username/>` and `<password/>` (an invitation
-for a name fills it in), and the submit takes them (or a data form's two)
-with no CAPTCHA while the token still makes an account: it is checked
-again at the submit by the rule of the `<preauth/>`, so a token used
-meanwhile, expired, or whose inviter may no longer invite is refused
-there (`not-allowed`) unless the CAPTCHA is solved. A failed CAPTCHA on
-that path is answered instead of crashing the hook (the release returned
-a bare error iq where `{error, IQ}` was matched). Without a token nothing
-changes. Who makes invitations: an account (the ad-hoc commands
-`urn:xmpp:invite#invite` and `#create-account`, `access_create_account`,
-here `accounts`), an admin with `ejabberdctl generate_invite <domain>`
-(or `generate_invite_with_username`), or the landing page on `/invite`.
-Tests: `ejabberd/patches/test/invite_preauth_captcha_tests.erl` and `make
-test-module-deb` (`xmpp-client.py invitereg`, Conversations' steps).
-
-A members-only room holds no non-member (interop #64, 2026-11-28),
-fourteenth in `series`: `ejabberd/patches/ejabberd-muc-membersonly.patch`
-(`mod_muc_room`) makes a default role of none final in
-`get_occupant_initial_role` (a moderated room remembered `visitor` for a
-user whose affiliation was set to none while it was open, and let that
-user in as a visitor with affiliation none once the room was
-members-only), and `remove_nonmembers`, when a room becomes members-only,
-also ends the MUC/Sub subscription of a subscriber whose own affiliation
-is none (a subscriber counts as a member of a members-only room, so it
-stayed, went on receiving the room, and a new session of it was admitted
-as a member), before the 322 for every session. Test:
-`ejabberd/patches/test/muc_membersonly_tests.erl` (a real room: the
-sequence of #64, two sessions removed with 322 and a third refused, the
-subscription gone and its next session refused, a member still in with
-its remembered role).
+On a server running ProcessOne's 26.09-1 .deb, `make module-deb` builds
+`ejabberd-patch-captcha-pow`: the patched beams (and `mod_muc_room.hrl`)
+installed over the release's with `dpkg-divert` (the release's kept as
+`<name>.distrib`); removing the package puts them back, and an upgrade that
+drops a file gives the release's back. `ejabberd-mod-apush` is built
+against the patched header, so the two name the header's version and break
+an older partner; remove them together. Restart ejabberd (`systemctl
+restart ejabberd`) after installing or removing it. It depends on exactly
+26.09-1: remove it (`apt remove ejabberd-patch-captcha-pow`) before moving
+to another ejabberd release, and rebuild it for that one.
 
 ## Tests
 

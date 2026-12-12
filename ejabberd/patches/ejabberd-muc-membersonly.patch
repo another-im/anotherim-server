@@ -1,3 +1,10 @@
+mod_muc_room: a members-only room holds no non-member (interop #64)
+Upstream PR processone/ejabberd#4686. A moderated room remembered the role
+visitor for a user whose affiliation was set to none and let it back in
+once the room was members-only; and remove_nonmembers left a MUC/Sub
+subscriber of affiliation none subscribed. A default role of none is now
+final, and such a subscriber's subscription ends with the 322.
+
 diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
 index 24dccb57a..6f4e0371f 100644
 --- a/src/mod_muc_room.erl

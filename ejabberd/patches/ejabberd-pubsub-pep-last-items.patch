@@ -1,3 +1,9 @@
+mod_pubsub: send a contact's last PEP items when its caps arrive
+Upstream's c1119a136 as it is (in the image's pinned master). A client
+probes its contacts before it sends its presence, so the probe came before
+the caps and the last items were dropped (Conversations missed contacts'
+OMEMO keys). ignore_pep_from_offline is honoured again for local contacts.
+
 diff --git a/src/mod_pubsub.erl b/src/mod_pubsub.erl
 index 3c1122470..cbc5a1b6a 100644
 --- a/src/mod_pubsub.erl

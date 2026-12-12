@@ -1,3 +1,8 @@
+mod_pubsub: the last item of a PEP node from the owner's bare JID
+Upstream's a816495f8 as it is (in the image's pinned master). An explicit
+subscriber to another user's PEP node got the last item from the domain's
+pubsub service instead of from the node owner's bare JID.
+
 diff --git a/src/mod_pubsub.erl b/src/mod_pubsub.erl
 index 9c3248faf..3c1122470 100644
 --- a/src/mod_pubsub.erl

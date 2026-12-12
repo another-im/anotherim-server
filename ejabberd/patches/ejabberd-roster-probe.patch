@@ -1,3 +1,10 @@
+mod_roster: probe a contact when its subscription becomes both
+Our branch fix/roster-probe-on-approval; upstream fixed the same problem
+its own way in #4663 (af2dfeeb9), so #4674 was closed. mod_caps takes a
+contact's caps only from a presence that arrives on from or both; a user
+approving a contact that approved it first (to -> both) never had them, so
+the contact heard none of the user's PEP events. Probe on that transition.
+
 --- a/src/mod_roster.erl
 +++ b/src/mod_roster.erl
 @@ -542,6 +542,26 @@
