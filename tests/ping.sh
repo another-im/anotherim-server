@@ -88,7 +88,9 @@ after() {   # after USER CLIENT: seconds from the client's presence to the user'
 t_mute=$(after mute mute)
 t_mutesm=$(after mutesm mute-sm)
 echo "      mute offline after ${t_mute:-?} s, mutesm after ${t_mutesm:-?} s"
-log=$("$ENGINE" logs "$NAME" 2>&1)
+# ejabberd's file, not the console: the console handler drops a line now
+# and then (seen: the mute client's ping_timeout close, 1 of 79 info lines)
+log=$("$ENGINE" exec "$NAME" cat /opt/ejabberd/logs/ejabberd.log 2>&1)
 
 pinged=$(sed -n 's/^pinged //p' "$work/answer" | head -1)
 p=$(present answer)
