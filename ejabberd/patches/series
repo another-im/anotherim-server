@@ -1,4 +1,4 @@
-# The order ejabberd/Dockerfile applies these to the 26.09 source, one per
+# The order ejabberd/deb.Dockerfile applies these to the 26.09 source, one per
 # line; each after the ones above it. Those named xmpp-*.patch go to the
 # source of the release's xmpp library (1.13.5) instead.
 ejabberd-captcha-pow-challenges.patch

@@ -1228,9 +1228,8 @@ Two ejabberds, two sets of patches (2026-11-30):
   upstream's configure calls 26.09.196), built from its source (pinned by
   SHA-256) as upstream's own release (`make rel`, its Erlang/OTP 28 runtime
   included, in `/opt/ejabberd-26.09.196`), with the patches master does
-  not have yet: `ejabberd/patches-master/`, in the order of its `series`,
-  the `xmpp-*.patch` to the xmpp library the commit's rebar.lock pins
-  (1f05bf01, checked). The build stage runs `ejabberd/patches/test/` on
+  not have yet: `ejabberd/patches-master/`, in the order of its `series`
+  (ejabberd's own files only). The build stage runs `ejabberd/patches/test/` on
   it, and upstream's own suites for what it took of ours
   (`muc_captcha_grace_tests`, `captcha_pow_tests`).
 - **Production's .debs** (`make module-deb`, `ejabberd/deb.Dockerfile`)
@@ -1239,7 +1238,7 @@ Two ejabberds, two sets of patches (2026-11-30):
 
 A newer master: set `EJABBERD_COMMIT`, `EJABBERD_SRC_SHA256`,
 `EJABBERD_VERSION` (`git describe --tags` there, `-g...` dropped, the
-first `-` a dot) and `XMPP_COMMIT` in `ejabberd/Dockerfile`, and drop from
+first `-` a dot) in `ejabberd/Dockerfile`, and drop from
 `ejabberd/patches-master/` what upstream has taken. Where each patch of
 the 26.09 set stands on master 2897ef11a:
 

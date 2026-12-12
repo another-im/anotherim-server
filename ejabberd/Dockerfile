@@ -97,8 +97,6 @@ ARG EJABBERD_VERSION
 ARG EJABBERD_COMMIT
 ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/${EJABBERD_COMMIT}.tar.gz
 ARG EJABBERD_SRC_SHA256=85ea5959556c5db83906c88b0600e2975f95985caafcbafa42979074316ae830
-# the xmpp library of the commit's rebar.lock, checked after the fetch
-ARG XMPP_COMMIT=1f05bf01caa9b3ed4e5dcf2f278f3044c928115d
 RUN set -eux; \
     apt-get update -q; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
@@ -116,31 +114,19 @@ RUN set -eux; \
     curl -fsSL -o /build/ejabberd.tar.gz "$EJABBERD_SRC_URL"; \
     echo "$EJABBERD_SRC_SHA256  /build/ejabberd.tar.gz" | sha256sum -c -; \
     tar xzf /build/ejabberd.tar.gz --strip-components=1; rm /build/ejabberd.tar.gz; \
-    grep -q "{ref,\"$XMPP_COMMIT\"}" rebar.lock; \
     # no .git here: configure's version is what `git describe` gives there
     sed -i "s/|| echo 26\.09\`/|| echo $EJABBERD_VERSION\`/" configure.ac; \
     grep -q "|| echo $EJABBERD_VERSION\`" configure.ac; \
-    for p in $series; do \
-        case $p in \
-            xmpp-*) ;; \
-            *) patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p" ;; \
-        esac; \
-    done; \
+    for p in $series; do patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p"; done; \
     ./autogen.sh; \
     ./configure --with-rebar=rebar3 --enable-user=ejabberd \
         --enable-pgsql --enable-mysql --enable-sqlite --enable-redis \
         --enable-pam --enable-zlib --enable-stun --enable-sip --enable-lua; \
     grep -q "{vsn, \"$EJABBERD_VERSION\"}" vars.config; \
-    make deps; \
-    test "$(git -C _build/default/lib/xmpp rev-parse HEAD)" = "$XMPP_COMMIT"
-# the xmpp library's patches, and the release (upstream's `make rel`)
+    make deps
+# the release (upstream's `make rel`)
 RUN set -eux; \
     cd /build/src; \
-    for p in $(grep -v '^#' /build/patches/series); do \
-        case $p in \
-            xmpp-*) (cd _build/default/lib/xmpp && patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p") ;; \
-        esac; \
-    done; \
     make rel; \
     rm -rf /build/rel; cp -a _build/prod/rel/ejabberd /build/rel; \
     rm -f /build/rel/*.tar.gz; \
@@ -244,9 +230,6 @@ COPY --chown=ejabberd:ejabberd ejabberd/matrix-gw.yml /opt/ejabberd/conf/matrix-
 COPY ejabberd/entrypoint.sh /usr/local/bin/ejabberd-entrypoint
 RUN set -eux; \
     ebin=/opt/ejabberd-$EJABBERD_VERSION/lib/ejabberd-$EJABBERD_VERSION/ebin; \
-    for m in mod_apush mod_apush_muc mod_client_access \
-             mod_guests mod_tombstones mod_tombstones_mnesia mod_tombstones_sql mod_megolm mod_pep_quota; do \
-        test -f "$ebin/$m.beam"; done; \
     # the fork's beams are the ones in ebin, the release's replaced
     (cd "$ebin" && sha256sum -c --quiet /opt/ejabberd-$EJABBERD_VERSION/matrix-gw.sha256); \
     # the release's resolver configuration, which ejabberdctl names in the
