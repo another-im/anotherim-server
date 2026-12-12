@@ -60,14 +60,12 @@
          code_change/3]).
 -export([process_iq/1, decode_iq_subel/1, disco_local_features/5, disco_sm_features/5,
          pubsub_publish_item/6, pubsub_delete_item/5]).
-%% §1.1, §1.2
--export([enc/1, dec/1, ace/1, user_id/2, device_id/3]).
-%% the PEP items and the claim, for the gateway too
--export([devices/2, device/3, device_of/3, cross_signing/2, parse_device/3,
-         parse_cross_signing/2, claim/4, rate/4]).
+%% §1.1, §1.2, the PEP items and the claim, for the gateway
+-export([enc/1, dec/1, ace/1, devices/2, device/3, device_of/3, cross_signing/2, claim/4]).
 
 -ifdef(TEST).
--export([punycode/1, base32_80/1, parse_pool_item/2, pool/3, purge/2]).
+-export([punycode/1, base32_80/1, parse_pool_item/2, pool/3, purge/2,
+         user_id/2, device_id/3, parse_device/3, parse_cross_signing/2, rate/4]).
 -endif.
 
 -include_lib("xmpp/include/xmpp.hrl").
