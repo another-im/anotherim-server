@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# A cluster of two "hosts" on one machine, made as an operator makes one
+# (README.md "Modes and cluster"): each host a copy of the repository with
+# its own state/<domain>/ and compose project, made by the real make env
+# MODE=cluster NODE=... [SEED=...] SQL_HOST=... UPLOAD_DIR=...; the second
+# host's state directory the first's copied. Each project on its own
+# network, plus one shared network standing for the private link between
+# the hosts (NODE: the node's address there), on which the operator's
+# PostgreSQL runs (a plain postgres container, prepared by make pg-schema
+# before the first node starts); one uploads directory both mount.
+#
+#   tests/cluster-hosts.sh [IMAGE]    `make test-cluster-hosts`
+#
+# What one machine cannot do, and how it is done instead: a host's
+# addresses are not this machine's, so compose.cluster.yaml's published
+# ports (NODE:ERL_DIST_PORT, NODE:5347-5348, NODE:5350-5351) and
+# compose.yaml's are reset by tests/compose.cluster-hosts.yaml, which puts
+# the node on the private network at NODE instead; make pg-schema's psql
+# runs with --network host, which reaches no container network of a
+# rootless engine, so its ENGINE is a shim that runs it on the private
+# network (README.md, "Modes and cluster", lists what stays untested).
+#
+# Checked: make env writes the cluster's files (no bundled PostgreSQL);
+# make pg-schema prepares the operator's PostgreSQL; the second node
+# joins the first by SEED and both list both (ejabberdctl and make
+# status); an account registered on host A logs in on host B and chats
+# with one on A; each host's apushd connects to its node and a push for a
+# registration made on A, a message sent on B, goes out once; an upload
+# slot of A's, PUT on B's upload listener, read through A's (the shared
+# directory); a component on the private network connected to A's node
+# answers a user on B; make dns NODES=...; make leave on B: B out of A's
+# cluster (known there no more) and stopped for good; make up on B
+# again: it joins again and serves.
+# Two to three minutes. Exit status 0 when every check holds; KEEP=1
+# leaves it all running.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
+COMPOSE=${COMPOSE:-$ENGINE compose}
+export PODMAN_COMPOSE_WARNING_LOGS=false
+DOMAIN=hosts.test
+lane=${COMPOSE_PROJECT_NAME:-anotherim-hosts-$$}
+unset COMPOSE_PROJECT_NAME COMPOSE_FILE
+work=$(mktemp -d)
+export PRIVATE_NET=$lane-private
+pg=$lane-pg
+sqlpw=s$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
+bg_pids=()
+
+cleanup() {
+    for p in "${bg_pids[@]}"; do kill "$p" 2>/dev/null || true; done
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: $work ($lane-a, $lane-b, $pg, $PRIVATE_NET)"; return; fi
+    for h in b a; do [ -f "$work/$h/state/$DOMAIN/compose.env" ] && hc $h down -v >/dev/null 2>&1 || true; done
+    "$ENGINE" ps -aq --filter "network=$PRIVATE_NET" | xargs -r "$ENGINE" rm -f >/dev/null 2>&1 || true
+    "$ENGINE" network rm "$PRIVATE_NET" >/dev/null 2>&1 || true
+    "$ENGINE" unshare rm -rf "$work" 2>/dev/null || rm -rf "$work"
+}
+on_exit cleanup
+trap 'echo "stopped by a failing command at line $LINENO"' ERR
+
+# files H: host H's compose files, make env's and the overlay
+files() { echo "$(sed -n 's/^COMPOSE_FILE=//p' "$work/$1/state/$DOMAIN/compose.env"):tests/compose.cluster-hosts.yaml"; }
+# hc H ARGS...: compose in host H's project
+hc() {
+    local h=$1; shift
+    (cd "$work/$h" && COMPOSE_PROJECT_NAME=$lane-$h COMPOSE_FILE=$(files "$h") \
+        $COMPOSE --env-file "state/$DOMAIN/compose.env" "$@")
+}
+# mk H TARGET ARGS...: make TARGET on host H
+mk() {
+    local h=$1; shift
+    local f=; [ ! -f "$work/$h/state/$DOMAIN/compose.env" ] || f=$(files "$h")
+    COMPOSE_PROJECT_NAME=$lane-$h COMPOSE_FILE=$f make -C "$work/$h" --no-print-directory -s \
+        ENGINE="$ENGINE" COMPOSE="$COMPOSE" DOMAIN=$DOMAIN "$@"
+}
+on() { local h=$1; shift; hc "$h" exec -T ejabberd ejabberdctl "$@"; }
+x() { xmpp_client "$PRIVATE_NET" "$@"; }
+nodes_of() { on "$1" list_cluster 2>/dev/null | tr -d "'" | sort | tr '\n' ' '; }
+both() { [ "$(nodes_of "$1")" = "ejabberd@$ipA ejabberd@$ipB " ]; }
+
+# the hosts: a copy of the repository each (its files as they are here)
+for h in a b; do
+    mkdir -p "$work/$h"
+    (cd "$root" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) | tar -x -C "$work/$h"
+done
+# the private link, its addresses: the PostgreSQL .10, host A .11, host B .12
+"$ENGINE" network create "$PRIVATE_NET" >/dev/null
+subnet=$("$ENGINE" network inspect -f '{{range .Subnets}}{{.Subnet}} {{end}}' "$PRIVATE_NET" | tr ' ' '\n' | grep -m1 '\.0/24$' || true)
+[ -n "$subnet" ] || { echo "no /24 IPv4 subnet on $PRIVATE_NET"; exit 1; }
+base=${subnet%.0/24}
+ipP=$base.10 ipA=$base.11 ipB=$base.12
+echo "the private network $subnet: PostgreSQL $ipP, host A $ipA, host B $ipB"
+"$ENGINE" run -d --name "$pg" --network "$PRIVATE_NET" --ip "$ipP" --cpus 2 --memory 1g --shm-size 256m \
+    --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=ejabberd -e POSTGRES_DB=ejabberd -e "POSTGRES_PASSWORD=$sqlpw" \
+    "$POSTGRES_IMAGE" postgres -c max_connections=100 >/dev/null
+pg_up() { "$ENGINE" exec "$pg" pg_isready -q -h 127.0.0.1 -U ejabberd >/dev/null 2>&1; }
+wait_for 60 pg_up || { echo "the PostgreSQL did not start"; "$ENGINE" logs --tail 20 "$pg"; exit 1; }
+uploads=$work/uploads
+mkdir -p "$uploads"
+"$ENGINE" unshare chown 9000:9000 "$uploads"
+# make pg-schema's engine: its psql on the private network, not the
+# machine's (which reaches no container network here)
+cat >"$work/engine" <<EOF
+#!/bin/sh
+n=
+for a; do
+    shift
+    [ "\$n" = 1 ] && [ "\$a" = host ] && a=$PRIVATE_NET
+    n=; [ "\$a" = --network ] && n=1
+    set -- "\$@" "\$a"
+done
+exec $ENGINE "\$@"
+EOF
+chmod +x "$work/engine"
+
+# demo H: apushd's demo module beside host H's own (make env rewrites
+# settings.json): it logs each push
+demo() {
+    python3 - "$work/$1/state/$DOMAIN/apushd/settings.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["pushModules"]["demo"] = {"type": "demo"}
+json.dump(s, open(sys.argv[1], "w"), indent=2)
+PY
+}
+
+echo "1. host A, the first node"
+common=(MODE=cluster SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_IMAGE=$APUSHD_IMAGE
+        POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity)
+mk a env IP=192.0.2.21 NODE=$ipA SQL_PASSWORD=$sqlpw "${common[@]}" >/dev/null
+mk a certs-selfsigned >/dev/null
+envA=$work/a/state/$DOMAIN/compose.env
+check "make env MODE=cluster: compose.yaml and compose.cluster.yaml, no bundled PostgreSQL" \
+    grep -qx 'COMPOSE_FILE=compose.yaml:compose.cluster.yaml' "$envA"
+check "the node's settings (NODE, no SEED, ERL_DIST_PORT 4370, the components on 0.0.0.0)" \
+    eval 'grep -qx "NODE=$ipA" "$work/a/state/$DOMAIN/settings.env" && grep -qx "SEED=" "$work/a/state/$DOMAIN/settings.env" &&
+        grep -qx ERL_DIST_PORT=4370 "$work/a/state/$DOMAIN/settings.env" &&
+        grep -qx EJABBERD_MACRO_COMPONENT_LISTEN=0.0.0.0 "$work/a/state/$DOMAIN/settings.env"'
+check "the cookie in secrets.env" grep -q '^ERLANG_COOKIE=.' "$work/a/state/$DOMAIN/secrets.env"
+demo a
+out=$(mk a pg-schema ENGINE="$work/engine" 2>&1) || true
+psql() { "$ENGINE" exec "$pg" psql -qAt -U ejabberd -d ejabberd -c "$1" 2>/dev/null; }
+check "make pg-schema prepares the operator's PostgreSQL (the partitioned archive)" \
+    eval '[ "$(psql "SELECT relkind FROM pg_class WHERE relname = '"'archive'"'")" = p ]'
+[ "$fail" = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
+mk a up >/dev/null 2>&1 || { echo "make up on host A failed"; hc a logs --tail 20 ejabberd; exit 1; }
+wait_for 120 on a started >/dev/null 2>&1 || { echo "host A's node did not start"; hc a logs --tail 30 ejabberd; exit 1; }
+check "host A's node is ejabberd@$ipA, alone ($(nodes_of a))" [ "$(nodes_of a)" = "ejabberd@$ipA " ]
+
+echo "2. host B, joining by SEED"
+mkdir -p "$work/b/state"
+cp -a "$work/a/state/$DOMAIN" "$work/b/state/"
+mk b env IP=192.0.2.22 NODE=$ipB SEED=$ipA "${common[@]}" >/dev/null
+demo b
+check "host B's settings: its NODE, A's SEED, the same cookie" \
+    eval 'grep -qx "NODE=$ipB" "$work/b/state/$DOMAIN/settings.env" && grep -qx "SEED=$ipA" "$work/b/state/$DOMAIN/settings.env" &&
+        cmp -s <(grep ^ERLANG_COOKIE= "$work/a/state/$DOMAIN/secrets.env") <(grep ^ERLANG_COOKIE= "$work/b/state/$DOMAIN/secrets.env")'
+mk b up >/dev/null 2>&1 || { echo "make up on host B failed"; hc b logs --tail 20 ejabberd; exit 1; }
+wait_for 120 on b started >/dev/null 2>&1 || { echo "host B's node did not start"; hc b logs --tail 30 ejabberd; exit 1; }
+wait_for 90 both b || true
+for h in a b; do check "host ${h^^} lists both nodes ($(nodes_of $h))" both $h; done
+for h in a b; do
+    out=$(mk $h status 2>&1 | tr -d "'" || true)
+    check "make status on host ${h^^}: the node started, both nodes listed" \
+        eval 'grep -q "is started" <<<"$out" && grep -qxF "ejabberd@$ipA" <<<"$out" && grep -qxF "ejabberd@$ipB" <<<"$out"'
+    [ "$fail" = 0 ] || echo "$out" | tail -8 | sed 's/^/      /'
+done
+
+echo "3. users on both hosts"
+for u in ann bob fay pa; do on a register $u $DOMAIN secret-$u >/dev/null; done
+out=$(x xchat 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob $ipA $ipB $ipB 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "bob on host B gets ann's message from host A" has "bob ($ipB) got alice's ($ipA) message: yes"
+check "ann on host A gets bob's answer" has "alice ($ipA) got bob's message: yes"
+check "ann's archive, written on A, paged on B" grep -qE "^alice's archive with bob through $ipB: a2b b2a in [1-9] pages$" <<<"$out"
+connected() { grep -q 'msg=connected' <<<"$(hc "$1" logs apushd 2>&1)"; }
+for h in a b; do
+    wait_for 60 connected $h || true
+    check "host ${h^^}'s apushd connected to its node" connected $h
+done
+pushes() { for h in a b; do hc $h logs --no-log-prefix apushd 2>&1 | grep -c 'msg="demo push"' || true; done | awk '{s += $1} END {print s + 0}'; }
+key=$(head -c 32 /dev/urandom | base64)   # the device's X25519 key: any 32 bytes for the demo module
+r=$(x push $ipA 5223 "pa@$DOMAIN" secret-pa "bob@$DOMAIN" Bob "push.$DOMAIN" tok-pa pushModule=demo \
+    "apushEncryptionPublicKey=$key" 2>&1 || true)
+check "pa's phone registers on host A" grep -qxF enabled <<<"$r"
+grep -qxF enabled <<<"$r" || echo "$r" | tail -3 | sed 's/^/      /'
+before=$(pushes)
+x send $ipB 5223 "bob@$DOMAIN" secret-bob "pa@$DOMAIN" "hello pa" >/dev/null
+wait_for 15 eval '[ "$(pushes)" -gt "$before" ]' || true
+sleep 3
+check "bob's message on host B: one push ($(($(pushes) - before)))" [ "$(($(pushes) - before))" = 1 ]
+out=$(x upload $ipA 5223 "fay@$DOMAIN" secret-fay "upload.$DOMAIN" http://$ipB:5445 http://$ipA:5445 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "an upload slot of host A's, PUT on host B" has "put: 201"
+check "read through host A's" has "get through http://$ipA:5445: 200 same"
+check "the file in the shared directory" eval '[ -n "$(find "$uploads" -type f -name a_file.bin)" ]'
+own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$work/a/state/$DOMAIN/secrets.env"; }
+complog=$(mktemp)
+x stubcomp $ipA 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 60 >"$complog" 2>&1 & bg_pids+=($!)
+wait_for 20 grep -qx "connected $ipA" "$complog" || true
+check "a component on the private network connects to host A's node" grep -qx "connected $ipA" "$complog"
+out=$(x info $ipB 5223 "fay@$DOMAIN" secret-fay "mux.$DOMAIN" 2>&1 || true)
+check "a user on host B reaches it ($out)" has "info: result $ipA"
+rm -f "$complog"
+
+echo "4. make dns"
+out=$(mk a dns IP=192.0.2.21 NODES="192.0.2.21 192.0.2.22" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+zone_has() { grep -qE "^$1 +IN $2 +$3\$" <<<"$out"; }
+check "an A record for the domain per node" eval 'zone_has @ A 192.0.2.21 && zone_has @ A 192.0.2.22'
+check "each node by name" eval 'zone_has node1 A 192.0.2.21 && zone_has node2 A 192.0.2.22'
+check "an SRV target per node for clients, direct TLS and servers, equal priority and weight" \
+    eval 'for n in 1 2; do zone_has _xmpp-client._tcp SRV "0 5 5222 node$n.$DOMAIN." && zone_has _xmpps-client._tcp SRV "0 5 5223 node$n.$DOMAIN." &&
+        zone_has _xmpp-server._tcp SRV "0 5 5269 node$n.$DOMAIN." || exit 1; done'
+check "no SRV target is the domain itself" eval '! grep -q "IN SRV .* $DOMAIN\.\$" <<<"$out"'
+
+echo "5. make leave, and back"
+rc=0; out=$(mk b leave 2>&1) || rc=$?
+check "make leave on host B ($rc)" [ "$rc" = 0 ]
+[ "$rc" = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
+alone() { [ "$(nodes_of a)" = "ejabberd@$ipA " ]; }
+wait_for 30 alone || true
+check "host A lists itself alone ($(nodes_of a))" alone
+known=$(on a list_cluster_detailed 2>/dev/null | grep -c "^'*ejabberd@" || true)
+check "and knows no other node: B is out of the cluster ($known)" [ "$known" = 1 ]
+running() { [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$(hc b ps -aq ejabberd)" 2>/dev/null)" = true ]; }
+sleep 10
+check "host B's node stopped, and stays so ($(running && echo running || echo stopped))" eval '! running && alone'
+mk b up >/dev/null 2>&1 || true
+wait_for 120 on b started >/dev/null 2>&1 || true
+wait_for 90 both b || true
+for h in a b; do check "make up on host B again: it joins again, host ${h^^} lists both ($(nodes_of $h))" both $h; done
+out=$(x recv $ipB 5223 "fay@$DOMAIN" secret-fay 1 2>&1 || true)
+check "and serves (fay logs in on host B)" has done
+
+[ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
+exit "$fail"

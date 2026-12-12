@@ -10,6 +10,7 @@
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
+#   make test-cluster-hosts            live: two hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
@@ -44,7 +45,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load
+.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -167,6 +168,13 @@ test-offline: image
 # registration's (tests/cluster.sh). ~2 min.
 test-cluster: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) POSTGRES_IMAGE=$(POSTGRES_IMAGE) tests/cluster.sh $(IMAGE)
+
+# Two hosts of a cluster on one machine, each made as an operator makes one
+# (make env MODE=cluster, make pg-schema for the operator's PostgreSQL,
+# make up, status, dns, leave) in a copy of the repository of its own
+# (tests/cluster-hosts.sh). ~3 min.
+test-cluster-hosts: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) POSTGRES_IMAGE=$(POSTGRES_IMAGE) tests/cluster-hosts.sh $(IMAGE)
 
 # Server pings: a client that stops answering is offline (or, with stream
 # management, held for resumption and then offline) within minutes. ~4 min.

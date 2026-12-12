@@ -1,0 +1,16 @@
+# tests/cluster-hosts.sh's overlay on a host's own compose files (make env
+# MODE=cluster's: compose.yaml and compose.cluster.yaml): nothing published
+# on the machine (a host's addresses are not the machine's here), the node
+# on PRIVATE_NET, the network standing for the link between the hosts, at
+# its NODE address, beside its project's own network.
+services:
+  ejabberd:
+    ports: !reset []
+    networks:
+      default: {}
+      private: {ipv4_address: "${NODE:?}"}
+
+networks:
+  private:
+    external: true
+    name: ${PRIVATE_NET:?}

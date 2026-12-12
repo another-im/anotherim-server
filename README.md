@@ -179,6 +179,19 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   pools' sum; `NOFILE` (compose.env, 524288) descriptors per node (rootless
   podman: the user's own hard limit at most); the image's ejabberdctl.cfg
   raises Erlang's ports and processes.
+- Tested on one machine: `make test-cluster` (three nodes of one compose
+  project) and `make test-cluster-hosts` (two hosts made by `make env
+  MODE=cluster`, each its own project and network, joined by a network
+  standing for the private link, the operator's PostgreSQL prepared by
+  `make pg-schema`, `make status`, `make dns`, `make leave` and back).
+  Not tested: two real machines; `compose.cluster.yaml`'s published ports
+  (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5351`: the test
+  puts the node on the private network instead) and compose.yaml's;
+  `make pg-schema`'s psql over `--network host` (the test runs it on the
+  private network); `compose.cluster-postgres.yaml` (the first node's
+  bundled PostgreSQL on `NODE:5432`); firewalling the private ports;
+  `SQL_SSL=1`; TLS for the distribution; an upload directory on NFS or
+  CephFS.
 
 ### Images
 
