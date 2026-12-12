@@ -416,6 +416,14 @@ rate() ->
     ?assertMatch(#{}, login(V6a)),
     ?assertMatch({stop, _}, login(V6b)),
     ?assertMatch(#{}, login({16#2001, 16#db8, 1, 3, 0, 0, 0, 1})),
+    %% IPv4 clients on a "::" listener come IPv4-mapped: each counts by its own address
+    Mapped = fun(C) -> {0, 0, 0, 0, 0, 16#ffff, 16#c000, 16#0200 + C} end,
+    ?assertEqual({192, 0, 2, 7}, ?M:ip_key(Mapped(7))),
+    [?assertMatch(#{}, login(Mapped(7))) || _ <- [1, 2, 3]],
+    ?assertMatch({stop, _}, login(Mapped(7))),
+    ?assertMatch({stop, _}, login({192, 0, 2, 7})),
+    ?assertMatch(#{}, login(Mapped(8))),
+    ?assertEqual(<<"192.0.2.7">>, iolist_to_binary(?M:ip_text(#{ip => {Mapped(7), 1}}))),
     %% a state with no address is not counted
     ?assertEqual(ok, ?M:rate(#{}, <<"nopow.example">>)),
     %% no limits at all on sql.example (0 and 0): its proof shown, logins from one address pass

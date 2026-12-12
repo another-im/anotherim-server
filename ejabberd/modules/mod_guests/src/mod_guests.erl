@@ -457,14 +457,21 @@ rate(#{ip := {IP, _}}, Host) ->
 rate(_State, _Host) ->
     ok.
 
-%% An IPv6 address counts by its /64, as one host has all of it.
-ip_key({A, B, C, D, _, _, _, _}) -> {A, B, C, D, 0, 0, 0, 0};
-ip_key(IP) -> IP.
+%% An IPv6 address counts by its /64, as one host has all of it; an
+%% IPv4 client on a "::" listener (IPv4-mapped) by its IPv4 address.
+ip_key(IP) ->
+    case unmap(IP) of
+	{A, B, C, D, _, _, _, _} -> {A, B, C, D, 0, 0, 0, 0};
+	IP4 -> IP4
+    end.
+
+unmap({0, 0, 0, 0, 0, 16#ffff, AB, CD}) -> {AB bsr 8, AB band 255, CD bsr 8, CD band 255};
+unmap(IP) -> IP.
 
 bucket(Host) ->
     erlang:system_time(second) div opt(Host, login_window).
 
-ip_text(#{ip := {IP, _}}) -> misc:ip_to_list(IP);
+ip_text(#{ip := {IP, _}}) -> misc:ip_to_list(unmap(IP));
 ip_text(_) -> <<"?">>.
 
 %% The SASL failure, then the stream ends: no session was made.
