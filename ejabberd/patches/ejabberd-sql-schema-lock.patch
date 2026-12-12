@@ -1,0 +1,82 @@
+ejabberd_sql_schema: nodes sharing one PostgreSQL update its schema one at a time
+Upstreamable. Fresh nodes started at once on an empty database each found
+a table missing (update_sql_schema) and created it; the later one failed
+"relation ... already exists" (42P07) in ejabberd_oauth_sql's or another
+module's init and the node stopped. On pgsql the check and the change now
+run in one transaction holding pg_advisory_xact_lock: a node waits for the
+other's tables and then finds them. Other databases are unchanged.
+
+--- a/src/ejabberd_sql_schema.erl
++++ b/src/ejabberd_sql_schema.erl
+@@ -38,6 +38,12 @@
+ start(Host) ->
+     case should_update_schema(Host) of
+         true ->
++            with_schema_lock(Host, fun() -> create_schema_table(Host) end);
++        false ->
++            ok
++    end.
++
++create_schema_table(Host) ->
+             case table_exists(Host, <<"schema_version">>) of
+                 true ->
+                     ok;
+@@ -61,9 +67,30 @@
+                         _ ->
+                             ok
+                     end
++            end.
++
++%% Nodes sharing one PostgreSQL check and change its schema one at a time:
++%% fresh nodes started at once each found a table missing, and the later
++%% one failed "relation ... already exists" (42P07) and stopped. On pgsql
++%% the check and the change run in one transaction holding an advisory
++%% lock, so a node waits for the other's tables and then finds them.
++with_schema_lock(Host, F) ->
++    case ejabberd_option:sql_type(Host) of
++        pgsql ->
++            case ejabberd_sql:sql_transaction(
++                   Host,
++                   fun() ->
++                           ejabberd_sql:sql_query_t(
++                             <<"SELECT pg_advisory_xact_lock("
++                               "hashtext('ejabberd_sql_schema'))">>),
++                           F()
++                   end,
++                   ejabberd_option:update_sql_schema_timeout(), 1) of
++                {atomic, Res} -> Res;
++                {aborted, Reason} -> error(Reason)
+             end;
+-        false ->
+-            ok
++        _ ->
++            F()
+     end.
+ 
+ schema_table() ->
+@@ -864,6 +891,13 @@
+ update_schema(Host, Module, RawSchemas) ->
+     case should_update_schema(Host) of
+         true ->
++            with_schema_lock(
++              Host, fun() -> update_schema_locked(Host, Module, RawSchemas) end);
++        false ->
++            ok
++    end.
++
++update_schema_locked(Host, Module, RawSchemas) ->
+             SchemaInfo =
+                 ejabberd_sql:sql_query(
+                   Host,
+@@ -902,10 +936,7 @@
+                                       Res
+                               end
+                       end, ok, lists:sort(Schemas))
+-            end;
+-        false ->
+-            ok
+-    end.
++            end.
+ 
+ do_update_schema(Host, Module, SchemaInfo, Schema) ->
+     F = fun() ->

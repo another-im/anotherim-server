@@ -795,11 +795,16 @@ init_siblings(_Host, mnesia) ->
 			   [{disc_copies, [node()]}, {type, bag},
 			    {attributes, record_info(fields, apush_sibling)}]);
 init_siblings(Host, sql) ->
-    {atomic, ok} = ejabberd_sql:sql_transaction(Host, fun() -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_ddl()], ok end),
+    {atomic, ok} = ejabberd_sql:sql_transaction(Host, fun() -> ejabberd_sql:sql_query_t(fun(DBType, _) -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_lock(DBType) ++ sql_ddl()], ok end) end),
     case lists:member(apush_sibling, mnesia:system_info(tables)) of
 	true -> migrate_siblings(Host);
 	false -> ok
     end.
+
+%% Nodes started at once on one PostgreSQL make the table one at a time (IF
+%% NOT EXISTS alone races there: the later CREATE fails on pg_type), under
+%% the lock ejabberd's own schema updates take (ejabberd-sql-schema-lock.patch).
+sql_lock(DBType) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">> || DBType == pgsql].
 
 sql_ddl() ->
     [<<"CREATE TABLE IF NOT EXISTS apush_sibling ("

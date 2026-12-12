@@ -14,3 +14,4 @@ ejabberd-muc-captcha-pass-bound.patch
 ejabberd-muc-captcha-retry.patch
 ejabberd-http-upload-cluster-slot.patch
 ejabberd-captcha-cluster.patch
+ejabberd-sql-schema-lock.patch

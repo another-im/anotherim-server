@@ -46,6 +46,7 @@ ejabberd_test_() ->
 			       {"not a guest's: access", fun guests/0},
 			       {"in band: a conflict that says why", fun inband/0},
 			       {"what the stream sends otherwise", fun filter/0},
+			       {"refused in another process (an SQL worker)", fun elsewhere/0},
 			       {"expire", fun expire/0},
 			       {"the commands", fun commands/0},
 			       {"no SQLite or PostgreSQL: no start", fun no_sql/0},
@@ -59,7 +60,8 @@ start_ejabberd() ->
 fresh() ->
     [ejabberd_auth:remove_user(U, H) || H <- [?HOST, ?EXPIRE], {U, _} <- ejabberd_auth:get_users(H)],
     [mod_tombstones:remove_tombstone(U, H) || H <- [?HOST, ?EXPIRE], {U, _} <- mod_tombstones:list_tombstones(H)],
-    erase(mod_tombstones_refused),
+    erase(mod_tombstones_refused), erase(mod_tombstones_pending),
+    catch ets:delete_all_objects(mod_tombstones_refused_names),
     ok.
 
 %%--------------------------------------------------------------------
@@ -143,6 +145,40 @@ filter() ->
     put(mod_tombstones_refused, true),
     {Sent, s} = mod_tombstones:c2s_filter_send({xmpp:make_error(IQ, xmpp:err_internal_server_error()), s}),
     ?assertEqual({'conflict', ?TEXT}, err(Sent)).
+
+%% An invitation's registration on SQL: refused in an SQL worker (here
+%% another process), the stream's name noted before (mod_invites' hook).
+elsewhere() ->
+    ok = register(<<"ann">>),
+    ok = ejabberd_auth:remove_user(<<"ann">>, ?HOST),
+    S = #{server => ?HOST},
+    Reg = fun(U) -> #iq{type = set, id = <<"r">>, lang = <<"en">>,
+			sub_els = [#register{username = U, password = <<"secret">>}]} end,
+    NotAllowed = fun(U) -> xmpp:make_error(Reg(U), xmpp:err_not_allowed()) end,
+    Self = self(),
+    Elsewhere = fun(U) -> spawn(fun() -> Self ! {done, register(U)} end),
+			  receive {done, R} -> R end end,
+    ?assertEqual(S, mod_tombstones:c2s_unauthenticated_packet(S, Reg(<<"Ann">>))),
+    ?assertEqual({error, not_allowed}, Elsewhere(<<"ann">>)),
+    ?assertEqual(undefined, get(mod_tombstones_refused)),
+    {Sent, S} = mod_tombstones:c2s_filter_send({NotAllowed(<<"ann">>), S}),
+    ?assertEqual({'conflict', ?TEXT}, err(Sent)),
+    %% once: the next error is the release's
+    ?assertEqual({NotAllowed(<<"ann">>), S}, mod_tombstones:c2s_filter_send({NotAllowed(<<"ann">>), S})),
+    %% refused for another reason (a CAPTCHA): not a conflict
+    S = mod_tombstones:c2s_unauthenticated_packet(S, Reg(<<"bob">>)),
+    ?assertEqual({NotAllowed(<<"bob">>), S}, mod_tombstones:c2s_filter_send({NotAllowed(<<"bob">>), S})),
+    %% the name in the CAPTCHA form
+    X = #xdata{type = submit, fields = [#xdata_field{var = <<"username">>, values = [<<"ann">>]}]},
+    S = mod_tombstones:c2s_unauthenticated_packet(S, #iq{type = set, sub_els = [#register{xdata = X}]}),
+    ?assertEqual({error, not_allowed}, Elsewhere(<<"ann">>)),
+    {Sent2, S} = mod_tombstones:c2s_filter_send({NotAllowed(<<"ann">>), S}),
+    ?assertEqual({'conflict', ?TEXT}, err(Sent2)),
+    %% no name: nothing noted
+    [?assertEqual(S, mod_tombstones:c2s_unauthenticated_packet(S, Pkt))
+     || Pkt <- [#iq{type = set, sub_els = [#register{}]}, #iq{type = set, sub_els = [#ping{}]},
+		#iq{type = get, sub_els = [#register{}]}]],
+    ?assertEqual(undefined, get(mod_tombstones_pending)).
 
 expire() ->
     Now = erlang:system_time(second),

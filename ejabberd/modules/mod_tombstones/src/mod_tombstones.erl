@@ -14,7 +14,10 @@
 %%% without an invitation) the module makes the answer an XEP-0077
 %%% <conflict/> saying why: check_register_user marks the c2s process,
 %%% which sends the error right after (c2s_filter_send), and the mark is
-%%% gone with that send.
+%%% gone with that send. An invitation's registration on SQL runs in an
+%%% SQL worker (mod_invites_sql's transaction), not in the c2s process: the
+%%% refusal is noted by name for a few seconds there, and the c2s process,
+%%% which noted the name it asked for, finds it.
 %%%
 %%% A tombstone is kept for `expire` (infinity by default: the name never
 %%% comes back); past it the name is free and the tombstone is dropped
@@ -35,7 +38,7 @@
 -behaviour(gen_mod).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([remove_user/2, check_register_user/4, c2s_filter_send/1]).
+-export([remove_user/2, check_register_user/4, c2s_unauthenticated_packet/2, c2s_filter_send/1]).
 -export([list_tombstones/1, remove_tombstone/2]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -49,6 +52,11 @@
 -define(TEXT, <<"This username was used before and cannot be registered again">>).
 %% The c2s process's mark: its registration was refused for a tombstone.
 -define(MARK, mod_tombstones_refused).
+%% The name a c2s process's stream asked to register, and the names refused
+%% for a tombstone in another process, with the time (ms).
+-define(PENDING, mod_tombstones_pending).
+-define(REFUSED, mod_tombstones_refused_names).
+-define(REFUSED_FOR, 10000).
 
 %%--------------------------------------------------------------------
 %% gen_mod
@@ -62,9 +70,11 @@ start(Host, Opts) ->
 	true ->
 	    case Mod:init(Host, Opts) of
 		ok ->
+		    catch ets:new(?REFUSED, [named_table, public, set, {heir, erlang:group_leader(), none}]),
 		    {ok, [{commands, commands()},
 			  {hook, remove_user, remove_user, 50},
 			  {hook, check_register_user, check_register_user, 50},
+			  {hook, c2s_unauthenticated_packet, c2s_unauthenticated_packet, 5},
 			  {hook, c2s_filter_send, c2s_filter_send, 50}]};
 		Err ->
 		    Err
@@ -141,6 +151,7 @@ check_register_user(true, User, Server, _Password) ->
 	    ?INFO_MSG("Registration of ~ts@~ts refused: deleted at ~ts",
 		      [LUser, LServer, encode_time(Time)]),
 	    put(?MARK, true),
+	    catch ets:insert(?REFUSED, {{LUser, LServer}, erlang:monotonic_time(millisecond)}),
 	    {stop, false};
 	{error, Reason} ->
 	    ?ERROR_MSG("Registration of ~ts@~ts refused: the tombstones cannot be read: ~p",
@@ -154,11 +165,46 @@ check_register_user(true, User, Server, _Password) ->
 %% internal-server-error, mod_invites mapping the not-allowed again). The
 %% mark goes with the next stanza sent, whatever it is.
 c2s_filter_send({Pkt, State} = Acc) ->
-    case {erase(?MARK), Pkt} of
+    Marked = erase(?MARK) == true,
+    Refused = refused(erase(?PENDING)),
+    case {Marked orelse Refused, Pkt} of
 	{true, #iq{type = error, lang = Lang}} ->
 	    {Pkt#iq{sub_els = [xmpp:err_conflict(?TEXT, Lang)]}, State};
 	_ ->
 	    Acc
+    end.
+
+%% A registration on a client's stream before mod_register's and
+%% mod_invites' (10): the name it asks for, which c2s_filter_send looks
+%% for among the refused ones.
+c2s_unauthenticated_packet(#{server := Server} = State, #iq{type = set} = IQ) ->
+    case catch xmpp:get_subtag(IQ, #register{}) of
+	#register{} = R ->
+	    case reg_name(R) of
+		U when is_binary(U) -> put(?PENDING, {jid:nodeprep(U), jid:nameprep(Server)});
+		_ -> ok
+	    end;
+	_ ->
+	    ok
+    end,
+    State;
+c2s_unauthenticated_packet(State, _Pkt) ->
+    State.
+
+reg_name(#register{username = U}) when is_binary(U) ->
+    U;
+reg_name(#register{xdata = #xdata{} = X}) ->
+    hd(xmpp_util:get_xdata_values(<<"username">>, X) ++ [undefined]);
+reg_name(_) ->
+    undefined.
+
+%% The name refused for a tombstone a moment ago (in an SQL worker).
+refused(undefined) ->
+    false;
+refused(Key) ->
+    case catch ets:take(?REFUSED, Key) of
+	[{_, T}] -> erlang:monotonic_time(millisecond) - T < ?REFUSED_FOR;
+	_ -> false
     end.
 
 %% A live tombstone's time; an expired one is dropped and is none.

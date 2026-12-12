@@ -545,11 +545,16 @@ init_store(_Host, mnesia) ->
 			   [{disc_copies, [node()]},
 			    {attributes, record_info(fields, client_access)}]);
 init_store(Host, sql) ->
-    {atomic, ok} = ejabberd_sql:sql_transaction(Host, fun() -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_ddl()], ok end),
+    {atomic, ok} = ejabberd_sql:sql_transaction(Host, fun() -> ejabberd_sql:sql_query_t(fun(DBType, _) -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_lock(DBType) ++ sql_ddl()], ok end) end),
     case lists:member(client_access, mnesia:system_info(tables)) of
 	true -> migrate(Host);
 	false -> ok
     end.
+
+%% Nodes started at once on one PostgreSQL make the table one at a time (IF
+%% NOT EXISTS alone races there: the later CREATE fails on pg_type), under
+%% the lock ejabberd's own schema updates take (ejabberd-sql-schema-lock.patch).
+sql_lock(DBType) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">> || DBType == pgsql].
 
 sql_ddl() ->
     [<<"CREATE TABLE IF NOT EXISTS client_access ("

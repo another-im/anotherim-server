@@ -18,17 +18,19 @@
 -endif.
 
 init(Host, _Opts) ->
-    case ejabberd_sql:sql_query(
-	   Host, fun(_DBType, _Version) ->
-			 [ejabberd_sql:sql_query_t(Q) || Q <- ddl()],
-			 ok
-		 end) of
-	ok ->
+    case ejabberd_sql:sql_transaction(
+	   Host, fun() -> ejabberd_sql:sql_query_t(fun(DBType, _) -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_lock(DBType) ++ ddl()], ok end) end) of
+	{atomic, ok} ->
 	    ok;
 	Err ->
 	    ?ERROR_MSG("mod_tombstones cannot make its table on ~ts: ~p", [Host, Err]),
 	    {error, Err}
     end.
+
+%% Nodes started at once on one PostgreSQL make the table one at a time (IF
+%% NOT EXISTS alone races there: the later CREATE fails on pg_type), under
+%% the lock ejabberd's own schema updates take (ejabberd-sql-schema-lock.patch).
+sql_lock(DBType) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">> || DBType == pgsql].
 
 ddl() ->
     [<<"CREATE TABLE IF NOT EXISTS tombstones ("

@@ -59,7 +59,7 @@ anotherim-server/
 | **guests** | With the group rooms: anonymous logins (SASL ANONYMOUS, RFC 4505) on the domain itself, for whoever opens a room's link without an account, after a proof of work, at most 20 an address a minute and 1000 at once. A guest is a random user for one session that writes only to itself, the domain and the rooms (`mod_guests`), and everything ejabberd kept for it goes when it leaves, or at the next start after a crash. See "Guests" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
-| **the rest** | Message archive (MAM), MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 15 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
+| **the rest** | Message archive (MAM), MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 60 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
 Everything that lasts is in PostgreSQL ("PostgreSQL" below); mnesia holds
 only what lives in RAM (sessions, routes, the online rooms).
@@ -150,10 +150,9 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   encrypted: TLS for it (`-proto_dist inet_tls` with the server's
   certificate, through `ERL_OPTIONS`) is the operator's, off by default.
 - `SEED`: a node with no cluster yet joins the seed's at start
-  (`ejabberdctl join_cluster`), once. Start the first node alone and the
-  others once it is up: fresh nodes making ejabberd's tables in an empty
-  database at once race, and the loser exits (`relation ... already
-  exists`). After a restart a node finds itself listed. `make leave` takes this node out (it stops; `make env` without
+  (`ejabberdctl join_cluster`), once; the nodes may start at once (on an
+  empty database they make the tables one at a time). After a restart a
+  node finds itself listed. `make leave` takes this node out (it stops; `make env` without
   `SEED` before starting it again). A node that was single first starts
   with an empty `database` volume (its mnesia names the old node).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV
@@ -1239,6 +1238,7 @@ header says what it changes and why.
 | pubsub-pep-last-items | contacts' last PEP items sent when their caps arrive | c1119a136 merged in master | yes | no |
 | http-upload-cluster-slot | an upload slot from another node of a cluster accepted | none | yes | yes |
 | captcha-cluster | a challenge's page or answer on another node of a cluster | none | yes | yes |
+| sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | none | yes | yes |
 
 Every name is `ejabberd-<patch>.patch` but the two `xmpp-*`, which go to
 the release's xmpp library (1.13.5).

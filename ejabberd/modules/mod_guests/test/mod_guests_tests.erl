@@ -482,7 +482,21 @@ sweep_sql() ->
     ?assertEqual(1, ?M:sweep(Host)),
     %% a host with no SQL of its own: nothing from it
     ?assertEqual([], catch ?M:sql_users(<<"plain.example">>, <<"last">>)),
-    ?assertEqual(not_found, mod_last:get_last_info(Guest, Host)).
+    ?assertEqual(not_found, mod_last:get_last_info(Guest, Host)),
+    %% the database gives only names of a guest's shape
+    Names = [<<"ann">>, <<"g%x-7fa5">>, <<"gyx-7fa5">>, <<"7fa598d93c1e04b2">>, <<"12">>],
+    [mod_last:store_last_info(U, Host, 1, <<>>) || U <- Names],
+    ?assertEqual([<<"12">>], lists:sort(?M:users(Host, mod_last, last_activity, <<"last">>))),
+    Shaped = fun(A) -> {selected, _, Rows} = ejabberd_sql:sql_query(Host, [<<"select username from last where ">>, ?M:shaped_sql(sqlite, A)]),
+		       lists:sort([U || [U] <- Rows]) end,
+    ?assertEqual([<<"g%x-7fa5">>], Shaped(#{prefix => <<"g%x-">>, hex => 16})),
+    ?assertEqual([<<"7fa598d93c1e04b2">>], Shaped(#{prefix => <<>>, hex => 16})),
+    ?assertEqual([<<"12">>], ?M:sql_users(Host, <<"last">>)),
+    %% PostgreSQL's (the image's), and no filter elsewhere
+    ?assertEqual(<<"(username ~ '^[0-9]+$' or username ~ '^[0-9a-f]{16}$')">>,
+		 iolist_to_binary([<<"(">>, lists:join(<<" or ">>, ?M:leftover_sql(pgsql, #{prefix => <<>>, hex => 16})), <<")">>])),
+    ?assertEqual([], ?M:leftover_sql(mysql, undefined)),
+    [mod_last:remove_user(U, Host) || U <- Names].
 
 process() ->
     Proc = gen_mod:get_module_proc(?HOST, ?M),

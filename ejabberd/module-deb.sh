@@ -527,6 +527,11 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     by the node that made it, so in a cluster its web page (/captcha), its
     image or its answer reaching another node found nothing; that node now
     passes the call to the node that has the challenge.
+24. ejabberd-sql-schema-lock.patch (ejabberd_sql_schema): nodes sharing
+    one PostgreSQL check and change its schema (update_sql_schema) one at
+    a time, under an advisory lock: fresh nodes started at once each
+    created a missing table, and the later one failed "already exists"
+    and stopped.
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):
