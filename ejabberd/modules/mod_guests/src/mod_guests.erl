@@ -10,8 +10,9 @@
 %%%   occupants included. Anything else -- another user, any other
 %%%   component (a gateway, the directory, push, upload, pubsub.), any
 %%%   other server -- is refused not-allowed, as is any presence
-%%%   subscription, enabling push (XEP-0357) and scheduling a message
-%%%   (mod_schedule), so a guest reaches nobody outside the rooms, opens
+%%%   subscription, enabling push (XEP-0357), scheduling a message
+%%%   (mod_schedule), a room invite or decline (relayed to the JID it
+%%%   names) and subscribing another JID to a room (MucSub), so a guest reaches nobody outside the rooms, opens
 %%%   no s2s connection and is never held for a push's resumption. Of the
 %%%   bare domain a guest may ask only disco, ping, time, version, last
 %%%   activity, the server's vCard and a roster invitation (XEP-0401's
@@ -164,8 +165,24 @@ allowed(#iq{} = IQ, JID, Host, Services) ->
     To = xmpp:get_to(IQ),
     not accounts_only(IQ) andalso to_allowed(To, JID, Host, Services)
 	andalso (not is_domain(To, Host) orelse domain_iq(IQ));
+allowed(#message{} = Msg, JID, Host, Services) ->
+    to_allowed(xmpp:get_to(Msg), JID, Host, Services) andalso not muc_relay(Msg);
 allowed(Pkt, JID, Host, Services) ->
     to_allowed(xmpp:get_to(Pkt), JID, Host, Services).
+
+%% A room relays a mediated invite or a decline to the JID it names,
+%% anyone's; a muc#user the codec cannot read counts as one.
+muc_relay(Msg) ->
+    lists:any(fun(El) -> xmpp:get_ns(El) == ?NS_MUC_USER andalso muc_relay_el(El) end,
+	      xmpp:get_els(Msg)).
+
+muc_relay_el(#xmlel{} = El) ->
+    try xmpp:decode(El) of
+	D -> muc_relay_el(D)
+    catch _:{xmpp_codec, _} -> true
+    end;
+muc_relay_el(#muc_user{decline = D, invites = I}) -> D /= undefined orelse I /= [];
+muc_relay_el(_) -> true.
 
 %% What the accounts alone get, refused to a guest here by how it logged
 %% in (the ACL anonymous refuses them too, by name), wherever it is sent:
@@ -176,12 +193,20 @@ allowed(Pkt, JID, Host, Services) ->
 %% logout).
 accounts_only(#iq{type = set} = IQ) ->
     xmpp:get_subtag(IQ, #push_enable{}) /= false orelse create_account_command(IQ)
-	orelse schedule(IQ);
+	orelse schedule(IQ) orelse mucsub_other(IQ);
 accounts_only(#iq{type = get} = IQ) ->
     xmpp:get_subtag(IQ, #services{}) /= false orelse xmpp:get_subtag(IQ, #credentials{}) /= false
 	orelse schedule(IQ);
 accounts_only(_) ->
     false.
+
+%% A moderator subscribing another JID to a room (MucSub): the room then
+%% sends that JID its messages.
+mucsub_other(IQ) ->
+    case xmpp:get_subtag(IQ, #muc_subscribe{}) of
+	#muc_subscribe{jid = #jid{}} -> true;
+	_ -> false
+    end.
 
 schedule(#iq{sub_els = Els}) ->
     lists:any(fun(El) -> lists:member(xmpp:get_ns(El), ?NS_SCHEDULE) end, Els).

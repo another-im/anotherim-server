@@ -23,6 +23,7 @@ ejabberd_test_() ->
 			       {"what an anonymous session is", fun anonymous/0},
 			       {"the fence lets a guest write to itself, the domain and the rooms", fun fence_allows/0},
 			       {"and refuses everyone and everything else", fun fence_refuses/0},
+			       {"no room relays a guest's invite, decline or subscription to another JID", fun fence_muc_relay/0},
 			       {"the accounts' services on the domain are refused a guest", fun fence_accounts_only/0},
 			       {"an account is not fenced", fun accounts/0},
 			       {"no account of a guest's name, by any path", fun register/0},
@@ -133,6 +134,35 @@ fence_refuses() ->
 			 ?assertMatch({stop, {drop, _}}, hook(Res)),
 			 receive {route, Pkt} -> error({unexpected, Pkt}) after 300 -> ok end
 		 end).
+
+room_msg(Type, Els) ->
+    #message{type = Type, id = <<"r1">>, from = guest_jid(), to = j(<<"lobby@conference.example.com">>),
+	     body = [#text{data = <<"hi">>}], sub_els = Els}.
+
+fence_muc_relay() ->
+    Victim = j(<<"victim@example.org">>),
+    %% as the c2s hands them (undecoded) and decoded
+    Decline = #muc_user{decline = #muc_decline{to = Victim, reason = <<"buy now">>}},
+    Invite = #muc_user{invites = [#muc_invite{to = Victim}]},
+    refused(room_msg(normal, [xmpp:encode(Decline)])),
+    refused(room_msg(normal, [Decline])),
+    refused(room_msg(normal, [xmpp:encode(Invite)])),
+    refused(room_msg(normal, [#xdata{type = submit}, Invite])),
+    %% a muc#user the codec cannot read
+    Bad = #xmlel{name = <<"x">>, attrs = [{<<"xmlns">>, ?NS_MUC_USER}],
+		 children = [#xmlel{name = <<"decline">>, attrs = [{<<"to">>, <<"@@">>}]}]},
+    refused(room_msg(normal, [Bad])),
+    refused(room_msg(normal, [#xmlel{name = <<"invite">>, attrs = [{<<"xmlns">>, ?NS_MUC_USER}]}])),
+    Sub = #iq{type = set, id = <<"s">>, from = guest_jid(), to = j(<<"lobby@conference.example.com">>),
+	      sub_els = [#muc_subscribe{nick = <<"v">>, jid = Victim}]},
+    refused(Sub),
+    refused(Sub#iq{sub_els = [xmpp:encode(#muc_subscribe{nick = <<"v">>, jid = Victim})]}),
+    %% still the guest's: its messages to a room, a bare muc#user in a PM, its own subscription
+    passes(room_msg(groupchat, [])),
+    passes(room_msg(normal, [])),
+    passes(room_msg(chat, [xmpp:encode(#muc_user{})])),
+    passes(room_msg(groupchat, [#xmlel{name = <<"active">>, attrs = [{<<"xmlns">>, ?NS_CHATSTATES}]}])),
+    passes(Sub#iq{sub_els = [#muc_subscribe{nick = <<"g">>}]}).
 
 fence_accounts_only() ->
     Ext = #iq{type = get, id = <<"s">>, from = guest_jid(), to = j(?HOST), sub_els = [#services{}]},

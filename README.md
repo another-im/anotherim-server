@@ -919,9 +919,10 @@ register and are pushed as before.
   refused, so TURN and the external services (XEP-0215), an invitation
   that creates an account, in-band registration, the other ad-hoc
   commands and any module's iq that acts later or for the user stay the
-  accounts'. A room can still relay what its rules allow
-  (a mediated invitation where members may invite; MUX gives a guest
-  none).
+  accounts'. Nor may a guest have a room
+  relay for it to another JID: a mediated invitation or a decline
+  (`muc#user`; one the codec cannot read too) or a MucSub subscription of
+  another JID.
 - **Proof of work first.** While ANONYMOUS is offered, the stream's features
   carry `<pow xmlns='https://ns.another.im/pow/0' algo='sha-256'
   prefix='PREFIX'>SUFFIX</pow>`: PREFIX random for that stream, single-use,

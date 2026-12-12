@@ -520,7 +520,8 @@ modules:
   ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
   ## not-allowed anything else (another user, a gateway, the directory,
   ## another server: no s2s), any presence subscription, enabling push,
-  ## scheduling a message; of the domain only disco, ping, time, version,
+  ## scheduling a message, a room invite, decline or MucSub of another
+  ## JID (a room relays those to it); of the domain only disco, ping, time, version,
   ## last, its vCard and a roster invitation (not TURN, XEP-0215, an
   ## account's invitation, registration, any other iq); no account of a
   ## guest's name is registered by any path;
