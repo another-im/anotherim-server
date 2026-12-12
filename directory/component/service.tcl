@@ -1,7 +1,8 @@
 # service.tcl - the people directory on a component handle: `serve` wires
 # the store (store.tcl) onto a tacky::xmpp::component handle as XEP-0055
-# search, the listing iq and the two ad-hoc commands (directory.tcl's
-# header and README.md are the contract).
+# search, XEP-0077 registration as the listing, the deprecated directory/0
+# listing iq and the two ad-hoc commands (directory.tcl's header and
+# README.md are the contract).
 #
 # Per handle, in Served(H): the store, the options (the rates per minute
 # per searcher, per searcher's domain and in all, whether only the
@@ -15,6 +16,7 @@ namespace eval ::people::directory {
     variable NS https://ns.another.im/directory/0
     variable NS_SEARCH jabber:iq:search
     variable NS_DATA jabber:x:data
+    variable NS_REGISTER jabber:iq:register
     variable Served
     array set Served {}
     # Legacy XEP-0055 fields, answered as a name.
@@ -25,6 +27,7 @@ proc ::people::directory::serve {H S args} {
     variable Served
     variable NS
     variable NS_SEARCH
+    variable NS_REGISTER
     Store $S
     set opts [dict create -rate 30 -domain-rate 90 -global-rate 300 -local-only 1 \
         -min-name 2 -self-phone 1 -self-code 1 -name People]
@@ -52,9 +55,13 @@ proc ::people::directory::serve {H S args} {
         asked {} pruned 0 counts [dict create searches 0 limited 0 listings 0 unlistings 0]]
     set C ::tacky::xmpp::component
     $C disco $H identity directory user -name $name
-    $C disco $H feature $NS_SEARCH jabber:x:data $NS
+    $C disco $H feature $NS_SEARCH jabber:x:data $NS_REGISTER $NS
     $C handle $H iq get $NS_SEARCH [list ::people::directory::OnForm]
     $C handle $H iq set $NS_SEARCH [list ::people::directory::OnSearch]
+    $C handle $H iq get $NS_REGISTER [list ::people::directory::OnRegisterForm]
+    $C handle $H iq set $NS_REGISTER [list ::people::directory::OnRegister]
+    # directory/0's listing iq, deprecated: kept for one release for
+    # clients that do not speak XEP-0077 to the directory yet.
     $C handle $H iq set $NS [list ::people::directory::OnListing]
     $C adhoc $H command list -name "List me in $name" \
         -command ::people::directory::CmdList -allow ::people::directory::Allow
@@ -290,6 +297,103 @@ proc ::people::directory::OnListing {H req} {
         }
         default { tacky::xmpp::component fail bad-request }
     }
+    tacky::xmpp::component reply $H $req
+}
+
+# -- the listing as XEP-0077 registration --------------------------------------------
+#
+# Listing oneself is registering with the service (XEP-0077 addressed to a
+# service, as with a gateway): a get answers the form, prefilled and with
+# <registered/> when the sender is listed; a set with the submitted form
+# replaces the entry under listing's rules; <remove/> unlists. Who may,
+# the rate and the refusals are the directory/0 iq's, except that a value
+# the store refuses (nothing to list, no phone number, a name too long) is
+# not-acceptable, XEP-0077's error for registration data the service does
+# not take; bad-request is a malformed iq (no form, or <remove/> beside
+# something else).
+
+proc ::people::directory::OnRegisterForm {H req} {
+    variable Served
+    variable NS_REGISTER
+    variable NS_DATA
+    set who [Lister $H [Attr $req from]]
+    if {$who eq ""} {
+        tacky::xmpp::component fail forbidden -text "Only this server's users may list themselves"
+    }
+    set e [entry [dict get $Served($H) store] $who]
+    set fields [list name Name]
+    # A phone or code only the registry gives is not asked for.
+    if {[dict get $Served($H) self_phone]} { lappend fields phone "Phone number" }
+    if {[dict get $Served($H) self_code]} { lappend fields code "Personal code" }
+    set instructions "What others may find you by. A field left empty is not listed."
+    tacky::xmpp::component reply $H $req [j query -ns $NS_REGISTER {
+        if {$e ne ""} { j registered }
+        j instructions -body $instructions
+        j x -ns $NS_DATA -type form {
+            j title -body "List me in [dict get $Served($H) name]"
+            j instructions -body $instructions
+            j field -var FORM_TYPE -type hidden { j value -body $NS_REGISTER }
+            foreach {var label} $fields {
+                # Not through expr: it would read "+372..." as a number.
+                set v ""
+                if {$e ne ""} { set v [dict get $e $var] }
+                j field -var $var -type text-single -label $label {
+                    if {$v ne ""} { j value -body $v }
+                }
+            }
+        }
+    }]
+}
+
+proc ::people::directory::OnRegister {H req} {
+    variable Served
+    variable NS_DATA
+    variable NS_REGISTER
+    set who [Lister $H [Attr $req from]]
+    if {$who eq ""} {
+        tacky::xmpp::component fail forbidden -text "Only this server's users may list themselves"
+    }
+    set S [dict get $Served($H) store]
+    set query [lindex [dict get $req children] 0]
+    set kids [dict get $query children]
+    if {"remove" in [lmap c $kids {dict get $c tag}]} {
+        if {[llength $kids] != 1} {
+            tacky::xmpp::component fail bad-request -text "<remove/> goes alone"
+        }
+        unlist $S $who
+        Count $H unlistings
+        tacky::xmpp::component reply $H $req
+        return
+    }
+    set x [xsearch $query x -ns $NS_DATA -get node]
+    if {$x eq "" || [Attr $x type] ne "submit"} {
+        tacky::xmpp::component fail bad-request -text "Send the registration form"
+    }
+    set fields {}
+    set formType ""
+    xsearch $x field -script f {
+        set var [Attr $f var]
+        set val [join [xsearch $f value -gather body] " "]
+        if {$var eq "FORM_TYPE"} {
+            set formType [string trim $val]
+        } elseif {$var in {name phone code} && [string trim $val] ne ""} {
+            dict set fields $var $val
+        }
+    }
+    if {$formType ne "" && $formType ne $NS_REGISTER} {
+        tacky::xmpp::component fail bad-request -text "Not a registration form"
+    }
+    Throttle $H $who
+    if {[catch {listing $S $who $fields {*}[SelfOpts $H]} msg opts]} {
+        if {[::tacky::xmpp::fail::is $opts]} {
+            lassign [::tacky::xmpp::fail::args $opts] condition type text
+            if {$condition eq "bad-request"} {
+                tacky::xmpp::component fail not-acceptable -text $text
+            }
+        }
+        return -options $opts $msg
+    }
+    Count $H listings
     tacky::xmpp::component reply $H $req
 }
 

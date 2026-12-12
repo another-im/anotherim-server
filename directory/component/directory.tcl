@@ -36,7 +36,8 @@
 #   people::directory::serve H S ?-rate 30? ?-domain-rate 90?
 #           ?-global-rate 300? ?-local-only 1? ?-min-name 2?
 #           ?-self-phone 1? ?-self-code 1? ?-name People?
-#       disco (directory/user), jabber:iq:search, the listing iq
+#       disco (directory/user), jabber:iq:search, the listing as XEP-0077
+#       registration (jabber:iq:register), the deprecated listing iq
 #       (https://ns.another.im/directory/0) and the ad-hoc commands list and unlist;
 #       searches a minute per searcher, per searcher's domain and in all (0:
 #       unbounded), only the server's own users searching, the fewest

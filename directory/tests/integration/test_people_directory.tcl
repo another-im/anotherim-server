@@ -16,7 +16,12 @@
 # code, with jid and name only in the answer; juliet's listing with romeo's
 # code is refused conflict and one naming romeo is refused forbidden; the
 # ad-hoc command lists through the server too; and after romeo's `search
-# unlist` nobody finds him.
+# unlist` nobody finds him. The listing goes by XEP-0077 through the server
+# (the service advertises jabber:iq:register, libtacky 1.3.11's `search
+# listing` registers): `gateway registration` shows the entry with
+# <registered/>, and a raw XEP-0077 <remove/> to the directory unlists
+# without touching the account; the deprecated directory/0 <listing/> is
+# still taken.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -154,8 +159,9 @@ namespace eval ::test::people_int {
             }
             list [dict get $found category] [dict get $found type] [dict get $found name] \
                 [expr {"jabber:iq:search" in [dict get $found features]}] \
-                [expr {"https://ns.another.im/directory/0" in [dict get $found features]}]
-        } -result {directory user People 1 1}
+                [expr {"https://ns.another.im/directory/0" in [dict get $found features]}] \
+                [expr {"jabber:iq:register" in [dict get $found features]}]
+        } -result {directory user People 1 1 1}
 
     test people-int-list-search-refuse-unlist \
         {romeo lists himself; juliet finds him by name, phone and code; her listing with his code is conflict, one naming him forbidden; after unlist nobody finds him} \
@@ -210,6 +216,46 @@ namespace eval ::test::people_int {
             if {$how ne "ok"} { error "the listing was refused: $last" }
             list [dict get $last status] [find {phone +37255551111}]
         } -result {completed {{jid name} {{juliet@example.local {Juliet Capulet}}}}}
+
+    test people-int-registration-through-the-server \
+        {romeo's listing goes to the directory as XEP-0077 through the server: the registration form shows his entry with <registered/>, a <remove/> to the directory unlists him and leaves his account signed in, and a deprecated directory/0 listing is still taken} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable S
+            set listed [ask {
+                [tacky client $ROMEO] search listing -service [dir] -name "Romeo Montague" \
+                    -phone "+372 5123 4567" -command %OK -onerror %ERR
+            }]
+            lassign [ask {
+                [tacky client $ROMEO] gateway registration -jid [dir] -command %OK -onerror %ERR
+            }] how reg
+            if {$how ne "ok"} { error "the registration form was refused: $reg" }
+            set shown [lmap f [dict get $reg form fields] {
+                expr {[dict get $f var] eq "FORM_TYPE" ? [continue] : [list [dict get $f var] [dict get $f value]]}
+            }]
+            set removed [ask {
+                [tacky client $ROMEO] iq request -type set -to [dir] \
+                    -payload [j query -ns jabber:iq:register { j remove }] -command %OK
+            }]
+            set gone [people::directory::entry $S $ROMEO]
+            # The account is still there and signed in: it lists again.
+            set again [ask {
+                [tacky client $ROMEO] search listing -service [dir] -name "Romeo" \
+                    -command %OK -onerror %ERR
+            }]
+            set old [ask {
+                [tacky client $JULIET] iq request -type set -to [dir] -payload [j listing \
+                    -ns https://ns.another.im/directory/0 { j name -body "Juliet Capulet" }] \
+                    -command %OK
+            }]
+            list $listed [dict get $reg registered] $shown \
+                [xsearch [lindex $removed 1] -get @type] $gone \
+                $again \
+                [xsearch [lindex $old 1] -get @type] [find {name capulet}]
+        } -result [list {ok {}} 1 {{name {{Romeo Montague}}} {phone +37251234567} {code {}}} \
+            result {} {ok {}} result {{jid name} {{juliet@example.local {Juliet Capulet}}}}]
 
     componentDown
 }

@@ -14,7 +14,10 @@
 # user (a foreign one, or one naming someone else, forbidden), a phone or
 # code the registry gave another refused and -self-phone/-self-code 0
 # keeping them to the registry, unlist, the two ad-hoc commands, and a log
-# that holds counts, never a query.
+# that holds counts, never a query; and the listing as XEP-0077
+# registration (jabber:iq:register advertised, the form prefilled with
+# <registered/> once listed, a submit replacing the entry, <remove/>
+# unlisting, the same refusals and rate, a malformed iq bad-request).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::component
@@ -582,3 +585,100 @@ test people-wire-logs-no-query {the log holds counts, never what was searched or
     list [lsearch -all -inline -regexp $texts {(?i)moisaar|38001011234}] \
         [lsearch -inline -glob $texts {*answered 1 rows*}]
 } -result {{} {directory: a search answered 1 rows}}
+
+# -- the listing as XEP-0077 registration -----------------------------------------------
+
+set ::NS_REG jabber:iq:register
+proc regGet {id from} {
+    return "<iq type='get' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'/></iq>"
+}
+proc regSet {id from fields {formType jabber:iq:register}} {
+    set f ""
+    if {$formType ne ""} { append f "<field var='FORM_TYPE' type='hidden'><value>$formType</value></field>" }
+    foreach {var val} $fields { append f "<field var='$var'><value>$val</value></field>" }
+    return "<iq type='set' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'><x xmlns='jabber:x:data' type='submit'>$f</x></query></iq>"
+}
+proc regRemove {id from {extra ""}} {
+    return "<iq type='set' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'><remove/>$extra</query></iq>"
+}
+# {registered 0|1 fields {{var value} ..}} of a registration get's answer.
+proc regForm {r} {
+    set q [xsearch $r query -ns $::NS_REG -get node]
+    set form [::tacky::forms::parse [xsearch $q x -ns jabber:x:data -get node]]
+    list [expr {[xsearch $q registered -get node] ne ""}] \
+        [lmap f [dict get $form fields] {list [dict get $f var] [dict get $f value]}]
+}
+
+test people-wire-disco-advertises-registration \
+    {disco#info has jabber:iq:register beside the deprecated listing namespace} {*}$wire -body {
+    set r [ask "<iq type='get' id='d3' from='u@example.test/r' to='$::D'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"]
+    set feats [lmap c [xsearch [lindex [dict get $r children] 0] feature] {attr $c var}]
+    list [expr {$::NS_REG in $feats}] [expr {$::NS in $feats}]
+} -result {1 1}
+
+test people-wire-register-form-shows-the-entry \
+    {a registration get answers the form (FORM_TYPE jabber:iq:register, name, phone, code), empty and without <registered/> before a listing, prefilled with <registered/> after} \
+    {*}$wire -body {
+    set before [regForm [ask [regGet g1 riho@example.test/r]]]
+    lst riho@example.test name "Riho Moisaar" phone "+372 5123 4567" code 38001011234
+    set after [regForm [ask [regGet g2 riho@example.test/r]]]
+    list $before $after
+} -result {{0 {{FORM_TYPE jabber:iq:register} {name {}} {phone {}} {code {}}}} {1 {{FORM_TYPE jabber:iq:register} {name {{Riho Moisaar}}} {phone +37251234567} {code 38001011234}}}}
+
+test people-wire-register-lists-replaces-and-removes \
+    {a submitted registration form lists the sender, a second replaces it whole (a field left out is not listed), and <remove/> unlists} \
+    {*}$wire -body {
+    set a [ask [regSet r1 riho@example.test/phone {name {Riho Moisaar} phone {5123 4567} code 38001011234}]]
+    set first [list [jids [find phone +37251234567]] [jids [find code 38001011234]]]
+    set b [ask [regSet r2 riho@example.test/phone {name {Riho M} code {}}]]
+    set e [people::directory::entry $::S riho@example.test]
+    set second [list [dict get $e name] [dict get $e phone] [dict get $e code]]
+    set c [ask [regRemove r3 riho@example.test/phone]]
+    set d [ask [regRemove r4 riho@example.test/phone]]
+    list [attr $a type] [dict get $a children] $first [attr $b type] $second [attr $c type] \
+        [people::directory::entry $::S riho@example.test] [attr $d type] [people::directory::status $::H]
+} -result {result {} {riho@example.test riho@example.test} result {{Riho M} {} {}} result {} result {searches 0 limited 0 listings 2 unlistings 2}}
+
+test people-wire-register-refusals \
+    {a foreign user is forbidden (get and set), a held code is conflict, nothing to list or no phone number is not-acceptable, a registry entry's removal not-allowed} \
+    {*}$wire -body {
+    lst riho@example.test name Riho code 38001011234
+    importText "jid,name,phone,code\nreg@example.test,Reg Istry,,49001011234\n"
+    list [condition [ask [regGet f1 eve@elsewhere.test/r]]] \
+        [condition [ask [regSet f2 eve@elsewhere.test/r {name Eve}]]] \
+        [condition [ask [regSet f3 mallory@example.test/r {name Mallory code 38001011234}]]] \
+        [condition [ask [regSet f4 mallory@example.test/r {name {} phone { }}]]] \
+        [condition [ask [regSet f5 mallory@example.test/r {name Mallory phone abc}]]] \
+        [condition [ask [regRemove f6 reg@example.test/r]]] \
+        [condition [ask [regSet f7 example.test {name Server}]]] \
+        [jids [find code 38001011234]] [jids [find name mallory]]
+} -result {forbidden forbidden conflict not-acceptable not-acceptable not-allowed forbidden riho@example.test {}}
+
+test people-wire-register-malformed-is-bad-request \
+    {<remove/> beside anything else, a set without a submitted form and a form of another FORM_TYPE are bad-request, and nothing changes} \
+    {*}$wire -body {
+    lst riho@example.test name Riho
+    list [condition [ask [regRemove m1 riho@example.test/r "<name>Riho</name>"]]] \
+        [condition [ask "<iq type='set' id='m2' from='riho@example.test/r' to='$::D'><query xmlns='$::NS_REG'><name>Riho</name></query></iq>"]] \
+        [condition [ask [regSet m3 riho@example.test/r {name Other} jabber:iq:search]]] \
+        [condition [ask [regSet m4 riho@example.test/r {name Other} ""]]] \
+        [dict get [people::directory::entry $::S riho@example.test] name]
+} -result {bad-request bad-request bad-request result Other}
+
+test people-wire-register-registry-only-phone-and-code \
+    {under -self-phone 0 -self-code 0 the registration form asks for the name only, and a submit with a phone or code is not-allowed} \
+    -setup {up -self-phone 0 -self-code 0} -cleanup down -body {
+    list [regForm [ask [regGet p0 eve@example.test/r]]] \
+        [condition [ask [regSet p1 eve@example.test/r {name Eve phone 55555555}]]] \
+        [condition [ask [regSet p2 eve@example.test/r {name Eve code 49001011234}]]] \
+        [condition [ask [regSet p3 eve@example.test/r {name Eve}]]]
+} -result {{0 {{FORM_TYPE jabber:iq:register} {name {}}}} not-allowed not-allowed result}
+
+test people-wire-registrations-count-against-the-search-rates \
+    {a registration submit is charged to the searcher's buckets like a listing: beyond -rate a minute it is resource-constraint} \
+    -setup {up -rate 2} -cleanup down -body {
+    list [condition [ask [regSet w1 mallory@example.test/r {name M code 1}]]] \
+        [condition [ask [regSet w2 mallory@example.test/r {name M code 2}]]] \
+        [condition [ask [regSet w3 mallory@example.test/r {name M code 3}]]] \
+        [dict get [people::directory::status $::H] limited]
+} -result {result result resource-constraint 1}

@@ -18,7 +18,7 @@ operations.
 | component/main.tcl | the program: `run`, `import`, `broker` |
 | component/directory.tcl | the package, its contract, run and import (`main`) and the log |
 | component/store.tcl | the SQLite file: open, phone normalisation, search, listing, unlist, the CSV import |
-| component/service.tcl | the component side: disco, the XEP-0055 search, the listing iq, the ad-hoc commands, who may search, the rate limits and the counts |
+| component/service.tcl | the component side: disco, the XEP-0055 search, the listing (XEP-0077, and the deprecated directory/0 iq), the ad-hoc commands, who may search, the rate limits and the counts |
 | component/broker.tcl | `people::broker`, the personal-code lookup through the broker (below) |
 | component/pkgIndex.tcl | the two packages, for main.tcl and the suites |
 | docs/directory-0.md | the protocol |
@@ -29,7 +29,8 @@ operations.
 
 The service is `people.<domain>`. disco#info: identity `directory`/`user`
 named "People" (`-name`), features `jabber:iq:search`, `jabber:x:data`,
-`https://ns.another.im/directory/0` and `http://jabber.org/protocol/commands`.
+`jabber:iq:register`, `https://ns.another.im/directory/0` (deprecated) and
+`http://jabber.org/protocol/commands`.
 The namespace's first name, `urn:tacky:directory:0` (libtacky 1.2.x), is
 retired: neither advertised nor taken.
 
@@ -82,27 +83,42 @@ says whether a code is taken. `-domain-rate 0` and
 `-local-only 0` opens the directory to every federated server, whose
 domains are then bounded by `-domain-rate` alone.
 
-Listing, by the person themself:
+Listing, by the person themself, is XEP-0077 registration with the
+service, as with a gateway. A get answers the form (FORM_TYPE
+`jabber:iq:register`, text-single `name`, `phone` and `code`; `phone` or
+`code` left out under `-self-phone 0` or `-self-code 0`), with
+`<registered/>` and the current values once listed. A set with the
+submitted form lists; `<remove/>` unlists:
 
     <iq type='set' to='people.example.com' id='l1'>
-      <listing xmlns='https://ns.another.im/directory/0'>
-        <name>Riho Moisaar</name>
-        <phone>+37251234567</phone>
-        <code>38001011234</code>
-      </listing>
+      <query xmlns='jabber:iq:register'>
+        <x xmlns='jabber:x:data' type='submit'>
+          <field var='FORM_TYPE'><value>jabber:iq:register</value></field>
+          <field var='name'><value>Riho Moisaar</value></field>
+          <field var='phone'><value>+37251234567</value></field>
+          <field var='code'><value>38001011234</value></field>
+        </x>
+      </query>
     </iq>
 
     <iq type='set' to='people.example.com' id='u1'>
-      <unlist xmlns='https://ns.another.im/directory/0'/>
+      <query xmlns='jabber:iq:register'><remove/></query>
     </iq>
+
+The same two through the deprecated `https://ns.another.im/directory/0`,
+kept for one release for libtacky 1.3.10 and older:
+`<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
+`<phone/>` and `<code/>` children, and an empty `<unlist/>`.
 
 The identity is the `from` the server stamps: only a local user of the
 server's domain (the component's domain minus its first label) may list,
-and only themself (a `jid` attribute naming anyone else is `forbidden`).
-An element left out or empty is not listed; a listing replaces the last.
-Both answer an empty result. Refusals: `bad-request` (nothing to list, a
-phone that is no number, a name over 200 characters, a code with spaces
-or over 64), `conflict` (another JID holds the personal code: the first
+and only themself (a directory/0 `jid` attribute naming anyone else is
+`forbidden`). A field left out or empty is not listed; a listing replaces
+the last. Both answer an empty result. Refusals: `bad-request` (nothing to
+list, a phone that is no number, a name over 200 characters, a code with
+spaces or over 64; by XEP-0077 these are `not-acceptable`, and
+`bad-request` is a set with no submitted form, a form of another
+FORM_TYPE, or `<remove/>` beside anything else), `conflict` (another JID holds the personal code: the first
 keeps it; or the registry gave the phone number to another JID),
 `not-allowed` (a registry field changed, a registry entry unlisted, or a
 phone or code of one's own where the service takes them from the
