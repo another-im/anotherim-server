@@ -340,8 +340,6 @@ acl:
       - "^[0-9]{16,}$"
 
 access_rules:
-  local:
-    allow: local
   ## this server's accounts, not its anonymous users: invitations, the
   ## bytestreams proxy, TURN credentials (rooms on conference.<domain>,
   ## nodes and uploads are their own rules, the same way)
