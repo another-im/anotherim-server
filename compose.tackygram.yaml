@@ -30,8 +30,8 @@
 # DAC_READ_SEARCH, to read ejabberd's files), no network, a read-only root
 # and a tmpfs /tmp; the database volume is mounted into it only with
 # CERTS=acme (compose.tackygram-acme.yaml). The gateway's plain loopback
-# listener is off (TACKYGRAM_HTTP_LISTEN=off in its env): ejabberd, apushd
-# and the people directory share this network namespace, and that listener
+# listener is off (TACKYGRAM_HTTP_LISTEN=off in its env): ejabberd and
+# apushd share this network namespace, and that listener
 # believes an X-Real-IP from the loopback.
 services:
   ejabberd:

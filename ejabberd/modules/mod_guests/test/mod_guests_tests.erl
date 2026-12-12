@@ -119,7 +119,7 @@ fence_refuses() ->
     refused(msg(<<"bob%example.org@matrix.example.com">>)),
     refused(#iq{type = set, id = <<"t">>, from = guest_jid(), to = j(<<"telegram.example.com">>),
 		sub_els = [#disco_info{}]}),
-    refused(#iq{type = get, id = <<"p">>, from = guest_jid(), to = j(<<"people.example.com">>),
+    refused(#iq{type = get, id = <<"p">>, from = guest_jid(), to = j(<<"up.example.com">>),
 		sub_els = [#disco_info{}]}),
     refused(#presence{type = subscribe, from = guest_jid(), to = j(<<"ann@example.com">>)}),
     refused(#presence{type = subscribe, from = guest_jid(), to = j(<<"lobby@conference.example.com">>)}),

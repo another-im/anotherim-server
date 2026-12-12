@@ -306,7 +306,7 @@ check "it is bob's message, the announcement" \
 
 # Other clients' registrations are mod_push's alone: a Conversations-style
 # enable (publish-options with only a secret) and one with no form at all,
-# at a stand-in App Server (people.<domain>, a component, the directory
+# at a stand-in App Server (mux.<domain>, a component, the group rooms
 # off here). bob calls ann, then
 # writes to her: each of the two gets both pushes as mod_push makes them,
 # the publish-options as sent and nothing of mod_apush's (with this
@@ -315,14 +315,14 @@ check "it is bob's message, the announcement" \
 # gets the message, sealed as before, and not the call.
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 p2log=$(mktemp)
-client appserver 127.0.0.1 5352 "people.$DOMAIN" "$(own PEOPLE_COMPONENT)" 40 >"$p2log" 2>&1 &
+client appserver 127.0.0.1 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 40 >"$p2log" 2>&1 &
 p2=$!
 for _ in $(seq 20); do grep -qxF ready "$p2log" && break; sleep 1; done
-check "a stand-in App Server connected as people.$DOMAIN" grep -qxF ready "$p2log"
-out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "people.$DOMAIN" conversations-1 \
+check "a stand-in App Server connected as mux.$DOMAIN" grep -qxF ready "$p2log"
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "mux.$DOMAIN" conversations-1 \
     secret=s3cr3t 2>&1 || true)
 check "ann enabled push at p2 with a secret only" grep -qxF enabled <<<"$out"
-out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "people.$DOMAIN" noform-1 - 2>&1 || true)
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "mux.$DOMAIN" noform-1 - 2>&1 || true)
 check "and with no form" grep -qxF enabled <<<"$out"
 sleep $((window + 1))
 before=$(envelopes | wc -l)

@@ -5,7 +5,8 @@ Versions are semantic from 0.1.0 (the tags before it were dates: v2026.10.26, v2
 
 ## Unreleased
 
-- The people directory no longer takes the `https://ns.another.im/directory/0` `<listing/>`/`<unlist/>` iqs, deprecated in 0.1.0: neither advertised nor answered (`service-unavailable`). A listing is XEP-0077 registration only (libtacky from 1.4.0), search stays XEP-0055 and the ad-hoc commands stay; libtacky 1.3.10 and older can still search but no longer list or unlist here (`directory/docs/directory-0.md`).
+- Removed: the people directory component (`people.<domain>`): `directory/` (the component, its suites, `docs/directory-0.md`, its image), `compose.directory.yaml`, `make directory-image`, `directory-publish`, `directory-import`, `directory-test`, `make env`'s `DIRECTORY*` settings and its component listener on 5352 (`PEOPLE_COMPONENT`). No standard or interop gain justified carrying it; one non-standard part less. Upgrade: `make env` (same settings) drops `compose.directory.yaml` from `compose.env` and the `PEOPLE_COMPONENT` map from `secrets.env`; `make up` with `--remove-orphans` (or `docker rm`) removes a running directory container, and `state/<domain>/directory/` and the `directory` volume may be deleted. Clients keep XEP-0055 search for any directory that offers it.
+- Added, commented out: stock `mod_vcard` search (XEP-0055 on `vjud.<domain>`, optionally LDAP-backed with `ldap_search_fields`) in `ejabberd.yml` for organisations that want a name directory. Off by default: it is not opt-in, lists every account with a vCard name and is searchable over federation (README.md, "User directory").
 
 ## 0.1.0 — 2026-12-12
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # make env: everything a deployment is, in state/<domain>/ (README.md,
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
-# DELTAGRAM, DIRECTORY, MUX, MATRIX_GW, UP_GATEWAY, ENGINE and the images; the other settings come from the environment
+# DELTAGRAM, MUX, MATRIX_GW, UP_GATEWAY, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
 # before anything is written. A second run keeps the secrets and keys, and
 # every setting not given is as the last run wrote it, else its default;
@@ -57,15 +57,6 @@
 #     dkim.pem       the domain's DKIM key (selector deltagram), made once the
 #                    same way (postimeesd dkim-keygen)
 #     dkim.txt       the TXT record dkim-keygen printed, for make dns
-#   directory/       0700, with DIRECTORY=1:
-#     env            0600, rewritten: people.<domain>, its component secret and port and
-#                    DIRECTORY_COUNTRY_CODE   the country of a number written without
-#                                             one, 1-3 digits (default none)
-#                    DIRECTORY_LOCAL_ONLY     1: only this server's users search (default),
-#                                             0: every federated server's too
-#                    DIRECTORY_SELF_PHONE     1: users list their own phone (default),
-#                                             0: a phone only from the registry import
-#                    DIRECTORY_SELF_CODE      the same for the personal code
 #   mux/             0700, with MUX=1:
 #     env            0600, rewritten: mux.<domain>, the server's domain, the
 #                    port of its own listener (5348) and its own secret
@@ -113,7 +104,7 @@ MUX=${MUX:-}
 # them empty when not given, so 0 is how a part is turned off
 CERTS=$(pick compose.env CERTS files)
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
-for f in TACKYGRAM DELTAGRAM DIRECTORY MUX MATRIX_GW UP_GATEWAY; do
+for f in TACKYGRAM DELTAGRAM MUX MATRIX_GW UP_GATEWAY; do
     eval "v=\${$f:-}"
     case $v:$(saved compose.env COMPOSE_FILE || :): in
         :*:compose.$(echo $f | tr A-Z_ a-z-).yaml:*|1:*) v=1 ;;
@@ -124,7 +115,6 @@ for f in TACKYGRAM DELTAGRAM DIRECTORY MUX MATRIX_GW UP_GATEWAY; do
 done
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
 [ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
-[ -z "$DIRECTORY" ] || : "${DIRECTORY_IMAGE:?}"
 [ -z "$MUX" ] || : "${MUX_IMAGE:?}"
 
 public=$(keep compose.env PUBLIC_PUSH '')
@@ -203,17 +193,6 @@ if [ -n "$DELTAGRAM" ]; then
     case $smarthost in *'
 '*) die "SMARTHOST is one line, host:port [user:pass]" ;; esac
 fi
-if [ -n "$DIRECTORY" ]; then   # libtacky's defaults (its tacky/xmpp/directory/README.md)
-    country=$(keep directory/env DIRECTORY_COUNTRY_CODE '') country=${country#+}
-    local_only=$(keep directory/env DIRECTORY_LOCAL_ONLY 1)
-    self_phone=$(keep directory/env DIRECTORY_SELF_PHONE 1)
-    self_code=$(keep directory/env DIRECTORY_SELF_CODE 1)
-    case $country in ''|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;;
-        *) die "DIRECTORY_COUNTRY_CODE is one to three digits, not '$country'" ;; esac
-    for v in LOCAL_ONLY=$local_only SELF_PHONE=$self_phone SELF_CODE=$self_code; do
-        case ${v#*=} in 0|1) ;; *) die "DIRECTORY_${v%%=*} is 0 or 1, not '${v#*=}'" ;; esac
-    done
-fi
 
 # ejabberd; with MUX=1 the domain takes anonymous logins too (SASL
 # ANONYMOUS beside the accounts' SCRAM and FAST): the group rooms' guests
@@ -259,7 +238,11 @@ secret=$(component PUSH_COMPONENT "$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=
 mux_secret=$(component MUX_COMPONENT "m$(rand)" mux)
 tg_secret=$(component TELEGRAM_COMPONENT "t$(rand)" telegram)
 delta_secret=$(component DELTA_COMPONENT "d$(rand)" delta)
-people_secret=$(component PEOPLE_COMPONENT "p$(rand)" people)
+# the people directory's map, from before it was removed: nothing listens for it
+if grep -q '^EJABBERD_MACRO_PEOPLE_COMPONENT=' "$state/secrets.env"; then
+    (umask 077; grep -v '^EJABBERD_MACRO_PEOPLE_COMPONENT=' "$state/secrets.env" > "$state/secrets.env.tmp")
+    mv "$state/secrets.env.tmp" "$state/secrets.env"
+fi
 
 # compose
 files=compose.yaml
@@ -267,7 +250,6 @@ files=compose.yaml
 [ -n "$TACKYGRAM" ] && files=$files:compose.tackygram.yaml
 [ -n "$TACKYGRAM" ] && [ "$CERTS" = acme ] && files=$files:compose.tackygram-acme.yaml
 [ -n "$DELTAGRAM" ] && files=$files:compose.deltagram.yaml
-[ -n "$DIRECTORY" ] && files=$files:compose.directory.yaml
 [ -n "$MUX" ] && files=$files:compose.mux.yaml
 [ -n "$MUX" ] && [ "$CERTS" = acme ] && files=$files:compose.mux-acme.yaml
 [ -n "$MATRIX_GW" ] && files=$files:compose.matrix-gw.yaml
@@ -287,7 +269,6 @@ files=compose.yaml
         echo "TACKYGRAM_HTTPS_PORT=$https_port"
     fi
     [ -z "$DELTAGRAM" ] || echo "DELTAGRAM_IMAGE=$DELTAGRAM_IMAGE"
-    [ -z "$DIRECTORY" ] || echo "DIRECTORY_IMAGE=$DIRECTORY_IMAGE"
     [ -z "$MUX" ] || { echo "MUX_IMAGE=$MUX_IMAGE"; echo "MUX_PUBLIC_IP=$IP"; }
     [ -z "$public" ] || echo "PUBLIC_PUSH=$public"
     [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
@@ -441,20 +422,6 @@ if [ -n "$DELTAGRAM" ]; then
         mv "$dir/dkim.txt.tmp" "$dir/dkim.txt"
     fi
     echo "make env: Delta Chat: delta.$DOMAIN, mail for @$DOMAIN on port 25${legacy_mx:+, the rest to $legacy_mx}${smarthost:+, out through ${smarthost%% *}}" >&2
-fi
-
-# the people directory: its env
-if [ -n "$DIRECTORY" ]; then
-    dir=$state/directory
-    mkdir -p "$dir"
-    chmod 0700 "$dir"
-    (umask 077; printf '%s\n' '# make env: the people directory (rewritten by every make env DIRECTORY=1)' \
-        "DIRECTORY_DOMAIN=people.$DOMAIN" "COMPONENT_SECRET=$people_secret" "DIRECTORY_PORT=5352" \
-        "DIRECTORY_COUNTRY_CODE=$country" "DIRECTORY_LOCAL_ONLY=$local_only" \
-        "DIRECTORY_SELF_PHONE=$self_phone" "DIRECTORY_SELF_CODE=$self_code" > "$dir/env.tmp")
-    mv "$dir/env.tmp" "$dir/env"
-    echo "make env: people directory: people.$DOMAIN, country code ${country:-none}," \
-        "local only $local_only, self phone $self_phone, self code $self_code" >&2
 fi
 
 # the group rooms (MUX): its env; other servers reach mux.<domain> over

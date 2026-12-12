@@ -8,7 +8,7 @@
 %%%   archive), the bare domain and the services named in `services`
 %%%   (conference.<domain> and the group rooms' component), a room's
 %%%   occupants included. Anything else -- another user, any other
-%%%   component (a gateway, the directory, push, upload, pubsub.), any
+%%%   component (a gateway, push, upload, pubsub.), any
 %%%   other server -- is refused not-allowed, as is any presence
 %%%   subscription, enabling push (XEP-0357), a room invite or decline
 %%%   (relayed to the JID it names) and subscribing another JID to a

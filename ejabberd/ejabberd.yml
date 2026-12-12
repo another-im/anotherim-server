@@ -21,8 +21,8 @@
 ###   ANONYMOUS_POW         the guests' proof of work in hex digits, auto
 ###                         (POW_DIFFICULTY's) unless given, 0 none
 ###   STUN_SECRET           generated once, kept in secrets.env
-###   PUSH_COMPONENT, MUX_COMPONENT, TELEGRAM_COMPONENT, DELTA_COMPONENT,
-###   PEOPLE_COMPONENT      the component listeners' hosts maps,
+###   PUSH_COMPONENT, MUX_COMPONENT, TELEGRAM_COMPONENT,
+###   DELTA_COMPONENT       the component listeners' hosts maps,
 ###                         {<name>: {password: <its own secret>}, ...},
 ###                         generated once, kept in secrets.env
 ###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
@@ -71,11 +71,8 @@
 ###   matrix-gw.yml, which includes this file and which the image's
 ###   entry point starts ejabberd on when the container's MATRIX_GW is 1.
 ###   mod_megolm (megolm/0's key claim) is on either way.
-### * The people directory (DIRECTORY=1 at make env) runs beside as the
-###   component people.<domain> (libtacky's `tackyd directory`): search by
-###   name, phone number or personal code, opt-in. It needs no module and no
-###   privilege here; mod_disco lists it among the domain's items while it
-###   is connected, as it lists every component.
+### * No user directory: mod_vcard's search is off (search: false below,
+###   and a commented-out vjud.<domain> for organisations that want one).
 ### * The UnifiedPush gateway (UP_GATEWAY=1 at make env) is apushd's second
 ###   component, up.<domain>: Conversations-style distributors register
 ###   there and get an https endpoint per app; a push POSTed to it reaches
@@ -214,14 +211,12 @@ listen:
   ## secrets.env, every name with a secret of its own. apushd is
   ## push.<domain> and up.<domain> (UP_GATEWAY=1) on 5347, the group rooms
   ## mux.<domain> on 5348, the Telegram gateway telegram.<domain> on 5350,
-  ## the Delta Chat gateway delta.<domain> on 5351, the people directory
-  ## people.<domain> on 5352. Other servers reach a component over
-  ## federation (5269), like any of this server's names.
+  ## the Delta Chat gateway delta.<domain> on 5351. Other servers reach
+  ## a component over federation (5269), like any of this server's names.
   - {port: 5347, ip: "127.0.0.1", module: ejabberd_service, global_routes: false, hosts: PUSH_COMPONENT}
   - {port: 5348, ip: "127.0.0.1", module: ejabberd_service, hosts: MUX_COMPONENT}
   - {port: 5350, ip: "127.0.0.1", module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
   - {port: 5351, ip: "127.0.0.1", module: ejabberd_service, hosts: DELTA_COMPONENT}
-  - {port: 5352, ip: "127.0.0.1", module: ejabberd_service, hosts: PEOPLE_COMPONENT}
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is
@@ -797,6 +792,24 @@ modules:
     access: tombstones
   mod_vcard:
     search: false
+    ## A name directory for an organisation (XEP-0055, vjud.<domain>; Gajim
+    ## and Psi search it, Conversations and Dino do not): replace the line
+    ## above with the ones below. OFF by default, because it is no opt-in:
+    ## it lists every account whose client wrote a vCard with a name, and
+    ## searches the vCard's other fields too (email, birthday, city,
+    ## organisation; `prefix*` wildcards), with no access rule or rate
+    ## limit of its own, for anyone, other servers' users included (over
+    ## federation). Right for a provisioned registry where everyone is meant
+    ## to be found; wrong for a public server (a name/email -> JID list for
+    ## spammers). With an LDAP registry, db_type: ldap and
+    ## ldap_search_fields make any attribute searchable (a phone number, a
+    ## personal code); the vCards are then read-only, from LDAP.
+    # search: true
+    # hosts: ["vjud.@HOST@"]
+    # name: "User directory"
+    # matches: 30
+    # allow_return_all: false
+    # search_all_hosts: false
   mod_vcard_xupdate: {}
   mod_version:
     show_os: false

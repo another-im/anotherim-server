@@ -36,11 +36,10 @@ call each check the `<what>: <outcome>` lines it prints):
   powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [SUBSCRIBER SUBSCRIBERPASSWORD]
   groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
   appserver HOST PORT NAME SECRET SECONDS
-  component HOST PORT NAME SECRET [SERVICE FIELD:VALUE]
+  component HOST PORT NAME SECRET [SERVICE streamhost:]
   gateway HOST PORT NAME SECRET USER COUNT
   privcomp HOST PORT NAME SECRET DOMAIN
   proxy65 HOST PORT PROXY JID PASSWORD TARGET TARGETPASSWORD
-  people HOST PORT JID PASSWORD SERVICE STEP...
   recv HOST PORT JID PASSWORD SECONDS
   idle HOST PORT JID PASSWORD answer|mute|mute-sm SECONDS
   phone HOST PORT JID PASSWORD PUSHJID NODE MODE SECONDS FIELD=VALUE...
@@ -985,7 +984,7 @@ def guest_fence(s, domain, contact):
     fence(s, "message to bob%%example.org@matrix.%s" % domain,
           "<message to=%s type='chat' id='f4'><body>spam</body></message>"
           % quoteattr("bob%%example.org@matrix.%s" % domain), "f4")
-    for c, id_ in (("telegram", "f5"), ("delta", "f6"), ("people", "f7")):
+    for c, id_ in (("telegram", "f5"), ("delta", "f6"), ("up", "f7")):
         fence(s, "iq to %s.%s" % (c, domain), "<iq type='get' id='%s' to='%s.%s'><query xmlns='%s'/></iq>"
               % (id_, c, domain, NS_DISCO_INFO), id_)
     fence(s, "push enable", "<iq type='set' id='f8'><enable xmlns='urn:xmpp:push:0' jid='push.example.org' node='n'/></iq>",
@@ -1195,7 +1194,7 @@ def appserver(host, port, name, secret, seconds):
     sock.close()
 
 
-def component(host, port, name, secret, service=None, search=None):
+def component(host, port, name, secret, service=None, ask_=None):
     sock = socket.create_connection((host, port), timeout=30)
     parser = ET.XMLPullParser(events=("start", "end"))
     sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
@@ -1254,22 +1253,17 @@ def component(host, port, name, secret, service=None, search=None):
     if not found:
         print("privilege: none", flush=True)
     if service:
-        field, value = search.split(":", 1)
-        payload = (search_form(field, value) if field != "streamhost"
-                   else "<query xmlns='%s'/>" % NS_BYTESTREAMS)
-        sock.sendall(("<iq type='%s' id='c1' from=%s to=%s>%s</iq>"
-                      % ("get" if field == "streamhost" else "set", quoteattr(name), quoteattr(service),
-                         payload)).encode())
+        if ask_ != "streamhost:":
+            sys.exit("component: unknown ask %s" % ask_)
+        sock.sendall(("<iq type='get' id='c1' from=%s to=%s><query xmlns='%s'/></iq>"
+                      % (quoteattr(name), quoteattr(service), NS_BYTESTREAMS)).encode())
         deadline, answer = time.time() + 10, None
         while answer is None and time.time() < deadline:
             answer = next((el for el in elements if el.tag.endswith("}iq") and el.get("id") == "c1"), None)
             elements.clear()
             if answer is None:
                 pump(max(0.1, deadline - time.time()))
-        if field == "streamhost":
-            print(streamhost_line(answer) if answer is not None else "streamhost: no answer", flush=True)
-        else:
-            print(found_line(field, answer) if answer is not None else "find %s: no answer" % field, flush=True)
+        print(streamhost_line(answer) if answer is not None else "streamhost: no answer", flush=True)
     sock.close()
 
 
@@ -1365,61 +1359,6 @@ def privcomp(host, port, name, secret, domain):
             cond = next((c.tag.split("}")[-1] for e in answer if e.tag.endswith("}error") for c in e), "?")
             print("plain iq %s: error %s" % (to, cond), flush=True)
     sock.close()
-
-
-NS_SEARCH = "jabber:iq:search"
-NS_DATA = "jabber:x:data"
-
-
-def search_form(field, value):
-    """A XEP-0055 search, a submitted form with one FIELD."""
-    return ("<query xmlns='%s'><x xmlns='%s' type='submit'>"
-            "<field var='FORM_TYPE'><value>%s</value></field>"
-            "<field var=%s><value>%s</value></field></x></query>"
-            % (NS_SEARCH, NS_DATA, NS_SEARCH, quoteattr(field), escape(value)))
-
-
-def found_line(field, r):
-    """`find FIELD: <jid>...`, `+ phone/code` when a row carries either, or the error."""
-    if r.get("type") != "result":
-        return "find %s: %s" % (field, outcome(r))
-    jids, extra = [], False
-    for item in r.iter("{%s}item" % NS_DATA):
-        for f in item.iter("{%s}field" % NS_DATA):
-            if f.get("var") == "jid":
-                jids.append(f.findtext("{%s}value" % NS_DATA))
-            elif f.get("var") in ("phone", "code"):
-                extra = True
-    return "find %s: %s%s" % (field, " ".join(jids), " + phone/code" if extra else "")
-
-
-def people(host, port, jid, password, service, *steps):
-    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
-    for n, step in enumerate(steps):
-        id_ = "p%d" % n
-        if step == "info":
-            info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", id_, to=service)
-            ident = info.find(".//{http://jabber.org/protocol/disco#info}identity")
-            feats = sorted(f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature"))
-            print("info: %s/%s %s" % (ident.get("category") if ident is not None else "-",
-                                      ident.get("type") if ident is not None else "-", " ".join(feats)), flush=True)
-        elif step == "unlist":
-            print("unlist: %s" % outcome(ask(s, "<query xmlns='%s'><remove/></query>" % NS_REGISTER,
-                                             id_, "set", service)), flush=True)
-        elif step.startswith("list:"):
-            _, name, phone, code = step.split(":", 3)
-            fields = "".join("<field var='%s'><value>%s</value></field>" % (k, escape(v))
-                             for k, v in (("name", name), ("phone", phone), ("code", code)) if v)
-            form = ("<query xmlns='%s'><x xmlns='%s' type='submit'>"
-                    "<field var='FORM_TYPE' type='hidden'><value>%s</value></field>%s</x></query>"
-                    % (NS_REGISTER, NS_DATA, NS_REGISTER, fields))
-            print("list: %s" % outcome(ask(s, form, id_, "set", service)), flush=True)
-        elif step.startswith("find:"):
-            _, field, value = step.split(":", 2)
-            print(found_line(field, ask(s, search_form(field, value), id_, "set", service)), flush=True)
-        else:
-            sys.exit("people: unknown step %s" % step)
-    s.close()
 
 
 NS_BYTESTREAMS = "http://jabber.org/protocol/bytestreams"
@@ -2545,8 +2484,6 @@ if __name__ == "__main__":
         privcomp(args[0], int(args[1]), *args[2:])
     elif cmd == "proxy65" and len(args) == 7:
         proxy65(args[0], int(args[1]), *args[2:])
-    elif cmd == "people" and len(args) >= 6:
-        people(args[0], int(args[1]), *args[2:])
     elif cmd == "call" and len(args) == 5:
         call(args[0], int(args[1]), *args[2:])
     elif cmd == "subscribe" and len(args) == 8:

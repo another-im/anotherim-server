@@ -34,13 +34,7 @@
 # readable by it alone; and a stand-in for the gateway, as 65534 with those
 # files, answers /tg/health over TLS on that port, the certificate valid
 # for the domain.
-# And, when the image DIRECTORY_IMAGE is there (make directory-image), the
-# people directory as people.<domain> beside the server, with the env make
-# env DIRECTORY=1 writes: listed in disco, found by name, phone number and
-# personal code (jid only), a one-letter name and a code held by another
-# refused, a searcher not of this domain's users refused until DIRECTORY_LOCAL_ONLY=0,
-# a code of one's own refused under DIRECTORY_SELF_CODE=0, unlisted. Exit
-# status 0 when every check holds; KEEP=1 leaves the containers behind.
+# Exit status 0 when every check holds; KEEP=1 leaves the containers behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -52,21 +46,18 @@ state=$root/state/$DOMAIN
 acme=$(mktemp -d)
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-directory $NAME-tg, volumes $NAME-directory $NAME-tls"; else
-        # The directory first, in a call of its own: it shares the server's
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-tg, volume $NAME-tls"; else
+        # The gateway's stand-in first, in a call of its own: it shares the server's
         # network, and podman refuses to remove a container another depends on.
-        "$ENGINE" rm -f "$NAME-directory" "$NAME-tg" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-tg" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-        "$ENGINE" volume rm -f "$NAME-directory" "$NAME-tls" >/dev/null 2>&1 || true
+        "$ENGINE" volume rm -f "$NAME-tls" >/dev/null 2>&1 || true
         rm -rf "$acme"
     fi
 }
 on_exit cleanup
 
-directory_env() {   # directory_env SETTING...: make env for the test domain, with the directory
-    make_env DIRECTORY=1 "$@"
-}
-directory_env DIRECTORY_COUNTRY_CODE=372 DIRECTORY_LOCAL_ONLY=1 DIRECTORY_SELF_PHONE=1 DIRECTORY_SELF_CODE=1
+make_env
 certs
 start_server
 ctl register ann "$DOMAIN" secret-ann >/dev/null
@@ -87,6 +78,7 @@ echo "$out" | sed 's/^/      /'
 check "disco names the MUC and upload services under the domain" \
     grep -q "^items: .*conference.$DOMAIN.* upload.$DOMAIN" <<<"$out"
 check "and the bytestreams proxy, proxy.$DOMAIN" grep -q "^items: .* proxy.$DOMAIN " <<<"$out"
+check "and no user directory (mod_vcard's search off)" bash -c '! grep -q "^items: .*vjud\\." <<<"$0"' "$out"
 check "the STUN/TURN services are the domain's, once" has "stun/turn hosts: $DOMAIN"
 admin=$(sed -n 's/^commands: //p' <<<"$out")
 ann=$(client services localhost 5223 "ann@$DOMAIN" new-secret-ann 2>&1 | sed -n 's/^commands: //p')
@@ -204,54 +196,4 @@ echo "$out" | sed 's/^/      /'
 "$ENGINE" rm -f "$NAME-tg" >/dev/null 2>&1 || true
 check "the gateway, as 65534 with that copy, answers /tg/health over TLS on 5444 for $DOMAIN" has "health: ok"
 
-DIRECTORY_IMAGE=${DIRECTORY_IMAGE:-dev.another.im/another-im/people-directory:latest}
-if ! "$ENGINE" image inspect "$DIRECTORY_IMAGE" >/dev/null 2>&1; then
-    echo "skip  the people directory: no image $DIRECTORY_IMAGE (make directory-image)"
-    exit "$fail"
-fi
-directory() {   # (re)start the directory with state/<domain>/directory/env, its store kept
-    "$ENGINE" rm -f "$NAME-directory" >/dev/null 2>&1 || true
-    "$ENGINE" run -d --name "$NAME-directory" --network "container:$NAME" \
-        --env-file "$state/directory/env" -v "$NAME-directory:/var/lib/directory" "$DIRECTORY_IMAGE" >/dev/null
-    for _ in $(seq 20); do
-        out=$(people "bob@$DOMAIN" secret-bob info)
-        grep -q '^info: directory/user' <<<"$out" && break
-        sleep 1
-    done
-}
-people() {      # people JID PASSWORD STEP...
-    client people localhost 5223 "$1" "$2" "people.$DOMAIN" "${@:3}" 2>&1 || true
-}
-elsewhere() {   # elsewhere FIELD:VALUE: a search by the component push.<domain>, none of this domain's users
-    client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" "people.$DOMAIN" "$1" 2>&1 | grep '^find' || true
-}
-directory
-echo "$out" | sed 's/^/      /'
-check "people.$DOMAIN is a directory/user with search, forms, the listing and commands" \
-    has "info: directory/user http://jabber.org/protocol/commands http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items jabber:iq:register jabber:iq:search jabber:x:data"
-out=$(client services localhost 5223 "bob@$DOMAIN" secret-bob 2>&1 || true)
-check "disco names people.$DOMAIN under the domain" grep -q "^items: .*people.$DOMAIN" <<<"$out"
-out=$(people "ann@$DOMAIN" new-secret-ann "list:Ann Example:+372 5123 4567:38001011234")
-out+=$'\n'$(people "bob@$DOMAIN" secret-bob "find:name:ann" "find:phone:5123 4567" "find:code:38001011234" \
-    "find:name:a" "list:Bob:+37250000000:38001011234")
-out+=$'\n'$(elsewhere name:ann)
-echo "$out" | sed 's/^/      /'
-check "ann lists herself" has "list: result"
-check "bob finds her by name, phone (without its country code) and code, jid only" \
-    [ "$(grep -c "^find [a-z]*: ann@$DOMAIN\$" <<<"$out")" = 3 ]
-check "a one-letter name is not searched" has "find name: error not-acceptable"
-check "bob's listing with her code is refused" has "list: error conflict"
-check "a searcher not of this domain's users is refused (DIRECTORY_LOCAL_ONLY=1)" has "find name: error forbidden"
-directory_env DIRECTORY_LOCAL_ONLY=0 DIRECTORY_SELF_CODE=0
-directory
-out=$(elsewhere name:ann)
-out+=$'\n'$(people "bob@$DOMAIN" secret-bob "list:Bob::49001011234" "list:Bob Example::")
-out+=$'\n'$(people "ann@$DOMAIN" new-secret-ann unlist)
-out+=$'\n'$(people "bob@$DOMAIN" secret-bob "find:name:ann")
-echo "$out" | sed 's/^/      /'
-check "with DIRECTORY_LOCAL_ONLY=0 it finds her, the store kept" has "find name: ann@$DOMAIN"
-check "with DIRECTORY_SELF_CODE=0 bob's own code is refused, his name listed" \
-    [ "$(grep '^list: ' <<<"$out" | tr '\n' ,)" = "list: error not-allowed,list: result," ]
-check "ann unlists herself" has "unlist: result"
-check "and nobody finds her" has "find name: "
 exit "$fail"

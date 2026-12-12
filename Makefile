@@ -1,18 +1,13 @@
 # anotherim-server: ejabberd (upstream's master at a pinned commit, with the
 # patches master lacks; ejabberd/Dockerfile) with the organisation's modules,
 # the push daemon beside it and, when wanted, the Telegram gateway, the Delta Chat
-# gateway, the people directory and the group rooms (MUX), run by compose
+# gateway and the group rooms (MUX), run by compose
 # (docker or podman). One image and one configuration everywhere; a
 # deployment is its environment, which `make env` writes into
 # state/<domain>/ (README.md).
 #
 #   make image                         the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
-#   make directory-image | directory-publish    the people directory's image: libtacky's
-#                                      tackyd built at LIBTACKY_REF, directory/component/
-#                                      appended (directory/Dockerfile)
-#   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
-#                                      in libtacky's build image, against a built checkout
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota
 #                                      live tests of the image (tests/)
@@ -23,13 +18,11 @@
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
-#            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
+#            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
 #            [UP_GATEWAY=1 [UP_GATEWAY_OPEN=1] [UP_GATEWAY_DENY=...] [UP_GATEWAY_PORT=8091] [UP_GATEWAY_URL=https://...]]
 #                                      state/<domain>/, by env.sh, which lists every setting
-#   make directory-import DOMAIN=... CSV=registry.csv
-#                                      a registry (jid,name,phone,code) into the running directory
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1]
 #                                      state/<domain>/dns.zone: the records the domain needs
 #                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
@@ -46,7 +39,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -56,7 +49,6 @@ VERSION      ?= $(shell git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/d
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
-DIRECTORY_IMAGE ?= $(REGISTRY)/people-directory:latest
 MUX_IMAGE ?= $(REGISTRY)/mux:0.2
 STATE   = $(CURDIR)/state/$(DOMAIN)
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
@@ -91,33 +83,6 @@ publish:
 	@v='$(VERSION)'; case $$v in ''|*-*) ;; *) for t in $$v $${v%.*}; do \
 	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/anotherim-server:$$t && $(ENGINE) push $(REGISTRY)/anotherim-server:$$t || exit 1; done ;; esac
 
-# The people directory's image builds libtacky's tackyd from its source and
-# appends directory/component/ to it: LIBTACKY_REF and LIBTACKY_GIT, when
-# given, replace directory/Dockerfile's.
-directory-image:
-	$(ENGINE) build -t $(DIRECTORY_IMAGE) $(if $(LIBTACKY_REF),--build-arg LIBTACKY_REF=$(LIBTACKY_REF)) \
-	    $(if $(LIBTACKY_GIT),--build-arg LIBTACKY_GIT=$(LIBTACKY_GIT)) directory
-
-directory-publish:
-	$(ENGINE) push $(DIRECTORY_IMAGE)
-
-# A registry into the running directory, all or nothing (README.md, "People directory").
-directory-import:
-	$(need_domain)
-	$(need_env)
-	$(if $(CSV),,$(error CSV=<the registry, jid,name,phone,code> is required))
-	$(compose) exec -T directory people-directory import - < $(CSV)
-
-# The directory's unit suites (directory/tests/run.tcl) in libtacky's build
-# image (its docker/run.sh), against LIBTACKY, a built libtacky checkout
-# (default ../libtacky: its tacky/, _build/ext and tests/client's fakepeer);
-# this checkout is mounted beside it, and DIRECTORY_RUN_EXTRA adds mounts
-# (a worktree whose _build is a symlink needs its target).
-DIRECTORY_LIBTACKY = $(abspath $(or $(LIBTACKY),../libtacky))
-directory-test:
-	cd $(DIRECTORY_LIBTACKY) && LIBTACKY_RUN_ARGS="-v $(CURDIR):$(CURDIR) $(DIRECTORY_RUN_EXTRA)" \
-	    docker/run.sh bash -c 'DIRECTORY_LIBTACKY=/src tclsh9.0 $(CURDIR)/directory/tests/run.tcl $(SUITES)'
-
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
 
@@ -133,10 +98,9 @@ test-module-deb: module-deb
 test-matrix-deb: module-deb
 	ENGINE=$(ENGINE) tests/matrix-deb.sh dist
 
-# A login with a FAST token, and the password change it may not make; and
-# the people directory when DIRECTORY_IMAGE is there (make directory-image).
+# A login with a FAST token, and the password change it may not make.
 test-login: image
-	ENGINE=$(ENGINE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) tests/login.sh $(IMAGE)
+	ENGINE=$(ENGINE) tests/login.sh $(IMAGE)
 
 # tls-sync.sh, the Telegram gateway's copy of the server's certificate, on
 # the layouts a server keeps it in (one file, certbot's, several, ACME's).
@@ -237,9 +201,9 @@ env:
 	$(need_domain)
 	$(need_ip)
 	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    DIRECTORY=$(DIRECTORY) MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) UP_GATEWAY=$(UP_GATEWAY) ENGINE=$(ENGINE) \
+	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) UP_GATEWAY=$(UP_GATEWAY) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) MUX_IMAGE=$(MUX_IMAGE) ./env.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's: the host and the
 # MUC service, the SRV records clients, servers and calls look up; with

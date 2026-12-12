@@ -19,7 +19,7 @@
 # message comes back from each; the fence (mod_guests) refuses it
 # not-allowed a message and a subscription to ann, a message to
 # victim@example.org (and no s2s connection is started), one to the Matrix
-# gateway, iqs to telegram., delta. and people.<domain>, a push enable and
+# gateway, iqs to telegram., delta. and up.<domain>, a push enable and
 # the domain's TURN (XEP-0215), and ann's archive holds nothing of it; it
 # may not create an account's invitation (the fence, by the session), change its password,
 # ask for an upload slot, create a node
@@ -164,8 +164,8 @@ check "the fence refuses its message to ann" has "fence message to ann@$DOMAIN: 
 check "and its subscription to her" has "fence subscription to ann@$DOMAIN: error not-allowed"
 check "a message to another server" has "fence message to victim@example.org: error not-allowed"
 check "one to the Matrix gateway" has "fence message to bob%example.org@matrix.$DOMAIN: error not-allowed"
-check "the gateways and the directory" \
-    eval 'for c in telegram delta people; do has "fence iq to $c.$DOMAIN: error not-allowed" || exit 1; done'
+check "the gateways and the UnifiedPush gateway" \
+    eval 'for c in telegram delta up; do has "fence iq to $c.$DOMAIN: error not-allowed" || exit 1; done'
 check "and a push enable" has "fence push enable: error not-allowed"
 check "and TURN (the external services; by the session, not the name)" has "fence external services: error not-allowed"
 check "no s2s connection was started" eval '! "$ENGINE" logs "$NAME" 2>&1 | grep -q "Outbound s2s connection started"'

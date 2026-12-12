@@ -8,7 +8,7 @@ configuration for every deployment, run by compose (Docker or Podman) with the p
 like, the Telegram gateway
 [tackygram](https://dev.another.im/another-im/tackygram), the Delta Chat
 gateway [deltagram](https://dev.another.im/another-im/deltagram), the
-people directory, the group rooms of
+group rooms of
 [MUX](https://dev.another.im/another-im/mux) and a UnifiedPush gateway
 for Conversations-style distributors (apushd's). The Makefile builds the
 image and writes a deployment's environment and DNS zone.
@@ -20,13 +20,9 @@ anotherim-server/
   compose.acme.yaml        port 80 for ejabberd's own Let's Encrypt, when CERTS=acme
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
   compose.deltagram.yaml   the Delta Chat gateway beside them and port 25, when DELTAGRAM=1
-  compose.directory.yaml   the people directory beside them, when DIRECTORY=1
   compose.mux.yaml        the group rooms (MUX) beside them, when MUX=1
   compose.up-gateway.yaml  apushd's UnifiedPush gateway: its endpoint's port, its volume, when UP_GATEWAY=1
   docs/up-gateway.md       the UnifiedPush gateway: protocol, endpoints, rollout, a client note
-  directory/               the people directory: its component (Tcl on libtacky's component API),
-                           protocol (docs/directory-0.md), suites and image (libtacky's tackyd
-                           built from its source, the component appended)
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
     Dockerfile             the image: ejabberd master at a pinned commit, built from source with
@@ -62,7 +58,7 @@ anotherim-server/
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. See "Delta Chat" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
-| **people directory** | Optional: `people.<domain>`, a component that finds a person by name, phone number or personal code among the users who listed themselves, and an imported registry. See "People directory" below. |
+| **user directory** | None by default. An organisation that wants one turns on stock `mod_vcard` search (XEP-0055, `vjud.<domain>`), commented out in `ejabberd.yml`; it lists everyone, no opt-in. See "User directory" below. |
 | **group rooms (MUX)** | Optional: the component [MUX](https://dev.another.im/another-im/mux) as `mux.<domain>`: rooms of text, voice and feed channels with members, roles and invite links, open to the users of every server over federation; any MUC client joins a text channel as an XEP-0045 room. See "Group rooms (MUX)" below. |
 | **guests** | With the group rooms: anonymous logins (SASL ANONYMOUS, RFC 4505) on the domain itself, for whoever opens a room's link without an account, after a proof of work, at most 20 an address a minute and 1000 at once. A guest is a random user for one session that writes only to itself, the domain and the rooms (`mod_guests`), and everything ejabberd kept for it goes when it leaves, or at the next start after a crash. See "Guests" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
@@ -75,8 +71,8 @@ archive moves to PostgreSQL: `sql_type: pgsql` and its connection options.
 ### Namespaces
 
 another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`
-(libtacky 1.3 on), and only these: every module, the Matrix gateway, the
-people directory and apushd read, advertise, answer and send them alone.
+(libtacky 1.3 on), and only these: every module, the Matrix gateway
+and apushd read, advertise, answer and send them alone.
 
 ## Running a server
 
@@ -106,14 +102,12 @@ That is all `make up` does, but for asking for the certificate once with
 | apushd | its own repository (`make image` there; with `UP_GATEWAY=1` a build with the UnifiedPush gateway, its `feat/up-gateway` and later) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/deltagram:latest` |
-| the people directory, with `DIRECTORY=1` | `make directory-image` here | `dev.another.im/another-im/people-directory:latest` |
 | MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:latest` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
-its own repository (the directory's is `make directory-publish` here),
-after you log in to dev.another.im. A server pulls what it does not have.
+its own repository, after you log in to dev.another.im. A server pulls what it does not have.
 Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
-`DELTAGRAM_IMAGE=`, `DIRECTORY_IMAGE=` and `MUX_IMAGE=` at `make env`.
+`DELTAGRAM_IMAGE=` and `MUX_IMAGE=` at `make env`.
 
 ### Certificate
 
@@ -174,7 +168,7 @@ Two ways, chosen at `make env`:
 
 Beside them are `apushd/` (Push, below) and, with `TACKYGRAM=1`,
 `tackygram/` (Telegram, below), with `DELTAGRAM=1` `deltagram/` (Delta
-Chat, below), with `DIRECTORY=1` `directory/` (People directory, below), with `MUX=1`
+Chat, below), with `MUX=1`
 `mux/` (Group rooms, below). All of it is written by `env.sh`, which
 `make env` runs and whose header lists every file and setting. It checks
 what it is given before it writes anything, so a refused `make env`
@@ -188,9 +182,9 @@ Each component has a listener of its own on 127.0.0.1, its `hosts` map a
 macro in `secrets.env` naming it alone with a secret of its own, and only
 its own secret in its env: apushd (`push.<domain>`, `up.<domain>`) on
 5347, MUX on 5348, the Telegram gateway on 5350, the Delta Chat gateway
-on 5351, the people directory on 5352. A listener lets a component send
+on 5351. A listener lets a component send
 from any name in its map, so one component per listener is what keeps
-apushd, the directory or a gateway from acting as another (the gateways
+apushd or a gateway from acting as another (the gateways
 hold XEP-0356 privileges). A part that is off still has its entry, its
 secret in no one's env.
 
@@ -257,7 +251,7 @@ Published on the host:
   (`UP_GATEWAY_PORT`), the UnifiedPush endpoints, for the TLS proxy that
   is `https://up.<domain>` (see "UnifiedPush gateway").
 
-The component ports (5347-5352) and the admin API on 5280 stay inside the container.
+The component ports (5347-5351) and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
 
 The published ports must reach the containers with each client's own
@@ -439,8 +433,8 @@ itself. Of several certificates it takes the one valid now for
 while ejabberd is still writing it. `make env` writes the gateway's
 `TACKYGRAM_HTTPS_LISTEN`, `TACKYGRAM_TLS_CERT`, `TACKYGRAM_TLS_KEY` and
 `TACKYGRAM_PROXY_URL=https://<domain>:5444/tg/`, and turns its plain
-loopback listener off (`TACKYGRAM_HTTP_LISTEN=off`): ejabberd, apushd and
-the people directory share its network namespace, and that listener
+loopback listener off (`TACKYGRAM_HTTP_LISTEN=off`): ejabberd and apushd
+share its network namespace, and that listener
 takes a client's address from `X-Real-IP` sent from the loopback. If
 `tackygram-tls` logs "no certificate for <domain> with its key yet",
 the gateway has no HTTPS and copies files.
@@ -621,74 +615,25 @@ The packs' files are ordinary uploads (see "Uploads"): whatever removes
 old files from the `uploads` volume empties the catalogue's packs with
 them.
 
-### People directory
+### User directory
 
-`make env ... DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372` adds the people
-directory (`compose.directory.yaml`), `people-directory` (`directory/`) as the
-component `people.<domain>` in ejabberd's network namespace, on the
-loopback component port 5352 with its own secret. ejabberd lists it among
-the domain's disco items while it is connected; a client finds it there as
-a `directory`/`user` service with `jabber:iq:search`. `env.sh` writes
-`state/<domain>/directory/env` (0600), and each setting below is the one
-given, else the one written last time, else the directory's default:
+There is none by default, and no component of ours: a public server
+lists nobody, and people find each other by address or invite link
+(`mod_invites`). For an organisation where everyone is meant to be found
+(a provisioned staff or citizen registry), stock `mod_vcard` search
+answers XEP-0055 on `vjud.<domain>` (Gajim and Psi search it;
+Conversations and Dino do not). `ejabberd.yml` carries it commented out
+under `mod_vcard`; uncomment it and replace `search: false`.
 
-| setting | | default |
-|---|---|---|
-| `DIRECTORY_COUNTRY_CODE` | the country of a phone number written without one, 1-3 digits | none: such a number is taken as international |
-| `DIRECTORY_LOCAL_ONLY` | `1`: only this server's users may search; `0`: users of every federated server too | `1` |
-| `DIRECTORY_SELF_PHONE` | `1`: a user may list a phone number of their own; `0`: only the one the registry gave them | `1` |
-| `DIRECTORY_SELF_CODE` | the same for the personal code | `1` |
-
-- **Search** (XEP-0055, a data form): `name` (each word starts a word of
-  the listed name, case aside; the longest word at least two letters),
-  `phone` (exact, after normalising to digits, no `+`; a number written
-  without a country code is taken in `DIRECTORY_COUNTRY_CODE`, so `+372
-  5123 4567`, `37251234567` and `5123 4567` are one number), `code` (the
-  personal code, exact). The answer gives the address and the name, never
-  the phone or the code; 30 rows at most, nothing for an empty query.
-  Searches are limited per minute to 30 per user, 90 per server and 300 in
-  all, beyond which the answer is `resource-constraint`; other limits are
-  the program's options, given as the service's command in a compose
-  override (`command: [run, -rate, "60", -domain-rate, "300"]`).
-- **Opt-in.** Nobody is listed until they list themselves: an XEP-0077
-  registration with `people.<domain>` (a form of `name`, `phone` and
-  `code`; what is left out is not listed), or the ad-hoc command `list`
-  there; XEP-0077's `<remove/>` or the command `unlist` removes the
-  entry. Only users of this domain list, and only themselves. A personal
-  code or a registry's phone number someone else holds is refused. A
-  self-listed phone or code is a claim nobody checked; with a registry,
-  `DIRECTORY_SELF_PHONE=0` and `DIRECTORY_SELF_CODE=0` take both from it
-  alone.
-- **A registry.** For a provisioned population (the state-messenger case),
-  load a CSV of `jid,name,phone,code` into the running directory:
-
-  ```sh
-  make directory-import DOMAIN=chat.example.org CSV=registry.csv
-  ```
-
-  The rows are provisioned: their owners cannot change or remove the name,
-  the code or a phone the registry gave, but may add a phone where it gave
-  none. One bad line fails the whole import, every bad line named.
-
-The store is the compose volume `directory`, a plain SQLite file
-(`people.db`): names, phone numbers and personal codes are **not
-encrypted at rest**, so treat the volume as the server's own data. The
-directory logs counts only, never what was searched or listed.
-`directory/docs/directory-0.md` is the protocol in full, the single
-source of truth (libtacky keeps only the client's side), and
-`directory/README.md` the program, its options and the personal-code
-lookup (`people-directory broker`).
-
-The directory is a Tcl component on libtacky's public component API
-(`tacky::xmpp::component`); until libtacky 1.3 it was libtacky's own
-`tackyd directory`. `make directory-image` (`directory/Dockerfile`) builds
-libtacky's `tackyd` from its source at `LIBTACKY_REF`, with no media
-backend, appends `directory/component/` to it as the program
-`people-directory`, and puts it on Debian's slim base. `LIBTACKY_REF=`
-and `LIBTACKY_GIT=` (another clone) at `make directory-image` build
-another libtacky. `make directory-test` runs its suites in libtacky's
-build image against a built libtacky checkout (`LIBTACKY`, default
-`../libtacky`).
+It is **not opt-in**: it lists every account whose client wrote a vCard
+with a name, searches the vCard's other fields too (email, birthday,
+city, organisation; `prefix*` wildcards), and has no access rule or rate
+limit of its own, so anyone may search it, other servers' users
+included, over federation. On a public server that is a name/email to
+JID list for spammers; keep it off there. With an LDAP registry,
+`db_type: ldap` and `ldap_search_fields` make any attribute searchable
+(a phone number, a personal code), and the vCards come read-only from
+LDAP.
 
 ### Group rooms (MUX)
 
@@ -868,7 +813,7 @@ register and are pushed as before.
   `MUX=1`, `mux.<domain>` (`mux.<domain>` after the rename), their
   occupants included. Anything else gets `not-allowed`: another user of
   this or any server (no s2s connection is opened), the gateways
-  (`telegram.`, `delta.`, the Matrix gateway's `matrix.`), the directory,
+  (`telegram.`, `delta.`, the Matrix gateway's `matrix.`),
   push, upload, `pubsub.`; any presence subscription and any push enable,
   wherever it goes. Of the bare domain a guest may ask (an iq get or set) only disco,
   ping, time, version, last activity, the server's vCard and a roster
@@ -921,9 +866,7 @@ register and are pushed as before.
   storage and vCard tables (`sweep: false` turns it off).
 - **Not purged, anywhere.** What a guest left outside ejabberd stays: its
   rows in MUX's store (a guest is never a member there, but the archive
-  keeps its messages), Matrix gateway rooms, a directory listing (the
-  fence keeps a guest from the directory and the gateways now, but not
-  what was made before), apushd's registrations.
+  keeps its messages), Matrix gateway rooms, apushd's registrations.
 - **Named by ejabberd, told apart by the session.** The image's ejabberd
   (upstream's master) names an anonymous user by digits alone (a random
   number and a counter) and has the ACL rule `anonymous_user: true`
@@ -1259,7 +1202,7 @@ to another ejabberd release, and rebuild it for that one.
 
 ```sh
 make test               # the modules' eunit suites (≥ 99 % lines covered), in the image build
-make test-login         # live: FAST tokens, the password rule, upload, proxy, components, directory
+make test-login         # live: FAST tokens, the password rule, upload, proxy, components
 make test-tls-sync      # tls-sync.sh on the certificate layouts a server keeps
 make test-guests        # live: anonymous logins with MUX=1, proof of work, fence, rate, sweep; ~1 min
 make test-acme          # live: the compose deployment with CERTS=acme against step-ca; ~2 min
