@@ -1,0 +1,93 @@
+# tests/matrix-cluster.sh's rig: the Matrix gateway on two ejabberd nodes
+# (ejabberd@ejabberd1, ejabberd@ejabberd2 joining it) on one PostgreSQL, a
+# Synapse as synapse.test, and the client container as another.test: its
+# proxy (tests/matrix/proxy.py) forwards 8448 and 5223 to the node the
+# script names, so Synapse and the XMPP driver reach the node the script
+# wants. tests/compose.matrix.yaml's rig otherwise; nothing published.
+x-node: &node
+  image: ${IMAGE:?}
+  env_file:
+    - ${STATE:?}/settings.env
+    - ${STATE:?}/secrets.env
+  healthcheck:
+    test: [CMD, ejabberdctl, status]
+    interval: 2s
+    retries: 90
+  cpus: 2
+  mem_limit: 2g
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?}
+    env_file:
+      - ${STATE:?}/postgres.env
+    command: [postgres, -c, max_connections=200]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ${ROOT:?}/ejabberd/sql:/anotherim-sql:ro,z
+      - ${ROOT:?}/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      retries: 60
+    cpus: 2
+    mem_limit: 1g
+
+  ejabberd1:
+    <<: *node
+    hostname: ejabberd1
+    environment: {NODE: ejabberd1, SEED: "", ERL_DIST_PORT: "4370"}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - db1:/opt/ejabberd/database
+      - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro,z
+
+  ejabberd2:
+    <<: *node
+    hostname: ejabberd2
+    environment: {NODE: ejabberd2, SEED: ejabberd1, ERL_DIST_PORT: "4370"}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ejabberd1:
+        condition: service_healthy
+    volumes:
+      - db2:/opt/ejabberd/database
+      - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro,z
+
+  synapse:
+    image: ${SYNAPSE_IMAGE:?}
+    environment:
+      SSL_CERT_FILE: /conf/ca.crt
+    entrypoint: ["sh", "-c", "python -m synapse.app.homeserver -c /conf/homeserver.yaml --generate-keys && exec python -m synapse.app.homeserver -c /conf/homeserver.yaml"]
+    volumes:
+      - ${MATRIX_CA:?}:/conf:ro,z
+      - synapse:/data
+    networks:
+      default:
+        aliases: [synapse.test]
+    cpus: 2
+    mem_limit: 2g
+
+  client:
+    image: ${CLIENT_IMAGE:?}
+    command: ["python3", "/rig/proxy.py"]
+    environment:
+      SSL_CERT_FILE: /ca.crt
+    networks:
+      default:
+        aliases: [another.test, conference.another.test, matrix.another.test]
+    volumes:
+      - ./matrix:/rig:ro,z
+      - ./xmpp-client.py:/rig-xmpp-client.py:ro,z
+      - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
+
+volumes:
+  db1:
+  db2:
+  postgres:
+  synapse:

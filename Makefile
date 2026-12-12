@@ -19,6 +19,7 @@
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.09-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
+#   make test-matrix-cluster           live: the Matrix gateway on two nodes, Synapse on either, a node stopped
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
@@ -44,7 +45,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load
+.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-matrix test-matrix-cluster test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -197,6 +198,11 @@ test-mux:
 # Synapse under a test CA, both sides driven by the rig's clients (tests/matrix/).
 test-matrix: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-rig) tests/matrix.sh
+
+# The Matrix gateway on two nodes (tests/matrix-cluster.sh): a room joined
+# through one node, Synapse on the other, the first stopped and back.
+test-matrix-cluster: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-cluster) tests/matrix-cluster.sh
 
 # Megolm channels with real clients (tests/megolm.sh): the Matrix rig with
 # MUX beside the server and libtacky's device in MUX channels in Megolm mode
