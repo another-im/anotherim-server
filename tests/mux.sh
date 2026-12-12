@@ -87,6 +87,11 @@ menv MUX=1 CERTS=acme >/dev/null
 check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$mux_secret"
 check "with CERTS=acme the files come after acme's, the certificate overlay last" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
+# a make env given only the domain and address keeps CERTS and the parts
+menv >/dev/null
+check "and a make env given neither MUX nor CERTS keeps both" \
+    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
+menv CERTS=files >/dev/null
 
 zone=$(mdns)
 sed 's/^/      /' "$zone"
@@ -211,10 +216,10 @@ out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused || true)
 check "and so is the old default, kept from the gateway's env" \
     eval 'grep -q "TACKYGRAM_CALL_PORTS=50000-50099 overlaps the group rooms" <<<"$out" && line "$tg" TACKYGRAM_CALL_PORTS=50000-50099'
 check "and one over the TURN relay, without MUX too" \
-    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=49100-49160 || true)"
+    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv MUX=0 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=49100-49160 || true)"
 check "and a range upside down" \
     grep -q "TACKYGRAM_CALL_PORTS is a range" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50399-50300 || true)"
-menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
+menv MUX=0 TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
 check "without MUX the old default stands" line "$tg" TACKYGRAM_CALL_PORTS=50000-50099
 printf '%s\n' 'TACKYGRAM_TEST_DC=1' 'TACKYGRAM_LOG=debug' '# a note' "TACKYGRAM_EXTRA=a b='c'" >> "$tg"
 out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50300-50399)
@@ -232,13 +237,12 @@ check "TACKYGRAM_TEST_DC= at make env drops it, the other lines kept" \
 check "TACKYGRAM_TEST_DC=yes is refused" \
     grep -q "TACKYGRAM_TEST_DC is 0 or 1" <<<"$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC=yes || true)"
 
-menv >/dev/null
-check "make env without MUX: no file, no image, no address" \
-    eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
-menv MUX=1 >/dev/null
+menv TACKYGRAM=0 CERTS=files >/dev/null
+check "make env without MUX keeps it, TACKYGRAM=0 drops the gateway" \
+    eval 'grep -q "compose.mux.yaml" "$state/compose.env" && ! grep -q "compose.tackygram\|^TACKYGRAM_" "$state/compose.env"'
 menv MUX=0 >/dev/null
-check "make env MUX=0: no file, no image" \
-    eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=" "$state/compose.env"'
+check "make env MUX=0: no file, no image, no address" \
+    eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
 check "MUX=2 is refused" grep -q "MUX is 0 or 1" <<<"$(menv MUX=2 || true)"
 check "and so is DELTAGRAM=yes" grep -q "DELTAGRAM is 0 or 1" <<<"$(menv DELTAGRAM=yes || true)"
 zone=$(mdns)

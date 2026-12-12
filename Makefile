@@ -55,7 +55,7 @@
 # (apushd's second component; its HTTP endpoint on the host's loopback for
 # your TLS proxy), UP_GATEWAY_OPEN=1 opens it to other servers' accounts.
 # MATRIX_GW=1 turns the Matrix gateway on (off by default:
-# ejabberd/matrix-gw.yml, 8448 published). PUBLIC_PUSH=1 (kept) opens push.<domain> to
+# ejabberd/matrix-gw.yml, 8448 published). PUBLIC_PUSH=1 opens push.<domain> to
 # other servers' accounts. For both make dns then lists the name's records,
 # certs-selfsigned always names it, and make up with CERTS=acme asks for it
 # too; make dns and make up know either from compose.env when not given. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
@@ -63,7 +63,8 @@
 # credentials, calls and HTTPS port, the directory's country code, DIRECTORY_LOCAL_ONLY,
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
-# are described in env.sh and the README.
+# are described in env.sh and the README. make env keeps every setting not
+# given (a part is turned off with 0: MUX=0).
 .PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-pep-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose

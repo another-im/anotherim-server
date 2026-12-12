@@ -3,16 +3,18 @@
 # "Configuration"). The Makefile runs it with DOMAIN, IP, CERTS, TACKYGRAM,
 # DELTAGRAM, DIRECTORY, MUX, MATRIX_GW, UP_GATEWAY, ENGINE and the images; the other settings come from the environment
 # (make passes those given on its command line). Everything is checked
-# before anything is written, and a second run keeps the secrets and keys.
+# before anything is written. A second run keeps the secrets and keys, and
+# every setting not given is as the last run wrote it, else its default;
+# given empty, it is empty (CERTS, the parts and ejabberd's macros: not
+# given), and PART=0 turns a part off.
 #
 #   settings.env     ejabberd's macros (rewritten); with MUX=1 AUTH_METHOD
 #                    takes anonymous logins too, for the group rooms' guests,
 #                    GUEST_SERVICES names mux.<domain> beside conference.,
-#                    and ANONYMOUS_POW is the environment's (auto, 0 or a
-#                    number of hex digits; default auto); mux/env's MUX_WEB
-#                    (mux -web: the web app whose guest page takes the rooms'
-#                    guests, https://web.<domain>/ unless the environment's
-#                    MUX_WEB says otherwise, empty for none); with
+#                    and ANONYMOUS_POW (auto, 0 or a number of hex digits;
+#                    default auto); mux/env's MUX_WEB (mux -web: the web
+#                    app whose guest page takes the rooms' guests, default
+#                    https://web.<domain>/, empty for none); with
 #                    MATRIX_GW=1 the line MATRIX_GW=1, which turns the Matrix
 #                    gateway on (ejabberd/matrix-gw.yml; compose.matrix-gw.yaml
 #                    publishes its 8448)
@@ -71,8 +73,7 @@
 # PUBLIC_PUSH=1 opens push.<domain> to the accounts of other servers (XEP-0357
 # over federation: README.md "Push for other servers"), PUBLIC_PUSH=0 closes
 # it; PUBLIC_PUSH_DENY lists the server domains refused there (spaces or
-# commas; a domain's subdomains too). Both are the environment's when given,
-# else kept from compose.env, else off and none.
+# commas; a domain's subdomains too).
 #
 # UP_GATEWAY=1 adds the UnifiedPush gateway (README.md "UnifiedPush
 # gateway"): apushd's second component up.<domain>, for Conversations,
@@ -81,45 +82,51 @@
 # that is https://up.<domain> (UP_GATEWAY_URL says otherwise).
 # UP_GATEWAY_OPEN=1 lets other servers' accounts register there (over
 # federation), 0 (the default) this server's alone; UP_GATEWAY_DENY lists
-# server domains refused (as PUBLIC_PUSH_DENY). The three are the
-# environment's when given, else kept from compose.env, else their defaults.
+# server domains refused (as PUBLIC_PUSH_DENY).
 #
 # TG_API_ID, TG_API_HASH, TACKYGRAM_CALL_PORTS (default 50300-50399),
-# TACKYGRAM_CALL_STUN, TACKYGRAM_TEST_DC and TACKYGRAM_HTTPS_PORT are
-# the environment's when given (empty too), else kept from tackygram/env,
-# else their defaults; TACKYGRAM_CALL_IP is the environment's, else IP. The
+# TACKYGRAM_CALL_STUN, TACKYGRAM_TEST_DC and TACKYGRAM_HTTPS_PORT are kept
+# in tackygram/env; TACKYGRAM_CALL_IP is the environment's, else IP. The
 # calls' range may not overlap the other UDP ports the deployment
 # publishes: 3478, the TURN relay's 49160-49199 and, with MUX=1, the voice's
-# 50000-50200 and 3479 (make env refuses it). The
-# directory's four settings follow the same rule with directory/env, and
-# LEGACY_MX (host[:port], where mail that is not chat goes) and SMARTHOST
-# (host:port [user:pass], for a host that may not send on port 25) with
-# deltagram/env; both default to none.
+# 50000-50200 and 3479 (make env refuses it). LEGACY_MX (host[:port], where
+# mail that is not chat goes) and SMARTHOST (host:port [user:pass], for a
+# host that may not send on port 25) default to none.
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
-CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
-MUX=${MUX:-} MATRIX_GW=${MATRIX_GW:-} UP_GATEWAY=${UP_GATEWAY:-}
-# the parts are 1 (on) or 0 or empty (off), as PUBLIC_PUSH
+state=$(cd "$(dirname "$0")" && pwd)/state/$DOMAIN
+die() { echo "make env: $*" >&2; exit 1; }
+saved() {   # saved FILE NAME: NAME's (or EJABBERD_MACRO_NAME's) value in state/<domain>/FILE
+    grep -q "^\(EJABBERD_MACRO_\)\{0,1\}$2=" "$state/$1" 2>/dev/null &&
+        sed -n "s/^\(EJABBERD_MACRO_\)\{0,1\}$2=//p" "$state/$1"
+}
+keep() {    # keep FILE NAME DEFAULT: the environment's (empty too), else saved, else DEFAULT
+    printenv "$2" || saved "$1" "$2" || echo "$3"
+}
+pick() {    # pick FILE NAME DEFAULT: as keep, but an empty NAME is not given
+    eval "[ -z \"\${$2:-}\" ]" || { eval "echo \"\$$2\""; return; }
+    saved "$1" "$2" || echo "$3"
+}
+MUX=${MUX:-}
+# CERTS and the parts: as given, else as before (a part is on when
+# compose.env's COMPOSE_FILE has its file), else files and off; make passes
+# them empty when not given, so 0 is how a part is turned off
+CERTS=$(pick compose.env CERTS files)
+case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
 for f in TACKYGRAM DELTAGRAM DIRECTORY MUX MATRIX_GW UP_GATEWAY; do
-    eval "v=\$$f"
-    case $v in
-        ''|0) eval "$f=" ;;
-        1) ;;
-        *) echo "make env: $f is 0 or 1, not '$v'" >&2; exit 1 ;;
+    eval "v=\${$f:-}"
+    case $v:$(saved compose.env COMPOSE_FILE || :): in
+        :*:compose.$(echo $f | tr A-Z_ a-z-).yaml:*|1:*) v=1 ;;
+        :*|0:*) v= ;;
+        *) die "$f is 0 or 1, not '$v'" ;;
     esac
+    eval "$f=\$v"
 done
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
 [ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
 [ -z "$DIRECTORY" ] || : "${DIRECTORY_IMAGE:?}"
 [ -z "$MUX" ] || : "${MUX_IMAGE:?}"
-state=$(cd "$(dirname "$0")" && pwd)/state/$DOMAIN
-die() { echo "make env: $*" >&2; exit 1; }
-keep() {    # keep FILE NAME DEFAULT: the environment's, else state/<domain>/FILE's, else DEFAULT
-    printenv "$2" || { grep -q "^$2=" "$state/$1" 2>/dev/null &&
-        sed -n "s/^$2=//p" "$state/$1"; } || echo "$3"
-}
 
-case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
 public=$(keep compose.env PUBLIC_PUSH '')
 case $public in ''|0|1) ;; *) die "PUBLIC_PUSH is 0 or 1, not '$public'" ;; esac
 deny=$(keep compose.env PUBLIC_PUSH_DENY '' | tr ',' ' ')
@@ -212,16 +219,17 @@ fi
 # ANONYMOUS beside the accounts' SCRAM and FAST): the group rooms' guests
 auth=mnesia services="[conference.$DOMAIN]"
 [ -z "$MUX" ] || { auth='[mnesia, anonymous]'; services="[conference.$DOMAIN, mux.$DOMAIN]"; }
-anon_pow=${ANONYMOUS_POW:-auto}
+anon_pow=$(pick settings.env ANONYMOUS_POW auto)
+pow=$(pick settings.env POW_DIFFICULTY 6) reg=$(pick settings.env REGISTRATION_TIMEOUT 600)
+upload_url=$(pick settings.env UPLOAD_URL "https://upload.$DOMAIN/files/")
+acme_url=$(pick settings.env ACME_URL https://acme-v02.api.letsencrypt.org/directory)
 case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
 mkdir -p "$state/certs" "$state/apushd"
 chmod 0755 "$state" "$state/apushd"
 printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
     "EJABBERD_MACRO_XMPP_DOMAIN=$DOMAIN" "EJABBERD_MACRO_TURN_IP=$IP" \
-    "EJABBERD_MACRO_POW_DIFFICULTY=${POW_DIFFICULTY:-6}" \
-    "EJABBERD_MACRO_REGISTRATION_TIMEOUT=${REGISTRATION_TIMEOUT:-600}" \
-    "EJABBERD_MACRO_UPLOAD_URL=${UPLOAD_URL:-https://upload.$DOMAIN/files/}" \
-    "EJABBERD_MACRO_ACME_URL=${ACME_URL:-https://acme-v02.api.letsencrypt.org/directory}" \
+    "EJABBERD_MACRO_POW_DIFFICULTY=$pow" "EJABBERD_MACRO_REGISTRATION_TIMEOUT=$reg" \
+    "EJABBERD_MACRO_UPLOAD_URL=$upload_url" "EJABBERD_MACRO_ACME_URL=$acme_url" \
     "EJABBERD_MACRO_AUTH_METHOD=$auth" "EJABBERD_MACRO_GUEST_SERVICES=$services" \
     "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" > "$state/settings.env"
 # the Matrix gateway, off unless asked for: the image's entry point reads
@@ -452,6 +460,7 @@ fi
 # federation, so make dns lists it and the certificate names it
 if [ -n "$MUX" ]; then
     dir=$state/mux
+    MUX_WEB=$(keep mux/env MUX_WEB "https://web.$DOMAIN/")
     mkdir -p "$dir"
     chmod 0700 "$dir"
     (umask 077; printf '%s\n' '# make env: the group rooms, MUX (rewritten by every make env MUX=1)' \

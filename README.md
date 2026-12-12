@@ -149,7 +149,8 @@ Two ways, chosen at `make env`:
 `ejabberd/ejabberd.yml` is the same everywhere. A deployment is ejabberd's
 `EJABBERD_MACRO_<NAME>` variables in two files the container gets:
 
-- `settings.env`, rewritten by every `make env`:
+- `settings.env`, rewritten by every `make env`, each setting as given,
+  else as before, else its default:
 
   | variable | | default |
   |---|---|---|
@@ -176,7 +177,9 @@ Chat, below), with `DIRECTORY=1` `directory/` (People directory, below), with `M
 `mux/` (Group rooms, below). All of it is written by `env.sh`, which
 `make env` runs and whose header lists every file and setting. It checks
 what it is given before it writes anything, so a refused `make env`
-changes nothing, and running it again keeps the secrets and keys.
+changes nothing, and running it again keeps the secrets, the keys and
+every setting not given: `CERTS`, the parts (`TACKYGRAM=1`, `MUX=1`, ...)
+and the rest. A part is turned off with `0` (`MUX=0`).
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options.
@@ -390,9 +393,7 @@ the protocol and the details.
 
 `make env ... TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...` adds the gateway
 (`compose.tackygram.yaml`); the API id and hash are an application's, from
-https://my.telegram.org. Like `CERTS=acme`, `TACKYGRAM=1` is given at
-every `make env`, since compose.env is rewritten; the API id and hash are
-kept from the first time. The gateway runs in ejabberd's network namespace
+https://my.telegram.org. The gateway runs in ejabberd's network namespace
 as the component `telegram.<domain>`, and users of the domain link their
 Telegram account through its ad-hoc commands (by QR code or phone number).
 ejabberd gives that name, and no other, the XEP-0356 privileges it needs:
@@ -553,8 +554,7 @@ key in PEP); the gateway carries their encrypted mail and never reads it.
 It holds two keys of its own: the domain's DKIM key and the master key its
 queue and the users' settings are sealed under.
 
-1. `make env ... DELTAGRAM=1`, at every `make env` like `TACKYGRAM=1`. The
-   first one makes both keys with the gateway's image.
+1. `make env ... DELTAGRAM=1`. The first one makes both keys with the gateway's image.
 2. `make dns ... DELTAGRAM=1`: the four records, `MX 10 <domain>.` (this
    host), `"v=spf1 a mx -all"`, `deltagram._domainkey` and `_dmarc`
    (`p=reject`). The domain's mail now comes here: if the domain has an
@@ -627,8 +627,7 @@ directory (`compose.directory.yaml`), `people-directory` (`directory/`) as the
 component `people.<domain>` in ejabberd's network namespace, on the
 loopback component port 5352 with its own secret. ejabberd lists it among
 the domain's disco items while it is connected; a client finds it there as
-a `directory`/`user` service with `jabber:iq:search`. Like `TACKYGRAM=1`,
-`DIRECTORY=1` is given at every `make env`; `env.sh` writes
+a `directory`/`user` service with `jabber:iq:search`. `env.sh` writes
 `state/<domain>/directory/env` (0600), and each setting below is the one
 given, else the one written last time, else the directory's default:
 
@@ -704,10 +703,10 @@ module for it and grants it no privilege. Its store is the compose volume
 
 1. The image, `dev.another.im/another-im/mux:0.2` (`MUX_IMAGE`, pinned by
    tag in the Makefile; another one: `MUX_IMAGE=`), which `make up` pulls.
-2. `make env ... MUX=1`, at every `make env` like `TACKYGRAM=1`. It writes
+2. `make env ... MUX=1`. It writes
    `state/<domain>/mux/env` (0600): `MUX_DOMAIN=mux.<domain>`,
    `MUX_SERVER=<domain>`, `MUX_PORT=5348` and its secret, the one
-   `secrets.env`'s `MUX_COMPONENT` holds. `MUX=0`, or none, leaves it out.
+   `secrets.env`'s `MUX_COMPONENT` holds. `MUX=0` leaves it out.
 3. DNS and the certificate. Other servers' users reach `mux.<domain>`
    over federation on 5269, as they reach `conference.<domain>`: `make dns`
    lists its A, AAAA and SRV records, and the certificate names it (a
