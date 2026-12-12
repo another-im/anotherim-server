@@ -202,10 +202,12 @@ listen:
     access: c2s
     tls: true
   -
-    ## Federation.
+    ## Federation, after authentication held as stock ejabberd holds it.
     port: 5269
     ip: "::"
     module: ejabberd_s2s_in
+    max_stanza_size: 524288
+    shaper: s2s_shaper
   -
     ## XEP-0114 components, on the loopback only: the apushd daemon, the
     ## XEP-0357 app server the clients enable push at as push.<domain> (and,
