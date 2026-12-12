@@ -5,6 +5,7 @@
 # rig's network, each pinned to a node. Nothing published on the host.
 #
 #   tests/cluster.sh [IMAGE]     `make test-cluster`; IMAGE defaults to the Makefile's
+#   RACE=15 tests/cluster.sh     fifteen fresh bring-ups of the rig only (below)
 #
 # Checked:
 # 1. every node lists the three; an account registered through ejabberd1
@@ -98,6 +99,26 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo"}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
+# RACE=N: only N fresh bring-ups of the rig instead, each a project of its
+# own on an empty database, the three nodes started at once (their tables
+# made one node at a time, ejabberd-sql-schema-lock.patch): each time every
+# node runs and lists the three and no log has "already exists"; torn down.
+all_three() { three 1 && three 2 && three 3; }
+if [ "${RACE:-0}" -gt 0 ]; then
+    base=$COMPOSE_PROJECT_NAME
+    for i in $(seq "$RACE"); do
+        export COMPOSE_PROJECT_NAME=$base-race$i; net=${COMPOSE_PROJECT_NAME}_default
+        compose up -d >/dev/null 2>&1 || true
+        for n in 1 2 3; do started $n || true; done
+        wait_for 120 all_three || true
+        logs=$(compose logs ejabberd1 ejabberd2 ejabberd3 2>&1 || true)
+        check "bring-up $i: the three nodes run, each lists the three" all_three
+        check "bring-up $i: no table made twice" eval '! grep -q "already exists" <<<"$logs"'
+        cleanup
+    done
+    [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
+    exit "$fail"
+fi
 compose up -d >/dev/null 2>&1 || { echo "the rig did not come up"; compose logs --tail 20; exit 1; }
 for n in 1 2 3; do
     started $n || { echo "ejabberd$n did not start"; compose logs --tail 30 ejabberd$n; exit 1; }

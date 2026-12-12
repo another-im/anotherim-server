@@ -150,10 +150,9 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   encrypted: TLS for it (`-proto_dist inet_tls` with the server's
   certificate, through `ERL_OPTIONS`) is the operator's, off by default.
 - `SEED`: a node with no cluster yet joins the seed's at start
-  (`ejabberdctl join_cluster`), once. Start the first node alone and the
-  others once it is up: fresh nodes making ejabberd's tables in an empty
-  database at once race, and the loser exits (`relation ... already
-  exists`). After a restart a node finds itself listed. `make leave` takes this node out (it stops; `make env` without
+  (`ejabberdctl join_cluster`), once; the nodes may start at once (on an
+  empty database they make the tables one at a time). After a restart a
+  node finds itself listed. `make leave` takes this node out (it stops; `make env` without
   `SEED` before starting it again). A node that was single first starts
   with an empty `database` volume (its mnesia names the old node).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV
@@ -1239,6 +1238,7 @@ header says what it changes and why.
 | pubsub-pep-last-items | contacts' last PEP items sent when their caps arrive | c1119a136 merged in master | yes | no |
 | http-upload-cluster-slot | an upload slot from another node of a cluster accepted | none | yes | yes |
 | captcha-cluster | a challenge's page or answer on another node of a cluster | none | yes | yes |
+| sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | none | yes | yes |
 
 Every name is `ejabberd-<patch>.patch` but the two `xmpp-*`, which go to
 the release's xmpp library (1.13.5).
