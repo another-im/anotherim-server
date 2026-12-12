@@ -10,7 +10,7 @@
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
@@ -42,7 +42,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave
+.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -142,6 +142,13 @@ test-tombstones: image
 # archive trimmed oldest first by the command and by the timer, real stanzas.
 test-account-quota: image
 	ENGINE=$(ENGINE) tests/account-quota.sh $(IMAGE)
+
+# The archive partitioned by month (ejabberd/sql/): a plain archive of
+# prod's shape (ROWS=2000000, ~1.8 GB) migrated while a writer inserts, the
+# plans, the rollback, then the image on it, on a fresh database and on
+# one ejabberd made first. postgres:17 capped at 2 CPUs / 2 GB. ~5 min.
+test-archive-partition: image
+	ENGINE=$(ENGINE) tests/archive-partition.sh $(IMAGE)
 
 # Offline delivery past max_user_offline_messages: an archived message is
 # never bounced as "offline message queue is full" (anotherim-server#3). ~30 s.
