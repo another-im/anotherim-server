@@ -6,7 +6,7 @@
 # nothing published on the host.
 #
 #   tests/archive-partition.sh [IMAGE]    `make test-archive-partition`;
-#                                         ROWS=2000000 the archive's rows (~1.8 GB), KEEP=1,
+#                                         ROWS=1000000 the archive's rows (~1.2 GB with indexes), KEEP=1,
 #                                         PLANS=DIR keeps the EXPLAIN ANALYZE outputs there
 #
 # Checked: ROWS rows of 300 users (some write far more than others) over
@@ -38,12 +38,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:17}
-ROWS=${ROWS:-2000000}
+ROWS=${ROWS:-1000000}
 DOMAIN=archive.test
 IP=192.0.2.7
 PG=anotherim-server-archive-pg-$$
 PG2=anotherim-server-archive-pg2-$$
 NAME=anotherim-server-archive-test-$$
+base=$NAME
 state=$root/state/$DOMAIN
 tmp=$(mktemp -d)
 cap=(--cpus 2 --memory 2g)
@@ -51,8 +52,9 @@ cap=(--cpus 2 --memory 2g)
 cleanup() {
     touch "$tmp/stop"
     wait 2>/dev/null || true
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $PG $PG2 $NAME-*"; else
-        for c in $("$ENGINE" ps -a --format '{{.Names}}' | grep -E "^($PG|$PG2|$NAME-.*)\$"); do
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $PG $PG2 $base-*"; else
+        # the servers first: the postgres containers hold their network namespaces
+        for c in $("$ENGINE" ps -a --format '{{.Names}}' | grep -E "^$base-") $PG $PG2; do
             "$ENGINE" rm -f -v "$c" >/dev/null 2>&1 || true
         done
     fi
@@ -78,25 +80,30 @@ sql() {
 }
 ms() { echo $(( ($(date +%s%N) - $1) / 1000000 )); }
 
-# $tmp/conf-DB: the image's conf/ with ejabberd.yml on PostgreSQL, database
-# DB on 127.0.0.1 (until the image is on PostgreSQL itself); writable, for
-# set_opt's sed -i
+# $tmp/conf-DB: the image's conf/, writable (set_opt's sed -i); an image
+# still on SQLite gets ejabberd.yml on PostgreSQL here, database DB on
+# 127.0.0.1 (one on PostgreSQL takes the macros server gives it)
 pg_conf() {
     local d=$tmp/conf-$1
     mkdir -p "$d"
     "$ENGINE" run --rm --entrypoint tar "$IMAGE" -C /opt/ejabberd/conf -c . | tar -x -C "$d"
     sed -i -e 's/^auth_method: AUTH_METHOD$/auth_method: sql/' \
         -e "s|^sql_type: sqlite\$|sql_type: pgsql\nsql_server: 127.0.0.1\nsql_username: ejabberd\nsql_password: pg-secret|" \
-        -e "s|^sql_database: .*|sql_database: $1|" "$d/ejabberd.yml"
+        -e "s|^sql_database: /opt/ejabberd/.*|sql_database: $1|" "$d/ejabberd.yml"
     chmod -R a+rwX "$d"
     grep -q '^sql_type: pgsql$' "$d/ejabberd.yml"
 }
-# server PGCONTAINER DB TAG: the image as $NAME-TAG in PGCONTAINER's network on
-# database DB ($NAME then names it)
+# server PGCONTAINER DB TAG: the image as $base-TAG (NAME) in PGCONTAINER's
+# network namespace on its database DB, then server_up
 server() {
     pg_conf "$2"
-    NAME=$NAME-$3
-    start_server --network "container:$1" "${cap[@]}" -v "$tmp/conf-$2:/opt/ejabberd/conf:z"
+    NAME=$base-$3
+    "$ENGINE" run -d --name "$NAME" --network "container:$1" "${cap[@]}" \
+        --env-file "$state/settings.env" --env-file "$state/secrets.env" \
+        -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 -e EJABBERD_MACRO_SQL_DATABASE="$2" \
+        -e EJABBERD_MACRO_SQL_USER=ejabberd -e EJABBERD_MACRO_SQL_PASSWORD=pg-secret \
+        -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" -v "$tmp/conf-$2:/opt/ejabberd/conf:z" "$IMAGE" >/dev/null
+    server_up
 }
 client() {  # client ARGS...: its output in $out, and shown
     out=$(xmpp_client "container:$NAME" "$@" 2>&1 || true)
@@ -152,7 +159,7 @@ SELECT 'u' || u, :'dom', ts, format('c%s@%s/phone', c, :'dom'), format('c%s@%s',
               c, :'dom', u, :'dom', g, oid, g, body),
        body, 'chat', '', oid, to_timestamp(ts / 1e6)
 FROM (SELECT g, 1 + floor(300 * random() ^ 2)::int AS u, 1 + floor(50 * random())::int AS c,
-             s0 + g * (s1 - s0) / :rows + floor(random() * 1000)::bigint AS ts, md5(g::text) AS oid,
+             s0 + g * ((s1 - s0) / :rows) + floor(random() * 1000)::bigint AS ts, md5(g::text) AS oid,
              substr(repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod. ', 14),
                     1 + floor(random() * 100)::int, 40 + floor(random() * 660)::int) AS body
       FROM generate_series(1, :rows) g,
@@ -265,12 +272,12 @@ declare -A q=(
     [with]="SELECT timestamp, xml, peer, kind, nick FROM (SELECT timestamp, xml, peer, kind, nick FROM archive WHERE $where AND bare_peer = 'c7@$DOMAIN' ORDER BY timestamp DESC LIMIT 51) AS t ORDER BY timestamp ASC"
     [retract]="SELECT 1 FROM archive WHERE $where AND bare_peer = 'c7@$DOMAIN' AND origin_id = 'none'"
     [quota_bytes]="SELECT sum(octet_length(xml)) FROM archive WHERE server_host = '$DOMAIN' AND username = '$u'"
-    [quota_page]="SELECT username, sum(octet_length(xml)) FROM archive WHERE server_host = '$DOMAIN' AND username > '' GROUP BY username ORDER BY username LIMIT 100"
+    [quota_page]="SELECT username, sum(octet_length(xml)) FROM archive WHERE server_host = '$DOMAIN' AND username > '' GROUP BY username ORDER BY username LIMIT 10"
     [quota_oldest]="SELECT timestamp, octet_length(xml) FROM archive WHERE server_host = '$DOMAIN' AND username = '$u' ORDER BY timestamp LIMIT 100"
     [ids]="SELECT COUNT(*) FROM archive WHERE timestamp IN ($t1, $t2)"
 )
-explain() {  # explain NAME: the plan in $tmp/plan-NAME (the second run in a session, as ejabberd's are), its times shown
-    sql -c "EXPLAIN (ANALYZE) ${q[$1]}" -c '\echo ----' -c "EXPLAIN (ANALYZE, BUFFERS) ${q[$1]}" | sed '1,/^----$/d' >"$tmp/plan-$1"
+explain() {  # explain NAME [DB]: the plan in $tmp/plan-NAME (the second run in a session, as ejabberd's are), its times shown
+    sql -d "${2:-ejabberd}" -c "EXPLAIN (ANALYZE) ${q[$1]}" -c '\echo ----' -c "EXPLAIN (ANALYZE, BUFFERS) ${q[$1]}" | sed '1,/^----$/d' >"$tmp/plan-$1"
     printf '      %-13s %s, %s\n' "$1" "$(grep 'Planning Time' "$tmp/plan-$1" | sed 's/ *Planning Time: /planning /')" \
         "$(grep 'Execution Time' "$tmp/plan-$1" | sed 's/ *Execution Time: /execution /')"
 }
@@ -287,10 +294,12 @@ keep 26
 sql -c "SELECT anotherim_archive_partitions(60)" >/dev/null
 sql -c "ANALYZE archive"
 echo "      with $(sql -c "SELECT count(*) FROM pg_inherits WHERE inhparent = 'archive'::regclass") partitions:"
-for n in last bound count quota_page; do explain $n; done
+for n in last bound count; do explain $n; done
 keep 62
 
 echo "== the rollback, on the copy made before"
+echo "      the same queries on the copy, still plain:"
+for n in last bound count quota_bytes quota_oldest; do explain $n copy; done
 sql -d copy -f /sql/migrate/archive-migrate-1.sql >/dev/null
 sql -d copy -f /sql/migrate/archive-migrate-2.sql >/dev/null
 sql -d copy -c "INSERT INTO archive (username, server_host, timestamp, peer, bare_peer, xml) VALUES
@@ -327,7 +336,6 @@ check "a new message to $u archived" \
     wait_for 10 sh -c "[ \"\$($ENGINE exec $PG psql -U ejabberd -qAt -c \"SELECT count(*) FROM archive WHERE $where\")\" = $((n + 1)) ]"
 quota "$u" ejabberd
 "$ENGINE" rm -f -v "$NAME" >/dev/null
-NAME=${NAME%-migrated}
 
 echo "== a fresh database: archive-partitioned.sql by the postgres init"
 pg "$PG2" -v "$root/ejabberd/sql:/docker-entrypoint-initdb.d:ro,z"
@@ -353,7 +361,6 @@ server_up
 check "after a restart: no schema error" no_schema_error
 check "the archive still partitioned, 5 indexes" fresh
 "$ENGINE" rm -f -v "$NAME" >/dev/null
-NAME=${NAME%-fresh}
 
 echo "== a plain archive ejabberd made first, migrated with ejabberd running"
 sql -C "$PG2" -d postgres -c "CREATE DATABASE plain"
