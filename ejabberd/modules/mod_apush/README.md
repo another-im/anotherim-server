@@ -114,8 +114,8 @@ A caption (`<attach-to/>` with XEP-0428's whole-body fallback for
 `urn:xmpp:sfs:0`) is held like a muted chat's message unless it mentions
 us: its album or file was pushed. What only an OMEMO payload carries
 cannot be seen and is pushed as any message, unless the sender marks it:
-a message with `<no-push xmlns='https://ns.another.im/push-hint/0'/>` as a direct
-child (any `kind`; libtacky's `docs/protocol/push-hint-0.md`, put beside
+a message with `<no-push xmlns='https://ns.another.im/hints/0'/>` as a direct
+child (any `kind`; libtacky's `docs/protocol/hints-0.md`, put beside
 an OMEMO envelope too) is never pushed nor counted, and is picked from a
 pending queue only when no other message is there. A caption or a hinted
 message still pushes when it mentions us or is a XEP-0461 reply to us (to
@@ -128,7 +128,7 @@ and not the user reading or writing the chat when the user sends one. A
 client's OMEMO 2 message carries XEP-0384's fallback body (libtacky's,
 Kaidan's), a receipt, marker, reaction or chat state sealed in the
 envelope none (Kaidan seals its receipts and chat states already). The
-server's disco#info names `https://ns.another.im/push/sealed-signals/0` for it, and
+server's disco#info names `https://ns.another.im/hints/0#sealed-signals` for it, and
 libtacky seals its receipts, markers and reactions in an OMEMO 2 chat
 only when both servers of the chat name it. The user's own sealed
 `<displayed/>` is invisible here; the XEP-0490 read position the same
@@ -480,8 +480,8 @@ A JSON summary sealed to the device's key:
   mentions-only room or one on every message; absent otherwise, never
   `false`. The apps ring for it where a room's other pushes are silent.
 - `silent`: `true` on a message sent quietly, one carrying
-  `<silent xmlns='https://ns.another.im/silent/0'/>` (libtacky's
-  `docs/protocol/silent-0.md`) or XEP-0334's proposed `<no-notify
+  `<silent xmlns='https://ns.another.im/hints/0'/>` (libtacky's
+  `docs/protocol/hints-0.md`) or XEP-0334's proposed `<no-notify
   xmlns='urn:xmpp:hints'/>` beside its body or `<encrypted/>`; absent
   otherwise. It is pushed all the same (counted, muted, held as any
   message) and the device posts it with no sound, vibration or banner.
@@ -533,3 +533,9 @@ advertised or answered in, as the repository's README says
 polls are `urn:fluux:poll:0` since libtacky 1.2.0, votes XEP-0444
 reactions) and the Matrix gateway's `matrix-e2e/0` (its call invite
 `<event/>` is `https://ns.another.im/megolm/0`'s since).
+
+The notification hints are one namespace, `https://ns.another.im/hints/0`
+(`<silent/>`, `<no-push/>`, the disco feature `#sealed-signals`). Their
+old names, `https://ns.another.im/silent/0`, `https://ns.another.im/push-hint/0`
+and `https://ns.another.im/push/sealed-signals/0`, are still read and
+advertised for one release, then removed.

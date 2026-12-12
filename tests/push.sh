@@ -22,12 +22,14 @@
 # made quiet (apushQuiet), his plain message there is pushed flagged quiet.
 # Then bob forges a carbon of a room's mention of her and a XEP-0452
 # forward of his own: each pushed as his plain message, no mention.
-# Then bob writes to her quietly (https://ns.another.im/silent/0's <silent/>): still one
+# Then bob writes to her quietly (https://ns.another.im/hints/0's <silent/>): still one
 # push, its sealed summary saying "silent": true, which the plain one before
-# did not. Then an album in the desktop's XEP-0447 form, a poll's vote and
-# results, a live location's move and an OMEMO vote with the no-push hint
-# (https://ns.another.im/push-hint/0) beside its envelope: one push, for the album's
-# announcement, and none at the window's end.
+# did not; the same under the old name (silent/0, read for one release).
+# Then an album in the desktop's XEP-0447 form, a poll's vote and results,
+# a live location's move and OMEMO votes with the no-push hint
+# (https://ns.another.im/hints/0, and the old push-hint/0) beside the
+# envelope: one push, for the album's announcement, and none at the
+# window's end.
 # Then other clients' registrations, at a stand-in App Server: one with a
 # secret only (Conversations) and one with no form; bob's call and message
 # both reach each of them as mod_push makes the push, and ann's apush
@@ -281,10 +283,22 @@ echo "      the quiet message's summary: $quietly"
 check "it is bob's, flagged silent, without its text" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"silent\":true" <<<"$0" && ! grep -q "good night" <<<"$0"' "$quietly" "bob@$DOMAIN"
 check "apushd saw nothing of it in the clear" bash -c '! grep -qi silent <<<"$0"' "$(compose logs apushd 2>&1)"
+# the old name (https://ns.another.im/silent/0), read for one release: remove then
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+client quiet localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "sleep well" old >/dev/null
+for _ in $(seq 10); do
+    [ "$(envelopes | wc -l)" -gt "$before" ] && break
+    sleep 1
+done
+check "a message sent quietly under the old name: one push ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 1 ]
+check "flagged silent" bash -c 'grep -q "\"silent\":true" <<<"$0"' "$(opened "$(envelopes | tail -1)")"
 
 # An album (the body-less announcement, two source attachments, a caption),
 # a poll's vote and results correction, a live location's move and an
-# OMEMO-wrapped vote carrying <no-push xmlns='https://ns.another.im/push-hint/0'/> (the
+# OMEMO-wrapped vote carrying <no-push xmlns='https://ns.another.im/hints/0'/> and one
+# under the old name https://ns.another.im/push-hint/0 (the
 # user, 2026-10-26: one push per album; votes, results and moves none),
 # then a correction, a retraction and a reaction, each with a body (the
 # user, 2026-11-06: "72 new messages" named after who edited): one push,
@@ -297,7 +311,7 @@ for _ in $(seq 10); do
     sleep 1
 done
 sleep $((window + 2))
-check "an album, a vote, poll results, a live-location move, an OMEMO vote with the hint, an edit, a retraction, a reaction: one push ($(($(envelopes | wc -l) - before)))" \
+check "an album, a vote, poll results, a live-location move, OMEMO votes with the hint (new and old name), an edit, a retraction, a reaction: one push ($(($(envelopes | wc -l) - before)))" \
     [ "$(($(envelopes | wc -l) - before))" = 1 ]
 album=$(opened "$(envelopes | sed -n "$((before + 1))p")")
 echo "      the album's summary: $album"

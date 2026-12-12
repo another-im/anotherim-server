@@ -20,7 +20,7 @@ call each check the `<what>: <outcome>` lines it prints):
   peplast HOST PORT DOMAIN
   raw HOST PORT JID PASSWORD STANZA...
   kinds HOST PORT JID PASSWORD TO
-  quiet HOST PORT JID PASSWORD TO BODY
+  quiet HOST PORT JID PASSWORD TO BODY [old]
   call HOST PORT JID PASSWORD TO
   subscribe HOST PORT JID PASSWORD TO TYPE NICK STATUS
   block HOST PORT JID PASSWORD WHO
@@ -289,7 +289,7 @@ def services(host, port, jid, password):
     print("time: %s" % ("utc " + utc.text if utc is not None and utc.text else outcome(t)), flush=True)
     info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "d5", to=domain)
     features = [f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature")]
-    print("sealed-signals: %s" % ("yes" if "https://ns.another.im/push/sealed-signals/0" in features else "no"), flush=True)
+    print("sealed-signals: %s" % ("yes" if NS_HINTS + "#sealed-signals" in features else "no"), flush=True)
     s.close()
 
 
@@ -348,10 +348,13 @@ def kinds(host, port, jid, password, to):
         "<geoloc xmlns='http://jabber.org/protocol/geoloc'><lat>52.5164</lat><lon>13.3777</lon></geoloc>"
         "<live xmlns='https://ns.another.im/live-location/0' until='2030-01-01T00:00:00Z'/>",
         # a vote under OMEMO: its elements are in the payload, the sender's
-        # https://ns.another.im/push-hint/0 <no-push/> beside the envelope
+        # https://ns.another.im/hints/0 <no-push/> beside the envelope, then
+        # the same under the old name (read for one release; remove then)
+    ] + [
         "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'><key rid='2'>a2V5</key>"
         "<iv>aXZpdml2aXZpdml2</iv></header><payload>cGF5bG9hZA==</payload></encrypted>"
-        "<no-push xmlns='https://ns.another.im/push-hint/0' kind='vote'/><store xmlns='urn:xmpp:hints'/>",
+        "<no-push xmlns='%s' kind='vote'/><store xmlns='urn:xmpp:hints'/>" % ns for ns in (NS_HINTS, OLD_NS_PUSH_HINT)
+    ] + [
         # what changes a message already there: a correction, a retraction
         # with its fallback body, a reaction
         "<body>holidays!</body><replace xmlns='urn:xmpp:message-correct:0' id='album-1'/>",
@@ -369,9 +372,16 @@ def kinds(host, port, jid, password, to):
     print("sent", flush=True)
 
 
-def quiet(host, port, jid, password, to, body):
-    """A message sent quietly (https://ns.another.im/silent/0, libtacky's docs/protocol/silent-0.md)."""
-    send(host, port, jid, password, to, body, extra="<silent xmlns='https://ns.another.im/silent/0'/>")
+# The notification hints (libtacky's docs/protocol/hints-0.md) and the old
+# names, still read by mod_apush for one release (remove them then).
+NS_HINTS = "https://ns.another.im/hints/0"
+OLD_NS_SILENT = "https://ns.another.im/silent/0"
+OLD_NS_PUSH_HINT = "https://ns.another.im/push-hint/0"
+
+
+def quiet(host, port, jid, password, to, body, old=None):
+    """A message sent quietly (<silent/>; with "old", under its old name)."""
+    send(host, port, jid, password, to, body, extra="<silent xmlns='%s'/>" % (OLD_NS_SILENT if old else NS_HINTS))
 
 
 NS_MUC = "http://jabber.org/protocol/muc"
@@ -1431,7 +1441,6 @@ def proxy65(host, port, proxy, jid, password, target, target_password):
     t.close()
     s.close()
 
-NS_SILENT = "https://ns.another.im/silent/0"
 NS_FORWARD = "urn:xmpp:forward:0"
 NS_CARBONS = "urn:xmpp:carbons:2"
 NS_MAM = "urn:xmpp:mam:2"
@@ -1470,7 +1479,7 @@ class Session:
 
 def message_line(m):
     body = m.find(q(NS_CLIENT, "body"))
-    silent = " silent" if m.find(q(NS_SILENT, "silent")) is not None else ""
+    silent = " silent" if m.find(q(NS_HINTS, "silent")) is not None else ""
     return (body.text if body is not None else "") + silent
 
 
@@ -2382,7 +2391,7 @@ if __name__ == "__main__":
         raw(args[0], int(args[1]), *args[2:])
     elif cmd == "kinds" and len(args) == 5:
         kinds(args[0], int(args[1]), *args[2:])
-    elif cmd == "quiet" and len(args) == 6:
+    elif cmd == "quiet" and len(args) in (6, 7):
         quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])

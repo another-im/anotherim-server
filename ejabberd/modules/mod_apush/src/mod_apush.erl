@@ -81,7 +81,7 @@
 %%%                           over to a resumed session, so an <active/> said
 %%%                           again after a resumption is none
 %%%   disco_local_features    the server's disco#info names
-%%%                           https://ns.another.im/push/sealed-signals/0 (below)
+%%%                           https://ns.another.im/hints/0#sealed-signals (below)
 %%%   c2s_filter_send         the account's own XEP-0490 read position reaches
 %%%                           a session that is XEP-0352 inactive at once
 %%%                           (the read push, below)
@@ -277,7 +277,7 @@
 %%% component's, from a room's JID that is no host or pubsub service of
 %%% this server's) or as a XEP-0452 notification (urn:xmpp:mmn:0), a
 %%% mention when the room is bookmarked or mentions-only; the wrapper's
-%%% push hint of kind own (https://ns.another.im/push-hint/0) marks our own
+%%% push hint of kind own (https://ns.another.im/hints/0) marks our own
 %%% message's copy, no push. A carbon is opened only from the account's
 %%% own bare JID.
 %%%
@@ -298,8 +298,8 @@
 %%% the room's last message not hx26's); libtacky alerts for none of them
 %%% either. All by elements in the clear: what
 %%% only an OMEMO payload carries is pushed as any message, unless the
-%%% sender says so (or, under OMEMO 2, it has no body beside it: below): a message with https://ns.another.im/push-hint/0's <no-push/> as a
-%%% direct child (any kind; libtacky's docs/protocol/push-hint-0.md) is
+%%% sender says so (or, under OMEMO 2, it has no body beside it: below): a message with https://ns.another.im/hints/0's <no-push/> as a
+%%% direct child (any kind; libtacky's docs/protocol/hints-0.md) is
 %%% no push either, the same shapes' hint beside an OMEMO envelope. A
 %%% caption or a hinted message still is one when it mentions us or is a
 %%% XEP-0461 reply to us (to the account; in a room to our nick there,
@@ -313,7 +313,7 @@
 %%% (libtacky's; Kaidan's, with XEP-0428's <fallback/> for it), while a
 %%% receipt, a marker, a reaction or a chat state sealed in the envelope
 %%% (Kaidan seals its receipts and chat states) has none. The server's
-%%% disco#info names https://ns.another.im/push/sealed-signals/0 for it, and libtacky
+%%% disco#info names https://ns.another.im/hints/0#sealed-signals for it, and libtacky
 %%% seals its receipts, markers and reactions in an OMEMO 2 chat only when
 %%% both servers of the chat name it. Our own sealed <displayed/> is not
 %%% seen; the XEP-0490 read position the same read publishes starts the
@@ -347,7 +347,7 @@
 %%% showed for the chat, since a read push at normal priority can arrive
 %%% after a later message's (push review S2; a summary without t is from
 %%% a server before it). And a room's message that mentions us carries "mention":true, one sent
-%%% quietly (https://ns.another.im/silent/0's <silent/>, or XEP-0334's proposed
+%%% quietly (https://ns.another.im/hints/0's <silent/>, or XEP-0334's proposed
 %%% <no-notify/>) "silent":true, one from a chat on apushQuiet that does not
 %%% mention us "quiet":true and "silent":true (each absent otherwise; the device posts a
 %%% silent one with no sound and no banner, pushed all the same); sealed as: 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
@@ -379,13 +379,23 @@
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
 -define(NS_OMEMO2, <<"urn:xmpp:omemo:2">>).
--define(NS_SEALED_SIGNALS, <<"https://ns.another.im/push/sealed-signals/0">>).
+%% The notification hints (libtacky's docs/protocol/hints-0.md): <silent/>,
+%% <no-push/> and the server's #sealed-signals disco feature.
+-define(NS_AIM_HINTS, <<"https://ns.another.im/hints/0">>).
+-define(SEALED_SIGNALS, <<"https://ns.another.im/hints/0#sealed-signals">>).
+%% Old names, read and advertised until the release after the next one;
+%% remove them then (these three lines and their places in the lists).
+-define(OLD_NS_SILENT, <<"https://ns.another.im/silent/0">>).
+-define(OLD_NS_PUSH_HINT, <<"https://ns.another.im/push-hint/0">>).
+-define(OLD_SEALED_SIGNALS, <<"https://ns.another.im/push/sealed-signals/0">>).
+-define(NS_SILENT, [?NS_AIM_HINTS, ?OLD_NS_SILENT]).
+-define(NS_PUSH_HINT, [?NS_AIM_HINTS, ?OLD_NS_PUSH_HINT]).
+-define(SEALED_SIGNALS_FEATURES, [?SEALED_SIGNALS, ?OLD_SEALED_SIGNALS]).
 -define(NS_MARKERS, <<"urn:xmpp:chat-markers:0">>).
 -define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
--define(NS_SILENT, <<"https://ns.another.im/silent/0">>).
 -define(NS_SFS, <<"urn:xmpp:sfs:0">>).
 -define(NS_ATTACHING, <<"urn:xmpp:message-attaching:1">>).
 -define(NS_FALLBACK, <<"urn:xmpp:fallback:0">>).
@@ -395,7 +405,6 @@
 -define(NS_FASTEN, <<"urn:xmpp:fasten:0">>).
 -define(NS_REACTIONS, <<"urn:xmpp:reactions:0">>).
 -define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
--define(NS_PUSH_HINT, <<"https://ns.another.im/push-hint/0">>).
 -define(NS_REPLY, <<"urn:xmpp:reply:0">>).
 -define(NS_MMN, <<"urn:xmpp:mmn:0">>).
 -define(NS_MEGOLM, <<"https://ns.another.im/megolm/0">>).
@@ -769,7 +778,7 @@ update_siblings(US, Drop, New) ->
 remove_user(LUser, LServer) ->
     mnesia:dirty_delete(apush_sibling, {LUser, LServer}).
 
-%% The server's disco#info names https://ns.another.im/push/sealed-signals/0: a signal
+%% The server's disco#info names https://ns.another.im/hints/0#sealed-signals: a signal
 %% sealed in an OMEMO 2 envelope (no body beside it) is no push and no
 %% count here (has_content/1), so libtacky may seal its receipts, markers
 %% and reactions when both servers of a chat name it.
@@ -780,7 +789,7 @@ disco_features(Acc, _From, _To, <<>>, _Lang) ->
 		   {result, Fs} -> Fs;
 		   empty -> []
 	       end,
-    {result, [?NS_SEALED_SIGNALS | Features]};
+    {result, ?SEALED_SIGNALS_FEATURES ++ Features};
 disco_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
@@ -1875,14 +1884,14 @@ room_message(#message{from = Room, to = To}, Els) ->
 %% the push hint of kind own on the wrapper (the MUX design's MUC/Sub
 %% delivery).
 is_own_copy(#message{sub_els = Els}) ->
-    lists:any(fun(El) -> is_el(El, <<"no-push">>, ?NS_PUSH_HINT)
+    lists:any(fun(El) -> is_any_el(El, <<"no-push">>, ?NS_PUSH_HINT)
 			     andalso fxml:get_tag_attr_s(<<"kind">>, El) == <<"own">>
 	      end, top(Els)).
 
 %% Under OMEMO 2 only a payload with a body beside it is one: a client's
 %% message carries XEP-0384's fallback body (libtacky's, Kaidan's), and
 %% one with none is a signal sealed in the envelope (a receipt, a marker,
-%% a reaction, a chat state), the https://ns.another.im/push/sealed-signals/0 this
+%% a reaction, a chat state), the https://ns.another.im/hints/0#sealed-signals this
 %% server names. Under OMEMO 0.3 any payload is, as ever: it seals a
 %% body's text alone, and not every client puts a fallback beside it.
 has_content(#message{body = Body, sub_els = Els}) ->
@@ -1938,11 +1947,11 @@ is_caption(#message{sub_els = Els0}) ->
 				 fxml:get_tag_attr_s(<<"for">>, El) == ?NS_SFS
 		  end, Els).
 
-%% The sender's hint that a message is no push (https://ns.another.im/push-hint/0's
-%% <no-push/>, libtacky's docs/protocol/push-hint-0.md, any kind): a
+%% The sender's hint that a message is no push (https://ns.another.im/hints/0's
+%% <no-push/>, libtacky's docs/protocol/hints-0.md, any kind): a
 %% direct child, outside any encryption.
 is_no_push(#message{sub_els = Els}) ->
-    lists:any(fun(El) -> is_el(El, <<"no-push">>, ?NS_PUSH_HINT) end, top(Els)).
+    lists:any(fun(El) -> is_any_el(El, <<"no-push">>, ?NS_PUSH_HINT) end, top(Els)).
 
 %% Whether a message with the hint may still be for us: a room's (or its
 %% private message), which may mention us or reply to us (the filter,
@@ -2637,10 +2646,10 @@ message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Verd
 	    end,
     with(archive_id, archive_id(Msg, Account, Chat), with(id, Msg#message.id, Named)).
 
-%% Sent quietly: the marker of https://ns.another.im/silent/0 (or XEP-0334's proposed
+%% Sent quietly: the marker of https://ns.another.im/hints/0 (or XEP-0334's proposed
 %% <no-notify/>) on the message itself, outside any encryption.
 is_silent(#message{sub_els = Els}) ->
-    lists:any(fun(El) -> is_el(El, <<"silent">>, ?NS_SILENT) orelse
+    lists:any(fun(El) -> is_any_el(El, <<"silent">>, ?NS_SILENT) orelse
 			     is_el(El, <<"no-notify">>, ?NS_HINTS)
 	      end, Els).
 
@@ -2850,3 +2859,5 @@ xmlns(El) ->
 
 is_el(#xmlel{name = Name} = El, Name, NS) -> xmlns(El) == NS;
 is_el(_, _, _) -> false.
+
+is_any_el(El, Name, NSs) -> lists:any(fun(NS) -> is_el(El, Name, NS) end, NSs).

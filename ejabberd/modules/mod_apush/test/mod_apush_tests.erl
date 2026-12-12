@@ -22,6 +22,13 @@
 -define(ROOM, <<"room@conference.example.com">>).
 -define(ROOM_CAROL, <<"room@conference.example.com/carol">>).
 -define(NOW, 1700000000).
+%% The notification hints (https://ns.another.im/hints/0) and their old
+%% names, read for one release (remove these and their cases then).
+-define(HINTS, <<"https://ns.another.im/hints/0">>).
+-define(OLD_PUSH_HINT, <<"https://ns.another.im/push-hint/0">>).
+-define(OLD_SILENT, <<"https://ns.another.im/silent/0">>).
+-define(SEALED, <<"https://ns.another.im/hints/0#sealed-signals">>).
+-define(OLD_SEALED, <<"https://ns.another.im/push/sealed-signals/0">>).
 
 %%--------------------------------------------------------------------
 %% Building stanzas
@@ -161,7 +168,8 @@ arrived(Room, Children) ->
 in_room_msg(Room, Nick, Body, Els) ->
     msg(<<Room/binary, "/", Nick/binary>>, Room, groupchat, Body, Els).
 
-own_copy() -> el(<<"no-push">>, <<"https://ns.another.im/push-hint/0">>, [{<<"kind">>, <<"own">>}], []).
+own_copy() -> own_copy(?HINTS).
+own_copy(NS) -> el(<<"no-push">>, NS, [{<<"kind">>, <<"own">>}], []).
 
 form(Fields) ->
     #xdata{type = submit, fields = [#xdata_field{var = V, values = Vs} || {V, Vs} <- Fields]}.
@@ -288,11 +296,13 @@ room_wrappers_as_xml() ->
 							       [xmpp:encode(in_room_msg(<<"bob@example.com">>, <<"x">>, <<"hi">>, []), ?NS_CLIENT)])]), Me)),
     %% the sender's own copy: no push, under either name; another hint on
     %% the wrapper is not that, nor the hint inside the room's message
-    ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(Inner, [own_copy()]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(Inner, [no_push(<<"own">>)]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(mmn(in_room_msg(?MUX_ROOM, <<"Ann">>, <<"@Ann">>, []), [own_copy()]), Me)),
-    ?assertMatch({message, _}, mod_apush:event(xml_mucsub(Inner, [no_push(<<"caption">>)]), Me)),
-    ?assertMatch({message, _}, mod_apush:event(xml_mucsub(in_room_msg(?MUX_ROOM, <<"carol">>, <<"hi">>, [own_copy()]), []), Me)),
+    [begin
+	 ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(Inner, [own_copy(NS)]), Me)),
+	 ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(Inner, [no_push(NS, <<"own">>)]), Me)),
+	 ?assertMatch({skip, _}, mod_apush:event(mmn(in_room_msg(?MUX_ROOM, <<"Ann">>, <<"@Ann">>, []), [own_copy(NS)]), Me)),
+	 ?assertMatch({message, _}, mod_apush:event(xml_mucsub(Inner, [no_push(NS, <<"caption">>)]), Me)),
+	 ?assertMatch({message, _}, mod_apush:event(xml_mucsub(in_room_msg(?MUX_ROOM, <<"carol">>, <<"hi">>, [own_copy(NS)]), []), Me))
+     end || NS <- [?HINTS, ?OLD_PUSH_HINT]],
     %% a room on every message: pushed, no mention
     ?assertEqual(push, mod_apush:filter(reg([]), Got, ?NOW)),
     %% a room this server's mod_muc does not run: no salt asked, no id, not own
@@ -347,12 +357,17 @@ forwarded_mentions() ->
 new_namespaces_only() ->
     Me = ?ANN,
     E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
-    Hint = <<"https://ns.another.im/push-hint/0">>,
-    Silent = <<"https://ns.another.im/silent/0">>,
     Megolm = <<"https://ns.another.im/megolm/0">>,
-    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, Hint, [{<<"kind">>, <<"vote">>}], [])])),
-    ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Hint, [], [])]))),
-    ?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Silent, [], [])]))),
+    %% the hints, under their name and (for one release) the old ones
+    [begin
+	 ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, Hint, [{<<"kind">>, <<"vote">>}], [])])),
+	 ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Hint, [], [])])))
+     end || Hint <- [?HINTS, ?OLD_PUSH_HINT]],
+    [?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Silent, [], [])])))
+     || Silent <- [?HINTS, ?OLD_SILENT]],
+    %% each element under its own name only
+    ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, ?OLD_SILENT, [], [])]))),
+    ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, ?OLD_PUSH_HINT, [], [])]))),
     ?assert(mod_apush:is_matrix_invite(el(<<"event">>, Megolm, [{<<"type">>, <<"m.call.invite">>}], []))),
     %% the retired names are not it
     OldHint = <<"urn:tacky:push-hint:0">>,
@@ -465,7 +480,7 @@ event() ->
     ?assertMatch({message, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(true)]), Me)),
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [omemo(false)]), Me)),
     %% OMEMO 2: a message carries XEP-0384's fallback body; a payload with
-    %% no body beside it is a sealed signal (https://ns.another.im/push/sealed-signals/0)
+    %% no body beside it is a sealed signal (https://ns.another.im/hints/0#sealed-signals)
     ?assertMatch({message, _}, mod_apush:event(omemo2_message(?BOB, ?PHONE), Me)),
     ?assertMatch({skip, _}, mod_apush:event(sealed_signal(?BOB, ?PHONE), Me)),
     ?assertMatch({skip, _}, mod_apush:event(msg(?BOB, ?PHONE, chat, <<>>, [store(), omemo2(true)]), Me)),
@@ -510,7 +525,8 @@ poll() ->
        [#xmlel{name = <<"title">>, attrs = [], children = [{xmlcdata, <<"Lunch?">>}]}]).
 geoloc() -> el(<<"geoloc">>, <<"http://jabber.org/protocol/geoloc">>, [], []).
 live(Attrs) -> el(<<"live">>, <<"https://ns.another.im/live-location/0">>, Attrs, []).
-no_push(Kind) -> el(<<"no-push">>, <<"https://ns.another.im/push-hint/0">>, [{<<"kind">>, Kind}], []).
+no_push(Kind) -> no_push(?HINTS, Kind).
+no_push(NS, Kind) -> el(<<"no-push">>, NS, [{<<"kind">>, Kind}], []).
 reply(To) -> el(<<"reply">>, <<"urn:xmpp:reply:0">>, [{<<"to">>, To}, {<<"id">>, <<"r1">>}], []).
 retract(NS) -> el(<<"retract">>, NS, [{<<"id">>, <<"X">>}], []).
 fallback_for(NS) -> el(<<"fallback">>, <<"urn:xmpp:fallback:0">>, [{<<"for">>, NS}], []).
@@ -522,19 +538,22 @@ reactions() ->
 %% push, but a reply to the account still is one, and a room's message
 %% goes on to the filter (a mention, a reply to our nick).
 no_push_hint() ->
+    [no_push_hint(NS) || NS <- [?HINTS, ?OLD_PUSH_HINT]].
+
+no_push_hint(NS) ->
     Me = ?ANN,
     E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
-    ?assertEqual(skip, E(<<>>, [omemo(true), no_push(<<"vote">>)])),
-    ?assertEqual(skip, E(<<"x">>, [no_push(<<"anything">>)])),
-    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, <<"https://ns.another.im/push-hint/0">>, [], [])])),
-    ?assertEqual(skip, E(<<"x">>, [no_push(<<"caption">>), reply(<<"carol@example.com">>)])),
-    ?assertEqual(message, E(<<"x">>, [no_push(<<"caption">>), reply(?ANN)])),
-    ?assertEqual(message, E(<<"x">>, [no_push(<<"caption">>), reply(?LAPTOP)])),
+    ?assertEqual(skip, E(<<>>, [omemo(true), no_push(NS, <<"vote">>)])),
+    ?assertEqual(skip, E(<<"x">>, [no_push(NS, <<"anything">>)])),
+    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, NS, [], [])])),
+    ?assertEqual(skip, E(<<"x">>, [no_push(NS, <<"caption">>), reply(<<"carol@example.com">>)])),
+    ?assertEqual(message, E(<<"x">>, [no_push(NS, <<"caption">>), reply(?ANN)])),
+    ?assertEqual(message, E(<<"x">>, [no_push(NS, <<"caption">>), reply(?LAPTOP)])),
     ?assertEqual(message, E(<<"x">>, [el(<<"no-push">>, <<"urn:example">>, [], [])])),
-    ?assertMatch({message, _}, mod_apush:event(groupchat(<<"carol">>, <<>>, [omemo(true), no_push(<<"vote">>)]), Me)),
-    ?assertMatch({message, _}, mod_apush:event(msg(?ROOM_CAROL, ?PHONE, chat, <<"x">>, [muc_user(), no_push(<<"vote">>)]), Me)),
+    ?assertMatch({message, _}, mod_apush:event(groupchat(<<"carol">>, <<>>, [omemo(true), no_push(NS, <<"vote">>)]), Me)),
+    ?assertMatch({message, _}, mod_apush:event(msg(?ROOM_CAROL, ?PHONE, chat, <<"x">>, [muc_user(), no_push(NS, <<"vote">>)]), Me)),
     %% the filter: a room's hinted message only as a mention or a reply to us
-    Hint = no_push(<<"caption">>),
+    Hint = no_push(NS, <<"caption">>),
     F = fun(Reg, M) -> mod_apush:filter(Reg, M, ?NOW) end,
     Rooms = reg([{<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}]),
     ?assertNotEqual(push, F(reg([]), groupchat(<<"carol">>, <<"x">>, [Hint]))),
@@ -1417,17 +1436,20 @@ busy_elsewhere() ->
     ?assertNotMatch({ok, #{<<"old">> := _}}, ets_cache:lookup(apush_grace, ?ANN)),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"10">>)))).
 
-%% A message sent quietly (https://ns.another.im/silent/0, or XEP-0334's proposed
+%% A message sent quietly (https://ns.another.im/hints/0, or XEP-0334's proposed
 %% <no-notify/>) is pushed as any, its summary saying "silent": true; a
 %% mention in a room stays a mention and is silent too. Nothing in the
 %% clear says so.
 silent() ->
     {Pub, Priv} = keypair(),
     Phone = enable(?PHONE, [key_field(Pub)]),
-    Silent = el(<<"silent">>, <<"https://ns.another.im/silent/0">>, [], []),
+    Silent = el(<<"silent">>, ?HINTS, [], []),
     NoNotify = el(<<"no-notify">>, <<"urn:xmpp:hints">>, [], []),
     [Quiet] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [Silent])),
     ?assertMatch(#{<<"kind">> := <<"message">>, <<"silent">> := true}, summary(Quiet, Priv)),
+    %% the old name, read for one release
+    [OldQuiet] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [el(<<"silent">>, ?OLD_SILENT, [], [])])),
+    ?assertMatch(#{<<"silent">> := true}, summary(OldQuiet, Priv)),
     ?assertEqual([<<"FORM_TYPE">>, <<"apushCollapse">>, <<"apushEncrypted">>],
 		 lists:sort(maps:keys(notified(Quiet)))),
     [Hint] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [NoNotify])),
@@ -1484,7 +1506,7 @@ quiet_flow() ->
 
 %% interop#9 S15, the user's ruling of 2026-11-09: in an OMEMO 2 chat
 %% libtacky seals receipts, markers and reactions in the envelope when
-%% both servers name https://ns.another.im/push/sealed-signals/0. Such a signal (no
+%% both servers name https://ns.another.im/hints/0#sealed-signals. Such a signal (no
 %% body beside the envelope) is no push and no count, from libtacky or
 %% from Kaidan, whose messages carry a fallback body and are pushed and
 %% counted as before; OMEMO 0.3 is as it was. Our own sealed <displayed/>
@@ -1523,11 +1545,13 @@ sealed_signals_feature() ->
     Host = j(?HOST),
     {result, Features} = ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty,
 						 [From, Host, <<>>, <<"en">>]),
-    ?assert(lists:member(<<"https://ns.another.im/push/sealed-signals/0">>, Features)),
+    %% the new name and, for one release, the old one
+    ?assert(lists:member(?SEALED, Features)),
+    ?assert(lists:member(?OLD_SEALED, Features)),
     ?assertNot(lists:member(<<"urn:tacky:push:sealed-signals:0">>, Features)),
-    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>, <<"x">>]},
+    ?assertEqual({result, [?SEALED, ?OLD_SEALED, <<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<>>, <<"en">>)),
-    ?assertEqual({result, [<<"https://ns.another.im/push/sealed-signals/0">>]},
+    ?assertEqual({result, [?SEALED, ?OLD_SEALED]},
 		 mod_apush:disco_features(empty, From, Host, <<>>, <<"en">>)),
     ?assertEqual({result, [<<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<"node">>, <<"en">>)),
