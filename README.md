@@ -4,13 +4,12 @@ The XMPP server for the AnotherIM clients: ejabberd (upstream's master at
 a pinned commit, with the patches it lacks; production's own runs
 ProcessOne's 26.09 .deb with our packages) with the modules of ours and one
 configuration for every deployment, run by compose (Docker or Podman) with the push daemon
-[apushd](https://dev.another.im/another-im/apushd) beside it and, if you
-like, the Telegram gateway
-[tackygram](https://dev.another.im/another-im/tackygram), the Delta Chat
-gateway [deltagram](https://dev.another.im/another-im/deltagram), the
-group rooms of
-[MUX](https://dev.another.im/another-im/mux). The Makefile builds the
-image and writes a deployment's environment and DNS zone.
+[apushd](https://dev.another.im/another-im/apushd) beside it. Optional
+parts, each off until `make env` turns it on: the Telegram gateway
+[tackygram](https://dev.another.im/another-im/tackygram), the group rooms
+of [MUX](https://dev.another.im/another-im/mux) and the Delta Chat (mail)
+gateway [deltagram](https://dev.another.im/another-im/deltagram). The
+Makefile builds the image and writes a deployment's environment and DNS zone.
 
 ```
 anotherim-server/
@@ -473,6 +472,12 @@ The fake account links by QR code or by phone `+15550000000` with code
 `12345`, and its contact `@alice` answers every message with an echo.
 
 ### Delta Chat
+
+**Optional, not part of the default stack.** Without `DELTAGRAM=1` no
+mail runs: no gateway container, no port 25, no mail records in `make
+dns`. ejabberd.yml keeps `delta.<domain>`'s loopback listener (5351), ACL
+and privileges; they are idle while nothing connects as that name, whose
+secret is in no one's env.
 
 `make env ... DELTAGRAM=1` adds the Delta Chat gateway
 (`compose.deltagram.yaml`): every user of the domain is a Delta Chat

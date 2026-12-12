@@ -65,7 +65,8 @@
 ### * Gateways: the Telegram gateway (tackygram) runs beside, as the
 ###   component telegram.<domain>, and the Delta Chat gateway (deltagram)
 ###   as delta.<domain>, with the XEP-0356 privileges mod_privilege grants
-###   those two names alone.
+###   those two names alone. Both are optional (TACKYGRAM=1, DELTAGRAM=1 at
+###   make env); while off, their listeners, ACLs and privileges are idle.
 ### * The Matrix gateway (mod_matrix_gw, MATRIX_GW=1 at make env) is off
 ###   here: its listener on 8448, its module and its ACL are in
 ###   matrix-gw.yml, which includes this file and which the image's
