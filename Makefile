@@ -352,6 +352,7 @@ dns_mail = \
 certs-selfsigned:
 	$(need_domain)
 	mkdir -p $(STATE)/certs
+	chmod 0700 $(STATE)
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
 	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:push.$(DOMAIN),DNS:mux.$(DOMAIN),DNS:up.$(DOMAIN)" \
 	    -keyout $(STATE)/certs/key.tmp -out $(STATE)/certs/cert.tmp 2>/dev/null

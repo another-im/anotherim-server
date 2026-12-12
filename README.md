@@ -122,7 +122,8 @@ Two ways, chosen at `make env`:
 - **`CERTS=files`, the default.** Put PEM files in `state/<domain>/certs/`:
   your own certificate (a wildcard one is fine) with its chain and key, in
   one file or several (certbot's `fullchain.pem` and `privkey.pem` as they
-  are), readable by everyone (0644), since ejabberd runs as uid 9000. With
+  are), readable by everyone (0644), since ejabberd runs as uid 9000;
+  `state/<domain>/` itself is 0700, so no other user of the host reads them. With
   `TACKYGRAM=1` one of them must name `<domain>` itself, not only
   `*.<domain>`: the gateway's links are on `https://<domain>:5444`. With
   `PUBLIC_PUSH=1` one must name `push.<domain>` (a `*.<domain>` one does),

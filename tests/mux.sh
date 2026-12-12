@@ -253,6 +253,7 @@ check "make dns MUX=1 lists it all the same" grep -qE "^mux +IN A +$IP\$" "$zone
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 check "make certs-selfsigned names mux.<domain>" \
     eval 'openssl x509 -in "$state/certs/server.pem" -noout -checkhost "mux.$DOMAIN" | grep -q "does match"'
+check "and state/<domain> is 0700, the key no other host user's" [ "$(stat -c %a "$state")" = 700 ]
 
 # Live, with the component's image: the overlay up, the component
 # connected, its certificate synced, the box's voice server started.

@@ -225,7 +225,7 @@ upload_url=$(pick settings.env UPLOAD_URL "https://upload.$DOMAIN/files/")
 acme_url=$(pick settings.env ACME_URL https://acme-v02.api.letsencrypt.org/directory)
 case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
 mkdir -p "$state/certs" "$state/apushd"
-chmod 0755 "$state" "$state/apushd"
+chmod 0700 "$state"   # no other user of the host reads certs/ (the containers see their mounts alone)
 printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
     "EJABBERD_MACRO_XMPP_DOMAIN=$DOMAIN" "EJABBERD_MACRO_TURN_IP=$IP" \
     "EJABBERD_MACRO_POW_DIFFICULTY=$pow" "EJABBERD_MACRO_REGISTRATION_TIMEOUT=$reg" \
