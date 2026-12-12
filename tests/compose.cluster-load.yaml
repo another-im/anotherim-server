@@ -1,0 +1,11 @@
+# tests/load.sh NODES=3: the cluster rig's nodes at the single node's caps
+# of the load smoke, with descriptors for the clients.
+x-load: &load
+  cpus: 4
+  mem_limit: 4g
+  ulimits:
+    nofile: {soft: 262144, hard: 262144}
+services:
+  ejabberd1: *load
+  ejabberd2: *load
+  ejabberd3: *load
