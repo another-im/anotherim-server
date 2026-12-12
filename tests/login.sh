@@ -11,13 +11,14 @@
 # services: the MUC and upload hosts in disco, the STUN/TURN hosts, the
 # admin's commands, the domain's entity time (XEP-0202); and that the component telegram.<domain>, the Telegram
 # gateway, and delta.<domain>, the Delta Chat gateway, are granted their
-# XEP-0356 privileges and no other component is; and that the group rooms'
-# listener (5348) takes mux.<domain> with its own secret, and neither the
-# other components' secret there nor its secret for another name or on 5347.
+# XEP-0356 privileges and no other component is; and that each component
+# listener takes its own names with their own secrets only: mux.<domain> on
+# 5348 not with apushd's secret, nor its secret for another name or on 5347,
+# push.<domain>'s secret not for telegram.<domain>, on 5347 or on 5350.
 # And the bytestreams proxy: proxy.<domain> in the domain's items as
 # proxy/bytestreams, its streamhost the deployment's IP (a TEST-NET address
 # here, so it cannot be the container's own) and 7777, refused to a
-# component of another domain, and a stream between two users activated and
+# component, and a stream between two users activated and
 # carried through it.
 # And XEP-0363 uploads (mod_http_upload): a slot's URLs under UPLOAD_URL,
 # the file put through the upload listener (5445) and read back there and
@@ -37,7 +38,7 @@
 # people directory as people.<domain> beside the server, with the env make
 # env DIRECTORY=1 writes: listed in disco, found by name, phone number and
 # personal code (jid only), a one-letter name and a code held by another
-# refused, a searcher of another domain refused until DIRECTORY_LOCAL_ONLY=0,
+# refused, a searcher not of this domain's users refused until DIRECTORY_LOCAL_ONLY=0,
 # a code of one's own refused under DIRECTORY_SELF_CODE=0, unlisted. Exit
 # status 0 when every check holds; KEEP=1 leaves the containers behind.
 set -euo pipefail
@@ -93,36 +94,40 @@ check "the domain answers XEP-0202 entity time (mod_time) in UTC" \
     grep -qE "^time: utc [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z\$" <<<"$out"
 check "admin@$DOMAIN is the admin ($admin commands, ann $ann)" [ "${admin:-0}" -gt "${ann:-0}" ]
 
-secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
-out=$(client component 127.0.0.1 5347 "telegram.$DOMAIN" "$secret" 2>&1 || true)
+own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
+secret=$(own PUSH_COMPONENT)
+out=$(client component 127.0.0.1 5350 "telegram.$DOMAIN" "$(own TELEGRAM_COMPONENT)" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "telegram.$DOMAIN gets the gateway's privileges" \
     [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege iq urn:xmpp:blocking: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
-out=$(client component 127.0.0.1 5347 "delta.$DOMAIN" "$secret" 2>&1 || true)
+out=$(client component 127.0.0.1 5351 "delta.$DOMAIN" "$(own DELTA_COMPONENT)" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "delta.$DOMAIN gets the Delta Chat gateway's (no blocklist)" \
     [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
 out=$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "another component gets none" has "privilege: none"
-# the group rooms' own listener: mux.<domain> with its own secret only
-mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={[^:]*: {password: \(.*\)}}$/\1/p' "$state/secrets.env")
+# each listener: its own names with their own secrets only
+mux_secret=$(own MUX_COMPONENT)
 handshake() { grep -qxF "handshake: ok" <<<"$(client component 127.0.0.1 "$1" "$2" "$3" 2>&1 || true)"; }
 refused() { ! handshake "$@"; }
 check "mux.$DOMAIN connects on 5348 with its own secret" handshake 5348 "mux.$DOMAIN" "$mux_secret"
 check "and not with the others' secret" refused 5348 "mux.$DOMAIN" "$secret"
 check "its secret opens no other name there (telegram.$DOMAIN)" refused 5348 "telegram.$DOMAIN" "$mux_secret"
-check "nor the others' listener (5347)" refused 5347 "telegram.$DOMAIN" "$mux_secret"
+check "nor apushd's listener (5347)" refused 5347 "telegram.$DOMAIN" "$mux_secret"
+check "push.$DOMAIN's secret opens no telegram.$DOMAIN on 5347" refused 5347 "telegram.$DOMAIN" "$secret"
+check "nor on the gateway's listener (5350)" refused 5350 "telegram.$DOMAIN" "$secret"
+check "the gateway's secret opens it there" handshake 5350 "telegram.$DOMAIN" "$(own TELEGRAM_COMPONENT)"
 
 ctl register bob "$DOMAIN" secret-bob >/dev/null
 out=$(client proxy65 localhost 5223 "proxy.$DOMAIN" "ann@$DOMAIN" new-secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
-out+=$'\n'$(client component 127.0.0.1 5347 elsewhere.test "$secret" "proxy.$DOMAIN" streamhost: 2>&1 | grep '^streamhost' || true)
+out+=$'\n'$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" "proxy.$DOMAIN" streamhost: 2>&1 | grep '^streamhost' || true)
 echo "$out" | sed 's/^/      /'
 check "proxy.$DOMAIN is a proxy/bytestreams" grep -q "^proxy: proxy/bytestreams .*http://jabber.org/protocol/bytestreams" <<<"$out"
 check "its streamhost is the deployment's IP, port 7777" grep -q "^streamhost: proxy.$DOMAIN/[^ ]* $IP 7777\$" <<<"$out"
 check "ann activates a stream to bob through it" has "activate: result"
 check "and bob gets what she sends" has "relayed: 65536 bytes, the same"
-check "a component of another domain may not use it" has "streamhost: error forbidden"
+check "a component may not use it" has "streamhost: error forbidden"
 
 # XEP-0363 uploads: the release's mod_http_upload, the slot's URLs under
 # UPLOAD_URL (make env's https://upload.<domain>/files/), the file put
@@ -217,8 +222,8 @@ directory() {   # (re)start the directory with state/<domain>/directory/env, its
 people() {      # people JID PASSWORD STEP...
     client people localhost 5223 "$1" "$2" "people.$DOMAIN" "${@:3}" 2>&1 || true
 }
-elsewhere() {   # elsewhere FIELD:VALUE: a search by the component elsewhere.test, not of this domain
-    client component 127.0.0.1 5347 elsewhere.test "$secret" "people.$DOMAIN" "$1" 2>&1 | grep '^find' || true
+elsewhere() {   # elsewhere FIELD:VALUE: a search by the component push.<domain>, none of this domain's users
+    client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" "people.$DOMAIN" "$1" 2>&1 | grep '^find' || true
 }
 directory
 echo "$out" | sed 's/^/      /'
@@ -236,7 +241,7 @@ check "bob finds her by name, phone (without its country code) and code, jid onl
     [ "$(grep -c "^find [a-z]*: ann@$DOMAIN\$" <<<"$out")" = 3 ]
 check "a one-letter name is not searched" has "find name: error not-acceptable"
 check "bob's listing with her code is refused" has "list: error conflict"
-check "a searcher of another domain is refused (DIRECTORY_LOCAL_ONLY=1)" has "find name: error forbidden"
+check "a searcher not of this domain's users is refused (DIRECTORY_LOCAL_ONLY=1)" has "find name: error forbidden"
 directory_env DIRECTORY_LOCAL_ONLY=0 DIRECTORY_SELF_CODE=0
 directory
 out=$(elsewhere name:ann)

@@ -1,7 +1,7 @@
 # The Telegram gateway, tackygram (https://dev.another.im/another-im/tackygram),
 # as the component telegram.<domain> (TACKYGRAM=1 at make env). It runs in
-# ejabberd's network namespace, as apushd does: it reaches the component
-# port on 127.0.0.1, and nothing reaches it. ejabberd grants that name the
+# ejabberd's network namespace, as apushd does: it reaches its own component
+# listener on 127.0.0.1:5350, and nothing reaches it. ejabberd grants that name the
 # XEP-0356 privileges it needs (mod_privilege in ejabberd/ejabberd.yml).
 #
 # The gateway's master key is state/<domain>/tackygram/key, made once by
@@ -42,8 +42,9 @@ services:
     image: ${TACKYGRAM_IMAGE:?}
     network_mode: service:ejabberd
     depends_on: [ejabberd]
+    command: ["-data", "/var/lib/tackygram", "-port", "5350"]
     env_file:
-      # TACKYGRAM_DOMAIN, COMPONENT_SECRET, TG_API_ID, TG_API_HASH,
+      # TACKYGRAM_DOMAIN, COMPONENT_SECRET (its own), TG_API_ID, TG_API_HASH,
       # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN,
       # TACKYGRAM_HTTP_LISTEN, TACKYGRAM_HTTPS_LISTEN, TACKYGRAM_TLS_CERT, TACKYGRAM_TLS_KEY,
       # TACKYGRAM_PROXY_URL, TACKYGRAM_TEST_DC when set, and any other line

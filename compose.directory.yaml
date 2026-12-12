@@ -2,8 +2,8 @@
 # `people-directory` (directory/), an XEP-0114 component that finds a person by name,
 # phone number or personal code among those who listed themselves, and an
 # imported registry (README.md, "People directory"). It runs in ejabberd's
-# network namespace, as apushd does: it reaches the component port on
-# 127.0.0.1, and nothing reaches it. Its store is the volume `directory`,
+# network namespace, as apushd does: it reaches its own component listener
+# on 127.0.0.1:5352, and nothing reaches it. Its store is the volume `directory`,
 # plain SQLite.
 services:
   directory:
@@ -11,7 +11,7 @@ services:
     network_mode: service:ejabberd
     depends_on: [ejabberd]
     env_file:
-      # DIRECTORY_DOMAIN, COMPONENT_SECRET, DIRECTORY_COUNTRY_CODE,
+      # DIRECTORY_DOMAIN, COMPONENT_SECRET (its own), DIRECTORY_PORT, DIRECTORY_COUNTRY_CODE,
       # DIRECTORY_LOCAL_ONLY, DIRECTORY_SELF_PHONE, DIRECTORY_SELF_CODE
       - state/${DOMAIN:?}/directory/env
     volumes:

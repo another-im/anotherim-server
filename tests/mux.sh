@@ -200,6 +200,10 @@ check "make env MUX=1 TACKYGRAM=1: the gateway's calls on 50300-50399 by default
     eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && line "$state/compose.env" TACKYGRAM_CALL_PORTS=50300-50399'
 check "compose config then publishes no UDP port twice" \
     eval 'u=$(config | ports | grep /udp | cut -d: -f2); [ -n "$u" ] && [ -z "$(sort <<<"$u" | uniq -d)" ] && grep -qx 50300 <<<"$u"'
+tgsecret=$(sed -n "s/^EJABBERD_MACRO_TELEGRAM_COMPONENT={telegram\.$DOMAIN: {password: \([A-Za-z0-9]*\)}}\$/\1/p" "$state/secrets.env")
+check "the gateway on its own component listener (5350) with its own secret" \
+    eval '[ -n "$tgsecret" ] && line "$tg" "COMPONENT_SECRET=$tgsecret" && python -c "import json,sys
+assert json.load(sys.stdin)[\"services\"][\"tackygram\"][\"command\"][-2:] == [\"-port\", \"5350\"]" <<<"$(config)"'
 out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50100-50199 || true)
 check "a range inside the voice's is refused" grep -q "TACKYGRAM_CALL_PORTS=50100-50199 overlaps the group rooms' voice" <<<"$out"
 sed -i 's/^TACKYGRAM_CALL_PORTS=.*/TACKYGRAM_CALL_PORTS=50000-50099/' "$tg"

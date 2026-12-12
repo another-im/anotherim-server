@@ -20,9 +20,10 @@
 ###                         with MUX=1 (mod_guests)
 ###   ANONYMOUS_POW         the guests' proof of work in hex digits, auto
 ###                         (POW_DIFFICULTY's) unless given, 0 none
-###   COMPONENT_SECRET, STUN_SECRET    generated once, kept in secrets.env
-###   MUX_COMPONENT        the group rooms' listener's hosts map,
-###                         {mux.<domain>: {password: <its own secret>}},
+###   STUN_SECRET           generated once, kept in secrets.env
+###   PUSH_COMPONENT, MUX_COMPONENT, TELEGRAM_COMPONENT, DELTA_COMPONENT,
+###   PEOPLE_COMPONENT      the component listeners' hosts maps,
+###                         {<name>: {password: <its own secret>}, ...},
 ###                         generated once, kept in secrets.env
 ###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
 ###                         base64 seed), generated once, kept in secrets.env;
@@ -206,41 +207,21 @@ listen:
     module: ejabberd_s2s_in
     max_stanza_size: 524288
     shaper: s2s_shaper
-  -
-    ## XEP-0114 components, on the loopback only: the apushd daemon, the
-    ## XEP-0357 app server the clients enable push at as push.<domain> (and,
-    ## with UP_GATEWAY=1, its UnifiedPush gateway as up.<domain>), the
-    ## Telegram gateway as telegram.<domain>, the Delta Chat gateway as
-    ## delta.<domain> and the people directory as people.<domain> (the
-    ## group rooms have a listener of their own, below). All share this
-    ## container's network namespace, so nothing else can reach the port,
-    ## whatever is published or routed. The secret is for any component
-    ## name (a listener's `hosts` takes no keyword, so it cannot say
-    ## push.<domain> here), so apushd could also connect as the gateway
-    ## and get its privileges; the loopback is what keeps it shut. Other
-    ## servers reach a component over federation like any of this
-    ## server's names (5269, the certificate naming it): with PUBLIC_PUSH=1
-    ## apushd answers push.<domain>'s for their accounts, a secret of its
-    ## own per registration (https://ns.another.im/push/register/0);
-    ## mod_apush and this
-    ## server's accounts are not on that path.
-    port: 5347
-    ip: "127.0.0.1"
-    module: ejabberd_service
-    password: COMPONENT_SECRET
-  -
-    ## The group rooms (MUX) as mux.<domain>, on a listener of their own:
-    ## the hosts map MUX_COMPONENT names mux.<domain> alone with a secret
-    ## no other component has, so the one component that parses what every
-    ## other server's users send (mux.<domain> is reached over federation)
-    ## cannot connect under another name, nor with the gateways' secret
-    ## (whose names hold XEP-0356 privileges). On the loopback too; unused
-    ## without MUX=1.
-    port: 5348
-    ip: "127.0.0.1"
-    module: ejabberd_service
-    global_routes: false
-    hosts: MUX_COMPONENT
+  ## XEP-0114 components, on the loopback only, each on a listener of its
+  ## own: a listener takes a stanza from any name in its hosts map, so names
+  ## sharing one could speak as each other (and the gateways' names hold
+  ## XEP-0356 privileges). Each map is a macro make env writes once into
+  ## secrets.env, every name with a secret of its own. apushd is
+  ## push.<domain> and up.<domain> (UP_GATEWAY=1) on 5347, the group rooms
+  ## mux.<domain> on 5348, the Telegram gateway telegram.<domain> on 5350,
+  ## the Delta Chat gateway delta.<domain> on 5351, the people directory
+  ## people.<domain> on 5352. Other servers reach a component over
+  ## federation (5269), like any of this server's names.
+  - {port: 5347, ip: "127.0.0.1", module: ejabberd_service, global_routes: false, hosts: PUSH_COMPONENT}
+  - {port: 5348, ip: "127.0.0.1", module: ejabberd_service, hosts: MUX_COMPONENT}
+  - {port: 5350, ip: "127.0.0.1", module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
+  - {port: 5351, ip: "127.0.0.1", module: ejabberd_service, hosts: DELTA_COMPONENT}
+  - {port: 5352, ip: "127.0.0.1", module: ejabberd_service, hosts: PEOPLE_COMPONENT}
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is

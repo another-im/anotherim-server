@@ -15,7 +15,7 @@
 # instead. No ejabberd image is needed either: make env runs only the
 # gateway's.
 #
-# Checked: the env (delta.<domain>, the mail domain, the component secret,
+# Checked: the env (delta.<domain>, the mail domain, its own component secret,
 # LEGACY_MX, SMARTHOST), compose.env's file list and image; the two keys
 # made once, owned by 65534 and 0400, kept with the DKIM record by a second
 # make env; LEGACY_MX kept when not given, replaced and cleared when given;
@@ -24,7 +24,8 @@
 # placeholder without it, DMARC, the PTR note) and none without DELTAGRAM;
 # compose config valid with the file, ejabberd's ports keeping its own and
 # adding 25 -> 2525 (with CERTS=acme's 80 too), the gateway in ejabberd's
-# network namespace with its env and both keys read-only. Exit status 0
+# network namespace on its own component port (5351) with its env and both
+# keys read-only. Exit status 0
 # when every check holds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -89,11 +90,13 @@ wipe
 out=$(menv DELTAGRAM=1 LEGACY_MX=mx.old.test:25)
 echo "$out" | sed 's/^/      /'
 env=$state/deltagram/env
-secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
+secret=$(sed -n "s/^EJABBERD_MACRO_DELTA_COMPONENT={delta\.$DOMAIN: {password: \([A-Za-z0-9]*\)}}\$/\1/p" "$state/secrets.env")
+push=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 check "make env DELTAGRAM=1 writes the gateway's env" \
     line "$env" "DELTAGRAM_DOMAIN=delta.$DOMAIN"
 check "the mail domain is the XMPP domain" line "$env" "MAIL_DOMAIN=$DOMAIN"
-check "the component secret is the server's" line "$env" "COMPONENT_SECRET=$secret"
+check "the component secret is delta.<domain>'s own" \
+    eval '[ -n "$secret" ] && [ "$secret" != "$push" ] && line "$env" "COMPONENT_SECRET=$secret"' 
 check "LEGACY_MX as given, SMARTHOST none" \
     eval 'line "$env" LEGACY_MX=mx.old.test:25 && line "$env" SMARTHOST='
 check "the env is 0600, its directory 0700" \
@@ -173,13 +176,14 @@ base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/com
     ports | sort)
 check "beside its own ports, all kept (${#base} bytes of them)" \
     eval '[ -n "$base" ] && [ "$(printf "%s\n25:2525/tcp\n" "$base" | sort)" = "$got" ]'
-check "the gateway: its image, ejabberd's network, its env, both keys read-only, the volume" \
+check "the gateway: its image, ejabberd's network, its port, its env, both keys read-only, the volume" \
     python -c 'import json,sys
 c=json.load(sys.stdin); d=c["services"]["deltagram"]
 v={x["target"]: x for x in d["volumes"]}
 k, m = v["/run/credentials/gateway-key"], v["/run/credentials/dkim-key"]
 assert d["image"] == sys.argv[1], d["image"]
 assert d["network_mode"] == "service:ejabberd", d["network_mode"]
+assert d["command"] == ["-data", "/var/lib/deltagram", "-port", "5351"], d["command"]
 assert d["environment"]["CREDENTIALS_DIRECTORY"] == "/run/credentials"
 assert d["environment"]["DELTAGRAM_DOMAIN"] == "delta." + sys.argv[2]
 assert d["environment"]["MAIL_DOMAIN"] == sys.argv[2]

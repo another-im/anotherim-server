@@ -306,22 +306,23 @@ check "it is bob's message, the announcement" \
 
 # Other clients' registrations are mod_push's alone: a Conversations-style
 # enable (publish-options with only a secret) and one with no form at all,
-# at a stand-in App Server (p2.<domain>, a component). bob calls ann, then
+# at a stand-in App Server (people.<domain>, a component, the directory
+# off here). bob calls ann, then
 # writes to her: each of the two gets both pushes as mod_push makes them,
 # the publish-options as sent and nothing of mod_apush's (with this
 # configuration's include_body and include_sender off, mod_push's
 # notification carries no form); ann's apush registration (no apushCalls)
 # gets the message, sealed as before, and not the call.
-secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
+own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 p2log=$(mktemp)
-client appserver 127.0.0.1 5347 "p2.$DOMAIN" "$secret" 40 >"$p2log" 2>&1 &
+client appserver 127.0.0.1 5352 "people.$DOMAIN" "$(own PEOPLE_COMPONENT)" 40 >"$p2log" 2>&1 &
 p2=$!
 for _ in $(seq 20); do grep -qxF ready "$p2log" && break; sleep 1; done
-check "a stand-in App Server connected as p2.$DOMAIN" grep -qxF ready "$p2log"
-out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "p2.$DOMAIN" conversations-1 \
+check "a stand-in App Server connected as people.$DOMAIN" grep -qxF ready "$p2log"
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "people.$DOMAIN" conversations-1 \
     secret=s3cr3t 2>&1 || true)
 check "ann enabled push at p2 with a secret only" grep -qxF enabled <<<"$out"
-out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "p2.$DOMAIN" noform-1 - 2>&1 || true)
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "people.$DOMAIN" noform-1 - 2>&1 || true)
 check "and with no form" grep -qxF enabled <<<"$out"
 sleep $((window + 1))
 before=$(envelopes | wc -l)
@@ -387,9 +388,8 @@ check "a blocked sender's request: no push ($(($(envelopes | wc -l) - now)))" [ 
 # phone's app is killed. Her client approves those with no question
 # (libtacky's TransportAsks): no push for any. A stranger after it: one.
 client subscribe localhost 5223 "ann@$DOMAIN" secret-ann "telegram.$DOMAIN" subscribe - - >/dev/null
-secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
 contacts=12
-out=$(client gateway localhost 5347 "telegram.$DOMAIN" "$secret" "ann@$DOMAIN" $contacts 2>&1 || true)
+out=$(client gateway localhost 5350 "telegram.$DOMAIN" "$(own TELEGRAM_COMPONENT)" "ann@$DOMAIN" $contacts 2>&1 || true)
 check "the gateway asked for ann's presence for $contacts contacts" grep -qxF "asked $contacts" <<<"$out"
 item=$(ctl get_roster ann "$DOMAIN" 2>/dev/null | grep -F "telegram.$DOMAIN" | head -1 || true)
 check "ann's roster has the gateway at to ($item)" grep -qw to <<<"$item"

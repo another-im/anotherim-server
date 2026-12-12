@@ -164,7 +164,8 @@ Two ways, chosen at `make env`:
   | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY`'s) or 0 for none | auto |
   | `MATRIX_GW` | `1` turns the Matrix gateway on: the image then runs `ejabberd/matrix-gw.yml` (`ejabberd.yml` plus `mod_matrix_gw` and its 8448 listener) and `compose.matrix-gw.yaml` publishes 8448; `mod_megolm` is on either way | off |
 
-- `secrets.env` (0600), made once with the component and STUN secrets.
+- `secrets.env` (0600): the STUN secret and each component listener's
+  `hosts` map (below), each made once.
 - `compose.env`, compose's own variables: the project's name, the compose
   files, the domain, the images and `UPLOAD_PORT` (the upload listener on
   the host's loopback, 5445 unless given).
@@ -178,18 +179,16 @@ what it is given before it writes anything, so a refused `make env`
 changes nothing, and running it again keeps the secrets and keys.
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
-value is the domain, and the keyword `@DOMAIN@` inside module options. A
-listener's `hosts` takes neither, so the component listener on 5347
-accepts its secret for any component name. It listens on 127.0.0.1 only,
-and that is this deployment's choice: everything that can reach the port
-runs in ejabberd's own network namespace. The group rooms (MUX), the one
-component that parses what every other server's users send, get a
-listener of their own on 127.0.0.1:5348 in the stricter form: a `hosts:`
-map naming `mux.<domain>` alone with a secret of its own (the macro
-`MUX_COMPONENT`, which `make env` writes into `secrets.env` once, the
-whole map as its value), so its secret opens no other name and the
-others' secret is not in its env. A listener with `hosts` accepts no name
-outside it. The other components still share the one secret on 5347.
+value is the domain, and the keyword `@DOMAIN@` inside module options.
+Each component has a listener of its own on 127.0.0.1, its `hosts` map a
+macro in `secrets.env` naming it alone with a secret of its own, and only
+its own secret in its env: apushd (`push.<domain>`, `up.<domain>`) on
+5347, MUX on 5348, the Telegram gateway on 5350, the Delta Chat gateway
+on 5351, the people directory on 5352. A listener lets a component send
+from any name in its map, so one component per listener is what keeps
+apushd, the directory or a gateway from acting as another (the gateways
+hold XEP-0356 privileges). A part that is off still has its entry, its
+secret in no one's env.
 
 ### DNS
 
@@ -254,7 +253,7 @@ Published on the host:
   (`UP_GATEWAY_PORT`), the UnifiedPush endpoints, for the TLS proxy that
   is `https://up.<domain>` (see "UnifiedPush gateway").
 
-The component port 5347 and the admin API on 5280 stay inside the container.
+The component ports (5347-5352) and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
 
 The published ports must reach the containers with each client's own
@@ -340,7 +339,7 @@ over XMPP and hand the app an `https://up.<domain>/push/<token>` endpoint.
 The app's server POSTs its pushes there; the gateway sends each on as an
 iq to the account's client, whose open connection wakes the app. Off by
 default. apushd is the gateway (its README, "UnifiedPush gateway"): its
-second component, `up.<domain>`, on the shared component secret, and an
+second component, `up.<domain>`, on `push.<domain>`'s secret, and an
 HTTP endpoint in ejabberd's network namespace. `docs/up-gateway.md` has
 the protocol and the details.
 
@@ -507,7 +506,7 @@ Telegram over UDP and needs nothing opened. The range and the STUN server
 are kept from one `make env` to the next; `compose.env` gets the range for
 the ports.
 
-`state/<domain>/tackygram/` holds `env` (the gateway's domain, the
+`state/<domain>/tackygram/` holds `env` (the gateway's domain, its
 component secret, the API credentials and the calls' settings, 0600;
 `make env` rewrites its own lines and keeps any other `KEY=value` line
 added by hand, such as one of tackygram's settings) and `key`, the master key
@@ -626,7 +625,7 @@ them.
 `make env ... DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372` adds the people
 directory (`compose.directory.yaml`), `people-directory` (`directory/`) as the
 component `people.<domain>` in ejabberd's network namespace, on the
-loopback component port with the component secret. ejabberd lists it among
+loopback component port 5352 with its own secret. ejabberd lists it among
 the domain's disco items while it is connected; a client finds it there as
 a `directory`/`user` service with `jabber:iq:search`. Like `TACKYGRAM=1`,
 `DIRECTORY=1` is given at every `make env`; `env.sh` writes
@@ -808,25 +807,21 @@ network LiveKit's 127.0.0.1:7880 is already the host's, so no
 `-voice-bind` and no relay)
 
 with `/etc/mux/env` (0600) holding `MUX_DOMAIN=mux.<domain>`,
-`MUX_SERVER=<domain>` and `COMPONENT_SECRET=` (`MUX_PORT=` when the
-listener is not on 5347). The component listens on nothing, so the host's
-network opens no port. ejabberd's `ejabberd.yml` there gets the component
-listener on `127.0.0.1` if it has none, best in the stricter form with
-`hosts:`, naming every component that connects:
+`MUX_SERVER=<domain>`, `COMPONENT_SECRET=` and `MUX_PORT=5348` (the
+listener below). The component listens on nothing, so the host's
+network opens no port. ejabberd's `ejabberd.yml` there gets a component
+listener of its own on `127.0.0.1` (a listener lets a component send as
+any name in its `hosts`, so one per component):
 
 ```yaml
 listen:
   -
-    port: 5347
+    port: 5348
     ip: "127.0.0.1"
     module: ejabberd_service
-    access: all
-    global_routes: false
     hosts:
       mux.chat.example.org:
         password: "<mux's secret>"
-      push.chat.example.org:
-        password: "<apushd's secret>"
 ```
 
 and the server's certificate (`certfiles`) names `mux.<domain>`, which
@@ -1727,20 +1722,21 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   - `proxy.<domain>` in the domain's disco#items with the identity
     proxy/bytestreams, its streamhost the deployment's `IP` (made a
     TEST-NET address here, not the container's) and port 7777, refused
-    `forbidden` to a component of another domain; and two clients, ann and
+    `forbidden` to a component; and two clients, ann and
     bob, connect to it as SOCKS5, ann activates the stream and bob receives
     what she sends through it;
   - the component `telegram.<domain>` gets the gateway's privileges
     (roster both, message outgoing, presence roster, iq both on
     `urn:xmpp:blocking` and `http://jabber.org/protocol/pubsub`),
     `delta.<domain>` the same but the blocking one, and another component
-    name gets none;
+    name gets none; each component listener takes its own names with their
+    own secrets only (`push.<domain>`'s secret opens no `telegram.<domain>`);
   - when the directory's image is there (`make directory-image`), the
     directory beside the server with the env `make env DIRECTORY=1`
     writes: `people.<domain>` in disco as a directory, ann lists herself,
     bob finds her by name, by phone without its country code and by code
     (her address only), a one-letter name is refused `not-acceptable`,
-    bob's listing with her code `conflict`, a search from another domain
+    bob's listing with her code `conflict`, a search by a component
     `forbidden`; then, after `make env DIRECTORY_LOCAL_ONLY=0
     DIRECTORY_SELF_CODE=0` and a restart on the same store, that search
     finds her and bob's own code is refused `not-allowed`; once she
@@ -1822,7 +1818,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   and list `anotherimAndroid` in apushd's settings. ann puts bob in her roster as "Bob" and enables push with a
   device key, then goes offline, and bob writes to her. It checks:
   - the component port listens on 127.0.0.1 only, and apushd connects with
-    the deployment's secret;
+    its secret;
   - apushd's Web Push key and its FCM module's name reach a client through
     its disco (an apushd with `https://ns.another.im/push/webpush/0` and
     `https://ns.another.im/push/fcm/0`);
@@ -1835,7 +1831,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     XEP-0513 mention of her occupant id is one, its summary saying
     `"mention": true`.
   - other clients' registrations, at a stand-in App Server (a component,
-    p2.<domain>): one with a `secret` only, as Conversations enables, and
+    people.<domain>): one with a `secret` only, as Conversations enables, and
     one with no form; bob's call and his message each reach both as
     `mod_push` makes the push, the publish-options as sent and nothing of
     `mod_apush`'s, while ann's apush registration gets the message alone,

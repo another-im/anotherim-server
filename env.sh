@@ -16,11 +16,10 @@
 #                    MATRIX_GW=1 the line MATRIX_GW=1, which turns the Matrix
 #                    gateway on (ejabberd/matrix-gw.yml; compose.matrix-gw.yaml
 #                    publishes its 8448)
-#   secrets.env      0600, the component and STUN secrets, the Matrix
-#                    federation's signing key and the group rooms' own
-#                    component listener (mux.<domain> and its secret), made
-#                    once (the last two added to an older file that lacks
-#                    them)
+#   secrets.env      0600, the STUN secret, the Matrix federation's signing
+#                    key and each component listener's hosts map, every
+#                    name with a secret of its own; each made once (added
+#                    to an older file that lacks it)
 #   compose.env      compose's variables: the project, its files, the images (rewritten)
 #   apushd/          the push daemon's, each file 0640, its group 65534 as the
 #                    containers see it (apushd runs as 65534:65534):
@@ -39,7 +38,7 @@
 #     apns.p8        iOS, put there by hand; needs APNS_KEY_ID, APNS_TEAM_ID, IOS_BUNDLE
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   tackygram/       0700, with TACKYGRAM=1:
-#     env            0600, rewritten: the gateway's domain, the component secret,
+#     env            0600, rewritten: the gateway's domain, its component secret,
 #                    TG_API_ID, TG_API_HASH, the calls' settings and its
 #                    HTTPS listener's (TACKYGRAM_HTTPS_PORT, 5444), its
 #                    plain loopback listener off (TACKYGRAM_HTTP_LISTEN):
@@ -49,7 +48,7 @@
 #                    other KEY=value line added by hand kept as it is
 #     key            the master key, made once, 0400 owned by the container's user
 #   deltagram/       0700, with DELTAGRAM=1:
-#     env            0600, rewritten: delta.<domain>, the mail domain, the
+#     env            0600, rewritten: delta.<domain>, the mail domain, its
 #                    component secret, LEGACY_MX and SMARTHOST
 #     key            the master key, made once by the gateway's image
 #                    (postimeesd keygen), 0400 owned by the container's user
@@ -57,7 +56,7 @@
 #                    same way (postimeesd dkim-keygen)
 #     dkim.txt       the TXT record dkim-keygen printed, for make dns
 #   directory/       0700, with DIRECTORY=1:
-#     env            0600, rewritten: people.<domain>, the component secret and
+#     env            0600, rewritten: people.<domain>, its component secret and port and
 #                    DIRECTORY_COUNTRY_CODE   the country of a number written without
 #                                             one, 1-3 digits (default none)
 #                    DIRECTORY_LOCAL_ONLY     1: only this server's users search (default),
@@ -67,8 +66,7 @@
 #                    DIRECTORY_SELF_CODE      the same for the personal code
 #   mux/             0700, with MUX=1:
 #     env            0600, rewritten: mux.<domain>, the server's domain, the
-#                    port of its own listener (5348) and its own secret, not
-#                    the one the other components share
+#                    port of its own listener (5348) and its own secret
 #
 # PUBLIC_PUSH=1 opens push.<domain> to the accounts of other servers (XEP-0357
 # over federation: README.md "Push for other servers"), PUBLIC_PUSH=0 closes
@@ -229,22 +227,31 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
 # the Matrix gateway, off unless asked for: the image's entry point reads
 # MATRIX_GW (ejabberd/matrix-gw.yml)
 [ -z "$MATRIX_GW" ] || echo "MATRIX_GW=1" >> "$state/settings.env"
+rand() { head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40; }
 [ -f "$state/secrets.env" ] || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do
-    echo "EJABBERD_MACRO_$m=$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)"
+    echo "EJABBERD_MACRO_$m=$(rand)"
     done > "$state/secrets.env")
 # the Matrix federation's ed25519 key: a 32-byte seed in base64, never
 # changed once made (the federation caches it by its name, anotherim);
 # made with the gateway off too, so turning it on later keeps one key
 grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$state/secrets.env" ||
     echo "EJABBERD_MACRO_MATRIX_KEY=$(head -c 32 /dev/urandom | base64)" >> "$state/secrets.env"
-# the group rooms' own listener (ejabberd.yml, 5348): mux.<domain> and no
-# other name, with a secret no other component has, since MUX alone parses
-# what every server sends; the macro is a hosts map, written once
-grep -q '^EJABBERD_MACRO_MUX_COMPONENT=.' "$state/secrets.env" ||
-    echo "EJABBERD_MACRO_MUX_COMPONENT={mux.$DOMAIN: {password: m$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)}}" >> "$state/secrets.env"
-secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
-mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
-[ -n "$mux_secret" ] || die "$state/secrets.env: EJABBERD_MACRO_MUX_COMPONENT is not {mux.$DOMAIN: {password: <secret>}}"
+# each component listener's hosts map (ejabberd.yml), written once: its
+# names with a secret of their own; push.<domain> and up.<domain> (apushd)
+# on COMPONENT_SECRET. A part not on has its entry, and no one its secret.
+component() {   # component MACRO SECRET NAME...: the map, then its secret
+    m=$1 s=$2; shift 2
+    grep -q "^EJABBERD_MACRO_$m=." "$state/secrets.env" ||
+        echo "EJABBERD_MACRO_$m={$(for n; do printf '%s.%s: {password: %s}, ' "$n" "$DOMAIN" "$s"; done | sed 's/, $//')}" >> "$state/secrets.env"
+    s=$(sed -n "s/^EJABBERD_MACRO_$m={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env")
+    [ -n "$s" ] || die "$state/secrets.env: EJABBERD_MACRO_$m is not {<name>: {password: <secret>}, ...}"
+    echo "$s"
+}
+secret=$(component PUSH_COMPONENT "$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")" push up)
+mux_secret=$(component MUX_COMPONENT "m$(rand)" mux)
+tg_secret=$(component TELEGRAM_COMPONENT "t$(rand)" telegram)
+delta_secret=$(component DELTA_COMPONENT "d$(rand)" delta)
+people_secret=$(component PEOPLE_COMPONENT "p$(rand)" people)
 
 # compose
 files=compose.yaml
@@ -328,7 +335,7 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
         printf '             "deniedDomains": [%s]}' "$(for d in $deny; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')"
     fi
     if [ -n "$UP_GATEWAY" ]; then
-        # the UnifiedPush gateway: its component on the shared secret, its
+        # the UnifiedPush gateway: its component on push.<domain>'s secret, its
         # endpoint on every address of the namespace (a published port
         # arrives at the container's address, not its loopback), the
         # revocations in the apushd-up volume
@@ -377,7 +384,7 @@ if [ -n "$TACKYGRAM" ]; then
         TACKYGRAM_TLS_CERT TACKYGRAM_TLS_KEY TACKYGRAM_PROXY_URL)
     (umask 077; { printf '%s\n' '# make env: the Telegram gateway (rewritten by every make env TACKYGRAM=1;' \
         '# other KEY=value lines added by hand are kept, after these)' \
-        "TACKYGRAM_DOMAIN=telegram.$DOMAIN" "COMPONENT_SECRET=$secret" \
+        "TACKYGRAM_DOMAIN=telegram.$DOMAIN" "COMPONENT_SECRET=$tg_secret" \
         "TG_API_ID=$api_id" "TG_API_HASH=$api_hash" \
         "TACKYGRAM_CALL_PORTS=$call_ports" "TACKYGRAM_CALL_IP=$call_ip" \
         "TACKYGRAM_CALL_STUN=$call_stun" \
@@ -407,7 +414,7 @@ if [ -n "$DELTAGRAM" ]; then
     mkdir -p "$dir"
     chmod 0700 "$dir"
     (umask 077; printf '%s\n' '# make env: the Delta Chat gateway (rewritten by every make env DELTAGRAM=1)' \
-        "DELTAGRAM_DOMAIN=delta.$DOMAIN" "MAIL_DOMAIN=$DOMAIN" "COMPONENT_SECRET=$secret" \
+        "DELTAGRAM_DOMAIN=delta.$DOMAIN" "MAIL_DOMAIN=$DOMAIN" "COMPONENT_SECRET=$delta_secret" \
         "LEGACY_MX=$legacy_mx" "SMARTHOST=$smarthost" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
     postimeesd() {   # postimeesd ARGS...: the gateway's engine, as root, the state directory at /k
@@ -433,7 +440,7 @@ if [ -n "$DIRECTORY" ]; then
     mkdir -p "$dir"
     chmod 0700 "$dir"
     (umask 077; printf '%s\n' '# make env: the people directory (rewritten by every make env DIRECTORY=1)' \
-        "DIRECTORY_DOMAIN=people.$DOMAIN" "COMPONENT_SECRET=$secret" \
+        "DIRECTORY_DOMAIN=people.$DOMAIN" "COMPONENT_SECRET=$people_secret" "DIRECTORY_PORT=5352" \
         "DIRECTORY_COUNTRY_CODE=$country" "DIRECTORY_LOCAL_ONLY=$local_only" \
         "DIRECTORY_SELF_PHONE=$self_phone" "DIRECTORY_SELF_CODE=$self_code" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
