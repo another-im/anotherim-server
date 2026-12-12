@@ -150,8 +150,10 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   encrypted: TLS for it (`-proto_dist inet_tls` with the server's
   certificate, through `ERL_OPTIONS`) is the operator's, off by default.
 - `SEED`: a node with no cluster yet joins the seed's at start
-  (`ejabberdctl join_cluster`), once; after a restart it finds itself
-  listed. `make leave` takes this node out (it stops; `make env` without
+  (`ejabberdctl join_cluster`), once. Start the first node alone and the
+  others once it is up: fresh nodes making ejabberd's tables in an empty
+  database at once race, and the loser exits (`relation ... already
+  exists`). After a restart a node finds itself listed. `make leave` takes this node out (it stops; `make env` without
   `SEED` before starting it again). A node that was single first starts
   with an empty `database` volume (its mnesia names the old node).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV

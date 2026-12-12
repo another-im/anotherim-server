@@ -56,6 +56,12 @@ call each check the `<what>: <outcome>` lines it prints):
   anonflood HOST PORT DOMAIN COUNT
   mucroom HOST PORT JID PASSWORD ROOM NICK
   muxroom HOST PORT JID PASSWORD SERVICE SLUG
+  xchat PORT ALICE PASSWORD BOB PASSWORD HOSTA HOSTB HOSTC
+  xmuc PORT ROOM OWNER PASSWORD HOST U2 PASSWORD HOST2 U3 PASSWORD HOST3
+  mucafter PORT ROOM TAG U2 PASSWORD HOST2 U3 PASSWORD HOST3
+  hold HOST PORT JID PASSWORD SECONDS STANZA...
+  info HOST PORT JID PASSWORD TO
+  stubcomp HOST,HOST... PORT NAME SECRET SECONDS
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -2365,6 +2371,229 @@ def peplast(host, port, domain):
     dora.close()
 
 
+# The cluster's checks (tests/cluster.sh): sessions of one test on several
+# nodes at once, HOST being a node's address.
+
+def await_el(c, pred, seconds=10):
+    """The first element of Session C's stream PRED holds for, kept or
+    arriving within SECONDS; None if none."""
+    deadline = time.time() + seconds
+    while True:
+        for el in c.events:
+            if pred(el):
+                c.events.remove(el)
+                return el
+        left = deadline - time.time()
+        if left <= 0:
+            return None
+        el = c.s.read(left)
+        if el is not None:
+            c.events.append(el)
+
+
+def with_body(text):
+    return lambda el: el.tag == q(NS_CLIENT, "message") and el.findtext(q(NS_CLIENT, "body")) == text
+
+
+def carbon_of(text):
+    def pred(el):
+        m = el.find("%s/%s/%s" % (q(NS_CARBONS, "sent"), q(NS_FORWARD, "forwarded"), q(NS_CLIENT, "message")))
+        return m is not None and m.findtext(q(NS_CLIENT, "body")) == text
+    return pred
+
+
+def yes(x):
+    return "yes" if x is not None else "no"
+
+
+def mam_bodies(c, to, form="", page=None):
+    """The bodies of an archive's query (TO's, FORM's fields), paged by
+    PAGE results when given: (bodies, pages)."""
+    bodies, after, pages = [], None, 0
+    while True:
+        rsm = ("<set xmlns='%s'><max>%d</max>%s</set>" % (NS_RSM, page, "<after>%s</after>" % after if after else "")
+               if page else "")
+        c.events.clear()
+        r = c.ask("<query xmlns='%s' queryid='q%d'><x xmlns='jabber:x:data' type='submit'>"
+                  "<field var='FORM_TYPE' type='hidden'><value>%s</value></field>%s</x>%s</query>"
+                  % (NS_MAM, pages, NS_MAM, form, rsm), "set", to)
+        pages += 1
+        for el in c.events:
+            m = el.find("%s/%s/%s" % (q(NS_MAM, "result"), q(NS_FORWARD, "forwarded"), q(NS_CLIENT, "message")))
+            if m is not None and m.findtext(q(NS_CLIENT, "body")):
+                bodies.append(m.findtext(q(NS_CLIENT, "body")))
+        fin = r.find(q(NS_MAM, "fin"))
+        if not page or fin is None or fin.get("complete") == "true" or pages > 50:
+            return bodies, pages
+        after = fin.findtext("%s/%s" % (q(NS_RSM, "set"), q(NS_RSM, "last")))
+        if not after:
+            return bodies, pages
+
+
+def xchat(port, alice, alice_pw, bob, bob_pw, host_a, host_b, host_c):
+    """alice on HOST_A and on HOST_C (carbons on), bob on HOST_B: a message
+    each way, the carbon, and alice's archive paged through HOST_B."""
+    a1, a2 = Session(host_a, port, alice, alice_pw), Session(host_c, port, alice, alice_pw)
+    b = Session(host_b, port, bob, bob_pw)
+    for c in (a1, a2, b):
+        c.s.write("<presence/>")
+    a2.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", alice)
+    tag = uuid.uuid4().hex[:8]
+    a1.s.write("<message to=%s type='chat' id='x1'><body>a2b %s</body></message>" % (quoteattr(bob), tag))
+    print("bob (%s) got alice's (%s) message: %s" % (host_b, host_a, yes(await_el(b, with_body("a2b " + tag)))), flush=True)
+    print("alice's device on %s got its carbon: %s" % (host_c, yes(await_el(a2, carbon_of("a2b " + tag)))), flush=True)
+    b.s.write("<message to=%s type='chat' id='x2'><body>b2a %s</body></message>" % (quoteattr(alice), tag))
+    print("alice (%s) got bob's message: %s" % (host_a, yes(await_el(a1, with_body("b2a " + tag)))), flush=True)
+    print("alice (%s) got bob's message: %s" % (host_c, yes(await_el(a2, with_body("b2a " + tag)))), flush=True)
+    for c in (a1, a2, b):
+        c.s.close()
+    time.sleep(1)
+    m = Session(host_b, port, alice, alice_pw)
+    bodies, pages = mam_bodies(m, alice, "<field var='with'><value>%s</value></field>" % escape(bob), page=1)
+    ours = " ".join(x.split()[0] for x in bodies if x.endswith(tag))
+    print("alice's archive with bob through %s: %s in %d pages" % (host_b, ours or "none", pages), flush=True)
+    m.s.close()
+
+
+def xmuc(port, room_jid, owner, owner_pw, host_o, u2, pw2, host_2, u3, pw3, host_3):
+    """A room made by OWNER through HOST_O; U2 on HOST_2 and U3 on HOST_3
+    join it and see each other's presence and messages."""
+    o, s2, s3 = Session(host_o, port, owner, owner_pw), Session(host_2, port, u2, pw2), Session(host_3, port, u3, pw3)
+    self_presence = join(o.s, room_jid, "owner")
+    if any(st.get("code") == "201" for st in self_presence.iter("{%s#user}status" % NS_MUC)):
+        print("room made: %s" % outcome(o.ask("<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>"
+                                               % NS_MUC, "set", room_jid)), flush=True)
+    join(s2.s, room_jid, "two")
+    join(s3.s, room_jid, "three")
+    occupant = lambda nick: lambda el: el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/" + nick
+    print("two (%s) sees three's (%s) presence: %s" % (host_2, host_3, yes(await_el(s2, occupant("three")))), flush=True)
+    print("owner (%s) sees three's presence: %s" % (host_o, yes(await_el(o, occupant("three")))), flush=True)
+    tag = uuid.uuid4().hex[:8]
+
+    def say(c, body):
+        c.s.write("<message to=%s type='groupchat' id=%s><body>%s</body></message>"
+                  % (quoteattr(room_jid), quoteattr(body.split()[0]), escape(body)))
+    say(s2, "m2 " + tag)
+    print("three gets two's message: %s" % yes(await_el(s3, with_body("m2 " + tag))), flush=True)
+    print("owner gets two's message: %s" % yes(await_el(o, with_body("m2 " + tag))), flush=True)
+    say(s3, "m3 " + tag)
+    print("two gets three's message: %s" % yes(await_el(s2, with_body("m3 " + tag))), flush=True)
+    for c in (o, s2, s3):
+        c.s.close()
+    print("tag %s" % tag, flush=True)
+
+
+def mucafter(port, room_jid, tag, u2, pw2, host_2, u3, pw3, host_3):
+    """The room of xmuc's TAG again, its node gone: its archive through
+    HOST_2, U2 and U3 back in it through HOST_2 and HOST_3, a message across."""
+    s2 = Session(host_2, port, u2, pw2)
+    bodies, _ = mam_bodies(s2, room_jid)
+    ours = " ".join(x.split()[0] for x in bodies if x.endswith(tag))
+    print("the room's archive through %s: %s" % (host_2, ours or "none"), flush=True)
+    join(s2.s, room_jid, "two")
+    s3 = Session(host_3, port, u3, pw3)
+    join(s3.s, room_jid, "three")
+    s2.s.write("<message to=%s type='groupchat' id='m5'><body>m5 %s</body></message>" % (quoteattr(room_jid), tag))
+    print("three (%s) gets two's (%s) message: %s" % (host_3, host_2, yes(await_el(s3, with_body("m5 " + tag)))),
+          flush=True)
+    for c in (s2, s3):
+        c.s.close()
+
+
+def hold(host, port, jid, password, seconds, *stanzas):
+    """A session that sends STANZA... after its presence, prints `ready`,
+    answers pings for SECONDS and closes its stream (`closed`)."""
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    for stanza in stanzas:
+        c.s.write(stanza)
+    print("ready", flush=True)
+    deadline = time.time() + float(seconds)
+    while time.time() < deadline:
+        el = c.s.read(max(0.1, deadline - time.time()))
+        if el is not None and el.tag == q(NS_CLIENT, "iq") and el.get("type") == "get" \
+                and el.find(q(NS_PING, "ping")) is not None:
+            c.s.write("<iq type='result' id=%s to=%s/>" % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
+    c.s.close()
+    print("closed", flush=True)
+
+
+def info(host, port, jid, password, to):
+    """disco#info of TO: `info: <the outcome> <the identity's name>`."""
+    c = Session(host, port, jid, password)
+    try:
+        r = c.ask("<query xmlns='%s'/>" % NS_DISCO_INFO, "get", to)
+        ident = r.find("%s/%s" % (q(NS_DISCO_INFO, "query"), q(NS_DISCO_INFO, "identity")))
+        print("info: %s %s" % (outcome(r), ident.get("name") if ident is not None else "-"), flush=True)
+    except RuntimeError as e:
+        print("info: %s" % e, flush=True)
+    c.s.close()
+
+
+def stubcomp(hosts, port, name, secret, seconds):
+    """A component NAME on the first of HOSTS (a,b,...) that takes it, its
+    identity's name the host it is on; when the stream goes it connects
+    again, to the next host that takes it, until SECONDS have passed.
+    Prints `connected HOST` each time."""
+    deadline, hosts, i = time.time() + float(seconds), hosts.split(","), 0
+    while time.time() < deadline:
+        host = hosts[i % len(hosts)]
+        i += 1
+        try:
+            sock = socket.create_connection((host, port), timeout=5)
+        except OSError:
+            time.sleep(0.5)
+            continue
+        parser = ET.XMLPullParser(events=("start", "end"))
+        st = {"depth": 0, "sid": None}
+        elements = []
+
+        def pump(timeout):
+            sock.settimeout(timeout)
+            try:
+                data = sock.recv(65536)
+            except (socket.timeout, TimeoutError):
+                return
+            if not data:
+                raise EOFError("closed")
+            parser.feed(data)
+            for event, el in parser.read_events():
+                if event == "start":
+                    st["depth"] += 1
+                    if st["depth"] == 1:
+                        st["sid"] = el.get("id")
+                else:
+                    st["depth"] -= 1
+                    if st["depth"] == 1:
+                        elements.append(el)
+        try:
+            sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                          "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+            while st["sid"] is None:
+                pump(5)
+            sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((st["sid"] + secret).encode()).hexdigest()).encode())
+            while not elements:
+                pump(5)
+            if not elements.pop(0).tag.endswith("handshake"):
+                raise EOFError("refused")
+            print("connected %s" % host, flush=True)
+            while time.time() < deadline:
+                pump(max(0.1, min(1, deadline - time.time())))
+                for el in elements:
+                    if el.tag.endswith("}iq") and el.get("type") == "get":
+                        sock.sendall(("<iq type='result' id=%s from=%s to=%s><query xmlns='%s'>"
+                                      "<identity category='component' type='generic' name=%s/></query></iq>"
+                                      % (quoteattr(el.get("id")), quoteattr(name), quoteattr(el.get("from")),
+                                         NS_DISCO_INFO, quoteattr(host))).encode())
+                elements.clear()
+        except (EOFError, OSError):
+            print("lost %s" % host, flush=True)
+            time.sleep(0.5)
+        finally:
+            sock.close()
+    print("done", flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
@@ -2465,5 +2694,17 @@ if __name__ == "__main__":
         fenable(args[0], int(args[1]), *args[2:])
     elif cmd == "fsend" and len(args) >= 6:
         fsend(args[0], int(args[1]), *args[2:])
+    elif cmd == "xchat" and len(args) == 8:
+        xchat(int(args[0]), *args[1:])
+    elif cmd == "xmuc" and len(args) == 11:
+        xmuc(int(args[0]), *args[1:])
+    elif cmd == "mucafter" and len(args) == 9:
+        mucafter(int(args[0]), *args[1:])
+    elif cmd == "hold" and len(args) >= 5:
+        hold(args[0], int(args[1]), *args[2:])
+    elif cmd == "info" and len(args) == 5:
+        info(args[0], int(args[1]), *args[2:])
+    elif cmd == "stubcomp" and len(args) == 5:
+        stubcomp(args[0], int(args[1]), *args[2:])
     else:
         sys.exit(__doc__)

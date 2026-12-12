@@ -5,7 +5,8 @@
 # the distribution's one port; the same settings and secrets (make env's,
 # the cookie among them) and certificate, a database volume each (mnesia:
 # the RAM tables' schema), one uploads volume they share, an apushd in each
-# node's network namespace. The variables: IMAGE, APUSHD_IMAGE,
+# node's network namespace; the component listeners on 0.0.0.0 as
+# MODE=cluster has them. The variables: IMAGE, APUSHD_IMAGE,
 # POSTGRES_IMAGE, STATE (state/<domain>), ROOT (the repository).
 x-node: &node
   image: ${IMAGE:?}
@@ -15,11 +16,26 @@ x-node: &node
   depends_on:
     postgres:
       condition: service_healthy
+  healthcheck:
+    test: [CMD, ejabberdctl, status]
+    interval: 2s
+    retries: 90
   cpus: 2
   mem_limit: 2g
 
+# the second and third start once the first is up, as README.md has a
+# cluster start: fresh nodes making ejabberd's tables at once race (one
+# fails "relation ... already exists" and exits)
+x-after-first: &after-first
+  postgres:
+    condition: service_healthy
+  ejabberd1:
+    condition: service_healthy
+
 x-apushd: &apushd
   image: ${APUSHD_IMAGE:?}
+  environment:
+    APUSHD_LOG: debug             # the demo module's envelopes in the log (tests/cluster.sh)
   volumes:
     - ${STATE:?}/apushd:/etc/apushd:ro,Z
   mem_limit: 256m
@@ -44,7 +60,7 @@ services:
   ejabberd1:
     <<: *node
     hostname: ejabberd1
-    environment: {NODE: ejabberd1, SEED: "", ERL_DIST_PORT: "4370"}
+    environment: {NODE: ejabberd1, SEED: "", ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
       - db1:/opt/ejabberd/database
       - uploads:/opt/ejabberd/upload
@@ -52,7 +68,8 @@ services:
   ejabberd2:
     <<: *node
     hostname: ejabberd2
-    environment: {NODE: ejabberd2, SEED: ejabberd1, ERL_DIST_PORT: "4370"}
+    depends_on: *after-first
+    environment: {NODE: ejabberd2, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
       - db2:/opt/ejabberd/database
       - uploads:/opt/ejabberd/upload
@@ -60,7 +77,8 @@ services:
   ejabberd3:
     <<: *node
     hostname: ejabberd3
-    environment: {NODE: ejabberd3, SEED: ejabberd1, ERL_DIST_PORT: "4370"}
+    depends_on: *after-first
+    environment: {NODE: ejabberd3, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
       - db3:/opt/ejabberd/database
       - uploads:/opt/ejabberd/upload

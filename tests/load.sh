@@ -72,9 +72,9 @@ on_exit 'cleanup; [ -z "${sampler:-}" ] || kill "$sampler" 2>/dev/null || true; 
 # port when the node has no epmd, a cluster node)
 erl_eval() {
     "$ENGINE" exec -i "$1" sh -c '. /opt/ejabberd/conf/ejabberdctl.cfg
-        case ${ERLANG_NODE#*@} in *.*) n=-name ;; *) n=-sname ;; esac
-        $(ls -d /opt/ejabberd-*/erts-*/bin)/erl_call $n "$ERLANG_NODE" ${ERL_DIST_PORT:+-address 127.0.0.1:$ERL_DIST_PORT} \
-            -c "$(cat ~/.erlang.cookie)" -e'
+        case ${ERLANG_NODE#*@} in *.*) at="-name $ERLANG_NODE" ;; *) at="-sname $ERLANG_NODE" ;; esac
+        [ -z "${ERL_DIST_PORT:-}" ] || at="-address 127.0.0.1:$ERL_DIST_PORT"
+        $(ls -d /opt/ejabberd-*/erts-*/bin)/erl_call $at -c "$(cat ~/.erlang.cookie)" -e'
 }
 # vm_mem CONTAINER: the VM's memory in bytes
 vm_mem() { echo 'erlang:memory(total).' | erl_eval "$1" | sed -n 's/^{ok, *\([0-9]*\)}$/\1/p'; }
