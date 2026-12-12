@@ -191,7 +191,6 @@ listen:
     module: ejabberd_c2s
     max_stanza_size: 262144
     shaper: c2s_shaper
-    access: c2s
     starttls_required: true
   -
     port: 5223
@@ -199,7 +198,6 @@ listen:
     module: ejabberd_c2s
     max_stanza_size: 262144
     shaper: c2s_shaper
-    access: c2s
     tls: true
   -
     ## Federation, after authentication held as stock ejabberd holds it.
@@ -229,8 +227,6 @@ listen:
     port: 5347
     ip: "127.0.0.1"
     module: ejabberd_service
-    access: all
-    global_routes: false
     password: COMPONENT_SECRET
   -
     ## The group rooms (MUX) as mux.<domain>, on a listener of their own:
@@ -243,7 +239,6 @@ listen:
     port: 5348
     ip: "127.0.0.1"
     module: ejabberd_service
-    access: all
     global_routes: false
     hosts: MUX_COMPONENT
   -
@@ -297,11 +292,12 @@ listen:
   -
     ## STUN and TURN for the calls (the stun library the release ships), udp
     ## and tcp on 3478, the relay on 49160-49199 udp and TURN_IP as the
-    ## relayed address. auth_type user: the time-limited pairs mod_stun_disco
-    ## mints are checked through the stun_get_password hook before
-    ## ejabberd_auth is asked, which with SCRAM-only storage has no plaintext
-    ## password to give. turn_blacklist: no relay to loopback, private or
-    ## link-local peers (the namespace's services, the LAN, cloud metadata).
+    ## relayed address. auth_type user (the default, the domain as realm):
+    ## the time-limited pairs mod_stun_disco mints are checked through the
+    ## stun_get_password hook before ejabberd_auth is asked, which with
+    ## SCRAM-only storage has no plaintext password to give. turn_blacklist:
+    ## no relay to loopback, private or link-local peers (the namespace's
+    ## services, the LAN, cloud metadata).
     port: 3478
     ip: "::"
     transport: udp
@@ -310,8 +306,6 @@ listen:
     turn_ipv4_address: TURN_IP
     turn_min_port: 49160
     turn_max_port: 49199
-    auth_type: user
-    auth_realm: XMPP_DOMAIN
     turn_blacklist: ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16",
                      "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
   -
@@ -323,8 +317,6 @@ listen:
     turn_ipv4_address: TURN_IP
     turn_min_port: 49160
     turn_max_port: 49199
-    auth_type: user
-    auth_realm: XMPP_DOMAIN
     turn_blacklist: ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16",
                      "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
 
@@ -375,9 +367,6 @@ access_rules:
   accounts:
     - deny: anonymous
     - allow: local
-  c2s:
-    deny: blocked
-    allow: all
   announce:
     allow: admin
   configure:
@@ -394,12 +383,8 @@ access_rules:
     - deny: anonymous
     - allow: local
     - allow: telegram_gateway
-  trusted_network:
-    allow: loopback
   telegram_gateway:
     allow: telegram_gateway
-  delta_gateway:
-    allow: delta_gateway
   ## the privileges both gateways get (mod_privilege below)
   gateways:
     - allow: telegram_gateway
