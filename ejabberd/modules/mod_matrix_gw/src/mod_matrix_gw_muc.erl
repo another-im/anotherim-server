@@ -27,12 +27,12 @@
 %%%   m.room.canonical_alias, a new room    a join of #name%<our domain>
 %%%                                         that does not exist creates it
 %%%
-%%% and the room aliases this server publishes (matrix_room_alias, mnesia),
+%%% and the room aliases this server publishes (matrix_room_alias, stored),
 %%% which /_matrix/federation/v1/query/directory answers from.
 %%%-------------------------------------------------------------------
 -module(mod_matrix_gw_muc).
 
--export([create_db/0, alias_set/2, alias_lookup/1, alias_forget/1, local_alias/2,
+-export([alias_set/2, alias_lookup/1, alias_forget/1, local_alias/2,
          nick/1, nick_to_user_id/1, occupant_id/2, occupant_id_el/2, nick_el/1,
          levels/1, item/3, can_redact/2, set_user_level/3, admin_level/2,
          membership_change/4, change_item/5, change_codes/2,
@@ -68,21 +68,14 @@
 %% Aliases this server publishes
 %%--------------------------------------------------------------------
 
-create_db() ->
-    ejabberd_mnesia:create(
-      ?MODULE, matrix_room_alias,
-      [{disc_copies, [node()]},
-       {type, set},
-       {attributes, record_info(fields, matrix_room_alias)}]),
-    ok.
 
 -spec alias_set(binary(), binary()) -> ok.
 alias_set(Alias, RoomID) ->
-    mnesia:dirty_write(#matrix_room_alias{alias = Alias, room_id = RoomID}).
+    mod_matrix_gw_store:write(#matrix_room_alias{alias = Alias, room_id = RoomID}).
 
 -spec alias_lookup(binary()) -> {ok, binary()} | error.
 alias_lookup(Alias) ->
-    case mnesia:dirty_read(matrix_room_alias, Alias) of
+    case mod_matrix_gw_store:read(matrix_room_alias, Alias) of
         [#matrix_room_alias{room_id = RoomID}] -> {ok, RoomID};
         [] -> error
     end.
@@ -90,10 +83,7 @@ alias_lookup(Alias) ->
 %% A room this server left: its aliases go with it.
 -spec alias_forget(binary()) -> ok.
 alias_forget(RoomID) ->
-    lists:foreach(fun(A) -> mnesia:dirty_delete(matrix_room_alias, A) end,
-                  mnesia:dirty_select(matrix_room_alias,
-                                      [{#matrix_room_alias{alias = '$1', room_id = RoomID},
-                                        [], ['$1']}])).
+    mod_matrix_gw_store:delete_index(matrix_room_alias, RoomID).
 
 %% The alias #Name:Domain a room JID's local part #Name%Domain names when
 %% Domain is this server's Matrix name, else other.

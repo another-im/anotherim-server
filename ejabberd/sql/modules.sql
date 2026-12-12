@@ -26,3 +26,19 @@ CREATE TABLE IF NOT EXISTS client_access (
     data text NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS i_client_access_sh_username_client_id
     ON client_access (server_host, username, client_id);
+
+-- mod_matrix_gw (the gateway, when on): every row it keeps (rooms, their
+-- events, aliases, files, keys, sent events, delayed events, avatars),
+-- tab the kind of row, k/grp/idx Erlang terms, val the row (base64).
+CREATE TABLE IF NOT EXISTS matrix_gw (
+    server_host text NOT NULL DEFAULT '',
+    tab text NOT NULL,
+    k text NOT NULL,
+    grp text NOT NULL DEFAULT '',
+    idx text NOT NULL DEFAULT '',
+    ord bigint NOT NULL DEFAULT 0,
+    val text NOT NULL DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_k ON matrix_gw (server_host, tab, k);
+CREATE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_grp_ord ON matrix_gw (server_host, tab, grp, ord);
+CREATE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_idx ON matrix_gw (server_host, tab, idx);
+CREATE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_ord ON matrix_gw (server_host, tab, ord);

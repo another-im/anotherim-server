@@ -932,22 +932,18 @@ init([Host]) ->
     process_flag(trap_exit, true),
     mod_matrix_gw_s2s:create_db(),
     mod_matrix_gw_room:create_db(),
-    %% the fork: rooms and direct chats kept across a restart, brought
-    %% back once the module is up
-    mod_matrix_gw_store:create_db(),
-    %% the fork: our files' mxc ids and the remote files fetched
+    %% the fork: everything kept across a restart (rooms, direct chats,
+    %% files, keys, sent events, delayed events, aliases, avatars) is
+    %% mod_matrix_gw_store's, in SQL; the rooms brought back once the
+    %% module is up
+    mod_matrix_gw_store:create_db(Host),
+    %% the fork: the fetch slots, the profiles' cache
     mod_matrix_gw_media:create_db(),
-    %% the fork: the end-to-end keys (mod_matrix_gw_e2e)
-    mod_matrix_gw_e2e:create_db(),
-    %% the fork: the events local users sent, by XMPP id (<event-id/>)
-    mod_matrix_gw_event:create_db(),
-    %% the fork: MatrixRTC's delayed events and OpenID tokens
-    mod_matrix_gw_rtc:create_db(),
-    %% the fork: the aliases of the rooms made here
-    mod_matrix_gw_muc:create_db(),
-    %% the fork: our users' avatars as mxc ids, Matrix users' profiles
     mod_matrix_gw_profile:create_db(),
     self() ! restore_rooms,
+    %% the fork (cluster): a node gone leaves rooms with no process; they
+    %% come back on a node left (the first to ask takes each)
+    ok = net_kernel:monitor_nodes(true),
     %% the fork: a server shutting down closes every session, which would
     %% make every local user leave every Matrix room; it is no leave.
     %% ejabberdctl stop closes the sessions a second before ejabberd_stopping
@@ -988,6 +984,17 @@ handle_cast(Msg, State) ->
 -spec handle_info(term(), state()) -> {noreply, state()}.
 handle_info(restore_rooms, State) ->
     mod_matrix_gw_room:restore_rooms(State#state.server_host),
+    {noreply, State};
+handle_info({nodedown, Node}, State) ->
+    case lists:member(Node, mnesia:system_info(db_nodes)) of
+        true ->
+            ?INFO_MSG("Matrix gateway: node ~p down: its rooms restored here", [Node]),
+            mod_matrix_gw_room:restore_rooms(State#state.server_host);
+        false ->
+            ok
+    end,
+    {noreply, State};
+handle_info({nodeup, _}, State) ->
     {noreply, State};
 handle_info(Info, State) ->
     ?WARNING_MSG("Unexpected info: ~p", [Info]),

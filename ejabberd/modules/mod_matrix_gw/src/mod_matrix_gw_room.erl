@@ -235,13 +235,14 @@ create_db() ->
     ok.
 
 get_room_pid(Host, RoomID) ->
-    case get_existing_room_pid(Host, RoomID) of
+    case mod_matrix_gw_store:lookup(matrix_room, RoomID) of
         {error, not_found} ->
             try
                 Proc = gen_mod:get_module_proc_check(Host, mod_matrix_gw_room_sup),
                 supervisor:start_child(Proc, [Host, RoomID])
             of
-                {ok, undefined} -> {error, ignored};
+                %% another node's (or process's) came first
+                {ok, undefined} -> mod_matrix_gw_store:lookup(matrix_room, RoomID);
                 Res -> Res
             catch
                 error:badarg -> {error, wrong_host}
@@ -250,12 +251,18 @@ get_room_pid(Host, RoomID) ->
             {ok, Pid}
     end.
 
-get_existing_room_pid(_Host, RoomID) ->
-    case mnesia:dirty_read(matrix_room, RoomID) of
-        [] ->
-            {error, not_found};
-        [#matrix_room{pid = Pid}] ->
-            {ok, Pid}
+%% The fork (cluster): the room's live process, on any node; a room whose
+%% process is gone with its node (the row stays) is started again here,
+%% from the store.
+get_existing_room_pid(Host, RoomID) ->
+    case mod_matrix_gw_store:lookup(matrix_room, RoomID) of
+        {ok, Pid} ->
+            {ok, Pid};
+        {error, not_found} ->
+            case mnesia:dirty_read(matrix_room, RoomID) of
+                [] -> {error, not_found};
+                [_] -> get_room_pid(Host, RoomID)
+            end
     end.
 
 join_direct(Host, MatrixServer, RoomID, Sender, UserID) ->
@@ -831,7 +838,9 @@ process_edus(Host, Origin, EDUs) ->
                 end)
       end, EDUs).
 
-%% The fork: brings back the rooms mod_matrix_gw_store keeps, at start.
+%% The fork: brings back the rooms mod_matrix_gw_store keeps, at start;
+%% in a cluster those with no live process (their node gone): when a node
+%% starts or another goes down.
 restore_rooms(Host) ->
     lists:foreach(
       fun(RoomID) ->
@@ -855,12 +864,16 @@ restore_rooms(Host) ->
 %%--------------------------------------------------------------------
 -spec init(Args :: term()) -> gen_statem:init_result(term()).
 init([Host, RoomID]) ->
+    %% the fork (cluster): one process per room in a cluster
+    case mod_matrix_gw_store:register(matrix_room, RoomID, self()) of
+        ok -> init_registered(Host, RoomID);
+        {exists, _} -> ignore
+    end.
+
+init_registered(Host, RoomID) ->
     ServiceHost = mod_matrix_gw_opt:host(Host),
     {ok, RID} = room_id_to_xmpp(RoomID),
     RoomJID = jid:make(RID, ServiceHost),
-    mnesia:dirty_write(
-      #matrix_room{room_id = RoomID,
-                   pid = self()}),
     %% the fork: a room kept across a restart comes back as it was
     {ok, state_name,
      restore(#data{host = Host,
@@ -1755,13 +1768,17 @@ handle_event(info, Info, State, Data) ->
 -spec terminate(Reason :: term(), State :: term(), Data :: term()) ->
                        any().
 terminate(Reason, _State, Data) ->
-    mnesia:dirty_delete_object(
-      #matrix_room{room_id = Data#data.room_id,
-                   pid = self()}),
+    %% the fork (cluster): a room that ends (normal) is forgotten here; one
+    %% stopped with its node (shutdown) or crashed keeps its rows, so that
+    %% another node (or this one, restarted) takes it from the store
+    Reason == normal andalso
+        mnesia:dirty_delete_object(
+          #matrix_room{room_id = Data#data.room_id,
+                       pid = self()}),
     %% TODO: wait for messages
     case Data#data.kind of
         #direct{local_user = #jid{} = LocalUserJID,
-                remote_user = RemoteUser} ->
+                remote_user = RemoteUser} when Reason == normal ->
             mnesia:dirty_delete_object(
               #matrix_direct{local_remote = {{LocalUserJID#jid.luser, LocalUserJID#jid.lserver},
                                              RemoteUser},

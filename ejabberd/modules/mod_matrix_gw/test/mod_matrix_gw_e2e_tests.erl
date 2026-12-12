@@ -422,7 +422,7 @@ bob_keys() ->
 remote_items() ->
     Answer = bob_keys(),
     fed({ok, Answer}),
-    mnesia:dirty_delete(matrix_remote_user, ?BOB),
+    mod_matrix_gw_store:delete(matrix_remote_user, ?BOB),
     IQ = iq(<<"kim@example.com/phone">>, ?BOB_JID, get, items_el(?NS)),
     ?assertMatch([<<"BOBDEV">>, <<"cross-signing">>], [I || {I, _} <- items(IQ)]),
     [{_, [{<<"keys">>, KText}]}, {_, XS}] = items(IQ),
@@ -456,7 +456,7 @@ remote() ->
 remote1() ->
     Answer = bob_keys(),
     fed({ok, Answer}),
-    mnesia:dirty_delete(matrix_remote_user, ?BOB),
+    mod_matrix_gw_store:delete(matrix_remote_user, ?BOB),
     Count = fun() -> length([I || {I, _} <- items(iq(<<"kim@example.com/phone">>, ?BOB_JID, get, items_el(?NS)))]) end,
     ?assertEqual(2, Count()),
     fed_calls(),
@@ -468,7 +468,7 @@ remote1() ->
     fed(error),
     ?assertEqual(2, Count()),
     ?assertEqual(1, length(fed_calls())),
-    [R] = mnesia:dirty_read(matrix_remote_user, ?BOB),
+    [R] = mod_matrix_gw_store:read(matrix_remote_user, ?BOB),
     ?assertEqual(7, element(3, R)),
     %% a server that answers nonsense is down too; one that crashes
     fed({ok, #{<<"x">> => 1}}),
@@ -478,7 +478,7 @@ remote1() ->
     %% back: fresh again, the stream kept
     fed({ok, Answer}),
     ?assertEqual(2, Count()),
-    [R2] = mnesia:dirty_read(matrix_remote_user, ?BOB),
+    [R2] = mod_matrix_gw_store:read(matrix_remote_user, ?BOB),
     ?assertEqual({7, false}, {element(3, R2), element(8, R2)}),
     %% never fetched and the server down: no items
     fed(error),
@@ -487,17 +487,17 @@ remote1() ->
     %% the bound: the least recently served go first
     ?E2E:set_remote_max(3),
     try
-        mnesia:clear_table(matrix_remote_user),
+        mod_matrix_gw_store:clear(matrix_remote_user),
         Now = erlang:system_time(millisecond),
         [begin
              timer:sleep(2),
              ?E2E:store_remote(?HOST, <<"@u", (integer_to_binary(I))/binary, ":lru.test">>, #{devices => #{}})
          end || I <- lists:seq(1, 3)],
         timer:sleep(2),
-        ?assertEqual(3, mnesia:table_info(matrix_remote_user, size)),
+        ?assertEqual(3, mod_matrix_gw_store:count(matrix_remote_user)),
         ?assertMatch({ok, _, _}, ?E2E:remote_copy(<<"@u1:lru.test">>, Now + 100000)),
         ?E2E:store_remote(?HOST, <<"@u4:lru.test">>, #{devices => none, master => <<"no map">>}),
-        ?assertEqual(3, mnesia:table_info(matrix_remote_user, size)),
+        ?assertEqual(3, mod_matrix_gw_store:count(matrix_remote_user)),
         ?assertMatch({ok, _, _}, ?E2E:remote_copy(<<"@u1:lru.test">>, Now)),
         ?assertEqual(error, ?E2E:remote_copy(<<"@u2:lru.test">>, Now)),
         ?assertMatch({ok, 0, #{<<"device_keys">> := #{}}}, ?E2E:remote_copy(<<"@u4:lru.test">>, Now))
@@ -635,7 +635,7 @@ edus_in() ->
     ?assertEqual([{<<"item">>, <<"BOBDEV">>}, {<<"item">>, <<"cross-signing">>}, {<<"retract">>, <<"OLDDEV">>}],
                  [{N, fxml:get_tag_attr_s(<<"id">>, I)} || #xmlel{name = N} = I <- Is]),
     %% the copy fresh now, its stream the EDU's
-    [R] = mnesia:dirty_read(matrix_remote_user, ?BOB),
+    [R] = mod_matrix_gw_store:read(matrix_remote_user, ?BOB),
     ?assertEqual({9, false}, {element(3, R), element(8, R)}),
     %% a signing key update: told too (within the user's events a minute)
     ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.signing_key_update">>, #{<<"user_id">> => ?BOB})),
@@ -656,7 +656,7 @@ edus_in() ->
     %% an unknown user nobody shares a room with: nothing kept, nobody told
     ?assertEqual(ok, Edu(<<"remote.test">>, <<"m.device_list_update">>,
                          #{<<"user_id">> => <<"@zed:remote.test">>, <<"stream_id">> => 4})),
-    ?assertEqual([], mnesia:dirty_read(matrix_remote_user, <<"@zed:remote.test">>)),
+    ?assertEqual([], mod_matrix_gw_store:read(matrix_remote_user, <<"@zed:remote.test">>)),
     %% from another server than the user's: ignored
     ?assertEqual(ok, Edu(<<"evil.test">>, <<"m.device_list_update">>, #{<<"user_id">> => ?BOB, <<"stream_id">> => 1})),
     ?assertEqual([], sunk()),
@@ -708,7 +708,7 @@ newly_shared() ->
     OLI = <<"@oli:example.com">>,
     ZOE = <<"@zoe:new.test">>,
     fed({ok, #{<<"device_keys">> => #{}}}),
-    Stale = fun(U) -> [R] = mnesia:dirty_read(matrix_remote_user, U), element(8, R) end,
+    Stale = fun(U) -> [R] = mod_matrix_gw_store:read(matrix_remote_user, U), element(8, R) end,
     Told = fun() -> [jid:encode(T) || {route, #message{to = T}} <- sunk()] end,
     ?E2E:store_remote(?HOST, ZOE, #{devices => #{}}),
     ?assertEqual(false, Stale(ZOE)),
@@ -756,7 +756,7 @@ unshared() ->
     OLI = <<"@oli:example.com">>,
     MIA = <<"@mia:example.com">>,
     ZOE = <<"@zoe:new.test">>,
-    Stale = fun(U) -> [R] = mnesia:dirty_read(matrix_remote_user, U), element(8, R) end,
+    Stale = fun(U) -> [R] = mod_matrix_gw_store:read(matrix_remote_user, U), element(8, R) end,
     M(<<"!u1:new.test">>, OLI, join),
     M(<<"!u1:new.test">>, MIA, join),
     M(<<"!u1:new.test">>, ZOE, join),

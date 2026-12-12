@@ -50,7 +50,7 @@
 
 -behaviour(gen_server).
 
--export([create_db/0, start_link/1, procname/1,
+-export([start_link/1, procname/1,
          route_iq/1, route_chat_iq/1, disco_features/1,
          kind/1, is_rtc_type/1, power_levels/0,
          forward/4, state_el/1, owner_ok/4, sticky_left/2,
@@ -81,6 +81,7 @@
 -define(PURGE_EVERY, 60000).
 -define(OPENID_TTL, 3600).
 -define(OPENID_PURGE_EVERY, 3600000).
+-define(MAX_ORD, 16#7fffffffffffffff).
 -define(STATE_USER, 60).
 -define(DELAYED_USER, 120).
 -define(OPENID_USER, 10).
@@ -103,16 +104,6 @@
         {token :: binary(),
          mxid :: binary(),
          expires_ts :: integer()}).
-
-create_db() ->
-    ejabberd_mnesia:create(?MODULE, matrix_delayed,
-                           [{disc_copies, [node()]}, {type, set},
-                            {index, [us]},
-                            {attributes, record_info(fields, matrix_delayed)}]),
-    ejabberd_mnesia:create(?MODULE, matrix_openid,
-                           [{disc_copies, [node()]}, {type, set},
-                            {attributes, record_info(fields, matrix_openid)}]),
-    ok.
 
 %%--------------------------------------------------------------------
 %% The RTC types
@@ -308,13 +299,29 @@ caps_feature(Host, LJID) ->
 %% none is known.
 -spec caps_features(binary(), jid:ljid()) -> [binary()].
 caps_features(Host, {U, S, R}) ->
-    case catch ets:lookup(mem(Host), {caps, U, S, R}) of
+    case caps(Host, U, S, R) of
         [{_, Caps}] ->
             try mod_caps:get_features(S, Caps)
             catch _:_ -> []
             end;
         _ ->
             []
+    end.
+
+%% Kept by the node of the resource's session (its presence passes
+%% there); a room process on another node of a cluster asks that node.
+caps(Host, U, S, R) ->
+    Key = {caps, U, S, R},
+    case catch ets:lookup(mem(Host), Key) of
+        [_] = Found ->
+            Found;
+        _ ->
+            case ejabberd_sm:get_session_pid(U, S, R) of
+                Pid when is_pid(Pid), node(Pid) /= node() ->
+                    catch erpc:call(node(Pid), ets, lookup, [mem(Host), Key], 5000);
+                _ ->
+                    []
+            end
     end.
 
 -spec set_presence_hook(binary(), binary(), binary(), presence()) -> any().
@@ -569,7 +576,7 @@ openid(Host, #iq{lang = Lang} = IQ, {U, _} = US, LRes) ->
             Token = b64url(crypto:strong_rand_bytes(32)),
             MXID = mxid(Host, U),
             Domain = mod_matrix_gw_opt:matrix_domain(Host),
-            mnesia:dirty_write(#matrix_openid{token = Token, mxid = MXID,
+            mod_matrix_gw_store:write(#matrix_openid{token = Token, mxid = MXID,
                                               expires_ts = now_ms() + ?OPENID_TTL * 1000}),
             audit(Host, openid, MXID, <<>>, #{resource => LRes}),
             reply(IQ, #xmlel{name = <<"openid">>,
@@ -606,7 +613,7 @@ userinfo(#request{method = 'GET', q = Q, headers = Headers, ip = IPPort}) ->
                                 <<"error">> => <<"Too many requests">>})};
         true ->
             Now = now_ms(),
-            case catch mnesia:dirty_read(matrix_openid, Token) of
+            case catch mod_matrix_gw_store:read(matrix_openid, Token) of
                 [#matrix_openid{mxid = MXID, expires_ts = E}] when E > Now ->
                     audit(Host, userinfo, MXID, <<>>, #{}),
                     mod_matrix_gw_http:json(200, #{<<"sub">> => MXID});
@@ -652,8 +659,8 @@ schedule(#iq{lang = Lang} = IQ, #{us := US, resource := LRes, room := Room, type
             Row = #matrix_delayed{id = ID, us = US, resource = LRes, room = Room, type = Type,
                                   state_key = Key, content = Content, delay_ms = Delay,
                                   due_ts = Now + Delay, created_ts = Now},
-            mnesia:dirty_write(Row),
-            gen_server:cast(procname(Host), {arm, ID}),
+            mod_matrix_gw_store:write(Row),
+            arm_everywhere(Host, ID),
             El = #xmlel{name = <<"sent">>, attrs = [{<<"xmlns">>, ?NS}, {<<"delay_id">>, ID}]},
             txn_store(Host, maps:get(txn_key, Send, none), El),
             audit(Host, delayed, maps:get(mxid, Send, <<>>), Room, #{type => Type, id => ID}),
@@ -671,7 +678,7 @@ room_state_result(IQ, Fields) ->
 %%--------------------------------------------------------------------
 
 rows_of(US) ->
-    mnesia:dirty_index_read(matrix_delayed, US, #matrix_delayed.us).
+    mod_matrix_gw_store:index_read(matrix_delayed, US).
 
 delayed_list(#iq{lang = Lang} = IQ, US) ->
     case delayed_rate(US) of
@@ -695,20 +702,20 @@ delayed_action(Host, #iq{lang = Lang} = IQ, US, El) ->
         false ->
             reply(IQ, err({limit, <<"delayed">>}, Lang));
         true ->
-            case {catch mnesia:dirty_read(matrix_delayed, ID), Action} of
+            case {catch mod_matrix_gw_store:read(matrix_delayed, ID), Action} of
                 {_, A} when A /= <<"restart">>, A /= <<"send">>, A /= <<"cancel">> ->
                     reply(IQ, xmpp:err_bad_request(<<"action is restart, send or cancel">>, Lang));
                 {[#matrix_delayed{us = US} = Row], <<"restart">>} ->
-                    mnesia:dirty_write(Row#matrix_delayed{due_ts = now_ms() + Row#matrix_delayed.delay_ms}),
-                    gen_server:cast(procname(Host), {arm, ID}),
+                    mod_matrix_gw_store:write(Row#matrix_delayed{due_ts = now_ms() + Row#matrix_delayed.delay_ms}),
+                    arm_everywhere(Host, ID),
                     reply(IQ, xmpp:make_iq_result(IQ));
-                {[#matrix_delayed{us = US} = Row], <<"send">>} ->
-                    mnesia:dirty_delete(matrix_delayed, ID),
+                {[#matrix_delayed{us = US}], <<"send">>} ->
+                    %% taken: a timer of another node firing it now has none
+                    [fire(Host, Row, sent) || Row <- mod_matrix_gw_store:take(matrix_delayed, ID, ?MAX_ORD)],
                     gen_server:cast(procname(Host), {disarm, ID}),
-                    fire(Host, Row, sent),
                     reply(IQ, xmpp:make_iq_result(IQ));
                 {[#matrix_delayed{us = US}], <<"cancel">>} ->
-                    mnesia:dirty_delete(matrix_delayed, ID),
+                    mod_matrix_gw_store:delete(matrix_delayed, ID),
                     gen_server:cast(procname(Host), {disarm, ID}),
                     audit(Host, delayed_cancelled, element(1, US), <<>>, #{id => ID}),
                     reply(IQ, xmpp:make_iq_result(IQ));
@@ -760,7 +767,7 @@ membership(_Host, _Room, _MXID, _Membership) ->
     ok.
 
 drop_row(Host, ID) ->
-    mnesia:dirty_delete(matrix_delayed, ID),
+    mod_matrix_gw_store:delete(matrix_delayed, ID),
     catch gen_server:cast(procname(Host), {disarm, ID}).
 
 %% An account deleted: its rows and tokens go.
@@ -770,13 +777,7 @@ remove_user(User, Server) ->
     LServer = jid:nameprep(Server),
     [drop_row(LServer, ID) || #matrix_delayed{id = ID} <- catch rows_of({LUser, LServer})],
     MXID = catch mxid(LServer, LUser),
-    [mnesia:dirty_delete(matrix_openid, T)
-     || T <- case catch mnesia:dirty_select(matrix_openid,
-                                              [{#matrix_openid{mxid = MXID, token = '$1', _ = '_'},
-                                                [], ['$1']}]) of
-                 L when is_list(L) -> L;
-                 _ -> []
-             end],
+    catch mod_matrix_gw_store:delete_index(matrix_openid, MXID),
     ok.
 
 %%--------------------------------------------------------------------
@@ -984,8 +985,9 @@ init([Host]) ->
     end,
     erlang:send_after(?PURGE_EVERY, self(), purge),
     erlang:send_after(?OPENID_PURGE_EVERY, self(), purge_openid),
-    %% the rows on disc armed again (a restart keeps them)
-    IDs = [ID || #matrix_delayed{id = ID, us = {_, S}} <- ets:tab2list(matrix_delayed), S == Host],
+    %% the rows kept armed again (a restart keeps them); every node of a
+    %% cluster arms every row, and the one that takes it fires it
+    IDs = [ID || #matrix_delayed{id = ID, us = {_, S}} <- mod_matrix_gw_store:all(matrix_delayed), S == Host],
     State = lists:foldl(fun(ID, St) -> arm(ID, St) end, #{host => Host, timers => #{}}, IDs),
     {ok, State}.
 
@@ -1003,7 +1005,8 @@ handle_cast({offline, US, LRes}, #{host := Host} = State) ->
     Rows = [R || #matrix_delayed{resource = Res} = R <- rows_of(US), Res == LRes],
     State2 = lists:foldl(
                fun(#matrix_delayed{id = ID, due_ts = Due, delay_ms = D} = R, St) when Due > Now + D ->
-                       mnesia:dirty_write(R#matrix_delayed{due_ts = Now + D}),
+                       mod_matrix_gw_store:write(R#matrix_delayed{due_ts = Now + D}),
+                       arm_elsewhere(Host, ID),
                        arm(ID, St);
                   (_, St) ->
                        St
@@ -1016,15 +1019,13 @@ handle_cast(_Msg, State) ->
 handle_info({fire, ID}, #{host := Host, timers := T} = State) ->
     State2 = State#{timers := maps:remove(ID, T)},
     Now = now_ms(),
-    case catch mnesia:dirty_read(matrix_delayed, ID) of
-        [#matrix_delayed{due_ts = Due} = Row] when Due =< Now + 500 ->
-            mnesia:dirty_delete(matrix_delayed, ID),
+    case catch mod_matrix_gw_store:take(matrix_delayed, ID, Now + 500) of
+        [#matrix_delayed{} = Row] ->
             fire(Host, Row, due),
             {noreply, State2};
-        [#matrix_delayed{}] ->
-            {noreply, arm(ID, State2)};
         _ ->
-            {noreply, State2}
+            %% not due (restarted), or taken by another node
+            {noreply, arm(ID, State2)}
     end;
 handle_info(purge, #{host := Host} = State) ->
     Now = now_ms(),
@@ -1034,9 +1035,7 @@ handle_info(purge, #{host := Host} = State) ->
     {noreply, State};
 handle_info(purge_openid, State) ->
     Now = now_ms(),
-    [mnesia:dirty_delete(matrix_openid, T)
-     || T <- mnesia:dirty_select(matrix_openid, [{#matrix_openid{token = '$1', expires_ts = '$2', _ = '_'},
-                                                  [{'=<', '$2', Now}], ['$1']}])],
+    mod_matrix_gw_store:delete_below(matrix_openid, Now),
     erlang:send_after(?OPENID_PURGE_EVERY, self(), purge_openid),
     {noreply, State};
 handle_info(_Info, State) ->
@@ -1050,13 +1049,23 @@ code_change(_OldVsn, State, _Extra) ->
 
 arm(ID, State) ->
     State1 = disarm(ID, State),
-    case catch mnesia:dirty_read(matrix_delayed, ID) of
+    case catch mod_matrix_gw_store:read(matrix_delayed, ID) of
         [#matrix_delayed{due_ts = Due}] ->
             Ref = erlang:send_after(max(0, Due - now_ms()), self(), {fire, ID}),
             State1#{timers := (maps:get(timers, State1))#{ID => Ref}};
         _ ->
             State1
     end.
+
+%% A row's timer on every node of the cluster: the row is fired once (the
+%% node that takes it), also when the node it was made on is gone.
+arm_everywhere(Host, ID) ->
+    gen_server:cast(procname(Host), {arm, ID}),
+    arm_elsewhere(Host, ID).
+
+arm_elsewhere(Host, ID) ->
+    [gen_server:cast({procname(Host), N}, {arm, ID}) || N <- ejabberd_cluster:get_nodes(), N /= node()],
+    ok.
 
 disarm(ID, #{timers := T} = State) ->
     case maps:take(ID, T) of

@@ -305,6 +305,9 @@ ejabberd_test_() ->
      fun(_) ->
              [{timeout, 30, {Name, F}}
               || {Name, F} <- [{"the store keeps, loads and forgets a room", fun store/0},
+                               {"the store's rows: found, listed, trimmed, taken once", fun store_rows/0},
+                               {"the store copies the old Mnesia tables in, once", fun store_migrate/0},
+                               {"the registry: one live process per name", fun registry/0},
                                {"the options: matrix_domain may be a configured vhost", fun options/0},
                                {"the federation answers of the fork", fun answers/0},
                                {"a stored direct room comes back as it was", fun restore/0},
@@ -315,7 +318,7 @@ ejabberd_test_() ->
 store() ->
     R = <<"!store:example.com">>,
     Kind = {direct, {<<"ann">>, ?HOST}, <<"@bob:example.org">>, established},
-    ok = mod_matrix_gw_store:create_db(),
+    ok = mod_matrix_gw_store:create_db(?HOST),
     ok = mod_matrix_gw_store:save_meta(R, <<"10">>, Kind, [<<"$b">>, <<"$a">>]),
     ok = mod_matrix_gw_store:save_events(R, [{<<"$a">>, #{<<"x">> => 1}, #{k => <<"$a">>}},
                                              {<<"$b">>, #{<<"y">> => 2}, undefined}], [<<"$b">>]),
@@ -331,6 +334,114 @@ store() ->
     ok = mod_matrix_gw_store:delete(<<"!nometa:x">>),
     ?assertEqual(error, mod_matrix_gw_store:load(R)),
     ?assertNot(lists:member(R, mod_matrix_gw_store:rooms())).
+
+store_rows() ->
+    S = mod_matrix_gw_store,
+    %% matrix_room_share: grouped by room, found by member
+    [ok = S:write({matrix_room_share, {R, M}, R, M})
+     || {R, M} <- [{<<"!a:x">>, <<"@u:x">>}, {<<"!a:x">>, <<"@v:y">>}, {<<"!b:x">>, <<"@u:x">>}]],
+    ?assertEqual(2, length(S:group(matrix_room_share, <<"!a:x">>))),
+    ?assertEqual([<<"!a:x">>, <<"!b:x">>],
+                 lists:sort([R || {_, _, R, _} <- S:index_read(matrix_room_share, <<"@u:x">>)])),
+    ok = S:delete_group(matrix_room_share, <<"!a:x">>),
+    ?assertEqual([], S:group(matrix_room_share, <<"!a:x">>)),
+    ?assertEqual(1, S:count(matrix_room_share)),
+    %% a row written again is replaced; aliases forgotten by room
+    ok = S:write({matrix_room_alias, <<"#l:x">>, <<"!old:x">>}),
+    ok = S:write({matrix_room_alias, <<"#l:x">>, <<"!a:x">>}),
+    ?assertEqual([{matrix_room_alias, <<"#l:x">>, <<"!a:x">>}], S:read(matrix_room_alias, <<"#l:x">>)),
+    ok = S:delete_index(matrix_room_alias, <<"!a:x">>),
+    ?assertEqual([], S:read(matrix_room_alias, <<"#l:x">>)),
+    %% a group by ord, trimmed to its newest; a table to its newest
+    US = {<<"t">>, ?HOST},
+    [ok = S:write({matrix_sent, {US, integer_to_binary(I)}, <<"$", (integer_to_binary(I))/binary>>,
+                   <<"!r:x">>, I}) || I <- [3, 1, 2, 5, 4]],
+    ?assertEqual([<<"1">>, <<"2">>, <<"3">>, <<"4">>, <<"5">>],
+                 [X || {_, {_, X}, _, _, _} <- S:group(matrix_sent, US)]),
+    ok = S:trim_group(matrix_sent, US, 2),
+    ?assertEqual([<<"4">>, <<"5">>], [X || {_, {_, X}, _, _, _} <- S:group(matrix_sent, US)]),
+    ?assertMatch([{matrix_sent, {US, <<"4">>}, _, _, _}], S:index_read(matrix_sent, <<"$4">>)),
+    ok = S:trim_group(matrix_sent, US, 2),
+    [ok = S:write({matrix_remote_user, integer_to_binary(I), 0, #{}, none, none, 0, false, I})
+     || I <- lists:seq(1, 10)],
+    ok = S:trim(matrix_remote_user, 7, 0),
+    ?assertEqual(7, S:count(matrix_remote_user)),
+    ?assertEqual([], S:read(matrix_remote_user, <<"3">>)),
+    ok = S:trim(matrix_remote_user, 5, 4),
+    ?assertEqual(3, S:count(matrix_remote_user)),
+    ok = S:trim(matrix_remote_user, 5, 4),
+    ?assertEqual(3, length(S:all(matrix_remote_user))),
+    %% expired rows; counters
+    [ok = S:write({matrix_openid, T, <<"@a:x">>, E}) || {T, E} <- [{<<"t1">>, 10}, {<<"t2">>, 20}]],
+    ok = S:delete_below(matrix_openid, 15),
+    ?assertEqual([], S:read(matrix_openid, <<"t1">>)),
+    ?assertMatch([_], S:read(matrix_openid, <<"t2">>)),
+    ?assertEqual(0, S:counter(matrix_user_stream, US)),
+    ?assertEqual(1, S:incr(matrix_user_stream, US)),
+    ?assertEqual(2, S:incr(matrix_user_stream, US)),
+    ?assertEqual(2, S:counter(matrix_user_stream, US)),
+    %% a delayed row is taken once, and only when due
+    Row = {matrix_delayed, <<"d1">>, US, <<"r">>, <<"!r:x">>, <<"t">>, undefined, #{}, 5, 100, 95},
+    ok = S:write(Row),
+    ?assertEqual([], S:take(matrix_delayed, <<"d1">>, 99)),
+    Parent = self(),
+    [spawn(fun() -> Parent ! {took, S:take(matrix_delayed, <<"d1">>, 100)} end) || _ <- [1, 2, 3]],
+    Took = [receive {took, L} -> L after 5000 -> timeout end || _ <- [1, 2, 3]],
+    ?assertEqual([[], [], [Row]], lists:sort(Took)),
+    ?assertEqual([], S:take(matrix_delayed, <<"nope">>, 100)),
+    [S:clear(T) || T <- [matrix_room_share, matrix_sent, matrix_remote_user, matrix_openid]].
+
+%% Tables of an older gateway in Mnesia: copied into SQL at the next
+%% create_db, then deleted; matrix_sent_seq's next goes on.
+store_migrate() ->
+    S = mod_matrix_gw_store,
+    US = {<<"m">>, ?HOST},
+    Old = [{matrix_room_alias, [alias, room_id], [{matrix_room_alias, <<"#m:x">>, <<"!m:x">>}]},
+           {matrix_user_stream, [us, stream_id], [{matrix_user_stream, US, 7}]},
+           {matrix_sent_seq, [user, first, next], [{matrix_sent_seq, US, 3, 42}]},
+           {matrix_sent_log, [key, xmpp_id], [{matrix_sent_log, {US, 3}, <<"x">>}]},
+           {matrix_sent, [key, event_id, room, seq], [{matrix_sent, {US, <<"x">>}, <<"$x">>, <<"!m:x">>, 41}]}],
+    [begin
+         {atomic, ok} = mnesia:create_table(T, [{ram_copies, [node()]}, {attributes, A},
+                                                {type, set}]),
+         [ok = mnesia:dirty_write(R) || R <- Rows]
+     end || {T, A, Rows} <- Old],
+    ok = S:create_db(?HOST),
+    [?assertNot(lists:member(T, mnesia:system_info(tables))) || {T, _, _} <- Old],
+    ?assertEqual([{matrix_room_alias, <<"#m:x">>, <<"!m:x">>}], S:read(matrix_room_alias, <<"#m:x">>)),
+    ?assertEqual(7, S:counter(matrix_user_stream, US)),
+    ?assertEqual(43, S:incr(matrix_sent_seq, US)),
+    ?assertEqual({ok, <<"$x">>, <<"!m:x">>}, mod_matrix_gw_event:lookup_sent(US, <<"x">>)),
+    %% nothing to copy the next time
+    ok = S:create_db(?HOST),
+    [S:clear(T) || T <- [matrix_room_alias, matrix_user_stream, matrix_sent_seq, matrix_sent]].
+
+registry() ->
+    S = mod_matrix_gw_store,
+    K = <<"!registry:x">>,
+    ?assertEqual({error, not_found}, S:lookup(matrix_room, K)),
+    Dead = spawn(fun() -> ok end),
+    timer:sleep(50),
+    ok = mnesia:dirty_write({matrix_room, K, Dead}),
+    ?assertEqual({error, not_found}, S:lookup(matrix_room, K)),
+    ?assertEqual(ok, S:register(matrix_room, K, self())),
+    ?assertEqual(ok, S:register(matrix_room, K, self())),
+    ?assertEqual({ok, self()}, S:lookup(matrix_room, K)),
+    Other = spawn(fun() -> receive stop -> ok end end),
+    ?assertEqual({exists, self()}, S:register(matrix_room, K, Other)),
+    Other ! stop,
+    %% a process of a node not connected: gone
+    Far = far_pid(),
+    ?assertNot(S:alive(Far)),
+    ok = mnesia:dirty_write({matrix_room, K, Far}),
+    ?assertEqual({error, not_found}, S:lookup(matrix_room, K)),
+    ?assertEqual(ok, S:register(matrix_room, K, self())),
+    ok = mnesia:dirty_delete(matrix_room, K).
+
+%% A pid of the node far@nowhere (NEW_PID_EXT).
+far_pid() ->
+    Node = <<"far@nowhere">>,
+    binary_to_term(<<131, 88, 119, (byte_size(Node)), Node/binary, 1:32, 0:32, 1:32>>).
 
 options() ->
     %% upstream validated matrix_domain with econf:host(), which refuses a
