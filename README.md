@@ -1243,6 +1243,7 @@ header says what it changes and why.
 | muc-captcha-retry | a retried join not failed by its abandoned challenge | none | yes | yes |
 | pubsub-pep-from | a PEP node's last item from the owner's bare JID | a816495f8 merged in master | yes | no |
 | pubsub-pep-last-items | contacts' last PEP items sent when their caps arrive | c1119a136 merged in master | yes | no |
+| http-upload-cluster-slot | an upload slot from another node of a cluster accepted | none | yes | yes |
 
 Every name is `ejabberd-<patch>.patch` but the two `xmpp-*`, which go to
 the release's xmpp library (1.13.5).

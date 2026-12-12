@@ -520,6 +520,9 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
     default: the last items of a contact that comes online later are not
     sent to a user already online; false sends them, at the cost of each
     user sending its last items to all its online contacts at each login).
+22. ejabberd-http-upload-cluster-slot.patch (mod_http_upload): a slot is
+    kept by the node that gave it, so in a cluster a PUT that reached
+    another node was refused (403); that node now asks the others first.
 
 The new top-level option, for the guests'"'"' names (with the guests only;
 unset, nothing changes):
