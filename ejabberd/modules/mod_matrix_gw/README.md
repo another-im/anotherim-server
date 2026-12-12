@@ -37,7 +37,6 @@ joined and left by presence.
 | `src/mod_matrix_gw_service.erl` | the fork's: service users, an XMPP service (MUX) as one Matrix user of ours (below, "Service users and service rooms") |
 | `src/mod_matrix_gw_rtc.erl` | the fork's: MatrixRTC calls (`https://ns.another.im/matrix-rtc/0`): membership state both ways, `<room-state/>`, delayed events, OpenID tokens and `/openid/userinfo` (below, "MatrixRTC calls") |
 | `test/mod_matrix_gw*_tests.erl` | eunit, a suite per file of the fork's (`_tests` the base, `_call`, `_media`, `_e2e`, `_todevice`, `_event`, `_muc`, `_content`, `_profile`, `_rtc`, `_service`), run by the image's build stage (`make test`), each of the fork's own files at 90 % of its lines at least; before them xref checks that no call from one of the fork's modules to another names a function exported for the tests alone (`mod_matrix_gw_rtc:caps_features/2` was: every device's to-device courier crashed on it in the image) |
-| `upstream/*.patch` | the fork as a patch series for ProcessOne's ejabberd (below) |
 
 The rig that tests federation itself is `tests/matrix.sh` (`make
 test-matrix`, below).
@@ -332,78 +331,9 @@ compose. A check that reads ejabberd's log reads the log file in the
 container (`logged` in `scenarios.sh`): podman's journald driver drops
 lines of a busy container.
 
-## The patch series for ProcessOne
+## Upstream
 
-`upstream/` has the fork's changes as fifteen patches for ProcessOne's
-ejabberd (`git am upstream/*.patch` on the 26.09.1 tag; 1-4 apply on
-master of 2026-10-22, beaaed620, too), each one compiling on its own
-against 26.09-1:
-
-1. `matrix_domain` validated with `econf:domain()`;
-2. server discovery and verified TLS (`mod_matrix_gw_http`,
-   `tls_cacertfile`), the destination check, `valid_until_ts`, the EDU
-   queue, an unreachable server failing the transaction;
-3. the federation API (the `/send` answer and EDUs, JSON errors, profile,
-   devices, `/state`, `/query/directory`, `make_leave`/`send_leave`, soft
-   failure) and the XMPP side (`mod_matrix_gw_xmpp`: ids, corrections,
-   reactions, typing, receipts, the MUC join with history and subject);
-4. rooms kept across a restart (`mod_matrix_gw_store`) and a shutdown that
-   is no leave;
-5. files both ways through the server's XEP-0363 store
-   (`mod_matrix_gw_media`; `upload_url`, `media_max_bytes`,
-   `media_max_entries`);
-6. 1:1 calls, the VoIP module's `m.call.*` (`mod_matrix_gw_call`);
-7. rooms as complete MUC rooms (`mod_matrix_gw_muc`) and what a message
-   carries (`mod_matrix_gw_content`, `mod_matrix_gw_profile`);
-8. end-to-end encryption through the gateway (`mod_matrix_gw_e2e`,
-   `mod_matrix_gw_todevice`, `mod_matrix_gw_event`; `todevice_max`,
-   `matrix_encrypt_dms`);
-9. the audit's hardening against a hostile server or user (below,
-   "Against a hostile server or user");
-10. the second audit's: the connection gate, PDUs checked and authorised
-   against the state before them, bounded answers, held to-device EDUs,
-   xmpp ids on disc, every stanza answered, `<room-info/>`'s redact level
-   and powers (`leave_timeout` 600, `todevice_max` 10,000);
-11. MatrixRTC calls (`mod_matrix_gw_rtc`; `rtc_transports`,
-   `rtc_member_format`, `rtc_max_delay_ms`, `rtc_max_delayed_per_user`):
-   call membership both ways, `<room-state/>`, delayed events, OpenID
-   tokens and `/openid/userinfo` (below, "MatrixRTC calls");
-12. a fetched event kept with the state after it (`/state` answers the
-   state before it), and room version 12's creator join by its only
-   previous event; a power levels event naming a creator refused, not
-   raised;
-13. a remote user's copy of keys stale once a room is first shared with
-   them (the devices sharing it told) and once none is shared any more;
-14. service users and service rooms (`mod_matrix_gw_service`,
-   `service_users`), the form's history visibility, `m.room.encrypted`
-   in the MUC history, XEP-0410 self-ping (below, "Service users and
-   service rooms"), made by hand on 1-13 (the fork's later namespace
-   change is not in the series);
-15. a new room's first room key, in the `/send` with the room's first
-   events, delivered: a received `/invite` shares the room between the
-   invitee and the inviter, and the to-device rows a `/send` refused for
-   sharing no room are tried again after its PDUs.
-
-The end-to-end part of the series (6, 8, 9, 10, 14, 15) is matrix-e2e/0's, the
-gateway as a key store and a queue per device; the translator of
-megolm-0 (`mod_matrix_gw_e2e`, `mod_matrix_gw_todevice` since, with
-`mod_megolm`) is not in it yet.
-
-The series is the fork's code as of its making, with the fork's version
-name (`-tacky`, the build stamp) and its "the fork:" comments taken out
-and ejabberd's licence header on the new files; the eunit suites and the
-rig are this repository's and not part of it. 6, 8, 9, 10 and 14 speak
-`https://ns.another.im/megolm/0`, the another.im client's wire (libtacky's
-`docs/protocol/matrix-e2e-0.md`), and 11 `https://ns.another.im/matrix-rtc/0`
-(`docs/protocol/matrix-rtc-0.md`), which ProcessOne may not want; 1-5 and 7
-stand without it. Patches 5-10 were made from the fork's history (media on
-the federation fork, calls, rooms and content on that, the end-to-end
-work, then each audit's fixes) and the final code, merged onto 1-4 three ways; where 1-4's
-hand-written comments met a later change, the later text was kept. 11 is
-the fork's MatrixRTC commit with the same comments taken out, on 1-10,
-and 12 its room version 12 fix on 1-11. The user offers it upstream;
-nothing here submits it. A later change to the fork is not in the series
-until it is made again.
+The fork offered to ProcessOne is the ejabberd fork's branch `feat/mod-matrix-gw-fork`, processone/ejabberd PR #4672.
 
 ## To-device messages (`mod_matrix_gw_todevice`)
 
