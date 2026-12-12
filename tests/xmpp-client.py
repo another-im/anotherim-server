@@ -24,8 +24,6 @@ call each check the `<what>: <outcome>` lines it prints):
   call HOST PORT JID PASSWORD TO
   subscribe HOST PORT JID PASSWORD TO TYPE NICK STATUS
   block HOST PORT JID PASSWORD WHO
-  updist HOST PORT JID PASSWORD UP_JID SECONDS INSTANCE[:gone]...
-  http METHOD URL [BODY]
   wsscram HOST PORT PATH JID PASSWORD FLAG
   blocked HOST PORT JID PASSWORD WHO
   push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
@@ -984,7 +982,7 @@ def guest_fence(s, domain, contact):
     fence(s, "message to bob%%example.org@matrix.%s" % domain,
           "<message to=%s type='chat' id='f4'><body>spam</body></message>"
           % quoteattr("bob%%example.org@matrix.%s" % domain), "f4")
-    for c, id_ in (("telegram", "f5"), ("delta", "f6"), ("up", "f7")):
+    for c, id_ in (("telegram", "f5"), ("delta", "f6")):
         fence(s, "iq to %s.%s" % (c, domain), "<iq type='get' id='%s' to='%s.%s'><query xmlns='%s'/></iq>"
               % (id_, c, domain, NS_DISCO_INFO), id_)
     fence(s, "push enable", "<iq type='set' id='f8'><enable xmlns='urn:xmpp:push:0' jid='push.example.org' node='n'/></iq>",
@@ -1437,68 +1435,6 @@ NS_SILENT = "https://ns.another.im/silent/0"
 NS_FORWARD = "urn:xmpp:forward:0"
 NS_CARBONS = "urn:xmpp:carbons:2"
 NS_MAM = "urn:xmpp:mam:2"
-
-
-NS_UP = "http://gultsch.de/xmpp/drafts/unified-push"
-
-
-def updist(host, port, jid, password, up_jid, seconds, *instances):
-    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
-    s.write("<presence/>")
-    info = ask(s, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "info", to=up_jid)
-    feats = [f.get("var") for f in info.iter("{http://jabber.org/protocol/disco#info}feature")]
-    print("up feature: %s" % ("yes" if NS_UP in feats else "no"), flush=True)
-    gone = set()
-    for n, spec in enumerate(instances):
-        inst, _, mark = spec.partition(":")
-        if mark == "gone":
-            gone.add(inst)
-        r = ask(s, "<register xmlns='%s' application=%s instance=%s/>"
-                % (NS_UP, quoteattr("app-" + inst), quoteattr(inst)), "reg%d" % n, "set", up_jid)
-        reg = r.find(q(NS_UP, "registered"))
-        if r.get("type") == "result" and reg is not None:
-            print("registered %s %s %s" % (inst, reg.get("endpoint"), reg.get("expiration")), flush=True)
-        else:
-            print("refused %s %s" % (inst, outcome(r)), flush=True)
-    deadline = time.time() + float(seconds)
-    while time.time() < deadline:
-        el = s.read(max(0.1, deadline - time.time()))
-        if el is None or el.tag != q(NS_CLIENT, "iq") or el.get("type") != "set":
-            continue
-        p = el.find(q(NS_UP, "push"))
-        if p is None:
-            continue
-        inst = p.get("instance")
-        if el.get("from") != up_jid:
-            print("push from %s" % el.get("from"), flush=True)
-        else:
-            print("push %s %s" % (inst, (p.text or "").strip() or "-"), flush=True)
-        if inst in gone:
-            s.write("<iq type='error' id=%s to=%s><error type='cancel'>"
-                    "<item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
-                    % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
-        else:
-            s.write("<iq type='result' id=%s to=%s/>" % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
-    s.close()
-
-
-def http_request(method, url, body=None):
-    import urllib.request, urllib.error
-    data = None
-    if body is not None:
-        if body.startswith("bytes:"):
-            data = bytes(i % 256 for i in range(int(body[6:])))
-        else:
-            data = body.encode()
-    req = urllib.request.Request(url, data=data, method=method)
-    try:
-        resp = urllib.request.urlopen(req, timeout=30)
-        code, headers, text = resp.status, resp.headers, resp.read().decode()
-    except urllib.error.HTTPError as e:
-        code, headers, text = e.code, e.headers, ""
-    print("status %d ttl %s retry %s" % (code, headers.get("TTL", "-"), headers.get("Retry-After", "-")), flush=True)
-    if code == 200:
-        print(text, flush=True)
 
 
 class Session:
@@ -2502,10 +2438,6 @@ if __name__ == "__main__":
         unregister(args[0], int(args[1]), *args[2:])
     elif cmd == "cam" and len(args) == 6:
         cam(args[0], int(args[1]), *args[2:])
-    elif cmd == "updist" and len(args) >= 7:
-        updist(args[0], int(args[1]), *args[2:])
-    elif cmd == "http" and len(args) in (2, 3):
-        http_request(*args)
     elif cmd == "wsscram" and len(args) == 6:
         wsscram(args[0], int(args[1]), *args[2:])
     elif cmd == "blocked" and len(args) == 5:

@@ -73,10 +73,6 @@
 ###   mod_megolm (megolm/0's key claim) is on either way.
 ### * No user directory: mod_vcard's search is off (search: false below,
 ###   and a commented-out vjud.<domain> for organisations that want one).
-### * The UnifiedPush gateway (UP_GATEWAY=1 at make env) is apushd's second
-###   component, up.<domain>: Conversations-style distributors register
-###   there and get an https endpoint per app; a push POSTed to it reaches
-###   the account as an iq. No module and no privilege here.
 ### * The group rooms (MUX=1 at make env) run beside as the component
 ###   mux.<domain> (the MUX component): rooms of channels, plain MUC to
 ###   every client, open to other servers over federation like
@@ -209,7 +205,7 @@ listen:
   ## sharing one could speak as each other (and the gateways' names hold
   ## XEP-0356 privileges). Each map is a macro make env writes once into
   ## secrets.env, every name with a secret of its own. apushd is
-  ## push.<domain> and up.<domain> (UP_GATEWAY=1) on 5347, the group rooms
+  ## push.<domain> on 5347, the group rooms
   ## mux.<domain> on 5348, the Telegram gateway telegram.<domain> on 5350,
   ## the Delta Chat gateway delta.<domain> on 5351. Other servers reach
   ## a component over federation (5269), like any of this server's names.
@@ -240,8 +236,8 @@ listen:
     ## operator's TLS proxy that is https://upload.<domain>/ (UPLOAD_URL),
     ## which passes the Host header unchanged (the slot's service is found
     ## by host and path):
-    ## compose.yaml publishes it on the host's loopback alone (UPLOAD_PORT),
-    ## as compose.up-gateway.yaml does the UnifiedPush endpoints. The same
+    ## compose.yaml publishes it on the host's loopback alone (UPLOAD_PORT).
+    ## The same
     ## handler is on 5443 above, for a deployment without a proxy
     ## (UPLOAD_URL=https://<domain>:5443/files/).
     port: 5445

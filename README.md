@@ -9,8 +9,7 @@ like, the Telegram gateway
 [tackygram](https://dev.another.im/another-im/tackygram), the Delta Chat
 gateway [deltagram](https://dev.another.im/another-im/deltagram), the
 group rooms of
-[MUX](https://dev.another.im/another-im/mux) and a UnifiedPush gateway
-for Conversations-style distributors (apushd's). The Makefile builds the
+[MUX](https://dev.another.im/another-im/mux). The Makefile builds the
 image and writes a deployment's environment and DNS zone.
 
 ```
@@ -21,8 +20,6 @@ anotherim-server/
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
   compose.deltagram.yaml   the Delta Chat gateway beside them and port 25, when DELTAGRAM=1
   compose.mux.yaml        the group rooms (MUX) beside them, when MUX=1
-  compose.up-gateway.yaml  apushd's UnifiedPush gateway: its endpoint's port, its volume, when UP_GATEWAY=1
-  docs/up-gateway.md       the UnifiedPush gateway: protocol, endpoints, rollout, a client note
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
     Dockerfile             the image: ejabberd master at a pinned commit, built from source with
@@ -99,7 +96,7 @@ That is all `make up` does, but for asking for the certificate once with
 | image | from | default |
 |---|---|---|
 | the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
-| apushd | its own repository (`make image` there; with `UP_GATEWAY=1` a build with the UnifiedPush gateway, its `feat/up-gateway` and later) | `dev.another.im/another-im/apushd:latest` |
+| apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/deltagram:latest` |
 | MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:latest` |
@@ -125,8 +122,7 @@ Two ways, chosen at `make env`:
   certs-selfsigned DOMAIN=...` makes one.
 - **`CERTS=acme`.** ejabberd gets a Let's Encrypt certificate itself, for
   the domain and `conference.<domain>` (and `push.<domain>` with
-  `PUBLIC_PUSH=1`, `mux.<domain>` with `MUX=1`, `up.<domain>` with
-  `UP_GATEWAY_OPEN=1`), over HTTP-01 on port 80, which then has to reach this
+  `PUBLIC_PUSH=1`, `mux.<domain>` with `MUX=1`), over HTTP-01 on port 80, which then has to reach this
   host for each name (`make dns`'s records). `make up` asks for it once
   ejabberd has started, when ejabberd holds none for one of the names (a
   new database volume, or `PUBLIC_PUSH=1` or `MUX=1` newly given), and stops with
@@ -180,7 +176,7 @@ In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options.
 Each component has a listener of its own on 127.0.0.1, its `hosts` map a
 macro in `secrets.env` naming it alone with a secret of its own, and only
-its own secret in its env: apushd (`push.<domain>`, `up.<domain>`) on
+its own secret in its env: apushd (`push.<domain>`) on
 5347, MUX on 5348, the Telegram gateway on 5350, the Delta Chat gateway
 on 5351. A listener lets a component send
 from any name in its map, so one component per listener is what keeps
@@ -200,8 +196,6 @@ secret in no one's env.
   note of the PTR to set (see "Delta Chat");
 - with `PUBLIC_PUSH=1`, A (and AAAA) and the servers' SRV for `push`;
 - with `MUX=1` (given, or in `compose.env`), the same for `mux`;
-- with `UP_GATEWAY=1` (given, or in `compose.env`), A (and AAAA) for `up`,
-  the endpoints' host, and with `UP_GATEWAY_OPEN=1` its servers' SRV too;
 - A (and AAAA) for `upload`, the TLS proxy's host for the uploads, unless
   `UPLOAD_URL` names another.
 
@@ -246,10 +240,7 @@ Published on the host:
   media, 3479 udp and 5349 tcp for LiveKit's own TURN (plain, and over TLS
   with the certificate), and 7880 on the host's loopback alone (the
   component's `-voice-bind`), for the TLS proxy that is `wss://sfu.<domain>`
-  (see "Group rooms (MUX)");
-- with `UP_GATEWAY=1`, 8091 on the host's loopback alone
-  (`UP_GATEWAY_PORT`), the UnifiedPush endpoints, for the TLS proxy that
-  is `https://up.<domain>` (see "UnifiedPush gateway").
+  (see "Group rooms (MUX)").
 
 The component ports (5347-5351) and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
@@ -326,63 +317,6 @@ drops the registration), past 600 a minute per server `wait`.
 
 This server's own accounts are not on that path: their pushes come from
 the domain, through `mod_apush`, with no secret.
-
-### UnifiedPush gateway
-
-`make env ... UP_GATEWAY=1` adds a UnifiedPush gateway over XMPP, as
-Conversations has `up.conversations.im`: Conversations, Monocles and
-Cheogram can be the phone's UnifiedPush distributor, and with the
-gateway's name as their UnifiedPush push server (`up.<domain>`) they register each app there
-over XMPP and hand the app an `https://up.<domain>/push/<token>` endpoint.
-The app's server POSTs its pushes there; the gateway sends each on as an
-iq to the account's client, whose open connection wakes the app. Off by
-default. apushd is the gateway (its README, "UnifiedPush gateway"): its
-second component, `up.<domain>`, on `push.<domain>`'s secret, and an
-HTTP endpoint in ejabberd's network namespace. `docs/up-gateway.md` has
-the protocol and the details.
-
-- **Your TLS proxy.** `compose.up-gateway.yaml` publishes the endpoint on
-  the host's loopback alone, `127.0.0.1:8091` (`UP_GATEWAY_PORT` changes
-  the host's side). Serve it as `https://up.<domain>` (`UP_GATEWAY_URL`
-  names another URL), with the proxy's own certificate, for nginx:
-
-  ```nginx
-  server {
-      listen 443 ssl;
-      server_name up.chat.example.org;
-      # ssl_certificate ...; ssl_certificate_key ...;  (certbot --nginx -d up.chat.example.org)
-      location /push/ {
-          proxy_pass http://127.0.0.1:8091;
-          proxy_http_version 1.1;
-          proxy_set_header Connection "";
-          client_max_body_size 8k;
-          proxy_read_timeout 30s;
-          access_log off;   # the token is in the path
-      }
-  }
-  ```
-
-  `make dns` lists `up`'s A record. With `CERTS=acme` port 80 is
-  ejabberd's: get the proxy's certificate by DNS-01, or use a
-  `*.<domain>` one.
-- **Whose accounts.** This server's alone by default. `UP_GATEWAY_OPEN=1`
-  lets other servers' accounts register too, over federation (`make dns`
-  then lists `up`'s servers' SRV, the certificate must name `up.<domain>`,
-  and with `CERTS=acme` `make up` asks for it); `UP_GATEWAY_DENY="a.example
-  b.example"` refuses those servers and their subdomains;
-  `UP_GATEWAY_OPEN=0` closes it again. All are kept in `compose.env`.
-- **Endpoints.** The token in the URL is the registration sealed with
-  `apushd/up.key` (made once by `make env`): unguessable, bound to the
-  account's full JID, the app and its instance, and naming nobody to the
-  app's server; good for 7 days, renewed by the distributor. Nothing of a
-  push is stored: `201` with `TTL: 0`, delivered or dropped; `410` once the
-  distributor says the app is gone (unregistered), or expired; `404` not
-  ours; `413` over 4096 bytes; `429` past 30 at once, then 12 a minute per
-  endpoint. The revocations are the one thing kept, in the volume
-  `apushd-up`. A new `up.key` voids every endpoint (the apps register
-  again).
-- **Logs.** An hourly `unified push` line of counts in apushd's log;
-  domains at most, never an account, a token or a payload.
 
 ### Telegram
 
@@ -1082,7 +1016,7 @@ ejabberd.yml grants the ACLs `telegram_gateway` and `delta_gateway` beside
 for the web client.
 
 The listener is plain HTTP on 5445, which compose publishes on the host's
-loopback alone (`UPLOAD_PORT`), as the UnifiedPush gateway's 8091: your TLS
+loopback alone (`UPLOAD_PORT`): your TLS
 proxy is `https://upload.<domain>/` and passes everything to
 `http://127.0.0.1:5445/`, request bodies up to 100 MiB, the `Host` header
 as it is (`mod_http_upload` finds the slot's service by host and path).
@@ -1209,7 +1143,6 @@ make test-acme          # live: the compose deployment with CERTS=acme against s
 make test-push          # live: a push end to end on the compose deployment
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
 make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~2 min
-make test-up-gateway    # live: the UnifiedPush gateway, a distributor and POSTed pushes; ~1 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min
 make test-client-access # live: XEP-0494, a user's clients listed and revoked

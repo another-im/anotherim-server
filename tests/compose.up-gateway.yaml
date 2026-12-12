@@ -1,6 +1,0 @@
-# tests/up-gateway.sh's additions to the deployment: nothing published on
-# the host (the test does not take this machine's ports; its HTTP requests
-# come from a container in ejabberd's network namespace).
-services:
-  ejabberd:
-    ports: !reset []

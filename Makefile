@@ -21,7 +21,6 @@
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
-#            [UP_GATEWAY=1 [UP_GATEWAY_OPEN=1] [UP_GATEWAY_DENY=...] [UP_GATEWAY_PORT=8091] [UP_GATEWAY_URL=https://...]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1]
 #                                      state/<domain>/dns.zone: the records the domain needs
@@ -30,16 +29,13 @@
 #                                      image, and compose config with its file (tests/deltagram.sh)
 #   make test-mux                     make env MUX=1, make dns and compose config with compose.mux.yaml;
 #                                      with MUX_IMAGE present, the overlay up for real (tests/mux.sh)
-#   make test-up-gateway               live: the UnifiedPush gateway (UP_GATEWAY=1): a distributor registers
-#                                      over XMPP, pushes POSTed to its endpoint reach it (tests/up-gateway.sh;
-#                                      APUSHD_IMAGE an apushd with the gateway)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -69,10 +65,6 @@ compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/compose.env 2>/dev/null))
 # MUX as given, else 1 when make env wrote it into compose.env
 mux = $(or $(MUX),$(shell grep -q '^MUX_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
-# UP_GATEWAY as given, else 1 when make env wrote it into compose.env; its
-# OPEN the same way (the gateway's federation: make dns's SRV, the certificate)
-up_gateway = $(or $(UP_GATEWAY),$(shell grep -q '^UP_GATEWAY=1' $(STATE)/compose.env 2>/dev/null && echo 1))
-up_open = $(or $(UP_GATEWAY_OPEN),$(shell sed -n 's/^UP_GATEWAY_OPEN=//p' $(STATE)/compose.env 2>/dev/null))
 
 image:
 	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f ejabberd/Dockerfile .
@@ -126,13 +118,6 @@ test-push-public: image
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.
 test-push-dead: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-dead.sh
-
-# The UnifiedPush gateway end to end (tests/up-gateway.sh): make env
-# UP_GATEWAY=1, a distributor registering at up.<domain> over XMPP, pushes
-# POSTed to its endpoint reaching it, the limits, a revocation kept across a
-# restart. APUSHD_IMAGE must be an apushd with the gateway. ~1 min.
-test-up-gateway: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/up-gateway.sh
 
 # Guests: anonymous logins on the domain with MUX=1, what a guest may do,
 # everything of it gone when it leaves; the accounts' logins and
@@ -201,7 +186,7 @@ env:
 	$(need_domain)
 	$(need_ip)
 	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) UP_GATEWAY=$(UP_GATEWAY) ENGINE=$(ENGINE) \
+	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) ./env.sh
 
@@ -210,9 +195,8 @@ env:
 # DELTAGRAM=1 the domain's mail too: the MX (this host, whose A/AAAA are
 # above), SPF, the DKIM key make env made (its record as dkim-keygen printed
 # it, a whole line or the TXT value alone), DMARC, and the PTR to ask the
-# hosting provider for; with PUBLIC_PUSH=1 push.<domain>'s too, with
-# MUX=1 mux.<domain>'s, which other servers look up, and with UP_GATEWAY=1
-# up.<domain>'s A (the endpoints' host) and, with UP_GATEWAY_OPEN=1, its SRV.
+# hosting provider for; with PUBLIC_PUSH=1 push.<domain>'s too, and with
+# MUX=1 mux.<domain>'s, which other servers look up.
 dns:
 	$(need_domain)
 	$(need_ip)
@@ -248,15 +232,6 @@ dns:
 	    printf '%-30s IN A     %s\n' sfu $(IP); \
 	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' sfu $(IP6);) \
 	  fi; \
-	  if [ '$(up_gateway)' = 1 ]; then \
-	    echo '; up.$(DOMAIN): the UnifiedPush gateway (UP_GATEWAY=1): its endpoints, your TLS proxy to 127.0.0.1:UP_GATEWAY_PORT, 8091 by default (README, "UnifiedPush gateway")'; \
-	    printf '%-30s IN A     %s\n' up $(IP); \
-	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' up $(IP6);) \
-	    if [ '$(up_open)' = 1 ]; then \
-	      echo '; other servers'"'"' accounts register there over federation (UP_GATEWAY_OPEN=1), on 5269'; \
-	      printf '%-30s IN SRV   0 5 5269 $(DOMAIN).\n' _xmpp-server._tcp.up; \
-	    fi; \
-	  fi; \
 	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
 	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
 	  if [ -n '$(UPLOAD_URL)' ]; then \
@@ -289,16 +264,15 @@ certs-selfsigned:
 	mkdir -p $(STATE)/certs
 	chmod 0700 $(STATE)
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:push.$(DOMAIN),DNS:mux.$(DOMAIN),DNS:up.$(DOMAIN)" \
+	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:push.$(DOMAIN),DNS:mux.$(DOMAIN)" \
 	    -keyout $(STATE)/certs/key.tmp -out $(STATE)/certs/cert.tmp 2>/dev/null
 	cat $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp > $(STATE)/certs/server.pem
 	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
 	chmod 0644 $(STATE)/certs/server.pem
 
 # With CERTS=acme, once ejabberd has started: the certificate for the domain
-# and conference.<domain>, push.<domain> with PUBLIC_PUSH=1, mux.<domain>
-# with MUX=1 and up.<domain> with UP_GATEWAY_OPEN=1 (its federation; the
-# endpoints' HTTPS is the TLS proxy's own certificate), asked for when ejabberd holds none for one of them (a fresh
+# and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
+# with MUX=1, asked for when ejabberd holds none for one of them (a fresh
 # database volume, PUBLIC_PUSH=1 or MUX=1 newly given); it is kept there
 # and ejabberd renews it.
 up:
@@ -306,7 +280,7 @@ up:
 	$(need_env)
 	$(compose) up -d
 	@if grep -qx CERTS=acme $(STATE)/compose.env; then \
-	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))$(if $(filter 1,$(mux)), mux.$(DOMAIN))$(if $(filter 1,$(up_gateway)),$(if $(filter 1,$(up_open)), up.$(DOMAIN)))"; \
+	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))$(if $(filter 1,$(mux)), mux.$(DOMAIN))"; \
 	    $(compose) exec -T ejabberd ejabberdctl started || exit 1; \
 	    held=$$($(compose) exec -T ejabberd ejabberdctl list_certificates) || exit 1; \
 	    for n in $$names; do printf '%s\n' "$$held" | grep -q "^$$n[[:space:]]" || missing=1; done; \
