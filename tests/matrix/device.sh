@@ -325,15 +325,20 @@ if want device; then
     ck 14 "nina's device added mid-room, not verified, is listed so on dora's device" test -n "$nina3"
     ck 14 "and gets no key of dora's next message (withheld m.unverified)" \
         sh -c "grep -q '^timeout body=for-nina3' '$tmp/n14y' && ! grep -Ev '^(timeout |  seen: )' '$tmp/n14y' | grep -q 'body=for-nina3'"
+    # dora verifies that device: her next message reads on it (the session's
+    # key shared to it now, or a new session's)
+    run d14t dev dora1 "trust:$NINAM:${nina3:-none}:verified" sleep:4 "send:room:after-trust-nina3"
+    run n14t mxd nina@3 "expect:${room14:-e2eroom}:body=after-trust-nina3 .*enc=megolm:60"
+    ck 14 "once dora verifies it, that device reads her next message" has "$tmp/n14t" 'body=after-trust-nina3 .*enc=megolm'
     # otto leaves: dora's next message is under a new session
     run o14c mxd otto "leave:${room14:-invited}"
     run d14d dev dora1 sleep:8 "send:room:after-otto-left"
     run n14d mxd nina "expect:e2eroom:body=after-otto-left .*enc=megolm:90" "sessions:e2eroom:$ANNM"
-    # (AUDIT-B B26) compared with for-nina3's session, the one in use just
+    # (AUDIT-B B26) compared with after-trust-nina3's session, the one in use just
     # before the leave: hello-room-e2e's had already rotated for nina's third
     # device, so a comparison with it passed with no leave rotation at all.
     ck 14 "after otto leaves, dora's next message is under a new Megolm session" \
-        sh -c "s1=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*for-nina3$/\1/p' '$tmp/n14d'); s2=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*after-otto-left$/\1/p' '$tmp/n14d'); [ -n \"\$s1\" ] && [ -n \"\$s2\" ] && [ \"\$s1\" != \"\$s2\" ]"
+        sh -c "s1=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*after-trust-nina3$/\1/p' '$tmp/n14d'); s2=\$(sed -n 's/^session \([^ ]*\) [0-9]* .*after-otto-left$/\1/p' '$tmp/n14d'); [ -n \"\$s1\" ] && [ -n \"\$s2\" ] && [ \"\$s1\" != \"\$s2\" ]"
     # his driver ran and waited the whole 20 s (its own `timeout` line, which
     # has/lacks skip, is the proof) and saw no such message
     run o14d mxd otto "expect:${room14:-invited}:body=after-otto-left .*enc=megolm:20"
