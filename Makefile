@@ -25,7 +25,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...] [DIRECTORY=1 DIRECTORY_COUNTRY_CODE=372]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]   (MUC2=1 still read, with a warning, for one release) (rename-mux:keep)
+#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
 #            [UP_GATEWAY=1 [UP_GATEWAY_OPEN=1] [UP_GATEWAY_DENY=...] [UP_GATEWAY_PORT=8091] [UP_GATEWAY_URL=https://...]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make directory-import DOMAIN=... CSV=registry.csv
@@ -35,7 +35,7 @@
 #                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
 #   make test-deltagram                make env DELTAGRAM=1 and make dns with a stand-in gateway
 #                                      image, and compose config with its file (tests/deltagram.sh)
-#   make test-mux                     make env MUX=1 (and MUC2=1, the old name), make dns and compose config with compose.mux.yaml; (rename-mux:keep)
+#   make test-mux                     make env MUX=1, make dns and compose config with compose.mux.yaml;
 #                                      with MUX_IMAGE present, the overlay up for real (tests/mux.sh)
 #   make test-up-gateway               live: the UnifiedPush gateway (UP_GATEWAY=1): a distributor registers
 #                                      over XMPP, pushes POSTed to its endpoint reach it (tests/up-gateway.sh;
@@ -92,9 +92,7 @@ compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 # PUBLIC_PUSH as given, else as make env kept it
 public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/compose.env 2>/dev/null))
 # MUX as given, else 1 when make env wrote it into compose.env
-# rename-mux:keep-begin (MUC2 as well, the old name, for one release)
-mux = $(or $(MUX),$(MUC2),$(shell grep -q '^MUX_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
-# rename-mux:keep-end
+mux = $(or $(MUX),$(shell grep -q '^MUX_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
 # UP_GATEWAY as given, else 1 when make env wrote it into compose.env; its
 # OPEN the same way (the gateway's federation: make dns's SRV, the certificate)
 up_gateway = $(or $(UP_GATEWAY),$(shell grep -q '^UP_GATEWAY=1' $(STATE)/compose.env 2>/dev/null && echo 1))
@@ -269,12 +267,10 @@ test-megolm:
 env:
 	$(need_domain)
 	$(need_ip)
-# rename-mux:keep-begin (MUC2 passed on, the old name, for one release)
 	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    DIRECTORY=$(DIRECTORY) MUX=$(MUX) MUC2=$(MUC2) MATRIX_GW=$(MATRIX_GW) UP_GATEWAY=$(UP_GATEWAY) ENGINE=$(ENGINE) \
+	    DIRECTORY=$(DIRECTORY) MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) UP_GATEWAY=$(UP_GATEWAY) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) MUX_IMAGE=$(MUX_IMAGE) ./env.sh
-# rename-mux:keep-end
 
 # The zone the server needs, to paste into the domain's: the host and the
 # MUC service, the SRV records clients, servers and calls look up; with

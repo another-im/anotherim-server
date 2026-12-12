@@ -120,8 +120,8 @@ client mucroom localhost 5223 "ann@$DOMAIN" secret-ann "lobby@conference.$DOMAIN
 channel=-
 if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     # -turn off: ejabberd's TURN has 3478 in this network namespace
-    # a tmpfs for its store: the image's own volume is /var/lib/mux (the muc2
-    # images' /var/lib/muc2), and a directory it cannot make is a usage error
+    # a tmpfs for its store: the image's own volume is /var/lib/mux, and a
+    # directory it cannot make is a usage error
     "$ENGINE" run -d --name "$NAME-mux" --network "container:$NAME" --env-file "$state/mux/env" \
         --tmpfs /var/lib/mux:rw,mode=1777 "$MUX_IMAGE" -data /var/lib/mux -turn off >/dev/null
     for _ in $(seq 30); do

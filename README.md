@@ -719,10 +719,6 @@ module for it and grants it no privilege. Its store is the compose volume
 
 1. The image, `dev.another.im/another-im/mux:0.2` (`MUX_IMAGE`, pinned by
    tag in the Makefile; another one: `MUX_IMAGE=`), which `make up` pulls.
-   <!-- rename-mux:keep-begin -->
-   0.1 is the first release under the name MUX; `muc2:0.0.2` was the last
-   under the old one, and this overlay runs it too (below, "MUC2 is MUX").
-   <!-- rename-mux:keep-end -->
 2. `make env ... MUX=1`, at every `make env` like `TACKYGRAM=1`. It writes
    `state/<domain>/mux/env` (0600): `MUX_DOMAIN=mux.<domain>`,
    `MUX_SERVER=<domain>`, `MUX_PORT=5348` and its secret, the one
@@ -796,24 +792,6 @@ routes a component's name to every connection of it, so two connected at
 once split the traffic. A clustered setup, two hosts as one server, is
 designed on the branch `wip/cluster` (`docs/cluster.md`); nothing of it is
 in a release yet.
-
-<!-- rename-mux:keep-begin -->
-**MUC2 is MUX** (2026-11-23; MUX's `docs/rename-mux.md`): the component,
-its image and the namespaces were renamed, and so was everything here. For
-one release `make env MUC2=1` is still read as `MUX=1`, with a warning;
-the next `make env` of an existing deployment renames `secrets.env`'s
-`MUC2_COMPONENT` line to `MUX_COMPONENT`, the secret kept, and writes
-`state/<domain>/mux/env` with the old `MUC2_*` names beside the new ones
-(the `muc2` images read those, the `mux` image reads them with a warning;
-gone the next release). The component's domain moves with it, from
-`muc2.<domain>` to `mux.<domain>`: a 0.0.2 deployment's rooms, which clients
-know by their JIDs, are exported from the old store and imported with the
-new domain as MUX's `docs/operations.md` ("From MUC2 0.0.2: the rename")
-says, and the compose volume is `mux` now (the old `muc2` volume stays
-until removed; mount it as `/var/lib/mux` in an override to keep its store,
-whose `muc2.db` the component renames at its first start). Make `dns` and
-the certificate name `mux.<domain>`; `muc2.<domain>` is no longer served.
-<!-- rename-mux:keep-end -->
 
 Pushes. A member who is not in a channel gets its messages at their bare
 JID as ejabberd's MUC/Sub wrapper, archived like any message, and a message

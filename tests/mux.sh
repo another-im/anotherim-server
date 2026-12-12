@@ -8,15 +8,11 @@
 #
 #   tests/mux.sh       `make test-mux`
 #
-# rename-mux:keep-begin
 # Checked: the component's env (mux.<domain>, the server's domain, its own
 # listener's port and its own secret, the one secrets.env's hosts map for
-# mux.<domain> holds, not the other components'; the same under the old
-# MUC2_* names, for the muc2 images, one release), 0600 in a 0700
+# mux.<domain> holds, not the other components'), 0600 in a 0700
 # directory, rewritten and the secret kept by a second make env;
-# compose.env's file list, image and public address; make env MUC2=1 read as
-# MUX=1 with a warning, and a secrets.env from before the rename migrated
-# (MUC2_COMPONENT -> MUX_COMPONENT, the secret kept); make env without
+# compose.env's file list, image and public address; make env without
 # MUX, or with MUX=0, dropping it all, and MUX=2 refused; make dns's A,
 # AAAA and servers' SRV for mux and the A for sfu with MUX=1 given and when
 # compose.env has it, and none without; the self-signed certificate naming
@@ -37,7 +33,6 @@
 # Live: the component logs connected as mux.<domain>, mux-tls copied the
 # certificate, the box started livekit-server. Exit status 0 when every
 # check holds.
-# rename-mux:keep-end
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -82,10 +77,6 @@ check "secrets.env holds the group rooms' listener: mux.<domain> and a secret" [
 check "the component's secret is that one, not the others'" \
     eval '[ "$mux_secret" != "$secret" ] && line "$env" "COMPONENT_SECRET=$mux_secret"'
 check "the port is its own listener's" line "$env" "MUX_PORT=5348"
-# rename-mux:keep-begin
-check "the same under the old names, for the muc2 images (one release)" \
-    eval 'line "$env" "MUC2_DOMAIN=mux.$DOMAIN" && line "$env" "MUC2_SERVER=$DOMAIN" && line "$env" "MUC2_PORT=5348"'
-# rename-mux:keep-end
 check "the env is 0600, its directory 0700" \
     [ "$(stat -c %a "$env") $(stat -c %a "$state/mux")" = "600 700" ]
 check "compose.env names compose.mux.yaml, the image and the public address" \
@@ -96,19 +87,6 @@ menv MUX=1 CERTS=acme >/dev/null
 check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$mux_secret"
 check "with CERTS=acme the files come after acme's, the certificate overlay last" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
-
-# rename-mux:keep-begin
-# the old name, one release: MUC2=1 is MUX=1 with a warning, and a
-# secrets.env from before the rename is migrated, the secret kept
-out=$(menv MUC2=1)
-check "make env MUC2=1 is read as MUX=1, with a warning" \
-    eval 'grep -q "^make env: MUC2=1 is read as MUX=1 for this release only" <<<"$out" && line "$state/compose.env" "MUX_IMAGE=$MUX_IMAGE"'
-sed -i 's/^EJABBERD_MACRO_MUX_COMPONENT={mux\./EJABBERD_MACRO_MUC2_COMPONENT={muc2./' "$state/secrets.env"
-out=$(menv MUX=1)
-check "a secrets.env from before the rename: MUC2_COMPONENT becomes MUX_COMPONENT, the secret kept" \
-    eval 'grep -q "MUC2_COMPONENT is MUX_COMPONENT now" <<<"$out" && ! grep -q MUC2_COMPONENT "$state/secrets.env" &&
-          line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$DOMAIN: {password: $mux_secret}}" && line "$env" "COMPONENT_SECRET=$mux_secret"'
-# rename-mux:keep-end
 
 zone=$(mdns)
 sed 's/^/      /' "$zone"
@@ -139,19 +117,17 @@ base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/com
 voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7880/tcp"; } | sort)
 check "ejabberd publishes its own ports and the voice ports, no other" \
     eval '[ -n "$base" ] && [ "$(comm -13 <(echo "$base") <(echo "$got"))" = "$voice" ] && [ -z "$(comm -23 <(echo "$base") <(echo "$got"))" ]'
-check "the component: its image, ejabberd's network, its env (both names), the box's command (the guests' names too), the volumes, restarted" \
+check "the component: its image, ejabberd's network, its env, the box's command (the guests' names too), the volumes, restarted" \
     python -c 'import json,sys
 c=json.load(sys.stdin); m=c["services"]["mux"]
 v={x["target"]: x for x in m["volumes"]}
 assert m["image"] == sys.argv[1], m["image"]
 assert m["network_mode"] == "service:ejabberd", m["network_mode"]
 e=m["environment"]
-# rename-mux:keep-begin
-assert e["MUX_DOMAIN"] == "mux." + sys.argv[2] and e["MUC2_DOMAIN"] == e["MUX_DOMAIN"]
-assert e["MUX_SERVER"] == sys.argv[2] and e["MUC2_SERVER"] == sys.argv[2]
+assert e["MUX_DOMAIN"] == "mux." + sys.argv[2]
+assert e["MUX_SERVER"] == sys.argv[2]
 assert e["COMPONENT_SECRET"] == sys.argv[3]
-assert e["MUX_PORT"] == "5348" and e["MUC2_PORT"] == "5348"
-# rename-mux:keep-end
+assert e["MUX_PORT"] == "5348"
 cmd=m["command"]
 assert cmd[:2] == ["-data", "/var/lib/mux"], cmd
 for k, val in (("-public-ip", sys.argv[4]), ("-voice-bind", "0.0.0.0:7880"), ("-turn", "off"), ("-voice-turn-udp", "3479"), ("-voice-turn-tls", "5349"),

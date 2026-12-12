@@ -1,5 +1,5 @@
 # Group rooms, MUX (https://dev.another.im/another-im/mux; Multi-User
-# eXchange, named MUC2 until 2026-11-23), as the component mux.<domain>  # rename-mux:keep
+# eXchange), as the component mux.<domain>
 # (MUX=1 at make env): rooms that hold several channels, with members,
 # roles (hats) and invite links, whose text channels every MUC client joins
 # as XEP-0045 rooms, and voice channels on the LiveKit server the image
@@ -81,8 +81,7 @@ services:
       # MUX_DOMAIN, MUX_SERVER, MUX_PORT, COMPONENT_SECRET (its own), MUX_WEB
       # (-web: the web app whose guest page takes the rooms' guests, announced
       # in the policy form; clients build browser guest links from it; an
-      # image without the option ignores it); the
-      # same under the old MUC2_* names for the muc2 images, one release  # rename-mux:keep
+      # image without the option ignores it)
       - state/${DOMAIN:?}/mux/env
     volumes:
       - mux:/var/lib/mux

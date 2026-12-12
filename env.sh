@@ -101,14 +101,6 @@ set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
 CERTS=${CERTS:-files} TACKYGRAM=${TACKYGRAM:-} DELTAGRAM=${DELTAGRAM:-} DIRECTORY=${DIRECTORY:-}
 MUX=${MUX:-} MATRIX_GW=${MATRIX_GW:-} UP_GATEWAY=${UP_GATEWAY:-}
-# rename-mux:keep-begin
-# MUC2=1 is read as MUX=1 for this release, with a warning (MUC2 is MUX
-# since 2026-11-23); the next release drops the old name.
-if [ -n "${MUC2:-}" ]; then
-    [ -n "$MUX" ] || MUX=$MUC2
-    echo "make env: MUC2=$MUC2 is read as MUX=$MUC2 for this release only (MUC2 is MUX): say MUX=$MUC2" >&2
-fi
-# rename-mux:keep-end
 # the parts are 1 (on) or 0 or empty (off), as PUBLIC_PUSH
 for f in TACKYGRAM DELTAGRAM DIRECTORY MUX MATRIX_GW UP_GATEWAY; do
     eval "v=\$$f"
@@ -248,15 +240,6 @@ grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$state/secrets.env" ||
 # the group rooms' own listener (ejabberd.yml, 5348): mux.<domain> and no
 # other name, with a secret no other component has, since MUX alone parses
 # what every server sends; the macro is a hosts map, written once
-# rename-mux:keep-begin
-# a secrets.env from before the rename: its MUC2_COMPONENT line becomes the
-# MUX_COMPONENT line, the secret kept, the listener's name mux.<domain>
-if ! grep -q '^EJABBERD_MACRO_MUX_COMPONENT=.' "$state/secrets.env" &&
-    grep -q '^EJABBERD_MACRO_MUC2_COMPONENT={muc2\.' "$state/secrets.env"; then
-    sed -i 's/^EJABBERD_MACRO_MUC2_COMPONENT={muc2\./EJABBERD_MACRO_MUX_COMPONENT={mux./' "$state/secrets.env"
-    echo "make env: secrets.env: MUC2_COMPONENT is MUX_COMPONENT now, the secret kept; the rooms' component is mux.$DOMAIN (MUC2 is MUX)" >&2
-fi
-# rename-mux:keep-end
 grep -q '^EJABBERD_MACRO_MUX_COMPONENT=.' "$state/secrets.env" ||
     echo "EJABBERD_MACRO_MUX_COMPONENT={mux.$DOMAIN: {password: m$(head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40)}}" >> "$state/secrets.env"
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
@@ -464,15 +447,9 @@ if [ -n "$MUX" ]; then
     dir=$state/mux
     mkdir -p "$dir"
     chmod 0700 "$dir"
-    # rename-mux:keep-begin
-    # the same under the old names too, which the muc2 images read (MUC2 is
-    # MUX; the mux image reads them with a warning); gone the next release
     (umask 077; printf '%s\n' '# make env: the group rooms, MUX (rewritten by every make env MUX=1)' \
         "MUX_DOMAIN=mux.$DOMAIN" "MUX_SERVER=$DOMAIN" "MUX_PORT=5348" "COMPONENT_SECRET=$mux_secret" \
-        "MUX_WEB=${MUX_WEB-https://web.$DOMAIN/}" \
-        '# the same under the old names, for the muc2 images (MUC2 is MUX); gone the next release' \
-        "MUC2_DOMAIN=mux.$DOMAIN" "MUC2_SERVER=$DOMAIN" "MUC2_PORT=5348" > "$dir/env.tmp")
-    # rename-mux:keep-end
+        "MUX_WEB=${MUX_WEB-https://web.$DOMAIN/}" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
     echo "make env: group rooms (MUX): mux.$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2
 fi
