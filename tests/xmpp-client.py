@@ -596,11 +596,6 @@ def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid
         fs += "<field var='muc#roomconfig_allow_subscription'><value>1</value></field>"
     ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % (NS_MUC, fs),
         "set", "set", room_jid)
-    return o
-
-
-def webroom(host, port, owner, owner_password, joiner, joiner_password, room_jid, mode=""):
-    o = captcha_room(host, port, owner, owner_password, room_jid)
     s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
     s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
     form = None
