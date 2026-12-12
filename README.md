@@ -1076,8 +1076,8 @@ partitioned by month: `ejabberd/sql/archive-partitioned.sql` makes it
 before ejabberd first starts (the bundled PostgreSQL's first start, `make
 pg-schema` for yours), with upstream's columns and indexes, so ejabberd
 uses it unchanged. A month is `archive_yYYYYmMM`; `archive_default` takes
-a row no month is made for, so an insert never fails. `make pg-partitions`
-makes the months up to 24 ahead (`SELECT anotherim_archive_partitions(24)`;
+a row no month is made for, so an insert never fails. `make pg-schema`
+again makes the months up to 24 ahead (`SELECT anotherim_archive_partitions(24)`;
 once a year is enough, several nodes at once are fine). A MAM page reads
 the months newest first and stops at its limit; a time bound skips the
 months outside it. Old months can go whole (`DROP TABLE archive_y2025m01`)
@@ -1268,7 +1268,6 @@ make test-ping          # live: a mute client offline, or held for resumption, i
 make test-client-access # live: XEP-0494, a user's clients listed and revoked
 make test-tombstones    # live: a deleted username refused, freed by hand, expired
 make test-account-quota # live: the account quota: PEP to the byte, the archive trimmed
-make test-archive-partition # the archive partitioned: migration under a writer, plans, rollback, the image on it; ~5 min
 make test-archive-partition # the archive partitioned: migration under a writer, plans, rollback, the image on it; ~5 min
 make test-admin-api     # live: the admin API takes the admin's OAuth token alone; ~30 s
 make test-module-deb    # the module .debs and the patch package beside ProcessOne's 26.09-1 .deb

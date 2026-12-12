@@ -30,7 +30,7 @@ are named.
    MAM page in a client, `ejabberdctl account_quota_usage <user> <host>`.
    ejabberd's update_sql_schema finds `schema_version` at 2 and leaves the
    table alone.
-5. Once a year or so (or `make pg-partitions` on the image):
+5. Once a year or so (`make pg-schema` again on the image):
    `psql ... -c 'SELECT anotherim_archive_partitions(24)'`.
 
 Rollback: `ejabberd/sql/migrate/archive-rollback.sql` (one transaction:
