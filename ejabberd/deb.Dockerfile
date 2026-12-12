@@ -7,21 +7,13 @@
 # server's image is ejabberd/Dockerfile, built from upstream's master with
 # the patches master lacks (ejabberd/patches-master/); this file builds no
 # image of its own, its `base` stage is the stock release for
-# tests/matrix-deb.sh and tests/sip, its `build` stage the beams module-deb.sh
+# tests/matrix-deb.sh, its `build` stage the beams module-deb.sh
 # packages:
 #
 #   mod_apush             a plugin for the release's own mod_push (XEP-0357):
 #                         what a device is woken for, sealed to its key,
 #                         published to apushd (ejabberd/modules/mod_apush),
 #                         with mod_apush_muc reading a room's salt
-#   mod_component_iq      a component's own iqs to the domain's services
-#                         (pubsub, upload) not dropped by mod_privilege
-#                         (processone/ejabberd#4472); redundant beside
-#                         ejabberd-mod-privilege.patch, kept until
-#                         production has that (it changes nothing there)
-#   mod_schedule          a message held and sent later as the user
-#                         (https://ns.another.im/schedule/0), in Mnesia (or SQL), once
-#                         over a cluster (ejabberd/modules/mod_schedule)
 #   mod_client_access     XEP-0494 Client Access Management for the user's
 #                         own account: sessions (live, hibernated), FAST
 #                         tokens and push registrations listed and revoked
@@ -34,10 +26,6 @@
 #   mod_tombstones        a deleted account's username never registered
 #                         again: a tombstone kept at its removal, in
 #                         Mnesia (or SQL) (ejabberd/modules/mod_tombstones)
-#   mod_asip              the XMPP-to-SIP phone gateway: numbers as
-#                         <number>@sip.<domain>, the PBX registered with
-#                         ejabberd as its SIP peer (ejabberd/modules/mod_asip;
-#                         replaces the release's mod_sip, which stays unloaded)
 #   mod_megolm            the server's side of https://ns.another.im/megolm/0:
 #                         the claim of the devices' one-time keys from their
 #                         PEP pool (ejabberd/modules/mod_megolm)
@@ -156,12 +144,9 @@ RUN set -eux; \
 FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd/modules/mod_apush /build/mod_apush
-COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
-COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
 COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
-COPY ejabberd/modules/mod_asip /build/mod_asip
 COPY ejabberd/modules/mod_megolm /build/mod_megolm
 COPY ejabberd/modules/mod_pep_quota /build/mod_pep_quota
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
@@ -217,5 +202,5 @@ COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) and xmpp ($(tr '\n' ' ' < /build/patched-xmpp.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) and xmpp ($(tr '\n' ' ' < /build/patched-xmpp.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256

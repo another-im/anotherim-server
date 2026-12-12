@@ -9,14 +9,6 @@
 #                         what a device is woken for, sealed to its key,
 #                         published to apushd (ejabberd/modules/mod_apush),
 #                         with mod_apush_muc reading a room's salt
-#   mod_component_iq      a component's own iqs to the domain's services
-#                         (pubsub, upload) not dropped by mod_privilege
-#                         (processone/ejabberd#4472); redundant on master,
-#                         which has #4651, kept while production's release
-#                         lacks it (it changes nothing here)
-#   mod_schedule          a message held and sent later as the user
-#                         (https://ns.another.im/schedule/0), in Mnesia (or SQL), once
-#                         over a cluster (ejabberd/modules/mod_schedule)
 #   mod_client_access     XEP-0494 Client Access Management for the user's
 #                         own account: sessions (live, hibernated), FAST
 #                         tokens and push registrations listed and revoked
@@ -29,10 +21,6 @@
 #   mod_tombstones        a deleted account's username never registered
 #                         again: a tombstone kept at its removal, in
 #                         Mnesia (or SQL) (ejabberd/modules/mod_tombstones)
-#   mod_asip              the XMPP-to-SIP phone gateway: numbers as
-#                         <number>@sip.<domain>, the PBX registered with
-#                         ejabberd as its SIP peer (ejabberd/modules/mod_asip;
-#                         replaces the release's mod_sip, which stays unloaded)
 #   mod_megolm            the server's side of https://ns.another.im/megolm/0:
 #                         the claim of the devices' one-time keys from their
 #                         PEP pool (ejabberd/modules/mod_megolm)
@@ -221,12 +209,9 @@ RUN set -eux; \
 FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd/modules/mod_apush /build/mod_apush
-COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
-COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
 COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
-COPY ejabberd/modules/mod_asip /build/mod_asip
 COPY ejabberd/modules/mod_megolm /build/mod_megolm
 COPY ejabberd/modules/mod_pep_quota /build/mod_pep_quota
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
@@ -244,7 +229,7 @@ ARG EJABBERD_VERSION
 ARG EJABBERD_COMMIT
 RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION MATRIX_GW_STAMP=$MATRIX_GW_STAMP \
         /build/build-modules.sh \
- && echo "mod_apush, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_asip, mod_matrix_gw and the patches' eunit passed against ejabberd $EJABBERD_VERSION (master $EJABBERD_COMMIT)" > /build/eunit-passed \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_matrix_gw and the patches' eunit passed against ejabberd $EJABBERD_VERSION (master $EJABBERD_COMMIT)" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
@@ -262,10 +247,8 @@ COPY --chown=ejabberd:ejabberd ejabberd/matrix-gw.yml /opt/ejabberd/conf/matrix-
 COPY ejabberd/entrypoint.sh /usr/local/bin/ejabberd-entrypoint
 RUN set -eux; \
     ebin=/opt/ejabberd-$EJABBERD_VERSION/lib/ejabberd-$EJABBERD_VERSION/ebin; \
-    for m in mod_apush mod_apush_muc mod_component_iq \
-             mod_schedule mod_schedule_mnesia mod_schedule_sql mod_client_access \
-             mod_guests mod_tombstones mod_tombstones_mnesia mod_tombstones_sql mod_megolm mod_pep_quota \
-             mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle; do \
+    for m in mod_apush mod_apush_muc mod_client_access \
+             mod_guests mod_tombstones mod_tombstones_mnesia mod_tombstones_sql mod_megolm mod_pep_quota; do \
         test -f "$ebin/$m.beam"; done; \
     # the fork's beams are the ones in ebin, the release's replaced
     (cd "$ebin" && sha256sum -c --quiet /opt/ejabberd-$EJABBERD_VERSION/matrix-gw.sha256); \

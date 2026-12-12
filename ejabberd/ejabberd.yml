@@ -36,8 +36,7 @@
 ### * One virtual host. ejabberd 26.09 (ProcessOne's release) with the
 ###   modules of ours compiled in: mod_apush (a plugin for the stock
 ###   mod_push: what a device is woken for, sealed to its key, published to
-###   the apushd daemon on the component port), mod_component_iq,
-###   mod_schedule (a message sent later as the user), mod_tombstones (a
+###   the apushd daemon on the component port), mod_tombstones (a
 ###   deleted account's username never registered again) and mod_pep_quota
 ###   (a byte quota on each account's PEP); XEP-0363 uploads are the
 ###   release's own mod_http_upload, the files on the server's disk.
@@ -112,8 +111,8 @@ certfiles:
   - /opt/ejabberd/conf/certs/*.pem
 
 ## mnesia for what is small and replicates (accounts, rosters, vCards,
-## offline, private storage, pubsub, rooms, the push registrations, the
-## scheduled messages); SQLite in the database volume for the message
+## offline, private storage, pubsub, rooms, the push registrations);
+## SQLite in the database volume for the message
 ## archive, which mnesia is
 ## not for (its 2 GB limit and the corruption at it; ejabberd warns so at
 ## every start). PostgreSQL replaces the SQLite past a few thousand users:
@@ -321,19 +320,6 @@ listen:
     turn_max_port: 49199
     auth_type: user
     auth_realm: XMPP_DOMAIN
-  ## SIP (mod_asip below, off): the phone gateway's registrar, which the
-  ## FreeSWITCH PBX registers with as pbx@<domain> over TLS with the
-  ## domain's certificate; the calls both ways go down that connection, so
-  ## ejabberd never dials out. Over IPv4 (esip parses no IPv6 literal).
-  ## Publish 5061 to the PBX's address only when this is turned on (a
-  ## firewall rule, or ip: a private address): esip caps neither the
-  ## connections nor how long one idles. TLS only; mod_asip warns of a
-  ## listener that is not, or is open on every address.
-  # -
-  #   port: 5061
-  #   ip: "0.0.0.0"
-  #   module: ejabberd_sip
-  #   tls: true
 
 s2s_use_starttls: required
 
@@ -527,13 +513,6 @@ modules:
   ## of one not connected is not kept (store_ip).
   mod_client_access: {}
   mod_client_state: {}
-  ## mod_privilege (below) drops every iq a component sends to a bare JID
-  ## that is not this host, wrapped or not (processone/ejabberd#4472):
-  ## the Telegram gateway's slots on upload.<domain> and its sticker
-  ## packs on pubsub.<domain> among them. This module of ours
-  ## (ejabberd/modules/mod_component_iq) lets an iq that wraps no
-  ## XEP-0356 <privileged_iq/> go as it is.
-  mod_component_iq: {}
   mod_configure: {}
   mod_disco: {}
   ## The guests, anonymous sessions (with MUX=1; ejabberd/modules/mod_guests),
@@ -775,25 +754,6 @@ modules:
       "Access-Control-Allow-Methods": "GET, HEAD, PUT, OPTIONS"
       "Access-Control-Allow-Headers": "Content-Type"
   mod_s2s_bidi: {}
-  ## Scheduled messages (https://ns.another.im/schedule/0;
-  ## ejabberd/modules/mod_schedule):
-  ## a user's message held in mnesia (default_db; replicated, and sent
-  ## once, over a cluster) and sent at its time as the user, into their
-  ## archive and their devices' carbons. Telegram's
-  ## limits: a year ahead, 100 per chat, 500 per account, 256 KiB each.
-  ## A message for the Telegram gateway's contacts is never held here: the
-  ## gateway schedules it in Telegram itself, and a submit for one is
-  ## answered redirect to telegram.<domain> (a name only the gateway takes,
-  ## whether or not it runs). Only the accounts (access; a guest is refused
-  ## by mod_guests too, and an item of a guest's name is never sent).
-  mod_schedule:
-    access: accounts
-    max_horizon: 31536000
-    max_per_chat: 100
-    max_total: 500
-    max_bytes: 262144
-    pass_through:
-      - "telegram.@DOMAIN@"
   ## XEP-0480: a client that still holds an older hash's credential is moved
   ## to the two stored hashes on login.
   mod_scram_upgrade:
@@ -801,19 +761,6 @@ modules:
       - sha256
       - sha512
   mod_shared_roster: {}
-  ## The phone gateway, off; with the ejabberd_sip listener above.
-  ## mod_asip (ejabberd/modules/mod_asip): the users call numbers as
-  ## <number>@sip.<domain> and the PBX calls them; the PBX registers as
-  ## <peer>@<domain> with peer_password (a long random secret, as
-  ## COMPONENT_SECRET is; no XMPP account). The release's mod_sip stays
-  ## unloaded: esip takes one callback module, and that is mod_asip.
-  ## Only users of this host may use it, those `access` (default local)
-  ## lets through. Its Contact names the domain and the listener's port,
-  ## which must resolve to this server for the PBX (`contact` otherwise).
-  ## One node only (its calls and registrations are the node's own).
-  # mod_asip:
-  #   peer: pbx
-  #   peer_password: "..."
   ## A dropped connection's session is held for resumption for five
   ## minutes (resume_timeout's default; a client may ask for less), its
   ## presence kept; then it ends and its unacknowledged messages go to

@@ -2,17 +2,11 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Eleven packages, one per concern:
+# image. Eight packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
 #                               XEP-0421 occupant ids the mentions need)
-#   ejabberd-mod-component-iq   mod_component_iq, which lets a component's
-#                               own iqs reach pubsub.<domain> and
-#                               upload.<domain> under mod_privilege
-#   ejabberd-mod-schedule       mod_schedule with its Mnesia and SQL
-#                               backends, scheduled messages
-#                               (https://ns.another.im/schedule/0)
 #   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
 #                               management: a user's sessions, FAST tokens
 #                               and push registrations listed and revoked
@@ -24,11 +18,6 @@
 #   ejabberd-mod-tombstones     mod_tombstones with its Mnesia and SQL
 #                               backends: a deleted account's username is
 #                               never registered again
-#   ejabberd-mod-asip           mod_asip, the XMPP-to-SIP phone gateway inside
-#                               ejabberd (mod_asip_call, mod_asip_registrar,
-#                               mod_asip_opt, mod_asip_sdp, mod_asip_jingle):
-#                               numbers as <number>@sip.<domain>, the PBX
-#                               registered with ejabberd as its SIP peer
 #   ejabberd-mod-megolm         mod_megolm, the server's side of
 #                               https://ns.another.im/megolm/0: the claim of
 #                               the accounts' devices' one-time keys from
@@ -165,12 +154,9 @@ if [ -n "${header_patches% }" ]; then
 fi
 # shellcheck disable=SC2086
 apush_version=$(version ejabberd/modules/mod_apush $header_patches)
-component_iq_version=$(version ejabberd/modules/mod_component_iq)
-schedule_version=$(version ejabberd/modules/mod_schedule)
 client_access_version=$(version ejabberd/modules/mod_client_access)
 guests_version=$(version ejabberd/modules/mod_guests)
 tombstones_version=$(version ejabberd/modules/mod_tombstones)
-asip_version=$(version ejabberd/modules/mod_asip)
 matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 megolm_version=$(version ejabberd/modules/mod_megolm)
 pep_quota_version=$(version ejabberd/modules/mod_pep_quota)
@@ -185,8 +171,8 @@ mkdir -p "$here/$out"
 # the packages of an earlier build go: each build is versioned by its commit,
 # and two sets in dist/ would make the test's globs ambiguous
 rm -f "$here/$out"/ejabberd-mod-*_0~*.deb "$here/$out"/ejabberd-patch-*_0~*.deb
-"$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
-    -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" -e ASIP_VERSION="$asip_version" \
+"$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" \
+    -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" \
     -e MEGOLM_VERSION="$megolm_version" -e PEP_QUOTA_VERSION="$pep_quota_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" \
@@ -326,81 +312,6 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
-cat > /tmp/README.component-iq <<EOF
-mod_component_iq $COMPONENT_IQ_VERSION -- a privileged component'"'"'s own iqs, for ejabberd 26.09 (ProcessOne .deb)
-
-ejabberd'"'"'s mod_privilege drops every iq a component it trusts (XEP-0356)
-sends to a bare JID that is not a host of the server, wrapped in a
-<privileged_iq/> or not (ejabberd 26.09, processone/ejabberd#4472): the
-Telegram gateway'"'"'s upload slots on upload.<domain> and its sticker packs
-on pubsub.<domain> among them. This module lets an iq that wraps no
-<privileged_iq/> go as it is. It is only needed where mod_privilege grants a
-component privileges; without mod_privilege nothing is dropped.
-
-In /opt/ejabberd/conf/ejabberd.yml, under modules:
-
-  mod_component_iq: {}
-
-then: ejabberdctl reload_config   (or restart ejabberd)
-
-This package depends on exactly ejabberd $DEPENDS: rebuild it
-(anotherim-server: make module-deb) for any other ejabberd release.
-EOF
-
-cat > /tmp/README.schedule <<EOF
-mod_schedule $SCHEDULE_VERSION -- scheduled messages for ejabberd 26.09 (ProcessOne .deb)
-
-A user'"'"'s message held by the server and sent at the time they chose, as
-the user (https://ns.another.im/schedule/0, the another.im apps'"'"' "Schedule message"):
-from the user'"'"'s bare JID, into their archive (mod_mam) and as a sent carbon
-to each of their devices (mod_carboncopy). Listed, changed, cancelled or
-sent now from any device; every change is told to all of them. In rooms
-only where the user is a MUC/Sub subscriber (mod_muc'"'"'s
-allow_subscription). The domain'"'"'s disco#info lists the feature.
-
-No database to set up: the held messages are kept in Mnesia, like
-ejabberd'"'"'s own offline messages, in one table, "schedule", which the
-module makes at its first start. On a cluster the table is on every node
-that runs the module (disc_copies, as ejabberd'"'"'s tables are copied when
-a node joins with ejabberdctl join_cluster), every node'"'"'s timer looks,
-and each message is claimed in a Mnesia transaction before it is sent, so
-it goes once; a node that dies while it sends one leaves it to another
-after a minute, and what fell due while the whole cluster was down goes
-when the first node starts. Install the package on every node.
-
-A server that keeps its modules in SQL can keep this one there too, with
-db_type: sql under mod_schedule (SQLite or PostgreSQL, sql_type set; the
-table is made the same way).
-
-Then, under modules:
-
-  mod_schedule:
-    access: accounts        # who may schedule; the default (local where no
-                            # access rule accounts is defined)
-    max_horizon: 31536000   # seconds ahead: a year
-    max_per_chat: 100
-    max_total: 500
-    max_bytes: 262144       # the submitted message, serialised
-    pass_through:           # gateways that schedule themselves: a message
-      - "telegram.@HOST@"   # for one is redirected there, never held here
-
-pass_through names the Telegram gateway (tackygram) as it connects to this
-server; keep the line even without the gateway. On a host that takes
-anonymous logins, access names a rule that denies them (accounts:
-- deny: anonymous, - allow: local, with an ACL anonymous matching the
-guests'"'"' names), or a guest could have a message sent as itself to anyone
-later. Keep mod_mam,
-mod_carboncopy, mod_offline and mod_privacy (all in ProcessOne'"'"'s
-default configuration): the module starts after them and releases
-through them.
-
-then ejabberdctl reload_config, or restart ejabberd (systemctl restart
-ejabberd), on each node.
-
-This package depends on exactly ejabberd $DEPENDS: rebuild it
-(anotherim-server: make module-deb) for any other ejabberd release.
-EOF
-
 cat > /tmp/README.guests <<EOF
 mod_guests $GUESTS_VERSION -- what anonymous sessions may do, for ejabberd 26.09 (ProcessOne .deb)
 
@@ -410,7 +321,7 @@ never on the user'"'"'s name:
 
 - a guest writes only to its own JIDs, the bare domain and the services
   named (the rooms); anything else, presence subscriptions, push
-  enables and scheduled messages (mod_schedule) are refused not-allowed,
+  enables and scheduled messages are refused not-allowed,
   so nothing goes to another user, a component or another server; of the
   domain it may ask only disco, ping, time, version, last activity, the
   server'"'"'s vCard and a roster invitation (not TURN, XEP-0215, an
@@ -553,56 +464,6 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
-cat > /tmp/README.asip <<EOF
-mod_asip $ASIP_VERSION -- the XMPP-to-SIP phone gateway inside ejabberd 26.09 (ProcessOne .deb)
-
-The users of a host call phone numbers as <number>@sip.<host> from any
-Jingle client (XEP-0353, XEP-0166/0167/0176/0320), and the PBX calls them:
-the PBX (FreeSWITCH) registers with ejabberd as the SIP account <peer>@<host>
-with the digest of peer_password (never an XMPP account; the XMPP passwords
-may stay SCRAM'"'"'ed), gets ordinary SIP INVITEs carrying the device'"'"'s own
-WebRTC description down that connection, and sends its own up it. Media
-runs between the device and the PBX; ejabberd carries signalling only.
-
-mod_asip is esip'"'"'s callback module: the release'"'"'s mod_sip must NOT be
-loaded beside it (an error is logged at start when it is).
-
-In /opt/ejabberd/conf/ejabberd.yml, a listener (TLS with the host'"'"'s
-certificate, TLS only: over UDP every request is refused unless allow_udp;
-the PBX connects over IPv4: esip parses no IPv6 literal). Firewall it to
-the PBX'"'"'s address (esip caps neither connections nor idle time); a
-warning is logged for a listener that is not TLS or is on every address:
-
-  listen:
-    -
-      port: 5061
-      ip: "0.0.0.0"
-      module: ejabberd_sip
-      tls: true
-
-and, under modules:
-
-  mod_asip:
-    peer: pbx                         # the PBX registers as pbx@<host>
-    peer_password: "a long random secret"
-    # access: local                   who of the host'"'"'s users may call and be called
-    # contact: "sip:<host>:5061;transport=tls"   where the PBX sends in-dialog requests
-    # host: "sip.@HOST@"              the numbers'"'"' domain
-    # name: Phone, gather_ms: 1500, ring_timeout: 60 (at most 120), nonce_ttl: 300
-    # allow_udp: false
-
-then: systemctl restart ejabberd. One node: the calls and the PBX'"'"'s
-registrations are the node'"'"'s own (no cluster). The configuration (and a
-crash report of the module'"'"'s start) holds peer_password: keep them
-private. Users of other hosts never may use the gateway, nor learn of it. The host'"'"'s name must resolve to ejabberd for the PBX (or set
-contact). The PBX'"'"'s profile facing ejabberd runs auth-calls false with an
-inbound ACL of ejabberd'"'"'s address, its gateway caller-id-in-from false,
-and a public ext-rtp-ip for the media.
-
-This package depends on exactly ejabberd $DEPENDS: rebuild it
-(anotherim-server: make module-deb) for any other ejabberd release.
-EOF
-
 patched_beams=$(tr "\n" " " < /build/patched.list)
 patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
 patched_xmpp_beams=$(tr "\n" " " < /build/patched-xmpp.list)
@@ -642,8 +503,9 @@ release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
    mod_privilege:component_send_packet/1", logged at error for every push
    answer and every gateway'"'"'s answer to a ping); privileges are recorded
    on every vhost that loads mod_privilege, not only those before the first
-   that does not. ejabberd-mod-component-iq, the stopgap for #4472, is
-   redundant beside it and harmless; it can be removed.
+   that does not. ejabberd-mod-component-iq, the old stopgap for #4472, is
+   no longer built: take mod_component_iq out of ejabberd.yml and
+   apt remove it.
 5. ejabberd-sm-replaced-wait.patch (mod_stream_mgmt): every XEP-0198 stream
    resumption (inline in SASL2 or after the features) waited a whole
    replaced_connection_timeout (1 s by default; 0 is refused) on the server.
@@ -842,14 +704,6 @@ pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin fo
  mod_apush_muc for mentions. Built for ProcessOne'"'"'s ejabberd 26.09-1
  package (/opt/ejabberd-26.09)." /tmp/README.apush mod_apush mod_apush_muc
 MORE_DEPENDS=
-pack ejabberd-mod-component-iq "$COMPONENT_IQ_VERSION" "Description: a privileged component'"'"'s own iqs reach the domain'"'"'s services (mod_component_iq)
- Lets an iq a component trusted by mod_privilege sends to pubsub.<domain> or
- upload.<domain> through instead of being dropped (processone/ejabberd#4472).
- Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.component-iq mod_component_iq
-pack ejabberd-mod-schedule "$SCHEDULE_VERSION" "Description: scheduled messages for ejabberd (mod_schedule)
- Holds a user'"'"'s message and sends it later as the user, into the archive and
- the carbons (https://ns.another.im/schedule/0, another.im); kept in Mnesia, sent once over
- a cluster. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.schedule mod_schedule mod_schedule_mnesia mod_schedule_sql
 pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 client access management for ejabberd (mod_client_access)
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
@@ -864,11 +718,6 @@ pack ejabberd-mod-tombstones "$TOMBSTONES_VERSION" "Description: deleted usernam
  username again, so nobody inherits what a deleted name still owns elsewhere;
  kept in Mnesia (or SQL). Built for ProcessOne'"'"'s ejabberd 26.09-1 package
  (/opt/ejabberd-26.09)." /tmp/README.tombstones mod_tombstones mod_tombstones_mnesia mod_tombstones_sql
-pack ejabberd-mod-asip "$ASIP_VERSION" "Description: the XMPP-to-SIP phone gateway inside ejabberd (mod_asip)
- Users call phone numbers as <number>@sip.<host> from any Jingle client and
- the PBX, registered with ejabberd as its SIP peer, calls them; replaces the
- release'"'"'s mod_sip. Built for ProcessOne'"'"'s ejabberd 26.09-1 package
- (/opt/ejabberd-26.09)." /tmp/README.asip mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle
 cat > /tmp/README.megolm <<EOF
 mod_megolm $MEGOLM_VERSION -- the server'"'"'s side of https://ns.another.im/megolm/0 for ejabberd 26.09 (ProcessOne .deb)
 

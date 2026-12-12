@@ -39,13 +39,9 @@ anotherim-server/
     modules/
       mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
       mod_pep_quota/       a byte quota on each account's PEP: a publish past it refused, nothing evicted
-      mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
-      mod_schedule/        a message held and sent later as the user (https://ns.another.im/schedule/0)
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
       mod_guests/          anonymous sessions (the rooms' guests): the fence, proof of work, rate, cap, sweep
       mod_tombstones/      a deleted account's username never registered again
-      mod_asip/            the XMPP-to-SIP phone gateway (numbers as <number>@sip.<domain>, the PBX
-                           registered as its SIP peer); upstream.patch, mod_sip's fixes offered to ProcessOne
     patches/               changes to ejabberd 26.09's own source, for the .debs (see "Patched ejabberd")
     patches-master/        those master does not have yet, for the image (see "Patched ejabberd")
   tests/                   live tests of the image and their client
@@ -60,7 +56,6 @@ anotherim-server/
 | **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself, or, for a client that cannot, a web browser on the challenge's page (`/captcha` on 5443, linked from the challenge); the release needs patches of ours for it (see "Patched ejabberd"). |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/silent/0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
-| **scheduled messages** | `mod_schedule` (`https://ns.another.im/schedule/0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
 | **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by the release's own `mod_http_upload`, the files in the `uploads` volume, behind the operator's TLS proxy. See "Uploads" below. |
 | **PEP quota** | Everything an account keeps in its PEP (XEP-0163: the sync store, shared items, bookmarks, OMEMO, the avatar…) within 10 MiB (`mod_pep_quota`): a publish past it is refused with `<resource-constraint/>`, nothing is evicted. Details: `ejabberd/modules/mod_pep_quota/README.md`. |
@@ -71,7 +66,6 @@ anotherim-server/
 | **group rooms (MUX)** | Optional: the component [MUX](https://dev.another.im/another-im/mux) as `mux.<domain>`: rooms of text, voice and feed channels with members, roles and invite links, open to the users of every server over federation; any MUC client joins a text channel as an XEP-0045 room. See "Group rooms (MUX)" below. |
 | **guests** | With the group rooms: anonymous logins (SASL ANONYMOUS, RFC 4505) on the domain itself, for whoever opens a room's link without an account, after a proof of work, at most 20 an address a minute and 1000 at once. A guest is a random user for one session that writes only to itself, the domain and the rooms (`mod_guests`), and everything ejabberd kept for it goes when it leaves, or at the next start after a crash. See "Guests" below. |
 | **file transfer** | A SOCKS5 bytestreams proxy (XEP-0065, `mod_proxy65`) as `proxy.<domain>` on port 7777, for the local users: the relay a Jingle file transfer's SOCKS5 transport (XEP-0260) falls back on when the two peers cannot connect to each other. It names the server's public `IP` as its streamhost; each transfer is held to 2 MiB/s (the admin's not), a user to ten at once. |
-| **phone calls** | Off unless configured: `mod_asip`, the XMPP-to-SIP gateway inside ejabberd. Users call phone numbers as `<number>@sip.<domain>` from any Jingle client and the PBX (FreeSWITCH) calls them, every device ringing; the PBX registers with ejabberd's own registrar as `pbx@<domain>` with the module's `peer_password` (no XMPP account), and the calls both ways go down that connection. Media runs between the device and the PBX. It replaces the release's `mod_sip`, which stays unloaded. The listener and module blocks are in `ejabberd.yml`, commented out. Details: `ejabberd/modules/mod_asip/README.md`. |
 | **calls** | STUN and TURN on 3478 (udp and tcp, relay ports 49160-49199 udp); `mod_stun_disco` (XEP-0215) gives every client temporary TURN credentials. |
 | **the rest** | Message archive (MAM) in SQLite, MUC on `conference.<domain>`, PEP and bookmarks, carbons, avatars, blocking, stream management, client state, server pings (XEP-0199: a client silent for two minutes is pinged and, unanswered in 32 seconds, disconnected; one with stream management is asked for an acknowledgement instead, given 15 seconds, and its session then held for resumption, five minutes, or `mod_push_keepalive`'s 24 hours with push enabled), vCard, the WebSocket and host-meta on 5443, the admin API on the loopback's 5280. |
 
@@ -89,8 +83,7 @@ people directory and apushd read, advertise, answer and send them alone.
 (`mod_matrix_gw_ns`, which renamed them at the gateway's edge, is gone).
 Clients on libtacky 1.2.x / app 0.8.x (and the Swift app before its move)
 lose, on this server: push hints, quiet and sealed-signal handling and poll
-and live-location kinds in `mod_apush`, scheduled messages
-(`mod_schedule`), the extension elements of `mod_client_access`, the
+and live-location kinds in `mod_apush`, the extension elements of `mod_client_access`, the
 Matrix gateway's MatrixRTC iq, the people directory's listing iq, and
 apushd's Web Push key, FCM module and register command. apushd's register
 secret keeps its HMAC label `urn:tacky:push:register:0`: a crypto label,
@@ -426,13 +419,10 @@ name, and no other component, may ask `upload.<domain>` for a slot: the
 stickers users get from Telegram go there (see "Uploads"). ejabberd's
 mod_privilege drops every iq a component sends to a bare JID that is not
 the domain itself, such as `upload.<domain>` and `pubsub.<domain>`
-(processone/ejabberd#4472); `mod_component_iq`, ours, lets those
-that wrap no privileged iq go as they are. The patched ejabberd here
+(processone/ejabberd#4472); the patched ejabberd here
 (`ejabberd/patches/ejabberd-mod-privilege.patch`, our
-processone/ejabberd#4651) lets them through itself, so `mod_component_iq`
-is redundant beside it and changes nothing; it stays loaded, and the
-`ejabberd-mod-component-iq` package installed, until production has the
-patch package with #4651, after which both can be removed. It may also
+processone/ejabberd#4651) lets those that wrap no privileged iq go as
+they are. It may also
 create and publish on `pubsub.<domain>`, where its users import Telegram
 sticker sets into the sticker catalogue (see "Sticker packs"). Users of
 other servers cannot use it, so the name needs no DNS record.
@@ -922,14 +912,14 @@ register and are pushed as before.
   this or any server (no s2s connection is opened), the gateways
   (`telegram.`, `delta.`, the Matrix gateway's `matrix.`), the directory,
   push, upload, `pubsub.`; any presence subscription, any push enable and
-  any scheduled message (`mod_schedule`, either namespace), wherever it
+  any scheduled message (`https://ns.another.im/schedule/0`, either name), wherever it
   goes. Of the bare domain a guest may ask (an iq get or set) only disco,
   ping, time, version, last activity, the server's vCard and a roster
   invitation (XEP-0401's `invite` command); everything else there is
   refused, so TURN and the external services (XEP-0215), an invitation
   that creates an account, in-band registration, the other ad-hoc
-  commands and any module's iq that acts later or for the user (as
-  `mod_schedule` would) stay the accounts'. A room can still relay what its rules allow
+  commands and any module's iq that acts later or for the user stay the
+  accounts'. A room can still relay what its rules allow
   (a mediated invitation where members may invite; MUX gives a guest
   none).
 - **Proof of work first.** While ANONYMOUS is offered, the stream's features
@@ -1683,9 +1673,7 @@ make test-push      # live: a push end to end on the compose deployment
 make test-push-dead # live: pushes to phones whose connection went quiet, and to an apushd away
 make test-push-public  # live: other servers' accounts pushed through push.<domain> (also a rig)
 make test-up-gateway   # live: the UnifiedPush gateway, a distributor and pushes POSTed to its endpoint
-make test-schedule  # live: scheduled messages, a restart in between
 make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
-make test-cluster   # live: mod_schedule on two nodes joined as one cluster
 make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 make test-tombstones     # live: a deleted username refused, freed by hand, expired
 make test-pep-quota      # live: the PEP quota to the byte
@@ -1704,29 +1692,10 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   26.09 set before it packs a beam.
   - `mod_apush_tests` checks the rules, then every path on a running
     ejabberd.
-  - `mod_component_iq_tests` shows the patched mod_privilege alone letting
-    the gateway's create on `pubsub.<domain>` through (the release's
-    dropped it), then the module letting it, a slot request to
-    `upload.<domain>` and a disco of the domain through unchanged while a
-    wrapped privileged iq is still mod_privilege's.
   - `mod_privilege_tests` (`ejabberd/patches/test/`): the patched hook lets
     payload-less results and errors and plain iqs (to a service that is no
     host, from a component granted nothing) go as they are, forwards a
     privileged iq in a granted namespace and drops one in another.
-  - `mod_schedule_tests` (Mnesia, the default) and `mod_schedule_sql_tests`
-    (`db_type: sql` on SQLite), the same cases on each backend, with
-    carbons, MAM, blocking and offline storage: the claim raced by twenty
-    processes (one wins; a releasing item taken again only once stale), disco, every request and refusal, the release (bare JID,
-    carbons to every resource, the archive, the silent marker kept), rooms
-    (MUC/Sub subscribers only, released into the room's archive and its
-    subscribers' events, a room left meanwhile failing the item), a guest
-    (the `access` rule `accounts`) refused a submit, a change and a send
-    now, and an item of a guest's name failed `forbidden` at its time,
-    never sent, errors
-    coming back making an item failed (and others' not), a blocked
-    recipient, an item due while the module was stopped, the timer set
-    again by a submit, many due at once in order, a stored stanza that
-    cannot be read, an account removed.
   - `mod_client_access_tests` plays c2s processes against ejabberd_sm,
     mod_auth_fast's and mod_push's stores: a SASL2 client online,
     hibernated and resumed (one client throughout), FAST tokens of a known
@@ -1735,19 +1704,6 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     (answered first) with their tokens and registrations, strays revoked,
     the refusals, the owner only, what is remembered and for how long, a
     host remembering nothing, the caps node.
-  - `mod_asip_tests`: the gateway's options and setup errors, its
-    registrar over real TCP and UDP SIP listeners (the PBX's digest, HMAC
-    nonces and stale ones, bindings, expiry, flows and their keepalive),
-    disco and caps of the numbers, `jabber:iq:gateway`, presence, bounces
-    and the access rule.
-  - `mod_asip_call_tests`: calls both ways between devices with
-    ejabberd_sm sessions and a PBX speaking SIP over TCP, TLS and IPv6
-    listeners with FreeSWITCH's descriptions: answered, busy, declined,
-    cancelled, timed out (ring, setup, Timer B and C, the 2xx never
-    ACKed), forks, in-dialog requests, refused INVITEs and descriptions,
-    dropped connections.
-  - `mod_asip_sdp_tests` and `mod_asip_jingle_tests`: the translators, ports
-    of tackysip's and libtacky's tests.
   - `mod_matrix_gw_tests` checks the Matrix gateway fork's own files
     (discovery, TLS options, the translations, the store; 90 % of their
     lines, upstream's bulk being the rig's), then its answers and a room
@@ -1843,19 +1799,6 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     that user joining unchallenged, a stranger still challenged; an
     occupant's subscribe answered with no challenge; the default
     `captcha_grace_period` an hour.
-- **`make test-sip`** (tests/sip/) runs mod_asip for real: libtacky's
-  ejabberd 26.09 rig with this tree's mod_asip beams and an `ejabberd_sip`
-  TLS listener, a real FreeSWITCH 1.11.3 (`tests/sip/freeswitch.xml`)
-  registering with it over TLS as `pbx@`, and scripted XMPP devices on
-  libtacky's `dist/tackyd` (`LIBTACKY`, default `../libtacky`). Calls out
-  answered, hung up either side, busy, a feature code declined, cancelled
-  while ringing; calls in ringing both devices, taken by one, answered, hung
-  up either side, rejected, timed out, cancelled, to nobody; one call per
-  user both ways; presence, disco, caps and `jabber:iq:gateway` of the
-  numbers. Both servers' SIP is read off their logs: the descriptions
-  arrive byte for byte, FreeSWITCH's in-dialog requests come down the
-  registered connection. One FreeSWITCH lane at a time per machine (the lock
-  `/tmp/tackysip-fs.lock`); about three minutes.
 - **`make test-matrix`** and **`make test-matrix-deb`**: the Matrix
   gateway's federation rig against Synapse and its Debian package on the
   release, both described in ejabberd/modules/mod_matrix_gw/README.md.
@@ -2067,32 +2010,11 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   (master 819f3b7's: 60 seconds for a quiet phone's message, the
   dead-socket messages and the push while apushd was away lost with the
   registration).
-- **`make test-schedule`** runs the image as `make env` writes it, ann and
-  bob registered, bob offline. It checks:
-  - the domain advertises `https://ns.another.im/schedule/0` with its limits;
-  - ann schedules six messages, five to bob; one for
-    `telegram.<domain>` is redirected to the gateway (the configuration's
-    `@DOMAIN@` reached `pass_through`), one past a year is `too-far`;
-  - bob's chat lists the five in time order as from ann's bare JID, the
-    silent one silent; a change of time and text, a cancel and a send now
-    are answered, and every change reaches her as a `<changed/>` headline;
-  - each release reaches her as a sent carbon from her bare JID (the
-    silent one with its marker, the edited one with the new text) and her
-    archive keeps the four; one to an account that does not exist comes
-    back `failed` with `service-unavailable` and stays listed;
-  - bob, catching up from his archive, has the four from ann's bare JID
-    and not the cancelled one;
-  - a message due while the server is stopped goes when it starts again,
-    into both archives;
-  - a groupchat message to a room ann is a MUC/Sub subscriber of is
-    released into it (the room's archive, her device's MucSub event), and
-    one to a room she is not subscribed to is refused `not-allowed` at
-    once.
 
 - **`make test-module-deb`** builds the module packages and the patch
   package (`make module-deb`: ejabberd-mod-apush,
-  ejabberd-mod-component-iq, ejabberd-mod-schedule,
-  ejabberd-mod-client-access, ejabberd-mod-asip, ejabberd-mod-matrix-gw
+  ejabberd-mod-client-access, ejabberd-mod-guests, ejabberd-mod-tombstones,
+  ejabberd-mod-megolm, ejabberd-mod-pep-quota, ejabberd-mod-matrix-gw
   and ejabberd-patch-captcha-pow, for a server on ProcessOne's own
   ejabberd 26.09-1 .deb) and installs all but the Matrix gateway's (make
   test-matrix-deb has that one) beside that .deb, installed with apt on Debian
@@ -2101,16 +2023,11 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   depends on exactly 26.09-1, each version is
   `0~YYYYMMDD.HHMMSS.<hash>+ejabberd26.09` (its module's last commit's
   date and time, so two builds of one day upgrade in order),
-  ejabberd starts and each module is loaded,
-  and mod_schedule works there on Mnesia (the feature, a message
-  released, the carbon, bob's archive, the Telegram redirect through
-  `@HOST@`), and mod_client_access there (with `mod_auth_fast` added, as
+  ejabberd starts and each module is loaded, the domain names
+  mod_apush's sealed signals, and mod_client_access works there (with `mod_auth_fast` added, as
   its README says): the hibernated phone with its token listed, revoked
   (no token, no resumption), a live session's stream ended, bob refused;
-  and mod_asip's registrar (passwords stored SCRAM'ed): the PBX's REGISTER
-  over SIP/TCP challenged for the domain's realm and accepted with the
-  digest of `peer_password`, a wrong password 401, ann's account 403, the
-  release's mod_sip not loaded; and the guests (`auth_method: [mnesia,
+  and the guests (`auth_method: [mnesia,
   anonymous]`, `anonymous_username: {prefix: guest-, hex: 16}`): a guest
   solving its proof of work gets `guest-<16 hex>`, over SASL2 too (none
   without the proof; bound by Bind 2, no FAST token), a SASL2 stream naming
@@ -2152,7 +2069,7 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   difficulty, the used token then refused, the form without a token still
   the proof of work, and an invitation for a name (`nina`) filled in and
   registered; then, ejabberd restarted with
-  `mod_privilege` and no `mod_component_iq` (as production runs), a
+  `mod_privilege` (as production runs), a
   component's two payload-less results crashing no hook and its plain iqs
   to `conference.<domain>` and the domain answered (`xmpp-client.py
   privcomp`); and the release's files back after `dpkg -r` of the patch
@@ -2216,15 +2133,6 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   - the list after holds the laptop and the phone's new password login;
   - bob may neither list nor revoke her clients; the laptop's own token
     still works.
-- **`make test-cluster`** runs two containers of the image as the nodes
-  `ejabberd@node-a` and `ejabberd@node-b` on one network, B joined to A
-  with `ejabberdctl join_cluster`. It checks the schedule table has a disc
-  copy on both; an item submitted on A is listed on B; with A stopped
-  before its time, B sends it; with both up an item goes once; and an item
-  due while the whole cluster was down goes once when both start again at
-  the same moment. Once is counted in bob's offline store (Mnesia, the
-  cluster's) and in ann's archives (each node's own SQLite here: a double
-  send would show twice).
 
 `tests/xmpp-client.py` is the live tests' client, written with Python's
 standard library only.

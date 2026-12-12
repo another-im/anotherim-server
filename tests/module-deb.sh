@@ -9,20 +9,14 @@
 #
 # Checked: each package installs against the installed ejabberd and puts
 # its beams into the release's ebin, depending on exactly 26.09-1;
-# ejabberd starts with the five modules configured, each loaded
-# (ejabberdctl restart_module answers 0, "restarted"); and mod_schedule
-# works there on its default Mnesia backend with no database set up: the
-# domain advertises the feature (and mod_apush's sealed signals), ann's message to bob scheduled for now is
-# released, she is told and gets the sent carbon, and bob, catching up from
-# his archive, has it from her bare JID; and mod_client_access lists ann's
+# ejabberd starts with the modules configured, each loaded
+# (ejabberdctl restart_module answers 0, "restarted"); the domain
+# advertises mod_apush's sealed signals; and mod_client_access lists ann's
 # clients to her (hibernated, FAST, push) and revokes them, a live one's
 # stream ended, while bob may not ask for hers; mod_tombstones: carol,
 # unregistered, may not be registered again, list_tombstones lists her,
 # remove_tombstone frees the name; with passwords stored
-# SCRAM'ed, mod_asip's registrar takes the PBX's REGISTER over SIP/TCP with
-# the digest of peer_password (challenged for the domain's realm; a wrong
-# password 401) and no other account's (ann: 403), the release's mod_sip
-# not loaded; a guest logs in over SASL and over SASL2 with Bind 2 (with
+# SCRAM'ed, a guest logs in over SASL and over SASL2 with Bind 2 (with
 # its proof of work, without a FAST token) and a SASL2 stream naming no
 # account crashes no hook; ejabberd-patch-captcha-pow diverts the release's
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt,
@@ -36,7 +30,7 @@
 # CAPTCHA rejoins from a new resource unchallenged (captcha_grace_period),
 # an occupant's subscribe is not challenged, mod_muc_admin and mod_mam
 # still read the room; an invitation (mod_invites) registers in band with
-# no proof of work, as Conversations makes that registration; with mod_privilege loaded and no mod_component_iq,
+# no proof of work, as Conversations makes that registration; with mod_privilege loaded,
 # a component's payload-less results crash no hook and its plain iqs are
 # answered (processone/ejabberd#4651); removing the packages brings the
 # release's files back; an upgrade from an older patch package that
@@ -54,9 +48,9 @@ DEB_SHA256=$(sed -n 's/^ARG EJABBERD_DEB_SHA256=//p' "$root/ejabberd/deb.Dockerf
 DOMAIN=deb.test
 NAME=anotherim-server-module-deb-test-$$
 
-debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
+debs=("$root"/dist/ejabberd-mod-apush_*.deb
       "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
-      "$root"/dist/ejabberd-mod-asip_*.deb "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-pep-quota_*.deb
+      "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-pep-quota_*.deb
       "$root"/dist/ejabberd-patch-captcha-pow_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
@@ -85,7 +79,7 @@ check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush component-iq schedule client-access guests tombstones asip megolm pep-quota; do
+for p in apush client-access guests tombstones megolm pep-quota; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
@@ -126,18 +120,9 @@ check "the patched ejabberd_captcha and mod_muc_room are in place" patched
 in_box "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall /tmp/ejabberd.deb >/dev/null 2>&1"
 check "a reinstall of ejabberd 26.09-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
-    in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_component_iq.beam -a -f $ebin/mod_schedule.beam \
-        -a -f $ebin/mod_schedule_mnesia.beam -a -f $ebin/mod_schedule_sql.beam -a -f $ebin/mod_client_access.beam -a -f $ebin/mod_guests.beam \
+    in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_client_access.beam -a -f $ebin/mod_guests.beam \
         -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam \
-        -a -f $ebin/mod_asip.beam -a -f $ebin/mod_asip_call.beam -a -f $ebin/mod_asip_registrar.beam \
-        -a -f $ebin/mod_asip_opt.beam -a -f $ebin/mod_asip_sdp.beam -a -f $ebin/mod_asip_jingle.beam \
         -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_pep_quota.beam"
-check "mod_sip's beams are still the ejabberd package's" \
-    in_box "dpkg -S $ebin/mod_sip.beam $ebin/mod_sip_proxy.beam $ebin/mod_sip_registrar.beam | cut -d: -f1 | sort -u | grep -qx ejabberd"
-check "the schedule README has the module's block and no SQL to set up" \
-    in_box "dpkg-deb -x /dist/ejabberd-mod-schedule_*.deb /tmp/doc && r=/tmp/doc/usr/share/doc/ejabberd-mod-schedule/README \
-        && grep -q '^  mod_schedule:' \$r && grep -q 'telegram.@HOST@' \$r && grep -q '^mod_schedule 0~' \$r \
-        && ! grep -q '^  sql_type' \$r"
 check "each depends on exactly ejabberd 26.09-1" \
     in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.09-1\\)(, ejabberd-patch-captcha-pow \\(>= [^)]+\\)|, ejabberd-mod-megolm \\(= [^)]+\\))?' || exit 1; done"
 # The version: the module's last commit's date and time, then the hash, so
@@ -151,21 +136,17 @@ check "each version is 0~date.time.hash+ejabberd26.09, a later time sorting afte
 
 # The configuration: the package's own default, its host made $DOMAIN, the
 # READMEs' lines added (the modules at the end of modules:, which is the
-# file's last section; the SIP listener, plain TCP here, at the top of
-# listen:, and auth_method and the SCRAM'ed store, as production has it,
-# after the modules); no SQL.
+# file's last section; auth_method and the SCRAM'ed store, as production
+# has it, after the modules); no SQL.
 in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
     sed -i '/^hosts:/{n;s/^  - .*/  - $DOMAIN/}' \$c
-    sed -i 's/^listen:/listen:\n  -\n    port: 5060\n    ip: \"::\"\n    module: ejabberd_sip/' \$c
     grep -qx '      /captcha: ejabberd_captcha' \$c
     sed -i 's|^      /captcha: ejabberd_captcha\$|&\n      /register: mod_register_web|' \$c
     sed -i 's/^  mod_push: {}/  mod_push:\n    notify_on: all\n    include_body: false\n    include_sender: false/' \$c
-    printf '%s\n' '  mod_apush:' '    grace_period: 120' '    push_window: 20' '  mod_component_iq: {}' \
-        '  mod_schedule:' '    max_horizon: 31536000' '    max_per_chat: 100' '    max_total: 500' \
-        '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
+    printf '%s\n' '  mod_apush:' '    grace_period: 120' '    push_window: 20' \
         '  mod_auth_fast: {}' '  mod_scram_upgrade: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
         '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \
-        '  mod_asip:' '    peer_password: \"pbx-secret\"' '  mod_megolm: {}' '  mod_pep_quota: {}' '  mod_register_web: {}' \
+        '  mod_megolm: {}' '  mod_pep_quota: {}' '  mod_register_web: {}' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     printf '%s\n' 'captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon' \
         'anonymous_username:' '  prefix: guest-' '  hex: 16' >> \$c
@@ -176,15 +157,15 @@ for _ in $(seq 60); do
     if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
-check "ejabberd starts with the seven modules configured" [ $started = yes ]
+check "ejabberd starts with the modules configured" [ $started = yes ]
 [ $started = yes ] || { in_box "tail -30 /opt/ejabberd/logs/ejabberd.log" || true; exit 1; }
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_guests mod_tombstones mod_asip mod_megolm mod_pep_quota; do
+for m in mod_apush mod_client_access mod_guests mod_tombstones mod_megolm mod_pep_quota; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|guests|tombstones|asip|megolm|pep_quota)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|client_access|guests|tombstones|megolm|pep_quota)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null
@@ -212,17 +193,9 @@ check "a SASL2 stream naming no account crashes no hook (mod_scram_upgrade)" \
     eval 'grep -q "^sasl2: " <<<"$out" && in_box "! grep -h c2s_inline_features /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"'
 check "ejabberdctl register refuses a guest- name (mod_guests)" \
     eval '! ctl register guest-dave $DOMAIN secret-g >/dev/null 2>&1 && ! ctl check_account guest-dave $DOMAIN >/dev/null 2>&1' 
-out=$(client schedule localhost 5223 "ann@$DOMAIN" secret-ann disco "submit:hi:bob@$DOMAIN:0:from the deb" \
-    "submit:tg:1@telegram.$DOMAIN:60:x" wait:3 list 2>&1 || true)
+out=$(client services localhost 5223 "ann@$DOMAIN" secret-ann 2>&1 || true)
 echo "$out" | sed 's/^/      /'
-check "the domain is a scheduler" grep -q "^disco: yes max-horizon=31536000 " <<<"$out"
 check "the domain names mod_apush's sealed signals" grep -q "^sealed-signals: yes$" <<<"$out"
-check "ann's message is taken and released" [ "$(grep -E '^(submit hi|changed)' <<<"$out" | tr '\n' ,)" = "submit hi: result,changed added hi,changed released hi," ]
-check "she gets the sent carbon from her bare JID" has "carbon bob@$DOMAIN from the deb from=ann@$DOMAIN"
-check "@HOST@ reached pass_through" has "submit tg: error redirect"
-out=$(client recv localhost 5223 "bob@$DOMAIN" secret-bob 1 2>&1 || true)
-echo "$out" | sed 's/^/      /'
-check "bob has it from ann's bare JID" has "archived ann@$DOMAIN from the deb"
 # XEP-0191 (ejabberd-blocking-error.patch, ejabberd-blocked-not-archived.patch)
 out=$(client blocked localhost 5223 "carl@$DOMAIN" secret-carl "eve@$DOMAIN" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
@@ -264,18 +237,6 @@ check "remove_tombstone frees the name" grep -qxF "Tombstone of carol@$DOMAIN re
 out=$(ctl register carol $DOMAIN secret-carol 2>&1 || true)
 check "and she registers again" grep -q "successfully registered" <<<"$out"
 
-sip() {
-    "$ENGINE" run --rm --network "container:$NAME" -v "$here/sip-client.py:/s.py:ro,Z" \
-        "$PYTHON_IMAGE" python3 /s.py register 127.0.0.1 5060 "$@" 2>&1 || true
-}
-out=$(sip pbx $DOMAIN pbx-secret); echo "$out" | sed 's/^/      /'
-check "SIP: the PBX challenged for the domain's realm" has "challenge: 401 realm=$DOMAIN"
-check "SIP: the PBX registers with mod_asip" has "register: 200"
-out=$(sip pbx $DOMAIN wrong); echo "$out" | sed 's/^/      /'
-check "SIP: not with a wrong password" has "register: 401"
-out=$(sip ann $DOMAIN secret-ann); echo "$out" | sed 's/^/      /'
-check "SIP: ann, an XMPP account and not the peer: refused" has "register: 403"
-check "mod_sip is not loaded" [ "$(ctl restart_module $DOMAIN mod_sip 2>/dev/null | tr -d '[:space:]')" != 0 ]
 # captcha_pow alone (the package's own default config has no captcha_cmd):
 # ann makes a captcha-protected room, bob's join is challenged with the
 # proof of work alone, solved and answered to the room, and he is in; carl,
@@ -463,18 +424,16 @@ check "no error of the web CAPTCHA in the log" \
     in_box "! grep -hE '\\[(error|critical)\\].*(ejabberd_captcha|mod_register_web|mod_block_strangers)' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 
 # mod_privilege (ejabberd-mod-privilege.patch, processone/ejabberd#4651), as
-# production runs it: loaded, granting nothing, and no mod_component_iq,
-# whose hook (ahead of mod_privilege's) would let the plain iqs through
-# itself and keep the results from mod_privilege. A component sends two
+# production runs it: loaded, granting nothing. A component sends two
 # results without a payload, as tackygram and a push service answer (the
 # release's hook crashed on each: "Hook component_send_packet crashed when
 # running mod_privilege:component_send_packet/1"), then plain iqs to
 # conference.<domain> and to the domain (the release dropped both: "IQ not
 # forwarded: Component seems disconnected", #4472).
 in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
-    sed -i 's/^  mod_component_iq: {}\$/  mod_privilege: {}/' \$c
+    sed -i 's/^  mod_pep_quota: {}\$/&\n  mod_privilege: {}/' \$c
     sed -i 's/^listen:/listen:\n  -\n    port: 5347\n    ip: \"::\"\n    module: ejabberd_service\n    hosts:\n      privcomp.$DOMAIN:\n        password: comp-secret/' \$c
-    grep -qx '  mod_privilege: {}' \$c && ! grep -q mod_component_iq \$c"
+    grep -qx '  mod_privilege: {}' \$c"
 ctl stop >/dev/null 2>&1 || true
 # the node itself down (ejabberdctl stopped), not only the application, or
 # the start finds it still there and does nothing
@@ -485,10 +444,9 @@ for _ in $(seq 60); do
     if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
-check "ejabberd restarts with mod_privilege and no mod_component_iq" [ $started = yes ]
+check "ejabberd restarts with mod_privilege" [ $started = yes ]
 [ $started = yes ] || in_box "tail -20 /opt/ejabberd/logs/ejabberd.log; tail -20 /opt/ejabberd/logs/error.log" | sed 's/^/      /' || true
 check "mod_privilege is loaded" [ "$(ctl restart_module $DOMAIN mod_privilege 2>/dev/null | tr -d '[:space:]')" = 0 ]
-check "mod_component_iq is not" [ "$(ctl restart_module $DOMAIN mod_component_iq 2>/dev/null | tr -d '[:space:]')" != 0 ]
 out=$(client privcomp localhost 5347 "privcomp.$DOMAIN" comp-secret "$DOMAIN" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "the component connects" has "handshake: ok"

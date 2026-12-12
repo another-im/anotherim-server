@@ -14,14 +14,11 @@
 #   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
 #                                      in libtacky's build image, against a built checkout
 #   make test                          the image's build, stopping at the test stage (eunit)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-pep-quota
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-pep-quota
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones (+its two backends), mod_asip (+its five helper beams), mod_megolm, mod_pep_quota, the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, mod_stream_mgmt, ejabberd_auth_anonymous, mod_register, mod_last, mod_auth_fast, mod_scram_upgrade, mod_roster, mod_pubsub, the release's modules on mod_muc_room.hrl, the header; the xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous, xmpp_stream_in) as eleven .debs for ProcessOne's ejabberd 26.09-1
-#   make test-cluster                  live: mod_schedule on a two-node cluster of the image
-#   make test-sip                      live: mod_asip in ejabberd 26.09 with a real FreeSWITCH registered over
-#                                      TLS, calls both ways (tests/sip/; needs libtacky's dist/tackyd, LIBTACKY)
+#   make module-deb                    mod_apush (+mod_apush_muc), mod_client_access, mod_guests, mod_tombstones (+its two backends), mod_megolm, mod_pep_quota, the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, mod_stream_mgmt, ejabberd_auth_anonymous, mod_register, mod_last, mod_auth_fast, mod_scram_upgrade, mod_roster, mod_pubsub, the release's modules on mod_muc_room.hrl, the header; the xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous, xmpp_stream_in) as eight .debs for ProcessOne's ejabberd 26.09-1
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
@@ -67,7 +64,7 @@
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-schedule test-ping test-offline test-cluster test-client-access test-admin-api test-pep-quota test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-pep-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -142,10 +139,9 @@ test:
 
 # The modules as .debs under dist/, for an ejabberd installed from
 # ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
-# (mod_apush with mod_apush_muc), ejabberd-mod-component-iq,
-# ejabberd-mod-schedule, ejabberd-mod-client-access, ejabberd-mod-asip
-# (mod_asip with its call machine, registrar and translators),
-# ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
+# (mod_apush with mod_apush_muc), ejabberd-mod-client-access,
+# ejabberd-mod-guests, ejabberd-mod-tombstones, ejabberd-mod-megolm,
+# ejabberd-mod-pep-quota, ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
 # ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege,
 # the release's other modules built on mod_muc_room.hrl and the header, over
 # the release's, by dpkg-divert; mod_stream_mgmt, ejabberd_config and the
@@ -222,10 +218,6 @@ test-tombstones: image
 test-pep-quota: image
 	ENGINE=$(ENGINE) tests/pep-quota.sh $(IMAGE)
 
-# Scheduled messages end to end: mod_schedule with real clients, a restart in between.
-test-schedule: image
-	ENGINE=$(ENGINE) tests/schedule.sh $(IMAGE)
-
 # Offline delivery past max_user_offline_messages: an archived message is
 # never bounced as "offline message queue is full" (anotherim-server#3). ~30 s.
 test-offline: image
@@ -245,9 +237,6 @@ test-client-access: image
 test-admin-api: image
 	ENGINE=$(ENGINE) tests/admin-api.sh $(IMAGE)
 
-# Two nodes of the image as one ejabberd cluster: mod_schedule sends each item once.
-test-cluster: image
-	ENGINE=$(ENGINE) tests/cluster.sh $(IMAGE)
 # The Delta Chat gateway's deployment without its image: make env
 # DELTAGRAM=1 with a stand-in for postimeesd, make dns, and compose config
 # with compose.deltagram.yaml (tests/deltagram.sh). No ejabberd image needed.
@@ -274,16 +263,6 @@ test-matrix: image
 test-megolm:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) \
 	    COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-megolm-rig) tests/megolm.sh
-
-# The phone gateway end to end at the signalling level: libtacky's ejabberd
-# rig (the stock 26.09 image) with mod_asip's beams of this tree and an
-# ejabberd_sip TLS listener, a real FreeSWITCH 1.11 registering over TLS as
-# its PBX, and scripted XMPP devices calling numbers and called from it,
-# every outcome both ways (tests/sip/sip.sh). LIBTACKY is libtacky's built
-# checkout (default ../libtacky: its dist/tackyd runs the devices). One
-# FreeSWITCH lane at a time per machine (a lock in /tmp). ~3 min.
-test-sip:
-	ENGINE=$(ENGINE) $(if $(LIBTACKY),LIBTACKY=$(LIBTACKY)) tests/sip/sip.sh
 
 # Everything a deployment is, in state/<domain>/; secrets and keys are made
 # once and kept (env.sh). Settings given on make's command line reach it.

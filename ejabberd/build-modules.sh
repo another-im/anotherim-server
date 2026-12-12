@@ -1,8 +1,8 @@
 #!/bin/sh
 # Compiles ejabberd/modules/* and the ejabberd files ejabberd/patches/
 # change with the release's own erl and runs their eunit suites under cover
-# (at least 99 % of each module's lines, all of them for mod_asip's pure
-# translators, 90 % of the Matrix gateway fork's own files; the runner is
+# (at least 99 % of each module's lines, 90 % of the Matrix gateway
+# fork's own files; the runner is
 # test_runner.erl, beside this script). The build stages of
 # ejabberd/Dockerfile (the image: upstream's master, built from patched
 # source) and ejabberd/deb.Dockerfile (the .debs: ProcessOne's 26.09, whose
@@ -52,7 +52,7 @@ compile() {
         halt(case Ok of true -> 0; false -> 1 end)."
 }
 
-modules="/build/mod_apush/src/mod_apush.erl /build/mod_apush/src/mod_apush_muc.erl /build/mod_component_iq/src/mod_component_iq.erl /build/mod_schedule/src/mod_schedule.erl /build/mod_schedule/src/mod_schedule_mnesia.erl /build/mod_schedule/src/mod_schedule_sql.erl /build/mod_client_access/src/mod_client_access.erl /build/mod_guests/src/mod_guests.erl /build/mod_tombstones/src/mod_tombstones.erl /build/mod_tombstones/src/mod_tombstones_mnesia.erl /build/mod_tombstones/src/mod_tombstones_sql.erl /build/mod_megolm/src/mod_megolm.erl /build/mod_pep_quota/src/mod_pep_quota.erl $(ls /build/mod_asip/src/*.erl | tr '\n' ' ') $(ls /build/mod_matrix_gw/src/*.erl | tr '\n' ' ')"
+modules="/build/mod_apush/src/mod_apush.erl /build/mod_apush/src/mod_apush_muc.erl /build/mod_client_access/src/mod_client_access.erl /build/mod_guests/src/mod_guests.erl /build/mod_tombstones/src/mod_tombstones.erl /build/mod_tombstones/src/mod_tombstones_mnesia.erl /build/mod_tombstones/src/mod_tombstones_sql.erl /build/mod_megolm/src/mod_megolm.erl /build/mod_pep_quota/src/mod_pep_quota.erl $(ls /build/mod_matrix_gw/src/*.erl | tr '\n' ' ')"
 # shellcheck disable=SC2086
 compile /build/out "" $modules
 # no call from one module to another of the gateway fork's names a
@@ -104,23 +104,10 @@ compile /build/testbeam "{d, 'TEST'}" $modules /build/test_runner.erl \
 # shellcheck disable=SC2046
 compile /build/testbeam "{d, 'TEST'}" $(files /build/patched/mod_muc_room.erl /build/upstream-test/*.erl | grep -v '_tests\.erl$')
 cp /build/mod_*/test/*.yml /build/patches/test/*.yml /build/testbeam/
-# mod_asip's SDP fixtures (a browser's offer, FreeSWITCH's) beside its suites
-rm -rf /build/testbeam/asip-fixtures
-cp -R /build/mod_asip/test/fixtures /build/testbeam/asip-fixtures
-# mod_asip's modules each at its line: the pure translators at 100, the
-# rest at the 99 of every module here
-asip_covered=$(for f in /build/mod_asip/src/*.erl; do
-    m=$(basename "$f" .erl)
-    case $m in
-        mod_asip_sdp|mod_asip_jingle) printf '{%s, 100},' "$m" ;;
-        *) printf '{%s, 99},' "$m" ;;
-    esac
-done)
-asip_covered=${asip_covered%,}
 # upstream's suites last: captcha_pow_tests leaves ejabberd_captcha's table
 # behind, owned by the test, where no ejabberd may start after it
 patch_suite_list=$( (for f in $patch_suites; do case $f in /build/upstream-test/*) ;; *) basename "$f" .erl ;; esac; done | sort
                      for f in $patch_suites; do case $f in /build/upstream-test/*) basename "$f" .erl ;; esac; done | sort) |
                    tr '\n' ',' | sed 's/,$//; s/,/, /g')
 run -pa /build/testbeam \
-    -eval "test_runner:run([mod_apush_tests, mod_component_iq_tests, mod_schedule_tests, mod_schedule_sql_tests, mod_client_access_tests, mod_guests_tests, mod_tombstones_tests, mod_tombstones_sql_tests, mod_megolm_tests, mod_pep_quota_tests, mod_pep_quota_sql_tests, mod_asip_tests, mod_asip_call_tests, mod_asip_sdp_tests, mod_asip_jingle_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, mod_matrix_gw_service_tests, $patch_suite_list], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_component_iq, 99}, {mod_schedule, 99}, {mod_schedule_mnesia, 99}, {mod_schedule_sql, 99}, {mod_client_access, 99}, {mod_guests, 99}, {mod_tombstones, 99}, {mod_tombstones_mnesia, 99}, {mod_tombstones_sql, 99}, {mod_megolm, 95}, {mod_pep_quota, 99}, $asip_covered, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}, {mod_matrix_gw_service, 90}])."
+    -eval "test_runner:run([mod_apush_tests, mod_client_access_tests, mod_guests_tests, mod_tombstones_tests, mod_tombstones_sql_tests, mod_megolm_tests, mod_pep_quota_tests, mod_pep_quota_sql_tests, mod_matrix_gw_tests, mod_matrix_gw_call_tests, mod_matrix_gw_media_tests, mod_matrix_gw_e2e_tests, mod_matrix_gw_todevice_tests, mod_matrix_gw_event_tests, mod_matrix_gw_muc_tests, mod_matrix_gw_content_tests, mod_matrix_gw_profile_tests, mod_matrix_gw_fed_tests, mod_matrix_gw_low_tests, mod_matrix_gw_rtc_tests, mod_matrix_gw_service_tests, $patch_suite_list], [{mod_apush, 99}, {mod_apush_muc, 99}, {mod_client_access, 99}, {mod_guests, 99}, {mod_tombstones, 99}, {mod_tombstones_mnesia, 99}, {mod_tombstones_sql, 99}, {mod_megolm, 95}, {mod_pep_quota, 99}, {mod_matrix_gw_http, 90}, {mod_matrix_gw_xmpp, 90}, {mod_matrix_gw_store, 90}, {mod_matrix_gw_call, 90}, {mod_matrix_gw_media, 90}, {mod_matrix_gw_e2e, 90}, {mod_matrix_gw_todevice, 90}, {mod_matrix_gw_event, 90}, {mod_matrix_gw_muc, 90}, {mod_matrix_gw_content, 90}, {mod_matrix_gw_profile, 90}, {mod_matrix_gw_rtc, 90}, {mod_matrix_gw_service, 90}])."
