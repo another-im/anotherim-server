@@ -17,7 +17,7 @@
 #
 # Checked: the env (delta.<domain>, the mail domain, its own component secret,
 # LEGACY_MX, SMARTHOST), compose.env's file list and image; the two keys
-# made once, owned by 65534 and 0400, kept with the DKIM record by a second
+# made once (over a half-made one), owned by 65534 and 0400, kept with the DKIM record by a second
 # make env; LEGACY_MX kept when not given, replaced and cleared when given;
 # a bad LEGACY_MX refused with nothing written; make dns's mail records (MX,
 # SPF, the DKIM key split into strings or as dkim-keygen's whole line, a
@@ -87,6 +87,8 @@ keys() {    # owner, mode and checksum of the two keys, as the container sees th
 }
 
 wipe
+# what a make env that stopped half-way leaves: the next one starts over
+mkdir -p "$state/deltagram" && touch "$state/deltagram/dkim.pem.tmp"
 out=$(menv DELTAGRAM=1 LEGACY_MX=mx.old.test:25)
 echo "$out" | sed 's/^/      /'
 env=$state/deltagram/env
@@ -109,6 +111,8 @@ echo "$first" | sed 's/^/      /'
 check "the master key: 65534's, 0400" grep -q '^key 65534:65534 400 ' <<<"$first"
 check "the DKIM key: 65534's, 0400" grep -q '^dkim.pem 65534:65534 400 ' <<<"$first"
 check "dkim.txt is the record dkim-keygen printed" grep -q '^v=DKIM1; k=rsa; p=' "$state/deltagram/dkim.txt"
+check "a half-made key left before is made again, nothing .tmp left" \
+    eval '[ -z "$(ls "$state/deltagram" | grep "\.tmp$")" ]' 
 dkim=$(cat "$state/deltagram/dkim.txt")
 
 out=$(menv DELTAGRAM=1 SMARTHOST='smtp.relay.test:587 gw:pass')

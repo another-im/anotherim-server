@@ -405,9 +405,9 @@ if [ -n "$TACKYGRAM" ]; then
         done; } > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
     if [ ! -e "$dir/key" ]; then
-        (umask 077; openssl rand -hex 32 > "$dir/key")
+        rm -f "$dir/key.tmp"; (umask 077; openssl rand -hex 32 > "$dir/key.tmp")
         "$ENGINE" run --rm --user 0 --entrypoint sh -v "$dir:/k:Z" "$IMAGE" \
-            -c 'chown 65534:65534 /k/key && chmod 0400 /k/key'
+            -c 'chown 65534:65534 /k/key.tmp && chmod 0400 /k/key.tmp && mv /k/key.tmp /k/key'
     fi
     echo "make env: Telegram: telegram.$DOMAIN$([ "$test_dc" != 1 ] || echo " on Telegram's test servers"), calls on udp $call_ports at $call_ip, media links on https://$DOMAIN:$https_port/tg/$([ -n "$api_id" ] && [ -n "$api_hash" ] ||
         echo "; no Telegram API credentials yet: make env ... TACKYGRAM=1 TG_API_ID= TG_API_HASH=")" >&2
@@ -433,10 +433,11 @@ if [ -n "$DELTAGRAM" ]; then
             die "the master key: postimeesd keygen in $DELTAGRAM_IMAGE failed"
     fi
     if [ ! -e "$dir/dkim.pem" ]; then
-        postimeesd dkim-keygen -o /k/dkim.pem > "$dir/dkim.txt.tmp" ||
+        rm -f "$dir/dkim.pem.tmp"
+        postimeesd dkim-keygen -o /k/dkim.pem.tmp > "$dir/dkim.txt.tmp" ||
             { rm -f "$dir/dkim.txt.tmp"; die "the DKIM key: postimeesd dkim-keygen in $DELTAGRAM_IMAGE failed"; }
         "$ENGINE" run --rm --user 0 --entrypoint sh -v "$dir:/k:Z" "$DELTAGRAM_IMAGE" \
-            -c 'chown 65534:65534 /k/dkim.pem && chmod 0400 /k/dkim.pem'
+            -c 'chown 65534:65534 /k/dkim.pem.tmp && chmod 0400 /k/dkim.pem.tmp && mv /k/dkim.pem.tmp /k/dkim.pem'
         mv "$dir/dkim.txt.tmp" "$dir/dkim.txt"
     fi
     echo "make env: Delta Chat: delta.$DOMAIN, mail for @$DOMAIN on port 25${legacy_mx:+, the rest to $legacy_mx}${smarthost:+, out through ${smarthost%% *}}" >&2
