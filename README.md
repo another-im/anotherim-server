@@ -153,9 +153,12 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   (`ejabberdctl join_cluster`), once. Start the first node alone and the
   others once it is up: fresh nodes making ejabberd's tables in an empty
   database at once race, and the loser exits (`relation ... already
-  exists`). After a restart a node finds itself listed. `make leave` takes this node out (it stops; `make env` without
-  `SEED` before starting it again). A node that was single first starts
-  with an empty `database` volume (its mnesia names the old node).
+  exists`). After a restart a node finds itself listed. `make leave` takes this node out:
+  it stops and another running node removes it from the cluster; `make up`
+  brings it in again. To run it alone instead, empty its `database` volume
+  and `make env` without `SEED` first (its mnesia still names the
+  cluster). A node that was single first starts with an empty `database`
+  volume (its mnesia names the old node).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV
   target of equal weight, or put a TCP balancer in front of 5222, 5223 and
   5443. A session lives on the node its connection reached; resumption and

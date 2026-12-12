@@ -365,10 +365,17 @@ status:
 	$(compose) exec ejabberd ejabberdctl status
 	$(compose) exec ejabberd ejabberdctl list_cluster
 
-# This host's node leaves its cluster: its mnesia's copy goes and the node
-# stops (ejabberdctl leave_cluster); then make env without SEED (or
-# MODE=single) before make up, or it joins again.
+# This host's node leaves its cluster: stopped first (a node leaving by
+# itself halts, and its restart policy starts it again into the cluster
+# its mnesia still names), then taken out of the cluster by another
+# running node (ejabberdctl leave_cluster there, from a one-off
+# container). make up starts it into the cluster again; to start it
+# alone, its database volume emptied first (README.md "Modes and cluster").
 leave:
 	$(need_domain)
 	$(need_env)
-	$(compose) exec -T ejabberd sh -c 'ejabberdctl leave_cluster "ejabberd@$$NODE"'
+	@node=$$(sed -n 's/^NODE=//p' $(STATE)/compose.env); \
+	other=$$($(compose) exec -T ejabberd ejabberdctl list_cluster | tr -d "'\r" | grep -vxF "ejabberd@$$node" | head -1); \
+	[ -n "$$other" ] || { echo "make leave: no other node of ejabberd@$$node's cluster is running"; exit 1; }; \
+	$(compose) stop ejabberd && \
+	$(compose) run --rm --no-deps -T -e NODE=$${other#ejabberd@} ejabberd leave_cluster "ejabberd@$$node"
