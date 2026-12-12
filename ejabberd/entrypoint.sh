@@ -48,11 +48,12 @@ pid=$!
 # cluster does not list yet joins it (ejabberdctl join_cluster: its mnesia
 # copied from there), retried while the seed is away. A node that is
 # clustered already, after a restart, finds it listed and does nothing; the
-# seed itself never joins.
+# seed itself never joins. list_cluster quotes a node whose name needs it
+# ('ejabberd@10.0.0.1': NODE is an address).
 if [ -n "${SEED:-}" ] && [ "${SEED}" != "${NODE:-}" ]; then
     (
         until ejabberdctl started >/dev/null 2>&1; do sleep 2; done
-        until ejabberdctl list_cluster 2>/dev/null | grep -qx "ejabberd@$SEED"; do
+        until ejabberdctl list_cluster 2>/dev/null | tr -d "'" | grep -qxF "ejabberd@$SEED"; do
             echo "ejabberd-entrypoint: joining ejabberd@$SEED" >&2
             ejabberdctl join_cluster "ejabberd@$SEED" >&2 || sleep 10
             until ejabberdctl started >/dev/null 2>&1; do sleep 2; done
