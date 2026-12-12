@@ -33,7 +33,7 @@
 %%% * at most `max_logins_per_ip` anonymous logins per address (an IPv6
 %%%   address's /64) in each `login_window` seconds, and at most
 %%%   `max_sessions` anonymous sessions on the node at once; past either,
-%%%   temporary-auth-failure;
+%%%   temporary-auth-failure (both per node: N nodes take N times as many);
 %%% * no account of a guest's name: on a host that takes anonymous logins
 %%%   a registration of a name of the guests' shape, which the ACL
 %%%   anonymous matches, is refused by whatever path it comes
@@ -50,6 +50,9 @@
 %%%   whose server stopped or crashed under it, which ran no remove_user
 %%%   hook -- is removed as
 %%%   `ejabberdctl unregister` removes it (ejabberd_auth:remove_user/2).
+%%%   A user connected to any node of a cluster exists (ejabberd_sm's
+%%%   sessions are the cluster's), and only a node that starts alone
+%%%   sweeps (do_sweep/2).
 %%%   The users are found in mod_last's store (every session leaves its
 %%%   row there) and, on Mnesia, in the roster, private storage and
 %%%   vCard tables too.
@@ -572,8 +575,19 @@ handle_cast(_Msg, Host) ->
 handle_call(_Request, _From, Host) ->
     {reply, {error, badarg}, Host}.
 
+%% In a cluster only a node that starts alone sweeps: the guests' rows are
+%% in the database every node shares, and a node starting beside others
+%% (or cut off from them) may not see all their sessions. A guest left by
+%% a node that crashed is swept at the next start of a node alone.
 do_sweep(Host) ->
-    opt(Host, sweep) andalso sweep(Host).
+    do_sweep(Host, try ejabberd_cluster:get_nodes() catch _:_ -> [node()] end).
+
+do_sweep(Host, Nodes) ->
+    case opt(Host, sweep) andalso Nodes -- [node()] of
+	false -> false;
+	[] -> sweep(Host);
+	Others -> ?INFO_MSG("No sweep of ~ts's guests: ~p run(s) too", [Host, Others]), false
+    end.
 
 %% ejabberd has started (asked while it starts, the answer may wait for it).
 is_running() ->

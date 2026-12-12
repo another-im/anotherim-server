@@ -466,7 +466,13 @@ sweep() ->
     ?assertEqual([], ?M:mnesia_users(no_such_table, ?HOST)),
     ?assertEqual({<<>>, <<>>}, ?M:user_of(other)),
     %% no mod_last on a host: no candidates from it
-    ?assertEqual([], ?M:last_users(<<"no.such.host">>)).
+    ?assertEqual([], ?M:last_users(<<"no.such.host">>)),
+    %% a node starting beside another does not sweep
+    leave(Guest, ?HOST),
+    ?assertEqual(false, ?M:do_sweep(?HOST, [node(), 'other@node'])),
+    ?assertMatch({{ok, 1, <<"gone">>}, [_], [_]}, left(Guest, ?HOST)),
+    ?assert(?M:do_sweep(?HOST, [node()]) >= 1),
+    ?assertEqual({not_found, [], []}, left(Guest, ?HOST)).
 
 sweep_sql() ->
     Host = <<"sql.example">>,
