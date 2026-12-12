@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The media block's upload store (tests/matrix/media.sh): a stand-in for the
-S3 bucket mod_s3_upload presigns slots into, run in the rig's client
+TLS proxy and ejabberd's upload listener that mod_http_upload's slots
+point at (their URLs are under UPLOAD_URL), run in the rig's client
 container as store.test, plain HTTP on 9000 and HTTPS on 9443 under the
 rig CA's certificate for store.test (UPLOAD_URL=https://store.test:9443/files/
 in the rig's make env: a real client, libtacky's, refuses a slot that is
 not https, as XEP-0363 asks). A PUT under /files/ keeps the bytes and their type (the
-presigned query is ignored: the rig checks the gateway's path, not S3's
-signatures), a GET or HEAD gives them back, anything else is 404.
+rig checks the gateway's path, not mod_http_upload's own serving, which
+make test-login does), a GET or HEAD gives them back, anything else is 404.
 
   store.py [PORT [TLSPORT CERT KEY]]
 """

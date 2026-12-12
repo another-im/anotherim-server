@@ -19,6 +19,9 @@
 # here, so it cannot be the container's own) and 7777, refused to a
 # component of another domain, and a stream between two users activated and
 # carried through it.
+# And XEP-0363 uploads (mod_http_upload): a slot's URLs under UPLOAD_URL,
+# the file put through the upload listener (5445) and read back there and
+# through 5443's /files, a PUT of another size refused, CORS for any origin.
 # And the Telegram gateway's own HTTPS listener as compose runs it
 # (TACKYGRAM=1): make env writes its port (5444), listener, certificate and
 # key paths and https://<domain>:5444/tg/ as its links' base, its plain
@@ -118,6 +121,20 @@ check "its streamhost is the deployment's IP, port 7777" grep -q "^streamhost: p
 check "ann activates a stream to bob through it" has "activate: result"
 check "and bob gets what she sends" has "relayed: 65536 bytes, the same"
 check "a component of another domain may not use it" has "streamhost: error forbidden"
+
+# XEP-0363 uploads: the release's mod_http_upload, the slot's URLs under
+# UPLOAD_URL (make env's https://upload.<domain>/files/), the file put
+# through the plain listener the TLS proxy reaches (5445) and read back
+# there and through 5443's /files, the no-proxy way
+out=$(client upload localhost 5223 "ann@$DOMAIN" new-secret-ann "upload.$DOMAIN" http://127.0.0.1:5445 https://127.0.0.1:5443 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "a slot of upload.$DOMAIN under https://upload.$DOMAIN/files/" \
+    grep -qE "^put https://upload\.$DOMAIN/files/[0-9a-f]{40}/[A-Za-z0-9]{40}/a_file\.bin\$" <<<"$out"
+check "its GET URL the same" grep -qE "^get https://upload\.$DOMAIN/files/[0-9a-f]{40}/[A-Za-z0-9]{40}/a_file\.bin\$" <<<"$out"
+check "a PUT of another size refused, the slot's taken on 5445" has "put wrong size: 413" "put: 201"
+check "the file read back on 5445 and on 5443's /files" \
+    has "get through http://127.0.0.1:5445: 200 same" "get through https://127.0.0.1:5443: 200 same"
+check "CORS: any origin" has "cors: *"
 
 # The gateway's HTTPS: make env TACKYGRAM=1, the certificate's copy, a
 # stand-in on the port

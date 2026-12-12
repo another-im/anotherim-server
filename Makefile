@@ -14,7 +14,7 @@
 #   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
 #                                      in libtacky's build image, against a built checkout
 #   make test                          the image's build, stopping at the test stage (eunit)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-schedule | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-pep-quota
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
@@ -67,7 +67,7 @@
 # DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
 # LEGACY_MX and SMARTHOST) are given the same way and
 # are described in env.sh and the README.
-.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-schedule test-ping test-offline test-cluster test-client-access test-admin-api test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-schedule test-ping test-offline test-cluster test-client-access test-admin-api test-pep-quota test-sip test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -218,6 +218,10 @@ test-guests: image
 test-tombstones: image
 	ENGINE=$(ENGINE) tests/tombstones.sh $(IMAGE)
 
+# The PEP quota end to end: mod_pep_quota to the byte, with real stanzas.
+test-pep-quota: image
+	ENGINE=$(ENGINE) tests/pep-quota.sh $(IMAGE)
+
 # Scheduled messages end to end: mod_schedule with real clients, a restart in between.
 test-schedule: image
 	ENGINE=$(ENGINE) tests/schedule.sh $(IMAGE)
@@ -347,7 +351,13 @@ dns:
 	  fi; \
 	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
 	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
-	  echo '; uploads: $(or $(UPLOAD_URL),https://upload.$(DOMAIN)/files/) is the store'"'"'s, not this server'"'"'s; its host points there'; \
+	  if [ -n '$(UPLOAD_URL)' ]; then \
+	    echo '; uploads: $(UPLOAD_URL), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, "Uploads")'; \
+	  else \
+	    echo '; upload.$(DOMAIN): the uploads (https://upload.$(DOMAIN)/files/), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, "Uploads")'; \
+	    printf '%-30s IN A     %s\n' upload $(IP); \
+	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' upload $(IP6);) \
+	  fi; \
 	  $(if $(filter 1,$(DELTAGRAM)),$(dns_mail)) \
 	} > $(STATE)/dns.zone
 	@cat $(STATE)/dns.zone

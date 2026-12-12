@@ -14,8 +14,6 @@
 #                         what a device is woken for, sealed to its key,
 #                         published to apushd (ejabberd/modules/mod_apush),
 #                         with mod_apush_muc reading a room's salt
-#   mod_s3_upload         HTTP File Upload (XEP-0363) as presigned PUTs into
-#                         an S3 bucket (ejabberd/modules/mod_s3_upload)
 #   mod_component_iq      a component's own iqs to the domain's services
 #                         (pubsub, upload) not dropped by mod_privilege
 #                         (processone/ejabberd#4472); redundant beside
@@ -158,7 +156,6 @@ RUN set -eux; \
 FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd/modules/mod_apush /build/mod_apush
-COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
@@ -220,5 +217,5 @@ COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 RUN MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) and xmpp ($(tr '\n' ' ' < /build/patched-xmpp.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
+ && echo "mod_apush, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_asip, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) and xmpp ($(tr '\n' ' ' < /build/patched-xmpp.list)) eunit passed against ejabberd 26.09-1" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256

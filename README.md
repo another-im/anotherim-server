@@ -38,7 +38,6 @@ anotherim-server/
     test_runner.erl        runs the tests under cover; starts the ejabberd they test on
     modules/
       mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
-      mod_s3_upload/       file upload into an S3 bucket
       mod_pep_quota/       a byte quota on each account's PEP: a publish past it refused, nothing evicted
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
       mod_schedule/        a message held and sent later as the user (https://ns.another.im/schedule/0)
@@ -63,7 +62,7 @@ anotherim-server/
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/silent/0`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **scheduled messages** | `mod_schedule` (`https://ns.another.im/schedule/0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
 | **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
-| **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
+| **uploads** | XEP-0363 on `upload.<domain>` by the release's own `mod_http_upload`, the files in the `uploads` volume, behind the operator's TLS proxy. See "Uploads" below. |
 | **PEP quota** | Everything an account keeps in its PEP (XEP-0163: the sync store, shared items, bookmarks, OMEMO, the avatar…) within 10 MiB (`mod_pep_quota`): a publish past it is refused with `<resource-constraint/>`, nothing is evicted. Details: `ejabberd/modules/mod_pep_quota/README.md`. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. See "Delta Chat" below. |
@@ -176,17 +175,17 @@ Two ways, chosen at `make env`:
   | `IP` | the server's public IPv4 address: the TURN relay's, and the streamhost the bytestreams proxy names | required |
   | `POW_DIFFICULTY` | hashcash hex digits; 6 is a few seconds for a client | 6 |
   | `REGISTRATION_TIMEOUT` | seconds between registrations per IP, or `infinity` | 600 |
-  | `UPLOAD_URL` | the upload bucket, path style | `https://upload.<domain>/files/` |
+  | `UPLOAD_URL` | where a slot's PUT and GET URLs point: the TLS proxy to the upload listener ("Uploads") | `https://upload.<domain>/files/` |
   | `ACME_URL` | the ACME directory, with `CERTS=acme` | Let's Encrypt's |
   | `AUTH_METHOD` | not a setting: `[mnesia, anonymous]` with `MUX=1` (Guests, below), else `mnesia` | |
   | `GUEST_SERVICES` | not a setting: where a guest may write, `[conference.<domain>]`, and `mux.<domain>` with `MUX=1` | |
   | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY`'s) or 0 for none | auto |
   | `MATRIX_GW` | `1` turns the Matrix gateway on: the image then runs `ejabberd/matrix-gw.yml` (`ejabberd.yml` plus `mod_matrix_gw` and its 8448 listener) and `compose.matrix-gw.yaml` publishes 8448; `mod_megolm` is on either way | off |
 
-- `secrets.env` (0600), made once with the component and STUN secrets. The
-  upload store's key is added to it by hand (see "Uploads").
+- `secrets.env` (0600), made once with the component and STUN secrets.
 - `compose.env`, compose's own variables: the project's name, the compose
-  files, the domain and the images.
+  files, the domain, the images and `UPLOAD_PORT` (the upload listener on
+  the host's loopback, 5445 unless given).
 
 Beside them are `apushd/` (Push, below) and, with `TACKYGRAM=1`,
 `tackygram/` (Telegram, below), with `DELTAGRAM=1` `deltagram/` (Delta
@@ -223,14 +222,16 @@ outside it. The other components still share the one secret on 5347.
 - with `PUBLIC_PUSH=1`, A (and AAAA) and the servers' SRV for `push`;
 - with `MUX=1` (given, or in `compose.env`), the same for `mux`;
 - with `UP_GATEWAY=1` (given, or in `compose.env`), A (and AAAA) for `up`,
-  the endpoints' host, and with `UP_GATEWAY_OPEN=1` its servers' SRV too.
+  the endpoints' host, and with `UP_GATEWAY_OPEN=1` its servers' SRV too;
+- A (and AAAA) for `upload`, the TLS proxy's host for the uploads, unless
+  `UPLOAD_URL` names another.
 
 Matrix federation (`MATRIX_GW=1`) needs no record of its own: other homeservers reach the
 gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
 open 8448 on the domain delegates with `/.well-known/matrix/server`
 instead, ejabberd/modules/mod_matrix_gw/README.md).
 
-The upload host points at the store. `proxy.<domain>`, the bytestreams
+`proxy.<domain>`, the bytestreams
 proxy, needs no record: a client asks it over XMPP, and its answer gives
 the server's `IP` and port 7777, which the client connects to by address.
 `make dns` lists it as a comment, A/AAAA records to add only if you like
@@ -242,7 +243,11 @@ Published on the host:
 
 - 5222 and 5223 for clients (STARTTLS and direct TLS);
 - 5269 for other servers;
-- 5443 for the WebSocket and the `.well-known` documents;
+- 5443 for the WebSocket, the `.well-known` documents and `/files`
+  (the uploads, for a deployment without a TLS proxy);
+- 5445 on the host's loopback alone (`UPLOAD_PORT`), the uploads over
+  plain HTTP, for the TLS proxy that is `https://upload.<domain>` (see
+  "Uploads");
 - 8448 for Matrix federation with `MATRIX_GW=1` (the Matrix gateway, our
   fork of `mod_matrix_gw`: ejabberd/modules/mod_matrix_gw/README.md);
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
@@ -636,9 +641,9 @@ Whoever creates the node owns it, and only the owner and its publishers
 may publish. `pubsub_createnode` in ejabberd.yml lets local users create
 nodes (and a pre-0.5 gateway, which created the node itself).
 
-The packs' files are ordinary uploads, so a lifecycle rule that expires
-the upload bucket's files (see "Uploads") empties the catalogue's packs
-with them.
+The packs' files are ordinary uploads (see "Uploads"): whatever removes
+old files from the `uploads` volume empties the catalogue's packs with
+them.
 
 ### People directory
 
@@ -1169,35 +1174,46 @@ Planned:
 
 ## Uploads
 
-A client asks `upload.<domain>` for a slot and gets two URLs:
+A client asks `upload.<domain>` for a slot and gets two URLs under
+`UPLOAD_URL`: a PUT for exactly the size asked (another size is refused
+413, the slot open for 5 hours), and the GET where the file will be. The
+service is the release's own `mod_http_upload`; ejabberd keeps the files
+itself, in the volume `uploads` (`/opt/ejabberd/upload`), and serves both
+URLs. The path is `<sha1 of the uploader's bare JID>/<40 random
+characters>/<name>`: the URL is the secret, the same hash marks one
+uploader's files, and OMEMO files are encrypted anyway. An account's files
+are deleted with the account. The limit is 100 MiB, for local users and for
+the Telegram gateway, which puts there the stickers its users get, asking
+as the peer's JID (`<id>@telegram.<domain>`), and the Delta Chat gateway,
+which puts there the files that come by mail: the access rule `upload` in
+ejabberd.yml grants the ACLs `telegram_gateway` and `delta_gateway` beside
+`local`. Every answer carries CORS headers for any origin (GET, HEAD, PUT),
+for the web client.
 
-- **PUT:** signed with AWS Signature Version 4 for exactly the size asked
-  (`Content-Length` is signed, so the store refuses any other size) and good
-  for 10 minutes;
-- **GET:** where the file will be.
+The listener is plain HTTP on 5445, which compose publishes on the host's
+loopback alone (`UPLOAD_PORT`), as the UnifiedPush gateway's 8091: your TLS
+proxy is `https://upload.<domain>/` and passes everything to
+`http://127.0.0.1:5445/`, request bodies up to 100 MiB, the `Host` header
+as it is (`mod_http_upload` finds the slot's service by host and path).
+With nginx:
 
-The file never passes through ejabberd. Its key is 128 random bits followed
-by the file's name; nothing in it names the uploader. The limit is 100 MiB,
-for local users and for the Telegram gateway, which puts there the stickers
-its users get, asking as the peer's JID (`<id>@telegram.<domain>`), and the
-Delta Chat gateway, which puts there the files that come by mail: the
-access rule `upload` in ejabberd.yml grants the ACLs `telegram_gateway`
-and `delta_gateway` beside `local`.
+    server {
+        listen 443 ssl; server_name upload.chat.example;
+        client_max_body_size 101m;
+        location /files/ {
+            proxy_pass http://127.0.0.1:5445;
+            proxy_set_header Host $host;
+            proxy_request_buffering off;
+        }
+    }
 
-The store is any S3 service with a bucket at `UPLOAD_URL`, reached over
-HTTPS with the `Host` header passed through unchanged, since it is signed.
-It has been tried with RustFS and Garage. The bucket needs:
+Without a proxy, `make env UPLOAD_URL=https://<domain>:5443/files/` has
+the slots on 5443, which serves `/files` too under the domain's
+certificate.
 
-- **A key for the server.** Add `EJABBERD_MACRO_S3_ACCESS_KEY=` and
-  `EJABBERD_MACRO_S3_SECRET=` lines to `state/<domain>/secrets.env`. Until
-  they are there, uploads fail and everything else works; ejabberd refuses
-  an empty value, so `make env` leaves them out.
-- **Anonymous `s3:GetObject`.** The URL is the secret, and OMEMO files are
-  encrypted.
-- **A CORS rule** allowing GET, PUT and HEAD from any origin, for the web
-  client.
-- **A lifecycle rule,** if files should expire; not with sticker packs
-  in the catalogue, whose files are uploads too.
+Nothing expires files: remove old ones from the volume if that is wanted
+(not with sticker packs in the catalogue, whose files are uploads too).
+`mod_http_upload_quota` (the release's) could, and is not loaded.
 
 ### Matrix files
 
@@ -1224,11 +1240,11 @@ it by, its URL, name, type, size and when (`matrix_media`, at most
 `media_max_entries`, the oldest forgotten first); for each file it fetched,
 the remote server and id, the URL of the copy here, name, type, size and
 when (`matrix_media_remote`), so a file is fetched once however many ask.
-The copies are ordinary uploads to the store: its lifecycle rule applies.
+The copies are ordinary uploads, kept as any other.
 
 | `mod_matrix_gw` option | default | |
 |---|---|---|
-| `upload_url` | where `mod_s3_upload` says its objects are read (`download_url`, else `bucket_url`) | the store's base URL: only a file under it crosses to Matrix |
+| `upload_url` | where `mod_http_upload` says its files are read (`get_url`, else `put_url`) | the store's base URL: only a file under it crosses to Matrix |
 | `media_max_bytes` | `104857600` | the largest file fetched from Matrix or served from the store, as the store's own limit |
 | `media_max_entries` | `100000` | how many of the users' files have an `mxc://` id |
 
@@ -1653,6 +1669,7 @@ make test-module-deb  # the module .debs beside ProcessOne's ejabberd .deb
 make test-cluster   # live: mod_schedule on two nodes joined as one cluster
 make test-client-access  # live: XEP-0494, ann's clients listed and revoked
 make test-tombstones     # live: a deleted username refused, freed by hand, expired
+make test-pep-quota      # live: the PEP quota to the byte
 make test-admin-api      # live: the admin API takes the admin's OAuth token alone
 make test-matrix    # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb   # the Matrix gateway's .deb on ProcessOne's release
@@ -1668,9 +1685,6 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   26.09 set before it packs a beam.
   - `mod_apush_tests` checks the rules, then every path on a running
     ejabberd.
-  - `mod_s3_upload_tests` checks the signature against AWS's published
-    example, keys and names, then disco, slots, limits and access (the
-    Telegram gateway's JIDs get a slot, another component's do not).
   - `mod_component_iq_tests` shows the patched mod_privilege alone letting
     the gateway's create on `pubsub.<domain>` through (the release's
     dropped it), then the module letting it, a slot request to
@@ -1861,6 +1875,9 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   - afterwards only the new password works, and not the old token;
   - the domain reached the services: MUC and upload in disco, the STUN/TURN
     hosts, the admin's commands;
+  - an upload slot's URLs are under `UPLOAD_URL`; the file is put through
+    the upload listener (5445), a PUT of another size refused, and read
+    back there and through 5443's `/files`, with CORS for any origin;
   - `proxy.<domain>` in the domain's disco#items with the identity
     proxy/bytestreams, its streamhost the deployment's `IP` (made a
     TEST-NET address here, not the container's) and port 7777, refused
@@ -2150,6 +2167,14 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     frees bob, who registers again, and a second one says there is none;
   - with `expire` made three seconds (`reload_config`), ann's name is free
     once they are past, and nothing expired is listed.
+- **`make test-pep-quota`** runs the image as `make env` writes it, real
+  stanzas from `tests/xmpp-client.py`: the admin's PEP (no shaper slows
+  it) takes 52 items of 200000 bytes and refuses the 53rd
+  (`resource-constraint`, `wait`); an item to the very byte of 10 MiB is
+  taken, one more refused; the items there read back; a replace one byte
+  larger is refused, smaller and back to the limit taken; a retract makes
+  room for one item and no more; a node of one item takes a new id in the
+  old one's place, not a bigger one.
 - **`make test-admin-api`** runs the image as `make env` writes it and
   calls the API from the server's own loopback, where the sidecars are. No
   credentials (registered_users, status, change_password) and the admin's

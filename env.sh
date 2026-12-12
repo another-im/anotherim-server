@@ -20,7 +20,7 @@
 #                    federation's signing key and the group rooms' own
 #                    component listener (mux.<domain> and its secret), made
 #                    once (the last two added to an older file that lacks
-#                    them); the upload store's key is added by hand
+#                    them)
 #   compose.env      compose's variables: the project, its files, the images (rewritten)
 #   apushd/          the push daemon's, each file 0640, its group 65534 as the
 #                    containers see it (apushd runs as 65534:65534):
@@ -137,6 +137,11 @@ deny=$(echo $deny)     # one space between names
 for d in $deny; do
     case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*) die "PUBLIC_PUSH_DENY: '$d' is not a domain" ;; esac
 done
+# the upload listener's port on the host's loopback, for the TLS proxy
+# that is https://upload.<domain>/ (compose.yaml)
+upload_port=$(keep compose.env UPLOAD_PORT 5445)
+case $upload_port in ''|0*|*[!0-9]*) die "UPLOAD_PORT is a port, not '$upload_port'" ;; esac
+[ "$upload_port" -le 65535 ] || die "UPLOAD_PORT is a port, not '$upload_port'"
 if [ -n "$UP_GATEWAY" ]; then
     up_open=$(keep compose.env UP_GATEWAY_OPEN 0)
     case $up_open in 0|1) ;; *) die "UP_GATEWAY_OPEN is 0 or 1, not '$up_open'" ;; esac
@@ -277,6 +282,7 @@ files=compose.yaml
     echo "CERTS=$CERTS"
     echo "IMAGE=$IMAGE"
     echo "APUSHD_IMAGE=$APUSHD_IMAGE"
+    echo "UPLOAD_PORT=$upload_port"
     if [ -n "$TACKYGRAM" ]; then
         echo "TACKYGRAM_IMAGE=$TACKYGRAM_IMAGE"
         echo "TACKYGRAM_CALL_PORTS=$call_ports"
@@ -471,5 +477,3 @@ if [ -n "$MUX" ]; then
     echo "make env: group rooms (MUX): mux.$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2
 fi
 
-grep -q '^EJABBERD_MACRO_S3_SECRET=.' "$state/secrets.env" ||
-    echo "make env: no uploads until $state/secrets.env has EJABBERD_MACRO_S3_ACCESS_KEY= and EJABBERD_MACRO_S3_SECRET= (the store's key)" >&2

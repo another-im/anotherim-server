@@ -67,7 +67,7 @@ tls_cacertfile(Host) ->
     gen_mod:get_module_opt(Host, mod_matrix_gw, tls_cacertfile).
 
 %% The fork's media options (mod_matrix_gw_media): the store's base URL
-%% (undefined: mod_s3_upload's), the largest file carried, and how many of
+%% (undefined: mod_http_upload's), the largest file carried, and how many of
 %% our files the gateway names.
 -spec upload_url(gen_mod:opts() | global | binary()) -> binary() | undefined.
 upload_url(Opts) when is_map(Opts) ->

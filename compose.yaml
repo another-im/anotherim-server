@@ -22,9 +22,14 @@ services:
       - "3478:3478/tcp"
       - "49160-49199:49160-49199/udp" # the TURN relay
       - "7777:7777"                   # the SOCKS5 bytestreams proxy (file transfers)
+      # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
+      # https://upload.<domain>/ (UPLOAD_URL; README "Uploads")
+      - "127.0.0.1:${UPLOAD_PORT:-5445}:5445"
     volumes:
       - database:/opt/ejabberd/database
       - logs:/opt/ejabberd/logs
+      # the uploaded files (mod_http_upload's docroot)
+      - uploads:/opt/ejabberd/upload
       # the certificate: PEM files (self-signed, or one of your own); empty
       # with CERTS=acme, whose certificate is in the database volume
       - ./state/${DOMAIN:?}/certs:/opt/ejabberd/conf/certs:ro,z
@@ -43,3 +48,4 @@ services:
 volumes:
   database:
   logs:
+  uploads:

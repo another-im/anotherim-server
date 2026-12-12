@@ -3,7 +3,7 @@
 # ANN, GW, tmp). Files cross the fork through the server's upload store
 # (mod_matrix_gw_media, README "Matrix files"); in the rig that store is
 # tests/matrix/store.py in the client container, store.test:9443, which
-# mod_s3_upload presigns its slots into (UPLOAD_URL in matrix.sh's make env).
+# mod_http_upload's slots point at (UPLOAD_URL in matrix.sh's make env).
 # Matrix user gina (mxmedia.py), ann on XMPP (xmpp.py's upload, share and
 # fetch). MATRIX_ONLY="8" or MATRIX_ONLY=media runs it alone.
 

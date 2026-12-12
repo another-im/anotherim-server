@@ -10,7 +10,8 @@
 ###                         and the one the bytestreams proxy gives as its own
 ###   POW_DIFFICULTY        the registration hashcash, in hex digits
 ###   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
-###   UPLOAD_URL            the upload bucket, path style
+###   UPLOAD_URL            where uploads are put and read: https://upload.<domain>/files/,
+###                         the operator's TLS proxy to the upload listener (5445)
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
 ###   AUTH_METHOD           mnesia, or [mnesia, anonymous] with MUX=1 (the
 ###                         group rooms' guests log in anonymously)
@@ -26,7 +27,6 @@
 ###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
 ###                         base64 seed), generated once, kept in secrets.env;
 ###                         read by matrix-gw.yml alone
-###   S3_ACCESS_KEY, S3_SECRET         the upload store's key, added by hand
 ###
 ### A macro replaces a whole value and never part of one, and ejabberd
 ### refuses an empty one.
@@ -36,11 +36,11 @@
 ### * One virtual host. ejabberd 26.09 (ProcessOne's release) with the
 ###   modules of ours compiled in: mod_apush (a plugin for the stock
 ###   mod_push: what a device is woken for, sealed to its key, published to
-###   the apushd daemon on the component port), mod_s3_upload (XEP-0363
-###   as presigned PUTs into an S3 bucket run elsewhere), mod_component_iq,
+###   the apushd daemon on the component port), mod_component_iq,
 ###   mod_schedule (a message sent later as the user), mod_tombstones (a
 ###   deleted account's username never registered again) and mod_pep_quota
-###   (a byte quota on each account's PEP).
+###   (a byte quota on each account's PEP); XEP-0363 uploads are the
+###   release's own mod_http_upload, the files on the server's disk.
 ### * Registration: in band (XEP-0077) and only behind the proof of work --
 ###   the release's mod_register with captcha_protected and the top-level
 ###   captcha_pow (an XEP-0158 SHA-256 hashcash; the clients' register.tcl
@@ -60,8 +60,8 @@
 ###   cannot be turned off in ejabberd, so a legacy client sees the same two
 ###   mechanisms and no PLAIN.
 ### * Not here, by decision: a database other than mnesia (PostgreSQL for
-###   mod_mam is the first thing to add past a few thousand users), the
-###   upload store itself (README.md "Uploads").
+###   mod_mam is the first thing to add past a few thousand users), TLS
+###   for upload.<domain> (the operator's proxy, README.md "Uploads").
 ### * Gateways: the Telegram gateway (tackygram) runs beside, as the
 ###   component telegram.<domain>, and the Delta Chat gateway (deltagram)
 ###   as delta.<domain>, with the XEP-0356 privileges mod_privilege grants
@@ -177,8 +177,8 @@ oauth_expire: 3600
 ## kept in the database volume (acme/ beside mnesia's files), and ejabberd
 ## renews it in place a week before it expires, retrying a day and an hour
 ## before, with no restart. Not auto: auto asks for every name ejabberd
-## routes, pubsub.<domain>, proxy.<domain>, upload.<domain> (the store's
-## host) and the connected components among them, which have no address here, and an
+## routes, pubsub.<domain>, proxy.<domain>, upload.<domain> (the TLS
+## proxy's) and the connected components among them, which have no address here, and an
 ## order fails whole when one name does.
 acme:
   ca_url: ACME_URL
@@ -262,6 +262,21 @@ listen:
       /.well-known/host-meta.json: mod_host_meta
       /invite: mod_invites_http
       /captcha: ejabberd_captcha
+      /files: mod_http_upload
+  -
+    ## XEP-0363 uploads (mod_http_upload below), plain HTTP for the
+    ## operator's TLS proxy that is https://upload.<domain>/ (UPLOAD_URL),
+    ## which passes the Host header unchanged (the slot's service is found
+    ## by host and path):
+    ## compose.yaml publishes it on the host's loopback alone (UPLOAD_PORT),
+    ## as compose.up-gateway.yaml does the UnifiedPush endpoints. The same
+    ## handler is on 5443 above, for a deployment without a proxy
+    ## (UPLOAD_URL=https://<domain>:5443/files/).
+    port: 5445
+    ip: "::"
+    module: ejabberd_http
+    request_handlers:
+      /files: mod_http_upload
   -
     ## The ACME HTTP-01 challenges (acme above), plain HTTP: the host's port
     ## 80 with CERTS=acme (compose.acme.yaml), unpublished otherwise. 8080
@@ -743,17 +758,22 @@ modules:
     access: register
   mod_roster:
     versioning: true
-  ## XEP-0363 on upload.<domain> (ejabberd/modules/mod_s3_upload): a slot
-  ## is a PUT URL presigned for exactly the size asked and the GET URL; the
-  ## bucket's store checks both, no byte passes through ejabberd. Its key
-  ## is the two macros added by hand, given by whoever runs the store. The
-  ## access rule upload lets the Telegram gateway ask too.
-  mod_s3_upload:
+  ## XEP-0363 on upload.<domain>: the release's mod_http_upload. A slot is
+  ## a PUT URL for exactly the size asked (open for 5 hours) and the GET
+  ## URL, both under UPLOAD_URL; the files are kept in docroot, the volume
+  ## uploads in compose.yaml, and an account's are deleted with it. The
+  ## path is <sha1 of the uploader's bare JID>/<40 random characters>/<name>.
+  ## The access rule upload lets the gateways ask too. CORS for the web
+  ## client: any origin may GET, HEAD and PUT.
+  mod_http_upload:
     access: upload
-    bucket_url: UPLOAD_URL
-    access_key_id: S3_ACCESS_KEY
-    access_key_secret: S3_SECRET
+    put_url: UPLOAD_URL
+    docroot: /opt/ejabberd/upload
     max_size: 104857600
+    custom_headers:
+      "Access-Control-Allow-Origin": "*"
+      "Access-Control-Allow-Methods": "GET, HEAD, PUT, OPTIONS"
+      "Access-Control-Allow-Headers": "Content-Type"
   mod_s2s_bidi: {}
   ## Scheduled messages (https://ns.another.im/schedule/0;
   ## ejabberd/modules/mod_schedule):

@@ -9,8 +9,6 @@
 #                         what a device is woken for, sealed to its key,
 #                         published to apushd (ejabberd/modules/mod_apush),
 #                         with mod_apush_muc reading a room's salt
-#   mod_s3_upload         HTTP File Upload (XEP-0363) as presigned PUTs into
-#                         an S3 bucket (ejabberd/modules/mod_s3_upload)
 #   mod_component_iq      a component's own iqs to the domain's services
 #                         (pubsub, upload) not dropped by mod_privilege
 #                         (processone/ejabberd#4472); redundant on master,
@@ -204,7 +202,7 @@ RUN set -eux; \
     chmod 755 /usr/sbin/ejabberdctl; \
     groupadd -g 9000 ejabberd; \
     useradd -u 9000 -g 9000 -d /opt/ejabberd -s /usr/sbin/nologin ejabberd; \
-    mkdir -p /opt/ejabberd/conf /opt/ejabberd/database /opt/ejabberd/logs; \
+    mkdir -p /opt/ejabberd/conf /opt/ejabberd/database /opt/ejabberd/logs /opt/ejabberd/upload; \
     printf '%s\n' \
         '# ejabberdctl.cfg: the release defaults, except the mnesia directory,' \
         '# which is the mounted volume itself.' \
@@ -219,7 +217,6 @@ RUN set -eux; \
 FROM base AS build
 COPY --from=otp /usr/local/lib/erlang/lib/ /build/otp-lib/
 COPY ejabberd/modules/mod_apush /build/mod_apush
-COPY ejabberd/modules/mod_s3_upload /build/mod_s3_upload
 COPY ejabberd/modules/mod_component_iq /build/mod_component_iq
 COPY ejabberd/modules/mod_schedule /build/mod_schedule
 COPY ejabberd/modules/mod_client_access /build/mod_client_access
@@ -243,7 +240,7 @@ ARG EJABBERD_VERSION
 ARG EJABBERD_COMMIT
 RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION MATRIX_GW_STAMP=$MATRIX_GW_STAMP \
         /build/build-modules.sh \
- && echo "mod_apush, mod_s3_upload, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_asip, mod_matrix_gw and the patches' eunit passed against ejabberd $EJABBERD_VERSION (master $EJABBERD_COMMIT)" > /build/eunit-passed \
+ && echo "mod_apush, mod_component_iq, mod_schedule, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_pep_quota, mod_asip, mod_matrix_gw and the patches' eunit passed against ejabberd $EJABBERD_VERSION (master $EJABBERD_COMMIT)" > /build/eunit-passed \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image
@@ -261,7 +258,7 @@ COPY --chown=ejabberd:ejabberd ejabberd/matrix-gw.yml /opt/ejabberd/conf/matrix-
 COPY ejabberd/entrypoint.sh /usr/local/bin/ejabberd-entrypoint
 RUN set -eux; \
     ebin=/opt/ejabberd-$EJABBERD_VERSION/lib/ejabberd-$EJABBERD_VERSION/ebin; \
-    for m in mod_apush mod_apush_muc mod_s3_upload mod_component_iq \
+    for m in mod_apush mod_apush_muc mod_component_iq \
              mod_schedule mod_schedule_mnesia mod_schedule_sql mod_client_access \
              mod_guests mod_tombstones mod_tombstones_mnesia mod_tombstones_sql mod_megolm mod_pep_quota \
              mod_asip mod_asip_call mod_asip_registrar mod_asip_opt mod_asip_sdp mod_asip_jingle; do \

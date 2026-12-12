@@ -1,7 +1,7 @@
 %%% The Matrix gateway fork's media (mod_matrix_gw_media): the multipart
 %%% writer and parser, mxc ids, shares and events as functions of their
-%%% input; then, on an ejabberd started with the gateway and mod_s3_upload
-%%% whose bucket is this suite's own HTTP server, the table and its bound,
+%%% input; then, on an ejabberd started with the gateway and mod_http_upload
+%%% whose put_url is this suite's own HTTP server, the table and its bound,
 %%% the media endpoints, a remote file fetched (the federation stood in for
 %%% by functions) and put into the store through a real slot, and the two
 %%% iqs. Synapse on the other side is the rig's (tests/matrix.sh).
@@ -201,7 +201,7 @@ ejabberd_test_() ->
      fun({Dir, Store}) -> exit(Store, kill), test_runner:stop_ejabberd(Dir) end,
      fun(_) ->
              [{timeout, 60, {Name, F}}
-              || {Name, F} <- [{"the options; the store is mod_s3_upload's", fun options/0},
+              || {Name, F} <- [{"the options; the store is mod_http_upload's", fun options/0},
                                {"mint: one mxc per URL, the store's only, the table bounded", fun mint/0},
                                {"the federation's download and thumbnail", fun federation/0},
                                {"the legacy endpoints: redirect, proxy, other servers", fun legacy/0},
@@ -299,17 +299,14 @@ options() ->
     Old = gen_mod:get_module_opts(?HOST, mod_matrix_gw),
     with_opts(Old#{upload_url => <<"https://files.example/u">>},
               fun() -> ?assertEqual(<<"https://files.example/u">>, mod_matrix_gw_media:upload_url(?HOST)) end),
-    %% mod_s3_upload's download_url before its bucket_url
-    S3 = gen_mod:get_module_opts(?HOST, mod_s3_upload),
-    with_module_opts(mod_s3_upload, S3#{download_url => <<"https://dl.example/">>},
-                     fun() -> ?assertEqual(<<"https://dl.example/">>, mod_matrix_gw_media:upload_url(?HOST)) end),
-    %% no store anywhere: no file crosses
-    with_module_opts(mod_s3_upload, S3#{bucket_url => undefined},
-                     fun() -> ?assertEqual(undefined, mod_matrix_gw_media:upload_url(?HOST)) end),
-    %% mod_s3_upload's options not to be had: no store, and slots asked of
-    %% upload.<host> (which is where its service still is)
-    [Entry] = ets:lookup(ejabberd_modules, {mod_s3_upload, ?HOST}),
-    ets:delete(ejabberd_modules, {mod_s3_upload, ?HOST}),
+    %% mod_http_upload's get_url before its put_url, @HOST@ expanded
+    Up = gen_mod:get_module_opts(?HOST, mod_http_upload),
+    with_module_opts(mod_http_upload, Up#{get_url => <<"https://dl.@HOST@/f">>},
+                     fun() -> ?assertEqual(<<"https://dl.example.com/f">>, mod_matrix_gw_media:upload_url(?HOST)) end),
+    %% mod_http_upload not loaded: no store, no file crosses, and slots
+    %% asked of upload.<host> (which is where its service still is)
+    [Entry] = ets:lookup(ejabberd_modules, {mod_http_upload, ?HOST}),
+    ets:delete(ejabberd_modules, {mod_http_upload, ?HOST}),
     try
         ?assertEqual(undefined, mod_matrix_gw_media:upload_url(?HOST)),
         ?assertEqual({error, not_allowed}, mod_matrix_gw_media:mint(?HOST, <<?STORE_URL/binary, "a">>, #{})),
@@ -599,21 +596,23 @@ fetch() ->
 
 upload() ->
     {ok, URL} = mod_matrix_gw_media:upload(?HOST, <<"cat 1.png">>, <<"image/png">>, <<"MEOW">>),
-    ?assertMatch(<<"http://127.0.0.1:18363/upload/", _:32/binary, "/cat%201.png">>, URL),
+    %% mod_http_upload's path: the uploader's JID's sha1, 40 random characters, the name
+    ?assertMatch(<<"http://127.0.0.1:18363/upload/", _:40/binary, "/", _:40/binary, "/cat_1.png">>, URL),
     #{path := Path} = uri_string:parse(URL),
     ?assertEqual([{Path, <<"MEOW">>}], ets:lookup(?STORE, Path)),
     %% too large for the slot: the service says no
     ?assertEqual({error, upload}, mod_matrix_gw_media:upload(?HOST, <<"big">>, <<"a/b">>, binary:copy(<<"x">>, 1001))),
     %% a store that refuses the PUT
-    S3 = gen_mod:get_module_opts(?HOST, mod_s3_upload),
-    Proc = gen_mod:get_module_proc(?HOST, mod_s3_upload),
-    gen_server:cast(Proc, {reload, S3#{bucket_url => <<"http://127.0.0.1:1/upload">>}}),
+    Up = gen_mod:get_module_opts(?HOST, mod_http_upload),
+    Proc = mod_http_upload:get_proc_name_init(?HOST, mod_http_upload),
+    Refusing = Up#{put_url => <<"http://127.0.0.1:1/upload">>},
+    gen_server:cast(Proc, {reload, Refusing, Up}),
     _ = sys:get_state(Proc),
     ?assertEqual({error, upload}, mod_matrix_gw_media:upload(?HOST, <<"x">>, <<"a/b">>, <<"x">>)),
-    gen_server:cast(Proc, {reload, S3}),
+    gen_server:cast(Proc, {reload, Up, Refusing}),
     _ = sys:get_state(Proc),
     %% no upload service at all
-    with_module_opts(mod_s3_upload, S3#{hosts => [?HOST]},
+    with_module_opts(mod_http_upload, Up#{hosts => [?HOST]},
                      fun() ->
                              ?assertEqual({error, upload},
                                           mod_matrix_gw_media:upload(?HOST, <<"x">>, <<"a/b">>, <<"x">>))

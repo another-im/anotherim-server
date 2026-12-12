@@ -1,5 +1,5 @@
 # The ejabberd mod_matrix_gw_media_tests starts: the Matrix gateway fork on
-# example.com with small media bounds, and mod_s3_upload whose bucket is the
+# example.com with small media bounds, and mod_http_upload whose put_url is the
 # suite's own HTTP server on 127.0.0.1:18363 (the store the gateway puts
 # remote files into and reads ours from). The gateway's JID asks for slots
 # as ejabberd.yml lets it. @DIR@ is the test's own directory.
@@ -26,9 +26,8 @@ modules:
     key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
     media_max_bytes: 1000
     media_max_entries: 20
-  mod_s3_upload:
+  mod_http_upload:
     access: upload
-    bucket_url: "http://127.0.0.1:18363/upload"
-    access_key_id: key-id
-    access_key_secret: key-secret
+    put_url: "http://127.0.0.1:18363/upload"
+    docroot: "@DIR@/upload"
     max_size: 1000

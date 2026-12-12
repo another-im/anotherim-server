@@ -1706,7 +1706,8 @@ mod_doc() ->
                   ?T("The base URL of the XEP-0363 store's objects: a file "
                      "there shared from XMPP crosses to Matrix, and files "
                      "from Matrix are put there. The default is where "
-                     "'mod_s3_upload' says its objects are read.")}},
+                     "'mod_http_upload' says its files are read ('get_url', "
+                     "else 'put_url').")}},
 	   {media_max_bytes,
             #{value => "integer()",
               desc =>

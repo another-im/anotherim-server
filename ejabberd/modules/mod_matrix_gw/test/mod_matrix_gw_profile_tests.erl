@@ -1,6 +1,6 @@
 %%% The Matrix gateway fork's profiles (mod_matrix_gw_profile, the M5 lane):
-%%% on an ejabberd with the gateway, mod_vcard and mod_s3_upload whose
-%%% bucket is this suite's own HTTP server, our users' displayname and
+%%% on an ejabberd with the gateway, mod_vcard and mod_http_upload whose
+%%% put_url is this suite's own HTTP server, our users' displayname and
 %%% avatar_url (the vCard photo put into the store once, an mxc of ours),
 %%% and a Matrix user's profile (the cache filled as a /query/profile
 %%% answer fills it) as a vCard, a XEP-0153 presence and a name. What the
@@ -130,7 +130,7 @@ local() ->
     {ok, #{url := URL, mime := <<"image/jpeg">>, size := 5}} = mod_matrix_gw_media:resolve(?HOST, MXC, #{}),
     #{path := Path} = uri_string:parse(URL),
     ?assertEqual([{Path, <<"JPEG1">>}], ets:lookup(?STORE, Path)),
-    ?assertMatch(<<_:32/binary, "/avatar.jpg">>, lists:last(binary:split(Path, <<"/upload/">>))),
+    ?assertMatch(<<_:40/binary, "/", _:40/binary, "/avatar.jpg">>, lists:last(binary:split(Path, <<"/upload/">>))),
     %% the same picture: the same mxc, nothing put again
     N = ets:info(?STORE, size),
     ?assertEqual(MXC, ?P:local_avatar(<<"ann">>, ?HOST, cached)),

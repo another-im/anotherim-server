@@ -5,7 +5,7 @@
 %%% The fork's own file (anotherim-server, ejabberd/modules/mod_matrix_gw;
 %%% matrix-e2ee-design.md §10.1). The gateway is a courier for bytes: it
 %%% keeps metadata only, moves files between the server's XEP-0363 store
-%%% (upload.<domain>, mod_s3_upload's bucket) and the federation, and never
+%%% (upload.<domain>, mod_http_upload's) and the federation, and never
 %%% holds a key.
 %%%
 %%%   our media      a file a local user put in the store is named
@@ -115,16 +115,18 @@ create_db() ->
 %% The store
 %%--------------------------------------------------------------------
 
-%% The store's base URL: the upload_url option, else where mod_s3_upload's
-%% objects are read (its download_url, else its bucket_url); undefined when
-%% neither is set, and then no file crosses.
+%% The store's base URL: the upload_url option, else where mod_http_upload's
+%% files are read (its get_url, else its put_url, @HOST@ expanded);
+%% undefined when mod_http_upload is not loaded, and then no file crosses.
 -spec upload_url(binary()) -> binary() | undefined.
 upload_url(Host) ->
     case mod_matrix_gw_opt:upload_url(Host) of
         undefined ->
-            try gen_mod:get_module_opt(Host, mod_s3_upload, download_url) of
-                undefined -> gen_mod:get_module_opt(Host, mod_s3_upload, bucket_url);
-                Download -> Download
+            try case gen_mod:get_module_opt(Host, mod_http_upload, get_url) of
+                    undefined -> gen_mod:get_module_opt(Host, mod_http_upload, put_url);
+                    Get -> Get
+                end of
+                Base -> misc:expand_keyword(<<"@HOST@">>, Base, Host)
             catch _:_ -> undefined
             end;
         URL ->
@@ -150,11 +152,11 @@ under(URL, Base0) ->
             false
     end.
 
-%% The upload service the gateway asks for a slot: mod_s3_upload's first
+%% The upload service the gateway asks for a slot: mod_http_upload's first
 %% host, else upload.<Host>.
 upload_service(Host) ->
-    try gen_mod:get_module_opt(Host, mod_s3_upload, hosts) of
-        [H | _] -> misc:expand_keyword(<<"@HOST@">>, H, Host);
+    try gen_mod:get_module_opt_hosts(Host, mod_http_upload) of
+        [H | _] -> H;
         _ -> <<"upload.", Host/binary>>
     catch _:_ -> <<"upload.", Host/binary>>
     end.

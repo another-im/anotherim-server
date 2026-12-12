@@ -21,6 +21,21 @@ channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
       log in and send one chat message per BODY, then wait a second so they
       are routed before the stream closes. Prints `sent`.
 
+  xmpp-client.py pepquota HOST PORT JID PASSWORD
+      fill the account's PEP (mod_pep_quota) with items of 200000 bytes
+      until a publish is refused; then read the first and the last back,
+      replace one with less, retract one and publish again, and a
+      max_items 1 node's new item that replaces its old. Prints
+      `<what>: <outcome>` lines.
+
+  xmpp-client.py upload HOST PORT JID PASSWORD SERVICE BASE...
+      a XEP-0363 slot from SERVICE, its PUT and GET URLs printed (`put
+      <URL>`, `get <URL>`); the file PUT through the first BASE (an
+      http(s)://host:port standing in for the URLs' own, the Host header
+      theirs, as a TLS proxy would), one of the wrong size refused, then read back through each
+      BASE (`get through <BASE>: <status> <same|different>`) and an
+      OPTIONS's CORS header (`cors: <Access-Control-Allow-Origin>`).
+
   xmpp-client.py raw HOST PORT JID PASSWORD STANZA...
       log in and send each STANZA as written (a forgery), then wait a second
   xmpp-client.py kinds HOST PORT JID PASSWORD TO
@@ -2696,6 +2711,110 @@ def fsend(host, port, jid, password, to, *kinds_):
     print("sent", flush=True)
 
 
+NS_PUBSUB = "http://jabber.org/protocol/pubsub"
+NS_UPLOAD = "urn:xmpp:http:upload:0"
+NS_STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas"
+
+
+def condition(iq):
+    """`result`, or `error <condition> <type>`."""
+    if iq.get("type") == "result":
+        return "result"
+    err = next(c for c in iq if c.tag.endswith("}error"))
+    conds = [c.tag.split("}")[1] for c in err if c.tag.startswith("{%s}" % NS_STANZAS) and not c.tag.endswith("}text")]
+    return "error %s %s" % (" ".join(conds), err.get("type"))
+
+
+def publish_item(s, node, item_id, size, id_, max_items="max"):
+    """A publish of SIZE bytes of payload (as serialised) into NODE, asking
+    pubsub#max_items MAX_ITEMS."""
+    head = "<data xmlns='urn:test:quota'>"
+    tail = "</data>"
+    payload = head + "A" * (size - len(head) - len(tail)) + tail
+    opts = ("<publish-options><x xmlns='jabber:x:data' type='submit'>"
+            "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+            "<field var='pubsub#max_items'><value>%s</value></field></x></publish-options>" % max_items)
+    return ask(s, "<pubsub xmlns='%s'><publish node=%s><item id=%s>%s</item></publish>%s</pubsub>"
+               % (NS_PUBSUB, quoteattr(node), quoteattr(item_id), payload, opts), id_, "set")
+
+
+def pepquota(host, port, jid, password, limit=10485760):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    node, size, n = "urn:test:quota", 200000, 0
+    say = lambda what, iq: print("%s: %s" % (what, condition(iq)), flush=True)
+    while n <= 100:
+        r = publish_item(s, node, "i%d" % n, size, "p%d" % n)
+        if condition(r) != "result":
+            break
+        n += 1
+    print("accepted: %d of %d bytes" % (n, size), flush=True)
+    say("the next", r)
+    say("filled to the limit", publish_item(s, node, "fill", limit - n * size, "f1"))
+    say("one item more", publish_item(s, node, "over", 40, "f2"))
+    for i in (0, n - 1):
+        got = ask(s, "<pubsub xmlns='%s'><items node=%s><item id='i%d'/></items></pubsub>" % (NS_PUBSUB, quoteattr(node), i),
+                  "g%d" % i)
+        items = list(got.iter("{%s}item" % NS_PUBSUB))
+        data = items[0].find("{urn:test:quota}data") if items else None
+        print("item i%d readable: %s" % (i, "yes" if data is not None and len(data.text) > 0 else condition(got)), flush=True)
+    say("a replace with one byte more", publish_item(s, node, "i0", size + 1, "r1"))
+    say("a replace with less", publish_item(s, node, "i0", size - 100, "r2"))
+    say("back to the limit", publish_item(s, node, "i0", size, "r3"))
+    say("retract", ask(s, "<pubsub xmlns='%s'><retract node=%s><item id='i1'/></retract></pubsub>"
+                       % (NS_PUBSUB, quoteattr(node)), "x1", "set"))
+    say("a new item in its room", publish_item(s, node, "j1", size, "n1"))
+    say("and one more", publish_item(s, node, "j2", size, "n2"))
+    # a node of one item (the avatar's way): a new id evicts the old
+    say("retract for room", ask(s, "<pubsub xmlns='%s'><retract node=%s><item id='j1'/></retract></pubsub>"
+                                % (NS_PUBSUB, quoteattr(node)), "x2", "set"))
+    av = "urn:test:quota:one"
+    say("one-item node, first", publish_item(s, av, "a1", 150000, "o1", "1"))
+    say("one-item node, a new id in its place", publish_item(s, av, "a2", 150000, "o2", "1"))
+    say("one-item node, a bigger one", publish_item(s, av, "a3", 200001, "o3", "1"))
+    s.close()
+
+
+def upload(host, port, jid, password, service, *bases):
+    import urllib.request, urllib.error, urllib.parse
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    data = os.urandom(4096)
+    r = ask(s, "<request xmlns='%s' filename='a file.bin' size='%d' content-type='application/octet-stream'/>"
+            % (NS_UPLOAD, len(data)), "u1", "get", service)
+    s.close()
+    sl = r.find("{%s}slot" % NS_UPLOAD)
+    if sl is None:
+        print("slot: %s" % condition(r), flush=True)
+        return
+    put, get = sl.find("{%s}put" % NS_UPLOAD).get("url"), sl.find("{%s}get" % NS_UPLOAD).get("url")
+    print("put %s" % put, flush=True)
+    print("get %s" % get, flush=True)
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+
+    def call(method, base, url, body=None):
+        u = urllib.parse.urlsplit(url)
+        req = urllib.request.Request(base.rstrip("/") + u.path + ("?" + u.query if u.query else ""),
+                                     data=body, method=method)
+        # the URL's own host, as the TLS proxy passes it: mod_http_upload
+        # finds the slot's service by the Host header and the path
+        req.add_header("Host", u.netloc)
+        if body is not None:
+            req.add_header("Content-Type", "application/octet-stream")
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=ctx) as a:
+                return a.status, a.read(), a.headers
+        except urllib.error.HTTPError as e:
+            return e.code, b"", e.headers
+
+    print("put wrong size: %d" % call("PUT", bases[0], put, data + b"x")[0], flush=True)
+    print("put: %d" % call("PUT", bases[0], put, data)[0], flush=True)
+    for base in bases:
+        st, body, _ = call("GET", base, get)
+        print("get through %s: %d %s" % (base, st, "same" if body == data else "different"), flush=True)
+    _, _, h = call("OPTIONS", bases[0], put)
+    print("cors: %s" % (h.get("Access-Control-Allow-Origin") if h else None), flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
@@ -2704,6 +2823,10 @@ if __name__ == "__main__":
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
+    elif cmd == "pepquota" and len(args) == 4:
+        pepquota(args[0], int(args[1]), *args[2:])
+    elif cmd == "upload" and len(args) >= 6:
+        upload(args[0], int(args[1]), *args[2:])
     elif cmd == "raw" and len(args) >= 5:
         raw(args[0], int(args[1]), *args[2:])
     elif cmd == "kinds" and len(args) == 5:
