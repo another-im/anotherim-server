@@ -173,7 +173,12 @@ elsewhere() ->
     S = mod_tombstones:c2s_unauthenticated_packet(S, #iq{type = set, sub_els = [#register{xdata = X}]}),
     ?assertEqual({error, not_allowed}, Elsewhere(<<"ann">>)),
     {Sent2, S} = mod_tombstones:c2s_filter_send({NotAllowed(<<"ann">>), S}),
-    ?assertEqual({'conflict', ?TEXT}, err(Sent2)).
+    ?assertEqual({'conflict', ?TEXT}, err(Sent2)),
+    %% no name: nothing noted
+    [?assertEqual(S, mod_tombstones:c2s_unauthenticated_packet(S, Pkt))
+     || Pkt <- [#iq{type = set, sub_els = [#register{}]}, #iq{type = set, sub_els = [#ping{}]},
+		#iq{type = get, sub_els = [#register{}]}]],
+    ?assertEqual(undefined, get(mod_tombstones_pending)).
 
 expire() ->
     Now = erlang:system_time(second),

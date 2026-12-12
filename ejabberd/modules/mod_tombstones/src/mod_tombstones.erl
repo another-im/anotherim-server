@@ -194,10 +194,7 @@ c2s_unauthenticated_packet(State, _Pkt) ->
 reg_name(#register{username = U}) when is_binary(U) ->
     U;
 reg_name(#register{xdata = #xdata{} = X}) ->
-    case xmpp_util:get_xdata_values(<<"username">>, X) of
-	[U] -> U;
-	_ -> undefined
-    end;
+    hd(xmpp_util:get_xdata_values(<<"username">>, X) ++ [undefined]);
 reg_name(_) ->
     undefined.
 
@@ -205,10 +202,9 @@ reg_name(_) ->
 refused(undefined) ->
     false;
 refused(Key) ->
-    try ets:take(?REFUSED, Key) of
+    case catch ets:take(?REFUSED, Key) of
 	[{_, T}] -> erlang:monotonic_time(millisecond) - T < ?REFUSED_FOR;
-	[] -> false
-    catch _:_ -> false
+	_ -> false
     end.
 
 %% A live tombstone's time; an expired one is dropped and is none.

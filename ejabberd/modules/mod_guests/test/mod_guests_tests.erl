@@ -492,6 +492,10 @@ sweep_sql() ->
     ?assertEqual([<<"g%x-7fa5">>], Shaped(#{prefix => <<"g%x-">>, hex => 16})),
     ?assertEqual([<<"7fa598d93c1e04b2">>], Shaped(#{prefix => <<>>, hex => 16})),
     ?assertEqual([<<"12">>], ?M:sql_users(Host, <<"last">>)),
+    %% PostgreSQL's (the image's), and no filter elsewhere
+    ?assertEqual(<<"(username ~ '^[0-9]+$' or username ~ '^[0-9a-f]{16}$')">>,
+		 iolist_to_binary([<<"(">>, lists:join(<<" or ">>, ?M:leftover_sql(pgsql, #{prefix => <<>>, hex => 16})), <<")">>])),
+    ?assertEqual([], ?M:leftover_sql(mysql, undefined)),
     [mod_last:remove_user(U, Host) || U <- Names].
 
 process() ->

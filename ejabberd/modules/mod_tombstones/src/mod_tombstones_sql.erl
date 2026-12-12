@@ -30,8 +30,7 @@ init(Host, _Opts) ->
 %% Nodes started at once on one PostgreSQL make the table one at a time (IF
 %% NOT EXISTS alone races there: the later CREATE fails on pg_type), under
 %% the lock ejabberd's own schema updates take (ejabberd-sql-schema-lock.patch).
-sql_lock(pgsql) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">>];
-sql_lock(_) -> [].
+sql_lock(DBType) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">> || DBType == pgsql].
 
 ddl() ->
     [<<"CREATE TABLE IF NOT EXISTS tombstones ("
