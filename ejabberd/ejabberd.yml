@@ -298,7 +298,8 @@ listen:
     ## relayed address. auth_type user: the time-limited pairs mod_stun_disco
     ## mints are checked through the stun_get_password hook before
     ## ejabberd_auth is asked, which with SCRAM-only storage has no plaintext
-    ## password to give.
+    ## password to give. turn_blacklist: no relay to loopback, private or
+    ## link-local peers (the namespace's services, the LAN, cloud metadata).
     port: 3478
     ip: "::"
     transport: udp
@@ -309,6 +310,8 @@ listen:
     turn_max_port: 49199
     auth_type: user
     auth_realm: XMPP_DOMAIN
+    turn_blacklist: ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16",
+                     "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
   -
     port: 3478
     ip: "::"
@@ -320,6 +323,8 @@ listen:
     turn_max_port: 49199
     auth_type: user
     auth_realm: XMPP_DOMAIN
+    turn_blacklist: ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16",
+                     "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
 
 s2s_use_starttls: required
 
