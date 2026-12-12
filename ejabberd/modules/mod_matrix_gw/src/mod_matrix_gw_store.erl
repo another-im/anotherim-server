@@ -15,9 +15,9 @@
 %%%        k, grp and idx as Erlang terms in text (misc:term_to_expr)
 %%%   val  the record, term_to_binary in base64
 %%%
-%%% The gateway's names (room ids, Matrix servers) are no vhost's, so its
-%%% rows are those of the first host that starts the module (server_host
-%%% with sql_schema_multihost). The records stay their modules'; this one
+%%% The gateway's names (room ids, Matrix servers) are no vhost's: the
+%%% table has no server_host, and its queries go to the SQL of the first
+%%% host that starts the module. The records stay their modules'; this one
 %%% stores, finds and forgets them. A room (mod_matrix_gw_room decides
 %%% what to save) keeps
 %%%
@@ -95,17 +95,16 @@ create_db(Host) ->
 
 sql_ddl() ->
     [<<"CREATE TABLE IF NOT EXISTS matrix_gw ("
-       " server_host text NOT NULL DEFAULT '',"
        " tab text NOT NULL,"
        " k text NOT NULL,"
        " grp text NOT NULL DEFAULT '',"
        " idx text NOT NULL DEFAULT '',"
        " ord bigint NOT NULL DEFAULT 0,"
        " val text NOT NULL DEFAULT '')">>,
-     <<"CREATE UNIQUE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_k ON matrix_gw (server_host, tab, k)">>,
-     <<"CREATE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_grp_ord ON matrix_gw (server_host, tab, grp, ord)">>,
-     <<"CREATE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_idx ON matrix_gw (server_host, tab, idx)">>,
-     <<"CREATE INDEX IF NOT EXISTS i_matrix_gw_sh_tab_ord ON matrix_gw (server_host, tab, ord)">>].
+     <<"CREATE UNIQUE INDEX IF NOT EXISTS i_matrix_gw_tab_k ON matrix_gw (tab, k)">>,
+     <<"CREATE INDEX IF NOT EXISTS i_matrix_gw_tab_grp_ord ON matrix_gw (tab, grp, ord)">>,
+     <<"CREATE INDEX IF NOT EXISTS i_matrix_gw_tab_idx ON matrix_gw (tab, idx)">>,
+     <<"CREATE INDEX IF NOT EXISTS i_matrix_gw_tab_ord ON matrix_gw (tab, ord)">>].
 
 host() ->
     persistent_term:get({?MODULE, host}).
@@ -133,8 +132,8 @@ dec(V) -> binary_to_term(base64:decode(V)).
 
 -spec read(atom(), term()) -> [tuple()].
 read(Tab, Key) ->
-    T = atom_to_binary(Tab), K = enc(Key), H = host(),
-    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s and k=%(K)s and %(H)H"))).
+    T = atom_to_binary(Tab), K = enc(Key),
+    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s and k=%(K)s"))).
 
 %% Written whole (a row of that key replaced).
 -spec write(tuple()) -> ok.
@@ -143,9 +142,8 @@ write(Rec) ->
     put_row(atom_to_binary(element(1, Rec)), enc(element(2, Rec)), enc(Grp), enc(Idx), Ord, val(Rec)).
 
 put_row(T, K, G, I, Ord, V) ->
-    H = host(),
-    case ?SQL_UPSERT(H, "matrix_gw",
-                     ["!server_host=%(H)s", "!tab=%(T)s", "!k=%(K)s",
+    case ?SQL_UPSERT(host(), "matrix_gw",
+                     ["!tab=%(T)s", "!k=%(K)s",
                       "grp=%(G)s", "idx=%(I)s", "ord=%(Ord)d", "val=%(V)s"]) of
         ok -> ok;
         Err -> erlang:error({matrix_gw_store, T, Err})
@@ -153,19 +151,19 @@ put_row(T, K, G, I, Ord, V) ->
 
 -spec delete(atom(), term()) -> ok.
 delete(Tab, Key) ->
-    T = atom_to_binary(Tab), K = enc(Key), H = host(),
-    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and k=%(K)s and %(H)H")),
+    T = atom_to_binary(Tab), K = enc(Key),
+    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and k=%(K)s")),
     ok.
 
 %% The row, deleted here, when its ord is at most Max: whoever deletes it
 %% has it (one node of a cluster; the others get []).
 -spec take(atom(), term(), integer()) -> [tuple()].
 take(Tab, Key, Max) ->
-    T = atom_to_binary(Tab), K = enc(Key), H = host(),
+    T = atom_to_binary(Tab), K = enc(Key),
     case read(Tab, Key) of
         [Rec] ->
             case sql(?SQL("delete from matrix_gw where tab=%(T)s and k=%(K)s"
-                          " and ord<=%(Max)d and %(H)H")) of
+                          " and ord<=%(Max)d")) of
                 {updated, 1} -> [Rec];
                 _ -> []
             end;
@@ -175,37 +173,37 @@ take(Tab, Key, Max) ->
 
 -spec index_read(atom(), term()) -> [tuple()].
 index_read(Tab, Idx) ->
-    T = atom_to_binary(Tab), I = enc(Idx), H = host(),
-    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s and idx=%(I)s and %(H)H"))).
+    T = atom_to_binary(Tab), I = enc(Idx),
+    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s and idx=%(I)s"))).
 
 %% A group's rows, by ord.
 -spec group(atom(), term()) -> [tuple()].
 group(Tab, Grp) ->
-    T = atom_to_binary(Tab), G = enc(Grp), H = host(),
-    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s and grp=%(G)s and %(H)H"
+    T = atom_to_binary(Tab), G = enc(Grp),
+    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s and grp=%(G)s"
                   " order by ord"))).
 
 -spec delete_group(atom(), term()) -> ok.
 delete_group(Tab, Grp) ->
-    T = atom_to_binary(Tab), G = enc(Grp), H = host(),
-    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and grp=%(G)s and %(H)H")),
+    T = atom_to_binary(Tab), G = enc(Grp),
+    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and grp=%(G)s")),
     ok.
 
 -spec delete_index(atom(), term()) -> ok.
 delete_index(Tab, Idx) ->
-    T = atom_to_binary(Tab), I = enc(Idx), H = host(),
-    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and idx=%(I)s and %(H)H")),
+    T = atom_to_binary(Tab), I = enc(Idx),
+    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and idx=%(I)s")),
     ok.
 
 -spec all(atom()) -> [tuple()].
 all(Tab) ->
-    T = atom_to_binary(Tab), H = host(),
-    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s and %(H)H"))).
+    T = atom_to_binary(Tab),
+    rows(sql(?SQL("select @(val)s from matrix_gw where tab=%(T)s"))).
 
 -spec count(atom()) -> non_neg_integer().
 count(Tab) ->
-    T = atom_to_binary(Tab), H = host(),
-    case sql(?SQL("select @(count(*))d from matrix_gw where tab=%(T)s and %(H)H")) of
+    T = atom_to_binary(Tab),
+    case sql(?SQL("select @(count(*))d from matrix_gw where tab=%(T)s")) of
         {selected, [{N}]} -> N;
         _ -> 0
     end.
@@ -222,21 +220,20 @@ trim(Tab, Max, AtLeast) ->
     end.
 
 drop_lowest(T, Drop) ->
-    H = host(),
-    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and %(H)H and k in"
-                 " (select k from matrix_gw where tab=%(T)s and %(H)H"
+    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and k in"
+                 " (select k from matrix_gw where tab=%(T)s"
                  " order by ord limit %(Drop)d)")),
     ok.
 
 %% A group kept at its Max rows of the highest ord.
 -spec trim_group(atom(), term(), non_neg_integer()) -> ok.
 trim_group(Tab, Grp, Max) ->
-    T = atom_to_binary(Tab), G = enc(Grp), H = host(),
-    case sql(?SQL("select @(count(*))d from matrix_gw where tab=%(T)s and grp=%(G)s and %(H)H")) of
+    T = atom_to_binary(Tab), G = enc(Grp),
+    case sql(?SQL("select @(count(*))d from matrix_gw where tab=%(T)s and grp=%(G)s")) of
         {selected, [{N}]} when N > Max ->
             Drop = N - Max,
-            _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and %(H)H and k in"
-                         " (select k from matrix_gw where tab=%(T)s and grp=%(G)s and %(H)H"
+            _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and k in"
+                         " (select k from matrix_gw where tab=%(T)s and grp=%(G)s"
                          " order by ord limit %(Drop)d)")),
             ok;
         _ ->
@@ -246,15 +243,15 @@ trim_group(Tab, Grp, Max) ->
 %% The rows whose ord is at most Ord (expired) go.
 -spec delete_below(atom(), integer()) -> ok.
 delete_below(Tab, Ord) ->
-    T = atom_to_binary(Tab), H = host(),
-    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and ord<=%(Ord)d and %(H)H")),
+    T = atom_to_binary(Tab),
+    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and ord<=%(Ord)d")),
     ok.
 
 %% A counter (the ord of a row with no record): its value, 0 when none.
 -spec counter(atom(), term()) -> non_neg_integer().
 counter(Tab, Key) ->
-    T = atom_to_binary(Tab), K = enc(Key), H = host(),
-    case sql(?SQL("select @(ord)d from matrix_gw where tab=%(T)s and k=%(K)s and %(H)H")) of
+    T = atom_to_binary(Tab), K = enc(Key),
+    case sql(?SQL("select @(ord)d from matrix_gw where tab=%(T)s and k=%(K)s")) of
         {selected, [{N}]} -> N;
         _ -> 0
     end.
@@ -262,30 +259,30 @@ counter(Tab, Key) ->
 %% The counter one up, in a transaction: its new value.
 -spec incr(atom(), term()) -> pos_integer().
 incr(Tab, Key) ->
-    T = atom_to_binary(Tab), K = enc(Key), H = host(), E = enc(<<>>), One = 1, V = <<>>,
+    T = atom_to_binary(Tab), K = enc(Key), E = enc(<<>>), One = 1, V = <<>>,
     F = fun() ->
                 case ejabberd_sql:sql_query_t(
-                       ?SQL("update matrix_gw set ord=ord+1 where tab=%(T)s and k=%(K)s and %(H)H")) of
+                       ?SQL("update matrix_gw set ord=ord+1 where tab=%(T)s and k=%(K)s")) of
                     {updated, 1} ->
                         ok;
                     _ ->
                         ejabberd_sql:sql_query_t(
-                          ?SQL_INSERT("matrix_gw", ["server_host=%(H)s", "tab=%(T)s", "k=%(K)s",
+                          ?SQL_INSERT("matrix_gw", ["tab=%(T)s", "k=%(K)s",
                                                     "grp=%(E)s", "idx=%(E)s", "ord=%(One)d",
                                                     "val=%(V)s"]))
                 end,
                 {selected, [{N}]} = ejabberd_sql:sql_query_t(
                                       ?SQL("select @(ord)d from matrix_gw where tab=%(T)s"
-                                           " and k=%(K)s and %(H)H")),
+                                           " and k=%(K)s")),
                 N
         end,
-    {atomic, N} = ejabberd_sql:sql_transaction(H, F),
+    {atomic, N} = ejabberd_sql:sql_transaction(host(), F),
     N.
 
 -ifdef(TEST).
 clear(Tab) ->
-    T = atom_to_binary(Tab), H = host(),
-    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s and %(H)H")),
+    T = atom_to_binary(Tab),
+    _ = sql(?SQL("delete from matrix_gw where tab=%(T)s")),
     ok.
 -endif.
 
