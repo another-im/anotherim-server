@@ -23,3 +23,4 @@ ejabberd-muc-captcha-retry.patch
 ejabberd-pubsub-pep-from.patch
 ejabberd-pubsub-pep-last-items.patch
 ejabberd-http-upload-cluster-slot.patch
+ejabberd-captcha-cluster.patch
