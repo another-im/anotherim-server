@@ -7,17 +7,17 @@
 #   tests/load.sh [IMAGE]    `make test-load`; IMAGE defaults to the Makefile's
 #
 # CLIENTS accounts (default 2000, at most 10000) are registered in bulk by
-# ejabberd_auth:try_register through erl_call, a thousand per call; the
-# driver logs them in at RATE a second (100), over direct TLS (5223) with
-# SCRAM-SHA-256, then each sends a message every INTERVAL seconds (10) to
-# another for DURATION seconds (60, at most 300). Printed: logins/s and
+# ejabberd_auth:try_register through erl_call, a process per 250 accounts
+# side by side in one call; the driver logs them in at RATE a second (100), over
+# direct TLS (5223) with SCRAM-SHA-256, then each sends a message every
+# INTERVAL seconds (10) to another for DURATION seconds (60, at most 300). Printed: logins/s and
 # failures, messages sent/received/lost, msgs/s, the latency's
 # p50/p95/p99/max, and per node the VM's memory (erlang:memory(total))
 # before, at the peak and after with the sessions at the peak, so the
 # memory per session, and the container's (podman stats). A measurement,
 # not a gate: it fails only when the run itself fails (no login, a
 # driver error, the watchdog). SERVER_ARGS: more options for the nodes'
-# podman run (e.g. --tmpfs /opt/ejabberd/database to take the disk out). Some three minutes with the defaults; the
+# podman run (--tmpfs /opt/ejabberd/database:mode=1777 takes the disk out). Some three minutes with the defaults; the
 # containers and the network go at the exit; KEEP=1 leaves them.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -71,11 +71,9 @@ targets=$(printf '%s:5223,' "${nodes[@]}"); targets=${targets%,}
 
 echo "registering $CLIENTS accounts"
 t0=$(date +%s)
-for ((b = 1; b <= CLIENTS; b += 1000)); do
-    e=$((b + 999 < CLIENTS ? b + 999 : CLIENTS))
-    printf '[ok = ejabberd_auth:try_register(<<"load", (integer_to_binary(I))/binary>>, <<"%s">>, <<"pw", (integer_to_binary(I))/binary>>) || I <- lists:seq(%d, %d)], ok.\n' \
-        "$DOMAIN" "$b" "$e" | erl_eval "${nodes[0]}" >/dev/null
-done
+# a process per 250 accounts, side by side, in one call
+printf 'S = self(), F = fun(B) -> [ok = ejabberd_auth:try_register(<<"load", (integer_to_binary(I))/binary>>, <<"%s">>, <<"pw", (integer_to_binary(I))/binary>>) || I <- lists:seq(B, min(B + 249, %d))], S ! done end, Bs = lists:seq(1, %d, 250), [spawn(fun() -> F(B) end) || B <- Bs], [receive done -> ok after 300000 -> timeout end || _ <- Bs].\n' \
+    "$DOMAIN" "$CLIENTS" "$CLIENTS" | erl_eval "${nodes[0]}" >/dev/null
 registered=$("$ENGINE" exec "${nodes[0]}" ejabberdctl stats registeredusers)
 echo "registered $registered in $(( $(date +%s) - t0 )) s"
 [ "$registered" -ge "$CLIENTS" ] || { echo "registration failed"; exit 1; }
