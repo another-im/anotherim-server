@@ -39,6 +39,7 @@ anotherim-server/
     modules/
       mod_apush/           what a device is woken for, sealed to its key (a mod_push plugin)
       mod_s3_upload/       file upload into an S3 bucket
+      mod_pep_quota/       a byte quota on each account's PEP: a publish past it refused, nothing evicted
       mod_component_iq/    a component's iqs to pubsub and upload not dropped by mod_privilege
       mod_schedule/        a message held and sent later as the user (https://ns.another.im/schedule/0)
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
@@ -63,6 +64,7 @@ anotherim-server/
 | **scheduled messages** | `mod_schedule` (`https://ns.another.im/schedule/0`): a user's message held in Mnesia (replicated over a cluster, and sent once by whichever node claims it; SQL with `db_type: sql`) and sent at its time as the user's bare JID, into their archive and their devices' carbons; listed, changed, cancelled or sent now from any device, every change told to all of them. A year ahead, 100 per chat, 500 per account at most. The Telegram gateway's contacts are scheduled in Telegram itself (a submit for one is redirected there). Details: `ejabberd/modules/mod_schedule/README.md`. |
 | **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by `mod_s3_upload`, into an S3 bucket run elsewhere. See "Uploads" below. |
+| **PEP quota** | Everything an account keeps in its PEP (XEP-0163: the sync store, shared items, bookmarks, OMEMO, the avatar…) within 10 MiB (`mod_pep_quota`): a publish past it is refused with `<resource-constraint/>`, nothing is evicted. Details: `ejabberd/modules/mod_pep_quota/README.md`. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
 | **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. See "Delta Chat" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
@@ -1788,6 +1790,17 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
     SQLite or PostgreSQL, and the store failing (a registration refused,
     the commands' errors), and `access`: a name the rule denies (a guest's
     digits) gets no tombstone.
+  - `mod_pep_quota_tests` (PEP on Mnesia) and `mod_pep_quota_sql_tests`
+    (PEP on SQL, SQLite), the same cases: publishes routed as a client's
+    iqs through `filter_packet` to `mod_pubsub`; the ledger after a
+    publish, a replace, a retract, a node deleted, a purge (no hook: found
+    by the refusal's rebuild), a removed account; the refusal at the exact
+    byte with the items there still readable; a full account replacing
+    with no more; the rebuild after a start and its pause; an item evicted
+    by `max_items` (a node of one, of three) counted as freed; a node that
+    keeps no item, one that keeps its last; `max_items_node: unlimited`;
+    an account the access rule leaves free; no `mod_pubsub`; the SQL store
+    failing under the rebuild.
   - `muc_captcha_grace_tests` (processone/ejabberd#4659's own): the grace
     period's waiver and bookkeeping in the patched `mod_muc_room`.
   - `muc_captcha_room_tests` runs a captcha-protected room of the patched

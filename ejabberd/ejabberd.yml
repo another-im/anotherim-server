@@ -38,8 +38,9 @@
 ###   mod_push: what a device is woken for, sealed to its key, published to
 ###   the apushd daemon on the component port), mod_s3_upload (XEP-0363
 ###   as presigned PUTs into an S3 bucket run elsewhere), mod_component_iq,
-###   mod_schedule (a message sent later as the user) and mod_tombstones (a
-###   deleted account's username never registered again).
+###   mod_schedule (a message sent later as the user), mod_tombstones (a
+###   deleted account's username never registered again) and mod_pep_quota
+###   (a byte quota on each account's PEP).
 ### * Registration: in band (XEP-0077) and only behind the proof of work --
 ###   the release's mod_register with captcha_protected and the top-level
 ###   captcha_pow (an XEP-0158 SHA-256 hashcash; the clients' register.tcl
@@ -664,14 +665,26 @@ modules:
     access: accounts
     shaper: proxy65_shaper
     max_connections: 10
+  ## PEP and pubsub.<domain>. max_items_node is what a node asked for
+  ## pubsub#max_items `max` keeps (ejabberd's default 1000): the nodes the
+  ## apps grow (bookmarks, read positions, the sync store, shared items)
+  ## would drop their oldest item past it, silently; mod_pep_quota bounds
+  ## the bytes instead.
   mod_pubsub:
     access_createnode: pubsub_createnode
+    max_items_node: 10000
     plugins:
       - flat
       - pep
     force_node_config:
       storage:bookmarks:
         access_model: whitelist
+  ## Everything an account keeps in its PEP within 10 MiB
+  ## (ejabberd/modules/mod_pep_quota): a publish past it is refused with
+  ## <resource-constraint/>, nothing evicted; a replace with no more bytes
+  ## always passes.
+  mod_pep_quota:
+    limit: 10485760
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
   ## apps and seals it; other clients' registrations are mod_push's alone.

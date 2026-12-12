@@ -1,0 +1,44 @@
+# The ejabberd mod_pep_quota_tests starts: example.com with PEP (mod_pubsub's
+# pep plugin, on mnesia) and the quota at 1000 bytes, for everyone but the
+# ACL free; unlimited.example the same with max_items_node unlimited;
+# nopubsub.example the quota without mod_pubsub. No listener: the suite
+# routes its IQs itself. @DIR@ is the test's own directory.
+hosts:
+  - example.com
+  - unlimited.example
+  - nopubsub.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+listen: []
+acl:
+  free:
+    user: freddy
+access_rules:
+  quota:
+    - deny: free
+    - allow: all
+modules:
+  mod_caps: {}
+  mod_pubsub:
+    plugins:
+      - flat
+      - pep
+  mod_pep_quota:
+    limit: 1000
+    access: quota
+host_config:
+  unlimited.example:
+    modules:
+      mod_caps: {}
+      mod_pubsub:
+        plugins:
+          - flat
+          - pep
+        max_items_node: unlimited
+      mod_pep_quota:
+        limit: 1000
+  nopubsub.example:
+    modules:
+      mod_pep_quota:
+        limit: 1000

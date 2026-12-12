@@ -1,0 +1,47 @@
+# The ejabberd mod_pep_quota_sql_tests starts: mod_pep_quota_tests.yml's
+# with mod_pubsub on SQL (SQLite in the test's own directory, @DIR@), as a
+# server with its PEP in SQL runs it: the rebuild reads the SQL plugins.
+hosts:
+  - example.com
+  - unlimited.example
+  - nopubsub.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+listen: []
+acl:
+  free:
+    user: freddy
+access_rules:
+  quota:
+    - deny: free
+    - allow: all
+modules:
+  mod_caps: {}
+  mod_pubsub:
+    db_type: sql
+    plugins:
+      - flat
+      - pep
+  mod_pep_quota:
+    limit: 1000
+    access: quota
+host_config:
+  unlimited.example:
+    modules:
+      mod_caps: {}
+      mod_pubsub:
+        db_type: sql
+        plugins:
+          - flat
+          - pep
+        max_items_node: unlimited
+      mod_pep_quota:
+        limit: 1000
+  nopubsub.example:
+    modules:
+      mod_pep_quota:
+        limit: 1000

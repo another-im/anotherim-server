@@ -56,7 +56,7 @@ NAME=anotherim-server-module-deb-test-$$
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb "$root"/dist/ejabberd-mod-component-iq_*.deb "$root"/dist/ejabberd-mod-schedule_*.deb
       "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
-      "$root"/dist/ejabberd-mod-asip_*.deb "$root"/dist/ejabberd-mod-megolm_*.deb
+      "$root"/dist/ejabberd-mod-asip_*.deb "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-pep-quota_*.deb
       "$root"/dist/ejabberd-patch-captcha-pow_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
@@ -85,7 +85,7 @@ check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush component-iq schedule client-access guests tombstones asip megolm; do
+for p in apush component-iq schedule client-access guests tombstones asip megolm pep-quota; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
@@ -131,7 +131,7 @@ check "the beams are in the release's ebin" \
         -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam \
         -a -f $ebin/mod_asip.beam -a -f $ebin/mod_asip_call.beam -a -f $ebin/mod_asip_registrar.beam \
         -a -f $ebin/mod_asip_opt.beam -a -f $ebin/mod_asip_sdp.beam -a -f $ebin/mod_asip_jingle.beam \
-        -a -f $ebin/mod_megolm.beam"
+        -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_pep_quota.beam"
 check "mod_sip's beams are still the ejabberd package's" \
     in_box "dpkg -S $ebin/mod_sip.beam $ebin/mod_sip_proxy.beam $ebin/mod_sip_registrar.beam | cut -d: -f1 | sort -u | grep -qx ejabberd"
 check "the schedule README has the module's block and no SQL to set up" \
@@ -165,7 +165,7 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
         '    max_bytes: 262144' '    pass_through:' '      - \"telegram.@HOST@\"' \
         '  mod_auth_fast: {}' '  mod_scram_upgrade: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
         '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \
-        '  mod_asip:' '    peer_password: \"pbx-secret\"' '  mod_megolm: {}' '  mod_register_web: {}' \
+        '  mod_asip:' '    peer_password: \"pbx-secret\"' '  mod_megolm: {}' '  mod_pep_quota: {}' '  mod_register_web: {}' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     printf '%s\n' 'captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon' \
         'anonymous_username:' '  prefix: guest-' '  hex: 16' >> \$c
@@ -181,10 +181,10 @@ check "ejabberd starts with the seven modules configured" [ $started = yes ]
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_guests mod_tombstones mod_asip mod_megolm; do
+for m in mod_apush mod_component_iq mod_schedule mod_client_access mod_guests mod_tombstones mod_asip mod_megolm mod_pep_quota; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|guests|tombstones|asip|megolm)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|component_iq|schedule|client_access|guests|tombstones|asip|megolm|pep_quota)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null

@@ -2,7 +2,7 @@
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # an existing ejabberd installed from ProcessOne's .deb
 # (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Ten packages, one per concern:
+# image. Eleven packages, one per concern:
 #
 #   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
 #                               mod_apush_muc (reads a room's salt for the
@@ -34,6 +34,9 @@
 #                               the accounts' devices' one-time keys from
 #                               their PEP pool, needed with or without the
 #                               Matrix gateway (which depends on it)
+#   ejabberd-mod-pep-quota      mod_pep_quota, a byte quota on what an
+#                               account keeps in its PEP: a publish past it
+#                               refused, nothing evicted
 #   ejabberd-mod-matrix-gw      the fork of the release's Matrix gateway
 #                               (mod_matrix_gw*, upstream's names), in a
 #                               directory of its own that ejabberdctl.cfg puts
@@ -167,6 +170,7 @@ tombstones_version=$(version ejabberd/modules/mod_tombstones)
 asip_version=$(version ejabberd/modules/mod_asip)
 matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 megolm_version=$(version ejabberd/modules/mod_megolm)
+pep_quota_version=$(version ejabberd/modules/mod_pep_quota)
 captcha_pow_version=$(version ejabberd/patches)
 
 # the fork's federation/v1/version names its last commit, as in the image (the Makefile's)
@@ -180,7 +184,7 @@ mkdir -p "$here/$out"
 rm -f "$here/$out"/ejabberd-mod-*_0~*.deb "$here/$out"/ejabberd-patch-*_0~*.deb
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" -e COMPONENT_IQ_VERSION="$component_iq_version" \
     -e SCHEDULE_VERSION="$schedule_version" -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" -e ASIP_VERSION="$asip_version" \
-    -e MEGOLM_VERSION="$megolm_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
+    -e MEGOLM_VERSION="$megolm_version" -e PEP_QUOTA_VERSION="$pep_quota_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" \
     -e XMPP_DIR=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin "$tag" sh -eu -c '
@@ -886,6 +890,14 @@ pack ejabberd-mod-megolm "$MEGOLM_VERSION" "Description: the one-time-key claim 
  Hands out the one-time keys a Megolm device keeps in its PEP pool, one
  claimer at a time, then its fallback key; no keys are kept by the server.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.megolm mod_megolm
+{ printf "%s\n\n" "mod_pep_quota $PEP_QUOTA_VERSION -- a byte quota on PEP for ejabberd 26.09 (ProcessOne .deb)"
+  cat /build/mod_pep_quota/README.md
+  printf "\nThis package depends on exactly ejabberd %s: rebuild it\n(anotherim-server: make module-deb) for any other ejabberd release.\n" "$DEPENDS"; } > /tmp/README.pep-quota
+pack ejabberd-mod-pep-quota "$PEP_QUOTA_VERSION" "Description: a byte quota on what an account keeps in its PEP, for ejabberd (mod_pep_quota)
+ Everything an account keeps in its PEP counts, as its payloads'"'"' XML; a
+ publish that would pass the limit (10 MiB by default) is refused with
+ <resource-constraint/>, nothing is evicted.
+ Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.pep-quota mod_pep_quota
 { printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd 26.09 (ProcessOne .deb)"
   cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw
 dest=$MATRIX_GW_DIR
