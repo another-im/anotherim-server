@@ -4,380 +4,61 @@ standard library: direct TLS (the certificate is not checked; the test's is
 self-signed) and SASL2 (XEP-0388) with Bind 2, by SCRAM-SHA-256 without
 channel binding or by a FAST token (XEP-0484, HT-SHA-256-NONE).
 
-  xmpp-client.py login HOST PORT JID PASSWORD NEWPASSWORD
-      a password login asking for a FAST token, a login with the token, a
-      password change (XEP-0077) from that session and then from a password
-      session, and which credentials work after it. Prints one
-      `<what>: <outcome>` line per step.
+Usage: xmpp-client.py COMMAND ARGS..., one of these (the test scripts that
+call each check the `<what>: <outcome>` lines it prints):
 
-  xmpp-client.py services HOST PORT JID PASSWORD
-      what the account is offered: the domain's disco#items, the hosts of
-      the STUN/TURN services (XEP-0215; all of them unless there are four),
-      the number of ad-hoc commands on the domain, the domain's entity time
-      (XEP-0202, `utc <stamp>` or the error), whether its disco#info names
-      mod_apush's sealed signals (`sealed-signals: yes|no`). One
-      `<what>: <values>` line each.
-
-  xmpp-client.py send HOST PORT JID PASSWORD TO BODY...
-      log in and send one chat message per BODY, then wait a second so they
-      are routed before the stream closes. Prints `sent`.
-
-  xmpp-client.py pepquota HOST PORT JID PASSWORD [LIMIT]
-      fill the account's PEP (mod_account_quota, LIMIT bytes, 10485760 by
-      default) with items of 200000 bytes until a publish is refused; then
-      read the first and the last back, replace one with less, retract
-      one and publish again, and a max_items 1 node's new item that
-      replaces its old. Prints `<what>: <outcome>` lines.
-
-  xmpp-client.py mamfill HOST PORT JID PASSWORD TO COUNT SIZE
-      send TO COUNT chat messages whose bodies are `m<i>:` and padding to
-      SIZE characters, then a ping for them to be routed. Prints `sent
-      COUNT`.
-
-  xmpp-client.py keep HOST PORT JID PASSWORD
-      what an account keeps beside its archive: a vCard with a PHOTO of
-      20000 base64 characters and a PEP item of 30000 bytes (node
-      urn:test:keep, id k1). Prints `vcard: <outcome>`, `pep: <outcome>`.
-
-  xmpp-client.py held HOST PORT JID PASSWORD
-      what the account still has: `vcard photo: <characters>`, `pep k1:
-      yes|no` and `mam: <count> first <m..> last <m..>` (the archive, its
-      bodies' `m<i>` prefixes).
-
-  xmpp-client.py publish1 HOST PORT JID PASSWORD NODE SIZE
-      one PEP item of SIZE bytes into NODE. Prints `publish: <outcome>`.
-
-  xmpp-client.py upload HOST PORT JID PASSWORD SERVICE BASE...
-      a XEP-0363 slot from SERVICE, its PUT and GET URLs printed (`put
-      <URL>`, `get <URL>`); the file PUT through the first BASE (an
-      http(s)://host:port standing in for the URLs' own, the Host header
-      theirs, as a TLS proxy would), one of the wrong size refused, then read back through each
-      BASE (`get through <BASE>: <status> <same|different>`) and an
-      OPTIONS's CORS header (`cors: <Access-Control-Allow-Origin>`).
-
-  xmpp-client.py peplast HOST PORT DOMAIN
-      the last PEP items a user gets as it comes online (mod_pubsub):
-      dora@DOMAIN (online) has published to urn:test:pep, eli@DOMAIN (her
-      contact, subscription both; caps with urn:test:pep+notify, answered
-      once so that the server knows them) logs in again and is sent her
-      last item, from her bare JID; fay@DOMAIN, subscribed explicitly to
-      dora's open node urn:test:pep:open and not her contact, gets its
-      last item from dora's bare JID too when she comes online. Every
-      password is secret-<name>. Prints `<what>: <outcome>` lines.
-
-  xmpp-client.py raw HOST PORT JID PASSWORD STANZA...
-      log in and send each STANZA as written (a forgery), then wait a second
-  xmpp-client.py kinds HOST PORT JID PASSWORD TO
-      log in and send TO an album in the desktop's XEP-0447 form (a
-      body-less announcement, two source attachments, a caption), a poll
-      vote, a poll results correction, a live location's move and an
-      OMEMO message with https://ns.another.im/push-hint/0's <no-push/>. Prints
-      `sent`.
-  xmpp-client.py quiet HOST PORT JID PASSWORD TO BODY
-      as send, one chat message sent quietly: with https://ns.another.im/silent/0's
-      <silent/> beside the body. Prints `sent`.
-
-  xmpp-client.py call HOST PORT JID PASSWORD TO
-      log in and call TO: a XEP-0353 <propose/> for audio, with a store
-      hint, then wait a second. Prints `called`.
-
-  xmpp-client.py subscribe HOST PORT JID PASSWORD TO TYPE NICK STATUS
-      log in and send TO a presence of TYPE (subscribe, unsubscribe), with
-      a XEP-0172 <nick/> NICK and a <status/> STATUS (`-`: none), then wait
-      a second. Prints `sent`.
-
-  xmpp-client.py block HOST PORT JID PASSWORD WHO
-      log in and block WHO (XEP-0191). Prints the IQ's outcome.
-
-  xmpp-client.py updist HOST PORT JID PASSWORD UP_JID SECONDS INSTANCE[:gone]...
-      a UnifiedPush distributor over XMPP, as Conversations is
-      (http://gultsch.de/xmpp/drafts/unified-push): log in, ask UP_JID's
-      disco#info (`up feature: yes|no`), register each INSTANCE (with the
-      application `app-INSTANCE`) and print `registered INSTANCE ENDPOINT
-      EXPIRATION` or `refused INSTANCE <condition>`, then for SECONDS print
-      each push as `push INSTANCE <base64>` (`push from <jid>` when it is
-      not UP_JID's) and answer it: a result, or item-not-found for an
-      INSTANCE marked `:gone` (the application unregistered).
-
-  xmpp-client.py http METHOD URL [BODY]
-      one HTTP request; BODY is `bytes:N` (N bytes 0, 1, ... 255, 0, ...)
-      or text. Prints `status <code> ttl <TTL header> retry <Retry-After>`
-      and, for a 200, the body.
-
-  xmpp-client.py wsscram HOST PORT PATH JID PASSWORD FLAG
-      log in over a WebSocket (RFC 7395, wss://HOST:PORT/PATH) with SASL
-      SCRAM-SHA-256 and the gs2 flag FLAG (`n`: the client cannot bind,
-      `y`: it can, but the server offered no -PLUS, which ejabberd refuses
-      as a downgrade, a WebSocket's too). Prints `wsscram FLAG:
-      success` or `wsscram FLAG: failure <condition> <text>`.
-
-  xmpp-client.py blocked HOST PORT JID PASSWORD WHO
-      log in twice (two resources, carbons on the second), block WHO
-      (XEP-0191) on the first, send it a chat message and print the error
-      that comes back as `error: <condition> blocked=yes|no` (blocked: the
-      <blocked xmlns='urn:xmpp:blocking:errors'/> of XEP-0191), the same
-      for a directed presence (`presence error: blocked=yes|no`), whether
-      the second resource got a carbon of it (`carbon: yes|no`) and how
-      many messages with WHO the archive holds (`archived: N`); then
-      unblocks WHO.
-
-  xmpp-client.py push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
-      log in, put CONTACT in the roster as NAME, enable push (XEP-0357) at
-      PUSHJID/NODE with the FIELD=VALUE publish-options (a single `-`: an
-      enable with no form at all), and close the stream. Prints `enabled`, then `webpush key: yes` or `no`: whether
-      PUSHJID's disco#info carries a VAPID key in its https://ns.another.im/push/webpush/0
-      form, then `fcm module: NAME` (or `none`): the module its
-      https://ns.another.im/push/fcm/0 form names.
-
-  xmpp-client.py room HOST PORT JID PASSWORD ROOM NICK
-      log in, join ROOM as NICK (creating it as an instant room if it is
-      new), subscribe to its messages (ejabberd's MucSub), and close
-      the stream. Prints `occupant id: ID`, the XEP-0421 id the room's
-      self-presence carries, then `subscribed`.
-
-  xmpp-client.py webroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [paste]
-      OWNER makes ROOM (instant) captcha_protected; JOINER joins and is
-      challenged, and solves nothing itself: the challenge is solved on its
-      web page (a browser, tests/captcha/solve.mjs), which answers it, or,
-      with `paste`, shows the answer, which JOINER reads from its stdin as a
-      user would paste it into the form's field and answers in band.
-      Prints `body url: URL` (the URL in the message's body, or `none`),
-      `oob: URL` (its jabber:x:oob URL, or `none`), `fields: FIELD,...`
-      and `instructions: TEXT` (the form's), with `paste` `answer: result`
-      (or the error), then within 100 seconds `joined: yes` or `join
-      error: CONDITION`.
-
-  xmpp-client.py webregister HOST PORT DOMAIN USER PASSWORD
-      in-band registration (XEP-0077) of a client that cannot solve the
-      proof of work: prints the form's `fields: FIELD,...` and `form
-      instructions: TEXT` (each), reads the answer from its stdin (as a
-      user pastes what the page those instructions name shows) and submits
-      it: `register USER: result` or the error.
-
-  xmpp-client.py websub HOST PORT USER USERPASSWORD STRANGER STRANGERPASSWORD
-      USER is online; STRANGER, not in USER's roster, asks for USER's
-      presence; with mod_block_strangers' captcha the request is held and
-      STRANGER challenged, solved on the web page as for webroom. Prints the
-      challenge's `from: JID`, `body url:`, `oob:` and `fields:` lines, then
-      within 100 seconds `subscribe delivered: yes` (USER got the request)
-      or `subscribe delivered: no`.
-
-  xmpp-client.py powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [SUBSCRIBER SUBSCRIBERPASSWORD]
-      OWNER makes ROOM (instant) and turns its captcha_protected option on;
-      JOINER joins and is challenged (XEP-0158): the challenge's fields,
-      the proof of work solved (hex sha256 of the form's from value and a
-      counter ending with the SHA-256 field's label) and answered to the
-      room with SHA-256 alone, then the join's outcome. Prints `option:
-      yes` or `no`, `challenge: FIELD,...`, `answer: result` (or the
-      error), `joined: yes` or `no`. With SUBSCRIBER SUBSCRIBERPASSWORD the
-      room allows MUC/Sub too, and SUBSCRIBER, no member, subscribes to it
-      instead of joining and solves its challenge the same way: `subscribe
-      challenge: FIELD,...`, `subscribe answer: result`, `subscribed:
-      result` (the subscribe's own answer, `none` within ten seconds), then
-      OWNER talks in the room: `room alive: yes` when the room echoes it.
-      Then the CAPTCHA grace period: JOINER's stream ends and a new one,
-      on a new resource (`rejoin resource: new`), joins again: `rejoin
-      challenge: none (joined)` (or `yes`); that occupant subscribes:
-      `occupant subscribe challenge: none`, `occupant subscribed: result`;
-      SUBSCRIBER joins from a new resource: `subscriber join challenge:
-      none (joined)`; and `room alive after: yes` as above.
-
-  xmpp-client.py groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
-      log in, join ROOM as NICK, send BODY to it, with a XEP-0513 mention of
-      OCCUPANTID when given, wait a second and close. Prints `sent`.
-
-  xmpp-client.py appserver HOST PORT NAME SECRET SECONDS
-      a XEP-0357 App Server as the XEP-0114 component NAME, for SECONDS:
-      prints `ready` once connected, then one line per publish, answered
-      with a result, `publish NODE options: F=V,... notification: F=V,...`
-      (`none` for an absent form); any other iq get is answered with an
-      empty disco#info.
-
-  xmpp-client.py component HOST PORT NAME SECRET [SERVICE FIELD:VALUE]
-      connect as the XEP-0114 component NAME (plain TCP) and print
-      `handshake: ok` or `handshake: refused`, then one `privilege <access>:
-      <type>` line per XEP-0356 permission the server grants (`privilege iq
-      <namespace>: <type>` per iq namespace), or `privilege: none` when none
-      is granted within three seconds. A permission of type `none` is no
-      grant: with an iq grant configured, ejabberd sends every component a
-      <privilege/>, all `none` for one it grants nothing. With SERVICE, then
-      search the people directory there as NAME, a searcher of another
-      domain, and print `find FIELD: ...` as people does; with SERVICE and
-      `streamhost:`, ask the bytestreams proxy SERVICE for its streamhost
-      instead and print `streamhost: ...` as proxy65 does.
-
-  xmpp-client.py gateway HOST PORT NAME SECRET USER COUNT
-      a transport (XEP-0100) as the XEP-0114 component NAME linked by USER:
-      answers USER's subscribe (subscribed), asks for USER's presence
-      itself, then on behalf of COUNT contacts, 1@NAME..COUNT@NAME, each
-      with a nick, as a gateway does at a link; waits two seconds, closes
-      and prints `asked COUNT`.
-
-  xmpp-client.py privcomp HOST PORT NAME SECRET DOMAIN
-      connect as the XEP-0114 component NAME, granted nothing by
-      mod_privilege, and send what a gateway sends: two results without a
-      payload (to DOMAIN and to conference.DOMAIN, as a push service
-      answers a publish), then a plain disco#info get to conference.DOMAIN
-      and one to DOMAIN, printing `plain iq <to>: result` (or `error
-      <condition>`, or `no answer` within ten seconds) for each.
-
-  xmpp-client.py proxy65 HOST PORT PROXY JID PASSWORD TARGET TARGETPASSWORD
-      the XEP-0065 proxy PROXY: JID's disco#info of it, printed as
-      `proxy: <category>/<type> <features>`, and the streamhost it gives,
-      `streamhost: JID HOST PORT` (or `streamhost: error <condition>`);
-      then JID and TARGET both log in and connect to that port as SOCKS5
-      -- at HOST, not at the address the proxy names, which a test's
-      container need not reach -- JID activates the stream for TARGET's
-      full JID, `activate: result`, and sends 64 KiB through it, which
-      TARGET reads back: `relayed: 65536 bytes, the same`.
-
-  xmpp-client.py people HOST PORT JID PASSWORD SERVICE STEP...
-      log in and talk to the people directory SERVICE, one line per STEP:
-      `list:NAME:PHONE:CODE` (the listing iq, https://ns.another.im/directory/0; an
-      empty part is left out) prints `list: result` or `list: error
-      <condition>`; `find:FIELD:VALUE` (a XEP-0055 form search on name,
-      phone or code) prints `find FIELD: <jid>...` (none: nothing after the
-      colon), with `+ phone/code` when a result carries either, or `find
-      FIELD: error <condition>`; `unlist` prints `unlist: result` or
-      `unlist: error <condition>`; `info` prints `info: <category>/<type>
-      <features>` from disco#info.
-
-  xmpp-client.py recv HOST PORT JID PASSWORD SECONDS
-      log in with presence and print `message FROM BODY [silent]` for each
-      message with a body that arrives within SECONDS, then catch up from
-      the archive as a client does (ejabberd sends a SASL2 session that has
-      MAM no offline messages) and print `archived FROM BODY [silent]` for
-      each message with a body there, then `done`.
-
-  xmpp-client.py idle HOST PORT JID PASSWORD answer|mute|mute-sm SECONDS
-      log in, send presence and print `present <unix time>`; `answer` then
-      answers the server's XEP-0199 pings for SECONDS (`pinged <time>`
-      each) and prints `open`; `mute` reads for three seconds, prints
-      `mute` and holds the connection without reading for SECONDS, then
-      prints `closed by the server` or `open`; `mute-sm` the same with
-      stream management and resumption asked for in Bind 2 (max 30
-      seconds), printing `sm: enabled max=N` first.
-  xmpp-client.py phone HOST PORT JID PASSWORD PUSHJID NODE MODE SECONDS FIELD=VALUE...
-      a phone the system stops talking for: log in with XEP-0198 resumption
-      asked for in Bind 2 (max 300 seconds; MODE `nosm` without), enable
-      push at PUSHJID NODE with the FIELD=VALUE publish-options, send
-      presence, with MODE `csi` also XEP-0352 <inactive/>, answer the
-      server for three seconds, print `mute <unix time>` and then hold the
-      connection without reading or writing for SECONDS, as a socket of an
-      app the system froze or cut off does. MODE `sm` is the same without
-      the <inactive/>, MODE `noenable` the same without the push enable
-      (a session of an account whose registration another session made);
-      MODE `healthy` never goes quiet: it answers the server for SECONDS,
-      printing `message <unix time>` for each message, then `done`.
-  xmpp-client.py register HOST PORT DOMAIN USER PASSWORD [TOKEN]
-      in-band registration (XEP-0077) before authentication, as the apps
-      register: ask for the form, solve the server's proof of work (the
-      XEP-0158 SHA-256 field, captcha_pow: a digest of the domain and a
-      nonce ending in the field's label) and submit it with USER and
-      PASSWORD; with TOKEN first redeem that invitation (XEP-0401/0445
-      <preauth/>). Prints `register USER: result` or `register USER:
-      error <condition> <text>`.
-  xmpp-client.py unregister HOST PORT JID PASSWORD
-      log in and remove the account (XEP-0077 <remove/>). Prints `remove:
-      result` or `remove: error <condition>`.
-  xmpp-client.py cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
-      XEP-0494 client access management (urn:xmpp:cam:0, mod_client_access)
-      as JID's clients see it, each a SASL2 user agent naming its device:
-      `phone` signs in asking for a FAST token with XEP-0198 resumption and
-      loses its connection (hibernated), `tablet` signs in for a token and
-      closes its stream, `desk` stays connected, `laptop` stays connected
-      with push enabled and asks. Prints `disco: yes|no` (the account's
-      disco#info lists the namespace), then for each list `list: <n>` and
-      one `client DEVICE type=… connected=… auth=a,b permission=… state=…
-      ip=yes|no push=<n> resource=yes|no` per client (DEVICE `-` for none);
-      `revoke DEVICE: result|error <condition>` per revoke (phone, tablet,
-      desk, an unknown id), `phone token: accepted|refused …`, `phone
-      resume: resumed|failed|none` (a password login asking to resume the
-      hibernated session), `tablet token: …`, `desk: stream error
-      <condition>|open`, `other list: <outcome>` and `other revoke:
-      <outcome>` (OTHERJID asking for JID's), and last `laptop token: …`
-      (the asking client's own token still good).
-
-  The foreign servers of push-public.sh (a stock ejabberd, a Prosody) are
-  logged in to the RFC 6120 way, SASL PLAIN over direct TLS and a resource
-  bind, since a stock server need not offer SASL2:
-
-  xmpp-client.py pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
-      log in and run the ad-hoc command https://ns.another.im/push/register/0 at
-      PUSHJID with the FIELD=VALUE answers. Prints `register: completed`
-      (or `register: error <condition>`), then one `FIELD: VALUE` line per
-      field of the command's result form.
-
-  xmpp-client.py fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
-      log in, enable push (XEP-0357) at PUSHJID/NODE with the FIELD=VALUE
-      publish-options, and leave: MODE `offline` closes the stream (the
-      account offline, its messages offline ones), MODE `hibernate` has
-      XEP-0198 resumption enabled and then drops the connection without a
-      word, so the session waits to be resumed and the server pushes for
-      what it queues. Prints `push: result|error <condition>`, then `left`.
-
-  xmpp-client.py fsend HOST PORT JID PASSWORD TO KIND...
-      log in and send TO one stanza per KIND: `message` (a chat message
-      with a body), `receipt` (a XEP-0184 <received/> alone), `chatstate`
-      (a XEP-0085 <composing/> alone); a second's wait, then close. Prints
-      `sent`.
-  xmpp-client.py guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain|sasl2]
-      an anonymous session (SASL ANONYMOUS, RFC 4505, the RFC 6120 way and
-      a resource bind, the proof of work solved; with `sasl2` over SASL2
-      and Bind 2 instead, which a stock ejabberd 26.09 cannot complete and
-      xmpp-sasl2-anonymous.patch makes possible, printing `sasl2:` and
-      `token:` in place of `sasl1:`): the mechanisms offered (`sasl1:`), the
-      proof's difficulty (`pow:`), the JID given (`guest: JID`), then what
-      a guest leaves behind: a roster item for CONTACT, a PEP node (its
-      nick), private storage, a vCard and a chat message to itself, each `<what>:
-      <outcome>`; ROOM (an existing room of conference.DOMAIN) and MUXROOM
-      (a channel of the group rooms, `-` for none) joined and a message sent
-      to each, `<room> message: echoed` when the room sends it back; then
-      what the fence refuses (`fence <what>: <outcome>`: a message and a
-      subscription to CONTACT, messages to victim@example.org and to the
-      Matrix gateway, iqs to the gateways and the directory, a push
-      enable); then what an account may do and a guest should not: an invitation that
-      creates an account, a roster invitation, a password change, an upload
-      slot, a node on pubsub.DOMAIN, a room on conference.DOMAIN (not with
-      `plain`). Prints
-      `ready JID` and keeps the session HOLD seconds before it closes.
-
-  xmpp-client.py anon HOST PORT DOMAIN pow|nopow|wrong
-      one anonymous login, the proof of work solved, left out or wrong.
-      Prints `anonymous: accepted` (after `pow offered: yes|no`) or
-      `anonymous: refused <condition> (<text>)`.
-
-  xmpp-client.py anon2 HOST PORT DOMAIN pow|nopow|wrong
-      the same over SASL2 with Bind 2 on a stream that names no user,
-      asking inline for a FAST token and a SCRAM upgrade too. Prints
-      `sasl2: MECHS`, `sasl1: MECHS`, `pow offered:`, `fast offered:`, `upgrades offered:`,
-      `anonymous2: accepted`, `guest: JID`, `bind2: bound`, `token:
-      given|none` and `roster: <outcome>`, or `anonymous2: refused
-      <condition> (<text>)`.
-
-  xmpp-client.py nouser2 HOST PORT JID PASSWORD
-      JID's SCRAM-SHA-256 login over SASL2 with Bind 2 on a stream whose
-      header names no user (as Gajim's). Prints `nouser2: accepted
-      FULLJID`, `bind2: bound|not bound` and `roster: <outcome>`, or
-      `nouser2: refused <condition>`.
-
-  xmpp-client.py sasl2offer HOST PORT JID
-      the SASL2 mechanisms a stream whose header names JID is offered
-      (`sasl2: MECHS` or `sasl2: none`); JID's account need not exist.
-
-  xmpp-client.py anonflood HOST PORT DOMAIN COUNT
-      COUNT anonymous logins in a row, each solving the proof. Prints
-      `accepted A refused R` and `first refusal: ...`.
-
-  xmpp-client.py mucroom HOST PORT JID PASSWORD ROOM NICK
-      log in, create ROOM as an open, persistent instant room (or join it)
-      and close the stream. Prints `room ready`.
-
-  xmpp-client.py muxroom HOST PORT JID PASSWORD SERVICE SLUG
-      log in and create the group room SLUG at SERVICE (the MUX component,
-      https://ns.another.im/mux/0's <create/>), public and open to anyone.
-      Prints `created ROOMJID` or the error.
-
+  login HOST PORT JID PASSWORD NEWPASSWORD
+  services HOST PORT JID PASSWORD
+  send HOST PORT JID PASSWORD TO BODY...
+  bounces HOST PORT JID PASSWORD TO COUNT SECONDS
+  pepquota HOST PORT JID PASSWORD [LIMIT]
+  mamfill HOST PORT JID PASSWORD TO COUNT SIZE
+  keep HOST PORT JID PASSWORD
+  held HOST PORT JID PASSWORD
+  publish1 HOST PORT JID PASSWORD NODE SIZE
+  upload HOST PORT JID PASSWORD SERVICE BASE...
+  peplast HOST PORT DOMAIN
+  raw HOST PORT JID PASSWORD STANZA...
+  kinds HOST PORT JID PASSWORD TO
+  quiet HOST PORT JID PASSWORD TO BODY
+  call HOST PORT JID PASSWORD TO
+  subscribe HOST PORT JID PASSWORD TO TYPE NICK STATUS
+  block HOST PORT JID PASSWORD WHO
+  updist HOST PORT JID PASSWORD UP_JID SECONDS INSTANCE[:gone]...
+  http METHOD URL [BODY]
+  wsscram HOST PORT PATH JID PASSWORD FLAG
+  blocked HOST PORT JID PASSWORD WHO
+  push HOST PORT JID PASSWORD CONTACT NAME PUSHJID NODE FIELD=VALUE...
+  room HOST PORT JID PASSWORD ROOM NICK
+  webroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [paste]
+  webregister HOST PORT DOMAIN USER PASSWORD
+  websub HOST PORT USER USERPASSWORD STRANGER STRANGERPASSWORD
+  powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [SUBSCRIBER SUBSCRIBERPASSWORD]
+  groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
+  appserver HOST PORT NAME SECRET SECONDS
+  component HOST PORT NAME SECRET [SERVICE FIELD:VALUE]
+  gateway HOST PORT NAME SECRET USER COUNT
+  privcomp HOST PORT NAME SECRET DOMAIN
+  proxy65 HOST PORT PROXY JID PASSWORD TARGET TARGETPASSWORD
+  people HOST PORT JID PASSWORD SERVICE STEP...
+  recv HOST PORT JID PASSWORD SECONDS
+  idle HOST PORT JID PASSWORD answer|mute|mute-sm SECONDS
+  phone HOST PORT JID PASSWORD PUSHJID NODE MODE SECONDS FIELD=VALUE...
+  register HOST PORT DOMAIN USER PASSWORD [TOKEN]
+  invitereg HOST PORT DOMAIN USER PASSWORD TOKEN|-
+  unregister HOST PORT JID PASSWORD
+  cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
+  pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
+  fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
+  fsend HOST PORT JID PASSWORD TO KIND...
+  guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain|sasl2]
+  anon HOST PORT DOMAIN pow|nopow|wrong
+  anon2 HOST PORT DOMAIN pow|nopow|wrong
+  nouser2 HOST PORT JID PASSWORD
+  sasl2offer HOST PORT JID
+  anonflood HOST PORT DOMAIN COUNT
+  mucroom HOST PORT JID PASSWORD ROOM NICK
+  muxroom HOST PORT JID PASSWORD SERVICE SLUG
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
