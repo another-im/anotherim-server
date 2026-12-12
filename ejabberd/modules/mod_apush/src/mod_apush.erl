@@ -102,8 +102,9 @@
 %%% user read or wrote the chat meanwhile or the registration's session is
 %%% active again (held/3). Calls and wake-ups are never held and open no
 %%% window. The windows are a process per host (an ets table it owns, at
-%%% most ?MAX_WINDOWS, each gone when it closes), in memory on this node
-%%% like the counts: a restart loses at most a window's trailing push. The
+%%% most ?MAX_WINDOWS, each gone when it closes), in memory on the
+%%% account's node (a cluster, below) like the counts: a restart loses at
+%%% most a window's trailing push. The
 %%% trailing push is sent as mod_push sends any: the registration looked up
 %%% again (gone, nothing is sent) and mod_push:notify/5, so it passes this
 %%% hook once more (marked, so it is not held again) and mod_push handles
@@ -117,8 +118,8 @@
 %%% in one session, the alert token's and PushKit's (libtacky enables a
 %%% device's targets together), so an apush enable in a session that
 %%% already has an apush registration of another node with the same App
-%%% Server is not mod_push's: this module keeps it (in Mnesia, a sibling
-%%% of the session's), answers it, and pushes it whenever mod_push pushes
+%%% Server is not mod_push's: this module keeps it (db_type: Mnesia or
+%%% SQL, a sibling of the session's), answers it, and pushes it whenever mod_push pushes
 %%% the session's own -- in all of mod_push's paths alike -- decided as a
 %%% registration of its own (its window, its calls); refused by the App
 %%% Server for good, it goes alone. A disable of its node is answered here
@@ -151,7 +152,7 @@
 %%% (c2s_filter_send/1): a room read on the desktop says nothing else, and
 %%% its notice stayed on a phone that keeps its session (the owner,
 %%% 2026-12-08). At most one per message push to the registration:
-%%% the next needs a message of the chat pushed there again. read_push: false turns it off. In memory on this node, as the
+%%% the next needs a message of the chat pushed there again. read_push: false turns it off. In memory on the account's node, as the
 %%% counts.
 %%%
 %%% A message push that goes late -- for a message a session did not
@@ -197,7 +198,7 @@
 %%% call any more can only do by reporting one and ending it at once, and
 %%% an app whose session is up hears the end itself. The call is then
 %%% forgotten; a second answer or a retract after it sends nothing. In
-%%% memory on this node.
+%%% memory on the account's node.
 %%%
 %%% The subscription request. A presence subscription request reaches the
 %%% account's available sessions only: with none (the phone's app killed),
@@ -229,7 +230,15 @@
 %%% asked, cancelled and asked again is not pushed again for 24 hours
 %%% after a push of it went (none went: the next one is pushed), unless
 %%% the user answered (subscribed or unsubscribed, or removed the item)
-%%% meanwhile. In memory on this node.
+%%% meanwhile. In memory on the account's node.
+%%%
+%%% A cluster. A user's devices may sit on different nodes, and a push is
+%%% made where the session is or where the stanza is routed. So what is
+%%% kept in memory of an account lives on one node, the account's (a hash
+%%% of the account over the running nodes), and every decision about the
+%%% account is made there (on_owner/3); the siblings are in the database
+%%% every node reads, and the collapse tag's secret is the same on every
+%%% node.
 %%%
 %%% The registration's form (the client's publish-options, kept by
 %%% mod_push) carries what the client asked for:
@@ -331,10 +340,11 @@
 %%%                   (APNs' apns-collapse-id): base64url, no padding, of
 %%%                   the first 16 bytes of HMAC-SHA256(the node's secret,
 %%%                   account || 0 || chat), the chat as in the summary.
-%%%                   The secret is 32 random bytes made when the node
-%%%                   first starts the module (persistent_term), so the tag
-%%%                   names no chat; a restart only means one notification
-%%%                   is not replaced
+%%%                   The secret is derived from the Erlang cookie, the same
+%%%                   on every node of a cluster (32 random bytes on a node
+%%%                   that is not distributed), so the tag names no chat;
+%%%                   a new cookie only means one notification is not
+%%%                   replaced
 %%%
 %%% The sealed summary is JSON, for example
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
@@ -361,12 +371,15 @@
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
 -export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
+-export([on_owner_here/3, activity/2, busy_here/3, request_answered_here/2, subscription_request/1,
+	 call_ended_here/6, recheck_here/2, apush_notification/2, reads/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
 -include("mod_roster.hrl").
 -include("pubsub.hrl").
+-include("ejabberd_sql_pt.hrl").
 
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
@@ -455,9 +468,7 @@
 %%--------------------------------------------------------------------
 start(Host, Opts) ->
     init_tables(Host, Opts),
-    ejabberd_mnesia:create(?MODULE, apush_sibling,
-			   [{disc_copies, [node()]}, {type, bag},
-			    {attributes, record_info(fields, apush_sibling)}]),
+    init_siblings(Host, gen_mod:get_opt(db_type, Opts)),
     collapse_secret(),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 50},
@@ -497,11 +508,13 @@ mod_opt_type(unacked_call) ->
 mod_opt_type(stale_after) ->
     econf:non_neg_int();
 mod_opt_type(read_push) ->
-    econf:bool().
+    econf:bool();
+mod_opt_type(db_type) ->
+    econf:enum([mnesia, sql]).
 
-mod_options(_Host) ->
+mod_options(Host) ->
     [{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
-     {stale_after, 30}, {read_push, true}].
+     {stale_after, 30}, {read_push, true}, {db_type, ejabberd_option:default_db(Host)}].
 
 mod_doc() ->
     #{desc => ["Decides what another.im's devices are woken for and seals what "
@@ -542,7 +555,11 @@ mod_doc() ->
 			  "other device that asked for it (apushRead), was pushed a "
 			  "message of that chat and has no active session is sent one "
 			  "push of kind 'read', so that the chat's notice goes. "
-			  "The default is 'true'."}}]}.
+			  "The default is 'true'."}},
+	       {db_type,
+		#{value => "mnesia | sql",
+		  desc => "Where the iOS app's second registrations of a session "
+			  "(siblings) are kept. The default is 'default_db'."}}]}.
 
 %% The tables are shared by the hosts; entries live as long as the longest
 %% grace period wants them (held/3 checks the host's own).
@@ -754,20 +771,140 @@ disable_sibling(#push_disable{jid = PushJID, node = Node}, #jid{luser = U, lserv
     Ours = fun(#apush_sibling{node = N, service = P}) -> N == Node andalso P == Service end,
     lists:any(Ours, siblings(U, S)) andalso update_siblings({U, S}, Ours, []).
 
+%%--------------------------------------------------------------------
+%% The siblings' store
+%%--------------------------------------------------------------------
+%% db_type mnesia: the apush_sibling table (a bag by account). db_type
+%% sql: the apush_sibling table, made here when it is missing (as
+%% mod_tombstones_sql makes its own; ejabberd/sql/modules.sql has the same
+%% DDL), one row per sibling, push_id the session's id in microseconds.
+%% An apush_sibling table Mnesia still has from before is copied in once:
+%% the host's rows, deleted there, and the table with its last row when no
+%% host keeps it in Mnesia.
+init_siblings(_Host, mnesia) ->
+    ejabberd_mnesia:create(?MODULE, apush_sibling,
+			   [{disc_copies, [node()]}, {type, bag},
+			    {attributes, record_info(fields, apush_sibling)}]);
+init_siblings(Host, sql) ->
+    {atomic, ok} = ejabberd_sql:sql_transaction(Host, fun() -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_ddl()], ok end),
+    case lists:member(apush_sibling, mnesia:system_info(tables)) of
+	true -> migrate_siblings(Host);
+	false -> ok
+    end.
+
+sql_ddl() ->
+    [<<"CREATE TABLE IF NOT EXISTS apush_sibling ("
+       " username text NOT NULL,"
+       " server_host text NOT NULL DEFAULT '',"
+       " push_id bigint NOT NULL,"
+       " prim text NOT NULL,"
+       " node text NOT NULL,"
+       " service text NOT NULL,"
+       " xdata text NOT NULL)">>,
+     <<"CREATE UNIQUE INDEX IF NOT EXISTS i_apush_sibling_sh_username_node_service"
+       " ON apush_sibling (server_host, username, node, service)">>].
+
+migrate_siblings(Host) ->
+    ok = mnesia:wait_for_tables([apush_sibling], timer:minutes(1)),
+    Rows = mnesia:dirty_match_object(#apush_sibling{us = {'_', Host}, _ = '_'}),
+    {atomic, ok} = ejabberd_sql:sql_transaction(Host, fun() -> lists:foreach(fun sql_write/1, Rows) end),
+    lists:foreach(fun mnesia:dirty_delete_object/1, Rows),
+    ?INFO_MSG("~B push sibling(s) of ~ts copied from Mnesia into SQL", [length(Rows), Host]),
+    drop_siblings_table([H || H <- ejabberd_option:hosts(), (catch mod_apush_opt(H, db_type)) == mnesia]).
+
+%% Mnesia's table gone once it is empty and no host (Mnesia) keeps it.
+drop_siblings_table(Mnesia) ->
+    case Mnesia == [] andalso mnesia:table_info(apush_sibling, size) == 0 of
+	true -> {atomic, ok} = mnesia:delete_table(apush_sibling), ok;
+	false -> ok
+    end.
+
+db(Host) ->
+    mod_apush_opt(Host, db_type).
+
 siblings(LUser, LServer) ->
-    mnesia:dirty_read(apush_sibling, {LUser, LServer}).
+    siblings(db(LServer), LUser, LServer).
+
+siblings(mnesia, LUser, LServer) ->
+    mnesia:dirty_read(apush_sibling, {LUser, LServer});
+siblings(sql, LUser, LServer) ->
+    {selected, Rows} = ejabberd_sql:sql_query(LServer, sql_select(LUser, LServer)),
+    sql_rows(LUser, LServer, Rows).
+
+sql_select(LUser, LServer) ->
+    ?SQL("select @(push_id)d, @(prim)s, @(node)s, @(service)s, @(xdata)s from apush_sibling"
+	 " where username=%(LUser)s and %(LServer)H").
+
+sql_rows(LUser, LServer, Rows) ->
+    [#apush_sibling{us = {LUser, LServer}, id = misc:usec_to_now(Id), primary = Primary, node = Node,
+		    service = jid:tolower(jid:decode(Service)),
+		    xdata = xmpp:decode(fxml_stream:parse_element(X))}
+     || {Id, Primary, Node, Service, X} <- Rows].
+
+%% A sibling written in SQL, in a transaction: the one of its node and
+%% App Server replaced.
+sql_write(#apush_sibling{us = {LUser, LServer}, id = Id0, primary = Primary, node = Node,
+			 service = Service0, xdata = X0}) ->
+    Id = misc:now_to_usec(Id0),
+    Service = jid:encode(Service0),
+    X = fxml:element_to_binary(xmpp:encode(X0)),
+    sql_delete(LUser, LServer, Node, Service),
+    ejabberd_sql:sql_query_t(
+      ?SQL_INSERT("apush_sibling",
+		  ["username=%(LUser)s", "server_host=%(LServer)s", "push_id=%(Id)d",
+		   "prim=%(Primary)s", "node=%(Node)s", "service=%(Service)s", "xdata=%(X)s"])).
+
+sql_delete(LUser, LServer, Node, Service) ->
+    ejabberd_sql:sql_query_t(
+      ?SQL("delete from apush_sibling where username=%(LUser)s and node=%(Node)s"
+	   " and service=%(Service)s and %(LServer)H")).
 
 %% The account's siblings but those Drop picks, and New beside them: true.
-update_siblings(US, Drop, New) ->
+update_siblings({_, LServer} = US, Drop, New) ->
+    update_siblings(db(LServer), US, Drop, New).
+
+update_siblings(mnesia, US, Drop, New) ->
     {atomic, ok} = mnesia:transaction(
 		     fun() ->
 			     [mnesia:delete_object(O) || O <- mnesia:read(apush_sibling, US), Drop(O)],
 			     lists:foreach(fun mnesia:write/1, New)
 		     end),
+    true;
+update_siblings(sql, {LUser, LServer}, Drop, New) ->
+    {atomic, ok} = ejabberd_sql:sql_transaction(
+		     LServer,
+		     fun() ->
+			     {selected, Rows} = ejabberd_sql:sql_query_t(sql_select(LUser, LServer)),
+			     [sql_delete(LUser, LServer, N, jid:encode(P))
+			      || #apush_sibling{node = N, service = P} = O <- sql_rows(LUser, LServer, Rows), Drop(O)],
+			     lists:foreach(fun sql_write/1, New)
+		     end),
     true.
 
 remove_user(LUser, LServer) ->
-    mnesia:dirty_delete(apush_sibling, {LUser, LServer}).
+    case db(LServer) of
+	mnesia ->
+	    mnesia:dirty_delete(apush_sibling, {LUser, LServer});
+	sql ->
+	    ejabberd_sql:sql_query(LServer, ?SQL("delete from apush_sibling where username=%(LUser)s and %(LServer)H")),
+	    ok
+    end.
+
+%% The sweep's for siblings: those of a session older than Days go, as
+%% mod_push's own registrations of it do (a sibling is made again by each
+%% session's enables, under the session's id).
+sweep_siblings(Host, Days) ->
+    Cut = misc:now_to_usec(erlang:timestamp()) - Days * 86400 * 1000000,
+    case db(Host) of
+	mnesia ->
+	    [mnesia:dirty_delete_object(O)
+	     || #apush_sibling{id = Id} = O <- mnesia:dirty_match_object(#apush_sibling{us = {'_', Host}, _ = '_'}),
+		misc:now_to_usec(Id) < Cut],
+	    ok;
+	sql ->
+	    ejabberd_sql:sql_query(Host, ?SQL("delete from apush_sibling where push_id<%(Cut)d and %(Host)H")),
+	    ok
+    end.
 
 %% The server's disco#info names https://ns.another.im/push/sealed-signals/0: a signal
 %% sealed in an OMEMO 2 envelope (no body beside it) is no push and no
@@ -880,20 +1017,21 @@ ascii(Domain) ->
 %% read push), for a chat that had a count, and its time is kept: a
 %% message of the chat that came before it is pushed no more
 %% (read_since/3).
-note_activity(Pkt, #jid{lserver = LServer, lresource = Resource} = JID) ->
+note_activity(Pkt, JID) ->
     case read_or_written(Pkt) of
-	[] ->
-	    ok;
-	Chats ->
-	    Account = key(JID),
-	    Counted = [Chat || Chat <- Chats, ets_cache:lookup(?COUNTS, {Account, Chat}) /= error],
-	    [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
-	    Now = erlang:system_time(millisecond),
-	    [ets_cache:update(?READ_AT, {Account, Chat}, {ok, Now}, fun() -> ok end) || Chat <- Chats],
-	    read_pushes(JID, Account, Counted),
-	    [cancel(LServer, Account, Chat) || Chat <- Chats],
-	    busy(LServer, Account, Resource)
+	[] -> ok;
+	Chats -> on_owner(key(JID), activity, [JID, Chats])
     end.
+
+activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats) ->
+    Account = key(JID),
+    Counted = [Chat || Chat <- Chats, ets_cache:lookup(?COUNTS, {Account, Chat}) /= error],
+    [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
+    Now = erlang:system_time(millisecond),
+    [ets_cache:update(?READ_AT, {Account, Chat}, {ok, Now}, fun() -> ok end) || Chat <- Chats],
+    read_pushes(JID, Account, Counted),
+    [cancel(LServer, Account, Chat) || Chat <- Chats],
+    busy(LServer, Account, Resource).
 
 %% The chats a stanza from the user reads or writes: a chat or groupchat
 %% message with something in it or a <displayed/> marker, to its chat; a
@@ -1104,6 +1242,9 @@ call_retracted(Pkt, #jid{lserver = LServer} = To) ->
 %% Except get the call-end push, once: the first to take the call sends,
 %% and it is forgotten.
 call_ended(LServer, Account, Sid, From, Reason, Except) ->
+    on_owner(Account, call_ended_here, [LServer, Account, Sid, From, Reason, Except]).
+
+call_ended_here(LServer, Account, Sid, From, Reason, Except) ->
     Key = {Account, Sid},
     case ets_cache:lookup(?CALLS, Key) of
 	{ok, {Caller, Regs}} when From == any; From == Caller ->
@@ -1172,9 +1313,14 @@ callend_verdict(_Account, _Reg, Summary) ->
 %% one pending, one not answering) is pushed one summary of kind
 %% `subscribe`. Once per requester: another request from them (asked,
 %% cancelled and asked again) is not pushed for ?ASKED_LIFE, unless the
-%% user answered meanwhile. In memory on this node, as the counts.
-roster_in_subscription(true, #presence{type = subscribe, from = #jid{} = From,
-				       to = #jid{luser = U, lserver = S} = To} = Pres) ->
+%% user answered meanwhile. In memory on the account's node, as the counts.
+roster_in_subscription(true, #presence{type = subscribe, from = #jid{}, to = #jid{} = To} = Pres) ->
+    on_owner(key(To), subscription_request, [Pres]),
+    true;
+roster_in_subscription(Acc, _Pres) ->
+    Acc.
+
+subscription_request(#presence{from = From, to = #jid{luser = U, lserver = S} = To} = Pres) ->
     Account = key(To),
     Requester = key(From),
     case Requester /= Account andalso ets_cache:lookup(?ASKED, {Account, Requester}) == error of
@@ -1186,10 +1332,7 @@ roster_in_subscription(true, #presence{type = subscribe, from = #jid{} = From,
 	    end;
 	false ->
 	    ok
-    end,
-    true;
-roster_in_subscription(Acc, _Pres) ->
-    Acc.
+    end.
 
 %% A request is "pushed" once a push went: none sent (every session
 %% active, or each registration's verdict a drop) leaves the next request
@@ -1230,7 +1373,11 @@ transport_user(Roster, #jid{lserver = Domain}) ->
 %% The user answered From's request (subscribed or unsubscribed, or
 %% removed the item): the next request from them is pushed again.
 request_answered(JID, To) ->
-    ets_cache:delete(?ASKED, {key(JID), key(To)}).
+    Account = key(JID),
+    on_owner(Account, request_answered_here, [Account, key(To)]).
+
+request_answered_here(Account, Requester) ->
+    ets_cache:delete(?ASKED, {Account, Requester}).
 
 %% The push to each apush registration of the account whose session is
 %% not active, through mod_push (a sibling's as a sibling's) and this
@@ -1466,9 +1613,10 @@ c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = S
 	     end,
     Done = maps:get(apush_pushed, State, -1),
     %% nor a message the user read or wrote the chat after (read_since/3)
-    Left = [Q || {Num, _, P} = E <- p1_queue:to_list(Queue), Num > Done,
-		 not xmpp:get_meta(P, mod_push_notified, false),
-		 Q <- [queued(E)], not is_read(Q, Account)],
+    Queued = [queued(E) || {Num, _, P} = E <- p1_queue:to_list(Queue), Num > Done,
+			   not xmpp:get_meta(P, mod_push_notified, false)],
+    Read = on_owner(Account, reads, [Account, [read_key(Q, Account) || Q <- Queued]]),
+    Left = [Q || {Q, false} <- lists:zip(Queued, Read)],
     Find = fun(F) ->
 		   case lists:search(F, Left) of
 		       {value, P} -> P;
@@ -1523,7 +1671,7 @@ push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publ
 	    case {is_apush(Reg), is_push_service(Service)} of
 		{true, _} ->
 		    push_siblings(IQ, Pkt),
-		    apush_notification(IQ, Pkt);
+		    on_owner(field(<<"apushAccount">>, Reg), apush_notification, [IQ, Pkt]);
 		{false, true} ->
 		    ?DEBUG("No push through ~ts: not an apush registration", [Service]),
 		    drop;
@@ -1708,12 +1856,17 @@ queued({_Num, {Mega, Sec, Micro}, #message{meta = Meta} = Msg}) ->
 queued({_Num, _, Pkt}) ->
     Pkt.
 
-%% A message the user read or wrote the chat after it came.
-is_read(Pkt, Account) ->
+%% A message's chat and when it came, for reads/2; none for another stanza.
+read_key(Pkt, Account) ->
     case event(Pkt, Account) of
-	{message, Msg} -> read_since(Account, chat(Msg), arrived(Pkt));
-	_ -> false
+	{message, Msg} -> {chat(Msg), arrived(Pkt)};
+	_ -> none
     end.
+
+%% For each of read_key/2's: whether the user read or wrote the chat
+%% after it came.
+reads(Account, Keys) ->
+    [Key /= none andalso read_since(Account, element(1, Key), element(2, Key)) || Key <- Keys].
 
 %% A message held for later keeps when it came (arrived/1).
 stamped(#message{meta = #{apush_at := _}} = Msg) -> Msg;
@@ -2315,6 +2468,9 @@ is_live(User, LServer, Resource) ->
 
 %% The account was active on Resource now: its grace period starts over.
 busy(LServer, Account, Resource) ->
+    on_owner(Account, busy_here, [LServer, Account, Resource]).
+
+busy_here(LServer, Account, Resource) ->
     case grace_ms(LServer) of
 	0 ->
 	    ok;
@@ -2401,6 +2557,58 @@ now_ms() ->
     erlang:monotonic_time(millisecond).
 
 %%--------------------------------------------------------------------
+%% The account's node
+%%--------------------------------------------------------------------
+%% In a cluster an account's devices may sit on different nodes, and a
+%% push is made on any: the session's node for a session going pending,
+%% the node routing the stanza for a device with no session. What this
+%% module keeps of an account (its grace period, counts, read times, calls
+%% pushed, requests pushed, windows and deferred pushes, all in memory) is
+%% kept on one node, the account's, and every decision about the account
+%% is made there: the first running node by a hash of the account and the
+%% node, so a node joining or leaving moves only its share of the
+%% accounts (and their state is lost, as in a restart). A node alone is
+%% every account's. The call goes with the push's marks in the process
+%% dictionary; when the account's node cannot be reached the decision is
+%% made here, as a node alone would.
+-define(CONTEXT, [?QUEUED, ?TRAILING, ?SIBLING, ?READ, ?CALLEND, ?SUBSCRIBE, ?SUBSCRIBE_SENT]).
+-define(HERE, apush_here).	% process dictionary: on the account's node already
+-define(OWNER_TIMEOUT, 5000).
+
+on_owner(Account, F, Args) ->
+    case get(?HERE) == true orelse owner(Account, running_nodes()) of
+	Node when Node == node(); Node == true -> apply(?MODULE, F, Args);
+	Node -> on_owner(Node, Account, F, Args)
+    end.
+
+on_owner(Node, Account, F, Args) ->
+    try erpc:call(Node, ?MODULE, on_owner_here, [F, Args, [{K, get(K)} || K <- ?CONTEXT]], ?OWNER_TIMEOUT) of
+	{Result, Sent} ->
+	    [put(?SUBSCRIBE_SENT, Sent) || is_integer(Sent)],
+	    Result
+    catch Class:Reason ->
+	    ?WARNING_MSG("~ts's node ~ts cannot be asked (~p:~p): deciding here", [Account, Node, Class, Reason]),
+	    apply(?MODULE, F, Args)
+    end.
+
+%% On the account's node: F with the caller's marks.
+on_owner_here(F, Args, Context) ->
+    put(?HERE, true),
+    [put(K, V) || {K, V} <- Context, V /= undefined],
+    Result = apply(?MODULE, F, Args),
+    {Result, get(?SUBSCRIBE_SENT)}.
+
+owner(_Account, [Node]) ->
+    Node;
+owner(Account, [_, _ | _] = Nodes) ->
+    element(2, lists:max([{erlang:phash2({Account, N}), N} || N <- Nodes]));
+owner(_Account, []) ->
+    node().
+
+running_nodes() ->
+    try ejabberd_cluster:get_nodes() catch _:_ -> [] end.
+
+%%--------------------------------------------------------------------
 %% The window
 %%--------------------------------------------------------------------
 %% `send` or `hold`: a message push, unless it is the trailing one, asks
@@ -2467,6 +2675,9 @@ unpark(LServer, Key) ->
 %% A session of the account is away or gone: its parked pushes are looked
 %% at again now. Asked of the process only when it has one.
 recheck(LServer, Account) ->
+    on_owner(Account, recheck_here, [LServer, Account]).
+
+recheck_here(LServer, Account) ->
     Proc = proc(LServer),
     case catch ets:select_count(Proc, [{{{Account, '_', '_', '_'}, '_', '_', grace}, [], [true]}]) of
 	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {recheck, Account});
@@ -2577,7 +2788,8 @@ code_change(_OldVsn, State, _Extra) ->
 sweep(Host) ->
     case stale_days(Host) of
 	0 -> ok;
-	Days -> mod_push:delete_old_sessions(Days)
+	Days -> mod_push:delete_old_sessions(Days),
+		sweep_siblings(Host, Days)
     end.
 
 stale_days(Host) ->
@@ -2765,7 +2977,7 @@ message_key(#message{from = From, id = Id}) -> {jid:tolower(From), Id}.
 
 %% How many messages from the chat the user was told of since they last
 %% read or wrote there. Each message counts once, however many devices it
-%% is pushed to. Kept in memory on this node only.
+%% is pushed to. Kept in memory on the account's node.
 bump(Account, Chat, MsgKey) ->
     New = case ets_cache:lookup(?COUNTS, {Account, Chat}) of
 	      {ok, {N, MsgKey}} -> {N, MsgKey};
@@ -2809,12 +3021,20 @@ collapse(Account, Chat) ->
 collapse_secret() ->
     case persistent_term:get(?SECRET, undefined) of
 	undefined ->
-	    Secret = crypto:strong_rand_bytes(32),
+	    Secret = collapse_secret(erlang:get_cookie()),
 	    persistent_term:put(?SECRET, Secret),
 	    Secret;
 	Secret ->
 	    Secret
     end.
+
+%% The same on every node of a cluster (they share the cookie), so that a
+%% chat's pushes made on different nodes collapse; random on a node that
+%% is not distributed.
+collapse_secret(nocookie) ->
+    crypto:strong_rand_bytes(32);
+collapse_secret(Cookie) ->
+    crypto:mac(hmac, sha256, atom_to_binary(Cookie), <<"apush collapse">>).
 
 %% The publish-options apushd gets: the registration's, less every apush*
 %% field.
