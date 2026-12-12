@@ -66,7 +66,7 @@
 %% Our extension of each <client/>, in https://ns.another.im/client-access/0
 %% (libtacky 1.3 on; libtacky 1.2.x's urn:tacky:client-access:0, deprecated
 %% since 2026-11-21, is no longer sent).
--define(NS_TACKY, [<<"https://ns.another.im/client-access/0">>]).
+-define(NS_TACKY, <<"https://ns.another.im/client-access/0">>).
 %% mod_auth_fast's key of a user agent per mechanism: the letter, then
 %% the agent id's SHA-256 (its ua_hash/2).
 -define(FAST_PREFIXES, [<<"N">>, <<"U">>, <<"E">>, <<"P">>]).
@@ -312,16 +312,16 @@ client_el(#{id := Id, type := Type, connected := Connected, auth := Auth,
 	   ++ [#xmlel{name = <<"auth">>, children = [#xmlel{name = atom_to_binary(A)} || A <- Auth]},
 	       #xmlel{name = <<"permission">>, attrs = [{<<"status">>, atom_to_binary(Permission)}]}]
 	   ++ [#xmlel{name = <<"user-agent">>, children = Agent} || Agent /= []]
-	   ++ [session_el(NS, Ss) || NS <- ?NS_TACKY, Ss <- Sessions]
-	   ++ [#xmlel{name = <<"push">>, attrs = [{<<"xmlns">>, NS}, {<<"service">>, Service}]}
-	       || NS <- ?NS_TACKY, {_, Service} <- Push]
-	   ++ [#xmlel{name = <<"last-address">>, attrs = [{<<"xmlns">>, NS},
+	   ++ [session_el(Ss) || Ss <- Sessions]
+	   ++ [#xmlel{name = <<"push">>, attrs = [{<<"xmlns">>, ?NS_TACKY}, {<<"service">>, Service}]}
+	       || {_, Service} <- Push]
+	   ++ [#xmlel{name = <<"last-address">>, attrs = [{<<"xmlns">>, ?NS_TACKY},
 							   {<<"ip">>, maps:get(ip, C)}]}
-	       || NS <- ?NS_TACKY, Sessions == [], maps:get(ip, C) /= undefined]}.
+	       || Sessions == [], maps:get(ip, C) /= undefined]}.
 
-session_el(NS, #{resource := R, ip := IP, state := State, since := Since, conn := Conn}) ->
+session_el(#{resource := R, ip := IP, state := State, since := Since, conn := Conn}) ->
     #xmlel{name = <<"session">>,
-	   attrs = [{<<"xmlns">>, NS}, {<<"resource">>, R}]
+	   attrs = [{<<"xmlns">>, ?NS_TACKY}, {<<"resource">>, R}]
 	   ++ [{<<"ip">>, ip(IP)} || ip(IP) /= undefined]
 	   ++ [{<<"state">>, atom_to_binary(State)}, {<<"since">>, rfc3339(Since)}]
 	   ++ [{<<"conn">>, atom_to_binary(Conn)} || is_atom(Conn), Conn /= undefined]}.
