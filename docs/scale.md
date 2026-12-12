@@ -53,7 +53,9 @@ dataset): a MAM last page is a Merge Append of every partition's
 `(server_host, username, timestamp)` index read backward, stopped at the
 LIMIT — 0.16 ms execution, planning 0.9 ms with 26 partitions and 3.7 ms
 with 62 (about 0.05 ms per partition a query does not prune; mod_mam's
-queries are not prepared, so each is planned). An ordered Append (no
+queries are not prepared, so each is planned). The same page on the plain
+table (1M-row run): 0.06 ms planning, 0.05 ms execution; a user's
+COUNT(*) 3.5 ms plain, 5.8 ms with 26 partitions, 15 ms with 62. An ordered Append (no
 merge) is not possible with a DEFAULT partition; the cost is one index
 probe per partition. A page with a time bound prunes to its months
 (0.13 ms planning). Without a time bound, every partition is planned and
