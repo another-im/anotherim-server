@@ -1,8 +1,9 @@
 # service.tcl - the people directory on a component handle: `serve` wires
 # the store (store.tcl) onto a tacky::xmpp::component handle as XEP-0055
-# search, XEP-0077 registration as the listing, the deprecated directory/0
-# listing iq and the two ad-hoc commands (directory.tcl's header and
-# README.md are the contract).
+# search, XEP-0077 registration as the listing and the two ad-hoc commands
+# (directory.tcl's header and README.md are the contract). The
+# https://ns.another.im/directory/0 listing iq is gone: neither advertised
+# nor answered (an iq of it gets service-unavailable).
 #
 # Per handle, in Served(H): the store, the options (the rates per minute
 # per searcher, per searcher's domain and in all, whether only the
@@ -13,7 +14,6 @@
 # unlistings, and the log line of each search is its count of rows.
 
 namespace eval ::people::directory {
-    variable NS https://ns.another.im/directory/0
     variable NS_SEARCH jabber:iq:search
     variable NS_DATA jabber:x:data
     variable NS_REGISTER jabber:iq:register
@@ -25,7 +25,6 @@ namespace eval ::people::directory {
 
 proc ::people::directory::serve {H S args} {
     variable Served
-    variable NS
     variable NS_SEARCH
     variable NS_REGISTER
     Store $S
@@ -55,14 +54,11 @@ proc ::people::directory::serve {H S args} {
         asked {} pruned 0 counts [dict create searches 0 limited 0 listings 0 unlistings 0]]
     set C ::tacky::xmpp::component
     $C disco $H identity directory user -name $name
-    $C disco $H feature $NS_SEARCH jabber:x:data $NS_REGISTER $NS
+    $C disco $H feature $NS_SEARCH jabber:x:data $NS_REGISTER
     $C handle $H iq get $NS_SEARCH [list ::people::directory::OnForm]
     $C handle $H iq set $NS_SEARCH [list ::people::directory::OnSearch]
     $C handle $H iq get $NS_REGISTER [list ::people::directory::OnRegisterForm]
     $C handle $H iq set $NS_REGISTER [list ::people::directory::OnRegister]
-    # directory/0's listing iq, deprecated: kept for one release for
-    # clients that do not speak XEP-0077 to the directory yet.
-    $C handle $H iq set $NS [list ::people::directory::OnListing]
     $C adhoc $H command list -name "List me in $name" \
         -command ::people::directory::CmdList -allow ::people::directory::Allow
     $C adhoc $H command unlist -name "Remove me from $name" \
@@ -264,50 +260,14 @@ proc ::people::directory::Throttle {H who} {
     }
 }
 
-proc ::people::directory::OnListing {H req} {
-    variable Served
-    set who [Lister $H [Attr $req from]]
-    if {$who eq ""} {
-        tacky::xmpp::component fail forbidden -text "Only this server's users may list themselves"
-    }
-    set el [lindex [dict get $req children] 0]
-    # A listing names nobody but its sender: a jid attribute naming someone
-    # else is refused.
-    set named [Attr $el jid]
-    if {$named ne "" && [tacky::xmpp::component::Bare $named] ne $who} {
-        tacky::xmpp::component fail forbidden -text "One may list only oneself"
-    }
-    set S [dict get $Served($H) store]
-    switch -- [dict get $el tag] {
-        listing {
-            set fields {}
-            foreach c [dict get $el children] {
-                set tag [dict get $c tag]
-                if {$tag in {name phone code} && [string trim [dict get $c body]] ne ""} {
-                    dict set fields $tag [dict get $c body]
-                }
-            }
-            Throttle $H $who
-            listing $S $who $fields {*}[SelfOpts $H]
-            Count $H listings
-        }
-        unlist {
-            unlist $S $who
-            Count $H unlistings
-        }
-        default { tacky::xmpp::component fail bad-request }
-    }
-    tacky::xmpp::component reply $H $req
-}
-
 # -- the listing as XEP-0077 registration --------------------------------------------
 #
 # Listing oneself is registering with the service (XEP-0077 addressed to a
 # service, as with a gateway): a get answers the form, prefilled and with
 # <registered/> when the sender is listed; a set with the submitted form
 # replaces the entry under listing's rules; <remove/> unlists. Who may,
-# the rate and the refusals are the directory/0 iq's, except that a value
-# the store refuses (nothing to list, no phone number, a name too long) is
+# the rate and the refusals are the ad-hoc list command's, except that a
+# value the store refuses (nothing to list, no phone number, a name too long) is
 # not-acceptable, XEP-0077's error for registration data the service does
 # not take; bad-request is a malformed iq (no form, or <remove/> beside
 # something else).

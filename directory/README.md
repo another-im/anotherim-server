@@ -18,7 +18,7 @@ operations.
 | component/main.tcl | the program: `run`, `import`, `broker` |
 | component/directory.tcl | the package, its contract, run and import (`main`) and the log |
 | component/store.tcl | the SQLite file: open, phone normalisation, search, listing, unlist, the CSV import |
-| component/service.tcl | the component side: disco, the XEP-0055 search, the listing (XEP-0077, and the deprecated directory/0 iq), the ad-hoc commands, who may search, the rate limits and the counts |
+| component/service.tcl | the component side: disco, the XEP-0055 search, the listing (XEP-0077), the ad-hoc commands, who may search, the rate limits and the counts |
 | component/broker.tcl | `people::broker`, the personal-code lookup through the broker (below) |
 | component/pkgIndex.tcl | the two packages, for main.tcl and the suites |
 | docs/directory-0.md | the protocol |
@@ -29,10 +29,10 @@ operations.
 
 The service is `people.<domain>`. disco#info: identity `directory`/`user`
 named "People" (`-name`), features `jabber:iq:search`, `jabber:x:data`,
-`jabber:iq:register`, `https://ns.another.im/directory/0` (deprecated) and
-`http://jabber.org/protocol/commands`.
-The namespace's first name, `urn:tacky:directory:0` (libtacky 1.2.x), is
-retired: neither advertised nor taken.
+`jabber:iq:register` and `http://jabber.org/protocol/commands`.
+`https://ns.another.im/directory/0` (libtacky 1.3.10 and older) and its
+first name `urn:tacky:directory:0` (libtacky 1.2.x) are retired: neither
+advertised nor taken (an iq of either is `service-unavailable`).
 
 Search (XEP-0055). `<query xmlns='jabber:iq:search'/>` in an iq get
 answers the form: FORM_TYPE `jabber:iq:search`, fields `name`, `phone`
@@ -106,15 +106,9 @@ submitted form lists; `<remove/>` unlists:
       <query xmlns='jabber:iq:register'><remove/></query>
     </iq>
 
-The same two through the deprecated `https://ns.another.im/directory/0`,
-kept for one release for libtacky 1.3.10 and older:
-`<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
-`<phone/>` and `<code/>` children, and an empty `<unlist/>`.
-
 The identity is the `from` the server stamps: only a local user of the
 server's domain (the component's domain minus its first label) may list,
-and only themself (a directory/0 `jid` attribute naming anyone else is
-`forbidden`). A field left out or empty is not listed; a listing replaces
+and only themself. A field left out or empty is not listed; a listing replaces
 the last. Both answer an empty result. Refusals: `bad-request` (nothing to
 list, a phone that is no number, a name over 200 characters, a code with
 spaces or over 64; by XEP-0077 these are `not-acceptable`, and

@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/directory/0` (disco feature; `<listing/>` and `<unlist/>` iq payloads) |
-| **Status** | Deprecated: superseded by XEP-0077 registration with the directory (§3.2), which the service answers beside it; this namespace's iqs and feature stay answered for one release, for libtacky 1.3.10 and older (service: `people::directory`, this repository's `directory/component/`; client: libtacky's `search listing`, `search unlist`, which speak XEP-0077 since 1.3.11 to a service that advertises it) |
+| **Status** | Removed: superseded by XEP-0077 registration with the directory (§3.2); the service neither advertises this namespace nor answers its iqs (service-unavailable), and libtacky 1.4.0 no longer sends them (service: `people::directory`, this repository's `directory/component/`; client: libtacky's `search listing`, `search unlist`, XEP-0077 only since 1.4.0). §3.3 and §3.4 describe the iqs as libtacky 1.3.10 and older sent them: such a client can no longer list or unlist here, but still searches |
 | **Since** | libtacky v1.1.0-beta1; the service lives here since libtacky 1.3.0, which keeps only the client side |
 | **Code** | `directory/component/service.tcl`, `store.tcl`, `directory.tcl` (this repository); libtacky's `tacky/xmpp/modules/search.tcl` (the client) |
-| **Disco feature** | `jabber:iq:register` and the deprecated `https://ns.another.im/directory/0`, advertised by the directory service (`service.tcl:serve`), not by clients; the first name `urn:tacky:directory:0` (libtacky 1.2.x) is retired |
+| **Disco feature** | `jabber:iq:register`, advertised by the directory service (`service.tcl:serve`), not by clients; `https://ns.another.im/directory/0` and its first name `urn:tacky:directory:0` (libtacky 1.2.x) are retired |
 | **Depends on** | XEP-0030, XEP-0004, XEP-0050 (the same operations as commands), XEP-0055 (the search), XEP-0077 (the listing), XEP-0114 (the service runs as a component) |
 
 The service's operations, options and store are described in
@@ -25,7 +25,7 @@ the listing half: an account lists itself, replaces its entry and removes
 it, with one iq each. The listing is XEP-0077 addressed to the service (as
 one registers with a gateway), so any client with a "register with a
 service" screen can list a user; the namespace's own `<listing/>` and
-`<unlist/>` (§3.3, §3.4) are deprecated. The search itself is plain
+`<unlist/>` (§3.3, §3.4) are removed. The search itself is plain
 XEP-0055.
 
 Requirements: only the account itself may list or unlist itself, and only
@@ -35,7 +35,8 @@ a search; a registry's entries cannot be changed by the person.
 ## 2. Version history
 
 - `:0` (v1.1.0-beta1): the only version. Deprecated in favour of XEP-0077
-  (§3.2), answered beside it for one release.
+  (§3.2) in the release that added it, then removed (libtacky 1.4.0 and
+  the directory after it).
 
 Unrelated to this namespace: the personal-code lookup
 (`component/broker.tcl`, `people-directory broker`; until libtacky 1.3 the
@@ -50,14 +51,13 @@ backend's `-directory` role) speaks plain XEP-0055 with one field,
 The service (usually `people.<domain>`, listed in the server's disco#items)
 answers disco#info with identity `directory`/`user` (named by `-name`,
 default "People") and the features `jabber:iq:search`, `jabber:x:data`,
-`jabber:iq:register`, `https://ns.another.im/directory/0` and
-`http://jabber.org/protocol/commands` (`service.tcl:serve`). A client knows
-it may list itself on a directory whose disco#info has `jabber:iq:register`
-(or, deprecated, `https://ns.another.im/directory/0`). A client must not
+`jabber:iq:register` and `http://jabber.org/protocol/commands`
+(`service.tcl:serve`). A client knows it may list itself on a directory
+whose disco#info has `jabber:iq:register`. A client must not
 take `jabber:iq:register` on its own server's domain for a directory: a
 `<remove/>` there cancels the account (libtacky's `search listing` never
 registers with its own server, nor with a JID that has a localpart or
-resource).
+resource, and refuses a directory without `jabber:iq:register`).
 
 ### 3.2 Listing by XEP-0077
 
@@ -118,7 +118,10 @@ does (`service.tcl:OnRegister`). `<remove/>`, alone in the query, unlists:
 Both are answered by an empty result; unlisting what is not listed is no
 error.
 
-### 3.3 Listing (deprecated)
+### 3.3 Listing (removed)
+
+As libtacky 1.3.10 and older sent it; the service answers it
+`service-unavailable` and lists nothing.
 
 ```xml
 <iq type='set' to='people.example.org' id='l1'>
@@ -134,13 +137,14 @@ error.
 <iq type='result' from='people.example.org' to='riho@example.org/a1' id='l1'/>
 ```
 
-The client sends only the children whose value is not empty after trimming
-(`search.tcl:listing`). The service reads `name`, `phone` and `code`
-children with non-blank text and ignores any other child
-(`service.tcl:OnListing`). A listing replaces the last one whole: a field
-left out is not listed any more.
+The client sent only the children whose value was not empty after
+trimming; the service read `name`, `phone` and `code` children with
+non-blank text, refused a `jid` attribute naming anyone else, and replaced
+the last listing whole.
 
-### 3.4 Unlisting (deprecated)
+### 3.4 Unlisting (removed)
+
+As 1.3.10 sent it; answered `service-unavailable` now.
 
 ```xml
 <iq type='set' to='people.example.org' id='u1'>
@@ -148,16 +152,13 @@ left out is not listed any more.
 </iq>
 ```
 
-Answered by an empty result; unlisting what is not listed is no error
-(`store.tcl:unlist`).
-
 ### 3.5 Errors
 
-| condition | when (`store.tcl:listing`, `service.tcl:OnRegister`, `OnRegisterForm`, `OnListing`) |
+| condition | when (`store.tcl:listing`, `service.tcl:OnRegister`, `OnRegisterForm`, `CmdList`) |
 |---|---|
-| `forbidden` | the sender is not a user of the service's server domain (a registration get too); or a directory/0 element carries a `jid` attribute naming another bare JID |
-| `bad-request` | directory/0: nothing to list; a name over 200 characters or with control characters; a phone that is no number (after normalisation: 7 to 15 digits); a code with white space or control characters, or over 64 characters; a payload element other than `listing`/`unlist`. XEP-0077: a set with no submitted form, a form whose FORM_TYPE is not `jabber:iq:register`, `<remove/>` beside anything else |
-| `not-acceptable` | XEP-0077: what directory/0 answers `bad-request` for a value (nothing to list, a bad name, phone or code), as XEP-0077 3.1 answers registration data the service does not take |
+| `forbidden` | the sender is not a user of the service's server domain (a registration get too) |
+| `bad-request` | a set with no submitted form, a form whose FORM_TYPE is not `jabber:iq:register`, `<remove/>` beside anything else; through the `list` command, what XEP-0077 answers `not-acceptable` for |
+| `not-acceptable` | a value the service does not take, as XEP-0077 3.1 answers registration data: nothing to list; a name over 200 characters or with control characters; a phone that is no number (after normalisation: 7 to 15 digits); a code with white space or control characters, or over 64 characters |
 | `resource-constraint` | a listing beyond the search rates (§7) |
 | `conflict` | another JID holds the personal code (the first lister keeps it); the registry gave the phone number to another JID |
 | `not-allowed` | changing a name, code or registry-given phone of a registry entry; unlisting a registry entry; a phone or code of one's own where the service takes them from the registry only (`-self-phone 0`, `-self-code 0`) |
@@ -202,9 +203,11 @@ own SQLite file (README, "The store").
 
 `search listing -service J ?-name? ?-phone? ?-code?` and
 `search unlist -service J` (`search.tcl:listing`, `unlist`): since libtacky
-1.3.11 XEP-0077 (a submitted form; `<remove/>`) when the service's
-disco#info has `jabber:iq:register`, else the deprecated iqs; the answer
-is `{}`; a refusal reaches `-onerror` with the service's text.
+1.4.0 XEP-0077 only (a submitted form; `<remove/>`), to a service whose
+disco#info has `jabber:iq:register` (else the call fails with nothing
+sent); the answer is `{}`; a refusal reaches `-onerror` with the service's
+text. libtacky 1.3.10 and older sent §3.3 and §3.4 to a service without
+it.
 
 ## 6. Business rules
 
@@ -243,7 +246,7 @@ Any XEP-0055 client can search the service (data form or legacy fields).
 Any XEP-0077 client that registers with services (Gajim, Psi) can list
 itself through registration; a client with neither can still list itself
 through the XEP-0050 `list` and `unlist` commands. Other directories
-(ejabberd's vjud, Prosody's mod_vjud) advertise neither
-`jabber:iq:register` nor `https://ns.another.im/directory/0`; `search
-listing` does not check them itself, so a host offers it only for a
-service whose disco#info (`search services`) names one.
+(ejabberd's vjud, Prosody's mod_vjud) do not advertise
+`jabber:iq:register`, and libtacky's `search listing` refuses them; a host
+offers listing only for a service whose disco#info (`search services`)
+names it.

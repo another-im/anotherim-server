@@ -3,6 +3,10 @@
 Versions are semantic from 0.1.0 (the tags before it were dates: v2026.10.26, v2026.11.07). The image is
 `dev.another.im/another-im/anotherim-server:<version>`, `:<major.minor>` and `:latest`.
 
+## Unreleased
+
+- The people directory no longer takes the `https://ns.another.im/directory/0` `<listing/>`/`<unlist/>` iqs, deprecated in 0.1.0: neither advertised nor answered (`service-unavailable`). A listing is XEP-0077 registration only (libtacky from 1.4.0), search stays XEP-0055 and the ad-hoc commands stay; libtacky 1.3.10 and older can still search but no longer list or unlist here (`directory/docs/directory-0.md`).
+
 ## 0.1.0 — 2026-12-12
 
 The minimized server: ejabberd upstream master 2897ef11a (26.09.196) with nine patches (the 26.09 .debs: twenty-one),

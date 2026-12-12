@@ -1367,7 +1367,6 @@ def privcomp(host, port, name, secret, domain):
     sock.close()
 
 
-NS_DIR = "https://ns.another.im/directory/0"
 NS_SEARCH = "jabber:iq:search"
 NS_DATA = "jabber:x:data"
 
@@ -1405,13 +1404,16 @@ def people(host, port, jid, password, service, *steps):
             print("info: %s/%s %s" % (ident.get("category") if ident is not None else "-",
                                       ident.get("type") if ident is not None else "-", " ".join(feats)), flush=True)
         elif step == "unlist":
-            print("unlist: %s" % outcome(ask(s, "<unlist xmlns='%s'/>" % NS_DIR, id_, "set", service)), flush=True)
+            print("unlist: %s" % outcome(ask(s, "<query xmlns='%s'><remove/></query>" % NS_REGISTER,
+                                             id_, "set", service)), flush=True)
         elif step.startswith("list:"):
             _, name, phone, code = step.split(":", 3)
-            inner = "".join("<%s>%s</%s>" % (k, escape(v), k)
-                            for k, v in (("name", name), ("phone", phone), ("code", code)) if v)
-            print("list: %s" % outcome(ask(s, "<listing xmlns='%s'>%s</listing>" % (NS_DIR, inner),
-                                           id_, "set", service)), flush=True)
+            fields = "".join("<field var='%s'><value>%s</value></field>" % (k, escape(v))
+                             for k, v in (("name", name), ("phone", phone), ("code", code)) if v)
+            form = ("<query xmlns='%s'><x xmlns='%s' type='submit'>"
+                    "<field var='FORM_TYPE' type='hidden'><value>%s</value></field>%s</x></query>"
+                    % (NS_REGISTER, NS_DATA, NS_REGISTER, fields))
+            print("list: %s" % outcome(ask(s, form, id_, "set", service)), flush=True)
         elif step.startswith("find:"):
             _, field, value = step.split(":", 2)
             print(found_line(field, ask(s, search_form(field, value), id_, "set", service)), flush=True)

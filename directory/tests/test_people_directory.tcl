@@ -26,6 +26,7 @@ package require tacky::fakepeer
 
 set ::D people.example.test
 set ::SECRET s3cret
+# The listing namespace before XEP-0077, gone: neither advertised nor answered.
 set ::NS https://ns.another.im/directory/0
 set ::NS_COMMANDS http://jabber.org/protocol/commands
 set ::Dir [file join [file tempdir] people-directory-[pid]]
@@ -395,14 +396,33 @@ proc rows {r} {
     }]
     list $rep $items
 }
-proc listingXml {id from inner {attrs ""}} {
-    return "<iq type='set' id='$id' from='$from' to='$::D'><listing xmlns='$::NS' $attrs>$inner</listing></iq>"
+
+# The listing as XEP-0077 registration: the iqs.
+set ::NS_REG jabber:iq:register
+proc regGet {id from} {
+    return "<iq type='get' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'/></iq>"
+}
+proc regSet {id from fields {formType jabber:iq:register}} {
+    set f ""
+    if {$formType ne ""} { append f "<field var='FORM_TYPE' type='hidden'><value>$formType</value></field>" }
+    foreach {var val} $fields { append f "<field var='$var'><value>$val</value></field>" }
+    return "<iq type='set' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'><x xmlns='jabber:x:data' type='submit'>$f</x></query></iq>"
+}
+proc regRemove {id from {extra ""}} {
+    return "<iq type='set' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'><remove/>$extra</query></iq>"
+}
+# {registered 0|1 fields {{var value} ..}} of a registration get's answer.
+proc regForm {r} {
+    set q [xsearch $r query -ns $::NS_REG -get node]
+    set form [::tacky::forms::parse [xsearch $q x -ns jabber:x:data -get node]]
+    list [expr {[xsearch $q registered -get node] ne ""}] \
+        [lmap f [dict get $form fields] {list [dict get $f var] [dict get $f value]}]
 }
 
 set wire {-setup up -cleanup down}
 
 test people-wire-disco-names-the-directory \
-    {disco#info: directory/user named People; search, data forms, commands and the listing namespace} \
+    {disco#info: directory/user named People; search, data forms and commands, never the removed listing namespace} \
     {*}$wire -body {
     set r [ask "<iq type='get' id='d1' from='u@example.test/r' to='$::D'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"]
     set q [lindex [dict get $r children] 0]
@@ -410,7 +430,7 @@ test people-wire-disco-names-the-directory \
     set feats [lsort [lmap c [xsearch $q feature] {attr $c var}]]
     list $ids [expr {"jabber:iq:search" in $feats}] [expr {"jabber:x:data" in $feats}] \
         [expr {$::NS_COMMANDS in $feats}] [expr {$::NS in $feats}]
-} -result {{{directory user People}} 1 1 1 1}
+} -result {{{directory user People}} 1 1 1 0}
 
 test people-wire-the-search-form {the search form: name, phone and code, and the legacy fields} {*}$wire -body {
     set r [ask "<iq type='get' id='f1' from='u@example.test/r' to='$::D'><query xmlns='jabber:iq:search'/></iq>"]
@@ -459,13 +479,15 @@ test people-wire-rate-limit {beyond -rate searches a minute a searcher is answer
         [people::directory::status $::H]
 } -result {result result resource-constraint result {searches 3 limited 1 listings 0 unlistings 0}}
 
-test people-wire-listing-and-unlist {a local user lists, is found, and unlists} {*}$wire -body {
-    set a [ask [listingXml li1 riho@example.test/phone "<name>Riho Moisaar</name><phone>+37251234567</phone><code>38001011234</code><phone/>"]]
-    set found [rows [ask [searchXml s1 u@example.test/r {code 38001011234}]]]
+test people-wire-the-directory-0-iqs-are-gone \
+    {https://ns.another.im/directory/0's <listing/> and <unlist/> are not answered as a listing: an error, nothing listed or removed, nothing counted} \
+    {*}$wire -body {
+    lst riho@example.test name "Riho Moisaar" code 38001011234
+    set a [ask "<iq type='set' id='li1' from='toomas@example.test/phone' to='$::D'><listing xmlns='$::NS'><name>Toomas Akkerman</name><code>39001011234</code></listing></iq>"]
     set b [ask "<iq type='set' id='ul1' from='riho@example.test/phone' to='$::D'><unlist xmlns='$::NS'/></iq>"]
-    set gone [rows [ask [searchXml s2 u@example.test/r {code 38001011234}]]]
-    list [attr $a type] [dict get $a children] $found [attr $b type] $gone
-} -result {result {} {{jid name} {{jid riho@example.test name {Riho Moisaar}}}} result {{jid name} {}}}
+    list [attr $a type] [attr $b type] [jids [find code 39001011234]] [jids [find code 38001011234]] \
+        [people::directory::status $::H]
+} -result {error error {} riho@example.test {searches 0 limited 0 listings 0 unlistings 0}}
 
 test people-wire-the-first-name-is-retired \
     {urn:tacky:directory:0, the namespace's first name (libtacky 1.2.x): neither advertised nor taken} \
@@ -476,18 +498,7 @@ test people-wire-the-first-name-is-retired \
     set a [ask "<iq type='set' id='lo1' from='riho@example.test/phone' to='$::D'><listing xmlns='$old'><name>Riho Moisaar</name><code>38001011234</code></listing></iq>"]
     set found [rows [ask [searchXml so1 u@example.test/r {code 38001011234}]]]
     list [expr {$old in $feats}] [expr {$::NS in $feats}] [attr $a type] $found [people::directory::status $::H]
-} -result {0 1 error {{jid name} {}} {searches 1 limited 0 listings 0 unlistings 0}}
-
-test people-wire-listing-refusals \
-    {a foreign user, a listing naming someone else, a held code: forbidden, forbidden, conflict} {*}$wire -body {
-    lst riho@example.test name Riho code 38001011234
-    list [condition [ask [listingXml x1 eve@elsewhere.test/r "<name>Eve</name>"]]] \
-        [condition [ask [listingXml x2 mallory@example.test/r "<name>Riho</name>" "jid='riho@example.test'"]]] \
-        [condition [ask [listingXml x3 mallory@example.test/r "<name>Mallory</name><code>38001011234</code>"]]] \
-        [condition [ask [listingXml x4 riho@example.test/r "<name>Riho</name><code>38001011234</code>" "jid='Riho@example.test'"]]] \
-        [condition [ask [listingXml x5 example.test "<name>Server</name>"]]] \
-        [jids [find code 38001011234]]
-} -result {forbidden forbidden conflict result forbidden riho@example.test}
+} -result {0 0 error {{jid name} {}} {searches 1 limited 0 listings 0 unlistings 0}}
 
 # -- enumeration (the audit of 2026-10-21, Medium 2) ------------------------------------
 
@@ -606,36 +617,33 @@ test people-wire-adhoc-conflict-is-an-error {a held code through the command is 
 } -result conflict
 
 test people-wire-listings-count-against-the-search-rates \
-    {a listing, by iq or by the list command, is charged to the searcher's buckets: walking the code space by conflict answers stops at -rate a minute, and a search after it is refused too (the audit of 2026-10-26 #15)} \
+    {a listing, by registration or by the list command, is charged to the searcher's buckets: walking the code space by conflict answers stops at -rate a minute, and a search after it is refused too (the audit of 2026-10-26 #15)} \
     -setup {up -rate 3} -cleanup down -body {
     lst riho@example.test name Riho code 38001011234
     set out {}
     foreach {id code} {w1 38001011230 w2 38001011234} {
-        lappend out [condition [ask [listingXml $id mallory@example.test/r "<name>M</name><code>$code</code>"]]]
+        lappend out [condition [ask [regSet $id mallory@example.test/r [list name M code $code]]]]
     }
     set r [ask [commandXml c1 mallory@example.test/r list]]
     set sid [attr [xsearch $r command -ns $::NS_COMMANDS -get node] sessionid]
     lappend out [condition [ask [commandXml c2 mallory@example.test/r list -sessionid $sid \
         -action complete -values {name M code 38001011235}]]]
-    lappend out [condition [ask [listingXml w3 mallory@example.test/r "<name>M</name><code>38001011234</code>"]]]
+    lappend out [condition [ask [regSet w3 mallory@example.test/r {name M code 38001011234}]]]
     lappend out [condition [ask [searchXml s1 mallory@example.test/r {code 38001011234}]]]
-    lappend out [condition [ask [listingXml w4 eve@example.test/r "<name>Eve</name>"]]]
+    lappend out [condition [ask [regSet w4 eve@example.test/r {name Eve}]]]
     lappend out [dict get [people::directory::status $::H] limited]
 } -result {result conflict result resource-constraint resource-constraint result 2}
 
 test people-wire-registry-only-phone-and-code \
-    {under -self-phone 0 -self-code 0 the list command asks for the name only, and a listing iq with a phone is not-allowed} \
+    {under -self-phone 0 -self-code 0 the list command asks for the name only} \
     -setup {up -self-phone 0 -self-code 0} -cleanup down -body {
     set r [ask [commandXml c1 riho@example.test/r list]]
     set form [::tacky::forms::parse [xsearch $r command x -ns jabber:x:data -get node]]
-    list [lmap f [dict get $form fields] {dict get $f var}] \
-        [condition [ask [listingXml p1 eve@example.test/r "<name>Eve</name><phone>55555555</phone>"]]] \
-        [condition [ask [listingXml p2 eve@example.test/r "<name>Eve</name><code>49001011234</code>"]]] \
-        [condition [ask [listingXml p3 eve@example.test/r "<name>Eve</name>"]]]
-} -result {name not-allowed not-allowed result}
+    lmap f [dict get $form fields] {dict get $f var}
+} -result {name}
 
 test people-wire-logs-no-query {the log holds counts, never what was searched or listed} {*}$wire -body {
-    ask [listingXml li1 riho@example.test/r "<name>Riho Moisaar</name><code>38001011234</code>"]
+    ask [regSet li1 riho@example.test/r {name {Riho Moisaar} code 38001011234}]
     ask [searchXml s1 u@example.test/r {name moisaar code 38001011234}]
     set ::settled 0; after 200 {set ::settled 1}; vwait ::settled
     set texts [lmap ev $::events {expr {[dict get $ev type] eq "log" ? [dict get $ev text] : [continue]}}]
@@ -645,33 +653,12 @@ test people-wire-logs-no-query {the log holds counts, never what was searched or
 
 # -- the listing as XEP-0077 registration -----------------------------------------------
 
-set ::NS_REG jabber:iq:register
-proc regGet {id from} {
-    return "<iq type='get' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'/></iq>"
-}
-proc regSet {id from fields {formType jabber:iq:register}} {
-    set f ""
-    if {$formType ne ""} { append f "<field var='FORM_TYPE' type='hidden'><value>$formType</value></field>" }
-    foreach {var val} $fields { append f "<field var='$var'><value>$val</value></field>" }
-    return "<iq type='set' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'><x xmlns='jabber:x:data' type='submit'>$f</x></query></iq>"
-}
-proc regRemove {id from {extra ""}} {
-    return "<iq type='set' id='$id' from='$from' to='$::D'><query xmlns='$::NS_REG'><remove/>$extra</query></iq>"
-}
-# {registered 0|1 fields {{var value} ..}} of a registration get's answer.
-proc regForm {r} {
-    set q [xsearch $r query -ns $::NS_REG -get node]
-    set form [::tacky::forms::parse [xsearch $q x -ns jabber:x:data -get node]]
-    list [expr {[xsearch $q registered -get node] ne ""}] \
-        [lmap f [dict get $form fields] {list [dict get $f var] [dict get $f value]}]
-}
-
 test people-wire-disco-advertises-registration \
-    {disco#info has jabber:iq:register beside the deprecated listing namespace} {*}$wire -body {
+    {disco#info has jabber:iq:register and not the removed listing namespace} {*}$wire -body {
     set r [ask "<iq type='get' id='d3' from='u@example.test/r' to='$::D'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"]
     set feats [lmap c [xsearch [lindex [dict get $r children] 0] feature] {attr $c var}]
     list [expr {$::NS_REG in $feats}] [expr {$::NS in $feats}]
-} -result {1 1}
+} -result {1 0}
 
 test people-wire-register-form-shows-the-entry \
     {a registration get answers the form (FORM_TYPE jabber:iq:register, name, phone, code), empty and without <registered/> before a listing, prefilled with <registered/> after} \

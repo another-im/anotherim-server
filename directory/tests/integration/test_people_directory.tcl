@@ -14,14 +14,13 @@
 # directory/user; romeo lists himself (`search listing`) and juliet finds him
 # (`search submit`) by name, by phone in another spelling and by personal
 # code, with jid and name only in the answer; juliet's listing with romeo's
-# code is refused conflict and one naming romeo is refused forbidden; the
-# ad-hoc command lists through the server too; and after romeo's `search
-# unlist` nobody finds him. The listing goes by XEP-0077 through the server
-# (the service advertises jabber:iq:register, libtacky 1.3.11's `search
-# listing` registers): `gateway registration` shows the entry with
-# <registered/>, and a raw XEP-0077 <remove/> to the directory unlists
-# without touching the account; the deprecated directory/0 <listing/> is
-# still taken.
+# code is refused conflict; the ad-hoc command lists through the server
+# too; and after romeo's `search unlist` nobody finds him. The listing goes
+# by XEP-0077 through the server (the service advertises
+# jabber:iq:register, libtacky 1.4.0's `search listing` registers):
+# `gateway registration` shows the entry with <registered/>, and a raw
+# XEP-0077 <remove/> to the directory unlists without touching the
+# account; the removed directory/0 <listing/> is service-unavailable.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -161,10 +160,10 @@ namespace eval ::test::people_int {
                 [expr {"jabber:iq:search" in [dict get $found features]}] \
                 [expr {"https://ns.another.im/directory/0" in [dict get $found features]}] \
                 [expr {"jabber:iq:register" in [dict get $found features]}]
-        } -result {directory user People 1 1 1}
+        } -result {directory user People 1 0 1}
 
     test people-int-list-search-refuse-unlist \
-        {romeo lists himself; juliet finds him by name, phone and code; her listing with his code is conflict, one naming him forbidden; after unlist nobody finds him} \
+        {romeo lists himself; juliet finds him by name, phone and code; her listing with his code is conflict; after unlist nobody finds him} \
         {*}$common \
         -body {
             variable ROMEO
@@ -180,24 +179,17 @@ namespace eval ::test::people_int {
                 [tacky client $JULIET] search listing -service [dir] -name "Juliet Capulet" \
                     -code 38001011234 -command %OK -onerror %ERR
             }]
-            # A listing that names someone else, sent raw.
-            set raw [ask {
-                [tacky client $JULIET] iq request -type set -to [dir] -payload [j listing \
-                    -ns https://ns.another.im/directory/0 -jid $ROMEO { j name -body "Romeo M" }] \
-                    -command %OK
-            }]
-            set rawErr [::tacky::xmpp::stanza_error [lindex $raw 1]]
             set unlisted [ask {
                 [tacky client $ROMEO] search unlist -service [dir] -command %OK -onerror %ERR
             }]
             set gone [find {code 38001011234}]
-            list $listed $byName $byPhone $byCode $dup [dict get $rawErr condition] $unlisted $gone
+            list $listed $byName $byPhone $byCode $dup $unlisted $gone
         } -result [list {ok {}} \
             {{jid name} {{romeo@example.local {Romeo Montague}}}} \
             {{jid name} {{romeo@example.local {Romeo Montague}}}} \
             {{jid name} {{romeo@example.local {Romeo Montague}}}} \
             {error {This personal code is listed by another account}} \
-            forbidden {ok {}} {{jid name} {}}]
+            {ok {}} {{jid name} {}}]
 
     test people-int-the-list-command \
         {juliet lists herself with the ad-hoc command through the server and is found} \
@@ -218,7 +210,7 @@ namespace eval ::test::people_int {
         } -result {completed {{jid name} {{juliet@example.local {Juliet Capulet}}}}}
 
     test people-int-registration-through-the-server \
-        {romeo's listing goes to the directory as XEP-0077 through the server: the registration form shows his entry with <registered/>, a <remove/> to the directory unlists him and leaves his account signed in, and a deprecated directory/0 listing is still taken} \
+        {romeo's listing goes to the directory as XEP-0077 through the server: the registration form shows his entry with <registered/>, a <remove/> to the directory unlists him and leaves his account signed in, and a directory/0 listing (removed) is service-unavailable and lists nobody} \
         {*}$common \
         -body {
             variable ROMEO
@@ -247,15 +239,15 @@ namespace eval ::test::people_int {
             }]
             set old [ask {
                 [tacky client $JULIET] iq request -type set -to [dir] -payload [j listing \
-                    -ns https://ns.another.im/directory/0 { j name -body "Juliet Capulet" }] \
+                    -ns https://ns.another.im/directory/0 { j name -body "Juliet Oldnamespace" }] \
                     -command %OK
             }]
             list $listed [dict get $reg registered] $shown \
                 [xsearch [lindex $removed 1] -get @type] $gone \
                 $again \
-                [xsearch [lindex $old 1] -get @type] [find {name capulet}]
+                [dict get [::tacky::xmpp::stanza_error [lindex $old 1]] condition] [find {name oldnamespace}]
         } -result [list {ok {}} 1 {{name {{Romeo Montague}}} {phone 37251234567} {code {}}} \
-            result {} {ok {}} result {{jid name} {{juliet@example.local {Juliet Capulet}}}}]
+            result {} {ok {}} service-unavailable {{jid name} {}}]
 
     componentDown
 }

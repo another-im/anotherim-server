@@ -650,11 +650,10 @@ given, else the one written last time, else the directory's default:
   all, beyond which the answer is `resource-constraint`; other limits are
   the program's options, given as the service's command in a compose
   override (`command: [run, -rate, "60", -domain-rate, "300"]`).
-- **Opt-in.** Nobody is listed until they list themselves: an iq
-  `<listing xmlns='https://ns.another.im/directory/0'>` with `<name/>`,
-  `<phone/>` and `<code/>` (what is left out is not listed), or the
-  ad-hoc command `list`
-  on `people.<domain>`; `<unlist/>` or the command `unlist` removes the
+- **Opt-in.** Nobody is listed until they list themselves: an XEP-0077
+  registration with `people.<domain>` (a form of `name`, `phone` and
+  `code`; what is left out is not listed), or the ad-hoc command `list`
+  there; XEP-0077's `<remove/>` or the command `unlist` removes the
   entry. Only users of this domain list, and only themselves. A personal
   code or a registry's phone number someone else holds is refused. A
   self-listed phone or code is a claim nobody checked; with a registry,

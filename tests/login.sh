@@ -228,7 +228,7 @@ elsewhere() {   # elsewhere FIELD:VALUE: a search by the component push.<domain>
 directory
 echo "$out" | sed 's/^/      /'
 check "people.$DOMAIN is a directory/user with search, forms, the listing and commands" \
-    has "info: directory/user http://jabber.org/protocol/commands http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items https://ns.another.im/directory/0 jabber:iq:register jabber:iq:search jabber:x:data"
+    has "info: directory/user http://jabber.org/protocol/commands http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items jabber:iq:register jabber:iq:search jabber:x:data"
 out=$(client services localhost 5223 "bob@$DOMAIN" secret-bob 2>&1 || true)
 check "disco names people.$DOMAIN under the domain" grep -q "^items: .*people.$DOMAIN" <<<"$out"
 out=$(people "ann@$DOMAIN" new-secret-ann "list:Ann Example:+372 5123 4567:38001011234")
