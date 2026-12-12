@@ -875,7 +875,6 @@ ejabberd_test_() ->
 			       {"a Matrix call invite rings as a call", fun matrix_calls/0},
 			       {"the grace period", fun grace/0},
 			       {"busy on another device: typing, CSI, each resource's own time", fun busy_elsewhere/0},
-			       {"a scheduled release is no activity", fun scheduled_release/0},
 			       {"no grace period on nograce.example", fun no_grace/0},
 			       {"reading a chat starts its count over", fun read_position/0},
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
@@ -1534,22 +1533,6 @@ sealed_signals_feature() ->
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<"node">>, <<"en">>)),
     Error = {error, xmpp:err_item_not_found()},
     ?assertEqual(Error, mod_apush:disco_features(Error, From, Host, <<>>, <<"en">>)).
-
-%% mod_schedule releases a message as the user's bare JID through
-%% user_send_packet, marked tacky_scheduled: no grace period starts (it
-%% would hold every device's pushes) and the chat's count is kept.
-scheduled_release() ->
-    {Pub, Priv} = keypair(),
-    Phone = enable(?PHONE, [key_field(Pub)]),
-    [_] = pushes([Phone], msg(?BOB, <<"1">>)),
-    Release = (msg(?ANN, ?BOB, chat, <<"good morning">>, []))#message{from = j(?ANN)},
-    Acc = {Release, #{jid => j(?ANN), lserver => ?HOST, tacky_scheduled => true}},
-    ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
-    [Two] = pushes([Phone], msg(?BOB, <<"2">>)),
-    ?assertMatch(#{<<"count">> := 2}, summary(Two, Priv)),
-    %% the same message from a device of hers would hold the phone
-    mod_apush:user_send_packet({msg(?LAPTOP, ?BOB, chat, <<"yes">>, []), #{jid => j(?LAPTOP)}}),
-    ?assertEqual([], pushes([Phone], msg(?BOB, <<"3">>))).
 
 no_grace() ->
     Phone = enable(<<"ann@nograce.example/phone">>, [{<<"apushCalls">>, [<<"also">>]}]),

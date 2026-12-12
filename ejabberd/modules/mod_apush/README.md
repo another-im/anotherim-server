@@ -194,10 +194,7 @@ does (counted when it was held), unless the user read or wrote the chat
 meanwhile, the registration's own session is active again (its app has
 the message), or the user is still busy elsewhere (deferred again). A
 message push that goes for the same registration and chat meanwhile
-takes its place. A message
-`mod_schedule` releases for the user (sent as the user's bare JID at the
-time they chose) is no activity: it starts no grace period and keeps the
-chat's count.
+takes its place.
 
 A message push that goes late is not sent for a message the user read or
 wrote the chat after it came, on any device: one a session did not

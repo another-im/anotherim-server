@@ -37,10 +37,8 @@
 %%%                           replaced; a non-apush enable at push.<domain>
 %%%                           is refused; what the user reads or writes starts the
 %%%                           grace period and clears the chat's count, and
-%%%                           typing and the like start the grace period
-%%%                           (not a message mod_schedule releases for the
-%%%                           user: a 03:00 release is not the user busy on
-%%%                           a device), and sends the read push (below);
+%%%                           typing and the like start the grace period,
+%%%                           and sends the read push (below);
 %%%                           a call answered or declined sends the
 %%%                           call-end push (below)
 %%%   user_receive_packet,    the caller's retract (or finish) of a call
@@ -376,19 +374,18 @@
 
 %% Our own namespaces are https://ns.another.im/ names only (libtacky 1.3
 %% on); libtacky 1.2.x's urn:tacky: ones, deprecated since 2026-11-21, are
-%% neither read nor advertised (README, "Namespaces"). Each is a list, as
-%% is_el/3 takes one.
+%% neither read nor advertised (README, "Namespaces").
 -define(NS_JMI, <<"urn:xmpp:jingle-message:0">>).
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
 -define(NS_OMEMO2, <<"urn:xmpp:omemo:2">>).
--define(NS_SEALED_SIGNALS, [<<"https://ns.another.im/push/sealed-signals/0">>]).
+-define(NS_SEALED_SIGNALS, <<"https://ns.another.im/push/sealed-signals/0">>).
 -define(NS_MARKERS, <<"urn:xmpp:chat-markers:0">>).
 -define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
 -define(NS_REFERENCE, <<"urn:xmpp:reference:0">>).
 -define(NS_MENTIONS, <<"urn:xmpp:mentions:0">>).
--define(NS_SILENT, [<<"https://ns.another.im/silent/0">>]).
+-define(NS_SILENT, <<"https://ns.another.im/silent/0">>).
 -define(NS_SFS, <<"urn:xmpp:sfs:0">>).
 -define(NS_ATTACHING, <<"urn:xmpp:message-attaching:1">>).
 -define(NS_FALLBACK, <<"urn:xmpp:fallback:0">>).
@@ -397,9 +394,8 @@
 -define(NS_MODERATE, [<<"urn:xmpp:message-moderate:1">>, <<"urn:xmpp:message-moderate:0">>]).
 -define(NS_FASTEN, <<"urn:xmpp:fasten:0">>).
 -define(NS_REACTIONS, <<"urn:xmpp:reactions:0">>).
--define(NS_LIVE, [<<"https://ns.another.im/live-location/0">>]).
 -define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
--define(NS_PUSH_HINT, [<<"https://ns.another.im/push-hint/0">>]).
+-define(NS_PUSH_HINT, <<"https://ns.another.im/push-hint/0">>).
 -define(NS_REPLY, <<"urn:xmpp:reply:0">>).
 -define(NS_MMN, <<"urn:xmpp:mmn:0">>).
 -define(NS_MEGOLM, <<"https://ns.another.im/megolm/0">>).
@@ -607,8 +603,6 @@ user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
 	    note_activity(IQ, JID),
 	    Acc
     end;
-user_send_packet({#message{}, #{tacky_scheduled := true}} = Acc) ->
-    Acc;
 user_send_packet({#message{} = Msg, #{jid := JID} = State} = Acc) ->
     call_answered(Msg, JID),
     note_activity(Msg, JID),
@@ -786,7 +780,7 @@ disco_features(Acc, _From, _To, <<>>, _Lang) ->
 		   {result, Fs} -> Fs;
 		   empty -> []
 	       end,
-    {result, ?NS_SEALED_SIGNALS ++ Features};
+    {result, [?NS_SEALED_SIGNALS | Features]};
 disco_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
@@ -2854,7 +2848,5 @@ values(Var, #xdata{fields = Fields}) ->
 xmlns(El) ->
     fxml:get_tag_attr_s(<<"xmlns">>, El).
 
-%% NS is one namespace or a list of them.
-is_el(#xmlel{name = Name} = El, Name, NSs) when is_list(NSs) -> lists:member(xmlns(El), NSs);
 is_el(#xmlel{name = Name} = El, Name, NS) -> xmlns(El) == NS;
 is_el(_, _, _) -> false.
