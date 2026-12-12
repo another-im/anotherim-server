@@ -59,7 +59,9 @@ call each check the `<what>: <outcome>` lines it prints):
   xchat PORT ALICE PASSWORD BOB PASSWORD HOSTA HOSTB HOSTC
   xmuc PORT ROOM OWNER PASSWORD HOST U2 PASSWORD HOST2 U3 PASSWORD HOST3
   mucafter PORT ROOM TAG U2 PASSWORD HOST2 U3 PASSWORD HOST3
-  hold HOST PORT JID PASSWORD SECONDS STANZA...
+  hold HOST PORT JID PASSWORD SECONDS STANZA|+N...
+  xwebroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM
+  xwebreg FORMBASE POSTBASE DOMAIN USER PASSWORD
   info HOST PORT JID PASSWORD TO
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
 """
@@ -464,7 +466,8 @@ def web_challenge(el, prefix=""):
     return form
 
 
-def webroom(host, port, owner, owner_password, joiner, joiner_password, room_jid, mode=""):
+def captcha_room(host, port, owner, owner_password, room_jid):
+    """OWNER's stream, in ROOM_JID made captcha_protected."""
     o, _ = sasl2_password(host, port, owner, owner_password, str(uuid.uuid4()))
     join(o, room_jid, "owner")
     ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
@@ -478,6 +481,11 @@ def webroom(host, port, owner, owner_password, joiner, joiner_password, room_jid
     fs += "<field var=%s><value>1</value></field>" % quoteattr(var)
     ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % (NS_MUC, fs),
         "set", "set", room_jid)
+    return o
+
+
+def webroom(host, port, owner, owner_password, joiner, joiner_password, room_jid, mode=""):
+    o = captcha_room(host, port, owner, owner_password, room_jid)
     s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
     s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
     deadline = time.time() + 100
@@ -588,6 +596,11 @@ def powroom(host, port, owner, owner_password, joiner, joiner_password, room_jid
         fs += "<field var='muc#roomconfig_allow_subscription'><value>1</value></field>"
     ask(o, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % (NS_MUC, fs),
         "set", "set", room_jid)
+    return o
+
+
+def webroom(host, port, owner, owner_password, joiner, joiner_password, room_jid, mode=""):
+    o = captcha_room(host, port, owner, owner_password, room_jid)
     s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
     s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
     form = None
@@ -2502,20 +2515,132 @@ def mucafter(port, room_jid, tag, u2, pw2, host_2, u3, pw3, host_3):
 
 def hold(host, port, jid, password, seconds, *stanzas):
     """A session that sends STANZA... after its presence, prints `ready`,
-    answers pings for SECONDS and closes its stream (`closed`)."""
+    answers pings for SECONDS and closes its stream (`closed`). A STANZA
+    of +N waits N seconds there (`ready` is printed before the first
+    wait; `sent` after each stanza after it)."""
     c = Session(host, port, jid, password)
     c.s.write("<presence/>")
-    for stanza in stanzas:
-        c.s.write(stanza)
-    print("ready", flush=True)
+
+    def pings(until):
+        while time.time() < until:
+            el = c.s.read(max(0.1, until - time.time()))
+            if el is not None and el.tag == q(NS_CLIENT, "iq") and el.get("type") == "get" \
+                    and el.find(q(NS_PING, "ping")) is not None:
+                c.s.write("<iq type='result' id=%s to=%s/>" % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
     deadline = time.time() + float(seconds)
-    while time.time() < deadline:
-        el = c.s.read(max(0.1, deadline - time.time()))
-        if el is not None and el.tag == q(NS_CLIENT, "iq") and el.get("type") == "get" \
-                and el.find(q(NS_PING, "ping")) is not None:
-            c.s.write("<iq type='result' id=%s to=%s/>" % (quoteattr(el.get("id")), quoteattr(el.get("from"))))
+    ready = False
+    for stanza in stanzas:
+        if re.fullmatch(r"\+[0-9.]+", stanza):
+            if not ready:
+                print("ready", flush=True)
+                ready = True
+            pings(time.time() + float(stanza[1:]))
+        else:
+            c.s.write(stanza)
+            if ready:
+                print("sent", flush=True)
+    if not ready:
+        print("ready", flush=True)
+    pings(deadline)
     c.s.close()
     print("closed", flush=True)
+
+
+def https(url, form=None):
+    """GET URL (POST FORM, a dict, when given), its certificate unchecked:
+    (status, body)."""
+    import urllib.error, urllib.parse, urllib.request
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    data = urllib.parse.urlencode(form).encode() if form is not None else None
+    try:
+        with urllib.request.urlopen(url, data=data, context=ctx, timeout=30) as r:
+            return r.status, r.read().decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(errors="replace")
+
+
+def page_pow(body):
+    """The proof of work of a captcha page (ejabberd_captcha:build_pow_html/2)
+    solved: (the challenge's id field or None, the counter), or None."""
+    import html
+    attr = lambda n: re.search(r"""%s=["']([^"']*)["']""" % n, body)
+    prefix, label = attr("data-prefix"), attr("data-label")
+    if not prefix or not label:
+        return None
+    prefix, label = html.unescape(prefix.group(1)), label.group(1)
+    n = 0
+    while not hashlib.sha256(("%s%d" % (prefix, n)).encode()).hexdigest().endswith(label):
+        n += 1
+    m = re.search(r"""<input[^>]*name=["']id["'][^>]*>""", body)
+    m = m and re.search(r"""value=["']([^"']*)["']""", m.group(0))
+    return (html.unescape(m.group(1)) if m else None), str(n)
+
+
+def page_text(body):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", body)).strip()
+
+
+def xwebroom(host, port, owner, owner_password, joiner, joiner_password, room_jid):
+    """A captcha_protected room made through HOST, JOINER's join there
+    challenged: `challenge: ID`, then a line on stdin, `PAGE ANSWER` (two
+    https://node:port bases), and the challenge's page through PAGE, its
+    proof of work answered through ANSWER (the counter the page's script
+    would send): `page through PAGE: STATUS pow=yes|no`, `answer through
+    ANSWER: STATUS TEXT`, then `joined: yes` or `join error: ...`."""
+    o = captcha_room(host, port, owner, owner_password, room_jid)
+    s, _ = sasl2_password(host, port, joiner, joiner_password, str(uuid.uuid4()))
+    s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room_jid + "/joiner"), NS_MUC))
+    deadline = time.time() + 100
+    result = "join error: none within 100 s"
+    while time.time() < deadline:
+        el = s.read(max(1, deadline - time.time()))
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "message") and next(el.iter("{jabber:x:data}x"), None) is not None:
+            m = re.search(r"/captcha/([A-Za-z0-9]+)", el.findtext(q(NS_CLIENT, "body")) or "")
+            if not m:
+                result = "join error: a challenge without a page"
+                break
+            cid = m.group(1)
+            print("challenge: %s" % cid, flush=True)
+            page, answer = sys.stdin.readline().split()
+            status, body = https("%s/captcha/%s" % (page, cid))
+            solved = page_pow(body) if status == 200 else None
+            print("page through %s: %d pow=%s" % (page, status, "yes" if solved else "no"), flush=True)
+            if solved:
+                status, body = https("%s/captcha/%s" % (answer, cid), {"id": cid, "counter": solved[1]})
+                print("answer through %s: %d %s" % (answer, status, page_text(body)), flush=True)
+        elif el.tag == q(NS_CLIENT, "presence") and el.get("from") == room_jid + "/joiner":
+            if el.get("type") == "error":
+                err = el.find(q(NS_CLIENT, "error"))
+                cond = next((c.tag.split("}")[1] for c in err if c.tag.startswith("{urn:ietf:params:xml:ns:xmpp-stanzas}")
+                             and not c.tag.endswith("}text")), "?") if err is not None else "?"
+                result = "join error: %s" % cond
+                break
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                result = "joined: yes"
+                break
+    print(result, flush=True)
+    s.close()
+    o.close()
+
+
+def xwebreg(form_base, post_base, domain, user, password):
+    """mod_register_web's new-account form through FORM_BASE, sent through
+    POST_BASE with its proof of work solved (the page's script's counter):
+    `form through FORM_BASE: STATUS pow=yes|no`, `register through
+    POST_BASE: STATUS TEXT`."""
+    status, body = https("%s/register/new/" % form_base)
+    solved = page_pow(body) if status == 200 else None
+    print("form through %s: %d pow=%s" % (form_base, status, "yes" if solved and solved[0] else "no"), flush=True)
+    if not solved or not solved[0]:
+        return
+    status, body = https("%s/register/new/" % post_base,
+                         {"username": user, "host": domain, "password": password, "password2": password,
+                          "id": solved[0], "counter": solved[1], "register": "Register"})
+    print("register through %s: %d %s" % (post_base, status, page_text(body)), flush=True)
 
 
 def info(host, port, jid, password, to):
@@ -2702,6 +2827,10 @@ if __name__ == "__main__":
         mucafter(int(args[0]), *args[1:])
     elif cmd == "hold" and len(args) >= 5:
         hold(args[0], int(args[1]), *args[2:])
+    elif cmd == "xwebroom" and len(args) == 7:
+        xwebroom(args[0], int(args[1]), *args[2:])
+    elif cmd == "xwebreg" and len(args) == 5:
+        xwebreg(*args)
     elif cmd == "info" and len(args) == 5:
         info(args[0], int(args[1]), *args[2:])
     elif cmd == "stubcomp" and len(args) == 5:

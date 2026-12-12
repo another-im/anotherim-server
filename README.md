@@ -152,9 +152,12 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 - `SEED`: a node with no cluster yet joins the seed's at start
   (`ejabberdctl join_cluster`), once; the nodes may start at once (on an
   empty database they make the tables one at a time). After a restart a
-  node finds itself listed. `make leave` takes this node out (it stops; `make env` without
-  `SEED` before starting it again). A node that was single first starts
-  with an empty `database` volume (its mnesia names the old node).
+  node finds itself listed. `make leave` takes this node out:
+  it stops and another running node removes it from the cluster; `make up`
+  brings it in again. To run it alone instead, empty its `database` volume
+  and `make env` without `SEED` first (its mnesia still names the
+  cluster). A node that was single first starts with an empty `database`
+  volume (its mnesia names the old node).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV
   target of equal weight, or put a TCP balancer in front of 5222, 5223 and
   5443. A session lives on the node its connection reached; resumption and
@@ -175,6 +178,19 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   pools' sum; `NOFILE` (compose.env, 524288) descriptors per node (rootless
   podman: the user's own hard limit at most); the image's ejabberdctl.cfg
   raises Erlang's ports and processes.
+- Tested on one machine: `make test-cluster` (three nodes of one compose
+  project) and `make test-cluster-hosts` (two hosts made by `make env
+  MODE=cluster`, each its own project and network, joined by a network
+  standing for the private link, the operator's PostgreSQL prepared by
+  `make pg-schema`, `make status`, `make dns`, `make leave` and back).
+  Not tested: two real machines; `compose.cluster.yaml`'s published ports
+  (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5351`: the test
+  puts the node on the private network instead) and compose.yaml's;
+  `make pg-schema`'s psql over `--network host` (the test runs it on the
+  private network); `compose.cluster-postgres.yaml` (the first node's
+  bundled PostgreSQL on `NODE:5432`); firewalling the private ports;
+  `SQL_SSL=1`; TLS for the distribution; an upload directory on NFS or
+  CephFS.
 
 ### Images
 
