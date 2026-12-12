@@ -1245,10 +1245,10 @@ None of them needs a line in ejabberd.yml here.
 Two ejabberds, two sets of patches (2026-11-30):
 
 - **The image** (`make image`, `ejabberd/Dockerfile`) is upstream's master
-  at a pinned commit (`EJABBERD_COMMIT`: 8dabd0932 of 2026-11-29, which
-  upstream's configure calls 26.09.179), built from its source (pinned by
+  at a pinned commit (`EJABBERD_COMMIT`: 2897ef11a of 2026-12-10, which
+  upstream's configure calls 26.09.196), built from its source (pinned by
   SHA-256) as upstream's own release (`make rel`, its Erlang/OTP 28 runtime
-  included, in `/opt/ejabberd-26.09.179`), with the patches master does
+  included, in `/opt/ejabberd-26.09.196`), with the patches master does
   not have yet: `ejabberd/patches-master/`, in the order of its `series`,
   the `xmpp-*.patch` to the xmpp library the commit's rebar.lock pins
   (1f05bf01, checked). The build stage runs `ejabberd/patches/test/` on
@@ -1262,7 +1262,7 @@ A newer master: set `EJABBERD_COMMIT`, `EJABBERD_SRC_SHA256`,
 `EJABBERD_VERSION` (`git describe --tags` there, `-g...` dropped, the
 first `-` a dot) and `XMPP_COMMIT` in `ejabberd/Dockerfile`, and drop from
 `ejabberd/patches-master/` what upstream has taken. Where each patch of
-the 26.09 set stands on master 8dabd0932:
+the 26.09 set stands on master 2897ef11a:
 
 | 26.09 patch | on master |
 |---|---|
@@ -1286,7 +1286,7 @@ the 26.09 set stands on master 8dabd0932:
 | ejabberd-muc-captcha-pass-bound | patches-master (master's `remove_online_user/3`, the muc_remove_online_user hook) |
 | ejabberd-muc-captcha-retry | patches-master (the same; no PR yet) |
 | ejabberd-pubsub-pep-from | upstream: a816495f8 (the same), in the pinned commit |
-| ejabberd-pubsub-pep-last-items | upstream: c1119a136 (the same), after the pinned commit: patches-master too |
+| ejabberd-pubsub-pep-last-items | upstream: c1119a136 (the same), in the pinned commit |
 
 The rest of this section is the 26.09 set.
 
@@ -1470,8 +1470,7 @@ its contacts before it sends its presence, so the probe came before the
 caps and the items were dropped (with a few hundred contacts nearly always;
 Conversations then missed contacts' OMEMO keys). `ignore_pep_from_offline`
 (`mod_pubsub`, default true) is honoured again for local contacts. The
-image has the first in its pinned master and takes the second from
-`ejabberd/patches-master/`. `tests/module-deb.sh` and `make test-login`
+image has both in its pinned master. `tests/module-deb.sh` and `make test-login`
 check both live: a contact with 500 more in her roster gets the last item
 from the owner's bare JID, and so does an explicit subscriber.
 

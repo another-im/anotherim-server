@@ -56,10 +56,7 @@
 # (ejabberd-invite-preauth-captcha.patch); a room keeps CAPTCHA passes only
 # when captcha-protected (ejabberd-muc-captcha-pass-bound.patch); a retried
 # join is not failed by the challenge it abandoned
-# (ejabberd-muc-captcha-retry.patch); a local contact coming online gets
-# the user's last PEP items (ejabberd-pubsub-pep-last-items.patch, upstream
-# c1119a136, which master took after the pinned commit). README.md,
-# "Patched ejabberd".
+# (ejabberd-muc-captcha-retry.patch). README.md, "Patched ejabberd".
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is
@@ -75,8 +72,8 @@
 # (through entrypoint.sh, which makes a container stop ejabberd's own),
 # ERLANG_NODE=ejabberd@localhost, SPOOL_DIR pinned to /opt/ejabberd/database
 # itself so a mounted volume is the mnesia directory. <version> is what
-# upstream's configure makes of `git describe` at the commit (26.09.179:
-# 26.09 and 179 commits).
+# upstream's configure makes of `git describe` at the commit (26.09.196:
+# 26.09 and 196 commits).
 #
 # Stages. `release` builds ejabberd; `base` is the runtime with it; `build`
 # compiles the modules, runs their eunit suites and the patches' (eunit
@@ -88,8 +85,8 @@
 # digest.
 ARG DEBIAN_IMAGE=docker.io/library/debian@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c
 ARG ERLANG_IMAGE=docker.io/library/erlang@sha256:c4bccaf81286162e05f6fc6fef3d2d8d005c99a7bf16a8f6557435af75f14010
-ARG EJABBERD_VERSION=26.09.179
-ARG EJABBERD_COMMIT=8dabd0932ac06e05cd0af3190d8777209e065d7d
+ARG EJABBERD_VERSION=26.09.196
+ARG EJABBERD_COMMIT=2897ef11a90071cc0507b73f17f36cb39feeddf6
 
 # ---- the Erlang/OTP 28 image: eunit, and the release's build
 FROM ${ERLANG_IMAGE} AS otp
@@ -99,7 +96,7 @@ FROM otp AS release
 ARG EJABBERD_VERSION
 ARG EJABBERD_COMMIT
 ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/${EJABBERD_COMMIT}.tar.gz
-ARG EJABBERD_SRC_SHA256=a48cfc043e5f834add4e94687731d602cb0b12ae735bebc01d85936bf947e9f8
+ARG EJABBERD_SRC_SHA256=85ea5959556c5db83906c88b0600e2975f95985caafcbafa42979074316ae830
 # the xmpp library of the commit's rebar.lock, checked after the fetch
 ARG XMPP_COMMIT=1f05bf01caa9b3ed4e5dcf2f278f3044c928115d
 RUN set -eux; \

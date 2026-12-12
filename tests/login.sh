@@ -138,8 +138,7 @@ check "the file read back on 5445 and on 5443's /files" \
     has "get through http://127.0.0.1:5445: 200 same" "get through https://127.0.0.1:5443: 200 same"
 check "CORS: any origin" has "cors: *"
 
-# mod_pubsub (ejabberd/patches-master/ejabberd-pubsub-pep-last-items.patch,
-# upstream c1119a136; a816495f8 is in the pinned commit): eli, dora's
+# mod_pubsub (upstream c1119a136 and a816495f8, in the pinned commit): eli, dora's
 # contact with 500 more, comes online again and gets dora's last PEP item
 # from her bare JID; fay, subscribed explicitly to dora's open node, too
 for u in dora eli fay; do ctl register $u "$DOMAIN" secret-$u >/dev/null; done
