@@ -60,9 +60,7 @@ A revoke of an id not listed is `item-not-found`, one without an id
   its id `s…`.
 - **FAST tokens of an agent never seen here** (issued before the module
   ran): a client with `<fast/>` and no user agent, under the same `c…` id
-  its agent would have. Only mod_auth_fast's Mnesia store is looked
-  through for these; with `db_type: sql` there they are not listed, while
-  the tokens of agents the module has seen are, from either store.
+  its agent would have, read from mod_auth_fast's store (Mnesia or SQL).
 - **A push registration** (XEP-0357, mod_push's, mod_apush's alike) that no
   listed client made: a client of its own, `p…`, `type='access'`,
   `<auth/>` empty, `<permission status='restricted'/>`.
@@ -122,9 +120,10 @@ say.
 
 ## What is remembered
 
-For a SASL2 user agent, one Mnesia record per account (`client_access`,
-`disc_copies`, made at the module's first start and copied to a node that
-joins a cluster): the software and device names, the caps node, first and
+For a SASL2 user agent, by `db_type` (`default_db`'s): in SQL one row per
+client (`client_access`, made at start; a Mnesia table from before is
+copied in and dropped), or one Mnesia record per account (`disc_copies`,
+copied to a node that joins a cluster): the software and device names, the caps node, first and
 last seen, how it signed in, its push registrations, its last resource
 and, only with `store_ip: true`, its last address. A client last seen more
 than `keep_for` ago is no longer listed and is dropped at the account's

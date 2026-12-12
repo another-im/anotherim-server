@@ -1,12 +1,17 @@
 # The ejabberd mod_client_access_tests starts: example.com with FAST
 # tokens, push and mod_client_access remembering addresses; forget.example
-# with neither FAST nor push, remembering nothing (keep_for 0).
+# with neither FAST nor push, remembering nothing (keep_for 0); sql.example
+# with FAST tokens and the clients in SQL (SQLite in @DIR@).
 hosts:
   - example.com
   - forget.example
+  - sql.example
 loglevel: warning
 default_db: mnesia
 auth_method: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
 listen: []
 modules:
   mod_disco: {}
@@ -20,3 +25,11 @@ host_config:
       mod_disco: {}
       mod_client_access:
         keep_for: 0
+  sql.example:
+    auth_method: [sql]
+    modules:
+      mod_disco: {}
+      mod_auth_fast:
+        db_type: sql
+      mod_client_access:
+        db_type: sql

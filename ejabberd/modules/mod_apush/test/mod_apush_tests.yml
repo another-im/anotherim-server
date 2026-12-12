@@ -2,13 +2,17 @@
 # example.com with no push window, on nograce.example with the grace period
 # and the read push off, and on throttle.example with a window of a second and no sweep of
 # stale registrations; example.com with mod_privacy and mod_blocking, for a
-# blocked subscription request. @DIR@ is the test's own directory.
+# blocked subscription request. example.com keeps the siblings in SQL
+# (SQLite in @DIR@, the test's own directory), the others in Mnesia.
 hosts:
   - example.com
   - nograce.example
   - throttle.example
 loglevel: warning
 default_db: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
 listen: []
 modules:
   mod_roster: {}
@@ -19,6 +23,7 @@ modules:
   mod_push: {}
   mod_apush:
     push_window: 0
+    db_type: sql
   mod_offline: {}
   mod_privacy: {}
   mod_blocking: {}

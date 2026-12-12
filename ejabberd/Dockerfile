@@ -98,7 +98,9 @@ RUN set -eux; \
     has "$ebin/mod_muc_room.beam" own_affiliation; \
     has "$ebin/ejabberd_captcha.beam" pow_page_url; \
     has "$ebin/mod_invites_register.beam" stands_for_captcha; \
-    has "$ebin/mod_pubsub.beam" maybe_send_last_pep
+    has "$ebin/mod_pubsub.beam" maybe_send_last_pep; \
+    has "$ebin/mod_http_upload.beam" use_remote_slot; \
+    has "$ebin/ejabberd_captcha.beam" check_captcha_here
 
 # ---- the runtime: the release and tini
 FROM ${DEBIAN_IMAGE} AS base

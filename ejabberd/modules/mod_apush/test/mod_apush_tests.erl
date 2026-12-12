@@ -934,7 +934,10 @@ ejabberd_test_() ->
 			       {"a subscription request: who is not pushed", fun subscribe_rules/0},
 			       {"a subscription request: one session's second registration", fun subscribe_sibling/0},
 			       {"a subscription request: a transport's user is not pushed", fun subscribe_transport/0},
-			       {"a subscription request: marked pushed only once a push went", fun subscribe_asked/0}]]
+			       {"a subscription request: marked pushed only once a push went", fun subscribe_asked/0},
+			       {"the siblings' store: SQL or Mnesia, swept, copied from Mnesia", fun sibling_store/0},
+			       {"the account's node: one per account, asked over erpc", fun owner_node/0},
+			       {"the collapse tag's secret: the cluster's cookie's", fun collapse_secret/0}]]
      end}.
 
 start_ejabberd() ->
@@ -1008,12 +1011,13 @@ collect() ->
 
 lifecycle() ->
     ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}, {unacked_message, _},
-				       {unacked_call, _}, {stale_after, _}, {read_push, _}]},
+				       {unacked_call, _}, {stale_after, _}, {read_push, _}, {db_type, _}]},
 		 mod_apush:mod_doc()),
     ?assertEqual([{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
-		  {stale_after, 30}, {read_push, true}],
+		  {stale_after, 30}, {read_push, true}, {db_type, mnesia}],
 		 mod_apush:mod_options(?HOST)),
     ?assert(is_function(mod_apush:mod_opt_type(read_push))),
+    ?assert(is_function(mod_apush:mod_opt_type(db_type))),
     ?assert(mod_apush:read_push_on(?HOST)),
     ?assertNot(mod_apush:read_push_on(?NOGRACE)),
     ?assert(is_function(mod_apush:mod_opt_type(stale_after))),
@@ -3311,3 +3315,83 @@ subscribe_asked() ->
     ?assertEqual([], deliver(presence(subscribe, Dan))),
     ?assertEqual(error, ets_cache:lookup(apush_asked, {?SUE, Dan})),
     ejabberd_auth:remove_user(<<"sue">>, ?HOST).
+
+%% The siblings' store: SQL on example.com, Mnesia on nograce.example. The
+%% sweep takes those of a session older than stale_after days, a removed
+%% account all. With SQL, an old Mnesia table's rows of the host are copied
+%% in once and deleted there; the table goes with its last row when no
+%% host keeps siblings in Mnesia.
+sibling_store() ->
+    {Pub, _} = keypair(),
+    X = xmpp:decode(xmpp:encode(form([key_field(Pub), {<<"apushAccount">>, [?ANN]}]))),
+    Old = misc:usec_to_now(erlang:system_time(microsecond) - 31 * 86400 * 1000000),
+    Sib = fun(Host, Id, Node) ->
+		  {apush_sibling, {<<"ann">>, Host}, Id, <<"primary">>, Node, {<<>>, <<"push.", Host/binary>>, <<>>}, X}
+	  end,
+    [begin
+	 New = Sib(H, erlang:timestamp(), <<"new">>),
+	 Stale = Sib(H, Old, <<"stale">>),
+	 ?assert(mod_apush:update_siblings({<<"ann">>, H}, fun(_) -> true end, [New, Stale])),
+	 ?assertEqual(lists:sort([New, Stale]), lists:sort(mod_apush:siblings(<<"ann">>, H))),
+	 ?assertEqual(ok, mod_apush:sweep(H)),
+	 ?assertEqual([New], mod_apush:siblings(<<"ann">>, H)),
+	 ?assertEqual(ok, mod_apush:remove_user(<<"ann">>, H)),
+	 ?assertEqual([], mod_apush:siblings(<<"ann">>, H))
+     end || H <- [?HOST, ?NOGRACE]],
+    From = Sib(?HOST, erlang:timestamp(), <<"from-mnesia">>),
+    Stays = Sib(?NOGRACE, erlang:timestamp(), <<"stays">>),
+    ok = mnesia:dirty_write(From),
+    ok = mnesia:dirty_write(Stays),
+    ?assertEqual(ok, mod_apush:init_siblings(?HOST, sql)),
+    ?assertEqual([From], mod_apush:siblings(<<"ann">>, ?HOST)),
+    ?assertEqual([], mnesia:dirty_read(apush_sibling, {<<"ann">>, ?HOST})),
+    ?assertEqual([Stays], mnesia:dirty_read(apush_sibling, {<<"ann">>, ?NOGRACE})),
+    %% copied again (another node did it first): still one
+    ok = mnesia:dirty_write(From),
+    ?assertEqual(ok, mod_apush:init_siblings(?HOST, sql)),
+    ?assertEqual([From], mod_apush:siblings(<<"ann">>, ?HOST)),
+    ?assertEqual(ok, mod_apush:drop_siblings_table([])),
+    ok = mnesia:dirty_delete_object(Stays),
+    ?assertEqual(ok, mod_apush:drop_siblings_table([?NOGRACE])),
+    ?assert(lists:member(apush_sibling, mnesia:system_info(tables))),
+    {atomic, ok} = mnesia:clear_table(apush_sibling),	% the other tests' siblings
+    ?assertEqual(ok, mod_apush:drop_siblings_table([])),
+    ?assertNot(lists:member(apush_sibling, mnesia:system_info(tables))),
+    %% (the Mnesia hosts' table back)
+    {atomic, ok} = mnesia:create_table(apush_sibling, [{disc_copies, [node()]}, {type, bag},
+						       {attributes, [us, id, primary, node, service, xdata]}]),
+    ok = mod_apush:remove_user(<<"ann">>, ?HOST).
+
+%% One node per account, the same whatever order the nodes are listed in;
+%% a node leaving moves only its own accounts. The call there carries the
+%% push's marks and brings the subscription counter back; a node that
+%% cannot be asked leaves the decision here.
+owner_node() ->
+    A = ?ANN,
+    ?assertEqual(node(), mod_apush:owner(A, [])),
+    ?assertEqual(n1, mod_apush:owner(A, [n1])),
+    Nodes = [n1, n2, n3],
+    ?assertEqual(mod_apush:owner(A, Nodes), mod_apush:owner(A, lists:reverse(Nodes))),
+    Accounts = [<<"u", (integer_to_binary(I))/binary, "@example.com">> || I <- lists:seq(1, 300)],
+    Before = [mod_apush:owner(Acc, Nodes) || Acc <- Accounts],
+    After = [mod_apush:owner(Acc, [n1, n2]) || Acc <- Accounts],
+    ?assertEqual(Nodes, lists:usort(Before)),
+    ?assert(lists:all(fun({B, Af}) -> B == n3 orelse B == Af end, lists:zip(Before, After))),
+    ?assertEqual(node(), mod_apush:owner(A, mod_apush:running_nodes())),
+    put(apush_subscribe_sent, 2),
+    try
+	?assertEqual([false, false], mod_apush:on_owner(node(), A, reads, [A, [none, {<<"bob@example.com">>, 0}]])),
+	?assertEqual(2, get(apush_subscribe_sent)),
+	?assertEqual([false], mod_apush:on_owner('nowhere@nohost', A, reads, [A, [none]])),
+	put(apush_here, true),
+	?assertEqual([false], mod_apush:on_owner(A, reads, [A, [none]]))
+    after
+	erase(apush_here),
+	erase(apush_subscribe_sent)
+    end.
+
+collapse_secret() ->
+    ?assertEqual(32, byte_size(mod_apush:collapse_secret(nocookie))),
+    ?assertNotEqual(mod_apush:collapse_secret(nocookie), mod_apush:collapse_secret(nocookie)),
+    ?assertEqual(mod_apush:collapse_secret(c1), mod_apush:collapse_secret(c1)),
+    ?assertNotEqual(mod_apush:collapse_secret(c1), mod_apush:collapse_secret(c2)).

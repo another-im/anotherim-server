@@ -872,7 +872,8 @@ register and are pushed as before.
   address's /64) a minute, and at most 1000 guests on the node at once;
   past either, `temporary-auth-failure`. `mod_guests`' `max_logins_per_ip`,
   `login_window` and `max_sessions` in `ejabberd.yml` (0: no limit). The
-  cap counts this node's guests only.
+  rate and the cap count this node's guests only (a cluster of N takes N
+  times as many).
 - **Gone at logout.** When a guest's session ends, ejabberd removes
   everything it kept for it: roster, archive, PEP, private storage,
   vCard, push registrations, invitations, last activity. The release
@@ -890,7 +891,9 @@ register and are pushed as before.
   with `guest-`, or the release's digits alone) that is neither an account
   nor connected, found in `mod_last`'s store (each
   session leaves a row there) and, on Mnesia, in the roster, private
-  storage and vCard tables (`sweep: false` turns it off).
+  storage and vCard tables (`sweep: false` turns it off). In a cluster
+  only a node that starts alone sweeps, and a guest connected to any node
+  is kept.
 - **Not purged, anywhere.** What a guest left outside ejabberd stays: its
   rows in MUX's store (a guest is never a member there, but the archive
   keeps its messages), Matrix gateway rooms, apushd's registrations.
@@ -1232,6 +1235,8 @@ header says what it changes and why.
 | muc-captcha-retry | a retried join not failed by its abandoned challenge | none | yes | yes |
 | pubsub-pep-from | a PEP node's last item from the owner's bare JID | a816495f8 merged in master | yes | no |
 | pubsub-pep-last-items | contacts' last PEP items sent when their caps arrive | c1119a136 merged in master | yes | no |
+| http-upload-cluster-slot | an upload slot from another node of a cluster accepted | none | yes | yes |
+| captcha-cluster | a challenge's page or answer on another node of a cluster | none | yes | yes |
 
 Every name is `ejabberd-<patch>.patch` but the two `xmpp-*`, which go to
 the release's xmpp library (1.13.5).

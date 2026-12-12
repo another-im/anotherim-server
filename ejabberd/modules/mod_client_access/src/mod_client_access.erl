@@ -20,12 +20,13 @@
 %%%   - a session without a user agent (legacy SASL): only while it lives,
 %%%     id "s" + a hash of its resource and its session's time;
 %%%   - FAST tokens no session of this module has seen (issued before it
-%%%     ran; Mnesia's mod_auth_fast only): their agent hash's "c" id;
+%%%     ran): their agent hash's "c" id;
 %%%   - a push registration (XEP-0357, mod_push's, mod_apush's alike) no
 %%%     listed client made: id "p" + a hash of the registration.
 %%%
-%%% A user agent's clients are remembered (one Mnesia record per account,
-%%% replicated over a cluster) for keep_for after they were last seen: the
+%%% A user agent's clients are remembered (db_type: one Mnesia record per
+%%% account, replicated over a cluster, or one SQL row per client) for
+%%% keep_for after they were last seen: the
 %%% software and device names the agent gave, the caps node (XEP-0115) its
 %%% first presence carried, first and last seen, how it signed in
 %%% (password, grant), its push registrations, its last resource and, only
@@ -57,6 +58,7 @@
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
+-include("ejabberd_sql_pt.hrl").
 
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
@@ -77,10 +79,8 @@
 %%--------------------------------------------------------------------
 %% gen_mod
 %%--------------------------------------------------------------------
-start(_Host, _Opts) ->
-    ejabberd_mnesia:create(?MODULE, client_access,
-			   [{disc_copies, [node()]},
-			    {attributes, record_info(fields, client_access)}]),
+start(Host, Opts) ->
+    init_store(Host, gen_mod:get_opt(db_type, Opts)),
     {ok, [{iq_handler, ejabberd_sm, ?NS, process_iq},
 	  {hook, disco_sm_features, disco_sm_features, 50},
 	  {hook, c2s_handle_recv, c2s_handle_recv, 50},
@@ -106,10 +106,11 @@ depends(_Host, _Opts) ->
     [{mod_auth_fast, soft}, {mod_push, soft}].
 
 mod_opt_type(keep_for) -> econf:either(econf:int(0, 0), econf:timeout(second));
-mod_opt_type(store_ip) -> econf:bool().
+mod_opt_type(store_ip) -> econf:bool();
+mod_opt_type(db_type) -> econf:enum([mnesia, sql]).
 
-mod_options(_Host) ->
-    [{keep_for, 30 * 86400 * 1000}, {store_ip, false}].
+mod_options(Host) ->
+    [{keep_for, 30 * 86400 * 1000}, {store_ip, false}, {db_type, ejabberd_option:default_db(Host)}].
 
 mod_doc() ->
     #{desc => ["XEP-0494 Client Access Management for the user's own account: "
@@ -120,7 +121,9 @@ mod_doc() ->
 				    "The default is 30 days, mod_auth_fast's token lifetime; 0 remembers nothing."}},
 	       {store_ip, #{value => "true | false",
 			    desc => "Whether a remembered client keeps the address it last came from. "
-				    "A live session's is listed either way. The default is false."}}]}.
+				    "A live session's is listed either way. The default is false."}},
+	       {db_type, #{value => "mnesia | sql",
+			   desc => "Where the clients are remembered. The default is 'default_db'."}}]}.
 
 keep_for(Host) ->
     gen_mod:get_module_opt(Host, ?MODULE, keep_for) div 1000.
@@ -498,18 +501,8 @@ change(U, S, Fun) ->
 	0 -> ok;
 	Keep ->
 	    Oldest = now_s() - Keep,
-	    F = fun() ->
-			Clients = case mnesia:read(client_access, {U, S}, write) of
-				      [#client_access{clients = Cs}] -> Cs;
-				      [] -> #{}
-				  end,
-			Kept = maps:filter(fun(_, C) -> maps:get(last, C, 0) >= Oldest end, Fun(Clients)),
-			case map_size(Kept) of
-			    0 -> mnesia:delete({client_access, {U, S}});
-			    _ -> mnesia:write(#client_access{us = {U, S}, clients = Kept})
-			end
-		end,
-	    case mnesia:transaction(F) of
+	    Kept = fun(Clients) -> maps:filter(fun(_, C) -> maps:get(last, C, 0) >= Oldest end, Fun(Clients)) end,
+	    case transaction(db(S), U, S, Kept) of
 		{atomic, _} -> ok;
 		{aborted, Reason} ->
 		    ?ERROR_MSG("mod_client_access: cannot store ~ts@~ts's clients: ~p", [U, S, Reason]),
@@ -520,18 +513,122 @@ change(U, S, Fun) ->
 stored(U, S, Now) ->
     case keep_for(S) of
 	0 -> #{};
-	Keep ->
-	    case mnesia:dirty_read(client_access, {U, S}) of
-		[#client_access{clients = Cs}] ->
-		    maps:filter(fun(_, C) -> maps:get(last, C, 0) >= Now - Keep end, Cs);
-		[] -> #{}
-	    end
+	Keep -> maps:filter(fun(_, C) -> maps:get(last, C, 0) >= Now - Keep end, read(db(S), U, S))
     end.
 
 remove_user(User, Server) ->
     U = jid:nodeprep(User),
     S = jid:nameprep(Server),
-    mnesia:dirty_delete(client_access, {U, S}),
+    case db(S) of
+	mnesia -> mnesia:dirty_delete(client_access, {U, S});
+	sql -> ejabberd_sql:sql_query(S, ?SQL("delete from client_access where username=%(U)s and %(S)H"))
+    end,
+    ok.
+
+%%--------------------------------------------------------------------
+%% The store
+%%--------------------------------------------------------------------
+%% db_type mnesia: the client_access table, a record per account. db_type
+%% sql: the client_access table, made here when it is missing (as
+%% mod_tombstones_sql makes its own; ejabberd/sql/modules.sql has the same
+%% DDL), a row per client: its id, when it was last seen, and what is
+%% remembered of it as an Erlang term. A change writes only the rows it
+%% changed, so two sessions of an account on two nodes do not undo each
+%% other's. A client_access table Mnesia still has from before is copied
+%% in once: the host's records, deleted there, and the table with its last
+%% record when no host keeps it in Mnesia.
+db(S) ->
+    gen_mod:get_module_opt(S, ?MODULE, db_type).
+
+init_store(_Host, mnesia) ->
+    ejabberd_mnesia:create(?MODULE, client_access,
+			   [{disc_copies, [node()]},
+			    {attributes, record_info(fields, client_access)}]);
+init_store(Host, sql) ->
+    {atomic, ok} = ejabberd_sql:sql_transaction(Host, fun() -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_ddl()], ok end),
+    case lists:member(client_access, mnesia:system_info(tables)) of
+	true -> migrate(Host);
+	false -> ok
+    end.
+
+sql_ddl() ->
+    [<<"CREATE TABLE IF NOT EXISTS client_access ("
+       " username text NOT NULL,"
+       " server_host text NOT NULL DEFAULT '',"
+       " client_id text NOT NULL,"
+       " last_seen bigint NOT NULL,"
+       " data text NOT NULL)">>,
+     <<"CREATE UNIQUE INDEX IF NOT EXISTS i_client_access_sh_username_client_id"
+       " ON client_access (server_host, username, client_id)">>].
+
+migrate(Host) ->
+    ok = mnesia:wait_for_tables([client_access], timer:minutes(1)),
+    Records = mnesia:dirty_match_object(#client_access{us = {'_', Host}, _ = '_'}),
+    {atomic, ok} = ejabberd_sql:sql_transaction(
+		     Host, fun() -> [sql_replace(U, Host, Cs) || #client_access{us = {U, _}, clients = Cs} <- Records], ok end),
+    lists:foreach(fun mnesia:dirty_delete_object/1, Records),
+    ?INFO_MSG("~B account(s)' clients of ~ts copied from Mnesia into SQL", [length(Records), Host]),
+    drop_table([H || H <- ejabberd_option:hosts(), (catch db(H)) == mnesia]).
+
+%% Mnesia's table gone once it is empty and no host (Mnesia) keeps it.
+drop_table(Mnesia) ->
+    case Mnesia == [] andalso mnesia:table_info(client_access, size) == 0 of
+	true -> {atomic, ok} = mnesia:delete_table(client_access), ok;
+	false -> ok
+    end.
+
+transaction(mnesia, U, S, Kept) ->
+    mnesia:transaction(
+      fun() ->
+	      Clients = case mnesia:read(client_access, {U, S}, write) of
+			    [#client_access{clients = Cs}] -> Cs;
+			    [] -> #{}
+			end,
+	      New = Kept(Clients),
+	      case map_size(New) of
+		  0 -> mnesia:delete({client_access, {U, S}});
+		  _ -> mnesia:write(#client_access{us = {U, S}, clients = New})
+	      end
+      end);
+transaction(sql, U, S, Kept) ->
+    ejabberd_sql:sql_transaction(
+      S, fun() ->
+		 {selected, Rows} = ejabberd_sql:sql_query_t(sql_select(U, S)),
+		 Clients = sql_clients(Rows),
+		 sql_diff(U, S, Clients, Kept(Clients))
+	 end).
+
+read(mnesia, U, S) ->
+    case mnesia:dirty_read(client_access, {U, S}) of
+	[#client_access{clients = Cs}] -> Cs;
+	[] -> #{}
+    end;
+read(sql, U, S) ->
+    {selected, Rows} = ejabberd_sql:sql_query(S, sql_select(U, S)),
+    sql_clients(Rows).
+
+sql_select(U, S) ->
+    ?SQL("select @(client_id)s, @(data)s from client_access where username=%(U)s and %(S)H").
+
+sql_clients(Rows) ->
+    maps:from_list([{Id, binary_to_term(base64:decode(Data), [safe])} || {Id, Data} <- Rows]).
+
+%% The account's rows all Clients' (copied again: the same).
+sql_replace(U, S, Clients) ->
+    ejabberd_sql:sql_query_t(?SQL("delete from client_access where username=%(U)s and %(S)H")),
+    sql_diff(U, S, #{}, Clients).
+
+%% The rows of Old that New changed or dropped, written.
+sql_diff(U, S, Old, New) ->
+    [ejabberd_sql:sql_query_t(?SQL("delete from client_access where username=%(U)s and client_id=%(Id)s and %(S)H"))
+     || Id <- maps:keys(Old), maps:get(Id, New, undefined) /= maps:get(Id, Old)],
+    [begin
+	 Last = maps:get(last, C, 0),
+	 Data = base64:encode(term_to_binary(C)),
+	 ejabberd_sql:sql_query_t(
+	   ?SQL_INSERT("client_access", ["username=%(U)s", "server_host=%(S)s", "client_id=%(Id)s",
+					 "last_seen=%(Last)d", "data=%(Data)s"]))
+     end || {Id, C} <- maps:to_list(New), maps:get(Id, Old, undefined) /= C],
     ok.
 
 %%--------------------------------------------------------------------
@@ -556,18 +653,27 @@ del_fast(U, S, Sha) ->
 	       ok
     end.
 
-%% Tokens of agents not known here, as {Sha, CreatedAt}: Mnesia's store
-%% can be read by account; SQL's is not looked through.
+%% Tokens of agents not known here, as {Sha, CreatedAt}, read by account
+%% from mod_auth_fast's store (its backends have no call for it).
 fast_orphans(U, S, Now) ->
-    case fast_mod(S) of
-	mod_auth_fast_mnesia ->
-	    Rows = mnesia:dirty_select(mod_auth_fast, [{{mod_auth_fast, {S, U, '$1'}, '_', '$2', '$3'},
-							 [], [{{'$1', '$2', '$3'}}]}]),
-	    Found = [{Sha, Created} || {<<_, $:, _, Sha:32/binary>>, Created, Expires} <- Rows, Expires > Now],
-	    [{Sha, lists:min([C || {H, C} <- Found, H == Sha])} || Sha <- lists:usort([H || {H, _} <- Found])];
-	_ ->
-	    []
-    end.
+    Found = [{Sha, Created} || {Sha, Created, Expires} <- fast_rows(fast_mod(S), U, S), Expires > Now],
+    [{Sha, lists:min([C || {H, C} <- Found, H == Sha])} || Sha <- lists:usort([H || {H, _} <- Found])].
+
+fast_rows(mod_auth_fast_mnesia, U, S) ->
+    Rows = mnesia:dirty_select(mod_auth_fast, [{{mod_auth_fast, {S, U, '$1'}, '_', '$2', '$3'},
+						 [], [{{'$1', '$2', '$3'}}]}]),
+    [{Sha, Created, Expires} || {<<_, $:, _, Sha:32/binary>>, Created, Expires} <- Rows];
+fast_rows(mod_auth_fast_sql, U, S) ->
+    {selected, Rows} = ejabberd_sql:sql_query(
+			 S, ?SQL("select @(ua)s, @(created_at)t, @(expires)t from auth_fast_tokens"
+				 " where username=%(U)s and %(S)H")),
+    [{Sha, datetime_s(Created), datetime_s(Expires)} || {UA, Created, Expires} <- Rows,
+							 <<_, Sha:32/binary>> <- [base64:decode(UA)]];
+fast_rows(_, _U, _S) ->
+    [].
+
+datetime_s(DateTime) ->
+    calendar:datetime_to_gregorian_seconds(DateTime) - 719528 * 86400.
 
 %%--------------------------------------------------------------------
 %% Push registrations (mod_push's store, mod_apush's among them)

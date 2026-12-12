@@ -68,15 +68,19 @@ while it is there, and an App Server's refusal or another enable of the
 node deletes by that id. The iOS app registers two in one session, the
 alert token's and PushKit's (libtacky enables a device's targets
 together), so a second apush enable of another node with the same App
-Server in a session that has one is kept by `mod_apush` (Mnesia,
-`apush_sibling`, disc copies) and answered by it, never reaching
+Server in a session that has one is kept by `mod_apush` (`db_type`,
+`default_db`'s: the `apush_sibling` table in SQL, made at start, or in
+Mnesia) and answered by it, never reaching
 `mod_push`. Every push `mod_push` sends to the session's registration --
 pending, archive, offline, the keepalive's wake-up -- goes to it too,
 decided as a registration of its own (its calls, its window); a refusal
 other than `wait` drops it alone. A disable of its node is answered here.
 Enabling the session's own again keeps it; the next session's enables
 make the pair again, in whichever order they come, and drop what the
-session before left. `mod_client_access` does not list it.
+session before left. `mod_client_access` does not list it. The daily
+sweep drops a sibling of a session older than `stale_after` days, as it
+does `mod_push`'s registrations. With SQL, a Mnesia `apush_sibling` table
+from before is copied in at start and dropped.
 
 ## What wakes a device
 
@@ -504,17 +508,23 @@ too: libtacky's `tackycrypto::box_open apush-v2` opens it. In the clear apushd g
 for a wake-up, `read` for a read push, `callend` for a call-end push (nothing for a subscription request), and on a message `apushCollapse`, the chat's tag, which
 apushd gives APNs as `apns-collapse-id` so that the chat's notification
 replaces the one before: base64url without padding of the first 16 bytes
-of HMAC-SHA256(the node's secret, account || 0 || chat), the chat as in
-the summary, the secret 32 random bytes made when the node starts the
-module. It names no chat; a restart only means one notification is not
-replaced.
+of HMAC-SHA256(the secret, account || 0 || chat), the chat as in the
+summary, the secret derived from the Erlang cookie (the same on every node
+of a cluster; 32 random bytes on a node that is not distributed). It names
+no chat.
 
-## Not kept across a cluster
+## A cluster
 
-The grace period, the counts, the push windows, the calls remembered for
-the call-end push, the subscription requests pushed and the rooms' salts are per node, in memory: a push from another node does not see the user's activity there,
-and a restart starts the counts over and loses an open window's trailing
-push.
+The grace period, the counts, the push windows and deferred pushes, the
+calls remembered for the call-end push and the subscription requests
+pushed are in memory on one node per account: a hash of the account over
+the running nodes. Every push decision about the account, and every
+activity that changes them, is made there (an erpc call from the node
+where the session is or the stanza was routed). A node joining or leaving
+moves only its share of the accounts, whose state starts over as after a
+restart: at worst one push too many or one late. A restart starts the
+counts over and loses an open window's trailing push. The rooms' salts are
+cached per node.
 
 ## Tests
 
