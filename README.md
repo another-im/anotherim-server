@@ -78,17 +78,6 @@ another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`
 (libtacky 1.3 on), and only these: every module, the Matrix gateway, the
 people directory and apushd read, advertise, answer and send them alone.
 
-**Removed:** the first names, `urn:tacky:<name>:<n>`, deprecated since
-2026-11-21, are no longer read, advertised, answered or sent
-(`mod_matrix_gw_ns`, which renamed them at the gateway's edge, is gone).
-Clients on libtacky 1.2.x / app 0.8.x (and the Swift app before its move)
-lose, on this server: push hints, quiet and sealed-signal handling and poll
-and live-location kinds in `mod_apush`, the extension elements of `mod_client_access`, the
-Matrix gateway's MatrixRTC iq, the people directory's listing iq, and
-apushd's Web Push key, FCM module and register command. apushd's register
-secret keeps its HMAC label `urn:tacky:push:register:0`: a crypto label,
-part of the secret's format, never on the wire.
-
 ## Running a server
 
 ```sh
@@ -508,10 +497,7 @@ contact. The gateway's engine is one end of the media towards the devices
 
 `make env` refuses a range that overlaps another UDP port the server
 publishes: 3478, the TURN relay's 49160-49199 and, with `MUX=1`, the
-group rooms' voice on 50000-50200 and 3479. A deployment made before
-2026-11-27 keeps the old default, 50000-50099, in its gateway's env; with
-`MUX=1` it gives `make env ... TACKYGRAM_CALL_PORTS=50300-50399` once (and
-opens that range in the firewall instead).
+group rooms' voice on 50000-50200 and 3479.
 
 Open that UDP range in the firewall to wherever the users' clients are,
 beside 3478 and the TURN relay's 49160-49199, which serve the clients
@@ -1559,85 +1545,6 @@ as a member), before the 322 for every session. Test:
 sequence of #64, two sessions removed with 322 and a third refused, the
 subscription gone and its next session refused, a member still in with
 its remembered role).
-
-## Production: what this release changes (2026-11-23)
-
-For a server on ProcessOne's ejabberd 26.09-1 .deb with our packages
-(`make module-deb`; the set in `/data/another-releases/server-<date>/`),
-in this order, the deploy itself being the operator's:
-
-1. **The patch package and the guests.** `ejabberd-patch-captcha-pow` of
-   this build (the eleventh patch, the roster probe since
-   server-2026-11-24, the ninth and tenth patches, SASL2 for anonymous logins and
-   no FAST token or SCRAM upgrade for them, the seventh and eighth, the
-   guests' names `guest-<hex>` with the xmpp library's half, the sixth,
-   SASL ANONYMOUS, and the fifth, the resumption wait, are in it;
-   twenty-seven files diverted now, four of them in `lib/xmpp-1.13.5/ebin`;
-   `mod_roster` new among them since server-2026-11-24; since server-2026-11-23b, `mod_auth_fast`, `mod_scram_upgrade` and
-   `xmpp_stream_in` are new among them) and
-   `ejabberd-mod-guests`, then `ejabberd-mod-apush` of this build (the
-   subscribe pushes for a transport's users, the call-end push). A restart
-   of ejabberd after the patch package.
-2. **Guests only with the group rooms.** Anonymous logins are for MUX's
-   guests: turn them on only where `mux.<domain>` runs, with the whole
-   "Guests" recipe (`anonymous_username: {prefix: guest-, hex: 16}` at the
-   top level, `host_config` for the one domain with `auth_method: [sql,
-   anonymous]` (production's accounts are on SQL, pgsql),
-   `anonymous_protocol: sasl_anon`, the ACLs `anonymous` and
-   `guest_names` and the `deny:` rules, `mod_register: {access: register}`,
-   `mod_guests` with `services: [conference.<domain>, mux.<domain>]`, the
-   shaper `guest`, `max_user_sessions`), and an explicit `anonymous_pow`
-   (the image's default is `auto`, `captcha_pow`'s: on
-   production say the number, so a later change of `captcha_pow` does not
-   move it unseen). Before that: `ejabberdctl registered_users <domain> |
-   grep -E '^(guest-|[0-9]{16,}$)'` prints nothing (such a name would get
-   a guest's rights). Without the group rooms, change nothing of this but
-   one: the ACL `guest_names`, the rule `register` with `- deny:
-   guest_names` first and `mod_register`'s `access: register` may go in
-   now on any host (they refuse only names starting with `guest-` or of 16
-   digits or more), so no such account is made before the guests come and
-   the check above stays empty:
-
-   ```yaml
-   acl:
-     guest_names:
-       user_regexp:
-         - "^guest-"
-         - "^[0-9]{16,}$"
-   access_rules:
-     register:
-       - deny: guest_names
-       - allow: all            # or what the rule allowed before
-   modules:
-     mod_register:
-       access: register        # beside the options it has
-   ```
-3. **Tombstones.** `ejabberd-mod-tombstones` and `mod_tombstones: {access:
-   accounts}` under `modules:` (with the `accounts` rule from the recipe;
-   `{}` on a host without anonymous logins), on every node. Accounts
-   removed before it has no tombstone.
-4. **The small ones.** `mod_time: {}` under `modules:` (XEP-0202; the
-   clients align their stamps to it; production has it already); under `api_permissions`, no "public
-   commands" for the loopback (`status` and `connected_users_number` were
-   answered to any local request unauthenticated; nothing of ours calls
-   the HTTP API, ejabberdctl does the work).
-5. **MUX** (when the group rooms go to production): the listener on 5348
-   with `hosts: {mux.<domain>: {password: ...}}` (production has it
-   already), the image `mux:0.1` by the quadlet, the voice ports and
-   `sfu.<domain>` as "Group rooms (MUX)" says; `make dns MUX=1` for the
-   records, the certificate naming `mux.<domain>`. The quadlet's command
-   gives `-anonymous-users '^guest-[0-9a-f]+$|^[0-9]{16,}$'`, as
-   compose.mux.yaml does: the 0.1 image's default knows the digits alone,
-   so without it a guest that does not say `<guest/>` would be taken for
-   an account there (the image after mux c5bbf54 defaults to both). It
-   also gives `-web https://web.another.im/` (or `MUX_WEB=` in its
-   environment, which an image without the option ignores): the web app
-   whose guest page takes the rooms' guests, announced in the policy form
-   (mux c102ecc); clients offer a room's browser guest link,
-   `https://web.another.im/m/ROOM/TOKEN`, only where the room's service
-   names one, and the page signs the guest in on another.im, the room's
-   own server. `make env MUX=1` writes `MUX_WEB=https://web.<domain>/` into
-   mux/env (the environment's `MUX_WEB` wins, empty for none).
 
 ## Tests
 

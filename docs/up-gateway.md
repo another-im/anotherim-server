@@ -138,14 +138,3 @@ A server on ProcessOne's .deb rather than this compose deployment needs
 the same pieces by hand: apushd with the `unifiedPush` block in its
 settings (apushd's README), `up.<domain>` allowed on its component
 listener, and the proxy.
-
-## A note for the AnotherIM clients (not done)
-
-anotherim-js on Android could itself be a UnifiedPush distributor later,
-as Conversations is: register at the account's `up.<domain>` (or any
-gateway of the protocol) per app instance with hashed application and
-instance names, keep (account, instance) -> app, answer each `<push/>`
-by handing its bytes to the app (the UnifiedPush Android API's `MESSAGE`
-broadcast) and with `item-not-found` for an app that unregistered, and
-register again before `expiration`. The app's own wake-ups stay on
-apushd's App Server as today. Out of scope for now.
