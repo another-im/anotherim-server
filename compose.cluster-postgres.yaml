@@ -1,0 +1,7 @@
+# The first node's bundled PostgreSQL in a cluster (make env MODE=cluster
+# without SEED and SQL_HOST): published on the host's private address, for
+# the other nodes (their SQL_HOST is this node's NODE).
+services:
+  postgres:
+    ports:
+      - "${NODE:?}:5432:5432"

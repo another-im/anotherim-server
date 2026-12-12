@@ -128,6 +128,61 @@ deployment of an older image (mnesia and SQLite) moves with `ejabberdctl
 export2sql <domain> <file>`, then `psql -f <file>` into the new database;
 not automated.
 
+### Modes and cluster
+
+`make env MODE=single` (the default) is one node, `ejabberd@localhost`.
+`MODE=cluster` makes this host one node of several on one PostgreSQL;
+everything else (the image, `ejabberd.yml`, the parts) is the same. The
+nodes hold nothing that lasts (mnesia has only RAM tables), so a broken
+node is wiped and joins again.
+
+```sh
+# the first host (10.0.0.1), its bundled PostgreSQL published on 10.0.0.1
+# for the others; or SQL_HOST=... of your own on every node
+make env DOMAIN=chat.example IP=203.0.113.7 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR=/srv/uploads
+make up DOMAIN=chat.example
+# each other host: the first's state/<domain>/ copied (the same secrets,
+# cookie, keys and certificate), then
+make env DOMAIN=chat.example IP=203.0.113.8 MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 \
+    SQL_HOST=10.0.0.1 UPLOAD_DIR=/srv/uploads
+make up DOMAIN=chat.example
+make status DOMAIN=chat.example        # list_cluster shows every node
+make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
+```
+
+- `NODE` is the host's private IPv4 address; the node is `ejabberd@<NODE>`
+  and listens for the others on `ERL_DIST_PORT` (4370) alone, published on
+  `NODE` (`compose.cluster.yaml`; no epmd). Open it, and 5432 to the
+  PostgreSQL, between the nodes only (a private network or WireGuard); the
+  cookie is `ERLANG_COOKIE` in `secrets.env`. Erlang's distribution is not
+  encrypted: TLS for it (`-proto_dist inet_tls` with the server's
+  certificate, through `ERL_OPTIONS`) is the operator's, off by default.
+- `SEED`: a node with no cluster yet joins the seed's at start
+  (`ejabberdctl join_cluster`), once; after a restart it finds itself
+  listed. `make leave` takes this node out (it stops; `make env` without
+  `SEED` before starting it again). A node that was single first starts
+  with an empty `database` volume (its mnesia names the old node).
+- Clients: `make dns ... NODES=` gives every node an A record and an SRV
+  target of equal weight, or put a TCP balancer in front of 5222, 5223 and
+  5443. A session lives on the node its connection reached; resumption and
+  routing work across nodes. `CERTS=files` only (one certificate on every
+  node: ejabberd's ACME answers on one); TURN and the bytestreams proxy are
+  per node (`IP` is the node's public address).
+- Uploads: `UPLOAD_DIR`, a directory every node mounts (NFS, CephFS),
+  writable by uid 9000; `upload.<domain>` proxies to any node.
+- Components: the component listeners take connections on `NODE` too
+  (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
+  runs beside every node; MUX, the gateways and the directory run once,
+  connected to any node, and every node's users reach them. The Matrix
+  gateway (`MATRIX_GW=1`) keeps its state in mnesia on one node: not in a
+  cluster yet.
+- Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
+- Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
+  the load), `SQL_POOL=32`, PostgreSQL with `max_connections` above the
+  pools' sum; `NOFILE` (compose.env, 524288) descriptors per node (rootless
+  podman: the user's own hard limit at most); the image's ejabberdctl.cfg
+  raises Erlang's ports and processes.
+
 ### Images
 
 | image | from | default |

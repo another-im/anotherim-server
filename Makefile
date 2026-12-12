@@ -14,6 +14,7 @@
 #   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
 #                                      in libtacky's build image, against a built checkout
 #   make test                          the image's build, stopping at the test stage (eunit)
+#   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
@@ -28,12 +29,13 @@
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
 #            [UP_GATEWAY=1 [UP_GATEWAY_OPEN=1] [UP_GATEWAY_DENY=...] [UP_GATEWAY_PORT=8091] [UP_GATEWAY_URL=https://...]]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
-#            [SQL_POOL=10]
+#            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make directory-import DOMAIN=... CSV=registry.csv
 #                                      a registry (jid,name,phone,code) into the running directory
-#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1]
+#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1] [NODES="ip1 ip2 ..."]
 #                                      state/<domain>/dns.zone: the records the domain needs
+#                                      (with NODES a cluster's: an A record and SRV target per node)
 #                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
 #   make test-deltagram                make env DELTAGRAM=1 and make dns with a stand-in gateway
 #                                      image, and compose config with its file (tests/deltagram.sh)
@@ -46,11 +48,12 @@
 #   make pg-schema DOMAIN=...          ejabberd/sql/ (ejabberd/sql/init.sh) into the PostgreSQL: the
 #                                      operator's (SQL_HOST) before ejabberd first starts, or the bundled one
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
+#   make leave DOMAIN=...              this host's node leaves its cluster (README.md "Modes and cluster")
 #
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status
+.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -196,6 +199,12 @@ test-account-quota: image
 test-offline: image
 	ENGINE=$(ENGINE) tests/offline.sh $(IMAGE)
 
+# A cluster on one host (tests/compose.cluster-test.yaml): three nodes on
+# the bundled PostgreSQL joining by SEED, a login on another node than the
+# registration's (tests/cluster.sh). ~2 min.
+test-cluster: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) POSTGRES_IMAGE=$(POSTGRES_IMAGE) tests/cluster.sh $(IMAGE)
+
 # Server pings: a client that stops answering is offline (or, with stream
 # management, held for resumption and then offline) within minutes. ~4 min.
 test-ping: image
@@ -265,13 +274,21 @@ dns:
 	  echo '$$ORIGIN $(DOMAIN).'; \
 	  echo '$$TTL 3600'; \
 	  for h in @ conference; do \
-	    printf '%-30s IN A     %s\n' $$h $(IP); \
+	    for a in $(or $(NODES),$(IP)); do printf '%-30s IN A     %s\n' $$h $$a; done; \
 	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' $$h $(IP6);) \
 	  done; \
-	  printf '%-30s IN SRV   0 5 %s $(DOMAIN).\n' \
-	    _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
-	    _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
-	    _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478; \
+	  targets='$(DOMAIN).'; \
+	  if [ -n '$(NODES)' ]; then \
+	    echo '; a cluster: each node by name, one SRV target each (equal priority and weight)'; \
+	    i=0 targets=; for a in $(NODES); do i=$$((i + 1)); \
+	      printf '%-30s IN A     %s\n' node$$i $$a; targets="$$targets node$$i.$(DOMAIN)."; done; \
+	  fi; \
+	  for t in $$targets; do \
+	    printf "%-30s IN SRV   0 5 %s $$t\n" \
+	      _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
+	      _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
+	      _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478; \
+	  done; \
 	  if [ '$(public_push)' = 1 ]; then \
 	    echo '; push.$(DOMAIN): the App Server of other servers'"'"' accounts (PUBLIC_PUSH=1), reached on 5269;'; \
 	    echo '; its A record is for the certificate'"'"'s HTTP-01 with CERTS=acme'; \
@@ -394,3 +411,12 @@ status:
 	$(need_env)
 	$(compose) ps
 	$(compose) exec ejabberd ejabberdctl status
+	$(compose) exec ejabberd ejabberdctl list_cluster
+
+# This host's node leaves its cluster: its mnesia's copy goes and the node
+# stops (ejabberdctl leave_cluster); then make env without SEED (or
+# MODE=single) before make up, or it joins again.
+leave:
+	$(need_domain)
+	$(need_env)
+	$(compose) exec -T ejabberd sh -c 'ejabberdctl leave_cluster "ejabberd@$$NODE"'

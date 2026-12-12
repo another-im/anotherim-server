@@ -77,6 +77,15 @@
 #     env            0600, rewritten: mux.<domain>, the server's domain, the
 #                    port of its own listener (5348) and its own secret
 #
+# MODE=single (the default) or cluster (README.md "Modes and cluster"), kept in
+# compose.env. In a cluster: NODE, this host's private IPv4 address, the node
+# ejabberd@<NODE>; SEED, the first node's (empty on the first node itself),
+# which this one joins; ERL_DIST_PORT (4370), the distribution's one port,
+# published on NODE alone; UPLOAD_DIR, the uploads' directory every node
+# mounts; ERLANG_COOKIE in secrets.env (made once: copy the state directory
+# to the other hosts). CERTS=acme is refused there; SQL_HOST is needed but
+# on the first node, whose bundled PostgreSQL is then published on NODE.
+#
 # PUBLIC_PUSH=1 opens push.<domain> to the accounts of other servers (XEP-0357
 # over federation: README.md "Push for other servers"), PUBLIC_PUSH=0 closes
 # it; PUBLIC_PUSH_DENY lists the server domains refused there (spaces or
@@ -246,6 +255,30 @@ case ${SQL_PASSWORD:-} in
 esac
 pg_bundled=; [ "$sql_host" != postgres ] || pg_bundled=1
 
+# ejabberd's descriptors (compose.yaml's ulimit)
+nofile=$(keep compose.env NOFILE 524288)
+case $nofile in ''|0*|*[!0-9]*) die "NOFILE is a number of descriptors, not '$nofile'" ;; esac
+# single or cluster
+mode=$(keep compose.env MODE single)
+case $mode in
+    single) node= seed= dist_port= upload_dir= ;;
+    cluster)
+        node=$(keep compose.env NODE '') seed=$(keep compose.env SEED '')
+        dist_port=$(keep compose.env ERL_DIST_PORT 4370) upload_dir=$(keep compose.env UPLOAD_DIR '')
+        is_ip() { echo "$1" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+        is_ip "$node" || die "MODE=cluster: NODE is this host's private IPv4 address, not '$node'"
+        [ -z "$seed" ] || is_ip "$seed" || die "SEED is the first node's private IPv4 address, not '$seed'"
+        [ "$seed" != "$node" ] || seed=
+        case $dist_port in ''|0*|*[!0-9]*) die "ERL_DIST_PORT is a port, not '$dist_port'" ;; esac
+        [ "$CERTS" != acme ] || die "MODE=cluster takes CERTS=files: ejabberd's ACME answers on one node only (README.md \"Modes and cluster\")"
+        case $upload_dir in /*) ;; *) die "MODE=cluster: UPLOAD_DIR is the absolute path of the uploads' directory all nodes share, not '$upload_dir'" ;; esac
+        [ -d "$upload_dir" ] || die "UPLOAD_DIR=$upload_dir: no such directory"
+        [ -z "$pg_bundled" ] || [ -z "$seed" ] ||
+            die "MODE=cluster: SQL_HOST is the PostgreSQL the nodes share (the first node's NODE when it runs the bundled one)"
+        ;;
+    *) die "MODE is single or cluster, not '$mode'" ;;
+esac
+
 # ejabberd; with MUX=1 the domain takes anonymous logins too (SASL
 # ANONYMOUS beside the accounts' SCRAM and FAST): the group rooms' guests
 auth=sql services="[conference.$DOMAIN]"
@@ -265,7 +298,11 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
     "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" \
     "EJABBERD_MACRO_SQL_HOST=$sql_host" "EJABBERD_MACRO_SQL_PORT=$sql_port" \
     "EJABBERD_MACRO_SQL_DATABASE=$sql_db" "EJABBERD_MACRO_SQL_USER=$sql_user" \
-    "EJABBERD_MACRO_SQL_POOL=$sql_pool" "EJABBERD_MACRO_SQL_SSL=$sql_ssl_macro" > "$state/settings.env"
+    "EJABBERD_MACRO_SQL_POOL=$sql_pool" "EJABBERD_MACRO_SQL_SSL=$sql_ssl_macro" \
+    "EJABBERD_MACRO_COMPONENT_LISTEN=$([ "$mode" = cluster ] && echo 0.0.0.0 || echo 127.0.0.1)" > "$state/settings.env"
+# a cluster's node: its name, the seed it joins, the distribution's port
+# (the image's ejabberdctl.cfg and entry point)
+[ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" >> "$state/settings.env"
 # the Matrix gateway, off unless asked for: the image's entry point reads
 # MATRIX_GW (ejabberd/matrix-gw.yml)
 [ -z "$MATRIX_GW" ] || echo "MATRIX_GW=1" >> "$state/settings.env"
@@ -286,6 +323,8 @@ if [ -n "${SQL_PASSWORD:-}" ]; then
 fi
 grep -q '^EJABBERD_MACRO_SQL_PASSWORD=.' "$state/secrets.env" ||
     echo "EJABBERD_MACRO_SQL_PASSWORD=s$(rand)" >> "$state/secrets.env"
+# the Erlang cookie, the same on every node of a cluster
+grep -q '^ERLANG_COOKIE=.' "$state/secrets.env" || echo "ERLANG_COOKIE=$(rand)" >> "$state/secrets.env"
 sql_password=$(sed -n 's/^EJABBERD_MACRO_SQL_PASSWORD=//p' "$state/secrets.env")
 # the bundled PostgreSQL's own settings: its first start makes the user and
 # the database, and runs ejabberd/sql/init.sh (compose.postgres.yaml)
@@ -316,6 +355,8 @@ people_secret=$(component PEOPLE_COMPONENT "p$(rand)" people)
 # compose
 files=compose.yaml
 [ -n "$pg_bundled" ] && files=$files:compose.postgres.yaml
+[ "$mode" = cluster ] && files=$files:compose.cluster.yaml
+[ "$mode" = cluster ] && [ -n "$pg_bundled" ] && files=$files:compose.cluster-postgres.yaml
 [ "$CERTS" = acme ] && files=$files:compose.acme.yaml
 [ -n "$TACKYGRAM" ] && files=$files:compose.tackygram.yaml
 [ -n "$TACKYGRAM" ] && [ "$CERTS" = acme ] && files=$files:compose.tackygram-acme.yaml
@@ -335,6 +376,14 @@ files=compose.yaml
     echo "APUSHD_IMAGE=$APUSHD_IMAGE"
     [ -z "$pg_bundled" ] || echo "POSTGRES_IMAGE=$POSTGRES_IMAGE"
     echo "SQL_SSL=$sql_ssl"
+    echo "NOFILE=$nofile"
+    echo "MODE=$mode"
+    if [ "$mode" = cluster ]; then
+        echo "NODE=$node"
+        echo "SEED=$seed"
+        echo "ERL_DIST_PORT=$dist_port"
+        echo "UPLOAD_DIR=$upload_dir"
+    fi
     echo "UPLOAD_PORT=$upload_port"
     if [ -n "$TACKYGRAM" ]; then
         echo "TACKYGRAM_IMAGE=$TACKYGRAM_IMAGE"

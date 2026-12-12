@@ -33,6 +33,10 @@ services:
       # the certificate: PEM files (self-signed, or one of your own); empty
       # with CERTS=acme, whose certificate is in the database volume
       - ./state/${DOMAIN:?}/certs:/opt/ejabberd/conf/certs:ro,z
+    # a descriptor per connection: as many as the host lets (NOFILE,
+    # compose.env; rootless podman: at most the user's own hard limit)
+    ulimits:
+      nofile: {soft: "${NOFILE:-524288}", hard: "${NOFILE:-524288}"}
     restart: unless-stopped
 
   # The push App Server, in ejabberd's network namespace: it reaches the

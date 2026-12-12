@@ -13,12 +13,19 @@
 # with the gateway's listener, ACL and module added. Off (0 or unset) it
 # runs on ejabberd.yml, with no mod_matrix_gw and nothing on 8448.
 #
-# A foreground run waits for PostgreSQL to take connections first.
+# A foreground run waits for PostgreSQL to take connections first, and
+# with NODE and SEED (a cluster) joins the seed's cluster once started.
 case "${MATRIX_GW:-}" in
     1) export EJABBERD_CONFIG_PATH=/opt/ejabberd/conf/matrix-gw.yml ;;
     ''|0) ;;
     *) echo "ejabberd-entrypoint: MATRIX_GW is 0 or 1, not '$MATRIX_GW'" >&2; exit 1 ;;
 esac
+# A cluster's nodes share ERLANG_COOKIE (make env: secrets.env); without
+# it the release makes one of its own at the first start.
+if [ -n "${ERLANG_COOKIE:-}" ]; then
+    (umask 077; printf '%s' "$ERLANG_COOKIE" > /opt/ejabberd/.erlang.cookie.tmp) &&
+        mv /opt/ejabberd/.erlang.cookie.tmp /opt/ejabberd/.erlang.cookie
+fi
 case "${1:-}" in
     foreground|foreground-quiet) ;;
     *) exec ejabberdctl "$@" ;;
@@ -37,6 +44,21 @@ if [ -n "${EJABBERD_MACRO_SQL_HOST:-}" ]; then
 fi
 ejabberdctl "$@" &
 pid=$!
+# SEED (a cluster's other nodes): once started, a node that the seed's
+# cluster does not list yet joins it (ejabberdctl join_cluster: its mnesia
+# copied from there), retried while the seed is away. A node that is
+# clustered already, after a restart, finds it listed and does nothing; the
+# seed itself never joins.
+if [ -n "${SEED:-}" ] && [ "${SEED}" != "${NODE:-}" ]; then
+    (
+        until ejabberdctl started >/dev/null 2>&1; do sleep 2; done
+        until ejabberdctl list_cluster 2>/dev/null | grep -qx "ejabberd@$SEED"; do
+            echo "ejabberd-entrypoint: joining ejabberd@$SEED" >&2
+            ejabberdctl join_cluster "ejabberd@$SEED" >&2 || sleep 10
+            until ejabberdctl started >/dev/null 2>&1; do sleep 2; done
+        done
+    ) &
+fi
 stop() { ejabberdctl stop >/dev/null 2>&1 || kill -TERM "$pid" 2>/dev/null; }
 trap stop TERM INT
 while :; do
