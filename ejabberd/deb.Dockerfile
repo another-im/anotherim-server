@@ -8,83 +8,13 @@
 # the patches master lacks (ejabberd/patches-master/); this file builds no
 # image of its own, its `base` stage is the stock release for
 # tests/matrix-deb.sh, its `build` stage the beams module-deb.sh
-# packages:
-#
-#   mod_apush             a plugin for the release's own mod_push (XEP-0357):
-#                         what a device is woken for, sealed to its key,
-#                         published to apushd (ejabberd/modules/mod_apush),
-#                         with mod_apush_muc reading a room's salt
-#   mod_client_access     XEP-0494 Client Access Management for the user's
-#                         own account: sessions (live, hibernated), FAST
-#                         tokens and push registrations listed and revoked
-#                         (ejabberd/modules/mod_client_access)
-#   mod_guests            what an anonymous session (the group rooms'
-#                         guests) may do: write only to itself, the domain
-#                         and the rooms; proof of work before it, a rate per
-#                         address and a cap; what a crash left swept at start
-#                         (ejabberd/modules/mod_guests)
-#   mod_tombstones        a deleted account's username never registered
-#                         again: a tombstone kept at its removal, in
-#                         Mnesia (or SQL) (ejabberd/modules/mod_tombstones)
-#   mod_megolm            the server's side of https://ns.another.im/megolm/0:
-#                         the claim of the devices' one-time keys from their
-#                         PEP pool (ejabberd/modules/mod_megolm)
-#   mod_account_quota     one storage quota per account (PEP, vCard, private
-#                         storage, offline, archive): the oldest archived
-#                         messages trimmed past it, a PEP publish refused
-#                         (ejabberd/modules/mod_account_quota)
-#   mod_matrix_gw         our fork of the release's Matrix gateway, under
-#                         upstream's module names: its beams replace the
-#                         release's own in ebin (ejabberd/modules/mod_matrix_gw)
-#
-# In-band registration behind a proof of work needs no module of ours on
-# 26.09: the release's mod_register with `captcha_protected: true` and the
-# top-level `captcha_pow: <difficulty>` is the XEP-0158 hashcash that was
-# another-xmpp-server's mod_register_pow (processone/ejabberd#4594, ours).
-# A captcha_protected room's join challenge carries the same proof of work
-# only with ejabberd/patches/ejabberd-captcha-pow-challenges.patch; a room
-# lets a user who solved its CAPTCHA back in without a new one for
-# captcha_grace_period with ejabberd-muc-captcha-grace.patch
-# (processone/ejabberd#4659); and a MUC/Sub subscribe that passed it is
-# answered with ejabberd-muc-captcha-subscribe.patch. mod_privilege lets a
-# component's plain iqs through to any JID and no longer crashes on its
-# payload-less results with ejabberd-mod-privilege.patch (#4651). A SASL
-# ANONYMOUS user (the group rooms' guests) is removed with its data when
-# its session ends, and sets no password, with ejabberd-sasl-anonymous.patch
-# (ejabberd_auth_anonymous, mod_register, mod_last); it is named by the
-# anonymous_username option (guest-<hex> here) with
-# ejabberd-anonymous-username.patch and its library half,
-# xmpp-anonymous-username.patch (xmpp_sasl_anonymous, xmpp, xmpp_config of
-# the xmpp library 1.13.5, whose patched beams go over the release's in
-# lib/xmpp-1.13.5/ebin); it logs in over SASL2 with Bind 2 (a stream that
-# names no user is offered SASL2 with the mechanisms of SASL) and gets no FAST
-# token or SCRAM upgrade with xmpp-sasl2-anonymous.patch (xmpp_stream_in,
-# processone/xmpp#121) and ejabberd-sasl2-anonymous.patch (mod_auth_fast,
-# mod_scram_upgrade, processone/ejabberd#4671). XEP-0191: a stanza to a
-# blocked JID is refused with <blocked/> (ejabberd-blocking-error.patch) and
-# a message to one is neither archived nor carboned
-# (ejabberd-blocked-not-archived.patch); a members-only room holds no
-# non-member, neither by a role it remembered nor as a MUC/Sub subscriber
-# (ejabberd-muc-membersonly.patch, mod_muc_room); a client that cannot
-# solve captcha_pow in band has a web browser solve it on the challenge's
-# page, and mod_register_web asks for it (ejabberd-captcha-pow-web.patch,
-# ejabberd_captcha and mod_register_web); an invitation's in-band
-# registration (XEP-0445) is asked no CAPTCHA while its token is valid and
-# unused (ejabberd-invite-preauth-captcha.patch, mod_register and
-# mod_invites_register); a kick or ban takes away the CAPTCHA pass
-# (ejabberd-muc-captcha-kick.patch, upstream's 715e21bc1), and a room keeps
-# passes only when captcha-protected, at most 10000
-# (ejabberd-muc-captcha-pass-bound.patch, mod_muc_room); a join retried
-# after an unanswered challenge is not failed at the old challenge's
-# deadline (ejabberd-muc-captcha-retry.patch, mod_muc_room and
-# ejabberd_captcha). The build stage
-# applies them to the 26.09 source in the order of ejabberd/patches/series,
-# compiles the files they touch with the rest -- and every source file of
-# the release that includes a header they change (#4659 adds a field to
-# mod_muc_room.hrl's #state{}, so mod_mam, mod_muc_admin, ... are rebuilt
-# against it: a beam of the release's would take the room's state for a
-# record of another size) -- and the packages carry their BEAM files over
-# the release's own, and the patched headers over the release's include/.
+# packages. The modules are ejabberd/modules/*; the build stage applies
+# ejabberd/patches/ to the 26.09 source in the order of its series (the
+# xmpp-*.patch to the xmpp library 1.13.5), compiles the files they touch
+# -- and every source file of the release that includes a header they
+# change, since a beam built on the old mod_muc_room.hrl would misread the
+# room's #state{} -- and the packages carry those beams and headers over
+# the release's. What each patch does: README.md, "Patched ejabberd".
 #
 # The layout of the base stage is ProcessOne's container image's:
 # /opt/ejabberd-26.09 the release, /opt/ejabberd the home (conf, database, logs, .erlang.cookie),

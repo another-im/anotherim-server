@@ -14,11 +14,11 @@
 #   make directory-test [LIBTACKY=...] [SUITES=test_x.tcl]   the directory's unit suites
 #                                      in libtacky's build image, against a built checkout
 #   make test                          the image's build, stopping at the test stage (eunit)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota
 #                                      live tests of the image (tests/)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make module-deb                    mod_apush (+mod_apush_muc), mod_client_access, mod_guests, mod_tombstones (+its two backends), mod_megolm, mod_account_quota (+mod_account_quota_sql), the Matrix gateway fork and ejabberd-patch-captcha-pow (the patched ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege, mod_stream_mgmt, ejabberd_auth_anonymous, mod_register, mod_last, mod_auth_fast, mod_scram_upgrade, mod_roster, mod_pubsub, the release's modules on mod_muc_room.hrl, the header; the xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous, xmpp_stream_in) as eight .debs for ProcessOne's ejabberd 26.09-1
+#   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.09-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
@@ -43,27 +43,8 @@
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #
-# IP is the server's public IPv4 address: the TURN relay's, the bytestreams
-# proxy's streamhost, and the zone's.
-# CERTS is files (the default: PEM files you put in state/<domain>/certs) or
-# acme (Let's Encrypt by ejabberd itself). TACKYGRAM=1 adds the Telegram
-# gateway as telegram.<domain>, DELTAGRAM=1 the Delta Chat gateway as
-# delta.<domain> (the domain's mail on port 25), DIRECTORY=1 the people
-# directory as people.<domain>, MUX=1 the group rooms as mux.<domain>,
-# which other servers reach too, and anonymous logins on the domain for
-# their guests. UP_GATEWAY=1 adds the UnifiedPush gateway as up.<domain>
-# (apushd's second component; its HTTP endpoint on the host's loopback for
-# your TLS proxy), UP_GATEWAY_OPEN=1 opens it to other servers' accounts.
-# MATRIX_GW=1 turns the Matrix gateway on (off by default:
-# ejabberd/matrix-gw.yml, 8448 published). PUBLIC_PUSH=1 opens push.<domain> to
-# other servers' accounts. For both make dns then lists the name's records,
-# certs-selfsigned always names it, and make up with CERTS=acme asks for it
-# too; make dns and make up know either from compose.env when not given. The other settings (POW_DIFFICULTY, REGISTRATION_TIMEOUT,
-# UPLOAD_URL, ACME_URL, the iOS and Android push keys, the gateway's API
-# credentials, calls and HTTPS port, the directory's country code, DIRECTORY_LOCAL_ONLY,
-# DIRECTORY_SELF_PHONE and DIRECTORY_SELF_CODE, the Delta Chat gateway's
-# LEGACY_MX and SMARTHOST) are given the same way and
-# are described in env.sh and the README. make env keeps every setting not
+# Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
+# env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
 .PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
@@ -136,23 +117,8 @@ directory-test:
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
 
-# The modules as .debs under dist/, for an ejabberd installed from
-# ProcessOne's 26.09-1 .deb that does not run this image: ejabberd-mod-apush
-# (mod_apush with mod_apush_muc), ejabberd-mod-client-access,
-# ejabberd-mod-guests, ejabberd-mod-tombstones, ejabberd-mod-megolm,
-# ejabberd-mod-account-quota, ejabberd-mod-matrix-gw and ejabberd-patch-captcha-pow (the patched
-# ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt, mod_privilege,
-# the release's other modules built on mod_muc_room.hrl and the header, over
-# the release's, by dpkg-divert; mod_stream_mgmt, ejabberd_config and the
-# option modules, mod_auth_fast, mod_scram_upgrade, mod_roster and mod_pubsub among them, and the
-# xmpp library's xmpp, xmpp_config, xmpp_sasl_anonymous and xmpp_stream_in
-# in its own ebin), each the build stage's beams (compiled with the release's
-# erl, eunit passed) beside the release's own modules (the Matrix gateway's
-# in a directory of its own, first on the code path by -pa), depending on
-# exactly ejabberd 26.09-1; the configuration each needs is in its README
-# (ejabberd/module-deb.sh). make test-matrix-deb installs the Matrix
-# gateway's on the release as ProcessOne ships it and asks it its
-# federation version.
+# The modules and the patch package as .debs under dist/, for ProcessOne's
+# ejabberd 26.09-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
 

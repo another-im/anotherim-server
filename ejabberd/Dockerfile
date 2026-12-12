@@ -3,61 +3,9 @@
 # source with the patches master does not have yet (ejabberd/patches-master/,
 # in the order of its series), as a release of its own Erlang/OTP 28 runtime
 # on Debian trixie, with the organisation's modules compiled against that
-# release with its own erl, which is the only pairing BEAM files are safe in:
-#
-#   mod_apush             a plugin for the release's own mod_push (XEP-0357):
-#                         what a device is woken for, sealed to its key,
-#                         published to apushd (ejabberd/modules/mod_apush),
-#                         with mod_apush_muc reading a room's salt
-#   mod_client_access     XEP-0494 Client Access Management for the user's
-#                         own account: sessions (live, hibernated), FAST
-#                         tokens and push registrations listed and revoked
-#                         (ejabberd/modules/mod_client_access)
-#   mod_guests            what an anonymous session (the group rooms'
-#                         guests) may do: write only to itself, the domain
-#                         and the rooms; proof of work before it, a rate per
-#                         address and a cap; what a crash left swept at start
-#                         (ejabberd/modules/mod_guests)
-#   mod_tombstones        a deleted account's username never registered
-#                         again: a tombstone kept at its removal, in
-#                         Mnesia (or SQL) (ejabberd/modules/mod_tombstones)
-#   mod_megolm            the server's side of https://ns.another.im/megolm/0:
-#                         the claim of the devices' one-time keys from their
-#                         PEP pool (ejabberd/modules/mod_megolm)
-#   mod_account_quota     one storage quota per account (PEP, vCard, private
-#                         storage, offline, archive): the oldest archived
-#                         messages trimmed past it, a PEP publish refused
-#                         (ejabberd/modules/mod_account_quota)
-#   mod_matrix_gw         our fork of the release's Matrix gateway, under
-#                         upstream's module names: its beams replace the
-#                         release's own in ebin (ejabberd/modules/mod_matrix_gw)
-#
-# Master already has what the 26.09 set (ejabberd/patches/, the .debs')
-# patches in for captcha_pow in room and subscription challenges (#4669),
-# the room CAPTCHA's grace period (#4659), a MUC/Sub subscribe that passed
-# it (#4660), mod_privilege (#4651), a SASL ANONYMOUS user's data removed at
-# logout and no password set by it (#4667, #4668), SASL2 for a stream that
-# names no user with no FAST token or SCRAM upgrade for a guest (#4671,
-# processone/xmpp#121); and in its own way two more: a contact approved
-# last hears the user's PEP events by mod_caps keeping the contact's caps
-# (#4663, in place of our roster probe), and the anonymous users are told
-# apart by the ACL rule `anonymous_user: true` (#4670, in place of our
-# anonymous_username option: a guest has upstream's name, digits alone).
-# ejabberd/patches-master/ adds the rest: a
-# subscribe's CAPTCHA solve counts for the grace period, as a join's
-# (ejabberd-muc-captcha-subscribe-grace.patch: #4659 and #4660 went in
-# apart, without it); a resumed
-# session no longer waits a second for the one it replaces
-# (ejabberd-sm-replaced-wait.patch); XEP-0191's
-# <blocked/> error and no archive or carbon of a message to a blocked JID
-# (ejabberd-blocking-error.patch, ejabberd-blocked-not-archived.patch); a
-# members-only room holds no non-member (ejabberd-muc-membersonly.patch);
-# captcha_pow solved in a web browser (ejabberd-captcha-pow-web.patch); an
-# invitation registers with no CAPTCHA
-# (ejabberd-invite-preauth-captcha.patch); a room keeps CAPTCHA passes only
-# when captcha-protected (ejabberd-muc-captcha-pass-bound.patch); a retried
-# join is not failed by the challenge it abandoned
-# (ejabberd-muc-captcha-retry.patch). README.md, "Patched ejabberd".
+# release with its own erl, which is the only pairing BEAM files are safe in.
+# The modules are ejabberd/modules/*; which patch is in which set and where
+# it stands upstream: README.md, "Patched ejabberd".
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is

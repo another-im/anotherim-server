@@ -1,116 +1,15 @@
 #!/bin/sh
 # make module-deb: this repository's ejabberd modules as Debian packages for
-# an existing ejabberd installed from ProcessOne's .deb
-# (/opt/ejabberd-26.09), for a server that does not run this repository's
-# image. Eight packages, one per concern:
-#
-#   ejabberd-mod-apush          mod_apush, the push plugin, with its helper
-#                               mod_apush_muc (reads a room's salt for the
-#                               XEP-0421 occupant ids the mentions need)
-#   ejabberd-mod-client-access  mod_client_access, XEP-0494 client access
-#                               management: a user's sessions, FAST tokens
-#                               and push registrations listed and revoked
-#   ejabberd-mod-guests         mod_guests, what an anonymous session (the
-#                               group rooms' guests) may do: write only to
-#                               itself, the domain and the rooms; proof of
-#                               work before it, a rate per address and a cap;
-#                               what a crash left swept at start
-#   ejabberd-mod-tombstones     mod_tombstones with its Mnesia and SQL
-#                               backends: a deleted account's username is
-#                               never registered again
-#   ejabberd-mod-megolm         mod_megolm, the server's side of
-#                               https://ns.another.im/megolm/0: the claim of
-#                               the accounts' devices' one-time keys from
-#                               their PEP pool, needed with or without the
-#                               Matrix gateway (which depends on it)
-#   ejabberd-mod-account-quota  mod_account_quota (+mod_account_quota_sql),
-#                               one storage quota per account: the oldest
-#                               archived messages trimmed past it, a PEP
-#                               publish past it refused
-#   ejabberd-mod-matrix-gw      the fork of the release's Matrix gateway
-#                               (mod_matrix_gw*, upstream's names), in a
-#                               directory of its own that ejabberdctl.cfg puts
-#                               first on the code path (-pa), so its beams
-#                               shadow the release's without a file of the
-#                               release's package replaced
-#   ejabberd-patch-captcha-pow  not a module: the release's own
-#                               ejabberd_captcha, mod_register_web,
-#                               mod_muc_room, mod_muc, mod_muc_opt and
-#                               mod_privilege, ejabberd_auth_anonymous,
-#                               mod_register, mod_invites_register,
-#                               mod_last, mod_roster, mod_pubsub,
-#                               ejabberd_c2s, mod_blocking, mod_mam,
-#                               mod_carboncopy, ejabberd_config
-#                               and the option modules with
-#                               ejabberd/patches/ applied, and its xmpp
-#                               library's xmpp, xmpp_config and
-#                               xmpp_sasl_anonymous and xmpp_stream_in
-#                               with the xmpp-*.patch
-#                               (a captcha-protected room's join challenge
-#                               carries captcha_pow's proof of work; a user
-#                               who solved it is let back in for
-#                               captcha_grace_period; a MUC/Sub subscribe
-#                               that passed it is answered; a component's
-#                               plain iqs and payload-less results pass
-#                               mod_privilege, processone/ejabberd#4651; a
-#                               stream resumption no longer waits a second for
-#                               the session it resumes, mod_stream_mgmt; a
-#                               SASL ANONYMOUS user's data removed at
-#                               logout, no password set by it, its name
-#                               set by anonymous_username; a contact
-#                               approved last hears the user's PEP events,
-#                               mod_roster; a stanza to a blocked JID is
-#                               refused with XEP-0191's <blocked/>, and a
-#                               message to one neither archived nor
-#                               carboned; captcha_pow solved on the
-#                               challenge's web page; an invitation
-#                               registers with no CAPTCHA; a local contact
-#                               coming online gets the user's last PEP
-#                               items, and an explicit subscriber gets them
-#                               from the owner's JID, mod_pubsub),
-#                               the
-#                               release's other files that include the
-#                               patched mod_muc_room.hrl (mod_mam,
-#                               mod_mam_sql, mod_muc_admin, mod_muc_log,
-#                               mod_muc_rtbl) rebuilt against it, and that
-#                               header, over the release's own
-#
-# The patch package replaces files the ejabberd package owns, so it moves
-# them aside with dpkg-divert (preinst; to <file>.distrib, which the code
-# loader never reads) and puts them back when it is removed (postrm); a
-# file an older version diverted and this one no longer carries goes back
-# to the release when this one is configured (postinst).
-# mod_apush_muc reads a room's #state{} and is compiled against the patched
-# header, so ejabberd-mod-apush depends on a patch package with that header
-# (and the patch package breaks an ejabberd-mod-apush built before the
-# header's last change, whose beam reads another record): both keyed on the
-# version of that change, not on either package's own (header_version below).
-# While the diversion stands, a reinstall of ejabberd 26.09-1 writes its own
-# beams to the .distrib names and leaves the patched ones in place; another
-# ejabberd release cannot go under it (Depends: exactly 26.09-1, and a new
-# release has a new ebin directory anyway): remove the package first, and
-# rebuild it for that release while upstream does not carry the change.
-#
-# The beams are ejabberd/deb.Dockerfile's build stage's: it compiles them
-# with the release's erl and runs their eunit suites, and this packs that
-# stage's output. (The image, ejabberd/Dockerfile, builds the same module
-# sources against upstream's master and the patches master lacks.) They go
-# beside the release's own modules (/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin),
-# which is on the code path without any configuration (the Matrix gateway's
-# in /opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin); each package depends
-# on exactly ejabberd 26.09-1, since a beam is compiled against one release
-# and its Erlang, and a newer ejabberd must not be installed under it
-# unnoticed. Each package's version is stamped from its own module's last
-# commit, so a change to one does not renumber the other:
-# 0~YYYYMMDD.HHMMSS.<hash>+ejabberd26.09, the date and time of that commit
-# (the committer's, in the commit's own zone, as the date alone was before)
-# and the short hash of the tree built. The time keeps two builds of one day
-# in order: with the date alone the hash's text decided, and dpkg took
-# 0~20261117.1d9f6f6, the newer, for a downgrade of 0~20261117.b4b50f2. Any
-# old-style version of an earlier day sorts below the new ones; a module whose
-# last commit is the same sorts by the hash as before (its beams the same).
-# A tree with uncommitted changes in the module gets .dirty after the hash. The configuration
-# each needs is in its /usr/share/doc/<package>/README.
+# ProcessOne's ejabberd 26.09-1 .deb (/opt/ejabberd-26.09): one
+# ejabberd-mod-* per module (the Matrix gateway's in a directory of its own,
+# first on the code path by -pa) and ejabberd-patch-captcha-pow, the
+# release's files with ejabberd/patches/ applied, put over the release's by
+# dpkg-divert (README.md, "Patched ejabberd"). The beams are
+# ejabberd/deb.Dockerfile's build stage's (the release's erl, eunit passed);
+# each package depends on exactly 26.09-1. Its version is
+# 0~YYYYMMDD.HHMMSS.<hash>[.dirty]+ejabberd26.09, the date and time of its
+# module's last commit, so builds of one day sort in order. The
+# configuration each needs is in its /usr/share/doc/<package>/README.
 #
 # Usage: ejabberd/module-deb.sh ENGINE OUTDIR
 set -eu

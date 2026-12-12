@@ -1,43 +1,15 @@
 #!/usr/bin/env bash
 # The module packages on the server they are for: ProcessOne's ejabberd
-# 26.09-1 .deb installed with apt on Debian trixie (as production runs it,
-# but with no systemd in the container: ejabberdctl starts it), then the
-# seven .debs `make module-deb` built in dist/, then the configuration their
-# READMEs ask for added to the package's own default ejabberd.yml.
+# 26.09-1 .deb installed with apt on Debian trixie (no systemd: ejabberdctl
+# starts it), then the .debs `make module-deb` built in dist/, configured as
+# their READMEs ask. Checked: each installs and loads, each module works on
+# live clients, the patch package's diversions survive a reinstall of
+# ejabberd and are given back on removal and upgrade; with FROM_DEBS the
+# upgrade from production's pair. Each check below says what it holds.
 #
-#   tests/module-deb.sh          `make test-module-deb` (after make module-deb)
+#   tests/module-deb.sh   `make test-module-deb` (after make module-deb)
 #
-# Checked: each package installs against the installed ejabberd and puts
-# its beams into the release's ebin, depending on exactly 26.09-1;
-# ejabberd starts with the modules configured, each loaded
-# (ejabberdctl restart_module answers 0, "restarted"); the domain
-# advertises mod_apush's sealed signals; and mod_client_access lists ann's
-# clients to her (hibernated, FAST, push) and revokes them, a live one's
-# stream ended, while bob may not ask for hers; mod_tombstones: carol,
-# unregistered, may not be registered again, list_tombstones lists her,
-# remove_tombstone frees the name; with passwords stored
-# SCRAM'ed, a guest logs in over SASL and over SASL2 with Bind 2 (with
-# its proof of work, without a FAST token) and a SASL2 stream naming no
-# account crashes no hook; ejabberd-patch-captcha-pow diverts the release's
-# ejabberd_captcha, mod_register_web, mod_muc_room, mod_muc, mod_muc_opt,
-# mod_privilege, mod_auth_fast, mod_scram_upgrade, mod_invites_register, mod_pubsub, xmpp_stream_in, the modules built on mod_muc_room.hrl (mod_mam, mod_mam_sql,
-# mod_muc_admin, mod_muc_log, mod_muc_rtbl) and the header itself, its
-# files (the image's own) survive a reinstall of ejabberd 26.09-1, and
-# ejabberd-mod-apush depends on it; a captcha_pow server with no
-# captcha_cmd offers rooms the captcha_protected option, a MUC/Sub
-# subscribe that passes such a room's challenge is answered and the room
-# lives on (the release's mod_muc_room died there), a user who solved the
-# CAPTCHA rejoins from a new resource unchallenged (captcha_grace_period),
-# an occupant's subscribe is not challenged, mod_muc_admin and mod_mam
-# still read the room; an invitation (mod_invites) registers in band with
-# no proof of work, as Conversations makes that registration; with mod_privilege loaded,
-# a component's payload-less results crash no hook and its plain iqs are
-# answered (processone/ejabberd#4651); removing the packages brings the
-# release's files back; an upgrade from an older patch package that
-# diverted one more file gives that file back to the release and keeps no
-# diversion for it; and with FROM_DEBS, the upgrade from production's
-# pair each way (below). Exit status
-# 0 when every check holds; KEEP=1 leaves the container behind.
+# Exit status 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
