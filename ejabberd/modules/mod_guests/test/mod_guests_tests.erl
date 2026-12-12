@@ -466,16 +466,16 @@ sweep() ->
     ?assertEqual([], ?M:mnesia_users(no_such_table, ?HOST)),
     ?assertEqual({<<>>, <<>>}, ?M:user_of(other)),
     %% no mod_last on a host: no candidates from it
-    ?assertEqual([], ?M:last_users(<<"no.such.host">>)).
+    ?assertEqual([], ?M:users(<<"no.such.host">>, mod_last, last_activity, <<"last">>)).
 
 sweep_sql() ->
     Host = <<"sql.example">>,
     Guest = <<"3131313131313131313131">>,
     mod_last:store_last_info(Guest, Host, 1, <<"gone">>),
-    ?assert(lists:member(Guest, ?M:last_users(Host))),
+    ?assert(lists:member(Guest, ?M:users(Host, mod_last, last_activity, <<"last">>))),
     ?assertEqual(1, ?M:sweep(Host)),
     %% a host with no SQL of its own: nothing from it
-    ?assertEqual([], catch ?M:sql_users(<<"plain.example">>)),
+    ?assertEqual([], catch ?M:sql_users(<<"plain.example">>, <<"last">>)),
     ?assertEqual(not_found, mod_last:get_last_info(Guest, Host)).
 
 process() ->

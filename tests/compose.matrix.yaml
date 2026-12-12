@@ -21,6 +21,24 @@ services:
     networks:
       default:
         aliases: [another.test, conference.another.test, matrix.another.test]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # the server's PostgreSQL, as compose.postgres.yaml's (make env's postgres.env)
+  postgres:
+    image: ${POSTGRES_IMAGE:?}
+    env_file:
+      - ${STATE:?}/postgres.env
+    command: [postgres, -c, max_connections=200]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ${ROOT:?}/ejabberd/sql:/anotherim-sql:ro,z
+      - ${ROOT:?}/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      retries: 60
 
   synapse:
     image: ${SYNAPSE_IMAGE:?}
@@ -95,6 +113,7 @@ services:
 
 volumes:
   database:
+  postgres:
   synapse:
   scratch:
   element:

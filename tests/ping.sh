@@ -28,9 +28,10 @@ work=$(mktemp -d)
 IDLE=235    # seconds each client idles: past the mute ones' end, short of a second ping
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: container $NAME"; else
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; else
         "$ENGINE" rm -f "$NAME-answer" "$NAME-mute" "$NAME-mute-sm" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
     fi
     rm -rf "$work"
 }

@@ -103,7 +103,7 @@ SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-ghcr.io/element-hq/synapse@sha256:390f5e67227378e
 CLIENT_IMAGE=${CLIENT_IMAGE:-localhost/anotherim-matrix-rig-client:1}
 DOMAIN=another.test
 state=$root/state/$DOMAIN
-export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca
+export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca ROOT=$root POSTGRES_IMAGE
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOSE_FILE=$here/compose.matrix.yaml
 # the device block's container comes up only when the block runs
 if [ -z "${MATRIX_ONLY:-}" ] || [[ " $MATRIX_ONLY " == *" device "* ]]; then

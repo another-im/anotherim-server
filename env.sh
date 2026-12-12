@@ -8,7 +8,11 @@
 # given empty, it is empty (CERTS, the parts and ejabberd's macros: not
 # given), and PART=0 turns a part off.
 #
-#   settings.env     ejabberd's macros (rewritten); with MUX=1 AUTH_METHOD
+#   settings.env     ejabberd's macros (rewritten): the PostgreSQL's
+#                    (SQL_HOST, given: the operator's, which make pg-schema
+#                    prepares; not given or `postgres`: the bundled one,
+#                    compose.postgres.yaml; SQL_PORT 5432, SQL_DATABASE and
+#                    SQL_USER ejabberd, SQL_POOL 10, SQL_SSL 0 or 1); with MUX=1 AUTH_METHOD
 #                    takes anonymous logins too, for the group rooms' guests,
 #                    GUEST_SERVICES names mux.<domain> beside conference.,
 #                    and ANONYMOUS_POW (auto, 0 or a number of hex digits;
@@ -18,7 +22,10 @@
 #                    MATRIX_GW=1 the line MATRIX_GW=1, which turns the Matrix
 #                    gateway on (ejabberd/matrix-gw.yml; compose.matrix-gw.yaml
 #                    publishes its 8448)
-#   secrets.env      0600, the STUN secret, the Matrix federation's signing
+#   postgres.env     0600, with the bundled PostgreSQL: its user, database
+#                    and password (rewritten)
+#   secrets.env      0600, the PostgreSQL's password (SQL_PASSWORD: given,
+#                    else generated once), the STUN secret, the Matrix federation's signing
 #                    key and each component listener's hosts map, every
 #                    name with a secret of its own; each made once (added
 #                    to an older file that lacks it)
@@ -93,7 +100,7 @@
 # mail that is not chat goes) and SMARTHOST (host:port [user:pass], for a
 # host that may not send on port 25) default to none.
 set -eu
-: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
+: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}" "${POSTGRES_IMAGE:?}"
 state=$(cd "$(dirname "$0")" && pwd)/state/$DOMAIN
 die() { echo "make env: $*" >&2; exit 1; }
 saved() {   # saved FILE NAME: NAME's (or EJABBERD_MACRO_NAME's) value in state/<domain>/FILE
@@ -215,10 +222,34 @@ if [ -n "$DIRECTORY" ]; then   # libtacky's defaults (its tacky/xmpp/directory/R
     done
 fi
 
+# the PostgreSQL: SQL_HOST given, the operator's; not given (as before) or
+# `postgres`, the bundled one, the compose service of that name
+sql_host=$(pick settings.env SQL_HOST postgres)
+sql_port=$(pick settings.env SQL_PORT 5432)
+sql_db=$(pick settings.env SQL_DATABASE ejabberd)
+sql_user=$(pick settings.env SQL_USER ejabberd)
+sql_pool=$(pick settings.env SQL_POOL 10)
+sql_ssl=$(keep compose.env SQL_SSL 0)
+case $sql_host in *[!A-Za-z0-9.:_-]*|'') die "SQL_HOST is a host name or address, not '$sql_host'" ;; esac
+case $sql_port in 0*|*[!0-9]*) die "SQL_PORT is a port, not '$sql_port'" ;; esac
+[ "$sql_port" -le 65535 ] || die "SQL_PORT is a port, not '$sql_port'"
+case $sql_pool in 0*|*[!0-9]*) die "SQL_POOL is a number of connections, not '$sql_pool'" ;; esac
+for v in "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user"; do
+    case ${v#*=} in [A-Za-z_]*) ;; *) die "${v%%=*} is a name (letters, digits, _), not '${v#*=}'" ;; esac
+    case ${v#*=} in *[!A-Za-z0-9_]*) die "${v%%=*} is a name (letters, digits, _), not '${v#*=}'" ;; esac
+done
+case $sql_ssl in 0) sql_ssl_macro=false ;; 1) sql_ssl_macro=true ;; *) die "SQL_SSL is 0 or 1, not '$sql_ssl'" ;; esac
+# a macro is YAML: a password of these characters, and not a number, is a string
+case ${SQL_PASSWORD:-} in
+    '') ;;
+    *[!A-Za-z0-9._~-]*|[0-9.-]*) die "SQL_PASSWORD: letters, digits and . _ ~ -, starting with a letter (ejabberd reads it as YAML)" ;;
+esac
+pg_bundled=; [ "$sql_host" != postgres ] || pg_bundled=1
+
 # ejabberd; with MUX=1 the domain takes anonymous logins too (SASL
 # ANONYMOUS beside the accounts' SCRAM and FAST): the group rooms' guests
-auth=mnesia services="[conference.$DOMAIN]"
-[ -z "$MUX" ] || { auth='[mnesia, anonymous]'; services="[conference.$DOMAIN, mux.$DOMAIN]"; }
+auth=sql services="[conference.$DOMAIN]"
+[ -z "$MUX" ] || { auth='[sql, anonymous]'; services="[conference.$DOMAIN, mux.$DOMAIN]"; }
 anon_pow=$(pick settings.env ANONYMOUS_POW auto)
 pow=$(pick settings.env POW_DIFFICULTY 6) reg=$(pick settings.env REGISTRATION_TIMEOUT 600)
 upload_url=$(pick settings.env UPLOAD_URL "https://upload.$DOMAIN/files/")
@@ -231,7 +262,10 @@ printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
     "EJABBERD_MACRO_POW_DIFFICULTY=$pow" "EJABBERD_MACRO_REGISTRATION_TIMEOUT=$reg" \
     "EJABBERD_MACRO_UPLOAD_URL=$upload_url" "EJABBERD_MACRO_ACME_URL=$acme_url" \
     "EJABBERD_MACRO_AUTH_METHOD=$auth" "EJABBERD_MACRO_GUEST_SERVICES=$services" \
-    "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" > "$state/settings.env"
+    "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" \
+    "EJABBERD_MACRO_SQL_HOST=$sql_host" "EJABBERD_MACRO_SQL_PORT=$sql_port" \
+    "EJABBERD_MACRO_SQL_DATABASE=$sql_db" "EJABBERD_MACRO_SQL_USER=$sql_user" \
+    "EJABBERD_MACRO_SQL_POOL=$sql_pool" "EJABBERD_MACRO_SQL_SSL=$sql_ssl_macro" > "$state/settings.env"
 # the Matrix gateway, off unless asked for: the image's entry point reads
 # MATRIX_GW (ejabberd/matrix-gw.yml)
 [ -z "$MATRIX_GW" ] || echo "MATRIX_GW=1" >> "$state/settings.env"
@@ -244,6 +278,24 @@ rand() { head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40; }
 # made with the gateway off too, so turning it on later keeps one key
 grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$state/secrets.env" ||
     echo "EJABBERD_MACRO_MATRIX_KEY=$(head -c 32 /dev/urandom | base64)" >> "$state/secrets.env"
+# the PostgreSQL's password: given, it replaces the kept one; else made once
+if [ -n "${SQL_PASSWORD:-}" ]; then
+    (umask 077; { grep -v '^EJABBERD_MACRO_SQL_PASSWORD=' "$state/secrets.env" || :
+        echo "EJABBERD_MACRO_SQL_PASSWORD=$SQL_PASSWORD"; } > "$state/secrets.env.tmp")
+    mv "$state/secrets.env.tmp" "$state/secrets.env"
+fi
+grep -q '^EJABBERD_MACRO_SQL_PASSWORD=.' "$state/secrets.env" ||
+    echo "EJABBERD_MACRO_SQL_PASSWORD=s$(rand)" >> "$state/secrets.env"
+sql_password=$(sed -n 's/^EJABBERD_MACRO_SQL_PASSWORD=//p' "$state/secrets.env")
+# the bundled PostgreSQL's own settings: its first start makes the user and
+# the database, and runs ejabberd/sql/init.sh (compose.postgres.yaml)
+if [ -n "$pg_bundled" ]; then
+    (umask 077; printf '%s\n' '# make env: the bundled PostgreSQL (rewritten by every make env)' \
+        "POSTGRES_USER=$sql_user" "POSTGRES_DB=$sql_db" "POSTGRES_PASSWORD=$sql_password" > "$state/postgres.env.tmp")
+    mv "$state/postgres.env.tmp" "$state/postgres.env"
+else
+    rm -f "$state/postgres.env"
+fi
 # each component listener's hosts map (ejabberd.yml), written once: its
 # names with a secret of their own; push.<domain> and up.<domain> (apushd)
 # on COMPONENT_SECRET. A part not on has its entry, and no one its secret.
@@ -263,6 +315,7 @@ people_secret=$(component PEOPLE_COMPONENT "p$(rand)" people)
 
 # compose
 files=compose.yaml
+[ -n "$pg_bundled" ] && files=$files:compose.postgres.yaml
 [ "$CERTS" = acme ] && files=$files:compose.acme.yaml
 [ -n "$TACKYGRAM" ] && files=$files:compose.tackygram.yaml
 [ -n "$TACKYGRAM" ] && [ "$CERTS" = acme ] && files=$files:compose.tackygram-acme.yaml
@@ -280,6 +333,8 @@ files=compose.yaml
     echo "CERTS=$CERTS"
     echo "IMAGE=$IMAGE"
     echo "APUSHD_IMAGE=$APUSHD_IMAGE"
+    [ -z "$pg_bundled" ] || echo "POSTGRES_IMAGE=$POSTGRES_IMAGE"
+    echo "SQL_SSL=$sql_ssl"
     echo "UPLOAD_PORT=$upload_port"
     if [ -n "$TACKYGRAM" ]; then
         echo "TACKYGRAM_IMAGE=$TACKYGRAM_IMAGE"

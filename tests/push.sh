@@ -97,7 +97,7 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo"}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
-export COMPOSE_FILE=compose.yaml:tests/compose.push.yaml
+export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:tests/compose.push.yaml
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
 

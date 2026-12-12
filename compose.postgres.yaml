@@ -1,0 +1,33 @@
+# The bundled PostgreSQL (make env without SQL_HOST): everything ejabberd
+# keeps, in the volume postgres, on the project's network alone (nothing
+# published). Its first start makes the user and the database of
+# postgres.env and applies ejabberd/sql/ (init.sh); ejabberd starts once it
+# answers. max_connections: a node's SQL_POOL and room for psql and a
+# second node or two (README.md "PostgreSQL").
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?}
+    env_file:
+      - state/${DOMAIN:?}/postgres.env
+    command: [postgres, -c, max_connections=200]
+    shm_size: 256m
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./ejabberd/sql:/anotherim-sql:ro,z
+      - ./ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z
+    healthcheck:
+      # over TCP: the first start's own server (init) listens on the socket alone
+      test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    restart: unless-stopped
+
+  ejabberd:
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres:

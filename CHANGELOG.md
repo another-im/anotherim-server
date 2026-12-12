@@ -5,6 +5,9 @@ Versions are semantic from 0.1.0 (the tags before it were dates: v2026.10.26, v2
 
 ## Unreleased
 
+- **PostgreSQL for everything that lasts** (`default_db: sql`, `sql_type: pgsql`, `auth_method: sql`): accounts, rosters, the archive, PEP, rooms, push registrations, FAST tokens, invitations, tombstones; mnesia keeps only RAM state (`default_ram_db: mnesia`). SQLite and the mnesia single mode are gone from the image. `make env` adds a bundled PostgreSQL 17 (`compose.postgres.yaml`, its volume `postgres`, password generated into `secrets.env`), or uses yours with `SQL_HOST` (`SQL_PORT`, `SQL_DATABASE`, `SQL_USER`, `SQL_PASSWORD`, `SQL_SSL`; `make pg-schema` prepares it); `SQL_POOL` per node (10). The entry point waits for PostgreSQL before ejabberd starts. `ejabberd/sql/*.sql` (but migrations) is applied to a fresh database. **An image deployment: `make env` before `make up`; its old mnesia/SQLite data moves by `ejabberdctl export2sql` (README "PostgreSQL"), not automatically.** The tests run on PostgreSQL (a `$NAME-pg` sidecar, or the compose service).
+- `mod_guests`: the start-up sweep finds a crashed guest's leftovers in the SQL tables too (rosters, private storage, vCards, last activity), not only in mnesia's.
+
 - The people directory no longer takes the `https://ns.another.im/directory/0` `<listing/>`/`<unlist/>` iqs, deprecated in 0.1.0: neither advertised nor answered (`service-unavailable`). A listing is XEP-0077 registration only (libtacky from 1.4.0), search stays XEP-0055 and the ad-hoc commands stay; libtacky 1.3.10 and older can still search but no longer list or unlist here (`directory/docs/directory-0.md`).
 
 ## 0.1.0 — 2026-12-12

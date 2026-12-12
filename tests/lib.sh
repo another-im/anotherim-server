@@ -77,10 +77,35 @@ server_up() {
         || { echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1; }
 }
 
-# start_server [RUN-OPTION...]: IMAGE as NAME with the environment make env
-# wrote and the certificates, then server_up.
+# POSTGRES_IMAGE: the bundled PostgreSQL's (the Makefile's)
+POSTGRES_IMAGE=${POSTGRES_IMAGE:-$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Makefile")}
+
+# start_postgres: NAME-pg, the PostgreSQL make env's postgres.env describes,
+# its data in a tmpfs (gone with it), ejabberd/sql/ applied as the bundled
+# one's first start does; it holds the network namespace NAME joins, so
+# NAME can be killed and started again (guests.sh). A cleanup removes it
+# after NAME (and after every container in NAME's namespace).
+start_postgres() {
+    "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
+    "$ENGINE" run -d --name "$NAME-pg" --env-file "$state/postgres.env" --cpus 2 --memory 1g \
+        --tmpfs /var/lib/postgresql/data --shm-size 256m \
+        -v "$root/ejabberd/sql:/anotherim-sql:ro,z" \
+        -v "$root/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z" \
+        "$POSTGRES_IMAGE" postgres -c max_connections=200 >/dev/null
+}
+
+# sql QUERY: QUERY's rows from NAME-pg, unaligned, | between columns.
+sql() {
+    "$ENGINE" exec "$NAME-pg" sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$1"
+}
+
+# start_server [RUN-OPTION...]: start_postgres, then IMAGE as NAME in its
+# network namespace with the environment make env wrote (PostgreSQL on the
+# loopback) and the certificates, then server_up.
 start_server() {
-    "$ENGINE" run -d --name "$NAME" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
+    start_postgres
+    "$ENGINE" run -d --name "$NAME" --network "container:$NAME-pg" \
+        --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 \
         -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$@" "$IMAGE" >/dev/null
     server_up
 }

@@ -5,8 +5,8 @@
 #
 #   tests/guests.sh [IMAGE]      `make test-guests`; IMAGE defaults to the Makefile's
 #
-# Checked: make env MUX=1 gives ejabberd the auth methods mnesia and
-# anonymous, make env without it mnesia alone, and a server run so offers no
+# Checked: make env MUX=1 gives ejabberd the auth methods sql and
+# anonymous, make env without it sql alone, and a server run so offers no
 # ANONYMOUS. With it: ANONYMOUS offered beside SCRAM with the proof of work
 # (https://ns.another.im/pow/0, 1 digit: POW_DIFFICULTY=1's); a
 # login with no answer or a wrong one refused not-authorized "proof of work
@@ -24,7 +24,7 @@
 # may not create an account's invitation (the fence, by the session), change its password,
 # ask for an upload slot, create a node
 # on pubsub.<domain> nor a room on conference.<domain>. While it is
-# connected, mnesia and the archive hold its rows; after it leaves, none
+# connected, PostgreSQL holds its rows (the archive's too); after it leaves, none
 # (upstream since #4667), its account does not exist and its
 # roster invitation is gone. A guest whose server is killed (SIGKILL)
 # under it leaves its rows; at the next start mod_guests' sweep removes
@@ -54,9 +54,10 @@ state=$root/state/$DOMAIN
 work=$(mktemp -d)
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-mux, $work"; else
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-mux $NAME-pg, $work"; else
         "$ENGINE" rm -f "$NAME-mux" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
         rm -rf "$work" "$state"
     fi
 }
@@ -69,40 +70,28 @@ start() {   # start: the server with the environment make env wrote, afresh
     "$ENGINE" rm -f "$NAME-mux" "$NAME" >/dev/null 2>&1 || true
     start_server
 }
-rows() {    # rows USER: mnesia's records keyed by USER (its roster, PEP, private storage, ...)
-    ctl dump "/opt/ejabberd/database/rows.dump" >/dev/null
-    "$ENGINE" exec "$NAME" cat /opt/ejabberd/database/rows.dump |
-        grep -E "^\{[a-z_]+,\{?\{<<\"$1\">>" | sed 's/^{\([a-z_]*\),.*/\1/' | sort -u | tr '\n' ' '
+# the tables of PostgreSQL that hold a user's rows (ejabberd's, all made at start)
+user_tables="users last rosterusers rostergroups roster_version private_storage vcard vcard_search
+    privacy_list spool archive archive_prefs push_session auth_fast_tokens invite_token"
+rows() {    # rows USER: the tables with rows of USER (its roster, PEP, private storage, ...)
+    local q="select 'pubsub_node' where exists (select 1 from pubsub_node where host = '$1@$DOMAIN')" t
+    for t in $user_tables; do q="$q union select '$t' where exists (select 1 from $t where username = '$1')"; done
+    sql "select coalesce(string_agg(t, ' ' order by t), '') from ($q) as x(t)"
 }
-invites() { # invites USER: mnesia's invitation tokens USER made
-    "$ENGINE" exec "$NAME" cat /opt/ejabberd/database/rows.dump |
-        awk -v u="<<\"$1\">>" '/^\{invite_token,/ {r=1; s=""} r {s=s $0} r && /\}\.$/ {if (index(s, u)) n++; r=0} END {print n+0}'
+invites() { # invites USER: the invitation tokens USER made
+    sql "select count(*) from invite_token where username = '$1'"
 }
 from_guest() {  # from_guest USER GUEST: rows of USER's archive with GUEST
-    rm -rf "$work/db"; mkdir -p "$work/db"
-    for f in ejabberd.sqlite ejabberd.sqlite-wal ejabberd.sqlite-shm; do
-        "$ENGINE" cp "$NAME:/opt/ejabberd/database/$f" "$work/db/" 2>/dev/null || true
-    done
-    "$ENGINE" run --rm --network none -v "$work/db:/db:Z" "$PYTHON_IMAGE" python3 -c '
-import sqlite3, sys
-print(sqlite3.connect("/db/ejabberd.sqlite").execute(
-    "select count(*) from archive where username = ? and bare_peer like ?", (sys.argv[1], sys.argv[2] + "@%")).fetchone()[0])' "$1" "$2"
+    sql "select count(*) from archive where username = '$1' and bare_peer like '$2@%'"
 }
-archived() {    # archived USER: rows of USER's own archive (SQLite, with its WAL)
-    rm -rf "$work/db"; mkdir -p "$work/db"
-    for f in ejabberd.sqlite ejabberd.sqlite-wal ejabberd.sqlite-shm; do
-        "$ENGINE" cp "$NAME:/opt/ejabberd/database/$f" "$work/db/" 2>/dev/null || true
-    done
-    "$ENGINE" run --rm --network none -v "$work/db:/db:Z" "$PYTHON_IMAGE" python3 -c '
-import sqlite3, sys
-print(sqlite3.connect("/db/ejabberd.sqlite").execute(
-    "select count(*) from archive where username = ?", (sys.argv[1],)).fetchone()[0])' "$1"
+archived() {    # archived USER: rows of USER's own archive
+    sql "select count(*) from archive where username = '$1'"
 }
 
 rm -rf "$state"
 menv
 check "make env without MUX: the accounts' auth method alone" \
-    grep -qxF "EJABBERD_MACRO_AUTH_METHOD=mnesia" "$state/settings.env"
+    grep -qxF "EJABBERD_MACRO_AUTH_METHOD=sql" "$state/settings.env"
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 start
 out=$(client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 0 plain 2>&1 || true)
@@ -110,7 +99,7 @@ check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SH
 
 menv MUX=1
 check "make env MUX=1: the accounts and anonymous logins" \
-    grep -qxF "EJABBERD_MACRO_AUTH_METHOD=[mnesia, anonymous]" "$state/settings.env"
+    grep -qxF "EJABBERD_MACRO_AUTH_METHOD=[sql, anonymous]" "$state/settings.env"
 check "and the group rooms' guests' web app for mux -web (MUX_WEB)" \
     grep -qxF "MUX_WEB=https://web.$DOMAIN/" "$state/mux/env"
 start
@@ -176,13 +165,13 @@ check "nor ask for an upload slot (the fence first, then the ACL)" has "upload s
 check "nor create a node on pubsub.$DOMAIN (the same)" has "pubsub node: error not-allowed"
 check "nor a room on conference.$DOMAIN" grep -q "^room create: join refused .*Room creation is denied" <<<"$out"
 live=$(rows "$guest")
-check "while it is connected mnesia holds its rows ($live)" \
-    eval 'for t in roster private_storage vcard pubsub_node; do grep -qw $t <<<"$live" || exit 1; done'
+check "while it is connected PostgreSQL holds its rows ($live)" \
+    eval 'for t in rosterusers private_storage vcard pubsub_node; do grep -qw $t <<<"$live" || exit 1; done'
 check "and its roster invitation" [ "$(invites "$guest")" -ge 1 ]
 check "and the archive its message" [ "$(archived "$guest")" -ge 1 ]
 wait "$guest_pid" || true
 sleep 2
-check "after it leaves, mnesia holds nothing of it ($(rows "$guest"))" eval '[ -z "$(rows "$guest")" ]'
+check "after it leaves, PostgreSQL holds nothing of it ($(rows "$guest"))" eval '[ -z "$(rows "$guest")" ]'
 check "nor its invitation" [ "$(invites "$guest")" = 0 ]
 check "nor the archive" [ "$(archived "$guest")" = 0 ]
 check "and its user does not exist" eval '! ctl check_account "$guest" "$DOMAIN" >/dev/null 2>&1'
@@ -230,6 +219,9 @@ crash_pid=$!
 for _ in $(seq 60); do grep -q '^ready \|Error\|Traceback' "$work/crash.out" && break; sleep 0.5; done
 crashed=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" "$work/crash.out")
 before=$(rows "$crashed")
+# the group rooms' box goes first, as it would with the server's network
+# namespace (PostgreSQL's here): its voice server would take 3478 meanwhile
+"$ENGINE" rm -f "$NAME-mux" >/dev/null 2>&1 || true
 "$ENGINE" kill --signal KILL "$NAME" >/dev/null
 wait "$crash_pid" 2>/dev/null || true
 "$ENGINE" start "$NAME" >/dev/null
@@ -238,7 +230,7 @@ for _ in $(seq 30); do
     "$ENGINE" logs "$NAME" 2>&1 | grep -q "Removed [0-9]* guests of $DOMAIN" && break
     sleep 1
 done
-check "a guest killed with its server leaves rows ($before)" eval 'grep -qw roster <<<"$before"'
+check "a guest killed with its server leaves rows ($before)" eval 'grep -qw rosterusers <<<"$before"'
 check "the next start sweeps them" eval '"$ENGINE" logs "$NAME" 2>&1 | grep -q "Removed 1 guests of $DOMAIN that a stop or crash left behind" && [ -z "$(rows "$crashed")" ]'
 check "and keeps the accounts" eval 'ctl check_account ann "$DOMAIN"'
 

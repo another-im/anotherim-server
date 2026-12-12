@@ -24,7 +24,7 @@ DOMAIN=acme.test
 state=$root/state/$DOMAIN
 cd "$root"
 
-export COMPOSE_FILE=compose.yaml:compose.acme.yaml:tests/compose.test.yaml
+export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:tests/compose.test.yaml
 export STEP_VOLUME=anotherim-acme-test-step STEP_ROOT=$state/step-root.crt
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 

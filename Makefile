@@ -27,6 +27,8 @@
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
 #            [UP_GATEWAY=1 [UP_GATEWAY_OPEN=1] [UP_GATEWAY_DENY=...] [UP_GATEWAY_PORT=8091] [UP_GATEWAY_URL=https://...]]
+#            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
+#            [SQL_POOL=10]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make directory-import DOMAIN=... CSV=registry.csv
 #                                      a registry (jid,name,phone,code) into the running directory
@@ -41,12 +43,14 @@
 #                                      over XMPP, pushes POSTed to its endpoint reach it (tests/up-gateway.sh;
 #                                      APUSHD_IMAGE an apushd with the gateway)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
+#   make pg-schema DOMAIN=...          ejabberd/sql/ (ejabberd/sql/init.sh) into the PostgreSQL: the
+#                                      operator's (SQL_HOST) before ejabberd first starts, or the bundled one
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned up down logs status
+.PHONY: image publish directory-image directory-publish directory-import directory-test module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-up-gateway test-ping test-offline test-client-access test-admin-api test-account-quota test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -58,6 +62,8 @@ TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 DIRECTORY_IMAGE ?= $(REGISTRY)/people-directory:latest
 MUX_IMAGE ?= $(REGISTRY)/mux:0.2
+# the bundled PostgreSQL (compose.postgres.yaml): 17.12
+POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 STATE   = $(CURDIR)/state/$(DOMAIN)
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
 # files are changed and not committed), in federation/v1/version.
@@ -239,7 +245,8 @@ env:
 	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
 	    DIRECTORY=$(DIRECTORY) MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) UP_GATEWAY=$(UP_GATEWAY) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) MUX_IMAGE=$(MUX_IMAGE) ./env.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) DIRECTORY_IMAGE=$(DIRECTORY_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
+	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's: the host and the
 # MUC service, the SRV records clients, servers and calls look up; with
@@ -330,6 +337,26 @@ certs-selfsigned:
 	cat $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp > $(STATE)/certs/server.pem
 	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
 	chmod 0644 $(STATE)/certs/server.pem
+
+# ejabberd/sql/ into the PostgreSQL (ejabberd/sql/init.sh; each file
+# idempotent): the bundled one through its service (its first start did
+# it already; again after an update that adds a file), the operator's
+# (SQL_HOST) from this host with psql in POSTGRES_IMAGE, the password from
+# secrets.env, before ejabberd first starts on it.
+pg-schema:
+	$(need_domain)
+	$(need_env)
+	@if [ -f $(STATE)/postgres.env ]; then \
+	    $(compose) up -d postgres && \
+	    for _ in $$(seq 60); do $(compose) exec -T postgres pg_isready -q -h 127.0.0.1 && break; sleep 1; done; \
+	    $(compose) exec -T postgres /anotherim-sql/init.sh; \
+	else \
+	    $(ENGINE) run --rm --network host --env-file $(STATE)/settings.env --env-file $(STATE)/secrets.env \
+	        -v $(CURDIR)/ejabberd/sql:/anotherim-sql:ro,z --entrypoint sh $(POSTGRES_IMAGE) -c \
+	        'export PGHOST=$$EJABBERD_MACRO_SQL_HOST PGPORT=$$EJABBERD_MACRO_SQL_PORT PGDATABASE=$$EJABBERD_MACRO_SQL_DATABASE \
+	            PGUSER=$$EJABBERD_MACRO_SQL_USER PGPASSWORD=$$EJABBERD_MACRO_SQL_PASSWORD \
+	            PGSSLMODE=$$([ "$$EJABBERD_MACRO_SQL_SSL" = true ] && echo require || echo prefer); exec /anotherim-sql/init.sh'; \
+	fi
 
 # With CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1, mux.<domain>

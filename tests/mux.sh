@@ -80,17 +80,17 @@ check "the port is its own listener's" line "$env" "MUX_PORT=5348"
 check "the env is 0600, its directory 0700" \
     [ "$(stat -c %a "$env") $(stat -c %a "$state/mux")" = "600 700" ]
 check "compose.env names compose.mux.yaml, the image and the public address" \
-    eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.mux.yaml &&
+    eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.mux.yaml &&
           line "$state/compose.env" "MUX_IMAGE=$MUX_IMAGE" && line "$state/compose.env" "MUX_PUBLIC_IP=$IP"'
 check "make env says so" grep -q "^make env: group rooms (MUX): mux.$DOMAIN" <<<"$out"
 menv MUX=1 CERTS=acme >/dev/null
 check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$mux_secret"
 check "with CERTS=acme the files come after acme's, the certificate overlay last" \
-    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
+    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
 # a make env given only the domain and address keeps CERTS and the parts
 menv >/dev/null
 check "and a make env given neither MUX nor CERTS keeps both" \
-    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
+    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
 menv CERTS=files >/dev/null
 
 zone=$(mdns)

@@ -28,8 +28,9 @@ NAME=anotherim-server-cam-test-$$
 state=$root/state/$DOMAIN
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: container $NAME"; else
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; else
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
     fi
 }
 on_exit cleanup

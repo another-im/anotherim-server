@@ -52,11 +52,12 @@ state=$root/state/$DOMAIN
 acme=$(mktemp -d)
 
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-directory $NAME-tg, volumes $NAME-directory $NAME-tls"; else
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg $NAME-directory $NAME-tg, volumes $NAME-directory $NAME-tls"; else
         # The directory first, in a call of its own: it shares the server's
         # network, and podman refuses to remove a container another depends on.
         "$ENGINE" rm -f "$NAME-directory" "$NAME-tg" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
         "$ENGINE" volume rm -f "$NAME-directory" "$NAME-tls" >/dev/null 2>&1 || true
         rm -rf "$acme"
     fi

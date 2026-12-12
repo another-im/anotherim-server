@@ -103,7 +103,7 @@ s = json.load(open(sys.argv[1]))
 s["unifiedPush"].update(pushBurst=3, pushPerMinute=1)
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
-export COMPOSE_FILE=compose.yaml:compose.up-gateway.yaml:tests/compose.up-gateway.yaml
+export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.up-gateway.yaml:tests/compose.up-gateway.yaml
 ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
 compose_up
 ctl register ann "$DOMAIN" secret-ann >/dev/null
