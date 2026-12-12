@@ -529,12 +529,35 @@ user_of({U, S}) -> {U, S};
 user_of({U, S, _}) -> {U, S};
 user_of(_) -> {<<>>, <<>>}.
 
+%% Only the names of a leftover's shape (leftover_shaped/1, which still
+%% decides), filtered by the database: an account table of 100k names
+%% gives the few guests', not every name. On a database other than
+%% PostgreSQL and SQLite, every name.
 sql_users(Host, Table) ->
-    Where = [[<<" where server_host='">>, ejabberd_sql:escape(Host), <<"'">>] || ejabberd_sql:use_multihost_schema()],
-    case ejabberd_sql:sql_query(Host, [<<"select distinct username from ">>, Table | Where]) of
+    case ejabberd_sql:sql_query(
+	   Host, fun(DBType, _) ->
+			 Host1 = [[<<"server_host='">>, ejabberd_sql:escape(Host), <<"'">>] || ejabberd_sql:use_multihost_schema()],
+			 Shape = [[<<"(">>, lists:join(<<" or ">>, S), <<")">>] || S <- [leftover_sql(DBType, anonymous_username())], S /= []],
+			 Where = [[<<" where ">>, lists:join(<<" and ">>, Host1 ++ Shape)] || Host1 ++ Shape /= []],
+			 ejabberd_sql:sql_query_t([<<"select distinct username from ">>, Table | Where])
+		 end) of
 	{selected, _, Rows} -> [U || [U] <- Rows];
 	_ -> []
     end.
+
+leftover_sql(pgsql, A) -> [<<"username ~ '^[0-9]+$'">> | shaped_sql(pgsql, A)];
+leftover_sql(sqlite, A) -> [<<"(username <> '' and username not glob '*[^0-9]*')">> | shaped_sql(sqlite, A)];
+leftover_sql(_, _) -> [].
+
+shaped_sql(_, undefined) ->
+    [];
+shaped_sql(pgsql, #{prefix := <<>>, hex := Hex}) ->
+    [[<<"username ~ '^[0-9a-f]{">>, integer_to_binary(Hex), <<"}$'">>]];
+shaped_sql(sqlite, #{prefix := <<>>, hex := Hex}) ->
+    [[<<"(length(username) = ">>, integer_to_binary(Hex), <<" and username not glob '*[^0-9a-f]*')">>]];
+shaped_sql(_, #{prefix := Prefix}) ->
+    Like = re:replace(ejabberd_sql:escape(Prefix), <<"[!%_]">>, <<"!&">>, [global, {return, binary}]),
+    [[<<"username like '">>, Like, <<"%' escape '!'">>]].
 
 %%% ---- the process: the tables' owner, the window's cleaner, the sweep
 
