@@ -324,8 +324,6 @@ content was changed after it was signed, `pdu-forged`, and a claim flood,
 `times N`). The store answers https on 9443 under the
 rig CA (the `UPLOAD_URL`, as a real client refuses an http slot), which
 Synapse's own HTTP client trusts too for the gateway's `Location`.
-`make test-matrix-deb IMAGE=...` also runs block 1 and the device block's
-first scenario on that image with the package in place of its gateway.
 `MATRIX_ONLY="2 5"` runs those blocks, `KEEP=1` leaves the rig up,
 `VERBOSE=1` shows every driver's output, `COMPOSE_PROJECT_NAME` names the
 compose project so rigs run side by side (nothing is published on the

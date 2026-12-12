@@ -1796,8 +1796,8 @@ make test-mux      # make env and make dns MUX=1, compose config, no image neede
   built (`IMAGE`, `MUX_IMAGE`, `TACKY_SRC` with a built libtacky,
   default `../libtacky`, its native extensions `TACKY_EXT`, default
   `$TACKY_SRC/_build/ext`, checked before the rig starts: tests/megolm.sh,
-  tests/matrix.sh). The Element block and `make test-matrix-deb` run the
-  same device and take the same two knobs. MUX channels in Megolm mode
+  tests/matrix.sh). The Element block runs the
+  same device and takes the same two knobs. MUX channels in Megolm mode
   (libtacky's megolm-0 §5.2, mux feat/megolm-0-rc9 e935abf or later: the
   events at the channel itself, no gateway in the way), used by libtacky's
   device (dora, erin, frank, then a second device of dora's): a text

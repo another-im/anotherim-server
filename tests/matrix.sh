@@ -137,8 +137,8 @@ if [[ " ${MATRIX_ONLY:-} " == *" rtc "* ]]; then
     RTC=1
     COMPOSE_FILE=$COMPOSE_FILE:$here/compose.matrixrtc.yaml
 fi
-# the libtacky device (the device and Element blocks, test-megolm,
-# test-matrix-deb): TACKY_SRC, a libtacky checkout, by default the one
+# the libtacky device (the device and Element blocks, test-megolm):
+# TACKY_SRC, a libtacky checkout, by default the one
 # beside this repository (../libtacky), and TACKY_EXT, its build's native
 # extensions (by default its own _build/ext). Checked before the rig comes
 # up: a tree without a built ext would give a device that never starts
