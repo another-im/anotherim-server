@@ -447,6 +447,7 @@
 -define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
 -define(SIBLING, apush_sibling_push). % process dictionary: sending a sibling's push
 -define(NOTICED, apush_noticed). % {account, chat, push LJID, node} -> ok: a message pushed there
+-define(PUSHED_ID, apush_pushed_id). % {account, chat} -> the archive id of the newest message pushed
 -define(READS, apush_reads).    % the same key -> when (ms) its last read push went
 -define(READ, apush_read).      % process dictionary: sending the read push for this chat
 -define(READ_AT, apush_read_at). % {account, chat} -> when (unix ms) the user last read or wrote there
@@ -599,6 +600,8 @@ init_tables(Host, Opts) ->
 			     {cache_missed, false}]),
     ets_cache:new(?READS, [{max_size, 100000}, {life_time, timer:hours(1)},
 			   {cache_missed, false}]),
+    ets_cache:new(?PUSHED_ID, [{max_size, 100000}, {life_time, timer:hours(24 * 7)},
+			       {cache_missed, false}]),
     %% as long as a session's queue may hold a message for a push (a
     %% pending session's resume_timeout, a day on this deployment)
     ets_cache:new(?READ_AT, [{max_size, 100000}, {life_time, timer:hours(25)},
@@ -1055,12 +1058,18 @@ note_activity(Pkt, JID) ->
 
 %% The chat a session last read, wrote or typed in (apush_chat, carried
 %% over to a resumed session): what its XEP-0352 <active/> holds
-%% (csi_activity/2).
+%% (csi_activity/2). A read position ({Key, StanzaId}) names its chat.
 last_chat([], State) -> State;
-last_chat(Chats, State) -> State#{apush_chat => lists:last(Chats)}.
+last_chat(Chats, State) ->
+    Chat = case lists:last(Chats) of
+	       {Key, _Sid} -> Key;
+	       Key -> Key
+	   end,
+    State#{apush_chat => Chat}.
 
-activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats) ->
+activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats0) ->
     Account = key(JID),
+    Chats = lists:usort([Chat || Chat <- [moved(Account, C) || C <- Chats0], Chat /= stale]),
     Counted = [Chat || Chat <- Chats, ets_cache:lookup(?COUNTS, {Account, Chat}) /= error],
     [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
     Now = erlang:system_time(millisecond),
@@ -1070,9 +1079,39 @@ activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats) ->
     [busy(LServer, Account, Resource, Chat) || Chat <- Chats],
     ok.
 
+%% A chat read_or_written/1 names: a chat's key, or {Key, StanzaId} for a
+%% XEP-0490 read position. A position behind the newest message pushed for
+%% the chat is stale: a device publishing a read point it held already (a
+%% session's queue sent late, a fresh stream republishing what the node
+%% had) read nothing now, and the notices of what came since stay. The
+%% archive ids are ejabberd's (microseconds); one that is no number is not
+%% compared.
+moved(_Account, Chat) when is_binary(Chat) ->
+    Chat;
+moved(Account, {Chat, Sid}) ->
+    case ets_cache:lookup(?PUSHED_ID, {Account, Chat}) of
+	{ok, Pushed} ->
+	    case behind(Sid, Pushed) of
+		true ->
+		    ?DEBUG("~ts's read position for ~ts (~ts) is behind the message pushed (~ts): no read",
+			   [Account, Chat, Sid, Pushed]),
+		    stale;
+		false ->
+		    Chat
+	    end;
+	_ ->
+	    Chat
+    end.
+
+behind(Sid, Pushed) ->
+    try binary_to_integer(Sid) < binary_to_integer(Pushed)
+    catch _:_ -> false
+    end.
+
 %% The chats a stanza from the user reads or writes: a chat or groupchat
 %% message with something in it or a <displayed/> marker, to its chat; a
-%% XEP-0490 read position, to the chat its item names.
+%% XEP-0490 read position, to the chat its item names, with the stanza-id
+%% it names ({Key, Id}; moved/2).
 read_or_written(#message{type = T, to = #jid{} = To} = Msg) when T == chat; T == groupchat ->
     case has_content(Msg) orelse is_displayed(Msg) of
 	true -> [key(To)];
@@ -1081,7 +1120,10 @@ read_or_written(#message{type = T, to = #jid{} = To} = Msg) when T == chat; T ==
 read_or_written(#iq{type = set} = IQ) ->
     try xmpp:try_subtag(IQ, #pubsub{}) of
 	#pubsub{publish = #ps_publish{node = ?NS_MDS, items = Items}} ->
-	    [K || #ps_item{id = Id} <- Items, {ok, K} <- [bare_key(Id)]];
+	    [case mds_id(Item) of
+		 undefined -> K;
+		 Sid -> {K, Sid}
+	     end || #ps_item{id = Id} = Item <- Items, {ok, K} <- [bare_key(Id)]];
 	_ ->
 	    []
     catch _:_ ->
@@ -1089,6 +1131,16 @@ read_or_written(#iq{type = set} = IQ) ->
     end;
 read_or_written(_) ->
     [].
+
+%% The stanza-id an XEP-0490 item names (<displayed><stanza-id id/>), or undefined.
+mds_id(#ps_item{sub_els = Els0}) ->
+    Els = [case E of #xmlel{} -> E; _ -> xmpp:encode(E) end || E <- Els0],
+    case [Id || #xmlel{name = <<"displayed">>, children = Cs} = El <- Els, xmlns(El) == ?NS_MDS,
+		#xmlel{name = <<"stanza-id">>} = S <- Cs,
+		Id <- [fxml:get_tag_attr_s(<<"id">>, S)], Id /= <<>>] of
+	[Id | _] -> Id;
+	[] -> undefined
+    end.
 
 is_displayed(Msg) ->
     lists:any(fun(#xmlel{name = <<"displayed">>} = El) -> xmlns(El) == ?NS_MARKERS;
@@ -1164,7 +1216,11 @@ read_due(Key) ->
 %% A message push sent to the registration (account, App Server, node) for
 %% the chat: a read there may withdraw its notice.
 note_pushed(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
-	    #{kind := message, account := Account, chat := Chat}) ->
+	    #{kind := message, account := Account, chat := Chat} = Summary) ->
+    case maps:get(archive_id, Summary, undefined) of
+	undefined -> ok;
+	Id -> ets_cache:update(?PUSHED_ID, {Account, Chat}, {ok, Id}, fun() -> ok end)
+    end,
     ets_cache:update(?NOTICED, {Account, Chat, jid:tolower(To), Node}, {ok, ok}, fun() -> ok end);
 note_pushed(_IQ, #{kind := subscribe}) ->
     %% within subscribe_pushes/5, which put the counter; counted nowhere else

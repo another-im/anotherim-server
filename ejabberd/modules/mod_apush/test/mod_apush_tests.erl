@@ -924,6 +924,7 @@ ejabberd_test_() ->
 			       {"the read push: a chat read elsewhere withdraws the notice", fun read_push/0},
 			       {"the read push: a session not answering, then answering", fun read_push_unacked/0},
 			       {"the read push: one session's second registration", fun read_push_sibling/0},
+			       {"the read push: a read position behind the message pushed is no read", fun read_push_stale/0},
 			       {"the read push turned off", fun read_push_off/0},
 			       {"a late push for a message read since: none", fun late_push_after_read/0},
 			       {"the account's own read position past the CSI queue", fun mds_past_csi/0},
@@ -2609,6 +2610,46 @@ mds(Full, Item) ->
 	sub_els = [#xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
 			  children = [el(<<"publish">>, ?NS_PUBSUB, [{<<"node">>, <<"urn:xmpp:mds:displayed:0">>}],
 					 [el(<<"item">>, ?NS_PUBSUB, [{<<"id">>, Item}], [])])]}]}.
+
+%% An XEP-0490 item naming a stanza-id.
+mds(Full, Item, Sid) ->
+    From = j(Full),
+    Displayed = el(<<"displayed">>, <<"urn:xmpp:mds:displayed:0">>, [],
+		   [el(<<"stanza-id">>, <<"urn:xmpp:sid:0">>, [{<<"by">>, ?ANN}, {<<"id">>, Sid}], [])]),
+    #iq{type = set, id = <<"mds">>, from = From, to = jid:remove_resource(From),
+	sub_els = [#xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+			  children = [el(<<"publish">>, ?NS_PUBSUB, [{<<"node">>, <<"urn:xmpp:mds:displayed:0">>}],
+					 [el(<<"item">>, ?NS_PUBSUB, [{<<"id">>, Item}], [Displayed])])]}]}.
+
+%% The owner, 2026-12-14: the laptop's session published a read position
+%% it held already, behind three messages pushed to the phone, and the
+%% read push withdrew the phone's notice of messages nobody had read. A
+%% position behind the newest message pushed for the chat (ejabberd's
+%% archive ids, microseconds) reads nothing: no read push, and the chat's
+%% count and pending pushes stay; one at or past it, or one whose ids are
+%% no numbers, is a read as before.
+read_push_stale() ->
+    {Pub, _Priv} = keypair(),
+    {PhoneID, _, PhoneTok, _} = Phone = enable(?R_PHONE, reads(Pub)),
+    _Laptop = enable(?R_LAPTOP, reads(Pub)),
+    pend(?R_PHONE, PhoneID),
+    Archived = fun(Id) -> (msg(?CAROL, <<"x">>))#message{sub_els = [#stanza_id{by = j(?ANN), id = Id}]} end,
+    [_] = pushes([Phone], Archived(<<"1765724900000000">>)),
+    %% the laptop republishes an older position: nothing
+    ?assertEqual([], sends(?R_LAPTOP, mds(?R_LAPTOP, <<"carol@example.com">>, <<"1765720000000000">>))),
+    %% the position of the message pushed: the read push
+    ets_cache:clear(apush_grace),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, mds(?R_LAPTOP, <<"carol@example.com">>, <<"1765724900000000">>)))),
+    %% ids that are no numbers are not compared: a read
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_reads),
+    [_] = pushes([Phone], Archived(<<"arch-b">>)),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, mds(?R_LAPTOP, <<"carol@example.com">>, <<"arch-a">>)))),
+    %% an item naming no stanza-id: a read, as before
+    ets_cache:clear(apush_grace),
+    ets_cache:clear(apush_reads),
+    [_] = pushes([Phone], Archived(<<"1765725000000000">>)),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, mds(?R_LAPTOP, <<"carol@example.com">>)))).
 
 %% The user, 2026-11-06: a push notice on a phone whose app is frozen or
 %% killed stays though the chat was read on the desktop. A read there
