@@ -36,8 +36,8 @@
 %%%                           it, the same install's earlier registration
 %%%                           replaced; a non-apush enable at push.<domain>
 %%%                           is refused; what the user reads or writes starts the
-%%%                           grace period and clears the chat's count, and
-%%%                           typing and the like start the grace period,
+%%%                           chat's grace period and clears its count, and
+%%%                           typing and the like start the chat's grace period,
 %%%                           and sends the read push (below);
 %%%                           a call answered or declined sends the
 %%%                           call-end push (below)
@@ -76,10 +76,12 @@
 %%%                           pushed one summary of kind subscribe (below);
 %%%                           user_send_packet notes the user's answer
 %%%   csi_activity,           a XEP-0352 <active/> after <inactive/> starts the
-%%%   c2s_copy_session        grace period on the session's resource; the last
-%%%                           word is kept in the session's state and carried
-%%%                           over to a resumed session, so an <active/> said
-%%%                           again after a resumption is none
+%%%   c2s_copy_session        grace period of the chat the session last read,
+%%%                           wrote or typed in (none if it has not); the
+%%%                           last word and chat are kept in the session's
+%%%                           state and carried over to a resumed session,
+%%%                           so an <active/> said again after a resumption
+%%%                           is none
 %%%   disco_local_features    the server's disco#info names
 %%%                           https://ns.another.im/hints/0#sealed-signals (below)
 %%%   c2s_filter_send         the account's own XEP-0490 read position reaches
@@ -94,13 +96,17 @@
 %%% ends. A room's mention of us is never held: it goes out at once, opens
 %%% the window or keeps the open one, and stands for what was held so far. Reading or writing the chat (what clears its count) cancels the
 %%% trailing push and the window; the grace period, checked again when the
-%%% window closes, defers it. A message push the grace period holds (the
-%%% user busy on another device that is still connected) is deferred, not
+%%% window closes, defers it. The grace period is per chat: reading,
+%%% writing or typing in a chat on another device that is still connected
+%%% holds that chat's message pushes only; any other chat's message is
+%%% pushed at once, though it reached that device too (the owner,
+%%% 2026-12-14). A message push the grace period holds is deferred, not
 %%% dropped: the latest per registration and chat is parked in the same
-%%% process until the grace period ends (or a session of the account is
-%%% marked away or closes) and is then sent as a trailing push, unless the
-%%% user read or wrote the chat meanwhile or the registration's session is
-%%% active again (held/3). Calls and wake-ups are never held and open no
+%%% process until the chat's grace period ends (or a session of the
+%%% account is marked away or closes) and is then sent as a trailing push,
+%%% unless the user read or wrote the chat meanwhile, the registration's
+%%% session is active again, or the message is older than deferred_max
+%%% seconds by then: no burst of stale pushes (held_ms/4, trailing/4). Calls and wake-ups are never held and open no
 %%% window. The windows are a process per host (an ets table it owns, at
 %%% most ?MAX_WINDOWS, each gone when it closes), in memory on the
 %%% account's node (a cluster, below) like the counts: a restart loses at
@@ -224,8 +230,8 @@
 %%% nick for it) or the nick, status the request's <status/> text, at most
 %%% 200 characters, each absent when there is none. Sealed as any; nothing
 %%% in the clear (apushd: an alert, as a message). Not to PushKit's (calls
-%%% only), not when the requester is in apushMuted, not in the grace
-%%% period; never held by the window, and a request is no mention, so a
+%%% only), not when the requester is in apushMuted, not in the requester's
+%%% chat's grace period; never held by the window, and a request is no mention, so a
 %%% mentions-only list does not hold it. Once per requester: a request
 %%% asked, cancelled and asked again is not pushed again for 24 hours
 %%% after a push of it went (none went: the next one is pushed), unless
@@ -371,7 +377,7 @@
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
 -export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
--export([on_owner_here/3, activity/2, busy_here/3, request_answered_here/2, subscription_request/1,
+-export([on_owner_here/3, activity/2, busy_here/4, request_answered_here/2, subscription_request/1,
 	 call_ended_here/6, recheck_here/2, apush_notification/2, reads/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -434,13 +440,14 @@
 -define(MAX_LIST, 128 * 1024).
 
 %% In-memory tables, per node (ets_cache, so ejabberd owns them).
--define(GRACE, apush_grace).    % account -> {when (ms), resource}
+-define(GRACE, apush_grace).    % {account, chat} -> #{resource => when (ms)}
 -define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
 -define(ROOMS, apush_rooms).    % room -> {its JID as the room encodes it, salt}
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
 -define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
 -define(SIBLING, apush_sibling_push). % process dictionary: sending a sibling's push
 -define(NOTICED, apush_noticed). % {account, chat, push LJID, node} -> ok: a message pushed there
+-define(PUSHED_ID, apush_pushed_id). % {account, chat} -> the archive id of the newest message pushed
 -define(READS, apush_reads).    % the same key -> when (ms) its last read push went
 -define(READ, apush_read).      % process dictionary: sending the read push for this chat
 -define(READ_AT, apush_read_at). % {account, chat} -> when (unix ms) the user last read or wrote there
@@ -510,6 +517,8 @@ mod_opt_type(grace_period) ->
     econf:non_neg_int();
 mod_opt_type(push_window) ->
     econf:non_neg_int();
+mod_opt_type(deferred_max) ->
+    econf:non_neg_int();
 mod_opt_type(unacked_message) ->
     econf:non_neg_int();
 mod_opt_type(unacked_call) ->
@@ -522,7 +531,7 @@ mod_opt_type(db_type) ->
     econf:enum([mnesia, sql]).
 
 mod_options(Host) ->
-    [{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+    [{grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
      {stale_after, 30}, {read_push, true}, {db_type, ejabberd_option:default_db(Host)}].
 
 mod_doc() ->
@@ -530,12 +539,18 @@ mod_doc() ->
 	       "they are told; a plugin for mod_push (ejabberd/modules/mod_apush)."],
       opts => [{grace_period,
 		#{value => "Seconds",
-		  desc => "For this long after the user wrote or read a message on one "
-			  "of their devices, while that device stays connected and "
-			  "answering, the others are not woken for messages: the push "
+		  desc => "For this long after the user read, wrote or typed in a "
+			  "chat on one of their devices, while that device stays "
+			  "connected and answering, the others are not woken for that "
+			  "chat's messages (other chats are pushed at once): the push "
 			  "is deferred to the period's end (or until that device goes) "
 			  "and dropped if the user read the chat meanwhile. "
 			  "'0' turns it off. The default is '120'."}},
+	       {deferred_max,
+		#{value => "Seconds",
+		  desc => "A push the grace period deferred is dropped, not sent, "
+			  "when its message is older than this by the time it would "
+			  "go. The default is '120'."}},
 	       {push_window,
 		#{value => "Seconds",
 		  desc => "After a message push, the next ones from the same chat to "
@@ -571,7 +586,7 @@ mod_doc() ->
 			  "(siblings) are kept. The default is 'default_db'."}}]}.
 
 %% The tables are shared by the hosts; entries live as long as the longest
-%% grace period wants them (held/3 checks the host's own).
+%% grace period wants them (held_ms/4 checks the host's own).
 init_tables(Host, Opts) ->
     Others = [grace_ms(H) || H <- ejabberd_option:hosts(), H /= Host,
 			     gen_mod:is_loaded(H, ?MODULE)],
@@ -585,6 +600,8 @@ init_tables(Host, Opts) ->
 			     {cache_missed, false}]),
     ets_cache:new(?READS, [{max_size, 100000}, {life_time, timer:hours(1)},
 			   {cache_missed, false}]),
+    ets_cache:new(?PUSHED_ID, [{max_size, 100000}, {life_time, timer:hours(24 * 7)},
+			       {cache_missed, false}]),
     %% as long as a session's queue may hold a message for a push (a
     %% pending session's resume_timeout, a day on this deployment)
     ets_cache:new(?READ_AT, [{max_size, 100000}, {life_time, timer:hours(25)},
@@ -596,6 +613,9 @@ init_tables(Host, Opts) ->
 
 grace_ms(Host) ->
     try mod_apush_opt(Host, grace_period) * 1000 catch _:_ -> 0 end.
+
+deferred_max_ms(Host) ->
+    try mod_apush_opt(Host, deferred_max) * 1000 catch _:_ -> 120000 end.
 
 window_ms(Host) ->
     try mod_apush_opt(Host, push_window) * 1000 catch _:_ -> 0 end.
@@ -626,14 +646,13 @@ user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
 	    end;
 	false ->
 	    roster_removed(IQ, JID),
-	    note_activity(IQ, JID),
-	    Acc
+	    {IQ, last_chat(note_activity(IQ, JID), State)}
     end;
-user_send_packet({#message{} = Msg, #{jid := JID} = State} = Acc) ->
+user_send_packet({#message{} = Msg, #{jid := JID} = State}) ->
     call_answered(Msg, JID),
-    note_activity(Msg, JID),
-    note_busy(Msg, State),
-    Acc;
+    Read = note_activity(Msg, JID),
+    Busy = note_busy(Msg, State),
+    {Msg, last_chat(Read ++ Busy, State)};
 user_send_packet({#presence{type = T, to = #jid{} = To}, #{jid := JID}} = Acc)
   when T == subscribed; T == unsubscribed ->
     request_answered(JID, To),
@@ -1026,30 +1045,73 @@ ascii(Domain) ->
 	false -> list_to_binary(idna:to_ascii(unicode:characters_to_list(Domain)))
     end.
 
-%% Writing or reading a chat: the grace period starts on this resource,
+%% Writing or reading a chat: the chat's grace period starts on this resource,
 %% the chat's count starts over, the chat's notices elsewhere go (the
 %% read push), for a chat that had a count, and its time is kept: a
 %% message of the chat that came before it is pushed no more
-%% (read_since/3).
+%% (read_since/3). The chats, for last_chat/2.
 note_activity(Pkt, JID) ->
     case read_or_written(Pkt) of
-	[] -> ok;
-	Chats -> on_owner(key(JID), activity, [JID, Chats])
+	[] -> [];
+	Chats -> on_owner(key(JID), activity, [JID, Chats]), Chats
     end.
 
-activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats) ->
+%% The chat a session last read, wrote or typed in (apush_chat, carried
+%% over to a resumed session): what its XEP-0352 <active/> holds
+%% (csi_activity/2). A read position ({Key, StanzaId}) names its chat.
+last_chat([], State) -> State;
+last_chat(Chats, State) ->
+    Chat = case lists:last(Chats) of
+	       {Key, _Sid} -> Key;
+	       Key -> Key
+	   end,
+    State#{apush_chat => Chat}.
+
+activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats0) ->
     Account = key(JID),
+    Chats = lists:usort([Chat || Chat <- [moved(Account, C) || C <- Chats0], Chat /= stale]),
     Counted = [Chat || Chat <- Chats, ets_cache:lookup(?COUNTS, {Account, Chat}) /= error],
     [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
     Now = erlang:system_time(millisecond),
     [ets_cache:update(?READ_AT, {Account, Chat}, {ok, Now}, fun() -> ok end) || Chat <- Chats],
     read_pushes(JID, Account, Counted),
     [cancel(LServer, Account, Chat) || Chat <- Chats],
-    busy(LServer, Account, Resource).
+    [busy(LServer, Account, Resource, Chat) || Chat <- Chats],
+    ok.
+
+%% A chat read_or_written/1 names: a chat's key, or {Key, StanzaId} for a
+%% XEP-0490 read position. A position behind the newest message pushed for
+%% the chat is stale: a device publishing a read point it held already (a
+%% session's queue sent late, a fresh stream republishing what the node
+%% had) read nothing now, and the notices of what came since stay. The
+%% archive ids are ejabberd's (microseconds); one that is no number is not
+%% compared.
+moved(_Account, Chat) when is_binary(Chat) ->
+    Chat;
+moved(Account, {Chat, Sid}) ->
+    case ets_cache:lookup(?PUSHED_ID, {Account, Chat}) of
+	{ok, Pushed} ->
+	    case behind(Sid, Pushed) of
+		true ->
+		    ?DEBUG("~ts's read position for ~ts (~ts) is behind the message pushed (~ts): no read",
+			   [Account, Chat, Sid, Pushed]),
+		    stale;
+		false ->
+		    Chat
+	    end;
+	_ ->
+	    Chat
+    end.
+
+behind(Sid, Pushed) ->
+    try binary_to_integer(Sid) < binary_to_integer(Pushed)
+    catch _:_ -> false
+    end.
 
 %% The chats a stanza from the user reads or writes: a chat or groupchat
 %% message with something in it or a <displayed/> marker, to its chat; a
-%% XEP-0490 read position, to the chat its item names.
+%% XEP-0490 read position, to the chat its item names, with the stanza-id
+%% it names ({Key, Id}; moved/2).
 read_or_written(#message{type = T, to = #jid{} = To} = Msg) when T == chat; T == groupchat ->
     case has_content(Msg) orelse is_displayed(Msg) of
 	true -> [key(To)];
@@ -1058,7 +1120,10 @@ read_or_written(#message{type = T, to = #jid{} = To} = Msg) when T == chat; T ==
 read_or_written(#iq{type = set} = IQ) ->
     try xmpp:try_subtag(IQ, #pubsub{}) of
 	#pubsub{publish = #ps_publish{node = ?NS_MDS, items = Items}} ->
-	    [K || #ps_item{id = Id} <- Items, {ok, K} <- [bare_key(Id)]];
+	    [case mds_id(Item) of
+		 undefined -> K;
+		 Sid -> {K, Sid}
+	     end || #ps_item{id = Id} = Item <- Items, {ok, K} <- [bare_key(Id)]];
 	_ ->
 	    []
     catch _:_ ->
@@ -1066,6 +1131,16 @@ read_or_written(#iq{type = set} = IQ) ->
     end;
 read_or_written(_) ->
     [].
+
+%% The stanza-id an XEP-0490 item names (<displayed><stanza-id id/>), or undefined.
+mds_id(#ps_item{sub_els = Els0}) ->
+    Els = [case E of #xmlel{} -> E; _ -> xmpp:encode(E) end || E <- Els0],
+    case [Id || #xmlel{name = <<"displayed">>, children = Cs} = El <- Els, xmlns(El) == ?NS_MDS,
+		#xmlel{name = <<"stanza-id">>} = S <- Cs,
+		Id <- [fxml:get_tag_attr_s(<<"id">>, S)], Id /= <<>>] of
+	[Id | _] -> Id;
+	[] -> undefined
+    end.
 
 is_displayed(Msg) ->
     lists:any(fun(#xmlel{name = <<"displayed">>} = El) -> xmlns(El) == ?NS_MARKERS;
@@ -1141,7 +1216,11 @@ read_due(Key) ->
 %% A message push sent to the registration (account, App Server, node) for
 %% the chat: a read there may withdraw its notice.
 note_pushed(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
-	    #{kind := message, account := Account, chat := Chat}) ->
+	    #{kind := message, account := Account, chat := Chat} = Summary) ->
+    case maps:get(archive_id, Summary, undefined) of
+	undefined -> ok;
+	Id -> ets_cache:update(?PUSHED_ID, {Account, Chat}, {ok, Id}, fun() -> ok end)
+    end,
     ets_cache:update(?NOTICED, {Account, Chat, jid:tolower(To), Node}, {ok, ok}, fun() -> ok end);
 note_pushed(_IQ, #{kind := subscribe}) ->
     %% within subscribe_pushes/5, which put the counter; counted nowhere else
@@ -1162,7 +1241,7 @@ read_push_on(Host) ->
     try mod_apush_opt(Host, read_push) catch _:_ -> false end.
 
 %% The session (this process) is pending or does not answer: marked away
-%% in its info, for the read push and the grace period (held/3 counts no
+%% in its info, for the read push and the grace period (held_ms/4 counts no
 %% activity of a session away); a resumed session is a new one. The
 %% account's pushes the grace period deferred are looked at again: the
 %% user may have been busy on this very session.
@@ -1415,8 +1494,9 @@ subscribe_pushes(U, S, Account, Pres, Roster) ->
     end.
 
 %% The request's push: not to PushKit's (calls only), not when the
-%% requester is muted on the device, nor in the grace period (the user is
-%% busy on another device, which shows the request). Not held by the
+%% requester is muted on the device, nor in the requester's chat's grace
+%% period (the user is in that chat on another device, which shows the
+%% request). Not held by the
 %% window, nor a mention in a mentions-only room: one push per request.
 subscribe_verdict(undefined, _LServer, _Reg, _Pres, _Roster) ->
     {drop, <<"the registration names no account">>};
@@ -1430,8 +1510,8 @@ subscribe_verdict(Account, LServer, Reg, #presence{from = From} = Pres, Roster) 
 		true ->
 		    {drop, <<"the requester is muted">>};
 		false ->
-		    case held(Account, field(<<"apushResource">>, Reg), LServer) of
-			true -> {drop, <<"grace period: the user is busy on another device">>};
+		    case held(Account, Requester, field(<<"apushResource">>, Reg), LServer) of
+			true -> {drop, <<"grace period: the user is in this chat on another device">>};
 			false -> {push, subscribe_summary(Account, Pres, Roster)}
 		    end
 	    end
@@ -1841,16 +1921,16 @@ verdict(Account, LServer, Reg, Pkt) ->
 	    end
     end.
 
-%% A message's verdict: muted, a mention, held by the grace period.
+%% A message's verdict: muted, a mention, held by the chat's grace period.
 message_verdict(Account, LServer, Reg, Msg) ->
     case filter(Reg, Msg, erlang:system_time(second)) of
 	Push when Push == push; Push == mention; Push == quiet ->
-	    case held_ms(Account, field(<<"apushResource">>, Reg), LServer) of
+	    Chat = chat(Msg),
+	    case held_ms(Account, Chat, field(<<"apushResource">>, Reg), LServer) of
 		0 -> {push, message_summary(Account, LServer, Msg, Push)};
 		Ms ->
 		    %% counted now: the push that goes for it later
 		    %% (or for a later one) tells of it
-		    Chat = chat(Msg),
 		    bump(Account, Chat, message_key(Msg)),
 		    {defer, Chat, Ms}
 	    end;
@@ -2433,33 +2513,38 @@ is_muc_room(Room) ->
 %%--------------------------------------------------------------------
 %% The grace period
 %%--------------------------------------------------------------------
-%% While the user is busy on one device, their others are not woken for
-%% messages: held when the account was active within the grace period on
-%% any resource other than the one this registration is from, and that
-%% resource is still there: a session online in ejabberd_sm, not pending
-%% and not marked away for want of an ack (push review S1: a laptop whose
-%% lid closed held the phone for the rest of the grace period). Each
-%% resource keeps its own time: one slot for the account, overwritten by
-%% whichever resource was seen last, let the phone's own activity (its
-%% app woken by a push, resuming, reading) wipe out the laptop's, and the
-%% phone was pushed again while the user wrote on the laptop.
+%% While the user is in a chat on one device, their others are not woken
+%% for that chat's messages: held when the account read, wrote or typed
+%% in the chat (or said XEP-0352 <active/> with it last in hand) within
+%% the grace period on a resource other than the one this registration is
+%% from, and that resource is still there: a session online in
+%% ejabberd_sm, not pending and not marked away for want of an ack (push
+%% review S1: a laptop whose lid closed held the phone for the rest of the
+%% grace period). Only that chat: a message of any other chat is pushed
+%% at once, though it reached the busy device too (the owner, 2026-12-14:
+%% an account-wide grace period kept the phone silent for 14 minutes while
+%% he chatted on the laptop, then let out a burst of stale pushes). Each
+%% resource keeps its own time, so the phone's own activity does not wipe
+%% out the laptop's.
 %%
 %% A message push held is deferred, not dropped: parked in the host's
-%% process (the window's table, below) until the grace period ends, the
-%% latest per registration and chat, then sent as a trailing push is --
-%% through this hook again, so held again if the user is still busy, and
-%% not at all if the user read or wrote the chat meanwhile (that cancels
-%% it, as it cancels a window) or the registration's own session is
-%% active by then (its app has the message). A session of the account
-%% marked away or closed looks at the account's parked pushes at once.
-held(Account, Resource, LServer) ->
-    held_ms(Account, Resource, LServer) > 0.
+%% process (the window's table, below) until the chat's grace period
+%% ends, the latest per registration and chat, then sent as a trailing
+%% push is -- through this hook again, so held again if the user is still
+%% in the chat, not at all if the user read or wrote the chat meanwhile
+%% (that cancels it, as it cancels a window), or the registration's own
+%% session is active by then (its app has the message), or the message is
+%% older than deferred_max by then (trailing/4: no stale pushes). A
+%% session of the account marked away or closed looks at the account's
+%% parked pushes at once.
+held(Account, Chat, Resource, LServer) ->
+    held_ms(Account, Chat, Resource, LServer) > 0.
 
-%% 0, or how long the grace period holds the registration's pushes yet:
-%% until the latest time a live resource other than Resource was active
-%% plus the grace period.
-held_ms(Account, Resource, LServer) ->
-    case {grace_ms(LServer), ets_cache:lookup(?GRACE, Account)} of
+%% 0, or how long the chat's grace period holds the registration's pushes
+%% yet: until the latest time a live resource other than Resource was in
+%% the chat plus the grace period.
+held_ms(Account, Chat, Resource, LServer) ->
+    case {grace_ms(LServer), ets_cache:lookup(?GRACE, {Account, grace_chat(Chat)})} of
 	{0, _} ->
 	    0;
 	{Grace, {ok, #{} = Seen}} ->
@@ -2472,6 +2557,11 @@ held_ms(Account, Resource, LServer) ->
 	    0
     end.
 
+%% A room's private chat is in the grace period as the room, as a read
+%% names it (read_since/3).
+grace_chat(Chat) ->
+    try key(jid:decode(Chat)) catch _:_ -> Chat end.
+
 %% The resource has a session online that is neither pending nor marked
 %% away (mark_away/1).
 is_live(User, LServer, Resource) ->
@@ -2480,21 +2570,23 @@ is_live(User, LServer, Resource) ->
 	Info -> not proplists:get_bool(?AWAY, Info)
     end.
 
-%% The account was active on Resource now: its grace period starts over.
-busy(LServer, Account, Resource) ->
-    on_owner(Account, busy_here, [LServer, Account, Resource]).
+%% The account was in Chat on Resource now: the chat's grace period
+%% starts over.
+busy(LServer, Account, Resource, Chat) ->
+    on_owner(Account, busy_here, [LServer, Account, Resource, grace_chat(Chat)]).
 
-busy_here(LServer, Account, Resource) ->
+busy_here(LServer, Account, Resource, Chat) ->
     case grace_ms(LServer) of
 	0 ->
 	    ok;
 	Grace ->
 	    Now = now_ms(),
-	    Seen = case ets_cache:lookup(?GRACE, Account) of
+	    Key = {Account, Chat},
+	    Seen = case ets_cache:lookup(?GRACE, Key) of
 		       {ok, #{} = M} -> maps:filter(fun(_, When) -> Now - When < Grace end, M);
 		       _ -> #{}
 		   end,
-	    ets_cache:update(?GRACE, Account, {ok, Seen#{Resource => Now}}, fun() -> ok end),
+	    ets_cache:update(?GRACE, Key, {ok, Seen#{Resource => Now}}, fun() -> ok end),
 	    ok
     end.
 
@@ -2507,15 +2599,15 @@ busy_here(LServer, Account, Resource) ->
 %% seals the receipt it sends for each incoming message, so a focused
 %% desktop with nobody at it held the phone for every message after the
 %% first). Activity only: the chat's count and its read push stay
-%% note_activity/2's.
-note_busy(#message{type = T, to = #jid{}} = Msg, #{jid := #jid{lserver = S, lresource = R} = JID})
+%% note_activity/2's. The chat, for last_chat/2.
+note_busy(#message{type = T, to = #jid{} = To} = Msg, #{jid := #jid{lserver = S, lresource = R} = JID})
   when T == chat; T == groupchat ->
     case is_typing(Msg) orelse is_quiet_kind(Msg) of
-	true -> busy(S, key(JID), R);
-	false -> ok
+	true -> busy(S, key(JID), R, key(To)), [key(To)];
+	false -> []
     end;
 note_busy(_Msg, _State) ->
-    ok.
+    [].
 
 is_typing(#message{sub_els = Els}) ->
     lists:any(fun(El) -> lists:any(fun(Name) -> is_el(El, Name, ?NS_CHATSTATES) end,
@@ -2524,7 +2616,10 @@ is_typing(#message{sub_els = Els}) ->
 
 %% XEP-0352: the client says it is in use (the desktop's window focused or
 %% in view, the phone's app in front): the grace period starts on its
-%% resource -- on a change from inactive to active only (push review S3).
+%% resource for the chat the session last read, wrote or typed in
+%% (last_chat/2), none if it has not -- the app focused says nothing of
+%% the other chats (the owner, 2026-12-14) -- and on a change from
+%% inactive to active only (push review S3).
 %% libtacky says its word again after every stream resumption, and a
 %% focused desktop with nobody at it said <active/> on each reconnect or
 %% wake from suspend. So the last word is kept in the session's state
@@ -2533,19 +2628,18 @@ is_typing(#message{sub_els = Els}) ->
 %% activity.
 csi_activity(#{jid := #jid{lserver = S, lresource = R} = JID} = State, Word)
   when Word == active; Word == inactive ->
-    case {maps:get(apush_csi, State, undefined), Word} of
-	{inactive, active} -> busy(S, key(JID), R);
+    case {maps:get(apush_csi, State, undefined), Word, maps:get(apush_chat, State, none)} of
+	{inactive, active, Chat} when Chat /= none -> busy(S, key(JID), R, Chat);
 	_ -> ok
     end,
     State#{apush_csi => Word};
 csi_activity(State, _) ->
     State.
 
-%% A session resumed (XEP-0198): the CSI word the old one said last.
-c2s_copy_session(State, #{apush_csi := Word}) ->
-    State#{apush_csi => Word};
-c2s_copy_session(State, _Old) ->
-    State.
+%% A session resumed (XEP-0198): the CSI word the old one said last, and
+%% its last chat.
+c2s_copy_session(State, Old) ->
+    maps:merge(State, maps:with([apush_csi, apush_chat], Old)).
 
 %% The account's own XEP-0490 read position (a PEP event of its MDS node,
 %% from its bare JID), to a session that said it is not in use (XEP-0352
@@ -2649,7 +2743,9 @@ throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = N
 		       #{mention := true} -> mention;
 		       _ -> message
 		   end,
-	    try gen_server:call(proc(LServer), {What, Key, Pkt, Ms})
+	    %% stamped: a trailing push the grace period defers keeps when
+	    %% its message came (deferred_max)
+	    try gen_server:call(proc(LServer), {What, Key, stamped(Pkt), Ms})
 	    catch exit:_ -> send
 	    end
     end;
@@ -2815,8 +2911,20 @@ stale_days(Host) ->
 %% dropped if muted, and deferred again within the grace period -- and
 %% mod_push's own handling of the answer. A push the grace period
 %% deferred (Kind grace) is not sent to a registration whose session is
-%% active by now: its app has the message.
-trailing(LServer, {Account, _Chat, PushLJID, Node}, Pkt, Kind) ->
+%% active by now: its app has the message; nor when the message is older
+%% than deferred_max by now: no burst of stale pushes.
+trailing(LServer, {Account, _, _, _} = Key, Pkt, grace) when not is_atom(Pkt) ->
+    Age = erlang:system_time(millisecond) - arrived(Pkt),
+    case Age > deferred_max_ms(LServer) of
+	true ->
+	    ?DEBUG("No deferred push to ~ts: the message is ~B ms old", [Account, Age]);
+	false ->
+	    trailing_send(LServer, Key, Pkt, grace)
+    end;
+trailing(LServer, Key, Pkt, Kind) ->
+    trailing_send(LServer, Key, Pkt, Kind).
+
+trailing_send(LServer, {Account, _Chat, PushLJID, Node}, Pkt, Kind) ->
     LUser = user(Account),
     Mod = gen_mod:db_mod(LServer, mod_push),
     case Mod:lookup_sessions(LUser, LServer, PushLJID) of
