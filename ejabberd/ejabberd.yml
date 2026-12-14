@@ -715,8 +715,13 @@ modules:
   ## is refused. read_push: a chat read or answered on one device sends
   ## the others that asked for it (apushRead) and are not connected one
   ## silent push of kind read, so that the chat's notice goes.
+  ## grace_period is per chat: reading, writing or typing in a chat on one
+  ## device holds that chat's pushes to the others (deferred to its end);
+  ## every other chat is pushed at once. A deferred push whose message is
+  ## older than deferred_max seconds by then is dropped, not sent.
   mod_apush:
     grace_period: 120
+    deferred_max: 120
     push_window: 20
     unacked_message: 5
     unacked_call: 2

@@ -894,6 +894,7 @@ ejabberd_test_() ->
 			       {"a Matrix call invite rings as a call", fun matrix_calls/0},
 			       {"the grace period", fun grace/0},
 			       {"busy on another device: typing, CSI, each resource's own time", fun busy_elsewhere/0},
+			       {"the grace period is per chat; a stale deferred push is dropped", fun grace_per_chat/0},
 			       {"no grace period on nograce.example", fun no_grace/0},
 			       {"reading a chat starts its count over", fun read_position/0},
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
@@ -1010,10 +1011,10 @@ collect() ->
     end.
 
 lifecycle() ->
-    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {push_window, _}, {unacked_message, _},
+    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {deferred_max, _}, {push_window, _}, {unacked_message, _},
 				       {unacked_call, _}, {stale_after, _}, {read_push, _}, {db_type, _}]},
 		 mod_apush:mod_doc()),
-    ?assertEqual([{grace_period, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+    ?assertEqual([{grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
 		  {stale_after, 30}, {read_push, true}, {db_type, mnesia}],
 		 mod_apush:mod_options(?HOST)),
     ?assert(is_function(mod_apush:mod_opt_type(read_push))),
@@ -1403,13 +1404,22 @@ busy_elsewhere() ->
     %% XEP-0352 (push review S3): the laptop's first <active/>, or one said
     %% again (as after every resumption), is nothing; inactive is nothing;
     %% inactive -> active is the user back at it
+    %% (the owner, 2026-12-14) for the chat the session was last in only:
+    %% a session in no chat yet holds nothing
     fresh(),
-    S0 = mod_apush:csi_activity(#{jid => Laptop}, active),
-    ?assertEqual(#{jid => Laptop, apush_csi => active}, S0),
+    ?assertEqual(#{jid => Laptop, apush_csi => active},
+		 mod_apush:csi_activity(mod_apush:csi_activity(#{jid => Laptop}, inactive), active)),
+    ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"6a">>)))),
+    {_, InBob} = Send(msg(?LAPTOP, Bob, chat, <<>>, [chatstate(<<"composing">>)]), #{}),
+    ?assertEqual(Bob, maps:get(apush_chat, InBob)),
+    fresh(),
+    L = #{jid => Laptop, apush_chat => Bob},
+    S0 = mod_apush:csi_activity(L, active),
+    ?assertEqual(L#{apush_csi => active}, S0),
     S1 = mod_apush:csi_activity(S0, active),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"7">>)))),
     S2 = mod_apush:csi_activity(S1, inactive),
-    ?assertEqual(#{jid => Laptop, apush_csi => inactive}, S2),
+    ?assertEqual(L#{apush_csi => inactive}, S2),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"7a">>)))),
     S3 = mod_apush:csi_activity(S2, active),
     ?assertEqual([], pushes([Phone], msg(?BOB, <<"8">>))),
@@ -1423,6 +1433,7 @@ busy_elsewhere() ->
     Back = mod_apush:csi_activity(mod_apush:c2s_copy_session(#{jid => Laptop}, S2), active),
     ?assertEqual(active, maps:get(apush_csi, Back)),
     ?assertEqual([], pushes([Phone], msg(?BOB, <<"8b">>))),
+    ?assertEqual(Bob, maps:get(apush_chat, Back)),
     ?assertEqual(#{jid => Laptop}, mod_apush:c2s_copy_session(#{jid => Laptop}, #{})),
     ?assertEqual(#{}, mod_apush:csi_activity(#{}, active)),
     %% the phone's own activity holds nothing of its own
@@ -1434,10 +1445,10 @@ busy_elsewhere() ->
     %% is seen
     fresh(),
     Old = erlang:monotonic_time(millisecond) - 121000,
-    ets_cache:update(apush_grace, ?ANN, {ok, #{<<"old">> => Old}}, fun() -> ok end),
+    ets_cache:update(apush_grace, {?ANN, Bob}, {ok, #{<<"old">> => Old}}, fun() -> ok end),
     Send(msg(?PHONE, Bob, chat, <<>>, [chatstate(<<"composing">>)]), #{}),
-    ?assertMatch({ok, #{<<"phone">> := _}}, ets_cache:lookup(apush_grace, ?ANN)),
-    ?assertNotMatch({ok, #{<<"old">> := _}}, ets_cache:lookup(apush_grace, ?ANN)),
+    ?assertMatch({ok, #{<<"phone">> := _}}, ets_cache:lookup(apush_grace, {?ANN, Bob})),
+    ?assertNotMatch({ok, #{<<"old">> := _}}, ets_cache:lookup(apush_grace, {?ANN, Bob})),
     ?assertEqual(1, length(pushes([Phone], msg(?BOB, <<"10">>)))).
 
 %% A message sent quietly (https://ns.another.im/hints/0, or XEP-0334's proposed
@@ -1537,7 +1548,8 @@ sealed_signals() ->
     ?assertMatch(#{<<"count">> := 4}, summary(Four, Priv)),
     %% the read position beside it starts it over
     MdsAcc = {mds(Me, <<"dave@example.com">>), #{jid => j(Me)}},
-    ?assertEqual(MdsAcc, mod_apush:user_send_packet(MdsAcc)),
+    ?assertEqual({element(1, MdsAcc), #{jid => j(Me), apush_chat => <<"dave@example.com">>}},
+		 mod_apush:user_send_packet(MdsAcc)),
     timer:sleep(5),
     [Fresh] = pushes([Phone], omemo2_message(Dave, Me)),
     ?assertMatch(#{<<"count">> := 1}, summary(Fresh, Priv)).
@@ -1581,8 +1593,8 @@ read_position() ->
 	      sub_els = [#xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
 				children = [el(<<"publish">>, ?NS_PUBSUB, [{<<"node">>, <<"urn:xmpp:mds:displayed:0">>}],
 					       [el(<<"item">>, ?NS_PUBSUB, [{<<"id">>, <<"carol@example.com">>}], [])])]}]},
-    Acc = {Mds, #{jid => Reader}},
-    ?assertEqual(Acc, mod_apush:user_send_packet(Acc)),
+    ?assertEqual({Mds, #{jid => Reader, apush_chat => <<"carol@example.com">>}},
+		 mod_apush:user_send_packet({Mds, #{jid => Reader}})),
     timer:sleep(5),
     [Fresh] = pushes([Phone], msg(Carol, <<"3">>)),
     ?assertMatch(#{<<"count">> := 1}, summary(Fresh, Priv)),
@@ -1609,7 +1621,7 @@ read_position() ->
 							   {<<"pubsub#persist_items">>, [<<"true">>]},
 							   {<<"pubsub#access_model">>, [<<"whitelist">>]}]))])]}]},
     RoomAcc = {RoomRead, #{jid => Reader}},
-    ?assertEqual(RoomAcc, mod_apush:user_send_packet(RoomAcc)),
+    ?assertMatch({RoomRead, #{apush_chat := _}}, mod_apush:user_send_packet(RoomAcc)),
     timer:sleep(5),
     [RoomThree] = pushes([Phone], groupchat(<<"carol">>, <<"three">>, [])),
     ?assertMatch(#{<<"count">> := 1}, summary(RoomThree, Priv)).
@@ -2184,8 +2196,9 @@ window_grace() ->
     with_apushd(?THROTTLE, fun() ->
 	[_] = push_now([Phone], t_msg(Bob, <<"1">>)),
 	?assertEqual([], push_now([Phone], t_msg(Bob, <<"2">>))),
-	%% ann writes to carol on the laptop: the grace period, not bob's chat
-	mod_apush:user_send_packet({msg(Laptop, <<"carol@throttle.example">>, chat, <<"hi">>, []),
+	%% ann types to bob on the laptop: bob's chat's grace period (typing
+	%% cancels no window)
+	mod_apush:user_send_packet({msg(Laptop, <<"bob@throttle.example">>, chat, <<>>, [chatstate(<<"composing">>)]),
 				    #{jid => j(Laptop)}}),
 	%% held in the open window by the grace period: it is the trailing
 	%% push now, and at the window's end deferred again, parked
@@ -2287,6 +2300,47 @@ grace_deferred() ->
     ?assertEqual(ok, mod_apush:recheck(?HOST, ?ANN)),
     ?assertEqual(ok, mod_apush:session_closed(sid, Laptop, [])),
     Back().
+
+%% The owner, 2026-12-14: the grace period is per chat. Writing to carol
+%% on the laptop holds carol's pushes to the phone only; bob's goes at
+%% once. Carol's deferred push goes at the grace period's end while its
+%% message is fresh, and is dropped when older than deferred_max.
+grace_per_chat() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    ejabberd_sm:set_user_info(<<"ann">>, ?HOST, <<"phone">>, apush_away, true),
+    Carol = <<"carol@example.com/x">>,
+    Proc = mod_apush:proc(?HOST),
+    Parked = fun() -> ets:match_object(Proc, {'_', '_', '_', grace}) end,
+    session(?LAPTOP),
+    try
+	mod_apush:user_send_packet({msg(?LAPTOP, <<"carol@example.com">>, chat, <<"hi">>, []),
+				    #{jid => j(?LAPTOP)}}),
+	%% bob's chat: at once
+	[Bob1] = pushes([Phone], msg(?BOB, <<"1">>)),
+	?assertMatch(#{<<"chat">> := <<"bob@example.com">>}, summary(Bob1, Priv)),
+	?assertEqual([], Parked()),
+	%% carol's: deferred
+	C1 = msg(Carol, <<"c1">>),
+	?assertEqual([], pushes([Phone], C1)),
+	[{Key, Ref, _, grace}] = Parked(),
+	%% the grace period over, the message fresh: sent
+	ets_cache:clear(apush_grace),
+	[Sent] = with_apushd(?HOST, fun() -> Proc ! {close, Key, Ref}, collect(500) end),
+	?assertEqual(C1#message.id, maps:get(<<"id">>, summary(Sent, Priv))),
+	%% stale by the grace period's end: dropped
+	mod_apush:user_send_packet({msg(?LAPTOP, <<"carol@example.com">>, chat, <<"again">>, []),
+				    #{jid => j(?LAPTOP)}}),
+	?assertEqual([], pushes([Phone], msg(Carol, <<"c2">>))),
+	[{Key, Ref2, _, grace}] = Parked(),
+	Old = (msg(Carol, <<"c3">>))#message{meta = #{apush_at => erlang:system_time(millisecond) - 121000}},
+	ok = gen_server:call(Proc, {park, Key, Old, 60000}),
+	ets_cache:clear(apush_grace),
+	?assertEqual([], with_apushd(?HOST, fun() -> Proc ! {close, Key, Ref2}, collect(500) end)),
+	?assertEqual([], Parked())
+    after
+	fresh()
+    end.
 
 window_calls() ->
     {Pub, Priv} = keypair(),
@@ -3170,10 +3224,14 @@ subscribe_rules() ->
     %% a mentions-only list does not hold it: a request is no mention
     ?assertMatch({push, _},
 		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushMentionsOnly">>, [<<?ROOM/binary, " sue">>]}]), Req, [])),
-    %% sue busy on the laptop just now: held on the phone
+    %% sue in bob's chat on the laptop just now: carol's request is
+    %% another chat's, pushed; in carol's chat: held on the phone
     session(?S_LAPTOP),
     mod_apush:user_send_packet({msg(?S_LAPTOP, ?BOB, chat, <<"hi">>, []), #{jid => j(?S_LAPTOP)}}),
-    ?assertEqual({drop, <<"grace period: the user is busy on another device">>},
+    ?assertMatch({push, _},
+		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),
+    mod_apush:user_send_packet({msg(?S_LAPTOP, <<"carol@example.com">>, chat, <<"hi">>, []), #{jid => j(?S_LAPTOP)}}),
+    ?assertEqual({drop, <<"grace period: the user is in this chat on another device">>},
 		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_PHONE, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),
     ?assertMatch({push, _},
 		 mod_apush:subscribe_verdict(?SUE, ?HOST, reg(?S_LAPTOP, [{<<"apushCalls">>, [<<"also">>]}]), Req, [])),

@@ -29,7 +29,8 @@ modules:
     include_sender: false
   mod_push_keepalive: {}
   mod_apush:
-    grace_period: 120       # seconds; 0 turns it off
+    grace_period: 120       # seconds, per chat; 0 turns it off
+    deferred_max: 120       # seconds: an older deferred push is dropped
     push_window: 20         # seconds; 0 turns it off
     unacked_message: 5      # seconds; 0 turns it off
     unacked_call: 2         # seconds; 0 turns it off
@@ -174,12 +175,16 @@ flagged `mention` as ever; `apushMuted` wins over it. A room's private
 message is its own chat, never quiet with the room.
 
 A message is held when its chat is muted, when it comes from a
-mentions-only room and does not mention us, or during the grace period:
-for `grace_period` seconds after the user was busy on one device (a
-message, a `<displayed/>` marker, a XEP-0490 read position, typing --
-XEP-0085 composing, paused or active --, a reaction, a correction or a
-retraction, or a XEP-0352 `<active/>` after `<inactive/>`), their other
-devices are not woken for messages -- as long as that device is still
+mentions-only room and does not mention us, or during its chat's grace
+period: for `grace_period` seconds after the user was in a chat on one
+device (a message, a `<displayed/>` marker, a XEP-0490 read position,
+typing -- XEP-0085 composing, paused or active --, a reaction, a
+correction or a retraction there, or a XEP-0352 `<active/>` after
+`<inactive/>` from a session whose last such chat it is), their other
+devices are not woken for that chat's messages. The grace period is per
+chat (the owner, 2026-12-14): a message of any other chat is pushed at
+once, though it reached the busy device too, and an `<active/>` from a
+session that has not been in a chat yet holds nothing -- as long as that device is still
 there: a session online, not held for resumption and answering (not
 marked away for want of an ack, below). Each resource keeps its own time,
 so the phone's own app reading after a push does not end the laptop's.
@@ -196,7 +201,9 @@ looked at again when the grace period ends, or at once when a session of
 the account is marked away or closes. Then it goes out as a trailing push
 does (counted when it was held), unless the user read or wrote the chat
 meanwhile, the registration's own session is active again (its app has
-the message), or the user is still busy elsewhere (deferred again). A
+the message), the message is older than `deferred_max` seconds by then
+(dropped: no burst of stale pushes), or the user is still in the chat
+elsewhere (deferred again). A
 message push that goes for the same registration and chat meanwhile
 takes its place.
 
@@ -421,8 +428,9 @@ itself):
 Sealed as any, nothing in the clear (no `apushKind`, no collapse tag):
 apushd sends it as it sends a message, an alert. Not to a registration
 that takes calls only (PushKit), not when the requester is in the
-device's `apushMuted`, and not within the grace period (the user is busy
-on another device, which shows the request). A request is not held by
+device's `apushMuted`, and not within the requester's chat's grace
+period (the user is in that chat on another device, which shows the
+request). A request is not held by
 the window, and it is no mention: a mentions-only list does not hold it.
 One push per requester: a request asked, cancelled and asked again is not
 pushed again for 24 hours after a push of it went (when none went -- every
