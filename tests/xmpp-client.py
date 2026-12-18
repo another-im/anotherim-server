@@ -46,7 +46,7 @@ call each check the `<what>: <outcome>` lines it prints):
   unregister HOST PORT JID PASSWORD
   cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
   pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
-  fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
+  fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS FIELD=VALUE...
   fsend HOST PORT JID PASSWORD TO KIND...
   guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain|sasl2]
   anon HOST PORT DOMAIN pow|nopow|wrong
@@ -2083,9 +2083,16 @@ def pubreg(host, port, jid, password, push_jid, *answers):
 
 
 def fenable(host, port, jid, password, push_jid, node, mode, *fields):
+    """MODE: offline (the stream closed), hibernate (the socket dropped, no
+    </stream>: the session waits to be resumed) or frozen:SECONDS (the
+    socket kept open and nothing more read or written for SECONDS, as a
+    phone's app frozen by its system leaves it: the server's writes are
+    taken by the kernel, its <r/> never answered), stream management on for
+    the last two."""
     s = legacy_login(host, port, jid, password)
     h = 0
-    if mode == "hibernate":
+    frozen = float(mode.split(":", 1)[1]) if mode.startswith("frozen:") else None
+    if mode == "hibernate" or frozen is not None:
         s.write("<enable xmlns='%s' resume='true'/>" % NS_SM)
         while True:
             el = s.read()
@@ -2116,6 +2123,11 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
         s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         time.sleep(0.5)
         s.sock.close()      # no </stream>: the session waits to be resumed
+    elif frozen is not None:
+        s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        print("frozen", flush=True)
+        time.sleep(frozen)  # nothing read: the server's <r/> goes unanswered
+        s.sock.close()
     else:
         s.close()
     print("left", flush=True)
@@ -2810,7 +2822,7 @@ if __name__ == "__main__":
         idle(args[0], int(args[1]), *args[2:])
     elif cmd == "pubreg" and len(args) >= 5:
         pubreg(args[0], int(args[1]), *args[2:])
-    elif cmd == "fenable" and len(args) >= 7 and args[6] in ("offline", "hibernate"):
+    elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith("frozen:")):
         fenable(args[0], int(args[1]), *args[2:])
     elif cmd == "fsend" and len(args) >= 6:
         fsend(args[0], int(args[1]), *args[2:])

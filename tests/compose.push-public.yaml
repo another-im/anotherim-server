@@ -17,6 +17,10 @@
 # the home server's 5222/5223 on SX_PORT_BASE+122/+123, foreign-ej.test's
 # on +222/+223, foreign-pr.test's on +322/+323 (tests/push-public.sh
 # computes them; `tests/push-public.sh up` prints them).
+#
+# foreign-pr.test's configuration is FOREIGN_PROSODY_CFG's, its
+# /etc/prosody/modules FOREIGN_PROSODY_MODULES (tests/push-public.sh says
+# which and what for).
 services:
   ejabberd:
     ports: !override
@@ -43,7 +47,7 @@ services:
       - ${RIG:?}:/rig:ro,z
     networks:
       default:
-        aliases: [foreign-ej.test]
+        aliases: [foreign-ej.test, conference.foreign-ej.test]
 
   foreign-pr:
     image: ${FOREIGN_PROSODY_IMAGE:-docker.io/prosodyim/prosody:13.0}
@@ -51,8 +55,13 @@ services:
       - "127.0.0.1:${SX_PR_C2S:?}:5222"
       - "127.0.0.1:${SX_PR_C2S_TLS:?}:5223"
     volumes:
-      - ./tests/push-public/prosody.cfg.lua:/etc/prosody/prosody.cfg.lua:ro,z
+      - ${FOREIGN_PROSODY_CFG:-./tests/push-public/prosody.cfg.lua}:/etc/prosody/prosody.cfg.lua:ro,z
+      - ${FOREIGN_PROSODY_MODULES:-./tests/push-public}:/etc/prosody/modules:ro,z
       - ${RIG:?}:/rig:ro,z
+    environment:
+      PROSODY_PUSH_EXTENSIONS: ${PROSODY_PUSH_EXTENSIONS:-0}
+      PROSODY_SMACKS_HIBERNATION: ${PROSODY_SMACKS_HIBERNATION:-600}
+      PROSODY_LOG_LEVEL: ${PROSODY_LOG_LEVEL:-info}
     # Prosody's libunbound gets NXDOMAIN for the network's aliases, so the
     # other servers' names go into /etc/hosts first (prosody.cfg.lua)
     depends_on: [ejabberd, foreign-ej]
@@ -62,11 +71,11 @@ services:
       - sh
       - -c
       - |
-        for n in "$$0" "push.$$0" "conference.$$0" foreign-ej.test; do
+        for n in "$$0" "push.$$0" "conference.$$0" foreign-ej.test conference.foreign-pr.test; do
             until getent hosts "$$n" >> /etc/hosts; do sleep 1; done
         done
         exec /entrypoint.sh prosody -F
       - ${DOMAIN:?}
     networks:
       default:
-        aliases: [foreign-pr.test]
+        aliases: [foreign-pr.test, conference.foreign-pr.test]
