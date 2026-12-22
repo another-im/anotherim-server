@@ -213,7 +213,7 @@ summary(IQ, Priv) ->
 %% JIDs need stringprep's NIF, which the xmpp application loads.
 rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
-     [fun bind/0, fun bind_refuses/0, fun list_limits/0, fun parse/0, fun event/0,
+     [fun bind/0, fun bind_refuses/0, fun held_rules/0, fun pushed_order/0, fun list_limits/0, fun parse/0, fun event/0,
       fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0,
       fun nick_in_text/0, fun markup_mentions/0, fun quiet_chats/0, fun notification/0, fun collapse/0, fun small_things/0,
       fun read_rules/0, fun new_namespaces_only/0, fun forged_carbons/0, fun occupant_id_forms/0]}.
@@ -389,6 +389,55 @@ new_namespaces_only() ->
 %% Who takes a read push, and what it says: apushRead "1" (or "true") on
 %% an apush registration that is not PushKit's; the summary the chat and
 %% the account, nothing else; in the clear its kind, and no collapse tag.
+%% What a push service that is not connected holds (M4): per
+%% registration the latest message and every call, the calls first, none
+%% past a minute.
+held_rules() ->
+    E = fun(Kind, Node, At) -> #{kind => Kind, key => {Node, false}, at => At} end,
+    L0 = mod_apush:held_add(E(message, <<"a">>, 1000), []),
+    L1 = mod_apush:held_add(E(message, <<"a">>, 2000), L0),
+    ?assertEqual([E(message, <<"a">>, 2000)], L1),
+    L2 = mod_apush:held_add(E(call, <<"a">>, 3000), mod_apush:held_add(E(message, <<"b">>, 1500), L1)),
+    L3 = mod_apush:held_add(E(call, <<"a">>, 3500), L2),
+    {Due, Expired} = mod_apush:held_due(L3, 62000),
+    ?assertEqual([E(call, <<"a">>, 3000), E(call, <<"a">>, 3500), E(message, <<"a">>, 2000)], Due),
+    ?assertEqual(1, Expired),
+    ?assertEqual({[], 4}, mod_apush:held_due(L3, 200000)).
+
+%% The messages pushed for a chat, in order (ML1, ML2): which a read
+%% position or a marker names, and whether that one is behind the newest.
+pushed_order() ->
+    L = lists:foldl(fun mod_apush:pushed_add/2, [],
+		    [{<<"r-1">>, <<"m-1">>, 10}, {<<"r-2">>, <<"m-2">>, 20}, {undefined, <<"m-3">>, 30}]),
+    ?assertEqual({stale, 10}, mod_apush:position({sid, <<"r-1">>}, L)),
+    ?assertEqual({stale, 20}, mod_apush:position({marker, <<"m-2">>}, L)),
+    ?assertEqual({stale, 20}, mod_apush:position({marker, <<"r-2">>}, L)),
+    ?assertEqual(read, mod_apush:position({marker, <<"m-3">>}, L)),
+    ?assertEqual(read, mod_apush:position({sid, <<"unknown">>}, L)),
+    ?assertEqual(read, mod_apush:position({marker, <<"unknown">>}, L)),
+    %% ejabberd's own ids are numbers: compared as numbers
+    N = lists:foldl(fun mod_apush:pushed_add/2, [], [{<<"100">>, <<"m-1">>, 10}, {<<"200">>, <<"m-2">>, 20}]),
+    ?assertEqual({stale, undefined}, mod_apush:position({sid, <<"50">>}, N)),
+    ?assertEqual({stale, 10}, mod_apush:position({sid, <<"150">>}, N)),
+    ?assertEqual(read, mod_apush:position({sid, <<"200">>}, N)),
+    ?assertEqual(read, mod_apush:position({sid, <<"300">>}, N)),
+    ?assertEqual(read, mod_apush:position({sid, <<"1">>}, [])),
+    %% at most 64 remembered
+    Long = lists:foldl(fun(I, A) -> mod_apush:pushed_add({integer_to_binary(I), undefined, I}, A) end, [], lists:seq(1, 100)),
+    ?assertEqual(64, length(Long)),
+    %% the value an older module kept: one archive id
+    ?assertEqual([{<<"9">>, undefined, undefined}], mod_apush:pushed_list({ok, <<"9">>})),
+    ?assertEqual([], mod_apush:pushed_list(error)),
+    %% a marker naming no id reads the chat, as before
+    Marker = msg(?LAPTOP, ?BOB, chat, <<>>, [el(<<"displayed">>, <<"urn:xmpp:chat-markers:0">>, [], [])]),
+    ?assertEqual([<<"bob@example.com">>], mod_apush:read_or_written(Marker)),
+    ?assertEqual([{<<"bob@example.com">>, {marker, <<"x">>}}],
+		 mod_apush:read_or_written(msg(?LAPTOP, ?BOB, chat, <<>>,
+					       [el(<<"displayed">>, <<"urn:xmpp:chat-markers:0">>, [{<<"id">>, <<"x">>}], [])]))),
+    %% a name that is no UTF-8 is left out; none stays none
+    ?assertEqual(undefined, mod_apush:capped(<<255, 254>>)),
+    ?assertEqual(undefined, mod_apush:capped(undefined)).
+
 read_rules() ->
     {Pub, Priv} = keypair(),
     Reads = reg([key_field(Pub), {<<"apushRead">>, [<<"1">>]}]),
@@ -901,6 +950,8 @@ ejabberd_test_() ->
 			       {"a stanza not acknowledged: pushed", fun unacked/0},
 			       {"not acknowledged, push never enabled: the account's", fun unacked_free/0},
 			       {"a push service not connected: dropped, the registration kept", fun away/0},
+			       {"a push service not connected: held a minute, sent on reconnect, calls first", fun away_held/0},
+			       {"long ids, names and nicks: capped or left out, the summary fits", fun capped_fields/0},
 			       {"the keepalive's wake-up", fun keepalive/0},
 			       {"a registration from before mod_apush", fun old_registration/0},
 			       {"a new token from the same install replaces the old", fun replace/0},
@@ -925,6 +976,8 @@ ejabberd_test_() ->
 			       {"the read push: a session not answering, then answering", fun read_push_unacked/0},
 			       {"the read push: one session's second registration", fun read_push_sibling/0},
 			       {"the read push: a read position behind the message pushed is no read", fun read_push_stale/0},
+			       {"the read push: another server's room's ids, by the pushes' order", fun read_push_foreign_ids/0},
+			       {"the read push: a marker for an older message reads up to it", fun displayed_older/0},
 			       {"the read push turned off", fun read_push_off/0},
 			       {"a late push for a message read since: none", fun late_push_after_read/0},
 			       {"the account's own read position past the CSI queue", fun mds_past_csi/0},
@@ -954,6 +1007,11 @@ fresh() ->
     [begin
 	 Proc = mod_apush:proc(H),
 	 [gen_server:cast(Proc, {read, A, C}) || {{A, C, _, _}, _, _, _} <- ets:tab2list(Proc)],
+	 sys:get_state(Proc)
+     end || H <- [?HOST, ?NOGRACE, ?THROTTLE]],
+    [begin
+	 Proc = mod_apush:proc(H),
+	 gen_server:cast(Proc, away_forget),
 	 sys:get_state(Proc)
      end || H <- [?HOST, ?NOGRACE, ?THROTTLE]],
     ets_cache:clear(apush_grace),
@@ -1845,6 +1903,58 @@ away() ->
     ?assertEqual(drop, mod_apush:push_send_notification(
 			 #iq{type = set, to = j(?PUSH), sub_els = [#pubsub{publish_options = undefined}]}, none)).
 
+%% The same, but an apush registration's message or call is held (review
+%% 2026-12-22 M4: an apushd restart lost every push of its window): sent
+%% once push.<host> is connected again, the calls first and of the
+%% messages the latest per registration; one held past a minute is
+%% dropped (held_rules/0).
+away_held() ->
+    {Pub, Priv} = keypair(),
+    Held = enable(<<"ann@example.com/held">>, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
+    First = msg(?BOB, <<"ann@example.com/held">>, chat, <<"first">>, []),
+    Second = msg(?BOB, <<"ann@example.com/held">>, chat, <<"second">>, []),
+    [mod_push:notify(<<"ann">>, ?HOST, [Held], P, recv) || P <- [First, propose(?BOB), Second]],
+    ?assertEqual([], collect()),
+    %% a poll while still away keeps them
+    timer:sleep(1300),
+    ok = ejabberd_router:register_route(?PUSH, ?HOST),
+    Got = try collect_within(3000) after ejabberd_router:unregister_route(?PUSH) end,
+    ?assertMatch([#{<<"kind">> := <<"call">>}, #{<<"kind">> := <<"message">>}], [summary(IQ, Priv) || IQ <- Got]),
+    [_, Msg] = Got,
+    ?assertEqual(Second#message.id, maps:get(<<"id">>, summary(Msg, Priv))),
+    %% sent: nothing is held any more
+    ok = ejabberd_router:register_route(?PUSH, ?HOST),
+    try ?assertEqual([], collect_within(1500)) after ejabberd_router:unregister_route(?PUSH) end.
+
+%% What reaches this process within Ms, and what follows it.
+collect_within(Ms) ->
+    receive
+	{route, #iq{type = set} = IQ} -> [IQ | collect()]
+    after Ms -> []
+    end.
+
+%% What a sender sets decides no push's shape (review 2026-12-22 M3):
+%% apushd drops an envelope past 3072 characters and pushes without it,
+%% so a name or a nick is cut to 128 characters and an id longer than
+%% 128 bytes is left out.
+capped_fields() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, [key_field(Pub)]),
+    LongId = binary:copy(<<"i">>, 3000),
+    Nick = el(<<"nick">>, <<"http://jabber.org/protocol/nick">>, [], [{xmlcdata, binary:copy(<<"Zé"/utf8>>, 300)}]),
+    Stranger = (msg(<<"zed@example.net/x">>, ?PHONE, chat, <<"hi">>, [Nick, #stanza_id{by = j(?ANN), id = binary:copy(<<"7">>, 200)}]))#message{id = LongId},
+    [P] = pushes([Phone], Stranger),
+    S = summary(P, Priv),
+    ?assertEqual(128, string:length(maps:get(<<"name">>, S))),
+    ?assertEqual(binary:copy(<<"Zé"/utf8>>, 64), maps:get(<<"name">>, S)),
+    ?assertNot(maps:is_key(<<"id">>, S)),
+    ?assertNot(maps:is_key(<<"archive_id">>, S)),
+    [Room] = pushes([Phone], groupchat(binary:copy(<<"c">>, 300), <<"hi all">>, [])),
+    ?assertEqual(binary:copy(<<"c">>, 128), maps:get(<<"nick">>, summary(Room, Priv))),
+    %% an ordinary id stays
+    [Plain] = pushes([Phone], msg(?BOB, <<"hi">>)),
+    ?assertMatch(#{<<"id">> := <<"m-", _/binary>>}, summary(Plain, Priv)).
+
 keepalive() ->
     {Pub, Priv} = keypair(),
     Alert = enable(?PHONE, [key_field(Pub)]),
@@ -2650,6 +2760,45 @@ read_push_stale() ->
     ets_cache:clear(apush_reads),
     [_] = pushes([Phone], Archived(<<"1765725000000000">>)),
     ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, mds(?R_LAPTOP, <<"carol@example.com">>)))).
+
+%% Another server's room numbers its archive as it likes (review
+%% 2026-12-22 ML1): a read position naming a message pushed before the
+%% newest one reads nothing, whatever its ids look like; one naming the
+%% newest, or one this server never pushed, is a read as before.
+read_push_foreign_ids() ->
+    {Pub, _Priv} = keypair(),
+    {PhoneID, _, PhoneTok, _} = Phone = enable(?R_PHONE, reads(Pub)),
+    _Laptop = enable(?R_LAPTOP, reads(Pub)),
+    pend(?R_PHONE, PhoneID),
+    Archived = fun(Id) -> (msg(?CAROL, <<"x">>))#message{sub_els = [#stanza_id{by = j(?ANN), id = Id}]} end,
+    [_] = pushes([Phone], Archived(<<"f-older">>)),
+    [_] = pushes([Phone], Archived(<<"f-newer">>)),
+    ?assertEqual([], sends(?R_LAPTOP, mds(?R_LAPTOP, <<"carol@example.com">>, <<"f-older">>))),
+    ets_cache:clear(apush_grace),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, mds(?R_LAPTOP, <<"carol@example.com">>, <<"f-newer">>)))).
+
+%% A <displayed/> marker names the message it was sent for (review
+%% 2026-12-22 ML2): one for a message older than the newest pushed reads
+%% the chat up to that message, so the newer one's notice stays.
+displayed_older() ->
+    {Pub, _Priv} = keypair(),
+    {PhoneID, _, PhoneTok, _} = Phone = enable(?R_PHONE, reads(Pub)),
+    _Laptop = enable(?R_LAPTOP, reads(Pub)),
+    pend(?R_PHONE, PhoneID),
+    One = msg(?CAROL, <<"one">>),
+    Two = msg(?CAROL, <<"two">>),
+    [_] = pushes([Phone], One),
+    [_] = pushes([Phone], Two),
+    Marker = fun(Id) -> msg(?R_LAPTOP, <<"carol@example.com">>, chat, <<>>,
+			    [el(<<"displayed">>, <<"urn:xmpp:chat-markers:0">>, [{<<"id">>, Id}], [])]) end,
+    ?assertEqual([], sends(?R_LAPTOP, Marker(One#message.id))),
+    %% read up to the first message: a late push for it is none
+    ?assert(mod_apush:read_since(?ANN, <<"carol@example.com">>, 0)),
+    %% an older point keeps the later one
+    mod_apush:read_up_to(?ANN, <<"carol@example.com">>, 1),
+    ?assert(mod_apush:read_since(?ANN, <<"carol@example.com">>, 1)),
+    ets_cache:clear(apush_grace),
+    ?assertEqual([PhoneTok], tokens(sends(?R_LAPTOP, Marker(Two#message.id)))).
 
 %% The user, 2026-11-06: a push notice on a phone whose app is frozen or
 %% killed stays though the chat was read on the desktop. A read there

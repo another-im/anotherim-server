@@ -167,7 +167,22 @@ that is not connected -- apushd restarting -- is dropped, for every
 registration, apush or not: routed, ejabberd answers it with
 `remote-server-not-found` (`cancel`), and `mod_push` deletes the
 registration for that, leaving the device without pushes until its app
-enables them again. A remote service, over s2s, is left alone.
+enables them again. An apush registration's message or call push is held
+instead, up to a minute (per registration the latest message and every
+call), and sent once the service is connected again, the calls first; one
+held longer is dropped, logged. A remote service, over s2s, is left alone.
+
+A summary's name and nick are cut to 128 characters, and a message id or
+archive id longer than 128 bytes is left out: apushd drops an envelope
+past 3072 characters and pushes without it, so a sender choosing long
+values would otherwise turn the push contentless.
+
+A read position (XEP-0490) or a `<displayed/>` marker that names a message
+pushed before the newest one pushed for the chat reads the chat up to that
+message only: no read push, the count stays. Archive ids are compared as
+numbers when both are (ejabberd's own); another server's room's ids, and a
+marker's message id, by the order the messages were pushed (the last 64 a
+chat).
 
 A message from a chat on `apushQuiet` is pushed flagged `quiet` and
 `silent` (below), unless it is a room's message that mentions us, which is

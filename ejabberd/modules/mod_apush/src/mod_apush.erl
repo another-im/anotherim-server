@@ -447,7 +447,7 @@
 -define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
 -define(SIBLING, apush_sibling_push). % process dictionary: sending a sibling's push
 -define(NOTICED, apush_noticed). % {account, chat, push LJID, node} -> ok: a message pushed there
--define(PUSHED_ID, apush_pushed_id). % {account, chat} -> the archive id of the newest message pushed
+-define(PUSHED_ID, apush_pushed_id). % {account, chat} -> the messages pushed, oldest first (pushed_add/2)
 -define(READS, apush_reads).    % the same key -> when (ms) its last read push went
 -define(READ, apush_read).      % process dictionary: sending the read push for this chat
 -define(READ_AT, apush_read_at). % {account, chat} -> when (unix ms) the user last read or wrote there
@@ -466,6 +466,8 @@
 -define(CALL_LIFE, timer:seconds(120)).
 %% The session's info (ejabberd_sm) while it is pending or not answering.
 -define(AWAY, apush_away).
+%% Process dictionary: sending a held push, when it was first made.
+-define(AWAY_AT, apush_away_at).
 
 %% A registration of a session that has one of mod_push's already: kept
 %% here, under the account ({LUser, LServer}), pushed with Primary's (the
@@ -1058,7 +1060,7 @@ note_activity(Pkt, JID) ->
 
 %% The chat a session last read, wrote or typed in (apush_chat, carried
 %% over to a resumed session): what its XEP-0352 <active/> holds
-%% (csi_activity/2). A read position ({Key, StanzaId}) names its chat.
+%% (csi_activity/2). A read position or a marker ({Key, Position}) names its chat.
 last_chat([], State) -> State;
 last_chat(Chats, State) ->
     Chat = case lists:last(Chats) of
@@ -1069,7 +1071,11 @@ last_chat(Chats, State) ->
 
 activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats0) ->
     Account = key(JID),
-    Chats = lists:usort([Chat || Chat <- [moved(Account, C) || C <- Chats0], Chat /= stale]),
+    Moved = [moved(Account, C) || C <- Chats0],
+    %% a position behind the newest message pushed reads up to the message
+    %% it names, no further (read_up_to/3)
+    [read_up_to(Account, Chat, At) || {stale, Chat, At} <- Moved, is_integer(At)],
+    Chats = lists:usort([Chat || Chat <- Moved, is_binary(Chat)]),
     Counted = [Chat || Chat <- Chats, ets_cache:lookup(?COUNTS, {Account, Chat}) /= error],
     [ets_cache:delete(?COUNTS, {Account, Chat}) || Chat <- Chats],
     Now = erlang:system_time(millisecond),
@@ -1079,33 +1085,88 @@ activity(#jid{lserver = LServer, lresource = Resource} = JID, Chats0) ->
     [busy(LServer, Account, Resource, Chat) || Chat <- Chats],
     ok.
 
-%% A chat read_or_written/1 names: a chat's key, or {Key, StanzaId} for a
-%% XEP-0490 read position. A position behind the newest message pushed for
-%% the chat is stale: a device publishing a read point it held already (a
-%% session's queue sent late, a fresh stream republishing what the node
-%% had) read nothing now, and the notices of what came since stay. The
-%% archive ids are ejabberd's (microseconds); one that is no number is not
-%% compared.
+%% A chat read_or_written/1 names: a chat's key, or {Key, Position} for
+%% a XEP-0490 read position ({sid, StanzaId}) or a XEP-0333 <displayed/>
+%% marker ({marker, Id}). One that names a message pushed before the
+%% newest one pushed for the chat is stale (position/2): a device
+%% publishing a read point it held already (a session's queue sent late,
+%% a fresh stream republishing what the node had), or a marker for an
+%% older message, read nothing since, and the notices of what came since
+%% stay; the chat is read up to that message ({stale, Chat, At}).
 moved(_Account, Chat) when is_binary(Chat) ->
     Chat;
-moved(Account, {Chat, Sid}) ->
-    case ets_cache:lookup(?PUSHED_ID, {Account, Chat}) of
-	{ok, Pushed} ->
-	    case behind(Sid, Pushed) of
-		true ->
-		    ?DEBUG("~ts's read position for ~ts (~ts) is behind the message pushed (~ts): no read",
-			   [Account, Chat, Sid, Pushed]),
-		    stale;
-		false ->
-		    Chat
-	    end;
-	_ ->
-	    Chat
+moved(Account, {Chat, Position}) ->
+    case position(Position, pushed(Account, Chat)) of
+	read ->
+	    Chat;
+	{stale, At} ->
+	    ?DEBUG("~ts's read position for ~ts (~p) is behind the message pushed: read up to it",
+		   [Account, Chat, Position]),
+	    {stale, Chat, At}
     end.
 
-behind(Sid, Pushed) ->
-    try binary_to_integer(Sid) < binary_to_integer(Pushed)
-    catch _:_ -> false
+%% The messages pushed for the chat (pushed_add/2); a value kept by the
+%% module before the list (one archive id) is that one.
+pushed(Account, Chat) ->
+    pushed_list(ets_cache:lookup(?PUSHED_ID, {Account, Chat})).
+
+pushed_list({ok, L}) when is_list(L) -> L;
+pushed_list({ok, Id}) when is_binary(Id) -> [{Id, undefined, undefined}];
+pushed_list(_) -> [].
+
+%% How many pushed messages a chat remembers (pushed_add/2).
+-define(PUSHED_MAX, 64).
+
+%% The messages pushed for a chat, oldest first, each {ArchiveId, Id, At}:
+%% its archive's id, its own id and when it was pushed (unix ms).
+pushed_add(Entry, Pushed) ->
+    L = Pushed ++ [Entry],
+    lists:nthtail(max(0, length(L) - ?PUSHED_MAX), L).
+
+%% Whether a read position or a marker names a message older than the
+%% newest one pushed ({stale, At}, At when that message was pushed, or
+%% undefined when it is older than any remembered) or not (read). Archive
+%% ids are compared as numbers when both are (ejabberd's own,
+%% microseconds); otherwise (another server's room, a marker's message
+%% id) by where the message stands among those pushed. A position that
+%% names none of them is a read, as before.
+position(_Position, []) ->
+    read;
+position({sid, Sid}, Pushed) ->
+    {Newest, _, _} = lists:last(Pushed),
+    case {int(Sid), int(Newest)} of
+	{S, N} when is_integer(S), is_integer(N) ->
+	    case S < N of
+		false -> read;
+		true -> {stale, last_at([A || {Id, _, A} <- Pushed, (int(Id) /= undefined) andalso int(Id) =< S])}
+	    end;
+	_ ->
+	    named(fun({Id, _, _}) -> Id == Sid end, Pushed)
+    end;
+position({marker, Id}, Pushed) ->
+    named(fun({Aid, Mid, _}) -> Mid == Id orelse Aid == Id end, Pushed).
+
+named(Names, Pushed) ->
+    case lists:splitwith(fun(E) -> not Names(E) end, Pushed) of
+	{_, []} -> read;
+	{_, [_]} -> read;                        % the newest
+	{_, [{_, _, At} | _]} -> {stale, At}
+    end.
+
+last_at([]) -> undefined;
+last_at(Ats) -> lists:last(Ats).
+
+int(B) when is_binary(B) ->
+    try binary_to_integer(B) catch _:_ -> undefined end;
+int(_) ->
+    undefined.
+
+%% A chat read up to a message pushed At: what came by then counts as read
+%% (read_since/3), what came since does not.
+read_up_to(Account, Chat, At) ->
+    case ets_cache:lookup(?READ_AT, {Account, Chat}) of
+	{ok, When} when When >= At -> ok;
+	_ -> ets_cache:update(?READ_AT, {Account, Chat}, {ok, At}, fun() -> ok end)
     end.
 
 %% The chats a stanza from the user reads or writes: a chat or groupchat
@@ -1113,16 +1174,18 @@ behind(Sid, Pushed) ->
 %% XEP-0490 read position, to the chat its item names, with the stanza-id
 %% it names ({Key, Id}; moved/2).
 read_or_written(#message{type = T, to = #jid{} = To} = Msg) when T == chat; T == groupchat ->
-    case has_content(Msg) orelse is_displayed(Msg) of
-	true -> [key(To)];
-	false -> []
+    case {has_content(Msg), displayed_id(Msg)} of
+	{true, _} -> [key(To)];
+	{false, none} -> [];
+	{false, <<>>} -> [key(To)];
+	{false, Id} -> [{key(To), {marker, Id}}]
     end;
 read_or_written(#iq{type = set} = IQ) ->
     try xmpp:try_subtag(IQ, #pubsub{}) of
 	#pubsub{publish = #ps_publish{node = ?NS_MDS, items = Items}} ->
 	    [case mds_id(Item) of
 		 undefined -> K;
-		 Sid -> {K, Sid}
+		 Sid -> {K, {sid, Sid}}
 	     end || #ps_item{id = Id} = Item <- Items, {ok, K} <- [bare_key(Id)]];
 	_ ->
 	    []
@@ -1142,10 +1205,12 @@ mds_id(#ps_item{sub_els = Els0}) ->
 	[] -> undefined
     end.
 
-is_displayed(Msg) ->
-    lists:any(fun(#xmlel{name = <<"displayed">>} = El) -> xmlns(El) == ?NS_MARKERS;
-		 (_) -> false
-	      end, Msg#message.sub_els).
+%% The id a XEP-0333 <displayed/> marker names (<<>> when none), or none.
+displayed_id(Msg) ->
+    case [El || #xmlel{name = <<"displayed">>} = El <- Msg#message.sub_els, xmlns(El) == ?NS_MARKERS] of
+	[El | _] -> fxml:get_tag_attr_s(<<"id">>, El);
+	[] -> none
+    end.
 
 %%--------------------------------------------------------------------
 %% The read push
@@ -1217,9 +1282,18 @@ read_due(Key) ->
 %% the chat: a read there may withdraw its notice.
 note_pushed(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
 	    #{kind := message, account := Account, chat := Chat} = Summary) ->
-    case maps:get(archive_id, Summary, undefined) of
-	undefined -> ok;
-	Id -> ets_cache:update(?PUSHED_ID, {Account, Chat}, {ok, Id}, fun() -> ok end)
+    case {maps:get(archive_id, Summary, undefined), maps:get(id, Summary, undefined)} of
+	{undefined, undefined} ->
+	    ok;
+	{Aid, Id} ->
+	    Entry = {Aid, Id, maps:get(t, Summary, erlang:system_time(millisecond))},
+	    Old = pushed(Account, Chat),
+	    %% one message pushed to several devices is one entry
+	    case (Aid /= undefined andalso lists:keymember(Aid, 1, Old))
+		orelse (Aid == undefined andalso Id /= undefined andalso lists:keymember(Id, 2, Old)) of
+		true -> ok;
+		false -> ets_cache:update(?PUSHED_ID, {Account, Chat}, {ok, pushed_add(Entry, Old)}, fun() -> ok end)
+	    end
     end,
     ets_cache:update(?NOTICED, {Account, Chat, jid:tolower(To), Node}, {ok, ok}, fun() -> ok end);
 note_pushed(_IQ, #{kind := subscribe}) ->
@@ -1754,12 +1828,19 @@ c2s_session_pending_done(State) ->
 %% An apush registration's push is decided and rewritten here; any other
 %% goes out as mod_push made it. Any push to a service of this server's
 %% that is not connected is dropped: routed, it is answered with an
-%% error, and mod_push would delete the registration for it.
+%% error, and mod_push would delete the registration for it. An apush
+%% registration's message or call push is held instead (hold_away/3) and
+%% sent once the service is back, within ?AWAY_HOLD.
 push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publish_options = Reg}]} = IQ,
 		       Pkt) ->
     case is_away(Service) of
 	true ->
-	    ?INFO_MSG("No push through ~ts: it is not connected (the registration is kept)", [Service]),
+	    case hold_away(IQ, Reg, Pkt) of
+		true ->
+		    ?INFO_MSG("Push through ~ts held: it is not connected", [Service]);
+		false ->
+		    ?INFO_MSG("No push through ~ts: it is not connected (the registration is kept)", [Service])
+	    end,
 	    drop;
 	false ->
 	    case {is_apush(Reg), is_push_service(Service)} of
@@ -1775,6 +1856,71 @@ push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publ
     end;
 push_send_notification(Acc, _Pkt) ->
     Acc.
+
+%% How long a push to a service that is not connected (apushd restarting)
+%% is held, and how often the service is looked for meanwhile (review
+%% 2026-12-22 M4: a restart lost every message and call push of its
+%% window). Per registration the latest message and every call are held,
+%% at most ?AWAY_MAX pushes a host.
+-define(AWAY_HOLD, 60000).
+-define(AWAY_POLL, 1000).
+-define(AWAY_MAX, 10000).
+
+%% An apush registration's push of a message or a call, made by mod_push
+%% (a session's own registration, or a sibling's): handed to the host's
+%% process to hold. Not a read, call-end, subscription or trailing push,
+%% nor a wake: those are made again when due.
+hold_away(#iq{from = #jid{lserver = LServer}, to = To,
+	      sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, Reg, Pkt) ->
+    Account = field(<<"apushAccount">>, Reg),
+    Plain = {get(?TRAILING), get(?READ), get(?CALLEND), get(?SUBSCRIBE)} == {undefined, undefined, undefined, undefined},
+    Kind = case Account /= undefined andalso Plain andalso is_apush(Reg) of
+	       true -> try element(1, event(Pkt, Account)) catch _:_ -> skip end;
+	       false -> skip
+	   end,
+    case Kind == call orelse Kind == message of
+	true ->
+	    %% sent on reconnect and away again: when it was first made
+	    At = case get(?AWAY_AT) of undefined -> erlang:system_time(millisecond); T -> T end,
+	    Entry = #{service => To#jid.lserver, key => {Node, get(?SIBLING) /= undefined},
+		      kind => Kind, at => At, account => Account, pkt => Pkt,
+		      push => jid:tolower(To), node => Node},
+	    gen_server:cast(proc(LServer), {away_hold, Entry}),
+	    true;
+	false ->
+	    false
+    end;
+hold_away(_IQ, _Reg, _Pkt) ->
+    false.
+
+%% The pushes held for one service with Entry: a message replaces the one
+%% held for the same registration, a call is kept beside the others.
+held_add(#{kind := message, key := Key} = Entry, Held) ->
+    [E || #{kind := K, key := Ke} = E <- Held, not (K == message andalso Ke == Key)] ++ [Entry];
+held_add(Entry, Held) ->
+    Held ++ [Entry].
+
+%% Those held still to send at Now, the calls first, each kind in the order
+%% they came; and how many were held too long.
+held_due(Held, Now) ->
+    Live = [E || #{at := At} = E <- Held, Now - At =< ?AWAY_HOLD],
+    {[E || #{kind := call} = E <- Live] ++ [E || #{kind := K} = E <- Live, K /= call],
+     length(Held) - length(Live)}.
+
+%% The held pushes sent, the service back: each through mod_push as it
+%% was made (this module's hook deciding it again), to the registration
+%% or the sibling it was made for, if it is still there.
+send_held(LServer, Held) ->
+    lists:foreach(fun(E) -> send_held_one(LServer, E) end, Held).
+
+send_held_one(LServer, #{account := Account, key := {Node, Sibling}, push := Push, pkt := Pkt, at := At}) ->
+    put(?AWAY_AT, At),
+    #jid{luser = U} = jid:decode(Account),
+    Regs = case (gen_mod:db_mod(LServer, mod_push)):lookup_sessions(U, LServer) of {ok, Cs} -> Cs; _ -> [] end,
+    [mod_push:notify(U, LServer, [C], Pkt, recv) || not Sibling, {_, P, N, _} = C <- Regs, N == Node, P == Push],
+    Sibs = case Sibling of true -> siblings(U, LServer); false -> [] end,
+    [push_sibling(LServer, Sib, Pkt) || #apush_sibling{node = N, service = P} = Sib <- Sibs, N == Node, P == Push],
+    erase(?AWAY_AT).
 
 %% A service under one of this server's hosts (push.<domain>, a component)
 %% with no route now. A remote one goes over s2s and is left alone.
@@ -2797,6 +2943,12 @@ recheck_here(LServer, Account) ->
 proc(Host) ->
     gen_mod:get_module_proc(Host, ?MODULE).
 
+held_tab(Host) ->
+    binary_to_atom(<<(atom_to_binary(proc(Host)))/binary, "_held">>).
+
+away_poll(Service) ->
+    erlang:send_after(?AWAY_POLL, self(), {away_poll, Service}).
+
 %% The host's process: an ordered set of {{Account, Chat, PushLJID, Node},
 %% Ref, Held, Kind}, Held the latest message held (or none), Ref the
 %% timer's, so that a closed window's timer does not close a newer one,
@@ -2805,6 +2957,9 @@ proc(Host) ->
 %% takes its place).
 init([Host, _Opts]) ->
     Tab = ets:new(proc(Host), [named_table, protected, ordered_set, {read_concurrency, true}]),
+    %% the pushes held for a service not connected (hold_away/3):
+    %% {{Service, Seq}, Entry}
+    ets:new(held_tab(Host), [named_table, protected, ordered_set]),
     erlang:send_after(?SWEEP_FIRST, self(), sweep),
     {ok, {Host, Tab}}.
 
@@ -2852,6 +3007,19 @@ handle_cast({recheck, Account}, {Host, Tab} = State) ->
 			  spawn(fun() -> trailing(Host, Key, Held, grace) end)
 		  end, ets:match_object(Tab, {{Account, '_', '_', '_'}, '_', '_', grace})),
     {noreply, State};
+handle_cast({away_hold, #{service := Service} = Entry}, {Host, _Tab} = State) ->
+    Held = held_tab(Host),
+    Rows = ets:match_object(Held, {{Service, '_'}, '_'}),
+    Full = ets:info(Held, size) >= ?AWAY_MAX,
+    Full andalso ?WARNING_MSG("No push through ~ts held: ~B held already", [Service, ?AWAY_MAX]),
+    New = case Full of true -> [E || {_, E} <- Rows]; false -> held_add(Entry, [E || {_, E} <- Rows]) end,
+    [ets:delete(Held, K) || {K, _} <- Rows],
+    [ets:insert(Held, {{Service, erlang:unique_integer([monotonic])}, E}) || E <- New],
+    Rows == [] andalso New /= [] andalso away_poll(Service),
+    {noreply, State};
+handle_cast(away_forget, {Host, _Tab} = State) ->
+    ets:delete_all_objects(held_tab(Host)),
+    {noreply, State};
 handle_cast(Msg, State) ->
     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
     {noreply, State}.
@@ -2868,6 +3036,24 @@ handle_info({close, Key, Ref}, {Host, Tab} = State) ->
 handle_info(sweep, {Host, _Tab} = State) ->
     sweep(Host),
     erlang:send_after(?SWEEP_EVERY, self(), sweep),
+    {noreply, State};
+handle_info({away_poll, Service}, {Host, _Tab} = State) ->
+    Held = held_tab(Host),
+    Rows = ets:match_object(Held, {{Service, '_'}, '_'}),
+    {Due, Expired} = held_due([E || {_, E} <- Rows], erlang:system_time(millisecond)),
+    Expired > 0 andalso ?WARNING_MSG("~B pushes through ~ts dropped: not connected for ~B s", [Expired, Service, ?AWAY_HOLD div 1000]),
+    case Due /= [] andalso is_away(Service) of
+	true ->
+	    [ets:delete(Held, K) || {K, E} <- Rows, not lists:member(E, Due)],
+	    away_poll(Service);
+	false ->
+	    [ets:delete(Held, K) || {K, _} <- Rows],
+	    Due /= [] andalso
+		begin
+		    ?INFO_MSG("~ts is connected again: sending the ~B pushes held", [Service, length(Due)]),
+		    spawn(fun() -> send_held(Host, Due) end)
+		end
+    end,
     {noreply, State};
 handle_info(Info, State) ->
     ?WARNING_MSG("Unexpected info: ~p", [Info]),
@@ -2964,12 +3150,33 @@ message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Verd
 	   end,
     Named = case Type == groupchat orelse is_muc_private(Msg) of
 		true ->
-		    with(nick, From#jid.resource,
-			 with(name, bookmark_name(Account, LServer, jid:remove_resource(From)), Base));
+		    with(nick, capped(From#jid.resource),
+			 with(name, capped(bookmark_name(Account, LServer, jid:remove_resource(From))), Base));
 		false ->
-		    with(name, contact_name(Account, LServer, From, Msg), Base)
+		    with(name, capped(contact_name(Account, LServer, From, Msg)), Base)
 	    end,
-    with(archive_id, archive_id(Msg, Account, Chat), with(id, Msg#message.id, Named)).
+    with(archive_id, short_id(archive_id(Msg, Account, Chat)), with(id, short_id(Msg#message.id), Named)).
+
+%% What a sender chooses decides no push's shape (review 2026-12-22 M3):
+%% apushd leaves out an envelope past 3072 characters and pushes without
+%% it, sender and ids and all. A name or a nick is cut to ?NAME_MAX
+%% characters (one that is no UTF-8 is left out); an id longer than
+%% ?ID_MAX bytes is left out (one that long names no message a device
+%% could match anyway).
+-define(NAME_MAX, 128).
+-define(ID_MAX, 128).
+
+capped(Name) when is_binary(Name) ->
+    case unicode:characters_to_list(Name) of
+	L when is_list(L), length(L) > ?NAME_MAX -> unicode:characters_to_binary(lists:sublist(L, ?NAME_MAX));
+	L when is_list(L) -> Name;
+	_ -> undefined
+    end;
+capped(Name) ->
+    Name.
+
+short_id(Id) when is_binary(Id), byte_size(Id) > ?ID_MAX -> undefined;
+short_id(Id) -> Id.
 
 %% Sent quietly: the marker of https://ns.another.im/hints/0 (or XEP-0334's proposed
 %% <no-notify/>) on the message itself, outside any encryption.
@@ -2989,7 +3196,7 @@ call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
 			  [Invite | _] = [El || El <- Els, is_matrix_invite(El)],
 			  matrix_call(Invite)
 		  end,
-    with(name, contact_name(Account, LServer, From, Msg),
+    with(name, capped(contact_name(Account, LServer, From, Msg)),
 	 #{v => 2, kind => call, account => Account, chat => key(From),
 	   id => Id, media => lists:usort(Media), t => erlang:system_time(millisecond)}).
 
