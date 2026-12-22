@@ -4,18 +4,27 @@
 -- FOREIGN_PROSODY_CFG pointing here. Nothing of ours; cloud_notify keeps
 -- its defaults. With PROSODY_PUSH_EXTENSIONS=1 the community
 -- mod_cloud_notify_extensions (encrypted, priority_tag, filters) is loaded
--- too, from /etc/prosody/modules (FOREIGN_PROSODY_MODULES).
+-- too, from /etc/prosody/modules (FOREIGN_PROSODY_MODULES); with
+-- PROSODY_APUSH=1 our prosody/mod_apush.
 admins = { }
-plugin_paths = { "/etc/prosody/modules" }
-modules_enabled = {
+plugin_paths = { "/etc/prosody/modules", "/etc/prosody/apush" }
+-- The list is made whole before it is assigned: Prosody 13's configuration
+-- keeps a copy of what is assigned, so an insert afterwards is lost.
+local modules = {
   "disco"; "roster"; "saslauth"; "tls"; "blocklist"; "bookmarks"; "carbons";
   "dialback"; "limits"; "pep"; "private"; "smacks"; "vcard4"; "vcard_legacy";
   "account_activity"; "cloud_notify"; "csi_simple"; "ping"; "register";
   "time"; "uptime"; "version"; "posix"; "offline"; "mam"; "s2s_bidi";
 }
 if Lua.os.getenv("PROSODY_PUSH_EXTENSIONS") == "1" then
-  Lua.table.insert(modules_enabled, "cloud_notify_extensions")
+  Lua.table.insert(modules, "cloud_notify_extensions")
 end
+-- PROSODY_APUSH=1: this repository's prosody/mod_apush beside
+-- mod_cloud_notify (tests/prosody-apush.sh), from /etc/prosody/apush
+if Lua.os.getenv("PROSODY_APUSH") == "1" then
+  Lua.table.insert(modules, "apush")
+end
+modules_enabled = modules
 daemonize = false
 pidfile = "/var/run/prosody/prosody.pid"
 storage = "internal"

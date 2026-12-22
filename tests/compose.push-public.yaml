@@ -57,9 +57,11 @@ services:
     volumes:
       - ${FOREIGN_PROSODY_CFG:-./tests/push-public/prosody.cfg.lua}:/etc/prosody/prosody.cfg.lua:ro,z
       - ${FOREIGN_PROSODY_MODULES:-./tests/push-public}:/etc/prosody/modules:ro,z
+      - ./prosody:/etc/prosody/apush:ro,z
       - ${RIG:?}:/rig:ro,z
     environment:
       PROSODY_PUSH_EXTENSIONS: ${PROSODY_PUSH_EXTENSIONS:-0}
+      PROSODY_APUSH: ${PROSODY_APUSH:-0}
       PROSODY_SMACKS_HIBERNATION: ${PROSODY_SMACKS_HIBERNATION:-600}
       PROSODY_LOG_LEVEL: ${PROSODY_LOG_LEVEL:-info}
     # Prosody's libunbound gets NXDOMAIN for the network's aliases, so the

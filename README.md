@@ -422,6 +422,14 @@ drops the registration), past 600 a minute per server `wait`.
 This server's own accounts are not on that path: their pushes come from
 the domain, through `mod_apush`, with no secret.
 
+A Prosody server can do for its accounts what `mod_apush` does here:
+`prosody/mod_apush/` is a module for Prosody 13 beside its
+`mod_cloud_notify` (its README says how to install it). Its accounts'
+apps then send it the device's key and the mute lists, it pushes messages,
+calls and reads only, sealed to the device and named, and apushd's public
+path passes the sealed summary on (apushd 0.5 on). `make
+test-prosody-apush` runs it on this rig.
+
 ### Telegram
 
 `make env ... TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...` adds the gateway
@@ -1281,6 +1289,7 @@ make test-acme          # live: the compose deployment with CERTS=acme against s
 make test-push          # live: a push end to end on the compose deployment
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
 make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~2 min
+make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_cloud_notify, through push.<domain>; ~4 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min
 make test-client-access # live: XEP-0494, a user's clients listed and revoked
