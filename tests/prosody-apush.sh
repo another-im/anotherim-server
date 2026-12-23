@@ -32,7 +32,7 @@
 # first after 30 s and the next ones only when the c2s read timeout closes
 # the connection (tests/push-public.sh); the same after a XEP-0198
 # resumption. Last, a message with an id of 4000 characters and one from a
-# component's resource with a room's <x/>.
+# component's resource with a room's <x/>, and a registration apushd refuses.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -98,8 +98,8 @@ register() {    # register USER TOKEN: the secret
 }
 
 r=${run_id: -5}
-carol=carol$r faye=faye$r dave=dave$r erin=erin$r frank=frank$r gina=gina$r hana=hana$r iris=iris$r room=room$r@conference.$PR
-users $carol $faye $dave $erin $frank $gina $hana $iris
+carol=carol$r faye=faye$r dave=dave$r erin=erin$r frank=frank$r gina=gina$r hana=hana$r iris=iris$r jane=jane$r room=room$r@conference.$PR
+users $carol $faye $dave $erin $frank $gina $hana $iris $jane
 # the room, made by frank first (a new room is the first occupant's)
 client fmuc $PR 5223 $frank@$PR secret-$frank $room frank >/dev/null
 
@@ -214,5 +214,17 @@ client compsend $PR 5347 gw.$PR rig gw.$PR/desk $hana@$PR \
     "<body>hello</body><x xmlns='http://jabber.org/protocol/muc#user'/>" >/dev/null
 check "a message from gw.$PR/desk with a room's <x/> is pushed" wait_for 10 more pushes tok-$hana message 1
 check "as the chat gw.$PR/desk" grep -qF "\"chat\":\"gw.$PR/desk\"" <<<"$(summaries tok-$hana)"
+
+# A registration refused for good (a secret that is not valid) is dropped at
+# the first answer.
+client fenable $PR 5223 $jane@$PR secret-$jane $SX_PUSH_JID tok-$jane hibernate \
+    pushModule=demo secret=wrong apushTag=acct-$jane "apushEncryptionPublicKey=$DEVICE_PUB" >/dev/null
+refused() { apushd_log | grep -F 'refusing a public push' | grep -c -F "token=$(fp tok-$jane)" || true; }
+was_refused() { [ "$(refused)" -gt 0 ]; }
+client fsend $PR 5223 $dave@$PR secret-$dave $jane@$PR message >/dev/null
+check "a registration with a wrong secret: its push refused" wait_for 10 was_refused
+client fsend $PR 5223 $erin@$PR secret-$erin $jane@$PR message >/dev/null
+sleep 5
+check "and dropped: another chat's message is no second publish ($(refused))" [ "$(refused)" = 1 ]
 wait
 exit $fail

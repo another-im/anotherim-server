@@ -405,8 +405,8 @@ nothing: the secret is an HMAC with `apushd/register-1.key`, which `make
 env` makes once. What such an account's device gets is contentless (a
 message or a wake, and the account's tag): its server's publish says
 nothing more, and apushd uses nothing more. A publish from another server
-with no secret, or a wrong one, is refused `forbidden` (the server then
-drops the registration), past 600 a minute per server `wait`.
+with no secret, or a wrong one, is refused `forbidden` (ejabberd then
+drops the registration, Prosody 13.0's own mod_cloud_notify does not), past 600 a minute per server `wait`.
 
 - The other servers reach `push.<domain>` over federation, on 5269:
   `make dns` lists its A and SRV records, the certificate must name it

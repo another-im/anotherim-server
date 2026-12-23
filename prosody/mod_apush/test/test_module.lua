@@ -42,7 +42,7 @@ local seal_lib = setmetatable({}, { __index = function (_, k)
 	return real_seal[k] and function (...) box_keys = box_keys + 1; return real_seal[k](...) end;
 end });
 
-local module = { host = HOST };
+local module = { host = HOST, _log = function () end };
 local function option(_, _, default) return default end
 module.get_option_number, module.get_option_boolean = option, option;
 function module:depends() end
@@ -114,21 +114,22 @@ local function register(session, node, key)
 end
 
 -- The push mod_cloud_notify would publish for a stanza: its summary, or nil
--- and why not.
+-- and why not; and the form's fields.
+local publishes = 0;
 local function push(info, stanza)
+	publishes = publishes + 1;
 	local event = { username = "ann", push_info = info, original_stanza = stanza,
+		notification_stanza = st.iq({ type = "set", id = "p" .. publishes, to = info.jid }),
 		notification_payload = st.stanza("notification", { xmlns = "urn:xmpp:push:0" }) };
 	if fire("cloud_notify/push", event) then return nil, event.reason end
 	local form = event.notification_payload:get_child("x", "jabber:x:data");
-	for f in form:childtags("field") do
-		if f.attr.var == "apushEncrypted" then
-			return json.decode((real_seal.open(DEV, base64.decode(f:get_child_text("value")))));
-		end
-	end
-	return {};
+	local fields = {};
+	for f in form:childtags("field") do fields[f.attr.var] = f:get_child_text("value") end
+	local sealed = fields.apushEncrypted;
+	return sealed and json.decode((real_seal.open(DEV, base64.decode(sealed)))) or {}, nil, fields;
 end
 hooks["cloud-notify-ping"] = { function (event)
-	for _, info in pairs(event.push_services) do table.insert(pings, (push(info, nil))) end
+	for _, info in pairs(event.push_services) do local s = push(info, nil); if s then table.insert(pings, s) end end
 end };
 
 local ids = 0;
@@ -184,6 +185,31 @@ s = push(info, msg("c4@x.test/r", PROPOSE:format(("p"):rep(129), described "vide
 eq("a call's long id is left out", s.kind == "call" and s.id, nil);
 eq("its media are audio and video alone", table.concat(s.media, " "), "audio video");
 
+-- The worst of everything at once: apushd leaves out an envelope past 3072
+-- characters.
+local QUOTE = "\"";      -- two bytes in JSON, the most a character XML allows takes
+local function long_ids(n)
+	return "<stanza-id xmlns='urn:xmpp:sid:0' by='" .. ME .. "' id='" .. n .. QUOTE:rep(127) .. "'/>";
+end
+local function check_fit(what, stanza, kind, chat)
+	local s, why, fields = push(info, stanza);
+	eq(what .. ": its envelope fits", s and #fields.apushEncrypted <= 3072 or why or #fields.apushEncrypted, true);
+	eq(what .. ": and is a " .. kind, s and s.kind, kind);
+	eq(what .. ": of its chat", s and s.chat, chat);
+	return s;
+end
+local domain = (("x"):rep(60) .. "."):rep(4) .. "test";
+local contact = ("b"):rep(1000) .. "@" .. domain;
+roster[contact] = { name = ("😀"):rep(128) };
+check_fit("a long JID, name and ids", msg(contact .. "/r", "<body>hi</body>" .. long_ids(1), { id = QUOTE:rep(128) }), "message", contact);
+check_fit("a call of one", msg(contact .. "/r", PROPOSE:format(QUOTE:rep(128), described "audio" .. described "video")), "call", contact);
+check_fit("a room and nick as long as a JID can be", msg(("r"):rep(1023) .. "@muc.test/" .. ("n"):rep(1023),
+	"<body>hi</body>" .. long_ids(2), { type = "groupchat", id = QUOTE:rep(128) }), "message", ("r"):rep(1023) .. "@muc.test");
+check_fit("a private message there", msg(("r"):rep(1023) .. "@" .. domain .. "/" .. ("n"):rep(1023),
+	"<body>hi</body><x xmlns='http://jabber.org/protocol/muc#user'/>"), "wake", nil);
+s = check_fit("four-byte characters", msg("c6@x.test/r", NICK:format(("😀"):rep(200)), { id = ("i"):rep(128) }), "message", "c6@x.test");
+eq("and nothing left out that fits", s.name .. s.id, ("😀"):rep(128) .. ("i"):rep(128));
+
 local MUC_USER = "<body>hi</body><x xmlns='http://jabber.org/protocol/muc#user'/>";
 local ok, r = pcall(push, info, msg("gw.test/res", MUC_USER));
 eq("a message of a domain's resource with muc#user is its chat", ok and r.chat or r, "gw.test/res");
@@ -224,6 +250,51 @@ end
 eq("a chat read elsewhere is a read push", read_push_after("e1@x.test"), 1);
 stores.cloud_notify.ann = {};   -- as push_max_errors leaves it: a new table, no event
 eq("none to a registration mod_cloud_notify dropped", read_push_after("e2@x.test"), 0);
+
+---------------------------------------------------------------------------
+-- A registration without a key: contentless pushes, no kind in the clear
+---------------------------------------------------------------------------
+local keyless = register(session_at("tablet"), "nokey", nil);
+local function keyless_push(stanza)
+	local s, why, fields = push(keyless, stanza);
+	return s and tostring(fields.apushKind) .. " " .. tostring(fields.apushEncrypted) or why;
+end
+eq("no key: a call is a push without a kind", keyless_push(msg("k1@x.test/r", PROPOSE:format("k1", described "audio"))), "nil nil");
+eq("no key: a message too", keyless_push(msg("k2@x.test/r")), "nil nil");
+pings = {};
+reads("desktop", "k2@x.test");
+fire("message/bare", { stanza = msg("k1@x.test/r", "<retract xmlns='urn:xmpp:jingle-message:0' id='k1'/>") });
+eq("no key: no read nor call-end push", #pings, 0);
+stores.cloud_notify.ann = {};
+
+---------------------------------------------------------------------------
+-- A registration its App Server refuses
+---------------------------------------------------------------------------
+local disabled = {};
+hooks["iq-set/self/urn:xmpp:push:0:disable"] = { function (event)   -- as mod_cloud_notify's
+	local d = event.stanza.tags[1];
+	table.insert(disabled, event.origin.username .. " " .. d.attr.jid .. " " .. d.attr.node);
+	event.origin.push_identifier = nil;
+	event.origin.send(st.reply(event.stanza));
+	return true;
+end };
+sessions.phone = phone;
+local function answer(error_type, condition, from)
+	push(info, msg("g" .. publishes .. "@x.test/r"));
+	disabled = {};
+	fire("iq/host", { origin = {}, stanza = st.error_reply(
+		st.iq({ type = "set", id = "p" .. publishes, to = from or "push.test", from = HOST }), error_type, condition) });
+	return table.concat(disabled, ",");
+end
+eq("a wait keeps the registration", answer("wait", "resource-constraint"), "");
+eq("an App Server not reached too", answer("cancel", "remote-server-not-found"), "");
+eq("another's answer too", answer("auth", "forbidden", "evil.test"), "");
+eq("its session has it", phone.push_identifier, "push.test<tok");
+local sent = #phone.sent;
+eq("a dead token drops it", answer("cancel", "policy-violation"), "ann push.test tok");
+eq("for its session too, which is sent nothing", tostring(phone.push_identifier) .. " " .. #phone.sent - sent, "nil 0");
+eq("a refused secret drops one without a session", answer("auth", "forbidden"), "ann push.test tok");
+phone.push_identifier = "push.test<tok";
 
 ---------------------------------------------------------------------------
 -- A session that does not acknowledge (M2, L5)

@@ -1,7 +1,7 @@
 -- mod_apush: what another.im's devices are woken for, and what they are told,
 -- on Prosody. A plugin for mod_cloud_notify (XEP-0357), as the community
--- mod_cloud_notify_* modules are: mod_cloud_notify stores registrations,
--- publishes and drops a registration its App Server refuses; this module
+-- mod_cloud_notify_* modules are: mod_cloud_notify stores registrations and
+-- publishes; this module has one its App Server refuses dropped (below) and
 -- decides each push of an apush registration (README.md) and rewrites what
 -- it carries: the summary sealed to the device's key ("apush-v2"), its kind
 -- and the chat's collapse tag. Anotherim-server's mod_apush (ejabberd) is the
@@ -226,8 +226,8 @@ module:hook("cloud_notify/registration", function (event)
 end, 10);
 
 -- The account's registrations as mod_cloud_notify stores them now
--- (identifier -> push_info), read each time: it says nothing when it drops
--- one, and only a read of a chat with pushes behind it asks.
+-- (identifier -> push_info), read each time: it says nothing when one goes
+-- (push_max_devices), and only a read of a chat with pushes behind it asks.
 local function registrations(username)
 	return cn_store:get(username) or {};
 end
@@ -624,8 +624,11 @@ end
 -- What a sender chooses decides no push's shape, as in the ejabberd module:
 -- apushd leaves out an envelope past 3072 characters. A name or a nick is
 -- cut to NAME_MAX characters (one that is no UTF-8 is left out); an id
--- longer than ID_MAX bytes is left out.
+-- longer than ID_MAX bytes is left out. What still does not fit (a chat's
+-- JID may have 3071 bytes, and JSON writes some characters as two) is
+-- fitted's.
 local NAME_MAX, ID_MAX = 128, 128;
+local PLAIN_MAX = 3072 / 4 * 3 - 61; -- the bytes in 3072 characters of base64, less the box's own
 local function capped(name)
 	local n = name and utf8.len(name);
 	if not n then return nil end
@@ -633,6 +636,21 @@ local function capped(name)
 end
 local function short_id(id)
 	return id and #id <= ID_MAX and id or nil;
+end
+
+-- The summary to seal and its JSON, within PLAIN_MAX: without its name,
+-- nick and ids, one after the other, as far as needed; a wake when the chat
+-- alone is too long.
+local function fitted(summary)
+	local plain = json.encode(summary);
+	for _, f in ipairs { "name", "nick", "archive_id", "id" } do
+		if #plain <= PLAIN_MAX then return summary, plain end
+		summary[f] = nil;
+		plain = json.encode(summary);
+	end
+	if #plain <= PLAIN_MAX then return summary, plain end
+	summary = { v = 2, kind = "wake", account = summary.account };
+	return summary, json.encode(summary);
 end
 
 local function roster_name(username, from, msg)
@@ -702,22 +720,22 @@ local function call_summary(username, account, msg)
 		media = array(media), t = now_ms() };
 end
 
--- The form apushd gets: the summary sealed (nothing without a key), the
--- kind in the clear, a message's collapse tag; and for an apushd that does
+-- The form apushd gets: the summary sealed and its kind in the clear
+-- (neither without a key: a contentless push), a message's collapse tag; and for an apushd that does
 -- not read apushKind on its public path (before 0.5.0) a placeholder
 -- last-message-body that makes a message one there.
 local function notification_form(reg, summary)
 	local form = st.stanza("x", { xmlns = xmlns_data, type = "submit" })
 		:tag("field", { var = "FORM_TYPE" }):text_tag("value", "urn:xmpp:push:summary"):up();
 	if reg.key then
-		form:add_child(text_field("apushEncrypted", base64.encode(seal(reg.key, json.encode(summary)))));
+		local plain;
+		summary, plain = fitted(summary);
+		form:add_child(text_field("apushEncrypted", base64.encode(seal(reg.key, plain))));
+		if summary.kind ~= "message" then
+			form:add_child(text_field("apushKind", summary.kind == "call" and "voip" or summary.kind));
+		end
 	end
-	local kind = summary.kind;
-	if kind == "call" then
-		form:add_child(text_field("apushKind", "voip"));
-	elseif kind == "wake" or kind == "read" or kind == "callend" then
-		form:add_child(text_field("apushKind", kind));
-	elseif kind == "message" then
+	if summary.kind == "message" then
 		form:add_child(text_field("apushCollapse", collapse(summary.account, summary.chat)));
 		form:add_child(text_field("last-message-body", "New message"));
 	end
@@ -872,6 +890,32 @@ local function verdict_for(username, push_info, stanza, at)
 	return decide(username, push_info, msg, { at = at });
 end
 
+-- Prosody 13's mod_cloud_notify never drops a registration for its App
+-- Server's errors: its handler expects a stanza and gets an error object. So
+-- one that is refused for good (a dead token, no valid secret) is disabled
+-- here, by mod_cloud_notify's own disable. Not for a wait, nor for what a
+-- server on the way answers when the App Server is not reached.
+local published = cache.new(5000); -- a publish's id -> { username, push_info }
+local REFUSED = { ["forbidden"] = true, ["item-not-found"] = true, ["not-acceptable"] = true, ["policy-violation"] = true };
+
+module:hook("iq/host", function (event)
+	local iq = event.stanza;
+	local p = iq.attr.type == "error" and published:get(iq.attr.id);
+	if not p or iq.attr.from ~= p.push_info.jid or not p.push_info.node then return end
+	local error_type, condition = iq:get_error();
+	if error_type == "wait" or not REFUSED[condition] then return end
+	module:log("info", "apush: %s refused a push (%s), dropping the registration", iq.attr.from, condition);
+	local session = { username = p.username, log = module._log };
+	for _, s in pairs(sessions_of(p.username)) do
+		if s.push_identifier == identifier_of(p.push_info) then session = s; break end
+	end
+	-- the session, but for the reply
+	local origin = setmetatable({ send = function () end }, { __index = session, __newindex = session });
+	module:fire_event("iq-set/self/" .. xmlns_push .. ":disable", { origin = origin,
+		stanza = st.iq({ type = "set", id = iq.attr.id })
+			:tag("disable", { xmlns = xmlns_push, jid = p.push_info.jid, node = p.push_info.node }):reset() });
+end, 10);
+
 module:hook("cloud_notify/push", function (event)
 	local push_info = event.push_info;
 	local reg = push_info and push_info.apush;
@@ -879,6 +923,9 @@ module:hook("cloud_notify/push", function (event)
 	local summary, why;
 	if forced then
 		summary = forced;
+		if not reg.key and (summary.kind == "read" or summary.kind == "callend") then
+			summary, why = nil, "a " .. summary.kind .. " push says nothing without a key";
+		end
 	elseif event.original_stanza == nil then
 		summary = verdict_for(event.username, push_info, nil);
 	else
@@ -889,6 +936,7 @@ module:hook("cloud_notify/push", function (event)
 		module:log("debug", "apush: no push to %s: %s", identifier_of(push_info), tostring(why));
 		return true;
 	end
+	published:set(event.notification_stanza.attr.id, { username = event.username, push_info = push_info });
 	local payload = event.notification_payload;
 	payload:remove_children("x", xmlns_data);
 	payload:add_child(notification_form(reg, summary));

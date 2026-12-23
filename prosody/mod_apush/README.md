@@ -91,7 +91,14 @@ fraction of a millisecond.
 
 A name or nick in the summary is cut to 128 characters, and a message,
 archive or call id over 128 bytes left out: past 3072 characters the push
-service passes no summary on.
+service passes no summary on. A summary still too long (a JID of kilobytes)
+goes without its name, nick and ids, or as a bare wake.
+
+A registration the push service refuses for good (a dead token, a secret
+that is not valid) is dropped at the first such answer, through
+mod_cloud_notify's own disable: 13.0's mod_cloud_notify never drops one for
+an error, whatever its `push_max_errors`, as its error handler fails. One
+without a device key gets contentless pushes, and no read or call-end push.
 
 ## What it does not do (that the ejabberd module does)
 

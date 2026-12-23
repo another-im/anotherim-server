@@ -40,7 +40,7 @@
 # note, not a check: 0 until its read timeout closes the connection). A wrong
 # secret, and a secret replayed from the other server, are refused:
 # ejabberd drops the registration at once (a second message, no second
-# publish), Prosody after push_max_errors (16) refusals. With
+# publish), Prosody 13.0 never (its push error handler fails). With
 # PUBLIC_PUSH_DENY naming foreign-pr.test (make env again, apushd
 # restarted) its command and its publishes are refused. With a domain rate
 # of 3 a minute a burst is cut with `wait`, the registration kept: a push
@@ -317,7 +317,7 @@ check "and not pushed ($(($(pushes tok-alice message) - before)))" [ "$(pushes t
 sleep 2
 client fsend $PR 5223 carol@$PR secret-carol dave@$PR message >/dev/null
 sleep 5
-# Prosody drops a registration after push_max_errors (16) errors, not at the first
+# Prosody 13.0's mod_cloud_notify drops no registration for an error
 check "$PR's second publish: refused again ($(refusals tok-alice "domain=$PR")), not pushed" \
     [ "$(refusals tok-alice "domain=$PR")" = 2 -a "$(pushes tok-alice message)" = "$before" ]
 check "apushd logged no text of any message" \
