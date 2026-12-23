@@ -64,6 +64,9 @@ call each check the `<what>: <outcome>` lines it prints):
   xwebreg FORMBASE POSTBASE DOMAIN USER PASSWORD
   info HOST PORT JID PASSWORD TO
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
+  token HOST PORT JID PASSWORD DEVICE
+  tokenlogin HOST PORT JID TOKEN DEVICE
+  archive HOST PORT JID PASSWORD TO
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -2714,10 +2717,37 @@ def stubcomp(hosts, port, name, secret, seconds):
     print("done", flush=True)
 
 
+def token(host, port, jid, password, device):
+    """DEVICE's FAST token (XEP-0484), for tokenlogin in a later run."""
+    s, ok = sasl2_password(host, port, jid, password, str(uuid.uuid5(uuid.NAMESPACE_DNS, device)), want_token=True)
+    print("token %s" % ok.find(q(NS_FAST, "token")).get("token"), flush=True)
+    s.close()
+
+
+def tokenlogin(host, port, jid, tok, device):
+    try:
+        s, _ = sasl2_token(host, port, jid, tok, str(uuid.uuid5(uuid.NAMESPACE_DNS, device)))
+        s.close()
+        print("token login: accepted", flush=True)
+    except Refused as e:
+        print("token login: refused %s" % e, flush=True)
+
+
+def archive(host, port, jid, password, to):
+    """Every body in TO's archive (the user's own bare JID, or a room)."""
+    c = Session(host, port, jid, password)
+    for body in mam_bodies(c, to, page=50)[0]:
+        print("archived: %s" % body, flush=True)
+    c.s.close()
+    print("done", flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "login" and len(args) == 5:
         login_steps(args[0], int(args[1]), *args[2:])
+    elif cmd in ("token", "tokenlogin", "archive") and len(args) == 5:
+        {"token": token, "tokenlogin": tokenlogin, "archive": archive}[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "services" and len(args) == 4:
         services(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
