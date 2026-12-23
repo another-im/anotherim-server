@@ -108,7 +108,7 @@ send() {    # send TO BODY: bob writes; prints the time (s, two decimals) the me
 # the summary opened with the phones' key (all share it).
 pushes() {
     compose logs --no-log-prefix apushd 2>&1 |
-        sed -n 's/^time=\([^ ]*\) .*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1 \2/p' >"$work/env"
+        sed -n 's/^time=\([^ ]*\) .*msg="demo push envelope" \(token=[^ ]* \)\{0,1\}apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1 \3/p' >"$work/env"
     local list
     list=$(awk '{printf "%s<<\"%s\">>", (NR > 1 ? "," : ""), $2}' "$work/env")
     [ -n "$list" ] || return 0
