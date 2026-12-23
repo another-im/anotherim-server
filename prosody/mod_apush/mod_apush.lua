@@ -177,6 +177,7 @@ local function apush_of(form, origin)
 	if k then
 		local raw = base64.decode(k);
 		if not raw or #raw ~= 32 then return false, "apushEncryptionPublicKey is not a 32-byte X25519 key in base64" end
+		if seal_lib.is_low_order(raw) then return false, "apushEncryptionPublicKey is a point of low order" end
 		reg.key = k;
 	end
 	local calls = field(form, "apushCalls");
@@ -600,11 +601,10 @@ local function seal(key_b64, plain)
 	local now = os.time();
 	local c = seal_cache:get(key_b64);
 	if not c or c.expires < now then
-		local priv = random.bytes(32);
-		c = { priv = priv, expires = now + 600 };
+		c = { box = seal_lib.box_to(base64.decode(key_b64)), expires = now + 600 };
 		seal_cache:set(key_b64, c);
 	end
-	return seal_lib.seal(base64.decode(key_b64), plain, c.priv);
+	return seal_lib.seal_with(c.box, plain);
 end
 
 local collapse_secret;

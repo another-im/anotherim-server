@@ -51,16 +51,37 @@ local eph = ""; for i = 101, 132 do eph = eph .. string.char(i) end
 local nonce = ""; for i = 200, 211 do nonce = nonce .. string.char(i) end
 local plain = '{"v":2,"kind":"message","account":"ann@example.org","chat":"bob@example.org","name":"Bob","count":3}';
 eq("device public", hex(seal.public_key(dev)), "07a37cbc142093c8b755dc1b10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c");
-eq("box as python makes it", hex(seal.seal(seal.public_key(dev), plain, eph, nonce)),
+eq("box as python makes it", hex(seal.seal_with(seal.box_to(seal.public_key(dev), eph), plain, nonce)),
 	"015714769d116bf76436ae74bc793d2c30ad1903c59ac5273805c7e2698b410c36c8c9cacbcccdcecfd0d1d2d32cf5b59b13d5ddd1f91929a41653c9c0f8f31d82ed323767e944816123d9db8f41b8b0c52ad9d680a11c2ee47a74f0fc7923bc13da454965907967413b3f6f4bd0c6801721c8de8c1bc64a1b8518493fea7f86d476025b74786a83482298436780d2411ac08b3f7aab5c17493eea1630d730eda1");
--- A random box opens; a flipped byte does not.
-local box = seal.seal(seal.public_key(dev), plain);
+-- A random box opens; a flipped byte does not. One box key seals many, each
+-- under its own nonce.
+local to_dev = seal.box_to(seal.public_key(dev));
+local box, box2 = seal.seal_with(to_dev, plain), seal.seal_with(to_dev, plain);
 eq("random box opens", seal.open(dev, box), plain);
+eq("a second one of the same key opens", seal.open(dev, box2), plain);
+eq("each has its own nonce", box:sub(34, 45) ~= box2:sub(34, 45), true);
 local bad = box:sub(1, 70) .. string.char(box:byte(71) ~ 1) .. box:sub(72);
 eq("tampered box refused", seal.open(dev, bad), nil);
 
-local t0 = os.clock();
-for _ = 1, 20 do seal.seal(seal.public_key(dev), plain) end
-print(string.format("seal: %.1f ms each", (os.clock() - t0) / 20 * 1000));
+-- The points of low order: X25519 with each is zeros, whatever the key.
+for _, h in ipairs { "00" .. ("00"):rep(31), "01" .. ("00"):rep(31),
+	"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+	"5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+	"ec" .. ("ff"):rep(30) .. "7f", "ed" .. ("ff"):rep(30) .. "7f", "ee" .. ("ff"):rep(30) .. "7f" } do
+	local p = unhex(h);
+	eq("low order " .. h:sub(1, 8) .. " gives zeros", hex(seal.scalarmult(eph, p)), ("00"):rep(32));
+	eq("and is known, its top bit set or not", seal.is_low_order(p)
+		and seal.is_low_order(p:sub(1, 31) .. string.char(p:byte(32) | 128)), true);
+end
+eq("a device's key is not", seal.is_low_order(seal.public_key(dev)), false);
+
+local function ms(n, f)
+	local t0 = os.clock();
+	for _ = 1, n do f() end
+	return (os.clock() - t0) / n * 1000;
+end
+local pub = seal.public_key(dev);
+print(string.format("a box key: %.1f ms, a seal with it: %.2f ms (%d bytes)", ms(20, function () seal.box_to(pub) end),
+	ms(200, function () seal.seal_with(to_dev, plain) end), #plain));
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

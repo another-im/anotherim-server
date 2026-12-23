@@ -10,8 +10,12 @@
 -- X25519 is here in Lua (TweetNaCl's crypto_scalarmult, 16 limbs of 16 bits
 -- in Lua 5.3+'s 64-bit integers) and GCM is its CTR mode (util.crypto's
 -- aes_256_ctr_encrypt, which counts as GCM does for anything under 64 GiB)
--- with GHASH beside it. Nothing here keeps a secret: the ephemeral key is
--- made per seal and dropped.
+-- with GHASH beside it.
+--
+-- The two X25519 are nearly all of a seal's time (README.md, "What it
+-- keeps"), so box_to makes a device's box key once and seal_with seals any
+-- number of summaries with it, each under a nonce of its own; mod_apush
+-- keeps a box key 10 minutes. The ephemeral private key is dropped at once.
 
 local crypto = require "prosody.util.crypto";
 local hashes = require "prosody.util.hashes";
@@ -143,6 +147,23 @@ end
 
 local BASE = "\9" .. string.rep("\0", 31);
 
+-- The points of low order, every encoding of them (the top bit is not
+-- read): X25519 with one of these is 32 zero bytes whatever the private
+-- key, so a box sealed to it opens for anyone (RFC 7748, section 6.1).
+local LOW_ORDER = {
+	["0000000000000000000000000000000000000000000000000000000000000000"] = true; -- 0
+	["0100000000000000000000000000000000000000000000000000000000000000"] = true; -- 1
+	["e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"] = true; -- of order 8
+	["5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157"] = true; -- of order 8
+	["ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"] = true; -- p - 1
+	["edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"] = true; -- p
+	["eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"] = true; -- p + 1
+};
+local function is_low_order(public_key)
+	local k = public_key:sub(1, 31) .. string.char(public_key:byte(32) & 127);
+	return LOW_ORDER[(k:gsub(".", function (c) return string.format("%02x", c:byte()) end))] == true;
+end
+
 ---------------------------------------------------------------------------
 -- AES-256-GCM (NIST SP 800-38D) over util.crypto's CTR
 ---------------------------------------------------------------------------
@@ -227,18 +248,22 @@ local function box_key(shared)
 	return hashes.hmac_sha256(prk, INFO .. "\1");
 end
 
--- The summary sealed to a device's raw 32-byte X25519 public key.
-local function seal(public_key, plain, ephemeral_private, nonce)
+-- What seals to a device's raw 32-byte X25519 public key: an ephemeral
+-- public key and the AES key agreed with it.
+local function box_to(public_key, ephemeral_private)
 	assert(#public_key == 32, "an X25519 key is 32 bytes");
 	local priv = ephemeral_private or random.bytes(32);
-	local epub = scalarmult(priv, BASE);
-	local key = box_key(scalarmult(priv, public_key));
-	nonce = nonce or random.bytes(12);
-	local ct, tag = gcm_encrypt(key, nonce, plain, INFO);
-	return "\1" .. epub .. nonce .. tag .. ct;
+	return { epub = scalarmult(priv, BASE), key = box_key(scalarmult(priv, public_key)) };
 end
 
--- What seal made, opened with the device's private key (the tests' use).
+-- The summary sealed with box_to's; the nonce is the tests' to give.
+local function seal_with(box, plain, nonce)
+	nonce = nonce or random.bytes(12);
+	local ct, tag = gcm_encrypt(box.key, nonce, plain, INFO);
+	return "\1" .. box.epub .. nonce .. tag .. ct;
+end
+
+-- What seal_with made, opened with the device's private key (the tests' use).
 local function open(private_key, box)
 	if #box < 61 or box:byte(1) ~= 1 then return nil end
 	local epub, nonce, tag, ct = box:sub(2, 33), box:sub(34, 45), box:sub(46, 61), box:sub(62);
@@ -250,6 +275,8 @@ return {
 	public_key = function (private_key) return scalarmult(private_key, BASE) end;
 	gcm_encrypt = gcm_encrypt;
 	gcm_decrypt = gcm_decrypt;
-	seal = seal;
+	is_low_order = is_low_order;
+	box_to = box_to;
+	seal_with = seal_with;
 	open = open;
 };
