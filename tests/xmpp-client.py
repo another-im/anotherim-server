@@ -538,6 +538,8 @@ def webregister(host, port, domain, user, password):
         print("form instructions: %s" % (i.text or ""), flush=True)
     answer = {v: fields[v].findtext(xd + "value") or "" for v in fields}
     answer.update(username=user, password=password)
+    # as Gajim does while its user is on the page
+    print("ping: %s" % outcome(ask(s, "<ping xmlns='urn:xmpp:ping'/>", "p1", to=domain)), flush=True)
     answer["SHA-256"] = sys.stdin.readline().strip()
     sub = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in answer.items())
     r = ask(s, "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % sub,
