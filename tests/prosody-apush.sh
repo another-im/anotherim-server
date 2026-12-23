@@ -30,7 +30,9 @@
 # app its phone froze, socket open, nothing read): each message pushed within
 # seconds (apush_unacked_message), where mod_cloud_notify alone pushes the
 # first after 30 s and the next ones only when the c2s read timeout closes
-# the connection (tests/push-public.sh).
+# the connection (tests/push-public.sh); the same after a XEP-0198
+# resumption. Last, a message with an id of 4000 characters and one from a
+# component's resource with a room's <x/>.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -62,6 +64,11 @@ out=$("$ENGINE" exec -w /etc/prosody/apush/mod_apush/test "$SX_PR_CONTAINER" lua
 check "its box against RFC 7748, NIST GCM and Python's cryptography ($(tail -1 <<<"$out"))" \
     bash -c '[[ "$0" =~ ([0-9]+)\ of\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]' "$(tail -1 <<<"$out")"
 
+out=$("$ENGINE" exec -w /etc/prosody/apush/mod_apush/test "$SX_PR_CONTAINER" lua5.4 test_module.lua .. 2>&1 || true)
+grep -A2 '^FAIL' <<<"$out" || true
+check "the module by itself: caps, odd senders, arrival times, a resumed session ($(tail -1 <<<"$out"))" \
+    bash -c '[[ "$0" =~ ([0-9]+)\ of\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]' "$(tail -1 <<<"$out")"
+
 # The device's X25519 key: private 01..20, public as libtacky registers it.
 DEVICE_PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 DEVICE_PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
@@ -91,8 +98,8 @@ register() {    # register USER TOKEN: the secret
 }
 
 r=${run_id: -5}
-carol=carol$r faye=faye$r dave=dave$r erin=erin$r frank=frank$r gina=gina$r room=room$r@conference.$PR
-users $carol $faye $dave $erin $frank $gina
+carol=carol$r faye=faye$r dave=dave$r erin=erin$r frank=frank$r gina=gina$r hana=hana$r iris=iris$r room=room$r@conference.$PR
+users $carol $faye $dave $erin $frank $gina $hana $iris
 # the room, made by frank first (a new room is the first occupant's)
 client fmuc $PR 5223 $frank@$PR secret-$frank $room frank >/dev/null
 
@@ -182,5 +189,30 @@ for i in 1 2 3; do
 done
 echo "      frozen session: each message pushed after (s): $late"
 check "each of the three pushed while the session stays frozen ($(pushes tok-$gina message))" [ "$(pushes tok-$gina message)" -ge 3 ]
+
+# A resumed session, then frozen: Prosody gives it the new connection's
+# filters. The core's <r/> of the resumption times out after 30 s, so a push
+# before that is ours.
+si=$(register $iris tok-$iris)
+client fenable $PR 5223 $iris@$PR secret-$iris $SX_PUSH_JID tok-$iris resumed:40 \
+    pushModule=demo "secret=$si" apushTag=acct-$iris "apushEncryptionPublicKey=$DEVICE_PUB" > "$RIG/resumed-$iris.log" 2>&1 &
+check "iris holds a session resumed, then frozen" wait_for 30 grep -qx frozen "$RIG/resumed-$iris.log"
+client fsend $PR 5223 $dave@$PR secret-$dave $iris@$PR message >/dev/null
+check "a message to it is pushed within seconds" wait_for 12 more pushes tok-$iris message 0
+
+# What a sender chooses: an id of 4000 characters does not cost the summary
+# (apushd leaves out an envelope past 3072), and a sender without a user part
+# (a component's resource, a room's <x/> on it) is a chat like another.
+sh=$(register $hana tok-$hana)
+client fenable $PR 5223 $hana@$PR secret-$hana $SX_PUSH_JID tok-$hana hibernate \
+    pushModule=demo "secret=$sh" apushTag=acct-$hana "apushEncryptionPublicKey=$DEVICE_PUB" >/dev/null
+client fsend $PR 5223 $dave@$PR secret-$dave $hana@$PR longid >/dev/null
+check "a message with an id of 4000 characters is pushed" wait_for 10 more pushes tok-$hana message 0
+check "its summary there, without the id" \
+    bash -c 'grep -F "\"chat\":\"$1\"" <<<"$0" | grep -qvF "\"id\""' "$(summaries tok-$hana)" "$dave@$PR"
+client compsend $PR 5347 gw.$PR rig gw.$PR/desk $hana@$PR \
+    "<body>hello</body><x xmlns='http://jabber.org/protocol/muc#user'/>" >/dev/null
+check "a message from gw.$PR/desk with a room's <x/> is pushed" wait_for 10 more pushes tok-$hana message 1
+check "as the chat gw.$PR/desk" grep -qF "\"chat\":\"gw.$PR/desk\"" <<<"$(summaries tok-$hana)"
 wait
 exit $fail

@@ -1,6 +1,6 @@
 -- foreign-pr.test as a typical Prosody 13 admin runs it (the image's
 -- default modules: smacks, csi_simple, cloud_notify, carbons, ...; plus
--- mod_mam and a MUC component), for tests/push-public.sh with
+-- mod_mam, a MUC and an external component), for tests/push-public.sh with
 -- FOREIGN_PROSODY_CFG pointing here. Nothing of ours; cloud_notify keeps
 -- its defaults. With PROSODY_PUSH_EXTENSIONS=1 the community
 -- mod_cloud_notify_extensions (encrypted, priority_tag, filters) is loaded
@@ -39,6 +39,7 @@ c2s_direct_tls_ports = { 5223 }
 smacks_hibernation_time = Lua.tonumber(Lua.os.getenv("PROSODY_SMACKS_HIBERNATION") or "600")
 unbound = { hoststxt = true }
 log = { { levels = { min = Lua.os.getenv("PROSODY_LOG_LEVEL") or "debug" }, to = "console" } }
+component_interfaces = { "*" }
 certificates = "/rig/foreign-pr"
 ssl = { cafile = "/rig/ca.pem" }
 
@@ -48,3 +49,7 @@ Component "conference.foreign-pr.test" "muc"
   modules_enabled = { "muc_mam" }
   restrict_room_creation = false
   muc_room_default_persistent = true
+
+-- an external component, for a sender without a user part (tests/prosody-apush.sh)
+Component "gw.foreign-pr.test"
+  component_secret = "rig"

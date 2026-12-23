@@ -46,10 +46,11 @@ call each check the `<what>: <outcome>` lines it prints):
   unregister HOST PORT JID PASSWORD
   cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
   pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
-  fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS FIELD=VALUE...
+  fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS|resumed:SECONDS FIELD=VALUE...
   fsend HOST PORT JID PASSWORD TO KIND...
   fmuc HOST PORT JID PASSWORD ROOM NICK KIND...
   fread HOST PORT JID PASSWORD CHAT marker|mds|message
+  compsend HOST PORT NAME SECRET FROM TO XML
   guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain|sasl2]
   anon HOST PORT DOMAIN pow|nopow|wrong
   anon2 HOST PORT DOMAIN pow|nopow|wrong
@@ -2028,9 +2029,9 @@ NS_COMMANDS = "http://jabber.org/protocol/commands"
 NS_PUSH = "urn:xmpp:push:0"
 
 
-def legacy_login(host, port, jid, password):
+def legacy_login(host, port, jid, password, bind=True):
     """A stream on HOST:PORT (direct TLS) logged in as JID with SASL PLAIN,
-    a resource bound."""
+    a resource bound (or not, to resume a session there)."""
     user, domain = jid.split("@", 1)
     s = Stream(host, port, domain)
     s.expect(q(NS_STREAMS, "features"))
@@ -2041,6 +2042,8 @@ def legacy_login(host, port, jid, password):
         raise Refused("SASL: %s" % (None if el is None else ET.tostring(el).decode()))
     s.open()
     s.expect(q(NS_STREAMS, "features"))
+    if not bind:
+        return s
     bound = ask(s, "<bind xmlns='%s'><resource>test-%s</resource></bind>" % (NS_BIND, uuid.uuid4().hex[:8]),
                 "bind", "set")
     if outcome(bound) != "result":
@@ -2089,8 +2092,9 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
     </stream>: the session waits to be resumed) or frozen:SECONDS (the
     socket kept open and nothing more read or written for SECONDS, as a
     phone's app frozen by its system leaves it: the server's writes are
-    taken by the kernel, its <r/> never answered), stream management on for
-    the last two."""
+    taken by the kernel, its <r/> never answered), or resumed:SECONDS (the
+    socket dropped, the session resumed on a new one, that one frozen),
+    stream management on for the last three."""
     s = legacy_login(host, port, jid, password)
     h = 0
     # roster=JID|NAME: a roster item set first (the summary's name), before
@@ -2100,7 +2104,7 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
             item, name = f.split("=", 1)[1].split("|", 1)
             ask(s, "<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>" % (quoteattr(item), quoteattr(name)),
                 "roster%d" % time.time_ns(), "set")
-    frozen = float(mode.split(":", 1)[1]) if mode.startswith("frozen:") else None
+    frozen = float(mode.split(":", 1)[1]) if mode.startswith(("frozen:", "resumed:")) else None
     if mode == "hibernate" or frozen is not None:
         s.write("<enable xmlns='%s' resume='true'/>" % NS_SM)
         while True:
@@ -2108,6 +2112,7 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
             if el is None or el.tag == q(NS_SM, "failed"):
                 raise RuntimeError("stream management not enabled")
             if el.tag == q(NS_SM, "enabled"):
+                previd = el.get("id")
                 break
     # join=ROOM/NICK: a room joined before the enable (and kept through
     # the hibernation): not a field
@@ -2151,6 +2156,12 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
         s.sock.close()      # no </stream>: the session waits to be resumed
     elif frozen is not None:
         s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        if mode.startswith("resumed:"):
+            time.sleep(0.5)
+            s.sock.close()
+            s = legacy_login(host, port, jid, password, bind=False)
+            s.write("<resume xmlns='%s' previd=%s h='%d'/>" % (NS_SM, quoteattr(previd), h))
+            s.expect(q(NS_SM, "resumed"))
         print("frozen", flush=True)
         time.sleep(frozen)  # nothing read: the server's <r/> goes unanswered
         s.sock.close()
@@ -2173,6 +2184,7 @@ FSEND_KINDS = {
     # OMEMO 2: a signal sealed in the envelope (no body), and a message (its fallback body)
     "omemo2": OMEMO2 + "<store xmlns='urn:xmpp:hints'/>",
     "omemo2body": OMEMO2 + "<body>I sent you an OMEMO encrypted message</body><store xmlns='urn:xmpp:hints'/>",
+    "longid": "<body>hello from %(jid)s</body>",    # its id 4000 characters (fsend)
     "silent": "<body>psst</body><silent xmlns='https://ns.another.im/hints/0'/>",
     "propose": ("<propose xmlns='urn:xmpp:jingle-message:0' id='call-1'><description xmlns='urn:xmpp:jingle:apps:rtp:1' "
                 "media='audio'/></propose><store xmlns='urn:xmpp:hints'/>"),
@@ -2244,7 +2256,7 @@ def fsend(host, port, jid, password, to, *kinds_):
     s = legacy_login(host, port, jid, password)
     s.write("<presence/>")
     for kind in kinds_:
-        id_ = quoteattr("f%d" % time.time_ns())
+        id_ = quoteattr("f%d" % time.time_ns() + ("0" * 4000 if kind == "longid" else ""))
         inner = FSEND_KINDS[kind] % {"jid": escape(jid)}
         s.write("<message to=%s type='chat' id=%s>%s</message>" % (quoteattr(to), id_, inner))
     time.sleep(1)
@@ -2255,6 +2267,32 @@ def fsend(host, port, jid, password, to, *kinds_):
 NS_PUBSUB = "http://jabber.org/protocol/pubsub"
 NS_UPLOAD = "urn:xmpp:http:upload:0"
 NS_STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas"
+
+
+def compsend(host, port, name, secret, from_, to, xml):
+    """The external component NAME (XEP-0114) sends one message, FROM TO, XML in it."""
+    sock = socket.create_connection((host, port), timeout=30)
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    parser = ET.XMLPullParser(events=("start", "end"))
+    asked = False
+    while True:
+        data = sock.recv(65536)
+        if not data:
+            raise EOFError("stream closed by the server")
+        parser.feed(data)
+        events = list(parser.read_events())
+        if not asked and events:
+            asked = True
+            digest = hashlib.sha1((events[0][1].get("id") + secret).encode()).hexdigest()
+            sock.sendall(("<handshake>%s</handshake>" % digest).encode())
+        if any(event == "end" and el.tag.endswith("handshake") for event, el in events):
+            break
+    sock.sendall(("<message type='chat' id='c%d' from=%s to=%s>%s</message></stream:stream>"
+                  % (time.time_ns(), quoteattr(from_), quoteattr(to), xml)).encode())
+    time.sleep(1)
+    sock.close()
+    print("sent", flush=True)
 
 
 def condition(iq):
@@ -2927,10 +2965,12 @@ if __name__ == "__main__":
         idle(args[0], int(args[1]), *args[2:])
     elif cmd == "pubreg" and len(args) >= 5:
         pubreg(args[0], int(args[1]), *args[2:])
-    elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith("frozen:")):
+    elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith(("frozen:", "resumed:"))):
         fenable(args[0], int(args[1]), *args[2:])
     elif cmd == "fsend" and len(args) >= 6:
         fsend(args[0], int(args[1]), *args[2:])
+    elif cmd == "compsend" and len(args) == 7:
+        compsend(args[0], int(args[1]), *args[2:])
     elif cmd == "fmuc" and len(args) >= 6:
         fmuc(args[0], int(args[1]), *args[2:])
     elif cmd == "fread" and len(args) == 6:
