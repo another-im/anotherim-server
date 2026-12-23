@@ -1,0 +1,47 @@
+mod_http_upload: a slot given by another node of the cluster is used
+Upstreamable. A slot lives in the state of the node's process that gave it,
+so in a cluster behind one upload URL a PUT that reaches another node was
+refused (403, invalid slot). Now the node asks the others before refusing.
+
+diff --git a/src/mod_http_upload.erl b/src/mod_http_upload.erl
+index 9464e05..8aa268d 100644
+--- a/src/mod_http_upload.erl
++++ b/src/mod_http_upload.erl
+@@ -563,7 +563,7 @@ process(_LocalPath, #request{method = 'PUT', host = Host, ip = IP,
+     Request = Request0#request{host = redecode_url(Host)},
+     try
+ 	{Proc, Slot} = parse_http_request(Request),
+-	gen_server:call(Proc, {use_slot, Slot, Length}, ?CALL_TIMEOUT) of
++	use_slot(Proc, Slot, Length) of
+ 	{ok, Path, FileMode, DirMode, GetPrefix, Thumbnail, CustomHeaders} ->
+ 	    ?DEBUG("Storing file from ~ts for ~ts: ~ts",
+ 		   [encode_addr(IP), Host, Path]),
+@@ -945,6 +945,28 @@ create_slot(#state{service_url = ServiceURL},
+ 	    {error, xmpp:err_service_unavailable()}
+     end.
+ 
++%% A slot is kept by the node that gave it: in a cluster the PUT may reach
++%% another node, which asks the others before it refuses the slot.
++-spec use_slot(atom(), slot(), non_neg_integer()) -> term().
++use_slot(Proc, Slot, Size) ->
++    case gen_server:call(Proc, {use_slot, Slot, Size}, ?CALL_TIMEOUT) of
++	{error, invalid_slot} ->
++	    use_remote_slot(Proc, Slot, Size, ejabberd_cluster:get_nodes() -- [node()]);
++	Result ->
++	    Result
++    end.
++
++-spec use_remote_slot(atom(), slot(), non_neg_integer(), [node()]) -> term().
++use_remote_slot(_Proc, _Slot, _Size, []) ->
++    {error, invalid_slot};
++use_remote_slot(Proc, Slot, Size, [Node | Nodes]) ->
++    try gen_server:call({Proc, Node}, {use_slot, Slot, Size}, ?CALL_TIMEOUT) of
++	{error, invalid_slot} -> use_remote_slot(Proc, Slot, Size, Nodes);
++	Result -> Result
++    catch exit:_ ->
++	    use_remote_slot(Proc, Slot, Size, Nodes)
++    end.
++
+ -spec add_slot(slot(), pos_integer(), state()) -> state().
+ add_slot(Slot, Size, #state{external_secret = <<>>, slots = Slots} = State) ->
+     TRef = erlang:start_timer(?SLOT_TIMEOUT, self(), Slot),

@@ -1,6 +1,5 @@
 %%% A contact's last PEP items (XEP-0163 section 4.3.4) for a local user
-%%% coming online: upstream's c1119a136, in the image's pinned master and in
-%%% ../ejabberd-pubsub-pep-last-items.patch (issue #7). The user's probe
+%%% coming online: upstream's c1119a136, in 26.12 (issue #7). The user's probe
 %%% reaches the contact's session before the user's presence, which tells it
 %%% the user's caps; the last items went with the probe and those the session
 %%% took up before the presence were dropped. Here the test process is the

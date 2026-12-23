@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # The module packages on the server they are for: ProcessOne's ejabberd
-# 26.09-1 .deb installed with apt on Debian trixie (no systemd: ejabberdctl
+# 26.12-1 .deb installed with apt on Debian trixie (no systemd: ejabberdctl
 # starts it), then the .debs `make module-deb` built in dist/, configured as
 # their READMEs ask. Checked: each installs and loads, each module works on
 # live clients, the patch package's diversions survive a reinstall of
-# ejabberd and are given back on removal and upgrade; with FROM_DEBS the
-# upgrade from production's pair. Each check below says what it holds.
+# ejabberd and are given back on removal and upgrade (the upgrade from an
+# older ejabberd release: tests/deb-upgrade.sh). Each check below says what
+# it holds.
 #
 #   tests/module-deb.sh   `make test-module-deb` (after make module-deb)
 #
@@ -13,10 +14,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-# ejabberd/deb.Dockerfile's pins
-DEBIAN_IMAGE=$(sed -n 's/^ARG DEBIAN_IMAGE=//p' "$root/ejabberd/deb.Dockerfile")
-DEB_URL=$(sed -n 's/^ARG EJABBERD_DEB_URL=//p' "$root/ejabberd/deb.Dockerfile")
-DEB_SHA256=$(sed -n 's/^ARG EJABBERD_DEB_SHA256=//p' "$root/ejabberd/deb.Dockerfile")
+# ejabberd/Dockerfile's pins
+DEBIAN_IMAGE=$(sed -n 's/^ARG DEBIAN_IMAGE=//p' "$root/ejabberd/Dockerfile")
+DEB_URL=$(sed -n 's/^ARG EJABBERD_DEB_URL=//p' "$root/ejabberd/Dockerfile")
+DEB_SHA256=$(sed -n 's/^ARG EJABBERD_DEB_SHA256=//p' "$root/ejabberd/Dockerfile")
 DOMAIN=deb.test
 NAME=anotherim-server-module-deb-test-$$
 
@@ -47,64 +48,47 @@ in_box() {
 in_box "apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ca-certificates curl >/dev/null \
     && curl -fsSL -o /tmp/ejabberd.deb '$DEB_URL' && echo '$DEB_SHA256  /tmp/ejabberd.deb' | sha256sum -c - >/dev/null \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/ejabberd.deb >/dev/null 2>&1"
-check "ProcessOne's ejabberd 26.09-1 installs" in_box "dpkg -s ejabberd | grep -qx 'Version: 26.09-1'"
+check "ProcessOne's ejabberd 26.12-1 installs" in_box "dpkg -s ejabberd | grep -qx 'Version: 26.12-1'"
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
 for p in apush client-access guests tombstones megolm account-quota; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
-ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
+ebin=/opt/ejabberd-26.12/lib/ejabberd-26.12.0/ebin
 check "ejabberd-patch-captcha-pow installs over it" has "ejabberd-patch-captcha-pow install ok installed"
 patch_deb=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); patch_deb=/dist/${patch_deb##*/}
-patch_files="ejabberd_captcha mod_register_web mod_muc_room mod_muc mod_muc_opt mod_privilege ejabberd_auth_anonymous mod_register mod_last mod_mam mod_mam_sql mod_muc_admin mod_muc_log mod_muc_rtbl mod_stream_mgmt ejabberd_config ejabberd_option ejabberd_options ejabberd_options_doc mod_auth_fast mod_scram_upgrade mod_roster ejabberd_c2s mod_blocking mod_carboncopy mod_invites_register mod_pubsub mod_http_upload ejabberd_sql_schema"
-xmpp_ebin=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin
-xmpp_files="xmpp xmpp_config xmpp_sasl_anonymous xmpp_stream_in"
-check "the patch package carries the twenty-nine beams, the header and the xmpp library's four" \
-    in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||' | sort | tr '\\n' ' '); \
-        [ \"\$c\" = \"\$({ for m in $patch_files $xmpp_files; do echo \$m.beam; done; echo mod_muc_room.hrl; } | sort | tr '\\n' ' ')\" ] \
-        && dpkg-deb -c $patch_deb | grep -q ' \\.$xmpp_ebin/xmpp_sasl_anonymous\\.beam\$'"
-check "the release's thirty-four files are diverted to .distrib" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 34 ] \
-        && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done \
-        && for m in $xmpp_files; do test -f $xmpp_ebin/\$m.beam.distrib || exit 1; done \
-        && test -f ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
-check "ejabberd-mod-apush depends on it, it breaks an older one" \
-    in_box "dpkg-deb -f /dist/ejabberd-mod-apush_*.deb Depends | grep -q 'ejabberd-patch-captcha-pow (>= ' \
-        && dpkg-deb -f $patch_deb Breaks | grep -q '^ejabberd-mod-apush (<< '"
-# Both keyed on the last change of the header (#4659's #state{}, the build
-# 0~20261118.091648), not on either package's version: production's pair
-# (patch 0~20261118.091648.7bd3e7f, apush 0~20261118.141515.7bd3e7f) takes
-# either new package alone, while the apush of before #4659 (075657) is
-# still refused.
-check "the Breaks and the Depends name the header's change, which production's pair passes" \
-    in_box "b=\$(dpkg-deb -f $patch_deb Breaks | sed -n 's/^ejabberd-mod-apush (<< \\(.*\\))\$/\\1/p') \
-        && d=\$(dpkg-deb -f /dist/ejabberd-mod-apush_*.deb Depends | sed -n 's/.*ejabberd-patch-captcha-pow (>= \\([^)]*\\)).*/\\1/p') \
-        && [ \"\$b\" = \"\$d\" ] && dpkg --compare-versions \"\$b\" ge 0~20261118.091648 \
-        && dpkg --compare-versions 0~20261118.141515.7bd3e7f+ejabberd26.09 ge \"\$b\" \
-        && dpkg --compare-versions 0~20261118.091648.7bd3e7f+ejabberd26.09 ge \"\$d\" \
-        && dpkg --compare-versions 0~20261118.075657.ae9f194+ejabberd26.09 lt \"\$b\""
+# the patched files, of ejabberd/patches/ themselves
+patch_files=$(sed -n 's|^+++ b/src/\(.*\)\.erl$|\1|p' "$root"/ejabberd/patches/*.patch | sort -u | tr '\n' ' ')
+check "the patch package carries the patched files' beams and nothing else" \
+    in_box "c=\$(dpkg-deb -c $patch_deb | grep -E '\\.(beam|hrl)\$' | sed 's|.*/||; s|\\.beam\$||' | sort | tr '\\n' ' '); \
+        [ \"\$c\" = \"\$(printf '%s\\n' $patch_files | sort | tr '\\n' ' ')\" ]"
+diverted_all() {   # the release's files of those names, and no other, are diverted to .distrib
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | sed 's|.* to \(.*\) by .*|\1|' | sort)\" = \"\$(for m in $patch_files; do echo $ebin/\$m.beam.distrib; done | sort)\" ] \
+        && for m in $patch_files; do test -f $ebin/\$m.beam.distrib || exit 1; done"
+}
+check "the release's files are diverted to .distrib" diverted_all
 patched() {   # the patched ejabberd_captcha and mod_muc_room are the ones in the ebin
     in_box "grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam \
         && ! cmp -s $ebin/mod_muc_room.beam $ebin/mod_muc_room.beam.distrib"
 }
 check "the patched ejabberd_captcha and mod_muc_room are in place" patched
 in_box "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --reinstall /tmp/ejabberd.deb >/dev/null 2>&1"
-check "a reinstall of ejabberd 26.09-1 leaves it in place" patched
+check "a reinstall of ejabberd 26.12-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_client_access.beam -a -f $ebin/mod_guests.beam \
         -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam \
         -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_account_quota.beam -a -f $ebin/mod_account_quota_sql.beam"
-check "each depends on exactly ejabberd 26.09-1" \
-    in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.09-1\\)(, ejabberd-patch-captcha-pow \\(>= [^)]+\\)|, ejabberd-mod-megolm \\(= [^)]+\\))?' || exit 1; done"
-# The version: the module's last commit's date and time, then the hash, so
-# two builds of one day sort by time and not by the hash's text (production
-# has ejabberd-patch-captcha-pow 0~20261117.1d9f6f6, which the new form passes).
-check "each version is 0~date.time.hash+ejabberd26.09, a later time sorting after" \
-    in_box "for d in $(printf '/dist/%s ' "${debs[@]##*/}"); do dpkg-deb -f \$d Version | grep -Eqx '0~[0-9]{8}\.[0-9]{6}\.[0-9a-f]{7,}(\.dirty)?\+ejabberd26\.09' || exit 1; done \
-        && dpkg --compare-versions 0~20261117.045805.1d9f6f6+ejabberd26.09 gt 0~20261117.043901.b4b50f2+ejabberd26.09 \
-        && dpkg --compare-versions 0~20261117.000001.fffffff+ejabberd26.09 gt 0~20261116.235959.1111111+ejabberd26.09 \
-        && dpkg --compare-versions \$(dpkg-deb -f /dist/ejabberd-patch-captcha-pow_*.deb Version) gt 0~20261117.1d9f6f6+ejabberd26.09"
+check "each depends on exactly ejabberd 26.12-1" \
+    in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.12-1\\)(, ejabberd-mod-megolm \\(= [^)]+\\))?' || exit 1; done"
+# The version: the release, then the module's last commit's date and time,
+# then the hash: two builds of one day sort by time and not by the hash's
+# text, and any of them after a 26.09 one of the same commit.
+check "each version is release+date.time.hash, a later time sorting after, any after 26.09's" \
+    in_box "for d in $(printf '/dist/%s ' "${debs[@]##*/}"); do v=\$(dpkg-deb -f \$d Version); echo \"\$v\" | grep -Eqx '26\.12\+[0-9]{8}\.[0-9]{6}\.[0-9a-f]{7,}(\.dirty)?' \
+            && dpkg --compare-versions \"\$v\" gt 0~20991231.235959.fffffff+ejabberd26.09 || exit 1; done \
+        && dpkg --compare-versions 26.12+20261117.045805.1d9f6f6 gt 26.12+20261117.043901.b4b50f2 \
+        && dpkg --compare-versions 26.12+20261117.000001.fffffff gt 26.12+20261116.235959.1111111"
 
 # The configuration: the package's own default, its host made $DOMAIN, the
 # READMEs' lines added (the modules at the end of modules:, which is the
@@ -120,19 +104,18 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
         '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \
         '  mod_megolm: {}' '  mod_account_quota: {}' '  mod_register_web: {}' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
-    printf '%s\n' 'captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon' \
-        'anonymous_username:' '  prefix: guest-' '  hex: 16' >> \$c
+    printf '%s\n' 'captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon' >> \$c
     ! grep -q '^sql_type' \$c"
-in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl start' >/dev/null 2>&1 || true"
+in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.12/bin/ejabberdctl start' >/dev/null 2>&1 || true"
 started=no
 for _ in $(seq 60); do
-    if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
+    if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.12/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
 check "ejabberd starts with the modules configured" [ $started = yes ]
 [ $started = yes ] || { in_box "tail -30 /opt/ejabberd/logs/ejabberd.log" || true; exit 1; }
 ctl() {
-    in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl $*'"
+    in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.12/bin/ejabberdctl $*'"
 }
 for m in mod_apush mod_client_access mod_guests mod_tombstones mod_megolm mod_account_quota; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
@@ -150,19 +133,19 @@ check "ejabberdctl account_quota_usage: each part, the limit 128 MiB" \
     has "$(printf 'pep\t0')" "$(printf 'mam\t0')" "$(printf 'limit\t134217728')"
 out=$(ctl account_quota_cleanup 2>&1 || true)
 check "ejabberdctl account_quota_cleanup runs" has "0 accounts trimmed: 0 archived messages (0 bytes) deleted"
-# the guests' names (anonymous_username, the patch package's xmpp library
-# half) and mod_guests refusing an account of that prefix
+# the guests' names (the release's, digits alone) and mod_guests refusing
+# an account of such a name
 client mucroom localhost 5223 "ann@$DOMAIN" secret-ann "lobby@conference.$DOMAIN" ann >/dev/null 2>&1 || true
 out=$(client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 0 plain 2>&1 || true)
 echo "$out" | grep -E '^(sasl1|pow|guest|anonymous):' | sed 's/^/      /'
-check "a guest (SASL ANONYMOUS, its proof of work) gets guest-<16 hex>" grep -qE "^guest: guest-[0-9a-f]{16}@$DOMAIN\$" <<<"$out"
+check "a guest (SASL ANONYMOUS, its proof of work) gets a name of digits" grep -qE "^guest: [0-9]{16,}@$DOMAIN\$" <<<"$out"
 out=$(client anon2 localhost 5223 $DOMAIN nopow 2>&1 || true)
-check "over SASL2 (xmpp_stream_in of the patch package) no guest without the proof of work" \
+check "over SASL2 no guest without the proof of work" \
     has "anonymous2: refused not-authorized (proof of work required)"
 out=$(client anon2 localhost 5223 $DOMAIN pow 2>&1 || true)
 echo "$out" | sed 's/^/      /'
-check "with it a guest-<16 hex> logs in over SASL2 (offered the mechanisms of SASL), bound by Bind 2, and gets no FAST token" \
-    eval 'sasl2=$(sed -n "s/^sasl2: //p" <<<"$out"); [ -n "$sasl2" ] && has "sasl1: $sasl2" && grep -qw ANONYMOUS <<<"$sasl2" && has "fast offered: no" && grep -qE "^guest: guest-[0-9a-f]{16}@$DOMAIN/" <<<"$out" && has "bind2: bound" && has "token: none"'
+check "with it a guest logs in over SASL2 (offered the mechanisms of SASL), bound by Bind 2, and gets no FAST token" \
+    eval 'sasl2=$(sed -n "s/^sasl2: //p" <<<"$out"); [ -n "$sasl2" ] && has "sasl1: $sasl2" && grep -qw ANONYMOUS <<<"$sasl2" && has "fast offered: no" && grep -qE "^guest: [0-9]{16,}@$DOMAIN/" <<<"$out" && has "bind2: bound" && has "token: none"'
 out=$(client nouser2 localhost 5223 "ann@$DOMAIN" secret-ann 2>&1 || true)
 check "an account logs in over SASL2 on a stream that names no user (as Gajim)" \
     eval 'grep -qE "^nouser2: accepted ann@$DOMAIN/" <<<"$out" && has "bind2: bound"'
@@ -171,8 +154,8 @@ check "and a wrong password is refused there" grep -q "^nouser2: refused" <<<"$o
 out=$(client sasl2offer localhost 5223 "nobody@$DOMAIN" 2>&1 || true)
 check "a SASL2 stream naming no account crashes no hook (mod_scram_upgrade)" \
     eval 'grep -q "^sasl2: " <<<"$out" && in_box "! grep -h c2s_inline_features /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"'
-check "ejabberdctl register refuses a guest- name (mod_guests)" \
-    eval '! ctl register guest-dave $DOMAIN secret-g >/dev/null 2>&1 && ! ctl check_account guest-dave $DOMAIN >/dev/null 2>&1' 
+check "ejabberdctl register refuses a guest's name (mod_guests)" \
+    eval '! ctl register 12345678901234567 $DOMAIN secret-g >/dev/null 2>&1 && ! ctl check_account 12345678901234567 $DOMAIN >/dev/null 2>&1' 
 out=$(client services localhost 5223 "ann@$DOMAIN" secret-ann 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "the domain names mod_apush's sealed signals" grep -q "^sealed-signals: yes$" <<<"$out"
@@ -403,7 +386,7 @@ rm -f "$web" "$fifo"
 check "no error of the web CAPTCHA in the log" \
     in_box "! grep -hE '\\[(error|critical)\\].*(ejabberd_captcha|mod_register_web|mod_block_strangers)' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 
-# mod_privilege (ejabberd-mod-privilege.patch, processone/ejabberd#4651), as
+# mod_privilege (processone/ejabberd#4651, in 26.12), as
 # production runs it: loaded, granting nothing. A component sends two
 # results without a payload, as tackygram and a push service answer (the
 # release's hook crashed on each: "Hook component_send_packet crashed when
@@ -417,11 +400,11 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
 ctl stop >/dev/null 2>&1 || true
 # the node itself down (ejabberdctl stopped), not only the application, or
 # the start finds it still there and does nothing
-in_box "timeout 60 su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl stopped' >/dev/null 2>&1" || true
-in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl start' >/dev/null 2>&1 || true"
+in_box "timeout 60 su -s /bin/sh ejabberd -c '/opt/ejabberd-26.12/bin/ejabberdctl stopped' >/dev/null 2>&1" || true
+in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.12/bin/ejabberdctl start' >/dev/null 2>&1 || true"
 started=no
 for _ in $(seq 60); do
-    if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.09/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
+    if in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.12/bin/ejabberdctl status' >/dev/null 2>&1"; then started=yes; break; fi
     sleep 1
 done
 check "ejabberd restarts with mod_privilege" [ $started = yes ]
@@ -437,8 +420,7 @@ check "its payload-less results crash no hook" \
     in_box "! grep -h 'component_send_packet crashed' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 check "and mod_privilege dropped nothing" in_box "! grep -h 'IQ not forwarded' /opt/ejabberd/logs/ejabberd.log"
 
-# mod_pubsub (ejabberd-pubsub-pep-last-items.patch, upstream c1119a136, and
-# ejabberd-pubsub-pep-from.patch, upstream a816495f8): dora online with an
+# mod_pubsub (upstream c1119a136 and a816495f8, in 26.12): dora online with an
 # item on her PEP node, eli (her contact both ways) comes online again with
 # caps the server already knows and is sent that last item, from dora's
 # bare JID (the release dropped it: the probe ran before eli's presence
@@ -466,105 +448,38 @@ check "mod_pubsub: an explicit subscriber gets the node's last item from the own
     has "fay subscribes to dora's open node: result" "fay gets the open node's last item as she comes online: yes from dora@$DOMAIN"
 
 ctl stop >/dev/null 2>&1 || true
-check "the patch package is not removed under ejabberd-mod-apush" in_box "! dpkg -r ejabberd-patch-captcha-pow >/dev/null 2>&1"
-in_box "dpkg -r ejabberd-mod-apush ejabberd-patch-captcha-pow >/dev/null"
-check "removing the packages brings the release's files back" \
-    in_box "! grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam && ! grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl \
+in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
+check "removing the package brings the release's files back" \
+    in_box "! grep -q 'solve the proof of work' $ebin/ejabberd_captcha.beam \
         && for m in $patch_files; do test -f $ebin/\$m.beam && ! test -e $ebin/\$m.beam.distrib || exit 1; done \
-        && for m in $xmpp_files; do test -f $xmpp_ebin/\$m.beam && ! test -e $xmpp_ebin/\$m.beam.distrib || exit 1; done \
-        && ! grep -q random_hex $xmpp_ebin/xmpp_sasl_anonymous.beam \
-        && ! test -e ${ebin%/ebin}/include/mod_muc_room.hrl.distrib && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
+        && ! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q ."
 
 # An upgrade from a patch package that diverted one more file (a patch
 # dropped from the series since): an older build of this package that also
 # carries mod_ping, then this one over it. The release's mod_ping is back
-# in place and no longer diverted, the thirty-four others still are; removed,
+# in place and no longer diverted, the others still are; removed,
 # nothing is left diverted.
 in_box "set -e; rm -rf /tmp/older; dpkg-deb -R $patch_deb /tmp/older; rm -f /tmp/older/DEBIAN/md5sums
     sha256sum $ebin/mod_ping.beam > /tmp/mod_ping.sha256
     { cat $ebin/mod_ping.beam; echo older; } > /tmp/older$ebin/mod_ping.beam
     sed -i 's|^fi\$|    dpkg-divert --package ejabberd-patch-captcha-pow --add --rename --divert $ebin/mod_ping.beam.distrib $ebin/mod_ping.beam >/dev/null\nfi|' /tmp/older/DEBIAN/preinst
     sed -i 's|^\(        case \" \)|\\1$ebin/mod_ping.beam |' /tmp/older/DEBIAN/postinst
-    sed -i 's/^Version: .*/Version: 0~20000101.000000.older+ejabberd26.09/' /tmp/older/DEBIAN/control
+    sed -i 's/^Version: .*/Version: 26.12+20000101.000000.older/' /tmp/older/DEBIAN/control
     dpkg-deb --root-owner-group --build /tmp/older /tmp/older.deb >/dev/null
     dpkg -i /tmp/older.deb >/dev/null"
 check "deb upgrade: an older patch package diverting one more file (mod_ping) installs" \
-    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 35 ] \
+    in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = $(( $(wc -w <<<"$patch_files") + 1 )) ] \
         && test -f $ebin/mod_ping.beam.distrib && grep -q older $ebin/mod_ping.beam"
 out=$(in_box "dpkg -i $patch_deb 2>&1" || true)
 check "deb upgrade: this one over it, configured, dpkg --audit clean" \
     in_box "dpkg-query -W -f '\${Status}' ejabberd-patch-captcha-pow | grep -qx 'install ok installed' && [ -z \"\$(dpkg --audit)\" ]"
-check "deb upgrade: the release's mod_ping is back and no longer diverted, the thirty-four others still are" \
+check "deb upgrade: the release's mod_ping is back and no longer diverted, the others still are" \
     in_box "sha256sum -c /tmp/mod_ping.sha256 >/dev/null && ! test -e $ebin/mod_ping.beam.distrib \
-        && ! dpkg-divert --list $ebin/mod_ping.beam | grep -q . \
-        && [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 34 ]"
+        && ! dpkg-divert --list $ebin/mod_ping.beam | grep -q ." && diverted_all
 in_box "dpkg -r ejabberd-patch-captcha-pow >/dev/null"
 check "deb upgrade: removed, nothing is left diverted and the release's files are back" \
     in_box "! dpkg-divert --list ejabberd-patch-captcha-pow | grep -q . && sha256sum -c /tmp/mod_ping.sha256 >/dev/null \
         && for m in $patch_files; do test -f $ebin/\$m.beam && ! test -e $ebin/\$m.beam.distrib || exit 1; done"
 
-
-# The upgrade from production's pair (FROM_DEBS: the directory with that
-# ejabberd-patch-captcha-pow and ejabberd-mod-apush; since 2026-11-23 the
-# a2d824a pair of /data/another-releases/server-2026-11-23, before it
-# 091648.7bd3e7f and 141515.7bd3e7f; each diverts what it carries) to dist/'s, each way an administrator may take it, each on
-# a fresh copy of ejabberd 26.09-1 with that pair installed: the new patch
-# package alone with apt and with dpkg -i (the installed ejabberd-mod-apush
-# stays and is not broken), both with one apt install, and both with two
-# dpkg -i in either order. After each: everything configured, dpkg --audit
-# clean, the release's thirty-four files diverted, the patched mod_privilege and
-# header in place, and the xmpp library's xmpp_sasl_scram the release's own
-# and not diverted (a pair before 2026-11-30 diverted it for
-# xmpp-scram-gs2-y.patch: the new postinst gives it back).
-if [ -n "${FROM_DEBS:-}" ]; then
-    from_patch=$(ls "$FROM_DEBS"/ejabberd-patch-captcha-pow_*.deb); from_apush=$(ls "$FROM_DEBS"/ejabberd-mod-apush_*.deb)
-    new_patch=$(ls "$root"/dist/ejabberd-patch-captcha-pow_*.deb); new_apush=$(ls "$root"/dist/ejabberd-mod-apush_*.deb)
-    v() { dpkg-deb -f "$1" Version 2>/dev/null || "$ENGINE" run --rm -v "$1:/x.deb:ro" "$DEBIAN_IMAGE" dpkg-deb -f /x.deb Version; }
-    from_apush_v=$(v "$from_apush"); new_patch_v=$(v "$new_patch"); new_apush_v=$(v "$new_apush")
-    echo "      from: $(v "$from_patch") + $from_apush_v; to: $new_patch_v + $new_apush_v"
-    FROM_IMAGE=localhost/anotherim-module-deb-from-$$
-    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-    "$ENGINE" run -d --name "$NAME" --memory 4g --ulimit nofile=1024:4096 -v "$FROM_DEBS:/from:ro,z" "$DEBIAN_IMAGE" sleep infinity >/dev/null
-    in_box "apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ca-certificates curl >/dev/null \
-        && curl -fsSL -o /tmp/ejabberd.deb '$DEB_URL' && echo '$DEB_SHA256  /tmp/ejabberd.deb' | sha256sum -c - >/dev/null \
-        && DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/ejabberd.deb >/dev/null 2>&1 \
-        && dpkg -i /from/${from_patch##*/} /from/${from_apush##*/} >/dev/null"
-    check "upgrade: production's pair installs" \
-        in_box "[ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ')\" = \"\$(dpkg-deb -c /from/${from_patch##*/} | grep -cE '\\.(beam|hrl)\$')\" ] && dpkg --audit | grep -c . | grep -qx 0"
-    "$ENGINE" commit "$NAME" "$FROM_IMAGE" >/dev/null
-    "$ENGINE" rm -f "$NAME" >/dev/null
-    trap 'cleanup; "$ENGINE" rmi -f "$FROM_IMAGE" >/dev/null 2>&1 || true' EXIT
-    upgraded() {   # upgraded APUSH-VERSION: the state after an upgrade in $NAME
-        in_box "set -e
-            [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-patch-captcha-pow)\" = '$new_patch_v install ok installed' ]
-            [ \"\$(dpkg-query -W -f '\${Version} \${Status}' ejabberd-mod-apush)\" = '$1 install ok installed' ]
-            [ -z \"\$(dpkg --audit)\" ]
-            [ \"\$(dpkg-divert --list ejabberd-patch-captcha-pow | grep -c '\\.distrib by ejabberd-patch-captcha-pow')\" = 34 ]
-            [ -z \"\$(dpkg-divert --list $xmpp_ebin/xmpp_sasl_scram.beam)\" ]
-            test ! -e $xmpp_ebin/xmpp_sasl_scram.beam.distrib
-            cd /
-            grep ' ${xmpp_ebin#/}/xmpp_sasl_scram\.beam\$' /var/lib/dpkg/info/ejabberd.md5sums | md5sum -c --quiet -
-            test -f $ebin/mod_privilege.beam.distrib
-            if cmp -s $ebin/mod_privilege.beam $ebin/mod_privilege.beam.distrib; then exit 1; fi
-            grep -q captcha_passed ${ebin%/ebin}/include/mod_muc_room.hrl"
-    }
-    scenario() {   # scenario DESCRIPTION APUSH-VERSION COMMAND
-        "$ENGINE" run -d --name "$NAME" --memory 4g -v "$root/dist:/dist:ro,z" "$FROM_IMAGE" sleep infinity >/dev/null
-        rc=0; out=$(in_box "DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; $3" 2>&1) || rc=$?
-        [ $rc = 0 ] || echo "$out" | tail -5 | sed 's/^/      /'
-        check "upgrade: $1" bash -c "[ $rc = 0 ]"
-        check "upgrade: $1: both configured, thirty-four diversions, xmpp_sasl_scram the release's" upgraded "$2"
-        "$ENGINE" rm -f -t 0 "$NAME" >/dev/null
-    }
-    p=/dist/${new_patch##*/} a=/dist/${new_apush##*/}
-    scenario "apt install the patch package alone" "$from_apush_v" "apt-get install -y -q $p"
-    scenario "dpkg -i the patch package alone" "$from_apush_v" "dpkg -i $p"
-    scenario "apt install both at once" "$new_apush_v" "apt-get install -y -q $p $a"
-    scenario "dpkg -i the patch package, then ejabberd-mod-apush" "$new_apush_v" "dpkg -i $p && dpkg -i $a"
-    scenario "dpkg -i ejabberd-mod-apush, then the patch package" "$new_apush_v" "dpkg -i $a && dpkg -i $p"
-    scenario "dpkg -i both at once" "$new_apush_v" "dpkg -i $p $a"
-else
-    echo "skip  the upgrade from production's pair (FROM_DEBS=<directory of its two .debs>)"
-fi
 
 exit "$fail"

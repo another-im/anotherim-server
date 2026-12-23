@@ -1,27 +1,15 @@
-# The order ejabberd/deb.Dockerfile applies these to the 26.09 source, one per
-# line; each after the ones above it. Those named xmpp-*.patch go to the
-# source of the release's xmpp library (1.13.5) instead.
-ejabberd-captcha-pow-challenges.patch
-ejabberd-muc-captcha-grace.patch
-ejabberd-muc-captcha-subscribe.patch
-ejabberd-mod-privilege.patch
+# The order ejabberd/Dockerfile applies these to the source of ejabberd
+# 26.12, one per line; each after the ones above it. What each is for and
+# where it stands upstream: README.md, "Patched ejabberd".
+ejabberd-muc-captcha-subscribe-grace.patch
 ejabberd-sm-replaced-wait.patch
-ejabberd-sasl-anonymous.patch
-ejabberd-anonymous-username.patch
-ejabberd-sasl2-anonymous.patch
-xmpp-anonymous-username.patch
-xmpp-sasl2-anonymous.patch
-ejabberd-roster-probe.patch
 ejabberd-blocking-error.patch
 ejabberd-blocked-not-archived.patch
 ejabberd-muc-membersonly.patch
 ejabberd-captcha-pow-web.patch
 ejabberd-invite-preauth-captcha.patch
-ejabberd-muc-captcha-kick.patch
 ejabberd-muc-captcha-pass-bound.patch
 ejabberd-muc-captcha-retry.patch
-ejabberd-pubsub-pep-from.patch
-ejabberd-pubsub-pep-last-items.patch
 ejabberd-http-upload-cluster-slot.patch
 ejabberd-captcha-cluster.patch
 ejabberd-sql-schema-lock.patch

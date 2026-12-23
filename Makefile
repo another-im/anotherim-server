@@ -17,9 +17,10 @@
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.09-1 (ejabberd/module-deb.sh)
-#   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
-#   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
+#   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
+#   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.12-1 .deb, loaded and used
+#   make test-deb-upgrade FROM_DEBS=DIR  live: a 26.09 .deb server with DIR's packages and its data, upgraded and rolled back
+#   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.12-1 .deb, federating
 #   make test-matrix-cluster           live: the Matrix gateway on two nodes, Synapse on either, a node stopped
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
@@ -46,7 +47,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
+.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -92,13 +93,18 @@ test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
 
 # The modules and the patch package as .debs under dist/, for ProcessOne's
-# ejabberd 26.09-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
+# ejabberd 26.12-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
 
 # The .debs of make module-deb beside ProcessOne's own ejabberd .deb (tests/module-deb.sh).
 test-module-deb: module-deb
-	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/module-deb.sh
+	ENGINE=$(ENGINE) tests/module-deb.sh
+
+# A 26.09 .deb server with the packages in FROM_DEBS and data in PostgreSQL,
+# upgraded to the .debs of make module-deb and rolled back (tests/deb-upgrade.sh).
+test-deb-upgrade: module-deb
+	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/deb-upgrade.sh
 
 test-matrix-deb: module-deb
 	ENGINE=$(ENGINE) tests/matrix-deb.sh dist

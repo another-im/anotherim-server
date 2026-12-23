@@ -1,14 +1,16 @@
 #!/bin/sh
 # make module-deb: this repository's ejabberd modules as Debian packages for
-# ProcessOne's ejabberd 26.09-1 .deb (/opt/ejabberd-26.09): one
+# ProcessOne's ejabberd .deb (ejabberd_version below, the image's own base): one
 # ejabberd-mod-* per module (the Matrix gateway's in a directory of its own,
 # first on the code path by -pa) and ejabberd-patch-captcha-pow, the
 # release's files with ejabberd/patches/ applied, put over the release's by
 # dpkg-divert (README.md, "Patched ejabberd"). The beams are
-# ejabberd/deb.Dockerfile's build stage's (the release's erl, eunit passed);
-# each package depends on exactly 26.09-1. Its version is
-# 0~YYYYMMDD.HHMMSS.<hash>[.dirty]+ejabberd26.09, the date and time of its
-# module's last commit, so builds of one day sort in order. The
+# ejabberd/Dockerfile's build stage's (the release's erl, eunit passed);
+# each package depends on exactly that release's package. Its version is
+# <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time of its
+# module's last commit, so builds of one day sort in order and a newer
+# release's package after an older one's of the same commit (and after the
+# 26.09 ones, 0~YYYYMMDD...+ejabberd26.09). The
 # configuration each needs is in its /usr/share/doc/<package>/README.
 #
 # Usage: ejabberd/module-deb.sh ENGINE OUTDIR
@@ -16,8 +18,9 @@ set -eu
 engine=${1:-podman}
 out=${2:-dist}
 here=$(cd "$(dirname "$0")/.." && pwd)
-ejabberd_version=26.09-1
-release_dir=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
+ejabberd_version=26.12-1
+release=${ejabberd_version%-*}
+release_dir=/opt/ejabberd-$release/lib/ejabberd-26.12.0/ebin
 commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
 tag=${MODULE_DEB_TAG:-anotherim-modules-build:local}
 
@@ -26,34 +29,9 @@ version() {
     dirty=$(git -C "$here" diff --quiet -- "$@" 2>/dev/null || echo .dirty)
     stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S -- "$@" 2>/dev/null || true)
     stamp=${stamp:-$(date +%Y%m%d.%H%M%S)}
-    echo "0~${stamp}.${commit}${dirty}+ejabberd${ejabberd_version%-*}"
+    echo "${release}+${stamp}.${commit}${dirty}"
 }
-# The patches that change a header (today only ejabberd-muc-captcha-grace.patch,
-# #4659: a field added to mod_muc_room.hrl's #state{}) and the version of the
-# last commit that changed one, without its hash: 0~YYYYMMDD.HHMMSS. A beam
-# built on a header has to run with the patch package's beams of that same
-# header, and with no other: mod_apush_muc includes mod_muc_room.hrl, so
-# ejabberd-mod-apush's build changes with these patches (and not with the
-# others), it depends on a patch package at least this version, and the patch
-# package breaks an ejabberd-mod-apush older than it. Keyed on the header's
-# change, not on the patch package's own version: a patch that changes no
-# header (#4651, mod_privilege) gives a new patch package that the installed
-# ejabberd-mod-apush goes on running with, and a new ejabberd-mod-apush that
-# the installed patch package satisfies, so either installs alone.
-header_patches=$(cd "$here" && grep -l '^+++ b/include/' ejabberd/patches/*.patch | tr '\n' ' ')
-# No patch changing a header: no version at all, and neither the Breaks nor
-# the Depends below (mod_apush_muc is built on the release's own header, so
-# any ejabberd-mod-apush runs with any patch package). Without the guard,
-# `git log -- ` with no path is the whole tree's last commit, and the Breaks
-# would refuse every ejabberd-mod-apush built before it.
-header_version=
-if [ -n "${header_patches% }" ]; then
-    # shellcheck disable=SC2086
-    header_stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S -- $header_patches 2>/dev/null || true)
-    header_version=0~${header_stamp:-$(date +%Y%m%d.%H%M%S)}
-fi
-# shellcheck disable=SC2086
-apush_version=$(version ejabberd/modules/mod_apush $header_patches)
+apush_version=$(version ejabberd/modules/mod_apush)
 client_access_version=$(version ejabberd/modules/mod_client_access)
 guests_version=$(version ejabberd/modules/mod_guests)
 tombstones_version=$(version ejabberd/modules/mod_tombstones)
@@ -66,25 +44,22 @@ captcha_pow_version=$(version ejabberd/patches)
 matrix_gw_stamp=$(git -C "$here" log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null || true)
 matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
 
-"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here"
+"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
 mkdir -p "$here/$out"
 # the packages of an earlier build go: each build is versioned by its commit,
 # and two sets in dist/ would make the test's globs ambiguous
-rm -f "$here/$out"/ejabberd-mod-*_0~*.deb "$here/$out"/ejabberd-patch-*_0~*.deb
+rm -f "$here/$out"/ejabberd-mod-*.deb "$here/$out"/ejabberd-patch-*.deb
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" \
     -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" \
-    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin \
-    -e CAPTCHA_POW_VERSION="$captcha_pow_version" -e HEADER_VERSION="$header_version" \
-    -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE_DIR="$release_dir" -e INCLUDE_DIR="${release_dir%/ebin}/include" \
-    -e XMPP_DIR=/opt/ejabberd-26.09/lib/xmpp-1.13.5/ebin "$tag" sh -eu -c '
+    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-$release/lib/anotherim-mod_matrix_gw/ebin \
+    -e CAPTCHA_POW_VERSION="$captcha_pow_version" \
+    -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE="$release" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
-# beams into $dest (the release'"'"'s ebin unless set); with HEADERS, those
-# of /build/patched-include into the release'"'"'s include (diverted with
-# DIVERT, as the beams); with XMPP_BEAMS, those of /build/out-xmpp into the
-# xmpp library'"'"'s ebin (XMPP_DIR, diverted too); MORE_DEPENDS and BREAKS
-# add to the control file
+# beams into $dest (the release'"'"'s ebin unless set); with DIVERT over the
+# release'"'"'s files of the same names, which dpkg-divert keeps; MORE_DEPENDS
+# adds to the control file
 dest=$RELEASE_DIR
-HEADERS= XMPP_BEAMS= MORE_DEPENDS= BREAKS=
+MORE_DEPENDS=
 pack() {
     name=$1; ver=$2; summary=$3; readme=$4; shift 4
     pkg=/tmp/pkg-$name
@@ -93,21 +68,6 @@ pack() {
     for beam in "$@"; do install -m 0644 "/build/out/$beam.beam" "$pkg$dest/$beam.beam"; done
     diverted=
     for beam in "$@"; do diverted="$diverted $RELEASE_DIR/$beam.beam"; done
-    if [ -n "$HEADERS" ]; then
-        mkdir -p "$pkg$INCLUDE_DIR"
-        for h in $HEADERS; do
-            install -m 0644 "/build/patched-include/$h" "$pkg$INCLUDE_DIR/$h"
-            diverted="$diverted $INCLUDE_DIR/$h"
-        done
-    fi
-    if [ -n "$XMPP_BEAMS" ]; then
-        test -d "$XMPP_DIR"
-        mkdir -p "$pkg$XMPP_DIR"
-        for beam in $XMPP_BEAMS; do
-            install -m 0644 "/build/out-xmpp/$beam.beam" "$pkg$XMPP_DIR/$beam.beam"
-            diverted="$diverted $XMPP_DIR/$beam.beam"
-        done
-    fi
     install -m 0644 "$readme" "$pkg/usr/share/doc/$name/README"
     size=$(du -sk "$pkg" | cut -f1)
     cat > "$pkg/DEBIAN/control" <<EOF
@@ -116,8 +76,7 @@ Version: $ver
 Architecture: amd64
 Maintainer: another.im <pd@narayana.im>
 Depends: $DEPENDS${MORE_DEPENDS:+, $MORE_DEPENDS}
-${BREAKS:+Breaks: $BREAKS
-}Installed-Size: $size
+Installed-Size: $size
 Section: net
 Priority: optional
 Homepage: https://dev.another.im/another-im/anotherim-server
@@ -165,7 +124,7 @@ EOS
 }
 
 cat > /tmp/README.apush <<EOF
-mod_apush $APUSH_VERSION -- another.im push for ejabberd 26.09 (ProcessOne .deb)
+mod_apush $APUSH_VERSION -- another.im push for ejabberd $RELEASE (ProcessOne .deb)
 
 A plugin for the release'"'"'s own mod_push (XEP-0357): it decides what a
 device is woken for (no receipts, markers, chat states or our own messages;
@@ -213,7 +172,7 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 EOF
 
 cat > /tmp/README.guests <<EOF
-mod_guests $GUESTS_VERSION -- what anonymous sessions may do, for ejabberd 26.09 (ProcessOne .deb)
+mod_guests $GUESTS_VERSION -- what anonymous sessions may do, for ejabberd $RELEASE (ProcessOne .deb)
 
 For a host that takes SASL ANONYMOUS logins beside its accounts (the
 another.im group rooms'"'"' guests). Keyed on the session'"'"'s own auth_module,
@@ -228,10 +187,7 @@ never on the user'"'"'s name:
   invitation that creates an account, registration or any other iq);
 - where anonymous logins are on, no account of a guest'"'"'s name is
   registered by any path (in band, an invitation, ejabberdctl register,
-  the admin API): none that starts with anonymous_username'"'"'s prefix
-  (guest-; with an empty prefix, none of exactly its hex characters) and,
-  for this release, none of the release'"'"'s guests'"'"' digits (16 or
-  more);
+  the admin API): none of a guest'"'"'s name, digits alone, 16 or more;
 - proof of work before the session (anonymous_pow, captcha_pow'"'"'s unit;
   auto is captcha_pow'"'"'s): a pow stream feature
   (https://ns.another.im/pow/0) solved in the ANONYMOUS trace as
@@ -240,22 +196,13 @@ never on the user'"'"'s name:
   max_sessions guests on the node at once;
 - at start, the rows of guests a stop or crash left behind are removed.
 
-Needs ejabberd-patch-captcha-pow of this release (its
-ejabberd-sasl-anonymous.patch removes a guest'"'"'s data when it leaves,
-and ejabberd-anonymous-username.patch names the guests). In
-/opt/ejabberd/conf/ejabberd.yml, at the top level (a global option):
-
-  anonymous_username:
-    prefix: guest-
-    hex: 16
-
-and the ACL anonymous for both shapes:
+In /opt/ejabberd/conf/ejabberd.yml the ACL for them, by how a session
+logged in, and by name for one that has left (mod_tombstones):
 
   acl:
     anonymous:
-      user_regexp:
-        - "^guest-[0-9a-f]+$"
-        - "^[0-9]{16,}$"
+      anonymous_user: true
+      user_regexp: "^[0-9]{16,}\$"
 
 and, under the guests'"'"' host'"'"'s host_config (anotherim-server'"'"'s README
 "Guests" has the whole recipe):
@@ -275,7 +222,7 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 EOF
 
 cat > /tmp/README.client-access <<EOF
-mod_client_access $CLIENT_ACCESS_VERSION -- XEP-0494 client access management for ejabberd 26.09 (ProcessOne .deb)
+mod_client_access $CLIENT_ACCESS_VERSION -- XEP-0494 client access management for ejabberd $RELEASE (ProcessOne .deb)
 
 A user sees what has access to their own account and ends it (XEP-0494,
 urn:xmpp:cam:0; the another.im apps'"'"' "End session"): every live
@@ -311,7 +258,7 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 EOF
 
 cat > /tmp/README.tombstones <<EOF
-mod_tombstones $TOMBSTONES_VERSION -- deleted usernames never registered again, for ejabberd 26.09 (ProcessOne .deb)
+mod_tombstones $TOMBSTONES_VERSION -- deleted usernames never registered again, for ejabberd $RELEASE (ProcessOne .deb)
 
 Whoever registers the username of a deleted account inherits what the name
 still owns elsewhere: a gateway'"'"'s link (the Telegram gateway'"'"'s, made
@@ -365,273 +312,96 @@ This package depends on exactly ejabberd $DEPENDS: rebuild it
 EOF
 
 patched_beams=$(tr "\n" " " < /build/patched.list)
-patched_headers=$(cd /build/patched-include && ls | tr "\n" " ")
-patched_xmpp_beams=$(tr "\n" " " < /build/patched-xmpp.list)
 cat > /tmp/README.captcha-pow <<EOF
-ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- captcha_pow in room challenges, a CAPTCHA grace period, mod_privilege and SASL ANONYMOUS fixes, SASL2 for anonymous logins and a resumption without the one-second wait, for ejabberd 26.09 (ProcessOne .deb)
+ejabberd-patch-captcha-pow $CAPTCHA_POW_VERSION -- what ejabberd $RELEASE (ProcessOne .deb) still lacks of anotherim-server'"'"'s fixes
 
 ejabberd'"'"'s own files with anotherim-server'"'"'s ejabberd/patches/ applied
-to the 26.09 source, in this order (ejabberd/patches/series), built with the
-release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
+to the $RELEASE source, in this order (ejabberd/patches/series), built with
+the release'"'"'s erl: the same beams anotherim-server'"'"'s image carries.
+Each patch'"'"'s own header says more.
 
-1. ejabberd-captcha-pow-challenges.patch (ejabberd_captcha,
-   mod_register_web): ejabberd 26.09'"'"'s captcha_pow (XEP-0158 SHA-256
-   hashcash, processone/ejabberd#4594) reaches only the registration form.
-   With it a captcha-protected room'"'"'s join challenge carries the proof of
-   work too (beside the image when captcha_cmd is set, alone otherwise,
-   bound to the occupant JID), which the another.im clients solve by
-   themselves, and with captcha_pow alone (no captcha_cmd) a room can be
-   made captcha-protected at all; before, it could not, and anyone joined.
-2. ejabberd-muc-captcha-grace.patch (mod_muc_room, mod_muc, mod_muc_opt,
-   mod_muc_room.hrl): upstream'"'"'s processone/ejabberd#4659, "mod_muc: don'"'"'t
-   re-challenge a user who just solved a CAPTCHA". A room remembers, by
-   bare JID, who solved its CAPTCHA, and does not challenge them again for
-   captcha_grace_period (refreshed when they leave), nor a current occupant
-   or subscriber, nor anyone on the room'"'"'s captcha_whitelist. Kept in the
-   room process only: a room that is unloaded, or a restart, forgets it.
-3. ejabberd-muc-captcha-subscribe.patch (mod_muc_room): a MUC/Sub subscribe
-   that passed the room'"'"'s CAPTCHA is answered (the release'"'"'s room took
-   the answer for its state and died at its next stanza, every occupant
-   with it), and its solve is noted for the grace period as a join'"'"'s is.
-4. ejabberd-mod-privilege.patch (mod_privilege): upstream'"'"'s
-   processone/ejabberd#4651. A component'"'"'s plain iqs (no <privileged_iq/>)
-   go as they are to any JID, upload.<domain> and pubsub.<domain> too, and
-   from a component granted nothing (#4472; the release dropped them, "IQ
-   not forwarded: Component seems disconnected"); a component'"'"'s result
-   iq without a payload no longer crashes the hook ("Hook
-   component_send_packet crashed when running
-   mod_privilege:component_send_packet/1", logged at error for every push
-   answer and every gateway'"'"'s answer to a ping); privileges are recorded
-   on every vhost that loads mod_privilege, not only those before the first
-   that does not. ejabberd-mod-component-iq, the old stopgap for #4472, is
-   no longer built: take mod_component_iq out of ejabberd.yml and
-   apt remove it.
-5. ejabberd-sm-replaced-wait.patch (mod_stream_mgmt): every XEP-0198 stream
-   resumption (inline in SASL2 or after the features) waited a whole
-   replaced_connection_timeout (1 s by default; 0 is refused) on the server.
-   The new c2s process opens its session while the old one is still
-   registered under the same resource, so ejabberd_sm tells the old process
-   it is replaced and waits for it to end; ejabberd_sm answers "replaced"
-   with a conflict stream error, and mod_stream_mgmt ended a pending session
-   on an outgoing stream error, having no stream to carry it, but did
-   nothing for a resumed one, so the wait ran its full course and the client
-   saw its <success/> a second late (the phones'"'"' "Authenticating..." after
-   a wake). A resumed session now ends on it as a pending one does; the
-   resume answers in about 100 ms (the rest is the old process'"'"'s drain of
-   late routes, which a fresh bind over a pending session pays as well).
-6. ejabberd-sasl-anonymous.patch (ejabberd_auth_anonymous, mod_register,
-   mod_last): ejabberd_c2s records a SASL ANONYMOUS session'"'"'s
-   auth_module as anonymous, the mechanism'"'"'s name, which
-   ejabberd_auth_anonymous did not take for its own: such a user was never
-   known to exist and nothing it left (roster, archive, PEP, private
-   storage, vCard) was removed at logout. It now is; a password change from
-   an anonymous session is refused (the release'"'"'s made the guest an
-   account with no registration); and mod_last stores no last activity for
-   a user that no longer exists. Needed by a server with
-   auth_method: [..., anonymous] (anotherim-server: MUX=1, its guests).
-7. ejabberd-anonymous-username.patch (ejabberd_config, ejabberd_options,
-   ejabberd_option, ejabberd_options_doc) and its library half,
-   8. xmpp-anonymous-username.patch (the xmpp library'"'"'s xmpp,
-   xmpp_config and xmpp_sasl_anonymous): a new top-level option names the
-   SASL ANONYMOUS users, a prefix and random lower-case hex characters
-   instead of the release'"'"'s digits alone:
+1. ejabberd-muc-captcha-subscribe-grace.patch (mod_muc_room): a CAPTCHA
+   solved for a MUC/Sub subscribe counts for captcha_grace_period, as a
+   join'"'"'s does.
+2. ejabberd-sm-replaced-wait.patch (mod_stream_mgmt): an XEP-0198
+   resumption no longer waits replaced_connection_timeout (1 s) for the
+   session it replaces.
+3. ejabberd-blocking-error.patch (ejabberd_c2s, mod_blocking): a stanza to
+   a JID the user blocked is refused with XEP-0191'"'"'s <blocked/> in the
+   error.
+4. ejabberd-blocked-not-archived.patch (mod_mam, mod_carboncopy): and is
+   neither archived nor copied to the user'"'"'s other devices.
+5. ejabberd-muc-membersonly.patch (mod_muc_room): a room made members-only
+   keeps no non-member, subscribers included.
+6. ejabberd-captcha-pow-web.patch (ejabberd_captcha, mod_register_web): a
+   client that cannot compute captcha_pow in band has a web browser solve
+   it on the challenge'"'"'s page (captcha_url/<id>), and mod_register_web
+   asks for the proof of work where captcha_protected is set.
+7. ejabberd-invite-preauth-captcha.patch (mod_register,
+   mod_invites_register): an invitation registers in band with no CAPTCHA,
+   while its token is valid and unused and its inviter was not invited
+   itself.
+8. ejabberd-muc-captcha-pass-bound.patch (mod_muc_room): a leave stamps a
+   CAPTCHA pass only in a captcha-protected room, at most 10000 a room.
+9. ejabberd-muc-captcha-retry.patch (mod_muc_room, ejabberd_captcha): a
+   join retried is not failed by the deadline of the challenge it left.
+10. ejabberd-http-upload-cluster-slot.patch (mod_http_upload): in a cluster
+    a PUT is taken by any node, not only the one that gave the slot.
+11. ejabberd-captcha-cluster.patch (ejabberd_captcha): in a cluster a
+    challenge'"'"'s page or answer may reach any node.
+12. ejabberd-sql-schema-lock.patch (ejabberd_sql_schema): nodes started at
+    once on one PostgreSQL make its tables one at a time.
 
-     anonymous_username:
-       prefix: guest-     # may be empty (the default)
-       hex: 16            # 8 to 64, 16 by default; below 8 is refused
+What the 26.09 package carried besides is in ejabberd $RELEASE itself, but
+for the option anonymous_username, which is gone: take it out of
+ejabberd.yml BEFORE starting $RELEASE, which refuses a file with an unknown
+option. The guests have the release'"'"'s names (digits alone, 16 or more),
+which the ACL anonymous must match.
 
-   gives guest-7fa598d93c1e04b2. Unset, the names are the release'"'"'s.
-   ejabberd-mod-guests refuses an account whose name starts with the
-   prefix (and, for this release, of 16 digits or more), and the ACL
-   anonymous should match both: user_regexp ["^guest-[0-9a-f]+$",
-   "^[0-9]{16,}$"].
-9. ejabberd-sasl2-anonymous.patch (mod_auth_fast, mod_scram_upgrade) and
-   its library half, 10. xmpp-sasl2-anonymous.patch (the xmpp library'"'"'s
-   xmpp_stream_in): upstream'"'"'s processone/xmpp#121 and
-   processone/ejabberd#4671. A stream whose header names no user (an
-   anonymous login, the guests) is offered SASL2 (XEP-0388) with ANONYMOUS
-   alone, so a guest logs in and binds inline with Bind 2 as an account
-   does; without ANONYMOUS on the host nothing changes. No FAST token and
-   no SCRAM upgrade is given to an anonymous session (a token would outlive
-   the user, an upgrade would make it an account), and mod_scram_upgrade
-   no longer crashes (an error logged) at a SASL2 stream of a user who has
-   no stored password. ejabberd-mod-guests asks its proof of work on the
-   SASL2 ANONYMOUS as on the SASL one.
-11. ejabberd-roster-probe.patch (mod_roster): when a user approves a contact
-    it is subscribed to already (to -> both), the contact'"'"'s presence came
-    to the user'"'"'s sessions before, on '"'"'to'"'"', and mod_caps keeps a
-    contact'"'"'s caps only from a presence on '"'"'from'"'"' or '"'"'both'"'"': so the
-    user'"'"'s PEP events (avatar, nick, mood, ...) never reached that contact
-    until it sent another presence. Two people adding each other at once
-    hit it about every other time. The user'"'"'s server now probes the
-    contact on that transition, as Prosody does, and its presence comes
-    again.
-12. ejabberd-blocking-error.patch (ejabberd_c2s, mod_blocking): a stanza
-    the user sends to a JID it blocked (XEP-0191) is refused with
-    <not-acceptable/> and, as XEP-0191 says, <blocked
-    xmlns='"'"'urn:xmpp:blocking:errors'"'"'/> in it; the release sent the
-    condition alone. A deny by another privacy list keeps the plain error.
-13. ejabberd-blocked-not-archived.patch (mod_mam, mod_carboncopy): a
-    message the privacy list or blocklist refuses was archived and copied
-    to the user'"'"'s other devices (carbons) before ejabberd_c2s bounced it;
-    it no longer is.
-14. ejabberd-muc-membersonly.patch (mod_muc_room): a moderated room
-    remembered a visitor role for a user whose affiliation was taken
-    away while it was open, and once the room was members-only let the
-    user in as a visitor with affiliation none; a default role of none
-    (no member of a members-only room, an outcast) is now final. A room
-    made members-only removes a MUC/Sub subscriber that is no member
-    (a subscriber counted as a member there, kept receiving the room
-    and any new session of it got in) with the room'"'"'s other non-members.
-15. ejabberd-captcha-pow-web.patch (ejabberd_captcha, mod_register_web):
-    a client that cannot compute captcha_pow in band has a web browser
-    solve it on the challenge'"'"'s page (captcha_url/<id>; ProcessOne'"'"'s
-    5443 listener serves /captcha); the message challenge names the page,
-    and mod_register_web asks for the proof of work.
-16. ejabberd-invite-preauth-captcha.patch (mod_register,
-    mod_invites_register): an invitation'"'"'s in-band registration (XEP-0401,
-    XEP-0445, mod_invites) is asked no CAPTCHA while its token is valid
-    and unused: the register form is the plain username and password, as
-    Conversations needs it. One hop: only while the token'"'"'s inviter did
-    not register through an invitation itself.
-17. ejabberd-muc-captcha-kick.patch (mod_muc_room): upstream'"'"'s 715e21bc1.
-    A kick or a ban takes away the CAPTCHA pass the occupant earned, so a
-    kicked user solves the CAPTCHA again to come back (it walked back in
-    for captcha_grace_period).
-18. ejabberd-muc-captcha-pass-bound.patch (mod_muc_room): a leave stamps a
-    pass only in a captcha-protected room (it did in every room), and a
-    room keeps at most 10000 passes, those that expire first going: a
-    flood of fresh JIDs through a public room no longer grows its state.
-19. ejabberd-muc-captcha-retry.patch (mod_muc_room, ejabberd_captcha): a
-    join retried after an unanswered room challenge drops that challenge,
-    whose deadline failed the retry 120 s after the first try ("The
-    CAPTCHA verification has failed" while the new one was being solved).
-20. ejabberd-pubsub-pep-from.patch (mod_pubsub): upstream'"'"'s a816495f8. A
-    user subscribed explicitly to another user'"'"'s PEP node got its last
-    item, as it came online, from the domain'"'"'s pubsub service JID; it
-    comes from the node owner'"'"'s bare JID.
-21. ejabberd-pubsub-pep-last-items.patch (mod_pubsub): upstream'"'"'s
-    c1119a136. A user coming online sends its presence probes before its
-    presence, so a local contact'"'"'s session took the probe before it knew
-    the user'"'"'s caps and dropped its last PEP items (with a big roster,
-    nearly always: Conversations then lacked contacts'"'"' OMEMO keys). They
-    are sent when the user'"'"'s presence with caps arrives instead.
-    ignore_pep_from_offline works again for local contacts (true, the
-    default: the last items of a contact that comes online later are not
-    sent to a user already online; false sends them, at the cost of each
-    user sending its last items to all its online contacts at each login).
-22. ejabberd-http-upload-cluster-slot.patch (mod_http_upload): a slot is
-    kept by the node that gave it, so in a cluster a PUT that reached
-    another node was refused (403); that node now asks the others first.
-23. ejabberd-captcha-cluster.patch (ejabberd_captcha): a challenge is kept
-    by the node that made it, so in a cluster its web page (/captcha), its
-    image or its answer reaching another node found nothing; that node now
-    passes the call to the node that has the challenge.
-24. ejabberd-sql-schema-lock.patch (ejabberd_sql_schema): nodes sharing
-    one PostgreSQL check and change its schema (update_sql_schema) one at
-    a time, under an advisory lock: fresh nodes started at once each
-    created a missing table, and the later one failed "already exists"
-    and stopped.
+The package carries, each diverted (dpkg-divert) to <file>.distrib beside
+it in $RELEASE_DIR
+and given back when the package is removed:
 
-The new top-level option, for the guests'"'"' names (with the guests only;
-unset, nothing changes):
+  $patched_beams
 
-  anonymous_username:
-    prefix: guest-
-    hex: 16
+The code is loaded at start: restart ejabberd after installing or removing
+(a reload is not enough).
 
-The new mod_muc option (ejabberd.yml, under modules: mod_muc:), optional:
-
-  mod_muc:
-    captcha_grace_period: 3600   # seconds (the default, one hour); 0
-                                 # challenges every join, infinity never
-                                 # re-challenges a user who passed
-
-The second patch adds a field to the room'"'"'s #state{} record
-(mod_muc_room.hrl). Every module of the release compiled with that header
-reads or builds a room'"'"'s state by the record'"'"'s layout, and a beam of the
-release'"'"'s would see a tuple of another size (badrecord, a failed match):
-so the package carries all of them, rebuilt from the same patched tree, and
-the patched header, which a module built on this server against the
-release'"'"'s include directory needs as well. With the files the patches
-change themselves, the package carries (each diverted):
-
-  beams:   $patched_beams
-  header:  $patched_headers
-  xmpp:    $patched_xmpp_beams
-           (the xmpp library'"'"'s, in $XMPP_DIR)
-
-ejabberd-mod-apush'"'"'s mod_apush_muc reads a room'"'"'s state through that
-header too: an ejabberd-mod-apush built on this header ($HEADER_VERSION or
-later) works with this package, and depends on a patch package that has it;
-one built before is refused (Breaks). A patch that changes no header leaves
-the installed ejabberd-mod-apush be: this package installs alone over an
-older one of the same header.
-
-The release'"'"'s files are diverted (dpkg-divert) to <file>.distrib beside
-them, in $RELEASE_DIR,
-$INCLUDE_DIR and $XMPP_DIR, and come back when this package is
-removed (with ejabberd-mod-apush, which depends on it).
-
-captcha_pow (top level of ejabberd.yml) is what the challenges read. The
-code is loaded at start: restart ejabberd after installing or removing
-(systemctl restart ejabberd, or ejabberdctl restart); a reload or a module
-restart is not enough, the beams must all be the new ones together.
-
-This package depends on exactly ejabberd $DEPENDS. To move to another
-ejabberd release, remove this package first (apt remove
-ejabberd-patch-captcha-pow ejabberd-mod-apush), upgrade, and rebuild both
-for that release (anotherim-server: make module-deb) unless upstream has
-the change.
+This package depends on exactly $DEPENDS. To move to another ejabberd
+release, stop ejabberd and give apt that release'"'"'s package and all of ours
+built for it (anotherim-server: make module-deb) in one command.
 EOF
 
-# not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
-# above), so a patch package that changes no header leaves the installed one be
-DIVERT=1 HEADERS=$patched_headers XMPP_BEAMS=$patched_xmpp_beams BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
-pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), last PEP items on login (mod_pubsub), XEP-0191 fixes, mod_privilege fixes
- ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
- mod_privilege with anotherim-server'"'"'s patches: a captcha-protected room
- challenges with the XEP-0158 proof of work (captcha_pow), lets a user who
- solved it back in for captcha_grace_period (processone/ejabberd#4659), and
- answers a MUC/Sub subscribe let through the CAPTCHA instead of dying; a
- component'"'"'s plain iqs and payload-less results pass mod_privilege
- (processone/ejabberd#4651); a SASL ANONYMOUS user'"'"'s data goes at
- logout and it sets no password, and its name is anonymous_username'"'"'s
- (a prefix and random hex; the xmpp library'"'"'s xmpp_sasl_anonymous with
- it); an anonymous login gets SASL2 and Bind 2 but no FAST token or SCRAM
- upgrade (xmpp_stream_in, mod_auth_fast, mod_scram_upgrade, upstream'"'"'s
- processone/xmpp#121 and processone/ejabberd#4671); a contact approved
- last is probed, so the user'"'"'s PEP events reach it; a stanza to a
- blocked JID gets XEP-0191'"'"'s <blocked/> error and a message to one is
- neither archived nor carboned; captcha_pow can be solved on the
- challenge'"'"'s web page; an invitation registers in band with no CAPTCHA;
- the release'"'"'s modules
- built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
- Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
-DIVERT= HEADERS= XMPP_BEAMS= BREAKS=
-MORE_DEPENDS="${HEADER_VERSION:+ejabberd-patch-captcha-pow (>= $HEADER_VERSION)}"
+DIVERT=1
+pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: anotherim-server'"'"'s fixes to ejabberd that its release lacks
+ The files of ejabberd'"'"'s own that anotherim-server'"'"'s patches change: the
+ proof of work (captcha_pow) in a web page, none asked of an invitation;
+ room CAPTCHA, members-only, blocking (XEP-0191), stream resumption and
+ cluster fixes. The README lists them. Diverts the release'"'"'s files.
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.captcha-pow $patched_beams
+DIVERT=
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with
- mod_apush_muc for mentions. Built for ProcessOne'"'"'s ejabberd 26.09-1
- package (/opt/ejabberd-26.09)." /tmp/README.apush mod_apush mod_apush_muc
+ mod_apush_muc for mentions. Built for ProcessOne'"'"'s ejabberd $RELEASE
+ package (/opt/ejabberd-$RELEASE)." /tmp/README.apush mod_apush mod_apush_muc
 MORE_DEPENDS=
 pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 client access management for ejabberd (mod_client_access)
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
- sessions ended. Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.client-access mod_client_access
+ sessions ended. Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.client-access mod_client_access
 pack ejabberd-mod-guests "$GUESTS_VERSION" "Description: what anonymous sessions may do in ejabberd (mod_guests)
  For SASL ANONYMOUS guests beside a host'"'"'s accounts: they write only to
  themselves, the domain and the rooms; proof of work before the session, a
  rate per address and a cap; what a crash left behind swept at start.
- Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.guests mod_guests
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.guests mod_guests
 pack ejabberd-mod-tombstones "$TOMBSTONES_VERSION" "Description: deleted usernames never registered again, for ejabberd (mod_tombstones)
  Keeps a tombstone for every account removed and refuses to register its
  username again, so nobody inherits what a deleted name still owns elsewhere;
- kept in Mnesia (or SQL). Built for ProcessOne'"'"'s ejabberd 26.09-1 package
- (/opt/ejabberd-26.09)." /tmp/README.tombstones mod_tombstones mod_tombstones_mnesia mod_tombstones_sql
+ kept in Mnesia (or SQL). Built for ProcessOne'"'"'s ejabberd $RELEASE package
+ (/opt/ejabberd-$RELEASE)." /tmp/README.tombstones mod_tombstones mod_tombstones_mnesia mod_tombstones_sql
 cat > /tmp/README.megolm <<EOF
-mod_megolm $MEGOLM_VERSION -- the server'"'"'s side of https://ns.another.im/megolm/0 for ejabberd 26.09 (ProcessOne .deb)
+mod_megolm $MEGOLM_VERSION -- the server'"'"'s side of https://ns.another.im/megolm/0 for ejabberd $RELEASE (ProcessOne .deb)
 
 Devices that speak Megolm over XMPP (libtacky'"'"'s docs/protocol/megolm-0.md)
 keep their public keys in their account'"'"'s PEP and a pool of one-time
@@ -667,8 +437,8 @@ EOF
 pack ejabberd-mod-megolm "$MEGOLM_VERSION" "Description: the one-time-key claim of https://ns.another.im/megolm/0 for ejabberd (mod_megolm)
  Hands out the one-time keys a Megolm device keeps in its PEP pool, one
  claimer at a time, then its fallback key; no keys are kept by the server.
- Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.megolm mod_megolm
-{ printf "%s\n\n" "mod_account_quota $ACCOUNT_QUOTA_VERSION -- one storage quota per account for ejabberd 26.09 (ProcessOne .deb)"
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.megolm mod_megolm
+{ printf "%s\n\n" "mod_account_quota $ACCOUNT_QUOTA_VERSION -- one storage quota per account for ejabberd $RELEASE (ProcessOne .deb)"
   cat /build/mod_account_quota/README.md
   printf "\nThis package depends on exactly ejabberd %s: rebuild it\n(anotherim-server: make module-deb) for any other ejabberd release.\n" "$DEPENDS"; } > /tmp/README.account-quota
 pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one storage quota per account for ejabberd (mod_account_quota)
@@ -678,8 +448,8 @@ pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one stora
  archived messages; a PEP publish that would take PEP, vCard and private
  storage past it is refused with <resource-constraint/>. ejabberdctl
  account_quota_usage, account_quota_cleanup, account_quota_cleanup_account.
- Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.account-quota mod_account_quota mod_account_quota_sql
-{ printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd 26.09 (ProcessOne .deb)"
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.account-quota mod_account_quota mod_account_quota_sql
+{ printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd $RELEASE (ProcessOne .deb)"
   cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw
 dest=$MATRIX_GW_DIR
 MORE_DEPENDS="ejabberd-mod-megolm (= $MEGOLM_VERSION)"
@@ -690,6 +460,6 @@ pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation
  encryption translated for the devices (https://ns.another.im/megolm/0: keys
  from their PEP, to-device messages, room events; no key held); its
  beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
- Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.matrix-gw \
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.matrix-gw \
     $(cd /build/out && for b in mod_matrix_gw*.beam; do echo "${b%.beam}"; done)
 '

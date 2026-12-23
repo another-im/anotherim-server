@@ -1,6 +1,6 @@
 #!/bin/sh
 # make test-matrix-deb: ejabberd-mod-matrix-gw (make module-deb) on ejabberd
-# 26.09 as ProcessOne's package ships it (ejabberd/deb.Dockerfile's base stage: the
+# 26.12 as ProcessOne's package ships it (ejabberd/Dockerfile's base stage: the
 # release unpacked, none of this repository's modules), configured as the
 # package's README says, asked its federation version over HTTP: the fork's
 # name with -pa in ejabberdctl.cfg, and the release's own without it, so the
@@ -18,20 +18,20 @@ deb=$(ls "$here/$dist"/ejabberd-mod-matrix-gw_*_amd64.deb 2>/dev/null | tail -1)
 megolm_deb=$(ls "$here/$dist"/ejabberd-mod-megolm_*_amd64.deb 2>/dev/null | tail -1)
 [ -n "$megolm_deb" ] || { echo "no ejabberd-mod-megolm .deb in $dist: make module-deb"; exit 1; }
 tag=anotherim-ejabberd-stock:local
-"$engine" build -q --target base -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here" >/dev/null
+"$engine" build -q --target base -t "$tag" -f "$here/ejabberd/Dockerfile" "$here" >/dev/null
 
 status=0
 "$engine" run --rm --user root --entrypoint sh -v "$deb:/tmp/matrix-gw.deb:ro,z" -v "$megolm_deb:/tmp/megolm.deb:ro,z" "$tag" -eu -c '
 fail=0
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
 # the release here is unpacked, not registered with dpkg: its dependency
-# on ejabberd (= 26.09-1) cannot be met, the rest of the install is dpkg'"'"'s
+# on ejabberd (= 26.12-1) cannot be met, the rest of the install is dpkg'"'"'s
 dpkg -i --force-depends /tmp/megolm.deb /tmp/matrix-gw.deb >/dev/null 2>&1
-dir=/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin
+dir=/opt/ejabberd-26.12/lib/anotherim-mod_matrix_gw/ebin
 check "the package installs its beams in a directory of its own" "test -f $dir/mod_matrix_gw.beam && test -f $dir/mod_matrix_gw_store.beam"
-check "and leaves the release'"'"'s own" "test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_matrix_gw.beam"
-check "it depends on exactly ejabberd 26.09-1 and on its mod_megolm" "dpkg-deb -f /tmp/matrix-gw.deb Depends | grep -qx \"ejabberd (= 26.09-1), ejabberd-mod-megolm (= \$(dpkg-deb -f /tmp/megolm.deb Version))\""
-check "mod_megolm is in the release'"'"'s ebin" "test -f /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_megolm.beam"
+check "and leaves the release'"'"'s own" "test -f /opt/ejabberd-26.12/lib/ejabberd-26.12.0/ebin/mod_matrix_gw.beam"
+check "it depends on exactly ejabberd 26.12-1 and on its mod_megolm" "dpkg-deb -f /tmp/matrix-gw.deb Depends | grep -qx \"ejabberd (= 26.12-1), ejabberd-mod-megolm (= \$(dpkg-deb -f /tmp/megolm.deb Version))\""
+check "mod_megolm is in the release'"'"'s ebin" "test -f /opt/ejabberd-26.12/lib/ejabberd-26.12.0/ebin/mod_megolm.beam"
 # read from the package: the Debian image excludes /usr/share/doc from installs
 check "its README says how to configure it" \
     "dpkg-deb --fsys-tarfile /tmp/matrix-gw.deb | tar -xO ./usr/share/doc/ejabberd-mod-matrix-gw/README | grep -q ERL_OPTIONS"

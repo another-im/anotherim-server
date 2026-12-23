@@ -219,9 +219,9 @@ roster_allowed() ->
 roster_denied() ->
     {URI, Token} = roster_token(<<"outsider">>),
     ?assertEqual(nomatch, binary:match(URI, <<";ibr=y">>)),
-    %% the release takes the token at the preauth all the same
+    %% (refused at the preauth since 26.12, upstream's 7b1d46528)
     {S1, P} = preauth(stream(), Token),
-    ?assertEqual(result, reason(P)),
+    ?assertEqual('item-not-found', reason(P)),
     {S2, Form} = send(S1, get, <<"g7">>, #register{}),
     [Reg] = Form#iq.sub_els,
     ?assert(pow_form(Reg)),
