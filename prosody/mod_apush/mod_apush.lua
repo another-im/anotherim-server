@@ -9,6 +9,12 @@
 --
 -- Copyright (C) 2026 another.im. MIT/X11 licensed, as Prosody is.
 
+-- Before anything else is loaded, in what Lua 5.2 can read too.
+if _VERSION < "Lua 5.3" then
+	error("mod_apush needs Lua 5.3 or later, and this Prosody runs on " .. _VERSION
+		.. ": run it on lua5.4 (README.md, Install)", 0);
+end
+
 local st = require "prosody.util.stanza";
 local jid_util = require "prosody.util.jid";
 local hashes = require "prosody.util.hashes";
@@ -200,7 +206,6 @@ local function public_options(form)
 	return out;
 end
 
-local registrations_cache = cache.new(1000);
 local cn_store = module:open_store("cloud_notify");
 
 module:hook("cloud_notify/registration", function (event)
@@ -212,7 +217,6 @@ module:hook("cloud_notify/registration", function (event)
 		origin.send(st.error_reply(stanza, "modify", "bad-request", err));
 		return false;
 	end
-	registrations_cache:set(origin.username, nil);
 	if not reg then return end
 	push_info.apush = reg;
 	push_info.options = st.preserialize(public_options(form));
@@ -221,19 +225,11 @@ module:hook("cloud_notify/registration", function (event)
 		tostring(reg.calls), tostring(reg.read));
 end, 10);
 
-module:hook("iq-set/self/" .. xmlns_push .. ":disable", function (event)
-	registrations_cache:set(event.origin.username, nil);
-end, 10);
-
--- The account's registrations as mod_cloud_notify stored them:
--- identifier -> push_info.
+-- The account's registrations as mod_cloud_notify stores them now
+-- (identifier -> push_info), read each time: it says nothing when it drops
+-- one, and only a read of a chat with pushes behind it asks.
 local function registrations(username)
-	local regs = registrations_cache:get(username);
-	if not regs then
-		regs = cn_store:get(username) or {};
-		registrations_cache:set(username, regs);
-	end
-	return regs;
+	return cn_store:get(username) or {};
 end
 
 local function identifier_of(push_info)
@@ -258,7 +254,7 @@ end
 -- away until it does.
 local function is_away(session)
 	local q = session.outgoing_stanza_queue;
-	return session.apush_away_h ~= nil and q ~= nil and q._tail ~= nil and q._tail < session.apush_away_h;
+	return session.apush_away_h ~= nil and q ~= nil and q:count_acked() < session.apush_away_h;
 end
 
 -- Online, not held for resumption, answering.
@@ -356,8 +352,8 @@ end
 -- A room's private message is its own chat, room@service/nick.
 local function chat_of(msg)
 	if is_muc_private(msg) then
-		local node, domain, res = jid_split(msg.attr.from);
-		return key(node .. "@" .. domain) .. "/" .. res;
+		local _, _, res = jid_split(msg.attr.from);
+		return key(msg.attr.from) .. "/" .. res;
 	end
 	return key(msg.attr.from);
 end
@@ -371,7 +367,9 @@ local function classify(stanza, account)
 	if sent then return "skip", msg end
 	local t = msg.attr.type;
 	if t == "error" or t == "headline" then return "skip", msg end
-	if not msg.attr.from or key(msg.attr.from) == account then return "skip", msg end
+	-- no from, or none that is a JID (a carbon's inner message is not checked by Prosody)
+	local from = key(msg.attr.from);
+	if not from or from == account then return "skip", msg end
 	if t ~= "groupchat" and child(msg, "propose", NS.jmi) then return "call", msg end
 	if t == "groupchat" and msg:get_child("subject") and not msg:get_child_text("body") then return "skip", msg end
 	if has_content(msg) and not is_quiet_kind(msg) and (not is_no_push(msg) or may_concern(msg, account)) then
@@ -594,9 +592,9 @@ end
 
 local seal_cache = cache.new(1000);
 
--- Sealed to the device's key. The ephemeral key and the box key are kept
--- 10 minutes per device key (a fresh nonce per seal): an X25519 in Lua
--- takes some 20 ms.
+-- Sealed to the device's key. The box key is kept 10 minutes per device
+-- key (a fresh nonce per seal): making one is two X25519 in Lua, tens of
+-- milliseconds in which Prosody does nothing else.
 local function seal(key_b64, plain)
 	local now = os.time();
 	local c = seal_cache:get(key_b64);
@@ -610,16 +608,31 @@ end
 local collapse_secret;
 local function collapse(account, chat)
 	if not collapse_secret then
+		-- the host's (no user: a name here would be an account's)
 		local store = module:open_store("apush_state");
-		local s = store:get("collapse");
+		local s = store:get(nil);
 		if not (s and s.secret and #base64.decode(s.secret) == 32) then
 			s = { secret = base64.encode(random.bytes(32)) };
-			store:set("collapse", s);
+			store:set(nil, s);
 		end
 		collapse_secret = base64.decode(s.secret);
 	end
 	local tag = hashes.hmac_sha256(collapse_secret, account .. "\0" .. chat):sub(1, 16);
 	return (base64.encode(tag):gsub("+", "-"):gsub("/", "_"):gsub("=", ""));
+end
+
+-- What a sender chooses decides no push's shape, as in the ejabberd module:
+-- apushd leaves out an envelope past 3072 characters. A name or a nick is
+-- cut to NAME_MAX characters (one that is no UTF-8 is left out); an id
+-- longer than ID_MAX bytes is left out.
+local NAME_MAX, ID_MAX = 128, 128;
+local function capped(name)
+	local n = name and utf8.len(name);
+	if not n then return nil end
+	return n > NAME_MAX and name:sub(1, utf8.offset(name, NAME_MAX + 1) - 1) or name;
+end
+local function short_id(id)
+	return id and #id <= ID_MAX and id or nil;
 end
 
 local function roster_name(username, from, msg)
@@ -666,13 +679,13 @@ local function message_summary(username, account, msg, verdict)
 	if is_silent(msg) then s.silent = true end
 	if msg.attr.type == "groupchat" or is_muc_private(msg) then
 		local _, _, nick = jid_split(msg.attr.from);
-		s.nick = nick;
-		s.name = bookmark_name(username, key(msg.attr.from));
+		s.nick = capped(nick);
+		s.name = capped(bookmark_name(username, key(msg.attr.from)));
 	else
-		s.name = roster_name(username, msg.attr.from, msg);
+		s.name = capped(roster_name(username, msg.attr.from, msg));
 	end
-	s.id = msg.attr.id;
-	s.archive_id = archive_id(msg, account, chat);
+	s.id = short_id(msg.attr.id);
+	s.archive_id = short_id(archive_id(msg, account, chat));
 	return s;
 end
 
@@ -681,11 +694,11 @@ local function call_summary(username, account, msg)
 	local media, seen = {}, {};
 	for d in propose:childtags("description", NS.rtp) do
 		local m = d.attr.media;
-		if m and m ~= "" and not seen[m] then seen[m] = true; media[#media + 1] = m end
+		if (m == "audio" or m == "video") and not seen[m] then seen[m] = true; media[#media + 1] = m end
 	end
 	table.sort(media);
 	return { v = 2, kind = "call", account = account, chat = key(msg.attr.from),
-		name = roster_name(username, msg.attr.from, msg), id = propose.attr.id,
+		name = capped(roster_name(username, msg.attr.from, msg)), id = short_id(propose.attr.id),
 		media = array(media), t = now_ms() };
 end
 
@@ -822,7 +835,8 @@ local calls = cache.new(1000);
 -- or archive path, a session that does not acknowledge.
 local seen = cache.new(20000); -- identifier\0message key -> true
 
-local function verdict_for(username, push_info, stanza)
+-- at: when the stanza came (unix ms), where the caller knows.
+local function verdict_for(username, push_info, stanza, at)
 	local reg = push_info.apush;
 	local kind, msg = classify(stanza, reg.account);
 	if kind == "skip" then return nil, "nothing to wake for" end
@@ -846,11 +860,14 @@ local function verdict_for(username, push_info, stanza)
 	end
 	if reg.calls == "only" then return nil, "not a call, and the registration takes only calls" end
 	if kind == "wake" then return { v = 2, kind = "wake", account = reg.account } end
-	local at;
-	local delay = msg:get_child("delay", NS.delay) or stanza:get_child("delay", NS.delay);
-	if delay and delay.attr.stamp then
+	-- When it came: mod_smacks' own mark on a stanza it queued (from the
+	-- account itself), else now. A <delay/> the sender or a gateway put
+	-- there says when it was written, which is no arrival here. The mark
+	-- is in whole seconds: the end of that second.
+	local delay = not at and stanza:get_child("delay", NS.delay);
+	if delay and key(delay.attr.from) == reg.account then
 		local t = datetime.parse(delay.attr.stamp);
-		if t then at = math.floor(t * 1000) end
+		if t then at = math.floor(t * 1000) + 999 end
 	end
 	return decide(username, push_info, msg, { at = at });
 end
@@ -1064,21 +1081,21 @@ local function unacked_filter(stanza, session)
 		return stanza;
 	end
 	local q = session.outgoing_stanza_queue;
-	if not (q and q._head) then return stanza end
+	if not q then return stanza end
 	local push_info = session.push_settings;
 	local kind = classify(stanza, push_info.apush.account);
 	if kind ~= "message" and kind ~= "call" then return stanza end
 	local delay = kind == "call" and unacked_call or unacked_message;
 	if delay <= 0 then return stanza end
-	local h = q._head;
+	local h, at = q:count_acked() + q:count_unacked(), now_ms();
 	local copy = st.clone(stanza);
 	module:add_timer(delay, function ()
 		if session.destroyed or session.hibernating or not session.push_identifier then return end
 		local sq = session.outgoing_stanza_queue;
-		if not sq or sq._tail >= h then return end
+		if not sq or sq:count_acked() >= h then return end
 		session.apush_away_h = math.max(session.apush_away_h or 0, h);
 		session.log("debug", "apush: stanza %d not acknowledged after %ds, pushing", h, delay);
-		local summary = verdict_for(session.username, session.push_settings, copy);
+		local summary = verdict_for(session.username, session.push_settings, copy, at);
 		if summary then
 			send_summary(session.username, session.push_identifier, session.push_settings, summary);
 		end
@@ -1086,10 +1103,14 @@ local function unacked_filter(stanza, session)
 	return stanza;
 end
 
-local function add_filter(event)
+-- add_filter adds a filter once.
+module:hook("resource-bind", function (event)
 	filters.add_filter(event.session, "stanzas/out", unacked_filter, -1000);
-end
-module:hook("resource-bind", add_filter);
+end);
+-- A resumed session has the new connection's filters, not its own.
+module:hook("smacks-hibernation-end", function (event)
+	if event.resumed then filters.add_filter(event.resumed, "stanzas/out", unacked_filter, -1000) end
+end);
 for _, user in pairs(host_sessions) do
 	for _, session in pairs(user.sessions or {}) do
 		if session.type == "c2s" then filters.add_filter(session, "stanzas/out", unacked_filter, -1000) end
@@ -1105,4 +1126,4 @@ function module.unload()
 end
 
 module:log("info", "apush: ready (grace %ds, window %ds, unacked %ds/%ds, read pushes %s)",
-	grace_ms // 1000, window_s, unacked_message, unacked_call, tostring(read_push));
+	math.floor(grace_ms / 1000), window_s, unacked_message, unacked_call, tostring(read_push));

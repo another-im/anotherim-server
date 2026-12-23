@@ -1,0 +1,280 @@
+-- mod_apush.lua itself against Prosody's own util libraries, the server
+-- around it a stub: what a registration, a stanza or a session does is seen
+-- as the summary mod_cloud_notify would publish, opened with the device's
+-- key. No network, no clock (tests/prosody-apush.sh has those).
+--   lua5.4 test_module.lua DIR (in the Prosody image; tests/prosody-apush.sh runs it)
+local dir = arg[1] or "..";
+package.path = dir .. "/?.lib.lua;/usr/share/lua/5.4/?.lua;" .. package.path;
+package.cpath = "/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;" .. package.cpath;
+
+local failed, ran = 0, 0;
+local function eq(name, got, want)
+	ran = ran + 1;
+	if got ~= want then
+		failed = failed + 1;
+		print("FAIL " .. name .. "\n  got  " .. tostring(got) .. "\n  want " .. tostring(want));
+	else
+		print("ok   " .. name);
+	end
+end
+
+---------------------------------------------------------------------------
+-- The server
+---------------------------------------------------------------------------
+local clock = 1800000000.5;
+package.loaded["prosody.util.time"] = { now = function () return clock end, monotonic = function () return clock end };
+package.loaded["prosody.util.watchdog"] = { new = function () return { cancel = function () end } end };
+local roster = {};
+package.loaded["prosody.core.rostermanager"] = { load_roster = function () return roster end };
+
+local st = require "prosody.util.stanza";
+local xml = require "prosody.util.xml";
+local json = require "prosody.util.json";
+local base64 = require "prosody.util.encodings".base64;
+local datetime = require "prosody.util.datetime";
+local real_seal = require "apush_seal";
+
+local HOST, ME = "home.test", "ann@home.test";
+local stores, hooks, timers, pings, box_keys = {}, {}, {}, {}, 0;
+-- box_keys: how often the X25519 pair is made (seal: before box_to was)
+local seal_lib = setmetatable({}, { __index = function (_, k)
+	if k ~= "box_to" and k ~= "seal" then return real_seal[k] end
+	return real_seal[k] and function (...) box_keys = box_keys + 1; return real_seal[k](...) end;
+end });
+
+local module = { host = HOST };
+local function option(_, _, default) return default end
+module.get_option_number, module.get_option_boolean = option, option;
+function module:depends() end
+function module:log() end
+function module:add_feature() end
+function module:require() return seal_lib end
+function module:open_store(name)
+	stores[name] = stores[name] or {};
+	local s = stores[name];
+	return { get = function (_, user) return s[user or "<host>"] end,
+		set = function (_, user, data) s[user or "<host>"] = data; return true end };
+end
+function module:hook(name, f) hooks[name] = hooks[name] or {}; table.insert(hooks[name], f) end
+function module:add_timer(delay, f) table.insert(timers, { at = clock + delay, f = f }) end
+local function fire(name, event)
+	for _, f in ipairs(hooks[name] or {}) do
+		local r = f(event);
+		if r ~= nil then return r end
+	end
+end
+function module:fire_event(name, event) return fire(name, event) end
+local sessions = {};
+local prosody = { hosts = { [HOST] = { sessions = { ann = { sessions = sessions } }, modules = {} } } };
+
+local env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
+assert(loadfile(dir .. "/mod_apush.lua", "t", env))();
+
+-- the clock on by s, what is due run
+local function pass(s)
+	clock = clock + s;
+	local due = timers;
+	timers = {};
+	for _, t in ipairs(due) do
+		if t.at <= clock then t.f() else table.insert(timers, t) end
+	end
+end
+
+---------------------------------------------------------------------------
+-- A device
+---------------------------------------------------------------------------
+local DEV = ("\1"):rep(32);
+local PUB = base64.encode(real_seal.public_key(DEV));
+
+local function session_at(resource)
+	local s = { username = "ann", host = HOST, resource = resource, full_jid = ME .. "/" .. resource, type = "c2s",
+		log = function () end, sent = {} };
+	s.send = function (x) table.insert(s.sent, x) end;
+	return s;
+end
+
+-- What the enable leaves: push_info, or nil and the error's text.
+local function register(session, node, key)
+	local form = st.stanza("x", { xmlns = "jabber:x:data", type = "submit" });
+	for var, v in pairs { apushEncryptionPublicKey = key, apushCalls = "also", apushRead = "1" } do
+		form:tag("field", { var = var }):text_tag("value", v):up();
+	end
+	local iq = st.iq({ type = "set", id = "e", from = session.full_jid })
+		:tag("enable", { xmlns = "urn:xmpp:push:0" }):add_child(form):reset();
+	local info = { jid = "push.test", node = node };
+	if fire("cloud_notify/registration", { origin = session, stanza = iq, push_info = info }) == false then
+		local _, _, text = session.sent[#session.sent]:get_error();
+		return nil, text;
+	end
+	session.push_identifier, session.push_settings = "push.test<" .. node, info;
+	stores.cloud_notify = stores.cloud_notify or {};
+	stores.cloud_notify.ann = stores.cloud_notify.ann or {};
+	stores.cloud_notify.ann[session.push_identifier] = info;
+	return info;
+end
+
+-- The push mod_cloud_notify would publish for a stanza: its summary, or nil
+-- and why not.
+local function push(info, stanza)
+	local event = { username = "ann", push_info = info, original_stanza = stanza,
+		notification_payload = st.stanza("notification", { xmlns = "urn:xmpp:push:0" }) };
+	if fire("cloud_notify/push", event) then return nil, event.reason end
+	local form = event.notification_payload:get_child("x", "jabber:x:data");
+	for f in form:childtags("field") do
+		if f.attr.var == "apushEncrypted" then
+			return json.decode((real_seal.open(DEV, base64.decode(f:get_child_text("value")))));
+		end
+	end
+	return {};
+end
+hooks["cloud-notify-ping"] = { function (event)
+	for _, info in pairs(event.push_services) do table.insert(pings, (push(info, nil))) end
+end };
+
+local ids = 0;
+local function msg(from, inner, attrs)
+	ids = ids + 1;
+	attrs = attrs or {};
+	local m = st.message({ from = from, to = attrs.to or ME, type = attrs.type or "chat", id = attrs.id or "m" .. ids });
+	for _, el in ipairs(assert(xml.parse("<x xmlns='jabber:client'>" .. (inner or "<body>hi</body>") .. "</x>")).tags) do
+		if el.attr.xmlns == "jabber:client" then el.attr.xmlns = nil end
+		m:add_child(el);
+	end
+	return m;
+end
+local function reads(resource, chat)   -- another device of ann's reads chat
+	fire("pre-message/bare", { origin = session_at(resource),
+		stanza = msg(nil, "<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>", { to = chat }) });
+end
+
+local phone = session_at("phone");
+local info = register(phone, "tok", PUB);
+
+---------------------------------------------------------------------------
+-- The seal (H1)
+---------------------------------------------------------------------------
+eq("a message is a push with its sender", push(info, msg("bob@x.test/r")).chat, "bob@x.test");
+for i = 1, 9 do push(info, msg("bob" .. i .. "@x.test/r")) end
+eq("ten senders' pushes to one device: one box key", box_keys, 1);
+eq("no user's name in the collapse secret's store", stores.apush_state.collapse, nil);
+eq("the collapse secret is the host's", type((stores.apush_state["<host>"] or {}).secret), "string");
+local info0, why0 = register(session_at("bad"), "low", base64.encode(("\0"):rep(32)));
+eq("a key of low order is refused", info0 == nil and why0 or "accepted", "apushEncryptionPublicKey is a point of low order");
+
+---------------------------------------------------------------------------
+-- What a sender chooses (M1, M3)
+---------------------------------------------------------------------------
+local NICK = "<body>hi</body><nick xmlns='http://jabber.org/protocol/nick'>%s</nick>";
+local long = ("я"):rep(200);
+local s = push(info, msg("c1@x.test/r", NICK:format(long) .. "<stanza-id xmlns='urn:xmpp:sid:0' by='" .. ME
+	.. "' id='" .. ("a"):rep(129) .. "'/>", { id = ("i"):rep(129) }));
+eq("a long nick is cut to 128 characters", s.name, ("я"):rep(128));
+eq("an id over 128 bytes is left out", s.id, nil);
+eq("an archive id over 128 bytes too", s.archive_id, nil);
+s = push(info, msg("c2@x.test/r", NICK:format("Cee"), { id = ("i"):rep(128) }));
+eq("a short nick stays", s.name, "Cee");
+eq("an id of 128 bytes stays", s.id, ("i"):rep(128));
+roster["c3@x.test"] = { name = "\xff\xfe" };
+eq("a name that is no UTF-8 is left out", push(info, msg("c3@x.test/r")).name, nil);
+s = push(info, msg("room@muc.test/" .. ("n"):rep(200), nil, { type = "groupchat" }));
+eq("a room nick is cut", s.nick, ("n"):rep(128));
+local PROPOSE = "<propose xmlns='urn:xmpp:jingle-message:0' id='%s'>%s</propose>";
+local function described(media) return "<description xmlns='urn:xmpp:jingle:apps:rtp:1' media='" .. media .. "'/>" end
+s = push(info, msg("c4@x.test/r", PROPOSE:format(("p"):rep(129), described "video" .. described "audio" .. described(("z"):rep(4000)))));
+eq("a call's long id is left out", s.kind == "call" and s.id, nil);
+eq("its media are audio and video alone", table.concat(s.media, " "), "audio video");
+
+local MUC_USER = "<body>hi</body><x xmlns='http://jabber.org/protocol/muc#user'/>";
+local ok, r = pcall(push, info, msg("gw.test/res", MUC_USER));
+eq("a message of a domain's resource with muc#user is its chat", ok and r.chat or r, "gw.test/res");
+ok, r = pcall(push, info, msg("room@muc.test/Bob", MUC_USER));
+eq("a room's private message is room/nick", ok and r.chat or r, "room@muc.test/Bob");
+local CARBON = "<received xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'>"
+	.. "<message xmlns='jabber:client' type='chat' from='%s'>%s</message></forwarded></received>";
+for _, from in ipairs { "@/", "a@@b/c" } do
+	local why;
+	ok, r, why = pcall(push, info, msg(ME .. "/evil", CARBON:format(from, MUC_USER)));
+	eq("a carbon of a message from " .. from .. " is nothing", ok and r == nil and why or r, "apush: nothing to wake for");
+end
+eq("a carbon of a message is the message", push(info, msg(ME, CARBON:format("c5@x.test/r", "<body>hi</body>"))).chat, "c5@x.test");
+
+---------------------------------------------------------------------------
+-- When a message came (L7)
+---------------------------------------------------------------------------
+local DELAY = "<body>hi</body><delay xmlns='urn:xmpp:delay' from='%s' stamp='%s'/>";
+reads("desktop", "d1@x.test");
+clock = clock + 200;   -- past the grace period
+local before = datetime.datetime(math.floor(clock) - 3600);
+s, r = push(info, msg("d1@x.test/r", DELAY:format("gateway.test", before)));
+eq("a sender's old <delay/> is no arrival before the read", s and s.chat or r, "d1@x.test");
+reads("desktop", "d2@x.test");
+clock = clock + 200;
+s, r = push(info, msg("d2@x.test/r", DELAY:format(ME, before)));
+eq("mod_smacks' own mark is", s == nil and r, "apush: read or written on a device of the account since it came");
+
+---------------------------------------------------------------------------
+-- A registration mod_cloud_notify dropped (L2)
+---------------------------------------------------------------------------
+local function read_push_after(chat)
+	push(info, msg(chat .. "/r"));
+	pings = {};
+	reads("desktop", chat);
+	return #pings;
+end
+eq("a chat read elsewhere is a read push", read_push_after("e1@x.test"), 1);
+stores.cloud_notify.ann = {};   -- as push_max_errors leaves it: a new table, no event
+eq("none to a registration mod_cloud_notify dropped", read_push_after("e2@x.test"), 0);
+
+---------------------------------------------------------------------------
+-- A session that does not acknowledge (M2, L5)
+---------------------------------------------------------------------------
+-- mod_smacks' queue by its methods alone
+local queue = { head = 0, tail = 0 };
+function queue:count_acked() return self.tail end
+function queue:count_unacked() return self.head - self.tail end
+phone.smacks, phone.outgoing_stanza_queue = "urn:xmpp:sm:3", queue;
+sessions.phone = phone;
+local function deliver(stanza)   -- to the phone: mod_smacks queues it, then our filter
+	queue.head = queue.head + 1;
+	return phone.filter("stanzas/out", stanza);
+end
+fire("resource-bind", { session = phone });
+pings = {};
+deliver(msg("f1@x.test/r"));
+pass(6);
+eq("a message not acknowledged is pushed", #pings == 1 and pings[1].chat, "f1@x.test");
+queue.tail = queue.head;
+deliver(msg("f2@x.test/r"));
+queue.tail = queue.head;
+pass(6);
+eq("one acknowledged is not", #pings, 1);
+
+deliver(msg("f3@x.test/r"));
+clock = clock + 1;
+reads("desktop", "f3@x.test");
+pings = {};
+pass(5);
+eq("one read elsewhere before its push is not", #pings, 0);
+queue.tail = queue.head;
+
+-- resumed: sessionmanager.update_session gives it the new connection's filters
+phone.filter, phone.filters = nil, nil;
+require "prosody.util.filters".initialize(phone);
+for _ = 1, 2 do fire("smacks-hibernation-end", { origin = {}, resumed = phone }) end
+eq("a resumed session has the filter, once", #(phone.filters["stanzas/out"] or {}), 1);
+pings = {};
+deliver(msg("f4@x.test/r"));
+pass(6);
+eq("resumed, then frozen: a message is pushed", #pings == 1 and pings[1].chat, "f4@x.test");
+
+---------------------------------------------------------------------------
+-- An old Lua (L6): said, not a syntax error
+---------------------------------------------------------------------------
+local p = io.popen("lua5.1 -e 'print(pcall(assert(loadfile(\"" .. dir .. "/mod_apush.lua\"))))' 2>&1");
+local said = p:read("a");
+p:close();
+eq("on an old Lua it says what it needs", said:match("mod_apush needs Lua 5.3 or later, and this Prosody runs on Lua 5.1") or said,
+	"mod_apush needs Lua 5.3 or later, and this Prosody runs on Lua 5.1");
+
+print(string.format("%d of %d", ran - failed, ran));
+os.exit(failed == 0 and 0 or 1);

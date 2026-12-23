@@ -37,7 +37,8 @@ module adds.
 ## Install
 
 Prosody 13.0 or later on Lua 5.3 or 5.4 (the Debian and Docker packages
-use 5.4); nothing else to install.
+use 5.4); on Lua 5.2 the module does not load and says so in the log.
+Nothing else to install.
 
 1. Copy this directory, `mod_apush/` with `mod_apush.lua` and
    `apush_seal.lib.lua`, into a directory of `plugin_paths`:
@@ -77,12 +78,20 @@ mod_cloud_notify's own options keep their meaning for other apps.
 ## What it keeps
 
 In memory, per host: counts, read times, windows, calls of the last two
-minutes; a restart starts them over. In storage: the registrations as
-mod_cloud_notify keeps them, with the apush fields beside (the device key,
-the mute lists, the user's nick in a room on mentions only), which never go
-to the push service, and a random 32-byte secret for the collapse tags
-(`apush_state`). The X25519 ephemeral key for a device is reused for 10
-minutes (each push has its own nonce): X25519 in Lua takes about 20 ms.
+minutes, which messages were decided already; a restart, and a reload of
+the module, starts them over: a push held by the window or the grace period
+then is lost, and a message still queued may be pushed again. In storage:
+the registrations as mod_cloud_notify keeps them, with the apush fields
+beside (the device key, the mute lists, the user's nick in a room on
+mentions only), which never go to the push service, and a random 32-byte secret for the collapse tags
+(`apush_state`). The box key made for a device (an ephemeral X25519 key
+pair and the AES key agreed with it) is kept 10 minutes, each push under a
+nonce of its own: making it takes 30 to 50 ms in Lua, a seal with it a
+fraction of a millisecond.
+
+A name or nick in the summary is cut to 128 characters, and a message,
+archive or call id over 128 bytes left out: past 3072 characters the push
+service passes no summary on.
 
 ## What it does not do (that the ejabberd module does)
 
@@ -101,7 +110,9 @@ minutes (each push has its own nonce): X25519 in Lua takes about 20 ms.
 ## Tests
 
 `test/test_seal.lua` checks the box against RFC 7748, NIST GCM and Python's
-`cryptography` (`lua5.4 test/test_seal.lua .` in the Prosody image).
+`cryptography`, and `test/test_module.lua` the module against Prosody's own
+libraries with the server a stub (`lua5.4 test/test_seal.lua .` in the
+Prosody image).
 `tests/prosody-apush.sh` (`make test-prosody-apush`) runs the module in a
 Prosody 13 container beside apushd and checks every case above with a
 device's key.
