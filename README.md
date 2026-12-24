@@ -55,6 +55,20 @@ the procedure that moves it, or says plainly that there is none yet:
 | a domain of `MORE_DOMAINS` | its accounts and rooms, in the database and unreachable | none yet |
 | `MODE`, `UPLOAD_DIR` | the uploads | none yet: copying them is yours |
 
+If the deployment was started only to try and holds nothing you keep, it
+needs no `CONVERTED=1` but a new start, and that loses everything: the
+accounts, history, rooms and uploads, the parts' stores, and every secret
+and key of the deployment.
+
+```sh
+docker compose --env-file state/<domain>/compose.env down -v   # the containers and every volume of the deployment
+rm -rf state/<domain>                                          # its settings, secrets and keys
+```
+
+Then `make env` again with the new choices. No target of ours does this:
+`make down` stops the containers and keeps the volumes and the state
+directory, and nothing removes them unless you type the two lines.
+
 If you have moved the data yourself, say so once with `CONVERTED=1` beside
 the new value (`ROOMS_CONVERTED=1`, the older word, still does it for the
 rooms). `make show DOMAIN=...` lists what is fixed, with its values, and

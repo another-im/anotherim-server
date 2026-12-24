@@ -261,6 +261,7 @@ refused "the accounts and rooms of b.$D" MORE_DOMAINS=
 refused "the accounts and rooms of b.$D" MORE_DOMAINS="c.$D"
 refused "the uploads" MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp"
 echo "      $(fenv SQL_HOST=db2.example.org | head -1 | cut -c1-400)"
+check "the refusal ends with the other way: a new start, which loses everything" grep -q 'not that word but a new start (README.md "What you choose": its volumes and state directory go, and everything with them)' <<<"$(fenv SQL_HOST=db2.example.org)"
 check "a procedure that is not there yet is said plainly" grep -q 'there is no procedure for it yet' <<<"$(fenv SQL_HOST=db2.example.org)"
 check "the rooms' conversion: written, not released yet, and no path named" \
     eval 'out=$(fenv ROOMS=mux); grep -q "written, not released yet" <<<"$out" && ! grep -q "migrate/" <<<"$out"'
