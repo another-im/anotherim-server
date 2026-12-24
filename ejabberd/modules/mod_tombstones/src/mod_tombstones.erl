@@ -27,6 +27,15 @@
 %%%   list_tombstones HOST          the names, with when each was deleted
 %%%   remove_tombstone USER HOST    the name may be registered again
 %%%
+%%% The module, which sees every registration on a client's stream, also
+%%% keeps that stream alive under a ping (XEP-0199): once the client has
+%%% asked for the registration form, its ping to the server is answered,
+%%% where ejabberd ends an unauthenticated stream for it. The form's proof
+%%% of work (captcha_pow) can take a user of the web page longer than a
+%%% client waits before it pings (Gajim, some 29 s). Any other stanza still
+%%% ends the stream, and so does ejabberd's negotiation_timeout (120 s from
+%%% the connection), which a ping does not move.
+%%%
 %%% The store is the backend's: mod_tombstones_mnesia (default_db's
 %%% default) or mod_tombstones_sql (SQLite or PostgreSQL).
 %%%
@@ -188,8 +197,27 @@ c2s_unauthenticated_packet(#{server := Server} = State, #iq{type = set} = IQ) ->
 	    ok
     end,
     State;
+%% The form asked for, and then a ping to the server (see the top).
+c2s_unauthenticated_packet(State, #iq{type = get, to = To, sub_els = [_]} = IQ) ->
+    case xmpp:has_subtag(IQ, #register{}) of
+	true ->
+	    State#{register_form => true};
+	false ->
+	    case maps:is_key(register_form, State) andalso xmpp:has_subtag(IQ, #ping{})
+		andalso is_server(To, State) of
+		true ->
+		    Pong = xmpp:set_from_to(xmpp:make_iq_result(IQ), To, undefined),
+		    {stop, ejabberd_c2s:send(State, Pong)};
+		false ->
+		    State
+	    end
+    end;
 c2s_unauthenticated_packet(State, _Pkt) ->
     State.
+
+is_server(undefined, _State) -> true;
+is_server(#jid{luser = <<>>, lserver = Host, lresource = <<>>}, #{lserver := Host}) -> true;
+is_server(_, _State) -> false.
 
 reg_name(#register{username = U}) when is_binary(U) ->
     U;

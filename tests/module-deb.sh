@@ -343,6 +343,7 @@ wait $cpid || true
 out2=$(cat "$web"); echo "$out2" | sed 's/^/      /'
 check "the in-band registration form names the page in its instructions, which shows the answer and sends nothing" \
     eval 'grep -q "^form instructions: .*https://$DOMAIN:5443/captcha/" <<<"$out2" && grep -qE "^shown: $DOMAIN[0-9]+\$" <<<"$out" && has "send button: no"'
+check "a ping while the form is open is answered (Gajim)" has_in "$out2" "ping: result"
 check "the answer pasted into the form registers hank (Gajim, Dino)" \
     eval 'has_in "$out2" "register hank: result" && ctl check_account hank $DOMAIN'
 out=$(browser register "https://$DOMAIN:5443/register/new/" erin2 secret-erin2-pw); echo "$out" | sed 's/^/      /'
