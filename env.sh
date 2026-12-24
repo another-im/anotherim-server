@@ -126,7 +126,8 @@ state=$here/state/$DOMAIN
 [ -n "${IMAGE:-}" ] || ! was_image=$(saved compose.env IMAGE) || [ -z "${IMAGE_DEFAULT:-}" ] || [ "$was_image" = "$IMAGE_DEFAULT" ] ||
     echo "make env: this tree is $IMAGE_DEFAULT, the deployment runs $was_image: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it" >&2
 IMAGE=$(pick compose.env IMAGE "${IMAGE_DEFAULT:-}")
-# apushd's the same way
+# apushd's the same way (and with a 0.1.x state being moved, this tree's)
+[ "${MOVED_FROM_01:-}" != 1 ] || APUSHD_IMAGE=${APUSHD_IMAGE:-${APUSHD_IMAGE_DEFAULT:-}}
 [ -n "${APUSHD_IMAGE:-}" ] || ! n=$(image_note APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}") || [ -z "$n" ] || echo "make env: apushd: $n" >&2
 APUSHD_IMAGE=$(pick compose.env APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}")
 : "${APUSHD_IMAGE:?APUSHD_IMAGE=<apushd's image> is needed}"

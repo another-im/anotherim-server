@@ -772,8 +772,21 @@ in). The import of the test's 300,000 messages took under half a minute
 on a loaded machine.
 
 1. **A full copy first**, which is the way back: the volumes `database`
-   and `uploads` and `state/<domain>/`, with the server stopped
-   (`make down`), then `make up` again.
+   and `uploads` and `state/<domain>/`, with the server stopped, then the
+   server started again for step 2:
+
+   ```sh
+   make down DOMAIN=<domain>
+   cp -a state/<domain> state-<domain>.copy
+   for v in database uploads; do      # <project>: COMPOSE_PROJECT_NAME in compose.env
+       docker run --rm -v <project>_$v:/v:ro -v "$PWD":/b docker.io/library/python:3-slim tar -C /v -cf /b/$v.tar .
+   done
+   make up DOMAIN=<domain>
+   ```
+
+   (A volume is put back by the reverse: its contents removed, then `tar
+   -C /v -xf /b/<name>.tar` in such a container with the volume mounted
+   writable.)
 2. **ejabberd's export, with the 0.1 server running.** `ejabberdctl
    export2sql` cannot be used on 0.1.x (a fault of ejabberd's own); the
    same export is called inside the node:
@@ -799,7 +812,9 @@ on a loaded machine.
    tables**, with no server anybody can reach. ejabberd makes its own
    tables at its first start, and an import before that finds none; `make
    pg-schema SERVER_TABLES=1` does that start in a one-off container that
-   publishes no port, ends it, and leaves PostgreSQL running:
+   publishes no port, ends it, and leaves PostgreSQL running. This `make
+   env` takes this line's images for the server and for apushd, whatever
+   the 0.1 deployment named:
 
    ```sh
    make env DOMAIN=<domain> IP=<address> MOVED_FROM_01=1
@@ -816,13 +831,23 @@ on a loaded machine.
    make up DOMAIN=<domain>
    ```
 
-**The way back:** `$C down`, check out `v0.1.1` again, put the copy of
-`state/<domain>/` back, and `make up`: the 0.1 deployment has what it had.
+**The way back:** `$C down`, check out `v0.1.1` again, **replace**
+`state/<domain>/` by its copy (move the new one aside first: `mv
+state/<domain> state-<domain>.new && cp -a state-<domain>.copy
+state/<domain>`; copying into the directory that is there would leave
+the new line's files among the old), and `make up`: the 0.1 deployment
+has what it had.
 The new server does not change the old `database` volume's mnesia files
 or its SQLite archive (the test starts the old deployment again on them
 after every run); the copy of step 1 is for everything else that can go
 wrong. Once you are sure, the SQLite file and the mnesia files in that
 volume are no longer used.
+
+After the way back, the new line's PostgreSQL volume (`<project>_postgres`)
+is left behind, unused. Remove it before a second try of the move
+(`docker volume rm <project>_postgres`): the import must go into an empty
+database. By the two files' lines, not by a run: a second import into the
+same database would double the archive.
 
 An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
