@@ -68,6 +68,8 @@ final class Summary {
                     field(form, "last-message-body", "New message");
                 }
             }
+            // meant to be seen, and no kind of its own: to a device without a key it is what a stock module sends for a
+            // message, and apushd treats it so (shown, one in ten seconds)
             case "subscribe" -> field(form, "last-message-body", "New message");
             default -> field(form, "apushKind", kind);
         }
