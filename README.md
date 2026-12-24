@@ -1253,7 +1253,11 @@ Never under a running node, and with every package in one apt run
 5. `apt-get install -o Dpkg::Options::=--force-confold ./ejabberd_26.12-1_amd64.deb
    ./ejabberd-*.deb`, `systemctl unmask ejabberd`, `systemctl start ejabberd`.
 
-The SQL schema is the same in both. What changes for users and scripts: the
+The SQL schema is the same in both. Back to 26.09: stop, mask, the old
+packages with `--allow-downgrades`, the two files as they were, and
+`psql -d ejabberd -f ejabberd/sql/migrate/muc-rollback-26.09.sql` before the
+start: 26.12 stores a changed room affiliation in a form that crashes the
+room in 26.09. What changes for users and scripts: the
 occupant ids (XEP-0421) of every room are new, once (26.12 computes them
 another way); guests are named by digits alone; the commands `oauth_issue_token`,
 `add_rosteritem`, `delete_rosteritem`, `create_room`, `create_room_with_opts`,
