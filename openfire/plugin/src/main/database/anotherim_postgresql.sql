@@ -1,0 +1,17 @@
+-- The push registrations (XEP-0357): options is the form as sent, an apush
+-- one's lists in normal form; created and updated are unix milliseconds.
+CREATE TABLE ofAnotherimPush (
+  username              VARCHAR(64)     NOT NULL,
+  service               VARCHAR(3071)   NOT NULL,
+  node                  VARCHAR(4096)   NOT NULL,
+  resource              VARCHAR(1023)   NOT NULL,
+  module                VARCHAR(255)    NULL,
+  apush                 SMALLINT        NOT NULL,
+  options               TEXT            NULL,
+  created               BIGINT          NOT NULL,
+  updated               BIGINT          NOT NULL
+);
+CREATE INDEX ofAnotherimPush_user_idx ON ofAnotherimPush (username);
+CREATE INDEX ofAnotherimPush_updated_idx ON ofAnotherimPush (updated);
+
+INSERT INTO ofVersion (name, version) VALUES ('anotherim', 0);

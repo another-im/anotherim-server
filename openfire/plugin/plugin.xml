@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin>
+    <class>im.another.openfire.server.AnotherImPlugin</class>
+    <name>Another IM</name>
+    <description>What anotherim-server adds to Openfire: push (XEP-0357) that tells a
+        device what came, sealed to its key.</description>
+    <author>Paavel A.</author>
+    <licenseType>gpl</licenseType>
+    <version>${project.version}</version>
+    <date>${plugin.date}</date>
+    <url>https://dev.another.im/another-im/anotherim-server</url>
+    <minServerVersion>5.2.0</minServerVersion>
+    <!-- src/main/database: every module's tables, one script a database -->
+    <databaseKey>anotherim</databaseKey>
+    <databaseVersion>0</databaseVersion>
+</plugin>
