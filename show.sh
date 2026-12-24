@@ -24,6 +24,7 @@ if [ -z "$DOMAIN" ]; then
         p=$(cget "$c" serves) || continue
         if r=$(cget "$c" planned); then row "$p" "$(cget "$c" switch)=1, $(cget "$c" title): not available yet"
         elif r=$(withdrawn "$c"); then row "$p" "$(cget "$c" switch)=1: $r"
+        elif r=$(cget "$c" awaits); then row "$p" "$(cget "$c" switch)=1: $(cget "$c" serves_note || cget "$c" title); not available yet: $r"
         else row "$p" "$(cget "$c" switch)=1: $(cget "$c" serves_note || cget "$c" title)"; fi
     done
     echo
@@ -32,6 +33,7 @@ if [ -z "$DOMAIN" ]; then
         f=$here/components/$c/component
         if r=$(get "$f" planned); then row "$(get "$f" switch)" "$(get "$f" title): not available yet"; continue; fi
         if r=$(withdrawn "$c"); then row "$(get "$f" switch)" "$r"; continue; fi
+        ! r=$(get "$f" awaits) || { row "$(get "$f" switch)" "$(get "$f" title): not available yet: $r"; continue; }
         row "$(get "$f" switch)" "$(get "$f" title)$(b=$(get "$f" between) && echo ", between $(echo $b | sed 's/ / and /')"); with $(fits "$c")$(
             n=$(get "$f" needs) && echo "; needs of the server: $(for w in $n; do need_words $w; done | list)")"
     done
@@ -103,3 +105,6 @@ row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
 row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"
+# a tag of the old numbered releases gets no newer image
+! sed -n 's/^IMAGE=//p' "$state/compose.env" | grep -q ':0\.[0-9]' ||
+    row "" "IMAGE names a 0.x tag, which no later release moves: for the releases since (tags YYYYMMDD.N) make env ... IMAGE=<the same name>:latest, or a date tag, then make update"

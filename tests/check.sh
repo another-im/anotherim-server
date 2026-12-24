@@ -71,7 +71,7 @@ for t in sh sed awk grep sort tr cat rm mkdir rmdir printf head cut paste dirnam
 done
 
 # (the Matrix gateway is switched off: on here as in its own rigs, for its part of the check)
-MATRIX_GW_TEST=1 mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 MUX=1 MATRIX_GW=1 PUBLIC_PUSH=1 >/dev/null 2>&1
+MATRIX_GW_TEST=1 mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test MUX=1 MATRIX_GW=1 PUBLIC_PUSH=1 >/dev/null 2>&1
 mk certs-selfsigned DOMAIN=$D >/dev/null
 mk dns DOMAIN=$D IP=$IP IP6=$IP6 DELTAGRAM=1 > "$tmp/zone"
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$state/certs/server.pem" > "$tmp/cert.pem"

@@ -1,0 +1,10 @@
+# Not released yet: matrigram, the Matrix gateway that takes the place of
+# mod_matrix_gw (components/matrix_gw, switched off), in a release of its
+# own. Here so that asking for it is answered plainly; docs/components.md,
+# "A part that is planned".
+title=the Matrix gateway (matrigram)
+switch=MATRIGRAM
+order=41
+between=xmpp matrix
+serves=matrix
+planned=matrigram, the Matrix gateway, comes in a release of its own; there is no part for Matrix now (README.md, "Matrix")

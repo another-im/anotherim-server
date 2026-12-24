@@ -81,10 +81,15 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
 IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
 IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):latest
-# the release, 0.1.0 at the tag v0.1.0 (else as git describe has it): make publish tags the image with it there
-VERSION      ?= $(shell git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null | sed 's/^v//')
+# The release: a tag YYYYMMDD.N (20261224.1 is the first of its day), with
+# nothing behind it; at such a tag make publish tags the image with it,
+# beside :latest. (The tags before were v0.1.0 and v0.1.1, whose images are
+# :0.1.0, :0.1.1 and :0.1; no later release moves those.) Elsewhere VERSION
+# is as git describe has it, and nothing but :latest is pushed.
+VERSION      ?= $(shell git describe --tags --match '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
+# (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 MUX_IMAGE ?= $(REGISTRY)/mux:0.2
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
@@ -112,8 +117,8 @@ image:
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
 	$(ENGINE) push $(IMAGE)
-	@v='$(VERSION)'; case $$v in ''|*-*) ;; *) for t in $$v $${v%.*}; do \
-	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/$(IMAGE_NAME):$$t && $(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$$t || exit 1; done ;; esac
+	@v='$(VERSION)'; case $$v in ''|*-*) ;; *) \
+	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/$(IMAGE_NAME):$$v && $(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$$v || exit 1 ;; esac
 
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
@@ -304,7 +309,7 @@ env:
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
 	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
+	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MUX_IMAGE=$(MUX_IMAGE) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's (dns.sh, which

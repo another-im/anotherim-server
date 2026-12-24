@@ -59,7 +59,7 @@ JSON
 mk() {      # mk TREE TARGET DOMAIN SETTING...: make TARGET there, quiet; its output in $tmp/out
     local t=$1 target=$2 d=$3; shift 3
     make -C "$tmp/$t" --no-print-directory -s "$target" DOMAIN="$d" IP=$IP ENGINE="$here/compat/engine" \
-        REGISTRY=registry.example.org/im "$@" > "$tmp/out" 2>&1
+        REGISTRY=registry.example.org/im DELTAGRAM_IMAGE=registry.example.org/im/deltagram:latest "$@" > "$tmp/out" 2>&1
 }
 st() {      # st TREE DOMAIN: its state directory
     echo "$tmp/$1/state/$2"

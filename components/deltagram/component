@@ -9,6 +9,9 @@ serves=imap
 serves_note=the Delta Chat gateway (chat with Delta Chat users, over mail), not mail hosting: no mailboxes, no IMAP
 needs=component privilege
 image=DELTAGRAM_IMAGE
+# no released image yet: DELTAGRAM=1 is taken with DELTAGRAM_IMAGE given (or
+# as the deployment has it) and else answered "not available yet"
+awaits=the Delta Chat gateway has no released image before deltagram 0.2.0-beta1
 secret=DELTA_COMPONENT d delta
 component_port=5351
 compose_ejabberd=compose.deltagram.yaml

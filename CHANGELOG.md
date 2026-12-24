@@ -1,7 +1,9 @@
 # Changelog
 
-Versions are semantic from 0.1.0 (the tags before it were dates: v2026.10.26, v2026.11.07). The image is
-`dev.another.im/another-im/anotherim-server:<version>`, `:<major.minor>` and `:latest`.
+A release is a tag `YYYYMMDD.N` (the first of a day is `.1`), with nothing behind it; its image is
+`dev.another.im/another-im/anotherim-server:<that tag>`, and `:latest` is the newest release. Before this scheme: 0.1.0
+and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1`, which no later release moves; README, "Images"), and before those the
+date tags v2026.10.26 and v2026.11.07.
 
 ## Unreleased
 

@@ -129,7 +129,11 @@ unfit() {
     for n in $(get "$f" needs || :); do
         has_word "$n" $(get "$srv" has || :) || { echo "$(get "$f" title) needs $(need_words "$n"), which $s has not"; return; }
     done
-    get "$f" "compose_$s" >/dev/null || get "$f" "no_$s" || echo "there is no compose file for it with $s yet"
+    get "$f" "compose_$s" >/dev/null || { get "$f" "no_$s" || echo "there is no compose file for it with $s yet"; return; }
+    # an image that is not released yet, and none given or kept
+    if r=$(get "$f" awaits) && i=$(get "$f" image); then
+        eval "[ -n \"\${$i:-}\" ]" || saved compose.env "$i" >/dev/null || echo "not available yet: $r"
+    fi
 }
 fits() {    # fits NAME: the servers the part goes with, "A, B"
     for s in $(servers); do [ -n "$(unfit "$1" "$s")" ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'

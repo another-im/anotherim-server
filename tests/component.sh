@@ -112,6 +112,17 @@ out=$(mk env DOMAIN=m.$D IP=192.0.2.8 'PROTOCOLS=xmpp matrix' || true)
 echo "      $(head -1 <<<"$out")"
 check "PROTOCOLS with matrix: nothing to be had; it says that the gateway is switched off and what replaces it is not there yet" \
     grep -q 'PROTOCOLS: matrix cannot be had with SERVER=ejabberd: the Matrix gateway mod_matrix_gw is switched off, and what replaces it (matrigram) is not available yet' <<<"$out"
+out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 DELTAGRAM=1 || true); echo "      $out" | head -1
+check "a part whose image is not released yet: refused as not available yet, naming the way with an image of one's own" \
+    eval 'grep -q "DELTAGRAM=1 is not available yet: the Delta Chat gateway has no released image before deltagram 0.2.0-beta1. With an image of your own: DELTAGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/aw.$D" ]'
+out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 'PROTOCOLS=xmpp imap' || true)
+check "and PROTOCOLS with its word says the same" grep -q 'PROTOCOLS: imap cannot be had with SERVER=ejabberd: not available yet: the Delta Chat gateway has no released image' <<<"$out"
+mk env DOMAIN=aw.$D IP=192.0.2.8 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/own/deltagram:1 >/dev/null
+mk env DOMAIN=aw.$D IP=192.0.2.8 >/dev/null
+check "with an image given it is taken, and the deployment keeps that image at the next make env" \
+    line "$t/state/aw.$D/compose.env" DELTAGRAM_IMAGE=registry.example.org/own/deltagram:1
+out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 MATRIGRAM=1 || true)
+check "matrigram has its place: not available yet, a release of its own" grep -q 'MATRIGRAM=1 is not available yet: matrigram, the Matrix gateway, comes in a release of its own' <<<"$out"
 check "PROTOCOLS=xmpp turns them off again" \
     eval 'mk env DOMAIN=m.$D IP=192.0.2.8 PROTOCOLS=xmpp >/dev/null; line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml'
 # a part that is withdrawn: refused when asked for, taken from a deployment that has it, let through for a test

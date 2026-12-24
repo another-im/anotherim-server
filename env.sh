@@ -228,11 +228,18 @@ for c in $(components); do
     u=$(unfit "$c")
     if [ -n "$u" ]; then
         if cget "$c" planned >/dev/null; then die "$sw=1 is $u"; fi
+        case $u in "not available yet:"*) die "$sw=1 is $u. With an image of your own: $(cget "$c" image)=..." ;; esac
         f=$(fits "$c")
         die "SERVER=$SERVER has no $sw=1: $u (README.md \"What each server has\").${f:+ SERVER=$f does.}"
     fi
     if img=$(cget "$c" image); then
-        # the image: IMAGE_NAME as given (the Makefile's default), else REGISTRY's (image_default=)
+        # the image: IMAGE_NAME as given (the Makefile's default), else the
+        # deployment's own, else REGISTRY's (image_default=). A part whose
+        # image is not released yet (awaits=) has no default: it is taken
+        # with an image given, or as the deployment has it, and else refused.
+        eval "[ -n \"\${$img:-}\" ]" || ! v=$(saved compose.env "$img") || eval "$img=\$v"
+        eval "[ -n \"\${$img:-}\" ]" || ! w=$(cget "$c" awaits) ||
+            die "$sw=1 is not available yet: $w. With an image of your own: $img=..."
         eval "[ -n \"\${$img:-}\" ]" || {
             d=$(cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw=1 needs its image: $img="
             eval "$img=\$REGISTRY/\$d"

@@ -45,10 +45,13 @@ make show                           # what there is to choose, and which server 
 make show DOMAIN=chat.example.org   # what this deployment is
 ```
 
-`PROTOCOLS` is the short way to the parts. Today `imap` means the Delta
+`PROTOCOLS` is the short way to the parts. `imap` means the Delta
 Chat gateway (`DELTAGRAM=1`): chat with Delta Chat users over mail; it is
 not mail hosting and there are no IMAP mailboxes, and `make env` says so in
-a line when you choose it. `matrix` has nothing behind it now: the Matrix
+a line when you choose it. Its image is not released yet (deltagram
+0.2.0-beta1 will be the first): until then the word and the switch are
+answered "not available yet" unless you give an image of your own
+(`DELTAGRAM_IMAGE=`). `matrix` has nothing behind it now: the Matrix
 gateway is switched off ("Matrix" below) and what replaces it is not
 available yet, so `make env` refuses the word and says why. The parts' own
 switches work as before, alone or beside `PROTOCOLS`.
@@ -495,7 +498,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
-| deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/deltagram:latest` |
+| deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: its first released image comes with deltagram 0.2.0-beta1, and until then `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
 | MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:latest` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
@@ -512,9 +515,20 @@ make update DOMAIN=chat.example.org
 
 A deployment names its images in `state/<domain>/compose.env` (`IMAGE=`
 and the parts'), `:latest` unless you gave another at `make env`; `make
-show DOMAIN=<domain>` lists them. With a tag of one version (`IMAGE=...:0.1.1`)
-a newer release is a new name: `make env ... IMAGE=...:0.1.2`, then `make
-up`. An image built on the machine (`make image`) is not on a registry and
+show DOMAIN=<domain>` lists them.
+
+**Releases and tags.** A release is a tag `YYYYMMDD.N` (`20261224.1` is the
+first of its day), with nothing behind it, and its image has that tag;
+`:latest` is always the newest release. With `:latest`, `make update` is
+all there is to do. With a date tag (`IMAGE=...:20261224.1`) a newer release
+is a new name: `make env ... IMAGE=...:<the newer tag>`, then `make up`.
+
+The releases before this scheme were 0.1.0 and 0.1.1, with the image tags
+`:0.1.0`, `:0.1.1` and `:0.1`. No later release moves those three: a
+deployment that names one of them stays on that image until its `IMAGE=`
+is changed (`make show DOMAIN=<domain>` says so): `make env DOMAIN=<domain>
+IP=... IMAGE=dev.another.im/another-im/anotherim-server:latest`, or a date
+tag, then `make update`. Nothing else of the deployment changes by that. An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
 Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
 `DELTAGRAM_IMAGE=` and `MUX_IMAGE=` at `make env`.
