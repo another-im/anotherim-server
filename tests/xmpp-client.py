@@ -3802,6 +3802,8 @@ def xroster(port, name, secret, component_port, component_host, jid, password, h
     until(lambda: st["sid"] is not None)
     sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((st["sid"] + secret).encode()).hexdigest()).encode())
     until(lambda: any(e.tag.endswith("handshake") for e in elements))
+    # told what it may do (a moment after the handshake), as a gateway waits to be
+    until(lambda: any(x.tag.endswith("}privilege") for e in elements for x in e))
     sock.sendall(("<iq type='set' id='ro1' from=%s to=%s><query xmlns='jabber:iq:roster'>"
                   "<item jid=%s name='From the gateway' subscription='both'/></query></iq>"
                   % (quoteattr(name), quoteattr(jid), quoteattr(item))).encode())

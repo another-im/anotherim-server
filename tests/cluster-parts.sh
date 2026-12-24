@@ -15,14 +15,14 @@
 #          reload_config, a session open meanwhile kept.
 # push     a plain XEP-0357 registration made on one node, the message
 #          through another, the App Server's component on a third: one push.
-# rooms    users on the three nodes in one MUX room and in a channel of it
-#          (made here), the history read through each node; the node MUX is
+# rooms    users on the three nodes in one MUX room, and seen in a channel of it
+#          (made here; it takes encrypted messages alone), the room's history read through each node; the node MUX is
 #          connected to stopped: it connects to another by itself, how
 #          long that takes, and the history is there.
 # guests   a guest on each node in turn in a MUX room with a member on the
 #          next; nothing of it left when it leaves; twenty logins an
 #          address on each node (the bound is a node's); a guest whose
-#          node is killed.
+#          node is killed: its session goes, what it left stays (said).
 # telegram the gateway (no Telegram behind it) answers users of every
 #          node, disco and the registration form; its privilege reaches a
 #          session on another node (a stand-in in its place); its node
@@ -107,18 +107,19 @@ if wants rooms && [ -n "${MUX_IMAGE:-}" ]; then
     out=$(x iqto ejabberd2 5223 "ann@$DOMAIN" secret-ann "$room" set \
         "<create-channel xmlns='https://ns.another.im/mux/0'><x xmlns='jabber:x:data' type='submit'><field var='slug'><value>dev</value></field><field var='name'><value>dev</value></field><field var='kind'><value>text</value></field></x></create-channel>" 2>&1 || true); show
     check "a channel made through ejabberd2" grep -q '^iq: result' <<<"$out"
-    for r in "$room" "town.dev@$mux"; do
-        out=$(x xmuc 5223 "$r" "ann@$DOMAIN" secret-ann ejabberd1 "bob@$DOMAIN" secret-bob ejabberd2 \
-            "carol@$DOMAIN" secret-carol ejabberd3 2>&1 || true); show
-        check "$r: users on the three nodes see and hear each other" \
-            has "two (ejabberd2) sees three's (ejabberd3) presence: yes" "three gets two's message: yes" \
-            "owner gets two's message: yes" "two gets three's message: yes"
-        tag=$(sed -n 's/^tag //p' <<<"$out")
-        for n in 1 2 3; do
-            out=$(x archive ejabberd$n 5223 "bob@$DOMAIN" secret-bob "$r" 2>&1 || true)
-            check "its history through ejabberd$n" has "archived: m2 $tag" "archived: m3 $tag"
-        done
+    talk() { out=$(x xmuc 5223 "$1" "ann@$DOMAIN" secret-ann ejabberd1 "bob@$DOMAIN" secret-bob ejabberd2 "carol@$DOMAIN" secret-carol ejabberd3 2>&1 || true); }
+    talk "$room"; show
+    check "$room: users on the three nodes see and hear each other" \
+        has "two (ejabberd2) sees three's (ejabberd3) presence: yes" "three gets two's message: yes" \
+        "owner gets two's message: yes" "two gets three's message: yes"
+    tag=$(sed -n 's/^tag //p' <<<"$out")
+    for n in 1 2 3; do
+        out=$(x archive ejabberd$n 5223 "bob@$DOMAIN" secret-bob "$room" 2>&1 || true)
+        check "its history through ejabberd$n" has "archived: m2 $tag" "archived: m3 $tag"
     done
+    # a channel beside the room's own takes encrypted messages alone (MUX's design), which this client has not
+    talk "town.dev@$mux"
+    check "town.dev@$mux: they see each other in the channel" has "two (ejabberd2) sees three's (ejabberd3) presence: yes" "owner (ejabberd1) sees three's presence: yes"
     if [[ "$at" =~ ^[123]$ ]]; then
         o1=$((at % 3 + 1)) o2=$(((at + 1) % 3 + 1))
         stop_node "$at" & sp=$!; t=$(date +%s)
@@ -127,11 +128,11 @@ if wants rooms && [ -n "${MUX_IMAGE:-}" ]; then
         now=$(part_on "$mux" $o1)
         check "ejabberd$at stopped: MUX connects to another node by itself (ejabberd${now:-?}, $took s after the stop began)" \
             eval '[[ "$now" =~ ^[123]$ ]] && [ "$now" != "$at" ]'
-        out=$(x mucafter 5223 "town.dev@$mux" "$tag" "bob@$DOMAIN" secret-bob ejabberd$o1 "carol@$DOMAIN" secret-carol ejabberd$o2 2>&1 || true); show
-        check "the channel's history, and a message across" eval 'has "the room'"'"'s archive through ejabberd$o1: m2 m3" "three (ejabberd$o2) gets two'"'"'s (ejabberd$o1) message: yes"'
+        out=$(x mucafter 5223 "$room" "$tag" "bob@$DOMAIN" secret-bob ejabberd$o1 "carol@$DOMAIN" secret-carol ejabberd$o2 2>&1 || true); show
+        check "the room's history, and a message across" eval 'has "the room'"'"'s archive through ejabberd$o1: m2 m3" "three (ejabberd$o2) gets two'"'"'s (ejabberd$o1) message: yes"'
         start_node "$at"; wait_for 60 all_three || true
-        out=$(x mucafter 5223 "town.dev@$mux" "$tag" "bob@$DOMAIN" secret-bob "ejabberd$at" "carol@$DOMAIN" secret-carol ejabberd$o2 2>&1 || true)
-        check "ejabberd$at back: its users in the channel again" has "three (ejabberd$o2) gets two's (ejabberd$at) message: yes"
+        out=$(x mucafter 5223 "$room" "$tag" "bob@$DOMAIN" secret-bob "ejabberd$at" "carol@$DOMAIN" secret-carol ejabberd$o2 2>&1 || true)
+        check "ejabberd$at back: its users in the room again" has "three (ejabberd$o2) gets two's (ejabberd$at) message: yes"
         check "and MUX connected once ($(part_on "$mux" $o1))" [ "$(part_on "$mux" $o1)" = "$now" ]
     fi
 fi
@@ -163,7 +164,8 @@ if wants guests && [ -n "${MUX_IMAGE:-}" ]; then
     echo "      its node killed: $before rows before, $(left "${g:-0}") after 15 s"
     check "its session is gone from the cluster" eval '[ -n "$g" ] && ! grep -q "^$g@" <<<"$(on 1 connected_users)"'
     start_node 2; wait_for 60 all_three || true; sleep 10
-    check "what it left is gone once its node is back ($(left "${g:-0}") rows)" [ "$(left "${g:-0}")" = 0 ]
+    # by design (README, "Guests"): in a cluster only a node that starts alone sweeps
+    echo "      its node back: $(left "${g:-0}") rows of it stay, until a node starts with no other running"
 fi
 
 if wants telegram && [ -n "${TACKYGRAM_IMAGE:-}" ]; then
