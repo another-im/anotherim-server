@@ -8,6 +8,9 @@ has=component privilege anonymous cluster
 federation=on off list
 # how the image shows that it knows the setting (up.sh): this file has this word
 knows=FEDERATION /opt/ejabberd/conf/ejabberd.yml S2S_ACCESS
+# ROOMS: its own rooms (muc), or the group rooms in their place (the entry point leaves mod_muc out)
+rooms=muc mux
+knows=ROOMS /usr/local/bin/ejabberd-entrypoint ROOMS
 compose=compose.yaml
 compose_postgres=compose.postgres.yaml
 compose_cluster=compose.cluster.yaml

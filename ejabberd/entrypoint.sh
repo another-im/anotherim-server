@@ -13,12 +13,27 @@
 # with the gateway's listener, ACL and module added. Off (0 or unset) it
 # runs on ejabberd.yml, with no mod_matrix_gw and nothing on 8448.
 #
+# ROOMS=mux in the environment (make env ROOMS=mux): the group rooms'
+# component is the rooms' service, conference.<domain>, and ejabberd runs
+# on ejabberd.yml without its own mod_muc and mod_muc_admin (the lines
+# between the two "ROOMS=muc" marks there), a copy made at each start.
+#
 # A foreground run waits for PostgreSQL to take connections first, and
 # with NODE and SEED (a cluster) joins the seed's cluster once started.
 case "${MATRIX_GW:-}" in
     1) export EJABBERD_CONFIG_PATH=/opt/ejabberd/conf/matrix-gw.yml ;;
     ''|0) ;;
     *) echo "ejabberd-entrypoint: MATRIX_GW is 0 or 1, not '$MATRIX_GW'" >&2; exit 1 ;;
+esac
+case "${ROOMS:-}" in
+    ''|muc) ;;
+    mux)
+        [ "${MATRIX_GW:-}" != 1 ] || { echo "ejabberd-entrypoint: ROOMS=mux and MATRIX_GW=1 are not run together" >&2; exit 1; }
+        sed '/^  ## ROOMS=muc: begin/,/^  ## ROOMS=muc: end/d' /opt/ejabberd/conf/ejabberd.yml > /tmp/ejabberd-rooms-mux.yml &&
+            ! grep -q '^  mod_muc' /tmp/ejabberd-rooms-mux.yml ||
+            { echo "ejabberd-entrypoint: ROOMS=mux: ejabberd.yml has no lines marked ROOMS=muc to leave out" >&2; exit 1; }
+        export EJABBERD_CONFIG_PATH=/tmp/ejabberd-rooms-mux.yml ;;
+    *) echo "ejabberd-entrypoint: ROOMS is muc or mux, not '$ROOMS'" >&2; exit 1 ;;
 esac
 # A cluster's nodes share ERLANG_COOKIE (make env: secrets.env); without
 # it the release makes one of its own at the first start.

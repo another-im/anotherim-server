@@ -38,6 +38,8 @@ prosody_settings() {
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" "SQL_SSL=$sql_ssl" \
         "PUBLIC_IP=$IP" "ANONYMOUS_POW=$([ "$anon_pow" = auto ] && echo 6 || echo "$anon_pow")" \
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
+    # the rooms on a part (prosody.cfg.lua: a component in place of its own muc)
+    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
     # federation with nobody (prosody.cfg.lua); without the line, with every server
     [ "$federation" = on ] || echo "FEDERATION=$federation" >> "$state/settings.env"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")

@@ -37,6 +37,11 @@ if [ -z "$DOMAIN" ]; then
     done
     row PUBLIC_PUSH "push.<domain> open to the accounts of other servers"
     echo
+    echo "ROOMS       muc (default): the server's own rooms as conference.<domain>; or the part that is the rooms instead:"
+    for c in $(components); do
+        cget "$c" rooms_as >/dev/null || continue
+        row "$c" "$(cget "$c" title) as conference.<domain>; with $(for s in $(servers); do ! has_word "$c" $(get "$here/$s/server" rooms || :) || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'). $(cget "$c" rooms_note || :)"
+    done
     echo "FEDERATION  on (default), off, or the domains it is with; what a server can do of it is above"
     echo "CERTS       files (default: your certificate in state/<domain>/certs) or acme (Let's Encrypt)"
     echo "MODE        single (default) or cluster"
@@ -53,6 +58,7 @@ for c in $(components); do
     if was_on "$c"; then eval "$(cget "$c" switch)=1"; else eval "$(cget "$c" switch)="; fi
 done
 public=$(saved compose.env PUBLIC_PUSH || :)
+rooms=$(saved compose.env ROOMS || echo muc)
 fed=$(saved compose.env FEDERATION || echo on)
 echo "$DOMAIN (state/$DOMAIN)"
 row SERVER "$SERVER ($(sget title))"
@@ -70,6 +76,8 @@ for c in $(components); do
     is_on "$c" && cget "$c" federation >/dev/null || continue
     row "" "$(cget "$c" title): with $(cget "$c" peers)"
 done
+if [ "$rooms" = muc ]; then row ROOMS "muc: the server's own rooms, conference.$DOMAIN"
+else row ROOMS "$rooms: $(cget "$rooms" title) as conference.$DOMAIN; the server's own rooms are not loaded"; fi
 on= off=
 for c in $(components); do
     cget "$c" planned >/dev/null && continue

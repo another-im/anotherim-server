@@ -10,6 +10,9 @@ has=component privilege anonymous
 federation=on off
 # how the image shows that it knows the setting (up.sh): this file has this word
 knows=FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION
+# ROOMS: its own rooms (muc), or the group rooms in their place (a component where its muc was)
+rooms=muc mux
+knows=ROOMS /etc/prosody/prosody.cfg.lua ENV_ROOMS
 compose=compose.prosody.yaml
 compose_postgres=compose.prosody-postgres.yaml
 compose_acme=compose.prosody-acme.yaml

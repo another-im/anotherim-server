@@ -25,6 +25,7 @@ state=$here/state/$DOMAIN
 SERVER=${SERVER:-$(saved compose.env SERVER || echo ejabberd)}
 [ -f "$here/$SERVER/server" ] || die "no server '$SERVER'"
 IP6=${IP6:-} NODES=${NODES:-}
+rooms=$(saved compose.env ROOMS || echo muc)
 for c in $(components); do [ ! -f "$here/components/$c/dns.sh" ] || . "$here/components/$c/dns.sh"; done
 
 # parts ALL: every part's switch 1 or empty. As given, else as the
@@ -82,7 +83,7 @@ zone() {
     fi
     for c in $(components); do
         is_on "$c" || continue
-        getall "$here/components/$c/component" name | while read -r label kind note; do
+        part_names "$c" | while read -r label kind note; do
             echo "; $label.$DOMAIN: $note"
             [ "$kind" != federated ] || echo "; its A record is for the certificate's HTTP-01 with CERTS=acme"
             a "$label"

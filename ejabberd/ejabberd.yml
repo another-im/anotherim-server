@@ -595,6 +595,9 @@ modules:
   mod_mam:
     assume_mam_usage: true
     default: always
+  ## ROOMS=muc: begin (with ROOMS=mux the entry point runs ejabberd on this
+  ## file without the lines from here to "end": the group rooms' component
+  ## is conference.<domain> then, and no mod_muc holds the name)
   mod_muc:
     host: "conference.@DOMAIN@"
     access_create: muc_create
@@ -605,6 +608,7 @@ modules:
       mam: true
       allow_subscription: true
   mod_muc_admin: {}
+  ## ROOMS=muc: end
   ## use_mam_for_storage: a message mod_mam archived (a chat message with
   ## a body, default always) is kept offline only as a count, so it never
   ## meets max_user_offline_messages. Without it the spool keeps a copy of

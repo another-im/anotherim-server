@@ -24,8 +24,10 @@ ejabberd_settings() {
     # ANONYMOUS beside the accounts' SCRAM and FAST)
     auth=sql services="conference.$DOMAIN"
     for c in $(components); do
-        is_on "$c" && g=$(cget "$c" guests) || continue
-        auth='[sql, anonymous]' services="$services, $g.$DOMAIN"
+        is_on "$c" && cget "$c" guests >/dev/null || continue
+        auth='[sql, anonymous]'
+        # the part's own name, unless it is the rooms' service: conference.<domain> is named already
+        [ "$rooms" = "$c" ] || services="$services, $(cget "$c" guests).$DOMAIN"
     done
     printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
         "EJABBERD_MACRO_XMPP_DOMAIN=$DOMAIN" "EJABBERD_MACRO_TURN_IP=$IP" \
@@ -44,6 +46,8 @@ ejabberd_settings() {
     for c in $(components); do
         ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env"
     done
+    # the rooms on a part: the image's entry point then leaves mod_muc out
+    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
     # federation, when it is not with everybody (ejabberd.yml: s2s_access;
     # without these lines its defaults, every server)
     case $federation in

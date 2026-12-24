@@ -135,10 +135,29 @@ fits() {    # fits NAME: the servers the part goes with, "A, B"
     for s in $(servers); do [ -n "$(unfit "$1" "$s")" ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'
 }
 
+# --- what serves the rooms
+# $rooms is muc, the server's own service (conference.<domain>), or the name
+# of a part whose description has rooms_as=LABEL (mux: conference). That
+# part is then the rooms' service under that label, the server's own is not
+# loaded, and the part's own name (the NAME of its secret=) is not used.
+rooms_label() { # rooms_label PART: the label PART goes by
+    if [ "${rooms:-muc}" = "$1" ]; then cget "$1" rooms_as
+    else set -- $(cget "$1" secret); echo "$3"; fi
+}
+# part_names PART: its name= lines, "LABEL KIND NOTE", its own name left out
+# when it serves the rooms (conference.<domain> is in the zone already)
+part_names() {
+    _own=$(set -- $(cget "$1" secret || :); echo "${3:-}")
+    getall "$here/components/$1/component" name | while read -r _l _k _note; do
+        [ "${rooms:-muc}" != "$1" ] || [ "$_l" != "$_own" ] || continue
+        echo "$_l $_k $_note"
+    done
+}
+
 # --- names and ports
 # names_of NAME KIND: the part's name= labels of that kind (federated or host)
 names_of() {
-    getall "$here/components/$1/component" name | while read -r _l _k _; do [ "$_k" != "$2" ] || echo "$_l"; done
+    part_names "$1" | while read -r _l _k _; do [ "$_k" != "$2" ] || echo "$_l"; done
 }
 # cert_names: the names the certificate is for: the domain, its rooms,
 # push.<domain> when it is open to other servers ($public), and the

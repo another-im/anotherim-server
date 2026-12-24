@@ -22,6 +22,9 @@
 --   PUBLIC_IP             the bytestreams proxy's address
 --   MUX_SECRET, TELEGRAM_SECRET, DELTA_SECRET
 --                         their secrets, each its own
+--   ROOMS                 mux: the group rooms' component is conference.<domain>
+--                         and Prosody's own rooms are not there (make env
+--                         writes the line when ROOMS is not muc)
 --   FEDERATION            off: no federation (make env writes the line when
 --                         FEDERATION is not on); else with every server
 --
@@ -181,6 +184,7 @@ if ENV_DELTAGRAM == "1" then
 	with_gateway = true
 end
 
+local rooms_mux = ENV_ROOMS == "mux"
 local with_parts = { }
 if with_gateway then with_parts[#with_parts + 1] = "privilege" end
 if ENV_MUX == "1" then with_parts[#with_parts + 1] = "guests" end
@@ -188,19 +192,27 @@ if ENV_MUX == "1" then with_parts[#with_parts + 1] = "guests" end
 VirtualHost (domain)
 	modules_enabled = with_parts
 	-- anonymous logins for the group rooms' guests (mod_guests)
-	guests_services = { "conference."..domain; "mux."..domain }
+	guests_services = rooms_mux and { "conference."..domain } or { "conference."..domain; "mux."..domain }
 	guests_pow = Lua.tonumber(ENV_ANONYMOUS_POW)
 	privileged_entities = gateways
 
-Component ("conference."..domain) "muc"
-	name = "Rooms"
-	modules_enabled = { "muc_mam"; "muc_moderation" }
-	restrict_room_creation = "local"
-	muc_room_default_persistent = true
-	-- a new room takes others at once, as ejabberd's, not once it is configured
-	muc_room_locking = false
-	muc_log_expires_after = "never"
-	max_archive_query_results = 250
+-- The rooms, conference.<domain>: Prosody's own, or with ROOMS=mux (make
+-- env) the group rooms' component under that name, with its secret, and no
+-- muc of Prosody's.
+if rooms_mux then
+	Component ("conference."..domain)
+		component_secret = ENV_MUX_SECRET
+else
+	Component ("conference."..domain) "muc"
+		name = "Rooms"
+		modules_enabled = { "muc_mam"; "muc_moderation" }
+		restrict_room_creation = "local"
+		muc_room_default_persistent = true
+		-- a new room takes others at once, as ejabberd's, not once it is configured
+		muc_room_locking = false
+		muc_log_expires_after = "never"
+		max_archive_query_results = 250
+end
 
 Component ("upload."..domain) "http_file_share"
 	name = "Uploads"
@@ -227,7 +239,7 @@ Component ("pubsub."..domain) "pubsub"
 Component ("push."..domain)
 	component_secret = ENV_PUSH_SECRET
 
-if ENV_MUX == "1" then
+if ENV_MUX == "1" and not rooms_mux then
 	Component ("mux."..domain)
 		component_secret = ENV_MUX_SECRET
 end

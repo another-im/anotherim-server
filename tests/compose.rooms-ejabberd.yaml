@@ -1,0 +1,14 @@
+# tests/rooms.sh LIVE=1 with SERVER=ejabberd: nothing published on the host,
+# each service bounded, and this tree's ejabberd.yml and entry point over
+# the image's, so that the test is of them whatever the image was built from.
+services:
+  ejabberd:
+    cpus: 2
+    mem_limit: 3g
+    ports: !reset []
+    volumes:
+      - ./ejabberd/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z
+      - ./ejabberd/entrypoint.sh:/usr/local/bin/ejabberd-entrypoint:ro,z
+  postgres: {cpus: 0.5, mem_limit: 1g}
+  apushd: {cpus: 0.25, mem_limit: 256m}
+  mux: {cpus: 0.75, mem_limit: 1g}

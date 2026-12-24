@@ -42,6 +42,7 @@ the descriptions say; run it after adding one.
 | `compose_<server>_acme` | one more file with `CERTS=acme` | `compose.mux-acme.yaml` |
 | `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `mux federated the group rooms ...` |
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
+| `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. Its own name is then not used: its secret's map, its env, the zone and the certificate's names follow (`rooms_label`, `part_names` in frame.sh) | `conference` |
 | `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
 | `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | `MATRIX_GW=1` |
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
@@ -129,6 +130,7 @@ list a planned part among the features.
 | `protocol` | the protocol it speaks: the deployment's own | `xmpp` |
 | `has` | what it offers the parts: `component` (XEP-0114), `privilege` (XEP-0356), `anonymous` (anonymous logins), `cluster` | `component` |
 | `federation` | what it can do of `FEDERATION`: words of `on off list` | `on off` |
+| `rooms`, `rooms_why` | what can serve its rooms: `muc` (its own) and the parts it can have in their place; the reason when a part is not among them | `muc mux` |
 | `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `CERTS=acme`, with `MODE=cluster` | `compose.prosody.yaml` |
 | `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` and does not start one that lacks it (`up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |

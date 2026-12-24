@@ -31,6 +31,13 @@
 #               nothing to be had now, and refused saying so). Given, it turns on the first part there is for
 #               each protocol named and turns off the parts of those left
 #               out. Not kept by itself: it is what the parts say.
+#   ROOMS       what serves the rooms, conference.<domain>: muc (the
+#               default), the server's own; or mux, the group rooms'
+#               component in their place (it implies MUX=1; the server's
+#               own rooms are then not loaded, and mux.<domain> is not
+#               used). Kept in compose.env when not muc. A change on a
+#               deployment there is leaves its rooms behind and is refused
+#               unless ROOMS_CONVERTED=1 says they were converted (migrate/).
 #   FEDERATION  on (the default), off, or the domains federation is with
 #               (spaces or commas; their subdomains too; the deployment's
 #               own names always). XMPP's. Kept in compose.env when not on.
@@ -105,9 +112,34 @@ for c in $(components); do [ ! -f "$here/components/$c/env.sh" ] || . "$here/com
 # make passes them empty when not given, so 0 is how a part is turned off
 CERTS=$(pick compose.env CERTS files)
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
-given=     # the parts whose switch was given as 1
-for c in $(components); do eval "[ \"\${$(cget "$c" switch):-}\" != 1 ]" || given="$given $c"; done
+given= given_off=   # the parts whose switch was given as 1, and as 0
+for c in $(components); do
+    eval "[ \"\${$(cget "$c" switch):-}\" != 1 ]" || given="$given $c"
+    eval "[ \"\${$(cget "$c" switch):-}\" != 0 ]" || given_off="$given_off $c"
+done
 switches
+
+# --- ROOMS: the server's own rooms (muc), or a part in their place
+rooms=$(keep compose.env ROOMS muc)
+[ -n "$rooms" ] || rooms=muc
+if [ "$rooms" != muc ]; then
+    cget "$rooms" rooms_as >/dev/null 2>&1 ||
+        die "ROOMS is muc or $(for c in $(components); do ! cget "$c" rooms_as >/dev/null || echo "$c"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'), not '$rooms'"
+    has_word "$rooms" $(sget rooms || :) || die "SERVER=$SERVER cannot have $(cget "$rooms" title) as its rooms: $(sget rooms_why || echo "it has its own alone").$(
+        f=$(for s in $(servers); do ! has_word "$rooms" $(get "$here/$s/server" rooms || :) || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/')
+        [ -z "$f" ] || echo " SERVER=$f can.")"
+    ! has_word "$rooms" $given_off ||
+        die "ROOMS=$rooms is $(cget "$rooms" title) as the rooms: $(cget "$rooms" switch)=0 beside it cannot be. ROOMS=muc, or leave $(cget "$rooms" switch) out"
+    eval "$(cget "$rooms" switch)=1"
+fi
+# The rooms that exist are where they were made: a change leaves them
+# behind. It is refused on a deployment there is, until the operator says
+# they were converted (migrate/).
+if [ -f "$state/compose.env" ]; then
+    had=$(saved compose.env ROOMS || echo muc)
+    [ "$rooms" = "$had" ] || [ "${ROOMS_CONVERTED:-}" = 1 ] ||
+        die "this deployment has its rooms on $had: with ROOMS=$rooms those rooms, their members and their history would be left behind. Convert them first (migrate/, README.md \"Rooms\"), then make env ... ROOMS=$rooms ROOMS_CONVERTED=1"
+fi
 
 # --- PROTOCOLS, given: the parts follow it
 core=$(sget protocol)
@@ -329,6 +361,13 @@ component() {   # component MACRO SECRET NAME...: the map, then its secret
         echo "EJABBERD_MACRO_$m={$(for n; do printf '%s.%s: {password: %s}, ' "$n" "$DOMAIN" "$s"; done | sed 's/, $//')}" >> "$state/secrets.env"
     s=$(sed -n "s/^EJABBERD_MACRO_$m={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env")
     [ -n "$s" ] || die "$state/secrets.env: EJABBERD_MACRO_$m is not {<name>: {password: <secret>}, ...}"
+    # a map of one name whose name has changed (a part that became the rooms'
+    # service, or stopped being it): the name is written anew, the secret kept
+    if [ $# = 1 ] && ! grep -q "^EJABBERD_MACRO_$m={$1\.$DOMAIN: " "$state/secrets.env"; then
+        (umask 077; { grep -v "^EJABBERD_MACRO_$m=" "$state/secrets.env" || :
+            echo "EJABBERD_MACRO_$m={$1.$DOMAIN: {password: $s}}"; } > "$state/secrets.env.tmp")
+        mv "$state/secrets.env.tmp" "$state/secrets.env"
+    fi
     echo "$s"
 }
 secret=$(component PUSH_COMPONENT "$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")" push)
@@ -337,7 +376,7 @@ secret=$(component PUSH_COMPONENT "$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=
 for c in $(components); do
     if s=$(cget "$c" secret); then
         set -- $s
-        v=$(component "$1" "$2$(rand)" "$3") || exit 1
+        v=$(component "$1" "$2$(rand)" "$(rooms_label "$c")") || exit 1
         eval "secret_$3=\$v"
     fi
     hook "${c}_secrets"
@@ -397,6 +436,7 @@ fi
     [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
     [ $kind = on ] || echo "FEDERATION=$federation"
     for v in $matrix_federation; do echo "$v"; done
+    [ "$rooms" = muc ] || echo "ROOMS=$rooms"
 } > "$state/compose.env"
 
 # --- apushd: the component, Web Push always, iOS and FCM when their keys are there
@@ -466,6 +506,8 @@ echo "make env: push: $services" >&2
 for c in $(components); do ! is_on "$c" || hook "${c}_write"; done
 
 # --- what was chosen, in a line or two (make show DOMAIN=... says it all)
+[ "$rooms" = muc ] ||
+    echo "make env: rooms: $(cget "$rooms" title) is conference.$DOMAIN, and the server's own rooms are not loaded. $(cget "$rooms" rooms_note || :)$([ "$mode" != cluster ] || echo " In a cluster every room is on this one service.")" >&2
 for c in $(components); do
     is_on "$c" && p=$(cget "$c" serves) || continue
     echo "make env: $p: $(cget "$c" serves_note || cget "$c" title)" >&2

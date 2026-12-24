@@ -38,7 +38,7 @@
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
-#            [PROTOCOLS="xmpp matrix imap"] [FEDERATION=off|"friend.example other.example"]
+#            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux [ROOMS_CONVERTED=1]]
 #            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1] [NODES="ip1 ip2 ..."]
@@ -54,6 +54,7 @@
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
 #   make test-parts                    live: ejabberd with TACKYGRAM=1 and MUX=1 together, both connected (tests/parts.sh)
+#   make test-rooms [SERVER=prosody] [LIVE=1]  ROOMS=mux: what make env writes and refuses (tests/rooms.sh)
 #   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
 #                                      the same files, modes and bytes (tests/compat.sh; no image needed)
@@ -334,6 +335,13 @@ test-federation:
 .PHONY: test-parts
 test-parts: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) tests/parts.sh
+
+# ROOMS=muc or mux: what make env writes and refuses, the zone, make show
+# (tests/rooms.sh; dry, no image). LIVE=1 with IMAGE, APUSHD_IMAGE and
+# MUX_IMAGE brings the deployment up with ROOMS=mux. SERVER=prosody for Prosody.
+.PHONY: test-rooms
+test-rooms:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" LIVE=$(LIVE) $(if $(LIVE),IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE)) tests/rooms.sh $(server)
 
 # A part added as a directory, docs/components.md's example, in a copy of
 # the tree (tests/component.sh). No image.

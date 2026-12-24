@@ -33,6 +33,7 @@ keeps them in `state/<domain>/`, and keeps every one you do not give again.
 | `SERVER` | `ejabberd`, `prosody` or `openfire`: the server itself. Fixed once made | `ejabberd` |
 | `PROTOCOLS` | words of `xmpp`, `imap` (and `matrix`, which nothing serves now): what the deployment speaks | `xmpp` |
 | `FEDERATION` | `on`, `off`, or the domains it is with | `on` |
+| `ROOMS` | `muc`: the server's own rooms; `mux`: the group rooms (MUX) in their place ("Rooms") | `muc` |
 | the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `PUBLIC_PUSH=1` push for other servers' accounts | off |
 | database | `SQL_HOST=...`: your PostgreSQL | a bundled one |
 | `CERTS` | `files` (your certificate) or `acme` (Let's Encrypt) | `files` |
@@ -645,6 +646,40 @@ What goes with it:
   federation, from any server: beside `off` or a list `make env` refuses it.
 - Port 5269 stays published by compose either way; with `off` ejabberd
   answers there and refuses, Prosody does not listen.
+
+### Rooms
+
+`ROOMS` says what serves the rooms, `conference.<domain>`.
+
+| | |
+|---|---|
+| `ROOMS=muc` | the server's own rooms (XEP-0045), as always. `MUX=1` beside it is a second service, `mux.<domain>` |
+| `ROOMS=mux` | the group rooms of MUX are `conference.<domain>`; the server's own rooms are not loaded, and there is no `mux.<domain>`. It turns `MUX=1` on, and `MUX=0` beside it is refused |
+
+`ROOMS=mux` is meant for MUX 0.4.0-beta2 on. With an older MUX an ordinary
+client (Conversations, Gajim, Dino, Monal) cannot make a room there: MUX
+made rooms by its own request alone, not by a client entering a new
+address. `make env` says so when you choose it. What else differs from the
+server's own rooms: in a channel other than a room's lobby an ordinary
+client needs OMEMO turned on, unless the channel was made unencrypted; a
+moderator sees the members' real addresses only with MUX's `view-jids`
+right; ejabberd's CAPTCHA-protected rooms and `ejabberdctl`'s room commands
+are the server's own rooms' and are not there; in a cluster every room is
+on the one MUX.
+
+| | ejabberd | Prosody | Openfire |
+|---|---|---|---|
+| `ROOMS=mux` | configured, not yet brought up with MUX [`test-rooms`: what `make env` writes] | the same | no, refused by `make env`: not tried with MUX itself yet |
+
+**The rooms that exist stay where they were made.** The server's rooms,
+their members and their history are the server's; MUX keeps its own. So
+`make env` refuses to change `ROOMS` on a deployment there is, in either
+direction, and names the conversion (`migrate/`). After converting, give
+`ROOMS=mux ROOMS_CONVERTED=1` once. A new deployment chooses freely.
+
+The image must know the setting (ejabberd's entry point leaves `mod_muc`
+out; Prosody's configuration puts a component where its `muc` was): `make
+up` asks the image first and does not start one that does not.
 
 ### Checking DNS, ports and the certificate
 
@@ -1714,6 +1749,7 @@ make test-megolm        # live: MUX channels in Megolm mode with libtacky's devi
 make test-compat        # state directories made by master's make env go on: same files, modes, bytes; no image needed
 make test-check         # make check against a stand-in resolver and ports; no image needed
 make test-component     # a part added as a directory and nothing else; no image needed
+make test-rooms         # ROOMS=mux: make env, dns, show and the refusals; SERVER=prosody for Prosody; LIVE=1 brings it up; no image needed dry
 make test-parts         # live: ejabberd with the Telegram gateway and MUX together, both connected; ~2 min
 make test-federation    # live: FEDERATION on, a list, off, against two other servers; SERVER=prosody for Prosody; ~4 min
 make test-deltagram     # make env and make dns DELTAGRAM=1, compose config; no image needed
