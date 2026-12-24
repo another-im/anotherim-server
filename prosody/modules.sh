@@ -38,6 +38,13 @@ cat > $doc/copyright <<END
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: anotherim-server
 Source: https://dev.another.im/another-im/anotherim-server
+
+Files: *
+Copyright: 2026 Paavel A.
+License: MIT
+ The MIT License: the text is in the LICENSE of the repository and at
+ https://opensource.org/license/mit. Prosody itself is under the MIT
+ License too.
 END
 cat > $pkg/DEBIAN/control <<END
 Package: prosody-modules-anotherim
