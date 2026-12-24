@@ -664,7 +664,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest`, which is 0.6.5 now (`sha256:3e584d7b...`) |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: it has no released image, and until it has `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
-| MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`) |
+| MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`); with `ROOMS=mux` `mux:0.4.0-rc1`, a pre-release, which alone lets an ordinary client make a room ("Rooms") |
 | matrigram, with `MATRIGRAM=1` | its own repository | none yet: as deltagram, with `MATRIGRAM_IMAGE=` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
@@ -976,10 +976,14 @@ acl:
 (Conversations, Gajim, Dino, Monal) makes a room by entering an address
 nobody uses, and MUX allows that only where it is told to, from MUX 0.4.0
 on (an older MUX made rooms by its own request alone, and ignores the
-setting; the default image, the 0.3 line's, is such a one). It is seen
-working with MUX 0.4.0-rc1, on Prosody: a room made by joining, and its
-message read by another ordinary client. `ROOMS_BY_JOIN` says whether MUX
-is told (`MUX_POLICY_CREATE_BY_PRESENCE` in `state/<domain>/mux/env`):
+setting). So with `ROOMS=mux` a new deployment's MUX is `mux:0.4.0-rc1`,
+a pre-release, and `make env` says so in a line; `MUX=1` beside the
+server's own rooms stays on `mux:0.3`. A deployment keeps the MUX image
+it names: one that became `ROOMS=mux` on an older MUX is told the image
+that makes rooms by joining possible. It is seen working with MUX
+0.4.0-rc1, on Prosody: a room made by joining, and its message read by
+another ordinary client. `ROOMS_BY_JOIN` says whether MUX is told
+(`MUX_POLICY_CREATE_BY_PRESENCE` in `state/<domain>/mux/env`):
 
 - a deployment **made new** with `ROOMS=mux` has `ROOMS_BY_JOIN=1`;
 - a deployment that **had rooms of the server's own** (`ROOMS_CONVERTED=1`

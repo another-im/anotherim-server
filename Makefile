@@ -105,6 +105,9 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
+# (the tests' default. A deployment's is its description's: mux:0.3 beside
+# the server's own rooms, and with ROOMS=mux the 0.4 line, which alone lets
+# an ordinary client make a room; components/mux/component)
 MUX_IMAGE ?= $(REGISTRY)/mux:0.3
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -407,7 +410,7 @@ env:
 	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE)) IMAGE_DEFAULT=$(IMAGE) \
 	    APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MATRIGRAM_IMAGE=$(MATRIGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
+	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MATRIGRAM_IMAGE=$(MATRIGRAM_IMAGE) MUX_IMAGE=$(if $(filter command line environment,$(origin MUX_IMAGE)),$(MUX_IMAGE)) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's (dns.sh, which

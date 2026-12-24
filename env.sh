@@ -243,15 +243,16 @@ for c in $(components); do
         die "SERVER=$SERVER has no $sw=1: $u (README.md \"What each server has\").${f:+ SERVER=$f does.}"
     fi
     if img=$(cget "$c" image); then
-        # the image: IMAGE_NAME as given (the Makefile's default), else the
-        # deployment's own, else REGISTRY's (image_default=). A part whose
+        # the image: IMAGE_NAME as given, else the deployment's own, else
+        # REGISTRY's (image_default=; image_rooms= as the rooms). A part whose
         # image is not released yet (awaits=) has no default: it is taken
         # with an image given, or as the deployment has it, and else refused.
         eval "[ -n \"\${$img:-}\" ]" || ! v=$(saved compose.env "$img") || eval "$img=\$v"
         eval "[ -n \"\${$img:-}\" ]" || ! w=$(cget "$c" awaits) ||
             die "$sw=1 is not available yet: $w. With an image of your own: $img=..."
         eval "[ -n \"\${$img:-}\" ]" || {
-            d=$(cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw=1 needs its image: $img="
+            # (as the rooms' service another default, where its description has one)
+            d=$( { [ "$rooms" = "$c" ] && cget "$c" image_rooms; } || cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw=1 needs its image: $img="
             eval "$img=\$REGISTRY/\$d"
         }
     fi

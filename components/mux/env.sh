@@ -135,6 +135,14 @@ mux_write() {
     else
         rm -f "$state/compose.rooms.yaml"
     fi
+    # the image as the rooms: the default's note, or that the one the
+    # deployment keeps is another than the default
+    if [ "$rooms" = mux ] && mux_rooms_image=$(cget mux image_rooms); then
+        if [ "$MUX_IMAGE" = "$REGISTRY/$mux_rooms_image" ]; then
+            ! mux_note=$(cget mux image_rooms_note) || echo "make env: rooms: these rooms run on $mux_note ($MUX_IMAGE)" >&2
+        else echo "make env: rooms: the deployment's MUX is $MUX_IMAGE; an ordinary client makes a room by joining only from MUX 0.4.0 on: make env ... MUX_IMAGE=$REGISTRY/$mux_rooms_image, then make up, for that" >&2
+        fi
+    fi
     case $mux_by_join in
         1) echo "make env: rooms: a client makes a room by entering an address nobody uses, as on a server's own rooms (ROOMS_BY_JOIN=1; from MUX 0.4.0 on)" >&2 ;;
         0) echo "make env: rooms: ordinary clients cannot make rooms by entering an unused address (ROOMS_BY_JOIN=0): off until the old rooms are converted, since an old room's address looks unused to MUX and whoever still has it bookmarked would own a new, empty room by that name. ROOMS_BY_JOIN=1 turns it on" >&2 ;;

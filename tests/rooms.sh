@@ -48,7 +48,7 @@ wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare r
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$D"; return; fi
     [ "$live" != 1 ] || [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
-    wipe; cd "$root/state" && rm -rf -- "o.$D" "new.$D"
+    wipe; cd "$root/state" && rm -rf -- "o.$D" "new.$D" "side.$D"
     cd "$root" && rm -rf -- norooms
 }
 on_exit cleanup
@@ -93,7 +93,14 @@ out=$(menv ROOMS_BY_JOIN=1); menv >/dev/null
 check "the operator turns it on by hand, and it stays: MUX's env says 1, its command is as it was" \
     eval 'line "$state/compose.env" ROOMS_BY_JOIN=1 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && [ ! -e "$state/compose.rooms.yaml" ]'
 [ "$live" = 1 ] || {
+    # MUX's image: the deployment keeps the one it names; as the rooms the default is the 0.4 line
+    check "a deployment that had MUX beside its rooms keeps that image as the rooms, and is told what a newer one gives" \
+        eval 'line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.3 && grep -q "the deployment.s MUX is registry.example.org/im/mux:0.3; an ordinary client makes a room by joining only from MUX 0.4.0 on: make env ... MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc1" <<<"$out"'
     out=$(mk env DOMAIN=new.$D IP=$IP SERVER=$SERVER ROOMS=mux)
+    check "a deployment made new with ROOMS=mux has the 0.4 line by default, and make env says that it is a pre-release" \
+        eval 'line "$root/state/new.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc1 && grep -q "these rooms run on a pre-release of MUX (registry.example.org/im/mux:0.4.0-rc1)" <<<"$out"'
+    mk env DOMAIN=side.$D IP=$IP SERVER=$SERVER MUX=1 >/dev/null
+    check "MUX=1 beside the server's own rooms keeps the 0.3 line" line "$root/state/side.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.3
     check "a deployment made new with ROOMS=mux: on from the start" \
         eval 'line "$root/state/new.$D/compose.env" ROOMS_BY_JOIN=1 && line "$root/state/new.$D/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && grep -q "a client makes a room by entering an address nobody uses" <<<"$out"'
 }

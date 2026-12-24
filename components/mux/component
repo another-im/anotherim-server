@@ -18,6 +18,13 @@ fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behi
 domains_note=the accounts of the other domains are to it users of another server
 rooms_note=Meant for MUX 0.4.0 on: an older MUX lets no ordinary client (Conversations, Gajim, Dino, Monal) make a room.
 image=MUX_IMAGE
+# under REGISTRY, when none is given and the deployment names none: the 0.3
+# line beside the server's own rooms; as the rooms (ROOMS=mux) the 0.4
+# line, whose rooms an ordinary client can make, a pre-release for now.
+# When 0.4.0 is out the two become one and the note goes.
+image_default=mux:0.3
+image_rooms=mux:0.4.0-rc1
+image_rooms_note=a pre-release of MUX
 secret=MUX_COMPONENT m mux
 component_port=5348
 compose_ejabberd=compose.mux.yaml
