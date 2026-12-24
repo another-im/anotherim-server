@@ -132,6 +132,10 @@ check "and with a wrong one" has "anonymous: refused not-authorized (proof of wo
 out=$(client anon localhost 5223 $DOMAIN pow 2>&1 || true)
 check "with it, accepted" eval 'has "pow offered: yes" && has "anonymous: accepted"'
 
+# Whether the server's log has it. Read to the end: under pipefail grep -q,
+# which leaves at the first match, fails the pipe, and `!` made that an ok.
+logged() { "$ENGINE" logs "$NAME" 2>&1 | grep -F -- "$1" >/dev/null; }
+
 client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" "$channel" 15 >"$work/guest.out" 2>&1 &
 guest_pid=$!
 for _ in $(seq 60); do grep -q '^ready \|Error\|Traceback' "$work/guest.out" && break; sleep 0.5; done
@@ -157,7 +161,7 @@ check "the gateways" \
     eval 'for c in telegram delta; do has "fence iq to $c.$DOMAIN: error not-allowed" || exit 1; done'
 check "and a push enable" has "fence push enable: error not-allowed"
 check "and TURN (the external services; by the session, not the name)" has "fence external services: error not-allowed"
-check "no s2s connection was started" eval '! "$ENGINE" logs "$NAME" 2>&1 | grep -q "Outbound s2s connection started"'
+check "no s2s connection was started" eval '! logged "Outbound s2s connection started"'
 check "ann's archive holds nothing of the guest" [ "$(from_guest ann "$guest")" = 0 ]
 check "it may not make an account's invitation (the fence, by the session)" has "invite create-account: error not-allowed"
 check "nor change its password (and so become an account)" has "password change: error not-allowed"
@@ -211,7 +215,7 @@ out=$(client nouser2 localhost 5223 "ann@$DOMAIN" wrong-ann 2>&1 || true)
 check "and a wrong password is refused there" grep -q "^nouser2: refused" <<<"$out"
 out=$(client sasl2offer localhost 5223 "nobody@$DOMAIN" 2>&1 || true)
 check "one that names no account crashes no hook (mod_scram_upgrade)" \
-    eval 'grep -q "^sasl2: " <<<"$out" && ! "$ENGINE" logs "$NAME" 2>&1 | grep -q "c2s_inline_features"'
+    eval 'grep -q "^sasl2: " <<<"$out" && ! logged "c2s_inline_features"'
 
 # a guest whose server is killed under it, then the sweep at the next start
 client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 120 plain >"$work/crash.out" 2>&1 &

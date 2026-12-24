@@ -168,7 +168,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
   runs beside every node; MUX, the gateways and the directory run once,
   connected to any node, and every node's users reach them. The Matrix
-  gateway (`MATRIX_GW=1`) runs on every node, its rows in PostgreSQL
+  gateway (switched off now, "Matrix" below) would run on every node, its rows in PostgreSQL
   (ejabberd/modules/mod_matrix_gw/README.md, "In a cluster").
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
 - Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
@@ -254,7 +254,7 @@ Two ways, chosen at `make env`:
   | `SQL_HOST`, `SQL_PORT`, `SQL_DATABASE`, `SQL_USER`, `SQL_POOL`, `SQL_SSL` | the PostgreSQL ("PostgreSQL" above); `SQL_HOST` not given or `postgres`: the bundled one | `postgres`, 5432, `ejabberd`, `ejabberd`, 10, 0 |
   | `GUEST_SERVICES` | not a setting: where a guest may write, `[conference.<domain>]`, and `mux.<domain>` with `MUX=1` | |
   | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY`'s) or 0 for none | auto |
-  | `MATRIX_GW` | `1` turns the Matrix gateway on: the image then runs `ejabberd/matrix-gw.yml` (`ejabberd.yml` plus `mod_matrix_gw` and its 8448 listener) and `compose.matrix-gw.yaml` publishes 8448; `mod_megolm` is on either way | off |
+  | `MATRIX_GW` | the Matrix gateway `mod_matrix_gw`, switched off ("Matrix" below): `1` is refused, and a deployment that had it on loses it at the next `make env`; `mod_megolm` is on either way | off |
 
 - `secrets.env` (0600): the PostgreSQL's password (`SQL_PASSWORD`), the
   STUN secret and each component listener's `hosts` map (below), each made
@@ -301,11 +301,6 @@ secret in no one's env.
 - A (and AAAA) for `upload`, the TLS proxy's host for the uploads, unless
   `UPLOAD_URL` names another.
 
-Matrix federation (`MATRIX_GW=1`) needs no record of its own: other homeservers reach the
-gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
-open 8448 on the domain delegates with `/.well-known/matrix/server`
-instead, ejabberd/modules/mod_matrix_gw/README.md).
-
 `proxy.<domain>`, the bytestreams
 proxy, needs no record: a client asks it over XMPP, and its answer gives
 the server's `IP` and port 7777, which the client connects to by address.
@@ -323,8 +318,6 @@ Published on the host:
 - 5445 on the host's loopback alone (`UPLOAD_PORT`), the uploads over
   plain HTTP, for the TLS proxy that is `https://upload.<domain>` (see
   "Uploads");
-- 8448 for Matrix federation with `MATRIX_GW=1` (the Matrix gateway, our
-  fork of `mod_matrix_gw`: ejabberd/modules/mod_matrix_gw/README.md);
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
 - 7777 tcp for the SOCKS5 bytestreams proxy (file transfers between peers
   that cannot connect to each other); open it in the firewall to wherever
@@ -824,13 +817,25 @@ prints, for that domain). Pushes for MUX's rooms need the
 `ejabberd-mod-apush` package of this release or later (`make module-deb`);
 an older one pushes none of them. Nothing else in ejabberd changes.
 
-Beyond that, Megolm channels (a channel whose room is a Matrix room the gateway hosts,
-open to Matrix users) need the Matrix gateway to take `mux.<domain>` as
-its Matrix user `@mux:<domain>`: the image's `mod_matrix_gw` (`MATRIX_GW=1`, `ejabberd/matrix-gw.yml`) has
-`service_users: [{host: "mux.@DOMAIN@", user: mux, name: MUX}]`, and a
-server on ProcessOne's package adds the same to its `mod_matrix_gw`
-(ejabberd/modules/mod_matrix_gw/README.md, "Service users and service
-rooms"). An account named `mux` is then refused by the gateway.
+Megolm channels (encrypted with Megolm, chosen when a channel is made) need
+no Matrix gateway: `mod_megolm` hands out their one-time keys. Channels
+that mirror a Matrix room did need one; MUX has refused to make them since
+0.2.0.
+
+### Matrix
+
+The server does not federate with Matrix now. `mod_matrix_gw`, our fork of
+ejabberd's Matrix gateway, is switched off (2026-12-24): `make env
+MATRIX_GW=1` is refused, and the next `make env` of a deployment that had
+it on turns it off and says so. Its signing key (`secrets.env`) and its
+rows in PostgreSQL stay: keep both, they say which Matrix rooms the users
+were in. Those rooms are out of reach meanwhile, and what is written there
+does not arrive. The module, its package and its rigs (`make test-matrix`,
+`test-matrix-cluster`) are still here, as the reference for what replaces
+it.
+
+A `/.well-known/matrix/server` that names this server, or a published port
+8448, has no use while it is off.
 
 ### Guests
 
@@ -1024,11 +1029,34 @@ A server on ProcessOne's ejabberd package gets the same with four things:
 
 ### The admin
 
-`admin@<domain>` is the admin. To create the account:
+`admin@<domain>` is the admin, and only the operator makes that account:
 
 ```sh
 docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl register admin <domain> <password>
 ```
+
+Do it right after the first `make up`. No client can register `admin`, in
+band or through an invitation, nor the other names of a role
+(`administrator`, `root`, `postmaster`, `abuse`, `security`, `support`,
+`hostmaster`, `webmaster`, `noc`, `sysadmin`, `sysop`); `ejabberdctl
+register` makes them. The admin may run the ad-hoc administration commands
+(XEP-0133) from a client: other accounts' passwords, their removal, the
+node's restart.
+
+**Before 0.1.1** the admin was whoever held the name `admin`, and a client
+could register it: on a server whose operator had not made the account
+yet, the first stranger to register `admin` was its administrator. On a
+deployment made with an older image, make sure the account is yours: the
+command above; if it answers that the account exists and you did not make
+it, `ejabberdctl change_password admin <domain> <password>` and
+`ejabberdctl kick_user admin <domain>`. A stranger who held the name could
+set any account's password and so open it: look in ejabberd's log (`make
+logs`) for the passwords changed since the server was made, give those
+users new ones, and look at the accounts that are there (`ejabberdctl
+registered_users <domain>`). The fix is in the image: pull
+the one your deployment names (`IMAGE=` in its `compose.env`, `:latest` by
+default: `make up` alone fetches no newer one) and `make up`; nothing in `state/` changes, and an administrator
+called `admin@<domain>` stays one.
 
 The admin API on the loopback's 5280 takes the admin's OAuth token alone
 (no password, nothing for the address; the sidecars share that loopback):
@@ -1309,6 +1337,7 @@ make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_clo
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min
 make test-client-access # live: XEP-0494, a user's clients listed and revoked
+make test-admin-name    # live: no client registers admin or another role's name; ejabberdctl does; ~1 min
 make test-tombstones    # live: a deleted username refused, freed by hand, expired
 make test-account-quota # live: the account quota: PEP to the byte, the archive trimmed
 make test-archive-partition # the archive partitioned: migration under a writer, plans, rollback, the image on it; ~5 min
