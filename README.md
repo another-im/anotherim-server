@@ -1848,8 +1848,14 @@ to another ejabberd release, and rebuild it for that one.
 anotherim-server and the modules of ours are under the MIT License
 ([LICENSE](LICENSE)): the Makefile and the scripts, the compose files, the
 tests, our ejabberd modules (`ejabberd/modules/`, but for the one fork
-below), our Prosody modules (`prosody/mod_*`) and our two Openfire plugins
-(`openfire/plugin/`, `openfire/privilege-plugin/`).
+below), our Prosody modules (`prosody/mod_*`) and our Openfire plugin
+(`openfire/plugin/`, with `openfire/Setup.java`).
+
+One module of ours is not: `openfire/privilege-plugin/`, the XEP-0356
+plugin for Openfire, is under the GNU General Public License, version 3
+(its `LICENSE` and the header of each file). It was written with the
+Openfire plugin of tackygram, by og9jcr2gy and under that licence, as its
+model.
 
 What is somebody else's code changed keeps that code's licence:
 
