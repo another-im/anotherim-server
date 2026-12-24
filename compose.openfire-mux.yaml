@@ -15,11 +15,12 @@ services:
     depends_on: !override [openfire, mux-tls]
     # compose.mux.yaml's command again, for -anonymous-users: Openfire names a
     # guest by a random UUID, and one MUX does not know for a guest becomes a
-    # member of the room its link opens
+    # member of the room its link opens. The UUID alone: the other servers'
+    # patterns are names people may have here (guest-ada)
     command: ["-data", "/var/lib/mux", "-public-ip", "${MUX_PUBLIC_IP:?}",
               "-voice-bind", "0.0.0.0:7880", "-turn", "off", "-voice-turn-udp", "3479", "-voice-turn-tls", "5349",
               "-turn-host", "${DOMAIN:?}", "-tls-cert", "/run/tls/cert.pem", "-tls-key", "/run/tls/key.pem",
-              "-anonymous-users", "^guest-[0-9a-f]+$$|^[0-9]{16,}$$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$$"]
+              "-anonymous-users", "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$$"]
   mux-tls:
     extends: {file: compose.mux.yaml, service: mux-tls}
     volumes: !override

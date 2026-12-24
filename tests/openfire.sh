@@ -425,10 +425,10 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
         check "with a proof of work alone, over the WebSocket too" \
             eval '[ "$(grep -c "^anonymous: refused not-authorized" <<<"$out")" = 2 ] && has "anonymous: accepted" "websocket guest, nopow: failure" "websocket guest, pow: success"'
         guest_checks
-        out=$(c muxlink ann@$DOMAIN secret-ann mux.$DOMAIN byinvitation bob@$DOMAIN secret-bob)
+        out=$(c register $DOMAIN guest-ada secret-ada; c muxlink ann@$DOMAIN secret-ann mux.$DOMAIN byinvitation guest-ada@$DOMAIN secret-ada)
         show
         # MUX before 0.4 lets no guest in by the link of an ordinary client's join, 0.4 as a guest
-        check "by a MUX room's link an account comes in as a member, a guest never" \
+        check "by a MUX room's link an account comes in as a member, one named guest-ada too, a guest never" \
             eval 'has "account: affiliation member, role participant" && matches "^guest: \(affiliation none, role participant\|refused error registration-required\)$"'
         check "and a guest without the link not at all" matches '^nolink: refused '
         property plugin.anotherim.guests.max-sessions 2
