@@ -98,6 +98,11 @@ part_image() {  # part_image NAME: the image this tree would take for the part (
     [ -n "${REGISTRY:-}" ] && _d=$( { [ "${rooms:-muc}" = "$1" ] && cget "$1" image_rooms; } || cget "$1" image_default) && echo "$REGISTRY/$_d"
 }
 
+is_ip() {   # is_ip WORD: an IPv4 address
+    echo "$1" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+    for _o in $(echo "$1" | tr . ' '); do [ "$_o" -le 255 ] || return 1; done
+}
+
 # --- descriptions
 get() {     # get FILE KEY: KEY's value in a description (the first); fails when it has none
     sed -n "s/^$2=//p" "$1" 2>/dev/null | grep -m1 .

@@ -131,7 +131,7 @@ MATRIGRAM ?=
 MATRIGRAM_IMAGE ?=
 LEGACY_MX ?=
 SMARTHOST ?=
-need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
+need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))$(if $(word 2,$(DOMAIN)),$(error DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$(DOMAIN)'))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env

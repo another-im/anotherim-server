@@ -361,6 +361,15 @@ check "and on that host it is fixed again" grep -q 'SQL_HOST is fixed' <<<"$(mk 
 mk env DOMAIN=fj.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fj.$D
 check "another NODE beside a database that is not the first host's is still refused" \
     grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
+# DOMAIN and IP are looked at before anything is made of them
+for bad in ../x 'Chat.example.org' 'a..example.org' '.example.org' 'example.org.' 'a b.example.org'; do
+    check "DOMAIN='$bad' is refused, and no directory is made for it" \
+        eval 'grep -q "DOMAIN is a domain in small letters" <<<"$(mk env DOMAIN="$bad" IP=192.0.2.8 || true)" && [ ! -e "$t/state/$bad" ] && [ ! -e "$t/x" ]'
+done
+for bad in 192.0.2 192.0.2.8.9 2001:db8::7 chat.example.org 300.1.1.1; do
+    check "IP=$bad is refused: the public IPv4 address" \
+        eval 'grep -q "IP is the server.s public IPv4 address" <<<"$(mk env DOMAIN=ipbad.$D IP=$bad || true)" && [ ! -e "$t/state/ipbad.$D" ]'
+done
 # the server's image: named by the release's tag, never :latest; kept until another is given
 for s in ejabberd prosody openfire; do
     n=anotherim-server$([ $s = ejabberd ] || echo -$s)

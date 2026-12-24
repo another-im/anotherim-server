@@ -124,8 +124,12 @@
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${POSTGRES_IMAGE:?}"
 here=$(cd "$(dirname "$0")" && pwd)
-state=$here/state/$DOMAIN
 . "$here/frame.sh"
+# DOMAIN names the state directory and compose's project, IP goes into the
+# server's settings: both as they must be, before anything is made of them
+case $DOMAIN in *[!a-z0-9.-]*|.*|*.|*..*|-*) die "DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$DOMAIN'" ;; esac
+is_ip "$IP" || die "IP is the server's public IPv4 address, not '$IP'"
+state=$here/state/$DOMAIN
 # the server's image: as given, else as the deployment has it, else the
 # Makefile's default (this tree's release tag): a deployment keeps the image
 # it names until another is given
@@ -382,7 +386,6 @@ case $mode in
     cluster)
         node=$(keep compose.env NODE '') seed=$(keep compose.env SEED '')
         dist_port=$(keep compose.env ERL_DIST_PORT 4370) upload_dir=$(keep compose.env UPLOAD_DIR '')
-        is_ip() { echo "$1" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
         is_ip "$node" || die "MODE=cluster: NODE is this host's private IPv4 address, not '$node'"
         [ -z "$seed" ] || is_ip "$seed" || die "SEED is the first node's private IPv4 address, not '$seed'"
         [ "$seed" != "$node" ] || seed=
