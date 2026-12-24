@@ -24,7 +24,7 @@ openfire_check() {
         eval "[ -z \"\${$v:-}\" ]" || openfire_no "$v" "it is a cluster's setting"
     done
     [ -z "$MATRIX_GW" ] || openfire_no MATRIX_GW=1 "the Matrix gateway is an ejabberd module"
-    [ -z "$DELTAGRAM" ] || openfire_no DELTAGRAM=1 "the Delta Chat gateway needs privileged access (XEP-0356)"
+    [ -z "$DELTAGRAM" ] || openfire_no DELTAGRAM=1 "the Delta Chat gateway has not passed its tests on Openfire yet"
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's"
     pow=$(pick settings.env POW_DIFFICULTY 6)
     case $pow in [0-9]|[1-9][0-9]) ;; *) die "POW_DIFFICULTY is a number of hex digits, not '$pow'" ;; esac
