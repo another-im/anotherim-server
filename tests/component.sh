@@ -203,6 +203,39 @@ check "make update pulls the deployment's images first, then does make up" \
     eval '[ "$(sed -n "s/^compose-would-run .* \(pull\|up\)\( -d --remove-orphans\)\{0,1\}$/\1/p" <<<"$out" | xargs)" = "pull up" ]'
 mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody FEDERATION=off IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
 check "the same with SERVER=prosody" grep -q 'make up: FEDERATION=off is set' <<<"$(up DOMAIN=up.$D)"
+# podman, the server's container to be made anew: the images first (one that
+# is here is not asked for, whatever its tag), then the taking down
+cat > "$tmp/podman-stub" <<EOF
+#!/bin/sh
+case "\$1 \${2:-}" in
+    --version*) echo "podman version 0 (stub)" ;;
+    "image inspect") case \$3 in *absent*) exit 1 ;; esac ;;
+    pull*) echo "podman \$*" >> "$tmp/podman.log"; exit 1 ;;
+    *) exec "$here/compat/engine" "\$@" ;;
+esac
+EOF
+cat > "$tmp/recreate-stub" <<EOF
+#!/bin/sh
+echo "compose \$*" >> "$tmp/podman.log"
+case "\$*" in
+    *"config --images"*) sed -n 's/^IMAGE=//p' "\$2" ;;
+    *"config --services"*) ;;
+    *--dry-run*) echo " Container x-ejabberd-1  Recreate" ;;
+    *" pull "*) ! grep -q '^IMAGE=.*\(:latest\|absent\)' "\$2" ;;    # (compose asks for a :latest that is here too)
+esac
+EOF
+chmod +x "$tmp/podman-stub" "$tmp/recreate-stub"
+pup() {     # pup IMAGE: make env with it, make up on the stand-ins; what they were asked in podman.log
+    mk env DOMAIN=pu.$D IP=192.0.2.8 IMAGE=$1 >/dev/null; : > "$tmp/podman.log"
+    make -C "$t" --no-print-directory -s up DOMAIN=pu.$D ENGINE="$tmp/podman-stub" COMPOSE="$tmp/recreate-stub" 2>&1
+}
+moves() { grep -v -e --dry-run "$tmp/podman.log" | sed -n 's/^compose .* \(down\|up\) .*/\1/p' | xargs; }
+rc=0; out=$(pup registry.example.org/im/absent:1) || rc=$?
+check "podman: an image that is not here and cannot be fetched: make up stops, nothing is taken down for it" \
+    eval '[ $rc != 0 ] && grep -q "make up: .*nothing is stopped" <<<"$out" && [ -z "$(moves)" ]'
+rc=0; out=$(pup localhost/im/own:latest) || rc=$?
+check "  an image of this machine alone, called :latest: it is not asked for, and the deployment starts on it" \
+    eval '[ $rc = 0 ] && [ "$(moves)" = "down up" ]'
 # the reserved names: one list for the servers, and a deployment's own
 want=$(grep -v '^#' "$root/reserved-names" | xargs)
 check "ejabberd.yml's RESERVED_NAMES is the file reserved-names, name for name" \

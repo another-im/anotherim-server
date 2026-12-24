@@ -17,7 +17,8 @@
 # before; then make up once more with nothing changed: no line of taking
 # down, the server's container not started anew; then a new image that
 # does not exist: make env or make up ends with an error, nothing is taken
-# down for it, the server runs on and the day passes.
+# down for it, the server runs on and the day passes; then the new image
+# under a name that is on this machine alone, tagged :latest: it starts.
 # DOMAIN and COMPOSE_PROJECT_NAME place the run; KEEP=1 leaves it running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -45,6 +46,7 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
     wipe
+    [ -z "${tagged:-}" ] || "$ENGINE" untag "$tagged" "$tagged" >/dev/null 2>&1 || true
 }
 on_exit cleanup
 case $SERVER in
@@ -122,6 +124,13 @@ check "and nothing was taken down for it: the server's container is the same, an
     eval '[ "$(started)" = "$before" ] && ready'
 out=$(mk env IP=$IP "${settings[@]}" IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || true
 day "after the image that was not there"
+# an image of this machine alone, called :latest: on no registry, and not asked for there
+own=localhost/anotherim-test/update-$SERVER:latest
+"$ENGINE" tag "$NEW_IMAGE" "$own"; tagged=$own
+before=$(started)
+check "an image that is on this machine alone and called :latest: make up starts it" apply "$own"
+check "the server runs it, its container started anew" eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$own" ]'
+day "on the image of this machine alone"
 [ "$fail" = 0 ] || compose logs --tail 25 2>&1 | tail -60
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail
