@@ -57,8 +57,10 @@ hook() {    # hook FUNCTION ARGS...: run it when there is one
 
 # --- which parts are on
 # was_on NAME: the deployment has the part, by compose.env's COMPOSE_FILE
-# naming one of its overlays (how a part has always been kept)
+# naming one of its overlays (how a part has always been kept); in a
+# cluster PARTS_ELSEWHERE names those that run on another host
 was_on() {
+    ! has_word "$1" $(saved compose.env PARTS_ELSEWHERE || :) || return 0
     _files=:$(saved compose.env COMPOSE_FILE || :):
     for _o in $(sed -n 's/^compose_[a-z0-9_]*=//p' "$here/components/$1/component"); do
         case $_files in *":$_o:"*) return 0 ;; esac

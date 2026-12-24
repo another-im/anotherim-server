@@ -472,7 +472,14 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   empty database they make the tables one at a time). After a restart a
   node finds itself listed. `make leave` takes this node out:
   it stops and another running node removes it from the cluster; `make up`
-  brings it in again. To run it alone instead, empty its `database` volume
+  brings it in again. **A host lost for good** cannot leave by itself:
+  `make forget DOMAIN=... NODE=<its private address>` on a host that runs
+  takes it out. A new one at the same address needs no `forget`: with an
+  empty `database` volume and `SEED=` a host that runs, it joins in the old
+  one's place. **The first host too must then be given `SEED=`**: it was made
+  without, and an empty node without `SEED` starts a cluster of its own on
+  the same PostgreSQL, two servers that do not know each other's sessions
+  (`make env DOMAIN=... SEED=10.0.0.2`, then `make up`). To run it alone instead, empty its `database` volume
   and `make env` without `SEED` first (its mnesia still names the
   cluster). A node that was single first starts with an empty `database`
   volume (its mnesia names the old node).
@@ -486,8 +493,20 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   writable by uid 9000; `upload.<domain>` proxies to any node.
 - Components: the component listeners take connections on `NODE` too
   (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
-  runs beside every node; MUX, the gateways and the directory run once,
-  connected to any node, and every node's users reach them. **MUX is one
+  runs beside every node; MUX and the gateways run once, connected to any
+  node, and every node's users reach them. They run on the host whose
+  `PARTS_HERE` is 1: the one made without `SEED`, unless said otherwise;
+  the others have their settings and secrets (the guests' logins with them)
+  and no service of theirs. They are outside the node there and connect to
+  `CLUSTER`, the private addresses of all the nodes: when the node they are
+  on stops, they connect to another. Give it on that host:
+  `make env DOMAIN=... CLUSTER="10.0.0.1 10.0.0.2 10.0.0.3"` (`NODES`, of
+  `make dns`, are the public ones). To move them: `PARTS_HERE=0` and `make
+  up` there first, their volumes (`mux`, `tackygram`) and
+  `state/<domain>/tackygram/` copied, then `PARTS_HERE=1`, `CLUSTER=` and
+  `make up` on the other host, and the records of `sfu.<domain>` and the
+  ports they publish follow. Two that run at once split the traffic: each
+  node's users would have a MUX of their own. **MUX is one
   instance on one server, also beside a cluster.** While its host or its
   container is away, its rooms are away: nobody enters them or writes
   there, their voice calls end, and with `ROOMS=mux` those are all the
@@ -510,7 +529,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   standing for the private link, the operator's PostgreSQL prepared by
   `make pg-schema`, `make status`, `make dns`, `make leave` and back).
   Not tested: two real machines; `compose.cluster.yaml`'s published ports
-  (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5351`: the test
+  (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5352`: the test
   puts the node on the private network instead) and compose.yaml's;
   `make pg-schema`'s psql over `--network host` (the test runs it on the
   private network); `compose.cluster-postgres.yaml` (the first node's

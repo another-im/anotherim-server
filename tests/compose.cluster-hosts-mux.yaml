@@ -1,0 +1,9 @@
+# tests/cluster-hosts.sh, on the host where MUX runs (PARTS_HERE=1),
+# beside compose.cluster-hosts.yaml: nothing published on the machine, the
+# component on the private network, where the nodes of CLUSTER are.
+services:
+  mux:
+    ports: !reset []
+    networks:
+      default: {}
+      private: {}

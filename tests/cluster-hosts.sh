@@ -10,10 +10,11 @@
 # before the first node starts); one uploads directory they all mount.
 #
 #   tests/cluster-hosts.sh [IMAGE]    `make test-cluster-hosts`
+#   MUX_IMAGE=...                     MUX with it, on host A alone, connected to any node (CLUSTER)
 #
 # What one machine cannot do, and how it is done instead: a host's
 # addresses are not this machine's, so compose.cluster.yaml's published
-# ports (NODE:ERL_DIST_PORT, NODE:5347-5348, NODE:5350-5351) and
+# ports (NODE:ERL_DIST_PORT, NODE:5347-5348, NODE:5350-5352) and
 # compose.yaml's are reset by tests/compose.cluster-hosts.yaml, which puts
 # the node on the private network at NODE instead; make pg-schema's psql
 # runs with --network host, which reaches no container network of a
@@ -65,7 +66,11 @@ on_exit cleanup
 trap 'echo "stopped by a failing command at line $LINENO"' ERR
 
 # files H: host H's compose files, make env's and the overlay
-files() { echo "$(sed -n 's/^COMPOSE_FILE=//p' "$work/$1/state/$DOMAIN/compose.env"):tests/compose.cluster-hosts.yaml"; }
+files() {
+    local f; f=$(sed -n 's/^COMPOSE_FILE=//p' "$work/$1/state/$DOMAIN/compose.env"):tests/compose.cluster-hosts.yaml
+    case $f in *compose.mux-cluster.yaml*) f=$f:tests/compose.cluster-hosts-mux.yaml ;; esac
+    echo "$f"
+}
 # hc H ARGS...: compose in host H's project
 hc() {
     local h=$1; shift
@@ -132,12 +137,12 @@ PY
 
 echo "1. host A, the first node"
 common=(MODE=cluster SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_IMAGE=$APUSHD_IMAGE
-        POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity)
+        POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity ${MUX_IMAGE:+MUX=1 MUX_IMAGE="$MUX_IMAGE" CLUSTER="$ipA $ipB $ipC"})
 mk a env IP=192.0.2.21 NODE=$ipA SQL_PASSWORD=$sqlpw "${common[@]}" >/dev/null
 mk a certs-selfsigned >/dev/null
 envA=$work/a/state/$DOMAIN/compose.env
 check "make env MODE=cluster: compose.yaml and compose.cluster.yaml, no bundled PostgreSQL" \
-    grep -qx 'COMPOSE_FILE=compose.yaml:compose.cluster.yaml' "$envA"
+    grep -qx "COMPOSE_FILE=compose.yaml:compose.cluster.yaml${MUX_IMAGE:+:compose.mux-cluster.yaml:state/$DOMAIN/compose.nodes.yaml}" "$envA"
 check "the node's settings (NODE, no SEED, ERL_DIST_PORT 4370, the components on 0.0.0.0)" \
     eval 'grep -qx "NODE=$ipA" "$work/a/state/$DOMAIN/settings.env" && grep -qx "SEED=" "$work/a/state/$DOMAIN/settings.env" &&
         grep -qx ERL_DIST_PORT=4370 "$work/a/state/$DOMAIN/settings.env" &&
@@ -208,6 +213,7 @@ check "an upload slot of host A's, PUT on host B" has "put: 201"
 check "read through host A's and C's" has "get through http://$ipA:5445: 200 same" "get through http://$ipC:5445: 200 same"
 check "the file in the shared directory" eval '[ -n "$(find "$uploads" -type f -name a_file.bin)" ]'
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$work/a/state/$DOMAIN/secrets.env"; }
+if [ -z "${MUX_IMAGE:-}" ]; then
 complog=$(mktemp)
 x stubcomp $ipA 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 60 >"$complog" 2>&1 & bg_pids+=($!)
 wait_for 20 grep -qx "connected $ipA" "$complog" || true
@@ -217,6 +223,24 @@ check "a user on host B reaches it ($out)" has "info: result $ipA"
 out=$(x info $ipC 5223 "fay@$DOMAIN" secret-fay "mux.$DOMAIN" 2>&1 || true)
 check "and one on host C ($out)" has "info: result $ipA"
 rm -f "$complog"
+else
+    # MUX as an operator has it: on host A alone (B and C were made with SEED)
+    muxed() { [ -n "$(hc "$1" ps -q mux 2>/dev/null)" ] && grep -q "connected as mux.$DOMAIN" <<<"$(hc "$1" logs mux 2>&1)"; }
+    wait_for 90 muxed a || true
+    check "MUX runs on host A and is connected" muxed a
+    for h in b c; do check "and none runs on host ${h^^}" [ -z "$(hc $h config --services | grep -x mux)" ]; done
+    out=$(x muxroom $ipB 5223 "ann@$DOMAIN" secret-ann "mux.$DOMAIN" town 2>&1 || true)
+    check "a room made by a user on host B ($out)" has "created town@mux.$DOMAIN"
+    talk() { out=$(x xmuc 5223 "town@mux.$DOMAIN" "ann@$DOMAIN" secret-ann $1 "bob@$DOMAIN" secret-bob $2 "fay@$DOMAIN" secret-fay $3 2>&1 || true); has "three gets two's message: yes" "owner gets two's message: yes" "two gets three's message: yes"; }
+    check "users on the three hosts in it" talk $ipA $ipB $ipC
+    hc a stop -t 60 ejabberd >/dev/null 2>&1; t=$(date +%s)
+    wait_for 90 talk $ipB $ipC $ipB || true
+    check "host A's node stopped, MUX beside it goes on with another node ($(($(date +%s) - t)) s)" talk $ipB $ipC $ipB
+    mk a up >/dev/null 2>&1 || true
+    wait_for 120 on a started >/dev/null 2>&1 || true
+    wait_for 90 all a || true
+    check "host A's node back: users on the three hosts again" talk $ipA $ipB $ipC
+fi
 
 echo "4. make dns"
 out=$(mk a dns IP=192.0.2.21 NODES="192.0.2.21 192.0.2.22 192.0.2.23" 2>&1 || true)
@@ -259,8 +283,12 @@ lose c
 two() { [ "$(nodes_of "$1")" = "ejabberd@$ipA ejabberd@$ipB " ]; }
 wait_for 60 two a || true
 check "host C lost: A and B go on ($(nodes_of a))" two a
-rc=0; out=$(mk c leave 2>&1) || rc=$?
-echo "      make leave on the lost host: exit $rc: $(tail -1 <<<"$out")"
+rc=0; out=$(mk a forget NODE=$ipB 2>&1) || rc=$?
+check "make forget of a node that runs is refused" eval '[ "$rc" != 0 ] && two a'
+rc=0; out=$(mk a forget NODE=$ipC 2>&1) || rc=$?
+known=$(on a list_cluster_detailed 2>/dev/null | grep -c "^'*ejabberd@" || true)
+check "make forget NODE=C on host A: C is known no more ($rc, $known known)" [ "$rc:$known" = 0:2 ]
+[ "$rc" = 0 ] || echo "$out" | tail -4 | sed 's/^/      /'
 mk c up >/dev/null 2>&1 || true
 wait_for 120 on c started >/dev/null 2>&1 || true
 wait_for 90 all c || true

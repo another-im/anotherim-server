@@ -101,7 +101,7 @@ if [ -f "$state/postgres.env" ]; then row database "the bundled PostgreSQL"
 else row database "your PostgreSQL at $(saved settings.env SQL_HOST || echo '?')"; fi
 row CERTS "$(saved compose.env CERTS || echo files)"
 mode=$(saved compose.env MODE || echo single)
-row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE)$(s=$(saved compose.env SEED) && [ -n "$s" ] && echo ", joins $s")")"
+row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE)$(s=$(saved compose.env SEED) && [ -n "$s" ] && echo ", joins $s")$([ "$(saved compose.env PARTS_HERE)" = 0 ] && echo "; MUX and the gateways run on another host (PARTS_HERE=0)" || echo "; MUX and the gateways, those that are on, run here")")"
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
 row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"

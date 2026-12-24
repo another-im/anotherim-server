@@ -10,6 +10,6 @@ services:
       # the components, for one that runs on another host (MUX, the gateways,
       # the directory); apushd runs beside every node
       - "${NODE:?}:5347-5348:5347-5348"
-      - "${NODE:?}:5350-5351:5350-5351"
+      - "${NODE:?}:5350-5352:5350-5352"
     volumes:
       - ${UPLOAD_DIR:?}:/opt/ejabberd/upload:z
