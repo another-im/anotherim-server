@@ -180,6 +180,27 @@ Realtime.
 | backup | `pg_dump`, the `uploads` volume, `state/<domain>/` | `pg_dump`, the `prosody` volume, `state/<domain>/` | `pg_dump`, the `openfire` volume, `state/<domain>/` |
 | a cluster (`MODE=cluster`) | stock, and patches [`test-cluster`] | no: one process | no: one Openfire |
 
+### Tested: servers and components
+
+How far each server has been run together with each part, on 2026-12-24.
+Numbers are checks passed / failed. **whole**: the full run of that version,
+clean. **part**: some of it, or an earlier version, as named. **none**: never
+run together. The work goes on; this table is renewed with it.
+
+| | ejabberd | Prosody | Openfire |
+|---|---|---|---|
+| the server with our parts | **whole**: 26.12's upgrade 77/0, a cluster of three nodes on one machine 95/0, push 70/0, guests 61/0 | part: 77/0; 93/0 with ten restarts, cut short at its end | part: 96/1, a race in the test, not run again |
+| the server with nothing of ours | none | none | part: 40/0, stopped before its end |
+| [MUX](https://dev.another.im/another-im/mux) 0.3.2 | **whole**: 171/0 | **whole**: 163/0 | none |
+| MUX 0.4.0-beta2, in work | part: 128/1, the test's own fault | part: 125/0 | none |
+| [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole** with privileges: 2200/0; without them running | part, 0.6.3: 1622/7 with privileges, 1854/12 without; whose faults is open | part, 0.6.4: 2161/0 |
+| tackygram 0.7.0-beta1, in work | part: 1323/3, two of them the test's, one open | part: subscriptions 33/1, the test's own fault | part: 317/0, stopped by a missing file |
+| [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 | part: 353/1 | part: 343/11 | none |
+| deltagram 0.1.0, a tag only | none | none | part: 169/1, without rooms |
+| deltagram 0.2, in work | no build yet | no build yet | no build yet |
+| matrigram 0.2, in work | no build yet | no build yet | no build yet |
+| all parts at once | none | none | none |
+
 ## What the server does
 
 With ejabberd; what of it Prosody has is in the table above.
