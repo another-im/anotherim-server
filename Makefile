@@ -124,7 +124,7 @@ test-push: image
 # Other servers' accounts pushed through push.<domain>: a stock ejabberd and
 # a Prosody federating with the deployment under a test CA, apushd's public
 # path (its secret, its limits). `tests/push-public.sh up` keeps it running
-# as a rig for libtacky's and apushd's own tests and prints where it is. ~2 min.
+# as a rig for libtacky's and apushd's own tests and prints where it is. ~10 min.
 test-push-public: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-public.sh
 

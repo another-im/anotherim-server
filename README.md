@@ -1288,7 +1288,7 @@ make test-guests        # live: anonymous logins with MUX=1, proof of work, fenc
 make test-acme          # live: the compose deployment with CERTS=acme against step-ca; ~2 min
 make test-push          # live: a push end to end on the compose deployment
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
-make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~2 min
+make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~10 min; apushd 0.5 on
 make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_cloud_notify, through push.<domain>; ~4 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min

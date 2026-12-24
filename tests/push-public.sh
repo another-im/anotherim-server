@@ -42,10 +42,12 @@
 # ejabberd drops the registration at once (a second message, no second
 # publish), Prosody 13.0 never (its push error handler fails). With
 # PUBLIC_PUSH_DENY naming foreign-pr.test (make env again, apushd
-# restarted) its command and its publishes are refused. With a domain rate
-# of 3 a minute a burst is cut with `wait`, the registration kept: a push
-# gets through once the bucket has refilled. apushd never logs a message's
-# text.
+# restarted) its command and its publishes are refused. Contentless messages
+# to one registration within 30 s are two pushes (apushd 0.5 on): the first
+# at once, the rest acknowledged and one more when the 30 s end; they do not
+# spend the domain's rate. Past that rate a publish is answered `wait`, the
+# registration kept: a push gets through once the bucket has refilled.
+# apushd never logs a message's text.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -201,6 +203,11 @@ refusals() {    # refusals TOKEN WHY: how many public publishes for TOKEN apushd
 }
 more() { [ "$($1 "$2" "$3")" -gt "$4" ]; }    # more FUNCTION TOKEN KIND N: above N
 
+settled() {     # settled TOKEN: until apushd holds no message for TOKEN back (30 s after its last push)
+    local n
+    while n=$(pushes "$1" message); sleep 33; [ "$(pushes "$1" message)" != "$n" ]; do :; done
+}
+
 secret_of() { sed -n 's/^secret: //p' <<<"$1"; }
 register() {    # register SERVER PORT JID TOKEN TAG: the command's output
     client pubreg "$1" "$2" "$3" "secret-${3%%@*}" "push.$DOMAIN" push-module=demo "node=$4" "tag=$5" 2>&1 || true
@@ -247,7 +254,8 @@ for who in alice:$EJ:$sa:bob carol:$PR:$sc:dave; do
     out=$(client fenable $server 5223 $user@$server secret-$user push.$DOMAIN tok-$user hibernate \
         pushModule=demo "secret=$secret" apushTag=acct-$user 2>&1 || true)
     check "$user hibernates with push enabled ($(head -1 <<<"$out"))" grep -qxF "push: result" <<<"$out"
-    sleep 2
+    # the session's start may push the earlier offline message again (Prosody)
+    settled tok-$user
     w=$(pushes tok-$user wake) m=$(pushes tok-$user message)
     client fsend $server 5223 $sender@$server secret-$sender $user@$server receipt >/dev/null
     wait_for 15 more pushes tok-$user wake "$w" || true
@@ -340,23 +348,37 @@ before=$(pushes tok-alice message)
 client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message >/dev/null
 check "bob's message to alice still a push" wait_for 15 more pushes tok-alice message "$before"
 
-# A domain over its rate (3 a minute here): the burst is cut with wait,
-# and the foreign server keeps the registration.
-DOMAIN_RATE=3 home_env PUBLIC_PUSH_DENY=
-n=$(connected)
-compose restart apushd >/dev/null 2>&1
-wait_for 30 eval '[ "$(connected)" -gt "$n" ]' || true
-before=$(pushes tok-alice message)
+# A burst to one registration: the first message at once, the rest held for
+# one more push 30 s later, none of them on the domain's rate (3 a minute here).
+rate() {        # rate N: the domain's rate N a minute, apushd restarted
+    DOMAIN_RATE=$1 home_env PUBLIC_PUSH_DENY=
+    n=$(connected)
+    compose restart apushd >/dev/null 2>&1
+    wait_for 30 eval '[ "$(connected)" -gt "$n" ]' || true
+}
+limited() { compose logs --no-log-prefix apushd 2>&1 | grep -F 'domain over its rate' | grep -c -F "domain=$EJ" || true; }
+rate 3
+before=$(pushes tok-alice message) waits=$(limited)
 client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message message message message message message >/dev/null
 sleep 5
-got=$(($(pushes tok-alice message) - before))
-limited=$(compose logs --no-log-prefix apushd 2>&1 | grep -F 'domain over its rate' | grep -c -F "domain=$EJ" || true)
-check "six messages at once with a rate of 3 a minute: 3 pushed ($got), the rest answered wait ($limited)" \
-    [ "$got" = 3 -a "$limited" -ge 1 ]
-sleep 21
+got=$(($(pushes tok-alice message) - before)) waits=$(($(limited) - waits))
+check "six messages at once: 1 pushed ($got), the rest held, none answered wait ($waits)" [ "$got" = 1 -a "$waits" = 0 ]
+check "one more push for them when the 30 s end" wait_for 35 more pushes tok-alice message $((before + 1))
+sleep 5
+check "and no third ($(($(pushes tok-alice message) - before)))" [ "$(pushes tok-alice message)" = $((before + 2)) ]
+
+# A domain over its rate (1 a minute here): answered wait, and the foreign
+# server keeps the registration.
+rate 1
+before=$(pushes tok-alice message) waits=$(limited)
+client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message message message >/dev/null
+sleep 5
+got=$(($(pushes tok-alice message) - before)) waits=$(($(limited) - waits))
+check "three messages with a rate of 1 a minute: 1 pushed ($got), the rest answered wait ($waits)" [ "$got" = 1 -a "$waits" = 2 ]
+sleep 60
 before=$(pushes tok-alice message)
 client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message >/dev/null
-check "the registration kept: a message 20 s later is pushed" wait_for 15 more pushes tok-alice message "$before"
+check "the registration kept: a message a minute later is pushed" wait_for 15 more pushes tok-alice message "$before"
 
 if [ "$fail" != 0 ]; then
     for s in apushd ejabberd foreign-ej foreign-pr; do echo "--- $s:"; compose logs --tail 25 $s 2>&1; done
