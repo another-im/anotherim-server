@@ -106,6 +106,7 @@ public class Setup {
     /** The names openfire.properties uses beside the environment's own. */
     static void derive() {
         String domain = need("XMPP_DOMAIN");
+        env.putIfAbsent("RESERVED_NAMES", "");
         boolean mux = "1".equals(env.get("MUX"));
         // no anonymous login without the plugin that fences the guests
         boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));

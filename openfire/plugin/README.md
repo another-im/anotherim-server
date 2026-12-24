@@ -117,8 +117,9 @@ guests' module needs none.
 - **register**: in place of Openfire's handler for `jabber:iq:register`: the
   proof of work (ejabberd's `captcha_pow` form), one account per address in
   `register.timeout`, invitations (XEP-0401, XEP-0445, XEP-0379) without the
-  proof. No client registers the name of a role (`admin`, `support`,
-  `postmaster` and the like), by an invitation neither; the administrator may. A session opened with a FAST token may not change the password; nor
+  proof. No client registers a reserved name (`admin`, `support`,
+  `postmaster` and the like: `src/main/resources/reserved-names`), by an
+  invitation neither; the administrator may. A session opened with a FAST token may not change the password; nor
   may a resumed one, if the account has tokens. Only an administrator makes
   accounts for others.
 - **guests**: with `xmpp.auth.anonymous` on, a guest writes to itself, to
@@ -133,6 +134,7 @@ guests' module needs none.
 |---|---|---|
 | `register.pow` | 6 | hex digits; 0 none |
 | `register.timeout` | 600 | seconds, or `infinity` |
+| `register.reserved` | the list of 119 | names divided by spaces, in place of the whole list |
 | `invites.users` | true | whether accounts may invite accounts |
 | `invites.max`, `invites.expire` | 10, 432000 | accounts by one account's invitations; seconds |
 | `guests.services` | | the rooms' domains |
