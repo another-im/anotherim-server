@@ -654,7 +654,13 @@ Chat, below), with `MUX=1`
 what it is given before it writes anything, so a refused `make env`
 changes nothing, and running it again keeps the secrets, the keys and
 every setting not given: `CERTS`, the parts (`TACKYGRAM=1`, `MUX=1`, ...)
-and the rest. A part is turned off with `0` (`MUX=0`).
+and the rest. A part is turned off with `0` (`MUX=0`): the next `make up`
+takes its containers away and says which, and what the part kept (its
+volume: rooms, links, keys) stays for when it is turned on again. `make up`
+takes away every container of the deployment's compose project that none
+of its compose files names, so one you added to that project by hand goes
+too: give such a container a project of its own, or a compose file the
+deployment names.
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options.

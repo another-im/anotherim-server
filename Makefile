@@ -424,7 +424,11 @@ pg-schema:
 	fi
 
 # First, up.sh: an image that does not know a setting the deployment relies
-# on (FEDERATION=off on an older image) is not started. Then,
+# on (FEDERATION=off on an older image) is not started. The containers of a
+# part that make env turned off are taken away (--remove-orphans: compose
+# alone would leave them running, and on podman they keep the server's
+# container from being made anew), which the line before says; a volume is
+# never touched. Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
@@ -435,7 +439,10 @@ up:
 	$(need_domain)
 	$(need_env)
 	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) ./up.sh
-	$(compose) up -d
+	@have=$$($(compose) config --services 2>/dev/null); [ -z "$$have" ] || \
+	    gone=$$($(compose) ps -a --format '{{.Service}}' 2>/dev/null | sort -u | grep -vxF "$$have" | xargs); \
+	[ -z "$${gone:-}" ] || echo "make up: taking away the containers of $$gone, which this deployment no longer has; what they kept (their volumes) stays"
+	$(compose) up -d --remove-orphans
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \
 	elif grep -qx CERTS=acme $(STATE)/compose.env; then \
