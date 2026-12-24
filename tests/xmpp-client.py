@@ -2097,9 +2097,18 @@ def legacy_login(host, port, jid, password, bind=True):
     a resource bound (or not, to resume a session there)."""
     user, domain = jid.split("@", 1)
     s = Stream(host, port, domain)
-    s.expect(q(NS_STREAMS, "features"))
-    s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
-    el = s.read()
+    offered = [m.text for m in s.expect(q(NS_STREAMS, "features")).iter(q(NS_SASL, "mechanism"))]
+    if "PLAIN" in offered or "SCRAM-SHA-256" not in offered:
+        s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
+        el = s.read()
+    else:   # a server that offers no PLAIN (our image): SCRAM-SHA-256, still SASL as RFC 6120 has it
+        scram = Scram(user, password)
+        s.write("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>" % (NS_SASL, b64(scram.first)))
+        el = s.read()
+        if el is not None and el.tag == q(NS_SASL, "challenge"):
+            s.write("<response xmlns='%s'>%s</response>"
+                    % (NS_SASL, b64(scram.final(base64.b64decode(el.text or "").decode()))))
+            el = s.read()
     if el is None or el.tag != q(NS_SASL, "success"):
         s.close()
         raise Refused("SASL: %s" % (None if el is None else ET.tostring(el).decode()))

@@ -50,7 +50,9 @@ import json, sys
 s = json.load(open(sys.argv[1])); s["pushModules"]["demo"] = {"type": "demo"}; json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
 make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
-export COMPOSE_FILE=compose.openfire.yaml:compose.openfire-postgres.yaml:tests/compose.openfire.yaml
+# a throw-away deployment: the database in memory
+printf 'services:\n  postgres:\n    volumes: !reset []\n    tmpfs: ["/var/lib/postgresql/data:size=1g"]\n    mem_limit: 1500m\n' > "$state/tmpfs.yaml"
+export COMPOSE_FILE=compose.openfire.yaml:compose.openfire-postgres.yaml:tests/compose.openfire.yaml:$state/tmpfs.yaml
 compose up -d openfire postgres apushd >/dev/null 2>&1
 up() { octl status >/dev/null 2>&1; }
 wait_for 240 up || { compose logs --tail 40 openfire; exit 1; }
@@ -77,7 +79,7 @@ push_round() {
     pushed "a call to ann, signed out" c fsend bob@$DOMAIN secret-bob ann@$DOMAIN propose
     check "$1: a call rings the phone" [ "$got" -ge 1 ]
     c fmuc bob@$DOMAIN secret-bob $R bob >/dev/null
-    out=$(c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F); sleep 3
+    out=$(c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F); show; sleep 3
     pushed "a room's message, carol's session held in the room" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
     [ "$got" -ge 1 ] && is "$1: a room's message is pushed to a held session" || is "$1: a room's message is NOT pushed to a held session"
     pushed "the same, naming her" c fmuc bob@$DOMAIN secret-bob $R bob mention:carol
@@ -98,7 +100,9 @@ for who in ann carol; do
     [ "$(sql "SELECT count(*) FROM ofMessageArchive")" = "$a" ] && is "the probe ($state_) is not in the archive" || is "the probe ($state_) IS in the archive"
 done
 probe nobody; show
-matches '^got ' && is "the probe to an address nobody has: $(grep '^got ' <<<"$out" | xargs)" || is "the probe to an address nobody has: silence, for the ping and the message"
+    pushed tok-carol "a chat message to carol, her session held" c fsend bob@$D secret-bob carol@$D message; h=$got
+    [ "$h" -ge 1 ] && is "$1: a chat message to a held session is pushed" || is "$1: a chat message to a held session is NOT pushed"
+    pushed tok-carol "a room's message, carol's session held in the room" is "the probe to an address nobody has: silence, for the ping and the message"
 o=$(offline ann) n=$(pushes)
 out=$(comp "<message type='chat' id='p3' from='probe@telegram.$DOMAIN' to='ann@$DOMAIN'><body>control</body></message>"); sleep "${WAIT:-8}"
 check "the control, the same message with a body, waits in the offline store" [ "$(offline ann)" -gt "$o" ]

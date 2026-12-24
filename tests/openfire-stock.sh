@@ -89,7 +89,7 @@ check "the archive has both on a device that was away" matches "archive with bob
 c send alice@$D secret-alice bob@$D "while you were away" >/dev/null
 out=$(c recv bob@$D secret-bob 4); show
 check "a message to someone away comes at the next login" matches '^message alice@.*while you were away'
-out=$(c upload alice@$D secret-alice httpfileupload.$D http://localhost:7070); show
+out=$(c upload alice@$D secret-alice httpfileupload.$D https://localhost:7443); show
 check "a file is uploaded and read back" matches "^get through .*: 200 same"
 out=$(p xmuc talk@conference.$D alice@$D secret-alice localhost bob@$D secret-bob localhost carol@$D secret-carol localhost); show
 check "a room is made, three join, each hears the others" eval 'matches "room made: result" && matches "three gets two.s message: yes" && matches "two gets three.s message: yes"'
@@ -106,8 +106,10 @@ push_round() {
     pushed tok-alice "a message to alice, signed out" c fsend bob@$D secret-bob alice@$D message; m=$got
     pushed tok-alice "a call to alice, signed out" c fsend bob@$D secret-bob alice@$D propose; k=$got
     c fmuc bob@$D secret-bob pushroom@conference.$D bob >/dev/null
-    out=$(c fenable carol@$D secret-carol push.$D tok-carol hibernate join=pushroom@conference.$D/carol $F)
+    out=$(c fenable carol@$D secret-carol push.$D tok-carol hibernate join=pushroom@conference.$D/carol $F); show
     sleep 3
+    pushed tok-carol "a chat message to carol, her session held" c fsend bob@$D secret-bob carol@$D message; h=$got
+    [ "$h" -ge 1 ] && is "$1: a chat message to a held session is pushed" || is "$1: a chat message to a held session is NOT pushed"
     pushed tok-carol "a room's message, carol's session held in the room" c fmuc bob@$D secret-bob pushroom@conference.$D bob groupchat; r=$got
     pushed tok-carol "the same, naming her" c fmuc bob@$D secret-bob pushroom@conference.$D bob mention:carol; n=$got
     check "$1: a message to a phone that is away is pushed" [ "$m" -ge 1 ]
@@ -129,7 +131,7 @@ check "the probe leaves the offline store as it was ($o waiting)" [ "$(count ali
 out=$(c inbox alice@$D secret-alice 6); show
 check "and nothing of the probe comes at the next login" eval '! matches "matrix.$D"'
 probe nobody; show
-matches '^got ' && is "the probe to an address nobody has: $(grep '^got ' <<<"$out" | xargs)" || is "the probe to an address nobody has: silence (ping and message)"
+matches '^got \(iq \(result\|error\)\|message\)' && is "the probe to an address nobody has: $(grep '^got \(iq \(result\|error\)\|message\)' <<<"$out" | xargs)" || is "the probe to an address nobody has: silence (ping and message)"
 # the positive control: the same message with a body is stored and pushed
 c fenable alice@$D secret-alice push.$D tok-alice offline $F >/dev/null
 n=$(pushes tok-alice)
