@@ -32,7 +32,7 @@
 # anew (a restart a part should not need is for the notes, not a failure),
 # and the table at the end lists them.
 # DOMAIN and COMPOSE_PROJECT_NAME place the run; RIG_TMP (a directory, a
-# memory disk) is where an ejabberd deployment's stores go; KEEP=1 leaves
+# memory disk) is where the stores of an ejabberd or Openfire deployment go; KEEP=1 leaves
 # the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -64,7 +64,9 @@ cleanup() {
 }
 on_exit cleanup
 
-# --- the server's own ways: an account, its settings, the rig's overlay
+# --- the server's own ways: an account, its settings, the rig's overlay;
+# and where it has one of its own, ready (it answers, and an account can be
+# made) and makeroom ROOM TEXT (ann makes it, open to others, and writes)
 case $SERVER in
     ejabberd)
         settings=(POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity)
@@ -94,7 +96,22 @@ case $SERVER in
     openfire)
         settings=(SERVER=openfire)
         account() { compose exec -T openfire openfirectl register "$1" "secret-$1" >/dev/null; }
-        overlay() { echo tests/compose.openfire.yaml; } ;;
+        # its plugins, the admin API that makes the accounts among them, are there some time after its ports
+        ready() { compose exec -T openfire openfirectl status 2>/dev/null | grep '^Openfire is running' >/dev/null; }
+        # a room is locked until its maker has sent the owner's form: nobody else comes in, and it goes with her
+        makeroom() { c ownroom ann@$DOMAIN secret-ann "$1" ann "$2" >/dev/null; }
+        overlay() {     # tests/openfire.sh's, with those of the parts that are on (the Telegram gateway on its fake); the stores in RIG_TMP
+            local files p v; files=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env")
+            printf tests/compose.openfire.yaml
+            for p in mux tackygram; do case $files in *":compose.openfire-$p.yaml"*) printf ':tests/compose.openfire-%s.yaml' $p ;; esac; done
+            [ -n "$mem" ] || return 0
+            { echo "volumes:"
+              for v in $(COMPOSE_FILE=$files compose config --volumes 2>/dev/null | grep -vE -- '-tls$|^openfire$'); do
+                  [ -d "$mem/$v" ] || { mkdir -p "$mem/$v"; chmod 0777 "$mem/$v"; }
+                  echo "  $v: {driver: local, driver_opts: {type: none, o: bind, device: $mem/$v}}"
+              done; } > "$state/rig.yaml"
+            printf ':%s' "$state/rig.yaml"
+        } ;;
     *) echo "tests/switch.sh: no server is called $SERVER"; exit 2 ;;
 esac
 
@@ -127,7 +144,8 @@ for p in "${parts[@]}"; do img=$(cval "$p" image); eval "images+=(\"$img=\${$img
 # --- make env and make up, and whether the server was started anew
 restarts=()
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
-ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
+command -v ready >/dev/null || ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
+command -v makeroom >/dev/null || makeroom() { c groupchat ann@$DOMAIN secret-ann "$1" ann "$2" >/dev/null; }
 services() { compose ps -a --format '{{.Service}}' 2>/dev/null | sort -u | xargs; }
 volumes() { "$ENGINE" volume ls --format '{{.Name}}' | grep "^${COMPOSE_PROJECT_NAME}_" | sort | xargs; }
 apply() {   # apply LABEL SETTING...: make env with them, make up; notes a restart
@@ -185,7 +203,7 @@ account ann; account bob
 out=$(c roster ann@$DOMAIN secret-ann bob@$DOMAIN Bob)
 check "a contact" has "set: result" "contact bob@$DOMAIN Bob"
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "the first day" >/dev/null
-c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
+makeroom room@conference.$DOMAIN "hello room"
 day "the server alone"
 
 # --- 2. each part on alone, then off
