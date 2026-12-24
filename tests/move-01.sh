@@ -22,7 +22,8 @@
 # erl_call; the archive, which the 0.1 line keeps in SQLite, as INSERTs;
 # this tree's make env (MOVED_FROM_01=1); make pg-schema; make up (the
 # server makes its own tables at its first start); the server stopped,
-# psql -f <file> into the new database, the server started.
+# psql -f <file> into the new database, the sequences set after the
+# imported ids (ejabberd/move-01/sequences.sql), the server started.
 # After, a line each, ARRIVED or NOT: a login with the old password, the
 # contact, the archive, the room, its history, the bookmark, the upload,
 # the push registration. Then the way back: the new one down, the 0.1.1
@@ -83,11 +84,8 @@ c send bob@$DOMAIN secret-bob erin@$DOMAIN "waiting for erin" >/dev/null
 c keep ann@$DOMAIN secret-ann >/dev/null                       # a vCard with a photo, a PEP item
 c block ann@$DOMAIN secret-ann u1@$DOMAIN >/dev/null           # a block list
 # a closed room with members: an owner, an admin, a member
-octl() { ocompose exec -T ejabberd ejabberdctl "$@"; }
-octl create_room_with_opts closed conference.$DOMAIN $DOMAIN "members_only:true,persistent:true" >/dev/null 2>&1 || true
-octl set_room_affiliation closed conference.$DOMAIN ann $DOMAIN owner >/dev/null 2>&1 || true
-octl set_room_affiliation closed conference.$DOMAIN bob $DOMAIN admin >/dev/null 2>&1 || true
-octl set_room_affiliation closed conference.$DOMAIN carol $DOMAIN member >/dev/null 2>&1 || true
+out=$(c closedroom ann@$DOMAIN secret-ann closed@conference.$DOMAIN bob@$DOMAIN carol@$DOMAIN)
+echo "      the closed room: $(xargs <<<"$out")"
 c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
 c bookmark ann@$DOMAIN secret-ann room@conference.$DOMAIN >/dev/null
 out=$(client upload localhost 5223 ann@$DOMAIN secret-ann upload.$DOMAIN http://localhost:5445 2>&1 || true)
@@ -108,8 +106,8 @@ have() {    # what a person has, a line each: yes or no
     grep -q '^pep k1: yes' <<<"$r" && echo "a PEP item: yes" || echo "a PEP item: no"
     r=$(c pepids ann@$DOMAIN secret-ann urn:xmpp:bookmarks:1); grep -q "^items: .*room@conference.$DOMAIN" <<<"$r" && echo "bookmark in PEP (XEP-0402): yes" || echo "bookmark in PEP (XEP-0402): no ($(tail -1 <<<"$r" | cut -c1-60))"
     r=$(c blocked ann@$DOMAIN secret-ann u1@$DOMAIN); grep -q 'blocked=yes' <<<"$r" && echo "block list: yes" || echo "block list: no"
-    r=$($which exec -T ejabberd ejabberdctl get_room_affiliations closed conference.$DOMAIN 2>&1 | tr '\t' ' ' | sort | xargs)
-    case $r in *"bob $DOMAIN admin"*"carol $DOMAIN member"*) echo "closed room's members and roles: yes" ;; *) echo "closed room's members and roles: no ($(cut -c1-120 <<<"$r"))" ;; esac
+    r=$(c roommembers ann@$DOMAIN secret-ann closed@conference.$DOMAIN | sort | xargs)
+    case $r in *"admin bob@$DOMAIN"*"member carol@$DOMAIN"*"members-only: yes"*"owner ann@$DOMAIN"*) echo "closed room's members and roles: yes" ;; *) echo "closed room's members and roles: no ($(cut -c1-140 <<<"$r"))" ;; esac
 }
 waiting() { local r; r=$(c classic erin@$DOMAIN secret-erin 4); grep -q '^message bob@.*waiting for erin' <<<"$r"; }
 before=$(have)
@@ -136,20 +134,20 @@ out=$(ocompose exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"'$DOMAIN'\">>, \
 echo "      $out"
 check "ejd2sql:export through erl_call writes the file" ocompose exec -T ejabberd test -s /opt/ejabberd/database/export.sql
 ocompose exec -T ejabberd cat /opt/ejabberd/database/export.sql > "$old/export.sql"
-echo "      mnesia's tables in it: $(sed -n 's/^INSERT INTO \([a-z_]*\).*/\1/p' "$old/export.sql" | sort | uniq -c | xargs)"
+echo "      mnesia's tables in it: $(sed -n 's/^[Ii][Nn][Ss][Ee][Rr][Tt] [Ii][Nn][Tt][Oo] \([a-z_]*\).*/\1/p' "$old/export.sql" | sort | uniq -c | xargs)"
 ocompose stop ejabberd >/dev/null 2>&1
 # the archive is not mnesia's: the 0.1 line keeps it in SQLite, in the
 # database volume; its rows as INSERTs, the columns the new table has
 vol=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$ostate/compose.env")_database
-if [ "${BIG:-0}" != 0 ]; then   # a larger archive: BIG more messages of ann's, written into the stopped server's file
+if [ "${BIG:-0}" != 0 ]; then   # a larger archive: BIG more messages of u1's, written into the stopped server's file
     "$ENGINE" run --rm --network none -v "$vol:/db" -e BIG="$BIG" -e DOMAIN=$DOMAIN "$PYTHON_IMAGE" python3 -c '
 import os, sqlite3
 n, d = int(os.environ["BIG"]), os.environ["DOMAIN"]
 c = sqlite3.connect("/db/ejabberd.sqlite")
 t0 = 1700000000000000
 c.executemany("insert into archive(username, server_host, timestamp, peer, bare_peer, xml, txt, kind, nick) values (?,?,?,?,?,?,?,?,?)",
-    (("ann", d, t0 + i, "bob@%s/x" % d, "bob@%s" % d,
-      "<message xmlns=\x27jabber:client\x27 from=\x27bob@%s/x\x27 to=\x27ann@%s\x27 type=\x27chat\x27><body>old %d</body></message>" % (d, d, i),
+    (("u1", d, t0 + i, "bob@%s/x" % d, "bob@%s" % d,
+      "<message xmlns=\x27jabber:client\x27 from=\x27bob@%s/x\x27 to=\x27u1@%s\x27 type=\x27chat\x27><body>old %d</body></message>" % (d, d, i),
       "old %d" % i, "chat", "") for i in range(n)))
 c.commit()
 '
@@ -181,6 +179,9 @@ t=$(date +%s)
 out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=0 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$old/export.sql" 2>&1 || true)
 echo "      psql: $(( $(date +%s) - t )) s, $(grep -c ERROR <<<"$out" || true) errors; the first: $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
 check "psql -f takes the file without an error" eval '! grep -q ERROR <<<"$out"'
+# the sequences after the imported ids (ejabberd/move-01/sequences.sql says why)
+out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$root/ejabberd/move-01/sequences.sql" 2>&1) || { show; }
+check "the sequences are set after the imported ids" eval '! grep -q ERROR <<<"$out"'
 ncompose start ejabberd >/dev/null 2>&1
 check "the server answers again" wait_for 240 ready
 [ "$fail" = 0 ] || ncompose logs --tail 12 ejabberd 2>&1 | tail -12 | cut -c1-250
@@ -193,6 +194,11 @@ while IFS= read -r line; do
     arrived "$what" grep -q ": yes$" <<<"$line"
 done <<<"$after"
 arrived "a message that waited for somebody offline" waiting
+# what is made new after the move: a PEP node of an account that had none,
+# and a new one of hers (the imported nodes hold the ids a fresh sequence gives)
+out=$(c pepput u2@$DOMAIN secret-u2 urn:test:after-u2 1 first; c pepput ann@$DOMAIN secret-ann urn:test:after-ann 1 first)
+check "after the move a new PEP node is made, by an account that had none and by one that had ($(xargs <<<"$out"))" \
+    eval '[ "$(grep -c "^publish first: result" <<<"$out")" = 2 ]'
 [ "${BIG:-0}" = 0 ] || { out=$(ncompose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from archive"' 2>&1 || true)
     arrived "the larger archive ($out rows of $BIG and the few)" [ "${out:-0}" -ge "$BIG" ] 2>/dev/null; }
 [ -z "${MOVE_AFTER:-}" ] || { NET="container:$($which ps -q ejabberd)" DOMAIN=$DOMAIN sh -c "$MOVE_AFTER" 2>&1 | sed 's/^/      after, by the caller: /' || true; }
