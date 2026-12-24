@@ -1215,21 +1215,28 @@ A newer release: in `ejabberd/Dockerfile` set `EJABBERD_VERSION`,
 `EJABBERD_SRC_SHA256`, in `ejabberd/module-deb.sh` `ejabberd_version` and
 `release_dir`, and drop from `ejabberd/patches/` what upstream has taken.
 
-| patch | what it fixes | upstream |
-|---|---|---|
-| muc-captcha-subscribe-grace | a MUC/Sub subscribe's CAPTCHA solve counts for the grace period | #4683 open |
-| sm-replaced-wait | stream resumption no longer waits a second | #4662 open |
-| blocking-error | XEP-0191's `<blocked/>` in the error | #4684 open |
-| blocked-not-archived | a blocked message neither archived nor carboned | #4685 open |
-| muc-membersonly | a members-only room holds no non-member | #4686 open |
-| captcha-pow-web | the proof of work solved in a web page | #4682 open |
-| invite-preauth-captcha | an invitation registers without a CAPTCHA | #4680 open |
-| muc-captcha-pass-bound | CAPTCHA passes only in captcha rooms, at most 10000 | none |
-| muc-captcha-retry | a retried join not failed by its abandoned challenge | none |
-| http-upload-cluster-slot | an upload slot from another node of a cluster accepted | none |
-| captcha-cluster | a challenge's page or answer on another node of a cluster | none |
-| sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | none |
-| muc-admin-affiliations | `get_room_affiliations` on a room stored by an older release | none |
+The aim is none: what is needed goes upstream, what upstream would not take
+belongs in a module. "Offered" is the state on 2026-12-24.
+
+| patch | what it fixes | upstream | dropped when |
+|---|---|---|---|
+| muc-captcha-subscribe-grace | a MUC/Sub subscribe's CAPTCHA solve counts for the grace period | #4683, open | a release has it |
+| sm-replaced-wait | stream resumption no longer waits a second | #4662, open | a release has it |
+| blocking-error | XEP-0191's `<blocked/>` in the error | #4684, open | a release has it |
+| blocked-not-archived | a blocked message neither archived nor carboned | #4685, open | a release has it |
+| muc-membersonly | a members-only room holds no non-member | #4686, open | a release has it |
+| captcha-pow-web | the proof of work solved in a web page | #4682, open | a release has it |
+| invite-preauth-captcha | an invitation registers without a CAPTCHA | #4680, open, without our rule that an invited account's own invitations ask for it | a release has it and the rule is offered too, moved to a module or given up |
+| muc-admin-affiliations | `get_room_affiliations` on a room stored by an older release | not offered; ready as it is | a release has it, or every room's affiliations are stored anew |
+| muc-captcha-retry | a retried join not failed by its abandoned challenge | not offered; ready, with a test | a release has it |
+| muc-captcha-pass-bound | CAPTCHA passes only in captcha rooms, at most 10000 | not offered; ready, with tests | a release has it |
+| http-upload-cluster-slot | an upload slot from another node of a cluster accepted | not offered; ready, no test (upstream's suite has no cluster) | a release has it |
+| sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | not offered; ready, no test (the same) | a release has it |
+| captcha-cluster | a challenge's page or answer on another node of a cluster | not offered; to be reshaped after #4682, whose functions it wraps | a release has it, or no cluster is run |
+
+None of the last six can be a module: each changes what a function of
+ejabberd's own does, where there is no hook. `entrypoint.sh`'s shared key goes
+with the release that has upstream's b05d02426 (on master, after 26.12).
 
 Every name is `ejabberd-<patch>.patch`.
 
