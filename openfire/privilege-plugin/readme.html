@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Privileged Entity (XEP-0356) Plugin Readme</title>
+</head>
+<body>
+
+<h1>Privileged Entity (XEP-0356) Plugin</h1>
+
+<p>Lets external components you choose, such as gateways, act for the users of this server
+(<a href="https://xmpp.org/extensions/xep-0356.html">XEP-0356</a>): read and change their rosters,
+send messages and requests as them, see their presence.</p>
+
+<h2>Installation</h2>
+
+<p>Copy <code>privilege.jar</code> into the <code>plugins</code> directory of Openfire. Nothing is granted until you do.</p>
+
+<h2>Configuration</h2>
+
+<p>Give the component a secret of its own (Server &gt; Server Settings &gt; External Components), then add a system property
+(Server &gt; Server Manager &gt; System Properties) named <code>plugin.privilege.grant.</code> and the component's domain. Its value
+is made of entries divided by semicolons:</p>
+
+<ul>
+    <li><code>roster get</code>, <code>roster set</code> or <code>roster both</code>; add <code>nopush</code> to have no pushes of changes</li>
+    <li><code>message outgoing</code></li>
+    <li><code>presence managed_entity</code>, or <code>presence roster</code> for the users' contacts too</li>
+    <li><code>iq get</code>, <code>iq set</code> or <code>iq both</code>, and a namespace; after <code>http://jabber.org/protocol/pubsub</code>
+        may come <code>node</code> and the personal nodes it is limited to</li>
+</ul>
+
+<p>For example <code>plugin.privilege.grant.gateway.example.org</code> with the value<br>
+<code>roster both; message outgoing; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1</code></p>
+
+<p>A value with a mistake grants nothing; Openfire's log says what is wrong. A component with a grant is trusted with every
+account of the server: grant what it needs and no more.</p>
+
+</body>
+</html>

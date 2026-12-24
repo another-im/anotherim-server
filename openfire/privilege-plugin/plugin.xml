@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin>
+    <class>im.another.openfire.privilege.PrivilegePlugin</class>
+    <name>Privileged Entity (XEP-0356)</name>
+    <description>Lets the external components you choose, such as gateways, read and change
+        users' rosters, send messages and requests as the users and see their presence,
+        each within what you granted it (XEP-0356).</description>
+    <author>Paavel A.</author>
+    <licenseType>gpl</licenseType>
+    <version>${project.version}</version>
+    <date>${plugin.date}</date>
+    <url>https://dev.another.im/another-im/anotherim-server</url>
+    <minServerVersion>5.2.0</minServerVersion>
+</plugin>
