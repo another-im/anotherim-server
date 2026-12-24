@@ -224,23 +224,40 @@ rm -f "$state/ports.tmp"
 
 # --- the certificate
 echo "--- certificate"
-covers() {  # covers NAME: stdin, PEM certificates; one of them is for NAME
+# covers NAME: stdin, PEM certificates. 0: one of them is for NAME and has
+# not run out; 3: the same, and it is self-signed; 2: one is for NAME but
+# has expired; 1: none is for NAME
+covers() {
     awk '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (d "/c" n ".pem") }' d="$state/cert.tmp"
     _r=1
     for _f in "$state"/cert.tmp/c*.pem; do
         [ -f "$_f" ] || continue
-        ! openssl x509 -in "$_f" -noout -checkhost "$1" 2>/dev/null | grep -q 'does match' || _r=0
+        if openssl x509 -in "$_f" -noout -checkhost "$1" 2>/dev/null | grep -q 'does match'; then
+            if ! openssl x509 -in "$_f" -noout -checkend 0 >/dev/null 2>&1; then [ $_r != 1 ] || _r=2
+            elif [ "$(openssl x509 -in "$_f" -noout -issuer 2>/dev/null | sed 's/^issuer=//')" = "$(openssl x509 -in "$_f" -noout -subject 2>/dev/null | sed 's/^subject=//')" ]; then
+                case $_r in 1|2) _r=3 ;; esac
+            else _r=0; fi
+        fi
         rm -f "$_f"
     done
     return $_r
+}
+# said WHAT NAME-OF-THE-LINE RC: the line for covers' answer
+said() {
+    case $3 in
+        0) say ok "$1" "$2" ;;
+        3) say ok "$1" "${2:+$2; }it is self-signed: clients and other servers will not trust it" ;;
+        2) say WRONG "$1" "a certificate for it has expired; needed: one that is valid now" ;;
+    esac
 }
 mkdir -p "$state/cert.tmp"
 names=$(cert_names)
 if [ "$(saved compose.env CERTS || echo files)" = files ]; then
     if cat "$state"/certs/*.pem >/dev/null 2>&1; then
         for n in $names; do
-            if cat "$state"/certs/*.pem | covers "$n"; then say ok "certs/ covers $n" ""
-            else say WRONG "certs/ covers $n" "no certificate in state/$DOMAIN/certs names it; needed: one for $(echo $names | sed 's/ /, /g')"; fi
+            _c=0; cat "$state"/certs/*.pem | covers "$n" || _c=$?
+            if [ $_c = 1 ]; then say WRONG "certs/ covers $n" "no certificate in state/$DOMAIN/certs names it; needed: one for $(echo $names | sed 's/ /, /g')"
+            else said "certs/ covers $n" "" $_c; fi
         done
     else say WRONG "certs/" "state/$DOMAIN/certs holds no readable .pem; needed: the certificate and key for $(echo $names | sed 's/ /, /g')"; fi
 else say -- "certs/" "CERTS=acme: the certificate is in the server's volume; see the lines below"; fi
@@ -250,8 +267,11 @@ for n in $names; do
     has_word $port $up || { say -- "$n on $port" "nothing answers there, so the certificate presented cannot be seen"; continue; }
     pem=$(probe "$IP" $port $kind "$n") || pem=
     if [ -z "$pem" ]; then say -- "$n on $port" "no certificate was presented to this probe"
-    elif printf '%s\n' "$pem" | covers "$n"; then say ok "$n on $port" "the certificate presented names it"
-    else say WRONG "$n on $port" "the certificate presented does not name it; needed: one that does"; fi
+    else
+        _c=0; printf '%s\n' "$pem" | covers "$n" || _c=$?
+        if [ $_c = 1 ]; then say WRONG "$n on $port" "the certificate presented does not name it; needed: one that does"
+        else said "$n on $port" "the certificate presented names it" $_c; fi
+    fi
 done
 rmdir "$state/cert.tmp" 2>/dev/null || :
 

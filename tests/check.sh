@@ -106,6 +106,7 @@ check "IP and IP6 are those of the last make dns" grep -q "^make check: $D at $I
 check "UDP ports are not checkable, TCP ones ok" \
     eval 'grep -q "^--     3478/udp" <<<"$out" && grep -q "^ok     5222/tcp" <<<"$out" && grep -q "^ok     8448/tcp" <<<"$out"'
 check "a port that is a setting is probed at its value (the gateway's media links, 5444)" grep -q '^ok     5444/tcp' <<<"$out"
+check "a self-signed certificate is ok for its names, and said to be self-signed" grep -q "^ok .* on 5223 .*self-signed" <<<"$out"
 check "the certificate: the files and what is presented cover the domain, conference, push and mux" \
     eval '[ "$(grep -c "^ok     certs/ covers" <<<"$out")" = 4 ] && grep -q "^ok     mux.$D on 5269" <<<"$out" && grep -q "^ok     $D on 5223" <<<"$out"'
 check "no direct TLS record for servers: ok" grep -q "^ok     SRV _xmpps-server._tcp.$D" <<<"$out"
@@ -143,6 +144,15 @@ check "a certificate presented without mux.<domain>: WRONG for that name alone, 
 cp "$state/certs/server.pem" "$tmp/server.pem.keep" && cat "$tmp/cert.pem" "$tmp/k" > "$state/certs/server.pem"
 rc=0; chk $D >/dev/null || rc=$?
 check "and in certs/: WRONG there too" grep -q "^WRONG  certs/ covers mux.$D" <<<"$out"
+# a certificate that names everything and has run out (an OpenSSL that can date one: 3.4 on)
+if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$D" \
+    -addext "subjectAltName=DNS:$D,DNS:conference.$D,DNS:push.$D,DNS:mux.$D" -not_before 20200101000000Z -not_after 20200201000000Z \
+    -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null; then
+    cat "$tmp/cert.pem" "$tmp/k" > "$state/certs/server.pem"
+    rc=0; chk $D >/dev/null || rc=$?
+    check "a certificate that names every name and has expired: WRONG in certs/ and as presented, saying so" \
+        eval '[ $rc = 1 ] && grep -q "^WRONG  certs/ covers $D .*has expired" <<<"$out" && grep -q "^WRONG  $D on 5223 .*has expired" <<<"$out"'
+else echo "skip  this openssl cannot date a certificate: the expired case is not run"; fi
 rm "$state/certs/server.pem"
 rc=0; chk $D >/dev/null || rc=$?
 check "no certificate file: WRONG, naming what is needed" grep -q "^WRONG  certs/ .*holds no readable .pem" <<<"$out"
