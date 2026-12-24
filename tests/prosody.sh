@@ -134,8 +134,9 @@ check "nor a reserved name, with an invitation either: both refused as not accep
     eval '[ "$(grep -c "^register [^:]*: error not-acceptable" <<<"$out")" = 2 ] && ! grep -qi "invitation\|wait\|resource-constraint" <<<"$out"'
 # the README's command for the first admin: an invitation for a name of a person's; one for `admin` could not be used
 out=$(c invitereg $DOMAIN erin secret-erin "$(invite --admin erin@$DOMAIN)"; c invitereg $DOMAIN admin secret-a "$(invite --admin admin@$DOMAIN)")
-check "an admin's invitation registers the name it gives, and none registers admin" \
-    eval 'has "register erin: result" && matches "^register admin: error"'
+sed 's/^/      /' <<<"$out"
+check "an admin's invitation registers the name it gives, and admin with one is refused as a reserved name" \
+    eval 'has "register erin: result" && matches "^register admin: error not-acceptable"'
 out=$(c login carol@$DOMAIN secret-carol secret-carol2)
 sed 's/^/      /' <<<"$out"
 check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"
