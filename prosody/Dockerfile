@@ -5,6 +5,8 @@
 # (prosody.cfg.lua), and lego for CERTS=acme (acme.sh, a container of its
 # own from this image). The build context is the repository root (Makefile).
 #
+# prosody/patches/: what Prosody's own modules need changed, each saying why.
+#
 # Pinned: the base image by digest, Prosody's package and each community
 # module by SHA-256; what Debian provides comes from trixie as of the build.
 #
@@ -25,12 +27,13 @@ RUN set -eu; \
     sha256sum -c /modules.sha256
 
 FROM docker.io/library/debian@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c
+COPY prosody/patches /tmp/patches
 ARG PROSODY_VERSION=13.0.9-1~trixie2
 ARG PROSODY_SHA256_amd64=d02e6ddc40c3c2914e69531d11cd0d9c2888e0d57dee379f15c80d3fd388b975
 ARG PROSODY_SHA256_arm64=7d26d9fdb3044f6c53aa13e921e52d81a2deae1590c68371b28d588efeec3295
 RUN set -eux; \
     apt-get update -q; \
-    apt-get install -y -q --no-install-recommends ca-certificates curl; \
+    apt-get install -y -q --no-install-recommends ca-certificates curl patch; \
     arch=$(dpkg --print-architecture); \
     case $arch in amd64) sum=$PROSODY_SHA256_amd64 ;; arm64) sum=$PROSODY_SHA256_arm64 ;; \
         *) echo "no Prosody package pinned for $arch" >&2; exit 1 ;; esac; \
@@ -41,8 +44,9 @@ RUN set -eux; \
     useradd -u 9000 -g 9000 -d /var/lib/prosody -s /usr/sbin/nologin prosody; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
         lua5.4 lua-dbi-postgresql lua-unbound lego tini /tmp/prosody.deb; \
-    apt-get purge -y -q --auto-remove curl; \
-    rm -rf /tmp/prosody.deb /var/lib/apt/lists/* /etc/prosody/certs /etc/prosody/conf.* /var/log/prosody; \
+    for p in /tmp/patches/*.patch; do patch -d /usr/lib/prosody/modules -p1 --no-backup-if-mismatch < "$p"; done; \
+    apt-get purge -y -q --auto-remove curl patch; \
+    rm -rf /tmp/patches /tmp/prosody.deb /var/lib/apt/lists/* /etc/prosody/certs /etc/prosody/conf.* /var/log/prosody; \
     [ "$(id -u prosody)" = 9000 ]; \
     install -d -o prosody -g prosody -m 0700 /var/lib/prosody /run/prosody /acme
 COPY --from=modules /modules /usr/local/lib/prosody/modules

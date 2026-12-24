@@ -93,6 +93,9 @@ component_interfaces = { "127.0.0.1" }
 -- uploads), 5445 plain, for the operator's TLS proxy to the uploads
 https_ports = { 5443 }
 http_ports = { 5445 }
+-- not the loopback alone, Prosody's default for it: compose publishes it on
+-- the host's
+http_interfaces = { "*"; "::" }
 http_paths = { websocket = "/websocket" }
 http_external_url = "https://"..domain..":5443/"
 

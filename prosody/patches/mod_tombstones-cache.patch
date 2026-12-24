@@ -1,0 +1,18 @@
+mod_tombstones: a name deleted since the server started is refused too
+
+The module caches "no tombstone" for a name when it is registered and does
+not drop that when the account is deleted, so until a restart the name can
+be registered again. Fixed in Prosody's trunk; to be dropped with the first
+release that has it.
+
+--- a/mod_tombstones.lua
++++ b/mod_tombstones.lua
+@@ -25,6 +25,8 @@
+ 	if event.host == module.host then
+ 		local ok, err = graveyard:set(nil, event.username, os.time());
+ 		if not ok then module:log("error", "Could store tombstone for %s: %s", event.username, err); end
++		-- "no tombstone" may be cached, from the account's own registration
++		graveyard_cache:set(event.username, nil);
+ 	end
+ end);
+ 
