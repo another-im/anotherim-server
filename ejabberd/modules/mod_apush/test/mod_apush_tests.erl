@@ -18,6 +18,7 @@
 -define(ANN, <<"ann@example.com">>).
 -define(PHONE, <<"ann@example.com/phone">>).
 -define(LAPTOP, <<"ann@example.com/laptop">>).
+-define(CAROL, <<"carol@example.com/x">>).
 -define(BOB, <<"bob@example.com/home">>).
 -define(ROOM, <<"room@conference.example.com">>).
 -define(ROOM_CAROL, <<"room@conference.example.com/carol">>).
@@ -213,7 +214,7 @@ summary(IQ, Priv) ->
 %% JIDs need stringprep's NIF, which the xmpp application loads.
 rules_test_() ->
     {setup, fun() -> {ok, _} = application:ensure_all_started(xmpp) end,
-     [fun bind/0, fun bind_refuses/0, fun held_rules/0, fun pushed_order/0, fun list_limits/0, fun parse/0, fun event/0,
+     [fun bind/0, fun bind_refuses/0, fun pushed_order/0, fun list_limits/0, fun parse/0, fun event/0,
       fun quiet_kinds/0, fun no_push_hint/0, fun filter/0, fun captions/0, fun mentions/0,
       fun nick_in_text/0, fun markup_mentions/0, fun quiet_chats/0, fun notification/0, fun collapse/0, fun small_things/0,
       fun read_rules/0, fun new_namespaces_only/0, fun forged_carbons/0, fun occupant_id_forms/0]}.
@@ -389,21 +390,6 @@ new_namespaces_only() ->
 %% Who takes a read push, and what it says: apushRead "1" (or "true") on
 %% an apush registration that is not PushKit's; the summary the chat and
 %% the account, nothing else; in the clear its kind, and no collapse tag.
-%% What a push service that is not connected holds (M4): per
-%% registration the latest message and every call, the calls first, none
-%% past a minute.
-held_rules() ->
-    E = fun(Kind, Node, At) -> #{kind => Kind, key => {Node, false}, at => At} end,
-    L0 = mod_apush:held_add(E(message, <<"a">>, 1000), []),
-    L1 = mod_apush:held_add(E(message, <<"a">>, 2000), L0),
-    ?assertEqual([E(message, <<"a">>, 2000)], L1),
-    L2 = mod_apush:held_add(E(call, <<"a">>, 3000), mod_apush:held_add(E(message, <<"b">>, 1500), L1)),
-    L3 = mod_apush:held_add(E(call, <<"a">>, 3500), L2),
-    {Due, Expired} = mod_apush:held_due(L3, 62000),
-    ?assertEqual([E(call, <<"a">>, 3000), E(call, <<"a">>, 3500), E(message, <<"a">>, 2000)], Due),
-    ?assertEqual(1, Expired),
-    ?assertEqual({[], 4}, mod_apush:held_due(L3, 200000)).
-
 %% The messages pushed for a chat, in order (ML1, ML2): which a read
 %% position or a marker names, and whether that one is behind the newest.
 pushed_order() ->
@@ -422,9 +408,13 @@ pushed_order() ->
     ?assertEqual(read, mod_apush:position({sid, <<"200">>}, N)),
     ?assertEqual(read, mod_apush:position({sid, <<"300">>}, N)),
     ?assertEqual(read, mod_apush:position({sid, <<"1">>}, [])),
-    %% at most 64 remembered
+    %% an id a sender uses again names its newest message
+    Same = [{<<"a-1">>, <<"m">>, 10}, {<<"a-2">>, <<"m">>, 20}],
+    ?assertEqual(read, mod_apush:position({marker, <<"m">>}, Same)),
+    ?assertEqual({stale, 20}, mod_apush:position({marker, <<"m">>}, Same ++ [{<<"a-3">>, <<"n">>, 30}])),
+    %% at most 16 remembered
     Long = lists:foldl(fun(I, A) -> mod_apush:pushed_add({integer_to_binary(I), undefined, I}, A) end, [], lists:seq(1, 100)),
-    ?assertEqual(64, length(Long)),
+    ?assertEqual(16, length(Long)),
     %% the value an older module kept: one archive id
     ?assertEqual([{<<"9">>, undefined, undefined}], mod_apush:pushed_list({ok, <<"9">>})),
     ?assertEqual([], mod_apush:pushed_list(error)),
@@ -950,7 +940,12 @@ ejabberd_test_() ->
 			       {"a stanza not acknowledged: pushed", fun unacked/0},
 			       {"not acknowledged, push never enabled: the account's", fun unacked_free/0},
 			       {"a push service not connected: dropped, the registration kept", fun away/0},
-			       {"a push service not connected: held a minute, sent on reconnect, calls first", fun away_held/0},
+			       {"a push service not connected: held, sent on reconnect", fun away_held/0},
+			       {"held: read, muted, ended or the app open meanwhile, not sent", fun away_decided_again/0},
+			       {"held: too old, or another push of the chat gone first", fun away_overtaken/0},
+			       {"held: many go paced, a call without waiting", fun away_paced/0},
+			       {"held: a window's trailing push coming due", fun away_window/0},
+			       {"held: what the pending queue's pick is", fun away_queue/0},
 			       {"long ids, names and nicks: capped or left out, the summary fits", fun capped_fields/0},
 			       {"the keepalive's wake-up", fun keepalive/0},
 			       {"a registration from before mod_apush", fun old_registration/0},
@@ -1009,16 +1004,12 @@ fresh() ->
 	 [gen_server:cast(Proc, {read, A, C}) || {{A, C, _, _}, _, _, _} <- ets:tab2list(Proc)],
 	 sys:get_state(Proc)
      end || H <- [?HOST, ?NOGRACE, ?THROTTLE]],
-    [begin
-	 Proc = mod_apush:proc(H),
-	 gen_server:cast(Proc, away_forget),
-	 sys:get_state(Proc)
-     end || H <- [?HOST, ?NOGRACE, ?THROTTLE]],
     ets_cache:clear(apush_grace),
     ets_cache:clear(apush_counts),
     ets_cache:clear(apush_rooms),
     ets_cache:clear(apush_noticed),
     ets_cache:clear(apush_reads),
+    ets_cache:clear(apush_pushed_id),
     ets_cache:clear(apush_read_at).
 
 %% A session for the full JID, as ejabberd_c2s would open it; its id.
@@ -1903,35 +1894,161 @@ away() ->
     ?assertEqual(drop, mod_apush:push_send_notification(
 			 #iq{type = set, to = j(?PUSH), sub_els = [#pubsub{publish_options = undefined}]}, none)).
 
+-define(A_PHONE, <<"ann@example.com/aphone">>).
+-define(A_LAPTOP, <<"ann@example.com/alaptop">>).
+
 %% The same, but an apush registration's message or call is held (review
-%% 2026-12-22 M4: an apushd restart lost every push of its window): sent
-%% once push.<host> is connected again, the calls first and of the
-%% messages the latest per registration; one held past a minute is
-%% dropped (held_rules/0).
+%% 2026-12-22 M4: an apushd restart lost every push of its window) and
+%% sent once push.<host> is connected again: of the messages the latest per
+%% chat, one the registration drops taking nobody's place; no Matrix call,
+%% whose end would not be known, nor a wake-up.
 away_held() ->
     {Pub, Priv} = keypair(),
-    Held = enable(<<"ann@example.com/held">>, [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}]),
-    First = msg(?BOB, <<"ann@example.com/held">>, chat, <<"first">>, []),
-    Second = msg(?BOB, <<"ann@example.com/held">>, chat, <<"second">>, []),
-    [mod_push:notify(<<"ann">>, ?HOST, [Held], P, recv) || P <- [First, propose(?BOB), Second]],
+    {_, _, Tok, _} = Phone = away_phone([{<<"apushMuted">>, [<<"dave@example.com">>]} | reads(Pub)]),
+    calls_fresh(),
+    Second = msg(?BOB, <<"second">>),
+    [away_push(Phone, P) || P <- [msg(?BOB, <<"first">>), call(<<"held">>), Second, msg(?CAROL, <<"hi">>),
+				  msg(<<"dave@example.com/x">>, <<"muted">>), mx_invite([<<"audio">>]), none]],
     ?assertEqual([], collect()),
     %% a poll while still away keeps them
     timer:sleep(1300),
-    ok = ejabberd_router:register_route(?PUSH, ?HOST),
-    Got = try collect_within(3000) after ejabberd_router:unregister_route(?PUSH) end,
-    ?assertMatch([#{<<"kind">> := <<"call">>}, #{<<"kind">> := <<"message">>}], [summary(IQ, Priv) || IQ <- Got]),
-    [_, Msg] = Got,
-    ?assertEqual(Second#message.id, maps:get(<<"id">>, summary(Msg, Priv))),
-    %% sent: nothing is held any more
-    ok = ejabberd_router:register_route(?PUSH, ?HOST),
-    try ?assertEqual([], collect_within(1500)) after ejabberd_router:unregister_route(?PUSH) end.
+    Got = back(?HOST),
+    ?assertEqual([Tok, Tok, Tok], tokens(Got)),
+    Sent = [summary(IQ, Priv) || IQ <- Got],
+    ?assertMatch([_], [S || #{<<"kind">> := <<"call">>, <<"id">> := <<"held">>} = S <- Sent]),
+    ?assertEqual([{<<"bob@example.com">>, 2}, {<<"carol@example.com">>, 1}],
+		 lists:sort([{C, N} || #{<<"kind">> := <<"message">>, <<"chat">> := C, <<"count">> := N} <- Sent])),
+    ?assert(lists:member(Second#message.id, [maps:get(<<"id">>, S) || S <- Sent])),
+    %% sent: nothing is held any more, and the call's end is told as ever
+    ?assertEqual([], back(?HOST)),
+    [End] = sends(?A_LAPTOP, jmi(<<"reject">>, ?A_LAPTOP, ?BOB, <<"held">>)),
+    ?assertEqual(callend(<<"held">>, <<"elsewhere">>), untimed(End, Priv)).
 
-%% What reaches this process within Ms, and what follows it.
-collect_within(Ms) ->
-    receive
-	{route, #iq{type = set} = IQ} -> [IQ | collect()]
-    after Ms -> []
-    end.
+%% A phone with no session answering, its registration.
+away_phone(Fields) -> away_phone(?A_PHONE, Fields).
+away_phone(Full, Fields) ->
+    {ID, _, _, _} = Phone = enable(Full, Fields),
+    pend(Full, ID),
+    Phone.
+
+%% A push of Pkt made while push.<host> is not connected.
+away_push({_, _, _, X} = Client, Pkt) ->
+    #jid{luser = U, lserver = S} = j(mod_apush:field(<<"apushAccount">>, X)),
+    mod_push:notify(U, S, [Client], Pkt, recv).
+
+%% push.Host is connected again: what reaches it in the next 1.7 s.
+back(Host) ->
+    with_apushd(Host, fun() -> timer:sleep(1400), collect() end).
+
+%% What is held is decided again when it goes: not sent when the chat was
+%% read or answered on another device, the chat muted, the call answered
+%% or given up, or the phone's app opened meanwhile.
+away_decided_again() ->
+    {Pub, _} = keypair(),
+    Phone = away_phone(reads(Pub)),
+    session(?A_LAPTOP),
+    calls_fresh(),
+    Says = fun(Pkt) -> mod_apush:user_send_packet({Pkt, #{jid => j(?A_LAPTOP)}}), ets_cache:clear(apush_grace) end,
+    %% answered on the laptop; and by a push still on its way then
+    away_push(Phone, msg(?BOB, <<"x">>)),
+    Says(msg(?A_LAPTOP, ?BOB, chat, <<"my answer">>, [])),
+    Late = msg(?CAROL, <<"x">>),
+    Says(mds(?A_LAPTOP, <<"carol@example.com">>)),
+    away_push(Phone, Late#message{meta = #{apush_at => erlang:system_time(millisecond) - 1000}}),
+    ?assertEqual([], back(?HOST)),
+    %% calls: declined on the laptop, given up by the caller, ringing yet
+    [away_push(Phone, call(Id)) || Id <- [<<"a1">>, <<"a2">>, <<"a3">>]],
+    Says(jmi(<<"reject">>, ?A_LAPTOP, ?BOB, <<"a1">>)),
+    ejabberd_hooks:run_fold(offline_message_hook, ?HOST, {bounce, jmi(<<"retract">>, ?BOB, ?ANN, <<"a2">>)}, []),
+    %% another's word ends no call
+    ejabberd_hooks:run_fold(offline_message_hook, ?HOST, {bounce, jmi(<<"retract">>, ?CAROL, ?ANN, <<"a3">>)}, []),
+    ?assertMatch([_], back(?HOST)),
+    %% muted meanwhile (the client enables again with the list, then goes)
+    away_push(Phone, msg(?BOB, <<"y">>)),
+    Muted = away_phone([{<<"apushMuted">>, [<<"bob@example.com">>]} | reads(Pub)]),
+    ?assertEqual([], back(?HOST)),
+    %% the app opened meanwhile: it has the message and the call itself
+    away_push(Muted, msg(?CAROL, <<"z">>)),
+    away_push(Muted, call(<<"a4">>)),
+    enable(?A_PHONE, reads(Pub)),
+    ?assertEqual([], back(?HOST)).
+
+%% A call held past a minute and a message past deferred_max are dropped,
+%% away still or not; a newer message pushed when the service is back
+%% takes the held one's place.
+away_overtaken() ->
+    {Pub, Priv} = keypair(),
+    Phone = away_phone(reads(Pub)),
+    calls_fresh(),
+    Aged = fun(#message{} = M, S) -> M#message{meta = #{apush_at => erlang:system_time(millisecond) - S * 1000}} end,
+    away_push(Phone, Aged(call(<<"old">>), 59)),
+    away_push(Phone, Aged(msg(?BOB, <<"old">>), 119)),
+    timer:sleep(2300),
+    ?assertEqual([], ets:tab2list(mod_apush:proc(?HOST))),
+    ?assertEqual([], back(?HOST)),
+    [begin
+	 #jid{luser = U, lserver = S} = j(Full),
+	 Client = away_phone(Full, reads(Pub)),
+	 Old = msg(<<"bob@", S/binary, "/x">>, Full, chat, <<"1">>, []),
+	 New = msg(<<"bob@", S/binary, "/x">>, Full, chat, <<"2">>, []),
+	 away_push(Client, Old),
+	 Got = with_apushd(S, fun() -> mod_push:notify(U, S, [Client], New, recv), timer:sleep(2400), collect() end),
+	 ?assertEqual([New#message.id], [maps:get(<<"id">>, summary(IQ, Priv)) || IQ <- Got]),
+	 ?assertEqual(read, mod_apush:position({marker, New#message.id},
+					       mod_apush:pushed(<<U/binary, "@", S/binary>>, <<"bob@", S/binary>>)))
+     end || Full <- [?A_PHONE, <<"ann@throttle.example/aphone">>]].
+
+%% Many messages held go one after another, some 200 a second, when the
+%% service is back; a call does not wait for them.
+away_paced() ->
+    {Pub, _} = keypair(),
+    Phone = away_phone(reads(Pub)),
+    calls_fresh(),
+    [away_push(Phone, msg(<<"from", (integer_to_binary(N))/binary, "@example.net/x">>, <<"hi">>)) || N <- lists:seq(1, 400)],
+    away_push(Phone, call(<<"p1">>)),
+    ?assertEqual(1000, mod_apush:away_ms(?HOST, {call, <<"p1">>})),
+    Waits = [mod_apush:away_ms(?HOST, <<"bob@example.com">>) || _ <- lists:seq(1, 500)],
+    ?assert(lists:min(Waits) >= 1000),
+    ?assert(lists:max(Waits) > 2000),
+    ?assert(lists:max(Waits) =< 1000 + 401 * 5),
+    with_apushd(?HOST, fun() ->
+	timer:sleep(1200),
+	Early = collect(0),
+	?assertMatch([_], [IQ || IQ <- Early, maps:get(<<"apushKind">>, notified(IQ), none) == [<<"voip">>]]),
+	?assert(length(Early) < 401),
+	timer:sleep(2300),
+	?assertEqual(401, length(Early) + length(collect()))
+    end).
+
+%% A window closing while the service is away: its trailing push waits.
+away_window() ->
+    {Pub, Priv} = keypair(),
+    Phone = away_phone(<<"ann@throttle.example/aphone">>, reads(Pub)),
+    M = fun(T) -> msg(<<"bob@throttle.example/x">>, <<"ann@throttle.example/aphone">>, chat, T, []) end,
+    [_] = pushes([Phone], M(<<"1">>)),
+    Second = M(<<"2">>),
+    ?assertEqual([], pushes([Phone], Second)),
+    timer:sleep(1500),
+    [Got] = back(?THROTTLE),
+    ?assertEqual(Second#message.id, maps:get(<<"id">>, summary(Got, Priv))).
+
+%% A session going pending while the service is away: the queue's pick is
+%% held (the call), not mod_push's; nothing when all was pushed before.
+away_queue() ->
+    {Pub, Priv} = keypair(),
+    {ID, _, _, _} = enable(?A_PHONE, reads(Pub)),
+    calls_fresh(),
+    Pend = fun(Pkts, More) ->
+		   Q = lists:foldl(fun({N, P}, A) -> p1_queue:in({N, erlang:timestamp(), P}, A) end,
+				   p1_queue:new(), lists:enumerate(Pkts)),
+		   ejabberd_hooks:run_fold(c2s_session_pending, ?HOST,
+					   More#{jid => j(?A_PHONE), lserver => ?HOST, push_enabled => true,
+						 push_session_id => ID, mgmt_queue => Q}, []),
+		   back(?HOST)
+	   end,
+    [Got] = Pend([msg(?BOB, <<"a">>), call(<<"q1">>)], #{}),
+    ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<"q1">>}, summary(Got, Priv)),
+    ?assertEqual([], Pend([msg(?BOB, <<"b">>)], #{apush_pushed => 1})).
 
 %% What a sender sets decides no push's shape (review 2026-12-22 M3):
 %% apushd drops an envelope past 3072 characters and pushes without it,
@@ -1951,6 +2068,41 @@ capped_fields() ->
     ?assertNot(maps:is_key(<<"archive_id">>, S)),
     [Room] = pushes([Phone], groupchat(binary:copy(<<"c">>, 300), <<"hi all">>, [])),
     ?assertEqual(binary:copy(<<"c">>, 128), maps:get(<<"nick">>, summary(Room, Priv))),
+    %% a call's id, left empty; a room's nick in its private chat's address
+    Calls = enable(?PHONE, reads(Pub)),
+    [Call] = pushes([Calls], call(LongId)),
+    ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<>>}, summary(Call, Priv)),
+    ?assertEqual([], pushes([Calls], msg(<<"room@conference.evil.example/", (binary:copy(<<"\\">>, 1000))/binary>>,
+					 ?PHONE, chat, <<"x">>, [muc_user()]))),
+    %% every field at its longest still fits: names and nicks of 128
+    %% four-byte characters, one in a room's private chat's address too
+    Emoji = binary:copy(<<"😀"/utf8>>, 200),
+    Long = mod_apush:capped(Emoji),
+    ?assertEqual(512, byte_size(Long)),
+    Id = binary:copy(<<"i">>, 128),
+    Most = #{v => 2, account => <<"a.rather.long.account.name@another.example">>,
+	     chat => <<"a.long.room.name@conference.example.net/", Long/binary>>,
+	     name => Long, id => Id, t => erlang:system_time(millisecond)},
+    [begin
+	 ?assertEqual({push, Sum}, mod_apush:sized({push, Sum})),
+	 [Env] = mod_apush:values(<<"apushEncrypted">>, mod_apush:notification(reg([key_field(Pub)]), Sum)),
+	 ?assert(byte_size(Env) =< 3072)
+     end || Sum <- [Most#{kind => message, nick => Long, archive_id => Id, count => 100000,
+			  mention => true, silent => true, quiet => true},
+		    Most#{kind => call, media => [<<"audio">>, <<"video">>]},
+		    Most#{kind => subscribe, chat => <<"zed@example.net">>, status => binary:part(Emoji, 0, 800)}]],
+    %% at the limit to the byte, and one past it
+    Pad = fun(N) -> #{kind => message, account => <<"a">>, chat => <<"c">>, id => binary:copy(<<"p">>, N)} end,
+    Fit = 2243 - iolist_size(json:encode(Pad(0))),
+    ?assertEqual({push, Pad(Fit)}, mod_apush:sized({push, Pad(Fit)})),
+    ?assertEqual(3072, byte_size(hd(mod_apush:values(<<"apushEncrypted">>,
+						     mod_apush:notification(reg([key_field(Pub)]), Pad(Fit)))))),
+    ?assertMatch({drop, _}, mod_apush:sized({push, Pad(Fit + 1)})),
+    %% a real call from a caller with such a name
+    BigNick = el(<<"nick">>, <<"http://jabber.org/protocol/nick">>, [], [{xmlcdata, Emoji}]),
+    #message{sub_els = CallEls} = Ring = call(Id),
+    [Rung] = pushes([Calls], Ring#message{from = j(<<"zed@example.net/x">>), sub_els = CallEls ++ [BigNick]}),
+    ?assertMatch(#{<<"id">> := Id, <<"name">> := Long}, summary(Rung, Priv)),
     %% an ordinary id stays
     [Plain] = pushes([Phone], msg(?BOB, <<"hi">>)),
     ?assertMatch(#{<<"id">> := <<"m-", _/binary>>}, summary(Plain, Priv)).
@@ -2688,9 +2840,9 @@ one_session_window() ->
 %%--------------------------------------------------------------------
 %% The read push
 %%--------------------------------------------------------------------
+
 -define(R_PHONE, <<"ann@example.com/rphone">>).
 -define(R_LAPTOP, <<"ann@example.com/rlaptop">>).
--define(CAROL, <<"carol@example.com/x">>).
 
 reads(Pub) ->
     [key_field(Pub), {<<"apushRead">>, [<<"1">>]}, {<<"apushCalls">>, [<<"also">>]}].
