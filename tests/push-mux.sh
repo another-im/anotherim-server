@@ -8,19 +8,25 @@
 # bob makes a public room with a second text channel (clear where the MUX
 # has clear channels, else OMEMO: what is said there then carries an
 # <encrypted/>). The members, none of them there when bob speaks:
-#   off   joined the room as our app does, the lobby and the channel at
-#         level all; three registrations: our app's (`ours`: an apush one),
-#         a Conversations-like one (a secret) and one with no form
-#   men   the same with level mentions in both; our app's registration
-#   only  level all, and the room mentions-only at the registration
-#         (apushMentionsOnly); our app's registration
+#   only  as our app has a room nobody set anything for (libtacky: a room is
+#         mentions-only by default): joined natively, level all in both
+#         (the app sets it where nobody chose; MUX alone gives the lobby's),
+#         both channels bookmarked with the nick (XEP-0402) and both
+#         on the registration's apushMentionsOnly; our app's registration
+#   men   the same, "Mentions" chosen in the channels' notifications: level
+#         mentions at MUX in both
+#   off   both channels set to every message: level all, bookmarked, on no
+#         list; three registrations: our app's (`ours`: an apush one), a
+#         Conversations-like one (a secret) and one with no form
 #   old   an ordinary client that joined the lobby as an XEP-0045 room and
 #         went offline; a Conversations-like registration
 #   held  the same, hibernated (XEP-0198) in the room
 # Said, each counted by itself: a message in the lobby, one mentioning each
 # member there (XEP-0513, by occupant id), a message in the channel, one
 # mentioning each there. A table of the pushes, then the checks. About five
-# minutes. KEEP=1, WORK as in tests/probe.sh.
+# minutes. KEEP=1, WORK as in tests/probe.sh. LOGLEVEL=debug: ejabberd's and
+# MUX's. ONLY="default" joins `only` with the room's own levels, ONLY="all
+# unbookmarked" without the bookmarks.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -70,7 +76,7 @@ PY
 "$ENGINE" run -d --name "$NAME-apushd" --network "container:$NAME-pg" --cpus 0.3 --memory 256m -e APUSHD_LOG=debug \
     -v "$state/apushd:/etc/apushd:ro,Z" "$APUSHD_IMAGE" >/dev/null
 "$ENGINE" run -d --name "$NAME-mux" --network "container:$NAME-pg" --cpus 0.7 --memory 1g --env-file "$state/mux/env" \
-    --tmpfs /var/lib/mux:rw,mode=1777 "$MUX_IMAGE" -data /var/lib/mux -turn off >/dev/null
+    --tmpfs /var/lib/mux:rw,mode=1777 "$MUX_IMAGE" -data /var/lib/mux -turn off ${LOGLEVEL:+-log "$LOGLEVEL"} >/dev/null
 apushd_log() { "$ENGINE" logs "$NAME-apushd" 2>&1; }
 logged() { local l; l=$("$ENGINE" logs "$1" 2>&1); grep -q -- "$2" <<<"$l"; }
 check "apushd connected" wait_for 40 logged "$NAME-apushd" msg=connected
@@ -105,13 +111,26 @@ read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
 
 declare -A occ
 join() {        # join USER LEVEL: as our app joins, both channels at LEVEL
-    local out
+    local out c
     out=$(as $1 "$lobby" "<join xmlns='$M'><nick xmlns='http://jabber.org/protocol/nick'>$1</nick>\
-<subscribe channel='$lobby' level='$2'/><subscribe channel='$side' level='$2'/></join>")
+$([ $2 = default ] || echo "<subscribe channel='$lobby' level='$2'/><subscribe channel='$side' level='$2'/>")</join>")
+    echo "$1 $out" >>"$work/joined"
     occ[$1]=$(sed -n 's/.*:occupant-id id="\([^"]*\)".*/\1/p' <<<"$out")
     check "$1 joined, level $2 ($(grep -o 'subscription [^>]*' <<<"$out" | sed 's/.*channel="\([^@]*\)@.*level="\([a-z]*\)".*/\1:\2/' | paste -sd' '))" [ -n "${occ[$1]}" ]
+    [ "${3:-}" != unbookmarked ] || return 0
+    # as libtacky does with -autojoin and our nick
+    for c in "$lobby" "$side"; do
+        as $1 "$1@$DOMAIN" "<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:xmpp:bookmarks:1'><item id='$c'>\
+<conference xmlns='urn:xmpp:bookmarks:1' autojoin='true'><nick>$1</nick></conference></item></publish><publish-options>\
+<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>\
+<field var='pubsub#persist_items'><value>true</value></field><field var='pubsub#max_items'><value>max</value></field>\
+<field var='pubsub#send_last_published_item'><value>never</value></field><field var='pubsub#access_model'><value>whitelist</value></field>\
+</x></publish-options></pubsub>"
+    done | grep -c '^iq: result' >"$work/bookmarked"
+    check "$1 bookmarked both" [ "$(cat "$work/bookmarked")" = 2 ]
 }
-join off all; join men mentions; join only all
+: >"$work/joined"
+join off all; join men mentions; join only ${ONLY:-all}
 
 phones=()
 app() {         # app USER [FIELD...]: our app's registration
@@ -123,7 +142,7 @@ app() {         # app USER [FIELD...]: our app's registration
     fi
     phones+=("$u,offline,push.$DOMAIN,app-$u,pushModule=demo,$(IFS=,; echo "${f[*]}")")
 }
-app off; app men; app only "apushMentionsOnly=$lobby only|$side only"
+app off; app men "apushMentionsOnly=$lobby men|$side men"; app only "apushMentionsOnly=$lobby only|$side only"
 phones+=("off,offline,telegram.$DOMAIN,conv-off,secret=s3cr3t" "off,offline,telegram.$DOMAIN,noform-off")
 phones+=("old,offline,telegram.$DOMAIN,conv-old,secret=s3cr3t,join=$lobby/old" "held,hibernated,telegram.$DOMAIN,conv-held,secret=s3cr3t,join=$lobby/held")
 nclient fleet fleet localhost 5223 "$DOMAIN" 1 "${phones[@]}" >"$work/fleet" 2>&1 || true
@@ -163,6 +182,7 @@ step() {        # step NAME WAIT say's arguments
     for r in $regs; do n[$name-$r]=$(($(got $r) - was[$r])); row="$row | ${n[$name-$r]}"; done
     echo "      $name$row" | tee -a "$work/table"
 }
+for u in off men only old held; do echo "      occupant $u ${occ[$u]}"; done
 echo "      step | $(sed 's/ / | /g' <<<"$regs")" | tee "$work/table"
 step lobby 24 "$lobby" "to all"
 step lobby-mention 24 "$lobby" "you all" off men only old held
@@ -177,7 +197,7 @@ for c in lobby side; do
     check "$c: level mentions, a plain message rings nobody (${n[$c-app-men]})" is $c-app-men 0
     [ "$mode" != ours ] || check "$c: mentions-only at the registration, a plain message rings nobody (${n[$c-app-only]})" is $c-app-only 0
     [ "$mode" != ours ] || for u in off men only; do
-        check "$c: $u's mention is flagged in the summary" eval 'grep "^$c $u " "$work/summaries" | grep -q "\"mention\":true"'
+        check "$c: $u's mention is flagged in the summary" eval '[ "${n[$c-mention-app-$u]}" -ge 1 ] && grep "^$c $u " "$work/summaries" | grep -q "\"mention\":true"'
     done
 done
 check "an ordinary client hibernated in the lobby is rung by its messages (${n[lobby-conv-held]}, ${n[lobby-mention-conv-held]})" \
