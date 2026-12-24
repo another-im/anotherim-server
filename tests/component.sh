@@ -128,7 +128,7 @@ check "with an image given it is taken, and the deployment keeps that image at t
 for s in ejabberd prosody openfire; do
     out=$(mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s MATRIGRAM=1 || true)
     check "MATRIGRAM=1 with SERVER=$s and no image: not available yet, nothing written" \
-        eval 'grep -q "MATRIGRAM=1 is not available yet: matrigram, the Matrix gateway, has no released image yet. With an image of your own: MATRIGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/mg-$s.$D" ]'
+        eval 'grep -q "MATRIGRAM=1 is not available yet: matrigram, the Matrix gateway, has no released image yet (its first version is 0.1.0-rc1). With an image of your own: MATRIGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/mg-$s.$D" ]'
     mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
     check "  a deployment without it has no trace of it, no secret either" \
         eval '! grep -rqi "matrigram\|MATRIX_COMPONENT\|MATRIX_SECRET" "$t/state/mg-$s.$D" && [ ! -e "$t/state/mg-$s.$D/matrigram" ]'

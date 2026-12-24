@@ -239,7 +239,7 @@ work goes on; this table is renewed with it.
 | [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 | part: 353/1 | part: 343/11 | none |
 | deltagram 0.1.0, a tag only | part: 80/0 | none | part: 169/1, a wrong test, without rooms |
 | deltagram 0.2.0-rc1, in work | part, 26.09: 495/1, the test's own fault, the mail side a stand-in; its own suites 841/0 | none | none |
-| matrigram 0.2.0-rc1, in work | none; its own suites 313/0 | none | none |
+| matrigram 0.1.0-rc1, in work | none; its own suites 313/0 | none | none |
 | all parts at once | none | none | none |
 
 ## What the server does
@@ -1456,7 +1456,9 @@ A `/.well-known/matrix/server` that names this server, or a published port
 
 **matrigram** ([its repository](https://dev.another.im/another-im/matrigram))
 takes its place: a program beside the server, with any of the three, as
-the component `matrix.<domain>`. It has no released image yet, so
+the component `matrix.<domain>`. Its first version, 0.1.0-rc1, carries
+text chats between two people, an account here and a Matrix user: no
+rooms, files or calls yet. It has no released image yet, so
 `MATRIGRAM=1` is answered "not available yet" unless `MATRIGRAM_IMAGE=`
 names one; its place is ready and has not been run:
 

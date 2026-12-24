@@ -8,7 +8,7 @@ switch=MATRIGRAM
 order=41
 between=xmpp matrix
 serves=matrix
-serves_note=the gateway matrigram: the accounts are @user:<domain> to Matrix servers; not a Matrix homeserver for Matrix clients
+serves_note=the gateway matrigram: text chats between two people, an account here (@user:<domain> to Matrix) and a Matrix user; no rooms, files or calls yet, and not a Matrix homeserver for Matrix clients
 # of the server: a component port, nothing else (no privilege)
 needs=component
 # it federates with every Matrix server or is off: no allow list
@@ -17,7 +17,7 @@ peers=every Matrix server
 image=MATRIGRAM_IMAGE
 # no released image yet: MATRIGRAM=1 is taken with MATRIGRAM_IMAGE given (or
 # as the deployment has it) and else answered "not available yet"
-awaits=matrigram, the Matrix gateway, has no released image yet
+awaits=matrigram, the Matrix gateway, has no released image yet (its first version is 0.1.0-rc1)
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=MATRIX_COMPONENT x matrix
 # made when the part is first on: a deployment without it has no line of it
