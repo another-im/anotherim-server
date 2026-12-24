@@ -162,7 +162,8 @@ and the archive, in bytes of XML; not uploads. PostgreSQL only.
 What differs: Openfire keeps one row for a message between two accounts of this
 server. It goes when both have let it go; until then the one past its quota
 still sees it, and it is counted for the other. A publish by a component as the
-user (XEP-0356) is counted and not checked.
+user (XEP-0356) is counted and not checked. Openfire answers a publish before it
+stores it: the next one, sent within the same moment, may pass the limit.
 
 | property | default | |
 |---|---|---|

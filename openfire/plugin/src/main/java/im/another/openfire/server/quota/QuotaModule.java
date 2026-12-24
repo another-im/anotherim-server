@@ -56,7 +56,9 @@ public class QuotaModule implements Module, PacketInterceptor {
     private static final String PUBSUB = "http://jabber.org/protocol/pubsub";
     private static final int REMEMBERED = 10_000;
 
-    /** What an account keeps, never less than the truth: measured once, publishes added. */
+    private static final Long UNKNOWN = Long.MAX_VALUE / 2;
+
+    /** What an account keeps, never less than the truth: measured once, publishes added; UNKNOWN: to be measured. */
     private final Map<String, Long> kept = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
@@ -136,9 +138,9 @@ public class QuotaModule implements Module, PacketInterceptor {
             return;
         }
         Element publish = PUBSUB.equals(pubsub.getNamespaceURI()) ? pubsub.element("publish") : null;
-        if (publish == null) { // a retract, a purge, a node deleted: measured again when it matters
+        if (publish == null) { // a retract, a purge, a node deleted: measured again at the next publish
             synchronized (kept) {
-                kept.remove(self.getNode());
+                kept.computeIfPresent(self.getNode(), (username, bytes) -> UNKNOWN);
             }
             return;
         }
@@ -167,16 +169,17 @@ public class QuotaModule implements Module, PacketInterceptor {
             }
         }
         String username = self.getNode();
+        Long known;
         synchronized (kept) {
-            Long known = kept.get(username);
+            known = kept.get(username);
             if (known != null && known + size <= limit) {
                 kept.put(username, known + size);
                 return true;
             }
         }
-        long now = Quota.kept(username, self.toString());
+        long now = known != null ? limit : Quota.kept(username, self.toString());
         if (now + size > limit / 4 * 3) {
-            // near it: Openfire writes what is published some seconds later
+            // Openfire writes what is published some seconds later: near the limit, or after a publish of late, not without that
             if (XMPPServer.getInstance().getPubSubModule().getPersistenceProvider() instanceof CachingPubsubPersistenceProvider pending) {
                 pending.flushPendingChanges(false);
             }
