@@ -1133,8 +1133,8 @@ mod_privilege drops every iq a component sends to a bare JID that is not
 the domain itself, such as `upload.<domain>` and `pubsub.<domain>`
 (processone/ejabberd#4472); since 26.12 (our processone/ejabberd#4651,
 a patch here before) those that wrap no privileged iq go as they are. It may also
-create and publish on `pubsub.<domain>`, where its users import Telegram
-sticker sets into the sticker catalogue (see "Sticker packs"). Users of
+create and publish on `pubsub.<domain>`, where a gateway before 0.5 put
+the Telegram sticker sets its users imported (see "Sticker packs"). Users of
 other servers cannot use it, so the name needs no DNS record.
 
 Media links (tackygram 0.5). The gateway serves Telegram files itself
@@ -1257,8 +1257,8 @@ services:
 ```
 
 ```sh
-COMPOSE_FILE=compose.yaml:compose.tackygram.yaml:fake.yaml \
-    docker compose --env-file state/<domain>/compose.env up -d
+COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' state/<domain>/compose.env):fake.yaml \
+    docker compose --env-file state/<domain>/compose.env up -d   # the deployment's own files, and yours last
 ```
 
 The fake account links by QR code or by phone `+15550000000` with code
@@ -1442,12 +1442,13 @@ may create rooms (the component's default, `-policy-create local`); who
 joins one is the room's join model. The component's other options
 (admins, who may create, limits, the invite landing page; its
 `component/main.tcl` header lists them) are its command in a compose
-override:
+override. An override's `command` takes the place of the whole of
+`compose.mux.yaml`'s, so copy that one and add to it:
 
 ```yaml
 services:
   mux:
-    command: [-data, /var/lib/mux, -admins, admin@chat.example.org]
+    command: [..., the options of compose.mux.yaml's command, ..., -admins, admin@chat.example.org]
 ```
 
 One instance runs; a second one (a standby, or beside a second ejabberd
@@ -1473,7 +1474,7 @@ there:
 
 ```sh
 podman run -d --name mux --network host --restart unless-stopped \
-    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.1 \
+    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.3 \
     -data /var/lib/mux -public-ip <the host's address> -turn off -voice-turn-udp 3479
 ```
 
@@ -1689,14 +1690,14 @@ A server on ProcessOne's ejabberd package gets the same with four things:
 
    ```yaml
    host_config:
-     another.im:
+     chat.example.org:
        auth_method: [sql, anonymous]  # the method the host had (production: sql, on pgsql), then anonymous
        anonymous_protocol: sasl_anon
    append_host_config:
-     another.im:
+     chat.example.org:
        modules:
          mod_guests:
-           services: [conference.another.im, mux.another.im]
+           services: [conference.chat.example.org, mux.chat.example.org]
            anonymous_pow: auto        # captcha_pow's
            max_logins_per_ip: 20
            login_window: 60
@@ -1710,6 +1711,7 @@ A server on ProcessOne's ejabberd package gets the same with four things:
    access_rules:
      register:                 # global: harmless on a host without guests
        - deny: guest_names
+       # - deny: role_names    # with the ACL of the reserved names ("Reserved names")
        - allow: all            # or whatever the rule allowed before
      muc_create:
        - deny: anonymous
@@ -1739,7 +1741,7 @@ A server on ProcessOne's ejabberd package gets the same with four things:
    loaded for the host, but name the rule: `mod_register` answers the
    client `forbidden` before it asks.
 3. Before that, no account named like a guest: `ejabberdctl
-   registered_users <domain> | grep -E '^(guest-|[0-9]{16,}$)'` prints
+   registered_users <domain> | grep -E '^[0-9]{16,}$'` prints
    nothing (such an account would get a guest's rights from the ACL; the
    sweep never touches an account).
 4. After a restart that left guests behind, the log says "Removed N
@@ -1769,10 +1771,11 @@ it, `ejabberdctl change_password admin <domain> <password>` and
 set any account's password and so open it: look in ejabberd's log (`make
 logs`) for the passwords changed since the server was made, give those
 users new ones, and look at the accounts that are there (`ejabberdctl
-registered_users <domain>`). The fix is in the image: pull
-the one your deployment names (`IMAGE=` in its `compose.env`, `:latest` by
-default: `make up` alone fetches no newer one) and `make up`; nothing in `state/` changes, and an administrator
-called `admin@<domain>` stays one.
+registered_users <domain>`). The fix is in the image of the 0.1 line
+since 0.1.1: let the deployment name it (`IMAGE=...:0.1`, "Images"; not
+`:latest`, which is this newer line and does not start on a 0.1
+deployment), fetch it and `make up`; nothing in `state/` changes, and an
+administrator called `admin@<domain>` stays one.
 
 With `SERVER=prosody` there is no such name: the first administrator comes
 by the invitation "Three servers" shows, and others by `prosodyctl`. With
@@ -2184,6 +2187,7 @@ make test-matrix        # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb    # the Matrix gateway's .deb on ProcessOne's release
 make test-megolm        # live: MUX channels in Megolm mode with libtacky's device
 make test-compat        # state directories made by master's make env go on: same files, modes, bytes; no image needed
+make test-matrix-off     # dry: MATRIX_GW=1 is refused, a deployment that had it on goes on without it, its key kept
 make test-check         # make check against a stand-in resolver and ports; no image needed
 make test-component     # a part added as a directory and nothing else; no image needed
 make test-domains       # MORE_DOMAINS: make env, the zones, the refusals; LIVE=1 brings two domains up on ejabberd; no image needed dry
