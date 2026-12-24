@@ -190,7 +190,7 @@ final class Fakes implements Server {
 
     @Override
     public Roster roster(final JID account) {
-        final Roster roster = new Roster();
+        final Roster roster = new Roster(IQ.Type.result);
         roster.addItem(new JID("friend@far.example"), Roster.Subscription.both);
         return roster;
     }

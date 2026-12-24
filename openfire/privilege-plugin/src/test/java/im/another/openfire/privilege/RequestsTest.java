@@ -108,7 +108,7 @@ class RequestsTest {
         for (final String to : new String[] {"nobody@example.org", "ann@far.example", "example.org", "ann@example.org/phone", Fakes.OTHER, "x@gw.example.org"}) {
             refused(s, s.gateway, outer(Fakes.GATEWAY, to, "get", inner("type='get'", BLOCKING)), "forbidden");
         }
-        refused(s, s.gateway, outer(Fakes.GATEWAY, "@@", "get", inner("type='get'", BLOCKING)), "jid-malformed");
+        refused(s, s.gateway, outer(Fakes.GATEWAY, "a b@example.org", "get", inner("type='get'", BLOCKING)), "jid-malformed");
     }
 
     @Test
