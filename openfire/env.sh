@@ -24,6 +24,7 @@ openfire_check() {
         eval "[ -z \"\${$v:-}\" ]" || openfire_no "$v" "it is a cluster's setting"
     done
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's"
+    [ ! -f "$state/reserved-names" ] || die "SERVER=openfire has no reserved names of a deployment's own yet ($state/reserved-names): its plugin refuses twelve names of a role, the same in every deployment (README.md \"The admin\")"
     pow=$(pick settings.env POW_DIFFICULTY 6)
     case $pow in [0-9]|[1-9][0-9]) ;; *) die "POW_DIFFICULTY is a number of hex digits, not '$pow'" ;; esac
     timeout=$(pick settings.env REGISTRATION_TIMEOUT 600)

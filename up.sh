@@ -9,7 +9,7 @@
 #   knows=SETTING FILE WORD     the image knows SETTING when its FILE has WORD
 #
 # (ejabberd/server: FEDERATION, by S2S_ACCESS in its ejabberd.yml). For each
-# such line whose SETTING the deployment has in compose.env, the image is
+# such line whose SETTING the deployment has in compose.env or settings.env, the image is
 # asked once (a container that runs grep and is gone). An image that does
 # not know it: make up stops here, with the reason and the two ways out.
 # The Makefile runs this with DOMAIN and ENGINE.
@@ -22,7 +22,8 @@ die() { echo "make up: $*" >&2; exit 1; }
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 image=$(saved compose.env IMAGE)
 getall "$here/$SERVER/server" knows | while read -r setting file word; do
-    value=$(saved compose.env "$setting") || continue
+    value=$(saved compose.env "$setting" || saved settings.env "$setting") || continue
+    [ ${#value} -le 40 ] || value="$(printf %.40s "$value")..."
     "$ENGINE" run --rm --entrypoint grep "$image" -q -e "$word" "$file" ||
-        die "$setting=$value is set, and the image $image does not know that setting (its $file has no $word): it would run as if it were not set. Use an image made from this tree or a later one (make image${SERVER:+ SERVER=$SERVER}, or a newer one from the registry), or take the setting back (make env DOMAIN=$DOMAIN IP=... $setting=$([ "$setting" = FEDERATION ] && echo on))"
+        die "$setting=$value is set, and the image $image does not know that setting (its $file has no $word): it would run as if it were not set. Use an image made from this tree or a later one (make image${SERVER:+ SERVER=$SERVER}, or a newer one from the registry), or take the setting back ($([ "$setting" = RESERVED_NAMES ] && echo "move $state/reserved-names away, then make env" || echo "make env DOMAIN=$DOMAIN IP=... $setting=$([ "$setting" = FEDERATION ] && echo on)"))"
 done

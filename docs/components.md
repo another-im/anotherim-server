@@ -135,7 +135,7 @@ list a planned part among the features.
 | `federation` | what it can do of `FEDERATION`: words of `on off list` | `on off` |
 | `rooms`, `rooms_why` | what can serve its rooms: `muc` (its own) and the parts it can have in their place; the reason when a part is not among them | `muc mux` |
 | `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `CERTS=acme`, with `MODE=cluster` | `compose.prosody.yaml` |
-| `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` and does not start one that lacks it (`up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
+| `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` or `settings.env` and does not start one that lacks it (`up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
 | `domains`, `domains_why` | `many` when it can have more domains beside the first (`MORE_DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |

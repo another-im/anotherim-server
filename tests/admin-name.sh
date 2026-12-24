@@ -54,7 +54,9 @@ mount=()
 [ "${MOUNT_CONFIG:-0}" != 1 ] || mount=(-v "$root/ejabberd/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z" -v "$root/ejabberd/entrypoint.sh:/usr/local/bin/ejabberd-entrypoint:ro,z")
 start_server ${mount[@]+"${mount[@]}"} ${RUN_OPTS:-}
 
-for name in admin administrator root postmaster abuse security support hostmaster webmaster noc sysadmin sysop; do
+# the names of 0.1.1 and a few of each kind from the wider list (reserved-names)
+for name in admin administrator root postmaster abuse security support hostmaster webmaster noc sysadmin sysop \
+    info no-reply tech.support moderator conference null; do
     reg $name
     check "a client may not register $name in band" eval '! has "register '$name': result" && ! exists '$name
 done

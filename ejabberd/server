@@ -14,6 +14,7 @@ rooms=muc mux
 domains=many
 knows=MORE_DOMAINS /opt/ejabberd/conf/ejabberd.yml XMPP_DOMAINS
 knows=ROOMS /usr/local/bin/ejabberd-entrypoint ROOMS
+knows=RESERVED_NAMES /opt/ejabberd/conf/ejabberd.yml RESERVED_NAMES
 compose=compose.yaml
 compose_postgres=compose.postgres.yaml
 compose_cluster=compose.cluster.yaml

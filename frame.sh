@@ -176,6 +176,16 @@ names_of() {
 # cert_names: the names the certificate is for: the domain, its rooms,
 # push.<domain> when it is open to other servers ($public), and the
 # federated names of the parts that are on
+own_reserved() {   # the deployment's own reserved names (state/<domain>/reserved-names), in one line; nothing without the file
+    [ -f "$state/reserved-names" ] || return 0
+    _n=$(sed 's/#.*//' "$state/reserved-names" | tr -s ' \t' '\n\n' | grep . || true)
+    [ -n "$_n" ] || die "$state/reserved-names names nobody: delete the file for the default list (reserved-names)"
+    for _l in $_n; do
+        case $_l in [!a-z0-9]*|*[!a-z0-9._-]*) die "$state/reserved-names: '$_l' is no name to reserve: small letters, digits, dot, dash and underscore" ;; esac
+    done
+    echo $_n
+}
+
 cert_names() {
     _n="$DOMAIN conference.$DOMAIN"
     [ "${public:-}" != 1 ] || _n="$_n push.$DOMAIN"

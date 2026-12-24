@@ -1578,9 +1578,7 @@ docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl r
 ```
 
 Do it right after the first `make up`. No client can register `admin`, in
-band or through an invitation, nor the other names of a role
-(`administrator`, `root`, `postmaster`, `abuse`, `security`, `support`,
-`hostmaster`, `webmaster`, `noc`, `sysadmin`, `sysop`); `ejabberdctl
+band or through an invitation, nor another reserved name; `ejabberdctl
 register` makes them. The admin may run the ad-hoc administration commands
 (XEP-0133) from a client: other accounts' passwords, their removal, the
 node's restart.
@@ -1604,9 +1602,29 @@ With `SERVER=prosody` there is no such name: the first administrator comes
 by the invitation "Three servers" shows, and others by `prosodyctl`. With
 `SERVER=openfire` the account `admin` is there from the first start, its
 password made by `make env` (`ADMIN_PASSWORD` in
-`state/<domain>/openfire.env`), so no client can take it; its
-registration refuses the other names of a role as ejabberd's does (our
-plugin; unit-tested, not run live yet).
+`state/<domain>/openfire.env`), so no client can take it.
+
+### Reserved names
+
+Some names no client registers, in band or through an invitation: those
+of a role (`admin`, `root`, `postmaster`, `abuse`, `support`), of the
+server's own voice (`info`, `noreply`, `official`, `moderator`) and of its
+services (`conference`, `upload`, `push`, `xmpp`), 119 in all, in the
+file [`reserved-names`](reserved-names). An account by such a name could
+pass for the server's own. The operator makes the ones that are wanted
+(`ejabberdctl register`, `prosodyctl adduser`), and accounts that were
+there before stay.
+
+A deployment's own list: copy `reserved-names` to
+`state/<domain>/reserved-names`, change it, then `make env` and `make up`;
+it stands in place of the default as a whole. With ejabberd it has to
+keep `admin`, since that name is the administrator.
+
+| | ejabberd | Prosody | Openfire |
+|---|---|---|---|
+| how | the ACL `role_names` in the access rule `register` (`ejabberd.yml`) | `mod_block_registrations`, a community module, which refuses look-alikes too (`аdmin` with a Cyrillic letter) | our plugin |
+| the list | the 119, or the deployment's own | the 119, or the deployment's own | twelve names of a role, fixed; a deployment's own list is refused by `make env` |
+| run live | with the twelve names of 0.1.1; not yet with this list | not yet | unit-tested, not yet live |
 
 The admin API on the loopback's 5280 takes the admin's OAuth token alone
 (no password, nothing for the address; the sidecars share that loopback):

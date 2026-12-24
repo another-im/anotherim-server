@@ -162,6 +162,38 @@ check "make update pulls the deployment's images first, then does make up" \
     eval '[ "$(sed -n "s/^compose-would-run .* \(pull\|up\)\( -d\)\{0,1\}$/\1/p" <<<"$out" | xargs)" = "pull up" ]'
 mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody FEDERATION=off IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
 check "the same with SERVER=prosody" grep -q 'make up: FEDERATION=off is set' <<<"$(up DOMAIN=up.$D)"
+# the reserved names: one list for the servers, and a deployment's own
+want=$(grep -v '^#' "$root/reserved-names" | xargs)
+check "ejabberd.yml's RESERVED_NAMES is the file reserved-names, name for name" \
+    eval '[ "$(sed -n "/^  RESERVED_NAMES: \[/,/\]/p" "$root/ejabberd/ejabberd.yml" | sed "s/RESERVED_NAMES://" | tr -d "[]\"," | xargs)" = "$want" ]'
+check "and so is prosody.cfg.lua's list" \
+    eval '[ "$(sed -n "/ENV_RESERVED_NAMES or \[\[/,/\]\]/p" "$root/prosody/prosody.cfg.lua" | sed "1d; s/\]\].*//" | xargs)" = "$want" ]'
+check "a deployment without a list of its own has no line about them" \
+    eval '! grep -q RESERVED "$t/state/plain.$D/settings.env"'
+printf '%s\n' '# ours' admin root 'front.desk  # the shop' > "$t/state/plain.$D/reserved-names"
+mk env DOMAIN=plain.$D IP=192.0.2.8 >/dev/null
+check "with state/<domain>/reserved-names, ejabberd's macro is that list" \
+    line "$t/state/plain.$D/settings.env" 'EJABBERD_MACRO_RESERVED_NAMES=["admin", "root", "front.desk"]'
+up() { mk up COMPOSE="echo compose-would-run" "$@" || true; }
+mk env DOMAIN=plain.$D IP=192.0.2.8 IMAGE=registry.example.org/im/older:1 >/dev/null
+check "and make up does not start an image that does not know the setting" \
+    grep -q 'make up: RESERVED_NAMES=.* is set, and the image registry.example.org/im/older:1 does not know that setting' <<<"$(up DOMAIN=plain.$D)"
+printf '%s\n' root postmaster > "$t/state/plain.$D/reserved-names"
+check "a list without admin is refused with ejabberd, whose administrator is that name" \
+    grep -q 'reserved-names does not reserve admin' <<<"$(mk env DOMAIN=plain.$D IP=192.0.2.8 || true)"
+printf '%s\n' admin Root > "$t/state/plain.$D/reserved-names"
+check "a name that is none is refused" grep -q "'Root' is no name to reserve" <<<"$(mk env DOMAIN=plain.$D IP=192.0.2.8 || true)"
+: > "$t/state/plain.$D/reserved-names"
+check "and an empty list" grep -q 'reserved-names names nobody' <<<"$(mk env DOMAIN=plain.$D IP=192.0.2.8 || true)"
+mk env DOMAIN=rp.$D IP=192.0.2.8 SERVER=prosody >/dev/null
+check "SERVER=prosody: no line without the file" eval '! grep -q RESERVED "$t/state/rp.$D/settings.env"'
+printf '%s\n' root front.desk > "$t/state/rp.$D/reserved-names"
+mk env DOMAIN=rp.$D IP=192.0.2.8 SERVER=prosody >/dev/null
+check "with it, RESERVED_NAMES is that list (no admin by name there)" line "$t/state/rp.$D/settings.env" 'RESERVED_NAMES=root front.desk'
+mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
+printf '%s\n' admin root > "$t/state/ro.$D/reserved-names"
+check "SERVER=openfire refuses a list of the deployment's own, saying what it has" \
+    grep -q "SERVER=openfire has no reserved names of a deployment's own yet" <<<"$(mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire || true)"
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

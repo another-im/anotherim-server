@@ -42,6 +42,32 @@ local upload_host = upload_origin:match("^https?://([^:]+)")
 -- (README.md, "Accounts and invitations") makes one by role.
 admins = { }
 
+-- The names no invitation registers (mod_block_registrations, a community
+-- module): those of a role, of the server's own voice and of its services,
+-- and what looks like one (its mapping of look-alike letters). The list is
+-- the repository's file reserved-names, which tests/component.sh holds
+-- this one to; a deployment with a list of its own
+-- (state/<domain>/reserved-names) has it in RESERVED_NAMES from make env.
+-- prosodyctl makes such an account, since it asks nobody.
+local reserved = { }
+for name in (ENV_RESERVED_NAMES or [[
+	abuse noc security postmaster hostmaster webmaster usenet news uucp ftp www
+	info marketing sales support tech.support mailer-daemon mailerdaemon mail
+	email smtp imap pop pop3 noreply no-reply donotreply bounce bounces dmarc
+	dkim spf autoconfig autodiscover mta-sts root sys system sysadmin sysop
+	sysadm adm admin admins administrator administrators superuser sudo daemon
+	nobody operator owner hostadmin netadmin devops ops backup monitoring
+	server service services localhost guest guests anonymous user users test
+	null undefined none staff team moderator mod moderators mods official help
+	helpdesk billing payment payments legal privacy contact feedback account
+	accounts register registration login password verify verification bot bots
+	api oauth push notify notifications xmpp jabber ejabberd prosody openfire
+	conference muc pubsub upload proxy turn stun telegram matrix deltachat irc
+	sip]]):gmatch("%S+") do
+	reserved[#reserved + 1] = name
+end
+block_registrations_users = reserved
+
 pidfile = "/run/prosody/prosody.pid"
 log = { { levels = { min = "info" }, to = "console" } }
 plugin_paths = { "/usr/local/lib/prosody/modules" }
@@ -124,7 +150,7 @@ modules_enabled = {
 	-- accounts: XEP-0077 with an invitation alone (XEP-0401, XEP-0445), a
 	-- deleted account's name never registered again
 	"register_ibr"; "register_limits"; "user_account_management"; "tombstones"; "tombstones_stored";
-	"invites"; "invites_adhoc"; "invites_register";
+	"invites"; "invites_adhoc"; "invites_register"; "block_registrations";
 	-- XEP-0357 push, and another.im's decisions and sealed summaries (ours)
 	"cloud_notify"; "apush";
 	-- community modules (prosody/modules.sha256): XEP-0388 SASL2, XEP-0386

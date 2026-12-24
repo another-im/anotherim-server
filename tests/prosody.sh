@@ -125,6 +125,8 @@ for u in bob carol dave; do c invitereg $DOMAIN $u secret-$u "$(invite $DOMAIN)"
 c unregister dave@$DOMAIN secret-dave >/dev/null
 out=$(c invitereg $DOMAIN dave secret-dave "$(invite $DOMAIN)")
 check "a deleted account's name is not registered again" matches '^register dave: error'
+out=$(c invitereg $DOMAIN postmaster secret-p "$(invite $DOMAIN)"; c invitereg $DOMAIN no-reply secret-n "$(invite $DOMAIN)")
+check "nor a reserved name, with an invitation either" eval '[ "$(grep -c "^register [^:]*: error" <<<"$out")" = 2 ]'
 out=$(c login carol@$DOMAIN secret-carol secret-carol2)
 sed 's/^/      /' <<<"$out"
 check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"

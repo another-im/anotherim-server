@@ -108,6 +108,31 @@
 define_macro:
   S2S_ACCESS: all
   S2S_SERVERS: ["federation.invalid"]
+  ## The names no client registers (the ACL role_names): the repository's
+  ## file reserved-names, which tests/component.sh holds this list to. A
+  ## deployment with a list of its own (state/<domain>/reserved-names)
+  ## has it here from make env.
+  RESERVED_NAMES: [
+    "abuse", "noc", "security", "postmaster", "hostmaster", "webmaster",
+    "usenet", "news", "uucp", "ftp", "www", "info", "marketing", "sales",
+    "support", "tech.support", "mailer-daemon", "mailerdaemon", "mail",
+    "email", "smtp", "imap", "pop", "pop3", "noreply", "no-reply",
+    "donotreply", "bounce", "bounces", "dmarc", "dkim", "spf",
+    "autoconfig", "autodiscover", "mta-sts", "root", "sys", "system",
+    "sysadmin", "sysop", "sysadm", "adm", "admin", "admins",
+    "administrator", "administrators", "superuser", "sudo", "daemon",
+    "nobody", "operator", "owner", "hostadmin", "netadmin", "devops",
+    "ops", "backup", "monitoring", "server", "service", "services",
+    "localhost", "guest", "guests", "anonymous", "user", "users", "test",
+    "null", "undefined", "none", "staff", "team", "moderator", "mod",
+    "moderators", "mods", "official", "help", "helpdesk", "billing",
+    "payment", "payments", "legal", "privacy", "contact", "feedback",
+    "account", "accounts", "register", "registration", "login",
+    "password", "verify", "verification", "bot", "bots", "api", "oauth",
+    "push", "notify", "notifications", "xmpp", "jabber", "ejabberd",
+    "prosody", "openfire", "conference", "muc", "pubsub", "upload",
+    "proxy", "turn", "stun", "telegram", "matrix", "deltachat", "irc",
+    "sip"]
   ## more domains (MORE_DOMAINS at make env): nothing for the others' hosts
   ## alone, and no name added to their service discovery
   HOST_CONFIG: {}
@@ -366,13 +391,13 @@ acl:
   admin:
     user:
       - "admin@@DOMAIN@"
-  ## The names of a role, which no client registers, in band or through an
+  ## The reserved names, which no client registers, in band or through an
   ## invitation (the access rule register): the administrator's, and those
-  ## people take for the server's own voice. ejabberdctl register makes
-  ## them, since it asks no access rule.
+  ## people take for a role, the server's own voice or one of its services
+  ## (the macro RESERVED_NAMES). ejabberdctl register makes them, since it
+  ## asks no access rule.
   role_names:
-    user_regexp:
-      - "^(admin|administrator|root|sysadmin|sysop|support|abuse|security|postmaster|hostmaster|webmaster|noc)$"
+    user: RESERVED_NAMES
   ## the Telegram gateway (tackygram, compose.tackygram.yaml), the one
   ## component mod_privilege below trusts
   telegram_gateway:

@@ -13,7 +13,8 @@
 #                  default auto); COMPONENT_LISTEN; in a cluster NODE, SEED
 #                  and ERL_DIST_PORT; each line a part that is on adds
 #                  (settings= in its description: MATRIX_GW=1); with
-#                  FEDERATION off or a list, S2S_ACCESS and S2S_SERVERS
+#                  FEDERATION off or a list, S2S_ACCESS and S2S_SERVERS;
+#                  with state/<domain>/reserved-names, RESERVED_NAMES
 
 ejabberd_check() {
     # A state directory of the 0.1 line: its accounts are in mnesia, and this
@@ -21,6 +22,10 @@ ejabberd_check() {
     ! grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null || [ "${MOVED_FROM_01:-}" = 1 ] ||
         die "$state is a deployment of the 0.1 line, whose accounts are in mnesia, and this make env would write PostgreSQL settings over it: keep it on its own line (IMAGE=<name>:0.1, and that line's make env), or move it as README.md \"Images\" says and then give MOVED_FROM_01=1"
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's: with ejabberd every account may invite (mod_invites)"
+    # the deployment's own reserved names: admin@<domain> is the
+    # administrator here, so no list may give that name to a client
+    reserved=$(own_reserved) || exit 1
+    [ -z "$reserved" ] || case " $reserved " in *' admin '*) ;; *) die "$state/reserved-names does not reserve admin: admin@<domain> is this server's administrator, and whoever registered the name would be it" ;; esac
 }
 
 ejabberd_more_files() {  # compose files beside the description's
@@ -68,6 +73,8 @@ ejabberd_settings() {
             "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$DOMAIN\"]" >> "$state/settings.env"
         [ -z "$host_config" ] || echo "EJABBERD_MACRO_HOST_CONFIG=$host_config" >> "$state/settings.env"
     fi
+    # the deployment's own reserved names, in place of the image's list
+    [ -z "$reserved" ] || echo "EJABBERD_MACRO_RESERVED_NAMES=[$(printf '"%s"\n' $reserved | paste -sd, - | sed 's/,/, /g')]" >> "$state/settings.env"
     # the rooms on a part: the image's entry point then leaves mod_muc out
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
     # federation, when it is not with everybody (ejabberd.yml: s2s_access;
