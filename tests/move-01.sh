@@ -148,7 +148,9 @@ check "README's step 1 runs ($took s), and the 0.1.1 server is up again" eval '[
 echo "--- step 2: the export, with the server running"
 step 2; show
 check "step 2: ejabberd's export answers {ok, ok}, and the file has the accounts" \
-    eval '[ "$rc" = 0 ] && matches "{ok, ok}" && grep -qi "^insert into users" "$tree/move-files/export.sql"'
+    eval 'matches "{ok, ok}" && grep -qi "^insert into users" "$tree/move-files/export.sql"'
+check "README's comparison: as many accounts in export.sql as on the server, and no table left out" \
+    eval 'n=$(sed -n "s/^accounts on the server: *//p" <<<"$out"); [ "${n:-0}" -ge 5 ] && [ "$n" = "$(sed -n "s/^accounts in export.sql: *//p" <<<"$out")" ] && ! matches "Failed export"'
 echo "      mnesia's tables in it: $(sed -n 's/^[Ii][Nn][Ss][Ee][Rr][Tt] [Ii][Nn][Tt][Oo] \([a-z_]*\).*/\1/p' "$tree/move-files/export.sql" | sort | uniq -c | xargs)"
 echo "--- step 3: the 0.1 server down, this release checked out"
 step 3; show

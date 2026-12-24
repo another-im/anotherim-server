@@ -406,6 +406,13 @@ check "  and it says what to do when it is this same host whose address changed"
 mk env DOMAIN=fk.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fk.$D
 check "  with CONVERTED=1 it is taken: the first host under its new address, still the one that runs the parts" \
     eval 'mk env DOMAIN=fk.$D IP=192.0.2.8 NODE=10.0.0.2 CLUSTER="10.0.0.2 10.0.0.3" CONVERTED=1 >/dev/null; line "$t/state/fk.$D/compose.env" NODE=10.0.0.2 && line "$t/state/fk.$D/compose.env" PARTS_HERE=1 && line "$t/state/fk.$D/compose.env" "CLUSTER=10.0.0.2 10.0.0.3"'
+check "  and another host is given the first one's new address with CONVERTED=1 (without it, refused)" \
+    eval 'e() { mk env DOMAIN=fl.$D IP=192.0.2.8 SQL_HOST=10.0.0.9 SEED=10.0.0.9 CLUSTER="10.0.0.9 10.0.0.3" "$@" || true; }
+          mk env DOMAIN=fl.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.3 SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fl.$D
+          grep -q "SQL_HOST is fixed" <<<"$(e)" && e CONVERTED=1 >/dev/null && line "$t/state/fl.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.9 && line "$t/state/fl.$D/settings.env" SEED=10.0.0.9 && line "$t/state/fl.$D/compose.env" PARTS_HERE=0'
+check "  with a PostgreSQL of one's own the first host joins the others under its new address, and PARTS_HERE=1 keeps the parts there" \
+    eval 'mk env DOMAIN=fm.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 SQL_HOST=10.0.0.50 UPLOAD_DIR="$tmp" $K >/dev/null; start fm.$D
+          mk env DOMAIN=fm.$D IP=192.0.2.8 NODE=10.0.0.9 SEED=10.0.0.2 CLUSTER="10.0.0.9 10.0.0.2" PARTS_HERE=1 >/dev/null; line "$t/state/fm.$D/compose.env" NODE=10.0.0.9 && line "$t/state/fm.$D/compose.env" PARTS_HERE=1'
 check "another NODE beside a database that is not the first host's is still refused" \
     grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
 check "make pg-schema SERVER_TABLES=1 on a deployment whose server runs is refused" \

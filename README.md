@@ -644,15 +644,22 @@ sudo tar --numeric-owner -C state -cf - chat.example |
   (`make env DOMAIN=... IP=... SEED=10.0.0.2`, then `make up`). To run it alone instead, empty its `database` volume
   and `make env` without `SEED` first (its mnesia still names the
   cluster). A node that was single first starts with an empty `database`
-  volume (its mnesia names the old node), and so does the first host when
-  its own private address changes: `make down`, the volume emptied, then
-  `make env` with the new `NODE`, `CLUSTER=` with it, and `SEED=` a host
-  that runs, or `CONVERTED=1` when no other does (by reading, not run; the
-  other hosts are given its new address where they name the old one, in
-  `SQL_HOST`, `SEED` and `CLUSTER`).
+  volume (its mnesia names the old node).
+- **The first host's own private address changes** (the settings tried with
+  `make env`, the rest by reading, not run). With the bundled PostgreSQL:
+  `make down` on every host and the `database` volumes emptied; on the
+  first `make env ... NODE=<new> CLUSTER="<new> ..." CONVERTED=1`, without
+  `SEED`, and `make up`; then on each other host `make env ...
+  SQL_HOST=<new> SEED=<new> CLUSTER="<new> ..." CONVERTED=1` and `make up`.
+  With a PostgreSQL of your own the others may run on: the first alone is
+  taken down, its volume emptied, and joins them with `make env ...
+  NODE=<new> SEED=<a host that runs> CLUSTER="<new> ..." PARTS_HERE=1`
+  (without the last, MUX and the gateways would run on no host).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV
   target of equal weight, or put a TCP balancer in front of 5222, 5223 and
-  5443. A session lives on the node its connection reached; resumption and
+  5443. **Nothing limits password guessing in a cluster**: the limit on
+  failed logins ("Ports") is off there, so the administrator's password has
+  to be a long random one. A session lives on the node its connection reached; resumption and
   routing work across nodes. `CERTS=files` only (one certificate on every
   node: ejabberd's ACME answers on one); TURN and the bytestreams proxy are
   per node (`IP` is the node's public address).
@@ -898,7 +905,14 @@ on a loaded machine.
    $C exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"<domain>\">>, \"/opt/ejabberd/database/export.sql\")." |
        $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e' < /dev/null   # answers {ok, ok}
    $C exec -T ejabberd cat /opt/ejabberd/database/export.sql < /dev/null > move-files/export.sql
+   echo "accounts on the server: $($C exec -T ejabberd ejabberdctl registered_users <domain> < /dev/null | wc -l)"
+   echo "accounts in export.sql: $(grep -i '^insert into users(' move-files/export.sql | awk -F"'" '{ print $2 }' | sort -u | wc -l)"
+   $C logs ejabberd 2>&1 | grep "Failed export"      # says nothing when all is well
    ```
+
+   The two numbers have to be the same, and the last line has to say
+   nothing: the export answers `{ok, ok}` also when it had to leave a
+   table out. If not, do not go on; the 0.1 server still runs.
 3. **Stop it, and take this tree**, right after step 2: what changes on
    the server between the export and the stop (a registration, a contact
    added) does not come along. The containers go, the volumes stay; then
@@ -950,8 +964,8 @@ on a loaded machine.
    If it says that a file is empty or cut, nothing has been written. (The
    export needs the 0.1 server: the way back below, then step 2 again.)
    If it stops later: read the error, and start again from an empty
-   database (the way back says how the PostgreSQL volume is removed) and
-   step 5, not from the middle. The archive's file refuses an archive that
+   database, not from the middle: `$C down`, `$E volume rm
+   <project>_postgres`, then step 5 and this one. The archive's file refuses an archive that
    already has messages, so it is never imported twice.
 7. **Take the files away**, once you are sure that you do not go back:
    `move-files` is the way back, and it holds every account's password
@@ -983,7 +997,7 @@ volume are no longer used.
 
 After the way back, the new line's PostgreSQL volume (`<project>_postgres`)
 is left behind, unused. Remove it before a second try of the move
-(`docker volume rm <project>_postgres`), and `move-files/state.new` with
+(`$E volume rm <project>_postgres`), and `move-files/state.new` with
 it: the import must go into an empty database.
 
 An image built on the machine (`make image`) is not on a registry and
