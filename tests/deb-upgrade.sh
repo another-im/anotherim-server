@@ -220,6 +220,10 @@ TOMB=$(sql "select count(*) from tombstones") GONE=dora
 check "the data is in SQL: a row at least in each table" eval '! grep -vE "^(spool|tombstones) " <<<"$before" | grep -q " 0$"'
 schema() { sql "select table_name||'.'||column_name||' '||data_type from information_schema.columns where table_schema='public' order by 1"; }
 schema_before=$(schema)
+check "the schema is the single-host one, as production's (users keyed by username and type, no server_host)" \
+    eval '! grep -q "^users.server_host " <<<"$schema_before" && ! grep -q "^archive.server_host " <<<"$schema_before"'
+archive_files() { sql "select relname||' '||relfilenode from pg_class where oid = 'archive'::regclass or oid in (select indexrelid from pg_index where indrelid = 'archive'::regclass) order by 1"; }
+archive_before=$(archive_files)
 
 # what every version of the server is asked
 works() {   # works WHEN
@@ -283,6 +287,7 @@ check "every row is still there (the archive and the devices' tokens only grew)"
     [ "$(grep -vE '^(archive|auth_fast)' <<<"$after")" = "$(grep -vE '^(archive|auth_fast)' <<<"$before")" ]
 diff <(echo "$schema_before") <(schema) | sed -n 's/^\([<>]\)/      \1/p' || true
 check "no column of the SQL schema went or changed" eval '! comm -23 <(sort <<<"$schema_before") <(schema | sort) | grep .'
+check "the archive and its indexes are the same files (nothing rewritten, whatever its size)" [ "$(archive_files)" = "$archive_before" ]
 check "the room's affiliations" [ "$(rooms)" = "$rooms_before" ]
 works "${NEW%-*}"
 quiet ctl register emil $DOMAIN secret-emil; quiet ctl unregister emil $DOMAIN
