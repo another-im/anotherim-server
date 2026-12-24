@@ -66,6 +66,8 @@ call each check the `<what>: <outcome>` lines it prints):
   xwebroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM
   xwebreg FORMBASE POSTBASE DOMAIN USER PASSWORD
   info HOST PORT JID PASSWORD TO
+  iqset HOST PORT JID PASSWORD TO XML
+  features HOST PORT JID PASSWORD TO
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
   offer HOST PORT DOMAIN [PLAINPORT]
   turn HOST PORT JID PASSWORD
@@ -76,6 +78,8 @@ call each check the `<what>: <outcome>` lines it prints):
   pepput HOST PORT JID PASSWORD NODE MAXITEMS ITEM...
   pepids HOST PORT JID PASSWORD NODE
   comptry HOST PORT NAME SECRET STANZA...
+  compraw HOST PORT NAME SECRET SECONDS STANZA...
+  fleet HOST PORT DOMAIN SECONDS USER,STATE,PUSHJID,NODE[,FIELD=VALUE...]...
   steady HOST PORT JID PASSWORD SECONDS
   s2splain HOST PORT DOMAIN FROM
   upload1 HOST PORT JID PASSWORD SERVICE BASE
@@ -92,6 +96,10 @@ call each check the `<what>: <outcome>` lines it prints):
   token HOST PORT JID PASSWORD DEVICE
   tokenlogin HOST PORT JID TOKEN DEVICE
   archive HOST PORT JID PASSWORD TO
+  classic HOST PORT JID PASSWORD SECONDS
+  roster HOST PORT JID PASSWORD [CONTACT NAME]
+  closedroom HOST PORT OWNER PASSWORD ROOM ADMIN MEMBER
+  roommembers HOST PORT OWNER PASSWORD ROOM
   iqto HOST PORT JID PASSWORD TO get|set XML
   xguest PORT DOMAIN GUESTHOST ROOM MEMBER PASSWORD MEMBERHOST HOLD
   xroster PORT NAME SECRET COMPONENTPORT COMPONENTHOST JID PASSWORD HOST ITEM
@@ -433,14 +441,13 @@ NS_MUC = "http://jabber.org/protocol/muc"
 
 
 def join(s, room, nick):
-    """Joins ROOM as NICK; returns the self-presence, which may name another
-    nick (210: a member's own in MUX; XEP-0045 7.2.3)."""
+    """Joins ROOM as NICK; returns the self-presence, which may have another nick (status 210: MUX gives a member its own)."""
     s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room + "/" + nick), NS_MUC))
     while True:
         el = s.read()
         if el is None:
             raise RuntimeError("no self-presence from %s" % room)
-        if el.tag == q(NS_CLIENT, "presence") and (el.get("from") or "").split("/")[0] == room:
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").partition("/")[0] == room:
             if el.get("type") == "error":
                 raise RuntimeError("join: %s" % ET.tostring(el).decode())
             if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
@@ -2070,11 +2077,15 @@ NS_PUSH = "urn:xmpp:push:0"
 
 
 def legacy_login(host, port, jid, password, bind=True):
-    """A stream on HOST:PORT (direct TLS) logged in as JID with SASL PLAIN,
+    """A stream on HOST:PORT (direct TLS) logged in as JID with SASL PLAIN
+    (SCRAM over SASL2 where the server does not offer it: our image),
     a resource bound (or not, to resume a session there)."""
     user, domain = jid.split("@", 1)
     s = Stream(host, port, domain)
-    s.expect(q(NS_STREAMS, "features"))
+    features = s.expect(q(NS_STREAMS, "features"))
+    if bind and "PLAIN" not in [m.text for m in features.iter(q(NS_SASL, "mechanism"))]:
+        s.close()
+        return sasl2_password(host, port, jid, password, str(uuid.uuid4()))[0]
     s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
     el = s.read()
     if el is None or el.tag != q(NS_SASL, "success"):
@@ -2843,6 +2854,24 @@ def xwebreg(form_base, post_base, domain, user, password):
     print("register through %s: %d %s" % (post_base, status, page_text(body)), flush=True)
 
 
+def iqset(host, port, jid, password, to, xml):
+    """An iq set to TO, its whole answer: `iq: <the outcome> <xml>`."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    r = ask(s, xml, "q1", "set", to)
+    print("iq: %s %s" % (outcome(r), ET.tostring(r).decode().replace("\n", " ")), flush=True)
+    s.close()
+
+
+def features(host, port, jid, password, to):
+    """Every feature of TO's disco#info, a line each: `feature VAR`."""
+    s = legacy_login(host, port, jid, password)
+    r = ask(s, "<query xmlns='%s'/>" % NS_DISCO_INFO, "f1", "get", to)
+    for f in r.iter(q(NS_DISCO_INFO, "feature")):
+        print("feature %s" % f.get("var"), flush=True)
+    print("done %s" % outcome(r), flush=True)
+    s.close()
+
+
 def info(host, port, jid, password, to):
     """disco#info of TO: `info: <the outcome> <the identity's name>`."""
     c = Session(host, port, jid, password)
@@ -2978,7 +3007,8 @@ def pclients(host, port, jid, password):
     needs = r.find(".//" + q(ns, "password-reset-required")) is not None
     print("revoked: %s%s" % (outcome(r), " password-reset-required" if needs else ""), flush=True)
     try:
-        while other.read(5) is not None:
+        # (a loaded machine closed it later than five seconds once)
+        while other.read(20) is not None:
             pass
         print("its session: open", flush=True)
     except (EOFError, OSError):
@@ -3033,7 +3063,108 @@ def pepids(host, port, jid, password, node):
     s.close()
 
 
-def comptry(host, port, name, secret, *stanzas):
+def compraw(host, port, name, secret, seconds, *stanzas):
+    """comptry's, each stanza that comes back within SECONDS printed whole
+    (`raw <xml>`, as the server wrote it but for line ends)."""
+    comptry(host, port, name, secret, *stanzas, wait=float(seconds))
+
+
+def fleet(host, port, domain, seconds, *phones):
+    """Many phones at once: each USER (password secret-USER) logs in with
+    stream management, enables push at PUSHJID, NODE (with a form when there
+    are FIELDs, a VALUE of a|b two values; a FIELD join=ROOM/NICK is a room joined first, its occupant
+    id printed: `occupant USER ID`), and is left in STATE: offline (its stream closed),
+    hibernated (its socket dropped, the session held), frozen (its socket
+    open, nothing more read or written) or online (it reads, acknowledges
+    and prints each `message USER <xml>` it gets). Prints `ready` when all
+    are there, `failed USER ...` for one that is not, and stays SECONDS."""
+    import threading
+    until, lock, sockets = time.time() + float(seconds), threading.Lock(), []
+
+    def say(line):
+        with lock:
+            print(line, flush=True)
+
+    def one(user, state, push_jid, node, *fields):
+        s, ok = sasl2_password(host, port, "%s@%s" % (user, domain), "secret-" + user, str(uuid.uuid4()),
+                               bind_extra="<enable xmlns='%s' resume='true'/>" % NS_SM)
+        if ok.find(".//" + q(NS_SM, "enabled")) is None:
+            raise RuntimeError("stream management not enabled")
+        h = 0
+
+        def read(timeout):
+            nonlocal h
+            el = s.read(timeout)
+            if el is not None and el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+                h += 1
+            if el is not None and el.tag == q(NS_SM, "r"):
+                s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+            return el
+        for room in [f[5:] for f in fields if f.startswith("join=")]:
+            s.write("<presence to=%s><x xmlns='%s'><history maxstanzas='0'/></x></presence>" % (quoteattr(room), NS_MUC))
+            while True:
+                el = read(30)
+                if el is None:
+                    raise RuntimeError("no answer to the join")
+                if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room:
+                    if el.get("type") == "error":
+                        raise RuntimeError("join: " + outcome(el))
+                    say("occupant %s %s" % (user, next(iter(o.get("id") for o in el.iter("{urn:xmpp:occupant-id:0}occupant-id")), "none")))
+                    break
+        fields = [f for f in fields if not f.startswith("join=")]
+        form = "".join("<field var=%s>%s</field>" % (quoteattr(k), "".join("<value>%s</value>" % escape(x) for x in v.split("|")))
+                       for k, v in (f.split("=", 1) for f in fields))
+        s.write("<iq type='set' id='push'><enable xmlns='%s' jid=%s node=%s>%s</enable></iq><presence/>"
+                % (NS_PUSH, quoteattr(push_jid), quoteattr(node),
+                   "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>"
+                   "http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x>" % form if fields else ""))
+        while True:
+            el = read(30)
+            if el is None:
+                raise RuntimeError("no answer to the push enable")
+            if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "push":
+                if outcome(el) != "result":
+                    raise RuntimeError("enable: " + outcome(el))
+                break
+        settle = time.time() + 2
+        while time.time() < settle:
+            read(max(0.1, settle - time.time()))
+        s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        time.sleep(0.3)
+        if state == "offline":
+            s.close()
+        elif state == "hibernated":
+            s.sock.close()
+        else:
+            sockets.append(s)       # kept from the collector, so open
+        return (user, read) if state == "online" else None
+
+    def run(phone, done):
+        try:
+            done.append(one(*phone))
+        except Exception as e:
+            say("failed %s %s" % (phone[0], e))
+
+    def reads(user, read):
+        while time.time() < until:
+            el = read(max(0.1, until - time.time()))
+            if el is not None and el.tag == q(NS_CLIENT, "message"):
+                say("message %s %s" % (user, ET.tostring(el).decode()))
+    phones, live = [p.split(",") for p in phones], []
+    for i in range(0, len(phones), 8):      # eight logins at a time
+        batch = [threading.Thread(target=run, args=(p, live)) for p in phones[i:i + 8]]
+        for t in batch:
+            t.start()
+        for t in batch:
+            t.join()
+    for r in live:
+        if r:
+            threading.Thread(target=reads, args=r, daemon=True).start()
+    say("ready")
+    time.sleep(max(0, until - time.time()))
+
+
+def comptry(host, port, name, secret, *stanzas, wait=None):
     """The component NAME sends each STANZA as written; what comes back in
     three seconds, and whether its stream is still open."""
     sock = socket.create_connection((host, port), timeout=30)
@@ -3073,8 +3204,11 @@ def comptry(host, port, name, secret, *stanzas):
             sock.sendall(stanza.encode())
         except OSError:
             closed = True
-    pump(time.time() + 3)
+    pump(time.time() + (wait or 3))
     for el in got:
+        if wait:
+            print("raw %s" % ET.tostring(el).decode().replace("\n", " "), flush=True)
+            continue
         conditions = [c.tag.split("}")[1] for c in el.iter() if "xmpp-stanzas" in c.tag or "xmpp-streams" in c.tag]
         print("got %s %s %s" % (el.tag.split("}")[1], el.get("type") or "-", " ".join(conditions) or "-"), flush=True)
     print("stream: %s" % ("closed" if closed else "open"), flush=True)
@@ -3281,7 +3415,10 @@ def moderate(host, port, owner, password, other, other_password, room_jid):
         if res is not None:
             text = "yes" if "take this back" in "".join(res.itertext()) else text
             if res.get("id") == id_:
-                tomb = "yes" if res.find(".//" + q("urn:xmpp:message-retract:1", "retracted")) is not None else "no"
+                # Prosody's mod_muc_moderation writes it under the older namespace
+                tomb = ("yes" if res.find(".//" + q("urn:xmpp:message-retract:1", "retracted")) is not None else
+                        "yes, as urn:xmpp:message-retract:0" if res.find(".//" + q("urn:xmpp:message-retract:0", "retracted")) is not None
+                        else "no")
     print("archive: the text %s, a tombstone %s" % (text, tomb), flush=True)
     a.close()
     b.close()
@@ -3572,13 +3709,93 @@ def cert(port, domain, *hosts):
         s.close()
 
 
+def classic(host, port, jid, password, seconds):
+    """A client of the older kind: SASL (RFC 6120) with SCRAM-SHA-256, a
+    stream restart, resource binding, a presence; no SASL2, no Bind 2, no
+    archive query. Prints the mechanisms offered and each message with a
+    body that comes within SECONDS, with `delayed` when it carries XEP-0203."""
+    user, domain = jid.split("@", 1)
+    ns_sasl, ns_bind = "urn:ietf:params:xml:ns:xmpp-sasl", "urn:ietf:params:xml:ns:xmpp-bind"
+    s = Stream(host, port, domain)
+    feats = s.expect("{http://etherx.jabber.org/streams}features")
+    print("sasl: %s" % " ".join(sorted(m.text for m in feats.iter(q(ns_sasl, "mechanism")))), flush=True)
+    scram = Scram(user, password)
+    s.write("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>" % (ns_sasl, b64(scram.first)))
+    while True:
+        el = s.read()
+        if el is not None and el.tag == q(ns_sasl, "challenge"):
+            s.write("<response xmlns='%s'>%s</response>" % (ns_sasl, b64(scram.final(base64.b64decode(el.text).decode()))))
+        elif el is not None and el.tag == q(ns_sasl, "success"):
+            break
+        else:
+            print("login: refused", flush=True)
+            return
+    s.open()
+    s.expect("{http://etherx.jabber.org/streams}features")
+    r = ask(s, "<bind xmlns='%s'><resource>classic</resource></bind>" % ns_bind, "b1", "set")
+    print("bind: %s" % outcome(r), flush=True)
+    s.write("<presence/>")
+    deadline = time.time() + float(seconds)
+    while time.time() < deadline:
+        el = s.read(max(0.1, deadline - time.time()))
+        if el is not None and el.tag == q(NS_CLIENT, "message") and el.find(q(NS_CLIENT, "body")) is not None:
+            print("message %s %s%s" % (el.get("from"), message_line(el),
+                                       " delayed" if el.find("{urn:xmpp:delay}delay") is not None else ""), flush=True)
+    s.close()
+    print("done", flush=True)
+
+
+def roster(host, port, jid, password, contact=None, name=None):
+    """The roster, a `contact JID NAME` line each; CONTACT is put into it
+    as NAME first."""
+    c = Session(host, port, jid, password)
+    if contact:
+        print("set: %s" % outcome(c.ask("<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>"
+                                         % (quoteattr(contact), quoteattr(name or "")), "set", jid)), flush=True)
+    r = c.ask("<query xmlns='jabber:iq:roster'/>", "get", jid)
+    for item in r.iter("{jabber:iq:roster}item"):
+        print("contact %s %s" % (item.get("jid"), item.get("name") or ""), flush=True)
+    c.s.close()
+    print("done", flush=True)
+
+
+def closedroom(host, port, owner, password, room_jid, admin, member):
+    """OWNER makes ROOM members-only and persistent, ADMIN an admin of it and
+    MEMBER a member."""
+    c = Session(host, port, owner, password)
+    join(c.s, room_jid, "owner")
+    form = ("<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>"
+            "<field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
+            "<field var='muc#roomconfig_membersonly'><value>1</value></field>"
+            "<field var='muc#roomconfig_persistentroom'><value>1</value></field></x></query>" % NS_MUC)
+    print("configured: %s" % outcome(c.ask(form, "set", room_jid)), flush=True)
+    items = "".join("<item affiliation='%s' jid=%s/>" % (a, quoteattr(j)) for a, j in (("admin", admin), ("member", member)))
+    print("members: %s" % outcome(c.ask("<query xmlns='%s#admin'>%s</query>" % (NS_MUC, items), "set", room_jid)), flush=True)
+    c.s.close()
+
+
+def roommembers(host, port, owner, password, room_jid):
+    """ROOM's owners, admins and members as its owner is told them, `AFFILIATION JID` a line each."""
+    c = Session(host, port, owner, password)
+    for a in ("owner", "admin", "member"):
+        r = c.ask("<query xmlns='%s#admin'><item affiliation='%s'/></query>" % (NS_MUC, a), "get", room_jid)
+        if r.get("type") != "result":
+            print("%s: %s" % (a, outcome(r)), flush=True)
+        for item in r.iter("{%s#admin}item" % NS_MUC):
+            print("%s %s" % (item.get("affiliation"), item.get("jid")), flush=True)
+    info = c.ask("<query xmlns='%s'/>" % NS_DISCO_INFO, "get", room_jid)
+    feats = [f.get("var") for f in info.iter("{%s}feature" % NS_DISCO_INFO)]
+    print("members-only: %s" % ("yes" if "muc_membersonly" in feats else "no"), flush=True)
+    c.s.close()
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "offer" and len(args) in (3, 4):
         offer(args[0], int(args[1]), args[2], *map(int, args[3:]))
     elif cmd in ("cinvite", "pclients", "mammuc") and len(args) == (6 if cmd == "mammuc" else 4):
         globals()[cmd](args[0], int(args[1]), *args[2:])
-    elif cmd in ("pepput", "comptry", "bookmark") and len(args) >= (7 if cmd == "pepput" else 5) or \
+    elif cmd in ("pepput", "comptry", "bookmark", "compraw", "fleet") and len(args) >= (7 if cmd == "pepput" else 5) or \
             (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("upload1", 6), ("ownroom", 7), ("stanzaid", 7), ("roomhistory", 6),
                                  ("noproof", 5), ("firstblock", 6), ("moderate", 7), ("anonhold", 5), ("wsguest", 4), ("grants", 5)):
         globals()[cmd](args[0], int(args[1]), *args[2:])
@@ -3674,6 +3891,12 @@ if __name__ == "__main__":
         blocked(args[0], int(args[1]), *args[2:])
     elif cmd == "bounces" and len(args) == 7:
         bounces(args[0], int(args[1]), *args[2:])
+    elif (cmd, len(args)) in (("closedroom", 7), ("roommembers", 5)):
+        globals()[cmd](args[0], int(args[1]), *args[2:])
+    elif cmd == "roster" and len(args) in (4, 6):
+        roster(args[0], int(args[1]), *args[2:])
+    elif cmd == "classic" and len(args) == 5:
+        classic(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
     elif cmd == "phone" and len(args) >= 8 and args[6] in ("sm", "csi", "nosm", "noenable", "healthy"):
@@ -3712,6 +3935,10 @@ if __name__ == "__main__":
         xroster(int(args[0]), args[1], args[2], int(args[3]), *args[4:])
     elif cmd == "cert" and len(args) >= 3:
         cert(int(args[0]), *args[1:])
+    elif cmd == "iqset" and len(args) == 6:
+        iqset(args[0], int(args[1]), *args[2:])
+    elif cmd == "features" and len(args) == 5:
+        features(args[0], int(args[1]), *args[2:])
     elif cmd == "info" and len(args) == 5:
         info(args[0], int(args[1]), *args[2:])
     elif cmd == "stubcomp" and len(args) == 5:

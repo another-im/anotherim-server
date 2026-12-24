@@ -13,10 +13,12 @@ row() { printf '  %-12s %s\n' "$1" "$2"; }
 if [ -z "$DOMAIN" ]; then
     echo "make env DOMAIN=<domain> IP=<address> and, as you choose (each kept from then on):"
     echo
-    echo "SERVER      the deployment's server (default ejabberd; fixed once made)"
+    echo "fixed once the deployment has started: $(fixed_lines | cut -d' ' -f1 | list). Changing one of them would leave data behind; make env refuses it and names the procedure. Everything else stays free: $(get "$here/choices" free)."
+    echo
+    echo "SERVER      the deployment's server (default ejabberd)"
     for s in $(servers); do
         f=$here/$s/server
-        row "$s" "$(get "$f" title), speaks $(get "$f" protocol); federation: $(get "$f" federation | sed 's/ /, /g; s/list/a list of domains/')"
+        row "$s" "$(get "$f" title), speaks $(get "$f" protocol); federation: $(get "$f" federation | sed 's/ /, /g; s/list/a list of domains/')$(n=$(get "$f" note) && echo "; $n")"
     done
     echo
     echo "PROTOCOLS   the protocols it speaks (default: the server's own); each word turns on the part that serves it"
@@ -66,8 +68,19 @@ more=$(saved compose.env MORE_DOMAINS || :)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
 fed=$(saved compose.env FEDERATION || echo on)
 echo "$DOMAIN (state/$DOMAIN)"
+# what is fixed and what is free (the file `choices`, and the descriptions' fixed= lines)
+fixed_server=$SERVER
+if started; then
+    row fixed "since the first start: $(fixed_lines | while read -r n f h d rest; do
+        [ "$f" != - ] && v=$(fixed_was "$n" "$f" "$d") && [ -n "$v" ] || { [ "$n" != DOMAIN ] || echo "DOMAIN=$DOMAIN"; continue; }
+        echo "$n=$v"; done | list)"
+    row "" "changing one of them would leave data behind: make env refuses it and names the procedure (CONVERTED=1 once the data is moved)"
+    row free "$(get "$here/choices" free)"
+else
+    row fixed "nothing: not started yet: every choice may still be changed. From the first make up on: $(fixed_lines | cut -d' ' -f1 | list)"
+fi
 [ -z "$more" ] || row domains "$DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts and rooms of each; uploads, push and the parts are $DOMAIN's"
-row SERVER "$SERVER ($(sget title))"
+row SERVER "$SERVER ($(sget title)$(n=$(sget note) && echo "; $n"))"
 row PROTOCOLS "$(protocols)"
 for c in $(components); do
     is_on "$c" && p=$(cget "$c" serves) || continue
@@ -105,11 +118,21 @@ row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
 row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"
+# apushd's and the parts' images the same way
+n=$(image_note APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}"); [ -z "$n" ] || row "" "apushd: $n"
+for c in $(components); do
+    is_on "$c" && img=$(cget "$c" image) || continue
+    n=$(image_note "$img" "$(part_image "$c" || :)"); [ -z "$n" ] || row "" "$(cget "$c" title): $n"
+done
+# a tree of another release than the deployment runs: said, with the way to it
+runs=$(saved compose.env IMAGE || :)
+[ -z "${IMAGE_DEFAULT:-}" ] || [ -z "$runs" ] || [ "$runs" = "$IMAGE_DEFAULT" ] ||
+    row "" "this tree is $IMAGE_DEFAULT, the deployment runs $runs: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it"
 # The 0.1 line (0.1.0, 0.1.1: accounts in mnesia) and the date-tagged line
 # (PostgreSQL) are two: a deployment of the first stays on :0.1, and one
 # of the second names no 0.x tag.
 if grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null; then
-    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 and not :latest, which is the newer line and does not start on this state. Moving to the newer line: README.md, \"Images\""
+    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 (:latest is that line's too for now, and may move in a later release). It goes on working on :0.1; moving it to the newer line is by hand (README.md, \"Moving a 0.1.x deployment\")"
 elif sed -n 's/^IMAGE=//p' "$state/compose.env" | grep -q ':0\.[0-9]'; then
-    row "" "IMAGE names a tag of the 0.1 line, which does not start on this deployment's settings (PostgreSQL): make env ... IMAGE=<the same name>:latest, or a date tag, then make update"
+    row "" "IMAGE names a tag of the 0.1 line, which does not start on this deployment's settings (PostgreSQL): make env ... IMAGE=<the same name>:<a release's date tag>, then make up"
 fi

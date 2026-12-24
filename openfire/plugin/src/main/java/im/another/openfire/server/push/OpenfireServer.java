@@ -4,6 +4,7 @@
  */
 package im.another.openfire.server.push;
 
+import im.another.openfire.server.common.Base;
 import org.dom4j.Element;
 import org.jivesoftware.openfire.SessionManager;
 import org.jivesoftware.openfire.XMPPServer;
@@ -127,7 +128,7 @@ final class OpenfireServer implements Server {
                 JID address = s.getAddress();
                 Track t = new Track(s, () -> lanes.submit(address.getNode(),
                     d -> d.wake(address.getNode(), address.getResource())));
-                s.getStreamManager().addTerminationDelegate(t);
+                Base.streamManager(s).addTerminationDelegate(t);
                 return t;
             });
         }
@@ -149,18 +150,14 @@ final class OpenfireServer implements Server {
     /** Openfire's sessions keep nothing of the plugin's. */
     void forgetSessions() {
         synchronized (tracks) {
-            tracks.forEach((s, t) -> s.getStreamManager().removeTerminationDelegate(t));
+            tracks.forEach((s, t) -> Base.streamManager(s).removeTerminationDelegate(t));
             tracks.clear();
         }
     }
 
-    boolean seesUnacked() {
-        return unacked != null;
-    }
-
     Packet queued(LocalClientSession s, Message sent) {
         try {
-            return unacked == null || !s.getStreamManager().isEnabled() ? null : unacked.copyOf(s.getStreamManager(), sent);
+            return unacked == null || !Base.streamManager(s).isEnabled() ? null : unacked.copyOf(Base.streamManager(s), sent);
         } catch (ReflectiveOperationException e) {
             Log.warn("The unacknowledged stanzas are not read: {}", e.toString());
             return null;
@@ -169,7 +166,7 @@ final class OpenfireServer implements Server {
 
     boolean holds(LocalClientSession s, Packet copy) {
         try {
-            return unacked != null && unacked.holds(s.getStreamManager(), copy);
+            return unacked != null && unacked.holds(Base.streamManager(s), copy);
         } catch (ReflectiveOperationException e) {
             Log.warn("The unacknowledged stanzas are not read: {}", e.toString());
             return false;

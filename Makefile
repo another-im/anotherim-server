@@ -18,15 +18,25 @@
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-cluster-hosts            live: three hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-ejabberd-apush DEBS=DIR | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
+#   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
+#   make test-prosody-mux [ROOMS_AS=side|rooms]  live: MUX inside a Prosody deployment, beside its rooms or as them (tests/prosody-mux.sh)
+#   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
+#   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
+#   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
+#   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by README's steps (tests/move-01.sh)
+#   make test-ejabberd-deb [PACKAGES=] live: ProcessOne's package alone, or with our .debs beside it (tests/ejabberd-deb.sh)
+#   make modules [SERVER=prosody]      our modules alone, for a server you keep yourself, into dist/ with their
+#                                      checksums: Prosody's as one .deb (prosody/MODULES.md), ejabberd's as module-deb's
+#   make test-prosody-modules          live: that .deb on Debian 13's own Prosody (tests/prosody-modules.sh)
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.12-1 .deb, loaded and used
 #   make test-deb-upgrade FROM_DEBS=DIR  live: a 26.09 .deb server with DIR's packages and its data, upgraded and rolled back
@@ -74,7 +84,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load test-matrix-cluster
+.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ejabberd-apush test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load test-matrix-cluster
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -82,18 +92,27 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 # ejabberd, prosody or openfire: SERVER as given, else as make env kept it
 server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
 IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
-IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):latest
 # The release: a tag YYYYMMDD.N (20261224.1 is the first of its day), with
-# nothing behind it; at such a tag make publish tags the image with it,
-# beside :latest. (The tags before were v0.1.0 and v0.1.1, whose images are
-# :0.1.0, :0.1.1 and :0.1; no later release moves those.) Elsewhere VERSION
-# is as git describe has it, and nothing but :latest is pushed.
+# nothing behind it. The server's image is named by it, never by :latest:
+# IMAGE's default is <name>:<VERSION>, the tag itself at a release, and
+# elsewhere what git describe says (or `dev` where no such tag is reached),
+# which is the name make image builds under. make publish pushes at a
+# release tag alone, that one name. :latest is not ours to move here: it is
+# still the 0.1 line's (v0.1.0, v0.1.1: images :0.1.0, :0.1.1, :0.1 and, so
+# far, :latest), whose deployments an image of this line cannot start on.
 VERSION      ?= $(shell git describe --tags --match '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
-APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
-TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
+IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
+# apushd's and the parts' defaults name their release lines (tags that
+# follow the line's patches: make update brings those), never :latest, so
+# that a tree with a newer line says so to a deployment on the older one
+APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.5
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.6
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
-MUX_IMAGE ?= $(REGISTRY)/mux:0.2
+# (the tests' default. A deployment's is its description's: mux:0.3 beside
+# the server's own rooms, and with ROOMS=mux the 0.4 line, which alone lets
+# an ordinary client make a room; components/mux/component)
+MUX_IMAGE ?= $(REGISTRY)/mux:0.3
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 # the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
@@ -106,6 +125,10 @@ BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown) --ulim
 # The Delta Chat gateway (DELTAGRAM=1): the mail kept for an older MX and
 # the smarthost; given (empty too) they replace deltagram/env's, else kept.
 DELTAGRAM ?=
+# The Matrix gateway, matrigram (MATRIGRAM=1): no released image yet, so
+# make env takes it only with MATRIGRAM_IMAGE given (components/matrigram/component)
+MATRIGRAM ?=
+MATRIGRAM_IMAGE ?=
 LEGACY_MX ?=
 SMARTHOST ?=
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
@@ -118,12 +141,26 @@ image:
 
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
-	$(ENGINE) push $(IMAGE)
-	@v='$(VERSION)'; case $$v in ''|*-*) ;; *) \
-	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/$(IMAGE_NAME):$$v && $(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$$v || exit 1 ;; esac
+	@v='$(VERSION)'; case $$v in ''|*-*) echo "make publish: this tree is not at a release tag (VERSION is '$$v'): an image is published under its release's tag alone, and :latest is not moved" >&2; exit 1 ;; esac
+	$(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$(VERSION)
 
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
+
+# Our modules alone, for a server the operator keeps himself: a server's
+# own <server>/modules.sh makes them, and ejabberd's are module-deb's.
+.PHONY: modules
+modules:
+	@if [ -x $(server)/modules.sh ]; then $(server)/modules.sh $(ENGINE) dist; \
+	elif [ $(server) = ejabberd ]; then $(MAKE) --no-print-directory module-deb; \
+	else echo "make modules: SERVER=$(server) has no package of its modules yet" >&2; exit 1; fi
+
+# prosody/modules.sh's package on a clean Debian 13 with its own Prosody:
+# installed, used, Prosody upgraded under it, removed. ~3 min.
+.PHONY: test-prosody-modules
+test-prosody-modules:
+	$(MAKE) --no-print-directory modules SERVER=prosody
+	ENGINE=$(ENGINE) tests/prosody-modules.sh
 
 # The modules and the patch package as .debs under dist/, for ProcessOne's
 # ejabberd 26.12-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
@@ -186,7 +223,46 @@ test-prosody-apush: image
 test-prosody:
 	$(MAKE) --no-print-directory image SERVER=prosody
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE),$(REGISTRY)/anotherim-server-prosody:$(or $(VERSION),dev)) tests/prosody.sh
+
+# The group rooms inside a Prosody deployment, as a person with a stock
+# client meets them: beside Prosody's own rooms (ROOMS_AS=side, MUX=1) or in
+# their place (ROOMS_AS=rooms, ROOMS=mux) (tests/prosody-mux.sh). And
+# Prosody by combination: which push modules, which of ours, one run each
+# (tests/prosody-combos.sh; tests/prosody-probe.sh measures the account
+# probe on a deployment it left up, and is no gate).
+.PHONY: test-prosody-mux test-prosody-combos
+test-prosody-mux:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh $(ROOMS_AS)
+test-prosody-combos:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-combos.sh $(PUSH) $(OURS)
+
+# Switching, updating, the move from the 0.1 line, and somebody else's
+# ejabberd (tests/switch.sh, update.sh, move-01.sh, ejabberd-deb.sh; each
+# file's head says what it checks). The parts' images come from the
+# environment as the Makefile names them; OLD_IMAGE is the image a
+# deployment runs before (update: an older one of this line; move-01: the
+# 0.1.1 image); PACKAGES names our .debs for test-ejabberd-deb (none: the
+# package alone), DEBS their directory.
+.PHONY: test-switch test-update test-move-01 test-ejabberd-deb
+test-switch:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    tests/switch.sh $(server)
+test-update:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/update.sh $(server)
+test-move-01:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/move-01.sh
+test-ejabberd-deb:
+	ENGINE=$(ENGINE) $(if $(DEBS),DEBS=$(DEBS)) tests/ejabberd-deb.sh $(PACKAGES)
+
+# A deployment on ejabberd as make env writes it, with the settings of
+# SETTINGS (make env's own: SETTINGS="MUX=1 TACKYGRAM=1", "ROOMS=mux", ...;
+# none: the default), used as a person uses it (tests/ejabberd.sh). DOMAIN
+# and COMPOSE_PROJECT_NAME in the environment place the run.
+.PHONY: test-ejabberd
+test-ejabberd:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    tests/ejabberd.sh $(SETTINGS)
 
 .PHONY: test-openfire
 # A deployment with SERVER=openfire as make env writes it (tests/openfire.sh).
@@ -195,7 +271,28 @@ test-prosody:
 test-openfire:
 	$(if $(filter command line environment,$(origin IMAGE)),,$(MAKE) --no-print-directory image SERVER=openfire)
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) \
-	    $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/openfire.sh
+	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE),$(REGISTRY)/anotherim-server-openfire:$(or $(VERSION),dev)) tests/openfire.sh
+
+# What a component learns by asking whether an account exists, and what the
+# asking stores or wakes; tests/probe.sh stock runs ProcessOne's image. ~5 min.
+test-probe: image
+	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/probe.sh
+
+# The ways to have push side by side: our app's registration, a
+# Conversations-like one and one with no form; with mod_apush, without it,
+# on ProcessOne's image, on its .deb with ours added (tests/push-ways.sh). ~9 min.
+test-push-ways: image
+	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-ways.sh
+
+# Who, away from a group room (MUX), is rung by its messages and mentions,
+# an encrypted channel's too (tests/push-mux.sh; ROOMS=mux). ~5 min.
+test-push-mux: image
+	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/push-mux.sh
+
+# ejabberd-mod-apush on ProcessOne's .deb with no apushd of its own, pushing
+# through a public one (tests/ejabberd-apush.sh). DEBS: the .debs' directory. ~3 min.
+test-ejabberd-apush: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) DEBS=$(DEBS) tests/ejabberd-apush.sh
 
 # Pushes to a phone whose connection went quiet without a goodbye (stream
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.
@@ -314,9 +411,11 @@ env:
 	$(need_ip)
 	SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) \
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
-	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MUX_IMAGE=$(MUX_IMAGE) \
+	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
+	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE)) IMAGE_DEFAULT=$(IMAGE) \
+	    APUSHD_IMAGE=$(if $(filter command line environment,$(origin APUSHD_IMAGE)),$(APUSHD_IMAGE)) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) \
+	    TACKYGRAM_IMAGE=$(if $(filter command line environment,$(origin TACKYGRAM_IMAGE)),$(TACKYGRAM_IMAGE)) \
+	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MATRIGRAM_IMAGE=$(MATRIGRAM_IMAGE) MUX_IMAGE=$(if $(filter command line environment,$(origin MUX_IMAGE)),$(MUX_IMAGE)) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's (dns.sh, which
@@ -374,7 +473,7 @@ test-component:
 # What there is to choose; with DOMAIN, what that deployment is (show.sh).
 .PHONY: show
 show:
-	@DOMAIN=$(DOMAIN) ./show.sh
+	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) IMAGE_DEFAULT=$(IMAGE) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) ./show.sh
 
 certs-selfsigned:
 	$(need_domain)
@@ -411,20 +510,43 @@ pg-schema:
 	fi
 
 # First, up.sh: an image that does not know a setting the deployment relies
-# on (FEDERATION=off on an older image) is not started. Then,
+# on (FEDERATION=off on an older image) is not started. The containers of a
+# part that make env turned off are taken away (--remove-orphans: compose
+# alone would leave them running, and on podman they keep the server's
+# container from being made anew), which the line before says; a volume is
+# never touched; they go first of all and by themselves, since they too may
+# share the server's network. When the server's own container must be made anew (a part
+# turned on or off that changes its ports or settings), the deployment's
+# containers are taken down first and all started again: apushd and the
+# parts run in the server's network, and podman does not remove a container
+# others depend on ('has dependent containers which must be removed before
+# it'), so compose up alone ended there with an error. Only where the engine
+# calls itself podman: with Docker compose up alone makes the server's
+# container anew, which is the shorter way (not run by us). Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
 # database volume, PUBLIC_PUSH=1 or MUX=1 newly given); it is kept there
 # and ejabberd renews it. With SERVER=prosody the service acme asks by
 # itself, and Prosody (Openfire) starts once it has one.
-# A cluster's host whose parts run on another one (PARTS_ELSEWHERE) also
-# stops those it still ran itself: two at once split the traffic.
 up:
 	$(need_domain)
 	$(need_env)
 	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) ./up.sh
-	$(compose) up -d$(if $(shell grep '^PARTS_ELSEWHERE=.' $(STATE)/compose.env), --remove-orphans)
+	@rm -f $(STATE)/unstarted
+	@have=$$($(compose) config --services 2>/dev/null); [ -n "$$have" ] || exit 0; \
+	left=$$($(compose) ps -a --format '{{.Service}} {{.ID}}' 2>/dev/null | while read -r s i; do \
+	    case $$i in ''|*[!0-9a-f]*) continue ;; esac; \
+	    printf '%s\n' "$$have" | grep -qxF "$$s" || echo "$$s $$i"; done); \
+	[ -n "$$left" ] || exit 0; \
+	echo "make up: taking away the containers of $$(echo "$$left" | cut -d' ' -f1 | sort -u | xargs), which this deployment no longer has; what they kept (their volumes) stays"; \
+	$(ENGINE) rm -f $$(echo "$$left" | cut -d' ' -f2) >/dev/null
+	@if $(ENGINE) --version 2>/dev/null | grep -qi podman && \
+	    $(compose) --dry-run up -d --remove-orphans 2>&1 | grep -Eq 'Container .*[-_]$(server)[-_]1 +Recreate'; then \
+	    echo "make up: $(server)'s container is made anew (its settings changed), and those that share its network with it: all of the deployment's containers are stopped first and started again; volumes are not touched"; \
+	    $(compose) down --remove-orphans; \
+	fi
+	$(compose) up -d --remove-orphans
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \
 	elif grep -qx CERTS=acme $(STATE)/compose.env; then \
@@ -439,7 +561,9 @@ up:
 	fi
 
 # The deployment's images fetched anew from their registries, then make up:
-# how a deployment gets a newer image of a tag it names (:latest, :0.1). make
+# how a deployment gets a newer image of a tag that moves (a release line's:
+# apushd:0.5, tackygram:0.6, mux:0.3; a date tag of the server's never
+# moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)
 # cannot be fetched, and the pull stops there: build it anew and make up.

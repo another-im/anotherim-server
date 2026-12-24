@@ -49,7 +49,7 @@ quota|quota-cleanup)
     export JDBC_URL="jdbc:postgresql://$SQL_HOST:$SQL_PORT/$SQL_DATABASE?sslmode=$([ "${SQL_SSL:-}" = 1 ] && echo require || echo prefer)"
     exec /opt/java/openjdk/bin/java -Xmx128m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF -DopenfireHome=/opt/openfire \
         -cp "/opt/openfire/plugins/anotherim/lib/*:/opt/openfire/lib/*" im.another.openfire.server.quota.QuotaCommand \
-        "$([ "$1" = quota ] && echo usage || echo cleanup)" "$XMPP_DOMAIN" "${limit:-134217728}" ${2:+"$(user "$2")"} ;;
+        "$([ "$1" = quota ] && echo usage || echo cleanup)" "$XMPP_DOMAIN" "${limit:-0}" ${2:+"$(user "$2")"} ;;
 tombstones|free)
     [ "$1" = tombstones ] || { [ -n "${2:-}" ] || usage; }
     exec /opt/java/openjdk/bin/java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF \

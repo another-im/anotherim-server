@@ -36,9 +36,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-openfire:latest}
+IMAGE=${IMAGE:?IMAGE=<the Openfire image>: make image SERVER=openfire builds it}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.2}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:latest}
 # a JDK: the one the image is built with
@@ -107,8 +107,10 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo"}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
+# once started (the mark of a deployment not yet started taken away, as make up does)
+rm -f "$state/unstarted"
 out=$(menv SERVER=prosody || true)
-check "a deployment stays Openfire's" matches 'deployment with SERVER=openfire'
+check "a deployment that has started stays Openfire's" matches 'this one has SERVER=openfire'
 check "its secrets are 0600" eval '[ "$(stat -c %a "$state/openfire.env" "$state/turn.env" "$state/secrets.env" | sort -u)" = 600 ]'
 out=$(mk dns IP=$IP)
 check "make dns names the uploads' address" matches "https://upload.$DOMAIN/httpfileupload/"

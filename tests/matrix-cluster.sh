@@ -27,7 +27,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest}
+IMAGE=${IMAGE:?IMAGE=<the image of the server>}
 SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-ghcr.io/element-hq/synapse@sha256:390f5e67227378eb87c84627b57f0582cdb235fcc8159d89f371f37bf7cccfd7}
 CLIENT_IMAGE=${CLIENT_IMAGE:-localhost/anotherim-matrix-rig-client:1}
 DOMAIN=another.test

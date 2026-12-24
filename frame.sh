@@ -27,6 +27,71 @@ pick() {    # pick FILE NAME DEFAULT: as keep, but an empty NAME is not given
     saved "$1" "$2" || echo "$3"
 }
 
+# --- what is fixed once a deployment has started (the file `choices`)
+# started: the deployment is there and has been started. make env marks a
+# new one and make up takes the mark away; one started with compose by hand
+# keeps the mark, so a container that compose runs from its compose.env
+# says the same (compose's own label; an engine that cannot be asked, or a
+# compose without the label, leaves it to the mark).
+started() {
+    [ -f "$state/compose.env" ] || return 1
+    [ -f "$state/unstarted" ] || return 0
+    [ -n "${ENGINE:-}" ] && [ -n "$("$ENGINE" ps -q --filter "label=com.docker.compose.project.environment_file=$state/compose.env" 2>/dev/null)" ]
+}
+fixed_lines() { # every fixed= line: the frame's, the server's, the parts'
+    getall "$here/choices" fixed
+    [ -z "${fixed_server:-${SERVER:-}}" ] || getall "$here/${fixed_server:-$SERVER}/server" fixed
+    for _c in $(components); do getall "$here/components/$_c/component" fixed; done
+}
+fixed_was() {   # fixed_was NAME FILE DEFAULT: what the deployment has
+    saved "$2" "$1" || case $3 in
+        -) ;;
+        @SERVER) echo "${fixed_server:-$SERVER}" ;;
+        @DOMAINS) echo "$DOMAIN $(saved compose.env MORE_DOMAINS || :)" ;;
+        *) echo "$3" ;;
+    esac
+}
+# fixed_check [NAME]: a fixed choice (NAME alone) given another value on a started deployment
+# is refused, before anything is written; CONVERTED=1 says the data was moved
+# (ROOMS_CONVERTED=1, the older word, for the rooms alone)
+# (a cluster's other host, made from the first one's copied state: NODE is
+# another, and its database is the first's, by address and not `postgres`)
+other_node() { [ -n "${NODE:-}" ] && _n=$(saved compose.env NODE) && [ "$_n" != "$NODE" ]; }
+fixed_check() {
+    started || return 0
+    [ "${CONVERTED:-}" != 1 ] || return 0
+    fixed_lines | while read -r _name _file _how _def _text; do
+        [ "$_file" != - ] || continue
+        [ -z "${1:-}" ] || [ "$_name" = "$1" ] || continue
+        [ "$_name" != ROOMS ] || [ "${ROOMS_CONVERTED:-}" != 1 ] || continue
+        [ "$_name" != SQL_HOST ] || ! other_node || continue
+        _was=$(fixed_was "$_name" "$_file" "$_def")
+        _what=${_text%% | *} _proc=${_text#* | }
+        case $_how in
+            list)
+                _new=$(printenv "$_name") || continue
+                _new=$(echo $_new | tr ',' ' ') _gone=
+                for _w in $(echo $_was | tr ',' ' '); do has_word "$_w" $_new || _gone="$_gone $_w"; done
+                [ -n "$_gone" ] || continue
+                _gone=$(echo $_gone | sed 's/ /, /g')
+                die "$_name is fixed once a deployment has started: this one has $_name=\"$_was\", and with $_gone taken out $(printf "$_what" "$_gone"). The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=\"$_new\" CONVERTED=1. If it was started only to try and holds nothing to keep, not that word but a new start (README.md \"What you choose\": its volumes and state directory go, and everything with them)" ;;
+            *)
+                eval "_new=\${$_name:-}"
+                [ -n "$_new" ] && [ "$_new" != "$_was" ] || continue
+                die "$_name is fixed once a deployment has started: this one has $_name=${_was:-(none)}, and with $_name=$_new $_what. The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=$_new CONVERTED=1. If it was started only to try and holds nothing to keep, not that word but a new start (README.md \"What you choose\": its volumes and state directory go, and everything with them)" ;;
+        esac
+    done || exit 1
+}
+
+# --- an image the deployment names that is not the one this tree would take
+image_note() {  # image_note NAME DEFAULT: the line, when compose.env's NAME is another than DEFAULT
+    _r=$(saved compose.env "$1") && [ -n "$2" ] && [ "$_r" != "$2" ] || return 0
+    echo "the deployment runs $_r, this tree would take $2: make env DOMAIN=$DOMAIN IP=... $1=$2 and make up DOMAIN=$DOMAIN update it"
+}
+part_image() {  # part_image NAME: the image this tree would take for the part (as the rooms, its image_rooms=); nothing where it has no default
+    [ -n "${REGISTRY:-}" ] && _d=$( { [ "${rooms:-muc}" = "$1" ] && cget "$1" image_rooms; } || cget "$1" image_default) && echo "$REGISTRY/$_d"
+}
+
 # --- descriptions
 get() {     # get FILE KEY: KEY's value in a description (the first); fails when it has none
     sed -n "s/^$2=//p" "$1" 2>/dev/null | grep -m1 .

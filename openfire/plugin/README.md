@@ -2,7 +2,8 @@
 
 What anotherim-server adds to Openfire, one plugin of several modules
 (`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
-Openfire main at the commit the image pins; it needs no patched Openfire.
+Openfire main at the commit the image pins, or on the released 5.1.2 ("On a
+server our image did not set up" below); it needs no patched Openfire.
 MIT (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> ./build.sh [OUT]`
@@ -38,8 +39,11 @@ registration:
 - while `push.<domain>` is not connected, the latest message of a chat waits
   up to two minutes, a call up to one.
 
-Any other client's registration gets a contentless push for each message its
-own session did not take, as ejabberd's `mod_push` gives it. At
+Any other client's registration gets a push for each message its own session
+did not take. For one with a body that is what Ignite Realtime's
+pushnotification plugin sends by its defaults: a count of 1 and the words "New
+Message", for an App Server that shows only what has a body; never the text or
+the sender. For a call and anything else it says nothing. At
 `push.<domain>` such a registration is refused.
 
 A registration goes when the App Server refuses it for good (`forbidden`,
@@ -83,9 +87,15 @@ acknowledged is off while it is not, and the log says so at start.
   (`../patches/90-sm-unacked-accessor.patch.proposed`, not applied). Where
   neither works the check is off, the log says so at start, and a frozen
   device is pushed once its connection ends.
-- A room is pushed while a session of the account is in it (a held one too).
-  With none, there is no MUC/Sub to tell this server; wrappers that other
-  servers' and MUX's rooms send are read.
+- A room of Openfire's own is pushed only while a session of the account is in
+  it, and Openfire ends the session of a phone that has fallen silent, for good,
+  after `xmpp.client.idle` (six minutes; four in our image). It is out of the
+  room then, and neither a message there nor a mention is pushed any more;
+  one-to-one messages and calls still are. A session whose connection ended
+  cleanly is held for resumption and stays in the room. (The held session
+  is measured: a room's message and a mention are pushed then. The end
+  after the idle time is by the code, not measured yet.) MUX's rooms are pushed all the time: MUX tells its members'
+  accounts itself, and this plugin reads its wrappers and other servers'.
 - A client that says it is active again (XEP-0352) does not start the grace
   period by that: a plugin does not see it.
 - A read position (XEP-0490) or a marker is compared by the order the
@@ -98,6 +108,49 @@ acknowledged is off while it is not, and the log says so at start.
   second; calls 20, then one in 5 s), and an App Server under this server's
   domain must be `push.<domain>` or a connected component.
 - No call from the Matrix gateway: there is none here.
+
+## On a server our image did not set up
+
+One jar for Openfire main and the released 5.1.2, built against main for
+Java 17. The plugin changes none of Openfire's settings. For push to work as
+above:
+
+1. Take the `pushnotification` plugin out if it is there: beside it push stays
+   off.
+2. Allow your App Server as an external component, `push.<domain>`, with a
+   secret of its own (Server Settings, External Components). An App Server
+   elsewhere needs nothing here.
+3. `xmpp.component.idle` = -1. Openfire disconnects a component that says
+   nothing for six minutes, and an App Server with nothing to push says
+   nothing.
+4. `stream.management.requestFrequency` = 1. Else a frozen phone is pushed only
+   once its connection ends.
+5. `route.all-resources` = true. Else a message reaches one of a person's
+   sessions, not all.
+
+What is not so is said at the start, a line in the log each, with the value
+found and what does not work for it.
+
+The other modules:
+
+| module | Openfire main | 5.1.2, which has no SASL2, Bind 2 or FAST |
+|---|---|---|
+| tombstones, moderation | on (tombstones with PostgreSQL) | off (below): `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
+| quota | off until `quota.limit` is set: it deletes history | the same, and not tried there |
+| register, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
+
+What is off is said in the log too. Run on a released 5.1.2 with its embedded
+database (2026-12-24): a message and a call pushed to a phone that is away,
+one held for resumption and one frozen; a plain registration at another App
+Server gets its push. A room's message and a mention are not
+shown there yet. Moderation was tried there and left no
+tombstone in the archive, so leave it off; tombstones and quota, which need
+PostgreSQL, were not tried.
+
+The table `ofAnotherimPush` is made when the plugin is first loaded, on
+PostgreSQL or the embedded database; `anotherim_tombstones` with two triggers
+on `ofUser`, and `anotherim_archive_floor` (quota), by their modules, on
+PostgreSQL.
 
 ## tombstones, register, guests, access
 
@@ -170,7 +223,7 @@ stores it: the next one, sent within the same moment, may pass the limit.
 
 | property | default | |
 |---|---|---|
-| `quota.limit` | 134217728 | bytes (up to 2147483647); 0 none |
+| `quota.limit` | none | bytes (up to 2147483647); 0 none. Our image sets 134217728 where there is no value |
 | `quota.interval` | 3600 | seconds; 0 by `openfirectl` alone |
 
 ## moderation

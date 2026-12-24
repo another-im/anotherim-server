@@ -43,7 +43,7 @@ final class Fakes implements Server, Store {
     }
 
     /** A push as its App Server got it. */
-    record Push(String node, JSONObject summary, Map<String, String> fields, boolean told) {
+    record Push(String node, JSONObject summary, Map<String, String> fields, boolean told, String xml) {
         String kind() {
             return summary == null ? "contentless" : summary.getString("kind");
         }
@@ -138,7 +138,7 @@ final class Fakes implements Server, Store {
                 throw new AssertionError(e);
             }
         }
-        pushes.add(new Push(r.node, summary, fields, told));
+        pushes.add(new Push(r.node, summary, fields, told, form == null ? "" : form.asXML()));
     }
 
     @Override

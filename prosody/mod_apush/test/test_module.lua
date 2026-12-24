@@ -45,6 +45,7 @@ end });
 local module = { host = HOST, _log = function () end };
 local function option(_, _, default) return default end
 module.get_option_number, module.get_option_boolean = option, option;
+function module:get_option_inherited_set() return require "prosody.util.set".new { "smacks" } end
 function module:depends() end
 function module:log() end
 function module:add_feature() end
@@ -254,19 +255,24 @@ stores.cloud_notify.ann = {};   -- as push_max_errors leaves it: a new table, no
 eq("none to a registration mod_cloud_notify dropped", read_push_after("e2@x.test"), 0);
 
 ---------------------------------------------------------------------------
--- A registration without a key: contentless pushes, no kind in the clear,
--- and the placeholder body without which apushd's public path makes a wake
--- of it, which rings no phone
+-- A registration without a key: contentless pushes, the kind in the clear
+-- on each that is no message (apushd 0.6 takes a publish without a mark of
+-- ours for a stock module's), and the placeholder body without which an
+-- older apushd's public path makes a wake of a call, which rings no phone
 ---------------------------------------------------------------------------
 local keyless = register(session_at("tablet"), "nokey", nil);
 local function keyless_push(stanza)
 	local s, why, fields = push(keyless, stanza);
 	return s and tostring(fields.apushKind) .. " " .. tostring(fields.apushEncrypted) .. " " .. tostring(fields["last-message-body"]) or why;
 end
-eq("no key: a call is a contentless message", keyless_push(msg("k1@x.test/r", PROPOSE:format("k1", described "audio"))), "nil nil New message");
+eq("no key: a call says that it is one, with the placeholder (an App Server that reads no kind makes a message of it)",
+	keyless_push(msg("k1@x.test/r", PROPOSE:format("k1", described "audio"))), "voip nil New message");
+eq("no key: a wake-up says that it is one", keyless_push(nil), "wake nil nil");
 eq("no key: a message too", keyless_push(msg("k2@x.test/r")), "nil nil New message");
 local _, _, call_fields = push(info, msg("k3@x.test/r", PROPOSE:format("k3", described "audio")));
 eq("with a key a call has its kind and no placeholder", call_fields.apushKind .. " " .. tostring(call_fields["last-message-body"]), "voip nil");
+local _, _, wake_fields = push(info, nil);
+eq("with a key a wake-up has its kind", wake_fields and wake_fields.apushKind, "wake");
 pings = {};
 reads("desktop", "k2@x.test");
 fire("message/bare", { stanza = msg("k1@x.test/r", "<retract xmlns='urn:xmpp:jingle-message:0' id='k1'/>") });
@@ -416,6 +422,80 @@ p:close();
 if not said:find("not found", 1, true) then
 	eq("on an old Lua it says what it needs", said:match("mod_apush needs Lua 5.3 or later, and this Prosody runs on Lua 5.1") or said,
 		"mod_apush needs Lua 5.3 or later, and this Prosody runs on Lua 5.1");
+end
+
+---------------------------------------------------------------------------
+-- A room's message for a member with no session in the room: the MUC/Sub
+-- wrapper MUX (and ejabberd) sends to the bare JID
+---------------------------------------------------------------------------
+do
+	local ROOM = "lounge@mux.test";
+	local n = 0;
+	-- a.from: the wrapper's sender; a.extra: more of the wrapper's children
+	local function mucsub(inner, a)
+		a = a or {};
+		n = n + 1;
+		return msg(a.from or ROOM, "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='"
+			.. (a.node or "urn:xmpp:mucsub:nodes:messages") .. "'><item id='i" .. n .. "'>"
+			.. "<message xmlns='jabber:client' type='groupchat' from='" .. (a.inner_from or ROOM .. "/bob")
+			.. "' to='" .. ROOM .. "' id='" .. (a.id or "w" .. n) .. "'>" .. (inner or "<body>hi all</body>")
+			.. "</message></item></items></event>" .. (a.extra or ""), { type = a.type or "normal" });
+	end
+	local function register_with(resource, node, fields)
+		local session = session_at(resource);
+		local form = st.stanza("x", { xmlns = "jabber:x:data", type = "submit" });
+		fields.apushEncryptionPublicKey = PUB;
+		for var, v in pairs(fields) do form:tag("field", { var = var }):text_tag("value", v):up() end
+		local iq = st.iq({ type = "set", id = "e", from = session.full_jid })
+			:tag("enable", { xmlns = "urn:xmpp:push:0" }):add_child(form):reset();
+		local i = { jid = "push.test", node = node };
+		fire("cloud_notify/registration", { origin = session, stanza = iq, push_info = i });
+		return i;
+	end
+	local MENTION = "<body>ann: look</body><reference xmlns='urn:xmpp:reference:0' type='mention' begin='0' end='3' uri='xmpp:"
+		.. ROOM .. "/ann'/>";
+
+	local s, why = push(info, mucsub());
+	eq("a room's message in a MUC/Sub wrapper is a push", s and s.kind or why, "message");
+	eq("of the room", s and s.chat, ROOM);
+	eq("with the sender's nick", s and s.nick, "bob");
+	s, why = push(info, mucsub(nil, { extra = "<no-push xmlns='https://ns.another.im/hints/0' kind='own'/>" }));
+	eq("the sender's own copy is none", s == nil and why, "apush: nothing to wake for");
+
+	s, why = push(info, mucsub(nil, { from = ROOM .. "/bob" }));
+	eq("a wrapper from an occupant's address, not the room's, is not opened", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { from = "eve@x.test" }));
+	eq("nor one whose message is another room's", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { from = "lounge.mux.test", inner_from = "lounge.mux.test/bob" }));
+	eq("nor one from an address without a room's name", s == nil and why, "apush: nothing to wake for");
+	prosody.hosts[HOST].type = "local";
+	s, why = push(info, mucsub(nil, { from = "eve@" .. HOST, inner_from = "eve@" .. HOST .. "/bob" }));
+	eq("nor one from an account of this server (its PEP: anyone's items)", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { node = "urn:xmpp:mucsub:nodes:presence" }));
+	eq("nor another node's event", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { type = "groupchat" }));
+	eq("nor a wrapper that is itself a groupchat message", s == nil and why, "apush: nothing to wake for");
+
+	-- a session of the account sits in the room beside: its copy and the wrapper are one message
+	-- (a room of its own: the first room's window holds a second push back)
+	local HALL = "hall@mux.test";
+	local direct = msg(HALL .. "/bob", "<body>once</body><stanza-id xmlns='urn:xmpp:sid:0' by='" .. HALL .. "' id='sid-1'/>",
+		{ type = "groupchat" });
+	s, why = push(info, direct);
+	eq("a room's message to a session in the room is a push", s and s.kind or why, "message");
+	s, why = push(info, mucsub("<body>once</body><stanza-id xmlns='urn:xmpp:sid:0' by='" .. HALL .. "' id='sid-1'/>",
+		{ from = HALL, inner_from = HALL .. "/bob" }));
+	eq("and its wrapper beside it no second one", s == nil and why, "apush: decided already");
+
+	local only = register_with("only", "tok-only", { apushMentionsOnly = ROOM .. " ann" });
+	s, why = push(only, mucsub());
+	eq("a mentions-only room: a wrapped message without a mention is none", s == nil and why,
+		"apush: a mentions-only room, and no mention");
+	s, why = push(only, mucsub(MENTION));
+	eq("a wrapped mention is a push, flagged", s and s.mention or why, true);
+	local muted = register_with("muted", "tok-muted", { apushMuted = ROOM });
+	s, why = push(muted, mucsub(MENTION));
+	eq("a muted room's wrapped message is none", s == nil and why, "apush: the chat is muted");
 end
 
 print(string.format("%d of %d", ran - failed, ran));

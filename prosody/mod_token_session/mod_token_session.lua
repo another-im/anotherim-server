@@ -6,7 +6,11 @@
 -- session is what the login that resumed it was.
 local st = require "prosody.util.stanza";
 
-module:depends("sasl2_fast");
+if not pcall(module.depends, module, "sasl2_fast") then
+	module:log("error", "does nothing: it needs mod_sasl2_fast (prosody-modules), and with no FAST tokens there is nothing to refuse");
+	return;
+end
+module:log("info", "ready: no password change from a session signed in with a token");
 
 -- before mod_sasl2_sm (110) puts the resumed session in the event
 module:hook("sasl2/c2s/success", function (event)

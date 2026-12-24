@@ -98,7 +98,6 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
     sed -i '/^hosts:/{n;s/^  - .*/  - $DOMAIN/}' \$c
     grep -qx '      /captcha: ejabberd_captcha' \$c
     sed -i 's|^      /captcha: ejabberd_captcha\$|&\n      /register: mod_register_web|' \$c
-    sed -i 's/^  mod_push: {}/  mod_push:\n    notify_on: all\n    include_body: false\n    include_sender: false/' \$c
     printf '%s\n' '  mod_apush:' '    grace_period: 120' '    deferred_max: 120' '    push_window: 20' \
         '  mod_auth_fast: {}' '  mod_scram_upgrade: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
         '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \

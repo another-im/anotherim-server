@@ -9,6 +9,8 @@ between=xmpp telegram
 needs=component
 uses=privilege
 image=TACKYGRAM_IMAGE
+# its release line, a tag that follows the line's patches
+image_default=tackygram:0.6
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=TELEGRAM_COMPONENT t telegram
 component_port=5350

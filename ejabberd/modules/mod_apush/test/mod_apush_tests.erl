@@ -875,8 +875,68 @@ notification() ->
     ?assertEqual([], mod_apush:values(<<"apushEncrypted">>, Clear)),
     ?assertEqual([<<"wake">>], mod_apush:values(<<"apushKind">>, Clear)),
     ?assertEqual([], mod_apush:values(<<"apushCollapse">>, Clear)),
-    %% apushd gets none of the registration's apush* fields
-    ?assertEqual([<<"pushModule">>], [V || #xdata_field{var = V} <- (mod_apush:public(reg([{<<"pushModule">>, [<<"m">>]}, key_field(Pub)])))#xdata.fields]).
+    %% apushd gets none of the registration's apush* fields but the tag,
+    %% which its public path signs into the secret
+    ?assertEqual([<<"pushModule">>], [V || #xdata_field{var = V} <- (mod_apush:public(reg([{<<"pushModule">>, [<<"m">>]}, key_field(Pub)])))#xdata.fields]),
+    ?assertEqual([<<"pushModule">>, <<"secret">>, <<"apushTag">>],
+		 [V || #xdata_field{var = V} <- (mod_apush:public(reg(at_public(Pub))))#xdata.fields]).
+
+%% What libtacky registers at a public App Server, another server's apushd
+%% (its public path's secret and tag), where the account's disco#info names
+%% https://ns.another.im/push/apush/0.
+at_public(Pub) ->
+    [{<<"pushModule">>, [<<"m">>]}, {<<"secret">>, [<<"1.s">>]}, {<<"apushTag">>, [<<"tag-1">>]},
+     key_field(Pub), {<<"apushCalls">>, [<<"also">>]}, {<<"apushMuted">>, [<<"dave@example.com">>]}].
+
+%% Such a registration's pushes: sealed as at our own apushd, the
+%% publish-options the secret, the tag and the module and nothing else of
+%% ours; a message with mod_push's stand-in body, by which a public path
+%% knows a message from a wake-up when it passes no envelope on, and so a
+%% call without a key. A plain registration there is mod_push's as it is:
+%% the stand-in body for a message, no form for a receipt. At our own
+%% push.<host> no body is added.
+public_service() ->
+    {Pub, Priv} = keypair(),
+    Public = <<"push.public.example">>,
+    ok = ejabberd_router:register_route(Public, ?HOST),
+    At = fun(Full, Fields) ->
+		 session(Full),
+		 IQ = #iq{type = set, id = <<"e1">>, from = j(Full), to = jid:remove_resource(j(Full)),
+			  sub_els = [xmpp:encode(#push_enable{jid = j(Public), node = Full, xdata = form(Fields)})]},
+		 {Bound, _} = mod_apush:user_send_packet({IQ, #{jid => j(Full)}}),
+		 #iq{type = result} = mod_push:process_iq(xmpp:decode_els(Bound)),
+		 {ok, Clients} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?HOST),
+		 lists:keyfind(Full, 3, Clients)
+	 end,
+    Options = fun(#iq{sub_els = [#pubsub{publish_options = #xdata{fields = Fs}}]}) -> [{V, Vs} || #xdata_field{var = V, values = Vs} <- Fs] end,
+    Form = fun(#iq{sub_els = [#pubsub{publish = #ps_publish{items = [#ps_item{sub_els = [#push_notification{xdata = X}]}]}}]}) -> X end,
+    Body = fun(IQ) -> mod_apush:values(<<"last-message-body">>, Form(IQ)) end,
+    Ours = At(<<"ann@example.com/pub-ours">>, at_public(Pub)),
+    Eve = fun(Text) -> msg(<<"eve@example.com/x">>, Text) end,
+    [M] = pushes([Ours], Eve(<<"secret words">>)),
+    ?assertEqual([{<<"pushModule">>, [<<"m">>]}, {<<"secret">>, [<<"1.s">>]}, {<<"apushTag">>, [<<"tag-1">>]}], Options(M)),
+    ?assertMatch(#{<<"kind">> := <<"message">>, <<"chat">> := <<"eve@example.com">>}, summary(M, Priv)),
+    ?assertEqual([<<"New message">>], Body(M)),
+    [C] = pushes([Ours], call(<<"pub-call">>)),
+    ?assertMatch(#{<<"kind">> := <<"call">>, <<"id">> := <<"pub-call">>}, summary(C, Priv)),
+    ?assertEqual([], Body(C)),
+    ?assertEqual([], pushes([Ours], msg(<<"dave@example.com/x">>, <<"muted">>))),
+    NoKey = At(<<"ann@example.com/pub-nokey">>, [{<<"secret">>, [<<"1.s">>]}, {<<"apushTag">>, [<<"t">>]}, {<<"apushCalls">>, [<<"also">>]}]),
+    [C1] = pushes([NoKey], call(<<"pub-call-2">>)),
+    ?assertEqual([<<"New message">>], Body(C1)),
+    Plain = At(<<"ann@example.com/pub-plain">>, [{<<"secret">>, [<<"p">>]}]),
+    mod_push:notify(<<"ann">>, ?HOST, [Plain], Eve(<<"hi">>), recv),
+    [P] = collect(),
+    ?assertEqual([{<<"secret">>, [<<"p">>]}], Options(P)),
+    ?assertEqual([{<<"FORM_TYPE">>, [<<"urn:xmpp:push:summary">>]}, {<<"last-message-body">>, [<<"New message">>]}],
+		 lists:sort([{V, Vs} || #xdata_field{var = V, values = Vs} <- (Form(P))#xdata.fields])),
+    mod_push:notify(<<"ann">>, ?HOST, [Plain], Eve(<<>>), recv),
+    [R] = collect(),
+    ?assertEqual(undefined, Form(R)),
+    ejabberd_router:unregister_route(Public),
+    %% at our own apushd: the form as it was
+    [Own] = pushes([enable(<<"ann@example.com/pub-own">>, [key_field(Pub)])], Eve(<<"hi">>)),
+    ?assertEqual([], Body(Own)).
 
 %% The tag differs between chats and accounts and is HMAC-SHA256 under
 %% the node's secret, cut to 16 bytes: nothing of the chat in it.
@@ -939,6 +999,8 @@ ejabberd_test_() ->
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
 			       {"a stanza not acknowledged: pushed", fun unacked/0},
 			       {"not acknowledged, push never enabled: the account's", fun unacked_free/0},
+			       {"a public App Server: the secret, the tag and the sealed summary; a plain registration there", fun public_service/0},
+			       {"the account's disco#info names the module", fun account_feature/0},
 			       {"a push service not connected: dropped, the registration kept", fun away/0},
 			       {"a push service not connected: held, sent on reconnect", fun away_held/0},
 			       {"held: read, muted, ended or the app open meanwhile, not sent", fun away_decided_again/0},
@@ -1624,6 +1686,23 @@ sealed_signals_feature() ->
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<"node">>, <<"en">>)),
     Error = {error, xmpp:err_item_not_found()},
     ?assertEqual(Error, mod_apush:disco_features(Error, From, Host, <<>>, <<"en">>)).
+
+%% The account's own disco#info names what libtacky goes by before it
+%% gives its server the key and the lists for a public App Server; nobody
+%% else's look at the account does, nor a node's.
+account_feature() ->
+    Feature = <<"https://ns.another.im/push/apush/0">>,
+    Ask = fun(From, Node) -> ejabberd_hooks:run_fold(disco_sm_features, ?HOST, empty, [j(From), j(?ANN), Node, <<"en">>]) end,
+    Named = fun({result, Fs}) -> lists:member(Feature, Fs); (_) -> false end,
+    ?assert(Named(Ask(?PHONE, <<>>))),
+    ?assertNot(Named(Ask(?BOB, <<>>))),
+    ?assertNot(Named(Ask(?PHONE, <<"node">>))),
+    %% never the server's domain: a client lists every push feature of ours there
+    ?assertNot(Named(ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty, [j(?PHONE), j(?HOST), <<>>, <<"en">>]))),
+    ?assertEqual({result, [Feature, <<"x">>]},
+		 mod_apush:disco_account_features({result, [<<"x">>]}, j(?PHONE), j(?ANN), <<>>, <<"en">>)),
+    Error = {error, xmpp:err_item_not_found()},
+    ?assertEqual(Error, mod_apush:disco_account_features(Error, j(?PHONE), j(?ANN), <<>>, <<"en">>)).
 
 no_grace() ->
     Phone = enable(<<"ann@nograce.example/phone">>, [{<<"apushCalls">>, [<<"also">>]}]),

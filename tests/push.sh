@@ -47,7 +47,8 @@
 # and asked again: none; dave, whom ann blocks, asks: none. Then ann links
 # a gateway (a component, telegram.<domain>) that asks for her presence on
 # behalf of its contacts: no push for any; a stranger after it: one.
-# Exit status 0 when every check holds; KEEP=1 leaves the project running.
+# Exit status 0 when every check holds; KEEP=1 leaves the project running;
+# MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -119,6 +120,8 @@ done
 # a push window of 15 seconds instead of the configuration's 20, for the throttle's case
 # (5 were over before a loaded machine had counted the first push)
 window=15
+# MOUNT_CONFIG=1: this tree's ejabberd.yml on the image, taken by the same reload
+[ "${MOUNT_CONFIG:-0}" != 1 ] || compose exec -T ejabberd sh -c 'cat >conf/ejabberd.yml' <ejabberd/ejabberd.yml
 compose exec -T ejabberd sh -c "sed -i 's/^    push_window: 20\$/    push_window: $window/' conf/ejabberd.yml &&
     grep -qx '    push_window: $window' conf/ejabberd.yml && ejabberdctl reload_config" >/dev/null
 check "mod_apush's push_window set to $window" \
@@ -324,9 +327,9 @@ check "it is bob's message, the announcement" \
 # at a stand-in App Server (mux.<domain>, a component, the group rooms
 # off here). bob calls ann, then
 # writes to her: each of the two gets both pushes as mod_push makes them,
-# the publish-options as sent and nothing of mod_apush's (with this
-# configuration's include_body and include_sender off, mod_push's
-# notification carries no form); ann's apush registration (no apushCalls)
+# the publish-options as sent and nothing of mod_apush's: for the call no
+# form, for the message one with the configuration's fixed text and nothing
+# else, no sender and no word of it; ann's apush registration (no apushCalls)
 # gets the message, sealed as before, and not the call.
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 p2log=$(mktemp)
@@ -349,10 +352,14 @@ for _ in $(seq 15); do
 done
 sleep 2
 sed 's/^/      /' "$p2log"
+plainly() {     # plainly WHO: its two publishes, one with no form, one with the stand-in body alone
+    [ "$(grep -c "^publish ${1%% *} " "$p2log")" = 2 ] && grep -qxF "publish $1 notification: none" "$p2log" &&
+        grep -qxE "publish $1 notification: (FORM_TYPE=urn:xmpp:push:summary,)?last-message-body=New message" "$p2log"
+}
 check "the secret-only registration: the call and the message ($(grep -c '^publish conversations-1 ' "$p2log"))" \
-    [ "$(grep -cxF 'publish conversations-1 options: FORM_TYPE=http://jabber.org/protocol/pubsub#publish-options,secret=s3cr3t notification: none' "$p2log")" = 2 ]
+    plainly "conversations-1 options: FORM_TYPE=http://jabber.org/protocol/pubsub#publish-options,secret=s3cr3t"
 check "the form-less registration: the call and the message ($(grep -c '^publish noform-1 ' "$p2log"))" \
-    [ "$(grep -cxF 'publish noform-1 options: none notification: none' "$p2log")" = 2 ]
+    plainly "noform-1 options: none"
 check "nothing of mod_apush's reaches p2" bash -c '! grep -q apush "$0"' "$p2log"
 check "the apush registration: the message only ($(($(envelopes | wc -l) - before)))" \
     [ "$(($(envelopes | wc -l) - before))" = 1 ]

@@ -34,7 +34,8 @@ the descriptions say; run it after adding one.
 | `uses` | what it uses when the server has it and does without otherwise | `anonymous` |
 | `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
-| `image_default` | the image under `REGISTRY` when that variable is empty | `mux:0.2` |
+| `image_default` | the image under `REGISTRY` when none is given and the deployment names none | `mux:0.3` |
+| `image_rooms`, `image_rooms_note` | that default when the part is the rooms' service (`ROOMS=<name>`), and a few words `make env` says of it | `mux:0.4.0-rc1`, `a pre-release of MUX` |
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
 | `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |
 | `compose_<server>` | its compose file with that server; no such line means it does not go with that server yet | `compose.mux.yaml` |
@@ -45,6 +46,7 @@ the descriptions say; run it after adding one.
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
 | `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. Its own name is then not used: its secret's map, its env, the zone and the certificate's names follow (`rooms_label`, `part_names` in frame.sh) | `conference` |
 | `rooms_many` | it can be the rooms of several domains, an instance each (its hooks make them); without it `ROOMS=<name>` beside `MORE_DOMAINS` is refused | `1` |
+| `secret_on` | the map and secret are made when the part is first on, not for every deployment (a part added later: existing deployments get no new line) | `1` (matrigram) |
 | `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
 | `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | `MATRIX_GW=1` |
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
@@ -126,6 +128,34 @@ show` lists it as not available yet. When it is built, `planned` goes and
 the other keys come; nothing in the frame changes. The README does not
 list a planned part among the features.
 
+### Fixed and free
+
+A choice that decides where data lies or who an address is, is fixed once
+the deployment has started (README.md, "What you choose"). The frame's own
+are in the file `choices` at the root; a part or a server names its own in
+its description, one line each:
+
+```
+fixed=NAME FILE HOW DEFAULT WHAT | PROCEDURE
+```
+
+`NAME` is the setting, `FILE` the file of `state/<domain>/` that keeps it,
+`HOW` is `value` (another value is a change) or `list` (taking a word out
+is; adding one is free), `DEFAULT` what it is when the file has no line
+(`-` for nothing), `WHAT` what would be left behind and `PROCEDURE` how
+it is moved, or that there is no procedure yet. `make env` compares what
+is given with what is kept, after every other check and before it writes,
+only on a deployment that has started (`state/<domain>/unstarted` is
+there from the first `make env` until the first `make up`), and
+`CONVERTED=1` lets the change through. MUX's line:
+
+```
+fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behind in their MUX's store, which would not be run any more | the rooms' conversion is written, not released yet
+```
+
+Everything a part does not name stays free: turning it on and off (its
+data is its own and stays), its image, its ports.
+
 ## A server: `<server>/server`
 
 | key | | example (Prosody) |
@@ -140,6 +170,7 @@ list a planned part among the features.
 | `domains`, `domains_why` | `many` when it can have more domains beside the first (`MORE_DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |
+| `note` | a few words `make show` says beside its name | `experimental in this release: ...` (Openfire) |
 | `port` | as a part's | `5222/tcp clients, STARTTLS` |
 
 Its hooks in `<server>/env.sh`: `<server>_check` (refuse the settings it

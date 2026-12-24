@@ -2,7 +2,7 @@
 # public App Server of other servers' accounts (XEP-0357 over federation),
 # with two "foreign" servers that federate to it on this project's network:
 #
-#   foreign-ej.test   ProcessOne's ejabberd 26.09 image, the stock mod_push
+#   foreign-ej.test   ProcessOne's ejabberd 26.12 image, the stock mod_push
 #   foreign-pr.test   Prosody 13, the core mod_cloud_notify
 #
 # Every server has a certificate of the rig's test CA (RIG, made by the
@@ -38,7 +38,7 @@ services:
       APUSHD_LOG: debug
 
   foreign-ej:
-    image: ${FOREIGN_EJABBERD_IMAGE:-ghcr.io/processone/ejabberd:26.09}
+    image: ${FOREIGN_EJABBERD_IMAGE:-ghcr.io/processone/ejabberd:26.12}
     ports:
       - "127.0.0.1:${SX_EJ_C2S:?}:5222"
       - "127.0.0.1:${SX_EJ_C2S_TLS:?}:5223"

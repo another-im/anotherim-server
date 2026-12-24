@@ -20,7 +20,7 @@ ejabberd_check() {
     # A state directory of the 0.1 line: its accounts are in mnesia, and this
     # make env would write PostgreSQL settings over it without a word.
     ! grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null || [ "${MOVED_FROM_01:-}" = 1 ] ||
-        die "$state is a deployment of the 0.1 line, whose accounts are in mnesia, and this make env would write PostgreSQL settings over it: keep it on its own line (IMAGE=<name>:0.1, and that line's make env), or move it as README.md \"Images\" says and then give MOVED_FROM_01=1"
+        die "$state is a deployment of the 0.1 line, whose accounts are in mnesia, and this make env would write PostgreSQL settings over it: keep it on its own line, with IMAGE=<name>:0.1 and that line's make env, where it goes on working, or move it by the steps of README.md \"Moving a 0.1.x deployment\", one of which is this make env with MOVED_FROM_01=1. Nothing was written"
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's: with ejabberd every account may invite (mod_invites)"
     # the deployment's own reserved names: admin@<domain> is the
     # administrator here, so no list may give that name to a client

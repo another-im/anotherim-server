@@ -38,7 +38,9 @@ module adds.
 
 anotherim-server's own Prosody (`make env SERVER=prosody`, officially
 supported beside its ejabberd) has the module in its image, enabled, and an
-apushd beside it: nothing to do there. On any other Prosody:
+apushd beside it: nothing to do there. On any other Prosody
+of Debian's, the package of `make modules SERVER=prosody` has it
+(`prosody/MODULES.md`); by hand:
 
 Prosody 13.0 or later on Lua 5.3 or 5.4 (the Debian and Docker packages
 use 5.4); on Lua 5.2 the module does not load and says so in the log.
@@ -103,6 +105,10 @@ that is not valid) is dropped at the first such answer, through
 mod_cloud_notify's own disable: 13.0's mod_cloud_notify never drops one for
 an error, whatever its `push_max_errors`, as its error handler fails. One
 without a device key gets contentless pushes, and no read or call-end push.
+Every publish that is not a message names its kind in the clear
+(`apushKind`: `voip`, `wake`, `read`, `callend`), with a key or without:
+apushd from 0.6 takes a publish with no field of ours for a stock
+module's.
 
 ## What it does not do (that the ejabberd module does)
 
@@ -119,7 +125,11 @@ without a device key gets contentless pushes, and no read or call-end push.
   room's occupants (`ann` in `Ann Bee`); it stops at `.` and `-`.
 - Replacing the same install's old token: mod_cloud_notify's
   `push_max_devices` (5) drops the oldest instead.
-- XEP-0452 and MUC/Sub room notifications (Prosody has neither).
+- XEP-0452 notifications of a mention (`urn:xmpp:mmn:0`). A room's message
+  in a MUC/Sub wrapper, as the group rooms (MUX) send it to a member with
+  no session in the room, is opened and decided as a room's message.
+- Prosody's own rooms for a phone whose session has ended: a room writes
+  to its occupants alone, and the module never sees such a message.
 
 ## Tests
 

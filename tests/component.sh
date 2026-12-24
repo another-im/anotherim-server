@@ -127,8 +127,46 @@ mk env DOMAIN=aw.$D IP=192.0.2.8 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.or
 mk env DOMAIN=aw.$D IP=192.0.2.8 >/dev/null
 check "with an image given it is taken, and the deployment keeps that image at the next make env" \
     line "$t/state/aw.$D/compose.env" DELTAGRAM_IMAGE=registry.example.org/own/deltagram:1
-out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 MATRIGRAM=1 || true)
-check "matrigram has its place: not available yet, a release of its own" grep -q 'MATRIGRAM=1 is not available yet: matrigram, the Matrix gateway, comes in a release of its own' <<<"$out"
+# matrigram: its place on every server, taken once it has an image
+for s in ejabberd prosody openfire; do
+    out=$(mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s MATRIGRAM=1 || true)
+    check "MATRIGRAM=1 with SERVER=$s and no image: not available yet, nothing written" \
+        eval 'grep -q "MATRIGRAM=1 is not available yet: matrigram, the Matrix gateway, has no released image yet (its first version is 0.1.0-rc1). With an image of your own: MATRIGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/mg-$s.$D" ]'
+    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
+    check "  a deployment without it has no trace of it, no secret either" \
+        eval '! grep -rqi "matrigram\|MATRIX_COMPONENT\|MATRIX_SECRET" "$t/state/mg-$s.$D" && [ ! -e "$t/state/mg-$s.$D/matrigram" ]'
+    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1 >/dev/null
+    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
+    pw=$(sed -n 's/^EJABBERD_MACRO_MATRIX_COMPONENT=.*password: \([A-Za-z0-9]*\).*/\1/p' "$t/state/mg-$s.$D/secrets.env")
+    f=$([ $s = ejabberd ] && echo compose.matrigram.yaml || echo compose.$s-matrigram.yaml)
+    port=$([ $s = openfire ] && echo 5347 || echo 5352)
+    check "  with an image it is on and stays on: its map and secret" \
+        eval 'grep -q "^EJABBERD_MACRO_MATRIX_COMPONENT={matrix.mg-$s.$D: {password: x[A-Za-z0-9]*}}$" "$t/state/mg-$s.$D/secrets.env"' &&
+    check "  its compose file, its image" \
+        eval 'grep -q "^COMPOSE_FILE=.*:$f" "$t/state/mg-$s.$D/compose.env" && line "$t/state/mg-$s.$D/compose.env" MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1'
+    check "  its one JSON file: the domain, its own secret, the server's component listener on $port" \
+        eval 'python3 -c "
+import json,sys
+c=json.load(open(sys.argv[1]))
+assert c[\"domain\"]==sys.argv[2] and c[\"secret\"]==sys.argv[3] and c[\"xmpp\"]==[\"127.0.0.1:\"+sys.argv[4]], c
+assert set(c)=={\"domain\",\"secret\",\"xmpp\",\"matrix\"}" "$t/state/mg-$s.$D/matrigram/config.json" mg-$s.$D "$pw" $port'
+    out=$(mk show DOMAIN=mg-$s.$D)
+    check "  make show: on, matrix among the protocols, whom it federates with, its image" \
+        eval 'grep -q "MATRIGRAM=1" <<<"$out" && grep -q "PROTOCOLS  *xmpp matrix" <<<"$out" && grep -q "the Matrix gateway (matrigram): with every Matrix server" <<<"$out" && grep -q "own/matrigram:1" <<<"$out"'
+done
+check "SERVER=prosody: MATRIGRAM=1 in settings.env and the secret in prosody.env" \
+    eval 'line "$t/state/mg-prosody.$D/settings.env" MATRIGRAM=1 && grep -q "^MATRIX_SECRET=x" "$t/state/mg-prosody.$D/prosody.env"'
+check "SERVER=openfire: the same in its settings.env and openfire.env, the secret its own" \
+    eval 'line "$t/state/mg-openfire.$D/settings.env" MATRIGRAM=1 && m=$(sed -n "s/^MATRIX_SECRET=\(x.*\)/\1/p" "$t/state/mg-openfire.$D/openfire.env") && [ -n "$m" ] && [ "$(grep -c "=$m\$" "$t/state/mg-openfire.$D/openfire.env")" = 1 ]'
+check "FEDERATION=off with it is refused: Matrix federates with every server or is off" \
+    grep -q 'FEDERATION=off and the Matrix gateway (matrigram): it would still federate with every Matrix server' <<<"$(mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 FEDERATION=off || true)"
+check "make up does not start an Openfire image that does not know matrix.<domain>" \
+    grep -q 'make up: MATRIGRAM=1 is set, and the image .* does not know that setting' <<<"$(mk up COMPOSE="echo compose-would-run" DOMAIN=mg-openfire.$D || true)"
+mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 MATRIGRAM=0 >/dev/null
+check "MATRIGRAM=0 turns it off; its file and its secret stay" \
+    eval '! grep -q matrigram "$t/state/mg-ejabberd.$D/compose.env" && [ -f "$t/state/mg-ejabberd.$D/matrigram/config.json" ] && grep -q MATRIX_COMPONENT "$t/state/mg-ejabberd.$D/secrets.env"'
+check "ejabberd.yml has an empty map for the listener of a deployment without it" \
+    grep -q '^  MATRIX_COMPONENT: {}$' "$root/ejabberd/ejabberd.yml"
 check "PROTOCOLS=xmpp turns them off again" \
     eval 'mk env DOMAIN=m.$D IP=192.0.2.8 PROTOCOLS=xmpp >/dev/null; line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml'
 # a part that is withdrawn: refused when asked for, taken from a deployment that has it, let through for a test
@@ -162,7 +200,7 @@ mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=on IMAGE=registry.example.org/im/olde
 check "FEDERATION=on on the older image: nothing to ask, make up goes on" grep -q 'compose-would-run .* up -d' <<<"$(up DOMAIN=u.$D)"
 out=$(mk update COMPOSE="echo compose-would-run" DOMAIN=u.$D || true)
 check "make update pulls the deployment's images first, then does make up" \
-    eval '[ "$(sed -n "s/^compose-would-run .* \(pull\|up\)\( -d\)\{0,1\}$/\1/p" <<<"$out" | xargs)" = "pull up" ]'
+    eval '[ "$(sed -n "s/^compose-would-run .* \(pull\|up\)\( -d --remove-orphans\)\{0,1\}$/\1/p" <<<"$out" | xargs)" = "pull up" ]'
 mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody FEDERATION=off IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
 check "the same with SERVER=prosody" grep -q 'make up: FEDERATION=off is set' <<<"$(up DOMAIN=up.$D)"
 # the reserved names: one list for the servers, and a deployment's own
@@ -252,6 +290,103 @@ check "of one that runs: refused" eval 'out=$(forget NODE=10.0.0.2); grep -q "ej
 check "of this host's own: refused" eval 'out=$(forget NODE=10.0.0.1); grep -q "own node" <<<"$out" && ! grep -q "^ran: .*leave_cluster" <<<"$out"'
 check "PARTS_HERE=0 without MODE=cluster is refused" \
     grep -q 'PARTS_HERE is for MODE=cluster' <<<"$(mk env DOMAIN=c2.$D IP=192.0.2.8 PARTS_HERE=0 || true)"
+# what is fixed once a deployment has started, and what stays free
+fx=$t/state/fx.$D
+K=IMAGE=registry.example.org/im/knows:2    # an image make up takes (it knows MORE_DOMAINS and the like)
+fenv() { mk env DOMAIN=fx.$D IP=192.0.2.8 $K "$@" || true; }
+start() { mk up COMPOSE="echo compose-would-run" DOMAIN=${1:-fx.$D} >/dev/null; }
+snap() { (cd "$1" && find . -type f ! -name unstarted | sort | xargs cat | cksum; find . | sort | grep -v unstarted | cksum); }
+mk env DOMAIN=fx.$D IP=192.0.2.8 MORE_DOMAINS="b.$D c.$D" $K >/dev/null
+check "a deployment not started yet is marked so" [ -f "$fx/unstarted" ]
+mk env DOMAIN=fx.$D IP=192.0.2.8 MORE_DOMAINS="b.$D" SQL_HOST=db1.example.org $K >/dev/null
+check "before the first start everything may be changed: a domain taken out, another database" \
+    eval 'line "$fx/compose.env" "MORE_DOMAINS=b.$D" && line "$fx/settings.env" EJABBERD_MACRO_SQL_HOST=db1.example.org && [ -f "$fx/unstarted" ]'
+check "make show says that it has not started and all is still free" grep -q 'not started yet: every choice may still be changed' <<<"$(mk show DOMAIN=fx.$D)"
+start
+check "make up takes the mark away" [ ! -e "$fx/unstarted" ]
+before=$(snap "$fx")
+refused() {  # refused WHAT SETTING...: make env stops with the fixed choice's sentence, names what is left behind and the word, writes nothing
+    local what=$1; shift
+    out=$(fenv "$@")
+    check "started: $* is refused, with what would be left behind and the way on; nothing written" \
+        eval 'grep -q "is fixed once a deployment has started" <<<"$out" && grep -q "$what" <<<"$out" && grep -q "CONVERTED=1" <<<"$out" && [ "$(snap "$fx")" = "$before" ]'
+}
+refused "the accounts" SERVER=prosody
+refused "the rooms" ROOMS=mux
+refused "the accounts, rosters, history and rooms are in the database" SQL_HOST=db2.example.org
+refused "are in the database" SQL_HOST=postgres
+refused "are in the database" SQL_PORT=5433
+refused "are in the database" SQL_DATABASE=other
+refused "the accounts and rooms of b.$D" MORE_DOMAINS=
+refused "the accounts and rooms of b.$D" MORE_DOMAINS="c.$D"
+refused "the uploads" MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp"
+echo "      $(fenv SQL_HOST=db2.example.org | head -1 | cut -c1-400)"
+check "the refusal ends with the other way: a new start, which loses everything" grep -q 'not that word but a new start (README.md "What you choose": its volumes and state directory go, and everything with them)' <<<"$(fenv SQL_HOST=db2.example.org)"
+check "a procedure that is not there yet is said plainly" grep -q 'there is no procedure for it yet' <<<"$(fenv SQL_HOST=db2.example.org)"
+check "the rooms' conversion: written, not released yet, and no path named" \
+    eval 'out=$(fenv ROOMS=mux); grep -q "written, not released yet" <<<"$out" && ! grep -q "migrate/" <<<"$out"'
+out=$(fenv MUX=1 FEDERATION=off MORE_DOMAINS="b.$D d.$D" POW_DIFFICULTY=7 UPLOAD_PORT=5446 IMAGE=registry.example.org/im/knows:3 CERTS=files SQL_POOL=20 SQL_USER=other)
+check "started: what is free changes as ever: a part on, federation, a domain added, limits, a port, an image, the database's user" \
+    eval 'grep -q ":compose.mux.yaml" "$fx/compose.env" && line "$fx/compose.env" FEDERATION=off && line "$fx/compose.env" "MORE_DOMAINS=b.$D d.$D" &&
+          line "$fx/compose.env" IMAGE=registry.example.org/im/knows:3 && line "$fx/settings.env" EJABBERD_MACRO_POW_DIFFICULTY=7 && ! grep -q "is fixed" <<<"$out" && [ ! -e "$fx/unstarted" ]'
+fenv MUX=0 FEDERATION=on PUBLIC_PUSH=1 >/dev/null
+check "  and back: the part off again, push for other servers on" eval '! grep -q compose.mux.yaml "$fx/compose.env" && line "$fx/compose.env" PUBLIC_PUSH=1'
+fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single MORE_DOMAINS="d.$D b.$D" >/dev/null
+check "a fixed choice given as it is, is no change" eval '! grep -q "is fixed" <<<"$(fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single)"'
+out=$(fenv SQL_HOST=db2.example.org CONVERTED=1)
+check "CONVERTED=1, the one word for all: the operator moved the data, the choice is taken" line "$fx/settings.env" EJABBERD_MACRO_SQL_HOST=db2.example.org
+out=$(fenv ROOMS=mux ROOMS_CONVERTED=1)
+check "ROOMS_CONVERTED=1 still does it for the rooms" line "$fx/compose.env" ROOMS=mux
+check "  and for nothing else" grep -q 'SQL_HOST is fixed' <<<"$(fenv SQL_HOST=db3.example.org ROOMS_CONVERTED=1)"
+check "the part's own fixed choice: a domain's rooms are not taken away (ROOMS_DOMAINS)" \
+    grep -q "ROOMS_DOMAINS is fixed once a deployment has started.*the rooms of b.$D" <<<"$(fenv ROOMS_DOMAINS="fx.$D d.$D")"
+out=$(mk show DOMAIN=fx.$D)
+check "make show lists what is fixed, with its value, and what is free" \
+    eval 'grep -q "fixed  *since the first start" <<<"$out" && grep -q "SERVER=ejabberd" <<<"$out" && grep -q "SQL_HOST=db2.example.org" <<<"$out" && grep -q "free  *.*the parts on and off" <<<"$out"'
+check "make show without a deployment says which choices are fixed once started" grep -q 'fixed once the deployment has started: DOMAIN, SERVER, ROOMS' <<<"$(mk show)"
+# a deployment made before there was a mark has started
+mk env DOMAIN=fo.$D IP=192.0.2.8 >/dev/null; rm -f "$t/state/fo.$D/unstarted"
+check "a deployment without the mark, as every one made before, counts as started" \
+    grep -q 'SERVER is fixed once a deployment has started' <<<"$(mk env DOMAIN=fo.$D IP=192.0.2.8 SERVER=prosody || true)"
+mk env DOMAIN=fc.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" $K >/dev/null; start fc.$D
+check "the server's own fixed choice: the uploads' directory of a cluster" \
+    grep -q 'UPLOAD_DIR is fixed once a deployment has started' <<<"$(mkdir -p "$tmp/u2"; mk env DOMAIN=fc.$D IP=192.0.2.8 UPLOAD_DIR="$tmp/u2" || true)"
+mk env DOMAIN=fh.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" MUX=1 $K >/dev/null; start fh.$D
+check "a started first host with the bundled database, its state copied to another host: SQL_HOST is the first's address there, and nothing is refused" \
+    eval 'out=$(mk env DOMAIN=fh.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 || true); ! grep -q "is fixed" <<<"$out" && line "$t/state/fh.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.1 && line "$t/state/fh.$D/compose.env" PARTS_HERE=0'
+check "and on that host it is fixed again" grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fh.$D IP=192.0.2.8 SQL_HOST=10.0.0.9 || true)"
+# the server's image: named by the release's tag, never :latest; kept until another is given
+for s in ejabberd prosody openfire; do
+    n=anotherim-server$([ $s = ejabberd ] || echo -$s)
+    mk env DOMAIN=im-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
+    check "a new deployment with SERVER=$s names the server's image by this tree's version, not :latest" \
+        eval 'grep -qE "^IMAGE=registry.example.org/im/$n:(dev|[0-9]{8}\.[0-9]+.*)$" "$t/state/im-$s.$D/compose.env" && ! grep -q "^IMAGE=.*:latest" "$t/state/im-$s.$D/compose.env"'
+done
+mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 IMAGE=registry.example.org/im/anotherim-server:20261224.1 >/dev/null
+mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 >/dev/null
+check "a deployment keeps the image it names until another is given" line "$t/state/im-ejabberd.$D/compose.env" IMAGE=registry.example.org/im/anotherim-server:20261224.1
+out=$(mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8)
+check "and make env from a tree of another release says so in a line, with the way to update" \
+    grep -q "make env: this tree is registry.example.org/im/anotherim-server:.*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env DOMAIN=im-ejabberd.$D IP=... IMAGE=.* and make up DOMAIN=im-ejabberd.$D update it" <<<"$out"
+check "make show says the same" grep -q "this tree is .*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env" <<<"$(mk show DOMAIN=im-ejabberd.$D)"
+# the parts' images and apushd's the same way: kept as named, and said when this tree would take another
+mk env DOMAIN=old.$D IP=192.0.2.8 MUX=1 TACKYGRAM=1 MUX_IMAGE=registry.example.org/im/mux:0.2 TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2 >/dev/null
+out=$(mk env DOMAIN=old.$D IP=192.0.2.8)
+check "a deployment keeps the images of MUX, the Telegram gateway and apushd that it names" \
+    eval 'line "$t/state/old.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.2 && line "$t/state/old.$D/compose.env" TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 && line "$t/state/old.$D/compose.env" APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2'
+check "and make env says for each which image this tree would take, with the way to it (a newer one may be a security release)" \
+    eval 'grep -q "the group rooms (MUX): the deployment runs registry.example.org/im/mux:0.2, this tree would take registry.example.org/im/mux:0.3: make env DOMAIN=old.$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.3 and make up DOMAIN=old.$D update it" <<<"$out" &&
+          grep -q "the Telegram gateway: the deployment runs registry.example.org/im/tackygram:0.6.4, this tree would take registry.example.org/im/tackygram:0.6" <<<"$out" &&
+          grep -q "apushd: the deployment runs registry.example.org/im/apushd:0.5.2, this tree would take registry.example.org/im/apushd:0.5" <<<"$out"'
+check "make show says the same three" eval 'out=$(mk show DOMAIN=old.$D); [ "$(grep -c "the deployment runs .*, this tree would take" <<<"$out")" = 3 ]'
+mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.3 >/dev/null
+check "given the tree's image, the line for it is gone" eval '! grep -q "mux:0.2" <<<"$(mk env DOMAIN=old.$D IP=192.0.2.8)"'
+check "a deployment on the tree's own image is told nothing of it" eval '! grep -q "this tree is" <<<"$(mk env DOMAIN=im-prosody.$D IP=192.0.2.8 SERVER=prosody; mk show DOMAIN=im-prosody.$D)"'
+pub() { make -C "$t" --no-print-directory -s publish ENGINE="echo engine-would-run" REGISTRY=registry.example.org/im "$@" 2>&1; }
+check "make publish away from a release tag pushes nothing, and says that :latest is not moved" \
+    eval 'out=$(pub VERSION=20261224.1-3-gabc || true); grep -q "not at a release tag" <<<"$out" && ! grep -q engine-would-run <<<"$out"'
+check "at a release tag it pushes that one name" \
+    eval '[ "$(pub VERSION=20261224.1)" = "engine-would-run push registry.example.org/im/anotherim-server:20261224.1" ]'
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

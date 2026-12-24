@@ -62,7 +62,10 @@ JSON
 mk() {      # mk TREE TARGET DOMAIN SETTING...: make TARGET there, quiet; its output in $tmp/out
     local t=$1 target=$2 d=$3; shift 3
     make -C "$tmp/$t" --no-print-directory -s "$target" DOMAIN="$d" IP=$IP ENGINE="$here/compat/engine" \
-        REGISTRY=registry.example.org/im DELTAGRAM_IMAGE=registry.example.org/im/deltagram:latest "$@" > "$tmp/out" 2>&1
+        REGISTRY=registry.example.org/im DELTAGRAM_IMAGE=registry.example.org/im/deltagram:latest \
+        MUX_IMAGE=registry.example.org/im/mux:0.3 APUSHD_IMAGE=registry.example.org/im/apushd:latest \
+        TACKYGRAM_IMAGE=registry.example.org/im/tackygram:latest IMAGE=registry.example.org/im/anotherim-server$(case " $* " in *" SERVER=prosody "*) echo -prosody ;; *" SERVER=openfire "*) echo -openfire ;; esac):latest \
+        "$@" > "$tmp/out" 2>&1   # (every image named: the defaults move with the releases and name their lines now; :latest was the older trees')
 }
 st() {      # st TREE DOMAIN: its state directory
     echo "$tmp/$1/state/$2"
@@ -82,7 +85,8 @@ explained() {
     esac
 }
 reasons='compose.env: the line SERVER=ejabberd is new to a deployment made before a server could be chosen (it was ejabberd; compose reads past the line)
-compose.env in a cluster: PARTS_HERE=1 and CLUSTER are new, and MUX and the gateways have their cluster files (compose.<part>-cluster.yaml: outside the node, to any node of CLUSTER, whose addresses are in the new compose.nodes.yaml). A host with SEED is given PARTS_HERE=1 here; without it the parts, which every host ran a copy of, go from it'
+compose.env in a cluster: PARTS_HERE=1 and CLUSTER are new, and MUX and the gateways have their cluster files (compose.<part>-cluster.yaml: outside the node, to any node of CLUSTER, whose addresses are in the new compose.nodes.yaml). A host with SEED is given PARTS_HERE=1 here; without it the parts, which every host ran a copy of, go from it
+unstarted: an empty file in a deployment made new and not started yet, which make up takes away (the mark for what is fixed once started; a deployment that is there gets none)'
 
 same() {    # same A B: the two state directories hold the same files, modes and bytes
     local a=$1 b=$2 f ok=0
@@ -95,7 +99,7 @@ same() {    # same A B: the two state directories hold the same files, modes and
 }
 masked() {  # masked DIR: every file's lines, what is random in them replaced
     [ -d "$1" ] || return 0
-    (cd "$1" && find . -type f ! -name dns.zone ! -name compose.nodes.yaml -printf '%P\n' | sort | while IFS= read -r f; do
+    (cd "$1" && find . -type f ! -name dns.zone ! -name compose.nodes.yaml ! -name unstarted -printf '%P\n' | sort | while IFS= read -r f; do
         case $f in
             apushd/vapid.pem|apushd/register-*.key|tackygram/key|deltagram/key|deltagram/dkim.pem|deltagram/dkim.txt|certs/*)
                 echo "$f: (random)" ;;
@@ -104,7 +108,7 @@ masked() {  # masked DIR: every file's lines, what is random in them replaced
                 explained "$f" < "$f" | sed -E 's/(password: |PASSWORD=|SECRET=|COOKIE=|KEY=|"componentKey": ")[A-Za-z0-9+\/=]+/\1(random)/g' | sort | sed "s|^|$f: |" ;;
             *) explained "$f" < "$f" | sed "s|^|$f: |" ;;
         esac
-    done; find . ! -name dns.zone ! -name compose.nodes.yaml -printf '%P %m %y\n' | sort)
+    done; find . ! -name dns.zone ! -name compose.nodes.yaml ! -name unstarted -printf '%P %m %y\n' | sort)
 }
 
 # step OLDTREE NAME WHAT SETTING...: both trees run make env on a copy of
@@ -204,6 +208,8 @@ check "line01: and the next make env needs no flag" mk new env $d
 echo "--- refused by both, the state as it was"
 refused() { # refused TREE DOMAIN SETTING...: make env fails, state/<domain> not changed
     local t=$1 d=$2 before; shift 2
+    # a deployment that is there, as the old tree's is: started (no mark)
+    rm -f "$(st "$t" "$d")/unstarted"
     before=$(masked "$(st "$t" "$d")" | cksum)
     ! mk "$t" env "$d" "$@" && [ "$(masked "$(st "$t" "$d")" | cksum)" = "$before" ]
 }

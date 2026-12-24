@@ -1,6 +1,8 @@
 # Openfire as the deployment's server (SERVER=openfire). docs/components.md
 # describes the keys.
 title=Openfire
+# said beside its name by make show
+note=experimental in this release: built from Openfire's main branch
 protocol=xmpp
 has=component privilege anonymous
 # FEDERATION: with every server (off and a list: not in this image)
@@ -9,6 +11,7 @@ federation=on
 # takes Openfire's own service out and names the component conference)
 rooms=muc mux
 knows=ROOMS /opt/setup/openfire.properties ROOMS
+knows=MATRIGRAM /opt/setup/openfire.properties MATRIGRAM
 knows=RESERVED_NAMES /opt/setup/openfire.properties RESERVED_NAMES
 domains=one
 domains_why=Openfire serves one domain by design

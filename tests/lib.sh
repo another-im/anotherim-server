@@ -107,12 +107,13 @@ sql() {
 
 # start_server [RUN-OPTION...]: start_postgres, then IMAGE as NAME in its
 # network namespace with the environment make env wrote (PostgreSQL on the
-# loopback) and the certificates, then server_up.
+# loopback) and the certificates, then server_up. SERVER_CMD, an array, is
+# the container's command in place of the image's.
 start_server() {
     start_postgres
     "$ENGINE" run -d --name "$NAME" --network "container:$NAME-pg" \
         --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 \
-        -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$@" "$IMAGE" >/dev/null
+        -v "$state/certs:${CERTS_AT:-/opt/ejabberd/conf/certs}:ro,z" "$@" "$IMAGE" ${SERVER_CMD[@]+"${SERVER_CMD[@]}"} >/dev/null
     server_up
 }
 
@@ -152,4 +153,25 @@ while True:
         os.rename(f, f[:-5] + ".mine")
         threading.Thread(target=run, args=(f[:-5],), daemon=True).start()
     time.sleep(0.05)' >/dev/null
+}
+
+# conf_without MODULE...: this tree's ejabberd.yml without these modules
+# (what an operator who wants them off mounts; make env has no switch).
+conf_without() {
+    awk -v off=" $* " '/^  [^ ]/ {drop = 0} /^  mod_[a-z0-9_]*:/ {m = $1; sub(/:.*/, "", m); drop = index(off, " " m " ") > 0} !drop' \
+        "$root/ejabberd/ejabberd.yml"
+}
+
+# debs DIR CONF PACKAGE...: start_server's IMAGE, SERVER_CMD and conf for a
+# server on ProcessOne's .deb (DIR's ejabberd_*.deb) with PACKAGE... of ours
+# (DIR's ejabberd-PACKAGE_*.deb) installed on it by its owner and CONF as its
+# ejabberd.yml; and ctl in it. Debian from the deb.Dockerfile.
+debs() {
+    local dir=$1 file=$2; shift 2
+    IMAGE=$(sed -n 's/^ARG DEBIAN_IMAGE=//p' "$root/ejabberd/deb.Dockerfile")
+    conf=(--entrypoint /bin/bash --ulimit nofile=1024:4096 -v "$dir:/debs:ro" -v "$file:/conf.yml:ro,z"
+        -v "$here/deb-start.sh:/deb-start.sh:ro,z")
+    CERTS_AT=/certs-ro     # the package's chown refuses a read-only mount in its tree
+    SERVER_CMD=(/deb-start.sh "$@")
+    ctl() { "$ENGINE" exec -u ejabberd "$NAME" /opt/ejabberd-26.12/bin/ejabberdctl "$@"; }
 }

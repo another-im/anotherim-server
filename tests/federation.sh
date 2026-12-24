@@ -37,10 +37,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 SERVER=${1:-ejabberd}
-case $SERVER in ejabberd) IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest} ;;
-    prosody) IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-prosody:latest} ;;
-    openfire) IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-openfire:latest}
-        export EJPEER_IMAGE=${EJPEER_IMAGE:-dev.another.im/another-im/anotherim-server:latest} ;;
+case $SERVER in ejabberd) : "${IMAGE:?IMAGE=<the image of the server>}" ;;
+    prosody) : "${IMAGE:?IMAGE=<the Prosody image>}" ;;
+    openfire) : "${IMAGE:?IMAGE=<the Openfire image>}"
+        export EJPEER_IMAGE=${EJPEER_IMAGE:?EJPEER_IMAGE=<an ejabberd image of ours, the peer>} ;;
     *) echo "usage: $0 [ejabberd|prosody|openfire]" >&2; exit 2 ;; esac
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 export PODMAN_COMPOSE_WARNING_LOGS=false

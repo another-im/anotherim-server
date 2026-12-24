@@ -6,7 +6,8 @@
 #           its component listener (the server's component_port, else its
 #           own, 5348), its own secret, and MUX_WEB (mux -web: the web app
 #           whose guest page takes the rooms' guests, default
-#           https://web.<domain>/, empty for none)
+#           https://web.<domain>/, empty for none); with ROOMS=mux
+#           MUX_POLICY_CREATE_BY_PRESENCE (ROOMS_BY_JOIN, below)
 #
 # Other servers reach mux.<domain> over federation, so make dns lists it
 # and the certificate names it (name= in its description).
@@ -55,8 +56,29 @@ mux_files() {   # compose files beside the description's
     [ -z "$(mux_others)$(mux_norooms)" ] || echo "state/$DOMAIN/compose.rooms.yaml"
 }
 
-mux_compose() {     # compose.env's line
+# ROOMS=mux: whether an ordinary client makes a room by entering an address
+# nobody uses, as it does on a server's own rooms (MUX's
+# -policy-create-by-presence, off in MUX itself; from MUX 0.4.0 on, by
+# MUX_POLICY_CREATE_BY_PRESENCE in its env, which an older MUX ignores).
+# ROOMS_BY_JOIN, 1 or 0, kept in compose.env. Not given: 1 for a deployment
+# made new with ROOMS=mux, 0 for one that had started before. There the
+# server had rooms of its own, and until they are converted an old room's
+# address looks unused to MUX: whoever still has it bookmarked would own a
+# new, empty room by the old name.
+mux_check() {
+    mux_by_join=
+    if [ "$rooms" != mux ]; then
+        [ -z "${ROOMS_BY_JOIN:-}" ] || die "ROOMS_BY_JOIN is for ROOMS=mux: beside the server's own rooms (MUX=1) a room of MUX is made by MUX's own request"
+        return 0
+    fi
+    mux_by_join=${ROOMS_BY_JOIN:-$(saved compose.env ROOMS_BY_JOIN || :)}
+    [ -n "$mux_by_join" ] || mux_by_join=$(started && echo 0 || echo 1)
+    case $mux_by_join in 0|1) ;; *) die "ROOMS_BY_JOIN is 0 or 1, not '$mux_by_join'" ;; esac
+}
+
+mux_compose() {     # compose.env's lines
     echo "MUX_PUBLIC_IP=$IP"
+    [ -z "$mux_by_join" ] || echo "ROOMS_BY_JOIN=$mux_by_join"
 }
 
 mux_write() {
@@ -67,7 +89,8 @@ mux_write() {
     (umask 077; printf '%s\n' '# make env: the group rooms, MUX (rewritten by every make env MUX=1)' \
         "MUX_DOMAIN=$(rooms_label mux).$DOMAIN" "MUX_SERVER=$DOMAIN" "MUX_PORT=$(sget component_port || cget mux component_port)" \
         "COMPONENT_SECRET=$secret_mux" \
-        "MUX_WEB=${MUX_WEB-https://web.$DOMAIN/}" > "$dir/env.tmp")
+        "MUX_WEB=${MUX_WEB-https://web.$DOMAIN/}" > "$dir/env.tmp"
+        [ -z "$mux_by_join" ] || echo "MUX_POLICY_CREATE_BY_PRESENCE=$mux_by_join" >> "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
     # the other domains' instances, and the first one's creation policy
     # when a domain has none (its accounts count as the first's own there)
@@ -89,7 +112,7 @@ mux_write() {
           for d in $(mux_others); do
               n=mux-$(echo "$d" | tr . -)
               echo "  $n:"
-              echo "    extends: {file: ../../compose.mux.yaml, service: mux}"
+              echo "    extends: {file: compose.mux.yaml, service: mux}"
               echo "    command: [\"-data\", \"/var/lib/mux\", \"-voice\", \"off\", \"-turn\", \"off\","
               echo "              \"-tls-cert\", \"/run/tls/cert.pem\", \"-tls-key\", \"/run/tls/key.pem\"]"
               echo "    env_file: !override"
@@ -105,12 +128,24 @@ mux_write() {
             mkdir -p "$state/mux-$d"; chmod 0700 "$state/mux-$d"
             (umask 077; printf '%s\n' "# make env: the group rooms of $d, a MUX of its own (rewritten by every make env)" \
                 "MUX_DOMAIN=conference.$d" "MUX_SERVER=$d" "MUX_PORT=$(sget component_port || cget mux component_port)" \
-                "COMPONENT_SECRET=$(mux_secret_of "$d")" "MUX_WEB=" > "$state/mux-$d/env.tmp")
+                "COMPONENT_SECRET=$(mux_secret_of "$d")" "MUX_WEB=" "MUX_POLICY_CREATE_BY_PRESENCE=$mux_by_join" > "$state/mux-$d/env.tmp")
             mv "$state/mux-$d/env.tmp" "$state/mux-$d/env"
             echo "make env: group rooms (MUX) of $d: conference.$d, a MUX of its own (its store the volume mux-$(echo "$d" | tr . -)); no voice and no guests there: those are $DOMAIN's" >&2
         done
     else
         rm -f "$state/compose.rooms.yaml"
     fi
+    # the image as the rooms: the default's note, or that the one the
+    # deployment keeps is another than the default
+    if [ "$rooms" = mux ] && mux_rooms_image=$(cget mux image_rooms); then
+        if [ "$MUX_IMAGE" = "$REGISTRY/$mux_rooms_image" ]; then
+            ! mux_note=$(cget mux image_rooms_note) || echo "make env: rooms: these rooms run on $mux_note ($MUX_IMAGE)" >&2
+        else echo "make env: rooms: an ordinary client makes a room by joining only from MUX 0.4.0 on, and this deployment's MUX is $MUX_IMAGE" >&2
+        fi
+    fi
+    case $mux_by_join in
+        1) echo "make env: rooms: a client makes a room by entering an address nobody uses, as on a server's own rooms (ROOMS_BY_JOIN=1; from MUX 0.4.0 on)" >&2 ;;
+        0) echo "make env: rooms: ordinary clients cannot make rooms by entering an unused address (ROOMS_BY_JOIN=0): off until the old rooms are converted, since an old room's address looks unused to MUX and whoever still has it bookmarked would own a new, empty room by that name. ROOMS_BY_JOIN=1 turns it on" >&2 ;;
+    esac
     echo "make env: group rooms (MUX): $(rooms_label mux).$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2
 }

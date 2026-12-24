@@ -1,0 +1,70 @@
+### tests/ejabberd-apush.sh's foreign-ej.test: foreign-ej.yml with mod_apush
+### added as its package's README says, mod_push left at its defaults.
+hosts:
+  - foreign-ej.test
+loglevel: info
+ca_file: /rig/ca.pem
+certfiles:
+  - /rig/foreign-ej.test.pem
+listen:
+  -
+    port: 5222
+    ip: "::"
+    module: ejabberd_c2s
+    starttls_required: true
+  -
+    port: 5223
+    ip: "::"
+    module: ejabberd_c2s
+    tls: true
+  -
+    port: 5269
+    ip: "::"
+    module: ejabberd_s2s_in
+s2s_use_starttls: required
+acl:
+  local:
+    user_regexp: ""
+access_rules:
+  local:
+    allow: local
+  c2s:
+    allow: all
+  s2s:
+    allow: all
+api_permissions:
+  "console commands":
+    from: ejabberd_ctl
+    who: all
+    what: "*"
+modules:
+  mod_adhoc: {}
+  mod_caps: {}
+  mod_carboncopy: {}
+  mod_disco: {}
+  mod_offline: {}
+  mod_mam:
+    default: always
+  mod_muc:
+    host: conference.foreign-ej.test
+    default_room_options:
+      persistent: true
+      mam: true
+      allow_subscription: true
+  mod_ping: {}
+  mod_push: {}
+  mod_push_keepalive:
+    resume_timeout: 24h
+    wake_on_timeout: true
+  mod_apush:
+    grace_period: 120
+    push_window: 20
+    unacked_message: 5
+    unacked_call: 2
+    stale_after: 30
+    read_push: true
+  mod_roster: {}
+  mod_s2s_bidi: {}
+  mod_s2s_dialback: {}
+  mod_stream_mgmt:
+    resume_timeout: 600

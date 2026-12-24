@@ -60,6 +60,8 @@ local NS = {
 	stanza_id = "urn:xmpp:sid:0";
 	occupant_id = "urn:xmpp:occupant-id:0";
 	delay = "urn:xmpp:delay";
+	pubsub_event = "http://jabber.org/protocol/pubsub#event";
+	mucsub_messages = "urn:xmpp:mucsub:nodes:messages";
 	chatstates = "http://jabber.org/protocol/chatstates";
 	xep0334 = "urn:xmpp:hints";
 };
@@ -83,6 +85,9 @@ local host = module.host;
 local host_sessions = prosody.hosts[host].sessions;
 
 module:depends("cloud_notify");
+if not module:get_option_inherited_set("modules_enabled", {}):contains("smacks") then
+	module:log("warn", "mod_smacks is not enabled: a phone that lost its connection gets its pushes late or not at all");
+end
 
 local function now_ms() return math.floor(require "prosody.util.time".now() * 1000) end
 
@@ -302,6 +307,42 @@ local function own_carbon(msg, account)
 	return msg, false;
 end
 
+-- A room's message for a member who has no session in the room, as the
+-- group rooms (MUX) and ejabberd's MUC/Sub send it to the bare JID: a
+-- message from the room with an event of the node of messages, the room's
+-- groupchat message inside. Opened only when it comes from a room's bare
+-- address (a name before the @, no resource, and a service that is neither
+-- one of this server's account hosts nor a pubsub service of its, whose
+-- items anyone may write) and holds a message of that very room; the
+-- message's `to` is the wrapper's. Second: the wrapper is the sender's own
+-- copy (the push hint of kind own), for which nothing is pushed.
+local function room_event(msg)
+	local t = msg.attr.type;
+	if t == "error" or t == "groupchat" or t == "headline" then return nil end
+	local node, service, resource = jid_split(msg.attr.from);
+	if not node or resource then return nil end
+	local h = prosody.hosts[service];
+	if h and (h.type == "local" or (h.modules and h.modules.pubsub)) then return nil end
+	local event = msg:get_child("event", NS.pubsub_event);
+	local items = event and event:get_child("items");
+	local item = items and items.attr.node == NS.mucsub_messages and items:get_child("item");
+	if not item then return nil end
+	for _, el in ipairs(item.tags) do
+		if el.name == "message" and el.attr.xmlns == "jabber:client" then
+			if el.attr.type ~= "groupchat" or key(el.attr.from) ~= key(msg.attr.from) then return nil end
+			-- as a stanza of the stream is: its namespace the default one
+			local inner = st.clone(el);
+			inner.attr.xmlns, inner.attr.to = nil, msg.attr.to;
+			for _, c in ipairs(inner.tags) do
+				if c.attr.xmlns == "jabber:client" then c.attr.xmlns = nil end
+			end
+			local hint = msg:get_child("no-push", NS.hints);
+			return inner, hint ~= nil and hint.attr.kind == "own";
+		end
+	end
+	return nil;
+end
+
 local function is_album(msg) return child(msg, "file-sharing", NS.sfs) ~= nil end
 
 -- Under OMEMO 2 only a payload with a body beside it is a message; under
@@ -381,6 +422,11 @@ local function classify(stanza, account)
 	if stanza.name ~= "message" then return "skip" end
 	local msg, sent = own_carbon(stanza, account);
 	if sent then return "skip", msg end
+	local wrapped, own = room_event(msg);
+	if wrapped then
+		if own then return "skip", wrapped end
+		msg = wrapped;
+	end
 	local t = msg.attr.type;
 	if t == "error" or t == "headline" then return "skip", msg end
 	-- no from, or none that is a JID (a carbon's inner message is not checked by Prosody)
@@ -736,11 +782,14 @@ local function call_summary(username, account, msg)
 		media = array(media), t = now_ms() };
 end
 
--- The form apushd gets: the summary sealed and its kind in the clear
--- (neither without a key: a contentless push), a message's collapse tag;
--- and a placeholder last-message-body for a message and for a call without
--- a key: apushd's public path makes a wake, which rings no phone, of a
--- publish with neither an envelope nor a body (any without a body before 0.5.0).
+-- The form apushd gets: the summary sealed (not without a key: a
+-- contentless push); the kind in the clear on every publish that is not a
+-- message, key or no key (apushd 0.6 takes a publish without a field of
+-- ours for a stock module's: a message if it has a body, else a wake-up
+-- held with others); a message's collapse tag; and a placeholder
+-- last-message-body for a message and for a call without a key: an apushd
+-- before 0.6 makes a wake, which rings no phone, of a public publish with
+-- neither an envelope nor a body (any without a body before 0.5.0).
 local function notification_form(reg, summary)
 	local form = st.stanza("x", { xmlns = xmlns_data, type = "submit" })
 		:tag("field", { var = "FORM_TYPE" }):text_tag("value", "urn:xmpp:push:summary"):up();
@@ -748,9 +797,9 @@ local function notification_form(reg, summary)
 		local plain;
 		summary, plain = fitted(summary);
 		form:add_child(text_field("apushEncrypted", base64.encode(seal(reg.key, plain))));
-		if summary.kind ~= "message" then
-			form:add_child(text_field("apushKind", summary.kind == "call" and "voip" or summary.kind));
-		end
+	end
+	if summary.kind ~= "message" then
+		form:add_child(text_field("apushKind", summary.kind == "call" and "voip" or summary.kind));
 	end
 	if summary.kind == "message" then
 		form:add_child(text_field("apushCollapse", collapse(summary.account, summary.chat)));

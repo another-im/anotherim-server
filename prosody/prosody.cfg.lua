@@ -20,7 +20,7 @@
 --                         with MUX the domain takes the rooms' guests
 --   ANONYMOUS_POW         the guests' proof of work in hex digits, 0 none
 --   PUBLIC_IP             the bytestreams proxy's address
---   MUX_SECRET, TELEGRAM_SECRET, DELTA_SECRET
+--   MUX_SECRET, TELEGRAM_SECRET, DELTA_SECRET, MATRIX_SECRET
 --                         their secrets, each its own
 --   ROOMS                 mux: the group rooms' component is conference.<domain>
 --                         and Prosody's own rooms are not there (make env
@@ -126,7 +126,7 @@ network_settings = { read_timeout = 240 }
 -- ones ejabberd's listeners have, so that a component's settings are the
 -- same on both servers; Prosody knows a component by its name and secret,
 -- on any of them, and lets it send from its own name alone.
-component_ports = { 5347; 5348; 5350; 5351 }
+component_ports = { 5347; 5348; 5350; 5351; 5352 }
 component_interfaces = { "127.0.0.1" }
 
 proxy65_ports = { 7777 }
@@ -280,4 +280,10 @@ if ENV_DELTAGRAM == "1" then
 	Component ("delta."..domain)
 		component_secret = ENV_DELTA_SECRET
 		modules_enabled = { "privilege" }
+end
+
+-- the Matrix gateway, matrigram: a plain component, no privilege
+if ENV_MATRIGRAM == "1" then
+	Component ("matrix."..domain)
+		component_secret = ENV_MATRIX_SECRET
 end

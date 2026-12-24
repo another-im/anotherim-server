@@ -30,7 +30,8 @@
 ###                         (POW_DIFFICULTY's) unless given, 0 none
 ###   STUN_SECRET           generated once, kept in secrets.env
 ###   PUSH_COMPONENT, MUX_COMPONENT, TELEGRAM_COMPONENT,
-###   DELTA_COMPONENT       the component listeners' hosts maps,
+###   DELTA_COMPONENT, MATRIX_COMPONENT
+###                         the component listeners' hosts maps,
 ###                         {<name>: {password: <its own secret>}, ...},
 ###                         generated once, kept in secrets.env
 ###   S2S_ACCESS, S2S_SERVERS
@@ -104,10 +105,13 @@
 ###   peers cannot reach each other.
 
 ## Federation with every server unless make env says otherwise (below,
-## s2s_access): the two macros that have a default.
+## s2s_access): the macros that have a default.
 define_macro:
   S2S_ACCESS: all
   S2S_SERVERS: ["federation.invalid"]
+  ## The Matrix gateway's listener (matrigram, 5352) has no name and no
+  ## secret until make env MATRIGRAM=1 writes the map: nothing can attach.
+  MATRIX_COMPONENT: {}
   ## The names no client registers (the ACL role_names): the repository's
   ## file reserved-names, which tests/component.sh holds this list to. A
   ## deployment with a list of its own (state/<domain>/reserved-names)
@@ -281,12 +285,14 @@ listen:
   ## secrets.env, every name with a secret of its own. apushd is
   ## push.<domain> on 5347, the group rooms
   ## mux.<domain> on 5348, the Telegram gateway telegram.<domain> on 5350,
-  ## the Delta Chat gateway delta.<domain> on 5351. Other servers reach
+  ## the Delta Chat gateway delta.<domain> on 5351, the Matrix gateway
+  ## matrix.<domain> (matrigram) on 5352, with no privilege. Other servers reach
   ## a component over federation (5269), like any of this server's names.
   - {port: 5347, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: PUSH_COMPONENT}
   - {port: 5348, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MUX_COMPONENT}
   - {port: 5350, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
   - {port: 5351, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: DELTA_COMPONENT}
+  - {port: 5352, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MATRIX_COMPONENT}
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is
@@ -761,8 +767,12 @@ modules:
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
   ## apps and seals it; other clients' registrations are mod_push's alone.
-  ## notify_on all, so that a call (no body) reaches mod_apush too; no body
-  ## and no sender here, since mod_apush writes the whole summary. A room's
+  ## notify_on all, so that a call (no body) reaches mod_apush too, which
+  ## writes the whole summary for our apps. include_body is for the other
+  ## clients: a fixed text, "New message", by which their App Server tells a
+  ## message from a receipt. It is ejabberd's default (26.12), written out so
+  ## that no later default ever sends real bodies, as `true` would; no
+  ## sender. Nobody's words or names leave the server by a push. A room's
   ## message that mentions the user (nick, XEP-0372 reference, or XEP-0513
   ## mention by occupant id, JID or #channel; the occupant id recomputed
   ## from mod_muc's room salt) is pushed from a mentions-only room, flagged
@@ -776,7 +786,7 @@ modules:
   ## registration kept.
   mod_push:
     notify_on: all
-    include_body: false
+    include_body: "New message"
     include_sender: false
   ## A session with push enabled whose connection drops (or is closed by
   ## mod_ping above) is held for resumption up to resume_timeout instead

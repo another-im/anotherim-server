@@ -11,7 +11,7 @@
     <version>${project.version}</version>
     <date>${plugin.date}</date>
     <url>https://dev.another.im/another-im/anotherim-server</url>
-    <minServerVersion>5.2.0</minServerVersion>
+    <minServerVersion>5.1.2</minServerVersion>
     <!-- src/main/database: every module's tables, one script a database -->
     <databaseKey>anotherim</databaseKey>
     <databaseVersion>0</databaseVersion>

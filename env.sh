@@ -21,7 +21,8 @@
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
 #               A state directory of the 0.1 line (accounts in mnesia) is
-#               refused: MOVED_FROM_01=1 says that it was moved (README.md
+#               refused, unless MOVED_FROM_01=1 says that it is being moved
+#               by hand (README.md "Moving a 0.1.x deployment"; README.md
 #               "Images").
 #   the parts   a directory under components/, each with its switch:
 #               TACKYGRAM, DELTAGRAM, MUX (1 or 0); MATRIX_GW, which is
@@ -52,7 +53,12 @@
 #               left out has no rooms' service. Voice and guests are the
 #               first domain's MUX's alone. Kept in compose.env when not muc. A change on a
 #               deployment there is leaves its rooms behind and is refused
-#               unless ROOMS_CONVERTED=1 says they were converted (migrate/).
+#               once it has started (the file `choices`: what is fixed then,
+#               and CONVERTED=1, the operator's word that the data was moved;
+#               ROOMS_CONVERTED=1 is the older word, for the rooms alone).
+#               ROOMS_BY_JOIN (the part's own, components/mux/env.sh): 1
+#               or 0, whether a client makes a room by entering an unused
+#               address; 1 for a deployment made new, 0 after a conversion.
 #   FEDERATION  on (the default), off, or the domains federation is with
 #               (spaces or commas; their subdomains too; the deployment's
 #               own names always). XMPP's. Kept in compose.env when not on.
@@ -116,20 +122,33 @@
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   <part>/          what a part that is on keeps (components/<part>/env.sh)
 set -eu
-: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}" "${POSTGRES_IMAGE:?}"
+: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${POSTGRES_IMAGE:?}"
 here=$(cd "$(dirname "$0")" && pwd)
 state=$here/state/$DOMAIN
 . "$here/frame.sh"
+# the server's image: as given, else as the deployment has it, else the
+# Makefile's default (this tree's release tag): a deployment keeps the image
+# it names until another is given
+# (a 0.1.x state being moved names the other line's image: this tree's then, unless one is given)
+[ "${MOVED_FROM_01:-}" != 1 ] || IMAGE=${IMAGE:-${IMAGE_DEFAULT:-}}
+[ -n "${IMAGE:-}" ] || ! was_image=$(saved compose.env IMAGE) || [ -z "${IMAGE_DEFAULT:-}" ] || [ "$was_image" = "$IMAGE_DEFAULT" ] ||
+    echo "make env: this tree is $IMAGE_DEFAULT, the deployment runs $was_image: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it" >&2
+IMAGE=$(pick compose.env IMAGE "${IMAGE_DEFAULT:-}")
+# apushd's the same way
+[ -n "${APUSHD_IMAGE:-}" ] || ! n=$(image_note APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}") || [ -z "$n" ] || echo "make env: apushd: $n" >&2
+APUSHD_IMAGE=$(pick compose.env APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}")
+: "${APUSHD_IMAGE:?APUSHD_IMAGE=<apushd's image> is needed}"
+: "${IMAGE:?IMAGE=<the server's image> is needed}"
 
 # --- the server
 was=$(saved compose.env SERVER || { [ ! -f "$state/compose.env" ] || echo ejabberd; })
 SERVER=${SERVER:-${was:-ejabberd}}
 [ -f "$here/$SERVER/server" ] ||
     die "SERVER is $(servers | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'), not '$SERVER'"
-[ "${was:-$SERVER}" = "$SERVER" ] ||
-    die "$state is a deployment with SERVER=$was; its data does not move to $SERVER (README.md \"Three servers\")"
 . "$here/$SERVER/env.sh"
 for c in $(components); do [ ! -f "$here/components/$c/env.sh" ] || . "$here/components/$c/env.sh"; done
+fixed_server=${was:-$SERVER}     # whose description names the server's own fixed choices
+fixed_check SERVER      # the first of what is fixed once started (below, with the rest): another server's checks would speak of other things
 
 # --- CERTS and the parts: as given, else as before, else files and off;
 # make passes them empty when not given, so 0 is how a part is turned off
@@ -155,14 +174,8 @@ if [ "$rooms" != muc ]; then
         die "ROOMS=$rooms is $(cget "$rooms" title) as the rooms: $(cget "$rooms" switch)=0 beside it cannot be. ROOMS=muc, or leave $(cget "$rooms" switch) out"
     eval "$(cget "$rooms" switch)=1"
 fi
-# The rooms that exist are where they were made: a change leaves them
-# behind. It is refused on a deployment there is, until the operator says
-# they were converted (migrate/).
-if [ -f "$state/compose.env" ]; then
-    had=$(saved compose.env ROOMS || echo muc)
-    [ "$rooms" = "$had" ] || [ "${ROOMS_CONVERTED:-}" = 1 ] ||
-        die "this deployment has its rooms on $had: with ROOMS=$rooms those rooms, their members and their history would be left behind. Convert them first (migrate/, README.md \"Rooms\"), then make env ... ROOMS=$rooms ROOMS_CONVERTED=1"
-fi
+# (the rooms that exist are where they were made: ROOMS is fixed once the
+# deployment has started, by the file `choices`)
 
 # --- PROTOCOLS, given: the parts follow it
 core=$(sget protocol)
@@ -244,15 +257,18 @@ for c in $(components); do
         die "SERVER=$SERVER has no $sw=1: $u (README.md \"What each server has\").${f:+ SERVER=$f does.}"
     fi
     if img=$(cget "$c" image); then
-        # the image: IMAGE_NAME as given (the Makefile's default), else the
-        # deployment's own, else REGISTRY's (image_default=). A part whose
+        # the image: IMAGE_NAME as given, else the deployment's own, else
+        # REGISTRY's (image_default=; image_rooms= as the rooms). A part whose
         # image is not released yet (awaits=) has no default: it is taken
         # with an image given, or as the deployment has it, and else refused.
+        # (a deployment that keeps another image than this tree would take is told: the newer one may be a security release)
+        eval "[ -n \"\${$img:-}\" ]" || ! n=$(image_note "$img" "$(part_image "$c" || :)") || [ -z "$n" ] || echo "make env: $(cget "$c" title): $n" >&2
         eval "[ -n \"\${$img:-}\" ]" || ! v=$(saved compose.env "$img") || eval "$img=\$v"
         eval "[ -n \"\${$img:-}\" ]" || ! w=$(cget "$c" awaits) ||
             die "$sw=1 is not available yet: $w. With an image of your own: $img=..."
         eval "[ -n \"\${$img:-}\" ]" || {
-            d=$(cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw=1 needs its image: $img="
+            # (as the rooms' service another default, where its description has one)
+            d=$( { [ "$rooms" = "$c" ] && cget "$c" image_rooms; } || cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw=1 needs its image: $img="
             eval "$img=\$REGISTRY/\$d"
         }
     fi
@@ -404,7 +420,16 @@ acme_url=$(pick settings.env ACME_URL https://acme-v02.api.letsencrypt.org/direc
 case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
 
 # ====== everything is checked: from here on, the files ======
+# --- what is fixed once the deployment has started (the file `choices`, and
+# fixed= in the server's and the parts' descriptions): refused here, when
+# every choice has been found sound and before anything is written. A
+# deployment made now is marked as not started, and make up takes the mark
+# away; one without the mark, as every one made before there was a mark,
+# has started.
+fixed_check
+[ -f "$state/compose.env" ] || fresh=1
 mkdir -p "$state/certs" "$state/apushd"
+[ -z "${fresh:-}" ] || : > "$state/unstarted"
 chmod 0700 "$state"   # no other user of the host reads certs/ (the containers see their mounts alone)
 rand() { head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40; }
 [ -f "$state/secrets.env" ] || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do
@@ -456,6 +481,13 @@ secret=$(component PUSH_COMPONENT "$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=
 for c in $(components); do
     if s=$(cget "$c" secret); then
         set -- $s
+        # a part whose map is made when it is first on (secret_on=): until
+        # then no line, and the image's configuration has an empty map
+        if cget "$c" secret_on >/dev/null && ! is_on "$c" && ! grep -q "^EJABBERD_MACRO_$1=" "$state/secrets.env"; then
+            eval "secret_$3="
+            hook "${c}_secrets"
+            continue
+        fi
         v=$(component "$1" "$2$(rand)" "$(rooms_label "$c")") || exit 1
         eval "secret_$3=\$v"
     fi

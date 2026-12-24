@@ -4,7 +4,7 @@
 # compose deployment `make env PUBLIC_PUSH=1` writes, beside two foreign
 # servers that know nothing of ours (tests/compose.push-public.yaml):
 #
-#   foreign-ej.test   ProcessOne's ejabberd 26.09 image, stock mod_push
+#   foreign-ej.test   ProcessOne's ejabberd 26.12 image, stock mod_push
 #   foreign-pr.test   Prosody 13, the core mod_cloud_notify
 #
 # all three under a test CA made here (every certificate checked, as on the
@@ -27,6 +27,7 @@
 # for the typical one PROSODY_PUSH_EXTENSIONS=1 loads
 # mod_cloud_notify_extensions from there, PROSODY_SMACKS_HIBERNATION sets
 # smacks_hibernation_time and PROSODY_LOG_LEVEL the log's level.
+# FOREIGN_EJ_COMPOSE is one more compose file, foreign-ej.test's (tests/ejabberd-apush.sh).
 #
 # The checks: make env writes apushd's public path and its key; apushd is
 # connected with it on. On each foreign server an account runs the
@@ -52,7 +53,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
-IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest}
+IMAGE=${IMAGE:?IMAGE=<the image of the server>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
 mode=${1:-run}
@@ -64,7 +65,7 @@ export RIG=$state/rig
 export SX_HOME_C2S=$((base + 122)) SX_HOME_C2S_TLS=$((base + 123))
 export SX_EJ_C2S=$((base + 222)) SX_EJ_C2S_TLS=$((base + 223))
 export SX_PR_C2S=$((base + 322)) SX_PR_C2S_TLS=$((base + 323))
-export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:tests/compose.push-public.yaml
+export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:tests/compose.push-public.yaml${FOREIGN_EJ_COMPOSE:+:$FOREIGN_EJ_COMPOSE}
 cd "$root"
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 
@@ -181,7 +182,7 @@ EOF
 push-public rig up ($(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$state/compose.env")), test CA $RIG/ca.pem
   $DOMAIN        clients 127.0.0.1:$SX_HOME_C2S (STARTTLS), :$SX_HOME_C2S_TLS (TLS); ann/secret-ann
   push.$DOMAIN   apushd, public path on, module "demo" (logs "demo push token=#<sha256[:4]> kind=...")
-  $EJ  ProcessOne ejabberd 26.09, mod_push: 127.0.0.1:$SX_EJ_C2S / :$SX_EJ_C2S_TLS; alice, bob (secret-<name>)
+  $EJ  ProcessOne ejabberd 26.12, mod_push: 127.0.0.1:$SX_EJ_C2S / :$SX_EJ_C2S_TLS; alice, bob (secret-<name>)
   $PR  Prosody 13, mod_cloud_notify: 127.0.0.1:$SX_PR_C2S / :$SX_PR_C2S_TLS; carol, dave (secret-<name>)
   more users:  $ENGINE exec $(compose ps -q foreign-ej | cut -c1-12) ejabberdctl register U $EJ P
                $ENGINE exec $(compose ps -q foreign-pr | cut -c1-12) prosodyctl register U $PR P

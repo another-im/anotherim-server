@@ -6,8 +6,8 @@ read and change their rosters, send messages and requests as them, see their
 presence. A gateway needs it to put a user's contacts into their roster, or to
 show what they wrote elsewhere as their own.
 
-It stands alone, for any component, and needs no patched Openfire (5.2; an
-unreleased one so far). GPL-3 (`LICENSE`); nothing is bundled. It was
+It stands alone, for any component, and needs no patched Openfire: the
+released 5.1.2 or main, one jar (run on both). GPL-3 (`LICENSE`); nothing is bundled. It was
 written with the Openfire plugin of tackygram, by og9jcr2gy and under the
 GPL-3, as its model, and keeps that licence; it is the one module of
 anotherim-server that is not under the MIT License.
