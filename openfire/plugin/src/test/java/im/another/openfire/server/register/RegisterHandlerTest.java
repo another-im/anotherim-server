@@ -213,6 +213,15 @@ class RegisterHandlerTest {
     }
 
     @Test
+    void aRolesNameIsNobodys() throws Exception {
+        String policy = "Access denied by service policy";
+        refused(register(stream("192.0.2.1"), "postmaster"), PacketError.Condition.forbidden, policy);
+        refused(register(stream("192.0.2.1"), "Admin"), PacketError.Condition.forbidden, policy);
+        done(register(stream("192.0.2.1"), "admin2"));
+        verify(accounts, never()).create(eq("postmaster"), any());
+    }
+
+    @Test
     void aDeletedNameIsAConflictThatSaysWhyAndADatabaseThatCannotSayRefuses() throws Exception {
         when(accounts.tombstoned("ann")).thenReturn(true);
         refused(register(stream("192.0.2.1"), "ann"), PacketError.Condition.conflict, Tombstones.TEXT);
