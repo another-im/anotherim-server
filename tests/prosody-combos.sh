@@ -36,7 +36,8 @@
 # seconds until the push.
 #
 # What differs between the combinations is printed (lines "--") and not
-# judged; what must hold in every one is checked. KEEP=1 leaves it running.
+# judged; what must hold in every one is checked. KEEP=1 leaves it running;
+# QUICK=1 stops after the person's checks and one push (for OURS one alone).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -168,7 +169,16 @@ delta() {       # delta BEFORE AFTER: the kinds that grew, "kind+N ..."; "nothin
     echo "${o:-nothing}" | sed 's/ $//'
 }
 
-if [ $PUSH = none ]; then
+if [ "${QUICK:-0}" = 1 ]; then
+    # QUICK=1: the person's checks above and one message to each phone, no more
+    if [ $PUSH != none ]; then
+        enable olga offline "${apush_fields[@]}" >/dev/null; enable pia offline >/dev/null
+        for u in olga pia; do c send dave@$DOMAIN secret-dave $u@$DOMAIN "quick" >/dev/null; done
+        wait_for 30 more tok-olga 0 || true; wait_for 30 more tok-pia 0 || true
+        check "a message rings both phones" eval '[ "$(pushes tok-olga)" -ge 1 ] && [ "$(pushes tok-pia)" -ge 1 ]'
+        note "kinds: apush phone [$(kinds tok-olga)] plain phone [$(kinds tok-pia)]"
+    fi
+elif [ $PUSH = none ]; then
     out=$(enable carol offline)
     check "without a push module the enable is refused, and the stock client is told" matches '^push: error'
     c send dave@$DOMAIN secret-dave carol@$DOMAIN "nobody rings" >/dev/null
