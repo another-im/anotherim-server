@@ -359,6 +359,8 @@ Each patch'"'"'s own header says more.
     once on one PostgreSQL make its tables one at a time.
 13. ejabberd-muc-admin-affiliations.patch (mod_muc_admin): the command
     get_room_affiliations works on rooms stored by an older release.
+14. ejabberd-register-web-host.patch (mod_register_web): the page answers
+    when asked for by a name that is no virtual host.
 
 What the 26.09 package carried besides is in ejabberd $RELEASE itself, but
 for the option anonymous_username, which is gone: take it out of

@@ -1232,9 +1232,10 @@ belongs in a module. "Offered" is the state on 2026-12-24.
 | muc-captcha-pass-bound | CAPTCHA passes only in captcha rooms, at most 10000 | #4694, open | a release has it |
 | http-upload-cluster-slot | an upload slot from another node of a cluster accepted | #4712, open | a release has it |
 | sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | #4713, open | a release has it |
+| register-web-host | `mod_register_web`'s page asked for by a name that is no virtual host | not offered; ready, a bug of 26.12 | a release has it |
 | captcha-cluster | a challenge's page or answer on another node of a cluster | not offered; to be reshaped after #4682, whose functions it wraps | a release has it, or no cluster is run |
 
-None of the last six can be a module: each changes what a function of
+None of the last seven can be a module: each changes what a function of
 ejabberd's own does, where there is no hook. `entrypoint.sh`'s shared key goes
 with the release that has upstream's b05d02426 (on master, after 26.12).
 
