@@ -144,7 +144,7 @@ final class Taps implements PacketInterceptor {
         }
         Settings settings = Settings.current();
         long wait = e.kind() == Event.Kind.CALL ? settings.unackedCallMs() : settings.unackedMessageMs();
-        Packet copy = wait == 0 ? null : server.queued(s, m);
+        Packet copy = wait == 0 || !Settings.asksEachTime() ? null : server.queued(s, m);
         if (copy != null) {
             lanes.later(user, wait, d -> {
                 // a session that ended since has its messages routed again

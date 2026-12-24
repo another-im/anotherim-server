@@ -34,6 +34,11 @@ record Settings(long graceMs, long deferredMaxMs, long windowMs, long unackedMes
             Math.max(1, Math.min(100, JiveGlobals.getIntProperty(PREFIX + "maxRegistrations", 20))));
     }
 
+    /** Whether Openfire asks for an acknowledgement of each stanza; else a healthy client may be silent for long. */
+    static boolean asksEachTime() {
+        return JiveGlobals.getIntProperty("stream.management.requestFrequency", 5) == 1;
+    }
+
     /** Days a registration no session enabled again is kept; 0 for ever. */
     static int staleAfterDays() {
         return Math.max(0, JiveGlobals.getIntProperty(PREFIX + "staleAfter", 30));

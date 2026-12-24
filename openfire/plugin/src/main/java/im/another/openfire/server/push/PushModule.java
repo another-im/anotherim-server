@@ -100,6 +100,10 @@ public final class PushModule implements Module {
         xmpp.getIQRouter().addHandler(handler);
         xmpp.getIQDiscoInfoHandler().addUserFeaturesProvider(handler);
         Xml.SEALED_SIGNALS.forEach(xmpp.getIQDiscoInfoHandler()::addServerFeature);
+        if (server.seesUnacked() && !Settings.asksEachTime()) {
+            Log.warn("Push goes without its check for messages not acknowledged: stream.management.requestFrequency is not 1. "
+                + "A frozen device is pushed once its connection ends.");
+        }
         Log.info("Push is on: {}, {} accounts registered", Settings.current(), store.known().size());
     }
 
