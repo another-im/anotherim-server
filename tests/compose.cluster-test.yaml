@@ -7,7 +7,9 @@
 # the RAM tables' schema), one uploads volume they share, an apushd in each
 # node's network namespace; the component listeners on 0.0.0.0 as
 # MODE=cluster has them. The variables: IMAGE, APUSHD_IMAGE,
-# POSTGRES_IMAGE, STATE (state/<domain>), ROOT (the repository).
+# POSTGRES_IMAGE, STATE (state/<domain>), ROOT (the repository); IMAGE1..3
+# for a node on another image (tests/cluster-roll.sh), SEED1 for a first
+# node that comes back empty, NODE_CPUS, NODE_MEM and PG_CPUS.
 x-node: &node
   image: ${IMAGE:?}
   env_file:
@@ -20,8 +22,8 @@ x-node: &node
     test: [CMD, ejabberdctl, status]
     interval: 2s
     retries: 90
-  cpus: 2
-  mem_limit: 2g
+  cpus: ${NODE_CPUS:-2}
+  mem_limit: ${NODE_MEM:-2g}
 
 x-apushd: &apushd
   image: ${APUSHD_IMAGE:?}
@@ -45,19 +47,21 @@ services:
       test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 2s
       retries: 60
-    cpus: 2
+    cpus: ${PG_CPUS:-2}
     mem_limit: 1g
 
   ejabberd1:
     <<: *node
+    image: ${IMAGE1:-${IMAGE}}
     hostname: ejabberd1
-    environment: {NODE: ejabberd1, SEED: "", ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
+    environment: {NODE: ejabberd1, SEED: "${SEED1:-}", ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
       - db1:/opt/ejabberd/database
       - uploads:/opt/ejabberd/upload
       - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
   ejabberd2:
     <<: *node
+    image: ${IMAGE2:-${IMAGE}}
     hostname: ejabberd2
     environment: {NODE: ejabberd2, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
@@ -66,6 +70,7 @@ services:
       - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
   ejabberd3:
     <<: *node
+    image: ${IMAGE3:-${IMAGE}}
     hostname: ejabberd3
     environment: {NODE: ejabberd3, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
