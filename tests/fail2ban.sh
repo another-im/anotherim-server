@@ -31,7 +31,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-IMAGE=${1:-${IMAGE:?the server's image}}
+IMAGE=${1:-${IMAGE:?the image of the server}}
 DOMAIN=fail2ban.test
 IP=192.0.2.21
 NAME=${NAME:-anotherim-server-fail2ban-test-$$}
