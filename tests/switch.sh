@@ -22,9 +22,11 @@
 #    way with its carbon and the archive, the earlier history, the room's
 #    history, the contact).
 # 2. each part on alone: it answers, its _use, the day; then off again.
-# 3. all on together: each answers, the day.
-# 4. each off again, one at a time: its services are gone, its address
-#    answers an error at once (no hang), the day; what it kept stays.
+# 3. all on together: each answers, the day; then make env and make up
+#    again with nothing switched: nothing is taken away or started anew.
+# 4. each off again, one at a time: its services are gone, make up having
+#    said which containers it took away; every volume is still there; its
+#    address answers an error at once (no hang); the day.
 # 5. all on again: each answers, its _still, the day.
 # At every make up it is said whether the server's container was started
 # anew (a restart a part should not need is for the notes, not a failure),
@@ -73,7 +75,7 @@ case $SERVER in
               if [ -n "$mem" ]; then
                   echo "volumes:"
                   for v in $(vols); do
-                      mkdir -p "$mem/$v" && chmod 0777 "$mem/$v"
+                      [ -d "$mem/$v" ] || { mkdir -p "$mem/$v"; chmod 0777 "$mem/$v"; }
                       echo "  $v: {driver: local, driver_opts: {type: none, o: bind, device: $mem/$v}}"
                   done
               fi
@@ -127,12 +129,14 @@ restarts=()
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
 services() { compose ps -a --format '{{.Service}}' 2>/dev/null | sort -u | xargs; }
+volumes() { "$ENGINE" volume ls --format '{{.Name}}' | grep "^${COMPOSE_PROJECT_NAME}_" | sort | xargs; }
 apply() {   # apply LABEL SETTING...: make env with them, make up; notes a restart
     local label=$1 before; shift
     before=$(started)
     out=$(mk env IP=$IP "${settings[@]}" "${images[@]}" "$@" 2>&1) || { show; check "$label: make env" false; return 1; }
     export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay)
     out=$(mk up 2>&1) || { show; check "$label: make up" false; return 1; }
+    upout=$out
     check "$label: the server answers" wait_for 240 ready
     if [ -z "$before" ]; then :
     elif [ "$(started)" = "$before" ]; then echo "      $label: the server went on running"; restarts+=("$label: no")
@@ -144,12 +148,15 @@ on() {      # on PART LABEL: turned on, and it answers
     check "$2: $(cval "$1" title) answers at $(addr "$1")" wait_for 180 answers "$1"
 }
 off() {     # off PART LABEL: turned off, its services gone, its address an error at once
-    local had now t
-    had=$(services)
+    local had now t kept
+    had=$(services) kept=$(volumes)
     apply "$2" "$(sw "$1")=0" || return 0
     now=$(services)
     gone=$(comm -23 <(tr ' ' '\n' <<<"$had") <(tr ' ' '\n' <<<"$now") | xargs)
     check "$2: its services are gone (${gone:-none went}; left: $now)" [ -n "$gone" ]
+    check "$2: make up said which containers it took away, and that what they kept stays" \
+        eval 'grep -q "^make up: taking away the containers of .*${gone%% *}.*their volumes) stays" <<<"$upout"'
+    check "$2: every volume is still there ($(wc -w <<<"$kept"))" [ "$(volumes)" = "$kept" ]
     t=$(date +%s)
     out=$(timeout 60 "$ENGINE" run --rm --network "container:$(compose ps -q "$SERVER")" -v "$here/xmpp-client.py:/c.py:ro,Z" \
         "$PYTHON_IMAGE" python3 /c.py info localhost 5223 ann@$DOMAIN secret-ann "$(addr "$1")" 2>&1 || true)
@@ -194,6 +201,11 @@ all=(); for p in "${parts[@]}"; do all+=("$(sw "$p")=1" $(more "$p")); done
 apply "all on" "${all[@]}" || true
 for p in "${parts[@]}"; do check "all on: $(cval "$p" title) answers at $(addr "$p")" wait_for 180 answers "$p"; done
 day "all on"
+# a make env and make up with nothing switched: nothing goes, nothing is made anew
+had=$(services) before=$(started)
+apply "nothing switched" || true
+check "nothing switched: make up takes nothing away, the services are the same, the server went on running" \
+    eval '! grep -q "taking away" <<<"$upout" && [ "$(services)" = "$had" ] && [ "$(started)" = "$before" ]'
 
 # --- 4. each off again
 for p in "${parts[@]}"; do
