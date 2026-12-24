@@ -140,7 +140,7 @@ mux_write() {
     if [ "$rooms" = mux ] && mux_rooms_image=$(cget mux image_rooms); then
         if [ "$MUX_IMAGE" = "$REGISTRY/$mux_rooms_image" ]; then
             ! mux_note=$(cget mux image_rooms_note) || echo "make env: rooms: these rooms run on $mux_note ($MUX_IMAGE)" >&2
-        else echo "make env: rooms: the deployment's MUX is $MUX_IMAGE; an ordinary client makes a room by joining only from MUX 0.4.0 on: make env ... MUX_IMAGE=$REGISTRY/$mux_rooms_image, then make up, for that" >&2
+        else echo "make env: rooms: an ordinary client makes a room by joining only from MUX 0.4.0 on, and this deployment's MUX is $MUX_IMAGE" >&2
         fi
     fi
     case $mux_by_join in

@@ -79,6 +79,15 @@ fixed_check() {
     done || exit 1
 }
 
+# --- an image the deployment names that is not the one this tree would take
+image_note() {  # image_note NAME DEFAULT: the line, when compose.env's NAME is another than DEFAULT
+    _r=$(saved compose.env "$1") && [ -n "$2" ] && [ "$_r" != "$2" ] || return 0
+    echo "the deployment runs $_r, this tree would take $2: make env DOMAIN=$DOMAIN IP=... $1=$2 and make up DOMAIN=$DOMAIN update it"
+}
+part_image() {  # part_image NAME: the image this tree would take for the part (as the rooms, its image_rooms=); nothing where it has no default
+    [ -n "${REGISTRY:-}" ] && _d=$( { [ "${rooms:-muc}" = "$1" ] && cget "$1" image_rooms; } || cget "$1" image_default) && echo "$REGISTRY/$_d"
+}
+
 # --- descriptions
 get() {     # get FILE KEY: KEY's value in a description (the first); fails when it has none
     sed -n "s/^$2=//p" "$1" 2>/dev/null | grep -m1 .

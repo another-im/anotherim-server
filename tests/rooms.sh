@@ -95,7 +95,7 @@ check "the operator turns it on by hand, and it stays: MUX's env says 1, its com
 [ "$live" = 1 ] || {
     # MUX's image: the deployment keeps the one it names; as the rooms the default is the 0.4 line
     check "a deployment that had MUX beside its rooms keeps that image as the rooms, and is told what a newer one gives" \
-        eval 'line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.3 && grep -q "the deployment.s MUX is registry.example.org/im/mux:0.3; an ordinary client makes a room by joining only from MUX 0.4.0 on: make env ... MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc1" <<<"$out"'
+        eval 'line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.3 && grep -q "the deployment runs registry.example.org/im/mux:0.3, this tree would take registry.example.org/im/mux:0.4.0-rc1: make env DOMAIN=$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc1 and make up" <<<"$out" && grep -q "an ordinary client makes a room by joining only from MUX 0.4.0 on" <<<"$out"'
     out=$(mk env DOMAIN=new.$D IP=$IP SERVER=$SERVER ROOMS=mux)
     check "a deployment made new with ROOMS=mux has the 0.4 line by default, and make env says that it is a pre-release" \
         eval 'line "$root/state/new.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc1 && grep -q "these rooms run on a pre-release of MUX (registry.example.org/im/mux:0.4.0-rc1)" <<<"$out"'

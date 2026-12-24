@@ -409,7 +409,8 @@ env:
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
 	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE)) IMAGE_DEFAULT=$(IMAGE) \
-	    APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    APUSHD_IMAGE=$(if $(filter command line environment,$(origin APUSHD_IMAGE)),$(APUSHD_IMAGE)) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) \
+	    TACKYGRAM_IMAGE=$(if $(filter command line environment,$(origin TACKYGRAM_IMAGE)),$(TACKYGRAM_IMAGE)) \
 	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MATRIGRAM_IMAGE=$(MATRIGRAM_IMAGE) MUX_IMAGE=$(if $(filter command line environment,$(origin MUX_IMAGE)),$(MUX_IMAGE)) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
@@ -468,7 +469,7 @@ test-component:
 # What there is to choose; with DOMAIN, what that deployment is (show.sh).
 .PHONY: show
 show:
-	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) IMAGE_DEFAULT=$(IMAGE) ./show.sh
+	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) IMAGE_DEFAULT=$(IMAGE) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) ./show.sh
 
 certs-selfsigned:
 	$(need_domain)

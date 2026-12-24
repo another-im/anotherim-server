@@ -118,6 +118,12 @@ row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
 row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"
+# apushd's and the parts' images the same way
+n=$(image_note APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}"); [ -z "$n" ] || row "" "apushd: $n"
+for c in $(components); do
+    is_on "$c" && img=$(cget "$c" image) || continue
+    n=$(image_note "$img" "$(part_image "$c" || :)"); [ -z "$n" ] || row "" "$(cget "$c" title): $n"
+done
 # a tree of another release than the deployment runs: said, with the way to it
 runs=$(saved compose.env IMAGE || :)
 [ -z "${IMAGE_DEFAULT:-}" ] || [ -z "$runs" ] || [ "$runs" = "$IMAGE_DEFAULT" ] ||

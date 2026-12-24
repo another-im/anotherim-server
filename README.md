@@ -711,7 +711,10 @@ name, `make env ... IMAGE=...:<the newer tag>`, then `make up`. So that
 nobody stays on an older one without knowing, `make env` (without
 `IMAGE=`) and `make show`, run from a newer tree, say in a line which
 image the tree is of, which the deployment runs, and the two commands
-that update it. A tree that is not at a release tag names what `make
+that update it. The same holds for apushd's image and the parts' (MUX,
+the Telegram gateway): a deployment keeps the one it names, and is told
+when this tree would take another, since a newer one may be a security
+release, as MUX 0.3.3 was. A tree that is not at a release tag names what `make
 image` builds there.
 
 **`:latest` is not this line's.** This release does not move it: it is

@@ -114,7 +114,7 @@
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   <part>/          what a part that is on keeps (components/<part>/env.sh)
 set -eu
-: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${APUSHD_IMAGE:?}" "${POSTGRES_IMAGE:?}"
+: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${POSTGRES_IMAGE:?}"
 here=$(cd "$(dirname "$0")" && pwd)
 state=$here/state/$DOMAIN
 . "$here/frame.sh"
@@ -124,6 +124,10 @@ state=$here/state/$DOMAIN
 [ -n "${IMAGE:-}" ] || ! was_image=$(saved compose.env IMAGE) || [ -z "${IMAGE_DEFAULT:-}" ] || [ "$was_image" = "$IMAGE_DEFAULT" ] ||
     echo "make env: this tree is $IMAGE_DEFAULT, the deployment runs $was_image: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it" >&2
 IMAGE=$(pick compose.env IMAGE "${IMAGE_DEFAULT:-}")
+# apushd's the same way
+[ -n "${APUSHD_IMAGE:-}" ] || ! n=$(image_note APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}") || [ -z "$n" ] || echo "make env: apushd: $n" >&2
+APUSHD_IMAGE=$(pick compose.env APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}")
+: "${APUSHD_IMAGE:?APUSHD_IMAGE=<apushd's image> is needed}"
 : "${IMAGE:?IMAGE=<the server's image> is needed}"
 
 # --- the server
@@ -247,6 +251,8 @@ for c in $(components); do
         # REGISTRY's (image_default=; image_rooms= as the rooms). A part whose
         # image is not released yet (awaits=) has no default: it is taken
         # with an image given, or as the deployment has it, and else refused.
+        # (a deployment that keeps another image than this tree would take is told: the newer one may be a security release)
+        eval "[ -n \"\${$img:-}\" ]" || ! n=$(image_note "$img" "$(part_image "$c" || :)") || [ -z "$n" ] || echo "make env: $(cget "$c" title): $n" >&2
         eval "[ -n \"\${$img:-}\" ]" || ! v=$(saved compose.env "$img") || eval "$img=\$v"
         eval "[ -n \"\${$img:-}\" ]" || ! w=$(cget "$c" awaits) ||
             die "$sw=1 is not available yet: $w. With an image of your own: $img=..."
