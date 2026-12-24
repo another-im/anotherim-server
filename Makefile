@@ -43,6 +43,11 @@
 #                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
 #   make test-deltagram                make env DELTAGRAM=1 and make dns with a stand-in gateway
 #                                      image, and compose config with its file (tests/deltagram.sh)
+#   make show [DOMAIN=chat.example]    what there is to choose; with DOMAIN, what that deployment is
+#   make check DOMAIN=chat.example [IP=... IP6=... NODES="..."]
+#                                      the records, ports and certificate the deployment needs against what is
+#                                      there: ok, WRONG or not checkable a line each (check.sh)
+#   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
 #                                      the same files, modes and bytes (tests/compat.sh; no image needed)
 #   make test-mux                     make env MUX=1, make dns and compose config with compose.mux.yaml;
@@ -277,6 +282,18 @@ dns:
 	$(need_domain)
 	$(need_ip)
 	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' SERVER=$(SERVER) ./dns.sh zone
+
+# What the deployment needs of DNS, its ports and its certificate, against
+# what is there (check.sh, which says what is asked and of whom): ok, WRONG
+# or not checkable, a line each; fails when a line is WRONG.
+.PHONY: check test-check
+check:
+	$(need_domain)
+	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) ./dns.sh check
+
+# make check against a stand-in resolver and stand-in ports (tests/check.sh). No image, no network.
+test-check:
+	tests/check.sh
 
 # What there is to choose; with DOMAIN, what that deployment is (show.sh).
 .PHONY: show
