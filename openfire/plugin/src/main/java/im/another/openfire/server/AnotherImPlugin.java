@@ -15,6 +15,7 @@
  */
 package im.another.openfire.server;
 
+import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.push.PushModule;
 import org.jivesoftware.openfire.container.Plugin;
 import org.jivesoftware.openfire.container.PluginManager;
@@ -34,7 +35,8 @@ public class AnotherImPlugin implements Plugin {
 
     private static List<Module> modules() {
         return List.of(
-            new PushModule() // push
+            new PushModule(), // push
+            new ModerationModule() // archive
         );
     }
 

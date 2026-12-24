@@ -1,0 +1,305 @@
+Add a property to allow only local users to upload files
+
+With the new property plugin.httpfileupload.localUsersOnly, upload slots are
+provided only to registered users and to components of the server, such as
+gateways. Other entities receive a 'forbidden' error. The default is
+unchanged.
+
+diff --git a/README.md b/README.md
+index 6d5065e..970833d 100644
+--- a/README.md
++++ b/README.md
+@@ -59,6 +59,14 @@ process owner of the Openfire process has enough permissions to read and write i
+ To configure the maximum allowable file size to be uploaded by clients, the property defined above can be set to a value
+ in bytes. If not set, a default value is used. To disable the file size limitation, set a property to a value of `-1`.
+ 
++### Restricting who can upload files
++
++- System Property: `plugin.httpfileupload.localUsersOnly`
++
++To allow only users that are registered with this server, and components of this server (such as gateways), to upload
++files, set this property to `true`. By default, any entity that can exchange stanzas with this server can upload files,
++which includes the users of other servers and anonymous users.
++
+ ### Announced web endpoint
+ 
+ The plugin will send URLs to the client that are to be used to upload or download data. To following properties can be
+diff --git a/pom.xml b/pom.xml
+index d2c2a9b..93afbc1 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -68,5 +68,11 @@
+             <artifactId>httpfileuploadcomponent</artifactId>
+             <version>2.0.2</version>
+         </dependency>
++        <dependency>
++            <groupId>junit</groupId>
++            <artifactId>junit</artifactId>
++            <version>4.13.2</version>
++            <scope>test</scope>
++        </dependency>
+     </dependencies>
+ </project>
+diff --git a/readme.html b/readme.html
+index 9d05236..3ab268a 100644
+--- a/readme.html
++++ b/readme.html
+@@ -140,6 +140,18 @@
+     of <samp>-1</samp>.
+ </p>
+ 
++<h3>Restricting who can upload files</h3>
++
++<table>
++    <tr><th>System Property</th> <td><samp>plugin.httpfileupload.localUsersOnly</samp></td></tr>
++</table>
++
++<p>
++    To allow only users that are registered with this server, and components of this server (such as gateways), to upload
++    files, set this property to <samp>true</samp>. By default, any entity that can exchange stanzas with this server can
++    upload files, which includes the users of other servers and anonymous users.
++</p>
++
+ <h3>Announced web endpoint</h3>
+ 
+ <p>
+diff --git a/src/i18n/httpfileupload_i18n.properties b/src/i18n/httpfileupload_i18n.properties
+index a652b79..22bc222 100644
+--- a/src/i18n/httpfileupload_i18n.properties
++++ b/src/i18n/httpfileupload_i18n.properties
+@@ -7,6 +7,7 @@ system_property.plugin.httpfileupload.clamavHost=Controls the host that is used
+ system_property.plugin.httpfileupload.clamavPort=Controls the port that is used to integrate with an external (third-party) ClamAV malware scanner daemon.
+ system_property.plugin.httpfileupload.clamavConnectionTimeout=Controls the connection timeout that is used when integrating with an external (third-party) ClamAV malware scanner daemon.
+ system_property.plugin.httpfileupload.fileRepo=Defines the file system path (directory) in which data is stored on the server. If the path is absent, or invalid, a temporary directory will be used.
++system_property.plugin.httpfileupload.localUsersOnly=Controls if only users that are registered with this server, and components of this server, can upload files.
+ system_property.plugin.httpfileupload.maxFileSize=Defines the maximum size (in bytes) of files that can be uploaded.
+ 
+ # admin page setting
+diff --git a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
+index 1a16a7e..42bd3fc 100644
+--- a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
++++ b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
+@@ -33,6 +33,7 @@ import org.jivesoftware.openfire.component.InternalComponentManager;
+ import org.jivesoftware.openfire.container.Plugin;
+ import org.jivesoftware.openfire.container.PluginManager;
+ import org.jivesoftware.openfire.http.HttpBindManager;
++import org.jivesoftware.openfire.user.UserManager;
+ import org.jivesoftware.util.JiveGlobals;
+ import org.jivesoftware.util.PropertyEventDispatcher;
+ import org.jivesoftware.util.PropertyEventListener;
+@@ -40,6 +41,7 @@ import org.jivesoftware.util.SystemProperty;
+ import org.jivesoftware.util.cache.CacheFactory;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
++import org.xmpp.packet.JID;
+ 
+ import nl.goodbytes.xmpp.xep0363.Component;
+ import nl.goodbytes.xmpp.xep0363.MalwareScanner;
+@@ -146,6 +148,17 @@ public class HttpFileUploadPlugin implements Plugin, PropertyEventListener
+         .setPlugin("HTTP File Upload")
+         .build();
+ 
++    /**
++     * Controls if only users that are registered with this server, and components of this server (such as gateways), can
++     * upload files. When disabled, any entity that can exchange stanzas with this server can do so, which includes the
++     * users of other servers and anonymous users.
++     */
++    public static final SystemProperty<Boolean> LOCAL_USERS_ONLY = SystemProperty.Builder.ofType(Boolean.class)
++        .setKey("plugin.httpfileupload.localUsersOnly")
++        .setDefaultValue(false)
++        .setDynamic(true)
++        .setPlugin("HTTP File Upload")
++        .build();
+ 
+     /**
+      * Controls if integration with an external (third-party) ClamAV malware scanner is enabled.
+@@ -441,7 +454,7 @@ public class HttpFileUploadPlugin implements Plugin, PropertyEventListener
+             }
+             RepositoryManager.getInstance().initialize( repository );
+ 
+-            component = new Component( XMPPServer.getInstance().getServerInfo().getXMPPDomain());
++            component = new RestrictedComponent( XMPPServer.getInstance().getServerInfo().getXMPPDomain(), HttpFileUploadPlugin::isAllowedToUpload );
+ 
+             // Add the webapp to the same context as the one that's providing the BOSH interface.
+             context = new WebAppContext( null, pluginDirectory.getPath() + File.separator + "classes", "/httpfileupload" );
+@@ -456,6 +469,19 @@ public class HttpFileUploadPlugin implements Plugin, PropertyEventListener
+         }
+     }
+ 
++    /**
++     * Returns true if an entity is allowed to upload files.
++     *
++     * @param entity The entity that requests to upload a file.
++     * @return true if the entity is allowed to upload files.
++     */
++    private static boolean isAllowedToUpload( final JID entity )
++    {
++        return !LOCAL_USERS_ONLY.getValue()
++            || UserManager.getInstance().isRegisteredUser( entity, false )
++            || XMPPServer.getInstance().matchesComponent( entity );
++    }
++
+     @Override
+     public void destroyPlugin()
+     {
+diff --git a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/RestrictedComponent.java b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/RestrictedComponent.java
+new file mode 100644
+index 0000000..6cb6979
+--- /dev/null
++++ b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/RestrictedComponent.java
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (c) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.igniterealtime.openfire.plugins.httpfileupload;
++
++import nl.goodbytes.xmpp.xep0363.Component;
++import org.dom4j.Element;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.PacketError;
++
++import javax.annotation.Nonnull;
++import java.util.function.Predicate;
++
++/**
++ * A HTTP File Upload component that provides upload slots only to entities that are allowed to have these.
++ */
++class RestrictedComponent extends Component
++{
++    private static final Logger Log = LoggerFactory.getLogger( RestrictedComponent.class );
++
++    private final Predicate<JID> isAllowed;
++
++    /**
++     * @param name The name of the component.
++     * @param isAllowed Evaluates if an entity is allowed to obtain a slot.
++     */
++    RestrictedComponent( @Nonnull final String name, @Nonnull final Predicate<JID> isAllowed )
++    {
++        super( name );
++        this.isAllowed = isAllowed;
++    }
++
++    @Override
++    protected IQ handleIQGet( final IQ iq ) throws Exception
++    {
++        final Element request = iq.getChildElement();
++        if ( "request".equals( request.getName() ) && request.getNamespaceURI().startsWith( "urn:xmpp:http:upload" ) && !isAllowed.test( iq.getFrom() ) )
++        {
++            Log.debug( "Entity '{}' is not allowed to obtain a slot.", iq.getFrom() );
++            final IQ response = IQ.createResultIQ( iq );
++            response.setError( PacketError.Condition.forbidden );
++            return response;
++        }
++        return super.handleIQGet( iq );
++    }
++}
+diff --git a/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/RestrictedComponentTest.java b/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/RestrictedComponentTest.java
+new file mode 100644
+index 0000000..e4e5de5
+--- /dev/null
++++ b/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/RestrictedComponentTest.java
+@@ -0,0 +1,88 @@
++/*
++ * Copyright (c) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.igniterealtime.openfire.plugins.httpfileupload;
++
++import nl.goodbytes.xmpp.xep0363.SlotManager;
++import org.junit.Before;
++import org.junit.Test;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.PacketError;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNotEquals;
++import static org.junit.Assert.assertNull;
++
++/**
++ * Verifies the implementation of {@link RestrictedComponent}.
++ */
++public class RestrictedComponentTest
++{
++    private static final JID ALLOWED = new JID( "alice@example.org/phone" );
++    private static final JID OTHER = new JID( "mallory@example.com/phone" );
++
++    private final RestrictedComponent component = new RestrictedComponent( "test", ALLOWED::equals );
++
++    /**
++     * Has the size of every file exceed the maximum, which prevents a slot from being created (that requires a server).
++     */
++    @Before
++    public void setUp()
++    {
++        SlotManager.getInstance().setMaxFileSize( 1L );
++    }
++
++    private static IQ request( final JID from, final String namespace )
++    {
++        final IQ iq = new IQ( IQ.Type.get );
++        iq.setFrom( from );
++        iq.setTo( "httpfileupload.example.org" );
++        iq.setChildElement( "request", namespace ).addAttribute( "filename", "a.jpg" ).addAttribute( "size", "2" );
++        return iq;
++    }
++
++    /**
++     * An entity that is not allowed to obtain a slot receives an error, whichever version of the protocol it uses.
++     */
++    @Test
++    public void testNotAllowed() throws Exception
++    {
++        assertEquals( PacketError.Condition.forbidden, component.handleIQGet( request( OTHER, "urn:xmpp:http:upload:0" ) ).getError().getCondition() );
++        assertEquals( PacketError.Condition.forbidden, component.handleIQGet( request( OTHER, "urn:xmpp:http:upload" ) ).getError().getCondition() );
++    }
++
++    /**
++     * The request of an entity that is allowed to obtain a slot is evaluated.
++     */
++    @Test
++    public void testAllowed() throws Exception
++    {
++        assertNotEquals( PacketError.Condition.forbidden, component.handleIQGet( request( ALLOWED, "urn:xmpp:http:upload:0" ) ).getError().getCondition() );
++    }
++
++    /**
++     * Requests that are not about slots are not affected.
++     */
++    @Test
++    public void testOtherRequest() throws Exception
++    {
++        final IQ iq = new IQ( IQ.Type.get );
++        iq.setFrom( OTHER );
++        iq.setChildElement( "other", "urn:example:other" );
++
++        assertNull( component.handleIQGet( iq ) );
++    }
++}

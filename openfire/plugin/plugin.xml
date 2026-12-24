@@ -3,7 +3,7 @@
     <class>im.another.openfire.server.AnotherImPlugin</class>
     <name>Another IM</name>
     <description>What anotherim-server adds to Openfire: push (XEP-0357) that tells a
-        device what came, sealed to its key.</description>
+        device what came, sealed to its key; moderation of rooms (XEP-0425).</description>
     <author>Paavel A.</author>
     <licenseType>gpl</licenseType>
     <version>${project.version}</version>
