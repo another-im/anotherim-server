@@ -192,9 +192,9 @@ work goes on; this table is renewed with it.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0. part: three nodes on one machine 92/3, one case late on a loaded machine, 95/0 before | part: 79/1, a race in the test, to be run again; 93/0 with ten restarts; federation 14/0 | part: 96/1, a race in the test, to be run again on today's image |
-| the server with nothing of ours | part, 26.12: who has an account 16/0 | part, 13.0.1 and 13.0.9 on three storages: 222/3, the tests' own faults | part, the released 5.1.2: 13/2, the tests' own faults; a message is pushed, a call is not |
+| the server with nothing of ours | part, 26.12: who has an account 16/0 | part, 13.0.1 and 13.0.9 on three storages: 222/3, the tests' own faults | part, the released 5.1.2: 13/2, the tests' own faults; a message is pushed; a call, a room's message and a mention are not |
 | [MUX](https://dev.another.im/another-im/mux) 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0 | part: the plugin's start and stop |
-| MUX 0.4, in work | part: 128/1, the test's own fault; as the only rooms 25/0; its unit suite 634/0 | part: 125/0 | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 9/1, the test's |
+| MUX 0.4, in work | part: 128/1, the test's own fault; as the only rooms 25/0; its unit suite 634/0 | part: 125/0; as the only rooms 9/0 | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 9/1, the test's |
 | the same, a new and an older client in one encrypted group | clean | clean | none |
 | [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, being looked into | part, with privileges: 1221/3, the tests' own faults, clean when repeated; the rest is owed | part, 0.6.4: 2161/0 |
 | tackygram 0.7, in work | part: 1323/3, two of them the test's, one open | part: subscriptions 33/1, the test's own fault | part: 317/0, stopped by a missing file |
