@@ -9,6 +9,7 @@ import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -52,6 +53,16 @@ class SummaryTest {
             assertEquals(Set.of("apushCollapse", "last-message-body"), fields.keySet());
             assertTrue(fields.get("apushCollapse").matches("[A-Za-z0-9_-]{1,64}"), "apushd takes no other");
         }
+    }
+
+    @Test
+    void anotherClientsIsTheOfficialPluginsForm() {
+        Element form = Summary.placeholder();
+        assertEquals("form", form.attributeValue("type"));
+        assertEquals(List.of("FORM_TYPE hidden urn:xmpp:push:summary", "message-count text-single 1",
+                "last-message-sender text-single null", "last-message-body text-single New Message"),
+            form.elements("field").stream().map(f -> f.attributeValue("var") + " " + f.attributeValue("type") + " " + f.elementText("value")).toList());
+        assertEquals("jabber:x:data", form.getNamespaceURI());
     }
 
     @Test

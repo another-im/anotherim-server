@@ -630,7 +630,7 @@ class DeciderTest {
     // ---- other clients --------------------------------------------------------
 
     @Test
-    void anotherClientsRegistrationIsWokenWithNothingSaidForEveryMessage() {
+    void anotherClientsRegistrationIsToldThatAMessageCameAndNoMore() {
         ann = new Fakes();
         assertNull(ann.decider.enable("ann", "conv", "push.elsewhere.example", "x", form("secret=s")));
         ann.devices.put("laptop", Device.ACTIVE);
@@ -639,7 +639,10 @@ class DeciderTest {
         ann.comes(BOB);
         ann.comes(BOB, jmi("propose", "c1"));
         ann.comes(BOB, "<received xmlns='urn:xmpp:receipts' id='x'/>");
-        assertTrue(ann.pushes.stream().allMatch(p -> p.fields().isEmpty()));
+        // two messages; a call and a receipt say nothing
+        assertEquals(List.of(true, true, false, false), ann.pushes.stream().map(p -> p.xml().equals(Summary.placeholder().asXML())).toList());
+        assertEquals(List.of(4, 4, 0, 0), ann.pushes.stream().map(p -> p.fields().size()).toList());
+        assertEquals(List.of(true, true, true, false), ann.pushes.stream().map(Fakes.Push::told).toList());
         assertEquals(List.of("x contentless", "x contentless", "x contentless", "x contentless"), ann.pushed());
         ann.comes(BOB, TYPING);
         ann.devices.put("conv", Device.ACTIVE);
@@ -649,6 +652,28 @@ class DeciderTest {
         ann.devices.put("conv", Device.HELD);
         ann.decider.queued("ann", "conv", from(BOB, "held"), true);
         assertEquals(1, ann.pushed().size());
+    }
+
+    @Test
+    void anotherClientsPushHasNeitherTextNorSender() {
+        ann = new Fakes();
+        assertNull(ann.decider.enable("ann", "conv", "push.elsewhere.example", "x", form("secret=s")));
+        ann.comes(BOB, body("a secret word"));
+        ann.inRoom("carol", body("another secret"));
+        ann.comes(BOB, body("a mended secret") + "<replace xmlns='urn:xmpp:message-correct:0' id='m1'/>");
+        assertEquals(3, ann.pushes.size());
+        for (Fakes.Push p : ann.pushes) {
+            assertEquals(Summary.placeholder().asXML(), p.xml());
+            for (String never : List.of("secret", "word", "bob", "carol", "lounge", "conference")) {
+                assertFalse(p.xml().contains(never), never);
+            }
+        }
+        ann.pushed();
+        // no body, or one marked as nothing to push
+        ann.comes(BOB, "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'/><payload>AAAA</payload></encrypted>");
+        ann.comes(BOB, "<body/>");
+        ann.comes(BOB, body("a hint") + "<no-push xmlns='https://ns.another.im/hints/0'/>");
+        assertTrue(ann.pushes.stream().allMatch(p -> p.xml().isEmpty()), "" + ann.pushes);
     }
 
     // ---- requests, wakes ------------------------------------------------------

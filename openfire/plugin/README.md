@@ -39,8 +39,11 @@ registration:
 - while `push.<domain>` is not connected, the latest message of a chat waits
   up to two minutes, a call up to one.
 
-Any other client's registration gets a contentless push for each message its
-own session did not take, as ejabberd's `mod_push` gives it. At
+Any other client's registration gets a push for each message its own session
+did not take. For one with a body that is what Ignite Realtime's
+pushnotification plugin sends by its defaults: a count of 1 and the words "New
+Message", for an App Server that shows only what has a body; never the text or
+the sender. For a call and anything else it says nothing. At
 `push.<domain>` such a registration is refused.
 
 A registration goes when the App Server refuses it for good (`forbidden`,
@@ -133,7 +136,7 @@ The other modules:
 What is off is said in the log too. Run on a released 5.1.2 with its embedded
 database (2026-12-24): a message and a call pushed to a phone that is away,
 one held for resumption and one frozen; a plain registration at another App
-Server gets its push without content. A room's message and a mention are not
+Server gets its push. A room's message and a mention are not
 shown there yet. Moderation was tried there and left no
 tombstone in the archive, so leave it off; tombstones and quota, which need
 PostgreSQL, were not tried.

@@ -282,7 +282,7 @@ final class Decider {
         }
         seen.put(key, true, now);
         if (!r.apush) {
-            contentless(r, e.kind() != Event.Kind.OTHER);
+            another(r, e);
             return;
         }
         String account = account(r.username);
@@ -293,10 +293,14 @@ final class Decider {
         }
     }
 
-    /** Another client's: a push that says nothing, as XEP-0357 has it. */
-    private void contentless(Registration r, boolean told) {
+    /**
+     * Another client's: for a message with a body the form the official plugin sends, which says that there is one and
+     * neither what nor from whom; for a call and anything else a push that says nothing, as XEP-0357 has it.
+     */
+    private void another(Registration r, Event e) {
+        boolean seen = e.body() && (e.kind() == Event.Kind.MESSAGE || e.kind() == Event.Kind.OTHER && !e.noPush());
         if (!server.isAway(r.serviceDomain()) && allowed(r, false)) {
-            server.publish(r, null, told);
+            server.publish(r, seen ? Summary.placeholder() : null, seen || e.kind() != Event.Kind.OTHER);
         }
     }
 

@@ -26,13 +26,14 @@ import java.util.function.Predicate;
  * @param key      names the message, whichever way it comes
  * @param forwarded a XEP-0452 notification: the room says it mentions the user
  * @param history  a room's message with a delay: said earlier
+ * @param body     whether it has a <body/> with text, whatever else it is
  * @param text     the body of a room's message, for the nick written in it
  * @param at       when it came, unix ms
  */
 record Event(Kind kind, String from, String chat, String bare, String nick, boolean group, boolean privateChat,
              String id, String archiveId, String key, String name, boolean silent, boolean noPush, boolean caption,
              boolean forwarded, boolean history, String occupantId, List<Mention> mentions, String replyTo,
-             String text, String callId, List<String> media, long at) {
+             boolean body, String text, String callId, List<String> media, long at) {
 
     enum Kind {
         /** A XEP-0353 call. */
@@ -154,7 +155,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             nick == null ? null : capped(nick.getText(), NAME_MAX),
             Xml.hasAny(msg, "silent", Xml.SILENT) || Xml.has(msg, "no-notify", Xml.XEP0334), noPush, isCaption(msg),
             forwarded, group && delay != null && direct && !domain.equals(Jids.key(delay.attributeValue("from"))), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
-            group ? mentions(msg) : List.of(), replyTo == null || replyTo.length() > 3071 ? null : replyTo,
+            group ? mentions(msg) : List.of(), replyTo == null || replyTo.length() > 3071 ? null : replyTo, !text.isEmpty(),
             group && encrypted == null && !isUnreadable(msg) ? text.substring(0, Math.min(text.length(), TEXT_MAX)) : "",
             propose == null ? null : shortId(Xml.attr(propose, "id")), media, at);
     }
@@ -162,7 +163,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
     /** The event without what only its first decision needs. */
     Event slim() {
         return new Event(kind, from, chat, bare, nick, group, privateChat, id, archiveId, key, name, silent, noPush,
-            caption, forwarded, history, occupantId, List.of(), replyTo, "", callId, media, at);
+            caption, forwarded, history, occupantId, List.of(), replyTo, body, "", callId, media, at);
     }
 
     private static Element message(Element parent) {
