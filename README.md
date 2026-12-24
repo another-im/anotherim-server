@@ -799,10 +799,26 @@ acl:
 | `ROOMS=muc` | the server's own rooms (XEP-0045), as always. `MUX=1` beside it is a second service, `mux.<domain>` |
 | `ROOMS=mux` | the group rooms of MUX are `conference.<domain>`; the server's own rooms are not loaded, and there is no `mux.<domain>`. It turns `MUX=1` on, and `MUX=0` beside it is refused |
 
-`ROOMS=mux` is meant for MUX 0.4.0-beta2 on. With an older MUX an ordinary
-client (Conversations, Gajim, Dino, Monal) cannot make a room there: MUX
-made rooms by its own request alone, not by a client entering a new
-address. `make env` says so when you choose it. What else differs from the
+`ROOMS=mux` is meant for MUX 0.4.0-beta3 on. An ordinary client
+(Conversations, Gajim, Dino, Monal) makes a room by entering an address
+nobody uses, and MUX allows that only where it is told to
+(`-policy-create-by-presence`, which an older MUX does not have: it made
+rooms by its own request alone). `ROOMS_BY_JOIN` says whether it is told:
+
+- a deployment **made new** with `ROOMS=mux` has `ROOMS_BY_JOIN=1`: `make
+  env` asks the MUX image whether it has the option and passes it. An
+  older image is not given it (it would not start), and `make env` says
+  that ordinary clients cannot make rooms with this MUX; with a newer
+  `MUX_IMAGE`, `make env` again;
+- a deployment that **had rooms of the server's own** (`ROOMS_CONVERTED=1`
+  was needed) has `ROOMS_BY_JOIN=0`. Until the old rooms are converted, an
+  old room's address looks unused to MUX, and the first person whose app
+  still has it bookmarked would own a new, empty room by the old name.
+  When every room that matters is converted, `make env ... ROOMS_BY_JOIN=1`
+  turns it on.
+
+`MUX=1` beside the server's own rooms is not given it: rooms of
+`mux.<domain>` are made by MUX's own request, as our apps do. What else differs from the
 server's own rooms: in a channel other than a room's lobby an ordinary
 client needs OMEMO turned on, unless the channel was made unencrypted; a
 moderator sees the members' real addresses only with MUX's `view-jids`

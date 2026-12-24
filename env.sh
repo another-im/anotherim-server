@@ -53,6 +53,9 @@
 #               first domain's MUX's alone. Kept in compose.env when not muc. A change on a
 #               deployment there is leaves its rooms behind and is refused
 #               unless ROOMS_CONVERTED=1 says they were converted (migrate/).
+#               ROOMS_BY_JOIN (the part's own, components/mux/env.sh): 1
+#               or 0, whether a client makes a room by entering an unused
+#               address; 1 for a deployment made new, 0 after a conversion.
 #   FEDERATION  on (the default), off, or the domains federation is with
 #               (spaces or commas; their subdomains too; the deployment's
 #               own names always). XMPP's. Kept in compose.env when not on.

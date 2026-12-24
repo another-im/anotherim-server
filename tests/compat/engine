@@ -8,6 +8,8 @@
 #       SCRIPT with /k as DIR and chown doing nothing (the files stay ours)
 #   run --rm --user 0 --entrypoint postimeesd -v DIR:/k:Z IMAGE keygen|dkim-keygen -o /k/FILE ...
 #       the Delta Chat gateway's two keys, as tests/deltagram.sh's stand-in makes them
+#   run --rm --network none --entrypoint /usr/local/bin/mux IMAGE -policy-create-by-presence 1 -asked-by-make-env 1
+#       make env's question to a MUX image: the first option it does not know
 #   run --rm --entrypoint grep IMAGE -q -e WORD FILE
 #       make up's question to the image (up.sh): an image whose name has
 #       "knows" in it has the word, another has not
@@ -18,7 +20,7 @@ entry= dir=
 while [ $# -gt 0 ]; do
     case $1 in
         --rm) shift ;;
-        --user) shift 2 ;;
+        --user|--network) shift 2 ;;
         --entrypoint) entry=$2; shift 2 ;;
         -v) dir=${2%%:*}; shift 2 ;;
         *) break ;;
@@ -28,6 +30,15 @@ image=$1
 shift
 case $entry in
 grep) case $image in *knows*) exit 0 ;; *) exit 1 ;; esac ;;
+# make env's question to a MUX image (components/mux/env.sh): one whose name
+# has "older" in it does not know -policy-create-by-presence, one with
+# "absent" cannot be run
+/usr/local/bin/mux)
+    case $image in
+        *absent*) echo "Error: $image: image not known" >&2; exit 125 ;;
+        *older*) echo "unknown option -policy-create-by-presence" >&2; exit 2 ;;
+        *) echo "unknown option -asked-by-make-env" >&2; exit 2 ;;
+    esac ;;
 sh)
     [ "$1" = -c ] || exit 2
     script=$(printf '%s\n' "$2" | sed "s#/k/#$dir/#g; s#cd /k#cd $dir#")
