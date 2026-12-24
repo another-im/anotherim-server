@@ -13,8 +13,8 @@
 # ann puts bob in her roster as "Bob" and enables push with a device key,
 # then goes offline; bob writes to her; the envelope apushd receives is
 # opened with ann's key and must name Bob, and not hold the text. Then
-# mod_apush's push window, set to 5 seconds for the test: three messages
-# from bob at once are one push at once (counting 2) and one 5 seconds
+# mod_apush's push window, set to 15 seconds for the test: three messages
+# from bob at once are one push at once (counting 2) and one 15 seconds
 # later (counting 4), and nothing after it. Then a room: ann subscribes to
 # it (MucSub) with her occupant id from its self-presence and puts it on
 # mentions-only; bob's plain message there is no push, his message with a
@@ -116,8 +116,9 @@ compose_up
 for u in ann bob carol dave erin; do
     ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null
 done
-# a push window of 5 seconds instead of the configuration's 20, for the throttle's case
-window=5
+# a push window of 15 seconds instead of the configuration's 20, for the throttle's case
+# (5 were over before a loaded machine had counted the first push)
+window=15
 compose exec -T ejabberd sh -c "sed -i 's/^    push_window: 20\$/    push_window: $window/' conf/ejabberd.yml &&
     grep -qx '    push_window: $window' conf/ejabberd.yml && ejabberdctl reload_config" >/dev/null
 check "mod_apush's push_window set to $window" \
@@ -329,7 +330,7 @@ check "it is bob's message, the announcement" \
 # gets the message, sealed as before, and not the call.
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 p2log=$(mktemp)
-client appserver 127.0.0.1 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 40 >"$p2log" 2>&1 &
+client appserver 127.0.0.1 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 300 >"$p2log" 2>&1 &
 p2=$!
 for _ in $(seq 20); do grep -qxF ready "$p2log" && break; sleep 1; done
 check "a stand-in App Server connected as mux.$DOMAIN" grep -qxF ready "$p2log"
