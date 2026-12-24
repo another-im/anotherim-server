@@ -192,7 +192,7 @@ work goes on; this table is renewed with it.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | the server with our parts | **whole**, 26.12: the upgrade 77/0, three nodes on one machine 95/0, push 70/0, guests 61/0, reserved names 31/0. part: two domains 49/0; a MUX for each found a fault of ours, mended, to be run again | part: 77/0; 93/0 with ten restarts, cut short at its end; federation 14/0 | part: 96/1, a race in the test, to be run again; the image of today's tree is built, its unit tests pass |
-| the server with nothing of ours | running | running | part: 40/0, stopped before its end |
+| the server with nothing of ours | running | running | the released 5.1.2: 13/2, the test's own faults; a message is pushed, a call, a room's message and a mention are not (being confirmed) |
 | [MUX](https://dev.another.im/another-im/mux) 0.3.2 | **whole**: 171/0 | **whole**: 163/0 | part: the plugin's start and stop |
 | MUX 0.4.0-beta2, in work | part: 128/1, the test's own fault | part: 125/0 | part, on the released Openfire 5.1.2: 250/5, four of them the tests' own, one looked into; voice 21/0, federation 12/0 |
 | the same, a new and an older client in one encrypted group | clean | clean | none |
