@@ -9,7 +9,8 @@
 # quota on the internal storage, no MUC, no FAST module); a message pushed
 # to a stand-in App Server, its summary opened with the device's key; a
 # token's session kept from the password; a deleted name refused; a guest
-# in a room and what it stored gone; on SQLite the quota refusing and
+# in a room and what it stored gone; another host's own anonymous logins
+# (authentication = "anonymous") as they were before the package; on SQLite the quota refusing and
 # trimming; the bytestreams proxy's last block; Prosody upgraded to
 # packages.prosody.im's 13.0.9 under it, all of that again; the package
 # removed: Prosody starts and serves as before. KEEP=1 leaves the container.
@@ -66,6 +67,9 @@ Component "proxy.$DOMAIN" "proxy65"
     proxy65_address = "127.0.0.1"
 Component "push.$DOMAIN"
     component_secret = "rig"
+-- somebody's own anonymous host (a Jitsi Meet's guests), nothing of ours on it
+VirtualHost "anon.$DOMAIN"
+    authentication = "anonymous"
 CFG
 }
 OURS='"apush"; "account_quota"; "guests"; "token_session"; "tombstones_stored"; "proxy65_flush";'
@@ -75,7 +79,7 @@ in_ sh -euc 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install 
     lua-dbi-sqlite3 lua-unbound curl ca-certificates openssl procps' >/dev/null 2>&1
 echo "      $(in_ dpkg-query -W prosody prosody-modules | xargs)"
 in_ sh -euc "cd /etc/prosody/certs; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=$DOMAIN \
-    -addext subjectAltName=DNS:$DOMAIN -keyout $DOMAIN.key -out $DOMAIN.crt 2>/dev/null; chgrp prosody $DOMAIN.key; chmod 0640 $DOMAIN.key"
+    -addext subjectAltName=DNS:$DOMAIN,DNS:anon.$DOMAIN -keyout $DOMAIN.key -out $DOMAIN.crt 2>/dev/null; chgrp prosody $DOMAIN.key; chmod 0640 $DOMAIN.key"
 
 # a file somebody has edited: else the upgrade below puts the other package's
 # there, which includes no conf.d
@@ -85,6 +89,8 @@ in_ sh -c 'echo "-- edited here" >> /etc/prosody/prosody.cfg.lua'
 configure '' ''
 restart
 in_ prosodyctl shell module list $DOMAIN > "$work/before"
+out=$(c anon anon.$DOMAIN nopow)
+check "before: a host with Prosody's own anonymous logins takes one" has "anonymous: accepted"
 "$ENGINE" cp "$deb" "$NAME:/tmp/ours.deb"
 in_ sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /tmp/ours.deb' >/dev/null 2>&1
 check "apt installs $(basename "$deb") on $(running)" \
@@ -132,6 +138,9 @@ account_quota = 60000' "$OURS"
     c unregister gone$n@$DOMAIN secret >/dev/null
     out=$(c register $DOMAIN gone$n secret)
     check "$1: a deleted name is refused" matches "^register gone$n: error"
+    out=$(c anon anon.$DOMAIN nopow)
+    check "$1: the host with Prosody's own anonymous logins takes one as before, guests being on beside it" \
+        eval 'has "anonymous: accepted" && ! said "traceback"'
     c mucroom bob$n@$DOMAIN secret room$n@conference.$DOMAIN bob >/dev/null
     out=$(c guest $DOMAIN bob$n@$DOMAIN room$n@conference.$DOMAIN - 1)
     check "$1: a guest speaks in the room and reaches nobody else" \
