@@ -350,10 +350,20 @@ acl:
     ip:
       - 127.0.0.0/8
       - ::1/128
-  ## admin@<domain>: a user's local part matches on this server's host
+  ## The administrator: admin@<domain>, the whole address. The operator
+  ## makes the account (ejabberdctl register admin <domain> <password>); no
+  ## client can (role_names below). By the name alone, as this was before
+  ## 0.1.1, whoever registered it first was the administrator.
   admin:
     user:
-      - admin
+      - "admin@@DOMAIN@"
+  ## The names of a role, which no client registers, in band or through an
+  ## invitation (the access rule register): the administrator's, and those
+  ## people take for the server's own voice. ejabberdctl register makes
+  ## them, since it asks no access rule.
+  role_names:
+    user_regexp:
+      - "^(admin|administrator|root|sysadmin|sysop|support|abuse|security|postmaster|hostmaster|webmaster|noc)$"
   ## the Telegram gateway (tackygram, compose.tackygram.yaml), the one
   ## component mod_privilege below trusts
   telegram_gateway:
@@ -424,10 +434,12 @@ access_rules:
     - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list. Not a name an anonymous user could have
-  ## (the ACL guest_names): digits alone, 16 or more. mod_register's access (below) names this rule, and an
+  ## (the ACL guest_names): digits alone, 16 or more. Nor the name of a
+  ## role (the ACL role_names: admin and the like). mod_register's access (below) names this rule, and an
   ## invitation's registration goes through it too.
   register:
     - deny: guest_names
+    - deny: role_names
     - allow: all
   ## Whose removal leaves a tombstone (mod_tombstones below): the accounts.
   ## A guest is removed once its session has ended, when the ACL anonymous

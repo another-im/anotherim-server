@@ -1402,11 +1402,39 @@ A server on ProcessOne's ejabberd package gets the same with four things:
 
 ### The admin
 
-`admin@<domain>` is the admin. To create the account:
+`admin@<domain>` is the admin, and only the operator makes that account:
 
 ```sh
 docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl register admin <domain> <password>
 ```
+
+Do it right after the first `make up`. No client can register `admin`, in
+band or through an invitation, nor the other names of a role
+(`administrator`, `root`, `postmaster`, `abuse`, `security`, `support`,
+`hostmaster`, `webmaster`, `noc`, `sysadmin`, `sysop`); `ejabberdctl
+register` makes them. The admin may run the ad-hoc administration commands
+(XEP-0133) from a client: other accounts' passwords, their removal, the
+node's restart.
+
+**Before 0.1.1** the admin was whoever held the name `admin`, and a client
+could register it: on a server whose operator had not made the account
+yet, the first stranger to register `admin` was its administrator. On a
+deployment made with an older image, make sure the account is yours: the
+command above; if it answers that the account exists and you did not make
+it, `ejabberdctl change_password admin <domain> <password>` and
+`ejabberdctl kick_user admin <domain>`. A stranger who held the name could
+set any account's password and so open it: look in ejabberd's log (`make
+logs`) for the passwords changed since the server was made, give those
+users new ones, and look at the accounts that are there (`ejabberdctl
+registered_users <domain>`). The fix is in the image: pull
+0.1.1 and `make up`; nothing in `state/` changes, and an administrator
+called `admin@<domain>` stays one.
+
+With `SERVER=prosody` there is no such name: the first administrator comes
+by the invitation "Three servers" shows, and others by `prosodyctl`. With
+`SERVER=openfire` the account `admin` is there from the first start, its
+password made by `make env` (`ADMIN_PASSWORD` in
+`state/<domain>/openfire.env`), so no client can take it.
 
 The admin API on the loopback's 5280 takes the admin's OAuth token alone
 (no password, nothing for the address; the sidecars share that loopback):
@@ -1659,6 +1687,7 @@ make test-prosody       # live: a deployment with SERVER=prosody, all it does, C
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min
 make test-client-access # live: XEP-0494, a user's clients listed and revoked
+make test-admin-name    # live: no client registers admin or another role's name; ejabberdctl does; ~1 min
 make test-tombstones    # live: a deleted username refused, freed by hand, expired
 make test-account-quota # live: the account quota: PEP to the byte, the archive trimmed
 make test-archive-partition # the archive partitioned: migration under a writer, plans, rollback, the image on it; ~5 min
