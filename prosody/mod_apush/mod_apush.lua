@@ -60,6 +60,8 @@ local NS = {
 	stanza_id = "urn:xmpp:sid:0";
 	occupant_id = "urn:xmpp:occupant-id:0";
 	delay = "urn:xmpp:delay";
+	pubsub_event = "http://jabber.org/protocol/pubsub#event";
+	mucsub_messages = "urn:xmpp:mucsub:nodes:messages";
 	chatstates = "http://jabber.org/protocol/chatstates";
 	xep0334 = "urn:xmpp:hints";
 };
@@ -302,6 +304,42 @@ local function own_carbon(msg, account)
 	return msg, false;
 end
 
+-- A room's message for a member who has no session in the room, as the
+-- group rooms (MUX) and ejabberd's MUC/Sub send it to the bare JID: a
+-- message from the room with an event of the node of messages, the room's
+-- groupchat message inside. Opened only when it comes from a room's bare
+-- address (a name before the @, no resource, and a service that is neither
+-- one of this server's account hosts nor a pubsub service of its, whose
+-- items anyone may write) and holds a message of that very room; the
+-- message's `to` is the wrapper's. Second: the wrapper is the sender's own
+-- copy (the push hint of kind own), for which nothing is pushed.
+local function room_event(msg)
+	local t = msg.attr.type;
+	if t == "error" or t == "groupchat" or t == "headline" then return nil end
+	local node, service, resource = jid_split(msg.attr.from);
+	if not node or resource then return nil end
+	local h = prosody.hosts[service];
+	if h and (h.type == "local" or (h.modules and h.modules.pubsub)) then return nil end
+	local event = msg:get_child("event", NS.pubsub_event);
+	local items = event and event:get_child("items");
+	local item = items and items.attr.node == NS.mucsub_messages and items:get_child("item");
+	if not item then return nil end
+	for _, el in ipairs(item.tags) do
+		if el.name == "message" and el.attr.xmlns == "jabber:client" then
+			if el.attr.type ~= "groupchat" or key(el.attr.from) ~= key(msg.attr.from) then return nil end
+			-- as a stanza of the stream is: its namespace the default one
+			local inner = st.clone(el);
+			inner.attr.xmlns, inner.attr.to = nil, msg.attr.to;
+			for _, c in ipairs(inner.tags) do
+				if c.attr.xmlns == "jabber:client" then c.attr.xmlns = nil end
+			end
+			local hint = msg:get_child("no-push", NS.hints);
+			return inner, hint ~= nil and hint.attr.kind == "own";
+		end
+	end
+	return nil;
+end
+
 local function is_album(msg) return child(msg, "file-sharing", NS.sfs) ~= nil end
 
 -- Under OMEMO 2 only a payload with a body beside it is a message; under
@@ -381,6 +419,11 @@ local function classify(stanza, account)
 	if stanza.name ~= "message" then return "skip" end
 	local msg, sent = own_carbon(stanza, account);
 	if sent then return "skip", msg end
+	local wrapped, own = room_event(msg);
+	if wrapped then
+		if own then return "skip", wrapped end
+		msg = wrapped;
+	end
 	local t = msg.attr.type;
 	if t == "error" or t == "headline" then return "skip", msg end
 	-- no from, or none that is a JID (a carbon's inner message is not checked by Prosody)

@@ -11,3 +11,6 @@ services:
   apushd:
     environment:
       APUSHD_LOG: debug
+  # a throw-away database: no fsync (the shared machine's disk)
+  postgres:
+    command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]

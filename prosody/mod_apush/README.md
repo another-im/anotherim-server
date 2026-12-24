@@ -119,7 +119,11 @@ without a device key gets contentless pushes, and no read or call-end push.
   room's occupants (`ann` in `Ann Bee`); it stops at `.` and `-`.
 - Replacing the same install's old token: mod_cloud_notify's
   `push_max_devices` (5) drops the oldest instead.
-- XEP-0452 and MUC/Sub room notifications (Prosody has neither).
+- XEP-0452 notifications of a mention (`urn:xmpp:mmn:0`). A room's message
+  in a MUC/Sub wrapper, as the group rooms (MUX) send it to a member with
+  no session in the room, is opened and decided as a room's message.
+- Prosody's own rooms for a phone whose session has ended: a room writes
+  to its occupants alone, and the module never sees such a message.
 
 ## Tests
 
