@@ -52,11 +52,11 @@ public final class QuotaCommand {
             }
         });
         String domain = args[1];
-        long limit = Long.parseLong(args[2]);
+        long limit = QuotaModule.limit(Long.parseLong(args[2])); // 0: none
         if (args[0].equals("usage")) {
             Quota.Usage u = Quota.usage(args[3], args[3] + "@" + domain);
             System.out.printf("pep\t%d%nvcard\t%d%noffline\t%d%nmam\t%d%ntotal\t%d%nlimit\t%d%n",
-                u.pep(), u.vcard(), u.offline(), u.mam(), u.total(), limit);
+                u.pep(), u.vcard(), u.offline(), u.mam(), u.total(), limit == Long.MAX_VALUE ? 0 : limit);
         } else {
             for (String username : args.length > 3 ? List.of(args[3]) : Quota.past(domain, limit)) {
                 Quota.Trimmed t = Quota.trim(username, domain, limit);

@@ -20,6 +20,7 @@ public final class Props implements AutoCloseable {
         return switch (call.getMethod().getName()) {
             case "getLocale" -> java.util.Locale.ENGLISH;
             case "getProperty" -> value != null || args.length < 2 ? value : args[1];
+            case "getLongProperty" -> value != null ? Long.valueOf(value) : args[1];
             case "getIntProperty" -> value != null ? Integer.valueOf(value) : args[1];
             case "getBooleanProperty" -> value != null ? Boolean.valueOf(value) : args.length > 1 ? args[1] : Boolean.FALSE;
             default -> Mockito.RETURNS_DEFAULTS.answer(call);

@@ -48,7 +48,7 @@ wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare r
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$D"; return; fi
     [ "$live" != 1 ] || [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
-    wipe; cd "$root/state" && rm -rf -- "o.$D"
+    wipe; cd "$root/state" && rm -rf -- "o.$D" "new.$D"
     cd "$root" && rm -rf -- norooms
 }
 on_exit cleanup
@@ -60,11 +60,15 @@ mkdir -p "$tmpserver" && : > "$tmpserver/env.sh"
 menv MUX=1 >/dev/null
 check "without ROOMS: nothing of it in compose.env or settings.env" eval '! grep -q ROOMS "$state/compose.env" "$state/settings.env"'
 check "and MUX is mux.<domain>" line "$state/mux/env" "MUX_DOMAIN=mux.$D"
+check "MUX beside the server's own rooms is told nothing of it" eval '! grep -q CREATE_BY_PRESENCE "$state/mux/env"'
+check "  and ROOMS_BY_JOIN is not its setting" \
+    grep -q 'ROOMS_BY_JOIN is for ROOMS=mux' <<<"$(menv MUX=1 ROOMS_BY_JOIN=1 || true)"
 secret=$(sed -n 's/^COMPONENT_SECRET=//p' "$state/mux/env")
+rm -f "$state/unstarted"    # as after its first make up: started
 before=$(cat "$state/compose.env" "$state/settings.env" "$state/mux/env"; grep MUX_COMPONENT "$state/secrets.env")
 out=$(menv ROOMS=mux || true); echo "      $(tail -1 <<<"$out")"
-check "ROOMS=mux on a deployment there is: refused, naming the conversion and the flag" \
-    eval 'grep -q "has its rooms on muc" <<<"$out" && grep -q "migrate/" <<<"$out" && grep -q "ROOMS_CONVERTED=1" <<<"$out"'
+check "ROOMS=mux on a deployment that has started: refused, naming what is left behind, the conversion and the word" \
+    eval 'grep -q "ROOMS is fixed once a deployment has started: this one has ROOMS=muc" <<<"$out" && grep -q "the rooms. conversion is written, not released yet" <<<"$out" && grep -q "CONVERTED=1" <<<"$out"'
 check "and nothing is changed" [ "$(cat "$state/compose.env" "$state/settings.env" "$state/mux/env"; grep MUX_COMPONENT "$state/secrets.env")" = "$before" ]
 out=$(menv ROOMS=mux ROOMS_CONVERTED=1)
 check "with ROOMS_CONVERTED=1 it is taken" line "$state/compose.env" ROOMS=mux
@@ -76,18 +80,29 @@ check "ROOMS=mux is in settings.env, for the image" line "$state/settings.env" R
 [ $SERVER != ejabberd ] || check "the guests' services are conference.<domain> alone, anonymous logins on" \
     eval 'line "$state/settings.env" "EJABBERD_MACRO_GUEST_SERVICES=[conference.$D]" && line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=[sql, anonymous]"'
 check "make env says what it is and what it is meant for" \
-    eval 'grep -q "rooms: the group rooms (MUX) is conference.$D" <<<"$out" && grep -q "Meant for MUX 0.4.0-beta2 on" <<<"$out"'
+    eval 'grep -q "rooms: the group rooms (MUX) is conference.$D" <<<"$out" && grep -q "Meant for MUX 0.4.0 on" <<<"$out"'
 zone=$(mk dns DOMAIN=$D IP=$IP)
 check "the zone: conference and sfu, no mux" \
     eval 'grep -qE "^conference +IN A" <<<"$zone" && grep -qE "^sfu +IN A" <<<"$zone" && ! grep -qE "^mux |_tcp\.mux " <<<"$zone"'
 check "the certificate's names: no mux.<domain>" [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D" ]
 check "make show says it" grep -q "ROOMS  *mux: the group rooms (MUX) as conference.$D" <<<"$(mk show DOMAIN=$D)"
+# a room made by joining (ROOMS_BY_JOIN): off where rooms were converted, on for a new deployment
+check "after a conversion a client makes no room by joining: ROOMS_BY_JOIN=0, MUX told 0, and make env says why" \
+    eval 'line "$state/compose.env" ROOMS_BY_JOIN=0 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=0 && grep -q "off until the old rooms are converted" <<<"$out" && grep -q "ROOMS_BY_JOIN=1 turns it on" <<<"$out"'
+out=$(menv ROOMS_BY_JOIN=1); menv >/dev/null
+check "the operator turns it on by hand, and it stays: MUX's env says 1, its command is as it was" \
+    eval 'line "$state/compose.env" ROOMS_BY_JOIN=1 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && [ ! -e "$state/compose.rooms.yaml" ]'
+[ "$live" = 1 ] || {
+    out=$(mk env DOMAIN=new.$D IP=$IP SERVER=$SERVER ROOMS=mux)
+    check "a deployment made new with ROOMS=mux: on from the start" \
+        eval 'line "$root/state/new.$D/compose.env" ROOMS_BY_JOIN=1 && line "$root/state/new.$D/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && grep -q "a client makes a room by entering an address nobody uses" <<<"$out"'
+}
 menv >/dev/null
 check "a make env without ROOMS keeps it" eval 'line "$state/compose.env" ROOMS=mux && line "$state/mux/env" "MUX_DOMAIN=conference.$D"'
 out=$(menv MUX=0 || true)
 check "MUX=0 beside it is refused" grep -q 'MUX=0 beside it cannot be' <<<"$out"
 out=$(menv ROOMS=muc || true)
-check "back to muc is refused the same way" grep -q 'has its rooms on mux' <<<"$out"
+check "back to muc is refused the same way" grep -q 'ROOMS is fixed once a deployment has started: this one has ROOMS=mux' <<<"$out"
 menv ROOMS=muc ROOMS_CONVERTED=1 >/dev/null
 check "and with the flag taken: mux.<domain> again in MUX's env and the map, the secret kept, no ROOMS line" \
     eval 'line "$state/mux/env" "MUX_DOMAIN=mux.$D" && line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$D: {password: $secret}}" && ! grep -q ROOMS "$state/compose.env" "$state/settings.env"'

@@ -17,7 +17,7 @@ peers=every Matrix server
 image=MATRIGRAM_IMAGE
 # no released image yet: MATRIGRAM=1 is taken with MATRIGRAM_IMAGE given (or
 # as the deployment has it) and else answered "not available yet"
-awaits=matrigram, the Matrix gateway, has no released image yet
+awaits=matrigram, the Matrix gateway, has no released image yet (its first version is 0.1.0-rc1)
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=MATRIX_COMPONENT x matrix
 # made when the part is first on: a deployment without it has no line of it

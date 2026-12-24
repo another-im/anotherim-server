@@ -214,17 +214,20 @@ module:hook("resource-unbind", function (event)
 	end);
 end);
 
+-- Where a session leaves something: names are looked for there
+local STORES = { { "roster" }, { "pep" }, { "private" }, { "vcard" }, { "archive", "archive" }, { "offline", "archive" } };
+
 -- What a crash left: this is a fresh start, so no guest is there
 local function sweep()
 	local names = {};
-	for _, engine in pairs(module:shared("/*/sql/connections")) do
-		engine:transaction(function ()
-			for _, name in ipairs { "prosody", "prosodyarchive" } do
-				for row in engine:select('SELECT DISTINCT "user" FROM "' .. name .. '" WHERE "host"=?', host) do
-					if row[1]:match(GUEST_NAME) then names[row[1]] = true end
-				end
+	for _, store in ipairs(STORES) do
+		local s = module:open_store(store[1], store[2]);
+		local ok, users, state, var = pcall(function () return s:users() end);
+		if ok and users then
+			for name in users, state, var do
+				if name:match(GUEST_NAME) then names[name] = true end
 			end
-		end);
+		end
 	end
 	local n = 0;
 	for name in pairs(names) do
@@ -238,5 +241,8 @@ function module.unload()
 	provider.get_sasl_handler = get_sasl_handler;
 end
 
+if services:empty() then
+	module:log("error", "guests_services is empty: guests may log in and have no rooms to go to (guests_services = { \"conference.%s\" })", host);
+end
 module:log("info", "guests: welcome in %s (proof of work %d digits, %d an address in %d s, %d at once)",
 	tostring(services), pow_digits, max_per_ip, window, max_guests);

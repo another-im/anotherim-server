@@ -34,7 +34,7 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-prosody:latest}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.2}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:latest}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
@@ -103,8 +103,8 @@ out=$(compose exec -T prosody sh -c 'id -u; cat /proc/[0-9]*/status | sed -n "s/
 check "nothing in the container is root, no capabilities" has 9000 "$(printf 'CapEff:\t0000000000000000')"
 out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | sort)
 check "the component ports are on the loopback alone, 5445 is not, and no port else but the documented ($(xargs <<<"$out"))" \
-    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5351 5443 5445 7777" ] &&
-          ! grep -E ":(14E3|14E4|14E6|14E7|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
+    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5351 5352 5443 5445 7777" ] &&
+          ! grep -E ":(14E3|14E4|14E6|14E7|14E8|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
 out=$(c offer $DOMAIN 5222)
 sed 's/^/      /' <<<"$out"
 check "SCRAM-SHA-256 alone, with channel binding, over SASL and SASL2" \
@@ -308,7 +308,7 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     check "an anonymous login wants the proof of work, over SASL and SASL2 (Bind 2, no token)" \
         eval '[ "$(grep -c "refused not-authorized (proof of work required)" <<<"$out")" = 2 ] &&
               has "anonymous: accepted" "anonymous2: accepted" "bind2: bound" "token: none"'
-    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN lounge@mux.$DOMAIN 12 > "$state/guest.log" 2>&1 &
+    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN lounge@mux.$DOMAIN 60 > "$state/guest.log" 2>&1 &
     held=$!
     wait_for 90 grep -q '^ready \|Traceback' "$state/guest.log" || true
     out=$(cat "$state/guest.log")

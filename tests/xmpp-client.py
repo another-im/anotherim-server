@@ -431,13 +431,13 @@ NS_MUC = "http://jabber.org/protocol/muc"
 
 
 def join(s, room, nick):
-    """Joins ROOM as NICK; returns the self-presence."""
+    """Joins ROOM as NICK; returns the self-presence, which may have another nick (status 210: MUX gives a member its own)."""
     s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room + "/" + nick), NS_MUC))
     while True:
         el = s.read()
         if el is None:
             raise RuntimeError("no self-presence from %s" % room)
-        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room + "/" + nick:
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").partition("/")[0] == room:
             if el.get("type") == "error":
                 raise RuntimeError("join: %s" % ET.tostring(el).decode())
             if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
@@ -3278,7 +3278,10 @@ def moderate(host, port, owner, password, other, other_password, room_jid):
         if res is not None:
             text = "yes" if "take this back" in "".join(res.itertext()) else text
             if res.get("id") == id_:
-                tomb = "yes" if res.find(".//" + q("urn:xmpp:message-retract:1", "retracted")) is not None else "no"
+                # Prosody's mod_muc_moderation writes it under the older namespace
+                tomb = ("yes" if res.find(".//" + q("urn:xmpp:message-retract:1", "retracted")) is not None else
+                        "yes, as urn:xmpp:message-retract:0" if res.find(".//" + q("urn:xmpp:message-retract:0", "retracted")) is not None
+                        else "no")
     print("archive: the text %s, a tombstone %s" % (text, tomb), flush=True)
     a.close()
     b.close()

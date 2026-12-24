@@ -45,6 +45,7 @@ end });
 local module = { host = HOST, _log = function () end };
 local function option(_, _, default) return default end
 module.get_option_number, module.get_option_boolean = option, option;
+function module:get_option_inherited_set() return require "prosody.util.set".new { "smacks" } end
 function module:depends() end
 function module:log() end
 function module:add_feature() end
@@ -416,6 +417,80 @@ p:close();
 if not said:find("not found", 1, true) then
 	eq("on an old Lua it says what it needs", said:match("mod_apush needs Lua 5.3 or later, and this Prosody runs on Lua 5.1") or said,
 		"mod_apush needs Lua 5.3 or later, and this Prosody runs on Lua 5.1");
+end
+
+---------------------------------------------------------------------------
+-- A room's message for a member with no session in the room: the MUC/Sub
+-- wrapper MUX (and ejabberd) sends to the bare JID
+---------------------------------------------------------------------------
+do
+	local ROOM = "lounge@mux.test";
+	local n = 0;
+	-- a.from: the wrapper's sender; a.extra: more of the wrapper's children
+	local function mucsub(inner, a)
+		a = a or {};
+		n = n + 1;
+		return msg(a.from or ROOM, "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='"
+			.. (a.node or "urn:xmpp:mucsub:nodes:messages") .. "'><item id='i" .. n .. "'>"
+			.. "<message xmlns='jabber:client' type='groupchat' from='" .. (a.inner_from or ROOM .. "/bob")
+			.. "' to='" .. ROOM .. "' id='" .. (a.id or "w" .. n) .. "'>" .. (inner or "<body>hi all</body>")
+			.. "</message></item></items></event>" .. (a.extra or ""), { type = a.type or "normal" });
+	end
+	local function register_with(resource, node, fields)
+		local session = session_at(resource);
+		local form = st.stanza("x", { xmlns = "jabber:x:data", type = "submit" });
+		fields.apushEncryptionPublicKey = PUB;
+		for var, v in pairs(fields) do form:tag("field", { var = var }):text_tag("value", v):up() end
+		local iq = st.iq({ type = "set", id = "e", from = session.full_jid })
+			:tag("enable", { xmlns = "urn:xmpp:push:0" }):add_child(form):reset();
+		local i = { jid = "push.test", node = node };
+		fire("cloud_notify/registration", { origin = session, stanza = iq, push_info = i });
+		return i;
+	end
+	local MENTION = "<body>ann: look</body><reference xmlns='urn:xmpp:reference:0' type='mention' begin='0' end='3' uri='xmpp:"
+		.. ROOM .. "/ann'/>";
+
+	local s, why = push(info, mucsub());
+	eq("a room's message in a MUC/Sub wrapper is a push", s and s.kind or why, "message");
+	eq("of the room", s and s.chat, ROOM);
+	eq("with the sender's nick", s and s.nick, "bob");
+	s, why = push(info, mucsub(nil, { extra = "<no-push xmlns='https://ns.another.im/hints/0' kind='own'/>" }));
+	eq("the sender's own copy is none", s == nil and why, "apush: nothing to wake for");
+
+	s, why = push(info, mucsub(nil, { from = ROOM .. "/bob" }));
+	eq("a wrapper from an occupant's address, not the room's, is not opened", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { from = "eve@x.test" }));
+	eq("nor one whose message is another room's", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { from = "lounge.mux.test", inner_from = "lounge.mux.test/bob" }));
+	eq("nor one from an address without a room's name", s == nil and why, "apush: nothing to wake for");
+	prosody.hosts[HOST].type = "local";
+	s, why = push(info, mucsub(nil, { from = "eve@" .. HOST, inner_from = "eve@" .. HOST .. "/bob" }));
+	eq("nor one from an account of this server (its PEP: anyone's items)", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { node = "urn:xmpp:mucsub:nodes:presence" }));
+	eq("nor another node's event", s == nil and why, "apush: nothing to wake for");
+	s, why = push(info, mucsub(nil, { type = "groupchat" }));
+	eq("nor a wrapper that is itself a groupchat message", s == nil and why, "apush: nothing to wake for");
+
+	-- a session of the account sits in the room beside: its copy and the wrapper are one message
+	-- (a room of its own: the first room's window holds a second push back)
+	local HALL = "hall@mux.test";
+	local direct = msg(HALL .. "/bob", "<body>once</body><stanza-id xmlns='urn:xmpp:sid:0' by='" .. HALL .. "' id='sid-1'/>",
+		{ type = "groupchat" });
+	s, why = push(info, direct);
+	eq("a room's message to a session in the room is a push", s and s.kind or why, "message");
+	s, why = push(info, mucsub("<body>once</body><stanza-id xmlns='urn:xmpp:sid:0' by='" .. HALL .. "' id='sid-1'/>",
+		{ from = HALL, inner_from = HALL .. "/bob" }));
+	eq("and its wrapper beside it no second one", s == nil and why, "apush: decided already");
+
+	local only = register_with("only", "tok-only", { apushMentionsOnly = ROOM .. " ann" });
+	s, why = push(only, mucsub());
+	eq("a mentions-only room: a wrapped message without a mention is none", s == nil and why,
+		"apush: a mentions-only room, and no mention");
+	s, why = push(only, mucsub(MENTION));
+	eq("a wrapped mention is a push, flagged", s and s.mention or why, true);
+	local muted = register_with("muted", "tok-muted", { apushMuted = ROOM });
+	s, why = push(muted, mucsub(MENTION));
+	eq("a muted room's wrapped message is none", s == nil and why, "apush: the chat is muted");
 end
 
 print(string.format("%d of %d", ran - failed, ran));

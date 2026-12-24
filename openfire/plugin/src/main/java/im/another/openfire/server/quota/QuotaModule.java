@@ -40,7 +40,6 @@ import java.util.TimerTask;
  */
 public class QuotaModule implements Module, PacketInterceptor {
     private static final Logger Log = LoggerFactory.getLogger(QuotaModule.class);
-    static final int LIMIT = 134_217_728;
     static final String TEXT = "The account's storage is full";
     private static final String PUBSUB = "http://jabber.org/protocol/pubsub";
     private static final int REMEMBERED = 10_000;
@@ -64,8 +63,12 @@ public class QuotaModule implements Module, PacketInterceptor {
     }
 
     static long limit() {
-        int limit = Settings.number("quota.limit", LIMIT);
-        return limit == 0 ? Long.MAX_VALUE : limit;
+        return limit(Settings.number("quota.limit", 0));
+    }
+
+    /** A quota nobody has set is none: it deletes history. */
+    static long limit(long bytes) {
+        return bytes <= 0 ? Long.MAX_VALUE : bytes;
     }
 
     @Override
@@ -74,6 +77,9 @@ public class QuotaModule implements Module, PacketInterceptor {
             return;
         }
         Quota.define();
+        if (limit() == Long.MAX_VALUE) {
+            Log.info("Accounts have no storage quota: plugin.anotherim.quota.limit is not set, or 0");
+        }
         worker = new Worker("quota", 1);
         timer = new TimerTask() {
             @Override
@@ -100,6 +106,9 @@ public class QuotaModule implements Module, PacketInterceptor {
 
     private void cleanup() throws SQLException {
         long limit = limit();
+        if (limit == Long.MAX_VALUE) {
+            return;
+        }
         String domain = domain();
         for (String username : Quota.past(domain, limit)) {
             Quota.Trimmed t = Quota.trim(username, domain, limit);
@@ -149,6 +158,9 @@ public class QuotaModule implements Module, PacketInterceptor {
 
     private boolean fits(JID self, Element publish) throws SQLException {
         long limit = limit();
+        if (limit == Long.MAX_VALUE) {
+            return true;
+        }
         long size = 0;
         List<String> ids = new ArrayList<>();
         for (Element item : publish.elements("item")) {

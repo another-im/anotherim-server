@@ -14,6 +14,12 @@ module:set_global();
 local server = require "prosody.net.server";
 local link = server.link;
 
+if server.get_backend() ~= "epoll" then
+	module:log("warn", "does nothing: it is for the epoll network backend, and this is %s", server.get_backend());
+	return;
+end
+module:log("info", "ready: a bytestream's last block goes on at once");
+
 function server.link(from, to, read_size)
 	link(from, to, read_size);
 	function to:ondrain() -- luacheck: ignore 212/self

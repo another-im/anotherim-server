@@ -4,6 +4,7 @@
  */
 package im.another.openfire.server.push;
 
+import im.another.openfire.server.common.Base;
 import org.jivesoftware.openfire.session.LocalClientSession;
 import org.jivesoftware.openfire.streammanagement.TerminationDelegate;
 import org.xmpp.packet.Packet;
@@ -44,7 +45,7 @@ final class Track implements TerminationDelegate {
             return true;
         }
         long now = System.currentTimeMillis();
-        Instant detached = s.getLastDetachedDate();
+        Instant detached = Base.detachedAt(s);
         long since = Math.max(detached == null ? 0 : detached.toEpochMilli(), s.getLastActiveDate().getTime());
         if (!registered) {
             return now - since > allowed.toMillis();

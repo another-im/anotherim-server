@@ -62,7 +62,8 @@ JSON
 mk() {      # mk TREE TARGET DOMAIN SETTING...: make TARGET there, quiet; its output in $tmp/out
     local t=$1 target=$2 d=$3; shift 3
     make -C "$tmp/$t" --no-print-directory -s "$target" DOMAIN="$d" IP=$IP ENGINE="$here/compat/engine" \
-        REGISTRY=registry.example.org/im DELTAGRAM_IMAGE=registry.example.org/im/deltagram:latest "$@" > "$tmp/out" 2>&1
+        REGISTRY=registry.example.org/im DELTAGRAM_IMAGE=registry.example.org/im/deltagram:latest \
+        MUX_IMAGE=registry.example.org/im/mux:0.3 "$@" > "$tmp/out" 2>&1   # (MUX's image named: the Makefile's default moves with MUX's releases)
 }
 st() {      # st TREE DOMAIN: its state directory
     echo "$tmp/$1/state/$2"
@@ -80,7 +81,8 @@ explained() {
         *) cat ;;
     esac
 }
-reasons='compose.env: the line SERVER=ejabberd is new to a deployment made before a server could be chosen (it was ejabberd; compose reads past the line)'
+reasons='compose.env: the line SERVER=ejabberd is new to a deployment made before a server could be chosen (it was ejabberd; compose reads past the line)
+unstarted: an empty file in a deployment made new and not started yet, which make up takes away (the mark for what is fixed once started; a deployment that is there gets none)'
 
 same() {    # same A B: the two state directories hold the same files, modes and bytes
     local a=$1 b=$2 f ok=0
@@ -93,7 +95,7 @@ same() {    # same A B: the two state directories hold the same files, modes and
 }
 masked() {  # masked DIR: every file's lines, what is random in them replaced
     [ -d "$1" ] || return 0
-    (cd "$1" && find . -type f ! -name dns.zone -printf '%P\n' | sort | while IFS= read -r f; do
+    (cd "$1" && find . -type f ! -name dns.zone ! -name unstarted -printf '%P\n' | sort | while IFS= read -r f; do
         case $f in
             apushd/vapid.pem|apushd/register-*.key|tackygram/key|deltagram/key|deltagram/dkim.pem|deltagram/dkim.txt|certs/*)
                 echo "$f: (random)" ;;
@@ -102,7 +104,7 @@ masked() {  # masked DIR: every file's lines, what is random in them replaced
                 explained "$f" < "$f" | sed -E 's/(password: |PASSWORD=|SECRET=|COOKIE=|KEY=|"componentKey": ")[A-Za-z0-9+\/=]+/\1(random)/g' | sort | sed "s|^|$f: |" ;;
             *) explained "$f" < "$f" | sed "s|^|$f: |" ;;
         esac
-    done; find . ! -name dns.zone -printf '%P %m %y\n' | sort)
+    done; find . ! -name dns.zone ! -name unstarted -printf '%P %m %y\n' | sort)
 }
 
 # step OLDTREE NAME WHAT SETTING...: both trees run make env on a copy of
@@ -202,6 +204,8 @@ check "line01: and the next make env needs no flag" mk new env $d
 echo "--- refused by both, the state as it was"
 refused() { # refused TREE DOMAIN SETTING...: make env fails, state/<domain> not changed
     local t=$1 d=$2 before; shift 2
+    # a deployment that is there, as the old tree's is: started (no mark)
+    rm -f "$(st "$t" "$d")/unstarted"
     before=$(masked "$(st "$t" "$d")" | cksum)
     ! mk "$t" env "$d" "$@" && [ "$(masked "$(st "$t" "$d")" | cksum)" = "$before" ]
 }

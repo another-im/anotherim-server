@@ -7,6 +7,7 @@ package im.another.openfire.server.push;
 import im.another.openfire.server.Module;
 import org.jivesoftware.database.DbConnectionManager;
 import org.jivesoftware.openfire.XMPPServer;
+import org.jivesoftware.openfire.component.ExternalComponentManager;
 import org.jivesoftware.openfire.event.UserEventDispatcher;
 import org.jivesoftware.openfire.event.UserEventListener;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
@@ -89,10 +90,7 @@ public final class PushModule implements Module {
         xmpp.getIQRouter().addHandler(handler);
         xmpp.getIQDiscoInfoHandler().addUserFeaturesProvider(handler);
         Xml.SEALED_SIGNALS.forEach(xmpp.getIQDiscoInfoHandler()::addServerFeature);
-        if (server.seesUnacked() && !Settings.asksEachTime()) {
-            Log.warn("Push goes without its check for messages not acknowledged: stream.management.requestFrequency is not 1. "
-                + "A frozen device is pushed once its connection ends.");
-        }
+        Advice.lines(server.domain(), ExternalComponentManager.canAccess("push")).forEach(Log::warn);
         Log.info("Push is on: {}, {} accounts registered", Settings.current(), store.known().size());
     }
 

@@ -34,7 +34,7 @@ the descriptions say; run it after adding one.
 | `uses` | what it uses when the server has it and does without otherwise | `anonymous` |
 | `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
-| `image_default` | the image under `REGISTRY` when that variable is empty | `mux:0.2` |
+| `image_default` | the image under `REGISTRY` when that variable is empty | `mux:0.3` |
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
 | `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |
 | `compose_<server>` | its compose file with that server; no such line means it does not go with that server yet | `compose.mux.yaml` |
@@ -126,6 +126,34 @@ show` lists it as not available yet. When it is built, `planned` goes and
 the other keys come; nothing in the frame changes. The README does not
 list a planned part among the features.
 
+### Fixed and free
+
+A choice that decides where data lies or who an address is, is fixed once
+the deployment has started (README.md, "What you choose"). The frame's own
+are in the file `choices` at the root; a part or a server names its own in
+its description, one line each:
+
+```
+fixed=NAME FILE HOW DEFAULT WHAT | PROCEDURE
+```
+
+`NAME` is the setting, `FILE` the file of `state/<domain>/` that keeps it,
+`HOW` is `value` (another value is a change) or `list` (taking a word out
+is; adding one is free), `DEFAULT` what it is when the file has no line
+(`-` for nothing), `WHAT` what would be left behind and `PROCEDURE` how
+it is moved, or that there is no procedure yet. `make env` compares what
+is given with what is kept, after every other check and before it writes,
+only on a deployment that has started (`state/<domain>/unstarted` is
+there from the first `make env` until the first `make up`), and
+`CONVERTED=1` lets the change through. MUX's line:
+
+```
+fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behind in their MUX's store, which would not be run any more | the rooms' conversion is written, not released yet
+```
+
+Everything a part does not name stays free: turning it on and off (its
+data is its own and stays), its image, its ports.
+
 ## A server: `<server>/server`
 
 | key | | example (Prosody) |
@@ -140,6 +168,7 @@ list a planned part among the features.
 | `domains`, `domains_why` | `many` when it can have more domains beside the first (`MORE_DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |
+| `note` | a few words `make show` says beside its name | `experimental in this release: ...` (Openfire) |
 | `port` | as a part's | `5222/tcp clients, STARTTLS` |
 
 Its hooks in `<server>/env.sh`: `<server>_check` (refuse the settings it

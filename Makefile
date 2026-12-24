@@ -27,7 +27,12 @@
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
 #   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
+#   make test-prosody-mux [ROOMS_AS=side|rooms]  live: MUX inside a Prosody deployment, beside its rooms or as them (tests/prosody-mux.sh)
+#   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
+#   make modules [SERVER=prosody]      our modules alone, for a server you keep yourself, into dist/ with their
+#                                      checksums: Prosody's as one .deb (prosody/MODULES.md), ejabberd's as module-deb's
+#   make test-prosody-modules          live: that .deb on Debian 13's own Prosody (tests/prosody-modules.sh)
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.12-1 .deb, loaded and used
 #   make test-deb-upgrade FROM_DEBS=DIR  live: a 26.09 .deb server with DIR's packages and its data, upgraded and rolled back
@@ -93,7 +98,7 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
-MUX_IMAGE ?= $(REGISTRY)/mux:0.2
+MUX_IMAGE ?= $(REGISTRY)/mux:0.3
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 # the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
@@ -128,6 +133,21 @@ publish:
 
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
+
+# Our modules alone, for a server the operator keeps himself: a server's
+# own <server>/modules.sh makes them, and ejabberd's are module-deb's.
+.PHONY: modules
+modules:
+	@if [ -x $(server)/modules.sh ]; then $(server)/modules.sh $(ENGINE) dist; \
+	elif [ $(server) = ejabberd ]; then $(MAKE) --no-print-directory module-deb; \
+	else echo "make modules: SERVER=$(server) has no package of its modules yet" >&2; exit 1; fi
+
+# prosody/modules.sh's package on a clean Debian 13 with its own Prosody:
+# installed, used, Prosody upgraded under it, removed. ~3 min.
+.PHONY: test-prosody-modules
+test-prosody-modules:
+	$(MAKE) --no-print-directory modules SERVER=prosody
+	ENGINE=$(ENGINE) tests/prosody-modules.sh
 
 # The modules and the patch package as .debs under dist/, for ProcessOne's
 # ejabberd 26.12-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
@@ -191,6 +211,18 @@ test-prosody:
 	$(MAKE) --no-print-directory image SERVER=prosody
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
+
+# The group rooms inside a Prosody deployment, as a person with a stock
+# client meets them: beside Prosody's own rooms (ROOMS_AS=side, MUX=1) or in
+# their place (ROOMS_AS=rooms, ROOMS=mux) (tests/prosody-mux.sh). And
+# Prosody by combination: which push modules, which of ours, one run each
+# (tests/prosody-combos.sh; tests/prosody-probe.sh measures the account
+# probe on a deployment it left up, and is no gate).
+.PHONY: test-prosody-mux test-prosody-combos
+test-prosody-mux:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh $(ROOMS_AS)
+test-prosody-combos:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-combos.sh $(PUSH) $(OURS)
 
 # A deployment on ejabberd as make env writes it, with the settings of
 # SETTINGS (make env's own: SETTINGS="MUX=1 TACKYGRAM=1", "ROOMS=mux", ...;
@@ -439,6 +471,7 @@ up:
 	$(need_domain)
 	$(need_env)
 	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) ./up.sh
+	@rm -f $(STATE)/unstarted
 	@have=$$($(compose) config --services 2>/dev/null); [ -z "$$have" ] || \
 	    gone=$$($(compose) ps -a --format '{{.Service}}' 2>/dev/null | sort -u | grep -vxF "$$have" | xargs); \
 	[ -z "$${gone:-}" ] || echo "make up: taking away the containers of $$gone, which this deployment no longer has; what they kept (their volumes) stays"
