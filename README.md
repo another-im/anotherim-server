@@ -710,7 +710,10 @@ sudo tar --numeric-owner -C state -cf - chat.example |
   8 messages a second, 2026-12-24; `tests/cluster-loss.sh`). A node
   stopped, or replaced by a new one, loses nothing: its people are
   signed in on another node after half a second, a room that ran on it is
-  silent for up to 7 seconds, MUX's rooms for 2. Killed, the same, but for
+  silent for up to 7 seconds. MUX and the Telegram gateway, when they were
+  connected to that node, are with another after 4 to 33 seconds (five
+  orderly stops; 2 after a kill), and MUX's rooms are silent that long.
+  Killed, the same, but for
   a message on its way into a room of that node at that very moment (one of
   1255 in three runs): it is there only if the client sends it again. A
   message a client got no answer for and sends again may be there twice.
@@ -1018,7 +1021,11 @@ Two ways, chosen at `make env`:
   `*.<domain>`: the gateway's links are on `https://<domain>:5444`. With
   `PUBLIC_PUSH=1` one must name `push.<domain>` (a `*.<domain>` one does),
   with `MUX=1` `mux.<domain>` the same way. For a trial, `make
-  certs-selfsigned DOMAIN=...` makes one.
+  certs-selfsigned DOMAIN=...` makes one. **A renewed certificate** put
+  there is not taken by itself: `podman exec <the ejabberd container>
+  ejabberdctl reload_config` (or `docker exec`) serves it, with no restart
+  and the open sessions kept; in a cluster the files and the command on
+  every host.
 - **`CERTS=acme`.** ejabberd gets a Let's Encrypt certificate itself, for
   the domain and `conference.<domain>` (and `push.<domain>` with
   `PUBLIC_PUSH=1`, `mux.<domain>` with `MUX=1`), over HTTP-01 on port 80, which then has to reach this
