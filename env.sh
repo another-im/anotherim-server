@@ -399,6 +399,9 @@ if [ "$mode" = cluster ]; then
     [ -z "$seed" ] || parts_here=0
     parts_here=$(printenv PARTS_HERE || { [ "$(saved compose.env NODE)" = "$node" ] && saved compose.env PARTS_HERE; } || echo $parts_here)
     case $parts_here in 0|1) ;; *) die "PARTS_HERE is 0 or 1, not '$parts_here'" ;; esac
+    # (the further domains' instances are not built for it: they would sit in one node's namespace)
+    [ "$rooms" = muc ] || for d in $more; do ! has_rooms "$d" ||
+        die "MODE=cluster with ROOMS=$rooms and rooms on more domains ($d) is not built yet: ROOMS_DOMAINS=$DOMAIN gives the first domain rooms alone, or ROOMS=muc"; done
     # given: as it is; else what is kept (a copied state's too), this node and its seed added
     cluster=$(echo ${CLUSTER:-} | tr ',' ' ')
     [ -n "$cluster" ] || for n in $(saved compose.env CLUSTER) $node $seed; do has_word "$n" $cluster || cluster="$cluster $n"; done

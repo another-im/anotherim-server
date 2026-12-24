@@ -276,6 +276,9 @@ check "that state copied to a third host: not there" line "$c1/compose.env" PART
 mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.1 SEED=10.0.0.2 >/dev/null
 check "the first host made anew with SEED: it joins, and runs them only when told" \
     eval 'line "$c1/settings.env" SEED=10.0.0.2 && line "$c1/compose.env" PARTS_HERE=0'
+check "ROOMS=mux with rooms on a further domain is refused in a cluster, and taken with the first domain's alone" \
+    eval 'out=$(mk env DOMAIN=c3.$D "${cl[@]}" NODE=10.0.0.1 ROOMS=mux MORE_DOMAINS=d.$D || true); grep -q "is not built yet: ROOMS_DOMAINS=c3.$D" <<<"$out" && [ ! -e "$t/state/c3.$D" ] &&
+          mk env DOMAIN=c3.$D "${cl[@]}" NODE=10.0.0.1 ROOMS=mux MORE_DOMAINS=d.$D ROOMS_DOMAINS=c3.$D >/dev/null && grep -q "compose.mux-cluster.yaml" "$t/state/c3.$D/compose.env"'
 # make forget: the lost node is taken out by a running one, never a running one or this host's own
 fake=$tmp/compose
 cat > "$fake" <<'EOF'

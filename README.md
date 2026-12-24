@@ -637,7 +637,8 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   `state/<domain>/tackygram/` copied, then `PARTS_HERE=1`, `CLUSTER=` and
   `make up` on the other host, and the records of `sfu.<domain>` and the
   ports they publish follow. Two that run at once split the traffic: each
-  node's users would have a MUX of their own. **MUX is one
+  node's users would have a MUX of their own. (`ROOMS=mux` with rooms on
+  more domains is not built for a cluster and refused.) **MUX is one
   instance on one server, also beside a cluster.** While its host or its
   container is away, its rooms are away: nobody enters them or writes
   there, their voice calls end, and with `ROOMS=mux` those are all the
