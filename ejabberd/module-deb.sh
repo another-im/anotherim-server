@@ -184,6 +184,20 @@ and add mod_apush:
     stale_after: 30        # days; 0 turns it off
     read_push: true        # false turns it off
 
+Rooms: a member who is away is pushed a room'"'"'s messages through MUC/Sub (its
+app subscribes to the room), and ProcessOne'"'"'s default configuration refuses
+that: such a member gets nothing from a room. To allow it, in the mod_muc
+entry that is there already, beside whatever its default_room_options hold:
+
+  mod_muc:
+    default_room_options:
+      allow_subscription: true
+
+It is the default of rooms made after it; a room there already keeps its own
+setting, which its owner changes in the room'"'"'s configuration, or the
+administrator with:
+  ejabberdctl change_room_option ROOM conference.example.org allow_subscription true
+
 then: systemctl restart ejabberd   (a first install or an upgrade of the
 module adds hooks and a process only a module start registers; a change
 of the options alone takes ejabberdctl reload_config)
