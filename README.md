@@ -138,36 +138,36 @@ Realtime.
 |---|---|---|---|
 | **Accounts** | | | |
 | sign-in: SCRAM-SHA-256 over TLS, SASL2, Bind 2, FAST | stock [`test-login`] | stock, and modules `mod_sasl2`, `_bind2`, `_sm`, `_fast` [`test-prosody`] | stock, of Openfire's main branch (5.2.0 to be; 5.1.2 has none of SASL2, Bind 2, FAST, SCRAM-SHA-256) [`test-openfire`] |
-| password change from a session on a device's token | refused, stock [`test-login`] | refused, `mod_token_session` [`test-prosody`] | not tested here |
+| password change from a session on a device's token | refused, stock [`test-login`] | refused, `mod_token_session` [`test-prosody`] | refused, our plugin [`test-openfire`] |
 | open registration behind a proof of work | stock [`test-tombstones`] | no: by invitation only [`test-prosody`] | our plugin [`test-openfire`] |
 | invitations | stock, any account, ten each, a web page | stock, the admins, or any account with `USER_INVITES=1`; an `xmpp:` link, no web page [`test-prosody`] | our plugin [`test-openfire`] |
 | a deleted name never registered again | `mod_tombstones` [`test-tombstones`] | stock, and `mod_tombstones_stored` until its next release [`test-prosody`] | our plugin: kept, and freed by hand [`test-openfire`] |
 | who has access to the account, revoking it (XEP-0494) | `mod_client_access` [`test-client-access`] | module `mod_client_management` with a fix, under its older namespace [`test-prosody`] | our plugin [`test-openfire`] |
-| storage quota per account: 128 MiB, the oldest history goes first | `mod_account_quota` [`test-account-quota`] | `mod_account_quota` for Prosody [`test-prosody`] | not in this tree yet (on the Openfire branch) |
+| storage quota per account: 128 MiB, the oldest history goes first | `mod_account_quota` [`test-account-quota`] | `mod_account_quota` for Prosody [`test-prosody`] | our plugin, 128 MiB, without uploads; a message between two accounts of this server stays until both have let it go [`test-openfire`] |
 | **Messages** | | | |
 | archive, offline | stock [`test-offline`] | stock [`test-prosody`] | the Monitoring plugin, patched, and stock [`test-openfire`] |
-| carbons, bookmarks, blocking, client state | stock | stock | stock; carbons [`test-openfire`]; bookmarks with XEP-0402's own publish-options fail (marked in the test) |
-| resumption (XEP-0198); a session with push held | stock; 24 hours [`test-push-dead`] | stock; 24 hours | not tested here |
+| carbons, bookmarks, blocking, client state | stock | stock | stock; carbons [`test-openfire`]; bookmarks: our app keeps, changes and reads them on a second client (run by hand), a client that knows only XEP-0402's own options cannot keep a second one |
+| resumption (XEP-0198); a session with push held | stock; 24 hours [`test-push-dead`] | stock; 24 hours | stock; a session with push is held a day by our plugin (run by hand) |
 | rooms with archive | stock | stock [`test-prosody`] | stock, with occupant ids [`test-openfire`] |
 | moderation in rooms (XEP-0425) | stock | module `mod_muc_moderation` | our plugin [`test-openfire`] |
 | CAPTCHA-protected rooms | stock, and patches | no: members-only rooms | no |
 | Megolm key claim | `mod_megolm` [`test-megolm`] | no: a claimer uses the device's fallback key | no: a claimer uses the device's fallback key |
 | **Push** | | | |
-| any client (XEP-0357) | stock [`test-push`] | stock [`test-prosody-apush`] | not tested here |
+| any client (XEP-0357) | stock [`test-push`] | stock [`test-prosody-apush`] | our plugin, unit tests only; no push for a room the user is not in |
 | our apps: who wrote, sealed; mutes; calls ring and stop | `mod_apush` [`test-push`] | `mod_apush` for Prosody [`test-prosody`, `test-prosody-apush`] | our plugin: a push sealed for the device and opened with its key [`test-openfire`]; what differs from `mod_apush`: openfire/plugin/README.md |
 | accounts of other servers (`PUBLIC_PUSH=1`): says only that a message came, a call does not ring as a call | apushd [`test-push-public`] | apushd | apushd; not tested here |
 | **Gateways and groups** | | | |
-| Telegram (`TACKYGRAM=1`) | stock, and a `mod_privilege` patch | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone [`test-openfire`: it connects and is granted that] |
+| Telegram (`TACKYGRAM=1`) | stock, and a `mod_privilege` patch | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone [`test-openfire`: it connects and is granted that]; with tackygram 0.6 groups come as invitations, since the bookmarks are not in its grant |
 | its media links (`/tg/`) and upload slots | the gateway's own port; stock | the gateway's own port; stock | the gateway's own port; the HTTP File Upload plugin, patched |
 | Delta Chat (`DELTAGRAM=1`) | stock, and the same patch | stock, and module `mod_privilege` for the gateway's name alone; mail to an address nobody has is dropped at each message, not for an hour at a time [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | no, refused: it has not passed its tests on Openfire yet |
-| MUX (`MUX=1`): text channels | a component [`test-mux`: it connects] | a component: a room made, written to, its archive read [`test-prosody`] | a component [`test-openfire`: it connects] |
+| MUX (`MUX=1`): text channels | a component [`test-mux`: it connects] | a component: a room made, written to, its archive read [`test-prosody`] | a component: a room is made there [`test-openfire`] |
 | MUX: voice | in MUX's own container | the same | the same |
-| MUX: guests from a link | `mod_guests` [`test-guests`] | `mod_guests` for Prosody [`test-prosody`] | our plugin [`test-openfire`] |
+| MUX: guests from a link | `mod_guests` [`test-guests`] | `mod_guests` for Prosody [`test-prosody`] | our plugin: the login, its proof, fence and number [`test-openfire`]; a guest inside a MUX room is not tested |
 | Matrix (`MATRIX_GW=1`) | `mod_matrix_gw` [`test-matrix`] | no | no |
 | sticker packs on `pubsub.<domain>` | stock | stock, nodes made by the admins | not tested here |
 | **Files and calls** | | | |
 | uploads (XEP-0363) | stock [`test-login`] | stock, 1 GiB an account a day [`test-prosody`] | the HTTP File Upload plugin, patched [`test-openfire`] |
-| SOCKS5 proxy for transfers between clients | stock [`test-login`] | stock, and `mod_proxy65_flush` (its last block waited for the sender to hang up) [`test-prosody`] | no: uploads |
+| SOCKS5 proxy for transfers between clients | stock [`test-login`] | stock, and `mod_proxy65_flush` (its last block waited for the sender to hang up) [`test-prosody`] | no: uploads (Openfire's own proxy relays only the older XEP-0096 transfers unless told to relay anyone's, with no access rule and no limits) |
 | STUN and TURN with credentials (XEP-0215) | stock | stock, with eturnal beside it [`test-prosody`] | the External Service Discovery plugin, patched, with eturnal beside it [`test-openfire`] |
 | **Running it** | | | |
 | certificates: files, Let's Encrypt | stock [`test-acme`] | stock, with lego beside it for Let's Encrypt [`test-prosody`] | files: a new one is served without dropping the clients, a patch [`test-openfire`]; Let's Encrypt with lego beside it, configured |
@@ -213,9 +213,10 @@ and apushd read, advertise, answer and send them alone.
 or `openfire`. All three are run the same way: the same `make` targets,
 state directory, clients, apushd and parts, a live test suite each (`make
 test-prosody`, `make test-openfire`, and ejabberd's many). They are not the
-same size ("What each server has" above): a cluster and a proof of work for
-open registration on Prosody are ejabberd's alone, and Openfire is the
-youngest here, built from its main branch.
+same size ("What each server has" above): a cluster is ejabberd's alone; a
+proof of work in front of open registration ejabberd and Openfire have,
+while Prosody registers by invitation; and Openfire is the youngest here,
+built from its main branch.
 
 ```sh
 make image SERVER=prosody              # until it is on the registry
@@ -252,6 +253,20 @@ them (they store SCRAM-SHA-256 hashes, but nothing here moves them).
   talks to a socket inside the container.
 - MUX: a member who is not in a room gets no push for its messages (MUC/Sub
   and XEP-0452, which `mod_apush` for Prosody does not read).
+
+### An Openfire without our plugins
+
+`make image SERVER=openfire PATCHES=0 PLUGIN=0` builds stock Openfire with
+Ignite Realtime's own plugins, and `make test-openfire` on that image says
+what the rest adds: the cases a patch or our plugin makes pass are marked
+as expected to fail there. A stock Openfire of the same line has the
+faults ours has patched (a new certificate not served until a restart, the
+component's sender not checked, a removed account's personal nodes kept),
+and a device's first contact with an offline one uses the fallback key (no
+Megolm key claim). In the container, `openfirectl` has `status`, and with
+our plugin `quota`, `quota-cleanup`, `tombstones` and `free` (a deleted
+name given free). What our plugin does and how it differs from `mod_apush`:
+[openfire/plugin/README.md](openfire/plugin/README.md).
 
 ### What `make env` refuses
 

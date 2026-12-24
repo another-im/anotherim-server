@@ -23,7 +23,7 @@
 # a deleted name kept and freed; the first block of a session that is open;
 # who has access to an account (XEP-0494); a push sealed for the device and
 # opened with its key; a message taken back by a moderator; PostgreSQL away
-# and back; with MUX_IMAGE the guests: their proof, over the WebSocket too,
+# and back; the account quota; with MUX_IMAGE the guests: their proof, over the WebSocket too,
 # their fence, their number, and none once the plugin is unloaded.
 #
 # A case Openfire does not pass is marked `xfail` with the reason, and fails
@@ -328,6 +328,40 @@ out=$(c pepids ann@$DOMAIN secret-ann urn:test:bookmarks)
 check "ann's node has its newest item ($out)" has "items: three"
 out=$(c pepids bob@$DOMAIN secret-bob urn:test:bookmarks)
 patched pubsub-purge "bob's has all of his ($out)" has "items: one three two"
+if ours; then
+    # the account quota, 4 MiB for the test in place of 128
+    LIMIT=4194304
+    part() { octl quota "$1" | awk -v p="$2" '$1 == p { print $2 }'; }
+    property plugin.anotherim.quota.limit $LIMIT
+    for u in quinn rita; do c register $DOMAIN $u secret-$u >/dev/null; done
+    out=$(client pepquota localhost 5223 quinn@$DOMAIN secret-quinn $LIMIT 1 2>&1 || true)
+    show
+    check "the quota: personal nodes filled to the byte, more refused: resource-constraint, wait" \
+        has "accepted: 20 of 200000 bytes" "the next: error resource-constraint wait" "filled to the limit: result" "one item more: error resource-constraint wait"
+    check "what does not grow the account taken, a retract makes room" \
+        has "a replace with one byte more: error resource-constraint wait" "a replace with less: result" "back to the limit: result" \
+            "a new item in its room: result" "and one more: error resource-constraint wait"
+    c keep rita@$DOMAIN secret-rita >/dev/null
+    c mamfill quinn@$DOMAIN secret-quinn rita@$DOMAIN 30 200000 >/dev/null
+    past() { [ "$(part rita mam)" -gt 6000000 ]; }
+    check "an archive goes past it" wait_for 30 past
+    pep=$(part rita pep)
+    out=$(octl quota-cleanup)
+    show
+    gone=$(sed -n "s/^rita@$DOMAIN: \([0-9]*\) archived messages .*/\1/p" <<<"$out")
+    total=$(part rita total)
+    check "the oldest messages go, no more than it takes ($total)" [ "$total" -le $LIMIT -a $((total + 210000)) -gt $LIMIT ]
+    check "all of them for the account whose nodes fill it, the nodes left" [ "$(part quinn mam)/$(part rita pep)" = "0/$pep" ]
+    out=$(c held rita@$DOMAIN secret-rita)
+    show
+    check "the archive begins after what went; the vCard and the node are there" \
+        has "mam: $((30 - ${gone:-0})) first m${gone:-0} last m29" "vcard photo: 20000" "pep k1: yes"
+    property plugin.anotherim.quota.interval 3
+    c mamfill quinn@$DOMAIN secret-quinn rita@$DOMAIN 2 200000 >/dev/null
+    check "the timer does the same" wait_for 40 logged openfire "quinn is past its quota: its 2 oldest"
+    property plugin.anotherim.quota.interval 3600
+    property plugin.anotherim.quota.limit 134217728
+fi
 check "no stanza is in the log" eval '! logged openfire "<body>\|<message\|while you were away"'
 
 # --- the parts whose images are here
@@ -393,10 +427,11 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
         show
         check "it acts for the users in what it was granted, no more, and a component without a grant not at all (XEP-0356)" \
             eval 'matches "^ok " && ! matches "FAIL\|Traceback"'
-        client grants localhost 5347 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" 15 > "$state/grants" 2>&1 & a=$!
-        sleep 6
+        client grants localhost 5347 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" 25 > "$state/grants" 2>&1 & a=$!
+        told() { [ "$(grep -c '^grant:' "$state/grants")" = "$1" ]; }
+        wait_for 15 told 1 || true
         property plugin.privilege.grant.telegram.$DOMAIN "message outgoing"
-        sleep 3
+        wait_for 5 told 2 || true
         property plugin.privilege.grant.telegram.$DOMAIN "message outgoing; no such thing"
         wait $a || true
         out=$(cat "$state/grants")

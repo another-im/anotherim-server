@@ -10,6 +10,8 @@
 #   openfirectl unregister USER
 #   openfirectl tombstones                 the deleted accounts' names, which nobody may register again
 #   openfirectl free USER                  such a name may be registered again
+#   openfirectl quota USER                 what the server keeps for the account, in bytes, and its limit
+#   openfirectl quota-cleanup [USER]       the oldest archived messages of accounts past it go now, not within the hour
 #   openfirectl api METHOD PATH [JSON]     any call: api GET sessions, api GET chatrooms, ...
 set -eu
 usage() { sed -n 's/^#   //p' "$0" >&2; exit 2; }
@@ -41,6 +43,13 @@ password)
     trap 'rm -f "/tmp/ctl.$$"' EXIT
     call PUT "users/$u" --data-binary "@/tmp/ctl.$$"; echo "$u has a new password" ;;
 unregister) u=$(user "${2:-}"); call DELETE "users/$u"; echo "$u is deleted" ;;
+quota|quota-cleanup)
+    [ "$1" = quota-cleanup ] || user "${2:-}" >/dev/null
+    limit=$(call GET system/properties/plugin.anotherim.quota.limit 2>/dev/null | sed -n 's/.*"value":"\([0-9]*\)".*/\1/p')
+    export JDBC_URL="jdbc:postgresql://$SQL_HOST:$SQL_PORT/$SQL_DATABASE?sslmode=$([ "${SQL_SSL:-}" = 1 ] && echo require || echo prefer)"
+    exec /opt/java/openjdk/bin/java -Xmx128m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF -DopenfireHome=/opt/openfire \
+        -cp "/opt/openfire/plugins/anotherim/lib/*:/opt/openfire/lib/*" im.another.openfire.server.quota.QuotaCommand \
+        "$([ "$1" = quota ] && echo usage || echo cleanup)" "$XMPP_DOMAIN" "${limit:-134217728}" ${2:+"$(user "$2")"} ;;
 tombstones|free)
     [ "$1" = tombstones ] || { [ -n "${2:-}" ] || usage; }
     exec /opt/java/openjdk/bin/java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF \
