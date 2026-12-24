@@ -72,7 +72,7 @@ out=$(menv MORE_DOMAINS="$B, three.domains.test")
 sed 's/^/      /' <<<"$out" | cut -c1-240
 check "the hosts' list is in settings.env, the first domain first" \
     line "$state/settings.env" "EJABBERD_MACRO_XMPP_DOMAINS=[\"$D\", \"$B\", \"three.domains.test\"]"
-check "push.<first> goes into every domain's service discovery" line "$state/settings.env" "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$D\"]"
+check "push.<first> and upload.<first> go into every domain's service discovery" line "$state/settings.env" "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$D\", \"upload.$D\"]"
 check "anonymous logins (MUX's guests) are the first domain's alone; the others have accounts" \
     eval 'line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql" && line "$state/settings.env" "EJABBERD_MACRO_HOST_CONFIG={\"$D\": {auth_method: [sql, anonymous]}}"'
 check "compose.env keeps the list" line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"
@@ -188,8 +188,11 @@ r = c.ask(s, "<query xmlns=\"http://jabber.org/protocol/disco#info\"/>", "d2", "
 print("rooms: " + " ".join(sorted("%s/%s" % (i.get("category"), i.get("type")) for i in r.iter("{http://jabber.org/protocol/disco#info}identity"))))
 s.close()' "bob@$B" secret-bob 2>&1 || true)
     sed 's/^/      /' <<<"$items"
-    check "the second domain's service discovery lists its own rooms and push.<first>" \
-        eval 'l=$(head -1 <<<"$items"); grep -qw "conference.$B" <<<"$l" && grep -qw "push.$D" <<<"$l" && ! grep -qw "conference.$D" <<<"$l"'
+    check "the second domain's service discovery lists its own rooms, push.<first> and upload.<first>" \
+        eval 'l=$(head -1 <<<"$items"); grep -qw "conference.$B" <<<"$l" && grep -qw "push.$D" <<<"$l" && grep -qw "upload.$D" <<<"$l" && ! grep -qw "conference.$D" <<<"$l" && ! grep -qw "upload.$B" <<<"$l"'
+    out=$(py /c.py upload localhost 5223 bob@$B secret-bob upload.$D http://localhost:5445 2>&1 || true); sed 's/^/      /' <<<"$out" | tail -3
+    check "an account of the second domain gets an upload slot at upload.<first> and the file goes through" \
+        eval 'grep -q "^put: 201" <<<"$out" && grep -q "^get through .*: 200 same" <<<"$out"'
     check "and its rooms answer" grep -q '^rooms: .*conference/text' <<<"$items"
     items=$(py -c '
 import importlib.util, sys, uuid
@@ -199,7 +202,8 @@ r = c.ask(s, "<query xmlns=\"http://jabber.org/protocol/disco#items\"/>", "d1", 
 print(" ".join(sorted(i.get("jid") for i in r.iter("{http://jabber.org/protocol/disco#items}item"))))
 s.close()' "ann@$D" secret-ann 2>&1 || true)
     echo "      $items"
-    check "the first domain's lists push.<first> once" [ "$(tr ' ' '\n' <<<"$items" | grep -cx "push.$D")" = 1 ]
+    check "the first domain's lists push.<first> and upload.<first> once each" \
+        eval '[ "$(tr " " "\n" <<<"$items" | grep -cx "push.$D")" = 1 ] && [ "$(tr " " "\n" <<<"$items" | grep -cx "upload.$D")" = 1 ]'
     [ $fail = 0 ] || compose logs --tail 30 ejabberd
     if [ -n "${MUX_IMAGE:-}" ]; then
         echo "--- live: ROOMS=mux, a MUX for each of the two domains"

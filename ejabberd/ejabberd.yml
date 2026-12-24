@@ -555,8 +555,9 @@ modules:
   mod_client_access: {}
   mod_client_state: {}
   mod_configure: {}
-  ## extra_domains: with more domains, push.<first domain> in every one's
-  ## items, where the clients look for their push service
+  ## extra_domains: with more domains, push.<first domain> and
+  ## upload.<first domain> in every one's items, where the clients look for
+  ## their push service and their uploads
   mod_disco:
     extra_domains: DISCO_EXTRA
   ## The guests, anonymous sessions (with MUX=1; ejabberd/modules/mod_guests),
@@ -802,6 +803,10 @@ modules:
   ## path is <sha1 of the uploader's bare JID>/<40 random characters>/<name>.
   ## The access rule upload lets the gateways ask too. CORS for the web
   ## client: any origin may GET, HEAD and PUT.
+  ## UPLOAD: begin (with more domains the entry point takes the lines from
+  ## here to "end" out of the modules of all and gives them to the first
+  ## domain alone: ejabberd runs one upload service on one address, and the
+  ## other domains' accounts find upload.<first> in their service discovery)
   mod_http_upload:
     access: upload
     put_url: UPLOAD_URL
@@ -811,6 +816,7 @@ modules:
       "Access-Control-Allow-Origin": "*"
       "Access-Control-Allow-Methods": "GET, HEAD, PUT, OPTIONS"
       "Access-Control-Allow-Headers": "Content-Type"
+  ## UPLOAD: end
   mod_s2s_bidi: {}
   ## XEP-0480: a client that still holds an older hash's credential is moved
   ## to the two stored hashes on login.

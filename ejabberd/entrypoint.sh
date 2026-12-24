@@ -15,8 +15,7 @@
 #
 # ROOMS=mux in the environment (make env ROOMS=mux): the group rooms'
 # component is the rooms' service, conference.<domain>, and ejabberd runs
-# on ejabberd.yml without its own mod_muc and mod_muc_admin (the lines
-# between the two "ROOMS=muc" marks there), a copy made at each start.
+# without its own mod_muc and mod_muc_admin (below, "The configuration").
 #
 # A foreground run waits for PostgreSQL to take connections first, and
 # with NODE and SEED (a cluster) joins the seed's cluster once started.
@@ -29,24 +28,47 @@ esac
 # is the macro XMPP_DOMAINS, a list, made here of the one domain.
 : "${EJABBERD_MACRO_XMPP_DOMAINS:=[${EJABBERD_MACRO_XMPP_DOMAIN:-}]}"
 export EJABBERD_MACRO_XMPP_DOMAINS
+# The configuration ejabberd runs on. As the image has it, ejabberd.yml (or
+# matrix-gw.yml), unless something asks for more; then a file made here at
+# each start that includes:
+#   - with ROOMS=mux or more domains, a copy of ejabberd.yml without the
+#     lines marked for it: mod_muc and mod_muc_admin (ROOMS=mux), and
+#     mod_http_upload (more domains);
+#   - with more domains, mod_http_upload for the first domain alone: one
+#     upload service on one address, which ejabberd lets one host run;
+#   - state/<domain>/quota-exempt.yml when make env mounted it, its acl alone
+#     (the accounts the quota is not for; without it, everybody).
+conf=/opt/ejabberd/conf/ejabberd.yml
+main=${EJABBERD_CONFIG_PATH:-$conf} first= cut=
 case "${ROOMS:-}" in
     ''|muc) ;;
-    mux)
-        [ "${MATRIX_GW:-}" != 1 ] || { echo "ejabberd-entrypoint: ROOMS=mux and MATRIX_GW=1 are not run together" >&2; exit 1; }
-        sed '/^  ## ROOMS=muc: begin/,/^  ## ROOMS=muc: end/d' /opt/ejabberd/conf/ejabberd.yml > /tmp/ejabberd-rooms-mux.yml &&
-            ! grep -q '^  mod_muc' /tmp/ejabberd-rooms-mux.yml ||
-            { echo "ejabberd-entrypoint: ROOMS=mux: ejabberd.yml has no lines marked ROOMS=muc to leave out" >&2; exit 1; }
-        export EJABBERD_CONFIG_PATH=/tmp/ejabberd-rooms-mux.yml ;;
+    mux) cut="$cut -e /^\ \ ##\ ROOMS=muc:\ begin/,/^\ \ ##\ ROOMS=muc:\ end/d" ;;
     *) echo "ejabberd-entrypoint: ROOMS is muc or mux, not '$ROOMS'" >&2; exit 1 ;;
 esac
-# The accounts the quota is not for: when state/<domain>/quota-exempt.yml
-# is there (make env then mounts it), ejabberd runs on a file that includes
-# the configuration and, of that file, its acl alone (the ACL quota_exempt).
-# Without it nothing is included and the quota is for everybody.
-if [ -s /opt/ejabberd/conf/quota-exempt.yml ]; then
-    printf '%s\n' 'include_config_file:' "  \"${EJABBERD_CONFIG_PATH:-/opt/ejabberd/conf/ejabberd.yml}\": {}" \
-        '  "/opt/ejabberd/conf/quota-exempt.yml":' '    allow_only: [acl]' > /tmp/ejabberd-top.yml
-    export EJABBERD_CONFIG_PATH=/tmp/ejabberd-top.yml
+case $EJABBERD_MACRO_XMPP_DOMAINS in
+    *,*) cut="$cut -e /^\ \ ##\ UPLOAD:\ begin/,/^\ \ ##\ UPLOAD:\ end/d"
+        first=/tmp/ejabberd-first.yml
+        { printf '%s\n' 'append_host_config:' "  \"$EJABBERD_MACRO_XMPP_DOMAIN\":" '    modules:'
+          sed -n '/^  ## UPLOAD: begin/,/^  ## UPLOAD: end/p' "$conf" | sed 's/^/    /'; } > "$first"
+        grep -q '^      mod_http_upload:' "$first" ||
+            { echo "ejabberd-entrypoint: more domains: ejabberd.yml has no lines marked UPLOAD to give to the first" >&2; exit 1; } ;;
+esac
+if [ -n "$cut" ]; then
+    [ "${MATRIX_GW:-}" != 1 ] || { echo "ejabberd-entrypoint: MATRIX_GW=1 is not run together with ROOMS=mux or more domains" >&2; exit 1; }
+    main=/tmp/ejabberd-main.yml
+    eval "sed $cut \"\$conf\"" > "$main"
+    case ${ROOMS:-} in mux) ! grep -q '^  mod_muc' "$main" ||
+        { echo "ejabberd-entrypoint: ROOMS=mux: ejabberd.yml has no lines marked ROOMS=muc to leave out" >&2; exit 1; } ;; esac
+fi
+exempt=; [ ! -s /opt/ejabberd/conf/quota-exempt.yml ] || exempt=/opt/ejabberd/conf/quota-exempt.yml
+if [ "$main" != "$conf" ] || [ -n "$first$exempt" ]; then
+    { echo 'include_config_file:'
+      echo "  \"$main\": {}"
+      [ -z "$first" ] || echo "  \"$first\": {}"
+      [ -z "$exempt" ] || printf '%s\n' "  \"$exempt\":" '    allow_only: [acl]'
+    } > /tmp/ejabberd-top.yml
+    # matrix-gw.yml alone needs no file made here
+    [ "$main" = /opt/ejabberd/conf/matrix-gw.yml ] && [ -z "$first$exempt" ] || export EJABBERD_CONFIG_PATH=/tmp/ejabberd-top.yml
 fi
 # A cluster's nodes share ERLANG_COOKIE (make env: secrets.env); without
 # it the release makes one of its own at the first start.
