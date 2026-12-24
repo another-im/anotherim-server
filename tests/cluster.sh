@@ -216,7 +216,7 @@ read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
     io:format("~s ~s~n", [base64:encode(P), base64:encode(S)]), halt().')
 envelopes() {   # every envelope the three apushds' demo module logged, one per line, in time's order
     compose logs --no-log-prefix apushd1 apushd2 apushd3 2>&1 | { grep '^time=.*msg="demo push envelope"' || true; } | sort |
-        sed -n 's/.*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1/p'
+        sed -n 's/.*msg="demo push envelope" \(token=[^ ]* \)\{0,1\}apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\2/p'
 }
 opened() {      # opened ENVELOPE: the summary in it
     erl "<<1, Eph:32/binary, N:12/binary, T:16/binary, C/binary>> = base64:decode(<<\"$1\">>),

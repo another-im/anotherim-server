@@ -42,7 +42,7 @@ anotherim-server/
 
 | | |
 |---|---|
-| **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. The username of a deleted account is never registered again (`mod_tombstones`, see "Deleted accounts" below). |
+| **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. A client that pings while its user solves the proof on the web page (Gajim) keeps its stream (`mod_tombstones`), up to `negotiation_timeout`, 120 s from the connection. The username of a deleted account is never registered again (`mod_tombstones`, see "Deleted accounts" below). |
 | **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself, or, for a client that cannot, a web browser on the challenge's page (`/captcha` on 5443, linked from the challenge); the release needs patches of ours for it (see "Patched ejabberd"). |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/hints/0`'s `<silent/>`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
@@ -403,8 +403,8 @@ nothing: the secret is an HMAC with `apushd/register-1.key`, which `make
 env` makes once. What such an account's device gets is contentless (a
 message or a wake, and the account's tag): its server's publish says
 nothing more, and apushd uses nothing more. A publish from another server
-with no secret, or a wrong one, is refused `forbidden` (the server then
-drops the registration), past 600 a minute per server `wait`.
+with no secret, or a wrong one, is refused `forbidden` (ejabberd then
+drops the registration, Prosody 13.0's own mod_cloud_notify does not), past 600 a minute per server `wait`.
 
 - The other servers reach `push.<domain>` over federation, on 5269:
   `make dns` lists its A and SRV records, the certificate must name it
@@ -419,6 +419,14 @@ drops the registration), past 600 a minute per server `wait`.
 
 This server's own accounts are not on that path: their pushes come from
 the domain, through `mod_apush`, with no secret.
+
+A Prosody server can do for its accounts what `mod_apush` does here:
+`prosody/mod_apush/` is a module for Prosody 13 beside its
+`mod_cloud_notify` (its README says how to install it). Its accounts'
+apps then send it the device's key and the mute lists, it pushes messages,
+calls and reads only, sealed to the device and named, and apushd's public
+path passes the sealed summary on (apushd 0.5 on). `make
+test-prosody-apush` runs it on this rig.
 
 ### Telegram
 
@@ -1283,7 +1291,8 @@ make test-guests        # live: anonymous logins with MUX=1, proof of work, fenc
 make test-acme          # live: the compose deployment with CERTS=acme against step-ca; ~2 min
 make test-push          # live: a push end to end on the compose deployment
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
-make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~2 min
+make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~10 min; apushd 0.5 on
+make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_cloud_notify, through push.<domain>; ~4 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min
 make test-client-access # live: XEP-0494, a user's clients listed and revoked

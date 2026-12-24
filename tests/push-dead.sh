@@ -100,15 +100,13 @@ read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
 ejabberd_ctr=$(compose ps -q ejabberd 2>/dev/null)
 client() { xmpp_client "container:$ejabberd_ctr" "$@"; }
 send() {    # send TO BODY: bob writes; prints the time (s, two decimals) the message left
-    client send localhost 5223 "bob@$DOMAIN" secret-bob "$1@$DOMAIN" "$2" >/dev/null
-    # xmpp-client.py's send waits a second after writing
-    awk -v t="$(date +%s.%N)" 'BEGIN {printf "%.2f\n", t - 1}'
+    client send localhost 5223 "bob@$DOMAIN" secret-bob "$1@$DOMAIN" "$2" | sed -n 's/^at //p'
 }
 # The pushes apushd's demo module logged: "<unix time> <account>" each,
 # the summary opened with the phones' key (all share it).
 pushes() {
     compose logs --no-log-prefix apushd 2>&1 |
-        sed -n 's/^time=\([^ ]*\) .*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1 \2/p' >"$work/env"
+        sed -n 's/^time=\([^ ]*\) .*msg="demo push envelope" \(token=[^ ]* \)\{0,1\}apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1 \3/p' >"$work/env"
     local list
     list=$(awk '{printf "%s<<\"%s\">>", (NR > 1 ? "," : ""), $2}' "$work/env")
     [ -n "$list" ] || return 0

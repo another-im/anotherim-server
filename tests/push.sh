@@ -152,7 +152,7 @@ check "and its FCM module's name (https://ns.another.im/push/fcm/0)" grep -qxF "
 client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "hello ann" >/dev/null
 
 envelopes() {   # the envelopes apushd's demo module logged, one per line
-    compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope" apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\1/p'
+    compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope" \(token=[^ ]* \)\{0,1\}apushEncrypted="\{0,1\}\([A-Za-z0-9+/=]*\)"\{0,1\}$/\2/p'
 }
 opened() {      # opened ENVELOPE: the summary in it, opened with ann's key
     erl "<<1, Eph:32/binary, N:12/binary, T:16/binary, C/binary>> = base64:decode(<<\"$1\">>),

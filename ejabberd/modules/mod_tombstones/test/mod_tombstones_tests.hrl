@@ -6,6 +6,7 @@
 %%% hour's expire, nosql.example (sql_type odbc) without the module.
 %%% example.com keeps tombstones for the accounts alone (access accounts: the
 %%% ACL anonymous, 16 digits or more, denied), expire.example for all.
+%%% A c2s listener on 127.0.0.1:5222, for the pings before authentication.
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
@@ -47,6 +48,9 @@ ejabberd_test_() ->
 			       {"in band: a conflict that says why", fun inband/0},
 			       {"what the stream sends otherwise", fun filter/0},
 			       {"refused in another process (an SQL worker)", fun elsewhere/0},
+			       {"a ping while the registration form is open", fun form_ping/0},
+			       {"a ping without one", fun no_form_ping/0},
+			       {"pings do not outlast negotiation_timeout", fun form_ping_timeout/0},
 			       {"expire", fun expire/0},
 			       {"the commands", fun commands/0},
 			       {"no SQLite or PostgreSQL: no start", fun no_sql/0},
@@ -176,9 +180,103 @@ elsewhere() ->
     ?assertEqual({'conflict', ?TEXT}, err(Sent2)),
     %% no name: nothing noted
     [?assertEqual(S, mod_tombstones:c2s_unauthenticated_packet(S, Pkt))
-     || Pkt <- [#iq{type = set, sub_els = [#register{}]}, #iq{type = set, sub_els = [#ping{}]},
-		#iq{type = get, sub_els = [#register{}]}]],
+     || Pkt <- [#iq{type = set, sub_els = [#register{}]}, #iq{type = set, sub_els = [#ping{}]}]],
     ?assertEqual(undefined, get(mod_tombstones_pending)).
+
+%% A client's stream before authentication, over TCP to the c2s listener
+%% (Gajim pings it while its user solves the captcha_pow of the form;
+%% anotherim-server issue #6).
+form_ping() ->
+    C = stream(),
+    form(C),
+    ?assertMatch(#iq{type = result, id = <<"p1">>, sub_els = []}, ask(C, ping(<<"p1">>, <<" to='example.com'">>))),
+    ?assertMatch(#iq{type = result, id = <<"p2">>, sub_els = []}, ask(C, ping(<<"p2">>, <<>>))),
+    ?assertMatch(#iq{type = result, id = <<"r">>},
+		 ask(C, <<"<iq type='set' id='r'><query xmlns='jabber:iq:register'><username>gajim</username>"
+			  "<password>secret</password></query></iq>">>)),
+    ?assert(ejabberd_auth:user_exists(<<"gajim">>, ?HOST)),
+    close(C).
+
+%% The stream still ends, not-authorized: a ping with no form asked for,
+%% and with one a ping to anyone but the server and any other stanza.
+no_form_ping() ->
+    [begin
+	 C = stream(),
+	 Form andalso form(C),
+	 ?assertMatch(#stream_error{reason = 'not-authorized'}, ask(C, Pkt)),
+	 ?assertEqual(closed, recv(C)),
+	 close(C)
+     end || {Form, Pkt} <- [{false, ping(<<"p">>, <<>>)},
+			    {true, ping(<<"p">>, <<" to='ann@example.com'">>)},
+			    {true, ping(<<"p">>, <<" to='expire.example'">>)},
+			    {true, <<"<iq type='get' id='v'><query xmlns='jabber:iq:version'/></iq>">>},
+			    {true, <<"<message to='ann@example.com'><body>hi</body></message>">>}]].
+
+%% negotiation_timeout (3 s here) counts from the connection, pings or not.
+form_ping_timeout() ->
+    Start = erlang:monotonic_time(millisecond),
+    C = stream(),
+    form(C),
+    ?assertNotMatch(#stream_error{reason = 'not-authorized'}, ping_until_end(C)),
+    Took = erlang:monotonic_time(millisecond) - Start,
+    ?assert(Took >= 2500 andalso Took < 6000),
+    close(C).
+
+%% A ping each 200 ms until the server ends the stream (closed when the
+%% ping crossed its error).
+ping_until_end(C) ->
+    case recv(C, 200) of
+	timeout ->
+	    case ask(C, ping(<<"p">>, <<>>)) of
+		#iq{type = result} -> ping_until_end(C);
+		End -> End
+	    end;
+	End ->
+	    End
+    end.
+
+ping(Id, To) -> <<"<iq type='get' id='", Id/binary, "'", To/binary, "><ping xmlns='urn:xmpp:ping'/></iq>">>.
+
+form(C) ->
+    ?assertMatch(#iq{type = result, sub_els = [#register{}]},
+		 ask(C, <<"<iq type='get' id='g'><query xmlns='jabber:iq:register'/></iq>">>)).
+
+stream() ->
+    {ok, Sock} = gen_tcp:connect({127, 0, 0, 1}, 5222, [binary, {active, false}]),
+    C = {Sock, fxml_stream:new(self(), infinity, [no_gen_server])},
+    put(C, element(2, C)),
+    #stream_features{} = ask(C, <<"<stream:stream xmlns='jabber:client' to='example.com' version='1.0' "
+				  "xmlns:stream='http://etherx.jabber.org/streams'>">>),
+    C.
+
+%% (a stream the server ended meanwhile: what it sent last)
+ask({Sock, _} = C, Data) ->
+    _ = gen_tcp:send(Sock, Data),
+    recv(C).
+
+%% The next element the server sends (an iq's sub-elements decoded); closed
+%% once it has ended the stream and all it sent is read.
+recv(C) -> recv(C, 10000).
+recv({Sock, _} = C, Timeout) ->
+    receive
+	{xmlstreamelement, El} ->
+	    case xmpp:decode(El, ?NS_CLIENT, []) of
+		#iq{} = IQ -> xmpp:decode_els(IQ);
+		Pkt -> Pkt
+	    end;
+	{xmlstreamstart, _, _} -> recv(C, Timeout);
+	{xmlstreamend, _} -> recv(C, Timeout)
+    after 0 ->
+	    case gen_tcp:recv(Sock, 0, Timeout) of
+		{ok, Data} -> put(C, fxml_stream:parse(get(C), Data)), recv(C, Timeout);
+		{error, Reason} -> Reason
+	    end
+    end.
+
+close({Sock, _} = C) ->
+    gen_tcp:close(Sock),
+    catch fxml_stream:close(erase(C)),
+    ok.
 
 expire() ->
     Now = erlang:system_time(second),

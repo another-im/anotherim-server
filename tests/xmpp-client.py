@@ -46,8 +46,11 @@ call each check the `<what>: <outcome>` lines it prints):
   unregister HOST PORT JID PASSWORD
   cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
   pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
-  fenable HOST PORT JID PASSWORD PUSHJID NODE MODE FIELD=VALUE...
+  fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS|resumed:SECONDS FIELD=VALUE...
   fsend HOST PORT JID PASSWORD TO KIND...
+  fmuc HOST PORT JID PASSWORD ROOM NICK KIND...
+  fread HOST PORT JID PASSWORD CHAT marker|mds|message
+  compsend HOST PORT NAME SECRET FROM TO XML
   guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain|sasl2]
   anon HOST PORT DOMAIN pow|nopow|wrong
   anon2 HOST PORT DOMAIN pow|nopow|wrong
@@ -307,6 +310,7 @@ def services(host, port, jid, password):
 def send(host, port, jid, password, to, *bodies, extra=""):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     s.write("<presence/>")
+    print("at %.2f" % time.time(), flush=True)
     for body in bodies:
         s.write("<message to=%s type='chat' id=%s><body>%s</body>%s</message>"
                 % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body), extra))
@@ -541,6 +545,8 @@ def webregister(host, port, domain, user, password):
         print("form instructions: %s" % (i.text or ""), flush=True)
     answer = {v: fields[v].findtext(xd + "value") or "" for v in fields}
     answer.update(username=user, password=password)
+    # as Gajim does while its user is on the page
+    print("ping: %s" % outcome(ask(s, "<ping xmlns='urn:xmpp:ping'/>", "p1", to=domain)), flush=True)
     answer["SHA-256"] = sys.stdin.readline().strip()
     sub = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in answer.items())
     r = ask(s, "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'>%s</x></query>" % sub,
@@ -2029,9 +2035,9 @@ NS_COMMANDS = "http://jabber.org/protocol/commands"
 NS_PUSH = "urn:xmpp:push:0"
 
 
-def legacy_login(host, port, jid, password):
+def legacy_login(host, port, jid, password, bind=True):
     """A stream on HOST:PORT (direct TLS) logged in as JID with SASL PLAIN,
-    a resource bound."""
+    a resource bound (or not, to resume a session there)."""
     user, domain = jid.split("@", 1)
     s = Stream(host, port, domain)
     s.expect(q(NS_STREAMS, "features"))
@@ -2042,6 +2048,8 @@ def legacy_login(host, port, jid, password):
         raise Refused("SASL: %s" % (None if el is None else ET.tostring(el).decode()))
     s.open()
     s.expect(q(NS_STREAMS, "features"))
+    if not bind:
+        return s
     bound = ask(s, "<bind xmlns='%s'><resource>test-%s</resource></bind>" % (NS_BIND, uuid.uuid4().hex[:8]),
                 "bind", "set")
     if outcome(bound) != "result":
@@ -2086,15 +2094,48 @@ def pubreg(host, port, jid, password, push_jid, *answers):
 
 
 def fenable(host, port, jid, password, push_jid, node, mode, *fields):
+    """MODE: offline (the stream closed), hibernate (the socket dropped, no
+    </stream>: the session waits to be resumed) or frozen:SECONDS (the
+    socket kept open and nothing more read or written for SECONDS, as a
+    phone's app frozen by its system leaves it: the server's writes are
+    taken by the kernel, its <r/> never answered), or resumed:SECONDS (the
+    socket dropped, the session resumed on a new one, that one frozen),
+    stream management on for the last three."""
     s = legacy_login(host, port, jid, password)
     h = 0
-    if mode == "hibernate":
+    # roster=JID|NAME: a roster item set first (the summary's name), before
+    # stream management counts anything
+    for f in fields:
+        if f.startswith("roster="):
+            item, name = f.split("=", 1)[1].split("|", 1)
+            ask(s, "<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>" % (quoteattr(item), quoteattr(name)),
+                "roster%d" % time.time_ns(), "set")
+    frozen = float(mode.split(":", 1)[1]) if mode.startswith(("frozen:", "resumed:")) else None
+    if mode == "hibernate" or frozen is not None:
         s.write("<enable xmlns='%s' resume='true'/>" % NS_SM)
         while True:
             el = s.read()
             if el is None or el.tag == q(NS_SM, "failed"):
                 raise RuntimeError("stream management not enabled")
             if el.tag == q(NS_SM, "enabled"):
+                previd = el.get("id")
+                break
+    # join=ROOM/NICK: a room joined before the enable (and kept through
+    # the hibernation): not a field
+    joins = [f.split("=", 1)[1] for f in fields if f.startswith("join=")]
+    fields = [f for f in fields if not f.startswith("join=") and not f.startswith("roster=")]
+    for room in joins:
+        s.write("<presence to=%s><x xmlns='http://jabber.org/protocol/muc'><history maxstanzas='0'/></x></presence>"
+                % quoteattr(room))
+        while True:
+            el = s.read()
+            if el is None:
+                raise RuntimeError("no answer to the join")
+            if el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+                h += 1
+            if el.tag == q(NS_SM, "r"):
+                s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+            if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").lower() == room.lower():
                 break
     form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
                    for k, v in (f.split("=", 1) for f in fields))
@@ -2119,19 +2160,110 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
         s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         time.sleep(0.5)
         s.sock.close()      # no </stream>: the session waits to be resumed
+    elif frozen is not None:
+        s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
+        if mode.startswith("resumed:"):
+            time.sleep(0.5)
+            s.sock.close()
+            s = legacy_login(host, port, jid, password, bind=False)
+            s.write("<resume xmlns='%s' previd=%s h='%d'/>" % (NS_SM, quoteattr(previd), h))
+            s.expect(q(NS_SM, "resumed"))
+        print("frozen", flush=True)
+        time.sleep(frozen)  # nothing read: the server's <r/> goes unanswered
+        s.sock.close()
     else:
         s.close()
     print("left", flush=True)
+
+
+# fsend's (and fmuc's) kinds: what a message carries.
+OMEMO2 = ("<encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'><keys jid='x@y'><key rid='2'>AAAA</key></keys></header>"
+          "<payload>BBBB</payload></encrypted>")
+FSEND_KINDS = {
+    "message": "<body>hello from %(jid)s</body><request xmlns='urn:xmpp:receipts'/>",
+    "receipt": "<received xmlns='urn:xmpp:receipts' id='m1'/>",
+    "chatstate": "<composing xmlns='http://jabber.org/protocol/chatstates'/>",
+    "marker": "<displayed xmlns='urn:xmpp:chat-markers:0' id='m1'/>",
+    "correction": "<body>hello again</body><replace xmlns='urn:xmpp:message-correct:0' id='m1'/>",
+    "reaction": "<reactions xmlns='urn:xmpp:reactions:0' id='m1'><reaction>+1</reaction></reactions>",
+    "retraction": "<retract xmlns='urn:xmpp:message-retract:1' id='m1'/><body>/me retracted a message</body>",
+    # OMEMO 2: a signal sealed in the envelope (no body), and a message (its fallback body)
+    "omemo2": OMEMO2 + "<store xmlns='urn:xmpp:hints'/>",
+    "omemo2body": OMEMO2 + "<body>I sent you an OMEMO encrypted message</body><store xmlns='urn:xmpp:hints'/>",
+    "longid": "<body>hello from %(jid)s</body>",    # its id 4000 characters (fsend)
+    "silent": "<body>psst</body><silent xmlns='https://ns.another.im/hints/0'/>",
+    "propose": ("<propose xmlns='urn:xmpp:jingle-message:0' id='call-1'><description xmlns='urn:xmpp:jingle:apps:rtp:1' "
+                "media='audio'/></propose><store xmlns='urn:xmpp:hints'/>"),
+    "retract": "<retract xmlns='urn:xmpp:jingle-message:0' id='call-1'/><store xmlns='urn:xmpp:hints'/>",
+}
+
+
+def fmuc(host, port, jid, password, room, nick, *kinds_):
+    """Joins ROOM as NICK and says KIND... there: groupchat, mention:NICK (a
+    XEP-0372 reference to ROOM/NICK), chatstate, subject."""
+    s = legacy_login(host, port, jid, password)
+    s.write("<presence to=%s><x xmlns='http://jabber.org/protocol/muc'><history maxstanzas='0'/></x></presence>"
+            % quoteattr(room + "/" + nick))
+    while True:
+        el = s.read()
+        if el is None:
+            raise RuntimeError("no answer to the join")
+        if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").lower() == (room + "/" + nick).lower():
+            break
+    # a new room is locked until configured: accept the default
+    s.write("<iq type='set' to=%s id='cfg'><query xmlns='http://jabber.org/protocol/muc#owner'>"
+            "<x xmlns='jabber:x:data' type='submit'/></query></iq>" % quoteattr(room))
+    time.sleep(0.5)
+    for kind in kinds_:
+        id_ = quoteattr("g%d" % time.time_ns())
+        if kind.startswith("mention:"):
+            who = kind.split(":", 1)[1]
+            body = "%s: look" % who
+            inner = ("<body>%s</body><reference xmlns='urn:xmpp:reference:0' type='mention' begin='0' end='%d' "
+                     "uri=%s/>" % (escape(body), len(who), quoteattr("xmpp:%s/%s" % (room, who))))
+        else:
+            inner = {"groupchat": "<body>chatter from %s</body>" % escape(nick),
+                     "chatstate": "<active xmlns='http://jabber.org/protocol/chatstates'/>",
+                     "subject": "<subject>topic</subject>"}[kind]
+        s.write("<message to=%s type='groupchat' id=%s>%s</message>" % (quoteattr(room), id_, inner))
+        time.sleep(0.2)
+    time.sleep(1)
+    s.close()
+    print("said", flush=True)
+
+
+def fread(host, port, jid, password, chat, how):
+    """Another device of JID reads CHAT: a XEP-0333 <displayed/>, a XEP-0490
+    read position, or a message written there."""
+    s = legacy_login(host, port, jid, password)
+    s.write("<presence/>")
+    if how == "marker":
+        s.write("<message to=%s type='chat' id='rd1'><displayed xmlns='urn:xmpp:chat-markers:0' id='m1'/></message>"
+                % quoteattr(chat))
+    elif how == "message":
+        s.write("<message to=%s type='chat' id='rd1'><body>read you</body></message>" % quoteattr(chat))
+    else:
+        s.write("<iq type='set' id='mds'><pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+                "<publish node='urn:xmpp:mds:displayed:0'><item id=%s><displayed xmlns='urn:xmpp:mds:displayed:0'>"
+                "<stanza-id xmlns='urn:xmpp:sid:0' id='x1' by=%s/></displayed></item></publish>"
+                "<publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
+                "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+                "<field var='pubsub#persist_items'><value>true</value></field>"
+                "<field var='pubsub#max_items'><value>max</value></field>"
+                "<field var='pubsub#send_last_published_item'><value>never</value></field>"
+                "<field var='pubsub#access_model'><value>whitelist</value></field></x></publish-options>"
+                "</pubsub></iq>" % (quoteattr(chat), quoteattr(jid.split("/")[0])))
+    time.sleep(1.5)
+    s.close()
+    print("read", flush=True)
 
 
 def fsend(host, port, jid, password, to, *kinds_):
     s = legacy_login(host, port, jid, password)
     s.write("<presence/>")
     for kind in kinds_:
-        id_ = quoteattr("f%d" % time.time_ns())
-        inner = {"message": "<body>hello from %s</body><request xmlns='urn:xmpp:receipts'/>" % escape(jid),
-                 "receipt": "<received xmlns='urn:xmpp:receipts' id='m1'/>",
-                 "chatstate": "<composing xmlns='http://jabber.org/protocol/chatstates'/>"}[kind]
+        id_ = quoteattr("f%d" % time.time_ns() + ("0" * 4000 if kind == "longid" else ""))
+        inner = FSEND_KINDS[kind] % {"jid": escape(jid)}
         s.write("<message to=%s type='chat' id=%s>%s</message>" % (quoteattr(to), id_, inner))
     time.sleep(1)
     s.close()
@@ -2141,6 +2273,32 @@ def fsend(host, port, jid, password, to, *kinds_):
 NS_PUBSUB = "http://jabber.org/protocol/pubsub"
 NS_UPLOAD = "urn:xmpp:http:upload:0"
 NS_STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas"
+
+
+def compsend(host, port, name, secret, from_, to, xml):
+    """The external component NAME (XEP-0114) sends one message, FROM TO, XML in it."""
+    sock = socket.create_connection((host, port), timeout=30)
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    parser = ET.XMLPullParser(events=("start", "end"))
+    asked = False
+    while True:
+        data = sock.recv(65536)
+        if not data:
+            raise EOFError("stream closed by the server")
+        parser.feed(data)
+        events = list(parser.read_events())
+        if not asked and events:
+            asked = True
+            digest = hashlib.sha1((events[0][1].get("id") + secret).encode()).hexdigest()
+            sock.sendall(("<handshake>%s</handshake>" % digest).encode())
+        if any(event == "end" and el.tag.endswith("handshake") for event, el in events):
+            break
+    sock.sendall(("<message type='chat' id='c%d' from=%s to=%s>%s</message></stream:stream>"
+                  % (time.time_ns(), quoteattr(from_), quoteattr(to), xml)).encode())
+    time.sleep(1)
+    sock.close()
+    print("sent", flush=True)
 
 
 def condition(iq):
@@ -2840,10 +2998,16 @@ if __name__ == "__main__":
         idle(args[0], int(args[1]), *args[2:])
     elif cmd == "pubreg" and len(args) >= 5:
         pubreg(args[0], int(args[1]), *args[2:])
-    elif cmd == "fenable" and len(args) >= 7 and args[6] in ("offline", "hibernate"):
+    elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith(("frozen:", "resumed:"))):
         fenable(args[0], int(args[1]), *args[2:])
     elif cmd == "fsend" and len(args) >= 6:
         fsend(args[0], int(args[1]), *args[2:])
+    elif cmd == "compsend" and len(args) == 7:
+        compsend(args[0], int(args[1]), *args[2:])
+    elif cmd == "fmuc" and len(args) >= 6:
+        fmuc(args[0], int(args[1]), *args[2:])
+    elif cmd == "fread" and len(args) == 6:
+        fread(args[0], int(args[1]), *args[2:])
     elif cmd == "xchat" and len(args) == 8:
         xchat(int(args[0]), *args[1:])
     elif cmd == "xmuc" and len(args) == 11:

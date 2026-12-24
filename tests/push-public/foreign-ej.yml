@@ -48,6 +48,13 @@ modules:
   mod_carboncopy: {}
   mod_disco: {}
   mod_offline: {}
+  mod_mam:
+    default: always
+  mod_muc:
+    host: conference.foreign-ej.test
+    default_room_options:
+      persistent: true
+      mam: true
   mod_ping: {}
   mod_push: {}
   mod_push_keepalive: {}

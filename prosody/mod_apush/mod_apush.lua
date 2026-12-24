@@ -1,0 +1,1177 @@
+-- mod_apush: what another.im's devices are woken for, and what they are told,
+-- on Prosody. A plugin for mod_cloud_notify (XEP-0357), as the community
+-- mod_cloud_notify_* modules are: mod_cloud_notify stores registrations and
+-- publishes; this module has one its App Server refuses dropped (below) and
+-- decides each push of an apush registration (README.md) and rewrites what
+-- it carries: the summary sealed to the device's key ("apush-v2"), its kind
+-- and the chat's collapse tag. Anotherim-server's mod_apush (ejabberd) is the
+-- model; README.md says what is the same and what is not.
+--
+-- Copyright (C) 2026 another.im. MIT/X11 licensed, as Prosody is.
+
+-- Before anything else is loaded, in what Lua 5.2 can read too.
+if _VERSION < "Lua 5.3" then
+	error("mod_apush needs Lua 5.3 or later, and this Prosody runs on " .. _VERSION
+		.. ": run it on lua5.4 (README.md, Install)", 0);
+end
+
+local st = require "prosody.util.stanza";
+local jid_util = require "prosody.util.jid";
+local hashes = require "prosody.util.hashes";
+local random = require "prosody.util.random";
+local json = require "prosody.util.json";
+local cache = require "prosody.util.cache";
+local datetime = require "prosody.util.datetime";
+local base64 = require "prosody.util.encodings".base64;
+local idna = require "prosody.util.encodings".idna;
+local filters = require "prosody.util.filters";
+local array = require "prosody.util.array";
+local rostermanager = require "prosody.core.rostermanager";
+local watchdog = require "prosody.util.watchdog";
+local seal_lib = module:require "apush_seal";
+
+local jid_bare, jid_split, jid_prep = jid_util.bare, jid_util.split, jid_util.prep;
+
+local xmlns_push = "urn:xmpp:push:0";
+local xmlns_data = "jabber:x:data";
+local xmlns_pubsub = "http://jabber.org/protocol/pubsub";
+local NS = {
+	carbons = "urn:xmpp:carbons:2";
+	forward = "urn:xmpp:forward:0";
+	jmi = "urn:xmpp:jingle-message:0";
+	rtp = "urn:xmpp:jingle:apps:rtp:1";
+	omemo_legacy = "eu.siacs.conversations.axolotl";
+	hints = "https://ns.another.im/hints/0";
+	markers = "urn:xmpp:chat-markers:0";
+	mds = "urn:xmpp:mds:displayed:0";
+	bookmarks = "urn:xmpp:bookmarks:1";
+	reference = "urn:xmpp:reference:0";
+	mentions = "urn:xmpp:mentions:0";
+	sfs = "urn:xmpp:sfs:0";
+	attaching = "urn:xmpp:message-attaching:1";
+	fallback = "urn:xmpp:fallback:0";
+	correct = "urn:xmpp:message-correct:0";
+	fasten = "urn:xmpp:fasten:0";
+	reactions = "urn:xmpp:reactions:0";
+	reply = "urn:xmpp:reply:0";
+	markup = "urn:xmpp:markup:0";
+	muc_user = "http://jabber.org/protocol/muc#user";
+	nick = "http://jabber.org/protocol/nick";
+	stanza_id = "urn:xmpp:sid:0";
+	occupant_id = "urn:xmpp:occupant-id:0";
+	delay = "urn:xmpp:delay";
+	chatstates = "http://jabber.org/protocol/chatstates";
+	xep0334 = "urn:xmpp:hints";
+};
+local NS_RETRACT = { "urn:xmpp:message-retract:1", "urn:xmpp:message-retract:0" };
+local NS_MODERATE = { "urn:xmpp:message-moderate:1", "urn:xmpp:message-moderate:0" };
+-- What this account's server does with an apush enable (the client's cue to
+-- send the apush fields, which never reach the App Server), and the
+-- sealed-signals hint anotherim-server names too.
+local FEATURE = "https://ns.another.im/push/apush/0";
+local SEALED_SIGNALS = "https://ns.another.im/hints/0#sealed-signals";
+local CLIENT_FIELDS = { "apushEncryptionPublicKey", "apushCalls", "apushMuted", "apushMentionsOnly", "apushQuiet" };
+
+local grace_ms = module:get_option_number("apush_grace_period", 120) * 1000;
+local window_s = module:get_option_number("apush_push_window", 20);
+local deferred_max_ms = module:get_option_number("apush_deferred_max", 120) * 1000;
+local unacked_message = module:get_option_number("apush_unacked_message", 5);
+local unacked_call = module:get_option_number("apush_unacked_call", 2);
+local read_push = module:get_option_boolean("apush_read_push", true);
+
+local host = module.host;
+local host_sessions = prosody.hosts[host].sessions;
+
+module:depends("cloud_notify");
+
+local function now_ms() return math.floor(require "prosody.util.time".now() * 1000) end
+
+---------------------------------------------------------------------------
+-- Small things
+---------------------------------------------------------------------------
+
+-- A bare JID as the lists keep it and a sender is compared: nodeprepped,
+-- lower case, the domain as an A-label. nil for anything that is not one.
+local function key(j)
+	if not j then return nil end
+	local bare = jid_prep(jid_bare(j));
+	if not bare then return nil end
+	local node, domain = jid_split(bare);
+	domain = idna.to_ascii(domain) or domain;
+	return ((node and (node .. "@") or "") .. domain):lower();
+end
+
+local function child(s, name, ns) return s:get_child(name, ns) end
+local function child_any(s, name, nss)
+	for _, ns in ipairs(nss) do
+		local c = s:get_child(name, ns);
+		if c then return c end
+	end
+end
+
+local function field_values(form, var)
+	local out = {};
+	if not form then return out end
+	for f in form:childtags("field") do
+		if f.attr.var == var then
+			for v in f:childtags("value") do out[#out + 1] = v:get_text() or "" end
+		end
+	end
+	return out;
+end
+local function field(form, var) return field_values(form, var)[1] end
+
+local function text_field(name, value)
+	return st.stanza("field", { var = name }):text_tag("value", value);
+end
+
+---------------------------------------------------------------------------
+-- The registration (cloud_notify/registration)
+---------------------------------------------------------------------------
+
+local MAX_ENTRIES, MAX_VALUE, MAX_LIST = 1000, 3071, 128 * 1024;
+
+-- A list field's values, normalised (each value's JID as key/1, the rest
+-- as sent) and within the limits.
+local function list(form, var, parse)
+	local out, size = {}, 0;
+	for _, v in ipairs(field_values(form, var)) do
+		if #out >= MAX_ENTRIES then break end
+		if #v <= MAX_VALUE then
+			size = size + #v;
+			if size > MAX_LIST then break end
+			local entry = parse(v);
+			if entry then out[#out + 1] = entry end
+		end
+	end
+	return out;
+end
+
+local function parse_muted(v)
+	local j, untl = v:match("^(%S+) (%d+)$");
+	local k = key(j or v);
+	if not k then return nil end
+	return { chat = k, until_s = untl and tonumber(untl) or nil };
+end
+
+local function parse_room_nick(v)
+	local room, nick = v:match("^(%S+) (.+)$");
+	local k = key(room or v);
+	if not k then return nil end
+	return { chat = k, nick = nick };
+end
+
+-- The apush part of an enable, or nil for any other registration, or
+-- false and the reason for one to refuse.
+local function apush_of(form, origin)
+	local is_apush = false;
+	for _, var in ipairs(CLIENT_FIELDS) do
+		if field(form, var) then is_apush = true; break end
+	end
+	if not is_apush then return nil end
+	local reg = {
+		account = origin.username .. "@" .. (idna.to_ascii(origin.host) or origin.host):lower();
+		resource = origin.resource;
+		read = field(form, "apushRead") == "1" or field(form, "apushRead") == "true";
+		nick_mentions = field(form, "apushNickMentions") == "1" or field(form, "apushNickMentions") == "true";
+		muted = list(form, "apushMuted", parse_muted);
+		mentions = list(form, "apushMentionsOnly", parse_room_nick);
+		quiet = list(form, "apushQuiet", parse_room_nick);
+	};
+	reg.account = key(reg.account);
+	local k = field(form, "apushEncryptionPublicKey");
+	if k then
+		local raw = base64.decode(k);
+		if not raw or #raw ~= 32 then return false, "apushEncryptionPublicKey is not a 32-byte X25519 key in base64" end
+		if seal_lib.is_low_order(raw) then return false, "apushEncryptionPublicKey is a point of low order" end
+		reg.key = k;
+	end
+	local calls = field(form, "apushCalls");
+	if calls and calls ~= "only" and calls ~= "also" then
+		return false, "apushCalls is only or also";
+	end
+	reg.calls = calls;
+	return reg;
+end
+
+-- The publish-options as the App Server gets them: the registration's, less
+-- every apush* field but apushTag (apushd's public path signs it into the
+-- secret).
+local function public_options(form)
+	local out = st.stanza("x", { xmlns = xmlns_data, type = form.attr.type or "submit" });
+	for f in form:childtags("field") do
+		local var = f.attr.var or "";
+		if var:sub(1, 5) ~= "apush" or var == "apushTag" then out:add_child(st.clone(f)) end
+	end
+	return out;
+end
+
+local cn_store = module:open_store("cloud_notify");
+
+module:hook("cloud_notify/registration", function (event)
+	local origin, stanza, push_info = event.origin, event.stanza, event.push_info;
+	local form = stanza.tags[1]:get_child("x", xmlns_data);
+	local reg, err = apush_of(form, origin);
+	if reg == false then
+		origin.log("info", "Refusing an apush push registration: %s", err);
+		origin.send(st.error_reply(stanza, "modify", "bad-request", err));
+		return false;
+	end
+	if not reg then return end
+	push_info.apush = reg;
+	push_info.options = st.preserialize(public_options(form));
+	origin.log("info", "apush registration at %s (%d muted, %d mentions-only, %d quiet, key %s, calls %s, read %s)",
+		push_info.jid, #reg.muted, #reg.mentions, #reg.quiet, reg.key and "yes" or "no",
+		tostring(reg.calls), tostring(reg.read));
+end, 10);
+
+-- The account's registrations as mod_cloud_notify stores them now
+-- (identifier -> push_info), read each time: it says nothing when one goes
+-- (push_max_devices), and only a read of a chat with pushes behind it asks.
+local function registrations(username)
+	return cn_store:get(username) or {};
+end
+
+local function identifier_of(push_info)
+	return push_info.jid .. "<" .. (push_info.node or "");
+end
+
+module:hook("account-disco-info", function (event)
+	(event.reply or event.stanza):tag("feature", { var = FEATURE }):up();
+end);
+module:add_feature(SEALED_SIGNALS);
+
+---------------------------------------------------------------------------
+-- Sessions
+---------------------------------------------------------------------------
+
+local function sessions_of(username)
+	local u = host_sessions[username];
+	return u and u.sessions or {};
+end
+
+-- A session the client has not acknowledged a pushed stanza of (below):
+-- away until it does.
+local function is_away(session)
+	local q = session.outgoing_stanza_queue;
+	return session.apush_away_h ~= nil and q ~= nil and q:count_acked() < session.apush_away_h;
+end
+
+-- Online, not held for resumption, answering.
+local function is_active(session)
+	return session and not session.hibernating and not session.destroyed and not is_away(session);
+end
+
+-- The registration's own session, if there is one now.
+local function session_of(username, identifier, push_info)
+	local resource = push_info.apush and push_info.apush.resource;
+	local by_resource;
+	for r, s in pairs(sessions_of(username)) do
+		if s.push_identifier == identifier then return s end
+		if r == resource then by_resource = s end
+	end
+	return by_resource;
+end
+
+---------------------------------------------------------------------------
+-- What a stanza is
+---------------------------------------------------------------------------
+
+local function own_carbon(msg, account)
+	if key(msg.attr.from) ~= account then return msg, false end
+	local received = msg:get_child("received", NS.carbons);
+	local inner = received and received:find("{urn:xmpp:forward:0}forwarded/{jabber:client}message");
+	if inner then return inner, false end
+	if msg:get_child("sent", NS.carbons) then return msg, true end
+	return msg, false;
+end
+
+local function is_album(msg) return child(msg, "file-sharing", NS.sfs) ~= nil end
+
+-- Under OMEMO 2 only a payload with a body beside it is a message; under
+-- OMEMO 0.3 any payload is.
+local function has_content(msg)
+	local body = msg:get_child_text("body");
+	if body and body ~= "" then return true end
+	if is_album(msg) then return true end
+	local enc = msg:get_child("encrypted", NS.omemo_legacy);
+	return enc ~= nil and enc:get_child("payload") ~= nil;
+end
+
+local function is_fastened_change(el)
+	if el.name ~= "apply-to" or el.attr.xmlns ~= NS.fasten then return false end
+	return child_any(el, "retract", NS_RETRACT) ~= nil or child_any(el, "moderated", NS_MODERATE) ~= nil;
+end
+
+-- Archived, but no new thing to see.
+local function is_quiet_kind(msg)
+	if child(msg, "attach-to", NS.attaching) and child(msg, "sources", NS.sfs) then return true end
+	if child(msg, "replace", NS.correct) then return true end
+	if child_any(msg, "retract", NS_RETRACT) or child_any(msg, "moderated", NS_MODERATE) then return true end
+	if child(msg, "reactions", NS.reactions) then return true end
+	for _, el in ipairs(msg.tags) do
+		if is_fastened_change(el) then return true end
+	end
+	return false;
+end
+
+local function is_caption(msg)
+	if not child(msg, "attach-to", NS.attaching) then return false end
+	for el in msg:childtags("fallback", NS.fallback) do
+		if el.attr["for"] == NS.sfs then return true end
+	end
+	return false;
+end
+
+local function is_no_push(msg) return child(msg, "no-push", NS.hints) ~= nil end
+local function is_silent(msg)
+	return child(msg, "silent", NS.hints) ~= nil or child(msg, "no-notify", NS.xep0334) ~= nil;
+end
+
+local function is_muc_private(msg)
+	if msg.attr.type == "groupchat" then return false end
+	local _, _, res = jid_split(msg.attr.from);
+	return res ~= nil and child(msg, "x", NS.muc_user) ~= nil;
+end
+
+-- The XEP-0461 reply's to: bare key and full JID.
+local function reply_to(msg)
+	local r = child(msg, "reply", NS.reply);
+	local to = r and r.attr.to;
+	if not to then return {} end
+	local full = jid_prep(to);
+	return { key(to), full and full:lower() or to:lower() };
+end
+
+local function may_concern(msg, account)
+	if msg.attr.type == "groupchat" or is_muc_private(msg) then return true end
+	for _, j in ipairs(reply_to(msg)) do if j == account then return true end end
+	return false;
+end
+
+-- A room's private message is its own chat, room@service/nick.
+local function chat_of(msg)
+	if is_muc_private(msg) then
+		local _, _, res = jid_split(msg.attr.from);
+		return key(msg.attr.from) .. "/" .. res;
+	end
+	return key(msg.attr.from);
+end
+
+-- What a stanza wakes the device for: "call", "message", "wake" (no
+-- stanza: mod_cloud_notify's ping) or "skip"; and the message itself.
+local function classify(stanza, account)
+	if not stanza then return "wake" end
+	if stanza.name ~= "message" then return "skip" end
+	local msg, sent = own_carbon(stanza, account);
+	if sent then return "skip", msg end
+	local t = msg.attr.type;
+	if t == "error" or t == "headline" then return "skip", msg end
+	-- no from, or none that is a JID (a carbon's inner message is not checked by Prosody)
+	local from = key(msg.attr.from);
+	if not from or from == account then return "skip", msg end
+	if t ~= "groupchat" and child(msg, "propose", NS.jmi) then return "call", msg end
+	if t == "groupchat" and msg:get_child("subject") and not msg:get_child_text("body") then return "skip", msg end
+	if has_content(msg) and not is_quiet_kind(msg) and (not is_no_push(msg) or may_concern(msg, account)) then
+		return "message", msg;
+	end
+	return "skip", msg;
+end
+
+---------------------------------------------------------------------------
+-- Mentions, muted chats
+---------------------------------------------------------------------------
+
+-- Our XEP-0421 occupant id in a room of this server's Prosody MUC (the
+-- room's salt and our bare JID, as muc/occupant_id.lib.lua makes it); nil
+-- for a room elsewhere.
+local function occupant_id(room, account)
+	local _, room_host = jid_split(room);
+	local h = room_host and prosody.hosts[room_host];
+	local muc = h and h.modules and h.modules.muc;
+	if not (muc and muc.get_room_from_jid) then return nil end
+	local ok, r = pcall(muc.get_room_from_jid, room);
+	if not ok or not r or not r.get_salt then return nil end
+	return base64.encode(hashes.hmac_sha256(account, r:get_salt()));
+end
+
+local function nicks_in(entries, room)
+	local out = {};
+	for _, e in ipairs(entries) do
+		if e.chat == room and e.nick then out[#out + 1] = e.nick end
+	end
+	return out;
+end
+
+local function contains(t, v)
+	for _, x in ipairs(t) do if x == v then return true end end
+	return false;
+end
+
+local function names_us(uri, room, nicks, account)
+	local address = uri:gsub("^xmpp:", ""):gsub("%?.*$", "");
+	address = address:gsub("%%(%x%x)", function (h) return string.char(tonumber(h, 16)) end);
+	local bare, res = address:match("^([^/]+)/(.+)$");
+	if bare then return key(bare) == room and contains(nicks, res) end
+	return key(address) == account;
+end
+
+local function is_modified(el)
+	return el:get_child("noping", NS.mentions) ~= nil or el:get_child("noping") ~= nil
+		or el:get_child("active", NS.mentions) ~= nil or el:get_child("active") ~= nil;
+end
+
+-- Our nick written as a whole word, caseless, outside links and code; the
+-- legacy rule (apushNickMentions). Prosody's rooms' occupants are not read
+-- here: the nick ends at no "." or "-" a letter or digit follows.
+local function text_mentions(text, nick)
+	if not text or text == "" or nick == "" then return false end
+	text = text:gsub("```.-```", " "):gsub("`[^`\n]+`", " ")
+		:gsub("%a[%w+.-]*://%S+", " "):gsub("www%.%S+", " "):gsub("xmpp:%S+", " "):gsub("mailto:%S+", " ");
+	local lt, ln = text:lower(), nick:lower();
+	local init = 1;
+	while true do
+		local s, e = lt:find(ln, init, true);
+		if not s then return false end
+		local before = s > 1 and lt:sub(s - 1, s - 1) or "";
+		local after = lt:sub(e + 1, e + 1);
+		local after2 = lt:sub(e + 2, e + 2);
+		local word_before = before:match("[%w_\128-\255]") ~= nil;
+		local word_after = after:match("[%w_\128-\255]") ~= nil;
+		local joined = (after == "." or after == "-") and after2:match("[%w\128-\255]") ~= nil;
+		if not word_before and not word_after and not joined then return true end
+		init = s + 1;
+	end
+end
+
+local function is_unreadable(msg)
+	for _, el in ipairs(msg.tags) do
+		if el.name == "encrypted" or (el.name == "openpgp" and el.attr.xmlns == "urn:xmpp:openpgp:0")
+			or (el.name == "x" and el.attr.xmlns == "jabber:x:encrypted") then
+			return true;
+		end
+	end
+	return false;
+end
+
+local function mentions(msg, room, nicks, account, legacy)
+	local _, _, sender = jid_split(msg.attr.from);
+	if sender and contains(nicks, sender) then return false end
+	local ours;
+	local oid = msg:get_child("occupant-id", NS.occupant_id);
+	if oid and oid.attr.id then
+		ours = occupant_id(room, account);
+		if ours and oid.attr.id == ours then return false end
+	end
+	if legacy and not is_unreadable(msg) then
+		local body = msg:get_child_text("body");
+		for _, n in ipairs(nicks) do
+			if text_mentions(body, n) then return true end
+		end
+	end
+	for el in msg:childtags("reference", NS.reference) do
+		if el.attr.type == "mention" and el.attr.uri and names_us(el.attr.uri, room, nicks, account) then return true end
+	end
+	local r = child(msg, "reply", NS.reply);
+	if r and r.attr.to and names_us(r.attr.to, room, nicks, account) then return true end
+	local function our_occupant(id)
+		if not id or id == "" then return false end
+		ours = ours or occupant_id(room, account);
+		return ours ~= nil and id == ours;
+	end
+	for el in msg:childtags("mention", NS.mentions) do
+		if not is_modified(el) and (el.attr.mentions == NS.mentions .. "#channel"
+			or (el.attr.jid and key(el.attr.jid) == account) or our_occupant(el.attr.occupantid)) then
+			return true;
+		end
+	end
+	local markup = child(msg, "markup", NS.markup);
+	if markup then
+		for span in markup:childtags("span") do
+			for m in span:childtags("mention", NS.mentions) do
+				local active = m.attr.active == "true" or m.attr.active == "1";
+				if not active and (m.attr.type == NS.mentions .. "#channel"
+					or (m.attr.type == NS.mentions .. "#occupant" and our_occupant(m.attr.target))) then
+					return true;
+				end
+			end
+		end
+	end
+	return false;
+end
+
+local function is_muted(chat, muted, now_s)
+	for _, e in ipairs(muted) do
+		if e.chat == chat and (not e.until_s or e.until_s > now_s) then return true end
+	end
+	return false;
+end
+
+local function is_quiet_chat(chat, reg)
+	for _, e in ipairs(reg.quiet) do if e.chat == chat then return true end end
+	return false;
+end
+
+local function not_quiet(msg, room, nicks, account)
+	local hint = is_no_push(msg);
+	if not hint and not is_caption(msg) then return "push" end
+	local ours = { account };
+	if room then for _, n in ipairs(nicks) do ours[#ours + 1] = (room .. "/" .. n):lower() end end
+	for _, j in ipairs(reply_to(msg)) do
+		if contains(ours, j) then return "push" end
+	end
+	return nil, hint and "the sender's no-push hint" or "a caption: its album or file was pushed";
+end
+
+-- "push", "mention", "quiet", or nil and why not.
+local function filter(reg, msg)
+	local chat = key(msg.attr.from);
+	local now_s = os.time();
+	local private = is_muc_private(msg);
+	if not private and is_muted(chat, reg.muted, now_s) then return nil, "the chat is muted" end
+	if msg.attr.type == "groupchat" then
+		local only = nicks_in(reg.mentions, chat);
+		local ours = nicks_in(reg.mentions, chat);
+		for _, n in ipairs(nicks_in(reg.quiet, chat)) do ours[#ours + 1] = n end
+		if mentions(msg, chat, ours, reg.account, reg.nick_mentions) then return "mention" end
+		if #only > 0 then return nil, "a mentions-only room, and no mention" end
+		local v, why = not_quiet(msg, chat, ours, reg.account);
+		if v and is_quiet_chat(chat, reg) then return "quiet" end
+		return v, why;
+	end
+	local room = private and chat or nil;
+	local v, why = not_quiet(msg, room, room and nicks_in(reg.mentions, room) or {}, reg.account);
+	if v and not private and is_quiet_chat(chat, reg) then return "quiet" end
+	return v, why;
+end
+
+---------------------------------------------------------------------------
+-- The user's activity: grace periods, counts, reads
+---------------------------------------------------------------------------
+
+local counts = cache.new(10000);    -- account\0chat -> { n = , last = message key }
+local read_at = cache.new(10000);   -- account\0chat -> ms of the last read or write
+local activity = cache.new(10000);  -- account\0chat -> { [resource] = ms }
+local noticed = cache.new(20000);   -- account\0chat\0identifier -> true: a message pushed there since its read push
+
+local function ck(a, b, c) return a .. "\0" .. b .. (c and ("\0" .. c) or "") end
+
+local function bump(account, chat, mkey)
+	local c = counts:get(ck(account, chat));
+	if not c then c = { n = 1, last = mkey }
+	elseif c.last ~= mkey then c = { n = c.n + 1, last = mkey } end
+	counts:set(ck(account, chat), c);
+	return c.n;
+end
+
+local function read_since(account, chat, at)
+	local k = chat:match("^([^/]+)") or chat;
+	local t = read_at:get(ck(account, k));
+	return t ~= nil and t > at;
+end
+
+-- Milliseconds the chat's grace period still holds a push to resource's
+-- registration: another resource of the account was in the chat, and is
+-- still there and answering.
+local function held_ms(username, account, chat, resource)
+	local a = activity:get(ck(account, chat));
+	if not a then return 0 end
+	local now, held = now_ms(), 0;
+	local sessions = sessions_of(username);
+	for r, t in pairs(a) do
+		if r ~= resource and t + grace_ms > now and is_active(sessions[r]) then
+			held = math.max(held, t + grace_ms - now);
+		end
+	end
+	return held;
+end
+
+---------------------------------------------------------------------------
+-- The summary and the notification
+---------------------------------------------------------------------------
+
+local seal_cache = cache.new(1000);
+
+-- Sealed to the device's key. The box key is kept 10 minutes per device
+-- key (a fresh nonce per seal): making one is two X25519 in Lua, tens of
+-- milliseconds in which Prosody does nothing else.
+local function seal(key_b64, plain)
+	local now = os.time();
+	local c = seal_cache:get(key_b64);
+	if not c or c.expires < now then
+		c = { box = seal_lib.box_to(base64.decode(key_b64)), expires = now + 600 };
+		seal_cache:set(key_b64, c);
+	end
+	return seal_lib.seal_with(c.box, plain);
+end
+
+local collapse_secret;
+local function collapse(account, chat)
+	if not collapse_secret then
+		-- the host's (no user: a name here would be an account's)
+		local store = module:open_store("apush_state");
+		local s = store:get(nil);
+		if not (s and s.secret and #base64.decode(s.secret) == 32) then
+			s = { secret = base64.encode(random.bytes(32)) };
+			store:set(nil, s);
+		end
+		collapse_secret = base64.decode(s.secret);
+	end
+	local tag = hashes.hmac_sha256(collapse_secret, account .. "\0" .. chat):sub(1, 16);
+	return (base64.encode(tag):gsub("+", "-"):gsub("/", "_"):gsub("=", ""));
+end
+
+-- What a sender chooses decides no push's shape, as in the ejabberd module:
+-- apushd leaves out an envelope past 3072 characters. A name or a nick is
+-- cut to NAME_MAX characters (one that is no UTF-8 is left out); an id
+-- longer than ID_MAX bytes is left out. What still does not fit (a chat's
+-- JID may have 3071 bytes, and JSON writes some characters as two) is
+-- fitted's.
+local NAME_MAX, ID_MAX = 128, 128;
+local PLAIN_MAX = 3072 / 4 * 3 - 61; -- the bytes in 3072 characters of base64, less the box's own
+local function capped(name)
+	local n = name and utf8.len(name);
+	if not n then return nil end
+	return n > NAME_MAX and name:sub(1, utf8.offset(name, NAME_MAX + 1) - 1) or name;
+end
+local function short_id(id)
+	return id and #id <= ID_MAX and id or nil;
+end
+
+-- The summary to seal and its JSON, within PLAIN_MAX: without its name,
+-- nick and ids, one after the other, as far as needed; a wake when the chat
+-- alone is too long.
+local function fitted(summary)
+	local plain = json.encode(summary);
+	for _, f in ipairs { "name", "nick", "archive_id", "id" } do
+		if #plain <= PLAIN_MAX then return summary, plain end
+		summary[f] = nil;
+		plain = json.encode(summary);
+	end
+	if #plain <= PLAIN_MAX then return summary, plain end
+	summary = { v = 2, kind = "wake", account = summary.account };
+	return summary, json.encode(summary);
+end
+
+local function roster_name(username, from, msg)
+	local roster = rostermanager.load_roster(username, host);
+	local item = roster and roster[jid_bare(from)];
+	if item and item.name and item.name ~= "" then return item.name end
+	return msg:get_child_text("nick", NS.nick);
+end
+
+-- The room's name in the user's bookmarks (XEP-0402), where mod_pep runs.
+local function bookmark_name(username, room)
+	local ok, name = pcall(function ()
+		local pep = prosody.hosts[host].modules.pep;
+		if not (pep and pep.get_pep_service) then return nil end
+		local service = pep.get_pep_service(username);
+		local ok, items = service:get_items(NS.bookmarks, true, room);
+		local item = ok and items and items[room];
+		local conf = item and item:get_child("conference", NS.bookmarks);
+		return conf and conf.attr.name;
+	end);
+	if ok and name and name ~= "" then return name end
+end
+
+local function archive_id(msg, account, chat)
+	for sid in msg:childtags("stanza-id", NS.stanza_id) do
+		local by = key(sid.attr.by);
+		if by == account or by == chat then return sid.attr.id end
+	end
+end
+
+local function message_key(msg)
+	local sid = msg:get_child("stanza-id", NS.stanza_id);
+	if sid and sid.attr.id then return "sid:" .. sid.attr.id end
+	if msg.attr.id then return (msg.attr.from or "") .. "\0" .. msg.attr.id end
+	return "x:" .. hashes.sha256(tostring(msg), true);
+end
+
+local function message_summary(username, account, msg, verdict)
+	local chat = chat_of(msg);
+	local s = { v = 2, kind = "message", account = account, chat = chat,
+		count = bump(account, chat, message_key(msg)), t = now_ms() };
+	if verdict == "mention" then s.mention = true end
+	if verdict == "quiet" then s.quiet, s.silent = true, true end
+	if is_silent(msg) then s.silent = true end
+	if msg.attr.type == "groupchat" or is_muc_private(msg) then
+		local _, _, nick = jid_split(msg.attr.from);
+		s.nick = capped(nick);
+		s.name = capped(bookmark_name(username, key(msg.attr.from)));
+	else
+		s.name = capped(roster_name(username, msg.attr.from, msg));
+	end
+	s.id = short_id(msg.attr.id);
+	s.archive_id = short_id(archive_id(msg, account, chat));
+	return s;
+end
+
+local function call_summary(username, account, msg)
+	local propose = msg:get_child("propose", NS.jmi);
+	local media, seen = {}, {};
+	for d in propose:childtags("description", NS.rtp) do
+		local m = d.attr.media;
+		if (m == "audio" or m == "video") and not seen[m] then seen[m] = true; media[#media + 1] = m end
+	end
+	table.sort(media);
+	return { v = 2, kind = "call", account = account, chat = key(msg.attr.from),
+		name = capped(roster_name(username, msg.attr.from, msg)), id = short_id(propose.attr.id),
+		media = array(media), t = now_ms() };
+end
+
+-- The form apushd gets: the summary sealed and its kind in the clear
+-- (neither without a key: a contentless push), a message's collapse tag; and for an apushd that does
+-- not read apushKind on its public path (before 0.5.0) a placeholder
+-- last-message-body that makes a message one there.
+local function notification_form(reg, summary)
+	local form = st.stanza("x", { xmlns = xmlns_data, type = "submit" })
+		:tag("field", { var = "FORM_TYPE" }):text_tag("value", "urn:xmpp:push:summary"):up();
+	if reg.key then
+		local plain;
+		summary, plain = fitted(summary);
+		form:add_child(text_field("apushEncrypted", base64.encode(seal(reg.key, plain))));
+		if summary.kind ~= "message" then
+			form:add_child(text_field("apushKind", summary.kind == "call" and "voip" or summary.kind));
+		end
+	end
+	if summary.kind == "message" then
+		form:add_child(text_field("apushCollapse", collapse(summary.account, summary.chat)));
+		form:add_child(text_field("last-message-body", "New message"));
+	end
+	return form;
+end
+
+---------------------------------------------------------------------------
+-- Pushing
+---------------------------------------------------------------------------
+
+-- A push of our own (a trailing, deferred, read, call-end or unacknowledged
+-- one) goes through mod_cloud_notify as its ping does, so its error
+-- handling (push_max_errors) holds; the hook below puts this summary in.
+local forced;
+local function send_summary(username, identifier, push_info, summary)
+	forced = summary;
+	local ok, err = pcall(module.fire_event, module, "cloud-notify-ping",
+		{ user = username, push_services = { [identifier] = push_info } });
+	forced = nil;
+	if not ok then module:log("error", "apush: a push to %s failed: %s", identifier, tostring(err)) end
+end
+
+local function note_pushed(account, chat, identifier)
+	noticed:set(ck(account, chat, identifier), true);
+end
+
+-- Per registration and chat: the first message push goes now and opens a
+-- window; the next ones in it are held, the latest sent when it closes.
+local windows = {}; -- identifier\0chat -> { account, held = { username, push_info, msg, at } }
+local deferred = {}; -- identifier\0chat -> { username, push_info, msg, at, timer }
+
+local decide; -- below
+
+local function close_window(wkey)
+	local w = windows[wkey];
+	windows[wkey] = nil;
+	if w and w.held then
+		local h = w.held;
+		decide(h.username, h.push_info, h.msg, { trailing = true, at = h.at });
+	end
+end
+
+local function open_window(wkey, account)
+	if window_s <= 0 then return end
+	windows[wkey] = { account = account };
+	module:add_timer(window_s, function () close_window(wkey) end);
+end
+
+local function defer(username, push_info, msg, chat, ms, at)
+	local identifier = identifier_of(push_info);
+	local dkey = ck(identifier, chat);
+	local d = deferred[dkey];
+	deferred[dkey] = { username = username, push_info = push_info, msg = msg, at = at };
+	if d then return end -- its timer is set
+	module:add_timer(ms / 1000 + 0.05, function ()
+		local cur = deferred[dkey];
+		deferred[dkey] = nil;
+		if not cur then return end
+		if now_ms() - cur.at > deferred_max_ms then
+			module:log("debug", "apush: a deferred push for %s went stale", identifier);
+			return;
+		end
+		decide(cur.username, cur.push_info, cur.msg, { deferred = true, at = cur.at });
+	end);
+end
+
+-- The verdict for one message to one registration: a summary to push now,
+-- or nil (dropped or held for later). opts: trailing, deferred, at.
+function decide(username, push_info, msg, opts)
+	opts = opts or {};
+	local reg = push_info.apush;
+	local identifier = identifier_of(push_info);
+	local account = reg.account;
+	local chat = chat_of(msg);
+	local at = opts.at or now_ms();
+	local mkey = message_key(msg);
+	if read_since(account, chat, at) then
+		return nil, "read or written on a device of the account since it came";
+	end
+	if opts.trailing or opts.deferred then
+		-- its own session took it meanwhile
+		if is_active(session_of(username, identifier, push_info)) then return nil, "its session is active again" end
+	end
+	local verdict, why = filter(reg, msg);
+	if not verdict then return nil, why end
+	local held = held_ms(username, account, chat, reg.resource);
+	if held > 0 then
+		bump(account, chat, mkey);
+		defer(username, push_info, msg, chat, held, at);
+		return nil, "the chat's grace period: deferred";
+	end
+	local wkey = ck(identifier, chat);
+	local w = windows[wkey];
+	if w and not opts.trailing and verdict ~= "mention" then
+		bump(account, chat, mkey);
+		w.held = { username = username, push_info = push_info, msg = msg, at = at };
+		return nil, "held for the window's trailing push";
+	end
+	local summary = message_summary(username, account, msg, verdict);
+	if w and verdict == "mention" then w.held = nil end
+	if not w and not opts.trailing then open_window(wkey, account) end
+	note_pushed(account, chat, identifier);
+	if opts.trailing or opts.deferred then
+		send_summary(username, identifier, push_info, summary);
+		return nil, "sent";
+	end
+	return summary;
+end
+
+-- Calls pushed, for their call-end push: account\0call id -> { caller, at, regs = { identifier -> push_info } }
+local calls = cache.new(1000);
+
+-- Each message and call is decided once per registration, whichever path
+-- brings it first: the session's queue (below), mod_cloud_notify's offline
+-- or archive path, a session that does not acknowledge.
+local seen = cache.new(20000); -- identifier\0message key -> true
+
+-- at: when the stanza came (unix ms), where the caller knows.
+local function verdict_for(username, push_info, stanza, at)
+	local reg = push_info.apush;
+	local kind, msg = classify(stanza, reg.account);
+	if kind == "skip" then return nil, "nothing to wake for" end
+	local identifier = identifier_of(push_info);
+	if kind == "call" or kind == "message" then
+		local propose = kind == "call" and msg:get_child("propose", NS.jmi);
+		local sk = ck(identifier, propose and ("call:" .. tostring(propose.attr.id)) or message_key(msg));
+		if seen:get(sk) then return nil, "decided already" end
+		seen:set(sk, true);
+	end
+	if kind == "call" then
+		if not reg.calls then return nil, "a call, and the registration takes no calls" end
+		local s = call_summary(username, reg.account, msg);
+		if s.id then
+			local c = calls:get(ck(reg.account, s.id)) or { caller = s.chat, regs = {} };
+			c.at = os.time();
+			c.regs[identifier] = push_info;
+			calls:set(ck(reg.account, s.id), c);
+		end
+		return s;
+	end
+	if reg.calls == "only" then return nil, "not a call, and the registration takes only calls" end
+	if kind == "wake" then return { v = 2, kind = "wake", account = reg.account } end
+	-- When it came: mod_smacks' own mark on a stanza it queued (from the
+	-- account itself), else now. A <delay/> the sender or a gateway put
+	-- there says when it was written, which is no arrival here. The mark
+	-- is in whole seconds: the end of that second.
+	local delay = not at and stanza:get_child("delay", NS.delay);
+	if delay and key(delay.attr.from) == reg.account then
+		local t = datetime.parse(delay.attr.stamp);
+		if t then at = math.floor(t * 1000) + 999 end
+	end
+	return decide(username, push_info, msg, { at = at });
+end
+
+-- Prosody 13's mod_cloud_notify never drops a registration for its App
+-- Server's errors: its handler expects a stanza and gets an error object. So
+-- one that is refused for good (a dead token, no valid secret) is disabled
+-- here, by mod_cloud_notify's own disable. Not for a wait, nor for what a
+-- server on the way answers when the App Server is not reached.
+local published = cache.new(5000); -- a publish's id -> { username, push_info }
+local REFUSED = { ["forbidden"] = true, ["item-not-found"] = true, ["not-acceptable"] = true, ["policy-violation"] = true };
+
+module:hook("iq/host", function (event)
+	local iq = event.stanza;
+	local p = iq.attr.type == "error" and published:get(iq.attr.id);
+	if not p or iq.attr.from ~= p.push_info.jid or not p.push_info.node then return end
+	local error_type, condition = iq:get_error();
+	if error_type == "wait" or not REFUSED[condition] then return end
+	module:log("info", "apush: %s refused a push (%s), dropping the registration", iq.attr.from, condition);
+	local session = { username = p.username, log = module._log };
+	for _, s in pairs(sessions_of(p.username)) do
+		if s.push_identifier == identifier_of(p.push_info) then session = s; break end
+	end
+	-- the session, but for the reply
+	local origin = setmetatable({ send = function () end }, { __index = session, __newindex = session });
+	module:fire_event("iq-set/self/" .. xmlns_push .. ":disable", { origin = origin,
+		stanza = st.iq({ type = "set", id = iq.attr.id })
+			:tag("disable", { xmlns = xmlns_push, jid = p.push_info.jid, node = p.push_info.node }):reset() });
+end, 10);
+
+module:hook("cloud_notify/push", function (event)
+	local push_info = event.push_info;
+	local reg = push_info and push_info.apush;
+	if not reg then return end -- not ours: mod_cloud_notify's as it is
+	local summary, why;
+	if forced then
+		summary = forced;
+		if not reg.key and (summary.kind == "read" or summary.kind == "callend") then
+			summary, why = nil, "a " .. summary.kind .. " push says nothing without a key";
+		end
+	elseif event.original_stanza == nil then
+		summary = verdict_for(event.username, push_info, nil);
+	else
+		summary, why = verdict_for(event.username, push_info, event.original_stanza);
+	end
+	if not summary then
+		event.reason = "apush: " .. tostring(why);
+		module:log("debug", "apush: no push to %s: %s", identifier_of(push_info), tostring(why));
+		return true;
+	end
+	published:set(event.notification_stanza.attr.id, { username = event.username, push_info = push_info });
+	local payload = event.notification_payload;
+	payload:remove_children("x", xmlns_data);
+	payload:add_child(notification_form(reg, summary));
+	module:log("info", "apush: %s push to %s (%s)", summary.kind, push_info.jid,
+		summary.chat and ("count " .. tostring(summary.count or "-")) or "");
+end, -10);
+
+-- mod_cloud_notify holds a hibernated session with push for
+-- push_max_hibernation_timeout (72 h) until its first push of something
+-- important, then gives it smacks' own time from there; a push of ours is
+-- that push.
+local function first_push(session)
+	if not session.hibernating or session.first_hibernated_push then return end
+	session.first_hibernated_push = os.time();
+	if session.hibernating_watchdog and session.original_smacks_callback and session.original_smacks_timeout then
+		session.hibernating_watchdog:cancel();
+		session.hibernating_watchdog = watchdog.new(session.original_smacks_timeout, session.original_smacks_callback);
+	end
+end
+
+-- A hibernated session's queue, and what is queued while it sleeps or does
+-- not acknowledge: each stanza decided here, mod_cloud_notify pushing one
+-- "important" stanza per batch only (its hook then finds each decided). At
+-- the hibernation's start after mod_cloud_notify, whose hook decides the
+-- first message and which keeps smacks' watchdog then.
+local function on_queue(session, stanzas)
+	local push_info = session.push_settings;
+	if not (session.push_identifier and push_info and push_info.apush and stanzas) then return end
+	for _, stanza in ipairs(stanzas) do
+		if st.is_stanza(stanza) and stanza.name == "message" then
+			local summary, why = verdict_for(session.username, push_info, stanza);
+			if summary then
+				send_summary(session.username, session.push_identifier, push_info, summary);
+				if summary.kind == "message" or summary.kind == "call" then first_push(session) end
+			elseif why ~= "nothing to wake for" and why ~= "decided already" then
+				session.log("debug", "apush: no push for a queued stanza: %s", tostring(why));
+			end
+		end
+	end
+end
+module:hook("smacks-hibernation-start", function (event) on_queue(event.origin, event.queue) end, -10);
+module:hook("smacks-hibernation-stanza-queued", function (event) on_queue(event.origin, { event.stanza }) end, 10);
+module:hook("smacks-ack-delayed", function (event)
+	on_queue(event.origin, event.stanza and { event.stanza } or event.queue);
+end, 10);
+
+---------------------------------------------------------------------------
+-- What the user does: reads, writes, typing, answers to calls
+---------------------------------------------------------------------------
+
+-- One read push per chat to each registration that asked for it, was
+-- pushed a message of the chat since its last read push, is another
+-- resource's, and whose session is not active.
+local function read_pushes(username, account, resource, chat)
+	if not read_push then return end
+	local t = now_ms();
+	for identifier, push_info in pairs(registrations(username)) do
+		local reg = push_info.apush;
+		if reg and reg.read and reg.calls ~= "only" and reg.resource ~= resource
+			and noticed:get(ck(account, chat, identifier))
+			and not is_active(session_of(username, identifier, push_info)) then
+			noticed:set(ck(account, chat, identifier), nil);
+			send_summary(username, identifier, push_info, { v = 2, kind = "read", account = account, chat = chat, t = t });
+		end
+	end
+end
+
+-- The user read or wrote chat on resource: its count starts over, its
+-- grace period starts there, the windows' trailing pushes go, and the
+-- other devices' notices are withdrawn.
+local function note_activity(session, chat, read)
+	local account = key(session.username .. "@" .. session.host);
+	local k = ck(account, chat);
+	local a = activity:get(k) or {};
+	a[session.resource] = now_ms();
+	activity:set(k, a);
+	session.apush_chat = chat;
+	if not read then return end
+	local had = counts:get(k) ~= nil;
+	counts:set(k, nil);
+	read_at:set(k, now_ms());
+	for wkey, w in pairs(windows) do
+		if w.account == account and wkey:sub(-#chat - 1) == "\0" .. chat then w.held = nil end
+	end
+	if had then read_pushes(session.username, account, session.resource, chat) end
+end
+
+local function callend(username, account, id, caller, reason, by_resource)
+	local c = calls:get(ck(account, id));
+	if not c or (caller and c.caller ~= caller) then
+		module:log("debug", "apush: no call-end push for %s's call %s: %s", account, id, c and "another caller" or "no call pushed");
+		return;
+	end
+	calls:set(ck(account, id), nil);
+	for identifier, push_info in pairs(c.regs) do
+		local reg = push_info.apush;
+		local s = session_of(username, identifier, push_info);
+		if reg.resource ~= by_resource and not (reg.calls == "only" and is_active(s)) then
+			send_summary(username, identifier, push_info,
+				{ v = 2, kind = "callend", account = account, chat = c.caller, id = id, reason = reason, t = now_ms() });
+		end
+	end
+end
+
+local function jmi_answer(msg)
+	for _, el in ipairs(msg.tags) do
+		if el.attr.xmlns == NS.jmi and (el.name == "proceed" or el.name == "accept" or el.name == "reject") then
+			return el.attr.id;
+		end
+	end
+end
+
+local function on_user_message(event)
+	local origin, msg = event.origin, event.stanza;
+	if origin.type ~= "c2s" or not origin.username then return end
+	local to = msg.attr.to;
+	local chat = to and key(to);
+	local account = key(origin.username .. "@" .. origin.host);
+	local id = jmi_answer(msg);
+	if id then callend(origin.username, account, id, nil, "elsewhere", origin.resource) end
+	if not chat or chat == account then return end
+	local t = msg.attr.type;
+	if t ~= "chat" and t ~= "groupchat" and t ~= "normal" and t ~= nil then return end
+	if (has_content(msg) or child(msg, "displayed", NS.markers)) then
+		note_activity(origin, chat, true);
+	elseif child(msg, "composing", NS.chatstates) or child(msg, "paused", NS.chatstates)
+		or child(msg, "active", NS.chatstates) or child(msg, "reactions", NS.reactions)
+		or child(msg, "replace", NS.correct) or child_any(msg, "retract", NS_RETRACT) then
+		note_activity(origin, chat, false);
+	end
+end
+module:hook("pre-message/bare", on_user_message, 100);
+module:hook("pre-message/full", on_user_message, 100);
+module:hook("pre-message/host", on_user_message, 100);
+
+-- A XEP-0490 read position: the chat its item names.
+module:hook("pre-iq/bare", function (event)
+	local origin, iq = event.origin, event.stanza;
+	if origin.type ~= "c2s" or iq.attr.type ~= "set" then return end
+	if iq.attr.to and jid_bare(iq.attr.to) ~= jid_bare(origin.full_jid) then return end
+	local publish = iq:find("{http://jabber.org/protocol/pubsub}pubsub/publish");
+	if not publish or publish.attr.node ~= NS.mds then return end
+	for item in publish:childtags("item") do
+		local chat = item.attr.id and key(item.attr.id);
+		if chat then note_activity(origin, chat, true) end
+	end
+end, 100);
+
+-- XEP-0352: an <active/> after <inactive/> is the user back in the chat
+-- the session was last in.
+module:hook("csi-client-active", function (event)
+	local session = event.origin;
+	if session.apush_csi == "inactive" and session.apush_chat then
+		note_activity(session, session.apush_chat, false);
+	end
+	session.apush_csi = "active";
+end);
+module:hook("csi-client-inactive", function (event) event.origin.apush_csi = "inactive" end);
+
+-- An incoming retract or finish of a call pushed: its end.
+local function on_incoming(event)
+	local msg = event.stanza;
+	local username = jid_split(msg.attr.to);
+	if not username then return end
+	for _, el in ipairs(msg.tags) do
+		if el.attr.xmlns == NS.jmi and (el.name == "retract" or el.name == "finish") and el.attr.id then
+			local account = key(username .. "@" .. host);
+			callend(username, account, el.attr.id, key(msg.attr.from),
+				el.name == "retract" and "retracted" or "elsewhere", nil);
+		end
+	end
+end
+module:hook("message/bare", on_incoming, 100);
+module:hook("message/full", on_incoming, 100);
+
+---------------------------------------------------------------------------
+-- A session that does not acknowledge (XEP-0198)
+---------------------------------------------------------------------------
+-- A phone's app the system froze keeps a connection that looks open; the
+-- core mod_smacks fires smacks-ack-delayed once per <r/> (30 s), and
+-- nothing for what is queued while that ack is owed. So a message (a call)
+-- sent to a session with stream management and an apush registration that
+-- the client has not acknowledged unacked_message (unacked_call) seconds
+-- later is pushed, the session marked away until it acknowledges.
+
+local function unacked_filter(stanza, session)
+	if not (session.smacks and session.push_identifier and session.push_settings
+		and session.push_settings.apush and st.is_stanza(stanza) and stanza.name == "message"
+		and not session.hibernating) then
+		return stanza;
+	end
+	local q = session.outgoing_stanza_queue;
+	if not q then return stanza end
+	local push_info = session.push_settings;
+	local kind = classify(stanza, push_info.apush.account);
+	if kind ~= "message" and kind ~= "call" then return stanza end
+	local delay = kind == "call" and unacked_call or unacked_message;
+	if delay <= 0 then return stanza end
+	local h, at = q:count_acked() + q:count_unacked(), now_ms();
+	local copy = st.clone(stanza);
+	module:add_timer(delay, function ()
+		if session.destroyed or session.hibernating or not session.push_identifier then return end
+		local sq = session.outgoing_stanza_queue;
+		if not sq or sq:count_acked() >= h then return end
+		session.apush_away_h = math.max(session.apush_away_h or 0, h);
+		session.log("debug", "apush: stanza %d not acknowledged after %ds, pushing", h, delay);
+		local summary = verdict_for(session.username, session.push_settings, copy, at);
+		if summary then
+			send_summary(session.username, session.push_identifier, session.push_settings, summary);
+		end
+	end);
+	return stanza;
+end
+
+-- add_filter adds a filter once.
+module:hook("resource-bind", function (event)
+	filters.add_filter(event.session, "stanzas/out", unacked_filter, -1000);
+end);
+-- A resumed session has the new connection's filters, not its own.
+module:hook("smacks-hibernation-end", function (event)
+	if event.resumed then filters.add_filter(event.resumed, "stanzas/out", unacked_filter, -1000) end
+end);
+for _, user in pairs(host_sessions) do
+	for _, session in pairs(user.sessions or {}) do
+		if session.type == "c2s" then filters.add_filter(session, "stanzas/out", unacked_filter, -1000) end
+	end
+end
+
+function module.unload()
+	for _, user in pairs(host_sessions) do
+		for _, session in pairs(user.sessions or {}) do
+			filters.remove_filter(session, "stanzas/out", unacked_filter);
+		end
+	end
+end
+
+module:log("info", "apush: ready (grace %ds, window %ds, unacked %ds/%ds, read pushes %s)",
+	math.floor(grace_ms / 1000), window_s, unacked_message, unacked_call, tostring(read_push));

@@ -813,7 +813,9 @@ modules:
   ## <user> <domain>` frees a name by hand. Only for the accounts: a guest
   ## (an anonymous user, removed at every logout and by mod_guests' sweep)
   ## leaves none, or the table would grow by one row per guest login (the
-  ## access rule tombstones).
+  ## access rule tombstones). It also answers a ping on a stream that has
+  ## asked for the registration form (Gajim's, while the proof of work is
+  ## solved on the web page), which would end the stream otherwise.
   mod_tombstones:
     access: tombstones
   mod_vcard:

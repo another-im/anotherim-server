@@ -277,6 +277,11 @@ user@host with the time, and a registration of that name is refused:
   the web forms (mod_register_web, an invitation'"'"'s landing page)
                       "Not allowed"
 
+The module also answers a client'"'"'s ping to the server between its asking
+for the registration form and its answer, which ejabberd ends the stream
+for: with captcha_pow Gajim pings while its user solves the proof on the
+web page. negotiation_timeout (120 s) still ends the stream.
+
 The operator lists the tombstones and frees a name by hand:
 
   ejabberdctl list_tombstones <host>        the names, each with when it was deleted

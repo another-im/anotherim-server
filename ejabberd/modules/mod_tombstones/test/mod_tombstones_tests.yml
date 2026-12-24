@@ -21,7 +21,12 @@ access_rules:
   accounts:
     - deny: anonymous
     - allow: all
-listen: []
+negotiation_timeout: 3
+listen:
+  -
+    port: 5222
+    ip: "127.0.0.1"
+    module: ejabberd_c2s
 modules:
   mod_register: {}
   mod_tombstones:
