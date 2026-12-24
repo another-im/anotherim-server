@@ -470,6 +470,8 @@ for n in 1 2 3; do
     compose exec -T ejabberd$n sh -c "sed -i 's|^      /captcha: ejabberd_captcha\$|&\n      /register: mod_register_web|' conf/ejabberd.yml &&
         ejabberdctl reload_config" >/dev/null
 done
+# the reload starts the listener anew
+for n in 1 2 3; do wait_for 20 compose exec -T ejabberd$n curl -skfo /dev/null https://localhost:5443/register/ || true; done
 out=$(x xwebreg https://ejabberd1:5443 https://ejabberd2:5443 "$DOMAIN" webreg1 secret-webreg1 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "mod_register_web's form through ejabberd1, its proof of work in it" has "form through https://ejabberd1:5443: 200 pow=yes"

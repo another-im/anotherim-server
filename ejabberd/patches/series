@@ -1,27 +1,34 @@
-# The order ejabberd/deb.Dockerfile applies these to the 26.09 source, one per
-# line; each after the ones above it. Those named xmpp-*.patch go to the
-# source of the release's xmpp library (1.13.5) instead.
-ejabberd-captcha-pow-challenges.patch
-ejabberd-muc-captcha-grace.patch
-ejabberd-muc-captcha-subscribe.patch
-ejabberd-mod-privilege.patch
+# The patches on ejabberd 26.12, in the order ejabberd/Dockerfile (the image,
+# from source) and ejabberd/deb.Dockerfile (the .debs, for ProcessOne's
+# package) apply them to its source, each after the ones above it. The state
+# of each upstream is above it: a pull request of processone/ejabberd, or
+# "merged, <commit>" for one taken since the release. A patch goes with the
+# release that has it. States of 2026-12-24.
+# #4683, open
+ejabberd-muc-captcha-subscribe-grace.patch
+# #4662, open
 ejabberd-sm-replaced-wait.patch
-ejabberd-sasl-anonymous.patch
-ejabberd-anonymous-username.patch
-ejabberd-sasl2-anonymous.patch
-xmpp-anonymous-username.patch
-xmpp-sasl2-anonymous.patch
-ejabberd-roster-probe.patch
+# #4684, open
 ejabberd-blocking-error.patch
+# #4685, open
 ejabberd-blocked-not-archived.patch
+# #4686, open
 ejabberd-muc-membersonly.patch
+# #4682, open
 ejabberd-captcha-pow-web.patch
+# #4680 and #4715, open
 ejabberd-invite-preauth-captcha.patch
-ejabberd-muc-captcha-kick.patch
+# #4694, open
 ejabberd-muc-captcha-pass-bound.patch
+# #4695, open
 ejabberd-muc-captcha-retry.patch
-ejabberd-pubsub-pep-from.patch
-ejabberd-pubsub-pep-last-items.patch
+# #4712, open
 ejabberd-http-upload-cluster-slot.patch
+# not offered; to be reshaped after #4682
 ejabberd-captcha-cluster.patch
+# #4713, open
 ejabberd-sql-schema-lock.patch
+# #4711, open
+ejabberd-muc-admin-affiliations.patch
+# #4716, open
+ejabberd-register-web-host.patch

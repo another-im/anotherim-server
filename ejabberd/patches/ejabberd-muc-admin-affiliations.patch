@@ -1,0 +1,42 @@
+mod_muc_admin: get_room_affiliations reads affiliations stored before 26.12
+Upstreamable. Since 26.12 the command (API 1 and 3) takes a room's
+affiliations for #affiliation{} records, but a room made by an older release
+is stored with {Affiliation, Reason} pairs (or the atom alone) and keeps
+them until each is changed: for every such room the command crashed (no
+match of right hand side value {owner,<<>>}). tests/deb-upgrade.sh.
+
+diff --git a/src/mod_muc_admin.erl b/src/mod_muc_admin.erl
+index f2363ef..758a59b 100644
+--- a/src/mod_muc_admin.erl
++++ b/src/mod_muc_admin.erl
+@@ -2124,7 +2124,7 @@ get_room_affiliations(Name, Service) ->
+ 			{ok, Affiliations} ->
+ 			    maps:fold(
+ 			      fun({Uname, Domain, _Res}, AffRecord, Acc) ->
+-				      #affiliation{affiliation = Aff, reason = Reason} = AffRecord,
++				      {Aff, Reason} = affiliation_reason(AffRecord),
+ 				      Jid = makeencode(Uname, Domain),
+ 				      [{Jid, Aff, Reason} | Acc]
+ 			      end, [], Affiliations);
+@@ -2149,7 +2149,7 @@ get_room_affiliations_v3(Name, Service) ->
+ 			{ok, Affiliations} ->
+ 			    maps:fold(
+ 			      fun({Uname, Domain, _Res}, AffRecord, Acc) ->
+-				      #affiliation{affiliation = Aff, reason = Reason} = AffRecord,
++				      {Aff, Reason} = affiliation_reason(AffRecord),
+ 				      Jid = makeencode(Uname, Domain),
+ 				      [{Jid, Aff, Reason} | Acc]
+ 			      end, [], Affiliations);
+@@ -2164,6 +2164,12 @@ get_room_affiliations_v3(Name, Service) ->
+ 	    throw({error, "The room does not exist."})
+     end.
+ 
++%% An affiliation as the room keeps it: the record, or as releases before
++%% 26.12 stored it.
++affiliation_reason(#affiliation{affiliation = Aff, reason = Reason}) -> {Aff, Reason};
++affiliation_reason({Aff, Reason}) -> {Aff, Reason};
++affiliation_reason(Aff) -> {Aff, <<>>}.
++
+ get_room_history(Name, Service) ->
+     case get_room_pid_validate(Name, Service, <<"service">>) of
+ 	{Pid, _, _} when is_pid(Pid) ->

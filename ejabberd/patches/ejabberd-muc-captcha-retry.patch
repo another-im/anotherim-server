@@ -13,9 +13,9 @@ timer cancelled; its id then answers not-found), and the timeout takes the
 challenge out of the table before it calls back, so a dropped challenge
 fails nobody. muc_captcha_room_tests (anotherim-server): an abandoned
 challenge's deadline does not fail the retry.
----
+
 diff --git a/src/ejabberd_captcha.erl b/src/ejabberd_captcha.erl
-index a406e9c90..7d375c8ea 100644
+index d03f25c..126448d 100644
 --- a/src/ejabberd_captcha.erl
 +++ b/src/ejabberd_captcha.erl
 @@ -41,7 +41,7 @@
@@ -27,7 +27,7 @@ index a406e9c90..7d375c8ea 100644
  -export([build_pow_html/2, check_captcha_counter/2, html_output/3]).
  
  -ifdef(TEST).
-@@ -649,10 +649,11 @@ handle_cast(Msg, State) ->
+@@ -635,10 +635,11 @@ handle_cast(Msg, State) ->
  
  handle_info({remove_id, Id}, State) ->
      ?DEBUG("CAPTCHA ~p timed out", [Id]),
@@ -42,9 +42,9 @@ index a406e9c90..7d375c8ea 100644
  	_ -> ok
      end,
      {noreply, State};
-@@ -921,6 +922,24 @@ check_captcha_setup() ->
- 	    pow_configured()
+@@ -918,6 +919,24 @@ check_captcha_setup() ->
      end.
+ %% @format-end
  
 +%% Drops the challenges Pid issued for Args before the one with id Keep,
 +%% with no callback: a new challenge for the same request replaced them, and
@@ -68,10 +68,10 @@ index a406e9c90..7d375c8ea 100644
  lookup_captcha(Id) ->
      case ets:lookup(captcha, Id) of
 diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
-index 9e58b42e6..462de37d6 100644
+index 6b40b53..4936622 100644
 --- a/src/mod_muc_room.erl
 +++ b/src/mod_muc_room.erl
-@@ -2493,6 +2493,13 @@ add_new_user(From, Nick, Packet, StateData) ->
+@@ -2662,6 +2662,13 @@ add_new_user(From, Nick, Packet, StateData) ->
  					to = From,
  					id = ID, body = Body,
  					sub_els = CaptchaEls},

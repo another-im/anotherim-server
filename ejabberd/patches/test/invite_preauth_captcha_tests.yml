@@ -24,3 +24,4 @@ modules:
     captcha_protected: true
   mod_invites:
     access_create_account: invite
+    captcha_if_inviter_invited: true

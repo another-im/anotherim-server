@@ -1,8 +1,7 @@
 mod_muc_room: CAPTCHA passes only in captcha rooms, at most 10000
 
 anotherim-server (FR13 S4), on the grace-period code of
-processone/ejabberd#4659 (ejabberd-muc-captcha-grace.patch here, upstream
-on master). A leaving affiliation-none occupant had a pass stamped in
+processone/ejabberd#4659 (in 26.12). A leaving affiliation-none occupant had a pass stamped in
 every room, captcha_protected or not, and the map kept one entry per bare
 JID that left within captcha_grace_period: a remote server joining and
 leaving a public room with fresh local parts grew it without bound, and
@@ -14,11 +13,12 @@ that expire first go. A pass renewed takes no other one's place.
 muc_captcha_grace_tests: stamps_only_in_captcha_rooms, cap;
 muc_captcha_room_tests (anotherim-server): a leave in a room with no
 CAPTCHA stamps nothing.
----
+
 diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
+index 41119a0..6b40b53 100644
 --- a/src/mod_muc_room.erl
 +++ b/src/mod_muc_room.erl
-@@ -114,7 +114,8 @@
+@@ -132,7 +132,8 @@
  -ifdef(TEST).
  %% The CAPTCHA grace-period waiver and its bookkeeping, for muc_captcha_grace_tests.
  -export([captcha_waived/2, captcha_pass_valid/3, remember_captcha_pass/4,
@@ -27,8 +27,8 @@ diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
 +	 cap_captcha_passes/1, stamps_captcha_pass/2]).
  -endif.
  
- -callback set_affiliation(binary(), binary(), binary(), jid(), affiliation(),
-@@ -2211,10 +2212,13 @@ remove_online_user(JID, StateData, Reason) ->
+ -callback set_affiliation(binary(), binary(), binary(), jid(), affiliation_data()) -> ok | {error, any()}.
+@@ -2324,10 +2325,13 @@ remove_online_user(JID, StateData, Reason) ->
      %% Keep the grace period running from when a CAPTCHA-solving occupant was
      %% last in the room: stamp their pass on the way out, so a reconnect a
      %% moment later rejoins without a fresh challenge however long the session
@@ -44,11 +44,11 @@ diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
 +	      true -> note_captcha_pass(JID, StateData);
 +	      false -> StateData
  	  end,
-     reset_hibernate_timer(SD0#state{users = Users, nicks = Nicks}).
- 
-@@ -2617,9 +2621,30 @@ captcha_pass_valid(LBareJID, Passed, NowMs) ->
- remember_captcha_pass(_LBareJID, Passed, _NowMs, 0) ->
-     Passed;
+     NewStateData =
+     ejabberd_hooks:run_fold(
+@@ -2784,9 +2788,30 @@ captcha_pass_valid(LBareJID, Passed, NowMs) ->
+ -spec remember_captcha_pass(ljid(), captcha_passes(), integer(),
+ 			    infinity | pos_integer()) -> captcha_passes().
  remember_captcha_pass(LBareJID, Passed, _NowMs, infinity) ->
 -    maps:put(LBareJID, infinity, Passed);
 +    maps:put(LBareJID, infinity, cap_captcha_passes(maps:remove(LBareJID, Passed)));
@@ -80,9 +80,10 @@ diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
  -spec purge_captcha_passes(captcha_passes(), integer()) -> captcha_passes().
  purge_captcha_passes(Passed, NowMs) ->
 diff --git a/test/muc_captcha_grace_tests.erl b/test/muc_captcha_grace_tests.erl
+index f7958a5..89a5d89 100644
 --- a/test/muc_captcha_grace_tests.erl
 +++ b/test/muc_captcha_grace_tests.erl
-@@ -124,3 +124,31 @@ config_change_keeps_pass_test() ->
+@@ -119,3 +119,31 @@ config_change_keeps_pass_test() ->
  non_removal_keeps_pass_test() ->
      ?assertNot(mod_muc_room:kick_revokes_captcha_pass(participant, undefined)),
      ?assertNot(mod_muc_room:kick_revokes_captcha_pass(visitor, config_change)).

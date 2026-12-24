@@ -11,6 +11,8 @@ alone (only for a c2s session's state; mod_admin_extra and mod_privilege
 run the hook with a state of their own and route without the check).
 Upstream branch fix/mam-skip-blocked-outgoing.
 
+diff --git a/src/mod_carboncopy.erl b/src/mod_carboncopy.erl
+index b746477..291dc3a 100644
 --- a/src/mod_carboncopy.erl
 +++ b/src/mod_carboncopy.erl
 @@ -107,10 +107,25 @@ user_send_packet({#message{meta = #{carbon_copy := true}}, _C2SState} = Acc) ->
@@ -40,9 +42,11 @@ Upstream branch fix/mam-skip-blocked-outgoing.
  -spec user_receive_packet({stanza(), ejabberd_c2s:state()})
        -> {stanza(), ejabberd_c2s:state()} | {stop, {stanza(), ejabberd_c2s:state()}}.
  user_receive_packet({#message{meta = #{carbon_copy := true}}, _C2SState} = Acc) ->
+diff --git a/src/mod_mam.erl b/src/mod_mam.erl
+index 25344a9..26e8ede 100644
 --- a/src/mod_mam.erl
 +++ b/src/mod_mam.erl
-@@ -446,7 +446,8 @@ user_send_packet({#message{to = Peer} = Pkt, #{jid := JID} = C2SState}) ->
+@@ -524,7 +524,8 @@ user_send_packet({#message{to = Peer} = Pkt, #{jid := JID} = C2SState}) ->
      LUser = JID#jid.luser,
      LServer = JID#jid.lserver,
      Pkt1 = init_stanza_id(Pkt, LServer),
@@ -52,7 +56,7 @@ Upstream branch fix/mam-skip-blocked-outgoing.
  	       true ->
  		   case store_msg(xmpp:set_from_to(Pkt1, JID, Peer),
  				  LUser, LServer, Peer, send) of
-@@ -462,6 +463,18 @@ user_send_packet({#message{to = Peer} = Pkt, #{jid := JID} = C2SState}) ->
+@@ -540,6 +541,18 @@ user_send_packet({#message{to = Peer} = Pkt, #{jid := JID} = C2SState}) ->
  user_send_packet(Acc) ->
      Acc.
  

@@ -1,4 +1,4 @@
-%%% The patched ejabberd_captcha (../ejabberd-captcha-pow-challenges.patch)
+%%% ejabberd_captcha (processone/ejabberd#4669, ours, in 26.12)
 %%% on an ejabberd started in this node with captcha_pow and no captcha_cmd,
 %%% as ejabberd.yml has it: the message challenge a captcha_protected room
 %%% sends carries the XEP-0158 SHA-256 field, and the answer calls the room

@@ -39,11 +39,7 @@
 %%%   anonymous matches, is refused by whatever path it comes
 %%%   (check_register_user: in band, an invitation, ejabberdctl register,
 %%%   the admin API), so no account gets a guest's rights from that ACL.
-%%%   The shape is the anonymous_username option's
-%%%   (ejabberd-anonymous-username.patch): any name that starts with its
-%%%   prefix (guest-), or with an empty prefix exactly `hex' lower-case hex
-%%%   characters; and, the option set or not, the release's names, digits
-%%%   alone, 16 or more (until no guest of that shape can be left);
+%%%   The shape is the release's: digits alone, 16 or more;
 %%% * at start (once ejabberd has started), the sweep: a user of that
 %%%   shape (or of digits alone, any number of them) that does not exist
 %%%   (no account, no session) but whose rows are still there -- a guest
@@ -265,34 +261,20 @@ check_register_user(true, User, Server, _Password) ->
 	    true
     end.
 
-%% A name xmpp_sasl_anonymous gives a guest: the anonymous_username
-%% option's shape, or the release's (digits, 16 or more: a random 64-bit
-%% number and a counter; fewer but about once in ten million logins).
+%% A name xmpp_sasl_anonymous gives a guest: digits, 16 or more (a random
+%% 64-bit number and a counter; fewer but about once in ten million logins).
 -spec guest_shaped(binary()) -> boolean().
 guest_shaped(User) ->
-    guest_shaped(User, anonymous_username()) orelse match(User, "^[0-9]{16,}$").
+    match(User, "^[0-9]{16,}$").
 
--spec guest_shaped(binary(), undefined | #{prefix := binary(), hex := pos_integer()}) -> boolean().
-guest_shaped(User, #{prefix := <<>>, hex := Hex}) ->
-    match(User, "^[0-9a-f]{" ++ integer_to_list(Hex) ++ "}$");
-guest_shaped(User, #{prefix := Prefix}) ->
-    binary:longest_common_prefix([User, Prefix]) == byte_size(Prefix);
-guest_shaped(_User, undefined) ->
-    false.
-
-%% What the sweep takes for a guest's leftover: that shape, or digits
-%% alone of any length (the release's names, the rare shorter one too).
+%% What the sweep takes for a guest's leftover: digits alone of any
+%% length (the rare shorter name too).
 -spec leftover_shaped(binary()) -> boolean().
 leftover_shaped(User) ->
-    guest_shaped(User, anonymous_username()) orelse match(User, "^[0-9]+$").
+    match(User, "^[0-9]+$").
 
 match(User, Re) ->
     re:run(User, Re, [{capture, none}]) == match.
-
-%% The anonymous_username option (global), undefined when it is unset or
-%% the ejabberd has no such option (one without the patch).
-anonymous_username() ->
-    ejabberd_config:get_option({anonymous_username, global}, undefined).
 
 anonymous_enabled(Host) ->
     ejabberd_auth_anonymous:is_sasl_anonymous_enabled(Host)
@@ -537,7 +519,7 @@ sql_users(Host, Table) ->
     case ejabberd_sql:sql_query(
 	   Host, fun(DBType, _) ->
 			 Host1 = [[<<"server_host='">>, ejabberd_sql:escape(Host), <<"'">>] || ejabberd_sql:use_multihost_schema()],
-			 Shape = [[<<"(">>, lists:join(<<" or ">>, S), <<")">>] || S <- [leftover_sql(DBType, anonymous_username())], S /= []],
+			 Shape = [S || S <- [leftover_sql(DBType)], S /= []],
 			 Where = [[<<" where ">>, lists:join(<<" and ">>, Host1 ++ Shape)] || Host1 ++ Shape /= []],
 			 ejabberd_sql:sql_query_t([<<"select distinct username from ">>, Table | Where])
 		 end) of
@@ -545,19 +527,9 @@ sql_users(Host, Table) ->
 	_ -> []
     end.
 
-leftover_sql(pgsql, A) -> [<<"username ~ '^[0-9]+$'">> | shaped_sql(pgsql, A)];
-leftover_sql(sqlite, A) -> [<<"(username <> '' and username not glob '*[^0-9]*')">> | shaped_sql(sqlite, A)];
-leftover_sql(_, _) -> [].
-
-shaped_sql(_, undefined) ->
-    [];
-shaped_sql(pgsql, #{prefix := <<>>, hex := Hex}) ->
-    [[<<"username ~ '^[0-9a-f]{">>, integer_to_binary(Hex), <<"}$'">>]];
-shaped_sql(sqlite, #{prefix := <<>>, hex := Hex}) ->
-    [[<<"(length(username) = ">>, integer_to_binary(Hex), <<" and username not glob '*[^0-9a-f]*')">>]];
-shaped_sql(_, #{prefix := Prefix}) ->
-    Like = re:replace(ejabberd_sql:escape(Prefix), <<"[!%_]">>, <<"!&">>, [global, {return, binary}]),
-    [[<<"username like '">>, Like, <<"%' escape '!'">>]].
+leftover_sql(pgsql) -> <<"username ~ '^[0-9]+$'">>;
+leftover_sql(sqlite) -> <<"username <> '' and username not glob '*[^0-9]*'">>;
+leftover_sql(_) -> [].
 
 %%% ---- the process: the tables' owner, the window's cleaner, the sweep
 

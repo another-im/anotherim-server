@@ -19,7 +19,7 @@
 
 init(Host, _Opts) ->
     case ejabberd_sql:sql_transaction(
-	   Host, fun() -> ejabberd_sql:sql_query_t(fun(DBType, _) -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_lock(DBType) ++ ddl()], ok end) end) of
+	   Host, fun() -> ejabberd_sql:sql_query_t(fun(DBType, _) -> [ejabberd_sql:sql_query_t(Q) || Q <- sql_lock(DBType) ++ ddl(ejabberd_sql:use_multihost_schema())], ok end) end) of
 	{atomic, ok} ->
 	    ok;
 	Err ->
@@ -32,12 +32,18 @@ init(Host, _Opts) ->
 %% the lock ejabberd's own schema updates take (ejabberd-sql-schema-lock.patch).
 sql_lock(DBType) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">> || DBType == pgsql].
 
-ddl() ->
+%% The unique index is the one store/3's upsert names: ejabberd leaves
+%% server_host out of it on a schema without (sql_schema_multihost false,
+%% the default of ProcessOne's package).
+ddl(Multihost) ->
     [<<"CREATE TABLE IF NOT EXISTS tombstones ("
        " username text NOT NULL,"
        " server_host text NOT NULL DEFAULT '',"
        " deleted_at bigint NOT NULL)">>,
-     <<"CREATE UNIQUE INDEX IF NOT EXISTS i_tombstones_sh_username ON tombstones (server_host, username)">>].
+     case Multihost of
+	 true -> <<"CREATE UNIQUE INDEX IF NOT EXISTS i_tombstones_sh_username ON tombstones (server_host, username)">>;
+	 false -> <<"CREATE UNIQUE INDEX IF NOT EXISTS i_tombstones_username ON tombstones (username)">>
+     end].
 
 store(LUser, LServer, Time) ->
     case ?SQL_UPSERT(LServer, "tombstones",

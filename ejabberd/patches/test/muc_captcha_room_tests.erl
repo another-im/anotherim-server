@@ -1,5 +1,5 @@
-%%% The patched mod_muc_room (../ejabberd-muc-captcha-grace.patch and
-%%% ../ejabberd-muc-captcha-subscribe.patch) in a real room of an ejabberd
+%%% The patched mod_muc_room (the grace period and the subscribe of
+%%% processone/ejabberd#4659, #4660 and ../ejabberd-muc-captcha-subscribe-grace.patch) in a real room of an ejabberd
 %%% started in this node with captcha_pow and no captcha_cmd, as
 %%% ejabberd.yml has it. The users are on a domain this test process is the
 %%% route for, so everything the room sends them arrives here:
@@ -10,7 +10,7 @@
 %%%  - an occupant (who solved the join's CAPTCHA) that subscribes is not
 %%%    challenged again, and the room lives on;
 %%%  - a kicked occupant loses the pass and is challenged at its rejoin
-%%%    (../ejabberd-muc-captcha-kick.patch, upstream's 715e21bc1);
+%%%    (upstream's 715e21bc1);
 %%%  - a leave in a room with no CAPTCHA stamps no pass
 %%%    (../ejabberd-muc-captcha-pass-bound.patch);
 %%%  - a join retried before the challenge it abandoned expires is not failed

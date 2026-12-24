@@ -6,6 +6,9 @@
 -include("mod_tombstones_tests.hrl").
 
 backend_options() ->
+    %% without server_host in the schema, the upsert's key is the username
+    ?assertMatch([_, <<"CREATE UNIQUE INDEX IF NOT EXISTS i_tombstones_username ON tombstones (username)">>],
+		 mod_tombstones_sql:ddl(false)),
     ?assertEqual(ok, mod_tombstones_sql:init(?HOST, #{})),		% again: nothing to do
     ?assertMatch({error, _}, mod_tombstones_sql:init(<<"nohost.example">>, #{})),
     ?assertMatch({error, _}, mod_tombstones:start(<<"nohost.example">>, #{db_type => sql})).

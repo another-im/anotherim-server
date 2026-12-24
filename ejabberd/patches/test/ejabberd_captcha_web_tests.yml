@@ -12,5 +12,6 @@ registration_timeout: infinity
 modules:
   mod_muc:
     host: "conference.example.com"
-  mod_register: {}
+  mod_register:
+    captcha_protected: true
   mod_register_web: {}

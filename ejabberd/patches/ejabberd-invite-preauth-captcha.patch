@@ -15,29 +15,97 @@ the register get answers with the plain <username/> and <password/>
 (the invitation's account name filled in), and the submit takes them, or
 a data form's username and password, without a CAPTCHA, so long as the
 token still makes an account (or resets a password): it is checked again
-at the submit with the same rule as at the <preauth/>. A roster
-invitation stands for the CAPTCHA only when its inviter may invite to
-create accounts (access_create_account, the rule its ;ibr=y follows); the
-<preauth/> alone accepts any. A token used meanwhile, expired, or not
+at the submit with the same rule as at the <preauth/>. A token used meanwhile, expired, or not
 standing for the CAPTCHA is refused there with not-allowed unless the
 submit carries a solved CAPTCHA (a registration without an invitation).
 A failed CAPTCHA on that path is answered with its error instead of
 crashing the hook (check_captcha/3 returned the bare error IQ where
 {error, IQ} was matched).
-One hop (anotherim-server, FR13 S9, the owner's ruling): a token stands
-for the CAPTCHA only when its inviter did not register through an
-invitation itself (it is the invitee of no token; the admin's own links
-have no inviter account). An invited account's invitations still work, but
-their accounts solve the CAPTCHA, so one solved CAPTCHA brings at most
-max_invites accounts without one instead of a tree of them. A lookup that
-fails asks the CAPTCHA.
-Upstream branch fix/invite-preauth-captcha (without the one-hop rule).
+The option captcha_if_inviter_invited (mod_invites, off by default): the
+token of an inviter who registered with an invitation itself does not stand
+for the CAPTCHA, so one solved CAPTCHA brings at most max_invites accounts
+without one instead of a tree of them.
+Upstream PRs processone/ejabberd#4680 and #4715, as they are there.
 
+diff --git a/src/mod_invites.erl b/src/mod_invites.erl
+index 4bd8456..e8171d0 100644
+--- a/src/mod_invites.erl
++++ b/src/mod_invites.erl
+@@ -47,7 +47,7 @@
+          generate_invite/2, generate_reset_token/2, list_invites/1]).
+ 
+ %% helpers
+--export([create_account_allowed/2, create_account_invite/4, get_invite/2, get_invites_tree_t/2,
++-export([create_account_allowed/2, create_account_invite/4, get_invite/2, get_invite_by_invitee_t/2, get_invites_tree_t/2,
+          get_max_invites/2, is_not_max_invites_exceeded/2, is_expired/1, is_reserved/3, is_token_valid/2,
+          overuse_limit/0, roster_add/2, send_presence/3, set_invitee/3, set_invitee/5, token_uri/1,
+          transaction/2, xdata_field/3]).
+@@ -170,6 +170,18 @@ mod_doc() ->
+                      "to do in-band registration (IBR) if the sending user is allowed by this rule. "
+                      "Users from the `admin` ACL are always allowed to create those invites."),
+               example => ["mod_invites:", "  access_create_account: local"]}},
++           {captcha_if_inviter_invited,
++            #{value => "true | false",
++              desc =>
++                  ?T("When _`mod_register`_ option 'captcha_protected' is enabled, a valid "
++                     "invitation registers an account without solving the CAPTCHA. With this "
++                     "option set to 'true', the CAPTCHA is asked nevertheless if the inviter "
++                     "has registered with an invitation too. This way one solved CAPTCHA, or "
++                     "one invitation created by an administrator, can't lead to an unlimited "
++                     "chain of accounts registered without CAPTCHA. An inviter is known to be "
++                     "invited as long as that invitation is stored: it is not after "
++                     "_`cleanup_expired_invite_tokens`_ API removed it, or after the account "
++                     "that created it was removed. The default value is 'false'.")}},
+            {db_type,
+             #{value => "mnesia | sql",
+               desc =>
+@@ -269,6 +281,7 @@ mod_doc() ->
+ -spec mod_options(binary()) -> [{landing_page, none | auto | binary()} | {atom(), any()}].
+ mod_options(Host) ->
+     [{access_create_account, none},
++     {captcha_if_inviter_invited, false},
+      {db_type, ejabberd_config:default_db(Host, ?MODULE)},
+      {landing_page, none},
+      {max_invites, infinity},
+@@ -313,6 +326,8 @@ stop(_Host) ->
+ 
+ mod_opt_type(access_create_account) ->
+     econf:acl();
++mod_opt_type(captcha_if_inviter_invited) ->
++    econf:bool();
+ mod_opt_type(db_type) ->
+     econf:db_type(?MODULE);
+ mod_opt_type(landing_page) ->
+diff --git a/src/mod_invites_opt.erl b/src/mod_invites_opt.erl
+index f88085c..fa52d5e 100644
+--- a/src/mod_invites_opt.erl
++++ b/src/mod_invites_opt.erl
+@@ -4,6 +4,7 @@
+ -module(mod_invites_opt).
+ 
+ -export([access_create_account/1]).
++-export([captcha_if_inviter_invited/1]).
+ -export([db_type/1]).
+ -export([landing_page/1]).
+ -export([max_invites/1]).
+@@ -18,6 +19,12 @@ access_create_account(Opts) when is_map(Opts) ->
+ access_create_account(Host) ->
+     gen_mod:get_module_opt(Host, mod_invites, access_create_account).
+ 
++-spec captcha_if_inviter_invited(gen_mod:opts() | global | binary()) -> boolean().
++captcha_if_inviter_invited(Opts) when is_map(Opts) ->
++    gen_mod:get_opt(captcha_if_inviter_invited, Opts);
++captcha_if_inviter_invited(Host) ->
++    gen_mod:get_module_opt(Host, mod_invites, captcha_if_inviter_invited).
++
+ -spec db_type(gen_mod:opts() | global | binary()) -> atom().
+ db_type(Opts) when is_map(Opts) ->
+     gen_mod:get_opt(db_type, Opts);
 diff --git a/src/mod_invites_register.erl b/src/mod_invites_register.erl
-index a52a78c..d2ad9d8 100644
+index aee012b..4cf44e3 100644
 --- a/src/mod_invites_register.erl
 +++ b/src/mod_invites_register.erl
-@@ -75,9 +75,10 @@ c2s_unauthenticated_packet(#{invite := Invite} = State,
+@@ -74,9 +74,10 @@ c2s_unauthenticated_packet(#{invite := Invite} = State,
                     User = Invite#invite_token.account_name,
                     IQ2 = xmpp:set_from_to(IQ1, jid:make(User, Server), jid:make(Server)),
                     Meta = xmpp:get_meta(IQ2),
@@ -49,7 +117,7 @@ index a52a78c..d2ad9d8 100644
                     ResIQ1 = xmpp:set_from_to(ResIQ, jid:make(Server), undefined),
                     {stop, ejabberd_c2s:send(State, ResIQ1)}
                  end);
-@@ -90,7 +91,7 @@ c2s_unauthenticated_packet(#{invite := Invite, server := Server} = State,
+@@ -89,7 +90,7 @@ c2s_unauthenticated_packet(#{invite := Invite, server := Server} = State,
      ?TRY_SUBTAG(IQ,
                  #register{},
                  fun(Register) ->
@@ -58,7 +126,7 @@ index a52a78c..d2ad9d8 100644
                         {ok, {Username, Password}} ->
                             #{ip := IP} = State,
                             {Address, _} = IP,
-@@ -288,7 +289,38 @@ to_xmpp_error(Unexpected, Lang) ->
+@@ -287,7 +288,37 @@ to_xmpp_error(Unexpected, Lang) ->
      xmpp:err_internal_server_error(
          mod_register:format_error(Unexpected), Lang).
  
@@ -74,31 +142,30 @@ index a52a78c..d2ad9d8 100644
 +
 +stands_for_captcha({true, #invite_token{type = roster_only, inviter = {User, Host}} = Invite}) ->
 +    mod_invites:create_account_allowed(Host, jid:make(User, Host)) == ok
-+        andalso not inviter_invited(Invite);
++        andalso not captcha_for_inviter(Invite);
 +stands_for_captcha({true, Invite}) ->
-+    not inviter_invited(Invite);
++    not captcha_for_inviter(Invite);
 +stands_for_captcha(false) ->
 +    false.
 +
-+%% One hop: a token stands for the CAPTCHA only when its inviter did not
-+%% register through an invitation itself, so each solved CAPTCHA (or the
-+%% admin's link) brings at most max_invites accounts without one, not a
-+%% tree of them. A lookup that fails counts as invited (the CAPTCHA asked).
-+inviter_invited(#invite_token{inviter = {<<>>, _}}) ->
++%% With captcha_if_inviter_invited, the token of an inviter that registered
++%% with an invitation itself doesn't stand for the CAPTCHA. If that can't be
++%% looked up, the CAPTCHA is asked.
++captcha_for_inviter(#invite_token{inviter = {<<>>, _Host}}) ->
 +    false;
-+inviter_invited(#invite_token{inviter = {User, Host}}) ->
-+    Mod = gen_mod:db_mod(Host, mod_invites),
-+    case mod_invites:transaction(Host, fun() -> Mod:get_invite_by_invitee_t(Host, {User, Host}) end) of
-+        #invite_token{} -> true;
-+        {error, not_found} -> false;
-+        _ -> true
-+    end.
++captcha_for_inviter(#invite_token{inviter = {_User, Host} = Inviter}) ->
++    mod_invites_opt:captcha_if_inviter_invited(Host)
++        andalso mod_invites:transaction(Host,
++                                        fun() ->
++                                           mod_invites:get_invite_by_invitee_t(Host, Inviter)
++                                        end)
++                =/= {error, not_found}.
 +
 +check_captcha(true, #register{xdata = #xdata{} = X}, #iq{lang = Lang} = IQ) ->
      XdataC =
          xmpp_util:set_xdata_field(#xdata_field{var = <<"FORM_TYPE">>,
                                                 type = hidden,
-@@ -296,27 +328,35 @@ check_captcha(true, #register{xdata = X}, #iq{lang = Lang} = IQ) ->
+@@ -295,27 +326,35 @@ check_captcha(true, #register{xdata = X}, #iq{lang = Lang} = IQ) ->
                                    X),
      case ejabberd_captcha:process_reply(XdataC) of
          ok ->
@@ -144,10 +211,10 @@ index a52a78c..d2ad9d8 100644
      case {mod_invites:xdata_field(<<"username">>, Fields, undefined),
            mod_invites:xdata_field(<<"password">>, Fields, undefined)}
 diff --git a/src/mod_register.erl b/src/mod_register.erl
-index 4307b02..ffe1764 100644
+index 9c14b8e..e076672 100644
 --- a/src/mod_register.erl
 +++ b/src/mod_register.erl
-@@ -260,13 +260,15 @@ process_iq(#iq{type = get, from = From, to = To, id = ID, lang = Lang} = IQ,
+@@ -279,13 +279,15 @@ process_iq(#iq{type = get, from = From, to = To, id = ID, lang = Lang} = IQ,
  	      Lang, ?T("Choose a username and password to register "
  		       "with this server")),
      IsPreAuth = maps:get(pre_auth, xmpp:get_meta(IQ), false) == true,

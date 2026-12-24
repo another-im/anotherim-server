@@ -49,7 +49,7 @@
 ###
 ### What this server is (README.md):
 ###
-### * One virtual host. ejabberd 26.09 (ProcessOne's release) with the
+### * One virtual host. ejabberd 26.12 (ProcessOne's release) with the
 ###   modules of ours compiled in: mod_apush (a plugin for the stock
 ###   mod_push: what a device is woken for, sealed to its key, published to
 ###   the apushd daemon on the component port), mod_tombstones (a
@@ -499,8 +499,7 @@ api_permissions:
     what: "*"
   ## The HTTP API (the 5280 listener) takes an OAuth token alone, of the
   ## admin, with the scope ejabberd:admin: `ejabberdctl oauth_issue_token
-  ## admin <domain> <seconds> ejabberd:admin` (the image's ejabberd is
-  ## master's; on ProcessOne's 26.09: `admin@<domain> <seconds> ...`). No password (Basic auth),
+  ## admin <domain> <seconds> ejabberd:admin`. No password (Basic auth),
   ## and the address alone is nothing: the sidecars share ejabberd's network namespace, so
   ## a request from the loopback says nothing of who sent it (an SSRF in
   ## one of them: the tackygram audits of 2026-10-25 and 2026-11-02, the
@@ -617,6 +616,8 @@ modules:
   ## one ask for the proof of work (ejabberd-invite-preauth-captcha.patch).
   mod_invites:
     access_create_account: accounts
+    ## an invited account's own invitations ask for the proof of work
+    captcha_if_inviter_invited: true
     max_invites: 10
     site_name: "@HOST@"
   mod_last: {}

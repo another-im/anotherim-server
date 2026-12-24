@@ -89,6 +89,12 @@ fi
 if [ -n "${ERLANG_COOKIE:-}" ]; then
     (umask 077; printf '%s' "$ERLANG_COOKIE" > /opt/ejabberd/.erlang.cookie.tmp) &&
         mv /opt/ejabberd/.erlang.cookie.tmp /opt/ejabberd/.erlang.cookie
+    # and one shared key (the ids of ejabberd's own iqs, whose answers may
+    # reach another node): since 26.12 each node makes a random one and takes
+    # the cluster's only when it joins, which a node upgraded in its cluster
+    # does not do again. A digest of the cookie, which env.sh makes random.
+    (umask 077; printf 'ejabberd shared key %s' "$ERLANG_COOKIE" | sha256sum | cut -c1-64 | tr -d '\n' \
+        > /opt/ejabberd/database/ejabberd.shared_key.txt)
 fi
 case "${1:-}" in
     foreground|foreground-quiet) ;;
