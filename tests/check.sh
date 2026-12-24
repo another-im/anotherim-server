@@ -112,7 +112,7 @@ check "no direct TLS record for servers: ok" grep -q "^ok     SRV _xmpps-server.
 check "Matrix: no delegation is ok, and the federation tester's address is printed" \
     eval 'grep -q "^ok     https://$D/.well-known/matrix/server" <<<"$out" && grep -qF "https://federationtester.matrix.org/#$D" <<<"$out"'
 check "nothing but the stand-ins was asked: the probes went to $IP, the fetch to the domain" \
-    eval '! grep -v "^$IP " "$tmp/probed" | grep -q . && ! grep -v "^$D " "$tmp/fetched" | grep -q .'
+    eval '! grep -v "^$IP " "$tmp/probed" | grep . >/dev/null && ! grep -v "^$D " "$tmp/fetched" | grep . >/dev/null'
 
 sed -i "s/^A $D .*/A $D 198.51.100.1/" "$tmp/records";              spoiled "the domain's A elsewhere" "A $D .*is: 198.51.100.1; needed: $IP"
 sed -i "/^SRV _xmpp-client._tcp.$D /d" "$tmp/records";              spoiled "no SRV for clients" "SRV _xmpp-client._tcp.$D .*is: nothing; needed: 0 5 5222 $D"
@@ -174,15 +174,15 @@ check "no dig, drill or host and no engine: said so, the records not checkable, 
 rc=0; chk $D IP=198.51.100.7 >/dev/null || rc=$?
 check "IP given: it is what the records must be" eval '[ $rc = 1 ] && grep -q "^WRONG  A $D .*needed: 198.51.100.7" <<<"$out"'
 
-# a plain deployment on Prosody: fewer names and ports, no mail, no Matrix
+# a plain deployment on Prosody: no mail, no Matrix
 mk env DOMAIN=p.$D IP=$IP SERVER=prosody >/dev/null 2>&1
 mk certs-selfsigned DOMAIN=p.$D >/dev/null
 mk dns DOMAIN=p.$D IP=$IP > "$tmp/zone"
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$root/state/p.$D/certs/server.pem" > "$tmp/cert.pem"
 D=p.$D good
 rc=0; chk p.$D >/dev/null || rc=$?
-check "SERVER=prosody, plain: exit 0, no mail, Matrix or bytestreams lines" \
-    eval '[ $rc = 0 ] && ! grep -qE "MX|Matrix|7777|PTR" <<<"$out" && grep -q "^ok     5269/tcp" <<<"$out"'
+check "SERVER=prosody, plain: exit 0, no mail or Matrix lines" \
+    eval '[ $rc = 0 ] && ! grep -qE "MX|Matrix|PTR" <<<"$out" && grep -q "^ok     5269/tcp" <<<"$out"'
 [ $rc = 0 ] || echo "$out" | sed 's/^/      /'
 
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"

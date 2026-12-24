@@ -129,7 +129,7 @@ listeners=$(compose exec -T ejabberd sh -c 'cat /proc/net/tcp /proc/net/tcp6' | 
 check "the component port listens on 127.0.0.1 only ($listeners)" [ "$listeners" = 0100007F:14E3 ]
 # apushd retries until ejabberd's component port is up
 for _ in $(seq 30); do
-    compose logs apushd 2>&1 | grep -q 'msg=connected' && break
+    compose logs apushd 2>&1 | grep 'msg=connected' >/dev/null && break
     sleep 1
 done
 check "apushd connected as push.$DOMAIN" sh -c "$COMPOSE --env-file '$state/compose.env' logs apushd 2>&1 | grep -q 'msg=connected'"
@@ -164,7 +164,7 @@ opened() {      # opened ENVELOPE: the summary in it, opened with ann's key
     halt()." 2>/dev/null || true
 }
 for _ in $(seq 20); do
-    compose logs apushd 2>&1 | grep -q 'demo push envelope' && break
+    compose logs apushd 2>&1 | grep 'demo push envelope' >/dev/null && break
     sleep 1
 done
 envelope=$(envelopes | tail -1)

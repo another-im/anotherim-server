@@ -135,7 +135,7 @@ shell() {   # shell SERVICE COMMAND: prosodyctl shell there
 # in FROM: FROM (a peer's name, or its room service's) pings the deployment's domain and gets a pong
 in_() {
     local peer=${1#conference.}; peer=${peer%.fedrig}
-    shell "$peer" "xmpp:ping('$1', '$DOMAIN')" | grep -qi 'pong'
+    shell "$peer" "xmpp:ping('$1', '$DOMAIN')" | grep -i 'pong' >/dev/null
 }
 # out PEER: the deployment reaches PEER.test: the peer then lists a connection with the deployment's domain
 out() {
@@ -146,7 +146,7 @@ out() {
         shell prosody "xmpp:ping('$DOMAIN', '$1.fedrig')" >/dev/null
     fi
     for _ in 1 2 3 4 5 6 7 8; do
-        shell "$1" "s2s:show()" | grep -q "$DOMAIN" && return 0
+        shell "$1" "s2s:show()" | grep "$DOMAIN" >/dev/null && return 0
         sleep 1
     done
     return 1

@@ -84,10 +84,10 @@ check "ejabberd serves it for both names, without a restart" [ -n "$s" ]
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
 check "a second make up asks for nothing" eval '! matches "^make up: asking" "$out"'
 for _ in $(seq 30); do
-    compose logs apushd 2>&1 | grep -q 'msg=connected' && break
+    compose logs apushd 2>&1 | grep 'msg=connected' >/dev/null && break
     sleep 1
 done
-check "apushd is connected" eval 'compose logs apushd 2>&1 | grep -q "msg=connected"'
+check "apushd is connected" eval 'compose logs apushd 2>&1 | grep "msg=connected" >/dev/null'
 
 # a week before the end ejabberd renews: here a minute after issuance
 s2=
