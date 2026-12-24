@@ -230,7 +230,7 @@ Realtime.
 ### Tested: servers and components
 
 How far each server has been run together with each part, on 2026-12-24,
-18:03. Numbers are checks passed / failed. **whole**: the full run of that
+18:22. Numbers are checks passed / failed. **whole**: the full run of that
 version, clean, or with each failure shown to be the test's. **part**: some
 of it, or an earlier version, as named. **none**: never run together. The
 work goes on; this table is renewed with it.
@@ -242,7 +242,7 @@ work goes on; this table is renewed with it.
 | that server with our modules added by its owner | part, 26.12, ProcessOne's package: with the push module alone one person's day 20/0, pushes 60/0, and 56 of 56 with a push server elsewhere; a room's only when its owner allows MUC/Sub; with the client-access module alone 20/0 | **whole**, 13.0.1 and 13.0.9: all six modules 82/0, each alone clean | part: on main 16/0, a message, a call, a room's message and a mention pushed, also after a restart, a room's only while the phone's session is held; on the released 5.1.2 one person's day too, a frozen phone, privileges for gateways 30/0, moderation stays off there. |
 | MUX 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0; beside its own rooms 10/0 | part: the plugin's start and stop |
 | [MUX](https://dev.another.im/another-im/mux) 0.3.3 | **whole**: 171/0 | **whole**: 163/0 | none |
-| MUX 0.4.0-rc1, in work | **whole**: 268/0, the same before and after its review's mends; as the only rooms 25/0; its unit suite 677/0 | **whole**: 258/0, likewise; as the only rooms 10/0, a phone rings for them | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 10/0 |
+| MUX 0.4.0-rc1, a pre-release | **whole**: 268/0, the same before and after its review's mends; as the only rooms 25/0; its unit suite 677/0 | **whole**: 258/0, likewise; as the only rooms 10/0, a phone rings for them | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 10/0 |
 | the same, a new and an older client in one encrypted group | clean | clean | none |
 | [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, the test's own timing | **whole** without privileges: 2162/0; part with them: 1496/4, six parts of ten, none of the four the gateway's | part, 0.6.4: 2161/0 |
 | tackygram 0.7.0-rc1, in work | part: 1323/3, two of them the test's, one open | part: subscriptions 33/1, the test's own fault | part: 317/0, stopped by a missing file |
@@ -597,12 +597,26 @@ a cluster.
 make env DOMAIN=chat.example IP=203.0.113.7 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR=/srv/uploads
 make up DOMAIN=chat.example
 # each other host: the first's state/<domain>/ copied (the same secrets,
-# cookie, keys and certificate), then
+# cookie, keys and certificate; how, below), then
 make env DOMAIN=chat.example IP=203.0.113.8 MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 \
     SQL_HOST=10.0.0.1 UPLOAD_DIR=/srv/uploads
 make up DOMAIN=chat.example
 make status DOMAIN=chat.example        # list_cluster shows every node
 make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
+```
+
+The copy of the state directory: a plain `cp -a` or `scp` stops with
+"Permission denied", since a part's key in it (the Telegram gateway's)
+belongs to the container's user. From the repository's directory on the
+first host:
+
+```sh
+# rootless Podman (tried between two directories of one machine, not over ssh)
+podman unshare tar --numeric-owner -C state -cf - chat.example |
+    ssh HOST2 'cd anotherim-server && mkdir -p state && podman unshare tar --numeric-owner -C state -xpf -'
+# Docker, or as root (by reading, not tried): the operator needs the same numeric uid on both hosts
+sudo tar --numeric-owner -C state -cf - chat.example |
+    ssh HOST2 'cd anotherim-server && mkdir -p state && sudo tar --numeric-owner -C state -xpf -'
 ```
 
 - `NODE` is the host's private IPv4 address; the node is `ejabberd@<NODE>`
@@ -717,7 +731,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:0.5`, the 0.5 line |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:0.6`, the 0.6 line: 0.6.5 now (`sha256:3e584d7b...`) |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: it has no released image, and until it has `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
-| MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`); with `ROOMS=mux` `mux:0.4.0-rc1`, a pre-release, which alone lets an ordinary client make a room ("Rooms") |
+| MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`); with `ROOMS=mux` `mux:0.4.0-rc1` (`sha256:200033a5...`), a pre-release, which alone lets an ordinary client make a room ("Rooms") |
 | matrigram, with `MATRIGRAM=1` | its own repository | none yet: as deltagram, with `MATRIGRAM_IMAGE=` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
