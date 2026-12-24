@@ -15,7 +15,7 @@
 # FAST token over SASL2 and Bind 2, a password change ending the old token;
 # XEP-0494's list; the WebSocket and host-meta; an offline message and the
 # archive; a room, its archive and a stranger's component unable to make
-# one; an upload; the push of a message through apushd, sealed, opened with
+# one; an upload; a bytestream through the proxy; the account's quota; the push of a message through apushd, sealed, opened with
 # the device's key; components with their own secret alone, the port on the
 # loopback alone; STUN and TURN with XEP-0215's credentials, no relay to
 # the loopback or a private network; a new certificate served with the
@@ -23,7 +23,8 @@
 # down and make up. Then CERTS=acme on the same deployment against
 # a test CA (step-ca): Prosody and the group rooms' certificate from the
 # volume, a renewal served without a restart. With MUX_IMAGE and
-# TACKYGRAM_IMAGE present, the group rooms (a room made by a user) and the
+# TACKYGRAM_IMAGE present, the group rooms (a room made by a user, its
+# guests: proof of work, fence, rate, nothing kept) and the
 # Telegram gateway on its engine's fake Telegram, both connected.
 # KEEP=1 leaves the project running.
 set -euo pipefail
@@ -63,7 +64,7 @@ on_exit cleanup
 wipe
 
 # --- make env
-for s in MODE=cluster MATRIX_GW=1 DELTAGRAM=1 POW_DIFFICULTY=5 ANONYMOUS_POW=0 SQL_POOL=20 UPLOAD_DIR=/tmp USER_INVITES=yes; do
+for s in MODE=cluster MATRIX_GW=1 DELTAGRAM=1 POW_DIFFICULTY=5 ANONYMOUS_POW=x SQL_POOL=20 UPLOAD_DIR=/tmp USER_INVITES=yes; do
     out=$(menv SERVER=prosody "$s" || true)
     check "make env SERVER=prosody $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
@@ -101,7 +102,7 @@ out=$(compose exec -T prosody sh -c 'id -u; cat /proc/[0-9]*/status | sed -n "s/
 check "nothing in the container is root, no capabilities" has 9000 "$(printf 'CapEff:\t0000000000000000')"
 out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | sort)
 check "the component ports are on the loopback alone, 5445 is not, and no port else but the documented ($(xargs <<<"$out"))" \
-    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5443 5445" ] &&
+    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5443 5445 7777" ] &&
           ! grep -E ":(14E3|14E4|14E6|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
 out=$(c offer $DOMAIN 5222)
 sed 's/^/      /' <<<"$out"
@@ -126,6 +127,8 @@ check "a deleted account's name is not registered again" matches '^register dave
 out=$(c login carol@$DOMAIN secret-carol secret-carol2)
 sed 's/^/      /' <<<"$out"
 check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"
+check "the token's session may not change the password, a password session may" \
+    has "password change from the token's session: error not-allowed" "password change from a password session: result"
 check "a password change ends the old password and the old token" \
     eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
 out=$(c pclients ann@$DOMAIN secret-ann)
@@ -134,7 +137,7 @@ check "XEP-0494: her clients listed, one revoked: its session and its token gone
     eval 'has "listed: yes" "its session: closed" && matches "^its token: refused"'
 out=$(c services ann@$DOMAIN secret-ann)
 sed 's/^/      /' <<<"$out"
-check "the domain's services in disco" has "items: conference.$DOMAIN pubsub.$DOMAIN push.$DOMAIN upload.$DOMAIN"
+check "the domain's services in disco" has "items: conference.$DOMAIN proxy.$DOMAIN pubsub.$DOMAIN push.$DOMAIN upload.$DOMAIN"
 out=$(c cinvite ann@$DOMAIN secret-ann)
 check "an account's invitation makes a contact, no account" has "invite: contact only"
 out=$(client wsscram localhost 5443 /websocket ann@$DOMAIN secret-ann n 2>&1 || true)
@@ -159,6 +162,24 @@ sed 's/^/      /' <<<"$out"
 check "an upload's URLs are under UPLOAD_URL" matches "^get https://upload.$DOMAIN/files/"
 check "put through 5445, read back there, CORS" eval 'matches "^put: 201" && has "get through http://localhost:5445: 200 same" "cors: *"'
 get=$(sed -n 's/^get \(https.*\)/\1/p' <<<"$out")
+
+out=$(client proxy65 localhost 5223 proxy.$DOMAIN ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob 2>&1 || true)
+sed 's/^/      /' <<<"$out"
+check "a bytestream through proxy.$DOMAIN at IP, to its last byte, the sender's side open" \
+    has "streamhost: proxy.$DOMAIN $IP 7777" "relayed: 65636 bytes, the same"
+
+# --- the quota (60 kB here)
+out=$(for i in 1 2 3; do c publish1 bob@$DOMAIN secret-bob urn:test:quota$i 25000; done)
+sed 's/^/      /' <<<"$out"
+check "a publish past the account's quota is refused resource-constraint, those within it done" \
+    eval '[ "$(grep -c "result$" <<<"$out")" = 2 ] && [ "$(grep -c "resource-constraint" <<<"$out")" = 1 ]'
+c mamfill bob@$DOMAIN secret-bob carol@$DOMAIN 6 5000 >/dev/null
+before=$(pctl shell quota usage bob@$DOMAIN | awk '$1 == "total" {print $2}')
+pctl shell quota trim $DOMAIN | sed 's/^/      /'
+out=$(pctl shell quota usage bob@$DOMAIN)
+after=$(awk '$1 == "total" {print $2}' <<<"$out")
+check "an account past it loses its oldest archived messages until it is within ($before, then $after)" \
+    eval '[ "$before" -gt 60000 ] && [ "$after" -le 60000 ] && [ "$(awk "\$1 == \"mam\" {print \$2}" <<<"$out")" -gt 0 ]'
 
 # --- push
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
@@ -259,7 +280,47 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     check "a user makes a room there ($out)" matches '^created lounge@mux'
     out=$(c groupchat ann@$DOMAIN secret-ann lounge@mux.$DOMAIN ann "hello mux"; c mammuc bob@$DOMAIN secret-bob lounge@mux.$DOMAIN bob)
     check "and another reads its archive" matches '^archived lounge@mux.*hello mux'
-    check "the certificate names mux.$DOMAIN" names mux.$DOMAIN ;;
+    check "the certificate names mux.$DOMAIN" names mux.$DOMAIN
+    # the rooms' guests (tests/guests.sh has the same for ejabberd)
+    kept() { compose exec -T postgres psql -qAt -U prosody -c "select count(*) from (select \"user\" from prosody union all select \"user\" from prosodyarchive) as x where \"user\" = '$1'"; }
+    out=$(c anon $DOMAIN nopow; c anon $DOMAIN wrong; c anon $DOMAIN pow; c anon2 $DOMAIN pow)
+    sed 's/^/      /' <<<"$out"
+    check "an anonymous login wants the proof of work, over SASL and SASL2 (Bind 2, no token)" \
+        eval '[ "$(grep -c "refused not-authorized (proof of work required)" <<<"$out")" = 2 ] &&
+              has "anonymous: accepted" "anonymous2: accepted" "bind2: bound" "token: none"'
+    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN lounge@mux.$DOMAIN 12 > "$state/guest.log" 2>&1 &
+    held=$!
+    wait_for 90 grep -q '^ready \|Traceback' "$state/guest.log" || true
+    out=$(cat "$state/guest.log")
+    sed 's/^/      /' <<<"$out"
+    guest=$(sed -n "s/^ready \([^@]*\)@.*/\1/p" <<<"$out")
+    check "a guest ($guest) speaks in a room and in a MUX channel" \
+        eval '[[ "$guest" =~ ^[0-9]{16,}$ ]] && has "room@conference.$DOMAIN message: echoed" "lounge@mux.$DOMAIN message: echoed"'
+    check "the fence: nobody else, no other server, no gateway, push, TURN, invitation, password, upload, node, room" \
+        eval '[ "$(grep -c "^fence .*: error not-allowed" <<<"$out")" = 8 ] && has "invite create-account: error not-allowed" \
+              "password change: error not-allowed" "upload slot: error not-allowed" "pubsub node: error not-allowed" &&
+              matches "^room create: join refused .*Room creation is denied"'
+    check "what it stores is kept while it is there" [ "$(kept "$guest")" -gt 0 ]
+    wait $held || true
+    sleep 3
+    check "and gone when it leaves" [ "$(kept "$guest")" = 0 ]
+    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN - 100 > "$state/guest.log" 2>&1 &
+    held=$!
+    wait_for 90 grep -q '^ready \|Traceback' "$state/guest.log" || true
+    guest=$(sed -n "s/^ready \([^@]*\)@.*/\1/p" "$state/guest.log")
+    compose kill -s KILL prosody >/dev/null 2>&1
+    left=$(kept "$guest")
+    compose up -d >/dev/null 2>&1
+    wait $held 2>/dev/null || true
+    wait_for 90 up || true
+    swept() { [ "$(kept "$guest")" = 0 ]; }
+    check "after a crash the next start sweeps it ($left rows before), and keeps the accounts" \
+        eval '[ "$left" -gt 0 ] && wait_for 20 swept && [ "$(kept ann)" -gt 0 ]'
+    out=$(c invitereg $DOMAIN 1234567890123456 secret-n "$(invite $DOMAIN)")
+    check "no account takes a guest's name" matches '^register 1234567890123456: error forbidden'
+    out=$(c anonflood $DOMAIN 25)
+    check "past 20 logins a minute an address is refused ($(xargs <<<"$out"))" \
+        eval '! matches "refused 0" && matches "first refusal: temporary-auth-failure (too many guests from this address"' ;;
 esac
 case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
     wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true

@@ -280,6 +280,9 @@ def login_steps(host, port, jid, password, new_password):
     token = token.get("token")
     s, ok = sasl2_token(host, port, jid, token, agent)
     print("token login: %s" % ("bound" if ok.find(q(NS_BIND2, "bound")) is not None else "not bound"), flush=True)
+    # a password changed in the second its token was made in would leave it
+    # valid (mod_sasl2_fast compares whole seconds)
+    time.sleep(1.1)
     by_token = change(s, new_password, "pw1")   # Prosody allows it, our ejabberd does not
     print("password change from the token's session: %s" % by_token, flush=True)
     s.close()
@@ -1455,7 +1458,8 @@ def proxy65(host, port, proxy, jid, password, target, target_password):
             % (NS_BYTESTREAMS, sid, escape(t_full)), "x3", "set", proxy_jid)
     print("activate: %s" % outcome(r), flush=True)
     if r.get("type") == "result":
-        data = os.urandom(65536)
+        data = os.urandom(65536 + 100)   # not a whole number of blocks
+        t_sock.settimeout(15)
         i_sock.sendall(data)
         try:
             got = recv_exactly(t_sock, len(data))
