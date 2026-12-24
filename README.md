@@ -219,7 +219,7 @@ Realtime.
 | Matrix (`MATRIGRAM=1`), no image yet | the component's place, configured | the same | the same |
 | sticker packs on `pubsub.<domain>` | stock | stock, nodes made by the admins | not tested here |
 | **Files and calls** | | | |
-| uploads (XEP-0363) | stock [`test-login`] | stock, 1 GiB an account a day [`test-prosody`] | the HTTP File Upload plugin, patched [`test-openfire`] |
+| uploads (XEP-0363) | stock [`test-login`] | stock, 1 GiB an account a day [`test-prosody`] | the HTTP File Upload plugin, patched [`test-openfire`]; no limit per account, and not in the quota ("Uploads") |
 | SOCKS5 proxy for transfers between clients | stock [`test-login`] | stock, and `mod_proxy65_flush` (its last block waited for the sender to hang up) [`test-prosody`] | no: uploads (Openfire's own proxy relays only the older XEP-0096 transfers unless told to relay anyone's, with no access rule and no limits) |
 | STUN and TURN with credentials (XEP-0215) | stock | stock, with eturnal beside it [`test-prosody`] | the External Service Discovery plugin, patched, with eturnal beside it [`test-openfire`] |
 | **Running it** | | | |
@@ -2142,6 +2142,12 @@ With nginx:
 Without a proxy, `make env UPLOAD_URL=https://<domain>:5443/files/` has
 the slots on 5443, which serves `/files` too under the domain's
 certificate.
+
+**With `SERVER=openfire` nothing limits what one account uploads** but the
+100 MiB of a file: no limit a day or in all, the account quota does not count
+uploads, and nothing removes them. Give their volume (`openfire`) a file
+system of its own, apart from the database's (`postgres`), so that uploads
+that fill it do not stop the server.
 
 Nothing expires files: remove old ones from the volume if that is wanted
 (not with sticker packs in the catalogue, whose files are uploads too).
