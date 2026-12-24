@@ -276,14 +276,13 @@ public class Setup {
             }
         }
         // The gateways act for the users (XEP-0356, the plugin privilege): their contacts and their messages from the other
-        // network's own apps; for Telegram the block list, for Delta Chat the users' presence and their personal nodes: the
-        // rooms' bookmarks, and the companion's public key, whose node is named after it. deltagram 0.0.6 loses the
-        // bookmarks here, a later one is needed: Openfire has no pubsub#send_last_published_item and refuses a publish that
-        // asks for it. tackygram 0.6 takes that refusal for a success, so the bookmarks ("iq both
-        // http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1") are not granted to it, and the groups come as
-        // invitations; to be added with 0.7.
+        // network's own apps; for Telegram the block list, for Delta Chat the users' presence and the rooms' bookmarks.
+        // deltagram 0.0.6 loses the bookmarks here, a later one is needed: Openfire has no pubsub#send_last_published_item and
+        // refuses a publish that asks for it. tackygram 0.6 takes that refusal for a success, so they are not granted to it,
+        // and its groups come as invitations; the same entry is to be added with 0.7.
         grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking");
-        grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; iq both http://jabber.org/protocol/pubsub");
+        grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
+            + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");
     }
 
     static void grant(Connection db, String part, Map<String, String> parts, String what) throws SQLException {
