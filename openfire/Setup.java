@@ -58,6 +58,7 @@ import org.jivesoftware.util.Obfuscator;
  *                  rows, conf/openfire.xml and conf/security.xml. No wizard,
  *                  and no moment with Openfire's default password.
  *   Setup certs    the keystore alone, made anew when /certs changed
+ *   Setup check    nothing: is there a certificate with its key in /certs
  */
 public class Setup {
     static final Path HOME = Path.of(System.getProperty("openfireHome", "/opt/openfire"));
@@ -65,13 +66,13 @@ public class Setup {
     static final Map<String, String> env = new HashMap<>(System.getenv());
 
     public static void main(String[] args) throws Exception {
-        boolean certsOnly = args.length > 0 && args[0].equals("certs");
-        for (int n = 0; !keystore(); n++) {
-            if (certsOnly) System.exit(1);
+        String only = args.length > 0 ? args[0] : "";
+        for (int n = 0; !keystore(!only.equals("check")); n++) {
+            if (!only.isEmpty()) System.exit(1);
             if (n % 30 == 0) say("waiting for a certificate with its key in /certs/*.pem");
             Thread.sleep(1000);
         }
-        if (certsOnly) return;
+        if (!only.isEmpty()) return;
         derive();
         try (Connection db = database()) {
             db.setAutoCommit(false);
@@ -314,9 +315,9 @@ public class Setup {
     /**
      * Every certificate of /certs/*.pem whose key is there too, in the same
      * file or another, with the chain that follows it, as Openfire's
-     * keystore. False, and the keystore as it was, when there is none.
+     * keystore (with WRITE). False, and the keystore as it was, when there is none.
      */
-    static boolean keystore() throws Exception {
+    static boolean keystore(boolean write) throws Exception {
         List<List<X509Certificate>> chains = new ArrayList<>();
         List<PrivateKey> keys = new ArrayList<>();
         try (DirectoryStream<Path> files = Files.newDirectoryStream(CERTS, "*.pem")) {
@@ -340,7 +341,7 @@ public class Setup {
                 break;
             }
         }
-        if (store.size() == 0) return false;
+        if (store.size() == 0 || !write) return store.size() > 0;
         Path file = HOME.resolve("resources/security/keystore"), made = HOME.resolve("conf/keystore.new");
         Files.deleteIfExists(made);
         Files.createFile(made, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));

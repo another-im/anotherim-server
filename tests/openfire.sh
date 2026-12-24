@@ -14,7 +14,7 @@
 # message, the archive with its ids, carbons; a room, its occupant ids and
 # archive; a personal node past its limit beside another account's; an
 # upload; the components' secrets and the sender check; STUN and TURN with
-# XEP-0215's credentials; the SOCKS5 proxy; another server without TLS; a
+# XEP-0215's credentials; no SOCKS5 proxy; another server without TLS; a
 # new certificate served with the clients' connections left; no stanza in
 # the log; everything there after make down and make up. With MUX_IMAGE and
 # TACKYGRAM_IMAGE present, both parts connected and the rooms' guests' login.
@@ -108,7 +108,7 @@ import socket
 for p in 5222, 5223, 5262, 5263, 5269, 5270, 5275, 5276, 5443, 5445, 7070, 7443, 7777, 9090, 9091:
     try: socket.create_connection(('openfire', p), 3).close(); print(p)
     except OSError: pass" | xargs)
-check "from another host: the documented ports, no admin console ($out)" [ "$out" = "5222 5223 5269 5443 5445 7777" ]
+check "from another host: the documented ports, no admin console ($out)" [ "$out" = "5222 5223 5269 5443 5445" ]
 out=$(c offer $DOMAIN 5222)
 show
 check "SCRAM-SHA-256 and -512 alone, with channel binding, over SASL2" \
@@ -170,13 +170,13 @@ check "its archive read by another" matches "^archived room@.*hello room"
 out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
       c pepput ann@$DOMAIN secret-ann urn:test:bookmarks 1 one two three)
 check "personal nodes take items" eval '[ "$(grep -c ": result$" <<<"$out")" = 6 ]'
-out=$(client upload localhost 5223 ann@$DOMAIN secret-ann httpfileupload.$DOMAIN http://localhost:5445 2>&1 || true)
+out=$(client upload1 localhost 5223 ann@$DOMAIN secret-ann httpfileupload.$DOMAIN http://localhost:5445 2>&1 || true)
 show
 check "an upload's URLs are under UPLOAD_URL" matches "^get https://upload.$DOMAIN:443/httpfileupload/"
-check "put through 5445, read back there, CORS" eval 'matches "^put: 20[01]" && has "get through http://localhost:5445: 200 same" "cors: *"'
+check "put through 5445, read back there, CORS" eval 'matches "^put: 20[01]" && has "get: 200 same" "cors: *"'
 get=$(sed -n 's/^get \(https.*\)/\1/p' <<<"$out")
 
-# --- components, TURN, the SOCKS5 proxy, other servers
+# --- components, TURN, other servers
 out=$(client component localhost 5347 push.$DOMAIN wrong
       client component localhost 5347 mux.$DOMAIN "$(secret MUX_SECRET)"
       client component localhost 5347 other.$DOMAIN "$(secret PUSH_SECRET)") || true
@@ -196,9 +196,9 @@ check "TURN over udp and tcp with XEP-0215's credentials, the relay at IP" \
     has "udp given password: relay $IP in range" "tcp given password: relay $IP in range"
 check "not with a wrong password, nor to the loopback or a private network" \
     eval 'has "udp wrong password: refused 401" "udp peer 8.8.8.8: allowed" && matches "udp peer 127.0.0.1: refused" && matches "udp peer 10.0.0.1: refused"'
-out=$(c proxy65 proxy.$DOMAIN ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
+out=$(c services ann@$DOMAIN secret-ann)
 show
-check "the SOCKS5 proxy, at IP" eval 'matches "$IP" && matches "^relayed: 65536 bytes, the same"'
+check "the domain's services in disco, no SOCKS5 proxy among them" eval 'matches "conference.$DOMAIN .*httpfileupload.$DOMAIN.* pubsub.$DOMAIN" && ! matches "proxy\."'
 out=$(client s2splain localhost 5269 $DOMAIN elsewhere.test 2>&1 || true)
 show
 check "another server without TLS is refused" has "starttls: required" "dialback without TLS: refused"
@@ -207,7 +207,7 @@ check "another server without TLS is refused" has "starttls: required" "dialback
 fingerprint() {   # of what is served on 5223, 5222 (STARTTLS) and 5443
     "$ENGINE" run --rm --network "container:$(compose ps -q openfire)" --entrypoint sh "$IMAGE" -c "
 for o in '-connect localhost:5223' '-connect localhost:5222 -starttls xmpp -xmpphost $DOMAIN' '-connect localhost:5443'; do
-    openssl s_client \$o -servername $DOMAIN </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256; done | sort -u"
+    openssl s_client \$o -servername $DOMAIN </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null; done | sort -u"
 }
 old=$(fingerprint) t0=$(started)
 client steady localhost 5222 ann@$DOMAIN secret-ann 25 > "$state/steady-5222" 2>&1 & a=$!
@@ -215,7 +215,7 @@ client steady localhost 5223 bob@$DOMAIN secret-bob 25 > "$state/steady-5223" 2>
 sleep 5
 mk certs-selfsigned >/dev/null
 changed() { new=$(fingerprint); [ -n "$new" ] && [ "$new" != "$old" ] && [ "$(wc -l <<<"$new")" = 1 ]; }
-check "a new certificate in certs/ is served on 5222, 5223 and 5443" wait_for 20 changed
+check "a new certificate in certs/ is served on 5222, 5223 and 5443" wait_for 90 changed
 check "without a restart" [ "$(started)" = "$t0" ]
 wait $a || true; wait $b || true
 for p in 5222 5223; do

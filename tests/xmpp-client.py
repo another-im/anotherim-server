@@ -77,6 +77,7 @@ call each check the `<what>: <outcome>` lines it prints):
   comptry HOST PORT NAME SECRET STANZA...
   steady HOST PORT JID PASSWORD SECONDS
   s2splain HOST PORT DOMAIN FROM
+  upload1 HOST PORT JID PASSWORD SERVICE BASE
   ownroom HOST PORT JID PASSWORD ROOM NICK BODY
   stanzaid HOST PORT JID PASSWORD TOJID TOPASSWORD BODY
 """
@@ -3073,6 +3074,39 @@ def s2splain(host, port, domain, from_):
     sock.close()
 
 
+def upload1(host, port, jid, password, service, base):
+    """As upload, with one PUT for the slot: a server may take no second one."""
+    import urllib.request, urllib.error, urllib.parse
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    data = os.urandom(4096)
+    r = ask(s, "<request xmlns='%s' filename='a file.bin' size='%d' content-type='application/octet-stream'/>"
+            % (NS_UPLOAD, len(data)), "u1", "get", service)
+    s.close()
+    sl = r.find("{%s}slot" % NS_UPLOAD)
+    if sl is None:
+        print("slot: %s" % condition(r), flush=True)
+        return
+    put, get = sl.find("{%s}put" % NS_UPLOAD).get("url"), sl.find("{%s}get" % NS_UPLOAD).get("url")
+    print("put %s\nget %s" % (put, get), flush=True)
+
+    def call(method, url, body=None):
+        u = urllib.parse.urlsplit(url)
+        req = urllib.request.Request(base + u.path, data=body, method=method, headers={"Host": u.netloc})
+        if body is not None:
+            req.add_header("Content-Type", "application/octet-stream")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as a:
+                return a.status, a.read(), a.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+    print("put: %d" % call("PUT", put, data)[0], flush=True)
+    st, body, h = call("GET", get)
+    print("get: %d %s" % (st, "same" if body == data else "different"), flush=True)
+    print("cors: %s" % h.get("Access-Control-Allow-Origin"), flush=True)
+    st, body, _ = call("PUT", get, data + b"x")
+    print("a second put, larger: %d, %s" % (st, "the file as it was" if call("GET", get)[1] == data else "the file changed"), flush=True)
+
+
 def ownroom(host, port, jid, password, room_jid, nick, body):
     """Makes ROOM as it comes, writes BODY there; what the room adds to it."""
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
@@ -3184,7 +3218,7 @@ if __name__ == "__main__":
     elif cmd in ("cinvite", "mammuc") and len(args) == (4 if cmd == "cinvite" else 6):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd in ("pepput", "comptry") and len(args) >= (7 if cmd == "pepput" else 5) or \
-            (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("ownroom", 7), ("stanzaid", 7)):
+            (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("upload1", 6), ("ownroom", 7), ("stanzaid", 7)):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "fetch" and len(args) == 2:
         fetch(*args)

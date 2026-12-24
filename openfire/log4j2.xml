@@ -10,8 +10,13 @@
     </Appenders>
     <Loggers>
         <Logger name="org.eclipse.jetty" level="warn"/>
+        <!-- a line for each cache, and for each setting without a description -->
+        <Logger name="org.jivesoftware.util.cache.CacheFactory" level="warn"/>
+        <Logger name="org.jivesoftware.util.LocaleUtils" level="error"/>
         <!-- writes the TURN credentials it answers with -->
         <Logger name="org.igniterealtime.openfire.plugins.externalservicediscovery" level="warn"/>
+        <!-- writes every upload's address, which is all it takes to read it -->
+        <Logger name="nl.goodbytes.xmpp.xep0363.Component" level="warn"/>
         <!-- writes a wrong API secret as it was given -->
         <Logger name="org.jivesoftware.openfire.plugin.rest.AuthFilter" level="error"/>
         <Root level="info">

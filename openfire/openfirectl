@@ -24,7 +24,8 @@ user() { case $1 in ''|*[!A-Za-z0-9._~=-]*) echo "openfirectl: not a user's name
 password() { if [ -n "${1:-}" ]; then printf %s "$1"; else IFS= read -r p && printf %s "$p"; fi; }
 case ${1:-} in
 status)
-    if call GET system/readiness -o /dev/null 2>/dev/null; then echo "Openfire is running"
+    # 200, not a redirection: that is the console, the API not being loaded yet
+    if [ "$(call GET system/readiness -o /dev/null -w '%{http_code}' 2>/dev/null)" = 200 ]; then echo "Openfire is running"
     else echo "Openfire is not ready"; exit 1; fi ;;
 users) call GET users | tr ',' '\n' | sed -n 's/.*"username":"\([^"]*\)".*/\1/p' ;;
 register)
