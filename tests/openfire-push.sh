@@ -63,7 +63,7 @@ check "apushd connected as push.$DOMAIN" connected
 plugins=$(compose exec -T openfire sh -c 'cd /opt/openfire/plugins; ls *.jar | sed s/.jar$//' | sort | xargs)
 echo "      plugins: $plugins"
 ours() { [[ " $plugins " = *" anotherim "* ]]; }
-for u in ann bob carol; do octl register $u secret-$u >/dev/null; done
+for u in ann bob carol dave; do octl register $u secret-$u >/dev/null; done
 pushes() { alog | grep -c 'demo push envelope' || true; }
 pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command brings
     local what=$1 n; shift; n=$(pushes); "$@" >/dev/null; sleep "${WAIT:-8}"; got=$(($(pushes) - n)); echo "      $what: $got at apushd"; }
@@ -78,12 +78,17 @@ push_round() {
     check "$1: a message to a phone that is away is pushed" [ "$got" -ge 1 ]
     pushed "a call to ann, signed out" c fsend bob@$DOMAIN secret-bob ann@$DOMAIN propose
     check "$1: a call rings the phone" [ "$got" -ge 1 ]
-    c fmuc bob@$DOMAIN secret-bob $R bob >/dev/null
+    # the room's maker stays in it (a room all have left is made anew, locked, by the next join)
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 150 \
+        "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" +2 \
+        "<iq type='set' id='cfg' to='$R'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'/></query></iq>" >/dev/null 2>&1 & maker=$!
+    sleep 6
     out=$(c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F); show; sleep 3
-    pushed "a room's message, carol's session held in the room" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
+    pushed "a room's message, carol's session held in the room" c fmuc dave@$DOMAIN secret-dave $R dave groupchat
     [ "$got" -ge 1 ] && is "$1: a room's message is pushed to a held session" || is "$1: a room's message is NOT pushed to a held session"
-    pushed "the same, naming her" c fmuc bob@$DOMAIN secret-bob $R bob mention:carol
+    pushed "the same, naming her" c fmuc dave@$DOMAIN secret-dave $R dave mention:carol
     [ "$got" -ge 1 ] && is "$1: a mention in a room is pushed to a held session" || is "$1: a mention in a room is NOT pushed to a held session"
+    wait $maker 2>/dev/null || true
 }
 if ours; then push_round "push"; else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
 

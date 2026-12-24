@@ -2275,6 +2275,8 @@ def fmuc(host, port, jid, password, room, nick, *kinds_):
         if el is None:
             raise RuntimeError("no answer to the join")
         if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").lower() == (room + "/" + nick).lower():
+            if el.get("type") == "error":
+                raise RuntimeError("the join was refused: %s" % ET.tostring(el).decode()[:300])
             break
     # a new room is locked until configured: accept the default
     s.write("<iq type='set' to=%s id='cfg'><query xmlns='http://jabber.org/protocol/muc#owner'>"

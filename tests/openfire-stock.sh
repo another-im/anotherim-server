@@ -41,7 +41,8 @@ D=example.local NAME=of-stock-$$ S=rig-component-secret SP=rig-push-secret ST=ri
 T=$(mktemp -d "${TMPDIR:-/tmp}/of-stock.XXXXXX")
 cleanup() {
     [ "${KEEP:-0}" = 1 ] && { echo "kept: $NAME $NAME-apushd, $T"; return; }
-    "$ENGINE" rm -f -t 20 "$NAME-p2" "$NAME-apushd" "$NAME" >/dev/null 2>&1 || true
+    for x in "$NAME-room" "$NAME-p2" "$NAME-apushd" "$NAME"; do "$ENGINE" rm -f -t 10 "$x" >/dev/null 2>&1 || true; done
+    ! "$ENGINE" container exists "$NAME" 2>/dev/null || echo "LEFT RUNNING: $NAME (remove it by hand)" >&2
     rm -rf "$T"
 }
 on_exit cleanup
@@ -144,13 +145,22 @@ push_round() {
     check "$1: alice enables push at push.$D and signs out" matches '^push: result'
     pushed tok-alice "a message to alice, signed out" c fsend bob@$D secret-bob alice@$D message; m=$got
     pushed tok-alice "a call to alice, signed out" c fsend bob@$D secret-bob alice@$D propose; k=$got
-    c fmuc bob@$D secret-bob pushroom@conference.$D bob >/dev/null
+    # the room's maker stays in it: a room made with the defaults is gone when the last one has left, and
+    # whoever joins next makes a new one that is locked until configured
+    "$ENGINE" rm -f "$NAME-room" >/dev/null 2>&1 || true
+    "$ENGINE" run -d --name "$NAME-room" --network "container:$NAME" --cpus 0.3 --memory 128m -e LEGACY_LOGIN=1 -v "$here/xmpp-client.py:/c.py:ro,z" \
+        "$PYTHON_IMAGE" python3 /c.py hold localhost 5223 dave@$D secret-dave 150 \
+        "<presence to='pushroom@conference.$D/dave'><x xmlns='http://jabber.org/protocol/muc'/></presence>" +2 \
+        "<iq type='set' id='cfg' to='pushroom@conference.$D'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'/></query></iq>" >/dev/null
+    sleep 6
     out=$(c fenable carol@$D secret-carol push.$D tok-carol hibernate join=pushroom@conference.$D/carol $F); show
     sleep 3
     pushed tok-carol "a chat message to carol, her session held" c fsend bob@$D secret-bob carol@$D message; h=$got
     [ "$h" -ge 1 ] && is "$1: a chat message to a held session is pushed" || is "$1: a chat message to a held session is NOT pushed"
     pushed tok-carol "a room's message, carol's session held in the room" c fmuc bob@$D secret-bob pushroom@conference.$D bob groupchat; r=$got
     pushed tok-carol "the same, naming her" c fmuc bob@$D secret-bob pushroom@conference.$D bob mention:carol; n=$got
+    out=$("$ENGINE" logs "$NAME-room" 2>&1 | tail -3 | xargs); echo "      the room's maker: $out"
+    "$ENGINE" rm -f "$NAME-room" >/dev/null 2>&1 || true
     c fenable eve@$D secret-eve push.$D tok-eve frozen:40 $F >/dev/null & sleep 8
     WAIT=16 pushed tok-eve "a message to eve, her app frozen with its connection open" c fsend bob@$D secret-bob eve@$D message; z=$got; wait
     [ "$z" -ge 1 ] && is "$1: a message to a frozen phone, its connection still open, is pushed" || is "$1: a message to a frozen phone is NOT pushed while its connection stays open"
