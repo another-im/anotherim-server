@@ -72,9 +72,11 @@ for s in MODE=cluster MATRIX_GW=1 POW_DIFFICULTY=5 ANONYMOUS_POW=x SQL_POOL=20 U
 done
 menv >/dev/null
 check "make env without SERVER is ejabberd's" grep -q '^COMPOSE_FILE=compose.yaml:' "$state/compose.env"
+# as a deployment from before SERVER is: no line for it, and long started
 sed -i '/^SERVER=/d' "$state/compose.env"
+rm -f "$state/unstarted"
 out=$(menv SERVER=prosody || true)
-check "and stays so: a state from before SERVER is not made Prosody's" matches 'deployment with SERVER=ejabberd'
+check "and stays so: a state from before SERVER is not made Prosody's" matches 'this one has SERVER=ejabberd'
 wipe
 menv SERVER=prosody REGISTRATION_TIMEOUT=infinity >/dev/null
 menv >/dev/null
