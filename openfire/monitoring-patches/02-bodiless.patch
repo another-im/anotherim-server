@@ -172,7 +172,7 @@ index 3ba814a..c5bc984 100644
      private static final String DELETE_ROOM_MESSAGES = "DELETE FROM ofMessageArchive WHERE conversationID IN (SELECT conversationID FROM ofConversation WHERE roomID=?)";
      private static final String DELETE_ROOM_PARTICIPANTS = "DELETE FROM ofConParticipant WHERE conversationID IN (SELECT conversationID FROM ofConversation WHERE roomID=?)";
 diff --git a/src/java/org/jivesoftware/openfire/archive/ConversationManager.java b/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
-index faf35a5..2dd6774 100644
+index faf35a5..b8f32df 100644
 --- a/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
 +++ b/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
 @@ -729,9 +729,9 @@ public class ConversationManager implements ComponentEventListener{
@@ -216,6 +216,20 @@ index faf35a5..2dd6774 100644
                      /* OF-677 - Workaround to prevent null messages being archived */
                      messageArchiver.archive( new ArchivedMessage(conversation.getConversationID(), sender, jid, date, body, roomArchivingStanzasEnabled ? stanza : "", false, receiverIfPM));
                  }
+@@ -1356,7 +1358,12 @@ public class ConversationManager implements ComponentEventListener{
+                     pstmt.setString(5, work.getToJID().toBareJID());
+                     pstmt.setString(6, work.getToJID().getResource());
+                     pstmt.setLong(7, work.getSentDate().getTime());
+-                    DbConnectionManager.setLargeTextField(pstmt, 8, work.getBody());
++                    if (work.getBody() == null) {
++                        // The method that is used below does not support null values for all databases.
++                        pstmt.setString(8, null);
++                    } else {
++                        DbConnectionManager.setLargeTextField(pstmt, 8, work.getBody());
++                    }
+                     DbConnectionManager.setLargeTextField(pstmt, 9, work.getStanza());
+                     pstmt.setString(10, work.getIsPMforJID() == null ? null : work.getIsPMforJID().toBareJID());
+ 
 diff --git a/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java b/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java
 index 55ad76a..25fdffe 100644
 --- a/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java

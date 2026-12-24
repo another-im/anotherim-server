@@ -96,3 +96,25 @@ acknowledged is off while it is not, and the log says so at start.
   second; calls 20, then one in 5 s), and an App Server under this server's
   domain must be `push.<domain>` or a connected component.
 - No call from the Matrix gateway: there is none here.
+
+## moderation
+
+A room's moderator retracts another's message (XEP-0425, `urn:xmpp:message-moderate:1`, with XEP-0424's retraction).
+Neither Openfire nor a plugin of Ignite Realtime's has it; without this module clients offer no such thing here.
+
+- Only an occupant who is a moderator at that moment, from the client that is in the room, and in that room alone;
+  everyone else, and a room that does not exist, gets `forbidden`.
+- The room is told by a message of its own, with the moderator's nick, occupant id and the reason (up to 1000
+  characters).
+- What the message said goes from the history newcomers are shown at once, and from Openfire's room log and the
+  Monitoring plugin's archive soon after: a tombstone takes its place, with its id, author and time. A message not
+  written yet is looked for again after 3 and 15 seconds.
+- A client that was away finds the notice in the archive only where the Monitoring plugin keeps messages without a
+  body (`../monitoring-patches/02-bodiless.patch`). Without it, it sees the tombstone where it reads the archive again.
+- At most 200 messages wait for their tombstone, 20 of one room; beyond that the request gets `resource-constraint`.
+  What waits when the server stops keeps its text in the archive.
+- The text index of the Monitoring plugin, when it is on, finds the message by its old words until it is rebuilt.
+
+Differences from the other image's ejabberd: it deletes the message from the archive and archives no notice; owners and
+admins moderate there without being in the room; it knows the older `urn:xmpp:message-moderate:0` too. No properties.
+Tested by its unit tests alone.
