@@ -205,7 +205,7 @@ Realtime.
 | CAPTCHA-protected rooms | stock, and patches | no: members-only rooms | no |
 | Megolm key claim | `mod_megolm` [`test-megolm`] | no: a claimer uses the device's fallback key | no: a claimer uses the device's fallback key |
 | **Push** | | | |
-| any client (XEP-0357) | stock [`test-push`] | stock [`test-prosody-apush`] | our plugin, unit tests only; no push for a room the user is not in |
+| any client (XEP-0357) | stock [`test-push`] | stock [`test-prosody-apush`] | our plugin, unit tests only; Openfire's own rooms only while the client's session lives ("Three servers") |
 | our apps: who wrote, sealed; mutes; calls ring and stop | `mod_apush` [`test-push`] | `mod_apush` for Prosody [`test-prosody`, `test-prosody-apush`] | our plugin: a push sealed for the device and opened with its key [`test-openfire`]; what differs from `mod_apush`: openfire/plugin/README.md |
 | accounts of other servers (`PUBLIC_PUSH=1`): says only that a message came, a call does not ring as a call | apushd [`test-push-public`] | apushd | apushd; not tested here |
 | **Gateways and groups** | | | |
@@ -313,6 +313,10 @@ the Java heap (512m unless given). **`SERVER=openfire` is experimental in
 this release**: it is built from Openfire's main branch, not from a released
 version. With `TACKYGRAM=1` a user gets her Telegram groups there as
 invitations, each to be accepted, until tackygram 0.7 is the stable one.
+Rooms and push there: with `MUX=1` the rooms of MUX are pushed. Openfire's own
+rooms are pushed only while the phone's session lives: for about four minutes
+after it falls silent, or while a session that ended cleanly is held (by the
+code, not measured yet).
 
 `SERVER` is fixed once the deployment has started ("What you choose"):
 `make env` refuses another for the same `state/<domain>/` from the first
