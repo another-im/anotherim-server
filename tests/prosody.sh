@@ -235,16 +235,32 @@ wait $held || true
 sed 's/^/      /' "$state/hold.log"
 check "and a client connected before goes on" [ "$(xargs < "$state/hold.log")" = "ready sent closed" ]
 
-# --- down and up
-mk down >/dev/null 2>&1
-mk up >/dev/null 2>&1
-check "make down, make up" wait_for 60 up
-out=$(c recv ann@$DOMAIN secret-ann 1; roomlog; client fetch "$get" http://localhost:5445 2>&1 || true)
-check "the accounts, the archive, the room and the upload are still there" \
-    eval 'matches "^archived bob@.*while you were away" && matches "^archived room@.*hello room" && matches "^fetch: 200"'
-c send bob@$DOMAIN secret-bob ann@$DOMAIN "after the restart" >/dev/null
+# --- down and up (RESTART_RUNS times, 1 unless given: a look at a push
+# that falls into the start. Each run says whether apushd was connected
+# when the message was sent, and a push that did not come within the 20
+# seconds is waited for two minutes more, so that late and lost are told apart.)
 pushes() { [ "$(compose logs --no-log-prefix apushd 2>&1 | grep -c 'demo push envelope')" -ge 1 ]; }
-check "ann's push registration too" wait_for 20 pushes
+for run in $(seq "${RESTART_RUNS:-1}"); do
+    mk down >/dev/null 2>&1
+    mk up >/dev/null 2>&1
+    check "make down, make up" wait_for 60 up
+    out=$(c recv ann@$DOMAIN secret-ann 1; roomlog; client fetch "$get" http://localhost:5445 2>&1 || true)
+    check "the accounts, the archive, the room and the upload are still there" \
+        eval 'matches "^archived bob@.*while you were away" && matches "^archived room@.*hello room" && matches "^fetch: 200"'
+    connected=no; ! logged apushd msg=connected || connected=yes
+    sent=$(date +%s)
+    c send bob@$DOMAIN secret-bob ann@$DOMAIN "after the restart" >/dev/null
+    if wait_for 20 pushes; then
+        check "ann's push registration too" true
+        [ "${RESTART_RUNS:-1}" = 1 ] || echo "      run $run: apushd connected at the send: $connected; pushed after $(( $(date +%s) - sent )) s"
+    else
+        check "ann's push registration too" false
+        if wait_for 120 pushes; then late="late, after $(( $(date +%s) - sent )) s"; else late="lost: none in 140 s"; fi
+        echo "      run $run: apushd connected at the send: $connected; $late"
+        compose logs --no-log-prefix --tail 12 apushd 2>&1 | sed 's/^/        apushd: /' | cut -c1-220
+        compose logs --no-log-prefix --tail 12 prosody 2>&1 | sed 's/^/        prosody: /' | cut -c1-220
+    fi
+done
 
 # --- CERTS=acme, with the parts whose images are here
 parts=()
