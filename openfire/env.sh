@@ -8,7 +8,7 @@
 #                  /httpfileupload/ unless your proxy maps another to it),
 #                  ACME_URL, ACME_NAMES (the certificate's, with CERTS=acme),
 #                  the PostgreSQL's SQL_*, HEAP (512m, the Java heap's
-#                  bound), MUX and TACKYGRAM
+#                  bound), MUX, TACKYGRAM and DELTAGRAM
 #   openfire.env   0600: the secrets Openfire reads (rewritten from
 #                  secrets.env, where they are kept): beside the parts',
 #                  the password of the account admin, the admin API's
@@ -24,7 +24,6 @@ openfire_check() {
         eval "[ -z \"\${$v:-}\" ]" || openfire_no "$v" "it is a cluster's setting"
     done
     [ -z "$MATRIX_GW" ] || openfire_no MATRIX_GW=1 "the Matrix gateway is an ejabberd module"
-    [ -z "$DELTAGRAM" ] || openfire_no DELTAGRAM=1 "the Delta Chat gateway has not passed its tests on Openfire yet"
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's"
     pow=$(pick settings.env POW_DIFFICULTY 6)
     case $pow in [0-9]|[1-9][0-9]) ;; *) die "POW_DIFFICULTY is a number of hex digits, not '$pow'" ;; esac
@@ -51,7 +50,7 @@ openfire_settings() {
         "ANONYMOUS_POW=$anon_pow" "UPLOAD_URL=$UPLOAD_URL" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" \
         "SQL_POOL=$sql_pool" "SQL_SSL=$sql_ssl" "HEAP=$heap" \
-        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" > "$state/settings.env"
+        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")
     admin_password=$(openfire_secret ADMIN_PASSWORD)
     api_secret=$(openfire_secret API_SECRET)
@@ -60,7 +59,7 @@ openfire_settings() {
     printf '%s\n' '# make env: the secrets Openfire reads (rewritten by every make env)' \
         "SQL_PASSWORD=$sql_password" "ADMIN_PASSWORD=$admin_password" "API_SECRET=$api_secret" \
         "PROPERTY_KEY=$property_key" "TURN_SECRET=$turn_secret" "PUSH_SECRET=$secret" \
-        "MUX_SECRET=$mux_secret" "TELEGRAM_SECRET=$tg_secret" > "$state/openfire.env.tmp"
+        "MUX_SECRET=$mux_secret" "TELEGRAM_SECRET=$tg_secret" "DELTA_SECRET=$delta_secret" > "$state/openfire.env.tmp"
     printf '%s\n' '# make env: the TURN server, eturnal (rewritten by every make env)' \
         "ETURNAL_SECRET=$turn_secret" "ETURNAL_RELAY_IPV4_ADDR=$IP" \
         ETURNAL_RELAY_MIN_PORT=49160 ETURNAL_RELAY_MAX_PORT=49199 STUN_SERVICE=false > "$state/turn.env.tmp")
@@ -73,6 +72,7 @@ openfire_files() {  # the compose files
     [ -z "$pg_bundled" ] || f=$f:compose.openfire-postgres.yaml
     [ "$CERTS" != acme ] || f=$f:compose.openfire-acme.yaml
     [ -z "$TACKYGRAM" ] || f=$f:compose.openfire-tackygram.yaml
+    [ -z "$DELTAGRAM" ] || f=$f:compose.openfire-deltagram.yaml
     [ -z "$MUX" ] || f=$f:compose.openfire-mux.yaml
     echo "$f"
 }

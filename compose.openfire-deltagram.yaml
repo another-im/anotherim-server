@@ -1,0 +1,16 @@
+# The Delta Chat gateway (DELTAGRAM=1) with SERVER=openfire:
+# compose.deltagram.yaml's service in Openfire's network namespace, the
+# domain's mail (port 25) published on it. Everything said there holds.
+services:
+  openfire:
+    ports:
+      - "25:2525"                     # mail, in: the gateway's SMTP server
+  deltagram:
+    extends: {file: compose.deltagram.yaml, service: deltagram}
+    network_mode: service:openfire
+    depends_on: !override [openfire]
+    # Openfire's one component port, and the name its uploads have
+    command: ["-data", "/var/lib/deltagram", "-port", "5347", "-upload", "httpfileupload.${DOMAIN:?}"]
+
+volumes:
+  deltagram:

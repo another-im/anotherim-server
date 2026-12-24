@@ -167,7 +167,7 @@ test-prosody:
 # Openfire, the cases it does not pass are marked as expected to fail. ~5 min.
 test-openfire:
 	$(if $(filter command line environment,$(origin IMAGE)),,$(MAKE) --no-print-directory image SERVER=openfire)
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) \
 	    $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/openfire.sh
 
 # Pushes to a phone whose connection went quiet without a goodbye (stream

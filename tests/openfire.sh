@@ -3,8 +3,8 @@
 # env SERVER=openfire, make certs-selfsigned, make up, status, down, with
 # real clients (tests/compose.openfire.yaml publishes nothing).
 #
-#   tests/openfire.sh     `make test-openfire`; IMAGE, APUSHD_IMAGE, MUX_IMAGE
-#                         and TACKYGRAM_IMAGE are the images to run
+#   tests/openfire.sh     `make test-openfire`; IMAGE, APUSHD_IMAGE, MUX_IMAGE,
+#                         TACKYGRAM_IMAGE and DELTAGRAM_IMAGE are the images to run
 #
 # Checked: make env's refusals of what Openfire has none of, writing nothing,
 # and of a change of SERVER; Openfire not root, the admin console on the
@@ -16,8 +16,8 @@
 # upload; the components' secrets and the sender check; STUN and TURN with
 # XEP-0215's credentials; no SOCKS5 proxy; another server without TLS; a
 # new certificate served with the clients' connections left; no stanza in
-# the log; everything there after make down and make up. With MUX_IMAGE and
-# TACKYGRAM_IMAGE present, both parts connected.
+# the log; everything there after make down and make up. With MUX_IMAGE,
+# TACKYGRAM_IMAGE and DELTAGRAM_IMAGE present, these parts connected.
 #
 # With our plugin in the image: the registration's proof of work, invitations,
 # a deleted name kept and freed; the first block of a session that is open;
@@ -40,6 +40,7 @@ IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-openfire:latest}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.2}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
+DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:latest}
 # a JDK: the one the image is built with
 JAVA_IMAGE=${JAVA_IMAGE:-$(sed -n 's/^FROM \(.*maven@[^ ]*\) AS build$/\1/p' "$root/openfire/Dockerfile")}
 # a device's key pair, for the pushes
@@ -51,10 +52,10 @@ export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-of-image-test}
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
-menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" "$@" 2>&1; }
+menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" "$@" 2>&1; }
 files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.openfire.yaml
     local p
-    for p in mux tackygram; do case $COMPOSE_FILE in *":compose.openfire-$p.yaml"*) COMPOSE_FILE+=:tests/compose.openfire-$p.yaml ;; esac; done; }
+    for p in mux tackygram deltagram; do case $COMPOSE_FILE in *":compose.openfire-$p.yaml"*) COMPOSE_FILE+=:tests/compose.openfire-$p.yaml ;; esac; done; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 octl() { compose exec -T openfire openfirectl "$@"; }
 client() { xmpp_client "container:$(compose ps -q openfire)" "$@"; }
@@ -91,7 +92,7 @@ patches=$("$ENGINE" run --rm --entrypoint cat "$IMAGE" /opt/openfire/patches.txt
 echo "      the image's patches: ${patches:-none}"
 
 # --- make env
-for s in MODE=cluster MATRIX_GW=1 DELTAGRAM=1 UPLOAD_DIR=/tmp USER_INVITES=1 HEAP=lots; do
+for s in MODE=cluster MATRIX_GW=1 UPLOAD_DIR=/tmp USER_INVITES=1 HEAP=lots; do
     out=$(menv SERVER=openfire "$s" || true)
     check "make env SERVER=openfire $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
@@ -371,6 +372,7 @@ check "no stanza is in the log" eval '! logged openfire "<body>\|<message\|while
 parts=()
 ! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(MUX=1)
 ! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
+! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" >/dev/null 2>&1 || parts+=(DELTAGRAM=1)
 if [ ${#parts[@]} -gt 0 ]; then
     echo "      with ${parts[*]}"
     compose down >/dev/null 2>&1
@@ -441,6 +443,19 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
         show
         check "a grant changed while it is connected is told at once, one with a mistake is none" \
             [ "$out" = "$(printf 'grant: iq=namespaces message=outgoing roster=both\ngrant: message=outgoing\ngrant: ')" ]
+    fi ;;
+esac
+case " ${parts[*]:-} " in *" DELTAGRAM=1 "*)
+    wait_for 60 logged deltagram "connected as delta.$DOMAIN" || true
+    check "the Delta Chat gateway is connected" logged deltagram "connected as delta.$DOMAIN"
+    out=$(c info ann@$DOMAIN secret-ann delta.$DOMAIN)
+    check "and answers a user ($out)" matches '^info: result'
+    check "its mail server answers" eval '"$ENGINE" run --rm --network "container:$(compose ps -q openfire)" "$PYTHON_IMAGE" python3 -c "
+import socket; assert socket.create_connection((\"127.0.0.1\", 2525), 5).recv(100).startswith(b\"220 \")"'
+    if [[ " $plugins " = *" privilege "* ]]; then
+        compose stop deltagram >/dev/null 2>&1
+        out=$(client grants localhost 5347 delta.$DOMAIN "$(secret DELTA_SECRET)" 4)
+        check "it has its grant ($out)" [ "$out" = "grant: iq=namespaces message=outgoing presence=roster roster=both" ]
     fi ;;
 esac
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
