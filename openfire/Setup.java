@@ -257,13 +257,16 @@ public class Setup {
                     p.getKey(), p.getValue());
             }
         }
-        // the gateway acts for the users (XEP-0356, the plugin privilege) in what its README asks for: their contacts, their
-        // messages from Telegram's own apps, the block list and the rooms' bookmarks
+        // the gateway acts for the users (XEP-0356, the plugin privilege): their contacts, their messages from Telegram's own
+        // apps, the block list. Its README asks for the rooms' bookmarks too, "iq both http://jabber.org/protocol/pubsub node
+        // urn:xmpp:bookmarks:1": not granted while the gateway is 0.6. Openfire refuses its publish-options (it has no
+        // pubsub#send_last_published_item) and 0.6 takes that for a success, so the groups would not come at all; without the
+        // entry they come as invitations. To be added with the first tackygram that publishes again without the options.
         String grant = "plugin.privilege.grant.telegram." + need("XMPP_DOMAIN");
         run(db, "DELETE FROM ofProperty WHERE name = ?", grant);
         if (parts.get("telegram") != null) {
             run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES (?, ?, 0)", grant, "roster both nopush; message outgoing; "
-                + "iq both urn:xmpp:blocking; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");
+                + "iq both urn:xmpp:blocking");
         }
     }
 
