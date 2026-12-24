@@ -47,8 +47,10 @@ A registration goes when the App Server refuses it for good (`forbidden`,
 when the same install enables a new token, after 30 days without an enable,
 with the account, and when the account has more than 20 (the oldest).
 
-Tested so far by its unit tests alone, on HSQLDB: it has not run in a
-server, nor on PostgreSQL.
+Run in a server by `make test-openfire`: a message and a call pushed to a
+session that is away, sealed, on PostgreSQL. The windows, the held session, the
+read push and a dead registration ran against a stand-in App Server on the
+embedded database, not in that suite.
 
 ### Properties
 
@@ -162,4 +164,4 @@ Neither Openfire nor a plugin of Ignite Realtime's has it; without this module c
 
 Differences from the other image's ejabberd: it deletes the message from the archive and archives no notice; owners and
 admins moderate there without being in the room; it knows the older `urn:xmpp:message-moderate:0` too. No properties.
-Tested by its unit tests alone.
+`make test-openfire` takes one message back and reads the archive after it.
