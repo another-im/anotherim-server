@@ -109,7 +109,7 @@ public class Setup {
         String domain = need("XMPP_DOMAIN");
         env.putIfAbsent("RESERVED_NAMES", "");
         boolean mux = "1".equals(env.get("MUX"));
-        // no anonymous login without the plugin that fences the guests
+        // no anonymous login without the plugin that fences the guests, which turns it on itself (openfire.properties)
         boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));
         if (mux && !guests) say("the image has no plugin of ours: the rooms take no guests");
         env.put("GUESTS", Boolean.toString(guests));

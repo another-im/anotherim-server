@@ -5,6 +5,7 @@
 package im.another.openfire.server.guests;
 
 import im.another.openfire.server.Module;
+import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.common.StreamFeatures;
 import org.jivesoftware.openfire.SessionManager;
 import org.jivesoftware.openfire.XMPPServer;
@@ -22,7 +23,8 @@ import java.security.Security;
 
 /**
  * The rooms' guests: anonymous sessions (Openfire's own xmpp.auth.anonymous, with ANONYMOUS among sasl.mechs) with a
- * fence (Fence, plugin.anotherim.guests.services) and an admission (Admission). With anonymous logins off there are none
+ * fence (Fence, plugin.anotherim.guests.services) and an admission (Admission). With plugin.anotherim.guests.on the
+ * module turns anonymous logins on itself, once both are there. With anonymous logins off there are none
  * and the module only watches.
  */
 public class GuestsModule implements Module, SessionEventListener {
@@ -57,6 +59,9 @@ public class GuestsModule implements Module, SessionEventListener {
         GuestSasl.admission = admission;
         Security.removeProvider(GuestSasl.NAME);
         Security.insertProviderAt(new GuestSasl(), 1);
+        if (Settings.on("guests.on", false)) { // last: until here nobody logs in without an account
+            JiveGlobals.setProperty(ANONYMOUS, "true");
+        }
     }
 
     /**

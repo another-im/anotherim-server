@@ -179,6 +179,9 @@ guests' module needs none.
   `guests.services` and, a few requests, to the domain. Openfire has no
   fence of its own: when the plugin is unloaded or replaced while the server
   runs it ends the guests' sessions and sets `xmpp.auth.anonymous` to false.
+  Leave that property false yourself and set `guests.on`: the module turns
+  anonymous logins on once its fence is up, so a plugin that does not load
+  leaves them off. Our image does so.
 - **access**: XEP-0494 for one's own account: sessions, FAST tokens and push
   registrations of each client, and ending them. Announced to the account's
   own sessions alone.
@@ -190,6 +193,7 @@ guests' module needs none.
 | `register.reserved` | the list of 119 | names divided by spaces, in place of the whole list |
 | `invites.users` | true | whether accounts may invite accounts |
 | `invites.max`, `invites.expire` | 10, 432000 | accounts by one account's invitations; seconds |
+| `guests.on` | false | turn anonymous logins on once the fence is up |
 | `guests.services` | | the rooms' domains |
 | `guests.pow` | auto | hex digits; `auto`: the registration's |
 | `guests.max-logins`, `guests.window` | 20, 60 | an address's logins in so many seconds |
