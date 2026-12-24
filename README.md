@@ -405,8 +405,8 @@ nothing: the secret is an HMAC with `apushd/register-1.key`, which `make
 env` makes once. What such an account's device gets is contentless (a
 message or a wake, and the account's tag): its server's publish says
 nothing more, and apushd uses nothing more. A publish from another server
-with no secret, or a wrong one, is refused `forbidden` (the server then
-drops the registration), past 600 a minute per server `wait`.
+with no secret, or a wrong one, is refused `forbidden` (ejabberd then
+drops the registration, Prosody 13.0's own mod_cloud_notify does not), past 600 a minute per server `wait`.
 
 - The other servers reach `push.<domain>` over federation, on 5269:
   `make dns` lists its A and SRV records, the certificate must name it
@@ -421,6 +421,14 @@ drops the registration), past 600 a minute per server `wait`.
 
 This server's own accounts are not on that path: their pushes come from
 the domain, through `mod_apush`, with no secret.
+
+A Prosody server can do for its accounts what `mod_apush` does here:
+`prosody/mod_apush/` is a module for Prosody 13 beside its
+`mod_cloud_notify` (its README says how to install it). Its accounts'
+apps then send it the device's key and the mute lists, it pushes messages,
+calls and reads only, sealed to the device and named, and apushd's public
+path passes the sealed summary on (apushd 0.5 on). `make
+test-prosody-apush` runs it on this rig.
 
 ### Telegram
 
@@ -1280,7 +1288,8 @@ make test-guests        # live: anonymous logins with MUX=1, proof of work, fenc
 make test-acme          # live: the compose deployment with CERTS=acme against step-ca; ~2 min
 make test-push          # live: a push end to end on the compose deployment
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
-make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~2 min
+make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~10 min; apushd 0.5 on
+make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_cloud_notify, through push.<domain>; ~4 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min
 make test-client-access # live: XEP-0494, a user's clients listed and revoked

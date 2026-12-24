@@ -20,21 +20,34 @@
 # path: https://ns.another.im/push/register/0). SX_PORT_BASE (56000) places the
 # clients' ports on the host's loopback: the home server's 5222/5223 at
 # +122/+123, foreign-ej.test's at +222/+223, foreign-pr.test's at +322/+323.
+# foreign-pr.test runs push-public/prosody.cfg.lua, or FOREIGN_PROSODY_CFG
+# (push-public/prosody-typical.cfg.lua: the image's default modules, csi_simple
+# among them, with mod_mam and a MUC service), with FOREIGN_PROSODY_MODULES
+# as /etc/prosody/modules (community modules, or a core module patched);
+# for the typical one PROSODY_PUSH_EXTENSIONS=1 loads
+# mod_cloud_notify_extensions from there, PROSODY_SMACKS_HIBERNATION sets
+# smacks_hibernation_time and PROSODY_LOG_LEVEL the log's level.
 #
 # The checks: make env writes apushd's public path and its key; apushd is
 # connected with it on. On each foreign server an account runs the
 # command (its secret), enables push at push.<domain> with the secret and
 # a tag, and goes offline; a message to it from its own server is one push
 # of kind message, contentless (no envelope); the same account hibernated
-# (XEP-0198), a receipt alone is a wake and a message a message. A wrong
+# (XEP-0198), a receipt alone is a wake and a message a message. A frozen
+# session (the socket open, nothing read: an app its phone froze) is
+# pushed at ejabberd for every message once its ack_timeout has closed
+# it; at Prosody 13 the first message is, the next ones are counted (a
+# note, not a check: 0 until its read timeout closes the connection). A wrong
 # secret, and a secret replayed from the other server, are refused:
 # ejabberd drops the registration at once (a second message, no second
-# publish), Prosody after push_max_errors (16) refusals. With
+# publish), Prosody 13.0 never (its push error handler fails). With
 # PUBLIC_PUSH_DENY naming foreign-pr.test (make env again, apushd
-# restarted) its command and its publishes are refused. With a domain rate
-# of 3 a minute a burst is cut with `wait`, the registration kept: a push
-# gets through once the bucket has refilled. apushd never logs a message's
-# text.
+# restarted) its command and its publishes are refused. Contentless messages
+# to one registration within 30 s are two pushes (apushd 0.5 on): the first
+# at once, the rest acknowledged and one more when the 30 s end; they do not
+# spend the domain's rate. Past that rate a publish is answered `wait`, the
+# registration kept: a push gets through once the bucket has refilled.
+# apushd never logs a message's text.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -101,8 +114,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
     -keyout "$RIG/ca.key" -out "$RIG/ca.pem" 2>/dev/null
 cert $DOMAIN $DOMAIN conference.$DOMAIN push.$DOMAIN pubsub.$DOMAIN proxy.$DOMAIN upload.$DOMAIN
-cert $EJ $EJ
-cert $PR $PR
+cert $EJ $EJ conference.$EJ
+cert $PR $PR conference.$PR
 cp "$RIG/$DOMAIN.pem" "$state/certs/server.pem"
 mkdir -p "$RIG/foreign-pr"      # Prosody's certificates directory: its own alone
 cp "$RIG/$PR.crt" "$RIG/$PR.key" "$RIG/foreign-pr/"
@@ -132,8 +145,8 @@ for s in ejabberd foreign-ej foreign-pr; do
     listening $s || { echo "$s did not start"; compose logs --tail 30 $s; exit 1; }
 done
 compose exec -T ejabberd ejabberdctl register ann $DOMAIN secret-ann >/dev/null
-for u in alice bob; do compose exec -T foreign-ej ejabberdctl register $u $EJ secret-$u >/dev/null; done
-for u in carol dave; do compose exec -T foreign-pr prosodyctl register $u $PR secret-$u >/dev/null; done
+for u in alice bob eve; do compose exec -T foreign-ej ejabberdctl register $u $EJ secret-$u >/dev/null; done
+for u in carol dave faye; do compose exec -T foreign-pr prosodyctl register $u $PR secret-$u >/dev/null; done
 connected() { compose logs apushd 2>&1 | grep -c 'msg=connected' || true; }
 for _ in $(seq 30); do [ "$(connected)" -ge 1 ] && break; sleep 1; done
 
@@ -190,6 +203,11 @@ refusals() {    # refusals TOKEN WHY: how many public publishes for TOKEN apushd
 }
 more() { [ "$($1 "$2" "$3")" -gt "$4" ]; }    # more FUNCTION TOKEN KIND N: above N
 
+settled() {     # settled TOKEN: until apushd holds no message for TOKEN back (30 s after its last push)
+    local n
+    while n=$(pushes "$1" message); sleep 33; [ "$(pushes "$1" message)" != "$n" ]; do :; done
+}
+
 secret_of() { sed -n 's/^secret: //p' <<<"$1"; }
 register() {    # register SERVER PORT JID TOKEN TAG: the command's output
     client pubreg "$1" "$2" "$3" "secret-${3%%@*}" "push.$DOMAIN" push-module=demo "node=$4" "tag=$5" 2>&1 || true
@@ -236,7 +254,8 @@ for who in alice:$EJ:$sa:bob carol:$PR:$sc:dave; do
     out=$(client fenable $server 5223 $user@$server secret-$user push.$DOMAIN tok-$user hibernate \
         pushModule=demo "secret=$secret" apushTag=acct-$user 2>&1 || true)
     check "$user hibernates with push enabled ($(head -1 <<<"$out"))" grep -qxF "push: result" <<<"$out"
-    sleep 2
+    # the session's start may push the earlier offline message again (Prosody)
+    settled tok-$user
     w=$(pushes tok-$user wake) m=$(pushes tok-$user message)
     client fsend $server 5223 $sender@$server secret-$sender $user@$server receipt >/dev/null
     wait_for 15 more pushes tok-$user wake "$w" || true
@@ -246,6 +265,41 @@ for who in alice:$EJ:$sa:bob carol:$PR:$sc:dave; do
     client fsend $server 5223 $sender@$server secret-$sender $user@$server message >/dev/null
     check "$sender's message: a message" wait_for 15 more pushes tok-$user message "$m"
 done
+
+# A frozen session: stream management on, the socket open, nothing read or
+# written -- an app its phone's system froze with its stream up (Android's
+# cached-app freezer). ejabberd closes the connection once its <r/> has
+# gone unanswered for ack_timeout (60 s) and from then on pushes as for a
+# hibernated session: what was queued by then, and every later message at
+# once. Prosody 13 pushes the first message once its <r/> has gone
+# unanswered for smacks_max_ack_delay (30 s), and the later ones only after
+# its c2s read timeout (840 s) has closed the connection: the core
+# mod_smacks fires smacks-ack-delayed once per <r/>, where the community
+# module it replaced fired it again for each stanza queued while that ack
+# was still owed. eve (foreign-ej.test) and faye (foreign-pr.test), each
+# sent messages at 0, 45 and 90 s, counted 30 s after the last; the last
+# one comes after ejabberd closed the connection and after Prosody's
+# delay was reported.
+for who in eve:$EJ faye:$PR; do
+    IFS=: read -r user server <<<"$who"
+    out=$(register $server 5223 $user@$server tok-$user acct-$user)
+    client fenable $server 5223 $user@$server secret-$user push.$DOMAIN tok-$user frozen:180 \
+        pushModule=demo "secret=$(secret_of "$out")" apushTag=acct-$user > "$RIG/frozen-$user.log" 2>&1 &
+done
+check "eve and faye hold frozen sessions with push enabled" \
+    wait_for 60 eval 'grep -qx frozen "$RIG/frozen-eve.log" && grep -qx frozen "$RIG/frozen-faye.log"'
+for i in 1 2 3; do
+    client fsend $EJ 5223 bob@$EJ secret-bob eve@$EJ message >/dev/null & a=$!
+    client fsend $PR 5223 dave@$PR secret-dave faye@$PR message >/dev/null & b=$!
+    wait $a $b
+    [ $i = 3 ] || sleep 45
+done
+sleep 30
+check "$EJ: the frozen session's messages pushed, the last at once ($(pushes tok-eve message) pushes)" \
+    [ "$(pushes tok-eve message)" -ge 2 ]
+check "$PR: the first one pushed ($(pushes tok-faye message))" [ "$(pushes tok-faye message)" -ge 1 ]
+echo "note  $PR: $(( $(pushes tok-faye message) - 1 )) of the other two pushed before the read timeout (Prosody 13.0: 0)"
+wait
 
 # A wrong secret, and alice's secret replayed from the other server: refused;
 # ejabberd drops the registration at once (no second publish).
@@ -271,7 +325,7 @@ check "and not pushed ($(($(pushes tok-alice message) - before)))" [ "$(pushes t
 sleep 2
 client fsend $PR 5223 carol@$PR secret-carol dave@$PR message >/dev/null
 sleep 5
-# Prosody drops a registration after push_max_errors (16) errors, not at the first
+# Prosody 13.0's mod_cloud_notify drops no registration for an error
 check "$PR's second publish: refused again ($(refusals tok-alice "domain=$PR")), not pushed" \
     [ "$(refusals tok-alice "domain=$PR")" = 2 -a "$(pushes tok-alice message)" = "$before" ]
 check "apushd logged no text of any message" \
@@ -294,23 +348,37 @@ before=$(pushes tok-alice message)
 client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message >/dev/null
 check "bob's message to alice still a push" wait_for 15 more pushes tok-alice message "$before"
 
-# A domain over its rate (3 a minute here): the burst is cut with wait,
-# and the foreign server keeps the registration.
-DOMAIN_RATE=3 home_env PUBLIC_PUSH_DENY=
-n=$(connected)
-compose restart apushd >/dev/null 2>&1
-wait_for 30 eval '[ "$(connected)" -gt "$n" ]' || true
-before=$(pushes tok-alice message)
+# A burst to one registration: the first message at once, the rest held for
+# one more push 30 s later, none of them on the domain's rate (3 a minute here).
+rate() {        # rate N: the domain's rate N a minute, apushd restarted
+    DOMAIN_RATE=$1 home_env PUBLIC_PUSH_DENY=
+    n=$(connected)
+    compose restart apushd >/dev/null 2>&1
+    wait_for 30 eval '[ "$(connected)" -gt "$n" ]' || true
+}
+limited() { compose logs --no-log-prefix apushd 2>&1 | grep -F 'domain over its rate' | grep -c -F "domain=$EJ" || true; }
+rate 3
+before=$(pushes tok-alice message) waits=$(limited)
 client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message message message message message message >/dev/null
 sleep 5
-got=$(($(pushes tok-alice message) - before))
-limited=$(compose logs --no-log-prefix apushd 2>&1 | grep -F 'domain over its rate' | grep -c -F "domain=$EJ" || true)
-check "six messages at once with a rate of 3 a minute: 3 pushed ($got), the rest answered wait ($limited)" \
-    [ "$got" = 3 -a "$limited" -ge 1 ]
-sleep 21
+got=$(($(pushes tok-alice message) - before)) waits=$(($(limited) - waits))
+check "six messages at once: 1 pushed ($got), the rest held, none answered wait ($waits)" [ "$got" = 1 -a "$waits" = 0 ]
+check "one more push for them when the 30 s end" wait_for 35 more pushes tok-alice message $((before + 1))
+sleep 5
+check "and no third ($(($(pushes tok-alice message) - before)))" [ "$(pushes tok-alice message)" = $((before + 2)) ]
+
+# A domain over its rate (1 a minute here): answered wait, and the foreign
+# server keeps the registration.
+rate 1
+before=$(pushes tok-alice message) waits=$(limited)
+client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message message message >/dev/null
+sleep 5
+got=$(($(pushes tok-alice message) - before)) waits=$(($(limited) - waits))
+check "three messages with a rate of 1 a minute: 1 pushed ($got), the rest answered wait ($waits)" [ "$got" = 1 -a "$waits" = 2 ]
+sleep 60
 before=$(pushes tok-alice message)
 client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message >/dev/null
-check "the registration kept: a message 20 s later is pushed" wait_for 15 more pushes tok-alice message "$before"
+check "the registration kept: a message a minute later is pushed" wait_for 15 more pushes tok-alice message "$before"
 
 if [ "$fail" != 0 ]; then
     for s in apushd ejabberd foreign-ej foreign-pr; do echo "--- $s:"; compose logs --tail 25 $s 2>&1; done
