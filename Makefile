@@ -53,6 +53,7 @@
 #                                      there: ok, WRONG or not checkable a line each (check.sh)
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
+#   make test-parts                    live: ejabberd with TACKYGRAM=1 and MUX=1 together, both connected (tests/parts.sh)
 #   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
 #                                      the same files, modes and bytes (tests/compat.sh; no image needed)
@@ -169,7 +170,7 @@ test-prosody-apush: image
 test-prosody:
 	$(MAKE) --no-print-directory image SERVER=prosody
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
 
 .PHONY: test-openfire
 # A deployment with SERVER=openfire as make env writes it (tests/openfire.sh).
@@ -320,6 +321,12 @@ test-check:
 .PHONY: test-federation
 test-federation:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/federation.sh $(server)
+
+# ejabberd with the Telegram gateway and the group rooms together, up for
+# real: both connect (tests/parts.sh). ~2 min.
+.PHONY: test-parts
+test-parts: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) tests/parts.sh
 
 # A part added as a directory, docs/components.md's example, in a copy of
 # the tree (tests/component.sh). No image.

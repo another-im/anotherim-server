@@ -158,7 +158,7 @@ a cell without one is configured and not tested here.
 | **Gateways and groups** | | | |
 | Telegram (`TACKYGRAM=1`) | stock, and a `mod_privilege` patch | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | |
 | its media links (`/tg/`) and upload slots | the gateway's own port; stock | the gateway's own port; stock | |
-| Delta Chat (`DELTAGRAM=1`) | stock, and the same patch | no: refused, its tests have not passed on Prosody | |
+| Delta Chat (`DELTAGRAM=1`) | stock, and the same patch | stock, and module `mod_privilege` for the gateway's name alone; mail to an address nobody has is dropped at each message, not for an hour at a time [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | |
 | MUX (`MUX=1`): text channels | a component [`test-mux`: it connects] | a component: a room made, written to, its archive read [`test-prosody`] | |
 | MUX: voice | in MUX's own container | the same | |
 | MUX: guests from a link | `mod_guests` [`test-guests`] | `mod_guests` for Prosody [`test-prosody`] | |
@@ -212,7 +212,7 @@ and apushd read, advertise, answer and send them alone.
 `prosody`. Both are officially supported: the same `make` targets, state
 directory, clients, apushd and MUX, a live test suite each. They are not
 the same size: Prosody here is the core of a chat server with few parts;
-the Matrix gateway, Delta Chat, a proof of work for open registration and a
+the Matrix gateway, a proof of work for open registration and a
 cluster only ejabberd has ("What each server has" above).
 
 ```sh
@@ -250,7 +250,7 @@ them (both store SCRAM-SHA-256 hashes, but nothing here moves them).
 
 With `SERVER=prosody`, saying why and writing nothing: `MODE=cluster` (and
 `NODE`, `SEED`, `ERL_DIST_PORT`, `UPLOAD_DIR`), `MATRIX_GW=1`,
-`DELTAGRAM=1`, `POW_DIFFICULTY`, `SQL_POOL` (Prosody has one connection to
+`POW_DIFFICULTY`, `SQL_POOL` (Prosody has one connection to
 PostgreSQL). With `SERVER=ejabberd`: `USER_INVITES`.
 Every other setting is the same on both.
 
@@ -265,7 +265,7 @@ Every other setting is the same on both.
   |---|---|---|
   | `mod_sasl2`, `mod_sasl2_bind2`, `mod_sasl2_sm`, `mod_sasl2_fast` | prosody-modules, pinned | SASL2, Bind 2, resumption inline, FAST |
   | `mod_client_management` | prosody-modules, pinned, with a fix (`prosody/patches/`: revoking a connected client left its token valid) | XEP-0494: who has access to the account |
-  | `mod_privilege` | prosody-modules, pinned; loaded with `TACKYGRAM=1` | XEP-0356 for `telegram.<domain>` alone: roster, messages, iqs on the blocklist and pubsub |
+  | `mod_privilege` | prosody-modules, pinned; loaded with a gateway | XEP-0356 for `telegram.<domain>` and `delta.<domain>` alone: roster, messages, iqs on pubsub and, for the first, the blocklist |
   | `mod_muc_moderation` | prosody-modules, pinned | XEP-0425: moderation in rooms |
   | `mod_guests` | here; loaded with `MUX=1` | the rooms' guests, as "Guests" below says for ejabberd: proof of work, fence, rate, cap, nothing kept |
   | `mod_account_quota` | here | 128 MiB an account for PEP, private storage, offline and archived messages: `prosodyctl shell quota usage ann@<domain>`, `quota trim <domain>` |
@@ -1661,6 +1661,7 @@ make test-megolm        # live: MUX channels in Megolm mode with libtacky's devi
 make test-compat        # state directories made by master's make env go on: same files, modes, bytes; no image needed
 make test-check         # make check against a stand-in resolver and ports; no image needed
 make test-component     # a part added as a directory and nothing else; no image needed
+make test-parts         # live: ejabberd with the Telegram gateway and MUX together, both connected; ~2 min
 make test-federation    # live: FEDERATION on, a list, off, against two other servers; SERVER=prosody for Prosody; ~4 min
 make test-deltagram     # make env and make dns DELTAGRAM=1, compose config; no image needed
 make test-mux           # make env and make dns MUX=1, compose config; no image needed
