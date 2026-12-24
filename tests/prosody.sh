@@ -251,7 +251,7 @@ parts=()
 ! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
 echo "      with CERTS=acme ${parts[*]:-and no optional part (their images are not here)}"
 compose down >/dev/null 2>&1
-menv CERTS=acme USER_INVITES=1 ACME_URL=https://localhost:9000/acme/acme/directory ${parts[@]+"${parts[@]}"} | sed 's/^/      /'
+menv CERTS=acme USER_INVITES=1 ANONYMOUS_POW=1 ACME_URL=https://localhost:9000/acme/acme/directory ${parts[@]+"${parts[@]}"} | sed 's/^/      /'
 "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
 "$ENGINE" volume create "$STEP_VOLUME" >/dev/null
 "$ENGINE" run --rm -v "$STEP_VOLUME:/home/step" -e DOCKER_STEPCA_INIT_NAME=acme-test \
@@ -310,8 +310,10 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     guest=$(sed -n "s/^ready \([^@]*\)@.*/\1/p" "$state/guest.log")
     compose kill -s KILL prosody >/dev/null 2>&1
     left=$(kept "$guest")
-    compose up -d >/dev/null 2>&1
     wait $held 2>/dev/null || true
+    # down first: the containers beside share the network of the one killed
+    compose down >/dev/null 2>&1
+    compose up -d >/dev/null 2>&1
     wait_for 90 up || true
     swept() { [ "$(kept "$guest")" = 0 ]; }
     check "after a crash the next start sweeps it ($left rows before), and keeps the accounts" \
