@@ -269,7 +269,8 @@ check "the patch package diverts files of the new release only" \
     box "dpkg-divert --list ejabberd-patch-captcha-pow > /tmp/d; grep -q '/opt/ejabberd-${NEW%-*}/' /tmp/d && ! grep -v '/opt/ejabberd-${NEW%-*}/' /tmp/d | grep -q ."
 check "and nothing of ejabberd-26.09 is left behind" box "! find /opt/ejabberd-26.09 -type f 2>/dev/null | grep ."
 check "/opt/ejabberd is still the link" box "[ \"\$(readlink /opt/ejabberd)\" = /srv/ejabberd ]"
-box "systemctl unmask ejabberd >/dev/null 2>&1; systemctl start ejabberd" || true
+box "sed -i 's/^  mod_invites: {access_create_account: accounts}/  mod_invites: {access_create_account: accounts, captcha_if_inviter_invited: true}/' /opt/ejabberd/conf/ejabberd.yml
+    grep -q captcha_if_inviter_invited /opt/ejabberd/conf/ejabberd.yml; systemctl unmask ejabberd >/dev/null 2>&1; systemctl start ejabberd" || true
 check "ejabberd starts" wait_for 60 running
 quiet running || { errors | tail -20; box "journalctl -u ejabberd --no-pager | tail -30"; exit 1; }
 check "enabled at boot as before" box "systemctl is-enabled -q ejabberd"

@@ -536,6 +536,8 @@ modules:
   ## one ask for the proof of work (ejabberd-invite-preauth-captcha.patch).
   mod_invites:
     access_create_account: accounts
+    ## an invited account's own invitations ask for the proof of work
+    captcha_if_inviter_invited: true
     max_invites: 10
     site_name: "@DOMAIN@"
   mod_last: {}

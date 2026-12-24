@@ -344,8 +344,9 @@ Each patch'"'"'s own header says more.
    asks for the proof of work where captcha_protected is set.
 7. ejabberd-invite-preauth-captcha.patch (mod_register,
    mod_invites_register): an invitation registers in band with no CAPTCHA,
-   while its token is valid and unused and its inviter was not invited
-   itself.
+   while its token is valid and unused. With the new option of mod_invites
+   captcha_if_inviter_invited: true (add it to ejabberd.yml; false by
+   default) an inviter who was invited itself gives no such token.
 8. ejabberd-muc-captcha-pass-bound.patch (mod_muc_room): a leave stamps a
    CAPTCHA pass only in a captcha-protected room, at most 10000 a room.
 9. ejabberd-muc-captcha-retry.patch (mod_muc_room, ejabberd_captcha): a
