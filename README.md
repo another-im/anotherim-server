@@ -678,6 +678,19 @@ sudo tar --numeric-owner -C state -cf - chat.example |
   env`. The Matrix
   gateway (switched off now, "Matrix" below) would run on every node, its rows in PostgreSQL
   (ejabberd/modules/mod_matrix_gw/README.md, "In a cluster").
+- Hosts that lose each other. The nodes hold together through a short
+  trouble: ten seconds without a packet, or a network interface gone for
+  one second, changed nothing. What parts them is a link that is silent
+  for more than about a minute (ten seconds held, ninety parted; the limit
+  between was not looked for), or connections between them that are
+  reset. They do not find each other again by themselves: each side then
+  serves alone on the one database, and people on different sides get
+  each other's messages only from the archive. After any trouble with the
+  network between the hosts look at `make status` on each; it ends with
+  an error when a node it knows is missing. Restart the node that stands
+  alone (`make down`, `make up`); if all stand alone, one of them. In our
+  tests, three nodes on one machine, all were together again within half
+  a minute of the node's restart.
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
 - **What people notice when a node goes** (measured with three writing 5 to
   8 messages a second, 2026-12-24; `tests/cluster-loss.sh`). A node

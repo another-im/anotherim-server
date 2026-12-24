@@ -38,6 +38,8 @@ or an ejabberd of one's own.
 - `make up` now stops and starts the whole deployment when the server's container has to be made anew (a new image;
   on ejabberd the group rooms turned on or off; on Prosody any part): everybody is disconnected for about half a
   minute. A part turned off has its containers taken away, its volumes kept.
+- A cluster whose hosts lose each other for more than about a minute stays parted until a node is restarted: look
+  at `make status` after any trouble with the network between them (README, "Modes and cluster").
 
 *What is not in it:* the Delta Chat gateway (deltagram) and the Matrix gateway (matrigram) have their places and no
 released image, so `make env` answers "not available yet"; ejabberd's own Matrix gateway is switched off. Openfire is
