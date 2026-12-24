@@ -43,8 +43,8 @@ Accounts when cores stand together:
 
 Every gateway is a plain XEP-0114 component of the XMPP server and off
 until the operator turns it on. deltagram is a transport **to XMPP only**:
-it adds nothing to a mail server that has no XMPP beside it. matrigram has
-no released image yet.
+it adds nothing to a mail server that has no XMPP beside it. Neither
+deltagram nor matrigram has a released image yet.
 
 ## Which goes with which
 

@@ -14,8 +14,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 modules="mod_apush mod_account_quota mod_guests mod_token_session mod_tombstones_stored mod_proxy65_flush"
 cd "$root"
 paths="prosody/modules.sh prosody/MODULES.md $(for m in $modules; do echo "prosody/$m"; done)"
-# 0.2.0 at the tag v0.2.0, 0.1.0+45.g1234567 forty-five commits after v0.1.0
-version=${MODULES_VERSION:-$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//; s/-/+/; s/-/./')}
+# the release's tag where one is reached, 20261224.1 at it and
+# 20261224.1+45.g1234567 forty-five commits after; before the first such
+# tag the older ones (0.1.0+45.g1234567 after v0.1.0)
+version=${MODULES_VERSION:-$({ git describe --tags --match '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null ||
+    git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*'; } | sed 's/^v//; s/-/+/; s/-/./')}
 # shellcheck disable=SC2086
 git diff --quiet HEAD -- $paths || version=$version+dirty
 # shellcheck disable=SC2086

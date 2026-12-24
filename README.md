@@ -335,7 +335,11 @@ yet.
 ### How they differ, beyond the table
 
 - Prosody's registration has no proof of work or CAPTCHA to put in front of
-  an open one, so it is closed; the rate per IP is the same.
+  an open one, so it is closed; the rate per IP is the same. There an
+  attempt counts against the address's turn whether it holds an
+  invitation or not (by reading, not run): where every client comes from
+  one address ("Ports": rootless Podman), a stranger who tries once in
+  ten minutes keeps every invited person out.
 - A client silent for four minutes is asked for an acknowledgement
   (XEP-0198) and gone after eight; ejabberd asks after two, gone in three.
   Prosody does not notice a silent client without stream management.
@@ -1793,9 +1797,9 @@ It serves the first domain alone, and one instance, also beside a cluster.
 ### Guests
 
 (On Prosody `prosody/mod_guests` does the same, over the same protocol and
-with the same limits, with two differences: a guest makes no roster
-invitation, and its proof of work is 6 digits unless `ANONYMOUS_POW` says
-otherwise. The text below names ejabberd's parts.)
+with the same limits, with three differences: a guest makes no roster
+invitation, its proof of work is 6 digits unless `ANONYMOUS_POW` says
+otherwise, and its connection is held to 3000 bytes a second, not 1000. The text below names ejabberd's parts.)
 
 With `MUX=1` the domain also takes anonymous logins: `make env` gives
 ejabberd `auth_method: [sql, anonymous]` (the macro `AUTH_METHOD`) and
