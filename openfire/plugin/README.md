@@ -97,6 +97,48 @@ acknowledged is off while it is not, and the log says so at start.
   domain must be `push.<domain>` or a connected component.
 - No call from the Matrix gateway: there is none here.
 
+## tombstones, register, guests, access
+
+The accounts, as the ejabberd modules of these names have them. Properties
+are `plugin.anotherim.*`. The tables (`anotherim_tombstones`,
+`anotherim_invites`, `anotherim_clients`) and two triggers on `ofUser` are
+made at the start. On another database than PostgreSQL (Openfire's embedded
+one) the plugin loads, and what needs them is off, with one line each in the
+log: tombstones, register (Openfire's own handler stays) and access. The
+guests' module needs none.
+
+- **tombstones**: a deleted account's name is refused on every path. The
+  administrator frees one with `DELETE FROM anotherim_tombstones WHERE
+  username = '...'`. A deleted account's sessions end for good. The triggers
+  stay when the plugin goes.
+- **register**: in place of Openfire's handler for `jabber:iq:register`: the
+  proof of work (ejabberd's `captcha_pow` form), one account per address in
+  `register.timeout`, invitations (XEP-0401, XEP-0445, XEP-0379) without the
+  proof. A session opened with a FAST token may not change the password; nor
+  may a resumed one, if the account has tokens. Only an administrator makes
+  accounts for others.
+- **guests**: with `xmpp.auth.anonymous` on, a guest writes to itself, to
+  `guests.services` and, a few requests, to the domain. Turn anonymous
+  logins off before the plugin is removed: Openfire has no fence of its own.
+- **access**: XEP-0494 for one's own account: sessions, FAST tokens and push
+  registrations of each client, and ending them.
+
+| property | default | |
+|---|---|---|
+| `register.pow` | 6 | hex digits; 0 none |
+| `register.timeout` | 600 | seconds, or `infinity` |
+| `invites.users` | true | whether accounts may invite accounts |
+| `invites.max`, `invites.expire` | 10, 432000 | accounts by one account's invitations; seconds |
+| `guests.services` | | the rooms' domains |
+| `guests.pow` | auto | hex digits; `auto`: the registration's |
+| `guests.max-logins`, `guests.window` | 20, 60 | an address's logins in so many seconds |
+| `guests.max-sessions` | 1000 | at once |
+| `access.keep-days` | 30 | how long a client is remembered |
+
+On an Openfire without `../patches/04-stream-feature-providers.patch` guests
+are asked no proof of work and clients are not told that invitations are
+taken; the log says so at the start.
+
 ## moderation
 
 A room's moderator retracts another's message (XEP-0425, `urn:xmpp:message-moderate:1`, with XEP-0424's retraction).
