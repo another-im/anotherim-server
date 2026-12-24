@@ -41,15 +41,15 @@ prosody_settings() {
         "UPLOAD_URL=$upload_url" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" "SQL_SSL=$sql_ssl" \
         "PUBLIC_IP=$IP" "ANONYMOUS_POW=$([ "$anon_pow" = auto ] && echo 6 || echo "$anon_pow")" \
-        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
+        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env.tmp"
     # the rooms on a part (prosody.cfg.lua: a component in place of its own muc)
-    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
+    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"
     # the Matrix gateway's component (prosody.cfg.lua), when it is on
-    ! is_on matrigram || echo "MATRIGRAM=1" >> "$state/settings.env"
+    ! is_on matrigram || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"
     # the deployment's own reserved names, in place of the image's list
-    [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env"
+    [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env.tmp"
     # federation with nobody (prosody.cfg.lua); without the line, with every server
-    [ "$federation" = on ] || echo "FEDERATION=$federation" >> "$state/settings.env"
+    [ "$federation" = on ] || echo "FEDERATION=$federation" >> "$state/settings.env.tmp"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")
     (umask 077
     printf '%s\n' '# make env: the secrets Prosody reads (rewritten by every make env)' \

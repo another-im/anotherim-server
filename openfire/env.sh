@@ -48,12 +48,12 @@ openfire_settings() {
         "ANONYMOUS_POW=$anon_pow" "UPLOAD_URL=$UPLOAD_URL" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" \
         "SQL_POOL=$sql_pool" "SQL_SSL=$sql_ssl" "HEAP=$heap" \
-        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
+        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env.tmp"
     # the deployment's own reserved names, in place of the plugin's list
-    [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env"
-    [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env"
+    [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env.tmp"
+    [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"
     # the rooms on a part (Setup.java: no service of Openfire's own, the component named conference)
-    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
+    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")
     admin_password=$(openfire_secret ADMIN_PASSWORD)
     api_secret=$(openfire_secret API_SECRET)

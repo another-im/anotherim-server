@@ -508,7 +508,12 @@ if grep -q '^EJABBERD_MACRO_PEOPLE_COMPONENT=' "$state/secrets.env"; then
 fi
 
 # --- the server's settings, and compose's
+# (settings.env and compose.env are written under another name and put in
+# place whole, as every other file: a make env cut short leaves the old
+# ones, never half a file that the next run would read defaults from)
+rm -f "$state/settings.env.tmp"
 ${SERVER}_settings
+mv "$state/settings.env.tmp" "$state/settings.env"
 with() {    # with KEY: the server's compose file of that key, when it has one
     f=$(sget "$1") && files=$files:$f || :
 }
@@ -569,7 +574,8 @@ fi
     [ "$rooms" = muc ] || echo "ROOMS=$rooms"
     [ -z "$more" ] || echo "MORE_DOMAINS=$more"
     [ -z "$rooms_domains" ] || echo "ROOMS_DOMAINS=$rooms_domains"
-} > "$state/compose.env"
+} > "$state/compose.env.tmp"
+mv "$state/compose.env.tmp" "$state/compose.env"
 # the parts that run once connect to `nodes`: every node's address, for one that runs
 if [ -n "${nodes_for:-}" ]; then
     { echo "# make env: the cluster's nodes (CLUSTER), for the parts that run here (rewritten by every make env)"

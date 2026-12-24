@@ -58,31 +58,31 @@ ejabberd_settings() {
         "EJABBERD_MACRO_SQL_HOST=$sql_host" "EJABBERD_MACRO_SQL_PORT=$sql_port" \
         "EJABBERD_MACRO_SQL_DATABASE=$sql_db" "EJABBERD_MACRO_SQL_USER=$sql_user" \
         "EJABBERD_MACRO_SQL_POOL=$sql_pool" "EJABBERD_MACRO_SQL_SSL=$sql_ssl_macro" \
-        "EJABBERD_MACRO_COMPONENT_LISTEN=$([ "$mode" = cluster ] && echo 0.0.0.0 || echo 127.0.0.1)" > "$state/settings.env"
+        "EJABBERD_MACRO_COMPONENT_LISTEN=$([ "$mode" = cluster ] && echo 0.0.0.0 || echo 127.0.0.1)" > "$state/settings.env.tmp"
     # a cluster's node: its name, the seed it joins, the distribution's port
     # (the image's ejabberdctl.cfg and entry point)
-    [ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" >> "$state/settings.env"
+    [ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" >> "$state/settings.env.tmp"
     # what the parts that are on ask of the image's entry point
     for c in $(components); do
-        ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env"
+        ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env.tmp"
     done
     # more domains: the hosts, push.<first> in each one's service discovery
     # (the clients look their push service up there), the first's guests
     if [ -n "$more" ]; then
         printf '%s\n' "EJABBERD_MACRO_XMPP_DOMAINS=[$(for d in $DOMAIN $more; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')]" \
-            "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$DOMAIN\"]" >> "$state/settings.env"
-        [ -z "$host_config" ] || echo "EJABBERD_MACRO_HOST_CONFIG=$host_config" >> "$state/settings.env"
+            "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$DOMAIN\"]" >> "$state/settings.env.tmp"
+        [ -z "$host_config" ] || echo "EJABBERD_MACRO_HOST_CONFIG=$host_config" >> "$state/settings.env.tmp"
     fi
     # the deployment's own reserved names, in place of the image's list
-    [ -z "$reserved" ] || echo "EJABBERD_MACRO_RESERVED_NAMES=[$(printf '"%s"\n' $reserved | paste -sd, - | sed 's/,/, /g')]" >> "$state/settings.env"
+    [ -z "$reserved" ] || echo "EJABBERD_MACRO_RESERVED_NAMES=[$(printf '"%s"\n' $reserved | paste -sd, - | sed 's/,/, /g')]" >> "$state/settings.env.tmp"
     # the rooms on a part: the image's entry point then leaves mod_muc out
-    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
+    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"
     # federation, when it is not with everybody (ejabberd.yml: s2s_access;
     # without these lines its defaults, every server)
     case $federation in
         on) ;;
-        off) echo "EJABBERD_MACRO_S2S_ACCESS=none" >> "$state/settings.env" ;;
+        off) echo "EJABBERD_MACRO_S2S_ACCESS=none" >> "$state/settings.env.tmp" ;;
         *)  printf '%s\n' "EJABBERD_MACRO_S2S_ACCESS=federation" \
-                "EJABBERD_MACRO_S2S_SERVERS=[$(for d in $federation; do printf '"%s"\n"*.%s"\n' "$d" "$d"; done | paste -sd, - | sed 's/,/, /g')]" >> "$state/settings.env" ;;
+                "EJABBERD_MACRO_S2S_SERVERS=[$(for d in $federation; do printf '"%s"\n"*.%s"\n' "$d" "$d"; done | paste -sd, - | sed 's/,/, /g')]" >> "$state/settings.env.tmp" ;;
     esac
 }
