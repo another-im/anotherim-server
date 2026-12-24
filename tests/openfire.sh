@@ -36,7 +36,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-openfire:latest}
+IMAGE=${IMAGE:?IMAGE=<the Openfire image>: make image SERVER=openfire builds it}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}

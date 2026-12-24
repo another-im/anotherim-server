@@ -1,14 +1,20 @@
 # Changelog
 
 A release is a tag `YYYYMMDD.N` (the first of a day is `.1`), with nothing behind it; its image is
-`dev.another.im/another-im/anotherim-server:<that tag>`, and `:latest` is the newest release. Before this scheme: 0.1.0
-and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1`, which no later release moves; README, "Images"), and before those the
-date tags v2026.10.26 and v2026.11.07.
+`dev.another.im/another-im/anotherim-server:<that tag>` and no other name: `:latest` is not moved. Before this scheme:
+0.1.0 and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1` and, still, `:latest`; README, "Images"), and before those the date
+tags v2026.10.26 and v2026.11.07.
+
+**There is no supported way yet to move a 0.1.x deployment to this line.** It keeps its accounts in mnesia and its
+archive in SQLite, this line keeps both in PostgreSQL, and neither image starts on the other's deployment. A 0.1.x
+deployment stays on `IMAGE=...:0.1` and goes on working; the import that is to move it is being written for the next
+release. A new installation takes this line.
 
 ## Unreleased
 
 - **`SERVER=openfire` is experimental in this release** (the owner): it is built from Openfire's main branch, not from a released version; with `TACKYGRAM=1` a user's Telegram groups come there as invitations until tackygram 0.7 is the stable one. Its plugins load on the released 5.1.2 too.
 - **Fixed once started** (the owner, 2026-12-24). A choice that decides where data lies or who an address is cannot be changed once the deployment has started: `SERVER`, `ROOMS`, the database's place (`SQL_HOST`, `SQL_PORT`, `SQL_DATABASE`), a domain taken out of `MORE_DOMAINS`, `MODE`, a cluster's `UPLOAD_DIR`, and with MUX as the rooms a domain taken out of `ROOMS_DOMAINS`. `make env` refuses such a change before it writes anything, says what would be left behind and names the procedure, or that there is none yet. Another database, a move to a cluster and a domain taken out passed without a word before. Until the first `make up` everything may be changed (`state/<domain>/unstarted`, a new empty file, marks that); **a deployment made before counts as started**. `CONVERTED=1` once says the data was moved by hand (`ROOMS_CONVERTED=1` still does for the rooms). The parts on and off, images, ports, certificates, limits, `FEDERATION`, `PUBLIC_PUSH` and adding a domain stay free. `make show` lists both. The rooms' conversion and the import from other servers are written and not released: no text names a directory that is not here.
+- **The server's image is named by its release's tag, never by `:latest`.** `make env` writes `IMAGE=<name>:<the tag>` into a new deployment, and a deployment keeps the image it names until another is given (it was set anew to the default at every `make env`). `make publish` pushes at a release tag alone, that one name; `:latest` stays the 0.1 line's, whose deployments an image of this line cannot start on. The tests ask for `IMAGE=` instead of falling back to `:latest`.
 - Image defaults: MUX is `mux:0.3` (0.3.3 now, a security release); tackygram `:latest` is 0.6.5.
 - **`ROOMS=mux`: a room made by joining** (`ROOMS_BY_JOIN`). An ordinary client makes a room by entering an unused address only where MUX is told to allow it; the frame did not tell it. Now it does for a deployment made new with `ROOMS=mux` (`MUX_POLICY_CREATE_BY_PRESENCE` in MUX's env, from MUX 0.4.0 on; an older MUX ignores it). A deployment that had rooms of the server's own gets `ROOMS_BY_JOIN=0` until its old rooms are converted, and the operator turns it on. Not run with a MUX started.
 - **matrigram's place.** `MATRIGRAM=1` is the Matrix gateway beside the server, with any of the three: the component `matrix.<domain>` with a secret of its own and no privilege, tcp 8448, one JSON file of configuration. It has no released image yet, so it is answered "not available yet" unless `MATRIGRAM_IMAGE=` names one. A deployment without it gets no new line. Not run: there is no build.
@@ -55,7 +61,7 @@ date tags v2026.10.26 and v2026.11.07.
 ## 0.1.1 — 2026-12-24
 
 - **The administrator's name was for the taking.** The ACL `admin` was the name `admin` alone, and nothing kept a client from registering it: on a server whose operator had not yet made the account (`ejabberdctl register admin <domain> <password>`, a step the README names for later), the first stranger to register `admin` in band was the administrator, with the ad-hoc administration commands (XEP-0133) over plain XMPP from outside: any account's password, its removal, the node's restart and shutdown. Shown on the published 0.1.0 image. Now the ACL is `admin@<domain>`, the whole address, and the access rule `register` refuses the names of a role (`admin`, `administrator`, `root`, `sysadmin`, `sysop`, `support`, `abuse`, `security`, `postmaster`, `hostmaster`, `webmaster`, `noc`) to in-band registration and to an invitation's, which go through that rule; `ejabberdctl register` still makes them. `make test-admin-name` (tests/admin-name.sh, 26 checks).
-- **For a deployment made with an older image**: pull the image of the 0.1 line (`IMAGE=...:0.1` in `compose.env`; `:latest` was that line's until the first date-tagged release and is the newer line after it; `make up` alone fetches no newer one) and `make up`; nothing in `state/` changes, and an administrator called `admin@<domain>` stays one. Make sure the account is yours: `ejabberdctl register admin <domain> <password>`; if it exists and you did not make it, `ejabberdctl change_password admin <domain> <password>`, `ejabberdctl kick_user admin <domain>`, and look in the log for other accounts whose passwords were changed: give those users new ones (README, "The admin").
+- **For a deployment made with an older image**: pull the image of the 0.1 line (`IMAGE=...:0.1` in `compose.env`, or `:latest`, which is that line's still; `make up` alone fetches no newer one) and `make up`; nothing in `state/` changes, and an administrator called `admin@<domain>` stays one. Make sure the account is yours: `ejabberdctl register admin <domain> <password>`; if it exists and you did not make it, `ejabberdctl change_password admin <domain> <password>`, `ejabberdctl kick_user admin <domain>`, and look in the log for other accounts whose passwords were changed: give those users new ones (README, "The admin").
 
 ## 0.1.0 — 2026-12-12
 

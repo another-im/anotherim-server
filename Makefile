@@ -91,13 +91,16 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 # ejabberd, prosody or openfire: SERVER as given, else as make env kept it
 server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
 IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
-IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):latest
 # The release: a tag YYYYMMDD.N (20261224.1 is the first of its day), with
-# nothing behind it; at such a tag make publish tags the image with it,
-# beside :latest. (The tags before were v0.1.0 and v0.1.1, whose images are
-# :0.1.0, :0.1.1 and :0.1; no later release moves those.) Elsewhere VERSION
-# is as git describe has it, and nothing but :latest is pushed.
+# nothing behind it. The server's image is named by it, never by :latest:
+# IMAGE's default is <name>:<VERSION>, the tag itself at a release, and
+# elsewhere what git describe says (or `dev` where no such tag is reached),
+# which is the name make image builds under. make publish pushes at a
+# release tag alone, that one name. :latest is not ours to move here: it is
+# still the 0.1 line's (v0.1.0, v0.1.1: images :0.1.0, :0.1.1, :0.1 and, so
+# far, :latest), whose deployments an image of this line cannot start on.
 VERSION      ?= $(shell git describe --tags --match '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
+IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
@@ -131,9 +134,8 @@ image:
 
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
-	$(ENGINE) push $(IMAGE)
-	@v='$(VERSION)'; case $$v in ''|*-*) ;; *) \
-	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/$(IMAGE_NAME):$$v && $(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$$v || exit 1 ;; esac
+	@v='$(VERSION)'; case $$v in ''|*-*) echo "make publish: this tree is not at a release tag (VERSION is '$$v'): an image is published under its release's tag alone, and :latest is not moved" >&2; exit 1 ;; esac
+	$(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$(VERSION)
 
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
@@ -382,7 +384,8 @@ env:
 	SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) \
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
 	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
-	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE)) IMAGE_DEFAULT=$(IMAGE) \
+	    APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MATRIGRAM_IMAGE=$(MATRIGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
@@ -521,7 +524,9 @@ up:
 	fi
 
 # The deployment's images fetched anew from their registries, then make up:
-# how a deployment gets a newer image of a tag it names (:latest, :0.1). make
+# how a deployment gets a newer image of a tag that moves (:0.1, the parts'
+# :latest; a date tag of the server's never moves: a newer release is a
+# newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)
 # cannot be fetched, and the pull stops there: build it anew and make up.

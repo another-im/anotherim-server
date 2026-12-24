@@ -63,7 +63,8 @@ mk() {      # mk TREE TARGET DOMAIN SETTING...: make TARGET there, quiet; its ou
     local t=$1 target=$2 d=$3; shift 3
     make -C "$tmp/$t" --no-print-directory -s "$target" DOMAIN="$d" IP=$IP ENGINE="$here/compat/engine" \
         REGISTRY=registry.example.org/im DELTAGRAM_IMAGE=registry.example.org/im/deltagram:latest \
-        MUX_IMAGE=registry.example.org/im/mux:0.3 "$@" > "$tmp/out" 2>&1   # (MUX's image named: the Makefile's default moves with MUX's releases)
+        MUX_IMAGE=registry.example.org/im/mux:0.3 IMAGE=registry.example.org/im/anotherim-server$(case " $* " in *" SERVER=prosody "*) echo -prosody ;; *" SERVER=openfire "*) echo -openfire ;; esac):latest \
+        "$@" > "$tmp/out" 2>&1   # (MUX's image and the server's named: their defaults move with the releases; :latest was the older trees' default)
 }
 st() {      # st TREE DOMAIN: its state directory
     echo "$tmp/$1/state/$2"

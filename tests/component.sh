@@ -295,6 +295,21 @@ check "a deployment without the mark, as every one made before, counts as starte
 mk env DOMAIN=fc.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" $K >/dev/null; start fc.$D
 check "the server's own fixed choice: the uploads' directory of a cluster" \
     grep -q 'UPLOAD_DIR is fixed once a deployment has started' <<<"$(mkdir -p "$tmp/u2"; mk env DOMAIN=fc.$D IP=192.0.2.8 UPLOAD_DIR="$tmp/u2" || true)"
+# the server's image: named by the release's tag, never :latest; kept until another is given
+for s in ejabberd prosody openfire; do
+    n=anotherim-server$([ $s = ejabberd ] || echo -$s)
+    mk env DOMAIN=im-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
+    check "a new deployment with SERVER=$s names the server's image by this tree's version, not :latest" \
+        eval 'grep -qE "^IMAGE=registry.example.org/im/$n:(dev|[0-9]{8}\.[0-9]+.*)$" "$t/state/im-$s.$D/compose.env" && ! grep -q "^IMAGE=.*:latest" "$t/state/im-$s.$D/compose.env"'
+done
+mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 IMAGE=registry.example.org/im/anotherim-server:20261224.1 >/dev/null
+mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 >/dev/null
+check "a deployment keeps the image it names until another is given" line "$t/state/im-ejabberd.$D/compose.env" IMAGE=registry.example.org/im/anotherim-server:20261224.1
+pub() { make -C "$t" --no-print-directory -s publish ENGINE="echo engine-would-run" REGISTRY=registry.example.org/im "$@" 2>&1; }
+check "make publish away from a release tag pushes nothing, and says that :latest is not moved" \
+    eval 'out=$(pub VERSION=20261224.1-3-gabc || true); grep -q "not at a release tag" <<<"$out" && ! grep -q engine-would-run <<<"$out"'
+check "at a release tag it pushes that one name" \
+    eval '[ "$(pub VERSION=20261224.1)" = "engine-would-run push registry.example.org/im/anotherim-server:20261224.1" ]'
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

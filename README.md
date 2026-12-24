@@ -549,9 +549,8 @@ the online rooms, caches.
 
 Backups are PostgreSQL's (`pg_dump`); the `database` volume holds mnesia's
 RAM tables' schema, the ACME certificate and nothing else that lasts. A
-deployment of an older image (mnesia and SQLite) moves with `ejabberdctl
-export2sql <domain> <file>`, then `psql -f <file>` into the new database;
-not automated.
+deployment of the 0.1 line (mnesia and SQLite) has no supported way into
+this one yet ("Images").
 
 ### Modes and cluster
 
@@ -643,9 +642,9 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 
 | image | from | default |
 |---|---|---|
-| the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
-| the server with `SERVER=prosody` | `make image SERVER=prosody` here | `dev.another.im/another-im/anotherim-server-prosody:latest` |
-| the server with `SERVER=openfire` (experimental) | `make image SERVER=openfire` here | `dev.another.im/another-im/anotherim-server-openfire:latest` |
+| the server | `make image` here | `dev.another.im/another-im/anotherim-server:<the release's tag>` |
+| the server with `SERVER=prosody` | `make image SERVER=prosody` here | `dev.another.im/another-im/anotherim-server-prosody:<the release's tag>` |
+| the server with `SERVER=openfire` (experimental) | `make image SERVER=openfire` here | `dev.another.im/another-im/anotherim-server-openfire:<the release's tag>` |
 | its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest`, which is 0.6.5 now (`sha256:3e584d7b...`) |
@@ -674,7 +673,11 @@ keep `state/<domain>/` with it. The way back is that backup.
 **Updating.** `make up` starts the images that are on the machine and
 fetches only one that is missing, so after a release it starts the old
 image again. `make update DOMAIN=<domain>` fetches every image the
-deployment names anew (`compose pull`) and then does `make up`:
+deployment names anew (`compose pull`) and then does `make up`; that
+brings a newer build of a tag that moves (the parts' `:latest`, MUX's
+`:0.3`). The server's own image is named by a release's tag, which never
+moves: a newer server is `make env ... IMAGE=...:<the newer tag>`, then
+`make up` ("Releases and tags" below).
 
 ```sh
 make update DOMAIN=chat.example.org
@@ -685,33 +688,37 @@ and the parts'), the defaults of the table above unless you gave another
 at `make env`; `make show DOMAIN=<domain>` lists them.
 
 **Releases and tags.** A release is a tag `YYYYMMDD.N` (`20261224.1` is the
-first of its day), with nothing behind it, and its image has that tag;
-`:latest` is always the newest release. With `:latest`, `make update` is
-all there is to do. With a date tag (`IMAGE=...:20261224.1`) a newer release
-is a new name: `make env ... IMAGE=...:<the newer tag>`, then `make up`.
+first of its day), with nothing behind it, and its image has that tag and
+no other. `make env` writes that name into a new deployment (`IMAGE=` in
+`compose.env`: the tag of the tree it is run from), and a deployment keeps
+the image it names until you give another: a newer release is a newer
+name, `make env ... IMAGE=...:<the newer tag>` (or `make env` from the
+newer tree with `IMAGE=` given), then `make up`. A tree that is not at a
+release tag names what `make image` builds there.
 
-**The 0.1 line is another line.** 0.1.0 and 0.1.1 keep the accounts in
-mnesia; everything since keeps them in PostgreSQL, and neither image starts
-on the other's deployment. Their image tags are `:0.1.0`, `:0.1.1` and
-`:0.1`, and `:0.1` is the one that a fix of that line moves; `:latest` is
-the date-tagged line alone.
+**`:latest` is not this line's.** This release does not move it: it is
+still the image of the 0.1 line, and a deployment of this line never names
+it for the server.
 
-- A deployment made with 0.1.x: let its `IMAGE=` say `...:0.1`, not
-  `:latest` (`make show DOMAIN=<domain>` tells you which line a deployment
-  is of), and update it with that line's `make update`.
-- A deployment made by this tree names `:latest` or a date tag. Until the
-  first date-tagged release is published, `:latest` on the registry is
-  still the 0.1 line: build the image here (`make image`) or name a tag of
-  this line at `make env`.
-- Moving a 0.1.x deployment to this line is by hand and not automated, and
-  no test of this repository runs it: stop the server, `ejabberdctl
-  export2sql <domain> <file>` with the 0.1 image, make the deployment anew
-  with this tree's `make env` (it keeps the secrets), `make pg-schema`,
-  `psql -f <file>` into the new database, then `make up`. Keep the old
-  `database` volume until you have seen your accounts, rosters and
-  archives in the new one. This tree's `make env` refuses a 0.1.x state
-  directory, so that nobody writes the PostgreSQL settings over one by
-  accident; `MOVED_FROM_01=1`, once, says that you are doing the move.
+**The 0.1 line is another line, and there is no supported way yet to move
+a deployment from it to this one.** 0.1.0 and 0.1.1 keep the accounts in
+mnesia and the archive in SQLite; everything since keeps them in
+PostgreSQL, and neither image starts on the other's deployment. The
+by-hand steps this section had did not work when they were first run
+(ejabberd's export crashes on the 0.1.1 image and never reads the SQLite
+archive), so they are gone. The import that is being written for the next
+release is to do it.
+
+- A deployment made with 0.1.x stays as it is and goes on working. Let its
+  `IMAGE=` say `...:0.1`, the tag a fix of that line moves (`:0.1.0` and
+  `:0.1.1` never move), rather than `:latest`, which may move in a later
+  release; `make show DOMAIN=<domain>` tells you which line a deployment
+  is of. Use that line's tree (the tag `v0.1.1`) for its `make env` and
+  `make update`.
+- This tree's `make env` refuses a 0.1.x state directory and writes
+  nothing, so that nobody puts the PostgreSQL settings over one by
+  accident.
+- A new installation takes this line.
 
 An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
@@ -1794,9 +1801,8 @@ set any account's password and so open it: look in ejabberd's log (`make
 logs`) for the passwords changed since the server was made, give those
 users new ones, and look at the accounts that are there (`ejabberdctl
 registered_users <domain>`). The fix is in the image of the 0.1 line
-since 0.1.1: let the deployment name it (`IMAGE=...:0.1`, "Images"; not
-`:latest`, which is this newer line and does not start on a 0.1
-deployment), fetch it and `make up`; nothing in `state/` changes, and an
+since 0.1.1: let the deployment name it (`IMAGE=...:0.1`, "Images"),
+fetch it and `make up`; nothing in `state/` changes, and an
 administrator called `admin@<domain>` stays one.
 
 With `SERVER=prosody` there is no such name: the first administrator comes
@@ -2195,7 +2201,7 @@ make test-prosody-combos # live: Prosody by combination of push modules (PUSH=bo
 make test-ejabberd      # live: a deployment on ejabberd as make env writes it, used as a person uses it; SETTINGS="MUX=1 TACKYGRAM=1" and the like for the parts
 make test-switch        # live: the parts turned on one at a time, all together, off and on again, on a deployment with a person's data in it; SERVER= for the other servers
 make test-update        # live: a running deployment on an older image (OLD_IMAGE=) takes the new one by make env and make up; not passed yet
-make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) moved to this line by the steps of "Images"; not passed yet
+make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) moved to this line by the by-hand steps this README had: it does NOT pass, the steps do not work; kept for the import that is being written
 make test-ejabberd-deb  # live: ProcessOne's 26.12-1 package as a person uses it, alone or with our .debs (PACKAGES="mod-apush", "all")
 make test-prosody-modules # live: make modules SERVER=prosody on a clean Debian 13, used, Prosody upgraded under it, removed; ~4 min
 make test-prosody       # live: a deployment with SERVER=prosody, all it does, CERTS=acme, MUX and the Telegram gateway; ~6 min

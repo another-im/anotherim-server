@@ -21,7 +21,8 @@
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
 #               A state directory of the 0.1 line (accounts in mnesia) is
-#               refused: MOVED_FROM_01=1 says that it was moved (README.md
+#               refused; there is no supported move yet (MOVED_FROM_01=1 lets
+#               make env through, for the import that is being written; README.md
 #               "Images").
 #   the parts   a directory under components/, each with its switch:
 #               TACKYGRAM, DELTAGRAM, MUX (1 or 0); MATRIX_GW, which is
@@ -113,10 +114,15 @@
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   <part>/          what a part that is on keeps (components/<part>/env.sh)
 set -eu
-: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${IMAGE:?}" "${APUSHD_IMAGE:?}" "${POSTGRES_IMAGE:?}"
+: "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${APUSHD_IMAGE:?}" "${POSTGRES_IMAGE:?}"
 here=$(cd "$(dirname "$0")" && pwd)
 state=$here/state/$DOMAIN
 . "$here/frame.sh"
+# the server's image: as given, else as the deployment has it, else the
+# Makefile's default (this tree's release tag): a deployment keeps the image
+# it names until another is given
+IMAGE=$(pick compose.env IMAGE "${IMAGE_DEFAULT:-}")
+: "${IMAGE:?IMAGE=<the server's image> is needed}"
 
 # --- the server
 was=$(saved compose.env SERVER || { [ ! -f "$state/compose.env" ] || echo ejabberd; })
