@@ -1,3 +1,4 @@
+-- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
 -- Beside mod_tombstones of Prosody 13.0: a registration is checked against
 -- the stored tombstones themselves. 13.0's module remembers "no tombstone"
 -- from an account's own registration and does not forget it when the account

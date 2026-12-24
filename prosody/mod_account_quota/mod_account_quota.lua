@@ -1,3 +1,4 @@
+-- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
 -- One storage quota per account over what the server keeps for it, as
 -- anotherim-server's ejabberd has it (ejabberd/modules/mod_account_quota,
 -- its README says why so): PEP (the vCard and the avatar are there),

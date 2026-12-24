@@ -69,6 +69,9 @@ bridge_write() {
 }
 EOF
 
+mk env DOMAIN=plain.$D IP=192.0.2.8 >/dev/null
+check "a deployment made with no choice given has no part on: no gateway, no MUX" \
+    line "$t/state/plain.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml
 out=$(mk show)
 check "make show lists it, with the server it goes with and what it needs" \
     grep -q 'BRIDGE  *the Example gateway, between xmpp and example; with ejabberd; needs of the server: a component port' <<<"$out"

@@ -7,7 +7,7 @@ presence. A gateway needs it to put a user's contacts into their roster, or to
 show what they wrote elsewhere as their own.
 
 It stands alone, for any component, and needs no patched Openfire (5.2; an
-unreleased one so far). GPL-3 (`LICENSE`); nothing is bundled.
+unreleased one so far). MIT (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> ./build.sh [OUT]`
 builds `privilege.jar` and runs its unit tests in a container.

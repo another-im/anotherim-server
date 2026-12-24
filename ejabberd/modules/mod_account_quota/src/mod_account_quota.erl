@@ -50,11 +50,8 @@
 %%% (mod_account_quota_sql). In a cluster the timer's cleanup runs on one
 %%% node (the least of the cluster's names); the commands run where asked.
 %%%
-%%% This file is free software; you can redistribute it and/or modify it
-%%% under the terms of the GNU General Public License as published by the
-%%% Free Software Foundation; either version 2 of the License, or (at your
-%%% option) any later version. It is distributed WITHOUT ANY WARRANTY; see
-%%% the GNU General Public License for more details.
+%%% Copyright (C) 2026 Paavel A.
+%%% SPDX-License-Identifier: MIT
 -module(mod_account_quota).
 -behaviour(gen_mod).
 -behaviour(gen_server).

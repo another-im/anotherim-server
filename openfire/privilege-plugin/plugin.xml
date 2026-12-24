@@ -6,7 +6,7 @@
         users' rosters, send messages and requests as the users and see their presence,
         each within what you granted it (XEP-0356).</description>
     <author>Paavel A.</author>
-    <licenseType>gpl</licenseType>
+    <licenseType>other</licenseType>
     <version>${project.version}</version>
     <date>${plugin.date}</date>
     <url>https://dev.another.im/another-im/anotherim-server</url>

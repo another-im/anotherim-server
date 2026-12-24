@@ -7,7 +7,7 @@
 -- and the chat's collapse tag. Anotherim-server's mod_apush (ejabberd) is the
 -- model; README.md says what is the same and what is not.
 --
--- Copyright (C) 2026 another.im. MIT/X11 licensed, as Prosody is.
+-- Copyright (C) 2026 Paavel A. MIT licensed (the repository's LICENSE), as Prosody is.
 
 -- Before anything else is loaded, in what Lua 5.2 can read too.
 if _VERSION < "Lua 5.3" then

@@ -7,7 +7,7 @@
         registration with a proof of work and invitations, tombstones, the rooms' guests,
         client access (XEP-0494).</description>
     <author>Paavel A.</author>
-    <licenseType>gpl</licenseType>
+    <licenseType>other</licenseType>
     <version>${project.version}</version>
     <date>${plugin.date}</date>
     <url>https://dev.another.im/another-im/anotherim-server</url>

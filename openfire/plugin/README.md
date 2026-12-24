@@ -3,7 +3,7 @@
 What anotherim-server adds to Openfire, one plugin of several modules
 (`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
 Openfire main at the commit the image pins; it needs no patched Openfire.
-GPL-3 (`LICENSE`); nothing is bundled.
+MIT (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> ./build.sh [OUT]`
 builds it and runs its unit tests in a container. A module that does not

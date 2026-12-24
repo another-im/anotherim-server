@@ -109,6 +109,30 @@ pack() {
         done
     fi
     install -m 0644 "$readme" "$pkg/usr/share/doc/$name/README"
+    # the licence: MIT for a module of ours; LICENCE names another for what
+    # is ejabberd'"'"'s own code changed (its patches, the Matrix gateway'"'"'s fork)
+    { echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
+      echo "Upstream-Name: $name"
+      echo "Source: https://dev.another.im/another-im/anotherim-server"
+      echo
+      echo "Files: *"
+      if [ "${LICENCE:-MIT}" = MIT ]; then
+          echo "Copyright: 2026 Paavel A."
+          echo "License: MIT"
+          echo " The MIT License: the text is in the repository'"'"'s LICENSE and at"
+          echo " https://opensource.org/license/mit. Loaded into ejabberd, which is"
+          echo " under the GNU General Public License version 2 or later, with which"
+          echo " the MIT License is compatible."
+      else
+          echo "Copyright: 2002-2026 ProcessOne"
+          echo "           2026 Paavel A. (the changes)"
+          echo "License: GPL-2+"
+          echo " ejabberd'"'"'s own code with changes, under ejabberd'"'"'s licence, the GNU"
+          echo " General Public License version 2 or (at your option) any later"
+          echo " version: /usr/share/common-licenses/GPL-2 on a Debian system."
+      fi
+    } > "$pkg/usr/share/doc/$name/copyright"
+    chmod 0644 "$pkg/usr/share/doc/$name/copyright"
     size=$(du -sk "$pkg" | cut -f1)
     cat > "$pkg/DEBIAN/control" <<EOF
 Package: $name
@@ -592,6 +616,7 @@ EOF
 
 # not << this build'"'"'s ejabberd-mod-apush: the header'"'"'s last change (HEADER_VERSION,
 # above), so a patch package that changes no header leaves the installed one be
+LICENCE=GPL-2+
 DIVERT=1 HEADERS=$patched_headers XMPP_BEAMS=$patched_xmpp_beams BREAKS="${HEADER_VERSION:+ejabberd-mod-apush (<< $HEADER_VERSION)}"
 pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow in ejabberd room challenges, a CAPTCHA grace period (patched mod_muc), a resumption without the one-second wait (mod_stream_mgmt), PEP events for a contact approved last (mod_roster), last PEP items on login (mod_pubsub), XEP-0191 fixes, mod_privilege fixes
  ejabberd 26.09'"'"'s ejabberd_captcha, mod_register_web, mod_muc and
@@ -614,6 +639,7 @@ pack ejabberd-patch-captcha-pow "$CAPTCHA_POW_VERSION" "Description: captcha_pow
  built on mod_muc_room.hrl rebuilt against it. Diverts the release'"'"'s files.
  Built for ProcessOne'"'"'s ejabberd 26.09-1 package (/opt/ejabberd-26.09)." /tmp/README.captcha-pow $patched_beams
 DIVERT= HEADERS= XMPP_BEAMS= BREAKS=
+LICENCE=MIT
 MORE_DEPENDS="${HEADER_VERSION:+ejabberd-patch-captcha-pow (>= $HEADER_VERSION)}"
 pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin for ejabberd (mod_apush, mod_apush_muc)
  Decides what another.im devices are woken for and seals what they are told;
@@ -687,6 +713,7 @@ pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one stora
 { printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd 26.09 (ProcessOne .deb)"
   cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw
 dest=$MATRIX_GW_DIR
+LICENCE=GPL-2+
 MORE_DEPENDS="ejabberd-mod-megolm (= $MEGOLM_VERSION)"
 pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation for ejabberd, another.im'"'"'s fork of mod_matrix_gw
  ProcessOne'"'"'s Matrix gateway made to federate (spec-shaped answers, EDUs,

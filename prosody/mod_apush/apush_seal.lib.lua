@@ -1,3 +1,4 @@
+-- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
 -- apush-v2's sealed box, as anotherim-server's mod_apush seals a summary and
 -- libtacky's `tackycrypto::box_open apush-v2` opens it:
 --

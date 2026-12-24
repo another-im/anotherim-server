@@ -125,6 +125,7 @@ anotherim-server/
     mod_apush/             mod_apush for Prosody (any Prosody 13: its README)
     mod_tombstones_stored/ a deleted name refused at once (until Prosody's next release)
   tests/                   live tests of the image and their client
+  LICENSE                  the MIT License ("Licence" below says what keeps another)
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
 
@@ -1841,6 +1842,37 @@ an older partner; remove them together. Restart ejabberd (`systemctl
 restart ejabberd`) after installing or removing it. It depends on exactly
 26.09-1: remove it (`apt remove ejabberd-patch-captcha-pow`) before moving
 to another ejabberd release, and rebuild it for that one.
+
+## Licence
+
+anotherim-server and the modules of ours are under the MIT License
+([LICENSE](LICENSE)): the Makefile and the scripts, the compose files, the
+tests, our ejabberd modules (`ejabberd/modules/`, but for the one fork
+below), our Prosody modules (`prosody/mod_*`) and our two Openfire plugins
+(`openfire/plugin/`, `openfire/privilege-plugin/`).
+
+What is somebody else's code changed keeps that code's licence:
+
+- the patches to ejabberd (`ejabberd/patches/`, `ejabberd/patches-master/`)
+  and the Matrix gateway `ejabberd/modules/mod_matrix_gw`, a fork of
+  ejabberd's own module, are under ejabberd's GNU General Public License,
+  version 2 or later;
+- the patches to Openfire and to Ignite Realtime's plugins
+  (`openfire/patches/`, `openfire/*-patches/`) are under their Apache
+  License 2.0;
+- the patch to a Prosody community module (`prosody/patches/`) is under
+  that module's MIT licence.
+
+Third-party software the images fetch and run keeps its own licence:
+ejabberd (GPL-2.0-or-later), Prosody and its community modules (MIT),
+Openfire and Ignite Realtime's plugins (Apache-2.0), eturnal, PostgreSQL,
+lego, and the parts' own images.
+
+Our ejabberd modules are loaded into ejabberd, which is under the GPL: the
+MIT License is compatible with it, so they may be combined and distributed
+together, and the combination, such as the image, is then distributed
+under the GPL's terms. The `.deb` of each module carries its licence in
+`/usr/share/doc/<package>/copyright`.
 
 ## Tests
 

@@ -1,3 +1,4 @@
+-- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
 -- The group rooms' guests (MUX's docs/guests.md) on Prosody, as
 -- anotherim-server's ejabberd takes them (ejabberd/modules/mod_guests):
 -- anonymous logins (SASL ANONYMOUS, RFC 4505) on the domain itself, beside
