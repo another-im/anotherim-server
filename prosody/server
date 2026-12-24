@@ -2,7 +2,7 @@
 # describes the keys.
 title=Prosody
 protocol=xmpp
-has=component
+has=component privilege
 # FEDERATION: with every server or with none (prosody.cfg.lua;
 # tests/federation.sh). No list: the community module for one,
 # mod_s2s_whitelist, compares whole names (no subdomains) and acts only on

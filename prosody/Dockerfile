@@ -5,7 +5,8 @@
 # (prosody.cfg.lua), and lego for CERTS=acme (acme.sh, a container of its
 # own from this image). The build context is the repository root (Makefile).
 #
-# Stock Prosody plus modules: nothing of Prosody's own is changed.
+# Stock Prosody plus modules: nothing of Prosody's own is changed. One
+# community module has a fix of ours (patches/), meant for its repository.
 #
 # Pinned: the base image by digest, Prosody's package and each community
 # module by SHA-256; what Debian provides comes from trixie as of the build.
@@ -15,8 +16,8 @@
 # root. /var/lib/prosody is the one volume: the uploads (http_file_share);
 # all else that lasts is in PostgreSQL.
 FROM docker.io/library/debian@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c AS modules
-RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl
-COPY prosody/modules.sha256 /modules.sha256
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl patch
+COPY prosody/modules.sha256 prosody/patches/*.patch /
 RUN set -eu; \
     rev=$(sed -n 's/^# REV //p' /modules.sha256); \
     mkdir /modules; cd /modules; \
@@ -24,7 +25,8 @@ RUN set -eu; \
         mkdir -p "${f%/*}"; \
         curl -fsSL --retry 3 -o "$f" "https://hg.prosody.im/prosody-modules/raw-file/$rev/$f"; \
     done; \
-    sha256sum -c /modules.sha256
+    sha256sum -c /modules.sha256; \
+    for p in /*.patch; do patch -p1 --no-backup-if-mismatch < "$p"; done
 
 FROM docker.io/library/debian@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c
 ARG PROSODY_VERSION=13.0.9-1~trixie2

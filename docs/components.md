@@ -38,6 +38,7 @@ the descriptions say; run it after adding one.
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
 | `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |
 | `compose_<server>` | its compose file with that server; no such line means it does not go with that server yet | `compose.mux.yaml` |
+| `no_<server>` | why it has no compose file for a server that has all it needs, in a line; without it the refusal says there is none yet | |
 | `compose_<server>_acme` | one more file with `CERTS=acme` | `compose.mux-acme.yaml` |
 | `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `mux federated the group rooms ...` |
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |

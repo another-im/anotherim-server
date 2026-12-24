@@ -72,6 +72,7 @@ call each check the `<what>: <outcome>` lines it prints):
   cinvite HOST PORT JID PASSWORD
   mammuc HOST PORT JID PASSWORD ROOM NICK
   fetch URL BASE
+  pclients HOST PORT JID PASSWORD
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -2926,6 +2927,34 @@ def mammuc(host, port, jid, password, room_jid, nick):
     c.s.close()
 
 
+def pclients(host, port, jid, password):
+    """Prosody's mod_client_management: a second client with a FAST token is
+    listed, revoked, and its token and session gone."""
+    ns = "xmpp:prosody.im/protocol/manage-clients"
+    agent = str(uuid.uuid4())
+    other, ok = sasl2_password(host, port, jid, password, agent, want_token=True, device="Old phone")
+    token = ok.find(q(NS_FAST, "token")).get("token")
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()), device="Desk")
+    r = ask(s, "<list xmlns='%s'/>" % ns, "l1")
+    ids = {c.findtext("%s/%s" % (q(ns, "user-agent"), q(ns, "device"))): c.get("id") for c in r.iter(q(ns, "client"))}
+    print("listed: %s" % ("yes" if "Old phone" in ids and "Desk" in ids else ids), flush=True)
+    r = ask(s, "<revoke xmlns='%s' id=%s/>" % (ns, quoteattr(ids["Old phone"])), "l2", "set")
+    needs = r.find(".//" + q(ns, "password-reset-required")) is not None
+    print("revoked: %s%s" % (outcome(r), " password-reset-required" if needs else ""), flush=True)
+    try:
+        while other.read(5) is not None:
+            pass
+        print("its session: open", flush=True)
+    except (EOFError, OSError):
+        print("its session: closed", flush=True)
+    try:
+        sasl2_token(host, port, jid, token, agent)
+        print("its token: accepted", flush=True)
+    except Refused as e:
+        print("its token: refused %s" % e, flush=True)
+    s.close()
+
+
 def fetch(url, base):
     """GET of an upload's URL through BASE, as the TLS proxy passes it."""
     import urllib.parse, urllib.request
@@ -3002,7 +3031,7 @@ if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "offer" and len(args) in (3, 4):
         offer(args[0], int(args[1]), args[2], *map(int, args[3:]))
-    elif cmd in ("cinvite", "mammuc") and len(args) == (4 if cmd == "cinvite" else 6):
+    elif cmd in ("cinvite", "pclients", "mammuc") and len(args) == (6 if cmd == "mammuc" else 4):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "fetch" and len(args) == 2:
         fetch(*args)

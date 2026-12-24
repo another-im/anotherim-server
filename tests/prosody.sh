@@ -128,6 +128,10 @@ sed 's/^/      /' <<<"$out"
 check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"
 check "a password change ends the old password and the old token" \
     eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
+out=$(c pclients ann@$DOMAIN secret-ann)
+sed 's/^/      /' <<<"$out"
+check "XEP-0494: her clients listed, one revoked: its session and its token gone" \
+    eval 'has "listed: yes" "its session: closed" && matches "^its token: refused"'
 out=$(c services ann@$DOMAIN secret-ann)
 sed 's/^/      /' <<<"$out"
 check "the domain's services in disco" has "items: conference.$DOMAIN pubsub.$DOMAIN push.$DOMAIN upload.$DOMAIN"
@@ -248,6 +252,7 @@ check "without a restart" [ "$(started)" = "$t0" ]
 out=$(c cinvite ann@$DOMAIN secret-ann)
 check "with USER_INVITES=1 an account's invitation makes an account" has "invite: account too"
 case " ${parts[*]:-} " in *" MUX=1 "*)
+    mux=1
     wait_for 90 logged mux "connected as mux.$DOMAIN" || true
     check "the group rooms' component is connected, its certificate copied" logged mux "connected as mux.$DOMAIN"
     out=$(c muxroom ann@$DOMAIN secret-ann mux.$DOMAIN lounge)
@@ -260,7 +265,15 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
     wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true
     check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
-    check "and answers a user ($out)" matches '^info: result' ;;
+    check "and answers a user ($out)" matches '^info: result'
+    compose stop tackygram ${mux:+mux} >/dev/null 2>&1
+    out=$(client component localhost 5350 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" | sort)
+    sed 's/^/      /' <<<"$out"
+    check "its name is granted the roster, messages, the blocklist and pubsub (XEP-0356), and nothing more" \
+        [ "$out" = "$(printf '%s\n' 'handshake: ok' 'privilege iq http://jabber.org/protocol/pubsub: both' \
+            'privilege iq urn:xmpp:blocking: both' 'privilege message: outgoing' 'privilege roster: both')" ]
+    [ -z "${mux:-}" ] ||
+        check "MUX's name is granted nothing" [ "$(client component localhost 5348 mux.$DOMAIN "$(secret MUX_SECRET)" | xargs)" = "handshake: ok privilege: none" ] ;;
 esac
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail
