@@ -38,6 +38,7 @@ class GuestsModuleTest {
     private final SessionManager sessions = mock(SessionManager.class);
     private MockedStatic<InterceptorManager> interceptorManager;
     private MockedStatic<SessionManager> sessionManager;
+    private final XMPPServer xmpp = mock(XMPPServer.class);
     private MockedStatic<XMPPServer> server;
     private Props props;
 
@@ -49,7 +50,6 @@ class GuestsModuleTest {
         sessionManager.when(SessionManager::getInstance).thenReturn(sessions);
         when(sessions.getSessions()).thenReturn(List.of());
         server = mockStatic(XMPPServer.class);
-        XMPPServer xmpp = mock(XMPPServer.class);
         server.when(XMPPServer::getInstance).thenReturn(xmpp);
         props = new Props().set(ANONYMOUS, false);
     }
@@ -91,6 +91,27 @@ class GuestsModuleTest {
     void whereNobodyAskedForGuestsNothingIsTurnedOn() {
         new GuestsModule().start();
         assertEquals("false", props.get(ANONYMOUS));
+    }
+
+    /** The property is kept in the database: the next start may be one without the plugin. */
+    @Test
+    void whatTheModuleTurnedOnIsOffAgainAfterAShutdown() {
+        props.set(WANTED, true);
+        GuestsModule module = new GuestsModule();
+        module.start();
+        when(xmpp.isShuttingDown()).thenReturn(true);
+        module.stop();
+        assertEquals("false", props.get(ANONYMOUS));
+    }
+
+    @Test
+    void aShutdownLeavesAnAdministratorsOwnSetting() {
+        props.set(ANONYMOUS, true);
+        GuestsModule module = new GuestsModule();
+        module.start();
+        when(xmpp.isShuttingDown()).thenReturn(true);
+        module.stop();
+        assertEquals("true", props.get(ANONYMOUS));
     }
 
     @Test

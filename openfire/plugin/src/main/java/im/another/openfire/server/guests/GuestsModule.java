@@ -66,13 +66,17 @@ public class GuestsModule implements Module, SessionEventListener {
 
     /**
      * Ends the guests' sessions, and with the server going on anonymous logins too: nothing would hold them in after
-     * this. They stay off until somebody sets the property again (the image does at its next start).
+     * this. They stay off until somebody sets the property again. With the server going down too when the module turned
+     * them on itself: the property is kept in the database, and the next start may be one without the plugin.
      */
     @Override
     public void stop() {
-        if (!XMPPServer.getInstance().isShuttingDown() && JiveGlobals.getBooleanProperty(ANONYMOUS, false)) {
+        boolean down = XMPPServer.getInstance().isShuttingDown();
+        if ((!down || Settings.on("guests.on", false)) && JiveGlobals.getBooleanProperty(ANONYMOUS, false)) {
             JiveGlobals.setProperty(ANONYMOUS, "false");
-            Log.warn("Anonymous logins are off now: the guests' fence goes with the plugin. {} turns them on again", ANONYMOUS);
+            if (!down) {
+                Log.warn("Anonymous logins are off now: the guests' fence goes with the plugin. {} turns them on again", ANONYMOUS);
+            }
         }
         Security.removeProvider(GuestSasl.NAME);
         GuestSasl.admission = null;

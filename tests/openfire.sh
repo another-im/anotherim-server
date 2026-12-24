@@ -24,7 +24,8 @@
 # who has access to an account (XEP-0494); a push sealed for the device and
 # opened with its key; a message taken back by a moderator; PostgreSQL away
 # and back; the account quota; with MUX_IMAGE the guests: their proof, over the WebSocket too,
-# their fence, their number, and none once the plugin is unloaded.
+# their fence, their number, and none once the plugin is unloaded or when it
+# cannot be loaded.
 #
 # A case Openfire does not pass is marked `xfail` with the reason, and fails
 # the run once it passes. The cases a patch of openfire/patches/ makes pass
@@ -84,6 +85,24 @@ property() { octl api POST system/properties "{\"key\":\"$1\",\"value\":\"$2\"}"
 opened() {  # the envelopes apushd's demo module logged, opened with the device's key, one a line
     compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' |
         "$ENGINE" run --rm -i --network none --cpus 1 -v "$here/openfire-open.java:/Open.java:ro,z" "$JAVA_IMAGE" java /Open.java $PRIV 2>&1 || true
+}
+guest_checks() {  # what a guest may do in a room, and nowhere else
+    local w guest
+    out=$(c mucroom ann@$DOMAIN secret-ann lobby@conference.$DOMAIN ann; c guest $DOMAIN ann@$DOMAIN lobby@conference.$DOMAIN - 0)
+    show
+    guest=$(sed -n 's/^guest: //p' <<<"$out")
+    check "a guest speaks in a room and keeps nothing in an account" \
+        eval 'has "lobby@conference.$DOMAIN message: echoed" && matches "^roster item: error" && matches "^pep node: error" && matches "^private storage: error" && matches "^vcard: error"'
+    for w in "fence message to ann@$DOMAIN" "fence subscription to ann@$DOMAIN" "fence message to victim@example.org" \
+             "fence message to bob%example.org@matrix.$DOMAIN" "fence iq to telegram.$DOMAIN" "fence iq to delta.$DOMAIN" \
+             "fence push enable" "fence external services" "invite create-account" "invite roster" "password change" \
+             "upload slot" "pubsub node"; do
+        check "refused a guest: ${w#fence }" grep -qxF "$w: error not-allowed" <<<"$out"
+    done
+    check "refused a guest: a room of its own" matches "^room create: join refused .*not-allowed"
+    check "the uploads were asked at their own address" matches "^upload service: httpfileupload.$DOMAIN\$"
+    out=$(c recv ann@$DOMAIN secret-ann 1)
+    check "nothing a guest sent reaches an account" eval '[ -n "$guest" ] && matches "^done" && ! matches spam && ! matches "$guest"'
 }
 on_exit cleanup
 [ ! -f "$state/compose.env" ] || { files; compose down -v >/dev/null 2>&1 || true; }
@@ -360,13 +379,17 @@ if ours; then
     c mamfill quinn@$DOMAIN secret-quinn rita@$DOMAIN 30 200000 >/dev/null
     past() { [ "$(part rita mam)" -gt 6000000 ]; }
     check "an archive goes past it" wait_for 30 past
+    # Openfire writes the 30000 bytes of her node up to 20 seconds late
+    written() { [ "$(part rita pep)" -ge 30000 ]; }
+    check "her node is written too" wait_for 40 written
     pep=$(part rita pep)
     out=$(octl quota-cleanup)
     show
     gone=$(sed -n "s/^rita@$DOMAIN: \([0-9]*\) archived messages .*/\1/p" <<<"$out")
     total=$(part rita total)
     check "the oldest messages go, no more than it takes ($total)" [ "$total" -le $LIMIT -a $((total + 210000)) -gt $LIMIT ]
-    check "all of them for the account whose nodes fill it, the nodes left" [ "$(part quinn mam)/$(part rita pep)" = "0/$pep" ]
+    left="$(part quinn mam)/$(part rita pep)"
+    check "all of them for the account whose nodes fill it, the nodes left ($left)" [ "$left" = "0/$pep" ]
     out=$(c held rita@$DOMAIN secret-rita)
     show
     check "the archive begins after what went; the vCard and the node are there" \
@@ -405,12 +428,13 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
         show
         check "with a proof of work alone, over the WebSocket too" \
             eval '[ "$(grep -c "^anonymous: refused not-authorized" <<<"$out")" = 2 ] && has "anonymous: accepted" "websocket guest, nopow: failure" "websocket guest, pow: success"'
-        out=$(c mucroom ann@$DOMAIN secret-ann lobby@conference.$DOMAIN ann; c guest $DOMAIN ann@$DOMAIN lobby@conference.$DOMAIN - 0)
+        guest_checks
+        out=$(c register $DOMAIN guest-ada secret-ada; c muxlink ann@$DOMAIN secret-ann mux.$DOMAIN byinvitation guest-ada@$DOMAIN secret-ada)
         show
-        check "a guest speaks in a room and keeps nothing in an account" \
-            eval 'has "lobby@conference.$DOMAIN message: echoed" && matches "^roster item: error" && matches "^pep node: error" && matches "^private storage: error" && matches "^vcard: error"'
-        out=$(c recv ann@$DOMAIN secret-ann 1)
-        check "nor reaches an account" eval '! matches "guest-"'
+        # MUX before 0.4 lets no guest in by the link of an ordinary client's join, 0.4 as a guest
+        check "by a MUX room's link an account comes in as a member, one named guest-ada too, a guest never" \
+            eval 'has "account: affiliation member, role participant" && matches "^guest: \(affiliation none, role participant\|refused error registration-required\)$"'
+        check "and a guest without the link not at all" matches '^nolink: refused '
         property plugin.anotherim.guests.max-sessions 2
         out=$(c anonhold $DOMAIN 4 0)
         check "no more guests at once than guests.max-sessions ($out)" has "held: 2 of 4"
@@ -469,5 +493,17 @@ import socket; assert socket.create_connection((\"127.0.0.1\", 2525), 5).recv(10
         check "it has its grant ($out)" [ "$out" = "grant: iq=namespaces message=outgoing presence=roster roster=both" ]
     fi ;;
 esac
+if [[ " ${parts[*]:-} " = *" MUX=1 "* && " $plugins " = *" anotherim "* ]]; then
+    # the last one: the plugin's jar is there, so that guests are wanted, and cannot be loaded
+    compose exec -T openfire sh -c 'echo broken > /opt/openfire/plugins/anotherim.jar'
+    compose restart openfire >/dev/null 2>&1
+    offered() { out=$(c offer $DOMAIN); matches '^sasl: .*SCRAM-SHA-256'; }
+    check "with a plugin of ours that cannot be loaded Openfire starts" wait_for 120 offered
+    sleep 10   # the plugins are loaded after the ports open
+    out=$(c offer $DOMAIN; c anon $DOMAIN nopow; echo "wanted: $(sql "SELECT propvalue FROM ofproperty WHERE name='plugin.anotherim.guests.on'")")
+    show
+    check "and offers no anonymous login, though guests are wanted" \
+        eval 'has "wanted: true" && matches "^sasl: .*SCRAM-SHA-256" && matches "^anonymous: refused no ANONYMOUS" && ! matches "^sasl.*: .*ANONYMOUS"'
+fi
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail
