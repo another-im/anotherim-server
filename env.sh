@@ -19,9 +19,10 @@
 #                    default auto); mux/env's MUX_WEB (mux -web: the web
 #                    app whose guest page takes the rooms' guests, default
 #                    https://web.<domain>/, empty for none); with
-#                    MATRIX_GW=1 the line MATRIX_GW=1, which turns the Matrix
-#                    gateway on (ejabberd/matrix-gw.yml; compose.matrix-gw.yaml
-#                    publishes its 8448)
+#                    MATRIX_GW=1, refused but in the gateway's own rigs
+#                    (MATRIX_GW_TEST=1), the line MATRIX_GW=1, which turns the
+#                    Matrix gateway on (ejabberd/matrix-gw.yml;
+#                    compose.matrix-gw.yaml publishes its 8448)
 #   postgres.env     0600, with the bundled PostgreSQL: its user, database
 #                    and password (rewritten)
 #   secrets.env      0600, the PostgreSQL's password (SQL_PASSWORD: given,
@@ -107,6 +108,7 @@ MUX=${MUX:-}
 # them empty when not given, so 0 is how a part is turned off
 CERTS=$(pick compose.env CERTS files)
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
+matrix_gw_given=${MATRIX_GW:-}
 for f in TACKYGRAM DELTAGRAM MUX MATRIX_GW; do
     eval "v=\${$f:-}"
     case $v:$(saved compose.env COMPOSE_FILE || :): in
@@ -116,6 +118,15 @@ for f in TACKYGRAM DELTAGRAM MUX MATRIX_GW; do
     esac
     eval "$f=\$v"
 done
+# The Matrix gateway (mod_matrix_gw) is switched off: no deployment turns it
+# on, and one that had it on loses it here. Its own rigs (tests/matrix.sh,
+# tests/matrix-cluster.sh) set MATRIX_GW_TEST=1.
+if [ -n "$MATRIX_GW" ] && [ "${MATRIX_GW_TEST:-}" != 1 ]; then
+    [ "$matrix_gw_given" != 1 ] ||
+        die "MATRIX_GW=1: the Matrix gateway mod_matrix_gw is switched off (README.md, \"Matrix\")"
+    echo "env.sh: the Matrix gateway mod_matrix_gw is switched off: this deployment goes on without it, its signing key and its data kept" >&2
+    MATRIX_GW=
+fi
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
 [ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
 [ -z "$MUX" ] || : "${MUX_IMAGE:?}"

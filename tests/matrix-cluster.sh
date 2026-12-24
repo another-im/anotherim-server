@@ -50,7 +50,7 @@ rooms() {
 EOF
 }
 
-make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 MATRIX_GW=1 \
+MATRIX_GW_TEST=1 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 MATRIX_GW=1 \
     REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" >/dev/null 2>&1
 leaf() {    # leaf NAME SAN... (as tests/matrix.sh makes them)
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$2" \

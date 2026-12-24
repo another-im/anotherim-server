@@ -176,8 +176,8 @@ ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
 fed() { compose exec -T synapse python3 /conf/fed.py "$@"; }
 
 # the deployment and the CA, made once per state directory
-# (MATRIX_GW=1: the gateway, off in the image's default configuration)
-make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 MATRIX_GW=1 \
+# (MATRIX_GW=1: the gateway, which make env refuses without MATRIX_GW_TEST=1)
+MATRIX_GW_TEST=1 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 MATRIX_GW=1 \
     REGISTRATION_TIMEOUT=infinity UPLOAD_URL=https://store.test:9443/files/ IMAGE="$IMAGE" \
     $([ "$MEGOLM" = 1 ] && echo MUX=1 MUX_IMAGE="$MUX_IMAGE") >/dev/null 2>&1
 leaf() {    # leaf NAME SAN...
