@@ -87,7 +87,8 @@ case $SERVER in
         # the deployment's volumes that hold a store (not a certificate's copy, the logs or the uploads)
         vols() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env") compose config --volumes 2>/dev/null | grep -vE -- '-tls$|^logs$|^uploads$' || true; } ;;
     prosody)
-        settings=(SERVER=prosody)
+        # (a second account from one address within the ten minutes' default is refused)
+        settings=(SERVER=prosody REGISTRATION_TIMEOUT=infinity)
         account() {
             local t; t=$(compose exec -T prosody prosodyctl shell invite create_account "$DOMAIN" 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p')
             c invitereg "$DOMAIN" "$1" "secret-$1" "$t" >/dev/null
