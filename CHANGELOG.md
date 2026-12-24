@@ -27,6 +27,11 @@ Versions are semantic from 0.1.0 (the tags before it were dates: v2026.10.26, v2
 - `mod_apush`: the notification hints are one namespace, `https://ns.another.im/hints/0` (`<silent/>`, `<no-push/>`; disco `https://ns.another.im/hints/0#sealed-signals`). The old names (`silent/0`, `push-hint/0`, `push/sealed-signals/0`) are still read and advertised for one release, then removed.
 - Issue #7 (a contact's new avatar missed by a client that was offline when it changed) is fixed since 0.1.0 (`mod_pubsub`, upstream's c1119a136); `pep_last_items_tests` (eunit, image and .debs) now runs the contact's session through the user's probe and presence in both orders.
 
+## 0.1.1 — 2026-12-24
+
+- **The administrator's name was for the taking.** The ACL `admin` was the name `admin` alone, and nothing kept a client from registering it: on a server whose operator had not yet made the account (`ejabberdctl register admin <domain> <password>`, a step the README names for later), the first stranger to register `admin` in band was the administrator, with the ad-hoc administration commands (XEP-0133) over plain XMPP from outside: any account's password, its removal, the node's restart and shutdown. Shown on the published 0.1.0 image. Now the ACL is `admin@<domain>`, the whole address, and the access rule `register` refuses the names of a role (`admin`, `administrator`, `root`, `sysadmin`, `sysop`, `support`, `abuse`, `security`, `postmaster`, `hostmaster`, `webmaster`, `noc`) to in-band registration and to an invitation's, which go through that rule; `ejabberdctl register` still makes them. `make test-admin-name` (tests/admin-name.sh, 26 checks).
+- **For a deployment made with an older image**: pull 0.1.1 and `make up`; nothing in `state/` changes, and an administrator called `admin@<domain>` stays one. Make sure the account is yours: `ejabberdctl register admin <domain> <password>`; if it exists and you did not make it, `ejabberdctl change_password admin <domain> <password>`, `ejabberdctl kick_user admin <domain>`, and look in the log for other accounts whose passwords were changed: give those users new ones (README, "The admin").
+
 ## 0.1.0 — 2026-12-12
 
 The minimized server: ejabberd upstream master 2897ef11a (26.09.196) with nine patches (the 26.09 .debs: twenty-one),

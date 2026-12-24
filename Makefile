@@ -11,7 +11,7 @@
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-cluster-hosts            live: two hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-api | test-account-quota | test-archive-partition
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
@@ -150,6 +150,13 @@ test-push-dead: image
 # registration as before; with MUX_IMAGE a channel of the group rooms. ~1 min.
 test-guests: image
 	ENGINE=$(ENGINE) MUX_IMAGE=$(MUX_IMAGE) tests/guests.sh $(IMAGE)
+
+# The administrator's name: no client registers admin or another role's
+# name, in band or by an invitation; ejabberdctl does; admin@<domain> alone
+# is the administrator (tests/admin-name.sh). ~1 min.
+.PHONY: test-admin-name
+test-admin-name: image
+	ENGINE=$(ENGINE) tests/admin-name.sh $(IMAGE)
 
 # Deleted usernames end to end: mod_tombstones with real clients registering in band.
 test-tombstones: image
