@@ -8,7 +8,7 @@ switch=MATRIGRAM
 order=41
 between=xmpp matrix
 serves=matrix
-serves_note=the gateway matrigram: text chats between two people, an account here (@user:<domain> to Matrix) and a Matrix user; no rooms, files or calls yet, and not a Matrix homeserver for Matrix clients
+serves_note=the gateway matrigram: the accounts are @user:<domain> to Matrix servers; not a Matrix homeserver for Matrix clients
 # of the server: a component port, nothing else (no privilege)
 needs=component
 # it federates with every Matrix server or is off: no allow list

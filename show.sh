@@ -18,7 +18,7 @@ if [ -z "$DOMAIN" ]; then
     echo "SERVER      the deployment's server (default ejabberd)"
     for s in $(servers); do
         f=$here/$s/server
-        row "$s" "$(get "$f" title), speaks $(get "$f" protocol); federation: $(get "$f" federation | sed 's/ /, /g; s/list/a list of domains/')"
+        row "$s" "$(get "$f" title), speaks $(get "$f" protocol); federation: $(get "$f" federation | sed 's/ /, /g; s/list/a list of domains/')$(n=$(get "$f" note) && echo "; $n")"
     done
     echo
     echo "PROTOCOLS   the protocols it speaks (default: the server's own); each word turns on the part that serves it"
@@ -80,7 +80,7 @@ else
     row fixed "nothing: not started yet: every choice may still be changed. From the first make up on: $(fixed_lines | cut -d' ' -f1 | list)"
 fi
 [ -z "$more" ] || row domains "$DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts and rooms of each; uploads, push and the parts are $DOMAIN's"
-row SERVER "$SERVER ($(sget title))"
+row SERVER "$SERVER ($(sget title)$(n=$(sget note) && echo "; $n"))"
 row PROTOCOLS "$(protocols)"
 for c in $(components); do
     is_on "$c" && p=$(cget "$c" serves) || continue

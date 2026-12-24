@@ -12,8 +12,10 @@ default), **Prosody** or **Openfire**. Each is the upstream server with
 our additions, as modules or plugins wherever that can be and as a few
 patches where it cannot yet, and all three are run by the same `make`
 targets, with the same state directory, clients, apushd and parts. They do
-not have the same features: "What each server has" below is the table. Where the text below
-does not name a server, it is about ejabberd.
+not have the same features: "What each server has" below is the table.
+ejabberd and Prosody are what this release stands on; **Openfire is
+experimental in it** ("Three servers"). Where the text below does not name
+a server, it is about ejabberd.
 
 Optional parts, each off until `make env` turns it on: the Telegram gateway
 [tackygram](https://dev.another.im/another-im/tackygram), the group rooms
@@ -97,7 +99,8 @@ A choice the server cannot meet is refused, with the reason and what can be
 had instead, and nothing is written:
 
 ```
-make env: SERVER=prosody has no DELTAGRAM=1: the Delta Chat gateway has not passed its tests on Prosody yet (...). SERVER=ejabberd does.
+make env: SERVER=prosody has no MODE=cluster: Prosody is one process on one host (README.md "Three servers"); SERVER=ejabberd does
+make env: SERVER=openfire cannot turn federation off; it has on alone. SERVER=ejabberd or prosody can.
 ```
 
 "Federation" and "Checking DNS, ports and the certificate" below say more;
@@ -132,6 +135,8 @@ anotherim-server/
   compose.mux.yaml        the group rooms (MUX) beside them, when MUX=1
   compose.prosody*.yaml    the same with SERVER=prosody: Prosody, apushd, a TURN server; PostgreSQL, ACME, the parts
   env.sh                   make env: the choices read, checked together, written
+  choices                  which choices are fixed once a deployment has started, and which stay free
+  reserved-names           the names no client registers, the default list of all three servers
   show.sh, dns.sh, check.sh   make show; make dns; make check
   frame.sh                 what those share: reading the descriptions below
   components/<part>/       a part: its description (component) and its hooks (docs/components.md)
@@ -220,27 +225,27 @@ Realtime.
 ### Tested: servers and components
 
 How far each server has been run together with each part, on 2026-12-24,
-14:14. Numbers are checks passed / failed. **whole**: the full run of that
+14:56. Numbers are checks passed / failed. **whole**: the full run of that
 version, clean, or with each failure shown to be the test's. **part**: some
 of it, or an earlier version, as named. **none**: never run together. The
 work goes on; this table is renewed with it.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0, MUX beside its rooms 35/0. part: three nodes on one machine 92/3, one case late on a loaded machine, 95/0 before | part: 79/1, a race in the test, to be run again; 93/0 with ten restarts; federation 14/0 | part: 96/1, a race in the test, to be run again on today's image |
-| the server with nothing of ours | part, 26.12: who has an account 16/0 | part, 13.0.1 and 13.0.9 on three storages: 222/3, the tests' own faults | part, the released 5.1.2: 13/2, the tests' own faults; a message is pushed; a call, a room's message and a mention are not |
-| that server with our modules added by its owner | part, 26.12: first run 13/6: the second account met ejabberd's limit on registrations, the other failures being sorted; to be repeated | part, 13.0: all modules 82/0, the push module alone 67/0 | none: the plugins are built for 5.1.2 and have not run there |
+| the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, two kinds of registration at once 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0, MUX beside its rooms 35/0. part: a cluster of three hosts 50/2, the test's own faults, to be repeated | part: 79/1, a race in the test, to be run again; 93/0 with ten restarts; federation 14/0 | part: 96/1, a race in the test, to be run again on today's image |
+| the server with nothing of ours | part, 26.12: one person's day on ProcessOne's package 18/0, who has an account 16/0 | **whole**, 13.0.1 and 13.0.9 on files, SQLite and PostgreSQL: all clean, every failure the test's own and repeated; a message, a room and a mention are pushed, a call as an ordinary message, rooms no more once the session has ended | part, the released 5.1.2: 13/2, the tests' own faults; a message is pushed, a call is not; a room's message and a mention are, while the phone's session is held |
+| that server with our modules added by its owner | part, 26.12, ProcessOne's package: with the push module alone one person's day 20/0 | **whole**, 13.0.1 and 13.0.9: all six modules 82/0, each alone clean | none: the plugins are built for 5.1.2 and have not run there |
 | MUX 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0; beside its own rooms 10/0 | part: the plugin's start and stop |
 | [MUX](https://dev.another.im/another-im/mux) 0.3.3 | **whole**: 171/0 | **whole**: 163/0 | none |
 | MUX 0.4.0-rc1, in work | part: 128/1, the test's own fault; as the only rooms 25/0; its unit suite 634/0 | part: 125/0; as the only rooms 10/0, a phone rings for them | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 10/0 |
 | the same, a new and an older client in one encrypted group | clean | clean | none |
-| [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, the test's own timing | part, with privileges: 1221/3, the tests' own faults, clean when repeated; the rest is owed | part, 0.6.4: 2161/0 |
+| [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, the test's own timing | part: without privileges 1667/0, with them 1286/3, the tests' own faults, clean when repeated; the rest is owed | part, 0.6.4: 2161/0 |
 | tackygram 0.7.0-rc1, in work | part: 1323/3, two of them the test's, one open | part: subscriptions 33/1, the test's own fault | part: 317/0, stopped by a missing file |
 | [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 | part: 353/1 | part: 343/11 | none |
 | deltagram 0.1.0, a tag only | part: 80/0 | none | part: 169/1, a wrong test, without rooms |
 | deltagram 0.2.0-rc1, in work | part, 26.09: 495/1, the test's own fault, the mail side a stand-in; its own suites 841/0 | none | none |
 | matrigram 0.1.0-rc1, in work | none; its own suites 313/0 | none | none |
-| all parts at once | none | none | none |
+| all parts at once | part: MUX 0.3.2 and tackygram 0.6.5 41/0 | part: 21/1, a stale list in the test, stopped half way | none |
 
 ## What the server does
 
@@ -304,10 +309,12 @@ this release**: it is built from Openfire's main branch, not from a released
 version. With `TACKYGRAM=1` a user gets her Telegram groups there as
 invitations, each to be accepted, until tackygram 0.7 is the stable one.
 
-`SERVER` is given once; `make env` refuses another for the same
-`state/<domain>/`. **There is no migration between the servers**, in any
-direction: accounts, rosters and archives stay with the server that made
-them (they store SCRAM-SHA-256 hashes, but nothing here moves them).
+`SERVER` is fixed once the deployment has started ("What you choose"):
+`make env` refuses another for the same `state/<domain>/` from the first
+`make up` on. **Nothing in this release moves a deployment from one server
+to another**: accounts, rosters and archives stay with the server that
+made them. The import from another server is written and not released
+yet.
 
 ### How they differ, beyond the table
 
@@ -353,12 +360,13 @@ name given free). What our plugin does and how it differs from `mod_apush`:
 ### What `make env` refuses
 
 With `SERVER=prosody`, saying why and writing nothing: `MODE=cluster` (and
-`NODE`, `SEED`, `ERL_DIST_PORT`, `UPLOAD_DIR`), `MATRIX_GW=1`,
-`POW_DIFFICULTY`, `SQL_POOL` (Prosody has one connection to
-PostgreSQL). With `SERVER=openfire`: `MODE=cluster` and its settings,
-`MATRIX_GW=1`, `USER_INVITES`, `MORE_DOMAINS`, `FEDERATION` other than `on`.
-With `SERVER=ejabberd`: `USER_INVITES`. Every other setting is the same on
-all three; `make show` lists which part goes with which server.
+`NODE`, `SEED`, `ERL_DIST_PORT`, `UPLOAD_DIR`), `MORE_DOMAINS`,
+`FEDERATION` as a list of domains, `POW_DIFFICULTY`, `SQL_POOL` (Prosody
+has one connection to PostgreSQL). With `SERVER=openfire`: `MODE=cluster`
+and its settings, `USER_INVITES`, `MORE_DOMAINS`, `FEDERATION` other than
+`on`. With `SERVER=ejabberd`: `USER_INVITES`. `MATRIX_GW=1` is refused
+with every server ("Matrix"). Every other setting is the same on all
+three; `make show` lists which part goes with which server.
 
 ### How the Prosody one is made
 
@@ -469,8 +477,12 @@ up` runs compose on it:
 docker compose --env-file state/chat.example.org/compose.env up -d    # or podman compose
 ```
 
-That is all `make up` does, but for asking for the certificate once with
-`CERTS=acme` (below), so compose can be used the same way by hand.
+`make up` does three things more: it asks the image whether it knows the
+settings the deployment relies on and does not start one that would
+ignore them, it marks the deployment as started (from then on some
+choices are fixed, "What you choose"), and with `CERTS=acme` it asks for
+the certificate once (below). Compose can be used the same way by hand;
+it does none of the three.
 `IP` is the server's public IPv4 address: the TURN relay's, and the zone's.
 
 ### PostgreSQL
@@ -589,11 +601,13 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 |---|---|---|
 | the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
 | the server with `SERVER=prosody` | `make image SERVER=prosody` here | `dev.another.im/another-im/anotherim-server-prosody:latest` |
+| the server with `SERVER=openfire` (experimental) | `make image SERVER=openfire` here | `dev.another.im/another-im/anotherim-server-openfire:latest` |
 | its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest`, which is 0.6.5 now (`sha256:3e584d7b...`) |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: it has no released image, and until it has `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
 | MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`) |
+| matrigram, with `MATRIGRAM=1` | its own repository | none yet: as deltagram, with `MATRIGRAM_IMAGE=` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
 its own repository, after you log in to dev.another.im. A server pulls what it does not have.
@@ -608,8 +622,8 @@ make update DOMAIN=chat.example.org
 ```
 
 A deployment names its images in `state/<domain>/compose.env` (`IMAGE=`
-and the parts'), `:latest` unless you gave another at `make env`; `make
-show DOMAIN=<domain>` lists them.
+and the parts'), the defaults of the table above unless you gave another
+at `make env`; `make show DOMAIN=<domain>` lists them.
 
 **Releases and tags.** A release is a tag `YYYYMMDD.N` (`20261224.1` is the
 first of its day), with nothing behind it, and its image has that tag;
@@ -638,9 +652,11 @@ the date-tagged line alone.
   `database` volume until you have seen your accounts, rosters and
   archives in the new one. This tree's `make env` refuses a 0.1.x state
   directory, so that nobody writes the PostgreSQL settings over one by
-  accident; `MOVED_FROM_01=1`, once, says that you are doing the move. An image built on the machine (`make image`) is not on a registry and
+  accident; `MOVED_FROM_01=1`, once, says that you are doing the move.
+
+An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
-Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
+The names at `make env` are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
 `DELTAGRAM_IMAGE=` and `MUX_IMAGE=` at `make env`.
 
 ### Certificate
@@ -1387,9 +1403,8 @@ services:
 One instance runs; a second one (a standby, or beside a second ejabberd
 node) only with the lease, as `compose.mux.yaml`'s header says: ejabberd
 routes a component's name to every connection of it, so two connected at
-once split the traffic. A clustered setup, two hosts as one server, is
-designed on the branch `wip/cluster` (`docs/cluster.md`); nothing of it is
-in a release yet.
+once split the traffic. In a cluster (`MODE=cluster`, "Modes and cluster")
+MUX is still one instance, on one host.
 
 Pushes. A member who is not in a channel gets its messages at their bare
 JID as ejabberd's MUC/Sub wrapper, archived like any message, and a message
@@ -1465,9 +1480,8 @@ A `/.well-known/matrix/server` that names this server, or a published port
 
 **matrigram** ([its repository](https://dev.another.im/another-im/matrigram))
 takes its place: a program beside the server, with any of the three, as
-the component `matrix.<domain>`. Its first version, 0.1.0-rc1, carries
-text chats between two people, an account here and a Matrix user: no
-rooms, files or calls yet. It has no released image yet, so
+the component `matrix.<domain>`. Its first version is 0.1.0; what that
+holds comes with its release. It has no released image yet, so
 `MATRIGRAM=1` is answered "not available yet" unless `MATRIGRAM_IMAGE=`
 names one; its place is ready and has not been run:
 

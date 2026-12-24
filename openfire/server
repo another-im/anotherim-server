@@ -1,6 +1,8 @@
 # Openfire as the deployment's server (SERVER=openfire). docs/components.md
 # describes the keys.
 title=Openfire
+# said beside its name by make show
+note=experimental in this release: built from Openfire's main branch
 protocol=xmpp
 has=component privilege anonymous
 # FEDERATION: with every server (off and a list: not in this image)
