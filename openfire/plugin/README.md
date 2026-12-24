@@ -126,13 +126,17 @@ The other modules:
 
 | module | Openfire main | 5.1.2, which has no SASL2, Bind 2 or FAST |
 |---|---|---|
-| tombstones, moderation | on (tombstones with PostgreSQL) | off, not tried there: `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
+| tombstones, moderation | on (tombstones with PostgreSQL) | off (below): `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
 | quota | off until `quota.limit` is set: it deletes history | the same, and not tried there |
 | register, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
 
-What is off is said in the log too. On 5.1.2 nothing of it has run yet: the
-unit tests run on main's classes, and every class, method and field that the
-modules which can be on name was looked up in 5.1.2's and is there.
+What is off is said in the log too. Run on a released 5.1.2 with its embedded
+database (2026-12-24): a message and a call pushed to a phone that is away,
+one held for resumption and one frozen; a plain registration at another App
+Server gets its push without content. A room's message and a mention are not
+shown there yet. Moderation was tried there and left no
+tombstone in the archive, so leave it off; tombstones and quota, which need
+PostgreSQL, were not tried.
 
 The table `ofAnotherimPush` is made when the plugin is first loaded, on
 PostgreSQL or the embedded database; `anotherim_tombstones` with two triggers
