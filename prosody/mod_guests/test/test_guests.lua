@@ -1,0 +1,174 @@
+-- mod_guests.lua itself against Prosody's own util libraries (its SASL
+-- among them), the server around it a stub: who is counted as a guest and
+-- when, whose anonymous logins it answers, what its sweep removes. No
+-- network (tests/prosody.sh and tests/prosody-modules.sh have a live guest).
+--   lua5.4 test_guests.lua DIR (in the Prosody image; the image's build runs it)
+local dir = arg[1] or "..";
+package.cpath = "/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;" .. package.cpath;
+package.path = "/usr/share/lua/5.4/?.lua;" .. package.path;
+
+local failed, ran = 0, 0;
+local function eq(name, got, want)
+	ran = ran + 1;
+	if got ~= want then
+		failed = failed + 1;
+		print("FAIL " .. name .. "\n  got  " .. tostring(got) .. "\n  want " .. tostring(want));
+	else
+		print("ok   " .. name);
+	end
+end
+
+---------------------------------------------------------------------------
+-- The server
+---------------------------------------------------------------------------
+local HOST = "home.test";
+local purged = {};
+package.loaded["prosody.core.storagemanager"] = { purge = function (name) purged[#purged + 1] = name; return true end };
+local sasl = require "prosody.util.sasl";
+local st = require "prosody.util.stanza";
+
+local options = { guests_services = { "conference." .. HOST }, guests_pow = 0, guests_max = 3, guests_max_per_ip = 0 };
+local hooks, timers = {}, {};
+local stores = {};          -- name -> { [user] = data }; broken[name]: its users() fails
+local broken, unread, accounts = {}, {}, {};
+local module = { host = HOST };
+function module:get_option_set(name, default)
+	local set = require "prosody.util.set";
+	return set.new(options[name] or default);
+end
+function module:get_option_integer(name, default) return options[name] == nil and default or options[name] end
+function module:log() end
+function module:add_timer(delay, f) timers[#timers + 1] = f end
+function module:hook(name, f) hooks[name] = hooks[name] or {}; table.insert(hooks[name], f) end
+function module:hook_global(name, f) self:hook("global/" .. name, f) end
+function module:open_store(name)
+	stores[name] = stores[name] or {};
+	local s = stores[name];
+	return {
+		get = function (_, user)
+			if unread[name] then return nil, "the store does not answer" end
+			return s[user];
+		end,
+		set = function (_, user, data) s[user] = data; return true end,
+		users = function ()
+			if broken[name] then error("the store does not answer") end
+			return next, s, nil;
+		end,
+	};
+end
+local function fire(name, event)
+	for _, f in ipairs(hooks[name] or {}) do
+		local r = f(event);
+		if r ~= nil then return r end
+	end
+end
+
+-- the accounts' provider, as mod_auth_internal_hashed gives a handler
+local provider = {
+	user_exists = function (name)   -- as Prosody's own says it: nil and a message for nobody, and for no answer alike
+		if accounts[name] then return true end
+		return nil, "Auth failed. Invalid username";
+	end,
+	get_sasl_handler = function () return sasl.new(HOST, { plain_test = function () return false end }) end,
+};
+local sessions = {};
+local prosody = { hosts = { [HOST] = { users = provider, sessions = sessions, modules = {},
+	authz = { get_role_by_name = function (name) return { name = name } end } } } };
+local env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
+assert(loadfile(dir .. "/mod_guests.lua", "t", env))();
+
+-- An anonymous login as mod_saslauth runs it; the session, or nil and why
+local function login()
+	local session = { type = "c2s_unauthed", ip = "192.0.2.1", secure = true, host = HOST };
+	local handler = provider.get_sasl_handler(session);
+	if not handler:select("ANONYMOUS") then return nil, "ANONYMOUS is not offered" end
+	local status, condition, text = handler:process("");
+	if status ~= "success" then return nil, text or condition end
+	session.username, session.type = handler.username, "c2s_unbound";
+	fire("authentication-success", { session = session });
+	return session;
+end
+local function bind(session)
+	session.type, session.resource = "c2s", "r";
+	sessions[session.username] = { sessions = { r = session } };
+	fire("resource-bind", { session = session });
+end
+local function unbind(session)
+	sessions[session.username] = nil;
+	fire("resource-unbind", { session = session });
+	local due = timers; timers = {};
+	for _, f in ipairs(due) do f() end
+end
+
+---------------------------------------------------------------------------
+-- Another host's own anonymous logins (authentication = "anonymous")
+---------------------------------------------------------------------------
+local function elsewhere()
+	local handler = sasl.new("guest.elsewhere.test", { anonymous = function () return true end });
+	if not handler:select("ANONYMOUS") then return "ANONYMOUS is not offered" end
+	local ok, status, condition = pcall(handler.process, handler, "");
+	if not ok then return "error: " .. tostring(status):gsub("^.-:%d+: ", "") end
+	return status == "success" and handler.username ~= nil and handler.role == nil and "success as Prosody's own" or condition;
+end
+eq("a host with Prosody's own anonymous logins goes on as before", elsewhere(), "success as Prosody's own");
+---------------------------------------------------------------------------
+-- What a start sweeps: the names this module wrote down, and no other
+---------------------------------------------------------------------------
+local third = login(); bind(third);
+local crashed = third.username;         -- bound, never unbound: as a crash leaves it
+local by_hand = "12345678901234567890";  -- an account made by hand with a guest's kind of name, data and all
+stores.roster = { [crashed] = {}, [by_hand] = {} };
+accounts[by_hand] = nil;                 -- and a lookup that does not find it
+purged = {};
+sessions[crashed] = nil;
+fire("global/server-started", {});
+table.sort(purged);
+eq("a start removes the guest a crash left, and no other name of digits", table.concat(purged, " "), crashed);
+
+stores.roster[crashed] = {};
+
+purged = {};
+-- written down again, and then the store of the names does not answer
+for name, s in pairs(stores) do if name ~= "roster" then s[crashed] = { guest = true }; broken[name] = true end end
+fire("global/server-started", {});
+eq("when the store of its names does not answer, nothing is removed", #purged, 0);
+for name in pairs(broken) do broken[name] = nil end
+unread.guests = true;
+fire("global/server-started", {});
+eq("nor when a name cannot be read back from it", #purged, 0);
+unread.guests = nil;
+accounts[crashed] = true;
+fire("global/server-started", {});
+eq("nor a name written down that has become an account", #purged, 0);
+accounts[crashed] = nil;
+fire("global/server-started", {});
+eq("and once the store answers and the name is nobody's, the guest is removed", table.concat(purged, " "), crashed);
+
+---------------------------------------------------------------------------
+-- Who is counted (guests_max is 3 here)
+---------------------------------------------------------------------------
+for _ = 1, 4 do login() end   -- four that log in and never bind: a dropped connection (one guest is bound from above)
+local guest, why = login();
+eq("four logins that never bound do not fill the three places", guest and "let in" or why, "let in");
+bind(guest);
+local second = login();
+bind(second);   -- with the one the sweep's part left bound: three
+guest, why = login();
+eq("three bound guests do", guest and "let in" or why, "too many guests, try again later");
+unbind(second);
+guest, why = login();
+eq("and one that left makes room", guest and "let in" or why, "let in");
+eq("what the one that left kept is removed", purged[#purged], second.username);
+
+---------------------------------------------------------------------------
+-- Unloaded
+---------------------------------------------------------------------------
+local ours = provider.get_sasl_handler;
+module.unload();
+eq("unloaded: the accounts' handler is the one it was", provider.get_sasl_handler ~= ours, true);
+eq("unloaded: the other host's anonymous logins still work", elsewhere(), "success as Prosody's own");
+local h = provider.get_sasl_handler({ type = "c2s_unauthed" });
+eq("unloaded: no ANONYMOUS among the accounts' mechanisms", h:select("ANONYMOUS") and "offered" or "not offered", "not offered");
+
+print(string.format("%d of %d", ran - failed, ran));
+os.exit(failed == 0 and 0 or 1);

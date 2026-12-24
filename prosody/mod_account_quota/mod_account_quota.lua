@@ -14,6 +14,8 @@
 -- With storage = "sql" on PostgreSQL or SQLite (3.43 on) alone: it asks
 -- mod_storage_sql's own tables; with another it says so and does nothing. `prosodyctl shell quota usage ann@<domain>`, `quota trim <domain>`.
 local jid_node = require "prosody.util.jid".node;
+local jid_host = require "prosody.util.jid".host;
+local jid_resource = require "prosody.util.jid".resource;
 local st = require "prosody.util.stanza";
 
 local host = module.host;
@@ -78,8 +80,14 @@ module:hook("iq/bare/http://jabber.org/protocol/pubsub:pubsub", function (event)
 	local origin, stanza = event.origin, event.stanza;
 	local publish = stanza.attr.type == "set" and stanza.tags[1]:get_child("publish");
 	if not publish then return end
-	local user = stanza.attr.to and jid_node(stanza.attr.to) or origin.username;
-	if not user then return end
+	-- an account's own publish alone, from its own client: nobody else adds
+	-- to what it keeps (mod_pep refuses a stranger's publish), and a publish
+	-- from another server or to another account must not cost the storage's
+	-- sums on its way to being refused
+	if origin.type ~= "c2s" or not origin.username then return end
+	local user = origin.username;
+	if stanza.attr.to and (jid_node(stanza.attr.to) ~= user or jid_host(stanza.attr.to) ~= origin.host
+		or jid_resource(stanza.attr.to)) then return end
 	local size = 0;
 	for item in publish:childtags("item") do size = size + #tostring(item) end
 	local before = kept:get(user);

@@ -54,13 +54,15 @@ COPY prosody/mod_apush/mod_apush.lua prosody/mod_apush/apush_seal.lib.lua /usr/l
 COPY prosody/mod_tombstones_stored /usr/local/lib/prosody/modules/mod_tombstones_stored
 COPY prosody/mod_token_session /usr/local/lib/prosody/modules/mod_token_session
 COPY prosody/mod_proxy65_flush /usr/local/lib/prosody/modules/mod_proxy65_flush
-COPY prosody/mod_guests /usr/local/lib/prosody/modules/mod_guests
+COPY prosody/mod_guests/mod_guests.lua /usr/local/lib/prosody/modules/mod_guests/
 COPY prosody/mod_account_quota /usr/local/lib/prosody/modules/mod_account_quota
 COPY prosody/prosody.cfg.lua /etc/prosody/prosody.cfg.lua
 COPY --chmod=0755 prosody/entrypoint.sh prosody/acme.sh /usr/local/bin/
-# mod_apush's own tests, on the libraries of this very image
+# mod_apush's and mod_guests' own tests, on the libraries of this very image
 COPY prosody/mod_apush /tmp/mod_apush
-RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua .. && rm -rf /tmp/mod_apush
+COPY prosody/mod_guests /tmp/mod_guests
+RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua .. && rm -rf /tmp/mod_apush && \
+    cd /tmp/mod_guests/test && lua5.4 test_guests.lua .. && rm -rf /tmp/mod_guests
 USER prosody
 WORKDIR /var/lib/prosody
 VOLUME /var/lib/prosody

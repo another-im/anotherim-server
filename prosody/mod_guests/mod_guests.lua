@@ -16,7 +16,8 @@
 --   invitation of another JID, making a room, a password;
 -- * no FAST token, the role prosody:guest, 3 kB a second;
 -- * when its session has ended everything stored for it goes, and at start
---   what a crash left; no account can take a guest's kind of name.
+--   what a crash left of the names written down here (the store `guests`);
+--   no account can take a guest's kind of name.
 local hashes = require "prosody.util.hashes";
 local ip_util = require "prosody.util.ip";
 local jid = require "prosody.util.jid";
@@ -48,7 +49,9 @@ local DOMAIN_NS = set.new {
 ---------------------------------------------------------------------------
 -- The login
 ---------------------------------------------------------------------------
-local guests, count = {}, 0;   -- the guests logged in: name -> true
+local provider = prosody.hosts[host].users;
+local made = module:open_store("guests");   -- the names this module made, while they have a session
+local guests, count = {}, 0;   -- the guests with a bound session: name -> true
 local logins = {};             -- address -> { since, count }
 
 local V4_MAPPED = ("\0"):rep(10) .. "\255\255";
@@ -100,15 +103,22 @@ local function digits(n)
 end
 
 -- util.sasl's own ANONYMOUS says neither why it refuses nor lets the name be
--- chosen. This one is for the handlers made below; others keep theirs.
+-- chosen. util.sasl keeps ONE function a mechanism's name for the whole
+-- server, so this one answers every host's ANONYMOUS: for a handler that is
+-- not one of those made below (a host with Prosody's own anonymous logins,
+-- authentication = "anonymous": a Jitsi Meet's guests) it does what Prosody's
+-- own does, and unloading puts Prosody's own back.
+local stock;
+require "prosody.util.sasl.anonymous".init(function (_, _, f) stock = f end);
 local function anonymous(self, message)
 	local session = self.profile.guest_session;
+	if not session then return stock(self, message) end
 	if not solved(session, message) then
 		return "failure", "not-authorized", "proof of work required";
 	end
 	local why = over(session.ip);
 	if why then return "failure", "temporary-auth-failure", why end
-	self.username = digits(20);
+	repeat self.username = digits(20) until not provider.user_exists(self.username);
 	self.role = "prosody:guest";
 	session.guest = self.username;
 	return "success";
@@ -116,7 +126,6 @@ end
 sasl.registerMechanism("ANONYMOUS", { "guest_session" }, anonymous);
 
 -- The accounts' handler, with ANONYMOUS beside its mechanisms
-local provider = prosody.hosts[host].users;
 local get_sasl_handler = provider.get_sasl_handler;
 function provider.get_sasl_handler(session)
 	local handler = get_sasl_handler(session);
@@ -141,11 +150,21 @@ local function logged_in(event)
 	if not session.guest or session.username ~= session.guest then return end
 	session.role = prosody.hosts[host].authz.get_role_by_name("prosody:guest");
 	session.fast_token_request = nil;
-	if not guests[session.guest] then guests[session.guest] = true; count = count + 1 end
 	if session.conn and session.conn.setlimit then session.conn:setlimit(rate) end
 end
 module:hook("sasl2/c2s/success", logged_in, 999);
 module:hook("authentication-success", logged_in, 1000);
+
+-- A guest is counted (guests_max) when it binds, since only a bound session
+-- is taken off again (resource-unbind): one that logs in and drops its
+-- connection is no guest yet. The logins an address makes are counted above.
+module:hook("resource-bind", function (event)
+	local name = event.session.guest;
+	if not name or guests[name] then return end
+	guests[name] = true;
+	count = count + 1;
+	made:set(name, { guest = true });   -- written down: the sweep below removes no other name
+end);
 
 ---------------------------------------------------------------------------
 -- The fence
@@ -197,8 +216,13 @@ end, 20);
 ---------------------------------------------------------------------------
 -- Its end
 ---------------------------------------------------------------------------
+-- Never an account, should a name written down here have become one.
+-- (The accounts' lookup cannot tell "nobody" from "no answer": Prosody's own
+-- says nil and a message for both. What keeps an account made by hand under
+-- a guest's kind of name safe is that only names written down here are ever
+-- asked about, each read back from that store first.)
 local function purge(name)
-	if provider.user_exists(name) then return false end   -- an account made by hand
+	if provider.user_exists(name) then return false end
 	storagemanager.purge(name, host);
 	return true;
 end
@@ -214,24 +238,27 @@ module:hook("resource-unbind", function (event)
 	end);
 end);
 
--- Where a session leaves something: names are looked for there
-local STORES = { { "roster" }, { "pep" }, { "private" }, { "vcard" }, { "archive", "archive" }, { "offline", "archive" } };
-
--- What a crash left: this is a fresh start, so no guest is there
+-- What a crash left: this is a fresh start, so no guest is there. Only the
+-- names this module wrote down are removed (a name of digits it did not make
+-- is somebody's, whatever a lookup says), and none when the store of those
+-- names does not answer.
 local function sweep()
+	local ok, users, state, var = pcall(function () return made:users() end);
+	if not ok or not users then
+		module:log("warn", "The guests a stop or crash left behind are not removed now: their names could not be read (%s)",
+			tostring(not ok and users or state));
+		return;
+	end
 	local names = {};
-	for _, store in ipairs(STORES) do
-		local s = module:open_store(store[1], store[2]);
-		local ok, users, state, var = pcall(function () return s:users() end);
-		if ok and users then
-			for name in users, state, var do
-				if name:match(GUEST_NAME) then names[name] = true end
-			end
-		end
+	for name in users, state, var do
+		if name:match(GUEST_NAME) then names[#names + 1] = name end
 	end
 	local n = 0;
-	for name in pairs(names) do
-		if not prosody.hosts[host].sessions[name] and purge(name) then n = n + 1 end
+	for _, name in ipairs(names) do
+		local ok, mark = pcall(made.get, made, name);
+		if ok and type(mark) == "table" and mark.guest and not prosody.hosts[host].sessions[name] and purge(name) then
+			n = n + 1;
+		end
 	end
 	if n > 0 then module:log("info", "Removed %d guests that a stop or crash left behind", n) end
 end
@@ -239,6 +266,7 @@ module:hook_global("server-started", sweep);
 
 function module.unload()
 	provider.get_sasl_handler = get_sasl_handler;
+	sasl.registerMechanism("ANONYMOUS", {}, stock);
 end
 
 if services:empty() then

@@ -126,9 +126,12 @@ check "and the invitation is spent" eval '! matches "^register mallory: result"'
 for u in bob carol dave; do c invitereg $DOMAIN $u secret-$u "$(invite $DOMAIN)" >/dev/null; done
 c unregister dave@$DOMAIN secret-dave >/dev/null
 out=$(c invitereg $DOMAIN dave secret-dave "$(invite $DOMAIN)")
-check "a deleted account's name is not registered again" matches '^register dave: error'
+sed 's/^/      /' <<<"$out"
+check "a deleted account's name is not registered again: refused as used before, not for any other reason" matches '^register dave: error conflict'
 out=$(c invitereg $DOMAIN postmaster secret-p "$(invite $DOMAIN)"; c invitereg $DOMAIN no-reply secret-n "$(invite $DOMAIN)")
-check "nor a reserved name, with an invitation either" eval '[ "$(grep -c "^register [^:]*: error" <<<"$out")" = 2 ]'
+sed 's/^/      /' <<<"$out"
+check "nor a reserved name, with an invitation either: both refused as not acceptable, neither for want of an invitation nor for haste" \
+    eval '[ "$(grep -c "^register [^:]*: error not-acceptable" <<<"$out")" = 2 ] && ! grep -qi "invitation\|wait\|resource-constraint" <<<"$out"'
 # the README's command for the first admin: an invitation for a name of a person's; one for `admin` could not be used
 out=$(c invitereg $DOMAIN erin secret-erin "$(invite --admin erin@$DOMAIN)"; c invitereg $DOMAIN admin secret-a "$(invite --admin admin@$DOMAIN)")
 check "an admin's invitation registers the name it gives, and none registers admin" \
