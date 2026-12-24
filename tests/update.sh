@@ -15,7 +15,9 @@
 # container is made anew, the server answers again on the new image, and
 # the seconds it was away are printed; the day passes with what was there
 # before; then make up once more with nothing changed: no line of taking
-# down, the server's container not started anew.
+# down, the server's container not started anew; then a new image that
+# does not exist: make env or make up ends with an error, nothing is taken
+# down for it, the server runs on and the day passes.
 # DOMAIN and COMPOSE_PROJECT_NAME place the run; KEEP=1 leaves it running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -109,6 +111,17 @@ before=$(started)
 check "make up once more, nothing changed: the server answers" apply "$NEW_IMAGE"
 check "nothing changed: no container taken down, the server's not started anew ($took s)" \
     eval '! grep -q "made anew\|taking away" <<<"$upout" && [ "$(started)" = "$before" ]'
+
+# an image that is not there: nothing is taken down for it
+before=$(started)
+missing=${MISSING_IMAGE:-localhost/anotherim-test/no-such-image:0}
+out=$(mk env IP=$IP "${settings[@]}" IMAGE="$missing" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1; mk up 2>&1) && rc=0 || rc=$?
+sed 's/^/      /' <<<"$out" | grep -i 'make \(env\|up\)\|error\|pull\|manifest\|not ' | head -5 | cut -c1-240 || true
+check "a new image that does not exist: make env or make up ends with an error" [ "$rc" != 0 ]
+check "and nothing was taken down for it: the server's container is the same, and answers" \
+    eval '[ "$(started)" = "$before" ] && ready'
+out=$(mk env IP=$IP "${settings[@]}" IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || true
+day "after the image that was not there"
 [ "$fail" = 0 ] || compose logs --tail 25 2>&1 | tail -60
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

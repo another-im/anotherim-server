@@ -101,6 +101,7 @@ call each check the `<what>: <outcome>` lines it prints):
   roster HOST PORT JID PASSWORD [CONTACT NAME]
   closedroom HOST PORT OWNER PASSWORD ROOM ADMIN MEMBER
   roommembers HOST PORT OWNER PASSWORD ROOM
+  wrongs HOST PORT JID PASSWORD COUNT
   iqto HOST PORT JID PASSWORD TO get|set XML
   xguest PORT DOMAIN GUESTHOST ROOM MEMBER PASSWORD MEMBERHOST HOLD
   xroster PORT NAME SECRET COMPONENTPORT COMPONENTHOST JID PASSWORD HOST ITEM
@@ -3880,6 +3881,29 @@ def roommembers(host, port, owner, password, room_jid):
     c.s.close()
 
 
+def wrongs(host, port, jid, password, count):
+    """COUNT logins with a wrong password, one connection each, then one with
+    PASSWORD: how each wrong one ended (`wrong: N refused, M shut out`: the
+    server's not-authorized, or no login offered at all) and the right one
+    (`right password: accepted`, `refused CONDITION` or `shut out WHY`)."""
+    def attempt(pw):
+        try:
+            s, _ = sasl2_password(host, port, jid, pw, str(uuid.uuid4()))
+            s.close()
+            return "accepted"
+        except Refused as e:
+            return "refused %s" % e
+        except Exception as e:      # the stream closed or refused before any login
+            return "shut out %s" % (str(e)[:80] or type(e).__name__)
+    ends = [attempt("wrong-%d" % i) for i in range(int(count))]
+    print("wrong: %d refused, %d shut out" % (sum(e.startswith("refused") for e in ends),
+                                              sum(e.startswith("shut out") for e in ends)), flush=True)
+    first = next((i for i, e in enumerate(ends) if e.startswith("shut out")), None)
+    if first is not None:
+        print("first shut out at try %d: %s" % (first + 1, ends[first]), flush=True)
+    print("right password: %s" % attempt(password), flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "offer" and len(args) in (3, 4):
@@ -3986,6 +4010,8 @@ if __name__ == "__main__":
         bounces(args[0], int(args[1]), *args[2:])
     elif (cmd, len(args)) in (("closedroom", 7), ("roommembers", 5)):
         globals()[cmd](args[0], int(args[1]), *args[2:])
+    elif cmd == "wrongs" and len(args) == 5:
+        wrongs(args[0], int(args[1]), *args[2:])
     elif cmd == "roster" and len(args) in (4, 6):
         roster(args[0], int(args[1]), *args[2:])
     elif cmd == "classic" and len(args) == 5:

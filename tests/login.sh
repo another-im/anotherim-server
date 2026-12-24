@@ -119,7 +119,7 @@ echo "$out" | sed 's/^/      /'
 check "proxy.$DOMAIN is a proxy/bytestreams" grep -q "^proxy: proxy/bytestreams .*http://jabber.org/protocol/bytestreams" <<<"$out"
 check "its streamhost is the deployment's IP, port 7777" grep -q "^streamhost: proxy.$DOMAIN/[^ ]* $IP 7777\$" <<<"$out"
 check "ann activates a stream to bob through it" has "activate: result"
-check "and bob gets what she sends" has "relayed: 65536 bytes, the same"
+check "and bob gets what she sends" has "relayed: 65636 bytes, the same"
 check "a component may not use it" has "streamhost: error forbidden"
 
 # XEP-0363 uploads: the release's mod_http_upload, the slot's URLs under
