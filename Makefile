@@ -101,8 +101,11 @@ IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
 # far, :latest), whose deployments an image of this line cannot start on.
 VERSION      ?= $(shell git describe --tags --match '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
 IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
-APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
-TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
+# apushd's and the parts' defaults name their release lines (tags that
+# follow the line's patches: make update brings those), never :latest, so
+# that a tree with a newer line says so to a deployment on the older one
+APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.5
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.6
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 # (the tests' default. A deployment's is its description's: mux:0.3 beside
@@ -557,9 +560,9 @@ up:
 	fi
 
 # The deployment's images fetched anew from their registries, then make up:
-# how a deployment gets a newer image of a tag that moves (:0.1, the parts'
-# :latest; a date tag of the server's never moves: a newer release is a
-# newer name, given to make env). make
+# how a deployment gets a newer image of a tag that moves (a release line's:
+# apushd:0.5, tackygram:0.6, mux:0.3; a date tag of the server's never
+# moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)
 # cannot be fetched, and the pull stops there: build it anew and make up.

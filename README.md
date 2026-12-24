@@ -661,8 +661,8 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | the server with `SERVER=prosody` | `make image SERVER=prosody` here | `dev.another.im/another-im/anotherim-server-prosody:<the release's tag>` |
 | the server with `SERVER=openfire` (experimental) | `make image SERVER=openfire` here | `dev.another.im/another-im/anotherim-server-openfire:<the release's tag>` |
 | its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
-| apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
-| tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest`, which is 0.6.5 now (`sha256:3e584d7b...`) |
+| apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:0.5`, the 0.5 line |
+| tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:0.6`, the 0.6 line: 0.6.5 now (`sha256:3e584d7b...`) |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: it has no released image, and until it has `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
 | MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`); with `ROOMS=mux` `mux:0.4.0-rc1`, a pre-release, which alone lets an ordinary client make a room ("Rooms") |
 | matrigram, with `MATRIGRAM=1` | its own repository | none yet: as deltagram, with `MATRIGRAM_IMAGE=` |
@@ -689,8 +689,10 @@ keep `state/<domain>/` with it. The way back is that backup.
 fetches only one that is missing, so after a release it starts the old
 image again. `make update DOMAIN=<domain>` fetches every image the
 deployment names anew (`compose pull`) and then does `make up`; that
-brings a newer build of a tag that moves (the parts' `:latest`, MUX's
-`:0.3`). The server's own image is named by a release's tag, which never
+brings the patches of a release line (apushd's `:0.5`, the Telegram
+gateway's `:0.6`, MUX's `:0.3`: tags that follow their line). A newer
+line is a newer name, and a tree that has it says so ("Releases and
+tags"). The server's own image is named by a release's tag, which never
 moves: a newer server is `make env ... IMAGE=...:<the newer tag>`, then
 `make up` ("Releases and tags" below).
 
