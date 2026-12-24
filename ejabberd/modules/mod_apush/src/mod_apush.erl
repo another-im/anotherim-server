@@ -84,6 +84,10 @@
 %%%                           is none
 %%%   disco_local_features    the server's disco#info names
 %%%                           https://ns.another.im/hints/0#sealed-signals (below)
+%%%   disco_sm_features       the account's own names
+%%%                           https://ns.another.im/push/apush/0: libtacky's
+%%%                           cue to send its key and lists here with a
+%%%                           registration at a public App Server
 %%%   c2s_filter_send         the account's own XEP-0490 read position reaches
 %%%                           a session that is XEP-0352 inactive at once
 %%%                           (the read push, below)
@@ -267,7 +271,8 @@
 %%% (an apush registration is one with the key, apushCalls or a list) and what
 %%% this module adds at enable, overwriting anything the client
 %%% put there: apushAccount and apushResource, who registered. Every apush*
-%%% field stays on the server: apushd gets the other fields only.
+%%% field stays on the server but apushTag (the client's label for the
+%%% account, signed into a public App Server's secret).
 %%%
 %%% A room's message is a mention of us only when it says so explicitly
 %%% (libtacky#55): it carries a XEP-0372 mention reference to room/nick
@@ -376,7 +381,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
--export([sweep/1, disco_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
+-export([sweep/1, disco_features/5, disco_account_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
 -export([on_owner_here/3, activity/2, busy_here/4, request_answered_here/2, subscription_request/1,
 	 call_ended_here/6, recheck_here/2, apush_notification/2, reads/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -397,6 +402,7 @@
 -define(NS_JMI, <<"urn:xmpp:jingle-message:0">>).
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
+-define(NS_APUSH, <<"https://ns.another.im/push/apush/0">>).
 -define(NS_OMEMO2, <<"urn:xmpp:omemo:2">>).
 %% The notification hints (libtacky's docs/protocol/hints-0.md): <silent/>,
 %% <no-push/> and the server's #sealed-signals disco feature.
@@ -504,6 +510,7 @@ start(Host, Opts) ->
 	  {hook, push_send_notification, push_send_notification, 50},
 	  {hook, roster_in_subscription, roster_in_subscription, 60}, % after mod_roster's verdict
 	  {hook, disco_local_features, disco_features, 50},
+	  {hook, disco_sm_features, disco_account_features, 50},
 	  {hook, csi_activity, csi_activity, 60},                   % after mod_client_state's
 	  {hook, c2s_copy_session, c2s_copy_session, 60},
 	  {hook, c2s_filter_send, c2s_filter_send, 40},             % before mod_client_state's 50
@@ -959,6 +966,22 @@ disco_features(Acc, _From, _To, <<>>, _Lang) ->
 	       end,
     {result, ?SEALED_SIGNALS_FEATURES ++ Features};
 disco_features(Acc, _From, _To, _Node, _Lang) ->
+    Acc.
+
+%% The account's disco#info, asked by the account itself, names
+%% https://ns.another.im/push/apush/0 (as prosody/mod_apush does): what its
+%% server does with an apush enable. A client whose App Server is a public
+%% one, not this server's own, gives its key and lists only to a server
+%% that names it: they stay here (public/1), and the summary goes sealed.
+disco_account_features({error, _} = Acc, _From, _To, _Node, _Lang) ->
+    Acc;
+disco_account_features(Acc, #jid{luser = U, lserver = S}, #jid{luser = U, lserver = S}, <<>>, _Lang) ->
+    Features = case Acc of
+		   {result, Fs} -> Fs;
+		   empty -> []
+	       end,
+    {result, [?NS_APUSH | Features]};
+disco_account_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
 check_key(undefined) ->
@@ -1985,7 +2008,7 @@ apush_notification(#iq{from = #jid{lserver = LServer}, to = #jid{lserver = Servi
 		send ->
 		    note_pushed(IQ, Summary),
 		    note_call(IQ, Reg, Summary, Pkt),
-		    Form = notification(Reg, Summary),
+		    Form = stand_in(Service, notification(Reg, Summary), Summary),
 		    Item1 = Item#ps_item{sub_els = [#push_notification{xdata = Form}]},
 		    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
 						   publish_options = public(Reg)}]}
@@ -3312,6 +3335,17 @@ notification(Reg, #{kind := Kind} = Summary) ->
 	   fields = [#xdata_field{var = <<"FORM_TYPE">>, type = hidden,
 				  values = [<<"urn:xmpp:push:summary">>]} | Sealed ++ Clear]}.
 
+%% At a public App Server, not this server's own apushd: mod_push's
+%% stand-in body beside a message's summary, and a call's without a key. A
+%% public path that passes no envelope on knows a message from a wake-up,
+%% which shows nothing, by it.
+stand_in(Service, #xdata{fields = Fields} = Form, #{kind := Kind}) ->
+    Sealed = field(<<"apushEncrypted">>, Form) /= undefined,
+    case (Kind == message orelse (Kind == call andalso not Sealed)) andalso not is_push_service(Service) of
+	true -> Form#xdata{fields = Fields ++ [text_field(<<"last-message-body">>, <<"New message">>)]};
+	false -> Form
+    end.
+
 %% The chat's collapse tag: the same for the account's chat as long as the
 %% node runs, and saying nothing of either.
 collapse(Account, Chat) ->
@@ -3338,10 +3372,12 @@ collapse_secret(Cookie) ->
     crypto:mac(hmac, sha256, atom_to_binary(Cookie), <<"apush collapse">>).
 
 %% The publish-options apushd gets: the registration's, less every apush*
-%% field.
+%% field but apushTag, the client's label for the account, which apushd's
+%% public path signs into the secret and refuses a push without.
 public(#xdata{fields = Fields} = Reg) ->
     Reg#xdata{fields = [F || #xdata_field{var = V} = F <- Fields, not is_ours(V)]}.
 
+is_ours(<<"apushTag">>) -> false;
 is_ours(<<"apush", _/binary>>) -> true;
 is_ours(_) -> false.
 

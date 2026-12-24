@@ -164,15 +164,10 @@ deleted daily, and a non-apush enable at push.<domain> is refused.
 mod_apush_muc, beside it, reads a room'"'"'s occupant-id salt for the
 mentions mod_apush flags; it needs no configuration of its own.
 
-In /opt/ejabberd/conf/ejabberd.yml, under modules: change the stock
-entries (ProcessOne'"'"'s default config already has \`mod_push: {}\` and
-\`mod_push_keepalive: {}\`; ejabberd refuses a module listed twice) to these,
-and add mod_apush:
+In /opt/ejabberd/conf/ejabberd.yml, under modules: leave the stock
+\`mod_push: {}\` as it is, change the stock \`mod_push_keepalive: {}\` to
+this (ejabberd refuses a module listed twice), and add mod_apush:
 
-  mod_push:
-    notify_on: all
-    include_body: false
-    include_sender: false
   mod_push_keepalive:
     resume_timeout: 24h
     wake_on_timeout: true
@@ -184,12 +179,35 @@ and add mod_apush:
     stale_after: 30        # days; 0 turns it off
     read_push: true        # false turns it off
 
+Rooms: a member who is away is pushed a room'"'"'s messages through MUC/Sub (its
+app subscribes to the room), and ProcessOne'"'"'s default configuration refuses
+that: such a member gets nothing from a room. To allow it, in the mod_muc
+entry that is there already, beside whatever its default_room_options hold:
+
+  mod_muc:
+    default_room_options:
+      allow_subscription: true
+
+It is the default of rooms made after it; a room there already keeps its own
+setting, which its owner changes in the room'"'"'s configuration, or the
+administrator with:
+  ejabberdctl change_room_option ROOM conference.example.org allow_subscription true
+
 then: systemctl restart ejabberd   (a first install or an upgrade of the
 module adds hooks and a process only a module start registers; a change
 of the options alone takes ejabberdctl reload_config)
 
-The push service, apushd (https://dev.another.im/another-im/apushd, its
-README has its settings), connects as the component push.<domain>. Under
+mod_push'"'"'s include_body keeps its default, the fixed text "New message":
+with false, as this README said before, a push for another client, or for an
+app of ours at a public push service without a key, does not say that a message
+came, and a push service like apushd then only wakes the app, silently.
+
+The apps push through push.another.im by themselves where the server runs no
+push service of its own: it must federate with it, and there is nothing else
+to set.
+
+A push service of its own, apushd (https://dev.another.im/another-im/apushd, its
+README has its settings), connects as the component push.<domain>; under
 listen:
 
   -

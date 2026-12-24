@@ -21,7 +21,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
-IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest}
+IMAGE=${IMAGE:?IMAGE=<the image of the server>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
