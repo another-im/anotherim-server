@@ -8,6 +8,8 @@
 #   openfirectl register USER [PASSWORD]   a new account; no PASSWORD: read from stdin
 #   openfirectl password USER [PASSWORD]
 #   openfirectl unregister USER
+#   openfirectl tombstones                 the deleted accounts' names, which nobody may register again
+#   openfirectl free USER                  such a name may be registered again
 #   openfirectl api METHOD PATH [JSON]     any call: api GET sessions, api GET chatrooms, ...
 set -eu
 usage() { sed -n 's/^#   //p' "$0" >&2; exit 2; }
@@ -39,6 +41,10 @@ password)
     trap 'rm -f "/tmp/ctl.$$"' EXIT
     call PUT "users/$u" --data-binary "@/tmp/ctl.$$"; echo "$u has a new password" ;;
 unregister) u=$(user "${2:-}"); call DELETE "users/$u"; echo "$u is deleted" ;;
+tombstones|free)
+    [ "$1" = tombstones ] || { [ -n "${2:-}" ] || usage; }
+    exec /opt/java/openjdk/bin/java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF \
+        -cp "/opt/setup:/opt/openfire/lib/*" Setup tombstones ${2:+"$2"} ;;
 api) [ $# -ge 3 ] || usage; m=$2 p=$3; shift 3; call "$m" "$p" ${1:+--data-binary "$1"} ;;
 *) usage ;;
 esac

@@ -2,7 +2,7 @@
 # from its source at a pinned commit of its main branch with the patches of
 # openfire/patches/, four of Ignite Realtime's own plugins (plugins.sha256;
 # three of them from their source with patches, patched-plugins.sha256), our
-# plugin (openfire/plugin/) and one configuration for every deployment
+# two plugins (openfire/plugin/, openfire/privilege-plugin/) and one configuration for every deployment
 # (openfire.properties). The build context is the
 # repository root (Makefile).
 #
@@ -12,7 +12,7 @@
 # Pinned: the base images by digest, the source and the plugins by SHA-256;
 # what Maven fetches is pinned by version alone, in Openfire's own POMs.
 # PATCHES=0 builds the image without any patch, the official plugins as they
-# were released; PLUGIN=0 without our plugin.
+# were released; PLUGIN=0 without our two.
 #
 # Openfire runs as the user openfire, uid and gid 9000 (as ejabberd in the
 # other image: state/<domain>/certs is readable to it, 0644), never as root.
@@ -72,7 +72,7 @@ RUN set -eu; mkdir /plugins; [ "$PATCHES" = 1 ] || exit 0; \
         cp "target/$name-openfire-plugin-assembly.jar" "/plugins/$name.jar"; \
     done
 
-# Our plugin, against the Openfire just built; and Setup, the entry point's
+# Our plugins, against the Openfire just built; and Setup, the entry point's
 # program, against its libraries.
 FROM build AS ours
 ARG PLUGIN=1
@@ -84,6 +84,9 @@ RUN set -eu; mkdir /out /setup; \
         cd /ours/plugin; \
         mvn -B --no-transfer-progress -Dmaven.repo.local=/m2 -Drevision="$PLUGIN_VERSION" -Dplugin.date="$PLUGIN_DATE" package; \
         cp target/*-openfire-plugin-assembly.jar /out/anotherim.jar; \
+        cd /ours/privilege-plugin; \
+        mvn -B --no-transfer-progress -Dmaven.repo.local=/m2 -Drevision="$PLUGIN_VERSION" -Dplugin.date="$PLUGIN_DATE" package; \
+        cp target/privilege-openfire-plugin-assembly.jar /out/privilege.jar; \
     fi; \
     javac -proc:none -Xlint:all,-classfile,-path -Werror -cp '/openfire/lib/*' -d /setup /ours/Setup.java
 

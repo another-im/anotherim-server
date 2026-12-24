@@ -59,6 +59,8 @@ import org.jivesoftware.util.Obfuscator;
  *                  and no moment with Openfire's default password.
  *   Setup certs    the keystore alone, made anew when /certs changed
  *   Setup check    nothing: is there a certificate with its key in /certs
+ *   Setup tombstones [NAME]   openfirectl's: the deleted accounts' names our
+ *                  plugin keeps, or NAME given free
  */
 public class Setup {
     static final Path HOME = Path.of(System.getProperty("openfireHome", "/opt/openfire"));
@@ -67,6 +69,10 @@ public class Setup {
 
     public static void main(String[] args) throws Exception {
         String only = args.length > 0 ? args[0] : "";
+        if (only.equals("tombstones")) {
+            tombstones(args.length > 1 ? args[1] : null);
+            return;
+        }
         for (int n = 0; !keystore(!only.equals("check")); n++) {
             if (!only.isEmpty()) System.exit(1);
             if (n % 30 == 0) say("waiting for a certificate with its key in /certs/*.pem");
@@ -144,6 +150,22 @@ public class Setup {
             s.setString(1, name);
             try (ResultSet r = s.executeQuery()) {
                 return r.next() ? r.getInt(1) : -1;
+            }
+        }
+    }
+
+    static void tombstones(String free) throws Exception {
+        try (Connection db = database()) {
+            if (free != null) {
+                if (run(db, "DELETE FROM anotherim_tombstones WHERE username = ?", free) == 0) {
+                    say("no deleted account was named " + free);
+                    System.exit(1);
+                }
+                System.out.println(free + " may be registered again");
+                return;
+            }
+            try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("SELECT username FROM anotherim_tombstones ORDER BY username")) {
+                while (r.next()) System.out.println(r.getString(1));
             }
         }
     }
@@ -234,6 +256,14 @@ public class Setup {
                 run(db, "INSERT INTO ofExtComponentConf (subdomain, wildcard, secret, permission) VALUES (?, 0, ?, 'allowed')",
                     p.getKey(), p.getValue());
             }
+        }
+        // the gateway acts for the users (XEP-0356, the plugin privilege) in what its README asks for: their contacts, their
+        // messages from Telegram's own apps, the block list and the rooms' bookmarks
+        String grant = "plugin.privilege.grant.telegram." + need("XMPP_DOMAIN");
+        run(db, "DELETE FROM ofProperty WHERE name = ?", grant);
+        if (parts.get("telegram") != null) {
+            run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES (?, ?, 0)", grant, "roster both nopush; message outgoing; "
+                + "iq both urn:xmpp:blocking; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");
         }
     }
 
