@@ -909,7 +909,7 @@ on a loaded machine.
    $C exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"<domain>\">>, \"/opt/ejabberd/database/export.sql\")." |
        $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e' < /dev/null   # answers {ok, ok}
    $C exec -T ejabberd cat /opt/ejabberd/database/export.sql < /dev/null > move-files/export.sql
-   echo "accounts on the server: $($C exec -T ejabberd ejabberdctl registered_users <domain> < /dev/null | wc -l)"
+   echo; echo "accounts on the server: $($C exec -T ejabberd ejabberdctl registered_users <domain> < /dev/null | wc -l)"
    echo "accounts in export.sql: $(grep -i '^insert into users(' move-files/export.sql | awk -F"'" '{ print $2 }' | sort -u | wc -l)"
    $C logs ejabberd 2>&1 | grep "Failed export"      # says nothing when all is well
    ```
