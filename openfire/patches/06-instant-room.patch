@@ -24,7 +24,7 @@ new file mode 100644
 index 0000000..c39c00c
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerInstantRoomTest.java
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,130 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -123,9 +123,11 @@ index 0000000..c39c00c
 +        new IQOwnerHandler(room).handleIQ(createInstantRoomRequest(), owner);
 +
 +        // Verify result.
-+        final InOrder order = inOrder(room);
-+        order.verify(room, times(1).description("The room should have been unlocked.")).unlock(Affiliation.owner);
-+        order.verify(room, times(1).description("A persistent room should have been saved in its unlocked state.")).saveToDB();
++        verify(room, times(1).description("The room should have been unlocked.")).unlock(Affiliation.owner);
++        verify(room, times(1).description("A persistent room should have been saved.")).saveToDB();
++        final InOrder order = inOrder(room); // The room should have been saved in its unlocked state.
++        order.verify(room).unlock(Affiliation.owner);
++        order.verify(room).saveToDB();
 +    }
 +
 +    /**
