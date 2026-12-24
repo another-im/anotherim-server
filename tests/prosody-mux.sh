@@ -8,7 +8,8 @@
 #   side    MUX=1: mux.<domain> beside Prosody's own rooms on conference.<domain>
 #   rooms   ROOMS=mux: MUX is conference.<domain>, Prosody's own rooms are not loaded
 #
-# The image's configuration is what runs, with SASL PLAIN allowed (the stock
+# The image's configuration is what runs (and this tree's mod_apush.lua over
+# the image's), with SASL PLAIN allowed (the stock
 # client of these checks logs in with it). Nothing is published on the host.
 #
 # Checked: MUX connects under the name of the mode; a room made the stock
@@ -62,6 +63,7 @@ cp prosody/prosody.cfg.lua "$cfg"
 sed -i 's/^disable_sasl_mechanisms = { "PLAIN"; /disable_sasl_mechanisms = { /' "$cfg"
 printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    ports: !reset []' '    volumes:' \
     "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
+    "      - $root/prosody/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
     "  postgres: {cpus: 0.5, mem_limit: 1g, command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]}" '  apushd: {cpus: 0.25, mem_limit: 256m}' \
     '  turn: {cpus: 0.25, mem_limit: 256m}' '  mux: {cpus: 1, mem_limit: 1g}' > "$state/combo.yaml"
 python3 - "$state/apushd/settings.json" <<'PY'
@@ -141,6 +143,9 @@ for u in carol faye olga pia; do last[$u]=$(kinds tok-$u); done
 o0=$(offline olga) p0=$(offline pia)
 c fmuc frank@$DOMAIN secret-frank $room frank groupchat >/dev/null; sleep 8
 step "a message in the MUX room, phones inside it" carol faye
+om=$(kinds tok-olga) pm=$(kinds tok-pia)
+check "a member who is NOT in the room is rung for its message: another.im's registration and a plain one" \
+    eval '[ "$om" != "${last[olga]}" ] && [ "$pm" != "${last[pia]}" ]'
 step "the same, members not in the room" olga pia
 note "their offline stores: the apush member +$(( $(offline olga) - o0 )), the plain member +$(( $(offline pia) - p0 ))"
 c fmuc frank@$DOMAIN secret-frank $room frank mention:carol mention:faye mention:olga mention:pia >/dev/null; sleep 8
