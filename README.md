@@ -1067,7 +1067,8 @@ set any account's password and so open it: look in ejabberd's log (`make
 logs`) for the passwords changed since the server was made, give those
 users new ones, and look at the accounts that are there (`ejabberdctl
 registered_users <domain>`). The fix is in the image: pull
-0.1.1 and `make up`; nothing in `state/` changes, and an administrator
+the one your deployment names (`IMAGE=` in its `compose.env`, `:latest` by
+default: `make up` alone fetches no newer one) and `make up`; nothing in `state/` changes, and an administrator
 called `admin@<domain>` stays one.
 
 The admin API on the loopback's 5280 takes the admin's OAuth token alone
