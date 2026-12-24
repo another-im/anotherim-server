@@ -201,7 +201,13 @@ if [ -n "$OUR_PLUGINS" ]; then
     check "a plain registration (no form) at another App Server is taken" matches '^push: result'
     c fsend bob@$D secret-bob ann@$D message >/dev/null; sleep 8
     out=$("$ENGINE" logs "$NAME-p2" 2>&1); show
-    check "and gets its push there, without content" eval 'matches "^publish tok-plain" && ! matches "hello from"'
+    check "and gets its push there, never with the text or the sender" eval 'matches "^publish tok-plain" && ! matches "hello from" && ! matches "bob@"'
+    matches "last-message-body=New Message" && is "the plain push for a message carries the summary with the placeholder, as the stock plugin sends it" ||
+        is "the plain push for a message is an empty notification (a jar from before the summary)"
+    n=$(grep -c '^publish tok-plain' <<<"$out" || true)
+    c fsend bob@$D secret-bob ann@$D propose >/dev/null; sleep 8
+    out=$("$ENGINE" logs "$NAME-p2" 2>&1 | grep '^publish tok-plain' | tail -n +$((n + 1)) || true); show
+    [ -z "$out" ] && is "a call's offer brings a plain registration no push" || { matches "New Message" && is "a call's offer brings a plain registration a push WITH the message placeholder (wrong)" || is "a call's offer brings a plain registration a push without a body"; }
     "$ENGINE" rm -f "$NAME-p2" >/dev/null 2>&1 || true
     out=$(c fenable ann@$D secret-ann push.$D tok-plain2 offline pushModule=demo); show
     matches '^push: result' && is "a plain registration AT push.$D is taken" || is "a plain registration AT push.$D is refused (by design: our App Server takes sealed ones)"
