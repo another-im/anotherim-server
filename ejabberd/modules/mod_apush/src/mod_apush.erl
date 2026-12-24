@@ -389,6 +389,7 @@
 
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
+slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -endif.
 
 %% Our own namespaces are https://ns.another.im/ names only (libtacky 1.3
@@ -1060,7 +1061,7 @@ ascii(Domain) ->
 note_activity(Pkt, JID) ->
     case read_or_written(Pkt) of
 	[] -> [];
-	Chats -> on_owner(key(JID), activity, [JID, Chats]), Chats
+	Chats -> tell_owner(key(JID), activity, [JID, Chats]), Chats
     end.
 
 %% The chat a session last read, wrote or typed in (apush_chat, carried
@@ -1422,7 +1423,7 @@ call_retracted(Pkt, #jid{lserver = LServer} = To) ->
 %% Except get the call-end push, once: the first to take the call sends,
 %% and it is forgotten.
 call_ended(LServer, Account, Sid, From, Reason, Except) ->
-    on_owner(Account, call_ended_here, [LServer, Account, Sid, From, Reason, Except]).
+    tell_owner(Account, call_ended_here, [LServer, Account, Sid, From, Reason, Except]).
 
 call_ended_here(LServer, Account, Sid, From, Reason, Except) ->
     Key = {Account, Sid},
@@ -1495,7 +1496,7 @@ callend_verdict(_Account, _Reg, Summary) ->
 %% cancelled and asked again) is not pushed for ?ASKED_LIFE, unless the
 %% user answered meanwhile. In memory on the account's node, as the counts.
 roster_in_subscription(true, #presence{type = subscribe, from = #jid{}, to = #jid{} = To} = Pres) ->
-    on_owner(key(To), subscription_request, [Pres]),
+    tell_owner(key(To), subscription_request, [Pres]),
     true;
 roster_in_subscription(Acc, _Pres) ->
     Acc.
@@ -1554,7 +1555,7 @@ transport_user(Roster, #jid{lserver = Domain}) ->
 %% removed the item): the next request from them is pushed again.
 request_answered(JID, To) ->
     Account = key(JID),
-    on_owner(Account, request_answered_here, [Account, key(To)]).
+    tell_owner(Account, request_answered_here, [Account, key(To)]).
 
 request_answered_here(Account, Requester) ->
     ets_cache:delete(?ASKED, {Account, Requester}).
@@ -2702,7 +2703,7 @@ is_live(User, LServer, Resource) ->
 %% The account was in Chat on Resource now: the chat's grace period
 %% starts over.
 busy(LServer, Account, Resource, Chat) ->
-    on_owner(Account, busy_here, [LServer, Account, Resource, grace_chat(Chat)]).
+    tell_owner(Account, busy_here, [LServer, Account, Resource, grace_chat(Chat)]).
 
 busy_here(LServer, Account, Resource, Chat) ->
     case grace_ms(LServer) of
@@ -2808,9 +2809,36 @@ now_ms() ->
 %% every account's. The call goes with the push's marks in the process
 %% dictionary; when the account's node cannot be reached the decision is
 %% made here, as a node alone would.
+%% These run in the session of whoever writes, and a host gone without a
+%% word (its power, its link) is a running node to the others until
+%% Erlang's tick runs out, a minute. So what only tells the account's node
+%% something is sent and not waited for (tell_owner/3), and a decision is
+%% waited for OWNER_TIMEOUT at most, and not asked again of a node that
+%% did not answer in that time for SILENT_FOR: made here meanwhile.
 -define(CONTEXT, [?QUEUED, ?TRAILING, ?SIBLING, ?READ, ?CALLEND, ?SUBSCRIBE, ?SUBSCRIBE_SENT]).
 -define(HERE, apush_here).	% process dictionary: on the account's node already
--define(OWNER_TIMEOUT, 5000).
+-define(OWNER_TIMEOUT, 1000).
+-define(SILENT_FOR, 30000).
+
+tell_owner(Account, F, Args) ->
+    case get(?HERE) == true orelse owner(Account, running_nodes()) of
+	Node when Node == node(); Node == true -> apply(?MODULE, F, Args);
+	Node -> tell_node(Node, F, Args)
+    end,
+    ok.
+
+tell_node(Node, F, Args) ->
+    case silent(Node) of
+	true -> apply(?MODULE, F, Args);
+	false -> erpc:cast(Node, ?MODULE, on_owner_here, [F, Args, []])
+    end.
+
+%% Node did not answer in time, less than SILENT_FOR ago.
+silent(Node) ->
+    case persistent_term:get({?MODULE, silent, Node}, undefined) of
+	undefined -> false;
+	Since -> now_ms() - Since < ?SILENT_FOR
+    end.
 
 on_owner(Account, F, Args) ->
     case get(?HERE) == true orelse owner(Account, running_nodes()) of
@@ -2819,11 +2847,19 @@ on_owner(Account, F, Args) ->
     end.
 
 on_owner(Node, Account, F, Args) ->
+    case silent(Node) of
+	true -> apply(?MODULE, F, Args);
+	false -> ask_owner(Node, Account, F, Args)
+    end.
+
+ask_owner(Node, Account, F, Args) ->
     try erpc:call(Node, ?MODULE, on_owner_here, [F, Args, [{K, get(K)} || K <- ?CONTEXT]], ?OWNER_TIMEOUT) of
 	{Result, Sent} ->
 	    [put(?SUBSCRIBE_SENT, Sent) || is_integer(Sent)],
 	    Result
     catch Class:Reason ->
+	    %% (a small integer: putting it anew costs the other processes nothing)
+	    [persistent_term:put({?MODULE, silent, Node}, now_ms()) || Reason == {erpc, timeout}],
 	    ?WARNING_MSG("~ts's node ~ts cannot be asked (~p:~p): deciding here", [Account, Node, Class, Reason]),
 	    apply(?MODULE, F, Args)
     end.
@@ -2915,7 +2951,7 @@ unpark(LServer, Key) ->
 %% A session of the account is away or gone: its parked pushes are looked
 %% at again now. Asked of the process only when it has one.
 recheck(LServer, Account) ->
-    on_owner(Account, recheck_here, [LServer, Account]).
+    tell_owner(Account, recheck_here, [LServer, Account]).
 
 recheck_here(LServer, Account) ->
     Proc = proc(LServer),
