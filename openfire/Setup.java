@@ -280,6 +280,9 @@ public class Setup {
         // deltagram 0.0.6 loses the bookmarks here, a later one is needed: Openfire has no pubsub#send_last_published_item and
         // refuses a publish that asks for it. tackygram 0.6 takes that refusal for a success, so they are not granted to it,
         // and its groups come as invitations; the same entry is to be added with 0.7.
+        // deltagram's companion ("Translate for my OpenPGP client") publishes the user's key too, in a node named after it,
+        // urn:xmpp:openpgp:0:public-keys:<fingerprint>, which no list of nodes can name: it needs "iq both
+        // http://jabber.org/protocol/pubsub" whole, in place of the bookmarks' entry, once a deltagram has the command again.
         grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking");
         grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
             + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");
