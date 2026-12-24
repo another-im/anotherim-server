@@ -16,6 +16,7 @@
 package im.another.openfire.server.register;
 
 import im.another.openfire.server.Module;
+import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.common.StreamFeatures;
 import org.dom4j.DocumentHelper;
 import org.dom4j.QName;
@@ -62,6 +63,9 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
     /** The handler first: were the tables to fail, registrations are refused, not made by Openfire's own handler. */
     @Override
     public void start() {
+        if (!Sql.available(Log, "Registration is Openfire's own: no proof of work, no limit per address, no invitations.")) {
+            return;
+        }
         XMPPServer server = XMPPServer.getInstance();
         contacts = new Contacts(invites);
         handler = new RegisterHandler(server.getSessionManager()::getSession, accounts, invites, contacts);
@@ -87,6 +91,9 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
 
     @Override
     public void stop() {
+        if (handler == null) { // off, see start
+            return;
+        }
         XMPPServer server = XMPPServer.getInstance();
         if (features != null) {
             features.unregister();

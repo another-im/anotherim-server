@@ -102,7 +102,8 @@ class AdmissionTest {
     void aWrongMissingUsedOrLateProofIsRefused() throws Exception {
         LocalClientSession session = session("192.0.2.51");
         Element pow = challenge(session);
-        assertEquals(Failure.NOT_AUTHORIZED, login(session, "pow:" + pow.attributeValue("prefix") + ":" + pow.getText() + ":x"));
+        assertEquals(Failure.NOT_AUTHORIZED, login(session, "pow:" + pow.attributeValue("prefix") + ":" + pow.getText() + ":"
+            + HashcashTest.wrong(pow.attributeValue("prefix"), pow.getText())));
         assertEquals(Failure.NOT_AUTHORIZED, login(session, trace(pow)), "used up by the wrong one");
         challenge(session);
         assertEquals(Failure.NOT_AUTHORIZED, login(session, null));

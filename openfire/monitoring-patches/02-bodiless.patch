@@ -1,0 +1,439 @@
+Archive messages without a body that are part of a conversation
+
+Only messages with a body were archived. A client that was offline therefore
+did not learn from the archive about calls (XEP-0353), reactions (XEP-0444),
+retractions (XEP-0424), delivery receipts (XEP-0184), chat markers (XEP-0333)
+and encrypted messages that have no body. These messages are now archived, as
+are other messages with the 'store' hint of XEP-0334. Chat states, event
+notifications and other messages without a body are still not archived.
+
+The text index, the conversation viewer and the XEP-0136 collections continue
+to show messages that have a body only.
+
+diff --git a/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java b/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
+index ff48214..9a6afe3 100644
+--- a/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
++++ b/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
+@@ -36,7 +36,7 @@ public class JdbcPersistenceManager implements PersistenceManager {
+             + "ofMessageArchive.toJIDResource, ofMessageArchive.sentDate, ofMessageArchive.body, ofMessageArchive.stanza, ofMessageArchive.messageID FROM ofConversation "
+             + "INNER JOIN ofConParticipant ON ofConversation.conversationID = ofConParticipant.conversationID "
+             + "INNER JOIN ofMessageArchive ON ofConParticipant.conversationID = ofMessageArchive.conversationID "
+-            + "WHERE ofConversation.conversationID = ? AND ofConParticipant.bareJID = ? ORDER BY ofMessageArchive.sentDate";
++            + "WHERE ofConversation.conversationID = ? AND ofConParticipant.bareJID = ? AND ofMessageArchive.body IS NOT NULL ORDER BY ofMessageArchive.sentDate";
+ 
+     public static final String SELECT_CONVERSATIONS = "SELECT "
+             + "ofConversation.conversationID, ofConversation.room, ofConversation.isExternal, ofConversation.lastActivity, "
+diff --git a/src/java/org/jivesoftware/openfire/archive/ArchiveIndexer.java b/src/java/org/jivesoftware/openfire/archive/ArchiveIndexer.java
+index c571123..509e376 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ArchiveIndexer.java
++++ b/src/java/org/jivesoftware/openfire/archive/ArchiveIndexer.java
+@@ -358,7 +358,10 @@ public class ArchiveIndexer extends org.jivesoftware.openfire.index.LuceneIndexe
+                         newestDate = msgDate;
+                     }
+                     // Add the body of the current message to the buffer.
+-                    text.append(DbConnectionManager.getLargeTextField(rs, 5)).append("\n");
++                    final String body = DbConnectionManager.getLargeTextField(rs, 5);
++                    if (body != null) {
++                        text.append(body).append("\n");
++                    }
+                 }
+                 // Finally, index the last document found.
+                 if (conversationID != -1) {
+diff --git a/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java b/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
+index 0aa1301..c26c156 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
++++ b/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
+@@ -107,14 +107,14 @@ public class ArchiveInterceptor implements PacketInterceptor {
+                 ArchiveStanzaIDUtil.removeSpoofedStanzaIDs(message);
+             }
+ 
+-            // Ignore any messages that don't have a body so that we skip events.
++            // The content of a message is stored only when the archiving rules allow for that. Other messages that have a
++            // body are part of a conversation, but only the metadata of that conversation is affected by them.
++            final boolean isArchived = conversationManager.isMessageArchivingEnabled() && ArchivingRules.isArchivable(message);
++
++            // Ignore any other messages that don't have a body so that we skip events.
+             // Note: XHTML messages should always include a body so we should be ok. It's
+             // possible that we may need special XHTML filtering in the future, however.
+-            if (message.getBody() != null) {
+-                // The content of a message is stored only when the archiving rules allow for that. Other messages are
+-                // part of a conversation, but only the metadata of that conversation is affected by them.
+-                final boolean isArchived = conversationManager.isMessageArchivingEnabled() && ArchivingRules.isArchivable(message);
+-
++            if (message.getBody() != null || isArchived) {
+                 // Only process messages that are between two users, group chat rooms, or gateways.
+                 if (conversationManager.isConversation(message)) {
+                     //take care on blocklist
+diff --git a/src/java/org/jivesoftware/openfire/archive/ArchivingRules.java b/src/java/org/jivesoftware/openfire/archive/ArchivingRules.java
+index 46d8096..5f06c63 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ArchivingRules.java
++++ b/src/java/org/jivesoftware/openfire/archive/ArchivingRules.java
+@@ -15,9 +15,11 @@
+  */
+ package org.jivesoftware.openfire.archive;
+ 
++import org.dom4j.Element;
+ import org.xmpp.packet.Message;
+ 
+ import javax.annotation.Nonnull;
++import java.util.Set;
+ 
+ /**
+  * Decides which messages are stored in the message archives.
+@@ -29,13 +31,42 @@ public class ArchivingRules
+      */
+     private static final String HINTS = "urn:xmpp:hints";
+ 
++    /**
++     * The namespaces of elements that make a message without a body part of a conversation: a user that was offline when
++     * such a message was exchanged has an incomplete view of the conversation without it.
++     */
++    private static final Set<String> CONVERSATION_NAMESPACES = Set.of(
++        "urn:xmpp:jingle-message:0", // XEP-0353: Jingle Message Initiation (calls)
++        "urn:xmpp:call-invites:0", // XEP-0482: Call Invites
++        "urn:xmpp:reactions:0", // XEP-0444: Message Reactions
++        "urn:xmpp:fasten:0", // XEP-0422: Message Fastening
++        "urn:xmpp:message-retract:0", // XEP-0424: Message Retraction
++        "urn:xmpp:message-retract:1",
++        "jabber:x:conference", // XEP-0249: Direct MUC Invitations
++        "jabber:x:encrypted", // XEP-0027: Current Jabber OpenPGP Usage
++        "urn:xmpp:openpgp:0", // XEP-0373: OpenPGP for XMPP
++        "eu.siacs.conversations.axolotl", // XEP-0384: OMEMO Encryption (including messages that only transport keys)
++        "urn:xmpp:omemo:1",
++        "urn:xmpp:omemo:2"
++    );
++
+     private ArchivingRules() {}
+ 
+     /**
+      * Returns true when a message is to be stored in a message archive.
+      *
+      * A message of which the sender asks that it is not stored, by means of the 'no-store' or 'no-permanent-store' hint
+-     * that is defined in XEP-0334, is not stored. Any other message is stored when it has a body.
++     * that is defined in XEP-0334, is not stored. Any other message is stored when:
++     * <ul>
++     *     <li>it has a body (as recommended by XEP-0313), or</li>
++     *     <li>its sender asks for it to be stored, by means of the 'store' hint of XEP-0334, or</li>
++     *     <li>it is part of a conversation even though it does not have a body, such as a call, a reaction, a retraction,
++     *         an encrypted message, or an acknowledgement that a message was received or read.</li>
++     * </ul>
++     *
++     * Messages without a body that have no meaning after the fact, such as chat state notifications (XEP-0085) and
++     * event notifications (XEP-0060), are not stored, and neither are messages of type 'error' and 'headline' that do
++     * not have a body.
+      *
+      * @param message The message to evaluate (cannot be null).
+      * @return true if the message is to be stored in an archive, otherwise false.
+@@ -46,7 +77,32 @@ public class ArchivingRules
+         if (hasHint(message, "no-store") || hasHint(message, "no-permanent-store")) {
+             return false;
+         }
+-        return message.getBody() != null;
++        if (message.getBody() != null) {
++            return true;
++        }
++        if (message.getType() == Message.Type.error || message.getType() == Message.Type.headline) {
++            return false;
++        }
++        return hasHint(message, "store") || isPartOfConversation(message);
++    }
++
++    private static boolean isPartOfConversation(@Nonnull final Message message)
++    {
++        for (final Element element : message.getElement().elements()) {
++            final String namespace = element.getNamespaceURI();
++            if (CONVERSATION_NAMESPACES.contains(namespace)) {
++                return true;
++            }
++            // XEP-0184: Message Delivery Receipts. A 'request' is a property of the message that is to be acknowledged.
++            if ("urn:xmpp:receipts".equals(namespace) && "received".equals(element.getName())) {
++                return true;
++            }
++            // XEP-0333: Chat Markers. Being 'markable' is a property of the message that is to be marked.
++            if ("urn:xmpp:chat-markers:0".equals(namespace) && !"markable".equals(element.getName())) {
++                return true;
++            }
++        }
++        return false;
+     }
+ 
+     private static boolean hasHint(@Nonnull final Message message, @Nonnull final String name)
+diff --git a/src/java/org/jivesoftware/openfire/archive/ConversationDAO.java b/src/java/org/jivesoftware/openfire/archive/ConversationDAO.java
+index 3ba814a..c5bc984 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ConversationDAO.java
++++ b/src/java/org/jivesoftware/openfire/archive/ConversationDAO.java
+@@ -54,7 +54,7 @@ public class ConversationDAO {
+     private static final String LOAD_PARTICIPANTS = "SELECT bareJID, jidResource, nickname, joinedDate, leftDate FROM ofConParticipant "
+         + "WHERE conversationID=? ORDER BY joinedDate";
+     private static final String LOAD_MESSAGES = "SELECT fromJID, fromJIDResource, toJID, toJIDResource, sentDate, body, stanza, isPMforJID FROM ofMessageArchive WHERE conversationID=? "
+-        + "ORDER BY sentDate";
++        + "AND body IS NOT NULL ORDER BY sentDate";
+ 
+     private static final String DELETE_ROOM_MESSAGES = "DELETE FROM ofMessageArchive WHERE conversationID IN (SELECT conversationID FROM ofConversation WHERE roomID=?)";
+     private static final String DELETE_ROOM_PARTICIPANTS = "DELETE FROM ofConParticipant WHERE conversationID IN (SELECT conversationID FROM ofConversation WHERE roomID=?)";
+diff --git a/src/java/org/jivesoftware/openfire/archive/ConversationManager.java b/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
+index faf35a5..b8f32df 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
++++ b/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
+@@ -729,9 +729,9 @@ public class ConversationManager implements ComponentEventListener{
+      * @param receiver
+      *            receiver of the message.
+      * @param body
+-     *            body of the message.
++     *            body of the message (null when the message has no body, or is not to be archived).
+      * @param stanza
+-     * 			  String encoded message stanza
++     *            String encoded message stanza (null when the message is not to be archived).
+      * @param date
+      *            date when the message was sent.
+      */
+@@ -788,7 +788,7 @@ public class ConversationManager implements ComponentEventListener{
+                 conversationArchiver.archive(conversation);
+             }
+             if (messageArchivingEnabled) {
+-                if (body != null) {
++                if (body != null || stanza != null) {
+                     /* OF-677 - Workaround to prevent null messages being archived */
+                     messageArchiver.archive(new ArchivedMessage(conversation.getConversationID(), sender, receiver, date, body, stanza, false, null) );
+                 }
+@@ -813,7 +813,9 @@ public class ConversationManager implements ComponentEventListener{
+      * @param nickname
+      *            nickname of the user in the room when the message was sent.
+      * @param body
+-     *            the message sent to the room.
++     *            the message sent to the room (null when the message has no body, or is not to be archived).
++     * @param stanza
++     *            String encoded message stanza (null when the message is not to be archived).
+      * @param date
+      *            date when the message was sent.
+      */
+@@ -854,7 +856,7 @@ public class ConversationManager implements ComponentEventListener{
+             }
+             if (roomArchivingEnabled && (roomsArchived.isEmpty() || roomsArchived.contains(roomJID.getNode()))) {
+                 JID jid = new JID(roomJID + "/" + nickname);
+-                if (body != null) {
++                if (body != null || (roomArchivingStanzasEnabled && stanza != null)) {
+                     /* OF-677 - Workaround to prevent null messages being archived */
+                     messageArchiver.archive( new ArchivedMessage(conversation.getConversationID(), sender, jid, date, body, roomArchivingStanzasEnabled ? stanza : "", false, receiverIfPM));
+                 }
+@@ -1356,7 +1358,12 @@ public class ConversationManager implements ComponentEventListener{
+                     pstmt.setString(5, work.getToJID().toBareJID());
+                     pstmt.setString(6, work.getToJID().getResource());
+                     pstmt.setLong(7, work.getSentDate().getTime());
+-                    DbConnectionManager.setLargeTextField(pstmt, 8, work.getBody());
++                    if (work.getBody() == null) {
++                        // The method that is used below does not support null values for all databases.
++                        pstmt.setString(8, null);
++                    } else {
++                        DbConnectionManager.setLargeTextField(pstmt, 8, work.getBody());
++                    }
+                     DbConnectionManager.setLargeTextField(pstmt, 9, work.getStanza());
+                     pstmt.setString(10, work.getIsPMforJID() == null ? null : work.getIsPMforJID().toBareJID());
+ 
+diff --git a/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java b/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java
+index 55ad76a..25fdffe 100644
+--- a/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java
++++ b/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java
+@@ -174,11 +174,11 @@ public class GroupConversationInterceptor implements MUCEventListener {
+ 
+     @Override
+     public void privateMessageRecieved(JID toJID, JID fromJID, Message message) {
+-        if(message.getBody() != null) {
++        final boolean isArchivable = ArchivingRules.isArchivable(message);
++        if (message.getBody() != null || isArchivable) {
+             final JID roomJID = message.getFrom().asBareJID();
+             final String senderNickname = message.getFrom().getResource();
+             final Date now = new Date();
+-            final boolean isArchivable = ArchivingRules.isArchivable(message);
+             final String body = isArchivable ? message.getBody() : null;
+             final String stanza = isArchivable ? message.toXML() : null;
+             // When a private message is stored in a personal archive, it is stored as a regular 'one-on-one' message.
+diff --git a/src/test/java/com/reucon/openfire/plugin/archive/model/ArchivedMessageTest.java b/src/test/java/com/reucon/openfire/plugin/archive/model/ArchivedMessageTest.java
+new file mode 100644
+index 0000000..adf7799
+--- /dev/null
++++ b/src/test/java/com/reucon/openfire/plugin/archive/model/ArchivedMessageTest.java
+@@ -0,0 +1,73 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.reucon.openfire.plugin.archive.model;
++
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.container.PluginManager;
++import org.junit.AfterClass;
++import org.junit.BeforeClass;
++import org.junit.Test;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++
++import java.util.Date;
++import java.util.Optional;
++
++import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
++
++/**
++ * Verifies the implementation of {@link ArchivedMessage}.
++ */
++public class ArchivedMessageTest
++{
++    /**
++     * Installs a stand-in server before {@link ArchivedMessage} is loaded, as its settings look up the plugin.
++     */
++    @BeforeClass
++    public static void setUpServer()
++    {
++        final PluginManager pluginManager = mock(PluginManager.class);
++        when(pluginManager.getPluginByName(anyString())).thenReturn(Optional.empty());
++        final XMPPServer server = mock(XMPPServer.class);
++        when(server.getPluginManager()).thenReturn(pluginManager);
++        XMPPServer.setInstance(server);
++    }
++
++    @AfterClass
++    public static void tearDownServer()
++    {
++        XMPPServer.setInstance(null);
++    }
++
++    /**
++     * A message that was archived without a body is returned as it was sent: without a body.
++     */
++    @Test
++    public void testStanzaWithoutBody() throws Exception
++    {
++        final ArchivedMessage archived = new ArchivedMessage(1L, new Date(), ArchivedMessage.Direction.from,
++            new JID("romeo@example.org"), null, "<message type='chat'><displayed xmlns='urn:xmpp:chat-markers:0' id='m0'/></message>");
++
++        final Message stanza = archived.getStanza();
++
++        assertNotNull(stanza.getChildElement("displayed", "urn:xmpp:chat-markers:0"));
++        assertNull(stanza.getElement().element("body"));
++    }
++}
+diff --git a/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java b/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
+index f052617..397f66a 100644
+--- a/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
++++ b/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
+@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.anyString;
+ import static org.mockito.Mockito.doReturn;
+ import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.mockStatic;
++import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.spy;
+ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+@@ -141,4 +142,37 @@ public class ArchiveInterceptorTest
+         assertNull(stanza.getValue());
+         assertTrue(stanzaIDs(message).isEmpty());
+     }
++
++    /**
++     * A message without a body that is part of a conversation is archived, and gets an identifier of the archive.
++     */
++    @Test
++    public void testMessageWithoutBodyIsArchived() throws Exception
++    {
++        final Message message = message("<displayed xmlns='urn:xmpp:chat-markers:0' id='m0'/>");
++
++        route(message);
++
++        final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
++        final ArgumentCaptor<String> stanza = ArgumentCaptor.forClass(String.class);
++        verify(conversationManager).processMessage(any(), any(), body.capture(), stanza.capture(), any());
++        assertNull(body.getValue());
++        assertTrue(stanza.getValue().contains("displayed"));
++        assertEquals(1, stanzaIDs(message).size());
++        assertTrue(stanza.getValue().contains(stanzaIDs(message).get(0).attributeValue("id")));
++    }
++
++    /**
++     * A message without a body that has no meaning after the fact is ignored, as is any message without a body when
++     * messages are not archived.
++     */
++    @Test
++    public void testOtherMessageWithoutBodyIsIgnored() throws Exception
++    {
++        route(message("<composing xmlns='http://jabber.org/protocol/chatstates'/>"));
++        when(conversationManager.isMessageArchivingEnabled()).thenReturn(false);
++        route(message("<displayed xmlns='urn:xmpp:chat-markers:0' id='m0'/>"));
++
++        verify(conversationManager, never()).processMessage(any(), any(), any(), any(), any());
++    }
+ }
+diff --git a/src/test/java/org/jivesoftware/openfire/archive/ArchivingRulesTest.java b/src/test/java/org/jivesoftware/openfire/archive/ArchivingRulesTest.java
+index 48f7120..4f5e843 100644
+--- a/src/test/java/org/jivesoftware/openfire/archive/ArchivingRulesTest.java
++++ b/src/test/java/org/jivesoftware/openfire/archive/ArchivingRulesTest.java
+@@ -68,4 +68,55 @@ public class ArchivingRulesTest
+         assertTrue(isArchivable("<body>Hello!</body><no-copy xmlns='urn:xmpp:hints'/>"));
+         assertTrue(isArchivable("<body>Hello!</body><no-store xmlns='urn:example:other'/>"));
+     }
++
++    /**
++     * A message without a body, and without anything that makes it part of a conversation, is not to be archived.
++     */
++    @Test
++    public void testNoBody() throws Exception
++    {
++        assertFalse(isArchivable(""));
++        assertFalse(isArchivable("<active xmlns='http://jabber.org/protocol/chatstates'/>"));
++        assertFalse(isArchivable("<event xmlns='http://jabber.org/protocol/pubsub#event'/>"));
++        assertFalse(isArchivable("<received xmlns='urn:xmpp:carbons:2'/>"));
++        assertFalse(isArchivable("<request xmlns='urn:xmpp:receipts'/>"));
++        assertFalse(isArchivable("<markable xmlns='urn:xmpp:chat-markers:0'/>"));
++    }
++
++    /**
++     * A message without a body is to be archived when a user that was offline needs it to have a complete view of a
++     * conversation.
++     */
++    @Test
++    public void testNoBodyButPartOfConversation() throws Exception
++    {
++        assertTrue(isArchivable("<propose xmlns='urn:xmpp:jingle-message:0' id='c1'/>"));
++        assertTrue(isArchivable("<reactions xmlns='urn:xmpp:reactions:0' id='m0'><reaction>+</reaction></reactions>"));
++        assertTrue(isArchivable("<received xmlns='urn:xmpp:receipts' id='m0'/>"));
++        assertTrue(isArchivable("<displayed xmlns='urn:xmpp:chat-markers:0' id='m0'/>"));
++        assertTrue(isArchivable("<retract xmlns='urn:xmpp:message-retract:1' id='m0'/>"));
++        assertTrue(isArchivable("<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'/></encrypted>"));
++        assertTrue(ArchivingRules.isArchivable(message("groupchat", "<retract xmlns='urn:xmpp:message-retract:1' id='m0'/>")));
++    }
++
++    /**
++     * The 'store' hint of XEP-0334 causes a message to be archived, unless it is an error, or has a contradicting hint.
++     */
++    @Test
++    public void testStoreHint() throws Exception
++    {
++        assertTrue(isArchivable("<example xmlns='urn:example:other'/><store xmlns='urn:xmpp:hints'/>"));
++        assertFalse(isArchivable("<store xmlns='urn:xmpp:hints'/><no-store xmlns='urn:xmpp:hints'/>"));
++        assertFalse(ArchivingRules.isArchivable(message("error", "<store xmlns='urn:xmpp:hints'/>")));
++        assertFalse(ArchivingRules.isArchivable(message("headline", "<store xmlns='urn:xmpp:hints'/>")));
++    }
++
++    /**
++     * The hints that prevent storage also apply to messages without a body.
++     */
++    @Test
++    public void testNoBodyNotToBeStored() throws Exception
++    {
++        assertFalse(isArchivable("<propose xmlns='urn:xmpp:jingle-message:0' id='c1'/><no-store xmlns='urn:xmpp:hints'/>"));
++    }
+ }

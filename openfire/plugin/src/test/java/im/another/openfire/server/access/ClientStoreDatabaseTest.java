@@ -44,16 +44,16 @@ class ClientStoreDatabaseTest extends DatabaseTest {
     @Test
     void whatIsRememberedOfAUserAgent() throws Exception {
         long now = ClientStore.now();
-        store.signedIn("ann", agent("a", "app", true), now - 10);
-        store.signedIn("ann", agent("a", null, false), now);
-        assertEquals(List.of(new Clients.Remembered("a", "app", null, true, now - 10, now)), store.of("ann"));
+        store.signedIn("ann", agent("a", "app", true), "r1", now - 10);
+        store.signedIn("ann", agent("a", null, false), "r2", now);
+        assertEquals(List.of(new Clients.Remembered("a", "app", null, "r2", true, now - 10, now)), store.of("ann"));
         store.seen("ann", "a", now + 5);
         assertEquals(now + 5, store.of("ann").get(0).last());
-        store.signedIn("nobody", agent("a", null, true), now); // removed meanwhile: no row, no error
+        store.signedIn("nobody", agent("a", null, true), "r", now); // removed meanwhile: no row, no error
         assertEquals(List.of(), store.of("nobody"));
         store.forget("ann", "a");
         assertEquals(List.of(), store.of("ann"));
-        store.signedIn("ann", agent("a", null, true), now);
+        store.signedIn("ann", agent("a", null, true), "r", now);
         remove("ann");
         assertEquals(0, count("SELECT count(*) FROM anotherim_clients"));
     }
@@ -62,12 +62,12 @@ class ClientStoreDatabaseTest extends DatabaseTest {
     void aClientThatNamesNewIdsFillsNoTable() throws Exception {
         long now = ClientStore.now();
         for (int i = 0; i < ClientStore.MAX_AGENTS + 20; i++) {
-            store.signedIn("ann", agent("a" + i, null, true), now + i);
+            store.signedIn("ann", agent("a" + i, null, true), "r", now + i);
         }
         List<Clients.Remembered> kept = store.of("ann");
         assertEquals(ClientStore.MAX_AGENTS, kept.size());
         assertEquals("a" + (ClientStore.MAX_AGENTS + 19), kept.get(0).agent());
-        store.signedIn("ann", agent("old", null, true), now - 31 * 86400);
+        store.signedIn("ann", agent("old", null, true), "r", now - 31 * 86400);
         assertTrue(store.of("ann").stream().noneMatch(r -> r.agent().equals("old")));
     }
 

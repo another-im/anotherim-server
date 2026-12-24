@@ -35,6 +35,7 @@ class ClientStore {
               agent text NOT NULL,
               software text,
               device text,
+              resource text,
               password boolean NOT NULL,
               first_seen bigint NOT NULL,
               last_seen bigint NOT NULL,
@@ -49,13 +50,13 @@ class ClientStore {
         return now() - 86400L * Settings.number("access.keep-days", 30);
     }
 
-    void signedIn(String username, Clients.Agent agent, long now) throws SQLException {
-        Sql.update("INSERT INTO anotherim_clients (username, agent, software, device, password, first_seen, last_seen)"
-                + " SELECT username, ?, ?, ?, ?, ?, ? FROM ofUser WHERE username = ?"
+    void signedIn(String username, Clients.Agent agent, String resource, long now) throws SQLException {
+        Sql.update("INSERT INTO anotherim_clients (username, agent, software, device, resource, password, first_seen,"
+                + " last_seen) SELECT username, ?, ?, ?, ?, ?, ?, ? FROM ofUser WHERE username = ?"
                 + " ON CONFLICT (username, agent) DO UPDATE SET software = COALESCE(EXCLUDED.software, anotherim_clients.software),"
-                + " device = COALESCE(EXCLUDED.device, anotherim_clients.device),"
+                + " device = COALESCE(EXCLUDED.device, anotherim_clients.device), resource = EXCLUDED.resource,"
                 + " password = anotherim_clients.password OR EXCLUDED.password, last_seen = EXCLUDED.last_seen",
-            agent.agent(), agent.software(), agent.device(), agent.password(), now, now, username);
+            agent.agent(), agent.software(), agent.device(), resource, agent.password(), now, now, username);
         Sql.update("DELETE FROM anotherim_clients WHERE username = ? AND (last_seen < ? OR agent NOT IN"
                 + " (SELECT agent FROM anotherim_clients WHERE username = ? ORDER BY last_seen DESC LIMIT " + MAX_AGENTS + "))",
             username, oldest(), username);
@@ -70,10 +71,10 @@ class ClientStore {
     }
 
     List<Clients.Remembered> of(String username) throws SQLException {
-        return Sql.query("SELECT agent, software, device, password, first_seen, last_seen FROM anotherim_clients"
+        return Sql.query("SELECT agent, software, device, resource, password, first_seen, last_seen FROM anotherim_clients"
                 + " WHERE username = ? AND last_seen >= ? ORDER BY last_seen DESC",
-            rs -> new Clients.Remembered(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4), rs.getLong(5),
-                rs.getLong(6)), username, oldest());
+            rs -> new Clients.Remembered(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getBoolean(5),
+                rs.getLong(6), rs.getLong(7)), username, oldest());
     }
 
     /** The user agents that hold a FAST token that still works: Openfire's current ones and those issued, not yet used. */

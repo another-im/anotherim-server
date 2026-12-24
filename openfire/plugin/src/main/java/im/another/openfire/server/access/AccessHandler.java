@@ -16,6 +16,7 @@
 package im.another.openfire.server.access;
 
 import im.another.openfire.server.common.Sessions;
+import im.another.openfire.server.common.Worker;
 import org.dom4j.Element;
 import org.jivesoftware.openfire.IQHandlerInfo;
 import org.jivesoftware.openfire.SessionManager;
@@ -42,10 +43,18 @@ class AccessHandler extends IQHandler {
 
     private final IQHandlerInfo info = new IQHandlerInfo("list", Clients.NAMESPACE);
     private final ClientStore store;
+    private final PushRegistrations push;
+    /** The requests, one at a time off Openfire's threads: each reads the database. */
+    private final Worker worker = new Worker("access-requests", 64);
 
-    AccessHandler(ClientStore store) {
+    AccessHandler(ClientStore store, PushRegistrations push) {
         super("XEP-0494 Client Access Management");
         this.store = store;
+        this.push = push;
+    }
+
+    void stopWorker() {
+        worker.stop();
     }
 
     @Override
@@ -70,6 +79,16 @@ class AccessHandler extends IQHandler {
                 || asking.isAnonymousUser()) {
             return error(packet, PacketError.Condition.forbidden, "Only the account's owner manages its clients");
         }
+        IQ copy = packet.createCopy(); // Openfire's is not kept
+        return worker.submit(() -> {
+            IQ reply = answer(copy, asking, domain);
+            if (reply != null) {
+                asking.process(reply);
+            }
+        }) ? null : error(packet, PacketError.Condition.resource_constraint, null);
+    }
+
+    private IQ answer(IQ packet, ClientSession asking, String domain) {
         String username = packet.getFrom().getNode();
         Element child = packet.getChildElement();
         try {
@@ -93,7 +112,7 @@ class AccessHandler extends IQHandler {
 
     private List<Clients.Client> clients(String username, String domain) throws Exception {
         return Clients.build(username, domain, AccessModule.sessions(username), store.of(username), store.tokens(username),
-            AccessModule.push().of(username), ClientStore.now());
+            push.of(username), ClientStore.now());
     }
 
     private IQ revoke(IQ packet, ClientSession asking, String username, String domain, String id) throws Exception {
@@ -105,7 +124,7 @@ class AccessHandler extends IQHandler {
             store.deleteTokens(username, client.agent);
         }
         for (var registration : client.push) {
-            AccessModule.push().delete(username, registration.id());
+            push.delete(username, registration.id());
         }
         if (client.agent != null) {
             store.forget(username, client.agent);
@@ -128,7 +147,7 @@ class AccessHandler extends IQHandler {
     private void sweep(String username, String agent) {
         boolean found = false;
         for (ClientSession session : Sessions.of(username)) {
-            if (agent.equals(AccessModule.agentOf(session)) && AccessModule.byToken(session)) {
+            if (agent.equals(AccessModule.agent(session).agent()) && AccessModule.byToken(session)) {
                 found = true;
                 AccessModule.end(session);
             }

@@ -17,6 +17,7 @@ package im.another.openfire.server.access;
 
 import im.another.openfire.server.Module;
 import im.another.openfire.server.common.Sessions;
+import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.common.Worker;
 import org.dom4j.Element;
 import org.jivesoftware.openfire.XMPPServer;
@@ -49,25 +50,14 @@ public class AccessModule implements Module, SessionEventListener {
     private static final String ADDRESS = "anotherim.access.address";
     private static final int MAX_TEXT = 128;
 
-    private static volatile PushRegistrations push = PushRegistrations.NONE;
-
+    private final PushRegistrations push;
     private final ClientStore store = new ClientStore();
     private final UserFeaturesProvider features = () -> List.of(Clients.NAMESPACE).iterator();
     private Worker worker;
     private AccessHandler handler;
 
-    /** The push module's registrations; null when it stops. */
-    public static void setPushRegistrations(PushRegistrations registrations) {
-        push = registrations == null ? PushRegistrations.NONE : registrations;
-    }
-
-    /** The user agent id (XEP-0388) that SESSION logged in with, null when it named none. */
-    public static String agentOf(Session session) {
-        return agent(session).agent();
-    }
-
-    static PushRegistrations push() {
-        return push;
+    public AccessModule(PushRegistrations push) {
+        this.push = push;
     }
 
     @Override
@@ -77,9 +67,12 @@ public class AccessModule implements Module, SessionEventListener {
 
     @Override
     public void start() throws Exception {
+        if (!Sql.available(Log, "The list of an account's clients (XEP-0494) is off.")) {
+            return;
+        }
         ClientStore.define();
         worker = new Worker("access", 1000);
-        handler = new AccessHandler(store);
+        handler = new AccessHandler(store, push);
         XMPPServer.getInstance().getIQRouter().addHandler(handler);
         XMPPServer.getInstance().getIQDiscoInfoHandler().addUserFeaturesProvider(features);
         SessionEventDispatcher.addListener(this);
@@ -89,8 +82,11 @@ public class AccessModule implements Module, SessionEventListener {
     public void stop() {
         SessionEventDispatcher.removeListener(this);
         XMPPServer.getInstance().getIQDiscoInfoHandler().removeUserFeaturesProvider(features);
-        XMPPServer.getInstance().getIQRouter().removeHandler(handler);
-        worker.stop();
+        if (handler != null) { // the start may have failed at the table
+            XMPPServer.getInstance().getIQRouter().removeHandler(handler);
+            handler.stopWorker();
+            worker.stop();
+        }
     }
 
     /** What the login said, from Openfire's session data; none kept by us when the session is older than the module. */
@@ -169,7 +165,8 @@ public class AccessModule implements Module, SessionEventListener {
             local.setSessionData(ADDRESS, address);
         }
         if (agent.agent() != null) {
-            remember(local, username -> store.signedIn(username, agent, ClientStore.now()));
+            String resource = local.getAddress().getResource();
+            remember(local, username -> store.signedIn(username, agent, resource, ClientStore.now()));
         }
     }
 

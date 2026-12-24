@@ -16,6 +16,7 @@
 package im.another.openfire.server.common;
 
 import org.jivesoftware.database.DbConnectionManager;
+import org.slf4j.Logger;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -35,11 +36,21 @@ public final class Sql {
     private Sql() {
     }
 
+    /**
+     * Whether the database is PostgreSQL, which these modules' tables and triggers are written for. On another one
+     * (Openfire's embedded database) a module that needs them stays off, and says so in one line: WHAT, a sentence.
+     */
+    public static boolean available(Logger log, String what) {
+        DbConnectionManager.DatabaseType type = DbConnectionManager.getDatabaseType();
+        if (type == DbConnectionManager.DatabaseType.postgresql) {
+            return true;
+        }
+        log.warn("{} It needs PostgreSQL, and the database is {}.", what, type);
+        return false;
+    }
+
     /** Makes a module's tables, functions and triggers in one transaction; each statement can be run again. */
     public static void define(String... statements) throws SQLException {
-        if (DbConnectionManager.getDatabaseType() != DbConnectionManager.DatabaseType.postgresql) {
-            throw new SQLException("This needs PostgreSQL, the database is " + DbConnectionManager.getDatabaseType());
-        }
         Connection con = DbConnectionManager.getTransactionConnection();
         boolean abort = true;
         try (Statement st = con.createStatement()) {

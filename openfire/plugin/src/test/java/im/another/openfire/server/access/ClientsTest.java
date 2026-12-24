@@ -37,13 +37,13 @@ class ClientsTest {
         return Clients.build("ann", "example.com",
             List.of(session("1", "phone-id", "phone", NOW - 100, true), session("2", "laptop-id", "laptop", 0, true),
                 session("3", "laptop-id", "laptop", 0, false), session("4", null, null, 0, true)),
-            List.of(new Clients.Remembered("laptop-id", "old", "old", true, NOW - 9000, NOW - 600),
-                new Clients.Remembered("tablet-id", "app", "tablet", true, NOW - 8000, NOW - 700),
-                new Clients.Remembered("desk-id", "app", "desk", false, NOW - 8000, NOW - 700)),
+            List.of(new Clients.Remembered("laptop-id", "old", "old", "r-2", true, NOW - 9000, NOW - 600),
+                new Clients.Remembered("tablet-id", "app", "tablet", "r-tablet", true, NOW - 8000, NOW - 700),
+                new Clients.Remembered("desk-id", "app", "desk", null, false, NOW - 8000, NOW - 700)),
             Set.of("phone-id", "tablet-id", "unseen-id"),
-            List.of(new PushRegistrations.Registration("1", "push.example.org", "laptop-id", null, 5),
-                new PushRegistrations.Registration("2", "push.example.org", null, "r-4", 5),
-                new PushRegistrations.Registration("3", "push.example.org", null, null, 5)), NOW);
+            List.of(new PushRegistrations.Registration("1", "push.example.org", "r-2", 5),
+                new PushRegistrations.Registration("2", "push.example.org", "r-tablet", 5),
+                new PushRegistrations.Registration("3", "push.example.org", "gone", 5)), NOW);
     }
 
     private static Element client(Element list, String device) {
@@ -84,6 +84,7 @@ class ClientsTest {
         assertEquals(java.time.Instant.ofEpochSecond(NOW).toString(), laptop.elementText("last-seen"));
 
         Element tablet = client(list, "tablet");
+        assertEquals(1, tablet.elements().stream().filter(e -> "push".equals(e.getName())).count(), "by its last resource");
         assertEquals("access", tablet.attributeValue("type"));
         assertEquals("false", tablet.attributeValue("connected"));
         assertEquals("unrestricted", tablet.element("permission").attributeValue("status"));

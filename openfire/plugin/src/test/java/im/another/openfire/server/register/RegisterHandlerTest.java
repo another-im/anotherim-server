@@ -189,7 +189,8 @@ class RegisterHandlerTest {
         ask(session, "get", GET);
         refused(ask(session, "set", plain("ann", "secret")), PacketError.Condition.not_allowed, null);
         Element form = form(ask(session, "get", GET));
-        refused(submit(session, form, "ann", "example.comx"), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
+        refused(submit(session, form, "ann", "example.com"
+            + HashcashTest.wrong("example.com", field(form, "SHA-256").attributeValue("label"))), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
         refused(submit(session, form, "ann", null), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
         ask(session, "get", GET);
         refused(submit(session, form, "ann", null), PacketError.Condition.not_allowed, null); // the earlier form's

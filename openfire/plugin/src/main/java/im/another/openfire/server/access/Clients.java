@@ -54,8 +54,9 @@ final class Clients {
                        String capsNode, Agent agent) {
     }
 
-    /** What is remembered of a user agent. */
-    record Remembered(String agent, String software, String device, boolean password, long first, long last) {
+    /** What is remembered of a user agent; RESOURCE: its last session's. */
+    record Remembered(String agent, String software, String device, String resource, boolean password, long first,
+                      long last) {
     }
 
     static final class Client {
@@ -64,6 +65,8 @@ final class Clients {
         String software;
         String device;
         String uri;
+        /** Its last session's, while it has none. */
+        String resource;
         boolean password;
         boolean fast;
         long first;
@@ -105,6 +108,7 @@ final class Clients {
             c.software = c.software == null ? r.software() : c.software;
             c.device = c.device == null ? r.device() : c.device;
             c.password |= r.password();
+            c.resource = r.resource();
             c.first = c.first == 0 ? r.first() : Math.min(c.first, r.first());
             c.last = Math.max(c.last, r.last());
         }
@@ -120,8 +124,8 @@ final class Clients {
     private static Client maker(Iterable<Client> known, PushRegistrations.Registration r, String username, String domain,
                                 Map<String, Client> clients) {
         for (Client c : known) {
-            if (r.agent() != null ? r.agent().equals(c.agent)
-                : r.resource() != null && c.sessions.stream().anyMatch(s -> r.resource().equals(s.resource()))) {
+            if (r.resource() != null && (r.resource().equals(c.resource)
+                    || c.sessions.stream().anyMatch(s -> r.resource().equals(s.resource())))) {
                 return c;
             }
         }

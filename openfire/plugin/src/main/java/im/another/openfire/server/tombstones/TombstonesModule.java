@@ -17,10 +17,13 @@ package im.another.openfire.server.tombstones;
 
 import im.another.openfire.server.Module;
 import im.another.openfire.server.common.Sessions;
+import im.another.openfire.server.common.Sql;
 import org.jivesoftware.openfire.event.UserEventDispatcher;
 import org.jivesoftware.openfire.event.UserEventListener;
 import org.jivesoftware.openfire.session.ClientSession;
 import org.jivesoftware.openfire.user.User;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.xmpp.packet.StreamError;
 
 import java.time.Duration;
@@ -33,6 +36,8 @@ import java.util.Map;
  * The triggers stay in the database when the plugin is unloaded: a deleted name stays taken.
  */
 public class TombstonesModule implements Module, UserEventListener {
+    private static final Logger Log = LoggerFactory.getLogger(TombstonesModule.class);
+
     @Override
     public String name() {
         return "tombstones";
@@ -41,6 +46,9 @@ public class TombstonesModule implements Module, UserEventListener {
     @Override
     public void start() throws Exception {
         UserEventDispatcher.addListener(this);
+        if (!Sql.available(Log, "Names of deleted accounts are not kept: they can be registered again.")) {
+            return;
+        }
         try {
             Tombstones.define();
         } catch (Exception e) {

@@ -29,6 +29,15 @@ public class HashcashTest {
         }
     }
 
+    /** A counter that does not solve it: any one text does so once in 16 to the label's digits. */
+    public static String wrong(String prefix, String label) {
+        for (int n = 0; ; n++) {
+            if (!Hashcash.verify(prefix + "x" + n, prefix, label)) {
+                return "x" + n;
+            }
+        }
+    }
+
     @Test
     void aLabelHasItsDigitsTheFirstEightOrMore() {
         for (int digits = 1; digits <= Hashcash.MAX_DIGITS; digits++) {
