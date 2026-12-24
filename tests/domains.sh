@@ -28,7 +28,9 @@
 # image's): ejabberd starts with both hosts; an account of each, by
 # ejabberdctl and in band; a message from one domain's account to the
 # other's arrives; each domain's own rooms answer; the second domain's
-# service discovery lists push.<first> and its own conference; admin@<first>
+# service discovery lists push.<first>, upload.<first> and its own
+# conference; an account of each domain uploads a file and reads it back;
+# admin@<first>
 # is the administrator and admin@<second> is not, nor can a client register
 # it; with a quota-exempt.yml the server starts and the named account is
 # outside the quota's access rule. With MUX_IMAGE too: ROOMS=mux for the two
@@ -191,7 +193,10 @@ s.close()' "bob@$B" secret-bob 2>&1 || true)
     check "the second domain's service discovery lists its own rooms, push.<first> and upload.<first>" \
         eval 'l=$(head -1 <<<"$items"); grep -qw "conference.$B" <<<"$l" && grep -qw "push.$D" <<<"$l" && grep -qw "upload.$D" <<<"$l" && ! grep -qw "conference.$D" <<<"$l" && ! grep -qw "upload.$B" <<<"$l"'
     out=$(py /c.py upload localhost 5223 bob@$B secret-bob upload.$D http://localhost:5445 2>&1 || true); sed 's/^/      /' <<<"$out" | tail -3
-    check "an account of the second domain gets an upload slot at upload.<first> and the file goes through" \
+    out1=$(py /c.py upload localhost 5223 ann@$D secret-ann upload.$D http://localhost:5445 2>&1 || true)
+    check "an account of the first domain uploads and reads its file back, as with one domain" \
+        eval 'grep -q "^put: 201" <<<"$out1" && grep -q "^get through .*: 200 same" <<<"$out1" && grep -q "^put https://upload.$D/files/" <<<"$out1"'
+    check "an account of the second domain uploads through upload.<first> and reads its file back" \
         eval 'grep -q "^put: 201" <<<"$out" && grep -q "^get through .*: 200 same" <<<"$out"'
     check "and its rooms answer" grep -q '^rooms: .*conference/text' <<<"$items"
     items=$(py -c '
