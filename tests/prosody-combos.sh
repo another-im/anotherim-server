@@ -25,7 +25,8 @@
 # back and moderated, an upload; the log without an error. Push, to two
 # phones whose sessions hibernate (XEP-0198) in a room, one registered as
 # any app does it (plain) and one as another.im's (apush: the device's key,
-# calls, read): a chat's message, a room's message, a mention, a call, the
+# calls, read): a chat's message, a room's message, a mention (also to two
+# phones whose sessions have ended), a call, the
 # chat read on another device. The account probe of the gateways (a chat
 # message without a body, with no-store, from a component): what it leaves
 # in the offline store and the archive and pushes, to a hibernating phone and
@@ -86,7 +87,7 @@ sed -i 's/^disable_sasl_mechanisms = { "PLAIN"; /disable_sasl_mechanisms = { /' 
 printf '\nComponent ("probe."..domain)\n\tcomponent_secret = "probe-secret"\n' >> "$cfg"
 printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    volumes:' \
     "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
-    '  postgres: {cpus: 0.5, mem_limit: 1g}' '  apushd: {cpus: 0.25, mem_limit: 256m}' \
+    "  postgres: {cpus: 0.5, mem_limit: 1g, command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]}" '  apushd: {cpus: 0.25, mem_limit: 256m}' \
     '  turn: {cpus: 0.25, mem_limit: 256m}' > "$state/combo.yaml"
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
@@ -207,6 +208,12 @@ else
     step "a room's message"
     c fmuc frank@$DOMAIN secret-frank $room frank mention:carol mention:faye >/dev/null; sleep 6
     step "a mention in the room"
+    # two more phones whose sessions have ENDED after they sat in the room (no hibernation: the stream closed)
+    enable gina offline "join=$room/gina" "${apush_fields[@]}" >/dev/null; enable hana offline "join=$room/hana" >/dev/null
+    ga=$(kinds tok-gina) ha=$(kinds tok-hana)
+    c fmuc frank@$DOMAIN secret-frank $room frank groupchat mention:gina mention:hana >/dev/null; sleep 6
+    note "a room's message and a mention, phones whose sessions have ended: apush phone [$(delta "$ga" "$(kinds tok-gina)")] plain phone [$(delta "$ha" "$(kinds tok-hana)")]"
+    last_a=$(kinds tok-carol) last_b=$(kinds tok-faye)
     for u in carol faye; do c fsend dave@$DOMAIN secret-dave $u@$DOMAIN propose >/dev/null; done; sleep 6
     step "a call offered"
     for u in carol faye; do c fsend dave@$DOMAIN secret-dave $u@$DOMAIN retract >/dev/null; done; sleep 6
