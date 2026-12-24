@@ -259,7 +259,7 @@ public class Setup {
         else run(db, "INSERT INTO ofMucService (serviceID, subdomain, isHidden) VALUES (1, 'conference', 0) ON CONFLICT DO NOTHING");
     }
 
-    /** push.<domain> always, mux. (conference. with ROOMS=mux) and telegram. when they are on: who may connect, each with its secret. */
+    /** push.<domain> always, mux. (conference. with ROOMS=mux), telegram. and delta. when they are on: who may connect, each with its secret. */
     static void components(Connection db) throws SQLException {
         Map<String, String> parts = new LinkedHashMap<>();
         parts.put("push", need("PUSH_SECRET"));
@@ -267,6 +267,7 @@ public class Setup {
         parts.put("mux", mux && !rooms ? need("MUX_SECRET") : null);
         parts.put("conference", rooms ? need("MUX_SECRET") : null);
         parts.put("telegram", "1".equals(env.get("TACKYGRAM")) ? need("TELEGRAM_SECRET") : null);
+        parts.put("delta", "1".equals(env.get("DELTAGRAM")) ? need("DELTA_SECRET") : null);
         for (Map.Entry<String, String> p : parts.entrySet()) {
             run(db, "DELETE FROM ofExtComponentConf WHERE subdomain = ?", p.getKey());
             if (p.getValue() != null) {
@@ -274,17 +275,21 @@ public class Setup {
                     p.getKey(), p.getValue());
             }
         }
-        // the gateway acts for the users (XEP-0356, the plugin privilege): their contacts, their messages from Telegram's own
-        // apps, the block list. Its README asks for the rooms' bookmarks too, "iq both http://jabber.org/protocol/pubsub node
-        // urn:xmpp:bookmarks:1": not granted while the gateway is 0.6. Openfire refuses its publish-options (it has no
-        // pubsub#send_last_published_item) and 0.6 takes that for a success, so the groups would not come at all; without the
-        // entry they come as invitations. To be added with the first tackygram that publishes again without the options.
-        String grant = "plugin.privilege.grant.telegram." + need("XMPP_DOMAIN");
-        run(db, "DELETE FROM ofProperty WHERE name = ?", grant);
-        if (parts.get("telegram") != null) {
-            run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES (?, ?, 0)", grant, "roster both nopush; message outgoing; "
-                + "iq both urn:xmpp:blocking");
-        }
+        // The gateways act for the users (XEP-0356, the plugin privilege): their contacts and their messages from the other
+        // network's own apps; for Telegram the block list, for Delta Chat the users' presence and their personal nodes: the
+        // rooms' bookmarks, and the companion's public key, whose node is named after it. deltagram 0.0.6 loses the
+        // bookmarks here, a later one is needed: Openfire has no pubsub#send_last_published_item and refuses a publish that
+        // asks for it. tackygram 0.6 takes that refusal for a success, so the bookmarks ("iq both
+        // http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1") are not granted to it, and the groups come as
+        // invitations; to be added with 0.7.
+        grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking");
+        grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; iq both http://jabber.org/protocol/pubsub");
+    }
+
+    static void grant(Connection db, String part, Map<String, String> parts, String what) throws SQLException {
+        String name = "plugin.privilege.grant." + part + "." + need("XMPP_DOMAIN");
+        run(db, "DELETE FROM ofProperty WHERE name = ?", name);
+        if (parts.get(part) != null) run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES (?, ?, 0)", name, what);
     }
 
     /** XEP-0215: the TURN server beside, for the plugin externalservicediscovery, whose table is made here before it is loaded. */
