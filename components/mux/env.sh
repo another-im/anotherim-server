@@ -89,7 +89,7 @@ mux_write() {
           for d in $(mux_others); do
               n=mux-$(echo "$d" | tr . -)
               echo "  $n:"
-              echo "    extends: {file: ../../compose.mux.yaml, service: mux}"
+              echo "    extends: {file: compose.mux.yaml, service: mux}"
               echo "    command: [\"-data\", \"/var/lib/mux\", \"-voice\", \"off\", \"-turn\", \"off\","
               echo "              \"-tls-cert\", \"/run/tls/cert.pem\", \"-tls-key\", \"/run/tls/key.pem\"]"
               echo "    env_file: !override"
