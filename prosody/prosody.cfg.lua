@@ -15,7 +15,10 @@
 --                         PGSSLMODE, set by entrypoint.sh)
 --   TURN_SECRET           shared with the TURN server beside (compose.prosody.yaml)
 --   PUSH_SECRET           push.<domain>'s, apushd
---   MUX, TACKYGRAM        1: the component mux.<domain>, telegram.<domain>
+--   MUX, TACKYGRAM        1: the component mux.<domain>, telegram.<domain>;
+--                         with MUX the domain takes the rooms' guests
+--   ANONYMOUS_POW         the guests' proof of work in hex digits, 0 none
+--   PUBLIC_IP             the bytestreams proxy's address
 --   MUX_SECRET, TELEGRAM_SECRET
 --                         their secrets, each its own
 --   FEDERATION            off: no federation (make env writes the line when
@@ -96,6 +99,8 @@ network_settings = { read_timeout = 240 }
 component_ports = { 5347; 5348; 5350 }
 component_interfaces = { "127.0.0.1" }
 
+proxy65_ports = { 7777 }
+
 ---- HTTP: 5443 with the domain's certificate (the WebSocket, host-meta,
 -- uploads), 5445 plain, for the operator's TLS proxy to the uploads
 https_ports = { 5443 }
@@ -121,6 +126,9 @@ modules_enabled = {
 	-- community modules (prosody/modules.sha256): XEP-0388 SASL2, XEP-0386
 	-- Bind 2, XEP-0198 inline, XEP-0484 FAST, XEP-0494 client access
 	"sasl2"; "sasl2_bind2"; "sasl2_sm"; "sasl2_fast"; "client_management";
+	-- ours: a token's session may not change the password; a storage quota
+	-- per account; the bytestreams proxy's last block (each file says why)
+	"token_session"; "account_quota"; "proxy65_flush";
 }
 
 ---- Registration: with an invitation, one account an address every
@@ -133,10 +141,13 @@ end
 allow_user_invites = ENV_USER_INVITES == "1"
 allow_contact_invites = true
 
----- Archives: kept until deleted, as ejabberd's (no quota per account here)
+---- Archives: kept until deleted or, past the account's 128 MiB, the oldest
+-- first (mod_account_quota)
 archive_expires_after = "never"
 default_archive_policy = true
 max_archive_query_results = 250
+
+account_quota = Lua.tonumber(ENV_ACCOUNT_QUOTA or "134217728") -- another one in tests alone
 
 pep_max_items = 10000
 
@@ -155,8 +166,15 @@ turn_external_secret = ENV_TURN_SECRET
 -- may do for this domain's users, that component alone, by name: read and
 -- write their rosters, send messages as them, and iqs of the two
 -- namespaces, the blocklist and pubsub (bookmarks). Loaded only with it.
+local with_parts = { }
+if ENV_TACKYGRAM == "1" then with_parts[#with_parts + 1] = "privilege" end
+if ENV_MUX == "1" then with_parts[#with_parts + 1] = "guests" end
+
 VirtualHost (domain)
-	modules_enabled = ENV_TACKYGRAM == "1" and { "privilege" } or { }
+	modules_enabled = with_parts
+	-- anonymous logins for the group rooms' guests (mod_guests)
+	guests_services = { "conference."..domain; "mux."..domain }
+	guests_pow = Lua.tonumber(ENV_ANONYMOUS_POW)
 	privileged_entities = ENV_TACKYGRAM == "1" and {
 		["telegram."..domain] = {
 			roster = "both";
@@ -188,6 +206,11 @@ Component ("upload."..domain) "http_file_share"
 	http_file_share_daily_quota = 1073741824
 	http_file_share_expires_after = "never"
 	http_file_share_access = ENV_TACKYGRAM == "1" and { "telegram."..domain } or { }
+
+-- XEP-0065 bytestreams, the relay of file transfers whose two clients
+-- cannot connect to each other, for the accounts, by address: no DNS name
+Component ("proxy."..domain) "proxy65"
+	proxy65_address = ENV_PUBLIC_IP
 
 -- the sticker catalogue (README.md "Sticker packs"): nodes made by the admins
 Component ("pubsub."..domain) "pubsub"

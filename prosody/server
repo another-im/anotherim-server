@@ -2,7 +2,7 @@
 # describes the keys.
 title=Prosody
 protocol=xmpp
-has=component privilege
+has=component privilege anonymous
 # FEDERATION: with every server or with none (prosody.cfg.lua;
 # tests/federation.sh). No list: the community module for one,
 # mod_s2s_whitelist, compares whole names (no subdomains) and acts only on
@@ -18,6 +18,7 @@ port=5222/tcp clients, STARTTLS
 port=5223/tcp clients, direct TLS
 port=5269/tcp other servers
 port=5443/tcp the WebSocket, host-meta
+port=7777/tcp the SOCKS5 bytestreams proxy
 port=3478/tcp STUN and TURN over TCP
 port=3478/udp the TURN server's STUN and TURN, 3478
 port=49160-49199/udp the TURN server's relay, 49160-49199

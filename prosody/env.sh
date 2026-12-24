@@ -6,7 +6,8 @@
 #                  REGISTRATION_TIMEOUT (600), USER_INVITES (0; 1: every
 #                  account may invite new accounts, not the admins alone),
 #                  UPLOAD_URL, ACME_URL, ACME_NAMES (the certificate's, with
-#                  CERTS=acme), the PostgreSQL's SQL_*, MUX and TACKYGRAM,
+#                  CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP, ANONYMOUS_POW
+#                  (the guests' with MUX=1; auto is 6), MUX and TACKYGRAM,
 #                  FEDERATION when it is not on
 #   prosody.env    0600: the secrets Prosody reads (rewritten from
 #                  secrets.env, where they are kept)
@@ -20,7 +21,6 @@ prosody_check() {
         eval "[ -z \"\${$v:-}\" ]" || no "$v" "it is a cluster's setting"
     done
     [ -z "${POW_DIFFICULTY:-}" ] || no POW_DIFFICULTY "its registration is by invitation, with no proof of work"
-    [ -z "${ANONYMOUS_POW:-}" ] || no ANONYMOUS_POW "the rooms' guests (anonymous logins) are ejabberd's mod_guests"
     [ -z "${SQL_POOL:-}" ] || no SQL_POOL "Prosody opens one connection to PostgreSQL"
     user_invites=$(pick settings.env USER_INVITES 0)
     case $user_invites in 0|1) ;; *) die "USER_INVITES is 0 or 1, not '$user_invites'" ;; esac
@@ -36,6 +36,7 @@ prosody_settings() {
         "XMPP_DOMAIN=$DOMAIN" "REGISTRATION_TIMEOUT=$timeout" "USER_INVITES=$user_invites" \
         "UPLOAD_URL=$upload_url" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" "SQL_SSL=$sql_ssl" \
+        "PUBLIC_IP=$IP" "ANONYMOUS_POW=$([ "$anon_pow" = auto ] && echo 6 || echo "$anon_pow")" \
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" > "$state/settings.env"
     # federation with nobody (prosody.cfg.lua); without the line, with every server
     [ "$federation" = on ] || echo "FEDERATION=$federation" >> "$state/settings.env"

@@ -1,6 +1,6 @@
 # The group rooms (MUX=1) with SERVER=prosody: compose.mux.yaml's services in
 # Prosody's network namespace, the voice ports published on it. Everything
-# said there holds, but for the guests: Prosody takes no anonymous logins.
+# said there holds; the guests are prosody/mod_guests's.
 services:
   prosody:
     ports:

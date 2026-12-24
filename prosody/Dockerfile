@@ -52,6 +52,10 @@ RUN set -eux; \
 COPY --from=modules /modules /usr/local/lib/prosody/modules
 COPY prosody/mod_apush/mod_apush.lua prosody/mod_apush/apush_seal.lib.lua /usr/local/lib/prosody/modules/mod_apush/
 COPY prosody/mod_tombstones_stored /usr/local/lib/prosody/modules/mod_tombstones_stored
+COPY prosody/mod_token_session /usr/local/lib/prosody/modules/mod_token_session
+COPY prosody/mod_proxy65_flush /usr/local/lib/prosody/modules/mod_proxy65_flush
+COPY prosody/mod_guests /usr/local/lib/prosody/modules/mod_guests
+COPY prosody/mod_account_quota /usr/local/lib/prosody/modules/mod_account_quota
 COPY prosody/prosody.cfg.lua /etc/prosody/prosody.cfg.lua
 COPY --chmod=0755 prosody/entrypoint.sh prosody/acme.sh /usr/local/bin/
 # mod_apush's own tests, on the libraries of this very image
