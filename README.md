@@ -2450,6 +2450,7 @@ make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_clo
 make test-prosody-mux   # live: MUX inside a Prosody deployment, beside its own rooms (ROOMS_AS=side) or as them (ROOMS_AS=rooms); IMAGE= a Prosody image
 make test-prosody-combos # live: Prosody by combination of push modules (PUSH=both|cloud_notify|none) and of ours (OURS=); tests/prosody-probe.sh measures the account probe on what it leaves up
 make test-ejabberd      # live: a deployment on ejabberd as make env writes it, used as a person uses it; SETTINGS="MUX=1 TACKYGRAM=1" and the like for the parts
+make test-fail2ban      # live: the limit on failed logins from both sides: a private address is never shut out, another is after 20 wrong passwords, for ten minutes (it waits them once; WAIT=0 skips); not passed yet
 make test-switch        # live: the parts turned on one at a time, all together, off and on again, on a deployment with a person's data in it; SERVER= for the other servers (ejabberd and Prosody: 43 of 43 each)
 make test-update        # live: a running deployment on an older image (OLD_IMAGE=) takes the new one by make env and make up
 make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) with a person's data moved to this line by the steps of "Moving a 0.1.x deployment", and the way back; 29 of 29

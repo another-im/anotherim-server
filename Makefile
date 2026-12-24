@@ -30,6 +30,7 @@
 #   make test-prosody-mux [ROOMS_AS=side|rooms]  live: MUX inside a Prosody deployment, beside its rooms or as them (tests/prosody-mux.sh)
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
+#   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
 #   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
 #   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by README's steps (tests/move-01.sh)
@@ -254,6 +255,14 @@ test-move-01:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/move-01.sh
 test-ejabberd-deb:
 	ENGINE=$(ENGINE) $(if $(DEBS),DEBS=$(DEBS)) tests/ejabberd-deb.sh $(PACKAGES)
+
+# The limit on failed logins, live from both sides: a client from a private
+# address is never shut out, one from another is after 20 wrong passwords,
+# for ten minutes (tests/fail2ban.sh; it waits those ten minutes once,
+# WAIT=0 skips that).
+.PHONY: test-fail2ban
+test-fail2ban:
+	ENGINE=$(ENGINE) IMAGE=$(IMAGE) WAIT=$(WAIT) tests/fail2ban.sh
 
 # A deployment on ejabberd as make env writes it, with the settings of
 # SETTINGS (make env's own: SETTINGS="MUX=1 TACKYGRAM=1", "ROOMS=mux", ...;

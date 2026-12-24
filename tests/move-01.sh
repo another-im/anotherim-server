@@ -161,6 +161,7 @@ echo "      the SQLite archive by ejabberd/move-01/archive.py: $(grep -c '^INSER
 ocompose down >/dev/null 2>&1    # the containers; the volumes stay
 
 echo "--- step 3: this tree's make env on the same state directory (MOVED_FROM_01=1)"
+mkdir -p "$root/state"     # a tree that has run no deployment yet has none
 cp -a "$ostate" "$nstate"
 out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1 || true)
 check "without MOVED_FROM_01=1 make env refuses the 0.1 state directory" matches 'deployment of the 0.1 line'
