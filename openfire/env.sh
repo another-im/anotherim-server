@@ -48,6 +48,8 @@ openfire_settings() {
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" \
         "SQL_POOL=$sql_pool" "SQL_SSL=$sql_ssl" "HEAP=$heap" \
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" > "$state/settings.env"
+    # the rooms on a part (Setup.java: no service of Openfire's own, the component named conference)
+    [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")
     admin_password=$(openfire_secret ADMIN_PASSWORD)
     api_secret=$(openfire_secret API_SECRET)

@@ -4,7 +4,7 @@
 # with LIVE=1 the deployment is brought up with ROOMS=mux and looked at
 # (~3 min, images needed).
 #
-#   tests/rooms.sh [ejabberd|prosody]      `make test-rooms [SERVER=prosody]`
+#   tests/rooms.sh [ejabberd|prosody|openfire]      `make test-rooms [SERVER=prosody]`
 #
 # Dry, checked: without ROOMS nothing of it is written (compose.env,
 # settings.env); ROOMS=mux on a new deployment turns MUX on, names
@@ -49,9 +49,13 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$D"; return; fi
     [ "$live" != 1 ] || [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
     wipe; cd "$root/state" && rm -rf -- "o.$D"
+    cd "$root" && rm -rf -- norooms
 }
 on_exit cleanup
 wipe
+# a server that has its own rooms alone, for the refusal (gone at the end)
+tmpserver=$root/norooms
+mkdir -p "$tmpserver" && : > "$tmpserver/env.sh"
 
 menv MUX=1 >/dev/null
 check "without ROOMS: nothing of it in compose.env or settings.env" eval '! grep -q ROOMS "$state/compose.env" "$state/settings.env"'
@@ -89,9 +93,10 @@ check "and with the flag taken: mux.<domain> again in MUX's env and the map, the
     eval 'line "$state/mux/env" "MUX_DOMAIN=mux.$D" && line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$D: {password: $secret}}" && ! grep -q ROOMS "$state/compose.env" "$state/settings.env"'
 out=$(menv ROOMS=tackygram || true)
 check "ROOMS names muc or a part that can be the rooms" grep -q "ROOMS is muc or mux, not 'tackygram'" <<<"$out"
-out=$(mk env DOMAIN=o.$D IP=$IP SERVER=openfire ROOMS=mux || true); echo "      $(head -1 <<<"$out")"
-check "Openfire refuses it, with its reason and the servers that can; nothing written" \
-    eval 'grep -q "SERVER=openfire cannot have the group rooms (MUX) as its rooms: not tried with MUX itself on Openfire yet. SERVER=ejabberd or prosody can." <<<"$out" && [ ! -e "$root/state/o.$D" ]'
+printf '%s\n' title=Example protocol=xmpp has=component compose=compose.yaml > "$tmpserver/server"
+out=$(mk env DOMAIN=o.$D IP=$IP SERVER=norooms ROOMS=mux || true); echo "      $(head -1 <<<"$out")"
+check "a server that cannot have it refuses, naming the servers that can; nothing written" \
+    eval 'grep -q "SERVER=norooms cannot have the group rooms (MUX) as its rooms: it has its own alone. SERVER=ejabberd, openfire or prosody can." <<<"$out" && [ ! -e "$root/state/o.$D" ]'
 check "ejabberd.yml without the lines marked ROOMS=muc has no mod_muc, and still its other modules" \
     eval 'c=$(sed "/^  ## ROOMS=muc: begin/,/^  ## ROOMS=muc: end/d" ejabberd/ejabberd.yml); ! grep -q "^  mod_muc" <<<"$c" && grep -q "^  mod_mam:" <<<"$c" && grep -q "^  mod_muc:" ejabberd/ejabberd.yml'
 
@@ -107,6 +112,11 @@ if [ "$live" = 1 ]; then
         wait_for 180 ready || { echo "ejabberd did not start"; compose logs --tail 40 ejabberd; exit 1; }
         check "ejabberd runs, with no mod_muc" eval '! compose exec -T ejabberd ejabberdctl modules_loaded 2>/dev/null | grep -qx mod_muc || ! compose exec -T ejabberd ejabberdctl muc_online_rooms global >/dev/null 2>&1'
         compose exec -T ejabberd ejabberdctl register ann $D secret-ann >/dev/null
+    elif [ $SERVER = openfire ]; then
+        ready() { compose exec -T openfire openfirectl status 2>/dev/null | grep 'is running' >/dev/null; }
+        wait_for 240 ready || { echo "Openfire did not start"; compose logs --tail 40 openfire; exit 1; }
+        check "Openfire runs" ready
+        compose exec -T openfire openfirectl register ann secret-ann >/dev/null 2>&1 || true
     else
         ready() { compose exec -T prosody prosodyctl shell "server:version()" >/dev/null 2>&1; }
         wait_for 180 ready || { echo "Prosody did not start"; compose logs --tail 40 prosody; exit 1; }

@@ -732,7 +732,7 @@ on the one MUX.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| `ROOMS=mux` | configured, not yet brought up with MUX [`test-rooms`: what `make env` writes] | the same | no, refused by `make env`: not tried with MUX itself yet |
+| `ROOMS=mux` | configured, not yet brought up with MUX [`test-rooms`: what `make env` writes] | the same | the same (its own service is taken out before the start, a stand-in component took the name by hand) |
 
 **The rooms that exist stay where they were made.** The server's rooms,
 their members and their history are the server's; MUX keeps its own. So
@@ -1548,7 +1548,9 @@ With `SERVER=prosody` there is no such name: the first administrator comes
 by the invitation "Three servers" shows, and others by `prosodyctl`. With
 `SERVER=openfire` the account `admin` is there from the first start, its
 password made by `make env` (`ADMIN_PASSWORD` in
-`state/<domain>/openfire.env`), so no client can take it.
+`state/<domain>/openfire.env`), so no client can take it; its
+registration refuses the other names of a role as ejabberd's does (our
+plugin; unit-tested, not run live yet).
 
 The admin API on the loopback's 5280 takes the admin's OAuth token alone
 (no password, nothing for the address; the sidecars share that loopback):

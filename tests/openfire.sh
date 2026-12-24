@@ -158,6 +158,9 @@ if ours; then
     out=$(c noproof $DOMAIN mallory secret-mallory)
     show
     check "not without the proof of work" eval '[ "$(grep -c ": error" <<<"$out")" = 2 ]'
+    out=$(c register $DOMAIN postmaster secret-p; c register $DOMAIN Support secret-s)
+    show
+    check "nor the name of a role" eval '[ "$(grep -c "^register [^:]*: error forbidden" <<<"$out")" = 2 ]'
     out=$(octl register frank secret-frank 2>&1; octl unregister frank 2>&1; c register $DOMAIN frank secret-frank; octl tombstones 2>&1)
     show
     check "a deleted account's name is refused, and listed" eval 'matches "^register frank: error" && has frank'

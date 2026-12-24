@@ -85,6 +85,7 @@ public class Setup {
             if (version(db, "openfire") < 0) firstStart(db);
             settings(db);
             password(db, "admin", need("ADMIN_PASSWORD"));
+            rooms(db);
             components(db);
             turn(db);
             db.commit();
@@ -111,13 +112,21 @@ public class Setup {
         if (mux && !guests) say("the image has no plugin of ours: the rooms take no guests");
         env.put("GUESTS", Boolean.toString(guests));
         env.put("GUEST_MECH", guests ? ",ANONYMOUS" : "");
-        env.put("GUEST_SERVICES", "conference." + domain + (mux ? ",mux." + domain : ""));
+        env.put("GUEST_SERVICES", "conference." + domain + (mux && !roomsAreMux() ? ",mux." + domain : ""));
         URI url = URI.create(need("UPLOAD_URL"));
         boolean plain = url.getScheme().equals("http");
         env.put("UPLOAD_SCHEME", url.getScheme());
         env.put("UPLOAD_HOST", url.getHost());
         env.put("UPLOAD_PORT", Integer.toString(url.getPort() > 0 ? url.getPort() : plain ? 80 : 443));
         env.put("UPLOAD_PATH", url.getPath().replaceAll("/+$", ""));
+    }
+
+    /** ROOMS=mux: the group rooms are conference.<domain> in place of Openfire's own (ROOMS=muc, the default). */
+    static boolean roomsAreMux() {
+        String rooms = env.getOrDefault("ROOMS", "");
+        if (!List.of("", "muc", "mux").contains(rooms)) throw new IllegalStateException("ROOMS is muc or mux, not '" + rooms + "'");
+        if (rooms.equals("mux") && !"1".equals(env.get("MUX"))) throw new IllegalStateException("ROOMS=mux needs MUX=1");
+        return rooms.equals("mux");
     }
 
     // ---- the database
@@ -244,11 +253,19 @@ public class Setup {
         return mac.doFinal(text.getBytes(StandardCharsets.US_ASCII));
     }
 
-    /** push.<domain> always, mux. and telegram. when they are on: who may connect, each with its secret. */
+    /** Openfire's own room service, conference.<domain>: a row it reads at its start. Without the row there is none; its rooms stay in the database. */
+    static void rooms(Connection db) throws SQLException {
+        if (roomsAreMux()) run(db, "DELETE FROM ofMucService WHERE subdomain = 'conference'");
+        else run(db, "INSERT INTO ofMucService (serviceID, subdomain, isHidden) VALUES (1, 'conference', 0) ON CONFLICT DO NOTHING");
+    }
+
+    /** push.<domain> always, mux. (conference. with ROOMS=mux) and telegram. when they are on: who may connect, each with its secret. */
     static void components(Connection db) throws SQLException {
         Map<String, String> parts = new LinkedHashMap<>();
         parts.put("push", need("PUSH_SECRET"));
-        parts.put("mux", "1".equals(env.get("MUX")) ? need("MUX_SECRET") : null);
+        boolean mux = "1".equals(env.get("MUX")), rooms = roomsAreMux();
+        parts.put("mux", mux && !rooms ? need("MUX_SECRET") : null);
+        parts.put("conference", rooms ? need("MUX_SECRET") : null);
         parts.put("telegram", "1".equals(env.get("TACKYGRAM")) ? need("TELEGRAM_SECRET") : null);
         for (Map.Entry<String, String> p : parts.entrySet()) {
             run(db, "DELETE FROM ofExtComponentConf WHERE subdomain = ?", p.getKey());
