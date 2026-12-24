@@ -90,18 +90,18 @@ serves `/.well-known/matrix/server` from the apex over HTTPS, `{"m.server":
 does this today). Changing the server name later makes every Matrix user
 of the server a different user to the federation.
 
-## The Debian package (ProcessOne's ejabberd 26.09-1 .deb)
+## The Debian package (ProcessOne's ejabberd 26.12-1 .deb)
 
 `make module-deb` writes `dist/ejabberd-mod-matrix-gw_<version>_amd64.deb`
 beside the other modules' packages: the image's own beams (compiled with
 the release's erl, eunit passed), installed into
-`/opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin`, a directory of its
+`/opt/ejabberd-26.12/lib/anotherim-mod_matrix_gw/ebin`, a directory of its
 own, so no file of ProcessOne's package is replaced. The release's own
 `mod_matrix_gw` beams stay where they are; the fork's shadow them because
 that directory comes first on the code path. In `/opt/ejabberd/conf/ejabberdctl.cfg`:
 
 ```sh
-ERL_OPTIONS="-pa /opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin"
+ERL_OPTIONS="-pa /opt/ejabberd-26.12/lib/anotherim-mod_matrix_gw/ebin"
 ```
 
 then restart ejabberd (a reload does not change the code path), and
@@ -116,7 +116,7 @@ The release's own module answers `ejabberd/mod_matrix_gw`, version `0.1`:
 without the `-pa` line, that is what runs. `make test-matrix-deb` installs
 the package on the release as ProcessOne ships it (the Dockerfile's base
 stage) and checks both answers. The package depends on exactly ejabberd
-26.09-1: rebuild it for any other release. Its version is the date of the
+26.12-1: rebuild it for any other release. Its version is the date of the
 last commit that changed this directory, so a fix cherry-picked onto
 another branch for a hotfix package (2026-11-28: the `caps_features/2`
 export, 0~20261128.005633) sorts after the branch it came from until that

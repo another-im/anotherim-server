@@ -34,7 +34,9 @@ ejabberd_test_() ->
 			       {"mod_register_web asks for the proof of work", fun register_page/0},
 			       {"mod_register_web registers with the counter only", fun register/0},
 			       {"mod_register_web refuses no counter, a wrong one, a replay",
-				fun register_refused/0}]]
+				fun register_refused/0},
+			       {"mod_register_web asked for by a name that is no virtual host",
+				fun register_other_name/0}]]
      end}.
 
 %% What mod_muc_room does for a join (as in ejabberd_captcha_pow_tests).
@@ -189,10 +191,12 @@ plain_output() ->
 		 ejabberd_captcha:html_output(200, [{<<"Server">>, <<"ejabberd">>}], El)).
 
 register_req(Method, Q) ->
+    register_req(Method, Q, <<"example.com">>).
+register_req(Method, Q, Host) ->
     mod_register_web:process([<<"new">>],
 			     #request{method = Method, path = [<<"register">>, <<"new">>],
 				      raw_path = <<"/register/new/">>, q = Q, ip = ?IP,
-				      host = <<"example.com">>, lang = <<"en">>}).
+				      host = Host, lang = <<"en">>}).
 
 %% The register page's proof of work: its challenge id and label.
 register_page() ->
@@ -221,6 +225,13 @@ register() ->
     {Id, C} = register_challenge(),
     ?assertMatch({200, _, _}, register_req('POST', form(<<"webuser">>, Id, C))),
     ?assert(ejabberd_auth:user_exists(<<"webuser">>, <<"example.com">>)).
+
+%% (../ejabberd-register-web-host.patch: 26.12 crashed on both)
+register_other_name() ->
+    {200, _, Html} = register_req('GET', [], <<"www.example.org">>),
+    ?assertNotEqual(nomatch, binary:match(Html, <<"name='counter'">>)),
+    Form = lists:keyreplace(<<"host">>, 1, form(<<"nohost">>, false, false), {<<"host">>, <<"www.example.org">>}),
+    ?assertMatch({404, _, _}, register_req('POST', Form, <<"www.example.org">>)).
 
 register_refused() ->
     %% no answer at all: with captcha_pow the form is not enough

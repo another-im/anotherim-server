@@ -113,6 +113,8 @@ r=$state/compose.rooms.yaml
 check "compose.rooms.yaml is among compose's files, last of MUX's" grep -q "^COMPOSE_FILE=.*:compose.mux.yaml:state/$D/compose.rooms.yaml" "$state/compose.env"
 check "it has the second domain's MUX: its own env and store, no voice" \
     eval 'grep -q "^  mux-two-domains-test:" $r && grep -q "state/$D/mux-$B/env" $r && grep -q "mux-two-domains-test:/var/lib/mux" $r && grep -q "\"-voice\", \"off\"" $r'
+check "it takes compose.mux.yaml's service by a path from the repository's root (compose reads extends' file from the project's directory, not from the file's)" \
+    grep -q "extends: {file: compose.mux.yaml, service: mux}" $r
 check "and the first one's creation policy: the accounts of the domain without rooms are local to it" \
     grep -q "\"-policy-local\", \"$D $T\"" $r
 check "make env says who has rooms, who has none and where its accounts make theirs" \

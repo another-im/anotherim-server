@@ -42,13 +42,14 @@ With captcha_url auto, get_url/1 joined the listener's URL, which ends
 with a slash, and the id with another one, so the challenge's URL read
 .../captcha//<id> and its page was not found; the slash is no longer
 doubled.
----
- src/ejabberd_captcha.erl | 418 +++++++++++++++++++++++++++++++++++++--
- src/mod_register_web.erl |  58 ++++--
- 2 files changed, 445 insertions(+), 31 deletions(-)
+
+On 26.12: mod_register's captcha_protected decides whether mod_register_web
+asks (upstream's a59815030); that commit refuses the page where captcha_cmd
+is not set, this patch gives it the proof of work instead. Upstream PR
+processone/ejabberd#4682.
 
 diff --git a/src/ejabberd_captcha.erl b/src/ejabberd_captcha.erl
-index a208ff9..a406e9c 100644
+index 77f903a..d03f25c 100644
 --- a/src/ejabberd_captcha.erl
 +++ b/src/ejabberd_captcha.erl
 @@ -42,6 +42,7 @@
@@ -69,30 +70,34 @@ index a208ff9..a406e9c 100644
  
  -type image_error() :: efbig | enodata | limit | malformed_image | timeout.
  -type priority() :: neg_integer().
-@@ -122,14 +126,19 @@ create_captcha(SID, From, To, Lang, Limiter, Args) ->
+@@ -107,15 +111,23 @@ create_captcha(SID, From, To, Lang, Limiter, Args) ->
  	    Fs = captcha_form:encode(
- 		   [{from, To}, {challenge, Id}, {sid, SID} | ImgFields ++ PowFields],
+ 		   [{from, To}, {challenge, Id}, {sid, SID} | ChallengeFields],
  		   Lang, [challenge]),
 -	    X = #xdata{type = form, fields = Fs},
-+	    X = #xdata{type = form, fields = Fs,
-+		       instructions = pow_instructions(Id, Lang, PowFields)},
++	    PowInstr = case Pow of
++			   N when is_integer(N), N >= 1 -> pow_instructions(Id, Lang, [pow]);
++			   _ -> []
++		       end,
++	    X = #xdata{type = form, fields = Fs, instructions = PowInstr},
  	    Captcha = #xcaptcha{xdata = X},
  	    {BodyString, OOB} =
--		case ImgFields of
--		    [] ->
-+		case {ImgFields, pow_page_url(Id)} of
-+		    {[], undefined} ->
+-		case Key of
+-		    undefined ->
++		case {Key, pow_page_url(Id)} of
++		    {undefined, undefined} ->
  			{{?T("Your subscription request and/or messages to ~s have been blocked. "
- 			     "To unblock your subscription request, solve the proof of work"), [JID]},
+ 			     "To unblock your subscription request, solve the proof of work "
+ 			     "in this message"), [JID]},
  			 []};
-+		    {[], URL} ->
++		    {undefined, URL} ->
 +			{{?T("Your subscription request and/or messages to ~s have been blocked. "
 +			     "To unblock your subscription request, visit ~s"), [JID, URL]},
 +			 [#oob_x{url = URL}]};
  		    _ ->
  			{{?T("Your subscription request and/or messages to ~s have been blocked. "
  			     "To unblock your subscription request, visit ~s"), [JID, get_url(Id)]},
-@@ -158,7 +167,12 @@ create_captcha_x(SID, To, Lang, Limiter, #xdata{fields = Fs} = X) ->
+@@ -143,7 +155,12 @@ create_captcha_x(SID, To, Lang, Limiter, #xdata{fields = Fs} = X) ->
  	    [H | T] = captcha_form:encode(
  			[{from, To}, {challenge, Id}, {sid, SID} | ChallengeFields],
  			Lang, [challenge]),
@@ -106,7 +111,7 @@ index a208ff9..a406e9c 100644
  	    Tref = erlang:send_after(?CAPTCHA_LIFETIME, ?MODULE, {remove_id, Id}),
  	    ets:insert(captcha, #captcha{id = Id, key = Key, tref = Tref, pow = PowState}),
  	    {ok, [Captcha | ExtraEls]};
-@@ -256,6 +270,179 @@ build_captcha_html(Id, Lang) ->
+@@ -239,6 +256,179 @@ build_captcha_html(Id, Lang) ->
        _ -> captcha_not_found
      end.
  
@@ -286,7 +291,7 @@ index a208ff9..a406e9c 100644
  -spec process_reply(xmpp_element()) -> ok | {error, bad_match | not_found | malformed}.
  
  process_reply(#xdata{fields = Fields} = X) ->
-@@ -334,20 +521,29 @@ process_iq(#iq{lang = Lang} = IQ) ->
+@@ -317,20 +507,29 @@ process_iq(#iq{lang = Lang} = IQ) ->
  process(_Handlers,
  	#request{method = 'GET', lang = Lang,
  		 path = [_, Id]}) ->
@@ -324,7 +329,7 @@ index a208ff9..a406e9c 100644
  	  case create_image(Addr, Key) of
  	    {ok, Type, Key2, Img} ->
  		update_captcha_key(Id, Key, Key2),
-@@ -364,8 +560,14 @@ process(_Handlers,
+@@ -347,8 +546,14 @@ process(_Handlers,
  process(_Handlers,
  	#request{method = 'POST', q = Q, lang = Lang,
  		 path = [_, Id]}) ->
@@ -341,7 +346,7 @@ index a208ff9..a406e9c 100644
        captcha_valid ->
  	  Form = #xmlel{name = <<"p">>, attrs = [],
  			children =
-@@ -576,7 +778,7 @@ get_url(Str) ->
+@@ -565,7 +770,7 @@ get_url(Str) ->
      case ejabberd_option:captcha_url() of
  	auto ->
              URL = get_url(),
@@ -350,7 +355,18 @@ index a208ff9..a406e9c 100644
  	undefined ->
  	    URL = parse_captcha_host(),
  	    <<URL/binary, "/captcha/", Str/binary>>;
-@@ -746,6 +948,21 @@ check_captcha(Id, ProvidedKey) ->
+@@ -703,8 +908,8 @@ check_captcha_setup() ->
+                 true ->
+                     ?WARNING_MSG("The option captcha_pow is enabled "
+                                  "and captcha_cmd is not configured: "
+-                                 "please notice few XMPP clients support POW, "
+-                                 "and in fact mod_register_web doesn't implement POW at all.",
++                                 "please notice few XMPP clients support POW; "
++                                 "the others need a web browser for it.",
+                                  []),
+                     true;
+                 false ->
+@@ -740,6 +945,21 @@ check_captcha(Id, ProvidedKey) ->
  	    captcha_not_found
      end.
  
@@ -372,7 +388,7 @@ index a208ff9..a406e9c 100644
  check_captcha_pow(Id, Solution) when is_binary(Id), is_binary(Solution) ->
      case lookup_captcha(Id) of
  	{ok, #captcha{pow = {Prefix, Label}, pid = Pid, args = Args, tref = Tref}} ->
-@@ -812,6 +1029,177 @@ callback(_, _, _) ->
+@@ -806,6 +1026,177 @@ callback(_, _, _) ->
  now_priority() ->
      -erlang:system_time(microsecond).
  
@@ -550,8 +566,21 @@ index a208ff9..a406e9c 100644
  -ifdef(TEST).
  insert_pow_challenge(Id, Prefix, Label) ->
      _ = (catch ets:new(captcha, [named_table, public, {keypos, #captcha.id}])),
+diff --git a/src/ejabberd_options_doc.erl b/src/ejabberd_options_doc.erl
+index 0ed6794..99eb5de 100644
+--- a/src/ejabberd_options_doc.erl
++++ b/src/ejabberd_options_doc.erl
+@@ -540,6 +540,8 @@ doc() ->
+                "The value is the difficulty: the number of hexadecimal digits of the SHA-256 "
+                "digest a client must match. "
+                "Unlike the image challenge, this does not require _`captcha_cmd`_. "
++               "A client that cannot compute it can have a web browser solve it "
++               "on the challenge's web page (_`captcha_url`_). "
+                "The default value is 'false'.")}},
+      {captcha_host,
+       #{value => "String",
 diff --git a/src/mod_register_web.erl b/src/mod_register_web.erl
-index 2d74a4e..62479de 100644
+index cde15d3..7f7f8ff 100644
 --- a/src/mod_register_web.erl
 +++ b/src/mod_register_web.erl
 @@ -294,10 +294,11 @@ form_new_get2(Host, Lang, CaptchaEls) ->
@@ -602,7 +631,7 @@ index 2d74a4e..62479de 100644
  get_register_parameters(Q) ->
      lists:map(fun (Key) ->
  		      case lists:keysearch(Key, 1, Q) of
-@@ -325,17 +336,17 @@ get_register_parameters(Q) ->
+@@ -325,7 +336,7 @@ get_register_parameters(Q) ->
  		      end
  	      end,
  	      [<<"username">>, <<"host">>, <<"password">>, <<"password2">>,
@@ -610,11 +639,9 @@ index 2d74a4e..62479de 100644
 +	       <<"id">>, <<"key">>, <<"counter">>]).
  
  form_new_post(Username, Host, Password, {false, false}, Ip) ->
--	case ejabberd_option:captcha_cmd() /= undefined of
-+	case ejabberd_captcha:is_feature_available() of
- 		true ->
- 			{error, captcha_not_valid};
- 		_ ->
+ 	case captcha_enabled(Host) of
+@@ -334,8 +345,8 @@ form_new_post(Username, Host, Password, {false, false}, Ip) ->
+ 		false ->
  		    register_account(Username, Host, Password, Ip)
  	end;
 -form_new_post(Username, Host, Password, {Id, Key}, Ip) ->
@@ -624,17 +651,37 @@ index 2d74a4e..62479de 100644
        captcha_valid ->
  	  register_account(Username, Host, Password, Ip);
        captcha_non_valid -> {error, captcha_non_valid};
-@@ -347,9 +358,24 @@ form_new_post(Username, Host, Password, {Id, Key}, Ip) ->
- %%%----------------------------------------------------------------------
+@@ -350,14 +361,13 @@ form_new_post(Username, Host, Password, {Id, Key}, Ip) ->
+ captcha_enabled(Host) ->
+     case mod_register_opt:captcha_protected(Host) of
+         true ->
+-            case ejabberd_option:captcha_cmd() of
+-                undefined ->
++            case ejabberd_captcha:is_feature_available() of
++                false ->
+                     ?CRITICAL_MSG("mod_register has option captcha_protected enabled for host ~s, "
+-                                  "but captcha_cmd is not configured, "
+-                                  "and mod_register_web needs it to generate CAPTCHA images.",
++                                  "but neither captcha_cmd nor captcha_pow is configured.",
+                                   [Host]),
+-                    throw({error, captcha_enabled_but_missing_captcha_cmd});
+-                _ ->
++                    throw({error, captcha_enabled_but_not_available});
++                true ->
+                     true
+             end;
+         false ->
+@@ -366,9 +376,24 @@ captcha_enabled(Host) ->
+ %% @format-end
  
- build_captcha_li_list(Lang, IP) ->
--    case ejabberd_option:captcha_cmd() /= undefined of
+ build_captcha_li_list(Host, Lang, IP) ->
+-    case captcha_enabled(Host) of
 -      true -> build_captcha_li_list2(Lang, IP);
 -      false -> []
-+    case {ejabberd_option:captcha_cmd(), ejabberd_captcha:is_feature_available()} of
-+      {undefined, true} -> build_pow_li_list(Lang, IP);
-+      {_, true} -> build_captcha_li_list2(Lang, IP);
-+      {_, false} -> []
++    case {captcha_enabled(Host), ejabberd_option:captcha_cmd()} of
++      {true, undefined} -> build_pow_li_list(Lang, IP);
++      {true, _} -> build_captcha_li_list2(Lang, IP);
++      {false, _} -> []
 +    end.
 +
 +%% With captcha_pow alone: the proof of work, solved by the page's script
@@ -652,3 +699,82 @@ index 2d74a4e..62479de 100644
      end.
  
  build_captcha_li_list2(Lang, IP) ->
+@@ -672,8 +697,10 @@ mod_doc() ->
+               "to register a new account. "
+               "To enable this feature, configure the "
+               "top-level options _`captcha_cmd`_ and _`captcha_url`_, "
+-              "and enable _`mod_register`_ option 'captcha_protected'. "
+-              "Please notice this module does not support _`captcha_pow`_.")],
++              "or the top-level option _`captcha_pow`_ alone (the page then "
++              "asks the browser to solve the proof of work instead of an "
++              "image), and enable _`mod_register`_ option "
++              "'captcha_protected'.")],
+       example =>
+           [{?T("Enable the module as a HTTP request handler. "
+                "The users of the host 'localhost' can "
+diff --git a/test/captcha_pow_tests.erl b/test/captcha_pow_tests.erl
+index 92cbd8f..a2acbcb 100644
+--- a/test/captcha_pow_tests.erl
++++ b/test/captcha_pow_tests.erl
+@@ -2,6 +2,7 @@
+ 
+ -include_lib("eunit/include/eunit.hrl").
+ -include_lib("xmpp/include/xmpp.hrl").
++-include("ejabberd_http.hrl").
+ 
+ %% Fixed vector, computed with sha256sum: the lowercase hex digest of
+ %% "example.com0" ends with "e56d2", so it is a valid proof for that label.
+@@ -45,3 +46,53 @@ reply_form(Id, Solution) ->
+     Fields = captcha_form:encode(
+ 	       [{challenge, Id}, {'SHA-256', Solution}], <<"en">>, [challenge]),
+     #xcaptcha{xdata = #xdata{type = submit, fields = Fields}}.
++
++%% The web page's answer (check_captcha_counter/2): the counter alone, the
++%% challenge's prefix put in front of it by the server; single-use.
++web_counter_test() ->
++    Id = <<"pow-web-id">>,
++    ok = ejabberd_captcha:insert_pow_challenge(Id, ?PREFIX, ?LABEL),
++    ?assertEqual(captcha_non_valid, ejabberd_captcha:check_captcha_counter(Id, <<"1">>)),
++    ?assertEqual(captcha_not_found, ejabberd_captcha:check_captcha_counter(Id, <<"0">>)),
++    ok = ejabberd_captcha:insert_pow_challenge(Id, ?PREFIX, ?LABEL),
++    ?assertEqual(captcha_valid, ejabberd_captcha:check_captcha_counter(Id, <<"0">>)),
++    ?assertEqual(captcha_not_found, ejabberd_captcha:check_captcha_counter(Id, <<"0">>)),
++    ?assertEqual(captcha_not_found, ejabberd_captcha:check_captcha_counter(<<"none">>, <<"0">>)).
++
++%% The page: the challenge's prefix and label for its script, the script
++%% in place and allowed by its hash, nothing else.
++web_page_test() ->
++    _ = (catch ets:new(translations, [named_table, public])),
++    Id = <<"pow-web-page">>,
++    ok = ejabberd_captcha:insert_pow_challenge(Id, ?PREFIX, ?LABEL),
++    {ok, Els} = ejabberd_captcha:build_pow_html(Id, <<"en">>),
++    {200, Headers, Html} = ejabberd_captcha:html_output(200, [], ejabberd_web:make_xhtml(Els)),
++    ?assertEqual(<<"text/html; charset=utf-8">>, proplists:get_value(<<"Content-Type">>, Headers)),
++    CSP = proplists:get_value(<<"Content-Security-Policy">>, Headers),
++    [_, Rest] = binary:split(Html, <<"<script>">>),
++    [Script, _] = binary:split(Rest, <<"</script>">>),
++    Hash = base64:encode(crypto:hash(sha256, Script)),
++    ?assertNotEqual(nomatch, binary:match(CSP, <<"script-src 'sha256-", Hash/binary, "'">>)),
++    ?assertNotEqual(nomatch, binary:match(CSP, <<"default-src 'none'">>)),
++    ?assertEqual(nomatch, binary:match(CSP, <<"unsafe-eval">>)),
++    ?assertNotEqual(nomatch, binary:match(Script, <<"crypto.subtle">>)),
++    ?assertNotEqual(nomatch, binary:match(Html, <<"data-prefix='", ?PREFIX/binary, "'">>)),
++    ?assertNotEqual(nomatch, binary:match(Html, <<"data-label='", ?LABEL/binary, "'">>)),
++    ?assertNotEqual(nomatch, binary:match(Html, <<"name='counter'">>)),
++    ?assertEqual(captcha_not_found, ejabberd_captcha:build_pow_html(<<"none">>, <<"en">>)),
++    Plain = ejabberd_web:make_xhtml([]),
++    ?assertEqual({200, [], Plain}, ejabberd_captcha:html_output(200, [], Plain)).
++
++%% The challenge's own page (captcha_url/<id>): the answer shown, to be
++%% entered in the client's field; no button sending it for a challenge that
++%% calls nothing back (the registration form's).
++web_challenge_page_test() ->
++    _ = (catch ets:new(translations, [named_table, public])),
++    Id = <<"pow-web-own-page">>,
++    ok = ejabberd_captcha:insert_pow_challenge(Id, ?PREFIX, ?LABEL),
++    {200, _, Html} = ejabberd_captcha:process([], #request{method = 'GET', lang = <<"en">>,
++							     path = [<<"captcha">>, Id]}),
++    ?assertNotEqual(nomatch, binary:match(Html, <<"data-submit='show'">>)),
++    ?assertNotEqual(nomatch, binary:match(Html, <<"id='pow-answer'">>)),
++    ?assertEqual(nomatch, binary:match(Html, <<"id='pow-send'">>)),
++    ?assertEqual(nomatch, binary:match(Html, <<"<img">>)).

@@ -4,10 +4,7 @@
 # logins per address and five guests at once; nopow.example the same with
 # no proof of work asked and no sweep; plain.example with no anonymous
 # login at all; sql.example with mod_last on SQLite, for the sweep, and no
-# limits. No anonymous_username (the 26.09 patch's option, which upstream's
-# master has not): the guests have the release's names, digits alone, on
-# both ejabberds the suite runs on; the option's shapes are checked
-# through guest_shaped/2.
+# limits.
 hosts:
   - example.com
   - nopow.example

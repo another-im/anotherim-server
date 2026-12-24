@@ -1,5 +1,4 @@
-%%% The patched mod_privilege (../ejabberd-mod-privilege.patch,
-%%% processone/ejabberd#4651) in component_send_packet/1, the hook a
+%%% mod_privilege (processone/ejabberd#4651, ours, in 26.12) in component_send_packet/1, the hook a
 %%% component's every stanza passes, with the permissions table filled as
 %%% the module fills it when a component connects (the server's permissions
 %%% by component): upstream's ejabberd_SUITE common tests for it are not

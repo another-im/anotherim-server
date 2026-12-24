@@ -462,6 +462,38 @@ client send localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" "still here" >
 sleep 3
 check "her second answer: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelopes | wc -l)" = "$now" ]
 
+# The grace period between ann's devices (tests/cluster.sh has the same
+# across nodes): her laptop writes bob; what he writes meanwhile is held
+# while the laptop is there, and is one push, counting two, when it leaves.
+sleep $((window + 1))
+holdlog=$(mktemp)
+out=$(client push localhost 5223 "dave@$DOMAIN" secret-dave "bob@$DOMAIN" Bob "push.$DOMAIN" tok-dave \
+    pushModule=demo "apushEncryptionPublicKey=$pub" 2>&1 || true)
+check "dave's phone enabled push" grep -qxF enabled <<<"$out"
+client hold localhost 5223 "dave@$DOMAIN" secret-dave 30 \
+    "<message to='bob@$DOMAIN' type='chat' id='h1'><body>on the laptop</body></message>" >"$holdlog" 2>&1 &
+wait_for 30 grep -qxF ready "$holdlog" || true
+before=$(envelopes | wc -l)
+client send localhost 5223 "bob@$DOMAIN" secret-bob "dave@$DOMAIN" "one" "two" >/dev/null
+sleep 4
+check "dave's laptop is there, bob writes twice: no push ($(($(envelopes | wc -l) - before)))" \
+    eval '! grep -qxF closed "$holdlog" && [ "$(envelopes | wc -l)" = "$before" ]'
+wait_for 40 grep -qxF closed "$holdlog" || true
+sleep $((window + 5))
+check "the laptop gone: one push ($(($(envelopes | wc -l) - before)))" [ "$(($(envelopes | wc -l) - before))" = 1 ]
+check "counting two" grep -q '"count":2' <<<"$(opened "$(envelopes | tail -1)")"
+rm -f "$holdlog"
+# three messages of three sessions of bob's at once: one push, and one at
+# the window's end
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+burst=()
+for n in 1 2 3; do client send localhost 5223 "bob@$DOMAIN" secret-bob "dave@$DOMAIN" "burst $n" >/dev/null & burst+=($!); done
+wait "${burst[@]}" || true
+sleep $((window + 6))
+check "three sessions' messages at once: two pushes, the second at the window's end ($(($(envelopes | wc -l) - before)))" \
+    [ "$(($(envelopes | wc -l) - before))" = 2 ]
+
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1
 fi

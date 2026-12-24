@@ -1170,7 +1170,7 @@ occupant_mentions() ->
     Laptop = enable(?LAPTOP, [key_field(Pub), {<<"apushMentionsOnly">>, [<<"talk@conference.example.com Ann">>]}]),
     Room = <<"talk@conference.example.com">>,
     ejabberd_router:route(#presence{from = j(?PHONE), to = j(<<Room/binary, "/Ann">>), sub_els = [#muc{}]}),
-    Id = room_occupant_id(<<"talk">>, ?PHONE, 50),
+    Id = room_occupant_id(<<"talk">>, ?PHONE, 500),
     %% unlocked as an instant room, so that others may join
     ejabberd_router:route(#iq{type = set, id = <<"instant">>, from = j(?PHONE), to = j(Room),
 			      sub_els = [#muc_owner{config = #xdata{type = submit}}]}),
@@ -1243,7 +1243,7 @@ present_nicks() ->
 		   ejabberd_router:route(#presence{from = j(Full), to = j(<<Room/binary, "/", Nick/binary>>), sub_els = [#muc{}]})
 	   end,
     Join(?PHONE, <<"Ann">>),
-    _ = room_occupant_id(<<"names">>, ?PHONE, 50),
+    _ = room_occupant_id(<<"names">>, ?PHONE, 500),
     ejabberd_router:route(#iq{type = set, id = <<"instant">>, from = j(?PHONE), to = j(Room),
 			      sub_els = [#muc_owner{config = #xdata{type = submit}}]}),
     Others = [{<<"bea@example.com/x">>, <<"ann.bee">>}, {<<"mar@example.com/x">>, <<"Ann-Marie">>},
@@ -1323,7 +1323,8 @@ in_room(Pid, F) ->
 is_for(#iq{sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, {_, _, Node, _}) -> true;
 is_for(_, _) -> false.
 
-%% The occupant id the room itself gave Full, once it has joined.
+%% The occupant id the room itself gave Full, as soon as it has joined
+%% (Tries of 20 ms: ten seconds, for a loaded machine).
 room_occupant_id(_Name, _Full, 0) ->
     error(no_occupant);
 room_occupant_id(Name, Full, Tries) ->

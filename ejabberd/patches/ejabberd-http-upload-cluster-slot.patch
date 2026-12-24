@@ -3,9 +3,11 @@ Upstreamable. A slot lives in the state of the node's process that gave it,
 so in a cluster behind one upload URL a PUT that reaches another node was
 refused (403, invalid slot). Now the node asks the others before refusing.
 
+diff --git a/src/mod_http_upload.erl b/src/mod_http_upload.erl
+index 9464e05..8aa268d 100644
 --- a/src/mod_http_upload.erl
 +++ b/src/mod_http_upload.erl
-@@ -563,7 +563,7 @@
+@@ -563,7 +563,7 @@ process(_LocalPath, #request{method = 'PUT', host = Host, ip = IP,
      Request = Request0#request{host = redecode_url(Host)},
      try
  	{Proc, Slot} = parse_http_request(Request),
@@ -14,7 +16,7 @@ refused (403, invalid slot). Now the node asks the others before refusing.
  	{ok, Path, FileMode, DirMode, GetPrefix, Thumbnail, CustomHeaders} ->
  	    ?DEBUG("Storing file from ~ts for ~ts: ~ts",
  		   [encode_addr(IP), Host, Path]),
-@@ -945,6 +945,28 @@
+@@ -945,6 +945,28 @@ create_slot(#state{service_url = ServiceURL},
  	    {error, xmpp:err_service_unavailable()}
      end.
  

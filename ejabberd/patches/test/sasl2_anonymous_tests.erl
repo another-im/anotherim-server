@@ -1,5 +1,5 @@
-%%% ../ejabberd-sasl2-anonymous.patch, the hooks alone (no ejabberd
-%%% started): with xmpp-sasl2-anonymous.patch a stream that names no user
+%%% processone/ejabberd#4671 (ours, in 26.12), the hooks alone (no ejabberd
+%%% started): a stream that names no user
 %%% is offered SASL2 with the mechanisms of SASL, ANONYMOUS among them
 %%% (its state's sasl2_stream_from is undefined), and an anonymous session (auth_module anonymous, SASL
 %%% ANONYMOUS, or ejabberd_auth_anonymous, login_anon) may ask inline for

@@ -205,32 +205,13 @@ fence_accounts_only() ->
 register() ->
     Long = <<"1234567890123456">>,
     Named = <<"guest-7fa598d93c1e04b2">>,
-    %% the anonymous_username option's shape (the 26.09 patch's, as
-    %% production's ejabberd.yml sets it): any name that starts with guest-
-    Opt = #{prefix => <<"guest-">>, hex => 16},
-    ?assert(?M:guest_shaped(Named, Opt)),
-    ?assert(?M:guest_shaped(<<"guest-">>, Opt)),
-    ?assert(?M:guest_shaped(<<"guest-carol">>, Opt)),
-    ?assertNot(?M:guest_shaped(<<"guest">>, Opt)),
-    ?assertNot(?M:guest_shaped(<<"guestbook">>, Opt)),
-    ?assertNot(?M:guest_shaped(<<"a-guest-7fa598d93c1e04b2">>, Opt)),
-    %% without the option (upstream's master, which has none) a guest-
-    %% name is any account's
-    ?assertNot(?M:guest_shaped(Named)),
-    %% and the release's, digits alone, 16 or more
+    %% the release's names, digits alone, 16 or more
     ?assert(?M:guest_shaped(Long)),
     ?assert(?M:guest_shaped(?GUEST)),
     ?assertNot(?M:guest_shaped(<<"123456789012345">>)),
     ?assertNot(?M:guest_shaped(<<"1234567890123456a">>)),
     ?assertNot(?M:guest_shaped(<<"carol">>)),
-    %% an empty prefix: exactly that many hex characters; unset: none
-    Bare = #{prefix => <<>>, hex => 8},
-    ?assert(?M:guest_shaped(<<"7fa598d9">>, Bare)),
-    ?assertNot(?M:guest_shaped(<<"7fa598d93">>, Bare)),
-    ?assertNot(?M:guest_shaped(<<"7fa598dz">>, Bare)),
-    ?assertNot(?M:guest_shaped(<<"carol">>, Bare)),
-    ?assertNot(?M:guest_shaped(Named, undefined)),
-    ?assertEqual(undefined, ?M:anonymous_username()),
+    ?assertNot(?M:guest_shaped(Named)),
     %% the hook, on a host with anonymous logins and one without
     ?assertEqual(true, ?M:check_register_user(true, Named, ?HOST, <<"pw">>)),
     ?assertEqual({stop, false}, ?M:check_register_user(true, Long, ?HOST, <<"pw">>)),
@@ -487,15 +468,10 @@ sweep_sql() ->
     Names = [<<"ann">>, <<"g%x-7fa5">>, <<"gyx-7fa5">>, <<"7fa598d93c1e04b2">>, <<"12">>],
     [mod_last:store_last_info(U, Host, 1, <<>>) || U <- Names],
     ?assertEqual([<<"12">>], lists:sort(?M:users(Host, mod_last, last_activity, <<"last">>))),
-    Shaped = fun(A) -> {selected, _, Rows} = ejabberd_sql:sql_query(Host, [<<"select username from last where ">>, ?M:shaped_sql(sqlite, A)]),
-		       lists:sort([U || [U] <- Rows]) end,
-    ?assertEqual([<<"g%x-7fa5">>], Shaped(#{prefix => <<"g%x-">>, hex => 16})),
-    ?assertEqual([<<"7fa598d93c1e04b2">>], Shaped(#{prefix => <<>>, hex => 16})),
     ?assertEqual([<<"12">>], ?M:sql_users(Host, <<"last">>)),
     %% PostgreSQL's (the image's), and no filter elsewhere
-    ?assertEqual(<<"(username ~ '^[0-9]+$' or username ~ '^[0-9a-f]{16}$')">>,
-		 iolist_to_binary([<<"(">>, lists:join(<<" or ">>, ?M:leftover_sql(pgsql, #{prefix => <<>>, hex => 16})), <<")">>])),
-    ?assertEqual([], ?M:leftover_sql(mysql, undefined)),
+    ?assertEqual(<<"username ~ '^[0-9]+$'">>, ?M:leftover_sql(pgsql)),
+    ?assertEqual([], ?M:leftover_sql(mysql)),
     [mod_last:remove_user(U, Host) || U <- Names].
 
 process() ->

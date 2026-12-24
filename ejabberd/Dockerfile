@@ -1,11 +1,12 @@
-# anotherim-server's ejabberd: upstream's master at a pinned commit
-# (EJABBERD_COMMIT, with the xmpp library its rebar.lock pins), built from
-# source with the patches master does not have yet (ejabberd/patches-master/,
-# in the order of its series), as a release of its own Erlang/OTP 28 runtime
-# on Debian trixie, with the organisation's modules compiled against that
-# release with its own erl, which is the only pairing BEAM files are safe in.
-# The modules are ejabberd/modules/*; which patch is in which set and where
-# it stands upstream: README.md, "Patched ejabberd".
+# anotherim-server's ejabberd: upstream's release 26.12, built from source at
+# its tag (with the xmpp library its rebar.lock pins) with the patches it
+# lacks (ejabberd/patches/, in the order of its series), as a release of its
+# own Erlang/OTP 28 runtime on Debian trixie, with the organisation's modules
+# compiled against that release with its own erl, which is the only pairing
+# BEAM files are safe in. The modules are ejabberd/modules/*; where each patch
+# stands upstream: ejabberd/patches/series and README.md, "Patched ejabberd".
+# The same patches and modules for ProcessOne's package of the same release:
+# ejabberd/deb.Dockerfile.
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is
@@ -20,9 +21,7 @@
 # user ejabberd with uid and gid 9000, `tini -- ejabberdctl foreground`
 # (through entrypoint.sh, which makes a container stop ejabberd's own),
 # ERLANG_NODE=ejabberd@localhost (ejabberd@<NODE> in a cluster), SPOOL_DIR pinned to /opt/ejabberd/database
-# itself so a mounted volume is the mnesia directory. <version> is what
-# upstream's configure makes of `git describe` at the commit (26.09.196:
-# 26.09 and 196 commits).
+# itself so a mounted volume is the mnesia directory.
 #
 # Stages. `release` builds ejabberd; `base` is the runtime with it; `build`
 # compiles the modules, runs their eunit suites and the patches' (eunit
@@ -34,18 +33,16 @@
 # digest.
 ARG DEBIAN_IMAGE=docker.io/library/debian@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c
 ARG ERLANG_IMAGE=docker.io/library/erlang@sha256:c4bccaf81286162e05f6fc6fef3d2d8d005c99a7bf16a8f6557435af75f14010
-ARG EJABBERD_VERSION=26.09.196
-ARG EJABBERD_COMMIT=2897ef11a90071cc0507b73f17f36cb39feeddf6
+ARG EJABBERD_VERSION=26.12
 
 # ---- the Erlang/OTP 28 image: eunit, and the release's build
 FROM ${ERLANG_IMAGE} AS otp
 
-# ---- release: ejabberd master, patched, as upstream's release
+# ---- release: ejabberd, patched, as upstream's release
 FROM otp AS release
 ARG EJABBERD_VERSION
-ARG EJABBERD_COMMIT
-ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/${EJABBERD_COMMIT}.tar.gz
-ARG EJABBERD_SRC_SHA256=85ea5959556c5db83906c88b0600e2975f95985caafcbafa42979074316ae830
+ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/refs/tags/${EJABBERD_VERSION}.tar.gz
+ARG EJABBERD_SRC_SHA256=9944fa2dcecbd6802ccd775d624292bfb0941be397984e7c41c21fdb5ff1eb62
 RUN set -eux; \
     apt-get update -q; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
@@ -53,8 +50,8 @@ RUN set -eux; \
         libexpat1-dev libyaml-dev libssl-dev zlib1g-dev libsqlite3-dev \
         libpam0g-dev; \
     rm -rf /var/lib/apt/lists/*
-COPY ejabberd/patches-master /build/patches
-# the source at the commit, ejabberd's patches applied, configured, its
+COPY ejabberd/patches /build/patches
+# the source at the tag, ejabberd's patches applied, configured, its
 # dependencies fetched (rebar.lock's)
 RUN set -eux; \
     series=$(grep -v '^#' /build/patches/series); \
@@ -63,9 +60,6 @@ RUN set -eux; \
     curl -fsSL -o /build/ejabberd.tar.gz "$EJABBERD_SRC_URL"; \
     echo "$EJABBERD_SRC_SHA256  /build/ejabberd.tar.gz" | sha256sum -c -; \
     tar xzf /build/ejabberd.tar.gz --strip-components=1; rm /build/ejabberd.tar.gz; \
-    # no .git here: configure's version is what `git describe` gives there
-    sed -i "s/|| echo 26\.09\`/|| echo $EJABBERD_VERSION\`/" configure.ac; \
-    grep -q "|| echo $EJABBERD_VERSION\`" configure.ac; \
     for p in $series; do patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p"; done; \
     ./autogen.sh; \
     ./configure --with-rebar=rebar3 --enable-user=ejabberd \
@@ -79,28 +73,11 @@ RUN set -eux; \
     make rel; \
     rm -rf /build/rel; cp -a _build/prod/rel/ejabberd /build/rel; \
     rm -f /build/rel/*.tar.gz; \
-    # the eunit suites upstream keeps for code of ours it took, and the
-    # sources whose TEST build they call (mod_muc_room for
-    # muc_captcha_grace_tests, ejabberd_captcha for captcha_pow_tests)
-    mkdir -p /build/upstream-test; \
-    cp test/muc_captcha_grace_tests.erl test/captcha_pow_tests.erl \
-        src/mod_muc_room.erl src/ejabberd_captcha.erl /build/upstream-test/
-# the patched modules are the release's (a function or option each patch
-# adds; ejabberd-sm-replaced-wait.patch adds none; the release's beams are
-# compressed)
-RUN set -eux; \
-    ebin=/build/rel/lib/ejabberd-$EJABBERD_VERSION/ebin; \
-    has() { gzip -dcf "$1" | grep -q "$2" || { echo "$1 has no $2" >&2; exit 1; }; }; \
-    has "$ebin/ejabberd_c2s.beam" blocked_error; \
-    has "$ebin/mod_blocking.beam" is_blocked; \
-    has "$ebin/mod_mam.beam" is_privacy_allowed; \
-    has "$ebin/mod_carboncopy.beam" is_privacy_allowed; \
-    has "$ebin/mod_muc_room.beam" own_affiliation; \
-    has "$ebin/ejabberd_captcha.beam" pow_page_url; \
-    has "$ebin/mod_invites_register.beam" stands_for_captcha; \
-    has "$ebin/mod_pubsub.beam" maybe_send_last_pep; \
-    has "$ebin/mod_http_upload.beam" use_remote_slot; \
-    has "$ebin/ejabberd_captcha.beam" check_captcha_here
+    # the patched files and the suites the patches change, for the build stage
+    mkdir -p /build/patched /build/patched-test; \
+    for f in $(sed -n 's|^+++ b/src/||p' /build/patches/*.patch | sort -u); do cp "src/$f" /build/patched/; done; \
+    for t in $(sed -n 's|^+++ b/test/||p' /build/patches/*.patch | sort -u); do cp "test/$t" /build/patched-test/; done; \
+    (cd /build/patched && ls *.erl | sed 's/\.erl$//') > /build/patched.list
 
 # ---- the runtime: the release and tini
 FROM ${DEBIAN_IMAGE} AS base
@@ -134,11 +111,12 @@ RUN set -eux; \
         '# which is the mounted volume itself, the node, its limits and the' \
         '# distribution, from the environment (README.md "Modes and cluster"): NODE names' \
         '# a cluster node, ejabberd@<NODE>, which listens for the other nodes on' \
-        '# ERL_DIST_PORT alone (no epmd); else ejabberd@localhost. +zhft: the' \
+        '# ERL_DIST_PORT alone (no epmd), on every address of the container (since' \
+        '# 26.12 the default is 127.0.0.1); else ejabberd@localhost. +zhft: the' \
         '# halt waits 10 s at most for a peer that stopped reading.' \
         'SPOOL_DIR=/opt/ejabberd/database' \
         'ERLANG_NODE=ejabberd@${NODE:-localhost}' \
-        '[ -z "${NODE:-}" ] || ERL_DIST_PORT=${ERL_DIST_PORT:-4370}' \
+        '[ -z "${NODE:-}" ] || { ERL_DIST_PORT=${ERL_DIST_PORT:-4370}; INET_DIST_INTERFACE=0.0.0.0; }' \
         'ERL_MAX_PORTS=${ERL_MAX_PORTS:-1048576}' \
         'ERL_PROCESSES=${ERL_PROCESSES:-2000000}' \
         'ERL_OPTIONS="+zhft 10000 +sbwt none ${ERL_OPTIONS:-}"' \
@@ -157,21 +135,19 @@ COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_megolm /build/mod_megolm
 COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
 COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
-# the patches' eunit suites (ejabberd/patches/test, the 26.09 set's, which
-# test what master has of it too) and upstream's for what it took of ours
 COPY ejabberd/patches/test /build/patches/test
-# (anonymous_username_tests are the 26.09 set's option's, which master has
-# not: its anonymous users are named upstream's way)
-RUN rm /build/patches/test/anonymous_username_tests.*
-COPY --from=release /build/upstream-test /build/upstream-test
+COPY --from=release /build/patched /build/patched
+COPY --from=release /build/patched-test /build/patched-test
+COPY --from=release /build/patched.list /build/patched.list
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 # the fork's last commit, for its federation/v1/version (the Makefile's)
 ARG MATRIX_GW_STAMP=unknown
 ARG EJABBERD_VERSION
-ARG EJABBERD_COMMIT
+# (the patched files are in the release: its own beams of them go into the image)
 RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION MATRIX_GW_STAMP=$MATRIX_GW_STAMP \
         /build/build-modules.sh \
- && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota, mod_matrix_gw and the patches' eunit passed against ejabberd $EJABBERD_VERSION (master $EJABBERD_COMMIT)" > /build/eunit-passed \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
+ && for m in $(cat /build/patched.list); do rm /build/out/$m.beam; done \
  && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
 
 # ---- the image

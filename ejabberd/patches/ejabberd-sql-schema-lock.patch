@@ -6,6 +6,8 @@ module's init and the node stopped. On pgsql the check and the change now
 run in one transaction holding pg_advisory_xact_lock: a node waits for the
 other's tables and then finds them. Other databases are unchanged.
 
+diff --git a/src/ejabberd_sql_schema.erl b/src/ejabberd_sql_schema.erl
+index 8b15887..4570449 100644
 --- a/src/ejabberd_sql_schema.erl
 +++ b/src/ejabberd_sql_schema.erl
 @@ -38,6 +38,12 @@
@@ -21,7 +23,7 @@ other's tables and then finds them. Other databases are unchanged.
              case table_exists(Host, <<"schema_version">>) of
                  true ->
                      ok;
-@@ -61,9 +67,30 @@
+@@ -61,9 +67,30 @@ start(Host) ->
                          _ ->
                              ok
                      end
@@ -54,7 +56,7 @@ other's tables and then finds them. Other databases are unchanged.
      end.
  
  schema_table() ->
-@@ -864,6 +891,13 @@
+@@ -864,6 +891,13 @@ preprocess_schemas(SchemaInfo, Schemas) ->
  update_schema(Host, Module, RawSchemas) ->
      case should_update_schema(Host) of
          true ->
@@ -68,7 +70,7 @@ other's tables and then finds them. Other databases are unchanged.
              SchemaInfo =
                  ejabberd_sql:sql_query(
                    Host,
-@@ -902,10 +936,7 @@
+@@ -902,10 +936,7 @@ update_schema(Host, Module, RawSchemas) ->
                                        Res
                                end
                        end, ok, lists:sort(Schemas))
