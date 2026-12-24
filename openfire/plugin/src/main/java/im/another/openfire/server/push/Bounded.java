@@ -28,7 +28,7 @@ final class Bounded<V> {
         life = lifeMs;
         map = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Entry<V>> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<String, Bounded.Entry<V>> eldest) {
                 return size() > max;
             }
         };

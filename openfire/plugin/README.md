@@ -2,7 +2,8 @@
 
 What anotherim-server adds to Openfire, one plugin of several modules
 (`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
-Openfire main at the commit the image pins; it needs no patched Openfire.
+Openfire main at the commit the image pins, or on the released 5.1.2 ("On a
+released Openfire" below); it needs no patched Openfire.
 MIT (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> ./build.sh [OUT]`
@@ -98,6 +99,37 @@ acknowledged is off while it is not, and the log says so at start.
   second; calls 20, then one in 5 s), and an App Server under this server's
   domain must be `push.<domain>` or a connected component.
 - No call from the Matrix gateway: there is none here.
+
+## On a released Openfire
+
+One jar for both: built against main, for Java 17. On 5.1.2, which has no
+SASL2, Bind 2 or FAST, the log says at the start what is off:
+
+| module | on 5.1.2 |
+|---|---|
+| push | on: messages, calls, rooms, mentions, sealed or plain, the check for messages not acknowledged too |
+| tombstones, moderation | on (tombstones with PostgreSQL) |
+| quota | off until `plugin.anotherim.quota.limit` is set: it deletes the oldest history of an account that is past it |
+| register, guests, access | off: Openfire's own registration and anonymous logins stay as they are |
+
+Its unit tests run on main's classes; every class, method and field that the
+modules which are on name was looked up in 5.1.2's and is there. It has not
+run on a 5.1.2 yet.
+
+What our image sets and another server's administrator has to:
+
+- the App Server as an external component, `push.<domain>`, with a secret of
+  its own, and `xmpp.component.idle` = -1 (Openfire closes a component that
+  says nothing for six minutes, and an App Server with nothing to push says
+  nothing);
+- `stream.management.requestFrequency` = 1 (above);
+- `route.all-resources` = true, for a message to reach all of a person's
+  sessions;
+- no `pushnotification` plugin beside it.
+
+The table `ofAnotherimPush` is made when the plugin is first loaded, on
+PostgreSQL or the embedded database; `anotherim_tombstones` and its two
+triggers on `ofUser` by the module, on PostgreSQL.
 
 ## tombstones, register, guests, access
 

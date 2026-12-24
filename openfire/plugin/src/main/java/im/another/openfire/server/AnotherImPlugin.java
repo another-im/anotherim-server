@@ -6,6 +6,8 @@ package im.another.openfire.server;
 
 import im.another.openfire.server.access.AccessModule;
 import im.another.openfire.server.access.PushRegistrations;
+import im.another.openfire.server.common.Base;
+import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.push.PushModule;
@@ -28,8 +30,23 @@ public class AnotherImPlugin implements Plugin {
 
     private final Deque<Module> started = new ArrayDeque<>();
 
+    /**
+     * On the released Openfire 5.1.2, which somebody else has set up, the modules written for SASL2 stay off, and the
+     * quota until its limit is set: it deletes the oldest history of an account that is past it.
+     */
     private static List<Module> modules() {
         PushModule push = new PushModule();
+        if (!Base.hasSasl2()) {
+            for (String off : List.of("register", "guests", "access")) {
+                Log.info("The module {} is off: it needs an Openfire with SASL2 (after 5.1.2)", off);
+            }
+            boolean quota = !Settings.text("quota.limit").isEmpty();
+            if (!quota) {
+                Log.info("The module quota is off: plugin.anotherim.quota.limit is not set");
+            }
+            Module[] on = {new TombstonesModule(), push, new ModerationModule()};
+            return quota ? List.of(on[0], on[1], on[2], new QuotaModule()) : List.of(on);
+        }
         return List.of(
             new TombstonesModule(), // accounts
             new RegisterModule(), // accounts
