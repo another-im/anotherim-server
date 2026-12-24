@@ -254,8 +254,8 @@ without resumption, so it can come back only with the password. Only
 the account'"'"'s owner is answered; the account'"'"'s disco#info lists
 the feature to its owner.
 
-A client is remembered in Mnesia (one small table, "client_access", made at
-the module'"'"'s first start, copied to every node of a cluster) for
+A client is remembered in the table "client_access" (in SQL where
+default_db is sql, else in Mnesia, copied to every node of a cluster) for
 keep_for after it was last seen, so one not connected is still listed;
 the address of one not connected is kept only with store_ip. A live
 session'"'"'s address is ejabberd'"'"'s own session record'"'"'s and is
@@ -269,6 +269,17 @@ tokens to list or revoke):
   mod_client_access:
     keep_for: 30days        # 0 remembers nothing past the session
     store_ip: false
+
+Upgrading from the packages for 26.09, which kept the clients in Mnesia only:
+where default_db is sql the module copies them into SQL at its first start and
+drops the Mnesia table. After a rollback to 26.09 the list then starts empty
+(no login depends on it). To be able to go back with the list, add
+
+    db_type: mnesia
+
+before the first start; take the line out later and restart, and they are
+copied then. The 26.09 module does not know the line: take it out before a
+rollback.
 
 then: systemctl restart ejabberd, on each node. (After a first install a
 reload is refused: the running ejabberd does not know the module yet. A

@@ -1341,12 +1341,15 @@ Never under a running node, and with every package in one apt run
    `ejabberd@localhost`, `INET_DIST_INTERFACE` and `ERL_EPMD_ADDRESS` set to
    the address its host name resolves to: both are 127.0.0.1 by default since
    26.12, and `ejabberdctl` asks the epmd at the node's own address.
-5. `apt-get install -o Dpkg::Options::=--force-confold ./ejabberd_26.12-1_amd64.deb
+5. `apt-get install -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ./ejabberd_26.12-1_amd64.deb
    ./ejabberd-*.deb`.
 6. `ejabberd.yml`, with the new packages in place: under `mod_invites`
    `captcha_if_inviter_invited: true` (the 26.09 patch had this rule always;
    without the line an invited account's invitations ask for no CAPTCHA). An
    ejabberd without the option refuses the file, so before a rollback it goes.
+   Where `default_db` is `sql`, `db_type: mnesia` under `mod_client_access`
+   for as long as a way back is wanted: else it moves the remembered clients
+   to SQL at the first start and 26.09 finds none after a rollback.
    `systemctl unmask ejabberd`, `systemctl start ejabberd`.
 
 The SQL schema is the same in both. Back to 26.09: stop, mask, the old
