@@ -399,7 +399,7 @@ case $mode in
         # SEED: this host would join nothing and be a second first node, a
         # second server on the one database with a MUX and gateways of its own
         ! was_node=$(saved compose.env NODE) || [ "$was_node" = "$node" ] || [ -n "$seed" ] || [ "${CONVERTED:-}" = 1 ] ||
-            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (README.md \"Modes and cluster\"); without it there would be two servers on one database. If it is this same host and its address changed: make down, empty its \`database\` volume (it names the old address), then CONVERTED=1 with this make env; README.md \"Modes and cluster\" has the steps for the other hosts, and for a PostgreSQL of your own"
+            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (README.md \"Modes and cluster\"); without it there would be two servers on one database. If it is this same host and its address changed: make down, empty its \`database\` volume (it names the old address; NOT \`postgres\`, which holds the accounts and the messages), then CONVERTED=1 with this make env; README.md \"Modes and cluster\" has the steps for the other hosts, and for a PostgreSQL of your own"
         ;;
     *) die "MODE is single or cluster, not '$mode'" ;;
 esac

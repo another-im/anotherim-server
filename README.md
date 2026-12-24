@@ -644,22 +644,27 @@ sudo tar --numeric-owner -C state -cf - chat.example |
   brings it in again. **A host lost for good** cannot leave by itself:
   `make forget DOMAIN=... NODE=<its private address>` on a host that runs
   takes it out. A new one at the same address needs no `forget`: with an
-  empty `database` volume and `SEED=` a host that runs, it joins in the old
-  one's place. **The first host too must then be given `SEED=`**: it was made
+  empty `database` volume (the node's own; NOT `postgres`, which holds the
+  accounts and the messages) and `SEED=` a host that runs, it joins in the
+  old one's place. **The first host too must then be given `SEED=`**: it was made
   without, and an empty node without `SEED` starts a cluster of its own on
   the same PostgreSQL, two servers that do not know each other's sessions
-  (`make env DOMAIN=... IP=... SEED=10.0.0.2`, then `make up`). To run it alone instead, empty its `database` volume
-  and `make env` without `SEED` first (its mnesia still names the
-  cluster). A node that was single first starts with an empty `database`
+  (`make env DOMAIN=... IP=... SEED=10.0.0.2`, then `make up`). With the
+  bundled PostgreSQL `make env` refuses `SEED=` on the first host: there
+  take every host down, empty their `database` volumes and start the first
+  one first (by reading, not run at the same address). To run it alone
+  instead, empty its `database` volume, again NOT `postgres`, and `make
+  env` without `SEED` first (its mnesia still names the cluster). A node that was single first starts with an empty `database`
   volume (its mnesia names the old node).
-- **The first host's own private address changes** (the settings tried with
-  `make env`, the rest by reading, not run). With the bundled PostgreSQL:
-  `make down` on every host and the `database` volumes emptied; on the
-  first `make env ... NODE=<new> CLUSTER="<new> ..." CONVERTED=1`, without
+- **The first host's own private address changes.** With the bundled
+  PostgreSQL (run live, 29 of 29): `make down` on every host and the
+  `database` volumes emptied (the node's own; NOT `postgres`, which holds
+  the accounts and the messages); on the first `make env ... NODE=<new> CLUSTER="<new> ..." CONVERTED=1`, without
   `SEED`, and `make up`; then on each other host `make env ...
   SQL_HOST=<new> SEED=<new> CLUSTER="<new> ..." CONVERTED=1` and `make up`.
-  With a PostgreSQL of your own the others may run on: the first alone is
-  taken down, its volume emptied, and joins them with `make env ...
+  With a PostgreSQL of your own (its settings tried with `make env`, the
+  rest by reading, not run) the others may run on: the first alone is
+  taken down, its `database` volume emptied, and joins them with `make env ...
   NODE=<new> SEED=<a host that runs> CLUSTER="<new> ..." PARTS_HERE=1`
   (without the last, MUX and the gateways would run on no host).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV
