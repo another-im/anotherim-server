@@ -1154,7 +1154,7 @@ server, beside `DOMAIN`, which stays the first: the name of
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| `MORE_DOMAINS` | configured, not yet brought up [`test-domains`: what `make env` writes] | no, refused: not built into its configuration here | no, refused: Openfire serves one domain by design |
+| `MORE_DOMAINS` | two domains on one server, live [`test-domains`: 54 of 54] | no, refused: not built into its configuration here | no, refused: Openfire serves one domain by design |
 
 **With `ROOMS=mux`** there is one MUX for each domain, not one with several
 names: `conference.<each domain>`, each with a secret, a store (the volume
@@ -1165,13 +1165,15 @@ service at all: `make env` says so, and its accounts make their rooms at
 the first domain's MUX, where they count as its own. Voice and guests are
 the first domain's MUX's alone: the others run without voice (each would
 start a media server on the same ports). In a cluster one instance of each
-is active at a time, as with one. (Configured, not yet brought up.)
+is active at a time, as with one. (Live with two domains, both MUXes
+connected; not in a cluster.)
 
 **The account quota's exceptions.** A file
 `state/<domain>/quota-exempt.yml`, an ejabberd configuration file with the
 ACL `quota_exempt` alone, names accounts the quota is not for; when it is
 there `make env` mounts it and the server includes it. Without the file the
-quota is for every account, as before. (Configured, not yet brought up.)
+quota is for every account, as before. (The server starts with it; that
+the named account is let past the quota is not tried.)
 
 ```yaml
 acl:
@@ -1221,7 +1223,7 @@ on the one MUX.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| `ROOMS=mux` | configured, not yet brought up with MUX [`test-rooms`: what `make env` writes] | the same | the same (its own service is taken out before the start, a stand-in component took the name by hand) |
+| `ROOMS=mux` | live with MUX 0.4.0-rc1: MUX is `conference.<domain>`, the server's own rooms are not there [`test-rooms`: 29 of 29] | live with MUX 0.4.0-rc1 [10 of 10] | live with MUX 0.4.0-rc1 [10 of 10]; its own service is taken out before the start |
 
 **The rooms that exist stay where they were made.** The server's rooms,
 their members and their history are the server's; MUX keeps its own. So
@@ -2073,7 +2075,7 @@ keep `admin`, since that name is the administrator.
 |---|---|---|---|
 | how | the ACL `role_names` in the access rule `register` (`ejabberd.yml`) | `mod_block_registrations`, a community module, which refuses look-alikes too (`аdmin` with a Cyrillic letter) | our plugin |
 | the list | the 119, or the deployment's own | the 119, or the deployment's own | the 119, or the deployment's own |
-| run live | with the twelve names of 0.1.1; not yet with this list | not yet | not yet (nor built with this list) |
+| run live | with this list, 18 of its names tried in band and `admin` with an invitation [`test-admin-name`: 31 of 31] | with this list, two of its names tried, with an invitation [`test-prosody`] | with this list, two of its names tried in band [`tests/openfire.sh`] |
 
 The admin API on the loopback's 5280 takes the admin's OAuth token alone
 (no password, nothing for the address; the sidecars share that loopback):
