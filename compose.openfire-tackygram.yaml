@@ -10,7 +10,8 @@ services:
     extends: {file: compose.tackygram.yaml, service: tackygram}
     network_mode: service:openfire
     depends_on: !override [openfire]
-    command: ["-data", "/var/lib/tackygram", "-port", "5347"]   # Openfire's one component port
+    # Openfire's one component port, and the name its uploads have
+    command: ["-data", "/var/lib/tackygram", "-port", "5347", "-upload", "httpfileupload.${DOMAIN:?}"]
   tackygram-tls:
     extends: {file: compose.tackygram.yaml, service: tackygram-tls}
     volumes: !override

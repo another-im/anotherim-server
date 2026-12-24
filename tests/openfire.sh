@@ -40,14 +40,16 @@ cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" "$@" 2>&1; }
-files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.openfire.yaml; }
+files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.openfire.yaml
+    local p
+    for p in mux tackygram; do case $COMPOSE_FILE in *":compose.openfire-$p.yaml"*) COMPOSE_FILE+=:tests/compose.openfire-$p.yaml ;; esac; done; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 octl() { compose exec -T openfire openfirectl "$@"; }
 client() { xmpp_client "container:$(compose ps -q openfire)" "$@"; }
 c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }  # c COMMAND ARGS...
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q openfire)"; }
 matches() { grep -q -- "$1" <<<"$out"; }
-logged() { compose logs --no-log-prefix "$1" 2>&1 | grep -q -- "$2"; }
+logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -q -- "$2" <<<"$l"; }
 show() { sed 's/^/      /' <<<"$out"; }
 secret() { sed -n "s/^$1=//p" "$state/openfire.env"; }
 sql() { compose exec -T postgres psql -qAt -U openfire -d openfire -c "$1"; }
@@ -210,13 +212,13 @@ for o in '-connect localhost:5223' '-connect localhost:5222 -starttls xmpp -xmpp
     openssl s_client \$o -servername $DOMAIN </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null; done | sort -u"
 }
 old=$(fingerprint) t0=$(started)
-client steady localhost 5222 ann@$DOMAIN secret-ann 25 > "$state/steady-5222" 2>&1 & a=$!
-client steady localhost 5223 bob@$DOMAIN secret-bob 25 > "$state/steady-5223" 2>&1 & b=$!
+client steady localhost 5222 ann@$DOMAIN secret-ann 40 > "$state/steady-5222" 2>&1 & a=$!
+client steady localhost 5223 bob@$DOMAIN secret-bob 40 > "$state/steady-5223" 2>&1 & b=$!
 sleep 5
 mk certs-selfsigned >/dev/null
 changed() { new=$(fingerprint); [ -n "$new" ] && [ "$new" != "$old" ] && [ "$(wc -l <<<"$new")" = 1 ]; }
 check "a new certificate in certs/ is served on 5222, 5223 and 5443" wait_for 90 changed
-check "without a restart" [ "$(started)" = "$t0" ]
+check "in the same container" [ "$(started)" = "$t0" ]
 wait $a || true; wait $b || true
 for p in 5222 5223; do
     out=$(cat "$state/steady-$p"); show
@@ -265,7 +267,8 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
     wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true
     check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
-    check "and answers a user ($out)" matches '^info: result' ;;
+    check "and answers a user ($out)" matches '^info: result'
+    check "it finds the uploads" eval '! logged openfire "upload\.$DOMAIN.*nable to"' ;;
 esac
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail

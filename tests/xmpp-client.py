@@ -3040,7 +3040,7 @@ def steady(host, port, jid, password, seconds):
             n += 1
             time.sleep(1)
         else:
-            print("connection: whole", flush=True)
+            print("after %d pings\nconnection: whole" % n, flush=True)
             s.close()
             return
     except (OSError, EOFError, RuntimeError, ET.ParseError) as e:
