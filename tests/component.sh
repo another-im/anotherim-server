@@ -388,6 +388,10 @@ printf '#!/bin/sh\ncase "$*" in *list_cluster_detailed*) cat "%s/parted" ;; *) e
 printf '%s\n' "$parted" > "$tmp/parted"
 check "make status on such a cluster ends with an error and the line" \
     eval 'rc=0; out=$(mk status DOMAIN=cs.$D COMPOSE="$tmp/compose-stub") || rc=$?; [ $rc != 0 ] && grep -q "^WRONG  the node ejabberd@ejabberd2" <<<"$out"'
+printf '#!/bin/sh\n' > "$tmp/no-records"; chmod +x "$tmp/no-records"     # a resolver with no record: DNS is WRONG
+check "make check too, and also when DNS is WRONG before it" \
+    eval 'rc=0; out=$(DNSQ="$tmp/no-records" PROBE=false FETCH=true mk check DOMAIN=cs.$D IP=192.0.2.8 COMPOSE="$tmp/compose-stub") || rc=$?
+          [ $rc != 0 ] && grep -q "^WRONG  A cs" <<<"$out" && [ "$(grep -c "^WRONG  the node" <<<"$out")" = 2 ]'
 # failed logins are limited (ejabberd.yml: mod_fail2ban), never for the loopback and the private ranges
 check "ejabberd.yml limits failed logins: 20 an address, ten minutes, by the access rule never_banned" \
     eval 'sed -n "/^  mod_fail2ban:/,/^  mod_host_meta:/p" "$root/ejabberd/ejabberd.yml" | tr -s " \n" " " | grep -q "mod_fail2ban: access: never_banned c2s_max_auth_failures: 20 c2s_auth_ban_lifetime: 600 "'
