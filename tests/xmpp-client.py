@@ -67,6 +67,18 @@ call each check the `<what>: <outcome>` lines it prints):
   xwebreg FORMBASE POSTBASE DOMAIN USER PASSWORD
   info HOST PORT JID PASSWORD TO
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
+  offer HOST PORT DOMAIN [PLAINPORT]
+  turn HOST PORT JID PASSWORD
+  cinvite HOST PORT JID PASSWORD
+  mammuc HOST PORT JID PASSWORD ROOM NICK
+  fetch URL BASE
+  pepput HOST PORT JID PASSWORD NODE MAXITEMS ITEM...
+  pepids HOST PORT JID PASSWORD NODE
+  comptry HOST PORT NAME SECRET STANZA...
+  steady HOST PORT JID PASSWORD SECONDS
+  s2splain HOST PORT DOMAIN FROM
+  ownroom HOST PORT JID PASSWORD ROOM NICK BODY
+  stanzaid HOST PORT JID PASSWORD TOJID TOPASSWORD BODY
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -274,9 +286,10 @@ def login_steps(host, port, jid, password, new_password):
     token = token.get("token")
     s, ok = sasl2_token(host, port, jid, token, agent)
     print("token login: %s" % ("bound" if ok.find(q(NS_BIND2, "bound")) is not None else "not bound"), flush=True)
-    print("password change from the token's session: %s" % change(s, new_password, "pw1"), flush=True)
+    by_token = change(s, new_password, "pw1")   # Prosody allows it, our ejabberd does not
+    print("password change from the token's session: %s" % by_token, flush=True)
     s.close()
-    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s, _ = sasl2_password(host, port, jid, new_password if by_token == "result" else password, str(uuid.uuid4()))
     print("password change from a password session: %s" % change(s, new_password, "pw2"), flush=True)
     s.close()
     attempt("the old password", lambda: sasl2_password(host, port, jid, password, str(uuid.uuid4())))
@@ -2432,6 +2445,8 @@ def upload(host, port, jid, password, service, *bases):
         print("slot: %s" % condition(r), flush=True)
         return
     put, get = sl.find("{%s}put" % NS_UPLOAD).get("url"), sl.find("{%s}get" % NS_UPLOAD).get("url")
+    # what the PUT must carry (Prosody's Authorization)
+    headers = {h.get("name"): h.text for h in sl.iter("{%s}header" % NS_UPLOAD)}
     print("put %s" % put, flush=True)
     print("get %s" % get, flush=True)
     ctx = ssl.create_default_context()
@@ -2446,6 +2461,8 @@ def upload(host, port, jid, password, service, *bases):
         req.add_header("Host", u.netloc)
         if body is not None:
             req.add_header("Content-Type", "application/octet-stream")
+            for name, value in headers.items():
+                req.add_header(name, value)
         try:
             with urllib.request.urlopen(req, timeout=30, context=ctx) as a:
                 return a.status, a.read(), a.headers
@@ -2808,6 +2825,294 @@ def info(host, port, jid, password, to):
     c.s.close()
 
 
+def offer(host, port, domain, plain_port=None):
+    """What a stream is offered to authenticate with: SASL1's mechanisms,
+    SASL2's, FAST's; on PLAINPORT, before STARTTLS, whether anything is."""
+    s = Stream(host, port, domain, "someone@" + domain)
+    f = s.expect("{http://etherx.jabber.org/streams}features")
+    sasl2_ = f.find(q(NS_SASL2, "authentication"))
+    for what, el, tag in (("sasl", f.find("{urn:ietf:params:xml:ns:xmpp-sasl}mechanisms"), "{urn:ietf:params:xml:ns:xmpp-sasl}mechanism"),
+                          ("sasl2", sasl2_, q(NS_SASL2, "mechanism")),
+                          ("fast", sasl2_.find(".//" + q(NS_FAST, "fast")) if sasl2_ is not None else None, q(NS_FAST, "mechanism"))):
+        print("%s: %s" % (what, " ".join(sorted(m.text for m in el.findall(tag))) if el is not None else "none"), flush=True)
+    s.close()
+    if plain_port:
+        sock = socket.create_connection((host, plain_port), timeout=10)
+        sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' "
+                      "version='1.0' to='%s'>" % domain).encode())
+        data = ""
+        while "</stream:features>" not in data:
+            data += sock.recv(65536).decode()
+        print("before TLS: %s, %s" % ("starttls" if "<starttls" in data else "no starttls",
+                                      "mechanisms" if "<mechanism" in data else "no mechanisms"), flush=True)
+        sock.close()
+
+
+def turn(host, port, jid, password):
+    """XEP-0215's TURN credentials used at HOST: 3478 by UDP and TCP: a
+    binding, an allocation (its relayed address), a permission for a
+    loopback peer (which must be refused); and an allocation with a wrong
+    password."""
+    import struct
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    ext = ask(s, "<services xmlns='urn:xmpp:extdisco:2'/>", "x1", to=jid.split("@", 1)[1])
+    s.close()
+    svc = {(x.get("type"), x.get("transport")): x for x in ext.iter("{urn:xmpp:extdisco:2}service")}
+    print("services: %s" % " ".join(sorted("%s-%s" % k for k in svc)), flush=True)
+    cookie = 0x2112A442
+
+    def attr(t, v):
+        return struct.pack("!HH", t, len(v)) + v + b"\0" * (-len(v) % 4)
+
+    def request(sock, udp, kind, attrs, key=None):
+        tid = os.urandom(12)
+        if key:
+            attrs += struct.pack("!HH", 8, 20) + hmac.new(
+                key, struct.pack("!HHI", kind, len(attrs) + 24, cookie) + tid + attrs, hashlib.sha1).digest()
+        sock.sendall(struct.pack("!HHI", kind, len(attrs), cookie) + tid + attrs)
+        data = sock.recv(4096)
+        while len(data) < 20 + struct.unpack("!H", data[2:4])[0]:
+            data += sock.recv(4096)
+        got, i, end = {}, 20, 20 + struct.unpack("!H", data[2:4])[0]
+        while i < end:
+            t, n = struct.unpack("!HH", data[i:i + 4])
+            got[t] = data[i + 4:i + 4 + n]
+            i += 4 + n + (-n % 4)
+        err = got.get(9)
+        return got, (err[2] * 100 + err[3] if err else 0)
+
+    for transport in ("udp", "tcp"):
+        x = svc[("turn", transport)]
+        for what, secret in (("given", x.get("password")), ("wrong", "wrong")):
+            udp = transport == "udp"
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
+            sock.settimeout(10)
+            sock.connect((host, 3478))
+            _, e = request(sock, udp, 1, b"")
+            alloc = attr(0x19, b"\x11\0\0\0")
+            got, e = request(sock, udp, 3, alloc)
+            realm, nonce, user = got[0x14], got[0x15], x.get("username").encode()
+            key = hashlib.md5(user + b":" + realm + b":" + secret.encode()).digest()
+            cred = attr(6, user) + attr(0x14, realm) + attr(0x15, nonce)
+            got, e = request(sock, udp, 3, alloc + cred, key)
+            if e:
+                print("%s %s password: refused %d" % (transport, what, e), flush=True)
+                continue
+            r = got[0x16]
+            rport = struct.unpack("!H", r[2:4])[0] ^ (cookie >> 16)
+            addr = socket.inet_ntoa(struct.pack("!I", struct.unpack("!I", r[4:8])[0] ^ cookie))
+            print("%s %s password: relay %s %s" % (transport, what, addr, "in range" if 49160 <= rport <= 49199 else rport), flush=True)
+            for peer in ("127.0.0.1", "10.0.0.1", "8.8.8.8"):
+                p = attr(0x12, b"\0\1" + struct.pack("!HI", 9 ^ (cookie >> 16),
+                                                     struct.unpack("!I", socket.inet_aton(peer))[0] ^ cookie))
+                _, e = request(sock, udp, 8, p + cred, key)
+                print("%s peer %s: %s" % (transport, peer, "refused %d" % e if e else "allowed"), flush=True)
+            sock.close()
+
+
+def cinvite(host, port, jid, password):
+    """XEP-0401's contact invitation: whether it lets its guest register."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    r = ask(s, "<command xmlns='%s' node='urn:xmpp:invite#invite' action='execute'/>" % NS_COMMANDS, "i1", "set",
+            jid.split("@", 1)[1])
+    uri = next((v.text for v in r.iter("{jabber:x:data}value") if (v.text or "").startswith("xmpp:")), None)
+    print("invite: %s" % (outcome(r) if uri is None else "account too" if "ibr=y" in uri else "contact only"), flush=True)
+    s.close()
+
+
+def mammuc(host, port, jid, password, room_jid, nick):
+    """Joins ROOM and prints the messages of its archive."""
+    c = Session(host, port, jid, password)
+    join(c.s, room_jid, nick)
+    r = c.ask("<query xmlns='%s' queryid='room'/>" % NS_MAM, "set", room_jid)
+    for el in c.events:
+        m = el.find("%s/%s/%s" % (q(NS_MAM, "result"), q(NS_FORWARD, "forwarded"), q(NS_CLIENT, "message")))
+        if m is not None and m.findtext(q(NS_CLIENT, "body")):
+            print("archived %s %s" % (m.get("from"), message_line(m)), flush=True)
+    print("mam: %s" % outcome(r), flush=True)
+    c.s.close()
+
+
+def fetch(url, base):
+    """GET of an upload's URL through BASE, as the TLS proxy passes it."""
+    import urllib.parse, urllib.request
+    u = urllib.parse.urlsplit(url)
+    with urllib.request.urlopen(urllib.request.Request(base + u.path, headers={"Host": u.netloc}), timeout=30) as a:
+        print("fetch: %d %d bytes" % (a.status, len(a.read())), flush=True)
+
+
+class StartTlsStream(Stream):
+    """A client's stream on the port of STARTTLS."""
+
+    def __init__(self, host, port, domain, from_=None):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        self.sock = socket.create_connection((host, port), timeout=30)
+        self.domain, self.from_ = domain, None
+        self.open()
+        self.expect("{http://etherx.jabber.org/streams}features")
+        self.write("<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>")
+        self.expect("{urn:ietf:params:xml:ns:xmpp-tls}proceed")
+        self.sock = ctx.wrap_socket(self.sock, server_hostname=domain)
+        self.from_ = from_
+        self.open()
+
+
+def pepput(host, port, jid, password, node, max_items, *items):
+    """Publishes each ITEM into the account's NODE, asking pubsub#max_items MAXITEMS."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    for i, item in enumerate(items):
+        print("publish %s: %s" % (item, outcome(publish_item(s, node, item, 64, "pp%d" % i, max_items))), flush=True)
+        time.sleep(0.05)
+    s.close()
+
+
+def pepids(host, port, jid, password, node):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    r = ask(s, "<pubsub xmlns='%s'><items node=%s/></pubsub>" % (NS_PUBSUB, quoteattr(node)), "pi")
+    ids = sorted(i.get("id") for i in r.iter("{%s}item" % NS_PUBSUB))
+    print("items: %s" % (" ".join(ids) if r.get("type") == "result" else outcome(r)), flush=True)
+    s.close()
+
+
+def comptry(host, port, name, secret, *stanzas):
+    """The component NAME sends each STANZA as written; what comes back in
+    three seconds, and whether its stream is still open."""
+    sock = socket.create_connection((host, port), timeout=30)
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    parser, depth, got, sid, closed = ET.XMLPullParser(events=("start", "end")), 0, [], None, False
+
+    def pump(until):
+        nonlocal depth, sid, closed
+        while not closed and time.time() < until:
+            sock.settimeout(max(0.1, until - time.time()))
+            try:
+                data = sock.recv(65536)
+            except (socket.timeout, TimeoutError):
+                return
+            except OSError:
+                data = b""
+            closed = closed or not data
+            parser.feed(data)
+            for event, el in parser.read_events():
+                depth += 1 if event == "start" else -1
+                if event == "start" and depth == 1:
+                    sid = el.get("id")
+                    return
+                if event == "end" and depth == 1:
+                    got.append(el)
+                    if el.tag.endswith("}handshake"):
+                        return
+                if event == "end" and depth == 0:
+                    closed = True
+    pump(time.time() + 10)
+    sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((sid + secret).encode()).hexdigest()).encode())
+    pump(time.time() + 10)
+    print("handshake: %s" % ("ok" if got and got.pop(0).tag.endswith("}handshake") else "refused"), flush=True)
+    for stanza in stanzas:
+        try:
+            sock.sendall(stanza.encode())
+        except OSError:
+            closed = True
+    pump(time.time() + 3)
+    for el in got:
+        conditions = [c.tag.split("}")[1] for c in el.iter() if "xmpp-stanzas" in c.tag or "xmpp-streams" in c.tag]
+        print("got %s %s %s" % (el.tag.split("}")[1], el.get("type") or "-", " ".join(conditions) or "-"), flush=True)
+    print("stream: %s" % ("closed" if closed else "open"), flush=True)
+    sock.close()
+
+
+def steady(host, port, jid, password, seconds):
+    """A session (on 5222 with STARTTLS) that pings the server every second for SECONDS."""
+    global Stream
+    if port == 5222:
+        Stream = StartTlsStream
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    s.write("<presence/>")
+    print("ready", flush=True)
+    deadline, n = time.time() + float(seconds), 0
+    try:
+        while time.time() < deadline:
+            if outcome(ask(s, "<ping xmlns='%s'/>" % NS_PING, "st%d" % n, to=jid.split("@", 1)[1])) != "result":
+                break
+            n += 1
+            time.sleep(1)
+        else:
+            print("connection: whole", flush=True)
+            s.close()
+            return
+    except (OSError, EOFError, RuntimeError, ET.ParseError) as e:
+        print("after %d pings: %s" % (n, type(e).__name__), flush=True)
+    print("connection: broken", flush=True)
+
+
+def s2splain(host, port, domain, from_):
+    """Another server's stream that does not start TLS: what it is offered, and what its dialback gets."""
+    sock = socket.create_connection((host, port), timeout=10)
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:server' xmlns:db='jabber:server:dialback' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' version='1.0' from='%s' to='%s'>" % (from_, domain)).encode())
+    data = ""
+    while "</stream:features>" not in data:
+        more = sock.recv(65536).decode()
+        if not more:
+            break
+        data += more
+    print("starttls: %s" % ("required" if re.search(r"<starttls[^>]*><required", data) else "not required"), flush=True)
+    data = ""
+    try:
+        sock.sendall(("<db:result from='%s' to='%s'>0123456789abcdef</db:result>" % (from_, domain)).encode())
+        while True:
+            more = sock.recv(65536).decode()
+            if not more:
+                break
+            data += more
+    except OSError:
+        pass
+    print("dialback without TLS: %s" % ("valid" if "type='valid'" in data or 'type="valid"' in data else "refused"), flush=True)
+    sock.close()
+
+
+def ownroom(host, port, jid, password, room_jid, nick, body):
+    """Makes ROOM as it comes, writes BODY there; what the room adds to it."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    me = join(s, room_jid, nick)
+    if any(st.get("code") == "201" for st in me.iter("{%s#user}status" % NS_MUC)):
+        print("made: %s" % outcome(ask(s, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC,
+                                       "own", "set", room_jid)), flush=True)
+    s.write("<message to=%s type='groupchat' id='or1'><body>%s</body></message>" % (quoteattr(room_jid), escape(body)))
+    while True:
+        el = s.read(10)
+        if el is None:
+            print("echo: none", flush=True)
+            break
+        if el.tag == q(NS_CLIENT, "message") and el.findtext(q(NS_CLIENT, "body")) == body:
+            print("echo: occupant-id %s, stanza-id %s" % (
+                yes(el.find("{urn:xmpp:occupant-id:0}occupant-id")),
+                yes(next((i for i in el.iter("{urn:xmpp:sid:0}stanza-id") if i.get("by") == room_jid), None))), flush=True)
+            break
+    s.close()
+
+
+def stanzaid(host, port, jid, password, to, to_password, body):
+    """A message JID to TO: the stanza-id TO gets with it, and the same in TO's archive."""
+    a, b = Session(host, port, jid, password), Session(host, port, to, to_password)
+    b.s.write("<presence/>")
+    b.drain(1)
+    a.s.write("<message to=%s type='chat' id='si1'><body>%s</body></message>" % (quoteattr(to), escape(body)))
+    m = await_el(b, with_body(body))
+    sid = next((i.get("id") for i in m.iter("{urn:xmpp:sid:0}stanza-id") if i.get("by") == to), None) if m is not None else None
+    print("live: %s" % yes(sid), flush=True)
+    time.sleep(2)
+    b.events.clear()
+    b.ask("<query xmlns='%s' queryid='si'/>" % NS_MAM, "set", to)
+    ids = [r.get("id") for el in b.events for r in el.iter(q(NS_MAM, "result"))
+           if any(x.text == body for x in r.iter(q(NS_CLIENT, "body")))]
+    print("archive: %s" % ("once, the same id" if ids == [sid] else "%d copies" % len(ids)), flush=True)
+    a.s.close()
+    b.s.close()
+
+
 def stubcomp(hosts, port, name, secret, seconds):
     """A component NAME on the first of HOSTS (a,b,...) that takes it, its
     identity's name the host it is on; when the stream goes it connects
@@ -2874,7 +3179,18 @@ def stubcomp(hosts, port, name, secret, seconds):
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    if cmd == "login" and len(args) == 5:
+    if cmd == "offer" and len(args) in (3, 4):
+        offer(args[0], int(args[1]), args[2], *map(int, args[3:]))
+    elif cmd in ("cinvite", "mammuc") and len(args) == (4 if cmd == "cinvite" else 6):
+        globals()[cmd](args[0], int(args[1]), *args[2:])
+    elif cmd in ("pepput", "comptry") and len(args) >= (7 if cmd == "pepput" else 5) or \
+            (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("ownroom", 7), ("stanzaid", 7)):
+        globals()[cmd](args[0], int(args[1]), *args[2:])
+    elif cmd == "fetch" and len(args) == 2:
+        fetch(*args)
+    elif cmd == "turn" and len(args) == 4:
+        turn(args[0], int(args[1]), *args[2:])
+    elif cmd == "login" and len(args) == 5:
         login_steps(args[0], int(args[1]), *args[2:])
     elif cmd == "services" and len(args) == 4:
         services(args[0], int(args[1]), *args[2:])

@@ -1,0 +1,394 @@
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
+import java.io.StringReader;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.Signature;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipFile;
+import javax.crypto.Mac;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.openssl.PEMKeyPair;
+import org.bouncycastle.openssl.PEMParser;
+import org.jivesoftware.util.Obfuscator;
+
+/**
+ * What stands between the container's environment and Openfire, which reads
+ * none of it: run by entrypoint.sh with Openfire's libraries.
+ *
+ *   Setup          before every start: the keystore from /certs, then, once
+ *                  PostgreSQL answers, Openfire's tables and the account admin
+ *                  (the first start alone), the settings of
+ *                  openfire.properties, the components' and the TURN server's
+ *                  rows, conf/openfire.xml and conf/security.xml. No wizard,
+ *                  and no moment with Openfire's default password.
+ *   Setup certs    the keystore alone, made anew when /certs changed
+ */
+public class Setup {
+    static final Path HOME = Path.of(System.getProperty("openfireHome", "/opt/openfire"));
+    static final Path CERTS = Path.of("/certs");
+    static final Map<String, String> env = new HashMap<>(System.getenv());
+
+    public static void main(String[] args) throws Exception {
+        boolean certsOnly = args.length > 0 && args[0].equals("certs");
+        for (int n = 0; !keystore(); n++) {
+            if (certsOnly) System.exit(1);
+            if (n % 30 == 0) say("waiting for a certificate with its key in /certs/*.pem");
+            Thread.sleep(1000);
+        }
+        if (certsOnly) return;
+        derive();
+        try (Connection db = database()) {
+            db.setAutoCommit(false);
+            if (version(db, "openfire") < 0) firstStart(db);
+            settings(db);
+            password(db, "admin", need("ADMIN_PASSWORD"));
+            components(db);
+            turn(db);
+            db.commit();
+        }
+        conf();
+    }
+
+    static void say(String what) {
+        System.err.println("setup: " + what);
+    }
+
+    static String need(String name) {
+        String v = env.get(name);
+        if (v == null || v.isEmpty()) throw new IllegalStateException(name + " is not in the environment");
+        return v;
+    }
+
+    /** The names openfire.properties uses beside the environment's own. */
+    static void derive() {
+        String domain = need("XMPP_DOMAIN");
+        boolean guests = "1".equals(env.get("MUX"));
+        env.put("GUESTS", Boolean.toString(guests));
+        env.put("GUEST_MECH", guests ? ",ANONYMOUS" : "");
+        env.put("GUEST_SERVICES", "conference." + domain + (guests ? ",mux." + domain : ""));
+        URI url = URI.create(need("UPLOAD_URL"));
+        boolean plain = url.getScheme().equals("http");
+        env.put("UPLOAD_SCHEME", url.getScheme());
+        env.put("UPLOAD_HOST", url.getHost());
+        env.put("UPLOAD_PORT", Integer.toString(url.getPort() > 0 ? url.getPort() : plain ? 80 : 443));
+        env.put("UPLOAD_PATH", url.getPath().replaceAll("/+$", ""));
+    }
+
+    // ---- the database
+
+    static String jdbcUrl() {
+        String host = need("SQL_HOST");
+        return "jdbc:postgresql://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + need("SQL_PORT") + "/"
+            + need("SQL_DATABASE") + "?sslmode=" + ("1".equals(env.get("SQL_SSL")) ? "require" : "prefer");
+    }
+
+    static Connection database() throws Exception {
+        for (int n = 0; ; n++) {
+            try {
+                return DriverManager.getConnection(jdbcUrl(), need("SQL_USER"), need("SQL_PASSWORD"));
+            } catch (SQLException e) {
+                if (n % 30 == 0) say("waiting for PostgreSQL at " + need("SQL_HOST") + ":" + need("SQL_PORT") + ": " + e.getMessage());
+                Thread.sleep(1000);
+            }
+        }
+    }
+
+    /** The version of the schema NAME, or -1 when there is none. */
+    static int version(Connection db, String name) throws SQLException {
+        try (Statement s = db.createStatement();
+             ResultSet r = s.executeQuery("SELECT to_regclass('ofversion') IS NOT NULL")) {
+            r.next();
+            if (!r.getBoolean(1)) return -1;
+        }
+        try (PreparedStatement s = db.prepareStatement("SELECT version FROM ofVersion WHERE name = ?")) {
+            s.setString(1, name);
+            try (ResultSet r = s.executeQuery()) {
+                return r.next() ? r.getInt(1) : -1;
+            }
+        }
+    }
+
+    static int run(Connection db, String sql, Object... args) throws SQLException {
+        try (PreparedStatement s = db.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) s.setObject(i + 1, args[i]);
+            return s.executeUpdate();
+        }
+    }
+
+    static void script(Connection db, String sql) throws SQLException {
+        try (Statement s = db.createStatement()) {
+            s.execute(sql);
+        }
+    }
+
+    /** Openfire's schema, in one transaction with admin's own password in place of the schema's. */
+    static void firstStart(Connection db) throws Exception {
+        say("a new database: Openfire's tables and the account admin");
+        script(db, Files.readString(HOME.resolve("resources/database/openfire_postgresql.sql")));
+        String now = String.format("%015d", System.currentTimeMillis());
+        run(db, "UPDATE ofUser SET plainPassword = NULL, encryptedPassword = NULL, email = ?, creationDate = ?, modificationDate = ? "
+            + "WHERE username = 'admin'", "admin@" + need("XMPP_DOMAIN"), now, now);
+    }
+
+    static void settings(Connection db) throws Exception {
+        boolean muc = false;
+        Pattern name = Pattern.compile("\\$\\{([A-Z_]+)}");
+        for (String line : Files.readAllLines(Path.of(System.getProperty("setup.properties", "/opt/setup/openfire.properties")))) {
+            line = line.strip();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            if (line.equals("[muc]")) { muc = true; continue; }
+            String[] kv = line.split("\\s*=\\s*", 2);
+            if (kv.length != 2) throw new IllegalStateException("openfire.properties: not NAME = VALUE: " + line);
+            Matcher m = name.matcher(kv[1]);
+            String value = m.replaceAll(r -> {
+                String v = env.get(r.group(1));
+                if (v == null) throw new IllegalStateException(r.group(1) + " is not in the environment");
+                return Matcher.quoteReplacement(v);
+            });
+            if (muc) {
+                run(db, "DELETE FROM ofMucServiceProp WHERE serviceID = 1 AND name = ?", kv[0]);
+                if (!value.isEmpty()) run(db, "INSERT INTO ofMucServiceProp (serviceID, name, propValue) VALUES (1, ?, ?)", kv[0], value);
+            } else {
+                run(db, "DELETE FROM ofProperty WHERE name = ?", kv[0]);
+                if (!value.isEmpty()) run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES (?, ?, 0)", kv[0], value);
+            }
+        }
+    }
+
+    /** The account's password, as the hashes Openfire logs in with; nothing when there is no such account. */
+    static void password(Connection db, String user, String password) throws Exception {
+        if (run(db, "UPDATE ofUser SET plainPassword = NULL, encryptedPassword = NULL WHERE username = ?", user) == 0) return;
+        run(db, "DELETE FROM ofUserScram WHERE username = ?", user);
+        for (String hash : new String[] {"SHA-1", "SHA-256", "SHA-512"}) {
+            String hmac = "Hmac" + hash.replace("-", "");
+            byte[] salt = new byte[24];
+            new SecureRandom().nextBytes(salt);
+            int iterations = 4096;
+            // the password is env.sh's, ASCII: SASLprep and UTF-8 leave it as it is
+            int bits = Mac.getInstance(hmac).getMacLength() * 8;
+            byte[] salted = SecretKeyFactory.getInstance("PBKDF2With" + hmac)
+                .generateSecret(new PBEKeySpec(password.toCharArray(), salt, iterations, bits)).getEncoded();
+            byte[] stored = MessageDigest.getInstance(hash).digest(hmac(hmac, salted, "Client Key"));
+            Base64.Encoder b64 = Base64.getEncoder();
+            run(db, "INSERT INTO ofUserScram (username, mechanism, storedKey, serverKey, salt, iterations) VALUES (?, ?, ?, ?, ?, ?)",
+                user, "SCRAM-" + hash, b64.encodeToString(stored), b64.encodeToString(hmac(hmac, salted, "Server Key")),
+                b64.encodeToString(salt), iterations);
+        }
+    }
+
+    static byte[] hmac(String algorithm, byte[] key, String text) throws Exception {
+        Mac mac = Mac.getInstance(algorithm);
+        mac.init(new SecretKeySpec(key, algorithm));
+        return mac.doFinal(text.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /** push.<domain> always, mux. and telegram. when they are on: who may connect, each with its secret. */
+    static void components(Connection db) throws SQLException {
+        Map<String, String> parts = new LinkedHashMap<>();
+        parts.put("push", need("PUSH_SECRET"));
+        parts.put("mux", "1".equals(env.get("MUX")) ? need("MUX_SECRET") : null);
+        parts.put("telegram", "1".equals(env.get("TACKYGRAM")) ? need("TELEGRAM_SECRET") : null);
+        for (Map.Entry<String, String> p : parts.entrySet()) {
+            run(db, "DELETE FROM ofExtComponentConf WHERE subdomain = ?", p.getKey());
+            if (p.getValue() != null) {
+                run(db, "INSERT INTO ofExtComponentConf (subdomain, wildcard, secret, permission) VALUES (?, 0, ?, 'allowed')",
+                    p.getKey(), p.getValue());
+            }
+        }
+    }
+
+    /** XEP-0215: the TURN server beside, for the plugin externalservicediscovery, whose table is made here before it is loaded. */
+    static void turn(Connection db) throws Exception {
+        if (version(db, "externalservicediscovery") < 0) {
+            try (ZipFile jar = new ZipFile(HOME.resolve("plugins/externalservicediscovery.jar").toFile());
+                 InputStream sql = jar.getInputStream(jar.getEntry("database/externalservicediscovery_postgresql.sql"))) {
+                script(db, new String(sql.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        // Setup's own rows are below zero; an operator's, made elsewhere, are counted from one
+        run(db, "DELETE FROM ofExternalServices WHERE serviceID BETWEEN -4 AND -1");
+        long id = -1;
+        for (String type : new String[] {"stun", "turn"}) {
+            for (String transport : new String[] {"udp", "tcp"}) {
+                boolean turn = type.equals("turn");
+                run(db, "INSERT INTO ofExternalServices (serviceID, host, port, restricted, transport, type, sharedSecret) VALUES (?, ?, 3478, ?, ?, ?, ?)",
+                    id--, need("XMPP_DOMAIN"), turn, transport, type, turn ? need("TURN_SECRET") : null);
+            }
+        }
+    }
+
+    // ---- conf/
+
+    static String xml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    static void conf() throws IOException {
+        String pool = need("SQL_POOL");
+        write(HOME.resolve("conf/openfire.xml"), """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!-- written by Setup before every start -->
+            <jive>
+              <setup>true</setup>
+              <locale>en</locale>
+              <fqdn>%s</fqdn>
+              <adminConsole><interface>127.0.0.1</interface><port>9090</port><securePort>-1</securePort></adminConsole>
+              <connectionProvider><className>org.jivesoftware.database.DefaultConnectionProvider</className></connectionProvider>
+              <database><defaultProvider>
+                <driver>org.postgresql.Driver</driver>
+                <serverURL>%s</serverURL>
+                <username>%s</username>
+                <password>%s</password>
+                <testSQL>select 1</testSQL>
+                <testBeforeUse>true</testBeforeUse>
+                <testAfterUse>false</testAfterUse>
+                <minConnections>%d</minConnections>
+                <maxConnections>%s</maxConnections>
+                <connectionTimeout>1.0</connectionTimeout>
+                <maxWaitTime>10000</maxWaitTime>
+              </defaultProvider></database>
+            </jive>
+            """.formatted(xml(need("XMPP_DOMAIN")), xml(jdbcUrl()), xml(need("SQL_USER")), xml(need("SQL_PASSWORD")),
+                Math.min(2, Integer.parseInt(pool)), pool));
+        // the key of what Openfire keeps encrypted in the database: FAST's tokens, the rooms' occupant ids' key
+        write(HOME.resolve("conf/security.xml"), """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!-- written by Setup before every start -->
+            <security>
+              <encrypt>
+                <algorithm>AES</algorithm>
+                <key><current>%s</current></key>
+                <blowfish><kdf>pbkdf2</kdf></blowfish>
+              </encrypt>
+            </security>
+            """.formatted(xml(new Obfuscator().obfuscate(need("PROPERTY_KEY")))));
+    }
+
+    static void write(Path file, String text) throws IOException {
+        Files.deleteIfExists(file);
+        Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Files.writeString(file, text);
+    }
+
+    // ---- the certificates
+
+    /**
+     * Every certificate of /certs/*.pem whose key is there too, in the same
+     * file or another, with the chain that follows it, as Openfire's
+     * keystore. False, and the keystore as it was, when there is none.
+     */
+    static boolean keystore() throws Exception {
+        List<List<X509Certificate>> chains = new ArrayList<>();
+        List<PrivateKey> keys = new ArrayList<>();
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(CERTS, "*.pem")) {
+            for (Path file : files) {
+                try {
+                    List<X509Certificate> chain = new ArrayList<>();
+                    read(new StringReader(Files.readString(file)), chain, keys);
+                    if (!chain.isEmpty()) chains.add(chain);
+                } catch (IOException | RuntimeException e) {
+                    say(file + ": not read: " + e.getClass().getSimpleName());
+                }
+            }
+        }
+        KeyStore store = KeyStore.getInstance("JKS");
+        store.load(null, null);
+        char[] password = "changeit".toCharArray();     // Openfire's default: the file's mode guards it
+        for (List<X509Certificate> chain : chains) {
+            for (PrivateKey key : keys) {
+                if (!pair(chain.get(0).getPublicKey(), key)) continue;
+                store.setKeyEntry("certificate-" + (store.size() + 1), key, password, chain.toArray(new Certificate[0]));
+                break;
+            }
+        }
+        if (store.size() == 0) return false;
+        Path file = HOME.resolve("resources/security/keystore"), made = HOME.resolve("conf/keystore.new");
+        Files.deleteIfExists(made);
+        Files.createFile(made, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        try (var out = Files.newOutputStream(made)) {
+            store.store(out, password);
+        }
+        Files.move(made, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        return true;
+    }
+
+    static void read(Reader pem, List<X509Certificate> chain, List<PrivateKey> keys) throws IOException {
+        try (PEMParser parser = new PEMParser(pem)) {
+            for (Object o; (o = parser.readObject()) != null; ) {
+                if (o instanceof X509CertificateHolder c) chain.add(new JcaX509CertificateConverter().getCertificate(c));
+                else if (o instanceof PEMKeyPair k) keys.add(key(k.getPrivateKeyInfo()));
+                else if (o instanceof PrivateKeyInfo k) keys.add(key(k));
+            }
+        } catch (CertificateException e) {
+            throw new IOException(e);
+        }
+    }
+
+    static PrivateKey key(PrivateKeyInfo info) throws IOException {
+        for (String algorithm : new String[] {"EC", "RSA", "EdDSA"}) {
+            try {
+                return KeyFactory.getInstance(algorithm).generatePrivate(new PKCS8EncodedKeySpec(info.getEncoded()));
+            } catch (GeneralSecurityException e) {
+                // another algorithm's
+            }
+        }
+        throw new IOException("a private key of an unknown algorithm");
+    }
+
+    static boolean pair(PublicKey certificate, PrivateKey key) {
+        if (!certificate.getAlgorithm().equals(key.getAlgorithm())) return false;
+        try {
+            String algorithm = switch (key.getAlgorithm()) {
+                case "RSA" -> "SHA256withRSA";
+                case "EC" -> "SHA256withECDSA";
+                default -> key.getAlgorithm();
+            };
+            byte[] text = {1, 2, 3};
+            Signature s = Signature.getInstance(algorithm);
+            s.initSign(key);
+            s.update(text);
+            byte[] signature = s.sign();
+            s.initVerify(certificate);
+            s.update(text);
+            return s.verify(signature);
+        } catch (GeneralSecurityException e) {
+            return false;
+        }
+    }
+}

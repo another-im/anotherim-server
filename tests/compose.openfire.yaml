@@ -1,0 +1,14 @@
+# tests/openfire.sh's additions to a SERVER=openfire deployment: nothing
+# published on the host (the clients run in Openfire's network namespace),
+# the certificates looked at every three seconds instead of sixty, and
+# apushd logging the envelopes its demo module drops.
+services:
+  openfire:
+    ports: !reset []
+    environment:
+      CERT_CHECK_EVERY: 3
+    mem_limit: 1500m
+    cpus: 2
+  apushd:
+    environment:
+      APUSHD_LOG: debug

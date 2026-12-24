@@ -1,0 +1,65 @@
+# anotherim-server for one domain with SERVER=openfire: Openfire, apushd and a
+# TURN server beside it, as compose.yaml is with ejabberd (which has its own
+# TURN). One compose project per domain, its variables in
+# state/<domain>/compose.env (make env writes it). CERTS_FROM is
+# state/<domain>/certs, or the volume acme with CERTS=acme
+# (compose.openfire-acme.yaml).
+services:
+  openfire:
+    image: ${IMAGE:?}
+    env_file:
+      - state/${DOMAIN:?}/settings.env
+      - state/${DOMAIN:?}/openfire.env
+    ports:
+      - "5222:5222"                   # clients, STARTTLS
+      - "5223:5223"                   # clients, direct TLS
+      - "5269:5269"                   # other servers
+      - "5443:5443"                   # the WebSocket, BOSH
+      - "3478:3478/udp"               # STUN and TURN (the service turn)
+      - "3478:3478/tcp"
+      - "49160-49199:49160-49199/udp" # the TURN relay
+      - "7777:7777"                   # the SOCKS5 proxy (XEP-0065)
+      # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
+      # https://upload.<domain>/ (UPLOAD_URL; README "Uploads")
+      - "127.0.0.1:${UPLOAD_PORT:-5445}:5445"
+    volumes:
+      - openfire:/var/lib/openfire    # the uploaded files
+      - ${CERTS_FROM:?}:/certs:ro,z
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      nofile: {soft: "${NOFILE:-524288}", hard: "${NOFILE:-524288}"}
+    # past the ten seconds' default: Openfire writes to the database what it
+    # still holds in memory
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # The push App Server, in Openfire's network namespace: it reaches the
+  # component port on 127.0.0.1, and nothing reaches it. (That port, 5347, is
+  # on every address of the namespace, Openfire has no setting for it: not
+  # published, so that beside these services the bundled PostgreSQL alone
+  # could reach it, and a component's secret is asked for.)
+  apushd:
+    image: ${APUSHD_IMAGE:?}
+    network_mode: service:openfire
+    depends_on: [openfire]
+    volumes:
+      - ./state/${DOMAIN:?}/apushd:/etc/apushd:ro,Z
+    restart: unless-stopped
+
+  # STUN and TURN on 3478, udp and tcp: eturnal, ejabberd's own TURN server
+  # as a program of its own, with its defaults (no relay to loopback,
+  # private or link-local peers). The plugin externalservicediscovery
+  # gives temporary credentials made with the shared secret.
+  turn:
+    image: ${TURN_IMAGE:?}
+    network_mode: service:openfire
+    depends_on: [openfire]
+    env_file:
+      - state/${DOMAIN:?}/turn.env
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  openfire:

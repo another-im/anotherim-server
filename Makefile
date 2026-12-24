@@ -10,8 +10,10 @@
 # compose.prosody*.yaml; README.md "Two servers": what it has and lacks).
 # It is given at make env and kept there, and to make image and publish,
 # which know no domain; every other target finds it in state/<domain>/.
+# SERVER=openfire runs Openfire, built from its main branch (openfire/,
+# compose.openfire*.yaml), by the same targets.
 #
-#   make image [SERVER=prosody]        the server's image (its eunit suites run in the build)
+#   make image [SERVER=prosody|openfire]  the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
@@ -24,6 +26,7 @@
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
+#   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.09-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
@@ -34,7 +37,7 @@
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
-#            [SERVER=prosody [USER_INVITES=1]]
+#            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
 #            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1] [NODES="ip1 ip2 ..."]
@@ -59,9 +62,9 @@ ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo doc
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
 STATE   = $(CURDIR)/state/$(DOMAIN)
-# ejabberd or prosody: SERVER as given, else as make env kept it
+# ejabberd, prosody or openfire: SERVER as given, else as make env kept it
 server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
-IMAGE_NAME  = anotherim-server$(if $(filter prosody,$(server)),-prosody)
+IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
 IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):latest
 # the release, 0.1.0 at the tag v0.1.0 (else as git describe has it): make publish tags the image with it there
 VERSION      ?= $(shell git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null | sed 's/^v//')
@@ -71,7 +74,7 @@ DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 MUX_IMAGE ?= $(REGISTRY)/mux:0.2
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
-# SERVER=prosody's TURN server (compose.prosody.yaml): eturnal 1.12.3
+# the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
 TURN_IMAGE ?= ghcr.io/processone/eturnal@sha256:88258657ba5e82bd52e58ad3735899ee1b4bddcec08a33aa73dee1671eb2c949
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
 # files are changed and not committed), in federation/v1/version.
@@ -93,7 +96,7 @@ public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/c
 mux = $(or $(MUX),$(shell grep -q '^MUX_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
 
 image:
-	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f $(server)/Dockerfile .
+	$(ENGINE) build $(BUILD_ARGS) $(if $(PATCHES),--build-arg PATCHES=$(PATCHES)) -t $(IMAGE) -f $(server)/Dockerfile .
 
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
@@ -157,6 +160,15 @@ test-prosody:
 	$(MAKE) --no-print-directory image SERVER=prosody
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
+
+.PHONY: test-openfire
+# A deployment with SERVER=openfire as make env writes it (tests/openfire.sh).
+# With IMAGE one of `make image SERVER=openfire PATCHES=0`, the cases a patch
+# of openfire/patches/ makes pass are marked as expected to fail. ~5 min.
+test-openfire:
+	$(if $(filter command line environment,$(origin IMAGE)),,$(MAKE) --no-print-directory image SERVER=openfire)
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/openfire.sh
 
 # Pushes to a phone whose connection went quiet without a goodbye (stream
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.
@@ -321,7 +333,7 @@ dns:
 	  if [ -n '$(UPLOAD_URL)' ]; then \
 	    echo '; uploads: $(UPLOAD_URL), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, "Uploads")'; \
 	  else \
-	    echo '; upload.$(DOMAIN): the uploads (https://upload.$(DOMAIN)/files/), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, "Uploads")'; \
+	    echo '; upload.$(DOMAIN): the uploads (https://upload.$(DOMAIN)/$(if $(filter openfire,$(server)),httpfileupload,files)/), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, "Uploads")'; \
 	    printf '%-30s IN A     %s\n' upload $(IP); \
 	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' upload $(IP6);) \
 	  fi; \
@@ -363,8 +375,8 @@ certs-selfsigned:
 pg-schema:
 	$(need_domain)
 	$(need_env)
-	@if [ $(server) = prosody ]; then \
-	    echo "make pg-schema: nothing to do, Prosody makes its tables at its first start"; \
+	@if [ $(server) != ejabberd ]; then \
+	    echo "make pg-schema: nothing to do, $(server) makes its tables at its first start"; \
 	elif [ -f $(STATE)/postgres.env ]; then \
 	    $(compose) up -d postgres && \
 	    for _ in $$(seq 60); do $(compose) exec -T postgres pg_isready -q -h 127.0.0.1 && break; sleep 1; done; \
@@ -382,13 +394,13 @@ pg-schema:
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
 # database volume, PUBLIC_PUSH=1 or MUX=1 newly given); it is kept there
 # and ejabberd renews it. With SERVER=prosody the service acme asks by
-# itself, and Prosody starts once it has one.
+# itself, and Prosody (Openfire) starts once it has one.
 up:
 	$(need_domain)
 	$(need_env)
 	$(compose) up -d
-	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) = prosody ]; then \
-	    echo "make up: the service acme asks for the certificate, and Prosody starts once it is there (make logs)"; \
+	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
+	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \
 	elif grep -qx CERTS=acme $(STATE)/compose.env; then \
 	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))$(if $(filter 1,$(mux)), mux.$(DOMAIN))"; \
 	    $(compose) exec -T ejabberd ejabberdctl started || exit 1; \
@@ -414,8 +426,8 @@ status:
 	$(need_domain)
 	$(need_env)
 	$(compose) ps
-	$(if $(filter prosody,$(server)),$(compose) exec prosody prosodyctl status,$(compose) exec ejabberd ejabberdctl status)
-	$(if $(filter prosody,$(server)),,$(compose) exec ejabberd ejabberdctl list_cluster)
+	$(compose) exec $(server) $(server)ctl status
+	$(if $(filter-out ejabberd,$(server)),,$(compose) exec ejabberd ejabberdctl list_cluster)
 
 # This host's node leaves its cluster: stopped first (a node leaving by
 # itself halts, and its restart policy starts it again into the cluster
@@ -426,7 +438,7 @@ status:
 leave:
 	$(need_domain)
 	$(need_env)
-	$(if $(filter prosody,$(server)),$(error SERVER=prosody has no cluster to leave))
+	$(if $(filter-out ejabberd,$(server)),$(error SERVER=$(server) has no cluster to leave))
 	@node=$$(sed -n 's/^NODE=//p' $(STATE)/compose.env); \
 	other=$$($(compose) exec -T ejabberd ejabberdctl list_cluster | tr -d "'\r" | grep -vxF "ejabberd@$$node" | head -1); \
 	[ -n "$$other" ] || { echo "make leave: no other node of ejabberd@$$node's cluster is running"; exit 1; }; \

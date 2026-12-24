@@ -8,11 +8,11 @@
 # given empty, it is empty (CERTS, the parts and ejabberd's macros: not
 # given), and PART=0 turns a part off.
 #
-# SERVER=ejabberd (the default) or prosody, given once and kept in
+# SERVER=ejabberd (the default), prosody or openfire, given once and kept in
 # compose.env: a deployment stays what it was made (a state/<domain>/ from
-# before SERVER is ejabberd's). With prosody the settings it has none of are
-# refused, and settings.env is its own (prosody/env.sh); the rest below is
-# the same.
+# before SERVER is ejabberd's). With another the settings it has none of are
+# refused, and settings.env is its own (prosody/env.sh, openfire/env.sh); the
+# rest below is the same.
 #
 #   settings.env     ejabberd's macros (rewritten): the PostgreSQL's
 #                    (SQL_HOST, given: the operator's, which make pg-schema
@@ -68,7 +68,8 @@
 #     dkim.txt       the TXT record dkim-keygen printed, for make dns
 #   mux/             0700, with MUX=1:
 #     env            0600, rewritten: mux.<domain>, the server's domain, the
-#                    port of its own listener (5348) and its own secret
+#                    port of its own listener (5348; Openfire has one for
+#                    all, 5347) and its own secret
 #
 # MODE=single (the default) or cluster (README.md "Modes and cluster"), kept in
 # compose.env. In a cluster: NODE, this host's private IPv4 address, the node
@@ -110,10 +111,11 @@ pick() {    # pick FILE NAME DEFAULT: as keep, but an empty NAME is not given
 MUX=${MUX:-}
 was=$(saved compose.env SERVER || { [ ! -f "$state/compose.env" ] || echo ejabberd; })
 SERVER=${SERVER:-${was:-ejabberd}}
-case $SERVER in ejabberd|prosody) ;; *) die "SERVER is ejabberd or prosody, not '$SERVER'" ;; esac
+case $SERVER in ejabberd|prosody|openfire) ;; *) die "SERVER is ejabberd, prosody or openfire, not '$SERVER'" ;; esac
 [ "${was:-$SERVER}" = "$SERVER" ] ||
     die "$state is a deployment with SERVER=$was; its data does not move to $SERVER (README.md \"Two servers\")"
 . "$(dirname "$0")/prosody/env.sh"
+. "$(dirname "$0")/openfire/env.sh"
 # CERTS and the parts: as given, else as before (a part is on when
 # compose.env's COMPOSE_FILE has its file), else files and off; make passes
 # them empty when not given, so 0 is how a part is turned off
@@ -121,7 +123,7 @@ CERTS=$(pick compose.env CERTS files)
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
 for f in TACKYGRAM DELTAGRAM MUX MATRIX_GW; do
     eval "v=\${$f:-}"
-    case $v:$(saved compose.env COMPOSE_FILE | sed 's/compose\.prosody-/compose./g'): in
+    case $v:$(saved compose.env COMPOSE_FILE | sed 's/compose\.\(prosody\|openfire\)-/compose./g'): in
         :*:compose.$(echo $f | tr A-Z_ a-z-).yaml:*|1:*) v=1 ;;
         :*|0:*) v= ;;
         *) die "$f is 0 or 1, not '$v'" ;;
@@ -497,7 +499,7 @@ if [ -n "$MUX" ]; then
     mkdir -p "$dir"
     chmod 0700 "$dir"
     (umask 077; printf '%s\n' '# make env: the group rooms, MUX (rewritten by every make env MUX=1)' \
-        "MUX_DOMAIN=mux.$DOMAIN" "MUX_SERVER=$DOMAIN" "MUX_PORT=5348" "COMPONENT_SECRET=$mux_secret" \
+        "MUX_DOMAIN=mux.$DOMAIN" "MUX_SERVER=$DOMAIN" "MUX_PORT=$([ "$SERVER" = openfire ] && echo 5347 || echo 5348)" "COMPONENT_SECRET=$mux_secret" \
         "MUX_WEB=${MUX_WEB-https://web.$DOMAIN/}" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
     echo "make env: group rooms (MUX): mux.$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2

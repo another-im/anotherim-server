@@ -1,0 +1,23 @@
+# The Telegram gateway (TACKYGRAM=1) with SERVER=openfire:
+# compose.tackygram.yaml's services in Openfire's network namespace, the
+# calls' and the media links' ports published on it.
+services:
+  openfire:
+    ports:
+      - "${TACKYGRAM_CALL_PORTS:?}:${TACKYGRAM_CALL_PORTS:?}/udp" # the gateway's calls
+      - "${TACKYGRAM_HTTPS_PORT:?}:${TACKYGRAM_HTTPS_PORT:?}"     # the gateway's media links
+  tackygram:
+    extends: {file: compose.tackygram.yaml, service: tackygram}
+    network_mode: service:openfire
+    depends_on: !override [openfire]
+    command: ["-data", "/var/lib/tackygram", "-port", "5347"]   # Openfire's one component port
+  tackygram-tls:
+    extends: {file: compose.tackygram.yaml, service: tackygram-tls}
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - tackygram-tls:/tls
+
+volumes:
+  tackygram:
+  tackygram-tls:
