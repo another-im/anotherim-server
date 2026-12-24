@@ -52,7 +52,7 @@ server, nor on PostgreSQL.
 
 ### Properties
 
-All `anotherim.push.*`, times in seconds, read as they are now.
+All `plugin.anotherim.push.*`, times in seconds, read as they are now.
 
 | | default | |
 |---|---|---|
@@ -108,8 +108,9 @@ log: tombstones, register (Openfire's own handler stays) and access. The
 guests' module needs none.
 
 - **tombstones**: a deleted account's name is refused on every path. The
-  administrator frees one with `DELETE FROM anotherim_tombstones WHERE
-  username = '...'`. A deleted account's sessions end for good. The triggers
+  administrator lists them with `openfirectl tombstones` and frees one with
+  `openfirectl free NAME` (elsewhere: `SELECT`, `DELETE ... WHERE username =
+  '...'` on `anotherim_tombstones`). A deleted account's sessions end for good. The triggers
   stay when the plugin goes.
 - **register**: in place of Openfire's handler for `jabber:iq:register`: the
   proof of work (ejabberd's `captcha_pow` form), one account per address in
@@ -118,10 +119,12 @@ guests' module needs none.
   may a resumed one, if the account has tokens. Only an administrator makes
   accounts for others.
 - **guests**: with `xmpp.auth.anonymous` on, a guest writes to itself, to
-  `guests.services` and, a few requests, to the domain. Turn anonymous
-  logins off before the plugin is removed: Openfire has no fence of its own.
+  `guests.services` and, a few requests, to the domain. Openfire has no
+  fence of its own: when the plugin is unloaded or replaced while the server
+  runs it ends the guests' sessions and sets `xmpp.auth.anonymous` to false.
 - **access**: XEP-0494 for one's own account: sessions, FAST tokens and push
-  registrations of each client, and ending them.
+  registrations of each client, and ending them. Announced to the account's
+  own sessions alone.
 
 | property | default | |
 |---|---|---|

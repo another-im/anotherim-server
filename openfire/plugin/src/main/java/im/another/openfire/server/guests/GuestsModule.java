@@ -18,11 +18,13 @@ package im.another.openfire.server.guests;
 import im.another.openfire.server.Module;
 import im.another.openfire.server.common.StreamFeatures;
 import org.jivesoftware.openfire.SessionManager;
+import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.event.SessionEventDispatcher;
 import org.jivesoftware.openfire.event.SessionEventListener;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
 import org.jivesoftware.openfire.session.ClientSession;
 import org.jivesoftware.openfire.session.Session;
+import org.jivesoftware.util.JiveGlobals;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xmpp.packet.StreamError;
@@ -36,6 +38,8 @@ import java.security.Security;
  */
 public class GuestsModule implements Module, SessionEventListener {
     private static final Logger Log = LoggerFactory.getLogger(GuestsModule.class);
+
+    private static final String ANONYMOUS = "xmpp.auth.anonymous";
 
     private final Fence fence = new Fence();
     private final Admission admission = new Admission();
@@ -66,9 +70,16 @@ public class GuestsModule implements Module, SessionEventListener {
         Security.insertProviderAt(new GuestSasl(), 1);
     }
 
-    /** Ends the guests' sessions: nothing would hold them in after this. */
+    /**
+     * Ends the guests' sessions, and with the server going on anonymous logins too: nothing would hold them in after
+     * this. They stay off until somebody sets the property again (the image does at its next start).
+     */
     @Override
     public void stop() {
+        if (!XMPPServer.getInstance().isShuttingDown() && JiveGlobals.getBooleanProperty(ANONYMOUS, false)) {
+            JiveGlobals.setProperty(ANONYMOUS, "false");
+            Log.warn("Anonymous logins are off now: the guests' fence goes with the plugin. {} turns them on again", ANONYMOUS);
+        }
         Security.removeProvider(GuestSasl.NAME);
         GuestSasl.admission = null;
         if (features != null) {

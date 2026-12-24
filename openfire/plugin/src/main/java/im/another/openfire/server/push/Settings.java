@@ -23,7 +23,7 @@ import java.util.Base64;
 /** The module's properties, read as they are now; ejabberd's mod_apush has the same with the same defaults. */
 record Settings(long graceMs, long deferredMaxMs, long windowMs, long unackedMessageMs, long unackedCallMs,
                 boolean readPush, int maxRegistrations) {
-    private static final String PREFIX = "anotherim.push.";
+    private static final String PREFIX = "plugin.anotherim.push.";
 
     static final Settings DEFAULTS = new Settings(120_000, 120_000, 20_000, 5_000, 2_000, true, 20);
 

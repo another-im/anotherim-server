@@ -24,6 +24,8 @@ import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.disco.UserFeaturesProvider;
 import org.jivesoftware.openfire.event.SessionEventDispatcher;
 import org.jivesoftware.openfire.event.SessionEventListener;
+import org.jivesoftware.openfire.interceptor.InterceptorManager;
+import org.jivesoftware.openfire.interceptor.PacketInterceptor;
 import org.jivesoftware.openfire.sasl.MechanismName;
 import org.jivesoftware.openfire.net.UserAgentInfo;
 import org.jivesoftware.openfire.session.ClientSession;
@@ -32,6 +34,7 @@ import org.jivesoftware.openfire.session.Session;
 import org.jivesoftware.openfire.user.UserNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.xmpp.packet.IQ;
 import org.xmpp.packet.StreamError;
 
 import java.net.UnknownHostException;
@@ -52,7 +55,20 @@ public class AccessModule implements Module, SessionEventListener {
 
     private final PushRegistrations push;
     private final ClientStore store = new ClientStore();
-    private final UserFeaturesProvider features = () -> List.of(Clients.NAMESPACE).iterator();
+    /** Whether the disco#info this thread is answering is an account's own session's, asking its own account. */
+    private final ThreadLocal<Boolean> own = new ThreadLocal<>();
+    /** Openfire asks a provider without saying for whom: OWN says it. */
+    private final UserFeaturesProvider features =
+        () -> (Boolean.TRUE.equals(own.get()) ? List.of(Clients.NAMESPACE) : List.<String>of()).iterator();
+    private final PacketInterceptor asker = (packet, session, incoming, processed) -> {
+        if (incoming && packet instanceof IQ iq) {
+            if (!processed && session instanceof ClientSession && asksItself(iq)) {
+                own.set(true);
+            } else {
+                own.remove();
+            }
+        }
+    };
     private Worker worker;
     private AccessHandler handler;
 
@@ -74,6 +90,7 @@ public class AccessModule implements Module, SessionEventListener {
         worker = new Worker("access", 1000);
         handler = new AccessHandler(store, push);
         XMPPServer.getInstance().getIQRouter().addHandler(handler);
+        InterceptorManager.getInstance().addInterceptor(asker);
         XMPPServer.getInstance().getIQDiscoInfoHandler().addUserFeaturesProvider(features);
         SessionEventDispatcher.addListener(this);
     }
@@ -82,11 +99,19 @@ public class AccessModule implements Module, SessionEventListener {
     public void stop() {
         SessionEventDispatcher.removeListener(this);
         XMPPServer.getInstance().getIQDiscoInfoHandler().removeUserFeaturesProvider(features);
+        InterceptorManager.getInstance().removeInterceptor(asker);
         if (handler != null) { // the start may have failed at the table
             XMPPServer.getInstance().getIQRouter().removeHandler(handler);
             handler.stopWorker();
             worker.stop();
         }
+    }
+
+    static boolean asksItself(IQ iq) {
+        return iq.getType() == IQ.Type.get && iq.getChildElement() != null
+            && "http://jabber.org/protocol/disco#info".equals(iq.getChildElement().getNamespaceURI())
+            && iq.getFrom() != null && iq.getTo() != null && iq.getTo().getNode() != null
+            && iq.getTo().asBareJID().equals(iq.getFrom().asBareJID());
     }
 
     /** What the login said, from Openfire's session data; none kept by us when the session is older than the module. */

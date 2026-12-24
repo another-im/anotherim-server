@@ -17,6 +17,7 @@ package im.another.openfire.server.access;
 
 import org.dom4j.Element;
 import org.junit.jupiter.api.Test;
+import org.xmpp.packet.IQ;
 import org.xmpp.packet.JID;
 
 import java.util.List;
@@ -50,6 +51,28 @@ class ClientsTest {
         return list.elements("client").stream()
             .filter(c -> c.element("user-agent") != null && device.equals(c.element("user-agent").elementText("device")))
             .findFirst().orElseThrow();
+    }
+
+    private static boolean announced(IQ.Type type, String from, String to, String namespace) {
+        IQ iq = new IQ(type);
+        iq.setFrom(from);
+        if (to != null) {
+            iq.setTo(to);
+        }
+        iq.setChildElement("query", namespace);
+        return AccessModule.asksItself(iq);
+    }
+
+    @Test
+    void announcedToTheAccountItselfAlone() {
+        String info = "http://jabber.org/protocol/disco#info";
+        assertTrue(announced(IQ.Type.get, "ann@example.com/phone", "ann@example.com", info));
+        assertFalse(announced(IQ.Type.get, "bob@example.com/phone", "ann@example.com", info));
+        assertFalse(announced(IQ.Type.get, "ann@example.org/phone", "ann@example.com", info));
+        assertFalse(announced(IQ.Type.get, "example.com", "example.com", info));
+        assertFalse(announced(IQ.Type.get, "ann@example.com/phone", null, info));
+        assertFalse(announced(IQ.Type.get, "ann@example.com/phone", "ann@example.com", "urn:xmpp:ping"));
+        assertFalse(announced(IQ.Type.result, "ann@example.com/phone", "ann@example.com", info));
     }
 
     @Test
