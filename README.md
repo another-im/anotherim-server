@@ -819,13 +819,10 @@ prints, for that domain). Pushes for MUX's rooms need the
 `ejabberd-mod-apush` package of this release or later (`make module-deb`);
 an older one pushes none of them. Nothing else in ejabberd changes.
 
-Beyond that, Megolm channels (a channel whose room is a Matrix room the gateway hosts,
-open to Matrix users) need the Matrix gateway to take `mux.<domain>` as
-its Matrix user `@mux:<domain>`, so there are none while it is switched off ("Matrix" below): `ejabberd/matrix-gw.yml` has
-`service_users: [{host: "mux.@DOMAIN@", user: mux, name: MUX}]`, and a
-server on ProcessOne's package adds the same to its `mod_matrix_gw`
-(ejabberd/modules/mod_matrix_gw/README.md, "Service users and service
-rooms"). An account named `mux` is then refused by the gateway.
+Megolm channels (encrypted with Megolm, chosen when a channel is made) need
+no Matrix gateway: `mod_megolm` hands out their one-time keys. Channels
+that mirror a Matrix room did need one; MUX has refused to make them since
+0.2.0.
 
 ### Matrix
 
@@ -833,10 +830,11 @@ The server does not federate with Matrix now. `mod_matrix_gw`, our fork of
 ejabberd's Matrix gateway, is switched off (2026-12-24): `make env
 MATRIX_GW=1` is refused, and the next `make env` of a deployment that had
 it on turns it off and says so. Its signing key (`secrets.env`) and its
-rows in PostgreSQL stay. Megolm channels of the group rooms, which need the
-gateway, are off with it. The module, its package and its rigs (`make
-test-matrix`, `test-matrix-cluster`, `test-megolm`) are still here, as the
-reference for what replaces it.
+rows in PostgreSQL stay: keep both, they say which Matrix rooms the users
+were in. Those rooms are out of reach meanwhile, and what is written there
+does not arrive. The module, its package and its rigs (`make test-matrix`,
+`test-matrix-cluster`) are still here, as the reference for what replaces
+it.
 
 A `/.well-known/matrix/server` that names this server, or a published port
 8448, has no use while it is off.
