@@ -71,7 +71,7 @@ case $mode in
             conf=(-v "$work/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z")
         fi ;;
     debs)   # mod_push and mod_apush as mod_apush's README says
-        sed 's/^  mod_push: {}$/  mod_push:\n    notify_on: all\n    include_body: false\n    include_sender: false\n  mod_apush: {}/' \
+        sed 's/^  mod_push: {}$/&\n  mod_apush: {}/' \
             "$here/probe-stock.yml" >"$work/ejabberd.yml"
         debs "${DEBS:?the directory of the .debs}" "$work/ejabberd.yml" mod-apush ${PATCH:+patch-captcha-pow} ;;
     stock) IMAGE=$STOCK_IMAGE; conf=(-v "$here/probe-stock.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z") ;;

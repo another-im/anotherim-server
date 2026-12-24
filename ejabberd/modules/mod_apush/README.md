@@ -23,10 +23,9 @@ every stanza, receipts and all, with nothing to show.
 
 ```yaml
 modules:
-  mod_push:
-    notify_on: all          # a call has no body; mod_apush decides
-    include_body: false
-    include_sender: false
+  mod_push: {}              # its defaults: notify_on all (a call has no body;
+                            # mod_apush decides), include_body "New message",
+                            # a stand-in and never the text, no sender
   mod_push_keepalive: {}
   mod_apush:
     grace_period: 120       # seconds, per chat; 0 turns it off
@@ -37,6 +36,28 @@ modules:
     stale_after: 30         # days; 0 turns it off
     read_push: true         # false turns it off
 ```
+
+`include_body` is for the other clients' registrations: `mod_push` then
+says of each push whether a message made it, and an App Server such as
+apushd's public path shows a notice for one and only wakes the app
+otherwise; with `false` it cannot tell. An apush
+registration's push is `mod_apush`'s own either way. `true` would send the
+messages' text to the App Server.
+
+## Another server's App Server
+
+An app may register at a public App Server, another server's apushd
+(`push.another.im`; apushd's README, "Other servers"), where this server
+runs none. Nothing to configure but federation with it. The account's own
+disco#info names `https://ns.another.im/push/apush/0`; libtacky (1.5 on)
+then gives this server its key, calls and lists with that registration, and
+without the feature a plain one. The App Server gets `pushModule`,
+`secret` and `apushTag` as the client gave them (it signed the tag into the
+secret), the sealed summary, `apushKind` and `apushCollapse` as our own
+apushd does, and beside a message's summary, and a call's without a key,
+`last-message-body` with the text `New message`. PushKit (an iPhone's calls
+to a closed app) needs an apushd of the server's own. `prosody/mod_apush`
+does the same.
 
 ## What a client registers
 
@@ -57,8 +78,8 @@ At an apush enable the module adds `apushAccount` and `apushResource`, the
 account and resource that sent it, overwriting anything the client put
 there. A malformed key or `apushCalls` is refused with `bad-request`. The
 lists are normalised (lower case, IDN domains as A-labels) and cut to 1000
-values of at most 3071 bytes, 128 KiB per list. No `apush*` field reaches
-apushd.
+values of at most 3071 bytes, 128 KiB per list. No `apush*` field but
+`apushTag` reaches the App Server.
 
 ### Two registrations in one session
 
