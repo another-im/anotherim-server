@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# A deployment with SERVER=openfire end to end, as an operator makes it: make
+# env SERVER=openfire, make certs-selfsigned, make up, status, down, with
+# real clients (tests/compose.openfire.yaml publishes nothing).
+#
+#   tests/openfire.sh     `make test-openfire`; IMAGE, APUSHD_IMAGE, MUX_IMAGE
+#                         and TACKYGRAM_IMAGE are the images to run
+#
+# Checked: make env's refusals of what Openfire has none of, writing nothing,
+# and of a change of SERVER; Openfire not root, the admin console on the
+# loopback alone, no account with Openfire's default password; the
+# mechanisms offered, none before TLS; registration, the old password after
+# a change, FAST's tokens over SASL2 and Bind 2; the WebSocket; an offline
+# message, the archive with its ids, carbons; a room, its occupant ids and
+# archive; a personal node past its limit beside another account's; an
+# upload; the components' secrets and the sender check; STUN and TURN with
+# XEP-0215's credentials; the SOCKS5 proxy; another server without TLS; a
+# new certificate served with the clients' connections left; no stanza in
+# the log; everything there after make down and make up. With MUX_IMAGE and
+# TACKYGRAM_IMAGE present, both parts connected and the rooms' guests' login.
+#
+# A case Openfire does not pass is marked `xfail` with the reason, and fails
+# the run once it passes. The cases a patch of openfire/patches/ makes pass
+# are marked so on an image without it: `make image SERVER=openfire PATCHES=0
+# PLUGIN=0` is stock Openfire with Ignite Realtime's own plugins, and this
+# test on it says what the rest adds. KEEP=1 leaves the project running.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+COMPOSE=${COMPOSE:-$ENGINE compose}
+export PODMAN_COMPOSE_WARNING_LOGS=false
+IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-openfire:latest}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.2}
+TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
+DOMAIN=openfire.test IP=192.0.2.70
+state=$root/state/$DOMAIN
+export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-of-image-test}
+cd "$root"
+
+mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
+menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" "$@" 2>&1; }
+files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.openfire.yaml; }
+compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
+octl() { compose exec -T openfire openfirectl "$@"; }
+client() { xmpp_client "container:$(compose ps -q openfire)" "$@"; }
+c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }  # c COMMAND ARGS...
+started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q openfire)"; }
+matches() { grep -q -- "$1" <<<"$out"; }
+logged() { compose logs --no-log-prefix "$1" 2>&1 | grep -q -- "$2"; }
+show() { sed 's/^/      /' <<<"$out"; }
+secret() { sed -n "s/^$1=//p" "$state/openfire.env"; }
+sql() { compose exec -T postgres psql -qAt -U openfire -d openfire -c "$1"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+cleanup() {
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
+    [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
+    wipe
+}
+xfail() {   # xfail REASON DESCRIPTION COMMAND...: a case that is known to fail
+    local why=$1; shift
+    if "${@:2}"; then echo "FAIL  passes, and was expected to fail ($why): $1"; fail=1; else echo "xfail $1 ($why)"; fi
+}
+patched() { # patched PATCH DESCRIPTION COMMAND...: a case PATCH makes pass
+    if grep -q "$1" <<<"$patches"; then check "${@:2}"; else xfail "the image has no $1" "${@:2}"; fi
+}
+on_exit cleanup
+[ ! -f "$state/compose.env" ] || { files; compose down -v >/dev/null 2>&1 || true; }
+wipe
+patches=$("$ENGINE" run --rm --entrypoint cat "$IMAGE" /opt/openfire/patches.txt)
+echo "      the image's patches: ${patches:-none}"
+
+# --- make env
+for s in MODE=cluster MATRIX_GW=1 DELTAGRAM=1 UPLOAD_DIR=/tmp USER_INVITES=1 HEAP=lots; do
+    out=$(menv SERVER=openfire "$s" || true)
+    check "make env SERVER=openfire $s is refused, saying why, and writes nothing" \
+        eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
+done
+menv SERVER=openfire REGISTRATION_TIMEOUT=infinity >/dev/null
+menv >/dev/null
+check "a make env without SERVER keeps openfire and its settings" \
+    eval 'grep -qx SERVER=openfire "$state/compose.env" && grep -qx REGISTRATION_TIMEOUT=infinity "$state/settings.env"'
+out=$(menv SERVER=prosody || true)
+check "a deployment stays Openfire's" matches 'deployment with SERVER=openfire'
+check "its secrets are 0600" eval '[ "$(stat -c %a "$state/openfire.env" "$state/turn.env" "$state/secrets.env" | sort -u)" = 600 ]'
+out=$(mk dns IP=$IP)
+check "make dns names the uploads' address" matches "https://upload.$DOMAIN/httpfileupload/"
+mk certs-selfsigned >/dev/null
+
+# --- up
+files
+mk up >/dev/null 2>&1 || true
+up() { mk status 2>&1 | grep -q 'Openfire is running'; }
+check "make up, and make status finds Openfire running" wait_for 180 up
+[ "$fail" = 0 ] || { compose logs --tail 60 openfire; exit 1; }
+wait_for 60 logged apushd msg=connected || true
+check "apushd connected as push.$DOMAIN" logged apushd msg=connected
+plugins=$(compose exec -T openfire sh -c 'cd /opt/openfire/plugins; ls *.jar | sed s/.jar$//' | sort | xargs)
+out=$(compose logs --no-log-prefix openfire 2>&1)
+check "each plugin of the image is loaded ($plugins)" \
+    [ "$(for p in $plugins; do grep -i "Successfully loaded plugin .$p." <<<"$out" | head -1; done | wc -l)" = "$(wc -w <<<"$plugins")" ]
+check "nothing is logged as an error at the start" eval '! matches "^[0-9: -]* ERROR"'
+grep -E '^[0-9: -]* (ERROR|WARN)' <<<"$out" | cut -c1-200 | sed 's/^/      /' | head -20 || true
+out=$(compose exec -T openfire sh -c 'cat /proc/[0-9]*/status | sed -n "s/^Uid:\t\([0-9]*\).*/\1/p" | sort -u; grep CapEff /proc/1/status')
+check "nothing in the container is root, no capabilities" [ "$(xargs <<<"$out")" = "9000 CapEff: 0000000000000000" ]
+out=$("$ENGINE" run --rm --network "${COMPOSE_PROJECT_NAME}_default" "$PYTHON_IMAGE" python3 -c "
+import socket
+for p in 5222, 5223, 5262, 5263, 5269, 5270, 5275, 5276, 5443, 5445, 7070, 7443, 7777, 9090, 9091:
+    try: socket.create_connection(('openfire', p), 3).close(); print(p)
+    except OSError: pass" | xargs)
+check "from another host: the documented ports, no admin console ($out)" [ "$out" = "5222 5223 5269 5443 5445 7777" ]
+out=$(c offer $DOMAIN 5222)
+show
+check "SCRAM-SHA-256 and -512 alone, with channel binding, over SASL2" \
+    has "sasl2: SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS"
+check "over SASL too" has "sasl: SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS"
+check "FAST's tokens" matches '^fast: .*HT-SHA-256-NONE'
+check "nothing before TLS but STARTTLS" has "before TLS: starttls, no mechanisms"
+
+# --- accounts
+try() { c steady "$1@$DOMAIN" "$2" 0; }
+out=$(try admin admin)
+check "Openfire's default password is not admin's" eval '! matches "^ready"'
+out=$(try admin "$(secret ADMIN_PASSWORD)")
+check "make env's is" has ready
+out=$(sql "SELECT count(*) FROM ofUser WHERE plainPassword IS NOT NULL OR encryptedPassword IS NOT NULL")
+check "no password is in the database, but hashes" [ "$out" = 0 ]
+out=$(for u in ann bob carol dave; do c register $DOMAIN $u secret-$u; done)
+show
+check "registration in band" has "register ann: result" "register dave: result"
+octl unregister dave >/dev/null || true
+check "openfirectl deletes an account, and lists the others" eval '[ "$(octl users | sort | xargs)" = "admin ann bob carol" ]'
+octl register eve <<<'secret eve"1' >/dev/null || true
+out=$(try eve 'secret eve"1')
+check "and makes one, its password on stdin" has ready
+out=$(compose exec -T openfire curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: wrong-secret' http://127.0.0.1:9090/plugins/restapi/v1/users)
+check "the admin API takes no wrong secret, and does not log it" eval '[ "$out" = 401 ] && ! logged openfire wrong-secret'
+out=$(c login carol@$DOMAIN secret-carol secret-carol2)
+show
+check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"
+check "a password change ends the old password and the old token" \
+    eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
+out=$(client wsscram localhost 5443 /ws/ ann@$DOMAIN secret-ann n 2>&1 || true)
+check "the WebSocket on 5443 ($out)" matches 'success'
+
+# --- messages, a room, personal nodes, an upload
+c send bob@$DOMAIN secret-bob ann@$DOMAIN "while you were away" >/dev/null
+out=$(c recv ann@$DOMAIN secret-ann 3)
+show
+check "a message to someone offline is delivered" matches '^message bob@.*while you were away'
+check "and is in the archive" matches '^archived bob@.*while you were away'
+out=$(client xchat 5223 ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob localhost localhost localhost 2>&1 || true)
+show
+check "messages each way, carbons, the archive in pages" \
+    eval '! matches ": no$" && matches "archive with bob through localhost: a2b b2a in"'
+out=$(c stanzaid bob@$DOMAIN secret-bob ann@$DOMAIN secret-ann "with an id")
+show
+check "a message carries the id its archive has (XEP-0359)" has "live: yes" "archive: once, the same id"
+room=room@conference.$DOMAIN
+out=$(c ownroom ann@$DOMAIN secret-ann $room ann "hello room")
+show
+check "a room: occupant ids, stanza ids" has "made: result" "echo: occupant-id yes, stanza-id yes"
+roomlog() { c mammuc bob@$DOMAIN secret-bob $room bob; }
+sleep 2
+out=$(roomlog)
+show
+check "its archive read by another" matches "^archived room@.*hello room"
+# ann's node keeps one item; bob's, of the same name, ten. What is over the
+# limit goes when Openfire stops
+out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
+      c pepput ann@$DOMAIN secret-ann urn:test:bookmarks 1 one two three)
+check "personal nodes take items" eval '[ "$(grep -c ": result$" <<<"$out")" = 6 ]'
+out=$(client upload localhost 5223 ann@$DOMAIN secret-ann httpfileupload.$DOMAIN http://localhost:5445 2>&1 || true)
+show
+check "an upload's URLs are under UPLOAD_URL" matches "^get https://upload.$DOMAIN:443/httpfileupload/"
+check "put through 5445, read back there, CORS" eval 'matches "^put: 20[01]" && has "get through http://localhost:5445: 200 same" "cors: *"'
+get=$(sed -n 's/^get \(https.*\)/\1/p' <<<"$out")
+
+# --- components, TURN, the SOCKS5 proxy, other servers
+out=$(client component localhost 5347 push.$DOMAIN wrong
+      client component localhost 5347 mux.$DOMAIN "$(secret MUX_SECRET)"
+      client component localhost 5347 other.$DOMAIN "$(secret PUSH_SECRET)") || true
+check "a component with a wrong secret, a part that is off, an unknown name: refused" eval '! matches "handshake: ok"'
+compose stop apushd >/dev/null 2>&1
+msg() { echo "<message type='chat' from='$1' to='ann@$DOMAIN'><body>$2</body></message>"; }
+out=$(client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg push.$DOMAIN "from its name")" "$(msg x@push.$DOMAIN "from its user")"
+      client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg other.$DOMAIN "another sender")") || true
+show
+compose start apushd >/dev/null 2>&1
+out=$(c recv ann@$DOMAIN secret-ann 3)
+check "a component's messages from its own domain arrive" eval 'matches "from its name" && matches "from its user"'
+patched sender-check "and no others (the sender check)" eval '! matches "another sender"'
+out=$(c turn ann@$DOMAIN secret-ann)
+show
+check "TURN over udp and tcp with XEP-0215's credentials, the relay at IP" \
+    has "udp given password: relay $IP in range" "tcp given password: relay $IP in range"
+check "not with a wrong password, nor to the loopback or a private network" \
+    eval 'has "udp wrong password: refused 401" "udp peer 8.8.8.8: allowed" && matches "udp peer 127.0.0.1: refused" && matches "udp peer 10.0.0.1: refused"'
+out=$(c proxy65 proxy.$DOMAIN ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
+show
+check "the SOCKS5 proxy, at IP" eval 'matches "$IP" && matches "^relayed: 65536 bytes, the same"'
+out=$(client s2splain localhost 5269 $DOMAIN elsewhere.test 2>&1 || true)
+show
+check "another server without TLS is refused" has "starttls: required" "dialback without TLS: refused"
+
+# --- a new certificate, the server and the clients' connections left as they are
+fingerprint() {   # of what is served on 5223, 5222 (STARTTLS) and 5443
+    "$ENGINE" run --rm --network "container:$(compose ps -q openfire)" --entrypoint sh "$IMAGE" -c "
+for o in '-connect localhost:5223' '-connect localhost:5222 -starttls xmpp -xmpphost $DOMAIN' '-connect localhost:5443'; do
+    openssl s_client \$o -servername $DOMAIN </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256; done | sort -u"
+}
+old=$(fingerprint) t0=$(started)
+client steady localhost 5222 ann@$DOMAIN secret-ann 25 > "$state/steady-5222" 2>&1 & a=$!
+client steady localhost 5223 bob@$DOMAIN secret-bob 25 > "$state/steady-5223" 2>&1 & b=$!
+sleep 5
+mk certs-selfsigned >/dev/null
+changed() { new=$(fingerprint); [ -n "$new" ] && [ "$new" != "$old" ] && [ "$(wc -l <<<"$new")" = 1 ]; }
+check "a new certificate in certs/ is served on 5222, 5223 and 5443" wait_for 20 changed
+check "without a restart" [ "$(started)" = "$t0" ]
+wait $a || true; wait $b || true
+for p in 5222 5223; do
+    out=$(cat "$state/steady-$p"); show
+    patched certificate-reload "and a client connected before on $p goes on (certificate reload)" has "connection: whole"
+done
+
+# --- down and up
+mk down >/dev/null 2>&1
+mk up >/dev/null 2>&1
+check "make down, make up" wait_for 120 up
+sleep 3
+out=$(c recv ann@$DOMAIN secret-ann 1; roomlog; client fetch "$get" http://localhost:5445 2>&1 || true)
+check "the accounts, the archive, the room and the upload are still there" \
+    eval 'matches "^archived bob@.*while you were away" && matches "^archived room@.*hello room" && matches "^fetch: 200"'
+out=$(c pepids ann@$DOMAIN secret-ann urn:test:bookmarks)
+check "ann's node has its newest item ($out)" has "items: three"
+out=$(c pepids bob@$DOMAIN secret-bob urn:test:bookmarks)
+patched pubsub-purge "bob's has all of his ($out)" has "items: one three two"
+check "no stanza is in the log" eval '! logged openfire "<body>\|<message\|while you were away"'
+
+# --- the parts whose images are here
+parts=()
+! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(MUX=1)
+! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
+if [ ${#parts[@]} -gt 0 ]; then
+    echo "      with ${parts[*]}"
+    compose down >/dev/null 2>&1
+    menv "${parts[@]}" | sed 's/^/      /'
+    files
+    mk up >/dev/null 2>&1 || true
+    check "make up with them" wait_for 120 up
+fi
+case " ${parts[*]:-} " in *" MUX=1 "*)
+    wait_for 90 logged mux "connected as mux.$DOMAIN" || true
+    check "the group rooms' component is connected, its certificate copied" logged mux "connected as mux.$DOMAIN"
+    out=$(c muxroom ann@$DOMAIN secret-ann mux.$DOMAIN lounge)
+    check "a user makes a room there ($out)" matches '^created lounge@mux'
+    out=$(c offer $DOMAIN)
+    if [[ " $plugins " = *" anotherim "* ]]; then
+        check "the rooms' guests may log in ($(head -1 <<<"$out"))" matches '^sasl: ANONYMOUS '
+    else
+        check "without our plugin the rooms take no guests" eval '! matches ANONYMOUS'
+    fi ;;
+esac
+case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
+    wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true
+    check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
+    out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
+    check "and answers a user ($out)" matches '^info: result' ;;
+esac
+[ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
+exit $fail

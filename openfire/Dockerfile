@@ -10,7 +10,8 @@
 #
 # Pinned: the base images by digest, the source and the plugins by SHA-256;
 # what Maven fetches is pinned by version alone, in Openfire's own POMs.
-# PATCHES=0 builds the same image without openfire/patches/.
+# PATCHES=0 builds the image without openfire/patches/, PLUGIN=0 without
+# our plugin.
 #
 # Openfire runs as the user openfire, uid and gid 9000 (as ejabberd in the
 # other image: state/<domain>/certs is readable to it, 0644), never as root.
@@ -29,16 +30,16 @@ RUN curl -fsSL --retry 3 -o /tmp/openfire.tar.gz "https://codeload.github.com/ig
 COPY openfire/patches /patches
 # the patches' own tests, and those of the classes they change, run here
 RUN set -eu; \
-    export MAVEN_OPTS=-Dmaven.repo.local=/m2; tests=; \
+    export MAVEN_OPTS=-Dmaven.repo.local=/m2; tests=; : > /patches.txt; \
     if [ "$PATCHES" = 1 ]; then \
         for p in /patches/*.patch; do [ -e "$p" ] || continue; \
-            echo "patch: ${p##*/}"; git apply --verbose "$p"; \
+            git apply --verbose "$p"; echo "${p##*/}" >> /patches.txt; \
             tests="$tests $(sed -n 's|^+++ b/xmppserver/src/test/java/.*/\(.*Test\)\.java.*|\1|p' "$p" | xargs)"; done; \
     fi; \
     tests=$(echo $tests | tr ' ' ,); \
     mvn -B --no-transfer-progress install \
         $([ -n "$tests" ] && echo "-Dtest=$tests -Dsurefire.failIfNoSpecifiedTests=false" || echo -Dmaven.test.skip); \
-    mv distribution/target/distribution-base /openfire; \
+    mv distribution/target/distribution-base /openfire; mv /patches.txt /openfire/; \
     rm -rf /openfire/plugins/search.jar /openfire/documentation /openfire/bin
 
 FROM docker.io/library/maven@sha256:80034909d9a9f0b89d3d2c583f07f3b7650309bc4e6b886ad5b860b9e1bfa439 AS plugins
@@ -53,9 +54,10 @@ RUN set -eu; mkdir /plugins; cd /plugins; \
 # Our plugin, against the Openfire just built; and Setup, the entry point's
 # program, against its libraries.
 FROM build AS ours
+ARG PLUGIN=1
 COPY openfire /ours
 RUN set -eu; mkdir /out /setup; \
-    if [ -f /ours/plugin/pom.xml ]; then \
+    if [ "$PLUGIN" = 1 ] && [ -f /ours/plugin/pom.xml ]; then \
         cd /ours/plugin; \
         mvn -B --no-transfer-progress -Dmaven.repo.local=/m2 -Dopenfire.version=5.2.0-SNAPSHOT package; \
         cp target/*-openfire-plugin-assembly.jar /out/anotherim.jar; \

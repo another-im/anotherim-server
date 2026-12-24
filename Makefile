@@ -96,7 +96,7 @@ public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/c
 mux = $(or $(MUX),$(shell grep -q '^MUX_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
 
 image:
-	$(ENGINE) build $(BUILD_ARGS) $(if $(PATCHES),--build-arg PATCHES=$(PATCHES)) -t $(IMAGE) -f $(server)/Dockerfile .
+	$(ENGINE) build $(BUILD_ARGS) $(foreach a,PATCHES PLUGIN,$(if $($a),--build-arg $a=$($a))) -t $(IMAGE) -f $(server)/Dockerfile .
 
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
@@ -163,8 +163,8 @@ test-prosody:
 
 .PHONY: test-openfire
 # A deployment with SERVER=openfire as make env writes it (tests/openfire.sh).
-# With IMAGE one of `make image SERVER=openfire PATCHES=0`, the cases a patch
-# of openfire/patches/ makes pass are marked as expected to fail. ~5 min.
+# With IMAGE one of `make image SERVER=openfire PATCHES=0 PLUGIN=0`, stock
+# Openfire, the cases it does not pass are marked as expected to fail. ~5 min.
 test-openfire:
 	$(if $(filter command line environment,$(origin IMAGE)),,$(MAKE) --no-print-directory image SERVER=openfire)
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
