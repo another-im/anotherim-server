@@ -16,7 +16,9 @@
 # takes it out; BRIDGE=2 is refused; with SERVER=prosody, for which it has
 # no compose file, it is refused with the server that has; a part asking
 # for a port another has is refused; a planned part is refused as not
-# available yet and passed over by PROTOCOLS; the tree's own scripts are
+# available yet and passed over by PROTOCOLS; a withdrawn part is refused,
+# taken out of a deployment that has it, and let through by the variable
+# its description names; the tree's own scripts are
 # byte for byte the repository's.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -106,6 +108,23 @@ check "PROTOCOLS passes the planned parts over for those that exist" \
     line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.deltagram.yaml:compose.matrix-gw.yaml
 check "PROTOCOLS=xmpp turns them off again" \
     eval 'mk env DOMAIN=m.$D IP=192.0.2.8 PROTOCOLS=xmpp >/dev/null; line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml'
+# a part that is withdrawn: refused when asked for, taken from a deployment that has it, let through for a test
+sed -i '$d' "$t/components/mux/component"
+mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 >/dev/null
+printf '%s\n' 'withdrawn=the Example gateway is being replaced' 'unless=BRIDGE_TEST' >> "$t/components/bridge/component"
+out=$(mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 || true)
+check "a withdrawn part asked for is refused with its reason, the deployment as it was" \
+    eval 'grep -q "BRIDGE=1 is not to be had: the Example gateway is being replaced" <<<"$out" && grep -q components/bridge "$t/state/w.$D/compose.env"'
+out=$(mk env DOMAIN=w.$D IP=192.0.2.8)
+check "a deployment that has it loses it at the next make env and is told so; its secret and env stay" \
+    eval 'grep -q "the Example gateway is off from now on" <<<"$out" && ! grep -q bridge "$t/state/w.$D/compose.env" &&
+          grep -q BRIDGE_COMPONENT "$t/state/w.$D/secrets.env" && [ -f "$t/state/w.$D/bridge/env" ]'
+echo "serves=example" >> "$t/components/bridge/component"
+out=$(mk env DOMAIN=w.$D IP=192.0.2.8 'PROTOCOLS=xmpp example' || true)
+check "PROTOCOLS naming its protocol finds nothing to be had, and says why" \
+    grep -q 'PROTOCOLS: SERVER=ejabberd has nothing for example (BRIDGE=1: not to be had: the Example gateway is being replaced)' <<<"$out"
+mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 BRIDGE_TEST=1 >/dev/null
+check "with the variable its unless= names, it is on (a test rig)" grep -q components/bridge "$t/state/w.$D/compose.env"
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

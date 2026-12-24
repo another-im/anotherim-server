@@ -47,6 +47,7 @@ the descriptions say; run it after adding one.
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
 | `zone` | `given`: its records are added to `make dns` only when its switch is given there | |
 | `planned` | the part does not exist yet: the reason, in a line. See below | |
+| `withdrawn`, `unless` | the part exists but is not to be had: the reason, in a line. Asking for it is refused; a deployment that has it loses it at its next `make env` and is told so, and what it kept stays. `unless` names a variable that, set to 1, lets it through (a test rig's) | |
 
 A gateway says what it depends on as data: `between=xmpp telegram`,
 `needs=component privilege`. The frame compares `needs` with the server's
