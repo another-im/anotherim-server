@@ -417,13 +417,28 @@ usual community ones (`sasl2` and its three, `client_management`,
 - **The app**: everything but extras. Sign-in with tokens, chats, OMEMO,
   history, rooms and their moderation, files, calls, the sessions list. The
   phone is woken by Prosody's own `mod_cloud_notify` through
-  `push.another.im`: messages and calls arrive, the phone rings.
+  `push.another.im`: messages, room messages, mentions and calls arrive as
+  a notice that says "New message" and no more. A call comes as such a
+  notice, not as ringing, and twice (Prosody publishes it at once and again
+  with the session's queue). A phone whose app is frozen with its connection
+  open gets the first message after about 30 seconds and a later one only
+  when the connection is given up, minutes after.
+- **Rooms, on any Prosody**: a room writes to those who sit in it. A
+  sleeping phone is rung for its rooms until its session ends, which is
+  Prosody's `smacks_hibernation_time` after the phone's FIRST notice (10
+  minutes by Prosody's default, 5 in this image), and after a restart of
+  the server not at all, until the app is opened again. One-to-one chats
+  are not touched by this, and nothing is lost: the room's archive has it.
+  `mod_apush` does not change it. The group rooms do (`ROOMS=mux`, or
+  `MUX=1` beside): they send a member who is not in the room its messages
+  to the account, which Prosody stores and pushes.
 - **What `mod_apush` adds**: the notification says who wrote and how many
   (sealed to the device) instead of a plain "New message"; no wake-ups for receipts, typing and
   signals; muted chats and mentions-only rooms decided on the server, not
   on the woken phone; a notice withdrawn when the chat is read elsewhere;
-  ringing stopped when another device answers; a push within 5 seconds, not
-  30, to an app the phone has frozen.
+  a call as a call, once, and its ringing stopped when another device
+  answers or the caller gives up; each message within 5 seconds to an app
+  the phone has frozen.
 - **MUX**: a component (XEP-0114), nothing of Prosody's to install. Guests
   from a link need anonymous logins on the domain, which are an extra of
   ours (`mod_guests`, on either server).

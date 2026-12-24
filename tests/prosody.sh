@@ -103,8 +103,8 @@ out=$(compose exec -T prosody sh -c 'id -u; cat /proc/[0-9]*/status | sed -n "s/
 check "nothing in the container is root, no capabilities" has 9000 "$(printf 'CapEff:\t0000000000000000')"
 out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | sort)
 check "the component ports are on the loopback alone, 5445 is not, and no port else but the documented ($(xargs <<<"$out"))" \
-    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5351 5443 5445 7777" ] &&
-          ! grep -E ":(14E3|14E4|14E6|14E7|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
+    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5351 5352 5443 5445 7777" ] &&
+          ! grep -E ":(14E3|14E4|14E6|14E7|14E8|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
 out=$(c offer $DOMAIN 5222)
 sed 's/^/      /' <<<"$out"
 check "SCRAM-SHA-256 alone, with channel binding, over SASL and SASL2" \
