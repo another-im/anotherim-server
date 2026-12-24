@@ -6,7 +6,12 @@
 # deployment is its environment, which `make env` writes into
 # state/<domain>/ (README.md).
 #
-#   make image                         the server's image (its eunit suites run in the build)
+# SERVER=prosody instead runs Prosody 13 with our mod_apush (prosody/,
+# compose.prosody*.yaml; README.md "Two servers": what it has and lacks).
+# It is given at make env and kept there, and to make image and publish,
+# which know no domain; every other target finds it in state/<domain>/.
+#
+#   make image [SERVER=prosody]        the server's image (its eunit suites run in the build)
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
@@ -18,6 +23,7 @@
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
+#   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.09-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
 #   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
@@ -28,6 +34,7 @@
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
+#            [SERVER=prosody [USER_INVITES=1]]
 #            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1] [NODES="ip1 ip2 ..."]
@@ -51,7 +58,11 @@
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
-IMAGE        ?= $(REGISTRY)/anotherim-server:latest
+STATE   = $(CURDIR)/state/$(DOMAIN)
+# ejabberd or prosody: SERVER as given, else as make env kept it
+server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
+IMAGE_NAME  = anotherim-server$(if $(filter prosody,$(server)),-prosody)
+IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):latest
 # the release, 0.1.0 at the tag v0.1.0 (else as git describe has it): make publish tags the image with it there
 VERSION      ?= $(shell git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null | sed 's/^v//')
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
@@ -60,7 +71,8 @@ DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
 MUX_IMAGE ?= $(REGISTRY)/mux:0.2
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
-STATE   = $(CURDIR)/state/$(DOMAIN)
+# SERVER=prosody's TURN server (compose.prosody.yaml): eturnal 1.12.3
+TURN_IMAGE ?= ghcr.io/processone/eturnal@sha256:88258657ba5e82bd52e58ad3735899ee1b4bddcec08a33aa73dee1671eb2c949
 # The Matrix gateway fork's version stamp: its last commit (+dirty when its
 # files are changed and not committed), in federation/v1/version.
 MATRIX_GW_STAMP := $(shell git log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null)$(shell git diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
@@ -81,13 +93,13 @@ public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/c
 mux = $(or $(MUX),$(shell grep -q '^MUX_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
 
 image:
-	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f ejabberd/Dockerfile .
+	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f $(server)/Dockerfile .
 
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
 	$(ENGINE) push $(IMAGE)
 	@v='$(VERSION)'; case $$v in ''|*-*) ;; *) for t in $$v $${v%.*}; do \
-	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/anotherim-server:$$t && $(ENGINE) push $(REGISTRY)/anotherim-server:$$t || exit 1; done ;; esac
+	    $(ENGINE) tag $(IMAGE) $(REGISTRY)/$(IMAGE_NAME):$$t && $(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$$t || exit 1; done ;; esac
 
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
@@ -135,6 +147,16 @@ test-push-public: image
 # summaries (apushd 0.5 on). ~4 min.
 test-prosody-apush: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-apush.sh
+
+# A deployment with SERVER=prosody as make env writes it: login, invitations,
+# messages, rooms, uploads, a sealed push, a component, TURN, certificate
+# reload and ACME, a restart; MUX and the Telegram gateway when their images
+# are there (tests/prosody.sh). ~5 min.
+.PHONY: test-prosody
+test-prosody:
+	$(MAKE) --no-print-directory image SERVER=prosody
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
 
 # Pushes to a phone whose connection went quiet without a goodbye (stream
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.
@@ -237,7 +259,8 @@ test-megolm:
 env:
 	$(need_domain)
 	$(need_ip)
-	DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
+	SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) \
+	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
 	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
@@ -335,11 +358,14 @@ certs-selfsigned:
 # idempotent): the bundled one through its service (its first start did
 # it already; again after an update that adds a file), the operator's
 # (SQL_HOST) from this host with psql in POSTGRES_IMAGE, the password from
-# secrets.env, before ejabberd first starts on it.
+# secrets.env, before ejabberd first starts on it. Prosody makes its tables
+# itself.
 pg-schema:
 	$(need_domain)
 	$(need_env)
-	@if [ -f $(STATE)/postgres.env ]; then \
+	@if [ $(server) = prosody ]; then \
+	    echo "make pg-schema: nothing to do, Prosody makes its tables at its first start"; \
+	elif [ -f $(STATE)/postgres.env ]; then \
 	    $(compose) up -d postgres && \
 	    for _ in $$(seq 60); do $(compose) exec -T postgres pg_isready -q -h 127.0.0.1 && break; sleep 1; done; \
 	    $(compose) exec -T postgres /anotherim-sql/init.sh; \
@@ -355,12 +381,15 @@ pg-schema:
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
 # database volume, PUBLIC_PUSH=1 or MUX=1 newly given); it is kept there
-# and ejabberd renews it.
+# and ejabberd renews it. With SERVER=prosody the service acme asks by
+# itself, and Prosody starts once it has one.
 up:
 	$(need_domain)
 	$(need_env)
 	$(compose) up -d
-	@if grep -qx CERTS=acme $(STATE)/compose.env; then \
+	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) = prosody ]; then \
+	    echo "make up: the service acme asks for the certificate, and Prosody starts once it is there (make logs)"; \
+	elif grep -qx CERTS=acme $(STATE)/compose.env; then \
 	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))$(if $(filter 1,$(mux)), mux.$(DOMAIN))"; \
 	    $(compose) exec -T ejabberd ejabberdctl started || exit 1; \
 	    held=$$($(compose) exec -T ejabberd ejabberdctl list_certificates) || exit 1; \
@@ -385,8 +414,8 @@ status:
 	$(need_domain)
 	$(need_env)
 	$(compose) ps
-	$(compose) exec ejabberd ejabberdctl status
-	$(compose) exec ejabberd ejabberdctl list_cluster
+	$(if $(filter prosody,$(server)),$(compose) exec prosody prosodyctl status,$(compose) exec ejabberd ejabberdctl status)
+	$(if $(filter prosody,$(server)),,$(compose) exec ejabberd ejabberdctl list_cluster)
 
 # This host's node leaves its cluster: stopped first (a node leaving by
 # itself halts, and its restart policy starts it again into the cluster
@@ -397,6 +426,7 @@ status:
 leave:
 	$(need_domain)
 	$(need_env)
+	$(if $(filter prosody,$(server)),$(error SERVER=prosody has no cluster to leave))
 	@node=$$(sed -n 's/^NODE=//p' $(STATE)/compose.env); \
 	other=$$($(compose) exec -T ejabberd ejabberdctl list_cluster | tr -d "'\r" | grep -vxF "ejabberd@$$node" | head -1); \
 	[ -n "$$other" ] || { echo "make leave: no other node of ejabberd@$$node's cluster is running"; exit 1; }; \

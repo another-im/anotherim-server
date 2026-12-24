@@ -8,6 +8,12 @@
 # given empty, it is empty (CERTS, the parts and ejabberd's macros: not
 # given), and PART=0 turns a part off.
 #
+# SERVER=ejabberd (the default) or prosody, given once and kept in
+# compose.env: a deployment stays what it was made (a state/<domain>/ from
+# before SERVER is ejabberd's). With prosody the settings it has none of are
+# refused, and settings.env is its own (prosody/env.sh); the rest below is
+# the same.
+#
 #   settings.env     ejabberd's macros (rewritten): the PostgreSQL's
 #                    (SQL_HOST, given: the operator's, which make pg-schema
 #                    prepares; not given or `postgres`: the bundled one,
@@ -102,6 +108,12 @@ pick() {    # pick FILE NAME DEFAULT: as keep, but an empty NAME is not given
     saved "$1" "$2" || echo "$3"
 }
 MUX=${MUX:-}
+was=$(saved compose.env SERVER || { [ ! -f "$state/compose.env" ] || echo ejabberd; })
+SERVER=${SERVER:-${was:-ejabberd}}
+case $SERVER in ejabberd|prosody) ;; *) die "SERVER is ejabberd or prosody, not '$SERVER'" ;; esac
+[ "${was:-$SERVER}" = "$SERVER" ] ||
+    die "$state is a deployment with SERVER=$was; its data does not move to $SERVER (README.md \"Two servers\")"
+. "$(dirname "$0")/prosody/env.sh"
 # CERTS and the parts: as given, else as before (a part is on when
 # compose.env's COMPOSE_FILE has its file), else files and off; make passes
 # them empty when not given, so 0 is how a part is turned off
@@ -109,13 +121,14 @@ CERTS=$(pick compose.env CERTS files)
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
 for f in TACKYGRAM DELTAGRAM MUX MATRIX_GW; do
     eval "v=\${$f:-}"
-    case $v:$(saved compose.env COMPOSE_FILE || :): in
+    case $v:$(saved compose.env COMPOSE_FILE | sed 's/compose\.prosody-/compose./g'): in
         :*:compose.$(echo $f | tr A-Z_ a-z-).yaml:*|1:*) v=1 ;;
         :*|0:*) v= ;;
         *) die "$f is 0 or 1, not '$v'" ;;
     esac
     eval "$f=\$v"
 done
+${SERVER}_check
 [ -z "$TACKYGRAM" ] || : "${TACKYGRAM_IMAGE:?}"
 [ -z "$DELTAGRAM" ] || : "${DELTAGRAM_IMAGE:?}"
 [ -z "$MUX" ] || : "${MUX_IMAGE:?}"
@@ -182,8 +195,8 @@ fi
 # `postgres`, the bundled one, the compose service of that name
 sql_host=$(pick settings.env SQL_HOST postgres)
 sql_port=$(pick settings.env SQL_PORT 5432)
-sql_db=$(pick settings.env SQL_DATABASE ejabberd)
-sql_user=$(pick settings.env SQL_USER ejabberd)
+sql_db=$(pick settings.env SQL_DATABASE $SERVER)
+sql_user=$(pick settings.env SQL_USER $SERVER)
 sql_pool=$(pick settings.env SQL_POOL 10)
 sql_ssl=$(keep compose.env SQL_SSL 0)
 case $sql_host in *[!A-Za-z0-9.:_-]*|'') die "SQL_HOST is a host name or address, not '$sql_host'" ;; esac
@@ -304,6 +317,7 @@ if grep -q '^EJABBERD_MACRO_PEOPLE_COMPONENT=' "$state/secrets.env"; then
 fi
 
 # compose
+${SERVER}_settings
 files=compose.yaml
 [ -n "$pg_bundled" ] && files=$files:compose.postgres.yaml
 [ "$mode" = cluster ] && files=$files:compose.cluster.yaml
@@ -315,11 +329,14 @@ files=compose.yaml
 [ -n "$MUX" ] && files=$files:compose.mux.yaml
 [ -n "$MUX" ] && [ "$CERTS" = acme ] && files=$files:compose.mux-acme.yaml
 [ -n "$MATRIX_GW" ] && files=$files:compose.matrix-gw.yaml
+[ "$SERVER" = ejabberd ] || files=$(${SERVER}_files)
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"
     echo "COMPOSE_FILE=$files"
     echo "DOMAIN=$DOMAIN"
+    echo "SERVER=$SERVER"
+    [ "$SERVER" = ejabberd ] || ${SERVER}_compose
     echo "CERTS=$CERTS"
     echo "IMAGE=$IMAGE"
     echo "APUSHD_IMAGE=$APUSHD_IMAGE"

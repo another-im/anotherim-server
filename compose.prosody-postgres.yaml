@@ -1,0 +1,27 @@
+# The bundled PostgreSQL with SERVER=prosody (make env without SQL_HOST):
+# compose.postgres.yaml without ejabberd's schema. Its first start makes the
+# user and the database of postgres.env; Prosody makes its tables itself.
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?}
+    env_file:
+      - state/${DOMAIN:?}/postgres.env
+    shm_size: 256m
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # over TCP: the first start's own server (init) listens on the socket alone
+      test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    restart: unless-stopped
+
+  prosody:
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres:

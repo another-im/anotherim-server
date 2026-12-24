@@ -1,0 +1,25 @@
+# The group rooms (MUX=1) with SERVER=prosody: compose.mux.yaml's services in
+# Prosody's network namespace, the voice ports published on it. Everything
+# said there holds, but for the guests: Prosody takes no anonymous logins.
+services:
+  prosody:
+    ports:
+      - "50000-50200:50000-50200/udp" # voice media (LiveKit, in the box)
+      - "7881:7881"                   # voice media over TCP
+      - "3479:3479/udp"               # LiveKit's TURN for the voice (3478 is the service turn's)
+      - "5349:5349"                   # the same over TLS, with the certificate
+      - "127.0.0.1:7880:7880"         # voice signalling, for the host's TLS proxy (wss://sfu.<domain>) only
+  mux:
+    extends: {file: compose.mux.yaml, service: mux}
+    network_mode: service:prosody
+    depends_on: !override [prosody, mux-tls]
+  mux-tls:
+    extends: {file: compose.mux.yaml, service: mux-tls}
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - mux-tls:/tls
+
+volumes:
+  mux:
+  mux-tls:
