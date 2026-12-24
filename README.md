@@ -27,18 +27,40 @@ A deployment is one `make env`. Everything in this table is a choice with a
 default; `make env` checks the choices together before it writes anything,
 keeps them in `state/<domain>/`, and keeps every one you do not give again.
 
-| choice | values | default |
+| choice | values | default | once started |
+|---|---|---|---|
+| `DOMAIN`, `IP` | the domain and the server's public IPv4 address | required | `DOMAIN` fixed; `IP` free |
+| `SERVER` | `ejabberd`, `prosody` or `openfire`: the server itself | `ejabberd` | fixed |
+| `PROTOCOLS` | words of `xmpp`, `imap` (and `matrix`, which nothing serves now): what the deployment speaks | `xmpp` | free |
+| `FEDERATION` | `on`, `off`, or the domains it is with | `on` | free |
+| `MORE_DOMAINS` | more domains beside `DOMAIN` on the one server ("More domains") | none | adding one is free; taking one out is fixed |
+| `ROOMS` | `muc`: the server's own rooms; `mux`: the group rooms (MUX) in their place ("Rooms") | `muc` | fixed |
+| the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `PUBLIC_PUSH=1` push for other servers' accounts | off | free: a part's data is its own and stays |
+| database | `SQL_HOST=...`: your PostgreSQL | a bundled one | its place fixed (`SQL_HOST`, `SQL_PORT`, `SQL_DATABASE`); user, password and pool free |
+| `CERTS` | `files` (your certificate) or `acme` (Let's Encrypt) | `files` | free |
+| `MODE` | `single` or `cluster` | `single` | fixed, and a cluster's `UPLOAD_DIR` with it |
+
+**Fixed once started.** A choice is fixed when it decides where data lies
+or who an address is: changing it would leave data behind. Until the first
+`make up` everything may be changed. After it, `make env` refuses such a
+change before it writes anything, says what would be left behind and names
+the procedure that moves it, or says plainly that there is none yet:
+
+| fixed | what a change would leave behind | the procedure |
 |---|---|---|
-| `DOMAIN`, `IP` | the domain and the server's public IPv4 address | required |
-| `SERVER` | `ejabberd`, `prosody` or `openfire`: the server itself. Fixed once made | `ejabberd` |
-| `PROTOCOLS` | words of `xmpp`, `imap` (and `matrix`, which nothing serves now): what the deployment speaks | `xmpp` |
-| `FEDERATION` | `on`, `off`, or the domains it is with | `on` |
-| `MORE_DOMAINS` | more domains beside `DOMAIN` on the one server ("More domains") | none |
-| `ROOMS` | `muc`: the server's own rooms; `mux`: the group rooms (MUX) in their place ("Rooms") | `muc` |
-| the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `PUBLIC_PUSH=1` push for other servers' accounts | off |
-| database | `SQL_HOST=...`: your PostgreSQL | a bundled one |
-| `CERTS` | `files` (your certificate) or `acme` (Let's Encrypt) | `files` |
-| `MODE` | `single` or `cluster` | `single` |
+| `DOMAIN` | it is in every address | none: another domain is another deployment, or one more beside this one |
+| `SERVER` | accounts, rosters, history and rooms, in that server's own tables | the import from another server is written, not released yet |
+| `ROOMS`, and with MUX as the rooms the domains that have them (`ROOMS_DOMAINS`) | the rooms, their members and history | the rooms' conversion is written, not released yet |
+| the database's place | everything in the database that is there now | none yet: `pg_dump` there and restore here is yours |
+| a domain of `MORE_DOMAINS` | its accounts and rooms, in the database and unreachable | none yet |
+| `MODE`, `UPLOAD_DIR` | the uploads | none yet: copying them is yours |
+
+If you have moved the data yourself, say so once with `CONVERTED=1` beside
+the new value (`ROOMS_CONVERTED=1`, the older word, still does it for the
+rooms). `make show DOMAIN=...` lists what is fixed, with its values, and
+what is free. A deployment made before this rule counts as started. What
+is fixed is data, not code: the file `choices`, and a `fixed=` line in a
+server's or a part's description.
 
 ```sh
 make show                           # what there is to choose, and which server can carry what
@@ -194,8 +216,8 @@ work goes on; this table is renewed with it.
 | the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0, MUX beside its rooms 35/0. part: three nodes on one machine 92/3, one case late on a loaded machine, 95/0 before | part: 79/1, a race in the test, to be run again; 93/0 with ten restarts; federation 14/0 | part: 96/1, a race in the test, to be run again on today's image |
 | the server with nothing of ours | part, 26.12: who has an account 16/0 | part, 13.0.1 and 13.0.9 on three storages: 222/3, the tests' own faults | part, the released 5.1.2: 13/2, the tests' own faults; a message is pushed; a call, a room's message and a mention are not |
 | that server with our modules added by its owner | part, 26.12: first run 13/6: the second account met ejabberd's limit on registrations, the other failures being sorted; to be repeated | part, 13.0: all modules 82/0, the push module alone 67/0 | none: the plugins are built for 5.1.2 and have not run there |
-| [MUX](https://dev.another.im/another-im/mux) 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0; beside its own rooms 10/0 | part: the plugin's start and stop |
-| MUX 0.3.3, not released yet | **whole**: 171/0 | **whole**: 163/0 | none |
+| MUX 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0; beside its own rooms 10/0 | part: the plugin's start and stop |
+| [MUX](https://dev.another.im/another-im/mux) 0.3.3 | **whole**: 171/0 | **whole**: 163/0 | none |
 | MUX 0.4.0-rc1, in work | part: 128/1, the test's own fault; as the only rooms 25/0; its unit suite 634/0 | part: 125/0; as the only rooms 10/0, a phone rings for them | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 10/0 |
 | the same, a new and an older client in one encrypted group | clean | clean | none |
 | [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, the test's own timing | part, with privileges: 1221/3, the tests' own faults, clean when repeated; the rest is owed | part, 0.6.4: 2161/0 |
@@ -546,9 +568,9 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | the server with `SERVER=prosody` | `make image SERVER=prosody` here | `dev.another.im/another-im/anotherim-server-prosody:latest` |
 | its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
-| tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
+| tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest`, which is 0.6.5 now (`sha256:3e584d7b...`) |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: it has no released image, and until it has `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
-| MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:latest` |
+| MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`) |
 
 They are on the registry at dev.another.im: `make publish` pushes each from
 its own repository, after you log in to dev.another.im. A server pulls what it does not have.
@@ -845,9 +867,11 @@ on the one MUX.
 
 **The rooms that exist stay where they were made.** The server's rooms,
 their members and their history are the server's; MUX keeps its own. So
-`make env` refuses to change `ROOMS` on a deployment there is, in either
-direction, and names the conversion (`migrate/`). After converting, give
-`ROOMS=mux ROOMS_CONVERTED=1` once. A new deployment chooses freely.
+`make env` refuses to change `ROOMS` on a deployment that has started, in
+either direction ("What you choose": fixed once started). The conversion
+is written and not released yet; it is not in this tree. Once the rooms
+are moved, give `ROOMS=mux CONVERTED=1` once. A deployment that has not
+started chooses freely.
 
 The image must know the setting (ejabberd's entry point leaves `mod_muc`
 out; Prosody's configuration puts a component where its `muc` was): `make
@@ -1268,7 +1292,7 @@ any MUC client, and the room's own JID is its first one. ejabberd needs no
 module for it and grants it no privilege. Its store is the compose volume
 `mux`, SQLite, not encrypted at rest.
 
-1. The image, `dev.another.im/another-im/mux:0.2` (`MUX_IMAGE`, pinned by
+1. The image, `dev.another.im/another-im/mux:0.3` (`MUX_IMAGE`, pinned by
    tag in the Makefile; another one: `MUX_IMAGE=`), which `make up` pulls.
 2. `make env ... MUX=1`. It writes
    `state/<domain>/mux/env` (0600): `MUX_DOMAIN=mux.<domain>`,

@@ -12,6 +12,9 @@ guests=mux
 rooms_as=conference
 # with more domains one instance a domain (env.sh here: mux_secrets, mux_files, mux_write)
 rooms_many=1
+# its own fixed choice (the file `choices` says how these lines read): a
+# domain that has rooms keeps them
+fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behind in their MUX's store, which would not be run any more | the rooms' conversion is written, not released yet
 domains_note=the accounts of the other domains are to it users of another server
 rooms_note=Meant for MUX 0.4.0 on: an older MUX lets no ordinary client (Conversations, Gajim, Dino, Monal) make a room.
 image=MUX_IMAGE

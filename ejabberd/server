@@ -15,6 +15,9 @@ domains=many
 knows=MORE_DOMAINS /opt/ejabberd/conf/ejabberd.yml XMPP_DOMAINS
 knows=ROOMS /usr/local/bin/ejabberd-entrypoint ROOMS
 knows=RESERVED_NAMES /opt/ejabberd/conf/ejabberd.yml RESERVED_NAMES
+# its own fixed choice (the file `choices` says how these lines read): the
+# directory a cluster's nodes share for the uploads
+fixed=UPLOAD_DIR compose.env value - the uploads that are there would be left behind in the other directory | there is no procedure for it yet: copy the directory, on every node the same path
 compose=compose.yaml
 compose_postgres=compose.postgres.yaml
 compose_cluster=compose.cluster.yaml

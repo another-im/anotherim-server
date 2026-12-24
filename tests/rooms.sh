@@ -64,10 +64,11 @@ check "MUX beside the server's own rooms is told nothing of it" eval '! grep -q 
 check "  and ROOMS_BY_JOIN is not its setting" \
     grep -q 'ROOMS_BY_JOIN is for ROOMS=mux' <<<"$(menv MUX=1 ROOMS_BY_JOIN=1 || true)"
 secret=$(sed -n 's/^COMPONENT_SECRET=//p' "$state/mux/env")
+rm -f "$state/unstarted"    # as after its first make up: started
 before=$(cat "$state/compose.env" "$state/settings.env" "$state/mux/env"; grep MUX_COMPONENT "$state/secrets.env")
 out=$(menv ROOMS=mux || true); echo "      $(tail -1 <<<"$out")"
-check "ROOMS=mux on a deployment there is: refused, naming the conversion and the flag" \
-    eval 'grep -q "has its rooms on muc" <<<"$out" && grep -q "migrate/" <<<"$out" && grep -q "ROOMS_CONVERTED=1" <<<"$out"'
+check "ROOMS=mux on a deployment that has started: refused, naming what is left behind, the conversion and the word" \
+    eval 'grep -q "ROOMS is fixed once a deployment has started: this one has ROOMS=muc" <<<"$out" && grep -q "the rooms. conversion is written, not released yet" <<<"$out" && grep -q "CONVERTED=1" <<<"$out"'
 check "and nothing is changed" [ "$(cat "$state/compose.env" "$state/settings.env" "$state/mux/env"; grep MUX_COMPONENT "$state/secrets.env")" = "$before" ]
 out=$(menv ROOMS=mux ROOMS_CONVERTED=1)
 check "with ROOMS_CONVERTED=1 it is taken" line "$state/compose.env" ROOMS=mux
@@ -101,7 +102,7 @@ check "a make env without ROOMS keeps it" eval 'line "$state/compose.env" ROOMS=
 out=$(menv MUX=0 || true)
 check "MUX=0 beside it is refused" grep -q 'MUX=0 beside it cannot be' <<<"$out"
 out=$(menv ROOMS=muc || true)
-check "back to muc is refused the same way" grep -q 'has its rooms on mux' <<<"$out"
+check "back to muc is refused the same way" grep -q 'ROOMS is fixed once a deployment has started: this one has ROOMS=mux' <<<"$out"
 menv ROOMS=muc ROOMS_CONVERTED=1 >/dev/null
 check "and with the flag taken: mux.<domain> again in MUX's env and the map, the secret kept, no ROOMS line" \
     eval 'line "$state/mux/env" "MUX_DOMAIN=mux.$D" && line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$D: {password: $secret}}" && ! grep -q ROOMS "$state/compose.env" "$state/settings.env"'

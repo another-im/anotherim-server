@@ -98,7 +98,7 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:latest
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:latest
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
-MUX_IMAGE ?= $(REGISTRY)/mux:0.2
+MUX_IMAGE ?= $(REGISTRY)/mux:0.3
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 # the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
@@ -467,6 +467,7 @@ up:
 	$(need_domain)
 	$(need_env)
 	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) ./up.sh
+	@rm -f $(STATE)/unstarted
 	$(compose) up -d
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \

@@ -1,0 +1,31 @@
+# The frame's own description: which choices of a deployment are fixed once
+# it has started, and which stay free. Read by env.sh, show.sh (frame.sh:
+# fixed_check, fixed_lines); a server's and a part's own fixed choices are
+# the same lines in their descriptions. docs/components.md, "Fixed and free".
+#
+# A choice is fixed when it decides where data lies or who an address is:
+# changing it would leave data behind. Before the first make up everything
+# may be changed. After it such a change is refused, with what would be
+# left behind and the procedure that moves it, and nothing is written. An
+# operator who has moved the data himself says so once: CONVERTED=1.
+#
+#   fixed=NAME FILE HOW DEFAULT WHAT | PROCEDURE
+#     NAME      the setting
+#     FILE      the file of state/<domain>/ that keeps it (- : not kept, the
+#               line is for make show alone)
+#     HOW       value: another value is a change; list: taking a word out is
+#               (adding one is free)
+#     DEFAULT   what it is when the file has no line (- : nothing;
+#               @SERVER: the server's name; @DOMAINS: every domain)
+#     WHAT      what would be left behind (after "with NAME=<new> ")
+#     PROCEDURE how it is moved, or that there is no procedure yet
+fixed=DOMAIN - value - the domain is in every address, and the state directory is named by it | there is no procedure for it yet: another domain is another deployment, or one more beside this one (MORE_DOMAINS)
+fixed=SERVER compose.env value ejabberd the accounts, their rosters, the history and the rooms would be left behind: they are in that server's own tables | the import from another server is written, not released yet
+fixed=ROOMS compose.env value muc the rooms that are there, their members and their history would be left behind | the rooms' conversion is written, not released yet
+fixed=SQL_HOST settings.env value postgres the accounts, rosters, history and rooms are in the database that is there now, and the server would start on an empty one | there is no procedure for it yet: pg_dump there and restore here is the operator's
+fixed=SQL_PORT settings.env value 5432 the accounts, rosters, history and rooms are in the database that is there now, and the server would start on another | there is no procedure for it yet: pg_dump there and restore here is the operator's
+fixed=SQL_DATABASE settings.env value @SERVER the accounts, rosters, history and rooms are in the database that is there now, and the server would start on another | there is no procedure for it yet: pg_dump there and restore here is the operator's
+fixed=MORE_DOMAINS compose.env list - the accounts and rooms of %s would be left behind in the database, unreachable | there is no procedure for it yet
+fixed=MODE compose.env value single the uploads would be left behind (a volume with one server, a directory the nodes share in a cluster), and the database with them unless it is the same | there is no procedure for it yet
+# what stays free, for make show
+free=the parts on and off (their data is their own and stays), images, ports, certificates, limits, FEDERATION, PUBLIC_PUSH, adding a domain, the database's user and password

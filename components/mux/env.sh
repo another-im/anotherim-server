@@ -61,7 +61,7 @@ mux_files() {   # compose files beside the description's
 # -policy-create-by-presence, off in MUX itself; from MUX 0.4.0 on, by
 # MUX_POLICY_CREATE_BY_PRESENCE in its env, which an older MUX ignores).
 # ROOMS_BY_JOIN, 1 or 0, kept in compose.env. Not given: 1 for a deployment
-# made new with ROOMS=mux, 0 for one that was there before. There the
+# made new with ROOMS=mux, 0 for one that had started before. There the
 # server had rooms of its own, and until they are converted an old room's
 # address looks unused to MUX: whoever still has it bookmarked would own a
 # new, empty room by the old name.
@@ -72,7 +72,7 @@ mux_check() {
         return 0
     fi
     mux_by_join=${ROOMS_BY_JOIN:-$(saved compose.env ROOMS_BY_JOIN || :)}
-    [ -n "$mux_by_join" ] || mux_by_join=$([ -f "$state/compose.env" ] && echo 0 || echo 1)
+    [ -n "$mux_by_join" ] || mux_by_join=$(started && echo 0 || echo 1)
     case $mux_by_join in 0|1) ;; *) die "ROOMS_BY_JOIN is 0 or 1, not '$mux_by_join'" ;; esac
 }
 

@@ -13,7 +13,9 @@ row() { printf '  %-12s %s\n' "$1" "$2"; }
 if [ -z "$DOMAIN" ]; then
     echo "make env DOMAIN=<domain> IP=<address> and, as you choose (each kept from then on):"
     echo
-    echo "SERVER      the deployment's server (default ejabberd; fixed once made)"
+    echo "fixed once the deployment has started: $(fixed_lines | cut -d' ' -f1 | list). Changing one of them would leave data behind; make env refuses it and names the procedure. Everything else stays free: $(get "$here/choices" free)."
+    echo
+    echo "SERVER      the deployment's server (default ejabberd)"
     for s in $(servers); do
         f=$here/$s/server
         row "$s" "$(get "$f" title), speaks $(get "$f" protocol); federation: $(get "$f" federation | sed 's/ /, /g; s/list/a list of domains/')"
@@ -66,6 +68,17 @@ more=$(saved compose.env MORE_DOMAINS || :)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
 fed=$(saved compose.env FEDERATION || echo on)
 echo "$DOMAIN (state/$DOMAIN)"
+# what is fixed and what is free (the file `choices`, and the descriptions' fixed= lines)
+fixed_server=$SERVER
+if started; then
+    row fixed "since the first start: $(fixed_lines | while read -r n f h d rest; do
+        [ "$f" != - ] && v=$(fixed_was "$n" "$f" "$d") && [ -n "$v" ] || { [ "$n" != DOMAIN ] || echo "DOMAIN=$DOMAIN"; continue; }
+        echo "$n=$v"; done | list)"
+    row "" "changing one of them would leave data behind: make env refuses it and names the procedure (CONVERTED=1 once the data is moved)"
+    row free "$(get "$here/choices" free)"
+else
+    row fixed "nothing: not started yet: every choice may still be changed. From the first make up on: $(fixed_lines | cut -d' ' -f1 | list)"
+fi
 [ -z "$more" ] || row domains "$DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts and rooms of each; uploads, push and the parts are $DOMAIN's"
 row SERVER "$SERVER ($(sget title))"
 row PROTOCOLS "$(protocols)"

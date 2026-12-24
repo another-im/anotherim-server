@@ -52,7 +52,9 @@
 #               left out has no rooms' service. Voice and guests are the
 #               first domain's MUX's alone. Kept in compose.env when not muc. A change on a
 #               deployment there is leaves its rooms behind and is refused
-#               unless ROOMS_CONVERTED=1 says they were converted (migrate/).
+#               once it has started (the file `choices`: what is fixed then,
+#               and CONVERTED=1, the operator's word that the data was moved;
+#               ROOMS_CONVERTED=1 is the older word, for the rooms alone).
 #               ROOMS_BY_JOIN (the part's own, components/mux/env.sh): 1
 #               or 0, whether a client makes a room by entering an unused
 #               address; 1 for a deployment made new, 0 after a conversion.
@@ -121,10 +123,10 @@ was=$(saved compose.env SERVER || { [ ! -f "$state/compose.env" ] || echo ejabbe
 SERVER=${SERVER:-${was:-ejabberd}}
 [ -f "$here/$SERVER/server" ] ||
     die "SERVER is $(servers | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'), not '$SERVER'"
-[ "${was:-$SERVER}" = "$SERVER" ] ||
-    die "$state is a deployment with SERVER=$was; its data does not move to $SERVER (README.md \"Three servers\")"
 . "$here/$SERVER/env.sh"
 for c in $(components); do [ ! -f "$here/components/$c/env.sh" ] || . "$here/components/$c/env.sh"; done
+fixed_server=${was:-$SERVER}     # whose description names the server's own fixed choices
+fixed_check SERVER      # the first of what is fixed once started (below, with the rest): another server's checks would speak of other things
 
 # --- CERTS and the parts: as given, else as before, else files and off;
 # make passes them empty when not given, so 0 is how a part is turned off
@@ -150,14 +152,8 @@ if [ "$rooms" != muc ]; then
         die "ROOMS=$rooms is $(cget "$rooms" title) as the rooms: $(cget "$rooms" switch)=0 beside it cannot be. ROOMS=muc, or leave $(cget "$rooms" switch) out"
     eval "$(cget "$rooms" switch)=1"
 fi
-# The rooms that exist are where they were made: a change leaves them
-# behind. It is refused on a deployment there is, until the operator says
-# they were converted (migrate/).
-if [ -f "$state/compose.env" ]; then
-    had=$(saved compose.env ROOMS || echo muc)
-    [ "$rooms" = "$had" ] || [ "${ROOMS_CONVERTED:-}" = 1 ] ||
-        die "this deployment has its rooms on $had: with ROOMS=$rooms those rooms, their members and their history would be left behind. Convert them first (migrate/, README.md \"Rooms\"), then make env ... ROOMS=$rooms ROOMS_CONVERTED=1"
-fi
+# (the rooms that exist are where they were made: ROOMS is fixed once the
+# deployment has started, by the file `choices`)
 
 # --- PROTOCOLS, given: the parts follow it
 core=$(sget protocol)
@@ -381,7 +377,16 @@ acme_url=$(pick settings.env ACME_URL https://acme-v02.api.letsencrypt.org/direc
 case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
 
 # ====== everything is checked: from here on, the files ======
+# --- what is fixed once the deployment has started (the file `choices`, and
+# fixed= in the server's and the parts' descriptions): refused here, when
+# every choice has been found sound and before anything is written. A
+# deployment made now is marked as not started, and make up takes the mark
+# away; one without the mark, as every one made before there was a mark,
+# has started.
+fixed_check
+[ -f "$state/compose.env" ] || fresh=1
 mkdir -p "$state/certs" "$state/apushd"
+[ -z "${fresh:-}" ] || : > "$state/unstarted"
 chmod 0700 "$state"   # no other user of the host reads certs/ (the containers see their mounts alone)
 rand() { head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40; }
 [ -f "$state/secrets.env" ] || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do
