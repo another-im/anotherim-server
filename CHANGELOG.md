@@ -18,7 +18,7 @@ takes this line.
 **In short, for whoever comes from 0.1.1.**
 
 *What is new for the people on a server:* their accounts, history and rooms in PostgreSQL; pushes that are held while
-the push service is away instead of lost, a grace period per chat, and phones of other clients told "New message"
+the push service is away instead of lost (on ejabberd), a grace period per chat, and phones of other clients told "New message"
 without a word of it; more names nobody can take for the server's own voice; with the group rooms (MUX) in place of
 the server's own, rooms an ordinary client can make.
 

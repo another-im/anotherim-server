@@ -358,6 +358,12 @@ yet.
   member without a session (MUC/Sub's wrapper to the account), which
   Prosody stores and pushes and `mod_apush` opens: on Prosody take
   `ROOMS=mux` (or `MUX=1` beside) for rooms that ring.
+- Pushes while apushd is away. Prosody does not hold them, as ejabberd
+  does: a message that comes in the first ten seconds or so after the whole
+  deployment was started again, or while apushd is not connected, may ring
+  no phone. It is in the archive, and the next one rings. Openfire holds
+  the latest message of each chat for two minutes, a call for one (by its
+  unit tests, not seen live).
 
 ### An Openfire without our plugins
 
