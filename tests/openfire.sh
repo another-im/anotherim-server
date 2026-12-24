@@ -17,7 +17,14 @@
 # XEP-0215's credentials; no SOCKS5 proxy; another server without TLS; a
 # new certificate served with the clients' connections left; no stanza in
 # the log; everything there after make down and make up. With MUX_IMAGE and
-# TACKYGRAM_IMAGE present, both parts connected and the rooms' guests' login.
+# TACKYGRAM_IMAGE present, both parts connected.
+#
+# With our plugin in the image: the registration's proof of work, invitations,
+# a deleted name kept and freed; the first block of a session that is open;
+# who has access to an account (XEP-0494); a push sealed for the device and
+# opened with its key; a message taken back by a moderator; PostgreSQL away
+# and back; with MUX_IMAGE the guests: their proof, over the WebSocket too,
+# their fence, their number, and none once the plugin is unloaded.
 #
 # A case Openfire does not pass is marked `xfail` with the reason, and fails
 # the run once it passes. The cases a patch of openfire/patches/ makes pass
@@ -33,6 +40,11 @@ IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-openfire:latest}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.2}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
+# a JDK: the one the image is built with
+JAVA_IMAGE=${JAVA_IMAGE:-$(sed -n 's/^FROM \(.*maven@[^ ]*\) AS build$/\1/p' "$root/openfire/Dockerfile")}
+# a device's key pair, for the pushes
+PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
 DOMAIN=openfire.test IP=192.0.2.70
 state=$root/state/$DOMAIN
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-of-image-test}
@@ -66,6 +78,12 @@ xfail() {   # xfail REASON DESCRIPTION COMMAND...: a case that is known to fail
 patched() { # patched PATCH DESCRIPTION COMMAND...: a case PATCH makes pass
     if grep -q "$1" <<<"$patches"; then check "${@:2}"; else xfail "the image has no $1" "${@:2}"; fi
 }
+ours() { [[ " $plugins " = *" anotherim "* ]]; }
+property() { octl api POST system/properties "{\"key\":\"$1\",\"value\":\"$2\"}" >/dev/null; }
+opened() {  # the envelopes apushd's demo module logged, opened with the device's key, one a line
+    compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' |
+        "$ENGINE" run --rm -i --network none --cpus 1 -v "$here/openfire-open.java:/Open.java:ro,z" "$JAVA_IMAGE" java /Open.java $PRIV 2>&1 || true
+}
 on_exit cleanup
 [ ! -f "$state/compose.env" ] || { files; compose down -v >/dev/null 2>&1 || true; }
 wipe
@@ -78,10 +96,16 @@ for s in MODE=cluster MATRIX_GW=1 DELTAGRAM=1 UPLOAD_DIR=/tmp USER_INVITES=1 HEA
     check "make env SERVER=openfire $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
 done
-menv SERVER=openfire REGISTRATION_TIMEOUT=infinity >/dev/null
+menv SERVER=openfire REGISTRATION_TIMEOUT=infinity POW_DIFFICULTY=2 >/dev/null
 menv >/dev/null
 check "a make env without SERVER keeps openfire and its settings" \
     eval 'grep -qx SERVER=openfire "$state/compose.env" && grep -qx REGISTRATION_TIMEOUT=infinity "$state/settings.env"'
+python3 - "$state/apushd/settings.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["pushModules"]["demo"] = {"type": "demo"}
+json.dump(s, open(sys.argv[1], "w"), indent=2)
+PY
 out=$(menv SERVER=prosody || true)
 check "a deployment stays Openfire's" matches 'deployment with SERVER=openfire'
 check "its secrets are 0600" eval '[ "$(stat -c %a "$state/openfire.env" "$state/turn.env" "$state/secrets.env" | sort -u)" = 600 ]'
@@ -130,6 +154,22 @@ check "no password is in the database, but hashes" [ "$out" = 0 ]
 out=$(for u in ann bob carol dave; do c register $DOMAIN $u secret-$u; done)
 show
 check "registration in band" has "register ann: result" "register dave: result"
+if ours; then
+    out=$(c noproof $DOMAIN mallory secret-mallory)
+    show
+    check "not without the proof of work" eval '[ "$(grep -c ": error" <<<"$out")" = 2 ]'
+    out=$(octl register frank secret-frank 2>&1; octl unregister frank 2>&1; c register $DOMAIN frank secret-frank; octl tombstones 2>&1)
+    show
+    check "a deleted account's name is refused, and listed" eval 'matches "^register frank: error" && has frank'
+    out=$(octl free frank 2>&1; octl tombstones; c register $DOMAIN frank secret-frank; octl free nobody 2>&1 || true)
+    show
+    check "openfirectl free gives it back" eval 'has "register frank: result" && ! has frank && matches "no deleted account was named nobody"'
+    octl unregister frank >/dev/null || true
+    out=$(c cinvite ann@$DOMAIN secret-ann)
+    check "an account's invitation makes an account too ($out)" has "invite: account too"
+    out=$(c invitereg $DOMAIN mallory secret-mallory -)
+    check "invitations are announced before the login" matches '^features: register=yes ibr-token=yes'
+fi
 octl unregister dave >/dev/null || true
 check "openfirectl deletes an account, and lists the others" eval '[ "$(octl users | sort | xargs)" = "admin ann bob carol" ]'
 octl register eve <<<'secret eve"1' >/dev/null || true
@@ -140,6 +180,7 @@ check "the admin API takes no wrong secret, and does not log it" eval '[ "$out" 
 out=$(c login carol@$DOMAIN secret-carol secret-carol2)
 show
 check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"
+! ours || check "a session opened with a token may not change the password" matches "^password change from the token's session: error"
 check "a password change ends the old password and the old token" \
     eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
 out=$(client wsscram localhost 5443 /ws/ ann@$DOMAIN secret-ann n 2>&1 || true)
@@ -172,11 +213,58 @@ check "its archive read by another" matches "^archived room@.*hello room"
 out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
       c pepput ann@$DOMAIN secret-ann urn:test:bookmarks 1 one two three)
 check "personal nodes take items" eval '[ "$(grep -c ": result$" <<<"$out")" = 6 ]'
+out=$(c bookmark bob@$DOMAIN secret-bob one@example.org two@example.org)
+show
+xfail "Openfire has no pubsub#send_last_published_item, and takes it for a precondition that is not met" \
+    "bookmarks with XEP-0402's own publish-options" has "bookmark one@example.org: result" "bookmark two@example.org: result"
 out=$(client upload1 localhost 5223 ann@$DOMAIN secret-ann httpfileupload.$DOMAIN http://localhost:5445 2>&1 || true)
 show
 check "an upload's URLs are under UPLOAD_URL" matches "^get https://upload.$DOMAIN:443/httpfileupload/"
 check "put through 5445, read back there, CORS" eval 'matches "^put: 20[01]" && has "get: 200 same" "cors: *"'
 get=$(sed -n 's/^get \(https.*\)/\1/p' <<<"$out")
+
+# --- what our plugin adds for a logged-in account
+if ours; then
+    out=$(c firstblock ann@$DOMAIN secret-ann eve@$DOMAIN 'secret eve"1')
+    show
+    if grep -q blocking-open-sessions <<<"$patches"; then
+        check "an account's first block holds for its open session, and ends with the unblock" \
+            has "before: yes" "after the block: no" "after the unblock: yes"
+    else check "a block and its end are taken" has "block: result" "unblock: result"; fi
+    c register $DOMAIN holly secret-holly >/dev/null
+    out=$(c cam holly@$DOMAIN secret-holly bob@$DOMAIN secret-bob)
+    show
+    check "who has access to the account (XEP-0494): told to the account alone" \
+        has "disco: yes" "list: 4" "other disco: no" "other list: error forbidden" "other revoke: error forbidden"
+    check "revoked: a token, a held session, one that is online" \
+        eval 'has "phone resume: failed" "laptop token: accepted" && matches "^phone token: refused" && matches "^tablet token: refused" && matches "^desk: stream error policy-violation"'
+    out=$(c moderate ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob moderated@conference.$DOMAIN)
+    show
+    check "a room's moderator takes a message back (XEP-0425), no one else" \
+        eval 'matches "^other: error" && has "owner: result" "the room is told: yes" "archive: the text no, a tombstone yes"'
+    out=$(c push ann@$DOMAIN secret-ann bob@$DOMAIN Bob push.$DOMAIN tok-1 pushModule=demo "apushEncryptionPublicKey=$PUB" apushCalls=also)
+    show
+    check "ann enables push" has enabled "webpush key: yes"
+    c send bob@$DOMAIN secret-bob ann@$DOMAIN "a text to push" >/dev/null
+    wait_for 20 logged apushd 'demo push envelope' || true
+    out=$(opened)
+    show
+    check "a message is pushed, sealed; the device's key opens it: bob, as the roster names him, not the text outside it" \
+        eval 'matches "\"chat\":\"bob@$DOMAIN\"" && matches "\"name\":\"Bob\"" && ! logged apushd "a text to push"'
+    c call bob@$DOMAIN secret-bob ann@$DOMAIN >/dev/null
+    called() { out=$(opened); matches '"kind":"call"'; }
+    check "a call too" wait_for 15 called
+
+    compose stop postgres >/dev/null 2>&1
+    out=$(c register $DOMAIN greta secret-greta; c send bob@$DOMAIN secret-bob ann@$DOMAIN "without a database")
+    tail -4 <<<"$out" | cut -c1-200 | sed 's/^/      /'
+    check "without its database no account is made" eval '! matches "^register greta: result"'
+    compose start postgres >/dev/null 2>&1
+    back() { out=$(c register $DOMAIN greta secret-greta); matches '^register greta: \(result\|error conflict\)'; }
+    check "with PostgreSQL back registration works" wait_for 60 back
+    out=$(octl tombstones; c cam holly@$DOMAIN secret-holly bob@$DOMAIN secret-bob; c recv ann@$DOMAIN secret-ann 1)
+    check "and the names, the clients' list and the archive" eval 'has dave "disco: yes" && matches "^client laptop" && matches "while you were away"'
+fi
 
 # --- components, TURN, other servers
 out=$(client component localhost 5347 push.$DOMAIN wrong
@@ -233,6 +321,9 @@ sleep 3
 out=$(c recv ann@$DOMAIN secret-ann 1; roomlog; client fetch "$get" http://localhost:5445 2>&1 || true)
 check "the accounts, the archive, the room and the upload are still there" \
     eval 'matches "^archived bob@.*while you were away" && matches "^archived room@.*hello room" && matches "^fetch: 200"'
+out=$(c roomhistory bob@$DOMAIN secret-bob $room bob)
+show
+patched instant-room "a room made with the defaults is there after the restart, with what was said in it" eval 'has joined && matches "^history room@.*hello room"'
 out=$(c pepids ann@$DOMAIN secret-ann urn:test:bookmarks)
 check "ann's node has its newest item ($out)" has "items: three"
 out=$(c pepids bob@$DOMAIN secret-bob urn:test:bookmarks)
@@ -259,6 +350,30 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     out=$(c offer $DOMAIN)
     if [[ " $plugins " = *" anotherim "* ]]; then
         check "the rooms' guests may log in ($(head -1 <<<"$out"))" matches '^sasl: ANONYMOUS '
+        # the last ones: the plugin goes, and with the container it comes back
+        out=$(c anon $DOMAIN nopow; c anon $DOMAIN wrong; c anon $DOMAIN pow; client wsguest localhost 5443 /ws/ $DOMAIN 2>&1 || true)
+        show
+        check "with a proof of work alone, over the WebSocket too" \
+            eval '[ "$(grep -c "^anonymous: refused not-authorized" <<<"$out")" = 2 ] && has "anonymous: accepted" "websocket guest, nopow: failure" "websocket guest, pow: success"'
+        out=$(c mucroom ann@$DOMAIN secret-ann lobby@conference.$DOMAIN ann; c guest $DOMAIN ann@$DOMAIN lobby@conference.$DOMAIN - 0)
+        show
+        check "a guest speaks in a room and keeps nothing in an account" \
+            eval 'has "lobby@conference.$DOMAIN message: echoed" && matches "^roster item: error" && matches "^pep node: error" && matches "^private storage: error" && matches "^vcard: error"'
+        out=$(c recv ann@$DOMAIN secret-ann 1)
+        check "nor reaches an account" eval '! matches "guest-"'
+        property plugin.anotherim.guests.max-sessions 2
+        out=$(c anonhold $DOMAIN 4 0)
+        check "no more guests at once than guests.max-sessions ($out)" has "held: 2 of 4"
+        property plugin.anotherim.guests.max-sessions 1000
+        property plugin.anotherim.guests.max-logins 1000
+        c anonhold $DOMAIN 1 45 > "$state/unload" & a=$!
+        sleep 8
+        compose exec -T openfire rm /opt/openfire/plugins/anotherim.jar
+        wait $a || true
+        out=$(cat "$state/unload"; c anon $DOMAIN nopow; c offer $DOMAIN)
+        show
+        check "the plugin unloaded: its guests' sessions end, and there are no new ones" \
+            eval 'has "held: 1 of 1" "later: 0" && matches "^anonymous: refused" && ! matches "^sasl: ANONYMOUS"'
     else
         check "without our plugin the rooms take no guests" eval '! matches ANONYMOUS'
     fi ;;
@@ -268,7 +383,27 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
     check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
     check "and answers a user ($out)" matches '^info: result'
-    check "it finds the uploads" eval '! logged openfire "upload\.$DOMAIN.*nable to"' ;;
+    check "it finds the uploads" eval '! logged openfire "upload\.$DOMAIN.*nable to"'
+    if [[ " $plugins " = *" privilege "* ]]; then
+        # stand-ins under the gateway's and the push daemon's names, the first with the gateway's grant
+        compose stop tackygram apushd >/dev/null 2>&1
+        for u in bob carol; do octl password $u secret-$u >/dev/null; done
+        out=$("$ENGINE" run --rm --network "container:$(compose ps -q openfire)" -v "$here:/t:ro,z" "$PYTHON_IMAGE" \
+            python3 /t/openfire-privilege.py localhost $DOMAIN telegram "$(secret TELEGRAM_SECRET)" push "$(secret PUSH_SECRET)" 2>&1 || true)
+        show
+        check "it acts for the users in what it was granted, no more, and a component without a grant not at all (XEP-0356)" \
+            eval 'matches "^ok " && ! matches "FAIL\|Traceback"'
+        client grants localhost 5347 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" 15 > "$state/grants" 2>&1 & a=$!
+        sleep 6
+        property plugin.privilege.grant.telegram.$DOMAIN "message outgoing"
+        sleep 3
+        property plugin.privilege.grant.telegram.$DOMAIN "message outgoing; no such thing"
+        wait $a || true
+        out=$(cat "$state/grants")
+        show
+        check "a grant changed while it is connected is told at once, one with a mistake is none" \
+            [ "$out" = "$(printf 'grant: iq=namespaces message=outgoing roster=both\ngrant: message=outgoing\ngrant: ')" ]
+    fi ;;
 esac
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail

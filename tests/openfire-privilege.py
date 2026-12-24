@@ -52,8 +52,10 @@ def condition(el):
 
 
 class Component:
-    def __init__(self, name, secret):
-        self.name, self.n, self.got, self.depth = name, 0, [], 0
+    """CLOSED: the server may close its stream over what it sends (a core that takes a component's
+    stanzas from its own addresses alone); it connects again then, and has had no answer."""
+    def __init__(self, name, secret, closed=False):
+        self.name, self.n, self.got, self.depth, self.again = name, 0, [], 0, closed and secret
         self.sock = socket.create_connection((HOST, int(os.environ.get("PORT", 5347))), timeout=30)
         self.parser = ET.XMLPullParser(events=("start", "end"))
         self.send("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
@@ -93,7 +95,13 @@ class Component:
                     return el
             if time.time() >= until:
                 return None
-            self.pump(until - time.time())
+            try:
+                self.pump(until - time.time())
+            except (EOFError, ConnectionError):
+                if not self.again:
+                    raise
+                self.__init__(self.name, self.again, True)
+                return None
 
     def ask(self, to, type_, payload, from_=None):
         self.n += 1
@@ -135,7 +143,7 @@ bob.s.write("<presence/>")
 time.sleep(1)
 
 # --- the grant is told, and to nobody else
-gw, other = Component(GW, GW_SECRET), Component(OTHER, OTHER_SECRET)
+gw, other = Component(GW, GW_SECRET), Component(OTHER, OTHER_SECRET, True)
 told = gw.wait(lambda el: el.find(P + "privilege") is not None)
 check("the gateway is told its privileges by the server", told is not None and told.get("from") == DOMAIN, told)
 if told is None:
@@ -176,7 +184,7 @@ for what, user in (("from another server", "eve@elsewhere.example"), ("as nobody
                    ("as the server", DOMAIN), ("with a resource", ann_jid + "/x")):
     check("not %s" % what, gw.refusal(gw.write_as(user, bob_jid, "no")) == "forbidden")
 check("the other component does not", other.refusal(other.write_as(ann_jid, bob_jid, "no")) == "forbidden")
-check("under the gateway's name either", other.refusal(other.write_as(ann_jid, bob_jid, "no", GW)) == "forbidden")
+check("under the gateway's name either", other.refusal(other.write_as(ann_jid, bob_jid, "no", GW)) in ("forbidden", "no answer"))
 check("and nothing of it arrived", heard(bob, "no", 1) is None)
 
 # --- requests as the user

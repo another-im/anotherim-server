@@ -80,6 +80,14 @@ call each check the `<what>: <outcome>` lines it prints):
   upload1 HOST PORT JID PASSWORD SERVICE BASE
   ownroom HOST PORT JID PASSWORD ROOM NICK BODY
   stanzaid HOST PORT JID PASSWORD TOJID TOPASSWORD BODY
+  roomhistory HOST PORT JID PASSWORD ROOM NICK
+  noproof HOST PORT DOMAIN USER PASSWORD
+  firstblock HOST PORT JID PASSWORD WHO WHOPASSWORD
+  moderate HOST PORT OWNER PASSWORD OTHER OTHERPASSWORD ROOM
+  anonhold HOST PORT DOMAIN COUNT SECONDS
+  wsguest HOST PORT PATH DOMAIN
+  grants HOST PORT NAME SECRET SECONDS
+  bookmark HOST PORT JID PASSWORD ROOM...
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -1920,6 +1928,8 @@ def cam(host, port, jid, password, other, other_password):
     listing()
 
     o, _ = sasl2_password(host, port, other, other_password, str(uuid.uuid4()))
+    info = ask(o, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "o0", to=bare)
+    print("other disco: %s" % ("yes" if any(f.get("var") == NS_CAM for f in info.iter()) else "no"), flush=True)
     print("other list: %s" % outcome(ask(o, "<list xmlns='%s'/>" % NS_CAM, "o1", to=bare)), flush=True)
     print("other revoke: %s" % outcome(ask(o, "<revoke xmlns='%s' id=%s/>" % (NS_CAM, quoteattr(ids.get("laptop", "x"))),
                                          "o2", "set", to=bare)), flush=True)
@@ -3128,6 +3138,197 @@ def ownroom(host, port, jid, password, room_jid, nick, body):
     s.close()
 
 
+def roomhistory(host, port, jid, password, room_jid, nick):
+    """Joins ROOM and prints the messages it sends a newcomer."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    me = join(s, room_jid, nick)
+    print("joined%s" % (" a new room" if any(st.get("code") == "201" for st in me.iter("{%s#user}status" % NS_MUC)) else ""), flush=True)
+    while True:
+        el = s.read(3)
+        if el is None:
+            break
+        if el.tag == q(NS_CLIENT, "message") and el.findtext(q(NS_CLIENT, "body")):
+            print("history %s %s" % (el.get("from"), message_line(el)), flush=True)
+    s.close()
+
+
+def noproof(host, port, domain, user, password):
+    """A registration by the plain fields, and by the form with its proof left out."""
+    s = Stream(host, port, domain)
+    s.expect("{http://etherx.jabber.org/streams}features")
+    names = "<username>%s</username><password>%s</password>" % (escape(user), escape(password))
+    print("without the form: %s" % outcome(ask(s, "<query xmlns='%s'>%s</query>" % (NS_REGISTER, names), "n1", "set")), flush=True)
+    got = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "n2")
+    keep = []
+    for f in got.iter(q(NS_XDATA, "field")):
+        value = {"username": user, "password": password}.get(f.get("var"), f.findtext(q(NS_XDATA, "value")) or "")
+        if f.get("var") and f.get("var") != "SHA-256":
+            keep.append("<field var=%s><value>%s</value></field>" % (quoteattr(f.get("var")), escape(value)))
+    print("without the proof: %s" % outcome(ask(s, "<query xmlns='%s'><x xmlns='%s' type='submit'>%s</x></query>"
+                                                % (NS_REGISTER, NS_XDATA, "".join(keep)), "n3", "set")), flush=True)
+    s.close()
+
+
+def heard(s, body, seconds=4):
+    """Whether S gets a message with BODY."""
+    end = time.time() + seconds
+    while time.time() < end:
+        el = s.read(max(0.1, end - time.time()))
+        if el is not None and el.tag == q(NS_CLIENT, "message") and el.findtext(q(NS_CLIENT, "body")) == body:
+            return "yes"
+    return "no"
+
+
+def firstblock(host, port, jid, password, who, who_password):
+    """An account's first block, and a session of it that was open before."""
+    a, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    b, _ = sasl2_password(host, port, who, who_password, str(uuid.uuid4()))
+    for s in (a, b):
+        s.write("<presence/>")
+    time.sleep(1)
+    say = lambda body: b.write("<message type='chat' to=%s><body>%s</body></message>" % (quoteattr(jid), body))
+    say("before the block")
+    print("before: %s" % heard(a, "before the block"), flush=True)
+    for what in ("block", "unblock"):
+        print("%s: %s" % (what, outcome(ask(a, "<%s xmlns='urn:xmpp:blocking'><item jid=%s/></%s>" % (what, quoteattr(who), what), what, "set"))),
+              flush=True)
+        say("after the " + what)
+        print("after the %s: %s" % (what, heard(a, "after the " + what)), flush=True)
+    a.close()
+    b.close()
+
+
+def moderate(host, port, owner, password, other, other_password, room_jid):
+    """OTHER's message in OWNER's new ROOM taken back by OWNER (XEP-0425), not by OTHER; the archive after it."""
+    a, _ = sasl2_password(host, port, owner, password, str(uuid.uuid4()))
+    b, _ = sasl2_password(host, port, other, other_password, str(uuid.uuid4()))
+    join(a, room_jid, "owner")
+    ask(a, "<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'/></query>", "own", "set", room_jid)
+    join(b, room_jid, "other")
+    b.write("<message type='groupchat' to=%s id='bad'><body>take this back</body></message>" % quoteattr(room_jid))
+    id_ = None
+    while id_ is None:
+        el = b.read(10)
+        if el is None:
+            raise RuntimeError("no echo")
+        if el.findtext(q(NS_CLIENT, "body")) == "take this back":
+            id_ = el.find(q("urn:xmpp:sid:0", "stanza-id")).get("id")
+    what = ("<moderate xmlns='urn:xmpp:message-moderate:1' id=%s><retract xmlns='urn:xmpp:message-retract:1'/>"
+            "<reason>off topic</reason></moderate>" % quoteattr(id_))
+    print("other: %s" % outcome(ask(b, what, "m1", "set", room_jid)), flush=True)
+    print("owner: %s" % outcome(ask(a, what, "m2", "set", room_jid)), flush=True)
+    told, end = "no", time.time() + 5
+    while told == "no" and time.time() < end:
+        el = b.read(max(0.1, end - time.time()))
+        if el is not None and el.find(q("urn:xmpp:message-retract:1", "retract")) is not None:
+            told = "yes" if el.find(q("urn:xmpp:message-retract:1", "retract")).get("id") == id_ else "another"
+    print("the room is told: %s" % told, flush=True)
+    time.sleep(6)
+    a.write("<iq type='set' id='mam' to=%s><query xmlns='%s'/></iq>" % (quoteattr(room_jid), NS_MAM))
+    text = tomb = "no"
+    while True:
+        el = a.read(10)
+        if el is None or el.get("id") == "mam":
+            break
+        res = el.find(q(NS_MAM, "result"))
+        if res is not None:
+            text = "yes" if "take this back" in "".join(res.itertext()) else text
+            if res.get("id") == id_:
+                tomb = "yes" if res.find(".//" + q("urn:xmpp:message-retract:1", "retracted")) is not None else "no"
+    print("archive: the text %s, a tombstone %s" % (text, tomb), flush=True)
+    a.close()
+    b.close()
+
+
+def anonhold(host, port, domain, count, seconds):
+    """COUNT guests at once: how many got in and are still there after a moment; then SECONDS more, and the same."""
+    held, refused = [], 0
+    for _ in range(int(count)):
+        try:
+            held.append(anonymous_login(host, port, domain)[0])
+        except (Refused, EOFError, OSError, AttributeError):
+            refused += 1
+
+    def alive():
+        n = 0
+        for s in held:
+            try:
+                s.write("<iq type='get' id='alive' to='%s'><ping xmlns='urn:xmpp:ping'/></iq>" % domain)
+                while True:
+                    el = s.read(5)
+                    if el is None or "error" in el.tag:
+                        break
+                    if el.get("id") == "alive":
+                        n += 1
+                        break
+            except (EOFError, OSError):
+                pass
+        return n
+    time.sleep(2)
+    print("held: %d of %d" % (alive(), int(count)), flush=True)
+    if float(seconds):
+        time.sleep(float(seconds))
+        print("later: %d" % alive(), flush=True)
+
+
+def grants(host, port, name, secret, seconds):
+    """The component NAME for SECONDS: each grant the server tells it (XEP-0356), a line each."""
+    sock = socket.create_connection((host, port), timeout=30)
+    sock.sendall(("<stream:stream xmlns='jabber:component:accept' xmlns:stream='http://etherx.jabber.org/streams' to=%s>"
+                  % quoteattr(name)).encode())
+    parser, depth, end = ET.XMLPullParser(events=("start", "end")), 0, time.time() + float(seconds)
+    while time.time() < end:
+        sock.settimeout(max(0.1, end - time.time()))
+        try:
+            data = sock.recv(65536)
+        except (socket.timeout, TimeoutError):
+            break
+        if not data:
+            print("closed", flush=True)
+            return
+        parser.feed(data)
+        for event, el in parser.read_events():
+            depth += 1 if event == "start" else -1
+            if event == "start" and depth == 1:
+                sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((el.get("id") + secret).encode()).hexdigest()).encode())
+            elif event == "end" and depth == 1 and el.find("{urn:xmpp:privilege:2}privilege") is not None:
+                perms = el.find("{urn:xmpp:privilege:2}privilege")
+                print("grant: %s" % " ".join(sorted("%s=%s" % (p.get("access"), p.get("type") or "namespaces") for p in perms
+                                                    if p.get("type") != "none")), flush=True)
+    sock.close()
+
+
+def bookmark(host, port, jid, password, *rooms):
+    """Each ROOM put among the bookmarks with XEP-0402's own publish-options."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    options = "".join("<field var='pubsub#%s'><value>%s</value></field>" % o for o in (
+        ("persist_items", "true"), ("max_items", "max"), ("send_last_published_item", "never"), ("access_model", "whitelist")))
+    for i, r in enumerate(rooms):
+        print("bookmark %s: %s" % (r, outcome(ask(
+            s, "<pubsub xmlns='%s'><publish node='urn:xmpp:bookmarks:1'><item id=%s><conference xmlns='urn:xmpp:bookmarks:1'/></item></publish>"
+               "<publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
+               "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></publish-options></pubsub>"
+               % (NS_PUBSUB, quoteattr(r), options), "bm%d" % i, "set"))), flush=True)
+    s.close()
+
+
+def wsguest(host, port, path, domain):
+    """A guest's login over the WebSocket: without the proof the stream features carry, and with it."""
+    for mode in ("nopow", "pow"):
+        ws = WebSocket(host, port, path, domain)
+        ws.send("<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to=%s version='1.0'/>" % quoteattr(domain))
+        el = ws.recv()
+        while el.tag != "{http://etherx.jabber.org/streams}features":
+            el = ws.recv()
+        pw = el.find(q(NS_POW, "pow"))
+        trace = "guest" if pw is None or mode == "nopow" else \
+            "pow:%s:%s:%s" % (pw.get("prefix"), pw.text or "", pow_solve(pw.get("prefix"), pw.text or ""))
+        ws.send("<auth xmlns='%s' mechanism='ANONYMOUS'>%s</auth>" % (NS_SASL1, b64(trace)))
+        el = ws.recv()
+        print("websocket guest, %s: %s" % (mode, el.tag.split("}")[1]), flush=True)
+        ws.sock.close()
+
+
 def stanzaid(host, port, jid, password, to, to_password, body):
     """A message JID to TO: the stanza-id TO gets with it, and the same in TO's archive."""
     a, b = Session(host, port, jid, password), Session(host, port, to, to_password)
@@ -3217,8 +3418,9 @@ if __name__ == "__main__":
         offer(args[0], int(args[1]), args[2], *map(int, args[3:]))
     elif cmd in ("cinvite", "mammuc") and len(args) == (4 if cmd == "cinvite" else 6):
         globals()[cmd](args[0], int(args[1]), *args[2:])
-    elif cmd in ("pepput", "comptry") and len(args) >= (7 if cmd == "pepput" else 5) or \
-            (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("upload1", 6), ("ownroom", 7), ("stanzaid", 7)):
+    elif cmd in ("pepput", "comptry", "bookmark") and len(args) >= (7 if cmd == "pepput" else 5) or \
+            (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("upload1", 6), ("ownroom", 7), ("stanzaid", 7), ("roomhistory", 6),
+                                 ("noproof", 5), ("firstblock", 6), ("moderate", 7), ("anonhold", 5), ("wsguest", 4), ("grants", 5)):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "fetch" and len(args) == 2:
         fetch(*args)
