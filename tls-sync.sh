@@ -22,7 +22,8 @@
 # read into a copy first and looked at again after TLS_SETTLE seconds (2)
 # until none has changed (its bytes and its time), at most five times, so a
 # file ejabberd is rewriting is not taken half-written.
-# Every TLS_SYNC_EVERY seconds (3600), or once with the argument `once`.
+# Every TLS_SYNC_EVERY seconds (3600; every 10 until there is one), or once
+# with the argument `once`.
 #
 #   /database   the database volume, read-only (its acme/live), CERTS=acme
 #   /certs      state/<domain>/certs, read-only
@@ -167,5 +168,6 @@ if [ "${1:-}" = once ]; then
 fi
 while :; do
     sync_once
-    sleep "${TLS_SYNC_EVERY:-3600}"
+    # the first one (CERTS=acme) may come minutes after the start
+    if [ -f /tls/cert.pem ]; then sleep "${TLS_SYNC_EVERY:-3600}"; else sleep 10; fi
 done
