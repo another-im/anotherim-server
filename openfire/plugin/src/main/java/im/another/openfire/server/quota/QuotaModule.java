@@ -1,0 +1,192 @@
+/*
+ * Copyright (C) 2026 Paavel A.
+ *
+ * Licensed under the GNU General Public License, version 3 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.gnu.org/licenses/gpl-3.0.txt
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package im.another.openfire.server.quota;
+
+import im.another.openfire.server.Module;
+import im.another.openfire.server.common.Settings;
+import im.another.openfire.server.common.Sql;
+import im.another.openfire.server.common.Worker;
+import org.dom4j.Element;
+import org.jivesoftware.openfire.XMPPServer;
+import org.jivesoftware.openfire.interceptor.InterceptorManager;
+import org.jivesoftware.openfire.interceptor.PacketInterceptor;
+import org.jivesoftware.openfire.interceptor.PacketRejectedException;
+import org.jivesoftware.openfire.pubsub.CachingPubsubPersistenceProvider;
+import org.jivesoftware.openfire.session.ClientSession;
+import org.jivesoftware.openfire.session.Session;
+import org.jivesoftware.util.TaskEngine;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.xmpp.packet.IQ;
+import org.xmpp.packet.JID;
+import org.xmpp.packet.Packet;
+import org.xmpp.packet.PacketError;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TimerTask;
+
+/**
+ * One storage quota an account, as mod_account_quota has it on ejabberd: every quota.interval seconds an account past
+ * quota.limit loses its oldest archived messages, nothing else is ever deleted, and a publish to a personal node that
+ * would take what cannot be trimmed past the limit is refused resource-constraint. Uploads are not counted.
+ */
+public class QuotaModule implements Module, PacketInterceptor {
+    private static final Logger Log = LoggerFactory.getLogger(QuotaModule.class);
+    static final int LIMIT = 134_217_728;
+    static final String TEXT = "The account's storage is full";
+    private static final String PUBSUB = "http://jabber.org/protocol/pubsub";
+    private static final int REMEMBERED = 10_000;
+
+    /** What an account keeps, never less than the truth: measured once, publishes added. */
+    private final Map<String, Long> kept = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > REMEMBERED;
+        }
+    };
+    private Worker worker;
+    private TimerTask timer;
+    private long last = System.nanoTime();
+
+    @Override
+    public String name() {
+        return "quota";
+    }
+
+    static long limit() {
+        int limit = Settings.number("quota.limit", LIMIT);
+        return limit == 0 ? Long.MAX_VALUE : limit;
+    }
+
+    @Override
+    public void start() throws Exception {
+        if (!Sql.available(Log, "Accounts have no storage quota.")) {
+            return;
+        }
+        Quota.define();
+        worker = new Worker("quota", 1);
+        timer = new TimerTask() {
+            @Override
+            public void run() {
+                int interval = Settings.number("quota.interval", 3600);
+                if (interval > 0 && System.nanoTime() - last >= Duration.ofSeconds(interval).toNanos()
+                        && worker.submit(QuotaModule.this::cleanup)) {
+                    last = System.nanoTime();
+                }
+            }
+        };
+        TaskEngine.getInstance().schedule(timer, Duration.ofSeconds(5), Duration.ofSeconds(5));
+        InterceptorManager.getInstance().addInterceptor(this);
+    }
+
+    @Override
+    public void stop() {
+        InterceptorManager.getInstance().removeInterceptor(this);
+        if (timer != null) {
+            TaskEngine.getInstance().cancelScheduledTask(timer);
+            worker.stop();
+        }
+    }
+
+    private void cleanup() throws SQLException {
+        long limit = limit();
+        String domain = domain();
+        for (String username : Quota.past(domain, limit)) {
+            Quota.Trimmed t = Quota.trim(username, domain, limit);
+            if (t.messages() > 0) {
+                Log.info("{} is past its quota: its {} oldest archived messages went ({} bytes)", username, t.messages(), t.bytes());
+            }
+        }
+        Quota.forget(domain);
+    }
+
+    private static String domain() {
+        return XMPPServer.getInstance().getServerInfo().getXMPPDomain();
+    }
+
+    /** A publish of a session to its own account's node; what else a stanza may be passes. */
+    @Override
+    public void interceptPacket(Packet packet, Session session, boolean incoming, boolean processed) throws PacketRejectedException {
+        if (!incoming || processed || !(packet instanceof IQ iq) || iq.getType() != IQ.Type.set
+                || !(session instanceof ClientSession client) || !client.isAuthenticated() || client.isAnonymousUser()) {
+            return;
+        }
+        Element pubsub = iq.getChildElement();
+        JID self = client.getAddress().asBareJID();
+        if (pubsub == null || !pubsub.getNamespaceURI().startsWith(PUBSUB) || iq.getTo() != null && !self.equals(iq.getTo())) {
+            return;
+        }
+        Element publish = PUBSUB.equals(pubsub.getNamespaceURI()) ? pubsub.element("publish") : null;
+        if (publish == null) { // a retract, a purge, a node deleted: measured again when it matters
+            synchronized (kept) {
+                kept.remove(self.getNode());
+            }
+            return;
+        }
+        boolean fits;
+        try {
+            fits = fits(self, publish);
+        } catch (SQLException e) {
+            Log.warn("A publish was let through: what the account keeps could not be measured", e);
+            return;
+        }
+        if (!fits) {
+            PacketRejectedException refusal = new PacketRejectedException(TEXT);
+            refusal.setRejectionError(new PacketError(PacketError.Condition.resource_constraint, PacketError.Type.wait, TEXT, "en"));
+            throw refusal;
+        }
+    }
+
+    private boolean fits(JID self, Element publish) throws SQLException {
+        long limit = limit();
+        long size = 0;
+        List<String> ids = new ArrayList<>();
+        for (Element item : publish.elements("item")) {
+            ids.add(item.attributeValue("id", ""));
+            for (Element payload : item.elements()) {
+                size += payload.asXML().getBytes(StandardCharsets.UTF_8).length;
+            }
+        }
+        String username = self.getNode();
+        synchronized (kept) {
+            Long known = kept.get(username);
+            if (known != null && known + size <= limit) {
+                kept.put(username, known + size);
+                return true;
+            }
+        }
+        long now = Quota.kept(username, self.toString());
+        if (now + size > limit / 4 * 3) {
+            // near it: Openfire writes what is published some seconds later
+            if (XMPPServer.getInstance().getPubSubModule().getPersistenceProvider() instanceof CachingPubsubPersistenceProvider pending) {
+                pending.flushPendingChanges(false);
+            }
+            now = Quota.kept(username, self.toString());
+        }
+        long replaced = now + size <= limit ? 0 : Quota.replaced(self.toString(), publish.attributeValue("node", ""), ids);
+        boolean fits = now - replaced + size <= limit || size <= replaced;
+        synchronized (kept) {
+            kept.put(username, fits ? now - replaced + size : now);
+        }
+        return fits;
+    }
+}

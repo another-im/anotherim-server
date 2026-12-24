@@ -144,6 +144,31 @@ On an Openfire without `../patches/04-stream-feature-providers.patch` guests
 are asked no proof of work and clients are not told that invitations are
 taken; the log says so at the start.
 
+## quota
+
+One storage quota per account, as
+[mod_account_quota](../../ejabberd/modules/mod_account_quota/README.md) has it:
+personal nodes (private storage is one of them), the vCard, the offline messages
+and the archive, in bytes of XML; not uploads. PostgreSQL only.
+
+- Every `quota.interval` an account past `quota.limit` loses its oldest
+  archived messages, no more than it takes. Nothing else is ever deleted.
+- A publish of a session to its own personal node that would take the nodes and
+  the vCard past the limit is refused `resource-constraint` (type `wait`); one
+  that does not grow them passes.
+- `openfirectl quota USER` says what is kept, `openfirectl quota-cleanup [USER]`
+  does at once what the timer does.
+
+What differs: Openfire keeps one row for a message between two accounts of this
+server. It goes when both have let it go; until then the one past its quota
+still sees it, and it is counted for the other. A publish by a component as the
+user (XEP-0356) is counted and not checked.
+
+| property | default | |
+|---|---|---|
+| `quota.limit` | 134217728 | bytes (up to 2147483647); 0 none |
+| `quota.interval` | 3600 | seconds; 0 by `openfirectl` alone |
+
 ## moderation
 
 A room's moderator retracts another's message (XEP-0425, `urn:xmpp:message-moderate:1`, with XEP-0424's retraction).

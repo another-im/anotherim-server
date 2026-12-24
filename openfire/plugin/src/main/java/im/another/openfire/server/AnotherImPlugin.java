@@ -20,6 +20,7 @@ import im.another.openfire.server.access.PushRegistrations;
 import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.push.PushModule;
+import im.another.openfire.server.quota.QuotaModule;
 import im.another.openfire.server.register.RegisterModule;
 import im.another.openfire.server.tombstones.TombstonesModule;
 import org.jivesoftware.openfire.container.Plugin;
@@ -46,7 +47,8 @@ public class AnotherImPlugin implements Plugin {
             new GuestsModule(), // accounts
             push, // push
             new AccessModule(PushRegistrations.of(push)), // accounts
-            new ModerationModule() // archive
+            new ModerationModule(), // archive
+            new QuotaModule() // accounts
         );
     }
 
