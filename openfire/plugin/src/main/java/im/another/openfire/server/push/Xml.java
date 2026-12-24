@@ -43,6 +43,7 @@ final class Xml {
     static final String REPLY = "urn:xmpp:reply:0";
     static final String MMN = "urn:xmpp:mmn:0";
     static final String MUCSUB = "urn:xmpp:mucsub:nodes:";
+    static final String STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas";
     static final String PUBSUB = "http://jabber.org/protocol/pubsub";
     static final String PUBSUB_EVENT = "http://jabber.org/protocol/pubsub#event";
     static final String MUC_USER = "http://jabber.org/protocol/muc#user";
@@ -81,6 +82,13 @@ final class Xml {
     /** A child of a stanza in the stanza's own namespace. */
     static Element own(Element stanza, String name) {
         return stanza.element(QName.get(name, stanza.getNamespace()));
+    }
+
+    /** The defined condition of a stanza's error (RFC 6120 section 8.3.2), or an empty string. */
+    static String condition(Element error) {
+        return error.elements().stream()
+            .filter(e -> STANZAS.equals(e.getNamespaceURI()) && !"text".equals(e.getName()))
+            .map(Element::getName).findFirst().orElse("");
     }
 
     static String attr(Element e, String name) {

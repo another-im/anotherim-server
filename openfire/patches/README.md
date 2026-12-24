@@ -10,5 +10,6 @@ each one changes.
 | `01-pubsub-purge` | removes a node's items over its limit from that node alone, on PostgreSQL | bookmarks and other personal nodes of different accounts share item ids | no ticket found; main has the old statement | the first release that has it |
 | `02-sender-check` | takes an external component's stanzas from the component's own addresses alone | the push daemon, MUX and the Telegram gateway each answer for their own name | no ticket found | the same |
 | `03-certificate-reload` | keeps the connections there are when a certificate is renewed | a certificate is renewed while the server runs; without it `../entrypoint.sh` starts Openfire again for a new one | no ticket found | the same |
+| `06-instant-room` | saves a room made with the default configuration (XEP-0045's instant room) when rooms are persistent by default | our clients make rooms so; without it such a room, with its owner, is gone after a restart | no ticket found | the same |
 
 `90-sm-unacked-accessor.patch.proposed` is not applied (`../plugin/README.md`, push).

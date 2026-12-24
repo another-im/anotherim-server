@@ -1,0 +1,155 @@
+MUC: save an instant room that is persistent
+
+A room for which the owner accepts the default configuration (an instant
+room, XEP-0045 10.1.2) is saved when rooms are persistent by default, as one
+with a submitted configuration is: it is there after a restart.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+index ac95d9a..b8d54f0 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+@@ -178,6 +178,10 @@ public class IQOwnerHandler {
+             if (room.isLocked() && !room.isManuallyLocked()) {
+                 room.unlock(actorAffiliation);
+             }
++            // An instant room that is persistent by default is not saved yet, as no configuration was processed.
++            if (room.isPersistent() && !room.wasSavedToDB()) {
++                room.saveToDB();
++            }
+             break;
+             
+         default:
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerInstantRoomTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerInstantRoomTest.java
+new file mode 100644
+index 0000000..c39c00c
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerInstantRoomTest.java
+@@ -0,0 +1,128 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.muc.spi;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.muc.Affiliation;
++import org.jivesoftware.openfire.muc.MUCOccupant;
++import org.jivesoftware.openfire.muc.MUCRoom;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.extension.ExtendWith;
++import org.mockito.InOrder;
++import org.mockito.Mock;
++import org.mockito.junit.jupiter.MockitoExtension;
++import org.xmpp.forms.DataForm;
++import org.xmpp.packet.IQ;
++
++import static org.mockito.Mockito.inOrder;
++import static org.mockito.Mockito.lenient;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.times;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++/**
++ * Verifies how {@link IQOwnerHandler} processes a request for an instant room: the submission of an empty configuration
++ * form (XEP-0045 section 10.1.2).
++ */
++@ExtendWith(MockitoExtension.class)
++public class IQOwnerHandlerInstantRoomTest
++{
++    @Mock
++    private MUCRoom room;
++
++    @Mock
++    private MUCOccupant owner;
++
++    @Mock
++    private XMPPServer xmppServer;
++
++    @Mock
++    private PacketRouter packetRouter;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        lenient().when(xmppServer.getPacketRouter()).thenReturn(packetRouter);
++        //noinspection deprecation
++        XMPPServer.setInstance(xmppServer);
++        when(owner.getAffiliation()).thenReturn(Affiliation.owner);
++        when(room.isLocked()).thenReturn(true);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that an instant room is saved, once it is unlocked, when rooms are persistent by default.
++     */
++    @Test
++    public void testInstantRoomThatIsPersistentIsSaved() throws Exception
++    {
++        // Setup test fixture.
++        when(room.isPersistent()).thenReturn(true);
++
++        // Execute system under test.
++        new IQOwnerHandler(room).handleIQ(createInstantRoomRequest(), owner);
++
++        // Verify result.
++        final InOrder order = inOrder(room);
++        order.verify(room, times(1).description("The room should have been unlocked.")).unlock(Affiliation.owner);
++        order.verify(room, times(1).description("A persistent room should have been saved in its unlocked state.")).saveToDB();
++    }
++
++    /**
++     * Asserts that an instant room is not saved when it is not persistent.
++     */
++    @Test
++    public void testInstantRoomThatIsTemporaryIsNotSaved() throws Exception
++    {
++        // Setup test fixture.
++        when(room.isPersistent()).thenReturn(false);
++
++        // Execute system under test.
++        new IQOwnerHandler(room).handleIQ(createInstantRoomRequest(), owner);
++
++        // Verify result.
++        verify(room, never().description("A temporary room should not be saved.")).saveToDB();
++    }
++
++    private static IQ createInstantRoomRequest()
++    {
++        final IQ result = new IQ(IQ.Type.set);
++        result.setFrom("owner@example.org/resource");
++        result.setTo("room@conference.example.org");
++        result.setChildElement("query", "http://jabber.org/protocol/muc#owner").add(new DataForm(DataForm.Type.submit).getElement());
++        return result;
++    }
++}

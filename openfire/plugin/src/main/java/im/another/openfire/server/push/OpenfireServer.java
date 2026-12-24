@@ -37,7 +37,6 @@ import org.xmpp.packet.IQ;
 import org.xmpp.packet.JID;
 import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
-import org.xmpp.packet.PacketError;
 import org.xmpp.packet.Presence;
 
 import java.util.Collections;
@@ -347,13 +346,14 @@ final class OpenfireServer implements Server {
         @Override
         public void receivedAnswer(IQ answer) {
             waiting.decrementAndGet();
-            PacketError error = answer.getType() == IQ.Type.error ? answer.getError() : null;
+            Element error = answer.getType() == IQ.Type.error ? Xml.own(answer.getElement(), "error") : null;
             if (error == null) {
                 return;
             }
             String from = answer.getFrom() == null ? "" : answer.getFrom().toString();
-            String type = error.getType() == null ? "" : error.getType().toXMPP();
-            String condition = error.getCondition() == null ? "" : error.getCondition().toXMPP();
+            // not by PacketError, which throws at a condition it has not heard of, policy-violation among them
+            String type = error.attributeValue("type", "");
+            String condition = Xml.condition(error);
             Log.debug("{} answers a push: {} {}", from, type, condition);
             if (Decider.isRefusal(r, from, type, condition)) {
                 lanes.submit(r.username, d -> d.answered(r, from, type, condition));
