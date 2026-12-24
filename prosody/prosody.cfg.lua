@@ -107,7 +107,7 @@ modules_enabled = {
 	"http"; "websocket"; "http_altconnect"; "turn_external";
 	-- accounts: XEP-0077 with an invitation alone (XEP-0401, XEP-0445), a
 	-- deleted account's name never registered again
-	"register_ibr"; "register_limits"; "user_account_management"; "tombstones";
+	"register_ibr"; "register_limits"; "user_account_management"; "tombstones"; "tombstones_stored";
 	"invites"; "invites_adhoc"; "invites_register";
 	-- XEP-0357 push, and another.im's decisions and sealed summaries (ours)
 	"cloud_notify"; "apush";

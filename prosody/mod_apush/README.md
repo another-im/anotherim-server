@@ -36,6 +36,10 @@ module adds.
 
 ## Install
 
+anotherim-server's own Prosody (`make env SERVER=prosody`, officially
+supported beside its ejabberd) has the module in its image, enabled, and an
+apushd beside it: nothing to do there. On any other Prosody:
+
 Prosody 13.0 or later on Lua 5.3 or 5.4 (the Debian and Docker packages
 use 5.4); on Lua 5.2 the module does not load and says so in the log.
 Nothing else to install.
