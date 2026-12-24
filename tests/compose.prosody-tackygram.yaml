@@ -1,0 +1,5 @@
+# tests/prosody.sh's TACKYGRAM=1: the gateway on its engine's fake Telegram
+# (README "Telegram"), no account and no API credentials needed.
+services:
+  tackygram:
+    command: [-data, /var/lib/tackygram, -port, "5350", -engine-args, -fake]

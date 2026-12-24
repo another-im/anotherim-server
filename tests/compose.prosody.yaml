@@ -1,0 +1,12 @@
+# tests/prosody.sh's additions to a SERVER=prosody deployment: nothing
+# published on the host (the clients run in Prosody's network namespace),
+# the certificates looked at every three seconds instead of sixty, and
+# apushd logging the envelopes its demo module drops.
+services:
+  prosody:
+    ports: !reset []
+    environment:
+      CERT_CHECK_EVERY: 3
+  apushd:
+    environment:
+      APUSHD_LOG: debug

@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# A deployment with SERVER=prosody end to end, as an operator makes it: make
+# env SERVER=prosody, make certs-selfsigned, make up, status, down, with
+# real clients (tests/compose.prosody.yaml publishes nothing).
+#
+#   tests/prosody.sh      `make test-prosody`; IMAGE, APUSHD_IMAGE, MUX_IMAGE
+#                         and TACKYGRAM_IMAGE are the images to run
+#
+# Checked: make env's refusals of what Prosody has none of, writing nothing,
+# and of a change of SERVER, and that a deployment without SERVER is
+# ejabberd's; Prosody not root; no password mechanism but SCRAM-SHA-256,
+# none before TLS; registration without an invitation refused, with one
+# done, the invitation spent, a deleted name not registered again; an
+# account's invitation makes no account unless USER_INVITES=1; SCRAM and a
+# FAST token over SASL2 and Bind 2, a password change ending the old token;
+# XEP-0494's list; the WebSocket and host-meta; an offline message and the
+# archive; a room, its archive and a stranger's component unable to make
+# one; an upload; the push of a message through apushd, sealed, opened with
+# the device's key; components with their own secret alone, the port on the
+# loopback alone; STUN and TURN with XEP-0215's credentials, no relay to
+# the loopback or a private network; a new certificate served with the
+# server and a client's connection left running; everything there after make
+# down and make up. Then CERTS=acme on the same deployment against
+# a test CA (step-ca): Prosody and the group rooms' certificate from the
+# volume, a renewal served without a restart. With MUX_IMAGE and
+# TACKYGRAM_IMAGE present, the group rooms (a room made by a user) and the
+# Telegram gateway on its engine's fake Telegram, both connected.
+# KEEP=1 leaves the project running.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+COMPOSE=${COMPOSE:-$ENGINE compose}
+export PODMAN_COMPOSE_WARNING_LOGS=false
+IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-prosody:latest}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.2}
+TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
+STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+DOMAIN=prosody.test IP=192.0.2.60
+state=$root/state/$DOMAIN
+export STEP_VOLUME=anotherim-prosody-test-step STEP_ROOT=$state/step-root.crt
+cd "$root"
+
+mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
+menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" "$@" 2>&1; }
+files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.prosody.yaml${1:+:$1}; }
+compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
+pctl() { compose exec -T prosody prosodyctl "$@"; }
+client() { xmpp_client "container:$(compose ps -q prosody)" "$@"; }
+c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }  # c COMMAND ARGS...
+started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q prosody)"; }
+matches() { grep -q -- "$1" <<<"$out"; }
+logged() { grep -q -- "$2" <<<"$(compose logs --no-log-prefix "$1" 2>&1)"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+cleanup() {
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
+    [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
+    "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
+    wipe
+}
+on_exit cleanup
+[ ! -f "$state/compose.env" ] || { files; compose down -v >/dev/null 2>&1 || true; }
+wipe
+
+# --- make env
+for s in MODE=cluster MATRIX_GW=1 DELTAGRAM=1 POW_DIFFICULTY=5 ANONYMOUS_POW=0 SQL_POOL=20 UPLOAD_DIR=/tmp USER_INVITES=yes; do
+    out=$(menv SERVER=prosody "$s" || true)
+    check "make env SERVER=prosody $s is refused, saying why, and writes nothing" \
+        eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
+done
+menv >/dev/null
+check "make env without SERVER is ejabberd's" grep -q '^COMPOSE_FILE=compose.yaml:' "$state/compose.env"
+sed -i '/^SERVER=/d' "$state/compose.env"
+out=$(menv SERVER=prosody || true)
+check "and stays so: a state from before SERVER is not made Prosody's" matches 'deployment with SERVER=ejabberd'
+wipe
+menv SERVER=prosody REGISTRATION_TIMEOUT=infinity >/dev/null
+menv >/dev/null
+check "a make env without SERVER keeps prosody and its settings" \
+    eval 'grep -qx SERVER=prosody "$state/compose.env" && grep -qx REGISTRATION_TIMEOUT=infinity "$state/settings.env"'
+check "its secrets are 0600" eval '[ "$(stat -c %a "$state/prosody.env" "$state/turn.env" "$state/secrets.env" | sort -u)" = 600 ]'
+out=$(mk pg-schema)
+check "make pg-schema has nothing to do" matches 'nothing to do'
+mk certs-selfsigned >/dev/null
+python3 - "$state/apushd/settings.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["pushModules"]["demo"] = {"type": "demo"}
+json.dump(s, open(sys.argv[1], "w"), indent=2)
+PY
+
+# --- up
+files
+mk up >/dev/null 2>&1 || true
+up() { grep -q 'Prosody is running' <<<"$(mk status 2>&1)"; }
+check "make up, and make status finds Prosody running" wait_for 90 up
+[ "$fail" = 0 ] || { compose logs --tail 40 prosody; exit 1; }
+wait_for 30 logged apushd msg=connected || true
+check "apushd connected as push.$DOMAIN" logged apushd msg=connected
+out=$(compose exec -T prosody sh -c 'id -u; cat /proc/[0-9]*/status | sed -n "s/^Uid:\t\([0-9]*\).*/\1/p" | sort -u; grep CapEff /proc/1/status')
+check "nothing in the container is root, no capabilities" has 9000 "$(printf 'CapEff:\t0000000000000000')"
+out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | sort)
+check "the component ports are on the loopback alone, 5445 is not, and no port else but the documented ($(xargs <<<"$out"))" \
+    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5443 5445" ] &&
+          ! grep -E ":(14E3|14E4|14E6|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
+out=$(c offer $DOMAIN 5222)
+sed 's/^/      /' <<<"$out"
+check "SCRAM-SHA-256 alone, with channel binding, over SASL and SASL2" \
+    has "sasl: SCRAM-SHA-256 SCRAM-SHA-256-PLUS" "sasl2: SCRAM-SHA-256 SCRAM-SHA-256-PLUS"
+check "FAST's tokens" matches '^fast: .*HT-SHA-256-EXPR HT-SHA-256-NONE'
+check "nothing before TLS but STARTTLS" has "before TLS: starttls, no mechanisms"
+
+# --- accounts
+invite() { pctl shell invite create_account "$@" 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p'; }
+out=$(c invitereg $DOMAIN mallory secret-mallory -)
+check "registration without an invitation is refused" eval '! matches "^register mallory: result"'
+token=$(invite $DOMAIN)
+out=$(c invitereg $DOMAIN ann secret-ann "$token"; c invitereg $DOMAIN mallory secret-mallory "$token")
+sed 's/^/      /' <<<"$out"
+check "with one it is done" has "register ann: result"
+check "and the invitation is spent" eval '! matches "^register mallory: result"'
+for u in bob carol dave; do c invitereg $DOMAIN $u secret-$u "$(invite $DOMAIN)" >/dev/null; done
+c unregister dave@$DOMAIN secret-dave >/dev/null
+out=$(c invitereg $DOMAIN dave secret-dave "$(invite $DOMAIN)")
+check "a deleted account's name is not registered again" matches '^register dave: error'
+out=$(c login carol@$DOMAIN secret-carol secret-carol2)
+sed 's/^/      /' <<<"$out"
+check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"
+check "a password change ends the old password and the old token" \
+    eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
+out=$(c services ann@$DOMAIN secret-ann)
+sed 's/^/      /' <<<"$out"
+check "the domain's services in disco" has "items: conference.$DOMAIN pubsub.$DOMAIN push.$DOMAIN upload.$DOMAIN"
+out=$(c cinvite ann@$DOMAIN secret-ann)
+check "an account's invitation makes a contact, no account" has "invite: contact only"
+out=$(client wsscram localhost 5443 /websocket ann@$DOMAIN secret-ann n 2>&1 || true)
+check "the WebSocket on 5443 ($out)" matches 'success'
+out=$(compose exec -T prosody sh -c "(printf 'GET /.well-known/host-meta.json HTTP/1.1\r\nHost: $DOMAIN:5443\r\nConnection: close\r\n\r\n'; sleep 2) |
+    openssl s_client -quiet -connect localhost:5443 -servername $DOMAIN 2>/dev/null" || true)
+check "host-meta names it ($(tail -1 <<<"$out"))" matches "wss:.*$DOMAIN:5443.*websocket"
+
+# --- messages, a room, an upload
+c send bob@$DOMAIN secret-bob ann@$DOMAIN "while you were away" >/dev/null
+out=$(c recv ann@$DOMAIN secret-ann 3)
+sed 's/^/      /' <<<"$out"
+check "a message to someone offline is delivered" matches '^message bob@.*while you were away'
+check "and is in the archive" matches '^archived bob@.*while you were away'
+c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
+roomlog() { c mammuc bob@$DOMAIN secret-bob room@conference.$DOMAIN bob; }
+out=$(roomlog)
+sed 's/^/      /' <<<"$out"
+check "a room made by joining it, its archive read by another" matches "^archived room@.*hello room"
+out=$(client upload localhost 5223 ann@$DOMAIN secret-ann upload.$DOMAIN http://localhost:5445 2>&1 || true)
+sed 's/^/      /' <<<"$out"
+check "an upload's URLs are under UPLOAD_URL" matches "^get https://upload.$DOMAIN/files/"
+check "put through 5445, read back there, CORS" eval 'matches "^put: 201" && has "get through http://localhost:5445: 200 same" "cors: *"'
+get=$(sed -n 's/^get \(https.*\)/\1/p' <<<"$out")
+
+# --- push
+PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
+out=$(c push ann@$DOMAIN secret-ann bob@$DOMAIN Bob push.$DOMAIN tok-1 pushModule=demo "apushEncryptionPublicKey=$PUB" apushCalls=also)
+sed 's/^/      /' <<<"$out"
+check "ann enables push, apushd's Web Push key reaches her" has enabled "webpush key: yes"
+c send bob@$DOMAIN secret-bob ann@$DOMAIN "the text" >/dev/null
+wait_for 20 logged apushd 'demo push envelope' || true
+out=$(compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' |
+    "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 || true)
+sed 's/^/      /' <<<"$out"
+check "bob's message is pushed to the demo module, sealed; the device's key opens it: bob, as the roster names him" \
+    eval 'matches "\"chat\":\"bob@$DOMAIN\"" && matches "\"name\":\"Bob\"" && ! matches "the text"'
+
+# --- components, TURN
+secret() { sed -n "s/^$1=//p" "$state/prosody.env"; }
+out=$(client component localhost 5347 push.$DOMAIN wrong; client component localhost 5348 mux.$DOMAIN "$(secret PUSH_SECRET)")
+check "a component with a wrong secret, or a part that is off, is refused" eval '! matches "handshake: ok"'
+out=$(c turn ann@$DOMAIN secret-ann)
+sed 's/^/      /' <<<"$out"
+check "TURN over udp and tcp with XEP-0215's credentials, the relay at IP" \
+    has "udp given password: relay $IP in range" "tcp given password: relay $IP in range"
+check "not with a wrong password, nor to the loopback or a private network" \
+    eval 'has "udp wrong password: refused 401" "udp peer 8.8.8.8: allowed" && matches "udp peer 127.0.0.1: refused" && matches "udp peer 10.0.0.1: refused"'
+
+# --- a new certificate, the server and a connection left as they are
+fingerprint() {   # of what NAME (default the domain) is served on 5223, 5222 (STARTTLS) and 5443
+    "$ENGINE" run --rm --network "container:$(compose ps -q prosody)" --entrypoint sh "$IMAGE" -c "
+for o in '-connect localhost:5223' '-connect localhost:5222 -starttls xmpp -xmpphost ${1:-$DOMAIN}' '-connect localhost:5443'; do
+    openssl s_client \$o -servername ${1:-$DOMAIN} </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256; done | sort -u"
+}
+old=$(fingerprint) t0=$(started)
+c hold ann@$DOMAIN secret-ann 25 +20 "<presence/>" > "$state/hold.log" &
+held=$!
+sleep 4
+mk certs-selfsigned >/dev/null
+changed() { new=$(fingerprint); [ -n "$new" ] && [ "$new" != "$old" ] && [ "$(wc -l <<<"$new")" = 1 ]; }
+check "a new certificate in certs/ is served on 5222, 5223 and 5443" wait_for 15 changed
+check "without a restart" [ "$(started)" = "$t0" ]
+wait $held || true
+sed 's/^/      /' "$state/hold.log"
+check "and a client connected before goes on" [ "$(xargs < "$state/hold.log")" = "ready sent closed" ]
+
+# --- down and up
+mk down >/dev/null 2>&1
+mk up >/dev/null 2>&1
+check "make down, make up" wait_for 60 up
+out=$(c recv ann@$DOMAIN secret-ann 1; roomlog; client fetch "$get" http://localhost:5445 2>&1 || true)
+check "the accounts, the archive, the room and the upload are still there" \
+    eval 'matches "^archived bob@.*while you were away" && matches "^archived room@.*hello room" && matches "^fetch: 200"'
+c send bob@$DOMAIN secret-bob ann@$DOMAIN "after the restart" >/dev/null
+pushes() { [ "$(compose logs --no-log-prefix apushd 2>&1 | grep -c 'demo push envelope')" -ge 1 ]; }
+check "ann's push registration too" wait_for 20 pushes
+
+# --- CERTS=acme, with the parts whose images are here
+parts=()
+! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(MUX=1)
+! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
+echo "      with CERTS=acme ${parts[*]:-and no optional part (their images are not here)}"
+compose down >/dev/null 2>&1
+menv CERTS=acme USER_INVITES=1 ACME_URL=https://localhost:9000/acme/acme/directory ${parts[@]+"${parts[@]}"} | sed 's/^/      /'
+"$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
+"$ENGINE" volume create "$STEP_VOLUME" >/dev/null
+"$ENGINE" run --rm -v "$STEP_VOLUME:/home/step" -e DOCKER_STEPCA_INIT_NAME=acme-test \
+    -e DOCKER_STEPCA_INIT_DNS_NAMES=localhost -e DOCKER_STEPCA_INIT_ACME=true "$STEP_IMAGE" \
+    step ca provisioner update acme --x509-default-dur 168h1m --x509-max-dur 168h1m \
+    --ca-config /home/step/config/ca.json >/dev/null 2>&1
+"$ENGINE" run --rm -v "$STEP_VOLUME:/home/step" --entrypoint cat "$STEP_IMAGE" /home/step/certs/root_ca.crt > "$STEP_ROOT"
+files tests/compose.prosody-acme.yaml$(case " ${parts[*]:-} " in *" TACKYGRAM=1 "*) echo :tests/compose.prosody-tackygram.yaml ;; esac)
+out=$(mk up 2>&1 || true)
+check "make up says who asks for the certificate" matches 'the service acme asks'
+check "Prosody starts once it is there" wait_for 120 up
+[ "$fail" = 0 ] || compose logs --tail 30 acme prosody
+names() { "$ENGINE" run --rm --network "container:$(compose ps -q prosody)" -v "$STEP_ROOT:/r:ro,z" --entrypoint sh "$IMAGE" -c "
+    for n in $*; do openssl s_client -connect localhost:5223 -servername \$n -verify_hostname \$n -verify_return_error -CAfile /r </dev/null >/dev/null 2>&1 || exit 1; done"; }
+check "its certificate is valid for the domain and conference" names $DOMAIN conference.$DOMAIN
+old=$(fingerprint) t0=$(started)
+check "a renewed one is served" wait_for 90 changed
+check "without a restart" [ "$(started)" = "$t0" ]
+out=$(c cinvite ann@$DOMAIN secret-ann)
+check "with USER_INVITES=1 an account's invitation makes an account" has "invite: account too"
+case " ${parts[*]:-} " in *" MUX=1 "*)
+    wait_for 90 logged mux "connected as mux.$DOMAIN" || true
+    check "the group rooms' component is connected, its certificate copied" logged mux "connected as mux.$DOMAIN"
+    out=$(c muxroom ann@$DOMAIN secret-ann mux.$DOMAIN lounge)
+    check "a user makes a room there ($out)" matches '^created lounge@mux'
+    out=$(c groupchat ann@$DOMAIN secret-ann lounge@mux.$DOMAIN ann "hello mux"; c mammuc bob@$DOMAIN secret-bob lounge@mux.$DOMAIN bob)
+    check "and another reads its archive" matches '^archived lounge@mux.*hello mux'
+    check "the certificate names mux.$DOMAIN" names mux.$DOMAIN ;;
+esac
+case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
+    wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true
+    check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
+    out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
+    check "and answers a user ($out)" matches '^info: result' ;;
+esac
+[ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
+exit $fail
