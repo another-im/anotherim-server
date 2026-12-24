@@ -432,6 +432,10 @@ dns:
 check:
 	$(need_domain)
 	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) ./dns.sh check
+	@if grep -qx MODE=cluster $(STATE)/compose.env 2>/dev/null; then \
+	    echo "--- the cluster, as this host's node sees it"; \
+	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | ./cluster.sh; \
+	fi
 
 # make check against a stand-in resolver and stand-in ports (tests/check.sh). No image, no network.
 test-check:
@@ -609,6 +613,10 @@ status:
 	$(compose) ps
 	$(compose) exec $(server) $(server)ctl status
 	$(if $(filter-out ejabberd,$(server)),,$(compose) exec ejabberd ejabberdctl list_cluster)
+	@if grep -qx MODE=cluster $(STATE)/compose.env 2>/dev/null; then \
+	    echo "--- the cluster, as this host's node sees it"; \
+	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | ./cluster.sh; \
+	fi
 
 # This host's node leaves its cluster: stopped first (a node leaving by
 # itself halts, and its restart policy starts it again into the cluster

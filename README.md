@@ -142,6 +142,7 @@ anotherim-server/
   choices                  which choices are fixed once a deployment has started, and which stay free
   reserved-names           the names no client registers, the default list of all three servers
   show.sh, dns.sh, check.sh   make show; make dns; make check
+  cluster.sh               make status's and make check's look at a cluster: does this node see every node it knows
   frame.sh                 what those share: reading the descriptions below
   components/<part>/       a part: its description (component) and its hooks (docs/components.md)
   ejabberd/
@@ -601,7 +602,7 @@ make up DOMAIN=chat.example
 make env DOMAIN=chat.example IP=203.0.113.8 MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 \
     SQL_HOST=10.0.0.1 UPLOAD_DIR=/srv/uploads
 make up DOMAIN=chat.example
-make status DOMAIN=chat.example        # list_cluster shows every node
+make status DOMAIN=chat.example        # every node; it fails, with a line, when this node does not see one it knows (make check too)
 make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 ```
 

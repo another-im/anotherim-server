@@ -368,6 +368,26 @@ check "another NODE beside a database that is not the first host's is still refu
     grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
 check "make pg-schema SERVER_TABLES=1 on a deployment whose server runs is refused" \
     grep -q "SERVER_TABLES=1 is for a deployment whose server does not run" <<<"$(mk pg-schema DOMAIN=fx.$D SERVER_TABLES=1 COMPOSE="echo a-container-id" || true)"
+# a cluster whose hosts lost each other: make status and make check say so and fail (cluster.sh, on ejabberdctl's list)
+T=$(printf '\t')
+whole="ejabberd@ejabberd1${T}true${T}The node ejabberd@ejabberd1 is started. Status: started
+ejabberd 26.12 is running in that node${T}0${T}373${T}356${T}none
+'ejabberd@10.0.0.2'${T}true${T}The node is started
+ejabberd 26.12 is running in that node${T}0${T}1${T}1${T}none"
+parted="ejabberd@ejabberd1${T}true${T}The node ejabberd@ejabberd1 is started. Status: started
+ejabberd 26.12 is running in that node${T}0${T}373${T}356${T}none
+ejabberd@ejabberd2${T}false${T}[]${T}-1${T}-1${T}-1${T}unknown
+'ejabberd@10.0.0.3'${T}false${T}[]${T}-1${T}-1${T}-1${T}unknown"
+check "a cluster whose node sees every node it knows running: ok, exit 0" \
+    eval 'out=$(printf "%s\n" "$whole" | "$root/cluster.sh") && [ "$(grep -c "^ok " <<<"$out")" = 2 ] && grep -q "10.0.0.2 runs" <<<"$out"'
+check "a known node that does not run: a WRONG line for each, naming it and both readings, exit 1" \
+    eval 'rc=0; out=$(printf "%s\n" "$parted" | "$root/cluster.sh") || rc=$?; [ $rc = 1 ] && [ "$(grep -c "^WRONG " <<<"$out")" = 2 ] &&
+          grep -q "the node ejabberd@10.0.0.3 is known .* it is stopped, or the hosts lost each other" <<<"$out"'
+mk env DOMAIN=cs.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" >/dev/null
+printf '#!/bin/sh\ncase "$*" in *list_cluster_detailed*) cat "%s/parted" ;; *) echo "compose $*" ;; esac\n' "$tmp" > "$tmp/compose-stub"; chmod +x "$tmp/compose-stub"
+printf '%s\n' "$parted" > "$tmp/parted"
+check "make status on such a cluster ends with an error and the line" \
+    eval 'rc=0; out=$(mk status DOMAIN=cs.$D COMPOSE="$tmp/compose-stub") || rc=$?; [ $rc != 0 ] && grep -q "^WRONG  the node ejabberd@ejabberd2" <<<"$out"'
 # DOMAIN and IP are looked at before anything is made of them
 for bad in ../x 'Chat.example.org' 'a..example.org' '.example.org' 'example.org.' 'a b.example.org'; do
     check "DOMAIN='$bad' is refused, and no directory is made for it" \
