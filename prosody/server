@@ -3,8 +3,11 @@
 title=Prosody
 protocol=xmpp
 has=component
-# FEDERATION: with every server (off and a list: not in this image yet)
-federation=on
+# FEDERATION: with every server or with none (prosody.cfg.lua;
+# tests/federation.sh). No list: the community module for one,
+# mod_s2s_whitelist, compares whole names (no subdomains) and acts only on
+# the hosts it is loaded on.
+federation=on off
 compose=compose.prosody.yaml
 compose_postgres=compose.prosody-postgres.yaml
 compose_acme=compose.prosody-acme.yaml

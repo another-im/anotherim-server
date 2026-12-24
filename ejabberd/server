@@ -3,8 +3,9 @@
 title=ejabberd
 protocol=xmpp
 has=component privilege anonymous cluster
-# FEDERATION: with every server (off and a list: not in this image yet)
-federation=on
+# FEDERATION: with every server, with none, or with a list of domains
+# (ejabberd.yml: s2s_access; tests/federation.sh)
+federation=on off list
 compose=compose.yaml
 compose_postgres=compose.postgres.yaml
 compose_cluster=compose.cluster.yaml

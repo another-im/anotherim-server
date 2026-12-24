@@ -33,6 +33,13 @@
 ###   DELTA_COMPONENT       the component listeners' hosts maps,
 ###                         {<name>: {password: <its own secret>}, ...},
 ###                         generated once, kept in secrets.env
+###   S2S_ACCESS, S2S_SERVERS
+###                         federation (FEDERATION at make env), the two
+###                         with defaults here, so that a deployment without
+###                         them federates with every server: S2S_ACCESS is
+###                         all, none (FEDERATION=off) or federation (a
+###                         list), and S2S_SERVERS then the globs of the
+###                         servers it is with, each domain and *.<domain>
 ###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
 ###                         base64 seed), generated once, kept in secrets.env;
 ###                         read by matrix-gw.yml alone
@@ -95,6 +102,12 @@
 ###   proxy.<domain> on port 7777, for the accounts, so a Jingle file
 ###   transfer over the SOCKS5 transport (XEP-0260) still goes when the two
 ###   peers cannot reach each other.
+
+## Federation with every server unless make env says otherwise (below,
+## s2s_access): the two macros that have a default.
+define_macro:
+  S2S_ACCESS: all
+  S2S_SERVERS: ["federation.invalid"]
 
 define_keyword:
   DOMAIN: XMPP_DOMAIN
@@ -320,10 +333,19 @@ listen:
                      "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
 
 s2s_use_starttls: required
+## Which servers federation is with, in both directions (FEDERATION at make
+## env): all of them (the default), none, or the access rule federation,
+## the servers of S2S_SERVERS and their subdomains. This server's own names
+## (conference., push., the components') are not other servers and are not
+## asked about.
+s2s_access: S2S_ACCESS
 
 acl:
   local:
     user_regexp: ""
+  ## the servers federation is with, when it is with a list (s2s_access)
+  federation:
+    server_glob: S2S_SERVERS
   loopback:
     ip:
       - 127.0.0.0/8
@@ -358,6 +380,8 @@ acl:
       - "^[0-9]{16,}$"
 
 access_rules:
+  federation:
+    allow: federation
   ## this server's accounts, not its anonymous users: invitations, the
   ## bytestreams proxy, TURN credentials (rooms on conference.<domain>,
   ## nodes and uploads are their own rules, the same way)

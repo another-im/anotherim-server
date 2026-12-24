@@ -1,0 +1,20 @@
+# tests/federation.sh with SERVER=ejabberd: the deployment's server beside
+# the two peers of tests/compose.federation.yaml. This tree's ejabberd.yml
+# is mounted over the image's, so that the test is of the configuration as
+# it is here whatever the image was built from.
+services:
+  ejabberd:
+    cpus: 2
+    mem_limit: 3g
+    ports: !reset []
+    volumes:
+      - ./ejabberd/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z
+    networks:
+      default:
+        aliases: ["${DOMAIN:?}", "conference.${DOMAIN:?}"]
+  postgres:
+    cpus: 0.5
+    mem_limit: 1g
+  apushd:
+    cpus: 0.25
+    mem_limit: 256m

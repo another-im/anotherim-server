@@ -18,6 +18,8 @@
 --   MUX, TACKYGRAM        1: the component mux.<domain>, telegram.<domain>
 --   MUX_SECRET, TELEGRAM_SECRET
 --                         their secrets, each its own
+--   FEDERATION            off: no federation (make env writes the line when
+--                         FEDERATION is not on); else with every server
 --
 -- Beside ejabberd/ejabberd.yml, which this follows wherever Prosody can;
 -- where it cannot, README.md "Two servers" says so.
@@ -64,8 +66,13 @@ c2s_ports = { 5222 }
 c2s_direct_tls_ports = { 5223 }
 c2s_timeout = 120
 
----- Federation: TLS and a certificate that is valid for the name
-s2s_ports = { 5269 }
+---- Federation: TLS and a certificate that is valid for the name. With
+-- FEDERATION=off (make env) there is none: no listener, and mod_s2s, which
+-- Prosody loads by itself, is not loaded on any host, so nothing goes out
+-- either (the components' hosts included).
+local federation = ENV_FEDERATION ~= "off"
+s2s_ports = federation and { 5269 } or { }
+modules_disabled = federation and { } or { "s2s"; "s2s_bidi"; "dialback" }
 s2s_require_encryption = true
 s2s_secure_auth = true
 
