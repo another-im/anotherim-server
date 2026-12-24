@@ -867,17 +867,19 @@ on a loaded machine.
 
 1. **A full copy first**, which is the way back: the volumes `database`
    and `uploads` and `state/<domain>/`, with the server stopped, then the
-   server started again for step 2:
+   server started again for step 2. Everything the move writes goes into
+   one directory that no other user can enter, `move-files`, since it
+   holds every account's password verifier and every message:
 
    ```sh
-   umask 077                          # these files hold every account's password verifier and every message
+   mkdir -m 0700 move-files
    E=docker                           # or podman: the engine this deployment runs on (the one make uses)
    make down DOMAIN=<domain>
-   cp -a state/<domain> state-<domain>.copy
-   for v in database uploads; do      # <project>: COMPOSE_PROJECT_NAME in compose.env
-       $E run --rm -v <project>_$v:/v:ro -v "$PWD":/b docker.io/library/python:3-slim tar -C /v -cf /b/$v.tar .
-   done
-   tar -tf database.tar | grep -q ejabberd.sqlite || echo "database.tar is NOT the deployment's volume: stop here"
+   copy() { $E run --rm -v "$1:/v:$2" -v "$PWD/move-files:/b:z" docker.io/library/python:3-slim tar -C /v "$3" "/b/$4.tar" .; }
+   copy <project>_database ro -cf database        # <project>: COMPOSE_PROJECT_NAME in compose.env
+   copy <project>_uploads ro -cf uploads
+   copy "$PWD/state/<domain>" ro,z -cf state      # (cp would lose the group that apushd reads its files by)
+   tar -tf move-files/database.tar | grep -q ejabberd.sqlite || echo "database.tar is NOT the deployment's volume: stop here"
    make up DOMAIN=<domain>
    ```
 
@@ -885,9 +887,8 @@ on a loaded machine.
    name the copy is made of a new, empty volume, without an error, and
    you would learn it only when the way back is needed.
 
-   (A volume is put back by the reverse: its contents removed, then `tar
-   -C /v -xf /b/<name>.tar` in such a container with the volume mounted
-   writable.)
+   (A volume is put back by the reverse: its contents removed, then
+   `copy <project>_database rw -xpf database`.)
 2. **ejabberd's export, with the 0.1 server running.** `ejabberdctl
    export2sql` cannot be used on 0.1.x (a fault of ejabberd's own); the
    same export is called inside the node:
@@ -895,21 +896,26 @@ on a loaded machine.
    ```sh
    C="$E compose --env-file state/<domain>/compose.env"
    $C exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"<domain>\">>, \"/opt/ejabberd/database/export.sql\")." |
-       $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e'   # answers {ok, ok}
-   $C exec -T ejabberd cat /opt/ejabberd/database/export.sql > export.sql
+       $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e' < /dev/null   # answers {ok, ok}
+   $C exec -T ejabberd cat /opt/ejabberd/database/export.sql < /dev/null > move-files/export.sql
    ```
 3. **Stop it, and take this tree**, right after step 2: what changes on
    the server between the export and the stop (a registration, a contact
-   added) does not come along. `$C down` (the containers; the volumes
-   stay), then check out this release in the same directory (`state/` is
-   not the repository's and stays).
+   added) does not come along. The containers go, the volumes stay; then
+   this release in the same directory (`state/` and `move-files/` are not
+   the repository's and stay):
+
+   ```sh
+   $C down
+   git checkout <this release's tag>
+   ```
 4. **The archive**, which the export does not read: it is in SQLite, in
    the `database` volume. The script opens the file read-only.
 
    ```sh
    $E run --rm --network none -v <project>_database:/db:ro \
-       -v "$PWD/ejabberd/move-01/archive.py:/archive.py:ro" docker.io/library/python:3-slim \
-       python3 /archive.py /db/ejabberd.sqlite > archive.sql      # <project>: COMPOSE_PROJECT_NAME in compose.env
+       -v "$PWD/ejabberd/move-01/archive.py:/archive.py:ro,z" docker.io/library/python:3-slim \
+       python3 /archive.py /db/ejabberd.sqlite > move-files/archive.sql      # <project>: COMPOSE_PROJECT_NAME in compose.env
    ```
 5. **This line's deployment on the same state directory, and its
    tables**, with no server anybody can reach. ejabberd makes its own
@@ -925,41 +931,50 @@ on a loaded machine.
    ```
 6. **The import**, then the sequences, once (without them every publish
    that makes a new PEP node fails); then the server, for the first time.
-   One chain: a file that does not go in whole stops it, nothing of that
-   file stays in the database, and the server is not started on half the
-   accounts. (An account whose row had failed would be a free name for
-   whoever registers first.)
+   One chain: it looks first whether both files are there whole, before
+   anything is written; a file that then does not go in whole stops it,
+   nothing of that file stays in the database, and the server is not
+   started on half the accounts. (An account that is missing would be a
+   free name for whoever registers first.)
 
    ```sh
    P='psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-   $C exec -T postgres sh -c "$P -1 -f -" < export.sql &&
-   $C exec -T postgres sh -c "$P -f -" < archive.sql &&
+   { grep -qi '^insert into users' move-files/export.sql && tail -n 1 move-files/archive.sql | grep -qx 'COMMIT;' ||
+       { echo "export.sql has no accounts, or archive.sql is cut: nothing was imported; make them again (steps 2 and 4)"; false; }; } &&
+   $C exec -T postgres sh -c "$P -1 -f -" < move-files/export.sql &&
+   $C exec -T postgres sh -c "$P -f -" < move-files/archive.sql &&
    $C exec -T postgres sh -c "$P -1 -f -" < ejabberd/move-01/sequences.sql &&
    make up DOMAIN=<domain>
    ```
 
-   If it stops: read the error, and start again from an empty database
-   (the way back below says how the PostgreSQL volume is removed), not
-   from the middle. The archive's file refuses an archive that already
-   has messages, so it is never imported twice.
-7. **Take the files away.** `export.sql` and `archive.sql` hold every
-   account's password verifier and every message; the two `.tar` files
-   and `state-<domain>.copy` are the way back and hold the same. Remove
-   the first two now, and the copy of the export in the old volume; move
-   the way back somewhere that is not this directory, and remove it once
-   you are sure:
+   If it says that a file is empty or cut, nothing has been written. (The
+   export needs the 0.1 server: the way back below, then step 2 again.)
+   If it stops later: read the error, and start again from an empty
+   database (the way back says how the PostgreSQL volume is removed) and
+   step 5, not from the middle. The archive's file refuses an archive that
+   already has messages, so it is never imported twice.
+7. **Take the files away**, once you are sure that you do not go back:
+   `move-files` is the way back, and it holds every account's password
+   verifier and every message. The export lies in the old volume too:
 
    ```sh
-   rm export.sql archive.sql
    $E run --rm -v <project>_database:/v docker.io/library/python:3-slim rm -f /v/export.sql
+   rm -rf move-files
    ```
 
-**The way back:** `$C down`, check out `v0.1.1` again, **replace**
-`state/<domain>/` by its copy (move the new one aside first: `mv
-state/<domain> state-<domain>.new && cp -a state-<domain>.copy
-state/<domain>`; copying into the directory that is there would leave
-the new line's files among the old), and `make up`: the 0.1 deployment
-has what it had.
+**The way back**, after which the 0.1 deployment has what it had. The new
+state directory is moved aside first: copying into it would leave the new
+line's files among the old. (`$C` and `copy` are those of the steps.)
+
+```sh
+$C down
+git checkout v0.1.1
+mv state/<domain> move-files/state.new
+mkdir -m 0700 state/<domain>
+copy "$PWD/state/<domain>" rw,z -xpf state
+make up DOMAIN=<domain>
+```
+
 The new server does not change the old `database` volume's mnesia files
 or its SQLite archive (the test starts the old deployment again on them
 after every run); the copy of step 1 is for everything else that can go
@@ -968,9 +983,8 @@ volume are no longer used.
 
 After the way back, the new line's PostgreSQL volume (`<project>_postgres`)
 is left behind, unused. Remove it before a second try of the move
-(`docker volume rm <project>_postgres`): the import must go into an empty
-database. By the two files' lines, not by a run: a second import into the
-same database would double the archive.
+(`docker volume rm <project>_postgres`), and `move-files/state.new` with
+it: the import must go into an empty database.
 
 An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.

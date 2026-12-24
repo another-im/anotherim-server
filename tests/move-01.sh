@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The move of a 0.1.x deployment (accounts in mnesia, the archive in SQLite)
-# to this line (PostgreSQL), by README's steps under "Images", "The 0.1 line
-# is another line", word for word, on a deployment with a person's data in
-# it: the tree of the tag v0.1.1 (git archive) makes and runs it on the
-# 0.1.1 image; then this tree takes its state directory over.
+# to this line (PostgreSQL) by README's own steps, "Moving a 0.1.x
+# deployment": their command blocks are read out of README.md, the names in
+# <...> filled in, and run one after another in ONE shell, as somebody
+# pastes them, in a clone of this repository that stands at v0.1.1 and runs
+# a deployment on the 0.1.1 image with a person's data in it.
 #
 #   tests/move-01.sh     OLD_IMAGE (the 0.1.1 image), IMAGE, APUSHD_IMAGE
 #
@@ -16,22 +17,18 @@
 # push registration. MOVE_BEFORE and MOVE_AFTER are commands of the
 # caller's, run before and after with NET (the server's network namespace)
 # and DOMAIN: for a real client.
-# The steps: README's export as it was written (stopped; then running: said,
-# not held to, since ejabberdctl export2sql fails by a fault of ejabberd's
-# own on that image); the same export called in the running node through
-# erl_call; the archive, which the 0.1 line keeps in SQLite, as INSERTs;
-# this tree's make env (MOVED_FROM_01=1); make pg-schema SERVER_TABLES=1
-# (ejabberd's own tables, by a first start in a container nobody reaches);
-# psql -f <file> into the new database, the sequences set after the
-# imported ids (ejabberd/move-01/sequences.sql); make up, the first time
-# the new server can be reached. A client of hers tries to log in during
-# all of it: she may find no server, never one that refuses her.
+# Beside the steps: the files lie in a directory nobody else can enter, and
+# the tree checked out in step 3 can be read by the containers; the import
+# (step 6) with an empty export.sql, and with an archive.sql that lacks its
+# last line, writes nothing and starts no server; the archive a second time
+# is refused. A client of hers tries to log in during all of it: she may
+# find no server, never one that refuses her.
 # After, a line each, ARRIVED or NOT: a login with the old password, the
 # contact, the archive, the room, its history, the bookmark, the upload,
-# the push registration. Then the way back: the new one down, the 0.1.1
-# tree's state and image up again on the same volumes, and what was there
-# before is there. Exit status 0 when every step runs and everything
-# arrived; what did not arrive is the result, not a fault of the test.
+# the push registration. Then README's way back, and what was there before
+# is there, apushd too; then its last step takes the files away. Exit status
+# 0 when every step runs and everything arrived.
+# What is checked out in step 3 is this repository's HEAD: commit first.
 # DOMAIN places the run; KEEP=1 leaves it running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -41,40 +38,65 @@ export PODMAN_COMPOSE_WARNING_LOGS=false
 : "${OLD_IMAGE:?the 0.1.1 image}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
 # compose takes ${IMAGE} from the environment before compose.env: the new
 # image is kept under another name here, and IMAGE is not left exported
-NEW_IMAGE=$IMAGE; unset IMAGE
+NEW_IMAGE=$IMAGE NEW_APUSHD=$APUSHD_IMAGE; unset IMAGE APUSHD_IMAGE MAKEFLAGS MAKELEVEL MFLAGS
+export ENGINE COMPOSE
 DOMAIN=${DOMAIN:-move01.test} IP=127.0.0.1
 old=$(mktemp -d "${TMPDIR:-/tmp}/move01.XXXXXX")
-git -C "$root" archive v0.1.1 | tar -xf - -C "$old"
-ostate=$old/state/$DOMAIN nstate=$root/state/$DOMAIN
+tree=$old/tree state=$old/tree/state/$DOMAIN
+release=$(git -C "$root" rev-parse HEAD)
+[ -z "$(git -C "$root" status --porcelain --untracked-files=no)" ] || echo "      (this tree has changes that are not committed: step 3 checks out $release without them)"
+git clone -q "$root" "$tree"
+git -C "$tree" -c advice.detachedHead=false checkout -q v0.1.1
 rig=$old/rig.yaml
 printf 'services:\n  ejabberd: {ports: !reset []}\n' > "$rig"
+rigged() { grep -q "^COMPOSE_FILE=.*:$rig$" "$state/compose.env" || sed -i "s|^COMPOSE_FILE=.*|&:$rig|" "$state/compose.env"; }   # no ports on this host
 
-ocompose() { (cd "$old" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$ostate/compose.env"):$rig $COMPOSE --env-file "$ostate/compose.env" "$@"); }
-ncompose() { (cd "$root" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig $COMPOSE --env-file "$nstate/compose.env" "$@"); }
-which=ocompose
-client() { xmpp_client "container:$($which ps -q ejabberd)" "$@"; }
+compose() { (cd "$tree" && $COMPOSE --env-file "$state/compose.env" "$@"); }
+client() { xmpp_client "container:$(compose ps -q ejabberd)" "$@"; }
 c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }
 matches() { grep -q -- "$1" <<<"$out"; }
 show() { sed 's/^/      /' <<<"$out" | cut -c1-300; }
 ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
 arrived() { if "${@:2}"; then echo "ok    ARRIVED: $1"; else echo "FAIL  NOT arrived: $1"; fail=1; fi; }
+pg() { compose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$1" 2>&1 </dev/null || true; }
 cleanup() {
-    if [ "${KEEP:-0}" = 1 ]; then echo "kept: $old, state/$DOMAIN"; return; fi
-    [ ! -f "$nstate/compose.env" ] || ncompose down -v --remove-orphans >/dev/null 2>&1 || true
-    [ ! -f "$ostate/compose.env" ] || ocompose down -v --remove-orphans >/dev/null 2>&1 || true
-    rm -rf "$nstate" 2>/dev/null || "$ENGINE" unshare rm -rf "$nstate"
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: $old"; return; fi
+    [ ! -f "$state/compose.env" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
+    [ -z "${project:-}" ] || for v in $("$ENGINE" volume ls -q --filter "label=com.docker.compose.project=$project"); do "$ENGINE" volume rm "$v" >/dev/null 2>&1 || true; done
     rm -rf "$old" 2>/dev/null || "$ENGINE" unshare rm -rf "$old"
 }
 on_exit cleanup
-[ ! -d "$nstate" ] || { echo "state/$DOMAIN is there already"; exit 1; }
+
+# README's command blocks of the section, in their order: steps 1 to 7, then the way back (8)
+block() {
+    awk -v want="$1" '/^### Moving a 0.1.x deployment/ { s = 1; next } /^### / { s = 0 }
+        s && /^ *```sh$/ { n++; b = 1; next } s && /^ *```$/ { b = 0 } s && b && n == want { sub(/^   /, ""); print }' "$root/README.md" |
+        sed -e "s|<domain>|$DOMAIN|g; s|<project>|$project|g; s|<address>|$IP|g; s|<this release's tag>|$release|g" \
+            -e "s|^E=docker .*|E=$ENGINE|; s|MOVED_FROM_01=1|& IMAGE=$NEW_IMAGE APUSHD_IMAGE=$NEW_APUSHD|"
+}
+# one shell for all of them, a person's: no set -e, the usual umask
+mkfifo "$old/steps"
+(cd "$tree" && umask 022 && exec bash --norc -c 'while read -r f <&3; do . "$f" > "$f.out" 2>&1; echo $? > "$f.tmp"; mv "$f.tmp" "$f.rc"; done' 3< "$old/steps" </dev/null) &
+exec 4> "$old/steps"
+ran=0
+step() {    # step N: README's block N in that shell; its output in $out, its status in $rc, the seconds in $took
+    ran=$((ran + 1)); local f=$old/step$ran t; t=$(date +%s)
+    block "$1" > "$f"
+    [ -s "$f" ] && ! grep -q '<[a-z]' "$f" || { echo "README's block $1 is empty, or has a name in <...> this test does not know:"; cat "$f"; exit 1; }
+    echo "$f" >&4
+    until [ -e "$f.rc" ]; do sleep 0.5; done
+    rc=$(cat "$f.rc") out=$(cat "$f.out") took=$(( $(date +%s) - t ))
+}
 
 # --- the 0.1.1 deployment, and a person's data in it
-out=$(make -C "$old" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$OLD_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || { show; exit 1; }
-make -C "$old" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
-ocompose up -d >/dev/null 2>&1
+out=$(make -C "$tree" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$OLD_IMAGE" APUSHD_IMAGE="$NEW_APUSHD" 2>&1) || { show; exit 1; }
+make -C "$tree" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
+rigged
+project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$state/compose.env")
+compose up -d >/dev/null 2>&1
 check "the 0.1.1 deployment is up" wait_for 240 ready
 odd=жанна    # a name that is no ASCII
-for u in ann bob carol erin $odd $(seq -f 'u%g' 1 ${ACCOUNTS:-12}); do ocompose exec -T ejabberd ejabberdctl register $u $DOMAIN secret-$u >/dev/null; done
+for u in ann bob carol erin $odd $(seq -f 'u%g' 1 ${ACCOUNTS:-12}); do compose exec -T ejabberd ejabberdctl register $u $DOMAIN secret-$u >/dev/null; done
 c roster ann@$DOMAIN secret-ann bob@$DOMAIN Bob >/dev/null
 # what is trouble in SQL: quotes and a backslash, in a contact's name and in a message
 c roster ann@$DOMAIN secret-ann carol@$DOMAIN "O'Hara \\ \"C\"" >/dev/null
@@ -117,32 +139,24 @@ sed 's/^/      before: /' <<<"$before"
 check "before the move everything is there ($(grep -c ': yes$' <<<"$before") of $(grep -c . <<<"$before"))" \
     eval '! grep -q ": no" <<<"$before"'
 # MOVE_BEFORE: a command of the caller's with a real client (NET is the server's network namespace)
-[ -z "${MOVE_BEFORE:-}" ] || { NET="container:$($which ps -q ejabberd)" DOMAIN=$DOMAIN sh -c "$MOVE_BEFORE" 2>&1 | sed 's/^/      before, by the caller: /' || true; }
+[ -z "${MOVE_BEFORE:-}" ] || { NET="container:$(compose ps -q ejabberd)" DOMAIN=$DOMAIN sh -c "$MOVE_BEFORE" 2>&1 | sed 's/^/      before, by the caller: /' || true; }
 
 # --- README's steps
-echo "--- README's export as it was written: the server stopped, then ejabberdctl export2sql <domain> <file>"
-ocompose stop ejabberd >/dev/null 2>&1
-out=$(ocompose run --rm --no-deps -T ejabberd export2sql $DOMAIN /opt/ejabberd/database/export.sql 2>&1 || true)
-echo "      stopped: $(grep -m1 -i 'nodedown\|error' <<<"$out" | cut -c1-160)"
-ocompose start ejabberd >/dev/null 2>&1; wait_for 240 ready || true
-out=$(ocompose exec -T ejabberd ejabberdctl export2sql $DOMAIN /opt/ejabberd/database/export.sql 2>&1 || true)
-echo "      running: $(grep -m1 -i 'exception\|error' <<<"$out" | cut -c1-200)"
-readme=no; ocompose exec -T ejabberd test -s /opt/ejabberd/database/export.sql 2>/dev/null && readme=yes
-echo "      ejabberdctl export2sql writes the file: $readme (ejabberd's own fault when no: the command's host argument is a string, and the permission check takes a binary alone)"
-
-echo "--- the export past ejabberdctl: the same function, called in the running node"
-out=$(ocompose exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"'$DOMAIN'\">>, \"/opt/ejabberd/database/export.sql\")." |
-    $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e' 2>&1 || true)
-echo "      $out"
-check "ejd2sql:export through erl_call writes the file" ocompose exec -T ejabberd test -s /opt/ejabberd/database/export.sql
-ocompose exec -T ejabberd cat /opt/ejabberd/database/export.sql > "$old/export.sql"
-echo "      mnesia's tables in it: $(sed -n 's/^[Ii][Nn][Ss][Ee][Rr][Tt] [Ii][Nn][Tt][Oo] \([a-z_]*\).*/\1/p' "$old/export.sql" | sort | uniq -c | xargs)"
-ocompose stop ejabberd >/dev/null 2>&1
-# the archive is not mnesia's: the 0.1 line keeps it in SQLite, in the
-# database volume; its rows as INSERTs, the columns the new table has
-vol=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$ostate/compose.env")_database
+echo "--- step 1: a full copy first"
+step 1; show
+check "README's step 1 runs ($took s), and the 0.1.1 server is up again" eval '[ "$rc" = 0 ] && ! matches "stop here" && wait_for 240 ready'
+echo "--- step 2: the export, with the server running"
+step 2; show
+check "step 2: ejabberd's export answers {ok, ok}, and the file has the accounts" \
+    eval '[ "$rc" = 0 ] && matches "{ok, ok}" && grep -qi "^insert into users" "$tree/move-files/export.sql"'
+echo "      mnesia's tables in it: $(sed -n 's/^[Ii][Nn][Ss][Ee][Rr][Tt] [Ii][Nn][Tt][Oo] \([a-z_]*\).*/\1/p' "$tree/move-files/export.sql" | sort | uniq -c | xargs)"
+echo "--- step 3: the 0.1 server down, this release checked out"
+step 3; show
+check "step 3: no server, and this release's tree" eval '[ "$rc" = 0 ] && [ -z "$(compose ps -q ejabberd 2>/dev/null)" ] && [ "$(git -C "$tree" rev-parse HEAD)" = "$release" ]'
+check "every file of that tree can be read by others, as the containers' users have to" \
+    eval '[ -z "$(cd "$tree" && git ls-files -z | xargs -0 stat -c "%a %n" | grep -v "^[0-7]*[4-7] ")" ]'
 if [ "${BIG:-0}" != 0 ]; then   # a larger archive: BIG more messages of u1's, written into the stopped server's file
-    "$ENGINE" run --rm --network none -v "$vol:/db" -e BIG="$BIG" -e DOMAIN=$DOMAIN "$PYTHON_IMAGE" python3 -c '
+    "$ENGINE" run --rm --network none -v "${project}_database:/db" -e BIG="$BIG" -e DOMAIN=$DOMAIN "$PYTHON_IMAGE" python3 -c '
 import os, sqlite3
 n, d = int(os.environ["BIG"]), os.environ["DOMAIN"]
 c = sqlite3.connect("/db/ejabberd.sqlite")
@@ -154,26 +168,19 @@ c.executemany("insert into archive(username, server_host, timestamp, peer, bare_
 c.commit()
 '
 fi
-t=$(date +%s)
-"$ENGINE" run --rm --network none -v "$vol:/db:ro" -v "$root/ejabberd/move-01/archive.py:/archive.py:ro,Z" "$PYTHON_IMAGE" \
-    python3 /archive.py /db/ejabberd.sqlite > "$old/archive.sql"
-echo "      the SQLite archive by ejabberd/move-01/archive.py: $(grep -c '^INSERT INTO archive(' "$old/archive.sql" || true) messages, $(grep -c '^INSERT INTO archive_prefs' "$old/archive.sql" || true) preferences, $(( $(date +%s) - t )) s, $(du -h "$old/archive.sql" | cut -f1)"
-ocompose down >/dev/null 2>&1    # the containers; the volumes stay
+echo "--- step 4: the archive"
+step 4; show
+echo "      $(grep -c '^INSERT INTO archive(' "$tree/move-files/archive.sql" || true) messages, $(grep -c '^INSERT INTO archive_prefs' "$tree/move-files/archive.sql" || true) preferences, $took s, $(du -h "$tree/move-files/archive.sql" | cut -f1)"
+check "step 4: archive.sql is whole" eval '[ "$rc" = 0 ] && [ "$(tail -n 1 "$tree/move-files/archive.sql")" = "COMMIT;" ]'
+check "the five files lie in move-files, which nobody else can enter, and none beside it" \
+    eval '[ "$(stat -c %a "$tree/move-files")" = 700 ] && [ "$(ls "$tree/move-files" | xargs)" = "archive.sql database.tar export.sql state.tar uploads.tar" ] && [ -z "$(git -C "$tree" status --porcelain)" ]'
 
-echo "--- step 3: this tree's make env on the same state directory (MOVED_FROM_01=1)"
-mkdir -p "$root/state"     # a tree that has run no deployment yet has none
-cp -a "$ostate" "$nstate"
-out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1 || true)
-check "without MOVED_FROM_01=1 make env refuses the 0.1 state directory" matches 'deployment of the 0.1 line'
-out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MOVED_FROM_01=1 2>&1) || true
-show
-check "with it make env writes the new deployment" grep -q 'compose.postgres.yaml' "$nstate/compose.env"
-which=ncompose
-echo "--- make pg-schema SERVER_TABLES=1: ejabberd's own tables by a first start nobody reaches; then the import; then make up for the first time"
+echo "--- step 5: this line's deployment on the same state directory, its tables made by a first start nobody reaches"
 # somebody's client tries to log in the whole time: it may find no server,
 # never one that refuses her
-( while [ ! -e "$old/watch.stop" ]; do
-      id=$(ncompose ps -q ejabberd 2>/dev/null | head -1)
+( exec 4>&-
+  while [ ! -e "$old/watch.stop" ]; do
+      id=$(compose ps -q ejabberd 2>/dev/null | head -1)
       if [ -z "$id" ]; then echo "no server"
       else r=$(xmpp_client "container:$id" roster localhost 5223 ann@$DOMAIN secret-ann 2>&1 || true)
            # a login the server refuses is SASL's not-authorized; a port not yet open is no server
@@ -182,34 +189,35 @@ echo "--- make pg-schema SERVER_TABLES=1: ejabberd's own tables by a first start
       sleep 2
   done > "$old/watch.log" ) &
 watcher=$!
-out=$(cd "$root" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig make --no-print-directory -s pg-schema DOMAIN=$DOMAIN SERVER_TABLES=1 2>&1) || { show; }
-check "make pg-schema SERVER_TABLES=1 makes ejabberd's tables and leaves no server running" \
-    eval 'matches "made; the server is not running" && [ -z "$(ncompose ps -q ejabberd 2>/dev/null)" ]'
-t=$(date +%s)
-# README's own lines: each file by itself, stopped at an error, the export and the sequences one transaction each
-P='psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-rc=0; out=$(ncompose exec -T postgres sh -c "$P -1 -f -" < "$old/export.sql" 2>&1) || rc=$?
-echo "      psql, the export: $(( $(date +%s) - t )) s, exit $rc; $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
-check "psql takes the export whole, in one transaction, without an error" eval '[ $rc = 0 ] && ! grep -q ERROR <<<"$out"'
-t=$(date +%s); rc=0; out=$(ncompose exec -T postgres sh -c "$P -f -" < "$old/archive.sql" 2>&1) || rc=$?
-echo "      psql, the archive: $(( $(date +%s) - t )) s, exit $rc; $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
-check "and the archive" eval '[ $rc = 0 ] && ! grep -q ERROR <<<"$out"'
-rc=0; out=$(ncompose exec -T postgres sh -c "$P -f -" < "$old/archive.sql" 2>&1) || rc=$?
+out=$(make -C "$tree" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$NEW_APUSHD" 2>&1 || true)
+check "without MOVED_FROM_01=1 make env refuses the 0.1 state directory" matches 'deployment of the 0.1 line'
+step 5; show
+check "step 5: the new deployment is written, ejabberd's tables are made and no server is left running" \
+    eval '[ "$rc" = 0 ] && grep -q "compose.postgres.yaml" "$state/compose.env" && matches "made; the server is not running" && [ -z "$(compose ps -q ejabberd 2>/dev/null)" ]'
+rigged
+
+echo "--- step 6: the import"
+nothing() { [ -z "$(compose ps -q ejabberd 2>/dev/null)" ] && [ "$(pg 'select (select count(*) from users) + (select count(*) from archive)')" = 0 ]; }
+cd "$tree/move-files"
+mv export.sql whole.sql; : > export.sql
+step 6; show
+check "an empty export.sql: the chain stops and says so, nothing is imported, no server opens" eval '[ "$rc" != 0 ] && matches "nothing was imported" && nothing'
+mv whole.sql export.sql; mv archive.sql whole.sql; sed '$d' whole.sql > archive.sql
+step 6; show
+check "an archive.sql cut before its last line: the same" eval '[ "$rc" != 0 ] && matches "nothing was imported" && nothing'
+mv whole.sql archive.sql
+cd "$root"
+step 6; show
+check "step 6: both files, the sequences and make up, in one chain without an error ($took s)" eval '[ "$rc" = 0 ] && ! matches ERROR'
+check "the server answers on the new image" wait_for 240 ready
+rc=0; out=$(compose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$tree/move-files/archive.sql" 2>&1) || rc=$?
 check "the archive a second time is refused whole: it is never imported twice" \
     eval '[ $rc != 0 ] && grep -q "the archive already has messages" <<<"$out"'
-# the sequences after the imported ids (ejabberd/move-01/sequences.sql says why)
-out=$(ncompose exec -T postgres sh -c "$P -1 -f -" < "$root/ejabberd/move-01/sequences.sql" 2>&1) || { show; }
-check "the sequences are set after the imported ids" eval '! grep -q ERROR <<<"$out"'
-export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig
-out=$(cd "$root" && make --no-print-directory -s up DOMAIN=$DOMAIN 2>&1) || { show; }
-unset COMPOSE_FILE
-check "make up, for the first time: the server answers on the new image, with everybody in it" wait_for 240 ready
 sleep 6; : > "$old/watch.stop"; wait $watcher 2>/dev/null || true
 echo "      her client, trying the whole time, in order: $(uniq -c "$old/watch.log" | xargs)"
 check "nobody was refused a login at any moment of the move, and she is in at its end" \
     eval '! grep -q REFUSED "$old/watch.log" && [ "$(tail -1 "$old/watch.log")" = in ]'
-[ "$fail" = 0 ] || ncompose logs --tail 12 ejabberd 2>&1 | tail -12 | cut -c1-250
-[ "$fail" = 0 ] || ncompose logs --tail 12 ejabberd 2>&1 | tail -12 | cut -c1-250
+[ "$fail" = 0 ] || compose logs --tail 12 ejabberd 2>&1 | tail -12 | cut -c1-250
 
 # --- what arrived
 after=$(have)
@@ -224,20 +232,24 @@ arrived "a message that waited for somebody offline" waiting
 out=$(c pepput u2@$DOMAIN secret-u2 urn:test:after-u2 1 first; c pepput ann@$DOMAIN secret-ann urn:test:after-ann 1 first)
 check "after the move a new PEP node is made, by an account that had none and by one that had ($(xargs <<<"$out"))" \
     eval '[ "$(grep -c "^publish first: result" <<<"$out")" = 2 ]'
-[ "${BIG:-0}" = 0 ] || { out=$(ncompose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from archive"' 2>&1 || true)
+[ "${BIG:-0}" = 0 ] || { out=$(pg 'select count(*) from archive')
     arrived "the larger archive ($out rows of $BIG and the few)" [ "${out:-0}" -ge "$BIG" ] 2>/dev/null; }
-[ -z "${MOVE_AFTER:-}" ] || { NET="container:$($which ps -q ejabberd)" DOMAIN=$DOMAIN sh -c "$MOVE_AFTER" 2>&1 | sed 's/^/      after, by the caller: /' || true; }
-out=$(ncompose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from push_session"' 2>&1 || true)
+[ -z "${MOVE_AFTER:-}" ] || { NET="container:$(compose ps -q ejabberd)" DOMAIN=$DOMAIN sh -c "$MOVE_AFTER" 2>&1 | sed 's/^/      after, by the caller: /' || true; }
+out=$(pg 'select count(*) from push_session')
 arrived "the push registration (rows in push_session: $out)" [ "${out:-0}" -ge 1 ] 2>/dev/null
 
-# --- the way back: the 0.1.1 deployment starts again on its volumes
+# --- README's way back: the 0.1.1 deployment starts again on its volumes
 echo "--- the way back"
-ncompose down >/dev/null 2>&1
-which=ocompose
-ocompose up -d >/dev/null 2>&1
-check "the 0.1.1 deployment starts again on its state and volumes" wait_for 240 ready
+step 8; show
+check "the way back runs ($took s): the 0.1.1 deployment starts again on its state and volumes" eval '[ "$rc" = 0 ] && wait_for 240 ready'
 back=$(have)
 sed 's/^/      back: /' <<<"$back"
 check "and has what it had" [ "$(grep -c ': yes$' <<<"$back")" = "$(grep -c ': yes$' <<<"$before")" ]
+check "apushd runs too: it can read its settings" \
+    eval 'sleep 3; [ "$("$ENGINE" inspect -f "{{.State.Running}} {{.RestartCount}}" "$(compose ps -q apushd)")" = "true 0" ]'
+echo "--- step 7: the files taken away"
+step 7; show
+check "step 7: move-files is gone, and the export in the old volume" \
+    eval '[ "$rc" = 0 ] && [ ! -e "$tree/move-files" ] && ! compose exec -T ejabberd test -e /opt/ejabberd/database/export.sql'
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail
