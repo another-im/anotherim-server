@@ -48,8 +48,8 @@ make show DOMAIN=chat.example.org   # what this deployment is
 `PROTOCOLS` is the short way to the parts. `imap` means the Delta
 Chat gateway (`DELTAGRAM=1`): chat with Delta Chat users over mail; it is
 not mail hosting and there are no IMAP mailboxes, and `make env` says so in
-a line when you choose it. Its image is not released yet (deltagram
-0.2.0-beta1 will be the first): until then the word and the switch are
+a line when you choose it. Its image is not released yet: until then the
+word and the switch are
 answered "not available yet" unless you give an image of your own
 (`DELTAGRAM_IMAGE=`). `matrix` has nothing behind it now: the Matrix
 gateway is switched off ("Matrix" below) and what replaces it is not
@@ -498,7 +498,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
-| deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: its first released image comes with deltagram 0.2.0-beta1, and until then `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
+| deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: it has no released image, and until it has `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
 | MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:latest` |
 
 They are on the registry at dev.another.im: `make publish` pushes each from

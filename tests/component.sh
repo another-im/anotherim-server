@@ -114,7 +114,7 @@ check "PROTOCOLS with matrix: nothing to be had; it says that the gateway is swi
     grep -q 'PROTOCOLS: matrix cannot be had with SERVER=ejabberd: the Matrix gateway mod_matrix_gw is switched off, and what replaces it (matrigram) is not available yet' <<<"$out"
 out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 DELTAGRAM=1 || true); echo "      $out" | head -1
 check "a part whose image is not released yet: refused as not available yet, naming the way with an image of one's own" \
-    eval 'grep -q "DELTAGRAM=1 is not available yet: the Delta Chat gateway has no released image before deltagram 0.2.0-beta1. With an image of your own: DELTAGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/aw.$D" ]'
+    eval 'grep -q "DELTAGRAM=1 is not available yet: the Delta Chat gateway has no released image yet. With an image of your own: DELTAGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/aw.$D" ]'
 out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 'PROTOCOLS=xmpp imap' || true)
 check "and PROTOCOLS with its word says the same" grep -q 'PROTOCOLS: imap cannot be had with SERVER=ejabberd: not available yet: the Delta Chat gateway has no released image' <<<"$out"
 mk env DOMAIN=aw.$D IP=192.0.2.8 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/own/deltagram:1 >/dev/null

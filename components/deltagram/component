@@ -11,7 +11,7 @@ needs=component privilege
 image=DELTAGRAM_IMAGE
 # no released image yet: DELTAGRAM=1 is taken with DELTAGRAM_IMAGE given (or
 # as the deployment has it) and else answered "not available yet"
-awaits=the Delta Chat gateway has no released image before deltagram 0.2.0-beta1
+awaits=the Delta Chat gateway has no released image yet
 secret=DELTA_COMPONENT d delta
 component_port=5351
 compose_ejabberd=compose.deltagram.yaml
