@@ -132,7 +132,7 @@ runs=$(saved compose.env IMAGE || :)
 # (PostgreSQL) are two: a deployment of the first stays on :0.1, and one
 # of the second names no 0.x tag.
 if grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null; then
-    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 (:latest is that line's too for now, and may move in a later release). There is no supported way yet to move it to the newer line; it goes on working on :0.1 (README.md, \"Images\")"
+    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 (:latest is that line's too for now, and may move in a later release). It goes on working on :0.1; moving it to the newer line is by hand (README.md, \"Moving a 0.1.x deployment\")"
 elif sed -n 's/^IMAGE=//p' "$state/compose.env" | grep -q ':0\.[0-9]'; then
     row "" "IMAGE names a tag of the 0.1 line, which does not start on this deployment's settings (PostgreSQL): make env ... IMAGE=<the same name>:<a release's date tag>, then make up"
 fi

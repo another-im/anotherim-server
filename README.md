@@ -564,8 +564,8 @@ the online rooms, caches.
 
 Backups are PostgreSQL's (`pg_dump`); the `database` volume holds mnesia's
 RAM tables' schema, the ACME certificate and nothing else that lasts. A
-deployment of the 0.1 line (mnesia and SQLite) has no supported way into
-this one yet ("Images").
+deployment of the 0.1 line (mnesia and SQLite) is moved by hand
+("Moving a 0.1.x deployment").
 
 ### Modes and cluster
 
@@ -723,25 +723,98 @@ image` builds there.
 still the image of the 0.1 line, and a deployment of this line never names
 it for the server.
 
-**The 0.1 line is another line, and there is no supported way yet to move
-a deployment from it to this one.** 0.1.0 and 0.1.1 keep the accounts in
+**The 0.1 line is another line.** 0.1.0 and 0.1.1 keep the accounts in
 mnesia and the archive in SQLite; everything since keeps them in
-PostgreSQL, and neither image starts on the other's deployment. The
-by-hand steps this section had did not work when they were first run
-(ejabberd's export crashes on the 0.1.1 image and never reads the SQLite
-archive), so they are gone. The import that is being written for the next
-release is to do it.
+PostgreSQL, and neither image starts on the other's deployment.
 
-- A deployment made with 0.1.x stays as it is and goes on working. Let its
-  `IMAGE=` say `...:0.1`, the tag a fix of that line moves (`:0.1.0` and
-  `:0.1.1` never move), rather than `:latest`, which may move in a later
-  release; `make show DOMAIN=<domain>` tells you which line a deployment
-  is of. Use that line's tree (the tag `v0.1.1`) for its `make env` and
-  `make update`.
+- A deployment made with 0.1.x that does nothing stays as it is and goes
+  on working. Let its `IMAGE=` say `...:0.1`, the tag a fix of that line
+  moves (`:0.1.0` and `:0.1.1` never move), rather than `:latest`, which
+  may move in a later release; `make show DOMAIN=<domain>` tells you which
+  line a deployment is of. Use that line's tree (the tag `v0.1.1`) for its
+  `make env` and `make update`.
+- It can be moved to this line, by hand: "Moving a 0.1.x deployment"
+  below. No image and no `make update` does it for you.
 - This tree's `make env` refuses a 0.1.x state directory and writes
   nothing, so that nobody puts the PostgreSQL settings over one by
-  accident.
+  accident; the move's own step says `MOVED_FROM_01=1`.
 - A new installation takes this line.
+
+### Moving a 0.1.x deployment
+
+**What does not come along:** FAST tokens and the remembered clients (so
+everybody signs in once more, with the password they had), OAuth tokens,
+and invitations not yet used. **Not tried:** a 0.1 deployment with MUX or
+a gateway beside it; `CERTS=acme` (the certificate lies in the `database`
+volume: expect a new one to be asked for); the graphical apps; push and
+calls after the move; a deployment larger than the test's (17 accounts,
+300,000 archived messages).
+
+What comes, each read back by a client in `make test-move-01` (29 of 29,
+from the 0.1.1 image to this line): the accounts with their passwords, a
+non-Latin name among them; rosters; the archive, every row; messages
+waiting for somebody offline; vCards with their photos; PEP (bookmarks,
+OMEMO device lists and bundles, avatars); block lists; rooms with their
+history and their owners, admins and members; uploads; push
+registrations. A real client kept its room list and its OMEMO sessions,
+with no question about trust.
+
+The steps, on the deployment's host, in the directory it is run from. They
+take the server down for as long as the import lasts (the test's 300,000
+messages: under half a minute on a loaded machine).
+
+1. **A full copy first**, which is the way back: the volumes `database`
+   and `uploads` and `state/<domain>/`, with the server stopped
+   (`make down`), then `make up` again.
+2. **ejabberd's export, with the 0.1 server running.** `ejabberdctl
+   export2sql` cannot be used on 0.1.x (a fault of ejabberd's own); the
+   same export is called inside the node:
+
+   ```sh
+   C="docker compose --env-file state/<domain>/compose.env"
+   $C exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"<domain>\">>, \"/opt/ejabberd/database/export.sql\")." |
+       $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e'   # answers {ok, ok}
+   $C exec -T ejabberd cat /opt/ejabberd/database/export.sql > export.sql
+   ```
+3. **Stop it, and take this tree.** `$C down` (the containers; the volumes
+   stay), then check out this release in the same directory (`state/` is
+   not the repository's and stays).
+4. **The archive**, which the export does not read: it is in SQLite, in
+   the `database` volume. The script opens the file read-only.
+
+   ```sh
+   docker run --rm --network none -v <project>_database:/db:ro \
+       -v "$PWD/ejabberd/move-01/archive.py:/archive.py:ro" docker.io/library/python:3-slim \
+       python3 /archive.py /db/ejabberd.sqlite > archive.sql      # <project>: COMPOSE_PROJECT_NAME in compose.env
+   ```
+5. **This line's deployment on the same state directory**, and its first
+   start, at which ejabberd makes its tables (an import before it finds
+   none):
+
+   ```sh
+   make env DOMAIN=<domain> IP=<address> MOVED_FROM_01=1
+   make pg-schema DOMAIN=<domain>
+   make up DOMAIN=<domain>          # wait until it answers: make status
+   ```
+6. **The import**, with the server stopped, then the sequences, once
+   (without them every publish that makes a new PEP node fails):
+
+   ```sh
+   $C stop ejabberd
+   P='psql -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -'
+   $C exec -T postgres sh -c "$P" < export.sql
+   $C exec -T postgres sh -c "$P" < archive.sql
+   $C exec -T postgres sh -c "$P" < ejabberd/move-01/sequences.sql
+   $C start ejabberd
+   ```
+
+**The way back:** `$C down`, check out `v0.1.1` again, put the copy of
+`state/<domain>/` back, and `make up`: the 0.1 deployment has what it had.
+The new server does not change the old `database` volume's mnesia files
+or its SQLite archive (the test starts the old deployment again on them
+after every run); the copy of step 1 is for everything else that can go
+wrong. Once you are sure, the SQLite file and the mnesia files in that
+volume are no longer used.
 
 An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
@@ -2234,7 +2307,7 @@ make test-prosody-combos # live: Prosody by combination of push modules (PUSH=bo
 make test-ejabberd      # live: a deployment on ejabberd as make env writes it, used as a person uses it; SETTINGS="MUX=1 TACKYGRAM=1" and the like for the parts
 make test-switch        # live: the parts turned on one at a time, all together, off and on again, on a deployment with a person's data in it; SERVER= for the other servers (ejabberd and Prosody: 43 of 43 each)
 make test-update        # live: a running deployment on an older image (OLD_IMAGE=) takes the new one by make env and make up
-make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) moved to this line by the by-hand steps this README had: it does NOT pass, the steps do not work; kept for the import that is being written
+make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) with a person's data moved to this line by the steps of "Moving a 0.1.x deployment", and the way back; 29 of 29
 make test-ejabberd-deb  # live: ProcessOne's 26.12-1 package as a person uses it, alone or with our .debs (PACKAGES="mod-apush", "all")
 make test-prosody-modules # live: make modules SERVER=prosody on a clean Debian 13, used, Prosody upgraded under it, removed; ~4 min
 make test-prosody       # live: a deployment with SERVER=prosody, all it does, CERTS=acme, MUX and the Telegram gateway; ~6 min

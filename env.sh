@@ -21,8 +21,8 @@
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
 #               A state directory of the 0.1 line (accounts in mnesia) is
-#               refused; there is no supported move yet (MOVED_FROM_01=1 lets
-#               make env through, for the import that is being written; README.md
+#               refused, unless MOVED_FROM_01=1 says that it is being moved
+#               by hand (README.md "Moving a 0.1.x deployment"; README.md
 #               "Images").
 #   the parts   a directory under components/, each with its switch:
 #               TACKYGRAM, DELTAGRAM, MUX (1 or 0); MATRIX_GW, which is
@@ -121,6 +121,8 @@ state=$here/state/$DOMAIN
 # the server's image: as given, else as the deployment has it, else the
 # Makefile's default (this tree's release tag): a deployment keeps the image
 # it names until another is given
+# (a 0.1.x state being moved names the other line's image: this tree's then, unless one is given)
+[ "${MOVED_FROM_01:-}" != 1 ] || IMAGE=${IMAGE:-${IMAGE_DEFAULT:-}}
 [ -n "${IMAGE:-}" ] || ! was_image=$(saved compose.env IMAGE) || [ -z "${IMAGE_DEFAULT:-}" ] || [ "$was_image" = "$IMAGE_DEFAULT" ] ||
     echo "make env: this tree is $IMAGE_DEFAULT, the deployment runs $was_image: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it" >&2
 IMAGE=$(pick compose.env IMAGE "${IMAGE_DEFAULT:-}")

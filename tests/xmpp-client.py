@@ -98,6 +98,8 @@ call each check the `<what>: <outcome>` lines it prints):
   archive HOST PORT JID PASSWORD TO
   classic HOST PORT JID PASSWORD SECONDS
   roster HOST PORT JID PASSWORD [CONTACT NAME]
+  closedroom HOST PORT OWNER PASSWORD ROOM ADMIN MEMBER
+  roommembers HOST PORT OWNER PASSWORD ROOM
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -3665,6 +3667,36 @@ def roster(host, port, jid, password, contact=None, name=None):
     print("done", flush=True)
 
 
+def closedroom(host, port, owner, password, room_jid, admin, member):
+    """OWNER makes ROOM members-only and persistent, ADMIN an admin of it and
+    MEMBER a member."""
+    c = Session(host, port, owner, password)
+    join(c.s, room_jid, "owner")
+    form = ("<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>"
+            "<field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
+            "<field var='muc#roomconfig_membersonly'><value>1</value></field>"
+            "<field var='muc#roomconfig_persistentroom'><value>1</value></field></x></query>" % NS_MUC)
+    print("configured: %s" % outcome(c.ask(form, "set", room_jid)), flush=True)
+    items = "".join("<item affiliation='%s' jid=%s/>" % (a, quoteattr(j)) for a, j in (("admin", admin), ("member", member)))
+    print("members: %s" % outcome(c.ask("<query xmlns='%s#admin'>%s</query>" % (NS_MUC, items), "set", room_jid)), flush=True)
+    c.s.close()
+
+
+def roommembers(host, port, owner, password, room_jid):
+    """ROOM's owners, admins and members as its owner is told them, `AFFILIATION JID` a line each."""
+    c = Session(host, port, owner, password)
+    for a in ("owner", "admin", "member"):
+        r = c.ask("<query xmlns='%s#admin'><item affiliation='%s'/></query>" % (NS_MUC, a), "get", room_jid)
+        if r.get("type") != "result":
+            print("%s: %s" % (a, outcome(r)), flush=True)
+        for item in r.iter("{%s#admin}item" % NS_MUC):
+            print("%s %s" % (item.get("affiliation"), item.get("jid")), flush=True)
+    info = c.ask("<query xmlns='%s'/>" % NS_DISCO_INFO, "get", room_jid)
+    feats = [f.get("var") for f in info.iter("{%s}feature" % NS_DISCO_INFO)]
+    print("members-only: %s" % ("yes" if "muc_membersonly" in feats else "no"), flush=True)
+    c.s.close()
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "offer" and len(args) in (3, 4):
@@ -3767,6 +3799,8 @@ if __name__ == "__main__":
         blocked(args[0], int(args[1]), *args[2:])
     elif cmd == "bounces" and len(args) == 7:
         bounces(args[0], int(args[1]), *args[2:])
+    elif (cmd, len(args)) in (("closedroom", 7), ("roommembers", 5)):
+        globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "roster" and len(args) in (4, 6):
         roster(args[0], int(args[1]), *args[2:])
     elif cmd == "classic" and len(args) == 5:

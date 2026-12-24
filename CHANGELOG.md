@@ -5,10 +5,13 @@ A release is a tag `YYYYMMDD.N` (the first of a day is `.1`), with nothing behin
 0.1.0 and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1` and, still, `:latest`; README, "Images"), and before those the date
 tags v2026.10.26 and v2026.11.07.
 
-**There is no supported way yet to move a 0.1.x deployment to this line.** It keeps its accounts in mnesia and its
-archive in SQLite, this line keeps both in PostgreSQL, and neither image starts on the other's deployment. A 0.1.x
-deployment stays on `IMAGE=...:0.1` and goes on working; the import that is to move it is being written for the next
-release. A new installation takes this line.
+**A 0.1.x deployment is not moved to this line by an image or by `make update`.** It keeps its accounts in mnesia and
+its archive in SQLite, this line keeps both in PostgreSQL, and neither image starts on the other's deployment. One that
+does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by hand: README, "Moving a 0.1.x deployment"
+(ejabberd's export called in the running node, the SQLite archive by `ejabberd/move-01/archive.py`, then this tree's
+`make env MOVED_FROM_01=1` and the import; `make test-move-01`, 29 of 29). FAST tokens, remembered clients, OAuth
+tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
+takes this line.
 
 ## Unreleased
 
