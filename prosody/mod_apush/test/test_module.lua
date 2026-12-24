@@ -56,6 +56,8 @@ function module:open_store(name)
 		set = function (_, user, data) s[user or "<host>"] = data; return true end };
 end
 function module:hook(name, f) hooks[name] = hooks[name] or {}; table.insert(hooks[name], f) end
+local wrappers = {};
+function module:wrap_event(name, f) wrappers[name] = f end
 function module:add_timer(delay, f) table.insert(timers, { at = clock + delay, f = f }) end
 local function fire(name, event)
 	for _, f in ipairs(hooks[name] or {}) do
@@ -341,6 +343,68 @@ pings = {};
 deliver(msg("f4@x.test/r"));
 pass(6);
 eq("resumed, then frozen: a message is pushed", #pings == 1 and pings[1].chat, "f4@x.test");
+
+---------------------------------------------------------------------------
+-- An iPhone: a second registration, PushKit's (calls only), in one session
+---------------------------------------------------------------------------
+local ENABLE = "iq-set/self/urn:xmpp:push:0:enable";
+local function pushkit_session(first, second)
+	stores.cloud_notify.ann = {};
+	local s = session_at("iphone");
+	s.smacks, s.outgoing_stanza_queue = "urn:xmpp:sm:3", queue;
+	require "prosody.util.filters".initialize(s);
+	for _, node in ipairs { first, second } do
+		local function enable()   -- as mod_cloud_notify's: the last one is the session's
+			local i = register(s, node, PUB);
+			i.apush.calls = node == "voip" and "only" or nil;
+			return true;
+		end
+		if wrappers[ENABLE] then wrappers[ENABLE](enable, ENABLE, { origin = s }) else enable() end
+	end
+	sessions.iphone = s;
+	return s;
+end
+local function call(id) return msg("caller@x.test/r", PROPOSE:format(id, described "audio")) end
+local forms;   -- what is published, by node
+hooks["cloud-notify-ping"] = { function (event)
+	for _, i in pairs(event.push_services) do
+		local s, _, f = push(i, nil);
+		if s then table.insert(forms, i.node .. " " .. s.kind .. " " .. tostring(f.apushKind)) end
+	end
+end };
+for _, order in ipairs { { "alert", "voip" }, { "voip", "alert" } } do
+	local what = order[2] .. " enabled last: ";
+	queue.tail = queue.head;
+	local s = pushkit_session(order[1], order[2]);
+	eq(what .. "the session's registration is the alerts'", s.push_identifier, "push.test<alert");
+	local regs = stores.cloud_notify.ann;
+	eq(what .. "both are kept", regs["push.test<alert"] and regs["push.test<voip"] and true, true);
+	fire("resource-bind", { session = s });
+	forms = {};
+	local c = call("pk1" .. order[2]);
+	local pushed, why = push(regs["push.test<voip"], c);   -- mod_cloud_notify's urgent path, the app open
+	eq(what .. "no PushKit call to an app that is online", pushed == nil and why, "apush: a PushKit call, and the app is online");
+	queue.head = queue.head + 1;
+	s.filter("stanzas/out", c);
+	pass(3);
+	eq(what .. "one it does not acknowledge is a PushKit call", table.concat(forms, ","), "voip call voip");
+	queue.tail = queue.head;
+	s.hibernating = true;
+	forms = {};
+	fire("smacks-hibernation-stanza-queued", { origin = s, stanza = call("pk2" .. order[2]) });
+	eq(what .. "one to a sleeping session too", table.concat(forms, ","), "voip call voip");
+	fire("smacks-hibernation-stanza-queued", { origin = s, stanza = msg("caller" .. order[2] .. "@x.test/r") });
+	eq(what .. "a message goes to the alerts alone", table.concat(forms, ","), "voip call voip,alert message nil");
+	forms = {};
+	fire("message/bare", { stanza = msg("caller@x.test/r", "<retract xmlns='urn:xmpp:jingle-message:0' id='pk2" .. order[2] .. "'/>") });
+	eq(what .. "its retract ends the ringing", table.concat(forms, ","), "voip callend callend");
+	sessions.iphone = nil;
+end
+local s3 = pushkit_session("alert", "voip");
+sessions.iphone = nil;
+s3.hibernating = true;
+eq("with no session a call is pushed by the offline path",
+	(push(stores.cloud_notify.ann["push.test<voip"], call("pk3")) or {}).kind, "call");
 
 ---------------------------------------------------------------------------
 -- An old Lua (L6): said, not a syntax error

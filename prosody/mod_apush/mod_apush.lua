@@ -225,6 +225,22 @@ module:hook("cloud_notify/registration", function (event)
 		tostring(reg.calls), tostring(reg.read));
 end, 10);
 
+-- An iPhone makes two registrations in one session, its alerts' and
+-- PushKit's (apushCalls "only"). mod_cloud_notify keeps both, and takes the
+-- last one for the session's: that stays the alerts', in whichever order
+-- they came. PushKit's calls are call_siblings' below.
+module:wrap_event("iq-set/self/" .. xmlns_push .. ":enable", function (handlers, name, event)
+	local session = event.origin;
+	local identifier, settings = session.push_identifier, session.push_settings;
+	local ret = handlers(name, event);
+	local new = session.push_settings;
+	if settings and new ~= settings and new and new.apush and new.apush.calls == "only"
+		and not (settings.apush and settings.apush.calls == "only") then
+		session.push_identifier, session.push_settings = identifier, settings;
+	end
+	return ret;
+end);
+
 -- The account's registrations as mod_cloud_notify stores them now
 -- (identifier -> push_info), read each time: it says nothing when one goes
 -- (push_max_devices), and only a read of a chat with pushes behind it asks.
@@ -931,6 +947,11 @@ module:hook("cloud_notify/push", function (event)
 		end
 	elseif event.original_stanza == nil then
 		summary = verdict_for(event.username, push_info, nil);
+	elseif reg.calls == "only" and classify(event.original_stanza, reg.account) == "call"
+		and is_active(session_of(event.username, identifier_of(push_info), push_info)) then
+		-- iOS wants each PushKit push shown as a call; if the app does not
+		-- acknowledge this one, call_siblings pushes it
+		summary, why = nil, "a PushKit call, and the app is online";
 	else
 		summary, why = verdict_for(event.username, push_info, event.original_stanza);
 	end
@@ -960,6 +981,19 @@ local function first_push(session)
 	end
 end
 
+-- A call to a session that sleeps or does not acknowledge, for the PushKit
+-- registration made in it beside its own.
+local function call_siblings(session, stanza, at)
+	for identifier, push_info in pairs(registrations(session.username)) do
+		local reg = push_info.apush;
+		if reg and reg.calls == "only" and reg.resource == session.resource and identifier ~= session.push_identifier
+			and classify(stanza, reg.account) == "call" then
+			local summary = verdict_for(session.username, push_info, stanza, at);
+			if summary then send_summary(session.username, identifier, push_info, summary) end
+		end
+	end
+end
+
 -- A hibernated session's queue, and what is queued while it sleeps or does
 -- not acknowledge: each stanza decided here, mod_cloud_notify pushing one
 -- "important" stanza per batch only (its hook then finds each decided). At
@@ -977,6 +1011,7 @@ local function on_queue(session, stanzas)
 			elseif why ~= "nothing to wake for" and why ~= "decided already" then
 				session.log("debug", "apush: no push for a queued stanza: %s", tostring(why));
 			end
+			if child(stanza, "propose", NS.jmi) then call_siblings(session, stanza) end
 		end
 	end
 end
@@ -1150,6 +1185,7 @@ local function unacked_filter(stanza, session)
 		if summary then
 			send_summary(session.username, session.push_identifier, session.push_settings, summary);
 		end
+		if kind == "call" then call_siblings(session, copy, at) end
 	end);
 	return stanza;
 end

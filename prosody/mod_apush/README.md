@@ -106,9 +106,12 @@ without a device key gets contentless pushes, and no read or call-end push.
 
 ## What it does not do (that the ejabberd module does)
 
-- An iPhone's second registration for calls (PushKit): mod_cloud_notify
-  keeps one registration per session, and apushd's public path never sends
-  to PushKit, so an iPhone gets no call pushes this way.
+- An iPhone's calls through PushKit, at an apushd that is not the server's
+  own: the public path never sends to PushKit (`push.another.im`), and a
+  call reaches the iPhone as a message. With an apushd of its own
+  (`push.<domain>` as a component, as anotherim-server's Prosody has it) a
+  closed iPhone rings: its second registration, for calls alone, is kept
+  beside the session's.
 - Subscription request pushes, and the Matrix gateway's call invites.
 - A stale XEP-0490 read position (one behind the newest message pushed) is
   still a read: Prosody's archive ids are not ordered.

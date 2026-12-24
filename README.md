@@ -11,6 +11,11 @@ of [MUX](https://dev.another.im/another-im/mux) and the Delta Chat (mail)
 gateway [deltagram](https://dev.another.im/another-im/deltagram). The
 Makefile builds the image and writes a deployment's environment and DNS zone.
 
+Prosody 13 is officially supported beside ejabberd: `SERVER=prosody` at
+`make env` runs it instead, with our `mod_apush`, the same apushd and MUX,
+and fewer features ("Two servers" below lists them). ejabberd is the
+default, and the text below is about it where it does not say otherwise.
+
 ```
 anotherim-server/
   Makefile                 image, publish, tests, env, dns, certs-selfsigned, up/down/logs/status
@@ -19,6 +24,7 @@ anotherim-server/
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
   compose.deltagram.yaml   the Delta Chat gateway beside them and port 25, when DELTAGRAM=1
   compose.mux.yaml        the group rooms (MUX) beside them, when MUX=1
+  compose.prosody*.yaml    the same with SERVER=prosody: Prosody, apushd, a TURN server; PostgreSQL, ACME, the parts
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
     Dockerfile             the image: ejabberd master at a pinned commit, built from source with
@@ -36,11 +42,22 @@ anotherim-server/
       mod_tombstones/      a deleted account's username never registered again
     patches/               changes to ejabberd 26.09's own source, for the .debs (see "Patched ejabberd")
     patches-master/        those master does not have yet, for the image (see "Patched ejabberd")
+  prosody/
+    Dockerfile             the other image: Prosody 13's package on Debian trixie, mod_apush, the
+                           community modules modules.sha256 pins
+    prosody.cfg.lua        its configuration, carried by the image
+    entrypoint.sh          waits for the certificate and PostgreSQL, reloads a changed certificate
+    acme.sh                CERTS=acme with it: lego, in a container of its own
+    env.sh                 its part of make env: what is refused, its files
+    mod_apush/             mod_apush for Prosody (any Prosody 13: its README)
+    mod_tombstones_stored/ a deleted name refused at once (until Prosody's next release)
   tests/                   live tests of the image and their client
   state/<domain>/          a deployment's settings, secrets, zone and certificate (not in git)
 ```
 
 ## What the server does
+
+With ejabberd; what of it Prosody has is in "Two servers" below.
 
 | | |
 |---|---|
@@ -69,6 +86,153 @@ only what lives in RAM (sessions, routes, the online rooms).
 another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`
 (libtacky 1.3 on), and only these: every module, the Matrix gateway
 and apushd read, advertise, answer and send them alone.
+
+## Two servers
+
+`SERVER` at `make env` chooses the XMPP server of a deployment: `ejabberd`
+(the default, and what a `state/<domain>/` without `SERVER` is) or
+`prosody`. Both are officially supported: the same `make` targets, state
+directory, clients, apushd and MUX, a live test suite each. They are not
+the same size: Prosody here is the core of a chat server with few parts;
+what needs a module of ours for ejabberd (guests, the Matrix gateway, the
+quota) and a cluster only ejabberd has.
+
+```sh
+make image SERVER=prosody              # until it is on the registry
+make env  SERVER=prosody DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
+make dns  DOMAIN=chat.example.org IP=203.0.113.7
+make up   DOMAIN=chat.example.org      # and make logs, status, down: SERVER is remembered
+docker compose --env-file state/chat.example.org/compose.env exec prosody \
+    prosodyctl shell invite create_account --admin admin@chat.example.org
+```
+
+The last line prints the link the first account, an admin, registers with.
+`SERVER` is given once; `make env` refuses another for the same
+`state/<domain>/`. **There is no migration between the two**, in either
+direction: accounts, rosters and archives stay with the server that made
+them (both store SCRAM-SHA-256 hashes, but nothing here moves them).
+
+### What each has
+
+*Core*: in Prosody 13 itself. *Module*: a community module of
+prosody-modules, pinned (`prosody/modules.sha256`).
+
+| | ejabberd | Prosody |
+|---|---|---|
+| registration (XEP-0077) | open, behind a proof of work; one per IP per `REGISTRATION_TIMEOUT` | **by invitation only** (core; there is no proof of work or CAPTCHA to put in front of an open one); the same rate per IP |
+| invitations (XEP-0401, XEP-0445) | any account, ten each, a web page for the link | the admins; with `USER_INVITES=1` any account, with no limit (core). An `xmpp:` link, no web page |
+| deleted names never registered again | `mod_tombstones` | core |
+| login: SCRAM-SHA-256 with channel binding, over TLS only | yes, and SCRAM-SHA-512 | core, SCRAM-SHA-256 alone |
+| SASL2, Bind 2, FAST (XEP-0388, 0386, 0484), resumption inline | yes | module (`mod_sasl2`, `_bind2`, `_sm`, `_fast`) |
+| a session on a FAST token may not change the password | yes | **no**: whoever has a device's token can change it |
+| who has access to the account (XEP-0494) | `mod_client_access`: list and revoke | module (`mod_client_management`, under its own namespace): list and revoke; to one that has used the password it adds that only a new password keeps it out |
+| message archive, carbons, offline, client state, stream management, blocking, vCard, PEP, bookmarks | yes | core |
+| storage quota per account | 128 MiB (`mod_account_quota`) | **no**: the archive grows until messages are deleted by hand |
+| push to another.im's apps, sealed (`mod_apush`) | ours | ours (`prosody/mod_apush`), beside core's `mod_cloud_notify`; what it lacks: its README |
+| iPhone: calls through PushKit | yes | **no**: one registration a session |
+| push for other servers (`PUBLIC_PUSH=1`) | yes | yes (apushd does it) |
+| rooms with archive on `conference.<domain>` | yes | core; moderation (XEP-0425) by a module (`mod_muc_moderation`) |
+| MUC/Sub, CAPTCHA-protected rooms | yes | **no** |
+| uploads (XEP-0363) | on disk, no expiry | core, on disk, no expiry, 1 GiB an account a day |
+| STUN and TURN, XEP-0215 credentials | built in | core for the credentials; the server is [eturnal](https://eturnal.net), a container beside it, on the same ports |
+| SOCKS5 bytestreams proxy (`proxy.<domain>`, 7777) | yes | **no**: left out, since core's `mod_proxy65` held back a file's last block until the sender hung up in our client's tests, and transfers failed; files go by upload |
+| WebSocket, host-meta on 5443 | yes | core |
+| server pings | every 2 minutes; gone after 3 at most | an acknowledgement (XEP-0198) asked for after 4 minutes of silence; gone after 8. A client without stream management is not noticed |
+| sticker catalogue on `pubsub.<domain>` | yes | core; the admins make nodes |
+| group rooms (`MUX=1`) | yes | yes, **without guests** (anonymous logins), and with no push for a room's messages to a member who is not in it (MUC/Sub, XEP-0452: `mod_apush` for Prosody reads neither) |
+| Telegram (`TACKYGRAM=1`) | yes | @TG@ |
+| Delta Chat (`DELTAGRAM=1`) | yes | **no** (refused) |
+| Matrix gateway, Megolm channels (`MATRIX_GW=1`) | yes | **no** (refused) |
+| cluster (`MODE=cluster`) | yes | **no** (refused) |
+| Let's Encrypt (`CERTS=acme`) | built in | the service `acme` beside it (lego) |
+| a certificate file replaced in `certs/` | `ejabberdctl reload_config` | noticed within a minute |
+| admin API | loopback, OAuth token | none; `prosodyctl` in the container |
+
+### What `make env` refuses
+
+With `SERVER=prosody`, saying why and writing nothing: `MODE=cluster` (and
+`NODE`, `SEED`, `ERL_DIST_PORT`, `UPLOAD_DIR`), `MATRIX_GW=1`,
+`DELTAGRAM=1`, `POW_DIFFICULTY`, `ANONYMOUS_POW`, `SQL_POOL` (Prosody has
+one connection to PostgreSQL). With `SERVER=ejabberd`: `USER_INVITES`.
+Every other setting is the same on both.
+
+### How the Prosody one is made
+
+- **The image** (`prosody/Dockerfile`, `anotherim-server-prosody`) is
+  stock Prosody plus modules: Prosody 13.0.9's own package on Debian trixie
+  with Lua 5.4, nothing of it changed. It runs as uid 9000 with no
+  capabilities. The modules added:
+
+  | module | from | for |
+  |---|---|---|
+  | `mod_sasl2`, `mod_sasl2_bind2`, `mod_sasl2_sm`, `mod_sasl2_fast` | prosody-modules, pinned | SASL2, Bind 2, resumption inline, FAST |
+  | `mod_client_management` | prosody-modules, pinned | XEP-0494: who has access to the account |
+  | `mod_muc_moderation` | prosody-modules, pinned | XEP-0425: moderation in rooms |
+  | `mod_apush` | here | what is pushed to another.im's apps, sealed; and dropping a dead registration, which 13.0's `mod_cloud_notify` fails to |
+  | `mod_tombstones_stored` | here | a deleted name refused at once; 13.0's `mod_tombstones` forgets one until a restart (fixed in Prosody's trunk; the module goes with that release) |
+
+- **The configuration** (`prosody/prosody.cfg.lua`) is the same
+  everywhere; a deployment is `settings.env`, `prosody.env` (0600, the
+  secrets) and `turn.env` (0600) in `state/<domain>/`.
+- **PostgreSQL** as with ejabberd, bundled or yours (`SQL_HOST`; the
+  database and user are `prosody` by default, the database in UTF-8):
+  accounts, rosters, archives, rooms, PEP, registrations. Prosody makes
+  its tables itself, so there is no `make pg-schema`. Its queries block the
+  one process while they run: right for a community of some hundreds, not
+  for ejabberd's sizes. The uploaded files are in the volume `prosody`.
+- **Certificates.** PEM files in `state/<domain>/certs/` as for ejabberd,
+  or with `CERTS=acme` those the service `acme` gets over HTTP-01 on port
+  80 for the same names and renews 30 days before their end. Prosody waits
+  for the first one, looks for a change every minute and takes a new one
+  without a restart or a dropped connection. Two valid certificates for
+  one name: Prosody takes either, so replace the old one.
+- **Federation** wants a valid certificate of the other server
+  (`s2s_secure_auth`); ejabberd here also takes dialback.
+- **Components** are all on the loopback's 5347, 5348 and 5350, each with
+  its own secret; Prosody lets a component speak as its own name alone.
+- **No admin interface** is published: no web admin, no API, no telnet;
+  `prosodyctl` talks to a socket inside the container.
+
+### A Prosody without our modules
+
+Nobody has to install anything of ours. What a user of a stock Prosody 13
+has, with its own modules (`smacks`, `mam`, `carbons`, `pep`, `csi_simple`,
+`cloud_notify`, `http_file_share`, `invites`, `turn_external`) and the
+usual community ones (`sasl2` and its three, `client_management`,
+`muc_moderation`):
+
+- **The app**: everything but extras. Sign-in with tokens, chats, OMEMO,
+  history, rooms and their moderation, files, calls, the sessions list. The
+  phone is woken by Prosody's own `mod_cloud_notify` through
+  `push.another.im`: messages and calls arrive, the phone rings.
+- **What `mod_apush` adds**: the notification says who wrote and how many
+  (sealed to the device) instead of a plain "New message"; no wake-ups for receipts, typing and
+  signals; muted chats and mentions-only rooms decided on the server, not
+  on the woken phone; a notice withdrawn when the chat is read elsewhere;
+  ringing stopped when another device answers; a push within 5 seconds, not
+  30, to an app the phone has frozen.
+- **MUX**: a component (XEP-0114), nothing of Prosody's to install. Guests
+  from a link need anonymous logins, which are an extra of our ejabberd.
+- **The Telegram gateway**: a component as well. @TGSTOCK@
+
+### Accounts and invitations
+
+`prosodyctl shell` in the container (`docker compose --env-file
+state/<domain>/compose.env exec prosody prosodyctl shell ...`):
+
+```sh
+invite create_account <domain>               # a link for one new account, any name, a week
+invite create_account --admin admin@<domain> # an admin's; no name is an admin's by itself
+invite create_reset ann@<domain>             # a new password for ann, by link
+user list <domain>
+user delete ann@<domain>                     # her name is not registered again
+user clients ann@<domain>                    # who has access to the account
+```
+
+An admin's client makes the first two itself (ad-hoc commands), and every
+account makes contact invitations, which register an account too with
+`USER_INVITES=1`. That is off by default because Prosody does not limit
+them: one invited stranger could make accounts without end.
 
 ## Running a server
 
@@ -197,6 +361,8 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | image | from | default |
 |---|---|---|
 | the server | `make image` here | `dev.another.im/another-im/anotherim-server:latest` |
+| the server with `SERVER=prosody` | `make image SERVER=prosody` here | `dev.another.im/another-im/anotherim-server-prosody:latest` |
+| its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
 | apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:latest` |
 | tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:latest` |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/deltagram:latest` |
@@ -238,7 +404,8 @@ Two ways, chosen at `make env`:
 
 ### Configuration
 
-`ejabberd/ejabberd.yml` is the same everywhere. A deployment is ejabberd's
+(With `SERVER=prosody`: "How the Prosody one is made" above; the settings
+below that it has are the same.) `ejabberd/ejabberd.yml` is the same everywhere. A deployment is ejabberd's
 `EJABBERD_MACRO_<NAME>` variables in two files the container gets:
 
 - `settings.env`, rewritten by every `make env`, each setting as given,
@@ -246,6 +413,8 @@ Two ways, chosen at `make env`:
 
   | variable | | default |
   |---|---|---|
+  | `SERVER` | `ejabberd` or `prosody`, given once ("Two servers"; in `compose.env`) | `ejabberd` |
+  | `USER_INVITES` | with `SERVER=prosody` alone: 1 lets every account invite new accounts | 0 |
   | `DOMAIN` | the XMPP domain | required |
   | `IP` | the server's public IPv4 address: the TURN relay's, and the streamhost the bytestreams proxy names | required |
   | `POW_DIFFICULTY` | hashcash hex digits; 6 is a few seconds for a client | 6 |
@@ -422,7 +591,8 @@ drops the registration, Prosody 13.0's own mod_cloud_notify does not), past 600 
 This server's own accounts are not on that path: their pushes come from
 the domain, through `mod_apush`, with no secret.
 
-A Prosody server can do for its accounts what `mod_apush` does here:
+A Prosody server can do for its accounts what `mod_apush` does here (one
+made with `SERVER=prosody` does, through its own apushd):
 `prosody/mod_apush/` is a module for Prosody 13 beside its
 `mod_cloud_notify` (its README says how to install it). Its accounts'
 apps then send it the device's key and the mute lists, it pushes messages,
@@ -1290,6 +1460,7 @@ make test-push          # live: a push end to end on the compose deployment
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
 make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~10 min; apushd 0.5 on
 make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_cloud_notify, through push.<domain>; ~4 min
+make test-prosody       # live: a deployment with SERVER=prosody, all it does, CERTS=acme, MUX and the Telegram gateway; ~6 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min
 make test-client-access # live: XEP-0494, a user's clients listed and revoked

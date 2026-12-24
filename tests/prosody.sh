@@ -170,6 +170,16 @@ sed 's/^/      /' <<<"$out"
 check "bob's message is pushed to the demo module, sealed; the device's key opens it: bob, as the roster names him" \
     eval 'matches "\"chat\":\"bob@$DOMAIN\"" && matches "\"name\":\"Bob\"" && ! matches "the text"'
 
+# an iPhone's PushKit registration: a call, and nothing else (its messages
+# are the other one's)
+c push ann@$DOMAIN secret-ann bob@$DOMAIN Bob push.$DOMAIN tok-voip pushModule=demo "apushEncryptionPublicKey=$PUB" apushCalls=only >/dev/null
+c send bob@$DOMAIN secret-bob ann@$DOMAIN "no call" >/dev/null
+c call bob@$DOMAIN secret-bob ann@$DOMAIN >/dev/null
+voip="token=#$(printf tok-voip | sha256sum | cut -c1-8)"
+wait_for 20 logged apushd "$voip kind=call" || true
+check "a call reaches her PushKit registration, sealed, and nothing else does" \
+    [ "$(compose logs --no-log-prefix apushd 2>&1 | grep 'msg="demo push"' | grep -oE "$voip kind=[a-z]+ sealed=[a-z]+" | sort -u)" = "$voip kind=call sealed=true" ]
+
 # --- components, TURN
 secret() { sed -n "s/^$1=//p" "$state/prosody.env"; }
 out=$(client component localhost 5347 push.$DOMAIN wrong; client component localhost 5348 mux.$DOMAIN "$(secret PUSH_SECRET)")
