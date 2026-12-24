@@ -24,7 +24,7 @@ prosody_check() {
         eval "[ -z \"\${$v:-}\" ]" || no "$v" "it is a cluster's setting"
     done
     [ -z "$MATRIX_GW" ] || no MATRIX_GW=1 "the Matrix gateway is an ejabberd module"
-    [ -z "$DELTAGRAM" ] || no DELTAGRAM=1 "the Delta Chat gateway needs ejabberd's mod_privilege (XEP-0356)"
+    [ -z "$DELTAGRAM" ] || no DELTAGRAM=1 "the Delta Chat gateway has not passed its tests on Prosody yet"
     [ -z "${POW_DIFFICULTY:-}" ] || no POW_DIFFICULTY "its registration is by invitation, with no proof of work"
     [ -z "${ANONYMOUS_POW:-}" ] || no ANONYMOUS_POW "the rooms' guests (anonymous logins) are ejabberd's mod_guests"
     [ -z "${SQL_POOL:-}" ] || no SQL_POOL "Prosody opens one connection to PostgreSQL"

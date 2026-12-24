@@ -144,7 +144,22 @@ turn_external_port = 3478
 turn_external_tcp = true
 turn_external_secret = ENV_TURN_SECRET
 
+---- XEP-0356 (mod_privilege, a community module): what the Telegram gateway
+-- may do for this domain's users, that component alone, by name: read and
+-- write their rosters, send messages as them, and iqs of the two
+-- namespaces, the blocklist and pubsub (bookmarks). Loaded only with it.
 VirtualHost (domain)
+	modules_enabled = ENV_TACKYGRAM == "1" and { "privilege" } or { }
+	privileged_entities = ENV_TACKYGRAM == "1" and {
+		["telegram."..domain] = {
+			roster = "both";
+			message = "outgoing";
+			iq = {
+				["urn:xmpp:blocking"] = "both";
+				["http://jabber.org/protocol/pubsub"] = "both";
+			};
+		};
+	} or { }
 
 Component ("conference."..domain) "muc"
 	name = "Rooms"
@@ -184,4 +199,5 @@ end
 if ENV_TACKYGRAM == "1" then
 	Component ("telegram."..domain)
 		component_secret = ENV_TELEGRAM_SECRET
+		modules_enabled = { "privilege" }
 end
