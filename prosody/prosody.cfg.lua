@@ -38,7 +38,7 @@ local upload_origin, upload_path = ENV_UPLOAD_URL:match("^(https?://[^/]+)(.-)/*
 local upload_host = upload_origin:match("^https?://([^:]+)")
 
 -- No admin by name: a name could be registered by whoever holds an
--- invitation. `prosodyctl shell invite create_account --admin admin@<domain>`
+-- invitation. `prosodyctl shell invite create_account --admin ann@<domain>`
 -- (README.md, "Accounts and invitations") makes one by role.
 admins = { }
 

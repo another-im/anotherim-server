@@ -305,10 +305,13 @@ make env  SERVER=prosody DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
 make dns  DOMAIN=chat.example.org IP=203.0.113.7
 make up   DOMAIN=chat.example.org      # and make logs, status, down: SERVER is remembered
 docker compose --env-file state/chat.example.org/compose.env exec prosody \
-    prosodyctl shell invite create_account --admin admin@chat.example.org
+    prosodyctl shell invite create_account --admin ann@chat.example.org
 ```
 
-The last line prints the link the first account, an admin, registers with.
+The last line prints the link the first account, an admin, registers with:
+under the name the line gives, any name of a person's. Not `admin`: no
+name is an admin's by itself there, and `admin` is a reserved name that no
+invitation registers ("Reserved names"), so that link could not be used.
 With Openfire the same four `make` lines with `SERVER=openfire`; its first
 account is `admin`, whose password `make env` made
 (`ADMIN_PASSWORD` in `state/<domain>/openfire.env`), and `HEAP=1g` bounds
@@ -478,7 +481,7 @@ state/<domain>/compose.env exec prosody prosodyctl shell ...`):
 
 ```sh
 invite create_account <domain>               # a link for one new account, any name, a week
-invite create_account --admin admin@<domain> # an admin's; no name is an admin's by itself
+invite create_account --admin ann@<domain>   # an admin's, under that name; not a reserved one such as admin
 invite create_reset ann@<domain>             # a new password for ann, by link
 user list <domain>
 user delete ann@<domain>                     # her name is not registered again
