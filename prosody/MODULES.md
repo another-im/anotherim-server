@@ -17,7 +17,9 @@ VirtualHost "example.org"
     modules_enabled = { "apush"; "tombstones_stored" }
 ```
 
-then `prosodyctl check config` and `systemctl reload prosody`. A module
+then `prosodyctl check config` and `systemctl restart prosody` (a reload
+does not load a module newly named: Prosody 13.0 reads that list at its
+start alone). A module
 that lacks what it needs says so once in the log and does nothing. The log
 is `/var/log/prosody/prosody.log`.
 
@@ -26,7 +28,8 @@ its modules. Mind Prosody's own file there: if you never edited
 `/etc/prosody/prosody.cfg.lua`, the new package replaces it with one that
 does not read `conf.d`.
 
-**Removing**: take the names out of the configuration, reload, `apt remove
+**Removing**: take the names out of the configuration, `systemctl restart
+prosody`, `apt remove
 prosody-modules-anotherim`. (The other way round Prosody runs too, and logs
 an error for each module it no longer finds.)
 
