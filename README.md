@@ -281,8 +281,13 @@ them (they store SCRAM-SHA-256 hashes, but nothing here moves them).
   wants `ejabberdctl reload_config`.
 - No admin interface is published: no web admin, no API; `prosodyctl`
   talks to a socket inside the container.
-- MUX: a member who is not in a room gets no push for its messages (MUC/Sub
-  and XEP-0452, which `mod_apush` for Prosody does not read).
+- Rooms and push. Prosody's own rooms write to those who sit in them: a
+  phone whose session has ended (five minutes after its first notice, or
+  at a restart) is not rung for a room until the app is opened again; that
+  is Prosody's, with or without `mod_apush`. The group rooms deliver to a
+  member without a session (MUC/Sub's wrapper to the account), which
+  Prosody stores and pushes and `mod_apush` opens: on Prosody take
+  `ROOMS=mux` (or `MUX=1` beside) for rooms that ring.
 
 ### An Openfire without our plugins
 
