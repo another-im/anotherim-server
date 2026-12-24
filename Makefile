@@ -92,7 +92,7 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 # ejabberd, prosody or openfire: SERVER as given, else as make env kept it
 server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
 IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
-# The release: a tag YYYYMMDD.N (20261224.1 is the first of its day), with
+# The release: a tag YYYYMMDD.N (20261225.0 is the first of its day), with
 # nothing behind it. The server's image is named by it, never by :latest:
 # IMAGE's default is <name>:<VERSION>, the tag itself at a release, and
 # elsewhere what git describe says (or `dev` where no such tag is reached),

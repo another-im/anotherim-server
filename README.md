@@ -772,7 +772,7 @@ A deployment names its images in `state/<domain>/compose.env` (`IMAGE=`
 and the parts'), the defaults of the table above unless you gave another
 at `make env`; `make show DOMAIN=<domain>` lists them.
 
-**Releases and tags.** A release is a tag `YYYYMMDD.N` (`20261224.1` is the
+**Releases and tags.** A release is a tag `YYYYMMDD.N` (`20261225.0` is the
 first of its day), with nothing behind it, and its image has that tag and
 no other. `make env` writes that name into a new deployment (`IMAGE=` in
 `compose.env`: the tag of the tree it is run from), and a deployment keeps
