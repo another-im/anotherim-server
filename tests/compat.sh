@@ -11,7 +11,7 @@
 # off) the one that makes a deployment with the gateway on, which OLD and
 # this tree then both take on without it,
 # OLD_PROSODY (default c6e9aa5, feat/server-prosody) the Prosody
-# ones', OLD_OPENFIRE (default 6f006d3, feat/of-image) the Openfire ones'. Each is checked out into a temporary directory beside a copy of
+# ones', OLD_OPENFIRE (default 298c4a1, feat/of-image) the Openfire ones'. Each is checked out into a temporary directory beside a copy of
 # this tree, and for every case below:
 #
 #   made      OLD makes the deployment (fresh: secrets and keys are random)
@@ -34,7 +34,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 OLD=${OLD:-672ffc9}
 OLD_GW=${OLD_GW:-f8362cc}
 OLD_PROSODY=${OLD_PROSODY:-c6e9aa5}
-OLD_OPENFIRE=${OLD_OPENFIRE:-6f006d3}
+OLD_OPENFIRE=${OLD_OPENFIRE:-298c4a1}
 IP=192.0.2.7
 IP6=2001:db8::7
 tmp=$(mktemp -d)
@@ -156,7 +156,7 @@ run old-prosody prosody SERVER=prosody
 run old-prosody prosody-every SERVER=prosody TACKYGRAM=1 DELTAGRAM=1 LEGACY_MX=mx.example.net:25 MUX=1 CERTS=acme USER_INVITES=1 PUBLIC_PUSH=1 \
     REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1
 run old-openfire openfire SERVER=openfire
-run old-openfire openfire-every SERVER=openfire TACKYGRAM=1 MUX=1 CERTS=acme PUBLIC_PUSH=1 HEAP=1g \
+run old-openfire openfire-every SERVER=openfire TACKYGRAM=1 DELTAGRAM=1 MUX=1 CERTS=acme PUBLIC_PUSH=1 HEAP=1g \
     POW_DIFFICULTY=4 ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_POOL=20
 # a deployment with the Matrix gateway on, from before it was switched off:
 # master and this tree go on without it, the same way

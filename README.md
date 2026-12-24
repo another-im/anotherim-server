@@ -161,7 +161,7 @@ Realtime.
 | **Gateways and groups** | | | |
 | Telegram (`TACKYGRAM=1`) | stock, and a `mod_privilege` patch | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone [`test-openfire`: it connects and is granted that]; with tackygram 0.6 groups come as invitations, since the bookmarks are not in its grant |
 | its media links (`/tg/`) and upload slots | the gateway's own port; stock | the gateway's own port; stock | the gateway's own port; the HTTP File Upload plugin, patched |
-| Delta Chat (`DELTAGRAM=1`) | stock, and the same patch | stock, and module `mod_privilege` for the gateway's name alone; mail to an address nobody has is dropped at each message, not for an hour at a time [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | no, refused: it has not passed its tests on Openfire yet |
+| Delta Chat (`DELTAGRAM=1`) | stock, and the same patch | stock, and module `mod_privilege` for the gateway's name alone; mail to an address nobody has is dropped at each message, not for an hour at a time [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone; configured, not run on Openfire yet; it needs a deltagram later than 0.0.6 (with 0.0.6 the groups' bookmarks are lost) |
 | MUX (`MUX=1`): text channels | a component [`test-mux`: it connects] | a component: a room made, written to, its archive read [`test-prosody`] | a component: a room is made there [`test-openfire`] |
 | MUX: voice | in MUX's own container | the same | the same |
 | MUX: guests from a link | `mod_guests` [`test-guests`] | `mod_guests` for Prosody [`test-prosody`] | our plugin: the login, its proof, fence and number [`test-openfire`]; a guest inside a MUX room is not tested |
@@ -276,7 +276,7 @@ With `SERVER=prosody`, saying why and writing nothing: `MODE=cluster` (and
 `NODE`, `SEED`, `ERL_DIST_PORT`, `UPLOAD_DIR`), `MATRIX_GW=1`,
 `POW_DIFFICULTY`, `SQL_POOL` (Prosody has one connection to
 PostgreSQL). With `SERVER=openfire`: `MODE=cluster` and its settings,
-`MATRIX_GW=1`, `DELTAGRAM=1`, `USER_INVITES`, `FEDERATION` other than `on`.
+`MATRIX_GW=1`, `USER_INVITES`, `MORE_DOMAINS`, `FEDERATION` other than `on`.
 With `SERVER=ejabberd`: `USER_INVITES`. Every other setting is the same on
 all three; `make show` lists which part goes with which server.
 
