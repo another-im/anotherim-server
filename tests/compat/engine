@@ -8,6 +8,9 @@
 #       SCRIPT with /k as DIR and chown doing nothing (the files stay ours)
 #   run --rm --user 0 --entrypoint postimeesd -v DIR:/k:Z IMAGE keygen|dkim-keygen -o /k/FILE ...
 #       the Delta Chat gateway's two keys, as tests/deltagram.sh's stand-in makes them
+#   run --rm --entrypoint grep IMAGE -q -e WORD FILE
+#       make up's question to the image (up.sh): an image whose name has
+#       "knows" in it has the word, another has not
 set -eu
 [ "$1" = run ] || { echo "compat engine: $*?" >&2; exit 2; }
 shift
@@ -21,8 +24,10 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
-shift   # the image
+image=$1
+shift
 case $entry in
+grep) case $image in *knows*) exit 0 ;; *) exit 1 ;; esac ;;
 sh)
     [ "$1" = -c ] || exit 2
     script=$(printf '%s\n' "$2" | sed "s#/k/#$dir/#g; s#cd /k#cd $dir#")

@@ -128,7 +128,7 @@ unfit() {
     get "$f" "compose_$s" >/dev/null || get "$f" "no_$s" || echo "there is no compose file for it with $s yet"
 }
 fits() {    # fits NAME: the servers the part goes with, "A, B"
-    for s in $(servers); do [ -n "$(unfit "$1" "$s")" ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g'
+    for s in $(servers); do [ -n "$(unfit "$1" "$s")" ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'
 }
 
 # --- names and ports

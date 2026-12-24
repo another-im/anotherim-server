@@ -362,7 +362,9 @@ pg-schema:
 	            PGSSLMODE=$$([ "$$EJABBERD_MACRO_SQL_SSL" = true ] && echo require || echo prefer); exec /anotherim-sql/init.sh'; \
 	fi
 
-# With CERTS=acme, once ejabberd has started: the certificate for the domain
+# First, up.sh: an image that does not know a setting the deployment relies
+# on (FEDERATION=off on an older image) is not started. Then,
+# with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
 # database volume, PUBLIC_PUSH=1 or MUX=1 newly given); it is kept there
@@ -371,6 +373,7 @@ pg-schema:
 up:
 	$(need_domain)
 	$(need_env)
+	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) ./up.sh
 	$(compose) up -d
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \

@@ -54,7 +54,7 @@ A gateway says what it depends on as data: `between=xmpp telegram`,
 `has`; a part is refused with the reason and the servers that can carry it,
 both computed from the descriptions:
 
-    make env: SERVER=prosody has no DELTAGRAM=1: the Delta Chat gateway needs privileged access (XEP-0356), which prosody has not (...); SERVER=ejabberd does
+    make env: SERVER=prosody has no DELTAGRAM=1: the Delta Chat gateway needs privileged access (XEP-0356), which prosody has not (...). SERVER=ejabberd does.
 
 ### Its hooks: `components/<name>/env.sh`
 
@@ -130,6 +130,7 @@ list a planned part among the features.
 | `has` | what it offers the parts: `component` (XEP-0114), `privilege` (XEP-0356), `anonymous` (anonymous logins), `cluster` | `component` |
 | `federation` | what it can do of `FEDERATION`: words of `on off list` | `on off` |
 | `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `CERTS=acme`, with `MODE=cluster` | `compose.prosody.yaml` |
+| `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` and does not start one that lacks it (`up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |
 | `port` | as a part's | `5222/tcp clients, STARTTLS` |

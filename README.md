@@ -1,20 +1,28 @@
 # anotherim-server
 
-The XMPP server for the AnotherIM clients: ejabberd (upstream's master at
-a pinned commit, with the patches it lacks; production's own runs
-ProcessOne's 26.09 .deb with our packages) with the modules of ours and one
-configuration for every deployment, run by compose (Docker or Podman) with the push daemon
-[apushd](https://dev.another.im/another-im/apushd) beside it. Optional
-parts, each off until `make env` turns it on: the Telegram gateway
-[tackygram](https://dev.another.im/another-im/tackygram), the group rooms
-of [MUX](https://dev.another.im/another-im/mux) and the Delta Chat (mail)
-gateway [deltagram](https://dev.another.im/another-im/deltagram). The
-Makefile builds the image and writes a deployment's environment and DNS zone.
+A chat server to run on your own domain: XMPP for the
+AnotherIM apps and for every other XMPP client, with
+the push daemon [apushd](https://dev.another.im/another-im/apushd) beside it,
+run by compose (Docker or Podman). It is for an operator who wants the
+whole of it from one `make env`: the server, its database, certificates,
+DNS records and the parts they choose.
 
-Prosody 13 is officially supported beside ejabberd: `SERVER=prosody` at
-`make env` runs it instead, with our `mod_apush`, the same apushd and MUX,
-and fewer features ("Two servers" below lists them). ejabberd is the
-default, and the text below is about it where it does not say otherwise.
+The server is one of three, chosen with `SERVER`: **ejabberd** (the
+default), **Prosody** or **Openfire**. Each is the upstream server with
+our additions, as modules or plugins wherever that can be and as a few
+patches where it cannot yet, and all three are run by the same `make`
+targets, with the same state directory, clients, apushd and parts. They do
+not have the same features: "Two servers" below says what ejabberd and
+Prosody each have; Openfire's additions are described in
+[openfire/plugin/README.md](openfire/plugin/README.md). Where the text below
+does not name a server, it is about ejabberd.
+
+Optional parts, each off until `make env` turns it on: the Telegram gateway
+[tackygram](https://dev.another.im/another-im/tackygram), the group rooms
+of [MUX](https://dev.another.im/another-im/mux), the Delta Chat (mail)
+gateway [deltagram](https://dev.another.im/another-im/deltagram) and the
+Matrix gateway. The Makefile builds the images, writes a deployment's
+environment and DNS zone, and checks them against what is there.
 
 ## What you choose
 
@@ -50,7 +58,7 @@ A choice the server cannot meet is refused, with the reason and what can be
 had instead, and nothing is written:
 
 ```
-make env: SERVER=prosody has no MATRIX_GW=1: the Matrix gateway is an ejabberd module (...); SERVER=ejabberd does
+make env: SERVER=prosody has no MATRIX_GW=1: the Matrix gateway is an ejabberd module (...). SERVER=ejabberd does.
 ```
 
 "Federation" and "Checking DNS, ports and the certificate" below say more;
@@ -77,6 +85,7 @@ up` ("Certificate"); to try things out, `make certs-selfsigned` makes one.
 ```
 anotherim-server/
   Makefile                 image, publish, tests, env, show, dns, check, certs-selfsigned, up/down/logs/status
+  up.sh                    make up's look at the image before it starts it
   compose.yaml             ejabberd and apushd
   compose.acme.yaml        port 80 for ejabberd's own Let's Encrypt, when CERTS=acme
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
@@ -571,8 +580,13 @@ not other servers. With ejabberd the list is the access rule `s2s_access`
 
 `make test-federation` and `make test-federation SERVER=prosody` are the
 proof: the deployment beside two other servers, each setting, each
-direction (tests/federation.sh). The image must be one built from this
-tree or later; an older image ignores the setting.
+direction (tests/federation.sh).
+
+An image from before this setting does not know it and would federate with
+every server whatever `make env` wrote. `make up` therefore asks the image
+first, when `FEDERATION` is not `on`, and does not start one that does not
+know the setting: it says so, and that the ways out are a newer image
+(`make image`) or `FEDERATION=on`.
 
 What goes with it:
 

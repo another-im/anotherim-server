@@ -8,6 +8,8 @@ has=component privilege
 # mod_s2s_whitelist, compares whole names (no subdomains) and acts only on
 # the hosts it is loaded on.
 federation=on off
+# how the image shows that it knows the setting (up.sh): this file has this word
+knows=FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION
 compose=compose.prosody.yaml
 compose_postgres=compose.prosody-postgres.yaml
 compose_acme=compose.prosody-acme.yaml

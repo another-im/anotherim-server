@@ -135,10 +135,10 @@ if [ -n "$PROTOCOLS" ]; then
             if is_on "$c"; then on=$c; break; fi
             u=$(unfit "$c")
             if [ -z "$u" ]; then [ -n "$first" ] || first=$c
-            else [ -n "$why" ] || why="$(cget "$c" switch)=1: $u"; fi
+            else [ -n "$why" ] || why="$u ($(cget "$c" switch)=1).$(f=$(fits "$c"); [ -z "$f" ] || echo " SERVER=$f can.")"; fi
         done
         [ -n "$on" ] || {
-            [ -n "$first" ] || die "PROTOCOLS: SERVER=$SERVER has nothing for $p ($why)"
+            [ -n "$first" ] || die "PROTOCOLS: $p cannot be had with SERVER=$SERVER: $why"
             eval "$(cget "$first" switch)=1"
         }
     done
@@ -152,7 +152,7 @@ for c in $(components); do
     if [ -n "$u" ]; then
         if cget "$c" planned >/dev/null; then die "$sw=1 is $u"; fi
         f=$(fits "$c")
-        die "SERVER=$SERVER has no $sw=1: $u (README.md \"What each server has\")${f:+; SERVER=$f does}"
+        die "SERVER=$SERVER has no $sw=1: $u (README.md \"What each server has\").${f:+ SERVER=$f does.}"
     fi
     if img=$(cget "$c" image); then
         # the image: IMAGE_NAME as given (the Makefile's default), else REGISTRY's (image_default=)
@@ -186,9 +186,10 @@ case $federation in
         done ;;
 esac
 can=$(sget federation || echo on)
-has_word $kind $can || die "SERVER=$SERVER cannot do FEDERATION=$federation: of on, off and a list of domains it has $(echo $can | sed 's/ /, /g; s/list/a list/')$(
-    f=$(for s in $(servers); do ! has_word $kind $(get "$here/$s/server" federation || echo on) || echo "$s"; done | paste -sd, - | sed 's/,/, /g')
-    [ -z "$f" ] || echo "; SERVER=$f does")"
+has_word $kind $can || die "SERVER=$SERVER cannot $([ $kind = off ] && echo "turn federation off" || echo "limit federation to a list of domains"); it has $(
+    case $can in on) echo "on alone" ;; "on off") echo "on and off" ;; *) echo "$can" ;; esac).$(
+    f=$(for s in $(servers); do ! has_word $kind $(get "$here/$s/server" federation || echo on) || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/')
+    [ -z "$f" ] || echo " SERVER=$f can.")"
 # a part that federates by itself, in its own protocol
 matrix_federation=
 for c in $(components); do

@@ -179,7 +179,7 @@ if [ $SERVER = ejabberd ]; then
 else
     out=$(menv FEDERATION=friend.fedrig || true)
     echo "      $out"
-    check "a list is refused by make env: Prosody here has none" grep -q 'cannot do FEDERATION=friend.fedrig' <<<"$out"
+    check "a list is refused by make env: Prosody here has none" grep -q 'SERVER=prosody cannot limit federation to a list of domains; it has on and off. SERVER=ejabberd can.' <<<"$out"
 fi
 
 echo "--- FEDERATION=off"

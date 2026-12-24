@@ -18,7 +18,9 @@
 # for a port another has is refused; a planned part is refused as not
 # available yet and passed over by PROTOCOLS; a withdrawn part is refused,
 # taken out of a deployment that has it, and let through by the variable
-# its description names; the tree's own scripts are
+# its description names; make up stops, before compose, on an image that
+# does not know a setting the deployment relies on (FEDERATION=off), and
+# goes on with one that does; the tree's own scripts are
 # byte for byte the repository's.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -122,9 +124,23 @@ check "a deployment that has it loses it at the next make env and is told so; it
 echo "serves=example" >> "$t/components/bridge/component"
 out=$(mk env DOMAIN=w.$D IP=192.0.2.8 'PROTOCOLS=xmpp example' || true)
 check "PROTOCOLS naming its protocol finds nothing to be had, and says why" \
-    grep -q 'PROTOCOLS: SERVER=ejabberd has nothing for example (BRIDGE=1: not to be had: the Example gateway is being replaced)' <<<"$out"
+    grep -q 'PROTOCOLS: example cannot be had with SERVER=ejabberd: not to be had: the Example gateway is being replaced (BRIDGE=1)' <<<"$out"
 mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 BRIDGE_TEST=1 >/dev/null
 check "with the variable its unless= names, it is on (a test rig)" grep -q components/bridge "$t/state/w.$D/compose.env"
+# make up asks the image whether it knows a setting the deployment relies on
+up() { mk up COMPOSE="echo compose-would-run" "$@" || true; }
+mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=off IMAGE=registry.example.org/im/older:1 >/dev/null
+out=$(up DOMAIN=u.$D)
+echo "      $(head -1 <<<"$out")"
+check "FEDERATION=off on an image that does not know the setting: make up stops before compose, saying why and the ways out" \
+    eval 'grep -q "make up: FEDERATION=off is set, and the image registry.example.org/im/older:1 does not know that setting" <<<"$out" &&
+          grep -q "make image" <<<"$out" && grep -q "FEDERATION=on" <<<"$out" && ! grep -q compose-would-run <<<"$out"'
+mk env DOMAIN=u.$D IP=192.0.2.8 IMAGE=registry.example.org/im/knows:2 >/dev/null
+check "on an image that knows it: make up goes on" grep -q 'compose-would-run .* up -d' <<<"$(up DOMAIN=u.$D)"
+mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=on IMAGE=registry.example.org/im/older:1 >/dev/null
+check "FEDERATION=on on the older image: nothing to ask, make up goes on" grep -q 'compose-would-run .* up -d' <<<"$(up DOMAIN=u.$D)"
+mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody FEDERATION=off IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
+check "the same with SERVER=prosody" grep -q 'make up: FEDERATION=off is set' <<<"$(up DOMAIN=up.$D)"
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

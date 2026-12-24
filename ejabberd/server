@@ -6,6 +6,8 @@ has=component privilege anonymous cluster
 # FEDERATION: with every server, with none, or with a list of domains
 # (ejabberd.yml: s2s_access; tests/federation.sh)
 federation=on off list
+# how the image shows that it knows the setting (up.sh): this file has this word
+knows=FEDERATION /opt/ejabberd/conf/ejabberd.yml S2S_ACCESS
 compose=compose.yaml
 compose_postgres=compose.postgres.yaml
 compose_cluster=compose.cluster.yaml
