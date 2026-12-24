@@ -1,0 +1,44 @@
+#!/bin/sh
+# tests/compat.sh's stand-in for docker: make env's three uses of a
+# container, done on the host with no container and no root, so that the
+# test needs no image. (ENGINE is not named podman, so make env takes its
+# docker path for apushd's files too.)
+#
+#   run --rm --user 0 --entrypoint sh -v DIR:/k:Z IMAGE -c SCRIPT
+#       SCRIPT with /k as DIR and chown doing nothing (the files stay ours)
+#   run --rm --user 0 --entrypoint postimeesd -v DIR:/k:Z IMAGE keygen|dkim-keygen -o /k/FILE ...
+#       the Delta Chat gateway's two keys, as tests/deltagram.sh's stand-in makes them
+set -eu
+[ "$1" = run ] || { echo "compat engine: $*?" >&2; exit 2; }
+shift
+entry= dir=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --rm) shift ;;
+        --user) shift 2 ;;
+        --entrypoint) entry=$2; shift 2 ;;
+        -v) dir=${2%%:*}; shift 2 ;;
+        *) break ;;
+    esac
+done
+shift   # the image
+case $entry in
+sh)
+    [ "$1" = -c ] || exit 2
+    script=$(printf '%s\n' "$2" | sed "s#/k/#$dir/#g; s#cd /k#cd $dir#")
+    exec sh -c "chown() { :; }; $script" ;;
+postimeesd)
+    cmd=$1; shift
+    out=
+    while [ $# -gt 0 ]; do
+        case $1 in -o) out=$dir/${2#/k/}; shift 2 ;; -owner) shift 2 ;; *) exit 2 ;; esac
+    done
+    case $cmd in
+    keygen) (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$out"); chmod 0400 "$out" ;;
+    dkim-keygen)
+        (umask 077; { echo '-----BEGIN PRIVATE KEY-----'; head -c 1200 /dev/urandom | base64; echo '-----END PRIVATE KEY-----'; } > "$out")
+        printf 'v=DKIM1; k=rsa; p=%s\n' "$(head -c 294 /dev/urandom | base64 -w0)" ;;
+    *) exit 2 ;;
+    esac ;;
+*) echo "compat engine: entrypoint $entry?" >&2; exit 2 ;;
+esac

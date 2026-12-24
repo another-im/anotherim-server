@@ -43,6 +43,8 @@
 #                                      (with DELTAGRAM=1 the mail records too: MX, SPF, DKIM, DMARC)
 #   make test-deltagram                make env DELTAGRAM=1 and make dns with a stand-in gateway
 #                                      image, and compose config with its file (tests/deltagram.sh)
+#   make test-compat                   state directories made by master's make env, taken on by this one's:
+#                                      the same files, modes and bytes (tests/compat.sh; no image needed)
 #   make test-mux                     make env MUX=1, make dns and compose config with compose.mux.yaml;
 #                                      with MUX_IMAGE present, the overlay up for real (tests/mux.sh)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
@@ -227,6 +229,13 @@ test-admin-api: image
 # with compose.deltagram.yaml (tests/deltagram.sh). No ejabberd image needed.
 test-deltagram:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" tests/deltagram.sh
+
+# An existing deployment goes on: state directories as master's make env
+# (and, for Prosody, the commit it came with) made them, taken on by this
+# tree's, compared file by file (tests/compat.sh). No image, no container. ~1 min.
+.PHONY: test-compat
+test-compat:
+	tests/compat.sh
 
 # The group rooms' deployment without its image: make env MUX=1, make dns,
 # certs-selfsigned and compose config with compose.mux.yaml (tests/mux.sh).
