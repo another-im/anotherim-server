@@ -9,11 +9,11 @@
 #    mod_matrix_gw_rtc (a gateway before MatrixRTC: the block's checks fail
 #    on it, the rig still comes up)
 #  - device-nortc's _build/ext: RTC_TACKY_SRC's (the integ/1.3 tree,
-#    /data/another-im/wt-lt-rtc-fix by default) without matrixrtc/, as
+#    given; there is no default) without matrixrtc/, as
 #    hard links (RTC_NORTC_EXT)
 #  - the mxrtc image (rtc.Dockerfile, RTC_CLIENT_IMAGE; bump its tag here
 #    when that file changes)
-RTC_TACKY_SRC=${RTC_TACKY_SRC:-/data/another-im/wt-lt-rtc-fix}
+RTC_TACKY_SRC=${RTC_TACKY_SRC:?RTC_TACKY_SRC is a built libtacky tree}
 # its _build/ext, mounted apart: a tree whose _build is a symlink to another
 # disk has none under /src in the container
 RTC_TACKY_EXT=${RTC_TACKY_EXT:-$(readlink -f "$RTC_TACKY_SRC/_build/ext")}

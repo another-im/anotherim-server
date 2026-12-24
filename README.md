@@ -230,27 +230,30 @@ Realtime.
 ### Tested: servers and components
 
 How far each server has been run together with each part, on 2026-12-24,
-14:56. Numbers are checks passed / failed. **whole**: the full run of that
+18:03. Numbers are checks passed / failed. **whole**: the full run of that
 version, clean, or with each failure shown to be the test's. **part**: some
 of it, or an earlier version, as named. **none**: never run together. The
 work goes on; this table is renewed with it.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, two kinds of registration at once 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0, MUX beside its rooms 35/0. part: a cluster of three hosts 50/2, the test's own faults, to be repeated | part: 79/1, a race in the test, to be run again; 93/0 with ten restarts; federation 14/0 | part: 96/1, a race in the test, to be run again on today's image |
+| the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, two kinds of registration at once 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0, MUX beside its rooms 35/0. part: a cluster of three hosts 56/0; a node stopped, one killed and replaced while three people wrote: 3788 messages, none lost, none doubled; a rolling upgrade from 26.09 to 26.12 with people writing: 49/0, 4967 messages, none lost, one doubled; a host that vanishes without a word loses some of its people's messages of that minute (15 of 844) | **whole**, with MUX 0.3.3 and tackygram 0.6.5: 77/0; 93/0 with ten restarts; federation 14/0 | part, experimental: 79/0 on today's image without the parts, stopped half way; 96/1 on an earlier one, a race in the test |
 | the server with nothing of ours | part, 26.12: one person's day on ProcessOne's package 18/0, who has an account 16/0 | **whole**, 13.0.1 and 13.0.9 on files, SQLite and PostgreSQL: all clean, every failure the test's own and repeated; a message, a room and a mention are pushed, a call as an ordinary message, rooms no more once the session has ended | part, the released 5.1.2: 13/2, the tests' own faults; a message is pushed, a call is not; a room's message and a mention are, while the phone's session is held |
-| that server with our modules added by its owner | part, 26.12, ProcessOne's package: with the push module alone one person's day 20/0 | **whole**, 13.0.1 and 13.0.9: all six modules 82/0, each alone clean | none: the plugins are built for 5.1.2 and have not run there |
+| that server with our modules added by its owner | part, 26.12, ProcessOne's package: with the push module alone one person's day 20/0, pushes 60/0, and 56 of 56 with a push server elsewhere; a room's only when its owner allows MUC/Sub; with the client-access module alone 20/0 | **whole**, 13.0.1 and 13.0.9: all six modules 82/0, each alone clean | part: on main 16/0, a message, a call, a room's message and a mention pushed, also after a restart, a room's only while the phone's session is held; on the released 5.1.2 one person's day too, a frozen phone, privileges for gateways 30/0, moderation stays off there. |
 | MUX 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0; beside its own rooms 10/0 | part: the plugin's start and stop |
 | [MUX](https://dev.another.im/another-im/mux) 0.3.3 | **whole**: 171/0 | **whole**: 163/0 | none |
-| MUX 0.4.0-rc1, in work | part: 128/1, the test's own fault; as the only rooms 25/0; its unit suite 634/0 | part: 125/0; as the only rooms 10/0, a phone rings for them | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 10/0 |
+| MUX 0.4.0-rc1, in work | **whole**: 268/0, the same before and after its review's mends; as the only rooms 25/0; its unit suite 677/0 | **whole**: 258/0, likewise; as the only rooms 10/0, a phone rings for them | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 10/0 |
 | the same, a new and an older client in one encrypted group | clean | clean | none |
-| [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, the test's own timing | part: without privileges 1667/0, with them 1286/3, the tests' own faults, clean when repeated; the rest is owed | part, 0.6.4: 2161/0 |
+| [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, the test's own timing | **whole** without privileges: 2162/0; part with them: 1496/4, six parts of ten, none of the four the gateway's | part, 0.6.4: 2161/0 |
 | tackygram 0.7.0-rc1, in work | part: 1323/3, two of them the test's, one open | part: subscriptions 33/1, the test's own fault | part: 317/0, stopped by a missing file |
 | [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 | part: 353/1 | part: 343/11 | none |
 | deltagram 0.1.0, a tag only | part: 80/0 | none | part: 169/1, a wrong test, without rooms |
-| deltagram 0.2.0-rc1, in work | part, 26.09: 495/1, the test's own fault, the mail side a stand-in; its own suites 841/0 | none | none |
-| matrigram 0.1.0-rc1, in work | none; its own suites 313/0 | none | none |
-| all parts at once | part: MUX 0.3.2 and tackygram 0.6.5 41/0 | part: 21/1, a stale list in the test, stopped half way | none |
+| deltagram 0.2.0-rc1, in work | part, 26.09: all its cases 665/0 with privileges, 658/0 without, the mail side a stand-in; against Delta Chat's own core so far with the older gateway | none | none |
+| matrigram 0.1.0-rc1, in work | part, with a real Synapse and Element Web: one-to-one messages, rooms and restarts, all clean; files and calls not yet | part, with a real Synapse: one-to-one messages, rooms and restarts clean; the account check to be run again | none |
+| all parts at once | part: MUX 0.3.2 and tackygram 0.6.5 41/0 | MUX 0.3.3 and tackygram 0.6.5: in the whole run above | none |
+| a person's day with our real client engine (libtacky 1.4.5 and 1.5.0-rc1) | tomorrow; its move from 0.1 with 1.4.5 and 1.5.0-beta1 seen | **whole**: 51/0 | none |
+| the move of a 0.1.x deployment | **whole**: 29/0 with 300,000 messages; our client engine sees nothing but an ordinary restart | | |
+| parts turned on, off and on again on a running server | **whole**: 43/0; an update of a running one 10/0, 35 seconds | **whole**: 43/0; every switch restarts the server | tonight |
 
 ## What the server does
 

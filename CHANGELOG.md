@@ -15,6 +15,35 @@ takes this line.
 
 ## Unreleased
 
+**In short, for whoever comes from 0.1.1.**
+
+*What is new for the people on a server:* their accounts, history and rooms in PostgreSQL; pushes that are held while
+the push service is away instead of lost, a grace period per chat, and phones of other clients told "New message"
+without a word of it; more names nobody can take for the server's own voice; with the group rooms (MUX) in place of
+the server's own, rooms an ordinary client can make.
+
+*What is new for the operator:* one `make env` that chooses the server (ejabberd on 26.12, Prosody, or Openfire), more
+domains on one server, the rooms' service, federation with everybody, nobody or a list, and a cluster of three with
+the parts run once; `make check` for DNS, ports and certificate; `make show`; our modules as packages for a Prosody
+or an ejabberd of one's own.
+
+*What an operator must do or know:*
+- A 0.1.x deployment is not moved by an image or by `make update`. It stays on `IMAGE=...:0.1`, or is moved by hand
+  (README, "Moving a 0.1.x deployment"); everybody then signs in once more with their password.
+- Back up before any update; the way back is that backup.
+- Once a deployment has started, the choices that decide where data lies are fixed (the server, the rooms' service,
+  the database's place, the mode, a domain taken out).
+- The server's image is named by its release's tag, and a deployment keeps every image it names: a newer release is
+  `make env ... IMAGE=...`, then `make up`. `make env` and `make show` say when the tree would take a newer one.
+- `make up` now stops and starts the whole deployment when the server's container has to be made anew (a new image;
+  on ejabberd the group rooms turned on or off; on Prosody any part): everybody is disconnected for about half a
+  minute. A part turned off has its containers taken away, its volumes kept.
+
+*What is not in it:* the Delta Chat gateway (deltagram) and the Matrix gateway (matrigram) have their places and no
+released image, so `make env` answers "not available yet"; ejabberd's own Matrix gateway is switched off. Openfire is
+experimental. With the group rooms as the only rooms, MUX is a pre-release (0.4.0-rc1). The cluster ran on three
+hosts of one machine, not on three machines. Everything ran with Podman; Docker has not been run by us.
+
 - **`MODE=cluster` runs MUX and the gateways once.** Every host of a cluster made as the README says (the first's `state/<domain>/` copied) ran a MUX and a gateway of its own. Now the host without `SEED` runs them (`PARTS_HERE`, 1 there and 0 on the others, which keep their settings and secrets), outside its node, connected to any node of `CLUSTER` (the private addresses of all). **A host with `SEED` that ran one loses that service at its next `make env`**; `PARTS_HERE=1` keeps it there, with `PARTS_HERE=0` on the first. `make forget NODE=...` takes a node that is lost for good out of the cluster; the first host made anew needs `SEED=`. `compose.cluster.yaml` publishes the component port 5352 on the private address too.
 - `ejabberd.yml`: `mod_push`'s `include_body` is the fixed text `New message` (it was `false`), as ejabberd's default, written out so that no real body can ever go: other clients' App Servers can tell a message from a receipt again. Our apps' pushes do not change.
 - **`mod_apush` (ejabberd) works at a public App Server**, as `prosody/mod_apush` does: a server with the module and no apushd of its own, whose accounts' apps push through `push.another.im`, gave them silent wake-ups only, where stock `mod_push` gave a notice. The account's disco#info names `https://ns.another.im/push/apush/0`, so libtacky (1.5 on) gives the server its key and lists; the App Server gets the sealed summary, `secret` and `apushTag` (kept back before, and refused without). The package's README no longer sets `mod_push`'s `include_body: false`: **a server on the .debs takes that line out** (the default is the fixed text "New message", never the message's), or an app without the feature, and other clients at such a push service, are only woken.

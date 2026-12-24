@@ -96,7 +96,7 @@ services:
       TACKY_MEDIA_WEBRTC_DUMMY_AUDIO: "1"
       TACKY_MEDIA_WEBRTC_FAKE_CAMERA: "1"
     volumes:
-      - ${RTC_TACKY_SRC:-/data/another-im/wt-lt-rtc-fix}:/src:ro
+      - ${RTC_TACKY_SRC:?RTC_TACKY_SRC is a built libtacky tree}:/src:ro
       - ${RTC_TACKY_EXT:?rtc-setup.sh sets RTC_TACKY_EXT}:/src/_build/ext:ro
       - ./matrix:/rig:ro,z
       - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
@@ -113,7 +113,7 @@ services:
       TACKY_MEDIA_WEBRTC_DUMMY_AUDIO: "1"
       TACKY_MEDIA_WEBRTC_FAKE_CAMERA: "1"
     volumes:
-      - ${RTC_TACKY_SRC:-/data/another-im/wt-lt-rtc-fix}:/src:ro
+      - ${RTC_TACKY_SRC:?RTC_TACKY_SRC is a built libtacky tree}:/src:ro
       - ${RTC_NORTC_EXT:?}:/src/_build/ext:ro
       - ./matrix:/rig:ro,z
       - ${MATRIX_CA:?}/ca.crt:/ca.crt:ro,z
