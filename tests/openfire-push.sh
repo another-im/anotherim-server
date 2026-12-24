@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# The pushes of a SERVER=openfire deployment as make env writes it, counted
+# at apushd, and the gateways' account probe.
+#
+#   IMAGE=... APUSHD_IMAGE=... tests/openfire-push.sh
+#
+# Checked, with our plugin in the image: a phone that is away is pushed for a
+# message and a call; a session held in a room for the room's message and a
+# mention (counted, printed as `is:`); the same after the server is started
+# again, with no new enable. And for the gateways (matrigram, deltagram): a
+# component's ping to an account's bare address and its chat message with
+# no body and <no-store/> leave nothing in ofOffline and push nothing, to a
+# phone signed out and to one whose session is held; a message with a body
+# does both. On an image without our plugin (PATCHES=0 PLUGIN=0) there is no
+# push at all, and the offline store alone is looked at.
+# The prober is a stand-in under telegram.<domain>, the gateway's own
+# container not started. KEEP=1 leaves the project running.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+COMPOSE=${COMPOSE:-$ENGINE compose}
+export PODMAN_COMPOSE_WARNING_LOGS=false
+IMAGE=${IMAGE:?IMAGE=<the Openfire image>}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
+PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
+DOMAIN=ofpush.test IP=192.0.2.71
+state=$root/state/$DOMAIN
+export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-of-push-test}
+cd "$root"
+compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
+octl() { compose exec -T openfire openfirectl "$@"; }
+c() { local cmd=$1; shift; xmpp_client "container:$(compose ps -q openfire)" "$cmd" localhost 5223 "$@" 2>&1 || true; }
+comp() { xmpp_client "container:$(compose ps -q openfire)" comptry localhost 5347 telegram.$DOMAIN "$(sed -n 's/^TELEGRAM_SECRET=//p' "$state/openfire.env")" "$@" 2>&1 || true; }
+matches() { grep -q -- "$1" <<<"$out"; }
+show() { sed 's/^/      /' <<<"$out"; }
+is() { echo "is:   $*"; }
+sql() { compose exec -T postgres psql -qAt -U openfire -d openfire -c "$1"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+cleanup() {
+    if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME state/$DOMAIN"; return; fi
+    [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
+    wipe
+}
+on_exit cleanup
+wipe
+make --no-print-directory -s env SERVER=openfire DOMAIN=$DOMAIN IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" TACKYGRAM=1 TACKYGRAM_IMAGE=unused \
+    TG_API_ID=1 TG_API_HASH=x REGISTRATION_TIMEOUT=infinity POW_DIFFICULTY=0 >/dev/null 2>&1
+python3 - "$state/apushd/settings.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1])); s["pushModules"]["demo"] = {"type": "demo"}; json.dump(s, open(sys.argv[1], "w"), indent=2)
+PY
+make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
+# a throw-away deployment: the database in memory
+printf 'services:\n  postgres:\n    volumes: !reset []\n    tmpfs: ["/var/lib/postgresql/data:size=1g"]\n    mem_limit: 1500m\n' > "$state/tmpfs.yaml"
+export COMPOSE_FILE=compose.openfire.yaml:compose.openfire-postgres.yaml:tests/compose.openfire.yaml:$state/tmpfs.yaml
+compose up -d openfire postgres apushd >/dev/null 2>&1
+up() { octl status >/dev/null 2>&1; }
+wait_for 240 up || { compose logs --tail 40 openfire; exit 1; }
+alog() { compose logs --no-log-prefix apushd 2>&1; }
+connected() { alog | grep -q msg=connected; }
+wait_for 60 connected || true
+check "apushd connected as push.$DOMAIN" connected
+plugins=$(compose exec -T openfire sh -c 'cd /opt/openfire/plugins; ls *.jar | sed s/.jar$//' | sort | xargs)
+echo "      plugins: $plugins"
+ours() { [[ " $plugins " = *" anotherim "* ]]; }
+for u in ann bob carol dave; do octl register $u secret-$u >/dev/null; done
+pushes() { alog | grep -c 'demo push envelope' || true; }
+pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command brings
+    local what=$1 n said; shift; n=$(pushes); said=$("$@" 2>&1 || true); sleep "${WAIT:-8}"; got=$(($(pushes) - n)); echo "      $what: $got at apushd"
+    [ "$got" != 0 ] || sed 's/^/        said: /' <<<"$said" | cut -c1-300; }
+offline() { sql "SELECT count(*) FROM ofOffline WHERE username='$1'"; }
+F="pushModule=demo apushEncryptionPublicKey=$PUB apushCalls=also"
+R=pushroom@conference.$DOMAIN
+
+push_round() {
+    out=$(c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F); show
+    check "$1: ann enables push and signs out" matches '^push: result'
+    pushed "a message to ann, signed out" c fsend bob@$DOMAIN secret-bob ann@$DOMAIN message
+    check "$1: a message to a phone that is away is pushed" [ "$got" -ge 1 ]
+    pushed "a call to ann, signed out" c fsend bob@$DOMAIN secret-bob ann@$DOMAIN propose
+    check "$1: a call rings the phone" [ "$got" -ge 1 ]
+    # the room's maker stays in it (a room all have left is made anew, locked, by the next join)
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 150 \
+        "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" +2 \
+        "<iq type='set' id='cfg' to='$R'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'/></query></iq>" > "$state/maker.log" 2>&1 & maker=$!
+    sleep 6
+    out=$(c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F); show; sleep 3
+    out=$(octl api GET sessions/carol 2>&1 | tr -d '\n' | cut -c1-400; echo; octl api GET chatrooms/pushroom/participants 2>&1 | tr -d '\n' | cut -c1-400); show
+    grep -q carol <<<"$(octl api GET chatrooms/pushroom/participants 2>&1)" && is "$1: carol's session is gone from her socket and she is still in the room" || is "$1: carol is NOT in the room any more: the two room lines below say nothing"
+    pushed "a room's message, carol's session held in the room" c fmuc dave@$DOMAIN secret-dave $R dave groupchat
+    [ "$got" -ge 1 ] && is "$1: a room's message is pushed to a held session" || is "$1: a room's message is NOT pushed to a held session"
+    pushed "the same, naming her" c fmuc dave@$DOMAIN secret-dave $R dave mention:carol
+    [ "$got" -ge 1 ] && is "$1: a mention in a room is pushed to a held session" || is "$1: a mention in a room is NOT pushed to a held session"
+    wait $maker 2>/dev/null || true
+    echo "      the room's maker: $(xargs < "$state/maker.log" | cut -c1-200)"
+}
+if ours; then push_round "push"; else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
+
+# --- the gateways' account probe
+probe() { out=$(comp "<iq type='get' id='p1' from='telegram.$DOMAIN' to='$1@$DOMAIN'><ping xmlns='urn:xmpp:ping'/></iq>" \
+        "<message type='chat' id='p2' from='probe@telegram.$DOMAIN' to='$1@$DOMAIN'><no-store xmlns='urn:xmpp:hints'/></message>"); }
+for who in ann carol; do
+    case $who in ann) state_="signed out" ;; carol) state_="its session held"; ours || continue ;; esac
+    o=$(offline $who) n=$(pushes) a=$(sql "SELECT count(*) FROM ofMessageArchive")
+    probe $who; show; sleep "${WAIT:-8}"
+    check "the probe to an account that is there ($state_): the ping is answered" matches '^got iq result'
+    check "the probe ($state_) leaves nothing in the offline store" [ "$(offline $who)" = "$o" ]
+    check "the probe ($state_) pushes nothing" [ "$(pushes)" = "$n" ]
+    [ "$(sql "SELECT count(*) FROM ofMessageArchive")" = "$a" ] && is "the probe ($state_) is not in the archive" || is "the probe ($state_) IS in the archive"
+done
+probe nobody; show
+matches '^got \(iq \(result\|error\)\|message error\)' && is "the probe to an address nobody has: $(grep '^got \(iq \(result\|error\)\|message error\)' <<<"$out" | xargs)" ||
+    is "the probe to an address nobody has: silence, for the ping and the message"
+o=$(offline ann) n=$(pushes)
+out=$(comp "<message type='chat' id='p3' from='probe@telegram.$DOMAIN' to='ann@$DOMAIN'><body>control</body></message>"); sleep "${WAIT:-8}"
+check "the control, the same message with a body, waits in the offline store" [ "$(offline ann)" -gt "$o" ]
+! ours || check "and is pushed" [ "$(pushes)" -gt "$n" ]
+
+# --- the server started again
+if ours; then
+    compose restart openfire >/dev/null 2>&1; wait_for 240 up || { compose logs --tail 40 openfire; exit 1; }
+    compose restart apushd >/dev/null 2>&1 || true
+    back() { [ "$(alog | grep -c msg=connected || true)" -ge 2 ]; }; wait_for 60 back || true
+    pushed "after the restart, no new enable: a message to ann" c fsend bob@$DOMAIN secret-bob ann@$DOMAIN message
+    check "after a restart the phone is still pushed, with no new enable" [ "$got" -ge 1 ]
+    push_round "after a restart"
+fi
+out=$(compose logs --no-log-prefix openfire 2>&1 | grep -E '^[0-9: -]* (ERROR|WARN)' | sed 's/^[0-9. :-]*//' | cut -c1-160 | sort | uniq -c | sort -rn | head -12 || true)
+echo "      the server's warnings and errors, by kind:"; show
+exit $fail

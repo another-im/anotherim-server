@@ -255,6 +255,10 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
 
 def sasl2_password(host, port, jid, password, user_agent, want_token=False, device=None, inline="", bind_extra="",
                    name_user=True):
+    if os.environ.get("LEGACY_LOGIN"):  # a server without SASL2 (Openfire 5.1.2): SASL PLAIN, a resource bound
+        s = legacy_login(host, port, jid, password)
+        s.bound = jid
+        return s, None
     scram = Scram(jid.split("@", 1)[0], password)
     inline += "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>" % NS_FAST if want_token else ""
     return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent, device, bind_extra,
@@ -1728,6 +1732,29 @@ def recv(host, port, jid, password, seconds):
     c.s.close()
 
 
+def inbox(host, port, jid, password, seconds):
+    """What waits for JID: the offline store's number before any presence
+    (XEP-0013), then every message that comes in SECONDS after it, whole;
+    the number alone with SECONDS 0."""
+    c = Session(host, port, jid, password)
+    r = c.ask("<query xmlns='http://jabber.org/protocol/disco#info' node='http://jabber.org/protocol/offline'/>",
+              to=jid.split("/")[0])
+    n = [v.text for f in r.iter("{jabber:x:data}field") if f.get("var") == "number_of_messages"
+         for v in f.iter("{jabber:x:data}value")]
+    print("offline: %s" % (n[0] if n else outcome(r)), flush=True)
+    c.s.close()     # a session that asked for the store is not sent it at its presence (XEP-0013): another one
+    if not seconds:
+        return
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    c.drain(seconds)
+    for el in c.events:
+        if el.tag == q(NS_CLIENT, "message"):
+            print("message %s" % ET.tostring(el).decode().replace("\n", " "), flush=True)
+    print("done", flush=True)
+    c.s.close()
+
+
 def idle(host, port, jid, password, mode, seconds):
     """A client that logs in, sends its presence and then idles: `answer`
     answers the server's pings (and, with stream management, its <r/>);
@@ -2079,16 +2106,22 @@ NS_PUSH = "urn:xmpp:push:0"
 
 def legacy_login(host, port, jid, password, bind=True):
     """A stream on HOST:PORT (direct TLS) logged in as JID with SASL PLAIN
-    (SCRAM over SASL2 where the server does not offer it: our image),
+    (SCRAM-SHA-256, still SASL as RFC 6120 has it, where the server offers no PLAIN: our image),
     a resource bound (or not, to resume a session there)."""
     user, domain = jid.split("@", 1)
     s = Stream(host, port, domain)
-    features = s.expect(q(NS_STREAMS, "features"))
-    if bind and "PLAIN" not in [m.text for m in features.iter(q(NS_SASL, "mechanism"))]:
-        s.close()
-        return sasl2_password(host, port, jid, password, str(uuid.uuid4()))[0]
-    s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
-    el = s.read()
+    offered = [m.text for m in s.expect(q(NS_STREAMS, "features")).iter(q(NS_SASL, "mechanism"))]
+    if "PLAIN" in offered or "SCRAM-SHA-256" not in offered:
+        s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
+        el = s.read()
+    else:   # a server that offers no PLAIN (our image): SCRAM-SHA-256, still SASL as RFC 6120 has it
+        scram = Scram(user, password)
+        s.write("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>" % (NS_SASL, b64(scram.first)))
+        el = s.read()
+        if el is not None and el.tag == q(NS_SASL, "challenge"):
+            s.write("<response xmlns='%s'>%s</response>"
+                    % (NS_SASL, b64(scram.final(base64.b64decode(el.text or "").decode()))))
+            el = s.read()
     if el is None or el.tag != q(NS_SASL, "success"):
         s.close()
         raise Refused("SASL: %s" % (None if el is None else ET.tostring(el).decode()))
@@ -2182,6 +2215,8 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
             if el.tag == q(NS_SM, "r"):
                 s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
             if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").lower() == room.lower():
+                if el.get("type") == "error":
+                    raise RuntimeError("the join was refused: %s" % ET.tostring(el).decode()[:300])
                 break
     form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
                    for k, v in (f.split("=", 1) for f in fields))
@@ -2203,6 +2238,16 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
     s.write("<presence/>")
     time.sleep(1)
     if mode == "hibernate":
+        # everything read before the socket goes: with data unread the kernel sends a reset, Openfire takes a
+        # reset for a stream error, and a session closed with an error is ended, not held
+        while True:
+            el = s.read(1)
+            if el is None:
+                break
+            if el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+                h += 1
+            if el.tag == q(NS_SM, "r"):
+                s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         time.sleep(0.5)
         s.sock.close()      # no </stream>: the session waits to be resumed
@@ -2255,6 +2300,8 @@ def fmuc(host, port, jid, password, room, nick, *kinds_):
         if el is None:
             raise RuntimeError("no answer to the join")
         if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").lower() == (room + "/" + nick).lower():
+            if el.get("type") == "error":
+                raise RuntimeError("the join was refused: %s" % ET.tostring(el).decode()[:300])
             break
     # a new room is locked until configured: accept the default
     s.write("<iq type='set' to=%s id='cfg'><query xmlns='http://jabber.org/protocol/muc#owner'>"
@@ -3943,6 +3990,8 @@ if __name__ == "__main__":
         roster(args[0], int(args[1]), *args[2:])
     elif cmd == "classic" and len(args) == 5:
         classic(args[0], int(args[1]), *args[2:])
+    elif cmd == "inbox" and len(args) == 5:
+        inbox(args[0], int(args[1]), args[2], args[3], float(args[4]))
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
     elif cmd == "phone" and len(args) >= 8 and args[6] in ("sm", "csi", "nosm", "noenable", "healthy"):
