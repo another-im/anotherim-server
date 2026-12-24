@@ -85,8 +85,9 @@ check "MUX is connected as $svc" logged mux "connected as $svc"
 for u in ann bob carol faye dave frank olga pia; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
 
 # --- rooms
-out=$(c groupchat ann@$DOMAIN secret-ann stock@$svc ann "made the stock way" | tail -3)
-note "a room made the stock way, by entering stock@$svc: $(tr '\n' ' ' <<<"$out" | cut -c1-200)"
+# as a client does it: it enters an address nobody has and, told that the room is new (201), sends the settings form
+out=$(c room ann@$DOMAIN secret-ann stock@$svc ann | tail -2; c groupchat ann@$DOMAIN secret-ann stock@$svc ann "made the stock way" | tail -1)
+note "a room made the stock way, by entering stock@$svc and sending its form ($(sed -n 's/^MUX_POLICY_CREATE_BY_PRESENCE=/the frame set create-by-presence to /p' "$state/mux/env")): $(tr '\n' ' ' <<<"$out" | cut -c1-200)"
 out=$(c mammuc bob@$DOMAIN secret-bob stock@$svc bob | tail -3)
 note "and read by another: $(tr '\n' ' ' <<<"$out" | cut -c1-200)"
 out=$(c muxroom ann@$DOMAIN secret-ann $svc lounge)
