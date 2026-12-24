@@ -84,7 +84,10 @@ cp prosody/prosody.cfg.lua "$cfg"
 for m in $off; do sed -i "/^modules_enabled = {/,/^}/s/\"$m\"; *//" "$cfg"; done
 sed -i 's/^disable_sasl_mechanisms = { "PLAIN"; /disable_sasl_mechanisms = { /' "$cfg"
 printf '\nComponent ("probe."..domain)\n\tcomponent_secret = "probe-secret"\n' >> "$cfg"
-printf 'services:\n  prosody:\n    volumes:\n      - %s:/etc/prosody/prosody.cfg.lua:ro,z\n' "$cfg" > "$state/combo.yaml"
+printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    volumes:' \
+    "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
+    '  postgres: {cpus: 0.5, mem_limit: 1g}' '  apushd: {cpus: 0.25, mem_limit: 256m}' \
+    '  turn: {cpus: 0.25, mem_limit: 256m}' > "$state/combo.yaml"
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
