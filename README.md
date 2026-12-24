@@ -255,7 +255,7 @@ work goes on; this table is renewed with it.
 | all parts at once | MUX 0.3.3 and tackygram 0.6.5: 41/0 | MUX 0.3.3 and tackygram 0.6.5: in the whole run above | MUX 0.3.3 and tackygram 0.6.5: in the whole run above |
 | a person's day with our real client engine (libtacky 1.4.5 and 1.5.0-rc1) | its move from 0.1 with 1.4.5 and 1.5.0-beta1 seen | **whole**: 51/0 | none |
 | the move of a 0.1.x deployment | **whole**: 32/0 with 300,000 messages; by the README's own commands in one shell 37/0, an empty or a cut file stops it; our client engine sees nothing but an ordinary restart | | |
-| parts turned on, off and on again on a running server | **whole**: 43/0; an update of a running one 14/0, 35 seconds | **whole**: 43/0; every switch restarts the server | not yet |
+| parts turned on, off and on again on a running server | **whole**: 43/0; an update of a running one 18/0, 35 seconds | **whole**: 43/0; every switch restarts the server | not yet |
 
 ## What the server does
 
@@ -1254,7 +1254,10 @@ server's own rooms stays on `mux:0.3`. A deployment keeps the MUX image
 it names: one that became `ROOMS=mux` on an older MUX is told the image
 that makes rooms by joining possible. It is seen working with MUX
 0.4.0-rc1, on Prosody: a room made by joining, and its message read by
-another ordinary client. `ROOMS_BY_JOIN` says whether MUX is told
+another ordinary client. **Who is rung for a room:** a member who joined
+with an ordinary client is pushed while their session lives or is held,
+not after signing out; one who joined MUX's own way, as our apps do, is
+pushed then too. `ROOMS_BY_JOIN` says whether MUX is told
 (`MUX_POLICY_CREATE_BY_PRESENCE` in `state/<domain>/mux/env`):
 
 - a deployment **made new** with `ROOMS=mux` has `ROOMS_BY_JOIN=1`;
