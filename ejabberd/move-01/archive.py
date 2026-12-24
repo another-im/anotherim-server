@@ -36,6 +36,11 @@ def main(path):
     db = sqlite3.connect("file:%s?mode=ro&immutable=1" % path, uri=True)
     out = sys.stdout
     out.write("BEGIN;\n")
+    # a second import would double the archive (these are INSERTs alone):
+    # into an archive that has a row, nothing is imported
+    out.write("DO $$ BEGIN IF EXISTS (SELECT 1 FROM archive) THEN RAISE EXCEPTION "
+              "'the archive already has messages: this import was run before, or the server has started; "
+              "nothing was imported'; END IF; END $$;\n")
     for table, columns in TABLES:
         for row in db.execute("select %s from %s" % (columns, table)):
             out.write("INSERT INTO %s(%s) VALUES (%s);\n" % (table, columns, ", ".join(literal(v) for v in row)))

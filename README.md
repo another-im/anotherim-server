@@ -818,13 +818,20 @@ on a loaded machine.
    server started again for step 2:
 
    ```sh
+   umask 077                          # these files hold every account's password verifier and every message
+   E=docker                           # or podman: the engine this deployment runs on (the one make uses)
    make down DOMAIN=<domain>
    cp -a state/<domain> state-<domain>.copy
    for v in database uploads; do      # <project>: COMPOSE_PROJECT_NAME in compose.env
-       docker run --rm -v <project>_$v:/v:ro -v "$PWD":/b docker.io/library/python:3-slim tar -C /v -cf /b/$v.tar .
+       $E run --rm -v <project>_$v:/v:ro -v "$PWD":/b docker.io/library/python:3-slim tar -C /v -cf /b/$v.tar .
    done
+   tar -tf database.tar | grep -q ejabberd.sqlite || echo "database.tar is NOT the deployment's volume: stop here"
    make up DOMAIN=<domain>
    ```
+
+   The line before the last matters: with the wrong engine or project
+   name the copy is made of a new, empty volume, without an error, and
+   you would learn it only when the way back is needed.
 
    (A volume is put back by the reverse: its contents removed, then `tar
    -C /v -xf /b/<name>.tar` in such a container with the volume mounted
@@ -834,19 +841,21 @@ on a loaded machine.
    same export is called inside the node:
 
    ```sh
-   C="docker compose --env-file state/<domain>/compose.env"
+   C="$E compose --env-file state/<domain>/compose.env"
    $C exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"<domain>\">>, \"/opt/ejabberd/database/export.sql\")." |
        $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e'   # answers {ok, ok}
    $C exec -T ejabberd cat /opt/ejabberd/database/export.sql > export.sql
    ```
-3. **Stop it, and take this tree.** `$C down` (the containers; the volumes
+3. **Stop it, and take this tree**, right after step 2: what changes on
+   the server between the export and the stop (a registration, a contact
+   added) does not come along. `$C down` (the containers; the volumes
    stay), then check out this release in the same directory (`state/` is
    not the repository's and stays).
 4. **The archive**, which the export does not read: it is in SQLite, in
    the `database` volume. The script opens the file read-only.
 
    ```sh
-   docker run --rm --network none -v <project>_database:/db:ro \
+   $E run --rm --network none -v <project>_database:/db:ro \
        -v "$PWD/ejabberd/move-01/archive.py:/archive.py:ro" docker.io/library/python:3-slim \
        python3 /archive.py /db/ejabberd.sqlite > archive.sql      # <project>: COMPOSE_PROJECT_NAME in compose.env
    ```
@@ -863,14 +872,34 @@ on a loaded machine.
    make pg-schema DOMAIN=<domain> SERVER_TABLES=1      # says: made; the server is not running
    ```
 6. **The import**, then the sequences, once (without them every publish
-   that makes a new PEP node fails); then the server, for the first time:
+   that makes a new PEP node fails); then the server, for the first time.
+   One chain: a file that does not go in whole stops it, nothing of that
+   file stays in the database, and the server is not started on half the
+   accounts. (An account whose row had failed would be a free name for
+   whoever registers first.)
 
    ```sh
-   P='psql -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -'
-   $C exec -T postgres sh -c "$P" < export.sql
-   $C exec -T postgres sh -c "$P" < archive.sql
-   $C exec -T postgres sh -c "$P" < ejabberd/move-01/sequences.sql
+   P='psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+   $C exec -T postgres sh -c "$P -1 -f -" < export.sql &&
+   $C exec -T postgres sh -c "$P -f -" < archive.sql &&
+   $C exec -T postgres sh -c "$P -1 -f -" < ejabberd/move-01/sequences.sql &&
    make up DOMAIN=<domain>
+   ```
+
+   If it stops: read the error, and start again from an empty database
+   (the way back below says how the PostgreSQL volume is removed), not
+   from the middle. The archive's file refuses an archive that already
+   has messages, so it is never imported twice.
+7. **Take the files away.** `export.sql` and `archive.sql` hold every
+   account's password verifier and every message; the two `.tar` files
+   and `state-<domain>.copy` are the way back and hold the same. Remove
+   the first two now, and the copy of the export in the old volume; move
+   the way back somewhere that is not this directory, and remove it once
+   you are sure:
+
+   ```sh
+   rm export.sql archive.sql
+   $E run --rm -v <project>_database:/v docker.io/library/python:3-slim rm -f /v/export.sql
    ```
 
 **The way back:** `$C down`, check out `v0.1.1` again, **replace**

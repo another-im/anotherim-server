@@ -158,7 +158,6 @@ t=$(date +%s)
 "$ENGINE" run --rm --network none -v "$vol:/db:ro" -v "$root/ejabberd/move-01/archive.py:/archive.py:ro,Z" "$PYTHON_IMAGE" \
     python3 /archive.py /db/ejabberd.sqlite > "$old/archive.sql"
 echo "      the SQLite archive by ejabberd/move-01/archive.py: $(grep -c '^INSERT INTO archive(' "$old/archive.sql" || true) messages, $(grep -c '^INSERT INTO archive_prefs' "$old/archive.sql" || true) preferences, $(( $(date +%s) - t )) s, $(du -h "$old/archive.sql" | cut -f1)"
-cat "$old/archive.sql" >> "$old/export.sql"
 ocompose down >/dev/null 2>&1    # the containers; the volumes stay
 
 echo "--- step 3: this tree's make env on the same state directory (MOVED_FROM_01=1)"
@@ -186,11 +185,19 @@ out=$(cd "$root" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose
 check "make pg-schema SERVER_TABLES=1 makes ejabberd's tables and leaves no server running" \
     eval 'matches "made; the server is not running" && [ -z "$(ncompose ps -q ejabberd 2>/dev/null)" ]'
 t=$(date +%s)
-out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=0 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$old/export.sql" 2>&1 || true)
-echo "      psql: $(( $(date +%s) - t )) s, $(grep -c ERROR <<<"$out" || true) errors; the first: $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
-check "psql -f takes the file without an error" eval '! grep -q ERROR <<<"$out"'
+# README's own lines: each file by itself, stopped at an error, the export and the sequences one transaction each
+P='psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+rc=0; out=$(ncompose exec -T postgres sh -c "$P -1 -f -" < "$old/export.sql" 2>&1) || rc=$?
+echo "      psql, the export: $(( $(date +%s) - t )) s, exit $rc; $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
+check "psql takes the export whole, in one transaction, without an error" eval '[ $rc = 0 ] && ! grep -q ERROR <<<"$out"'
+t=$(date +%s); rc=0; out=$(ncompose exec -T postgres sh -c "$P -f -" < "$old/archive.sql" 2>&1) || rc=$?
+echo "      psql, the archive: $(( $(date +%s) - t )) s, exit $rc; $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
+check "and the archive" eval '[ $rc = 0 ] && ! grep -q ERROR <<<"$out"'
+rc=0; out=$(ncompose exec -T postgres sh -c "$P -f -" < "$old/archive.sql" 2>&1) || rc=$?
+check "the archive a second time is refused whole: it is never imported twice" \
+    eval '[ $rc != 0 ] && grep -q "the archive already has messages" <<<"$out"'
 # the sequences after the imported ids (ejabberd/move-01/sequences.sql says why)
-out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$root/ejabberd/move-01/sequences.sql" 2>&1) || { show; }
+out=$(ncompose exec -T postgres sh -c "$P -1 -f -" < "$root/ejabberd/move-01/sequences.sql" 2>&1) || { show; }
 check "the sequences are set after the imported ids" eval '! grep -q ERROR <<<"$out"'
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig
 out=$(cd "$root" && make --no-print-directory -s up DOMAIN=$DOMAIN 2>&1) || { show; }
