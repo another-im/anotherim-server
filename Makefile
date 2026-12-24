@@ -35,7 +35,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1] [MATRIX_GW=1]
+#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
 #            [PROTOCOLS="xmpp matrix imap"] [FEDERATION=off|"friend.example other.example"]
@@ -67,7 +67,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
+.PHONY: image publish module-deb test-module-deb test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -121,6 +121,10 @@ module-deb:
 # The .debs of make module-deb beside ProcessOne's own ejabberd .deb (tests/module-deb.sh).
 test-module-deb: module-deb
 	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/module-deb.sh
+
+# The Matrix gateway refused at make env; dry, nothing is started.
+test-matrix-off:
+	tests/matrix-off.sh
 
 test-matrix-deb: module-deb
 	ENGINE=$(ENGINE) tests/matrix-deb.sh dist

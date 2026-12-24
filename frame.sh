@@ -68,6 +68,10 @@ was_on() {
 is_on() {   # is_on NAME: its switch is 1 (after switches)
     eval "[ -n \"\${$(cget "$1" switch):-}\" ]"
 }
+# withdrawn NAME: the part is withdrawn and nothing lets it through; prints the reason
+withdrawn() {
+    _r=$(cget "$1" withdrawn) && ! { _u=$(cget "$1" unless) && eval "[ \"\${$_u:-}\" = 1 ]"; } && echo "$_r"
+}
 # switches: every part's switch (TACKYGRAM, MUX, ...) becomes 1 or empty: as
 # given (1 or 0), else as the deployment has it, else off. A part that is
 # withdrawn (withdrawn=REASON in its description) is refused when asked
@@ -85,8 +89,8 @@ switches() {
         esac
         if [ -n "$_v" ] && _why=$(cget "$_c" withdrawn) &&
             ! { _u=$(cget "$_c" unless) && eval "[ \"\${$_u:-}\" = 1 ]"; }; then
-            [ "$_v" = had ] || die "$_sw=1 is not to be had: $_why"
-            echo "${0##*/}: $(cget "$_c" title) is off from now on: $_why. What it kept in state/$DOMAIN and in the database stays." >&2
+            [ "$_v" = had ] || die "$_sw=1: $_why"
+            echo "${0##*/}: $_why: this deployment goes on without it, what it kept (its keys, its data) stays" >&2
             _v=
         fi
         [ "$_v" != had ] || _v=1
@@ -117,7 +121,7 @@ unfit() {
     s=${2:-$SERVER} f=$here/components/$1/component srv=$here/${2:-$SERVER}/server
     if r=$(get "$f" planned); then echo "not available yet: $r"; return; fi
     if r=$(get "$f" withdrawn) && ! { u=$(get "$f" unless) && eval "[ \"\${$u:-}\" = 1 ]"; }; then
-        echo "not to be had: $r"; return
+        echo "$r"; return
     fi
     if only=$(get "$f" servers) && ! has_word "$s" $only; then
         echo "$(get "$f" servers_why || echo "it goes with $only alone")"; return

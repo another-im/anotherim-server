@@ -21,13 +21,14 @@
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
 #   the parts   a directory under components/, each with its switch:
-#               TACKYGRAM, DELTAGRAM, MUX, MATRIX_GW (1 or 0). On when
+#               TACKYGRAM, DELTAGRAM, MUX (1 or 0); MATRIX_GW, which is
+#               switched off (refused but in the gateway's own rigs). On when
 #               compose.env's COMPOSE_FILE names its file. A part the server
 #               cannot carry is refused, with the servers that can.
 #   PROTOCOLS   the protocols the deployment speaks, by name: the server's
-#               own (xmpp) and those of the parts (matrix: MATRIX_GW; imap:
-#               DELTAGRAM, which is the Delta Chat gateway and not mail
-#               hosting). Given, it turns on the first part there is for
+#               own (xmpp) and those of the parts (imap: DELTAGRAM, which
+#               is the Delta Chat gateway and not mail hosting; matrix:
+#               nothing to be had now, and refused saying so). Given, it turns on the first part there is for
 #               each protocol named and turns off the parts of those left
 #               out. Not kept by itself: it is what the parts say.
 #   FEDERATION  on (the default), off, or the domains federation is with

@@ -104,10 +104,14 @@ echo "      $out"
 check "two parts on one port: refused, naming both" grep -q 'port 5555/tcp is asked for twice' <<<"$out"
 out=$(mk env DOMAIN=$D IP=192.0.2.8 SYNAPSE=1 || true)
 check "a planned part is refused as not available yet, with what exists" \
-    grep -q 'SYNAPSE=1 is not available yet: .*MATRIX_GW=1' <<<"$out"
-mk env DOMAIN=m.$D IP=192.0.2.8 'PROTOCOLS=xmpp matrix imap' DELTAGRAM_IMAGE=x >/dev/null
-check "PROTOCOLS passes the planned parts over for those that exist" \
-    line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.deltagram.yaml:compose.matrix-gw.yaml
+    grep -q 'SYNAPSE=1 is not available yet: a Matrix homeserver of its own is not built' <<<"$out"
+mk env DOMAIN=m.$D IP=192.0.2.8 'PROTOCOLS=xmpp imap' DELTAGRAM_IMAGE=x >/dev/null
+check "PROTOCOLS passes the planned part over for the one that exists" \
+    line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.deltagram.yaml
+out=$(mk env DOMAIN=m.$D IP=192.0.2.8 'PROTOCOLS=xmpp matrix' || true)
+echo "      $(head -1 <<<"$out")"
+check "PROTOCOLS with matrix: nothing to be had; it says that the gateway is switched off and what replaces it is not there yet" \
+    grep -q 'PROTOCOLS: matrix cannot be had with SERVER=ejabberd: the Matrix gateway mod_matrix_gw is switched off, and what replaces it (matrigram) is not available yet' <<<"$out"
 check "PROTOCOLS=xmpp turns them off again" \
     eval 'mk env DOMAIN=m.$D IP=192.0.2.8 PROTOCOLS=xmpp >/dev/null; line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml'
 # a part that is withdrawn: refused when asked for, taken from a deployment that has it, let through for a test
@@ -116,15 +120,15 @@ mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 >/dev/null
 printf '%s\n' 'withdrawn=the Example gateway is being replaced' 'unless=BRIDGE_TEST' >> "$t/components/bridge/component"
 out=$(mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 || true)
 check "a withdrawn part asked for is refused with its reason, the deployment as it was" \
-    eval 'grep -q "BRIDGE=1 is not to be had: the Example gateway is being replaced" <<<"$out" && grep -q components/bridge "$t/state/w.$D/compose.env"'
+    eval 'grep -q "BRIDGE=1: the Example gateway is being replaced" <<<"$out" && grep -q components/bridge "$t/state/w.$D/compose.env"'
 out=$(mk env DOMAIN=w.$D IP=192.0.2.8)
 check "a deployment that has it loses it at the next make env and is told so; its secret and env stay" \
-    eval 'grep -q "the Example gateway is off from now on" <<<"$out" && ! grep -q bridge "$t/state/w.$D/compose.env" &&
+    eval 'grep -q "the Example gateway is being replaced: this deployment goes on without it" <<<"$out" && ! grep -q bridge "$t/state/w.$D/compose.env" &&
           grep -q BRIDGE_COMPONENT "$t/state/w.$D/secrets.env" && [ -f "$t/state/w.$D/bridge/env" ]'
 echo "serves=example" >> "$t/components/bridge/component"
 out=$(mk env DOMAIN=w.$D IP=192.0.2.8 'PROTOCOLS=xmpp example' || true)
 check "PROTOCOLS naming its protocol finds nothing to be had, and says why" \
-    grep -q 'PROTOCOLS: example cannot be had with SERVER=ejabberd: not to be had: the Example gateway is being replaced (BRIDGE=1)' <<<"$out"
+    grep -q 'PROTOCOLS: example cannot be had with SERVER=ejabberd: the Example gateway is being replaced (BRIDGE=1)' <<<"$out"
 mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 BRIDGE_TEST=1 >/dev/null
 check "with the variable its unless= names, it is on (a test rig)" grep -q components/bridge "$t/state/w.$D/compose.env"
 # make up asks the image whether it knows a setting the deployment relies on

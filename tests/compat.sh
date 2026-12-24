@@ -6,7 +6,10 @@
 #
 #   tests/compat.sh       `make test-compat`
 #
-# OLD (default master) is the tree the ejabberd deployments are made by,
+# OLD (default 672ffc9, master) is the tree the ejabberd deployments are made
+# by, OLD_GW (default f8362cc, master before the Matrix gateway was switched
+# off) the one that makes a deployment with the gateway on, which OLD and
+# this tree then both take on without it,
 # OLD_PROSODY (default abf375d, where SERVER=prosody came) the Prosody
 # ones', OLD_OPENFIRE (default 6f006d3, feat/of-image) the Openfire ones'. Each is checked out into a temporary directory beside a copy of
 # this tree, and for every case below:
@@ -28,7 +31,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-OLD=${OLD:-master}
+OLD=${OLD:-672ffc9}
+OLD_GW=${OLD_GW:-f8362cc}
 OLD_PROSODY=${OLD_PROSODY:-abf375d}
 OLD_OPENFIRE=${OLD_OPENFIRE:-6f006d3}
 IP=192.0.2.7
@@ -42,6 +46,7 @@ tree() {    # tree REF DIR: REF's files in DIR
     mkdir -p "$2" && git -C "$root" archive "$1" | tar -xf - -C "$2"
 }
 tree "$OLD" "$tmp/old"
+tree "$OLD_GW" "$tmp/old-gw"
 tree "$OLD_PROSODY" "$tmp/old-prosody"
 tree "$OLD_OPENFIRE" "$tmp/old-openfire"
 mkdir "$tmp/new" && tar -C "$root" --exclude=./state --exclude=./.git --exclude=./dist -cf - . | tar -xf - -C "$tmp/new"
@@ -141,7 +146,7 @@ run() {
 
 run old plain
 run old every TACKYGRAM=1 TG_API_ID=12345 TG_API_HASH=0123abcd TACKYGRAM_CALL_PORTS=50300-50349 TACKYGRAM_TEST_DC=1 \
-    DELTAGRAM=1 LEGACY_MX=mx.example.net:25 "SMARTHOST=smtp.example.net:587 gw:pass" MUX=1 MATRIX_GW=1 \
+    DELTAGRAM=1 LEGACY_MX=mx.example.net:25 "SMARTHOST=smtp.example.net:587 gw:pass" MUX=1 \
     PUBLIC_PUSH=1 "PUBLIC_PUSH_DENY=spam.example.net,bad.example.net" CERTS=acme FCM_KEY="$tmp/fcm.json" \
     POW_DIFFICULTY=4 REGISTRATION_TIMEOUT=60 ANONYMOUS_POW=3 UPLOAD_PORT=6445 NOFILE=65536 TACKYGRAM_HTTPS_PORT=6444
 run old database SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_PORT=6432 SQL_DATABASE=chat SQL_USER=chat SQL_SSL=1 SQL_POOL=20 MUX=1
@@ -153,6 +158,16 @@ run old-prosody prosody-every SERVER=prosody TACKYGRAM=1 MUX=1 CERTS=acme USER_I
 run old-openfire openfire SERVER=openfire
 run old-openfire openfire-every SERVER=openfire TACKYGRAM=1 MUX=1 CERTS=acme PUBLIC_PUSH=1 HEAP=1g \
     POW_DIFFICULTY=4 ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_POOL=20
+# a deployment with the Matrix gateway on, from before it was switched off:
+# master and this tree go on without it, the same way
+d=gateway.example.org
+mk old-gw env $d MATRIX_GW=1 MUX=1 && copy "$(st old-gw $d)" "$(st old $d)"
+echo "--- gateway: made by $OLD_GW with MATRIX_GW=1"
+step old gateway again
+check "gateway: it is off, its signing key kept" \
+    eval '! grep -q matrix-gw "$(st new $d)/compose.env" && ! grep -q "^MATRIX_GW=" "$(st new $d)/settings.env" &&
+          [ "$(grep MATRIX_KEY "$(st new $d)/secrets.env")" = "$(grep MATRIX_KEY "$(st old-gw $d)/secrets.env")" ]'
+step old gateway off MATRIX_GW=0 MUX=0
 # iOS push: apns.p8 put there by hand, its settings given at every make env
 d=apns.example.org
 mk old env $d && touch "$(st old $d)/apushd/apns.p8"
@@ -185,6 +200,7 @@ for t in old new; do mk $t env $d MUX=1 TACKYGRAM=1; done
 both old $d <<'LIST'
 CERTS=dns
 MUX=2
+MATRIX_GW=1
 MODE=cluster
 MODE=cluster NODE=10.0.0.2 CERTS=acme UPLOAD_DIR=/
 TACKYGRAM_CALL_PORTS=50100-50199
@@ -210,6 +226,7 @@ both - $d <<'LIST'
 SERVER=prosody
 SERVER=jabberd2
 USER_INVITES=1
+PROTOCOLS=xmpp,matrix
 LIST
 d=refuse-p.example.org
 for t in old-prosody new; do mk $t env $d SERVER=prosody; done

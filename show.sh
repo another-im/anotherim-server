@@ -23,6 +23,7 @@ if [ -z "$DOMAIN" ]; then
     for c in $(components); do
         p=$(cget "$c" serves) || continue
         if r=$(cget "$c" planned); then row "$p" "$(cget "$c" switch)=1, $(cget "$c" title): not available yet"
+        elif r=$(withdrawn "$c"); then row "$p" "$(cget "$c" switch)=1: $r"
         else row "$p" "$(cget "$c" switch)=1: $(cget "$c" serves_note || cget "$c" title)"; fi
     done
     echo
@@ -30,6 +31,7 @@ if [ -z "$DOMAIN" ]; then
     for c in $(components); do
         f=$here/components/$c/component
         if r=$(get "$f" planned); then row "$(get "$f" switch)" "$(get "$f" title): not available yet"; continue; fi
+        if r=$(withdrawn "$c"); then row "$(get "$f" switch)" "$r"; continue; fi
         row "$(get "$f" switch)" "$(get "$f" title)$(b=$(get "$f" between) && echo ", between $(echo $b | sed 's/ / and /')"); with $(fits "$c")$(
             n=$(get "$f" needs) && echo "; needs of the server: $(for w in $n; do need_words $w; done | list)")"
     done
@@ -71,6 +73,7 @@ done
 on= off=
 for c in $(components); do
     cget "$c" planned >/dev/null && continue
+    ! withdrawn "$c" >/dev/null || is_on "$c" || continue
     if is_on "$c"; then on="$on $(cget "$c" switch)=1"; else off="$off $(cget "$c" switch)"; fi
 done
 row parts "${on:- none on}${off:+; off:$off}"

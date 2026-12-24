@@ -19,9 +19,8 @@ does not name a server, it is about ejabberd.
 
 Optional parts, each off until `make env` turns it on: the Telegram gateway
 [tackygram](https://dev.another.im/another-im/tackygram), the group rooms
-of [MUX](https://dev.another.im/another-im/mux), the Delta Chat (mail)
-gateway [deltagram](https://dev.another.im/another-im/deltagram) and the
-Matrix gateway. The Makefile builds the images, writes a deployment's
+of [MUX](https://dev.another.im/another-im/mux) and the Delta Chat (mail)
+gateway [deltagram](https://dev.another.im/another-im/deltagram). The Makefile builds the images, writes a deployment's
 environment and DNS zone, and checks them against what is there.
 
 ## What you choose
@@ -34,9 +33,9 @@ keeps them in `state/<domain>/`, and keeps every one you do not give again.
 |---|---|---|
 | `DOMAIN`, `IP` | the domain and the server's public IPv4 address | required |
 | `SERVER` | `ejabberd`, `prosody` or `openfire`: the server itself. Fixed once made | `ejabberd` |
-| `PROTOCOLS` | words of `xmpp`, `matrix`, `imap`: what the deployment speaks | `xmpp` |
+| `PROTOCOLS` | words of `xmpp`, `imap` (and `matrix`, which nothing serves now): what the deployment speaks | `xmpp` |
 | `FEDERATION` | `on`, `off`, or the domains it is with | `on` |
-| the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `MATRIX_GW=1` Matrix gateway, `PUBLIC_PUSH=1` push for other servers' accounts | off |
+| the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `PUBLIC_PUSH=1` push for other servers' accounts | off |
 | database | `SQL_HOST=...`: your PostgreSQL | a bundled one |
 | `CERTS` | `files` (your certificate) or `acme` (Let's Encrypt) | `files` |
 | `MODE` | `single` or `cluster` | `single` |
@@ -46,19 +45,19 @@ make show                           # what there is to choose, and which server 
 make show DOMAIN=chat.example.org   # what this deployment is
 ```
 
-`PROTOCOLS` is the short way to the parts. Today `matrix` means the Matrix
-gateway inside ejabberd (`MATRIX_GW=1`): your accounts are
-`@user:<domain>` to Matrix homeservers; it is not a homeserver for Matrix
-clients. `imap` means the Delta Chat gateway (`DELTAGRAM=1`): chat with
-Delta Chat users over mail; it is not mail hosting and there are no IMAP
-mailboxes. `make env` says so in a line when you choose either. The parts'
-own switches work as before, alone or beside `PROTOCOLS`.
+`PROTOCOLS` is the short way to the parts. Today `imap` means the Delta
+Chat gateway (`DELTAGRAM=1`): chat with Delta Chat users over mail; it is
+not mail hosting and there are no IMAP mailboxes, and `make env` says so in
+a line when you choose it. `matrix` has nothing behind it now: the Matrix
+gateway is switched off ("Matrix" below) and what replaces it is not
+available yet, so `make env` refuses the word and says why. The parts' own
+switches work as before, alone or beside `PROTOCOLS`.
 
 A choice the server cannot meet is refused, with the reason and what can be
 had instead, and nothing is written:
 
 ```
-make env: SERVER=prosody has no MATRIX_GW=1: the Matrix gateway is an ejabberd module (...). SERVER=ejabberd does.
+make env: SERVER=prosody has no DELTAGRAM=1: the Delta Chat gateway has not passed its tests on Prosody yet (...). SERVER=ejabberd does.
 ```
 
 "Federation" and "Checking DNS, ports and the certificate" below say more;
@@ -405,7 +404,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
   runs beside every node; MUX, the gateways and the directory run once,
   connected to any node, and every node's users reach them. The Matrix
-  gateway (`MATRIX_GW=1`) runs on every node, its rows in PostgreSQL
+  gateway (switched off now, "Matrix" below) would run on every node, its rows in PostgreSQL
   (ejabberd/modules/mod_matrix_gw/README.md, "In a cluster").
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
 - Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
@@ -485,7 +484,7 @@ below that it has are the same.) `ejabberd/ejabberd.yml` is the same everywhere.
   | variable | | default |
   |---|---|---|
   | `SERVER` | `ejabberd` or `prosody`, given once ("Two servers"; in `compose.env`) | `ejabberd` |
-  | `PROTOCOLS` | `xmpp`, `matrix`, `imap` ("What you choose"); not kept by itself: it is what the parts that are on say | `xmpp` |
+  | `PROTOCOLS` | `xmpp`, `imap` ("What you choose"); not kept by itself: it is what the parts that are on say | `xmpp` |
   | `FEDERATION` | `on`, `off` or domains ("Federation" below; in `compose.env` when not `on`) | `on` |
   | `USER_INVITES` | with `SERVER=prosody` alone: 1 lets every account invite new accounts | 0 |
   | `DOMAIN` | the XMPP domain | required |
@@ -498,7 +497,7 @@ below that it has are the same.) `ejabberd/ejabberd.yml` is the same everywhere.
   | `SQL_HOST`, `SQL_PORT`, `SQL_DATABASE`, `SQL_USER`, `SQL_POOL`, `SQL_SSL` | the PostgreSQL ("PostgreSQL" above); `SQL_HOST` not given or `postgres`: the bundled one | `postgres`, 5432, `ejabberd`, `ejabberd`, 10, 0 |
   | `GUEST_SERVICES` | not a setting: where a guest may write, `[conference.<domain>]`, and `mux.<domain>` with `MUX=1` | |
   | `ANONYMOUS_POW` | the guests' proof of work in hex digits, `auto` (`POW_DIFFICULTY`'s) or 0 for none | auto |
-  | `MATRIX_GW` | `1` turns the Matrix gateway on: the image then runs `ejabberd/matrix-gw.yml` (`ejabberd.yml` plus `mod_matrix_gw` and its 8448 listener) and `compose.matrix-gw.yaml` publishes 8448; `mod_megolm` is on either way | off |
+  | `MATRIX_GW` | the Matrix gateway `mod_matrix_gw`, switched off ("Matrix" below): `1` is refused, and a deployment that had it on loses it at the next `make env`; `mod_megolm` is on either way | off |
 
 - `secrets.env` (0600): the PostgreSQL's password (`SQL_PASSWORD`), the
   STUN secret and each component listener's `hosts` map (below), each made
@@ -545,11 +544,6 @@ secret in no one's env.
 - A (and AAAA) for `upload`, the TLS proxy's host for the uploads, unless
   `UPLOAD_URL` names another.
 
-Matrix federation (`MATRIX_GW=1`) needs no record of its own: other homeservers reach the
-gateway at `<domain>:8448`, the Matrix default (a deployment that cannot
-open 8448 on the domain delegates with `/.well-known/matrix/server`
-instead, ejabberd/modules/mod_matrix_gw/README.md).
-
 `proxy.<domain>`, the bytestreams
 proxy, needs no record: a client asks it over XMPP, and its answer gives
 the server's `IP` and port 7777, which the client connects to by address.
@@ -592,10 +586,6 @@ What goes with it:
 
 - `PUBLIC_PUSH=1` is other servers' accounts reaching `push.<domain>` over
   federation, from any server: beside `off` or a list `make env` refuses it.
-- The Matrix gateway federates with Matrix homeservers, all of them or not
-  at all (it has no list). Beside `FEDERATION=off` or a list `make env`
-  refuses `MATRIX_GW=1` unless you also say `MATRIX_FEDERATION=on`: XMPP
-  federation limited, Matrix open, and meant so.
 - Port 5269 stays published by compose either way; with `off` ejabberd
   answers there and refuses, Prosody does not listen.
 
@@ -614,9 +604,7 @@ checkable from here, and why). It exits 1 when a line is `WRONG`.
   deployment as it is (clients, clients' direct TLS, servers, each name
   other servers reach, calls); with the Delta Chat gateway SPF, the DKIM
   key, DMARC and the PTR of the address; that no `_xmpps-server` record
-  sends servers to a direct TLS port, which is not there; with the Matrix
-  gateway, that no `.well-known/matrix/server` or `_matrix-fed` SRV record
-  leads to another host.
+  sends servers to a direct TLS port, which is not there.
 - **Ports**: every TCP port of the server and the parts that are on, at
   `IP`: does it take a connection. UDP ports (calls, TURN, voice) cannot be
   seen this way and are listed as not checkable. From the server's own
@@ -630,9 +618,8 @@ is asked with `dig`, `drill` or `host`, whichever is there; without any of
 them, with a small query inside the server's own image. Where the zone's
 own name servers answer, they are asked, so that a fresh change is not
 judged by a resolver's cache; the first line says who was asked. No outside
-checking service is called. For Matrix it prints the address of the
-federation tester, https://federationtester.matrix.org/#<domain>, for you
-to open.
+checking service is called; where one is worth a look, its address is
+printed for you to open.
 
 ### Ports
 
@@ -645,8 +632,6 @@ Published on the host:
 - 5445 on the host's loopback alone (`UPLOAD_PORT`), the uploads over
   plain HTTP, for the TLS proxy that is `https://upload.<domain>` (see
   "Uploads");
-- 8448 for Matrix federation with `MATRIX_GW=1` (the Matrix gateway, our
-  fork of `mod_matrix_gw`: ejabberd/modules/mod_matrix_gw/README.md);
 - 3478 udp and tcp for STUN and TURN, with the relay range 49160-49199 udp;
 - 7777 tcp for the SOCKS5 bytestreams proxy (file transfers between peers
   that cannot connect to each other); open it in the firewall to wherever
@@ -1147,13 +1132,25 @@ prints, for that domain). Pushes for MUX's rooms need the
 `ejabberd-mod-apush` package of this release or later (`make module-deb`);
 an older one pushes none of them. Nothing else in ejabberd changes.
 
-Beyond that, Megolm channels (a channel whose room is a Matrix room the gateway hosts,
-open to Matrix users) need the Matrix gateway to take `mux.<domain>` as
-its Matrix user `@mux:<domain>`: the image's `mod_matrix_gw` (`MATRIX_GW=1`, `ejabberd/matrix-gw.yml`) has
-`service_users: [{host: "mux.@DOMAIN@", user: mux, name: MUX}]`, and a
-server on ProcessOne's package adds the same to its `mod_matrix_gw`
-(ejabberd/modules/mod_matrix_gw/README.md, "Service users and service
-rooms"). An account named `mux` is then refused by the gateway.
+Megolm channels (encrypted with Megolm, chosen when a channel is made) need
+no Matrix gateway: `mod_megolm` hands out their one-time keys. Channels
+that mirror a Matrix room did need one; MUX has refused to make them since
+0.2.0.
+
+### Matrix
+
+The server does not federate with Matrix now. `mod_matrix_gw`, our fork of
+ejabberd's Matrix gateway, is switched off (2026-12-24): `make env
+MATRIX_GW=1` is refused, and the next `make env` of a deployment that had
+it on turns it off and says so. Its signing key (`secrets.env`) and its
+rows in PostgreSQL stay: keep both, they say which Matrix rooms the users
+were in. Those rooms are out of reach meanwhile, and what is written there
+does not arrive. The module, its package and its rigs (`make test-matrix`,
+`test-matrix-cluster`) are still here, as the reference for what replaces
+it.
+
+A `/.well-known/matrix/server` that names this server, or a published port
+8448, has no use while it is off.
 
 ### Guests
 
