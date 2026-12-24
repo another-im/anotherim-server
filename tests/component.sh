@@ -231,6 +231,8 @@ check "SERVER=prosody: no line without the file" eval '! grep -q RESERVED "$t/st
 printf '%s\n' root front.desk > "$t/state/rp.$D/reserved-names"
 mk env DOMAIN=rp.$D IP=192.0.2.8 SERVER=prosody >/dev/null
 check "with it, RESERVED_NAMES is that list (no admin by name there)" line "$t/state/rp.$D/settings.env" 'RESERVED_NAMES=root front.desk'
+check "Openfire's anonymous logins are off at every start: the plugin turns them on once its fence is up" \
+    eval 'grep -qx "xmpp.auth.anonymous = false" "$root/openfire/openfire.properties" && grep -qxF "plugin.anotherim.guests.on = \${GUESTS}" "$root/openfire/openfire.properties"'
 check "the Openfire plugin's list is the file itself" cmp -s "$root/reserved-names" "$root/openfire/plugin/src/main/resources/reserved-names"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
 check "SERVER=openfire: no line without the file" eval '! grep -q RESERVED "$t/state/ro.$D/settings.env"'
