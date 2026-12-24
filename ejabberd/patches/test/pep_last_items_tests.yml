@@ -1,0 +1,15 @@
+# The ejabberd pep_last_items_tests starts: mnesia, the roster, the caps
+# (XEP-0115) and the PEP service, as ejabberd.yml has it but for the storage.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+modules:
+  mod_roster: {}
+  mod_caps: {}
+  mod_pubsub:
+    access_createnode: all
+    plugins:
+      - flat
+      - pep
