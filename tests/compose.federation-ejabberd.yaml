@@ -1,6 +1,6 @@
 # tests/federation.sh with SERVER=ejabberd: the deployment's server beside
 # the two peers of tests/compose.federation.yaml. This tree's ejabberd.yml
-# is mounted over the image's, so that the test is of the configuration as
+# and entry point (which belong together) are mounted over the image's, so that the test is of the configuration as
 # it is here whatever the image was built from.
 services:
   ejabberd:
@@ -9,6 +9,7 @@ services:
     ports: !reset []
     volumes:
       - ./ejabberd/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z
+      - ./ejabberd/entrypoint.sh:/usr/local/bin/ejabberd-entrypoint:ro,z
     networks:
       default:
         aliases: ["${DOMAIN:?}", "conference.${DOMAIN:?}"]

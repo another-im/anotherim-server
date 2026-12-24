@@ -19,7 +19,7 @@
 # answers it; an ordinary account is issued none); the ad-hoc admin
 # commands are offered to admin and not to the ordinary account. Exit
 # status 0 when every check holds; KEEP=1 leaves the container behind.
-# MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image, for a look at
+# MOUNT_CONFIG=1 runs this tree's ejabberd.yml and entry point on the image, for a look at
 # the configuration before an image is built from it; RUN_OPTS are more
 # options of the server's container (--cpus 2).
 set -euo pipefail
@@ -51,7 +51,7 @@ exists() { ctl check_account "$1" "$DOMAIN" >/dev/null 2>&1; }
 make_env
 certs
 mount=()
-[ "${MOUNT_CONFIG:-0}" != 1 ] || mount=(-v "$root/ejabberd/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z")
+[ "${MOUNT_CONFIG:-0}" != 1 ] || mount=(-v "$root/ejabberd/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z" -v "$root/ejabberd/entrypoint.sh:/usr/local/bin/ejabberd-entrypoint:ro,z")
 start_server ${mount[@]+"${mount[@]}"} ${RUN_OPTS:-}
 
 for name in admin administrator root postmaster abuse security support hostmaster webmaster noc sysadmin sysop; do
