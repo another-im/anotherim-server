@@ -518,6 +518,24 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   gateway (switched off now, "Matrix" below) would run on every node, its rows in PostgreSQL
   (ejabberd/modules/mod_matrix_gw/README.md, "In a cluster").
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
+- **What people notice when a node goes** (measured with three writing 5 to
+  8 messages a second, 2026-12-24; `tests/cluster-loss.sh`). A node
+  stopped, killed or replaced by a new one loses nothing: its people are
+  signed in on another node after half a second, a room that ran on it is
+  silent for up to 7 seconds, MUX's rooms for 2. A message a client got no
+  answer for and sends again may be there twice.
+  A host that vanishes without a word (power, cable) is another matter: the
+  others notice it only after about a minute. Messages written in that
+  minute to people whose connection was on it can be missing from their
+  archive, though the sender was told "received"; rooms, MUX's too, are
+  silent for a minute and a half, and what is written into them meanwhile
+  is there only if the client sends it again. ejabberd writes a message
+  into the recipient's archive in the recipient's own session, wherever
+  that is. `net_ticktime` in `ejabberd.yml` (60 seconds, ejabberd's
+  default) shortens that minute, for all nodes at once and with all of them
+  stopped: a short one takes a busy node or a brief cut for a dead one, and
+  what comes of that split mnesia does not heal by itself.
+- One ejabberd on a good host is simpler, and a cluster is no backup.
 - Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
   the load), `SQL_POOL=32`, PostgreSQL with `max_connections` above the
   pools' sum; `NOFILE` (compose.env, 524288) descriptors per node (rootless

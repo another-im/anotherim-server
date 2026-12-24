@@ -31,12 +31,12 @@ show() { sed 's/^/      /' <<<"$out"; }
 # the tables of a node's mnesia, their columns with them
 tables() { echo 'lists:sort([{T, mnesia:table_info(T, attributes), mnesia:table_info(T, storage_type), mnesia:table_info(T, type)} || T <- mnesia:system_info(tables)]).' | erl_eval "$1" | tr -d ' \n'; }
 # errors N: what node N's log calls an error or a crash since it was last asked
-declare -A read_to
 errors() {
-    local l n; l=$(compose logs --no-log-prefix "ejabberd$1" 2>&1); n=$(wc -l <<<"$l")
-    [ "$n" -ge "${read_to[$1]:-0}" ] || read_to[$1]=0
-    tail -n +$((${read_to[$1]:-0} + 1)) <<<"$l" | grep -E '\[(error|critical)\]|CRASH' || true
-    read_to[$1]=$n
+    local l n was; was=$(cat "$work/read.$1" 2>/dev/null || echo 0)
+    l=$("$ENGINE" logs "$(box "$1")" 2>&1); n=$(wc -l <<<"$l")
+    [ "$n" -ge "$was" ] || was=0        # a new container
+    tail -n +$((was + 1)) <<<"$l" | sed 's/\x1b\[[0-9;]*m//g' | grep -E '\[(error|critical)\]|CRASH' || true
+    echo "$n" >"$work/read.$1"
 }
 errors_all() {
     for n in 1 2 3; do
@@ -52,8 +52,10 @@ check "three nodes on $old ($(versions))" [ "$(versions)" = "$old $old $old" ]
 accounts ann bob carol dave pa >/dev/null
 tok=$(x token ejabberd1 5223 "ann@$DOMAIN" secret-ann phone 2>&1 | sed -n 's/^token //p')
 check "ann's phone has a FAST token" [ -n "$tok" ]
-x pclients ejabberd2 5223 "ann@$DOMAIN" secret-ann >"$work/clients.old" 2>&1 || true
-out=$(x push ejabberd2 5223 "pa@$DOMAIN" secret-pa "bob@$DOMAIN" Bob "push.$DOMAIN" tok-pa pushModule=demo 2>&1 || true)
+clients() { x iqto ejabberd$1 5223 "ann@$DOMAIN" secret-ann "ann@$DOMAIN" get "<list xmlns='urn:xmpp:cam:0'/>" 2>&1 | tr ' ' '\n' | grep -cx client || true; }
+clients_old=$(clients 1)
+out=$(x push ejabberd2 5223 "pa@$DOMAIN" secret-pa "bob@$DOMAIN" Bob "push.$DOMAIN" tok-pa pushModule=demo \
+    "apushEncryptionPublicKey=$(head -c 32 /dev/urandom | base64)" 2>&1 || true)
 check "pa's phone registers for pushes" has enabled
 rings() { compose logs --no-log-prefix apushd1 apushd2 apushd3 2>&1 | grep -c "msg=pushed .*#$(printf %s tok-pa | sha256sum | cut -c1-8).* kind=message" || true; }
 out=$(x xmuc 5223 "old@conference.$DOMAIN" "ann@$DOMAIN" secret-ann ejabberd1 "bob@$DOMAIN" secret-bob ejabberd2 "carol@$DOMAIN" secret-carol ejabberd3 2>&1 || true)
@@ -82,7 +84,7 @@ for n in 3 2 1; do
     export "IMAGE$n=$IMAGE"
     start_node "$n"
     wait_for 90 all_three || true
-    read_to[$n]=0
+    echo 0 >"$work/read.$n"
     echo "      ejabberd$n away $(($(date +%s) - t)) s"
     check "each node lists the three ($(versions))" all_three
     everybody_home; sleep "$each"
@@ -102,10 +104,11 @@ for n in 3 2 1; do
     r=made$n$n
     out=$(member "$n" $r dave)
     check "dave a member of a room, set through ejabberd$n ($out)" grep -q '^iq: result' <<<"$out"
-    out=$(echo "case mod_muc:find_online_room(<<\"$r\">>, <<\"conference.$DOMAIN\">>) of {ok, P} -> exit(P, shutdown), timer:sleep(1000), is_process_alive(P); E -> E end." | erl_eval "$(room_on $r $n)" 2>&1 || true)
-    echo "      the room's process ended: $out"
+    echo "case mod_muc:find_online_room(<<\"$r\">>, <<\"conference.$DOMAIN\">>) of {ok, P} -> mod_muc_room:shutdown(P); E -> E end." | erl_eval "$n" >/dev/null 2>&1 || true
+    sleep 2
+    check "the room's process ended" [ -z "$(room_on $r $n)" ]
     out=$(members "$o" $r)
-    check "the room started again through ejabberd$o ($(version $o)), on ejabberd$(room_on $r $n): dave is a member ($(cut -c1-90 <<<"$out"))" grep -q '^iq: result query item' <<<"$out"
+    check "the room started again through ejabberd$o ($(version $o)), on ejabberd$(room_on $r $n || true): dave is a member ($(cut -c1-90 <<<"$out"))" grep -q '^iq: result query item' <<<"$out"
     b=$(rings)
     x send "ejabberd$o" 5223 "bob@$DOMAIN" secret-bob "pa@$DOMAIN" "step $n" >/dev/null
     wait_for 15 eval '[ "$(rings)" -gt "$b" ]' || true; sleep 2
@@ -120,9 +123,7 @@ new=$(version 1)
 check "three nodes on $new ($(versions))" eval '[ "$new" != "$old" ] && [ "$(versions)" = "$new $new $new" ]'
 out=$(x tokenlogin ejabberd3 5223 "ann@$DOMAIN" "$tok" phone 2>&1 || true)
 check "ann's token of before logs in ($out)" has "token login: accepted"
-x pclients ejabberd2 5223 "ann@$DOMAIN" secret-ann >"$work/clients.new" 2>&1 || true
-echo "      ann's clients before:"; head -8 "$work/clients.old" | cut -c1-200 | sed 's/^/        /'
-echo "      and now:"; head -12 "$work/clients.new" | cut -c1-200 | sed 's/^/        /'
+check "ann's clients, remembered before, are listed ($clients_old before, $(clients 2) now)" eval '[ "$clients_old" -gt 0 ] && [ "$(clients 2)" -ge "$clients_old" ]'
 out=$(x archive ejabberd2 5223 "bob@$DOMAIN" secret-bob "old@conference.$DOMAIN" 2>&1 || true)
 check "the old room's history" has "archived: m2 $tag" "archived: m3 $tag"
 out=$(members 3 old)

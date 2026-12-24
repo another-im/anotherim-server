@@ -40,16 +40,21 @@ three() { lists "$1" 3; }
 all_three() { three 1 && three 2 && three 3; }
 started() { wait_for 180 on "$1" started >/dev/null 2>&1; }
 stop_node() { compose stop -t 60 "ejabberd$1" >/dev/null 2>&1; }
+# vanish_node N: node N off the network and still running, as a host without power or link is to the others: nothing is closed
+vanish_node() { "$ENGINE" network disconnect "$net" "$(box "$1")"; }
 kill_node() { "$ENGINE" kill -s KILL "$(box "$1")" >/dev/null; }
 # start_node N: node N and its apushd (which lives in its namespace) again
 start_node() {
-    compose up -d --no-deps "ejabberd$1" >/dev/null 2>&1
+    # (its apushd first: the engine removes no container whose namespace another lives in)
+    "$ENGINE" rm -f "$COMPOSE_PROJECT_NAME-apushd$1-1" >/dev/null 2>&1 || true
+    compose up -d --no-deps "ejabberd$1" >"$work/up.log" 2>&1 || { echo "ejabberd$1 did not come up"; tail -5 "$work/up.log"; exit 1; }
     started "$1" || { echo "ejabberd$1 did not start"; compose logs --tail 30 "ejabberd$1"; exit 1; }
     compose up -d --no-deps --force-recreate "apushd$1" >/dev/null 2>&1 || true
 }
 # new_node N: node N's containers and its database volume gone, and made anew
 new_node() {
-    compose rm -sf "apushd$1" "ejabberd$1" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$COMPOSE_PROJECT_NAME-apushd$1-1" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$(box "$1")" >/dev/null
     local d; d=$(printenv "STORE_DB$1" || true)
     if [ -n "$d" ]; then empty_dir "$d"; else "$ENGINE" volume rm "${COMPOSE_PROJECT_NAME}_db$1" >/dev/null; fi
     start_node "$1"
@@ -92,14 +97,14 @@ mux_said() { grep -c "$1" <<<"$(compose logs --no-log-prefix mux 2>&1)" || true;
 # part_on NAME [N]: the nodes the component NAME is connected to, as node N sees it
 part_on() {
     echo "lists:usort([node(element(4, R)) || R <- mnesia:dirty_read(route, <<\"$1\">>), is_pid(element(4, R))])." | erl_eval "${2:-1}" |
-        grep -o 'ejabberd@ejabberd[123]' | sed 's/.*ejabberd//' | tr '\n' ' ' | sed 's/ $//'
+        grep -o 'ejabberd@ejabberd[123]' | sed 's/.*ejabberd//' | tr '\n' ' ' | sed 's/ $//' || true
 }
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 sql() { compose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$1"; }
 
 # --- the people of tests/cluster-loss.py
 people_log=$work/people.log
-sum() { sed -n "s/^total $1 .* $2 \([0-9]*\).*/\1/p" "$people_log"; }
+sum() { sed -n "s/^total $1 \(.* \)\{0,1\}$2 \([0-9]*\).*/\2/p" "$people_log"; }
 # people_start: the accounts, the rooms, and everybody in them (MUX_IMAGE: a room of MUX's too)
 people_start() {
     accounts w1 w2 w3 r1 r2 r3 $(for p in 1 2 3 4 5 6 7 8 9; do for w in 1 2 3; do echo "o${p}w$w"; done; done) >/dev/null

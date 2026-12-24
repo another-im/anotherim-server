@@ -30,6 +30,7 @@ spec.loader.exec_module(c)
 q, CL, MUC = c.q, c.NS_CLIENT, c.NS_MUC
 GONE = (OSError, EOFError, RuntimeError, c.Refused, c.ET.ParseError)
 T0 = time.time()
+KEY = c.b64(bytes(range(1, 33)))      # the phones' key: any 32 bytes for the demo module, nobody opens the envelopes
 
 port, domain, nodes = int(sys.argv[1]), sys.argv[2], sys.argv[3].split(",")
 rate = float(sys.argv[4])
@@ -352,9 +353,11 @@ for line in sys.stdin:
             for w in writers:           # the phase's offline contacts, their phones registered, and gone
                 u = "o%dw%d" % (len(phases), w.i + 1)
                 s = session(u)
+                s.s.write("<presence/>")    # online once: ejabberd finds the offline messages in the archive from when it left
                 r = s.ask("<enable xmlns='urn:xmpp:push:0' jid='push.%s' node='%s%s'><x xmlns='jabber:x:data' type='submit'>"
                           "<field var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
-                          "<field var='pushModule'><value>demo</value></field></x></enable>" % (domain, tokens, u), "set")
+                          "<field var='pushModule'><value>demo</value></field>"
+                          "<field var='apushEncryptionPublicKey'><value>%s</value></field></x></enable>" % (domain, tokens, u, KEY), "set", "%s@%s" % (u, domain))
                 if c.outcome(r) != "result":
                     say("FAULT enable", c.outcome(r))
                 s.s.close()
