@@ -191,7 +191,7 @@ Realtime.
 | sign-in: SCRAM-SHA-256 over TLS, SASL2, Bind 2, FAST | stock [`test-login`] | stock, and modules `mod_sasl2`, `_bind2`, `_sm`, `_fast` [`test-prosody`] | stock, of Openfire's main branch (5.2.0 to be; 5.1.2 has none of SASL2, Bind 2, FAST, SCRAM-SHA-256) [`test-openfire`] |
 | password change from a session on a device's token | refused, stock [`test-login`] | refused, `mod_token_session` [`test-prosody`] | refused, our plugin [`test-openfire`] |
 | open registration behind a proof of work | stock [`test-tombstones`] | no: by invitation only [`test-prosody`] | our plugin [`test-openfire`] |
-| invitations | stock, any account, ten each, a web page | stock, the admins, or any account with `USER_INVITES=1`; an `xmpp:` link, no web page [`test-prosody`] | our plugin [`test-openfire`] |
+| invitations | stock, any account, ten each; an `xmpp:` link, no web page | stock, the admins, or any account with `USER_INVITES=1`; an `xmpp:` link, no web page [`test-prosody`] | our plugin [`test-openfire`] |
 | a deleted name never registered again | `mod_tombstones` [`test-tombstones`] | stock, and `mod_tombstones_stored` until its next release [`test-prosody`] | our plugin: kept, and freed by hand [`test-openfire`] |
 | who has access to the account, revoking it (XEP-0494) | `mod_client_access` [`test-client-access`] | module `mod_client_management` with a fix, under its older namespace [`test-prosody`] | our plugin [`test-openfire`] |
 | storage quota per account: 128 MiB, the oldest history goes first | `mod_account_quota` [`test-account-quota`] | `mod_account_quota` for Prosody [`test-prosody`] | our plugin, 128 MiB, without uploads; a message between two accounts of this server stays until both have let it go [`test-openfire`] |
@@ -2088,7 +2088,6 @@ whatever path:
 | in band (XEP-0077), as the apps register | `<conflict/>` "This username was used before and cannot be registered again", after the proof of work |
 | in band with an invitation (XEP-0401, XEP-0445) | the same conflict; the invitation stays usable for another name |
 | `ejabberdctl register`, the admin API's `register` | "Can't register user …: Not allowed" (ejabberd's own text; the log says it was a tombstone) |
-| the web forms (an invitation's landing page on `/invite`) | "Not allowed" |
 
 The admin lists the tombstones and frees a name by hand:
 

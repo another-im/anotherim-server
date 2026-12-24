@@ -308,7 +308,6 @@ listen:
       /websocket: ejabberd_http_ws
       /.well-known/host-meta: mod_host_meta
       /.well-known/host-meta.json: mod_host_meta
-      /invite: mod_invites_http
       /captcha: ejabberd_captcha
       /files: mod_http_upload
   -
@@ -615,7 +614,8 @@ modules:
   ## Invitations (XEP-0401 account creation by invitation, XEP-0445 pre-auth
   ## in-band registration): an account here, or the admin over the API,
   ## makes a link; the account it registers is not asked for the proof of
-  ## work. The landing page is the release's, on the 5443 listener (/invite).
+  ## work. The link is an xmpp: one, taken by a client; the release's web
+  ## page for it is not mounted on any listener.
   ## An account makes at most ten account invitations, used or pending (the
   ## admin any number): each is an account with no proof of work (FR13 S9),
   ## and only one hop: the invitations of an account that registered through
