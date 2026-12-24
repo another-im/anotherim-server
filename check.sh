@@ -19,8 +19,8 @@
 #   ports     every TCP port of the server and the parts that are on, at IP:
 #             does it take a connection. UDP cannot be seen from here.
 #   certificate   the names it must cover: in the files of
-#             state/<domain>/certs (CERTS=files), and as the server presents
-#             it on its ports when they answer
+#             state/<domain>/certs (CERTS=files), where its own key must be
+#             too, and as the server presents it on its ports when they answer
 #
 # Each line is `ok`, `WRONG` (what is there; what is needed) or `--` (not
 # checkable from here, and why). The exit status is 1 when a line is WRONG.
@@ -224,9 +224,10 @@ rm -f "$state/ports.tmp"
 
 # --- the certificate
 echo "--- certificate"
-# covers NAME: stdin, PEM certificates. 0: one of them is for NAME and has
-# not run out; 3: the same, and it is self-signed; 2: one is for NAME but
-# has expired; 1: none is for NAME
+# covers NAME [KEYS]: stdin, PEM certificates. 0: one of them is for NAME
+# and has not run out; 3: the same, and it is self-signed; 2: one is for
+# NAME but has expired; 4: one is for NAME, but its public key is not among
+# KEYS (given: those of the private keys there are); 1: none is for NAME
 covers() {
     awk '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (d "/c" n ".pem") }' d="$state/cert.tmp"
     _r=1
@@ -234,8 +235,10 @@ covers() {
         [ -f "$_f" ] || continue
         if openssl x509 -in "$_f" -noout -checkhost "$1" 2>/dev/null | grep -q 'does match'; then
             if ! openssl x509 -in "$_f" -noout -checkend 0 >/dev/null 2>&1; then [ $_r != 1 ] || _r=2
+            elif [ $# = 2 ] && case $2 in *"$(openssl x509 -in "$_f" -noout -pubkey 2>/dev/null)"*) false ;; esac; then
+                case $_r in 1|2) _r=4 ;; esac
             elif [ "$(openssl x509 -in "$_f" -noout -issuer 2>/dev/null | sed 's/^issuer=//')" = "$(openssl x509 -in "$_f" -noout -subject 2>/dev/null | sed 's/^subject=//')" ]; then
-                case $_r in 1|2) _r=3 ;; esac
+                case $_r in 1|2|4) _r=3 ;; esac
             else _r=0; fi
         fi
         rm -f "$_f"
@@ -248,14 +251,16 @@ said() {
         0) say ok "$1" "$2" ;;
         3) say ok "$1" "${2:+$2; }it is self-signed: clients and other servers will not trust it" ;;
         2) say WRONG "$1" "a certificate for it has expired; needed: one that is valid now" ;;
+        4) say WRONG "$1" "the key in state/$DOMAIN/certs is not its key, or there is none; needed: the certificate and its own key" ;;
     esac
 }
 mkdir -p "$state/cert.tmp"
 names=$(cert_names)
 if [ "$(saved compose.env CERTS || echo files)" = files ]; then
     if cat "$state"/certs/*.pem >/dev/null 2>&1; then
+        keys=$(for f in "$state"/certs/*.pem; do openssl pkey -in "$f" -passin pass: -pubout 2>/dev/null || :; done)
         for n in $names; do
-            _c=0; cat "$state"/certs/*.pem | covers "$n" || _c=$?
+            _c=0; cat "$state"/certs/*.pem | covers "$n" "$keys" || _c=$?
             if [ $_c = 1 ]; then say WRONG "certs/ covers $n" "no certificate in state/$DOMAIN/certs names it; needed: one for $(echo $names | sed 's/ /, /g')"
             else said "certs/ covers $n" "" $_c; fi
         done

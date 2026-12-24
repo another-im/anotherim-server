@@ -16,8 +16,8 @@
 # spoiled thing (an A record, a missing SRV, a second SRV target, the MX,
 # SPF gone or without this host, DKIM of another key, DMARC gone, the PTR,
 # a direct TLS record for servers, a Matrix delegation to another host by
-# .well-known and by SRV, a closed port, a certificate without a name, no
-# certificate file) is one WRONG line naming what is there and what is
+# .well-known and by SRV, a closed port, a certificate without a name, one
+# beside another's key, no certificate file) is one WRONG line naming what is there and what is
 # needed, and exit 1; a resolver that does not answer gives lines that are
 # not checkable and exit 0; the mail records are checked when the gateway is
 # on though DELTAGRAM=1 is not given; the Matrix federation tester's address
@@ -144,6 +144,11 @@ check "a certificate presented without mux.<domain>: WRONG for that name alone, 
 cp "$state/certs/server.pem" "$tmp/server.pem.keep" && cat "$tmp/cert.pem" "$tmp/k" > "$state/certs/server.pem"
 rc=0; chk $D >/dev/null || rc=$?
 check "and in certs/: WRONG there too" grep -q "^WRONG  certs/ covers mux.$D" <<<"$out"
+# a certificate that is right, beside the key of another
+sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$tmp/server.pem.keep" | cat - "$tmp/k" > "$state/certs/server.pem"
+rc=0; chk $D >/dev/null || rc=$?
+check "a certificate whose key is not in certs/ (another's is): WRONG, saying so" \
+    eval '[ $rc = 1 ] && grep -q "^WRONG  certs/ covers $D .*the key in state/$D/certs is not its key" <<<"$out"'
 # a certificate that names everything and has run out (an OpenSSL that can date one: 3.4 on)
 if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$D" \
     -addext "subjectAltName=DNS:$D,DNS:conference.$D,DNS:push.$D,DNS:mux.$D" -not_before 20200101000000Z -not_after 20200201000000Z \

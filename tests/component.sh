@@ -434,6 +434,8 @@ printf '#!/bin/sh\n' > "$tmp/no-records"; chmod +x "$tmp/no-records"     # a res
 check "make check too, and also when DNS is WRONG before it" \
     eval 'rc=0; out=$(DNSQ="$tmp/no-records" PROBE=false FETCH=true mk check DOMAIN=cs.$D IP=192.0.2.8 COMPOSE="$tmp/compose-stub") || rc=$?
           [ $rc != 0 ] && grep -q "^WRONG  A cs" <<<"$out" && [ "$(grep -c "^WRONG  the node" <<<"$out")" = 2 ]'
+check "a node that does not answer (an empty list) is WRONG, not ok" \
+    eval 'rc=0; out=$("$root/cluster.sh" </dev/null) || rc=$?; [ $rc = 1 ] && grep -q "^WRONG  this host.s node" <<<"$out"'
 # failed logins are limited (ejabberd.yml: mod_fail2ban), never for the loopback and the private ranges
 check "ejabberd.yml limits failed logins: 20 an address, ten minutes, by the access rule never_banned" \
     eval 'sed -n "/^  mod_fail2ban:/,/^  mod_host_meta:/p" "$root/ejabberd/ejabberd.yml" | tr -s " \n" " " | grep -q "mod_fail2ban: access: never_banned c2s_max_auth_failures: 20 c2s_auth_ban_lifetime: 600 "'
