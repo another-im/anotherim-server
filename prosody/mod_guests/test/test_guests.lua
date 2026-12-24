@@ -215,5 +215,20 @@ h:select("ANONYMOUS");
 module.unload();
 eq("unloaded: a stream that was offered ANONYMOUS before gets no guest", h:process(""), "failure");
 
+---------------------------------------------------------------------------
+-- Accounts whose backend says yes to every name (OAuth, Dovecot, HTTP)
+---------------------------------------------------------------------------
+load_guests();
+local user_exists = provider.user_exists;
+provider.user_exists = function () return true end;
+local ok, one, text = ending(login);
+eq("a backend that knows every name does not hold the server up, and lets a guest in", ok and (one and "let in" or text) or one, "let in");
+if ok and one then
+	purged = {};
+	bind(one); unbind(one);
+	eq("and what the guest kept there is removed", table.concat(purged, " "), one.username);
+end
+provider.user_exists = user_exists;
+
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

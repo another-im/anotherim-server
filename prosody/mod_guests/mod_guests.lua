@@ -113,7 +113,9 @@ local function anonymous(session, handler, message)
 	end
 	local why = over(session.ip);
 	if why then return "failure", "temporary-auth-failure", why end
-	repeat handler.username = digits(20) until not provider.user_exists(handler.username);
+	-- nobody is asked whether it is free: of 10^20 names it is, and some
+	-- backends (OAuth, Dovecot) say yes to every name
+	handler.username = digits(20);
 	handler.role = "prosody:guest";
 	session.guest = handler.username;
 	return "success";
@@ -237,9 +239,10 @@ end, 20);
 -- (The accounts' lookup cannot tell "nobody" from "no answer": Prosody's own
 -- says nil and a message for both. What keeps an account made by hand under
 -- a guest's kind of name safe is that only names written down here are ever
--- asked about, each read back from that store first.)
+-- asked about, each read back from that store first. And a yes counts only
+-- from a backend that does not say it of a name drawn this moment too.)
 local function purge(name)
-	if provider.user_exists(name) then return false end
+	if provider.user_exists(name) and not provider.user_exists(digits(20)) then return false end
 	storagemanager.purge(name, host);
 	return true;
 end

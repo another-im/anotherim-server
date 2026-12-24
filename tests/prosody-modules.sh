@@ -11,7 +11,8 @@
 # token's session kept from the password; a deleted name refused; a guest
 # in a room and what it stored gone; another host's own anonymous logins
 # (authentication = "anonymous", or a module's own that wants a token) as they
-# were before the package; on SQLite the quota refusing and
+# were before the package; guests where the accounts' backend knows every
+# name; on SQLite the quota refusing and
 # trimming; the bytestreams proxy's last block; Prosody upgraded to
 # packages.prosody.im's 13.0.9 under it, all of that again; the package
 # removed: Prosody starts and serves as before. KEEP=1 leaves the container.
@@ -47,7 +48,7 @@ restart() {     # Prosody as its unit runs it, its log afresh
     wait_for 30 up || true
     sleep 1
 }
-configure() {   # configure GLOBAL HOST-MODULES: the test's domain
+configure() {   # configure GLOBAL HOST-MODULES YES-HOST-MODULES: the test's domain
     in_ sh -c 'cat > /etc/prosody/conf.d/mods.cfg.lua' <<CFG
 c2s_direct_tls_ports = { 5223 }
 password_hash = "SHA-256"
@@ -74,6 +75,12 @@ VirtualHost "anon.$DOMAIN"
 -- and one whose own module asks an anonymous login for a token (as Jitsi Meet's does)
 VirtualHost "token.$DOMAIN"
     authentication = "theirs"
+-- accounts whose backend says yes to every name (OAuth's, Dovecot's)
+VirtualHost "yes.$DOMAIN"
+    authentication = "yes"
+    modules_enabled = { ${3:-} }
+    guests_services = { "conference.$DOMAIN" }
+    guests_pow = 1
 CFG
 }
 OURS='"apush"; "account_quota"; "guests"; "token_session"; "tombstones_stored"; "proxy65_flush";'
@@ -83,7 +90,7 @@ in_ sh -euc 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install 
     lua-dbi-sqlite3 lua-unbound curl ca-certificates openssl procps' >/dev/null 2>&1
 echo "      $(in_ dpkg-query -W prosody prosody-modules | xargs)"
 in_ sh -euc "cd /etc/prosody/certs; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=$DOMAIN \
-    -addext subjectAltName=DNS:$DOMAIN,DNS:anon.$DOMAIN,DNS:token.$DOMAIN -keyout $DOMAIN.key -out $DOMAIN.crt 2>/dev/null; chgrp prosody $DOMAIN.key; chmod 0640 $DOMAIN.key"
+    -addext subjectAltName=DNS:$DOMAIN,DNS:anon.$DOMAIN,DNS:token.$DOMAIN,DNS:yes.$DOMAIN -keyout $DOMAIN.key -out $DOMAIN.crt 2>/dev/null; chgrp prosody $DOMAIN.key; chmod 0640 $DOMAIN.key"
 
 # a file somebody has edited: else the upgrade below puts the other package's
 # there, which includes no conf.d
@@ -101,6 +108,14 @@ end);
 module:provides("auth", {
 	user_exists = function () return nil, "nobody" end;
 	get_sasl_handler = function () return sasl.new(module.host, { their_token = true, anonymous = function () return false end }) end;
+});
+LUA
+
+in_ sh -c 'cat > /usr/lib/prosody/modules/mod_auth_yes.lua' <<'LUA'
+local sasl = require "prosody.util.sasl";
+module:provides("auth", {
+	user_exists = function () return true end;
+	get_sasl_handler = function () return sasl.new(module.host, { plain_test = function () return false, true end }) end;
 });
 LUA
 
@@ -136,7 +151,7 @@ use() {     # use WHAT: everything, on the Prosody that is there now
     local n=$RANDOM out guest
     configure 'storage = "sql"
 sql = { driver = "SQLite3"; database = "prosody.sqlite" }
-account_quota = 60000' "$OURS"
+account_quota = 60000' "$OURS" '"guests"'
     restart
     for m in apush account_quota guests token_session tombstones_stored proxy65_flush; do said "$m.*\(ready\|welcome\)" || echo "      $m is not ready"; done
     check "$1: all six are ready" eval 'for m in apush account_quota guests token_session tombstones_stored proxy65_flush; do
@@ -163,6 +178,8 @@ account_quota = 60000' "$OURS"
     check "$1: the host with Prosody's own anonymous logins takes one as before, guests being on beside it" \
         eval 'has "anonymous: accepted" && ! said "traceback"'
     check "$1: the host whose own want a token refuses one without, and Prosody goes on" theirs
+    out=$(c anon yes.$DOMAIN pow)
+    check "$1: where the accounts' backend says yes to every name a guest is let in, and Prosody goes on" eval 'has "anonymous: accepted" && theirs'
     c mucroom bob$n@$DOMAIN secret room$n@conference.$DOMAIN bob >/dev/null
     out=$(c guest $DOMAIN bob$n@$DOMAIN room$n@conference.$DOMAIN - 1)
     check "$1: a guest speaks in the room and reaches nobody else" \
