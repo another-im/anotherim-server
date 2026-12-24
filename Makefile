@@ -460,7 +460,7 @@ test-component:
 # What there is to choose; with DOMAIN, what that deployment is (show.sh).
 .PHONY: show
 show:
-	@DOMAIN=$(DOMAIN) ./show.sh
+	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) IMAGE_DEFAULT=$(IMAGE) ./show.sh
 
 certs-selfsigned:
 	$(need_domain)

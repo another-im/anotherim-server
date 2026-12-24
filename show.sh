@@ -118,6 +118,10 @@ row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
 row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"
+# a tree of another release than the deployment runs: said, with the way to it
+runs=$(saved compose.env IMAGE || :)
+[ -z "${IMAGE_DEFAULT:-}" ] || [ -z "$runs" ] || [ "$runs" = "$IMAGE_DEFAULT" ] ||
+    row "" "this tree is $IMAGE_DEFAULT, the deployment runs $runs: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it"
 # The 0.1 line (0.1.0, 0.1.1: accounts in mnesia) and the date-tagged line
 # (PostgreSQL) are two: a deployment of the first stays on :0.1, and one
 # of the second names no 0.x tag.

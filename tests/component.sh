@@ -305,6 +305,11 @@ done
 mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 IMAGE=registry.example.org/im/anotherim-server:20261224.1 >/dev/null
 mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 >/dev/null
 check "a deployment keeps the image it names until another is given" line "$t/state/im-ejabberd.$D/compose.env" IMAGE=registry.example.org/im/anotherim-server:20261224.1
+out=$(mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8)
+check "and make env from a tree of another release says so in a line, with the way to update" \
+    grep -q "make env: this tree is registry.example.org/im/anotherim-server:.*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env DOMAIN=im-ejabberd.$D IP=... IMAGE=.* and make up DOMAIN=im-ejabberd.$D update it" <<<"$out"
+check "make show says the same" grep -q "this tree is .*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env" <<<"$(mk show DOMAIN=im-ejabberd.$D)"
+check "a deployment on the tree's own image is told nothing of it" eval '! grep -q "this tree is" <<<"$(mk env DOMAIN=im-prosody.$D IP=192.0.2.8 SERVER=prosody; mk show DOMAIN=im-prosody.$D)"'
 pub() { make -C "$t" --no-print-directory -s publish ENGINE="echo engine-would-run" REGISTRY=registry.example.org/im "$@" 2>&1; }
 check "make publish away from a release tag pushes nothing, and says that :latest is not moved" \
     eval 'out=$(pub VERSION=20261224.1-3-gabc || true); grep -q "not at a release tag" <<<"$out" && ! grep -q engine-would-run <<<"$out"'

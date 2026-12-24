@@ -92,8 +92,9 @@ acknowledged is off while it is not, and the log says so at start.
   after `xmpp.client.idle` (six minutes; four in our image). It is out of the
   room then, and neither a message there nor a mention is pushed any more;
   one-to-one messages and calls still are. A session whose connection ended
-  cleanly is held for resumption and stays in the room. (By the code, not
-  measured yet.) MUX's rooms are pushed all the time: MUX tells its members'
+  cleanly is held for resumption and stays in the room. (The held session
+  is measured: a room's message and a mention are pushed then. The end
+  after the idle time is by the code, not measured yet.) MUX's rooms are pushed all the time: MUX tells its members'
   accounts itself, and this plugin reads its wrappers and other servers'.
 - A client that says it is active again (XEP-0352) does not start the grace
   period by that: a plugin does not see it.

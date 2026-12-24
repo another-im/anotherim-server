@@ -121,6 +121,8 @@ state=$here/state/$DOMAIN
 # the server's image: as given, else as the deployment has it, else the
 # Makefile's default (this tree's release tag): a deployment keeps the image
 # it names until another is given
+[ -n "${IMAGE:-}" ] || ! was_image=$(saved compose.env IMAGE) || [ -z "${IMAGE_DEFAULT:-}" ] || [ "$was_image" = "$IMAGE_DEFAULT" ] ||
+    echo "make env: this tree is $IMAGE_DEFAULT, the deployment runs $was_image: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it" >&2
 IMAGE=$(pick compose.env IMAGE "${IMAGE_DEFAULT:-}")
 : "${IMAGE:?IMAGE=<the server's image> is needed}"
 

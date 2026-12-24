@@ -314,8 +314,9 @@ this release**: it is built from Openfire's main branch, not from a released
 version. With `TACKYGRAM=1` a user gets her Telegram groups there as
 invitations, each to be accepted, until tackygram 0.7 is the stable one.
 Rooms and push there: with `MUX=1` the rooms of MUX are pushed. Openfire's own
-rooms are pushed only while the phone's session lives: for about four minutes
-after it falls silent, or while a session that ended cleanly is held (by the
+rooms are pushed only while the phone's session lives: while a session that
+ended cleanly is held (measured: a room's message and a mention are pushed
+then), or for some four to six minutes after the phone falls silent (by the
 code, not measured yet).
 
 `SERVER` is fixed once the deployment has started ("What you choose"):
@@ -703,9 +704,12 @@ first of its day), with nothing behind it, and its image has that tag and
 no other. `make env` writes that name into a new deployment (`IMAGE=` in
 `compose.env`: the tag of the tree it is run from), and a deployment keeps
 the image it names until you give another: a newer release is a newer
-name, `make env ... IMAGE=...:<the newer tag>` (or `make env` from the
-newer tree with `IMAGE=` given), then `make up`. A tree that is not at a
-release tag names what `make image` builds there.
+name, `make env ... IMAGE=...:<the newer tag>`, then `make up`. So that
+nobody stays on an older one without knowing, `make env` (without
+`IMAGE=`) and `make show`, run from a newer tree, say in a line which
+image the tree is of, which the deployment runs, and the two commands
+that update it. A tree that is not at a release tag names what `make
+image` builds there.
 
 **`:latest` is not this line's.** This release does not move it: it is
 still the image of the 0.1 line, and a deployment of this line never names
