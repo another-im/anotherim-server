@@ -16,22 +16,84 @@ Prosody 13 is officially supported beside ejabberd: `SERVER=prosody` at
 and fewer features ("Two servers" below lists them). ejabberd is the
 default, and the text below is about it where it does not say otherwise.
 
+## What you choose
+
+A deployment is one `make env`. Everything in this table is a choice with a
+default; `make env` checks the choices together before it writes anything,
+keeps them in `state/<domain>/`, and keeps every one you do not give again.
+
+| choice | values | default |
+|---|---|---|
+| `DOMAIN`, `IP` | the domain and the server's public IPv4 address | required |
+| `SERVER` | `ejabberd` or `prosody`: the server itself. Fixed once made | `ejabberd` |
+| `PROTOCOLS` | words of `xmpp`, `matrix`, `imap`: what the deployment speaks | `xmpp` |
+| `FEDERATION` | `on`, `off`, or the domains it is with | `on` |
+| the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `MATRIX_GW=1` Matrix gateway, `PUBLIC_PUSH=1` push for other servers' accounts | off |
+| database | `SQL_HOST=...`: your PostgreSQL | a bundled one |
+| `CERTS` | `files` (your certificate) or `acme` (Let's Encrypt) | `files` |
+| `MODE` | `single` or `cluster` | `single` |
+
+```sh
+make show                           # what there is to choose, and which server can carry what
+make show DOMAIN=chat.example.org   # what this deployment is
+```
+
+`PROTOCOLS` is the short way to the parts. Today `matrix` means the Matrix
+gateway inside ejabberd (`MATRIX_GW=1`): your accounts are
+`@user:<domain>` to Matrix homeservers; it is not a homeserver for Matrix
+clients. `imap` means the Delta Chat gateway (`DELTAGRAM=1`): chat with
+Delta Chat users over mail; it is not mail hosting and there are no IMAP
+mailboxes. `make env` says so in a line when you choose either. The parts'
+own switches work as before, alone or beside `PROTOCOLS`.
+
+A choice the server cannot meet is refused, with the reason and what can be
+had instead, and nothing is written:
+
+```
+make env: SERVER=prosody has no MATRIX_GW=1: the Matrix gateway is an ejabberd module (...); SERVER=ejabberd does
+```
+
+"Federation" and "Checking DNS, ports and the certificate" below say more;
+[docs/components.md](docs/components.md) is for developers who add a part
+or a server.
+
+## The shortest way to a running server
+
+You need a host with Docker or Podman and compose, a domain, and ports
+open as "Ports" lists them.
+
+```sh
+make env   DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme   # state/chat.example.org/
+make dns   DOMAIN=chat.example.org IP=203.0.113.7              # the records to put into the domain's zone
+make up    DOMAIN=chat.example.org                             # starts it; asks Let's Encrypt for the certificate
+make check DOMAIN=chat.example.org                             # DNS, ports and certificate: ok or WRONG, a line each
+```
+
+The first account registers from the app. With your own certificate
+instead of `CERTS=acme`, put it into `state/<domain>/certs/` before `make
+up` ("Certificate"); to try things out, `make certs-selfsigned` makes one.
+"Running a server" below has every setting.
+
 ```
 anotherim-server/
-  Makefile                 image, publish, tests, env, dns, certs-selfsigned, up/down/logs/status
+  Makefile                 image, publish, tests, env, show, dns, check, certs-selfsigned, up/down/logs/status
   compose.yaml             ejabberd and apushd
   compose.acme.yaml        port 80 for ejabberd's own Let's Encrypt, when CERTS=acme
   compose.tackygram.yaml   the Telegram gateway beside them, when TACKYGRAM=1
   compose.deltagram.yaml   the Delta Chat gateway beside them and port 25, when DELTAGRAM=1
   compose.mux.yaml        the group rooms (MUX) beside them, when MUX=1
   compose.prosody*.yaml    the same with SERVER=prosody: Prosody, apushd, a TURN server; PostgreSQL, ACME, the parts
-  env.sh                   make env: every file of a deployment, from its settings
+  env.sh                   make env: the choices read, checked together, written
+  show.sh, dns.sh, check.sh   make show; make dns; make check
+  frame.sh                 what those share: reading the descriptions below
+  components/<part>/       a part: its description (component) and its hooks (docs/components.md)
   ejabberd/
     Dockerfile             the image: ejabberd master at a pinned commit, built from source with
                            patches-master/, on Debian trixie; the modules compiled with the
                            release's erl, their tests run in the build
     deb.Dockerfile         the .debs' build (make module-deb): ProcessOne's 26.09-1 with patches/
     ejabberd.yml           the configuration, carried by the image
+    server, env.sh         its description; its part of make env: settings.env's macros
     build-modules.sh       compiles the modules and runs their tests
     test_runner.erl        runs the tests under cover; starts the ejabberd they test on
     modules/
@@ -48,7 +110,7 @@ anotherim-server/
     prosody.cfg.lua        its configuration, carried by the image
     entrypoint.sh          waits for the certificate and PostgreSQL, reloads a changed certificate
     acme.sh                CERTS=acme with it: lego, in a container of its own
-    env.sh                 its part of make env: what is refused, its files
+    server, env.sh         its description; its part of make env: what is refused, its files
     mod_apush/             mod_apush for Prosody (any Prosody 13: its README)
     mod_tombstones_stored/ a deleted name refused at once (until Prosody's next release)
   tests/                   live tests of the image and their client
@@ -414,6 +476,8 @@ below that it has are the same.) `ejabberd/ejabberd.yml` is the same everywhere.
   | variable | | default |
   |---|---|---|
   | `SERVER` | `ejabberd` or `prosody`, given once ("Two servers"; in `compose.env`) | `ejabberd` |
+  | `PROTOCOLS` | `xmpp`, `matrix`, `imap` ("What you choose"); not kept by itself: it is what the parts that are on say | `xmpp` |
+  | `FEDERATION` | `on`, `off` or domains ("Federation" below; in `compose.env` when not `on`) | `on` |
   | `USER_INVITES` | with `SERVER=prosody` alone: 1 lets every account invite new accounts | 0 |
   | `DOMAIN` | the XMPP domain | required |
   | `IP` | the server's public IPv4 address: the TURN relay's, and the streamhost the bytestreams proxy names | required |
@@ -482,6 +546,79 @@ proxy, needs no record: a client asks it over XMPP, and its answer gives
 the server's `IP` and port 7777, which the client connects to by address.
 `make dns` lists it as a comment, A/AAAA records to add only if you like
 the name to resolve.
+
+### Federation
+
+`FEDERATION` says which other XMPP servers the deployment talks to.
+
+| | |
+|---|---|
+| `FEDERATION=on` | every server. The default, and what a deployment made before this setting is |
+| `FEDERATION=off` | none: the accounts reach each other, the rooms and the parts here, nobody elsewhere, and nobody from elsewhere reaches them |
+| `FEDERATION="friend.example.org other.example.net"` | those domains alone (spaces or commas) |
+
+A list covers both directions, to and from; each domain with its
+subdomains (`conference.friend.example.org`); and the deployment's own
+names (`conference.`, `push.`, `mux.`, ...) are never asked about: they are
+not other servers. With ejabberd the list is the access rule `s2s_access`
+(two macros in `settings.env`, written only when `FEDERATION` is not `on`).
+
+| | ejabberd | Prosody |
+|---|---|---|
+| `on` | yes | yes |
+| `off` | yes | yes: no listener on 5269, `mod_s2s` not loaded |
+| a list | yes | no, refused by `make env`: the community module for it (`mod_s2s_whitelist`) compares whole names, so no subdomains, and acts only on the hosts it is loaded on |
+
+`make test-federation` and `make test-federation SERVER=prosody` are the
+proof: the deployment beside two other servers, each setting, each
+direction (tests/federation.sh). The image must be one built from this
+tree or later; an older image ignores the setting.
+
+What goes with it:
+
+- `PUBLIC_PUSH=1` is other servers' accounts reaching `push.<domain>` over
+  federation, from any server: beside `off` or a list `make env` refuses it.
+- The Matrix gateway federates with Matrix homeservers, all of them or not
+  at all (it has no list). Beside `FEDERATION=off` or a list `make env`
+  refuses `MATRIX_GW=1` unless you also say `MATRIX_FEDERATION=on`: XMPP
+  federation limited, Matrix open, and meant so.
+- Port 5269 stays published by compose either way; with `off` ejabberd
+  answers there and refuses, Prosody does not listen.
+
+### Checking DNS, ports and the certificate
+
+```sh
+make check DOMAIN=chat.example.org            # IP and IP6 as the last make dns had them
+make check DOMAIN=chat.example.org IP=203.0.113.7 IP6=2001:db8::7
+```
+
+It compares what the deployment needs with what is there and prints a line
+for each thing: `ok`, `WRONG` (what is there; what is needed) or `--` (not
+checkable from here, and why). It exits 1 when a line is `WRONG`.
+
+- **Records**: every A, AAAA, SRV and MX record `make dns` writes for the
+  deployment as it is (clients, clients' direct TLS, servers, each name
+  other servers reach, calls); with the Delta Chat gateway SPF, the DKIM
+  key, DMARC and the PTR of the address; that no `_xmpps-server` record
+  sends servers to a direct TLS port, which is not there; with the Matrix
+  gateway, that no `.well-known/matrix/server` or `_matrix-fed` SRV record
+  leads to another host.
+- **Ports**: every TCP port of the server and the parts that are on, at
+  `IP`: does it take a connection. UDP ports (calls, TURN, voice) cannot be
+  seen this way and are listed as not checkable. From the server's own
+  host this does not show what a firewall in front does.
+- **Certificate**: the names it must cover (the domain, `conference.`,
+  `push.` with `PUBLIC_PUSH=1`, `mux.` with `MUX=1`), in the files of
+  `state/<domain>/certs` and as the server presents it.
+
+It asks DNS, and the deployment's own names and address; nothing else. DNS
+is asked with `dig`, `drill` or `host`, whichever is there; without any of
+them, with a small query inside the server's own image. Where the zone's
+own name servers answer, they are asked, so that a fresh change is not
+judged by a resolver's cache; the first line says who was asked. No outside
+checking service is called. For Matrix it prints the address of the
+federation tester, https://federationtester.matrix.org/#<domain>, for you
+to open.
 
 ### Ports
 
@@ -1472,6 +1609,10 @@ make test-module-deb    # the module .debs and the patch package beside ProcessO
 make test-matrix        # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb    # the Matrix gateway's .deb on ProcessOne's release
 make test-megolm        # live: MUX channels in Megolm mode with libtacky's device
+make test-compat        # state directories made by master's make env go on: same files, modes, bytes; no image needed
+make test-check         # make check against a stand-in resolver and ports; no image needed
+make test-component     # a part added as a directory and nothing else; no image needed
+make test-federation    # live: FEDERATION on, a list, off, against two other servers; SERVER=prosody for Prosody; ~4 min
 make test-deltagram     # make env and make dns DELTAGRAM=1, compose config; no image needed
 make test-mux           # make env and make dns MUX=1, compose config; no image needed
 ```
