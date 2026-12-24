@@ -100,9 +100,16 @@ local function digits(n)
 end
 
 -- util.sasl's own ANONYMOUS says neither why it refuses nor lets the name be
--- chosen. This one is for the handlers made below; others keep theirs.
+-- chosen. util.sasl keeps ONE function a mechanism's name for the whole
+-- server, so this one answers every host's ANONYMOUS: for a handler that is
+-- not one of those made below (a host with Prosody's own anonymous logins,
+-- authentication = "anonymous": a Jitsi Meet's guests) it does what Prosody's
+-- own does, and unloading puts Prosody's own back.
+local stock;
+require "prosody.util.sasl.anonymous".init(function (_, _, f) stock = f end);
 local function anonymous(self, message)
 	local session = self.profile.guest_session;
+	if not session then return stock(self, message) end
 	if not solved(session, message) then
 		return "failure", "not-authorized", "proof of work required";
 	end
@@ -248,6 +255,7 @@ module:hook_global("server-started", sweep);
 
 function module.unload()
 	provider.get_sasl_handler = get_sasl_handler;
+	sasl.registerMechanism("ANONYMOUS", {}, stock);
 end
 
 if services:empty() then
