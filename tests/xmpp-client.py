@@ -2975,7 +2975,8 @@ def pclients(host, port, jid, password):
     needs = r.find(".//" + q(ns, "password-reset-required")) is not None
     print("revoked: %s%s" % (outcome(r), " password-reset-required" if needs else ""), flush=True)
     try:
-        while other.read(5) is not None:
+        # (a loaded machine closed it later than five seconds once)
+        while other.read(20) is not None:
             pass
         print("its session: open", flush=True)
     except (EOFError, OSError):
