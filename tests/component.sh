@@ -190,10 +190,12 @@ check "SERVER=prosody: no line without the file" eval '! grep -q RESERVED "$t/st
 printf '%s\n' root front.desk > "$t/state/rp.$D/reserved-names"
 mk env DOMAIN=rp.$D IP=192.0.2.8 SERVER=prosody >/dev/null
 check "with it, RESERVED_NAMES is that list (no admin by name there)" line "$t/state/rp.$D/settings.env" 'RESERVED_NAMES=root front.desk'
+check "the Openfire plugin's list is the file itself" cmp -s "$root/reserved-names" "$root/openfire/plugin/src/main/resources/reserved-names"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
-printf '%s\n' admin root > "$t/state/ro.$D/reserved-names"
-check "SERVER=openfire refuses a list of the deployment's own, saying what it has" \
-    grep -q "SERVER=openfire has no reserved names of a deployment's own yet" <<<"$(mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire || true)"
+check "SERVER=openfire: no line without the file" eval '! grep -q RESERVED "$t/state/ro.$D/settings.env"'
+printf '%s\n' root front.desk > "$t/state/ro.$D/reserved-names"
+mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
+check "with it, RESERVED_NAMES is that list" line "$t/state/ro.$D/settings.env" 'RESERVED_NAMES=root front.desk'
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

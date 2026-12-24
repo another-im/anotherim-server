@@ -29,7 +29,6 @@ import org.xmpp.packet.StreamError;
 
 import java.lang.ref.WeakReference;
 import java.sql.SQLException;
-import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -50,10 +49,6 @@ class RegisterHandler extends IQHandler {
     private static final String TRIES = "anotherim.register.tries";
     /** Session data after it: the connection it logged in on (a WeakReference). */
     static final String CONNECTION = "anotherim.register.connection";
-
-    /** Names people take for the server's own voice: no client registers one, by an invitation neither; the administrator may. */
-    private static final Set<String> ROLES = Set.of("admin", "administrator", "root", "sysadmin", "sysop", "support", "abuse",
-        "security", "postmaster", "hostmaster", "webmaster", "noc");
 
     /** Registrations and tokens one stream may try; the stream ends at the next. */
     static final int MAX_TRIES = 10;
@@ -248,7 +243,7 @@ class RegisterHandler extends IQHandler {
         }
         String username = username(value(query, "username"));
         String password = password(value(query, "password"));
-        if (accounts.guestName(username) || ROLES.contains(username)) {
+        if (accounts.guestName(username) || ReservedNames.contains(username)) {
             throw new Refused(PacketError.Condition.forbidden, "Access denied by service policy");
         }
         String address = Addresses.of(session);

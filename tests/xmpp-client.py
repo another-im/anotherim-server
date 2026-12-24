@@ -2640,6 +2640,8 @@ def xchat(port, alice, alice_pw, bob, bob_pw, host_a, host_b, host_c):
     b = Session(host_b, port, bob, bob_pw)
     for c in (a1, a2, b):
         c.s.write("<presence/>")
+        c.ask("<ping xmlns='urn:xmpp:ping'/>")
+    time.sleep(1)   # Openfire keeps a message that comes with the presence for the next login
     a2.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", alice)
     tag = uuid.uuid4().hex[:8]
     a1.s.write("<message to=%s type='chat' id='x1'><body>a2b %s</body></message>" % (quoteattr(bob), tag))

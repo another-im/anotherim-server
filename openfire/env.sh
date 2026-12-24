@@ -24,7 +24,7 @@ openfire_check() {
         eval "[ -z \"\${$v:-}\" ]" || openfire_no "$v" "it is a cluster's setting"
     done
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's"
-    [ ! -f "$state/reserved-names" ] || die "SERVER=openfire has no reserved names of a deployment's own yet ($state/reserved-names): its plugin refuses twelve names of a role, the same in every deployment (README.md \"The admin\")"
+    reserved=$(own_reserved) || exit 1
     pow=$(pick settings.env POW_DIFFICULTY 6)
     case $pow in [0-9]|[1-9][0-9]) ;; *) die "POW_DIFFICULTY is a number of hex digits, not '$pow'" ;; esac
     timeout=$(pick settings.env REGISTRATION_TIMEOUT 600)
@@ -49,6 +49,8 @@ openfire_settings() {
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" \
         "SQL_POOL=$sql_pool" "SQL_SSL=$sql_ssl" "HEAP=$heap" \
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
+    # the deployment's own reserved names, in place of the plugin's list
+    [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env"
     # the rooms on a part (Setup.java: no service of Openfire's own, the component named conference)
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")

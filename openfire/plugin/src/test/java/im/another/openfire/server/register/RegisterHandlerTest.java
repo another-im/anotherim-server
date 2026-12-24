@@ -202,12 +202,17 @@ class RegisterHandlerTest {
     }
 
     @Test
-    void aRolesNameIsNobodys() throws Exception {
+    void aReservedNameIsNobodys() throws Exception {
         String policy = "Access denied by service policy";
         refused(register(stream("192.0.2.1"), "postmaster"), PacketError.Condition.forbidden, policy);
         refused(register(stream("192.0.2.1"), "Admin"), PacketError.Condition.forbidden, policy);
+        refused(register(stream("192.0.2.1"), "tech.support"), PacketError.Condition.forbidden, policy);
         done(register(stream("192.0.2.1"), "admin2"));
         verify(accounts, never()).create(eq("postmaster"), any());
+        // the operator's own list replaces the default one
+        props.set("plugin.anotherim.register.reserved", " front.desk  root ");
+        refused(register(stream("192.0.2.2"), "Front.Desk"), PacketError.Condition.forbidden, policy);
+        done(register(stream("192.0.2.2"), "postmaster"));
     }
 
     @Test

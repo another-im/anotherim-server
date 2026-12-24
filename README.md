@@ -1623,8 +1623,8 @@ keep `admin`, since that name is the administrator.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | how | the ACL `role_names` in the access rule `register` (`ejabberd.yml`) | `mod_block_registrations`, a community module, which refuses look-alikes too (`аdmin` with a Cyrillic letter) | our plugin |
-| the list | the 119, or the deployment's own | the 119, or the deployment's own | twelve names of a role, fixed; a deployment's own list is refused by `make env` |
-| run live | with the twelve names of 0.1.1; not yet with this list | not yet | unit-tested, not yet live |
+| the list | the 119, or the deployment's own | the 119, or the deployment's own | the 119, or the deployment's own |
+| run live | with the twelve names of 0.1.1; not yet with this list | not yet | not yet (nor built with this list) |
 
 The admin API on the loopback's 5280 takes the admin's OAuth token alone
 (no password, nothing for the address; the sidecars share that loopback):
