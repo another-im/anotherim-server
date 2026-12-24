@@ -97,7 +97,7 @@ SERVER=${SERVER:-${was:-ejabberd}}
 [ -f "$here/$SERVER/server" ] ||
     die "SERVER is $(servers | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'), not '$SERVER'"
 [ "${was:-$SERVER}" = "$SERVER" ] ||
-    die "$state is a deployment with SERVER=$was; its data does not move to $SERVER (README.md \"Two servers\")"
+    die "$state is a deployment with SERVER=$was; its data does not move to $SERVER (README.md \"Three servers\")"
 . "$here/$SERVER/env.sh"
 for c in $(components); do [ ! -f "$here/components/$c/env.sh" ] || . "$here/components/$c/env.sh"; done
 

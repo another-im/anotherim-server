@@ -26,7 +26,7 @@
 --                         FEDERATION is not on); else with every server
 --
 -- Beside ejabberd/ejabberd.yml, which this follows wherever Prosody can;
--- where it cannot, README.md "Two servers" says so.
+-- where it cannot, README.md "Three servers" says so.
 
 local domain = ENV_XMPP_DOMAIN
 

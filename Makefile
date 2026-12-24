@@ -7,7 +7,7 @@
 # state/<domain>/ (README.md).
 #
 # SERVER=prosody instead runs Prosody 13 with our mod_apush (prosody/,
-# compose.prosody*.yaml; README.md "Two servers": what it has and lacks).
+# compose.prosody*.yaml; README.md "Three servers": what it has and lacks).
 # It is given at make env and kept there, and to make image and publish,
 # which know no domain; every other target finds it in state/<domain>/.
 # SERVER=openfire runs Openfire, built from its main branch (openfire/,
