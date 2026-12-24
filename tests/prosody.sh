@@ -308,7 +308,7 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     check "an anonymous login wants the proof of work, over SASL and SASL2 (Bind 2, no token)" \
         eval '[ "$(grep -c "refused not-authorized (proof of work required)" <<<"$out")" = 2 ] &&
               has "anonymous: accepted" "anonymous2: accepted" "bind2: bound" "token: none"'
-    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN lounge@mux.$DOMAIN 12 > "$state/guest.log" 2>&1 &
+    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN lounge@mux.$DOMAIN 60 > "$state/guest.log" 2>&1 &
     held=$!
     wait_for 90 grep -q '^ready \|Traceback' "$state/guest.log" || true
     out=$(cat "$state/guest.log")
