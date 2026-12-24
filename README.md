@@ -344,6 +344,15 @@ usual community ones (`sasl2` and its three, `client_management`,
   Telegram devices; contacts come into the roster as you write to them, not
   at once, groups come as invitations, and the two blocked lists are apart.
 
+### Our modules on a Prosody of your own
+
+`make modules SERVER=prosody` makes one Debian package of our six modules,
+`dist/prosody-modules-anotherim_<version>_all.deb` and its checksum, for a
+Prosody 13 you keep yourself (Debian 13's own, or packages.prosody.im's).
+It enables none; [prosody/MODULES.md](prosody/MODULES.md), which is in the
+package too, says for each what it gives, what it needs, what to paste, how
+to see that it works and how to remove it.
+
 ### Accounts and invitations
 
 `prosodyctl shell` in the container (`docker compose --env-file
@@ -1779,6 +1788,7 @@ make test-push          # live: a push end to end on the compose deployment
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
 make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~10 min; apushd 0.5 on
 make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_cloud_notify, through push.<domain>; ~4 min
+make test-prosody-modules # live: make modules SERVER=prosody on a clean Debian 13, used, Prosody upgraded under it, removed; ~4 min
 make test-prosody       # live: a deployment with SERVER=prosody, all it does, CERTS=acme, MUX and the Telegram gateway; ~6 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s
 make test-ping          # live: a mute client offline, or held for resumption, in time; ~4 min

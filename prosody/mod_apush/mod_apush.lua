@@ -83,6 +83,9 @@ local host = module.host;
 local host_sessions = prosody.hosts[host].sessions;
 
 module:depends("cloud_notify");
+if not module:get_option_inherited_set("modules_enabled", {}):contains("smacks") then
+	module:log("warn", "mod_smacks is not enabled: a phone that lost its connection gets its pushes late or not at all");
+end
 
 local function now_ms() return math.floor(require "prosody.util.time".now() * 1000) end
 

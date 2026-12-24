@@ -3,6 +3,9 @@
 -- from an account's own registration and does not forget it when the account
 -- is deleted, so until a restart the name could be registered again. Fixed
 -- in Prosody's trunk; this module goes with the first release that has it.
+module:depends("tombstones");
+module:log("info", "ready: a deleted name is refused at once");
+
 local graveyard = module:open_store("tombstones", "map");
 
 module:hook("user-registering", function (event)

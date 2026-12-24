@@ -10,8 +10,8 @@
 --   storage) past it is refused, resource-constraint, unless it does not
 --   grow the account.
 --
--- With storage = "sql" on PostgreSQL alone: it asks mod_storage_sql's own
--- tables. `prosodyctl shell quota usage ann@<domain>`, `quota trim <domain>`.
+-- With storage = "sql" on PostgreSQL or SQLite (3.43 on) alone: it asks
+-- mod_storage_sql's own tables; with another it says so and does nothing. `prosodyctl shell quota usage ann@<domain>`, `quota trim <domain>`.
 local jid_node = require "prosody.util.jid".node;
 local st = require "prosody.util.stanza";
 
@@ -21,14 +21,14 @@ local PAGE = 500;
 
 local function engine()
 	for _, e in pairs(module:shared("/*/sql/connections")) do
-		if e.params.driver == "PostgreSQL" then return e end
+		if e.params.driver == "PostgreSQL" or e.params.driver == "SQLite3" then return e end
 	end
 end
 
 local function rows(sql, ...)
 	local out, args = {}, table.pack(...);
 	local e = engine();
-	if not e then return nil, "no PostgreSQL storage" end
+	if not e then return nil, "no SQL storage" end
 	local ok, err = e:transaction(function ()
 		for row in e:select(sql, table.unpack(args, 1, args.n)) do out[#out + 1] = row end
 	end);
@@ -38,7 +38,7 @@ end
 
 local KEPT = [[
 	SELECT COALESCE((SELECT SUM(OCTET_LENGTH("value")) FROM "prosodyarchive"
-			WHERE "host"=? AND "user"=? AND "store" LIKE 'pep\_%'), 0),
+			WHERE "host"=? AND "user"=? AND "store" LIKE 'pep!_%' ESCAPE '!'), 0),
 		COALESCE((SELECT SUM(OCTET_LENGTH("value")) FROM "prosody"
 			WHERE "host"=? AND "user"=? AND "store"='private'), 0),
 		COALESCE((SELECT SUM(OCTET_LENGTH("value")) FROM "prosodyarchive"
@@ -52,6 +52,16 @@ local function usage(user)
 	local n = {};
 	for i = 1, 4 do n[i] = tonumber(r[1][i]) end
 	return { pep = n[1], private = n[2], offline = n[3], mam = n[4], total = n[1] + n[2] + n[3] + n[4] };
+end
+
+do
+	module:open_store("archive", "archive");   -- opens the connection, if SQL it is
+	local ok, err = rows([[SELECT OCTET_LENGTH('x')]]);
+	if not ok then
+		module:log("error", "does nothing, no account is limited: it needs storage = \"sql\" on PostgreSQL or SQLite 3.43 (%s)", tostring(err));
+		return;
+	end
+	module:log("info", "ready: %d bytes an account", limit);
 end
 
 ---------------------------------------------------------------------------
@@ -133,7 +143,7 @@ local function trim_all()
 	-- the archive and the rest by account, in one pass; who may be over
 	local big = rows([[SELECT "user" FROM (
 		SELECT "user", OCTET_LENGTH("value") AS n FROM "prosodyarchive" WHERE "host"=?
-			AND ("store" IN ('archive', 'offline') OR "store" LIKE 'pep\_%')
+			AND ("store" IN ('archive', 'offline') OR "store" LIKE 'pep!_%' ESCAPE '!')
 		UNION ALL SELECT "user", OCTET_LENGTH("value") FROM "prosody" WHERE "host"=? AND "store"='private') AS x
 		WHERE "user"<>'' GROUP BY "user" HAVING SUM(n)>?]], host, host, limit) or {};
 	local accounts, messages, bytes = 0, 0, 0;
