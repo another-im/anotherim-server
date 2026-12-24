@@ -16,7 +16,8 @@
 --   invitation of another JID, making a room, a password;
 -- * no FAST token, the role prosody:guest, 3 kB a second;
 -- * when its session has ended everything stored for it goes, and at start
---   what a crash left; no account can take a guest's kind of name.
+--   what a crash left of the names written down here (the store `guests`);
+--   no account can take a guest's kind of name.
 local hashes = require "prosody.util.hashes";
 local ip_util = require "prosody.util.ip";
 local jid = require "prosody.util.jid";
@@ -48,6 +49,8 @@ local DOMAIN_NS = set.new {
 ---------------------------------------------------------------------------
 -- The login
 ---------------------------------------------------------------------------
+local provider = prosody.hosts[host].users;
+local made = module:open_store("guests");   -- the names this module made, while they have a session
 local guests, count = {}, 0;   -- the guests with a bound session: name -> true
 local logins = {};             -- address -> { since, count }
 
@@ -115,7 +118,7 @@ local function anonymous(self, message)
 	end
 	local why = over(session.ip);
 	if why then return "failure", "temporary-auth-failure", why end
-	self.username = digits(20);
+	repeat self.username = digits(20) until not provider.user_exists(self.username);
 	self.role = "prosody:guest";
 	session.guest = self.username;
 	return "success";
@@ -123,7 +126,6 @@ end
 sasl.registerMechanism("ANONYMOUS", { "guest_session" }, anonymous);
 
 -- The accounts' handler, with ANONYMOUS beside its mechanisms
-local provider = prosody.hosts[host].users;
 local get_sasl_handler = provider.get_sasl_handler;
 function provider.get_sasl_handler(session)
 	local handler = get_sasl_handler(session);
@@ -161,6 +163,7 @@ module:hook("resource-bind", function (event)
 	if not name or guests[name] then return end
 	guests[name] = true;
 	count = count + 1;
+	made:set(name, { guest = true });   -- written down: the sweep below removes no other name
 end);
 
 ---------------------------------------------------------------------------
@@ -213,8 +216,13 @@ end, 20);
 ---------------------------------------------------------------------------
 -- Its end
 ---------------------------------------------------------------------------
+-- Never an account, should a name written down here have become one.
+-- (The accounts' lookup cannot tell "nobody" from "no answer": Prosody's own
+-- says nil and a message for both. What keeps an account made by hand under
+-- a guest's kind of name safe is that only names written down here are ever
+-- asked about, each read back from that store first.)
 local function purge(name)
-	if provider.user_exists(name) then return false end   -- an account made by hand
+	if provider.user_exists(name) then return false end
 	storagemanager.purge(name, host);
 	return true;
 end
@@ -230,24 +238,27 @@ module:hook("resource-unbind", function (event)
 	end);
 end);
 
--- Where a session leaves something: names are looked for there
-local STORES = { { "roster" }, { "pep" }, { "private" }, { "vcard" }, { "archive", "archive" }, { "offline", "archive" } };
-
--- What a crash left: this is a fresh start, so no guest is there
+-- What a crash left: this is a fresh start, so no guest is there. Only the
+-- names this module wrote down are removed (a name of digits it did not make
+-- is somebody's, whatever a lookup says), and none when the store of those
+-- names does not answer.
 local function sweep()
+	local ok, users, state, var = pcall(function () return made:users() end);
+	if not ok or not users then
+		module:log("warn", "The guests a stop or crash left behind are not removed now: their names could not be read (%s)",
+			tostring(not ok and users or state));
+		return;
+	end
 	local names = {};
-	for _, store in ipairs(STORES) do
-		local s = module:open_store(store[1], store[2]);
-		local ok, users, state, var = pcall(function () return s:users() end);
-		if ok and users then
-			for name in users, state, var do
-				if name:match(GUEST_NAME) then names[name] = true end
-			end
-		end
+	for name in users, state, var do
+		if name:match(GUEST_NAME) then names[#names + 1] = name end
 	end
 	local n = 0;
-	for name in pairs(names) do
-		if not prosody.hosts[host].sessions[name] and purge(name) then n = n + 1 end
+	for _, name in ipairs(names) do
+		local ok, mark = pcall(made.get, made, name);
+		if ok and type(mark) == "table" and mark.guest and not prosody.hosts[host].sessions[name] and purge(name) then
+			n = n + 1;
+		end
 	end
 	if n > 0 then module:log("info", "Removed %d guests that a stop or crash left behind", n) end
 end
