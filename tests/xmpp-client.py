@@ -11,7 +11,7 @@ call each check the `<what>: <outcome>` lines it prints):
   services HOST PORT JID PASSWORD
   send HOST PORT JID PASSWORD TO BODY...
   bounces HOST PORT JID PASSWORD TO COUNT SECONDS
-  pepquota HOST PORT JID PASSWORD [LIMIT]
+  pepquota HOST PORT JID PASSWORD [LIMIT [PAUSE]]
   mamfill HOST PORT JID PASSWORD TO COUNT SIZE
   keep HOST PORT JID PASSWORD
   held HOST PORT JID PASSWORD
@@ -2344,7 +2344,8 @@ def publish_item(s, node, item_id, size, id_, max_items="max"):
                % (NS_PUBSUB, quoteattr(node), quoteattr(item_id), payload, opts), id_, "set")
 
 
-def pepquota(host, port, jid, password, limit=10485760):
+def pepquota(host, port, jid, password, limit=10485760, pause=0):
+    """PAUSE seconds before each publish near the limit, for a server that answers one before it has stored it."""
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     node, size, n = "urn:test:quota", 200000, 0
     say = lambda what, iq: print("%s: %s" % (what, condition(iq)), flush=True)
@@ -2355,28 +2356,31 @@ def pepquota(host, port, jid, password, limit=10485760):
         n += 1
     print("accepted: %d of %d bytes" % (n, size), flush=True)
     say("the next", r)
-    say("filled to the limit", publish_item(s, node, "fill", limit - n * size, "f1"))
-    say("one item more", publish_item(s, node, "over", 40, "f2"))
+    def publish(*args):
+        time.sleep(float(pause))
+        return publish_item(s, *args)
+    say("filled to the limit", publish(node, "fill", limit - n * size, "f1"))
+    say("one item more", publish(node, "over", 40, "f2"))
     for i in (0, n - 1):
         got = ask(s, "<pubsub xmlns='%s'><items node=%s><item id='i%d'/></items></pubsub>" % (NS_PUBSUB, quoteattr(node), i),
                   "g%d" % i)
         items = list(got.iter("{%s}item" % NS_PUBSUB))
         data = items[0].find("{urn:test:quota}data") if items else None
         print("item i%d readable: %s" % (i, "yes" if data is not None and len(data.text) > 0 else condition(got)), flush=True)
-    say("a replace with one byte more", publish_item(s, node, "i0", size + 1, "r1"))
-    say("a replace with less", publish_item(s, node, "i0", size - 100, "r2"))
-    say("back to the limit", publish_item(s, node, "i0", size, "r3"))
+    say("a replace with one byte more", publish(node, "i0", size + 1, "r1"))
+    say("a replace with less", publish(node, "i0", size - 100, "r2"))
+    say("back to the limit", publish(node, "i0", size, "r3"))
     say("retract", ask(s, "<pubsub xmlns='%s'><retract node=%s><item id='i1'/></retract></pubsub>"
                        % (NS_PUBSUB, quoteattr(node)), "x1", "set"))
-    say("a new item in its room", publish_item(s, node, "j1", size, "n1"))
-    say("and one more", publish_item(s, node, "j2", size, "n2"))
+    say("a new item in its room", publish(node, "j1", size, "n1"))
+    say("and one more", publish(node, "j2", size, "n2"))
     # a node of one item (the avatar's way): a new id evicts the old
     say("retract for room", ask(s, "<pubsub xmlns='%s'><retract node=%s><item id='j1'/></retract></pubsub>"
                                 % (NS_PUBSUB, quoteattr(node)), "x2", "set"))
     av = "urn:test:quota:one"
-    say("one-item node, first", publish_item(s, av, "a1", 150000, "o1", "1"))
-    say("one-item node, a new id in its place", publish_item(s, av, "a2", 150000, "o2", "1"))
-    say("one-item node, a bigger one", publish_item(s, av, "a3", 200001, "o3", "1"))
+    say("one-item node, first", publish(av, "a1", 150000, "o1", "1"))
+    say("one-item node, a new id in its place", publish(av, "a2", 150000, "o2", "1"))
+    say("one-item node, a bigger one", publish(av, "a3", 200001, "o3", "1"))
     s.close()
 
 
@@ -3440,7 +3444,7 @@ if __name__ == "__main__":
         held(args[0], int(args[1]), *args[2:])
     elif cmd == "publish1" and len(args) == 6:
         publish1(args[0], int(args[1]), *args[2:])
-    elif cmd == "pepquota" and len(args) in (4, 5):
+    elif cmd == "pepquota" and len(args) in (4, 5, 6):
         pepquota(args[0], int(args[1]), *args[2:4], *[int(a) for a in args[4:]])
     elif cmd == "peplast" and len(args) == 3:
         peplast(args[0], int(args[1]), args[2])
