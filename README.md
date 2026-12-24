@@ -529,9 +529,9 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   minute to people whose connection was on it can be missing from their
   archive, though the sender was told "received"; rooms, MUX's too, are
   silent for a minute and a half, and what is written into them meanwhile
-  is there only if the client sends it again. ejabberd writes a message
-  into the recipient's archive in the recipient's own session, wherever
-  that is. `net_ticktime` in `ejabberd.yml` (60 seconds, ejabberd's
+  is there only if the client sends it again. That is ejabberd's design and
+  no setting: it writes a message into the recipient's archive in the
+  recipient's own session, wherever that is. `net_ticktime` in `ejabberd.yml` (60 seconds, ejabberd's
   default) shortens that minute, for all nodes at once and with all of them
   stopped: a short one takes a busy node or a brief cut for a dead one, and
   what comes of that split mnesia does not heal by itself.
@@ -542,10 +542,13 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   podman: the user's own hard limit at most); the image's ejabberdctl.cfg
   raises Erlang's ports and processes.
 - Tested on one machine: `make test-cluster` (three nodes of one compose
-  project) and `make test-cluster-hosts` (two hosts made by `make env
+  project), `make test-cluster-hosts` (three hosts made by `make env
   MODE=cluster`, each its own project and network, joined by a network
   standing for the private link, the operator's PostgreSQL prepared by
-  `make pg-schema`, `make status`, `make dns`, `make leave` and back).
+  `make pg-schema`, `make status`, `make dns`, `make leave` and back, a host
+  lost and made anew), `tests/cluster-loss.sh` (above) and
+  `tests/cluster-roll.sh` (one node at a time from our 26.09 image to 26.12
+  while people write: 4,967 messages, none lost).
   Not tested: two real machines; `compose.cluster.yaml`'s published ports
   (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5352`: the test
   puts the node on the private network instead) and compose.yaml's;
