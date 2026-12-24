@@ -48,6 +48,7 @@
 #                                      the records, ports and certificate the deployment needs against what is
 #                                      there: ok, WRONG or not checkable a line each (check.sh)
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
+#   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
 #                                      the same files, modes and bytes (tests/compat.sh; no image needed)
 #   make test-mux                     make env MUX=1, make dns and compose config with compose.mux.yaml;
@@ -294,6 +295,12 @@ check:
 # make check against a stand-in resolver and stand-in ports (tests/check.sh). No image, no network.
 test-check:
 	tests/check.sh
+
+# A part added as a directory, docs/components.md's example, in a copy of
+# the tree (tests/component.sh). No image.
+.PHONY: test-component
+test-component:
+	tests/component.sh
 
 # What there is to choose; with DOMAIN, what that deployment is (show.sh).
 .PHONY: show

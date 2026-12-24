@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# A part is added by adding a directory: docs/components.md's worked
+# example, made in a copy of this tree and taken through make show, make
+# env, make dns and make check's port list, with not one line of env.sh,
+# dns.sh, frame.sh or the Makefile changed. No image, no container. ~10 s.
+#
+#   tests/component.sh       `make test-component`
+#
+# The part is components/bridge: a gateway with an image, a component
+# secret, a compose file of its own in its directory, a name other servers
+# reach, a port, and hooks that write its env. Checked: make show lists it
+# with the servers it goes with; BRIDGE=1 adds its compose file, image
+# (REGISTRY's default) and lines to compose.env, its secret to secrets.env
+# once, its env with that secret, its names to make dns and to the
+# certificate's names; a second make env keeps it and the secret; BRIDGE=0
+# takes it out; BRIDGE=2 is refused; with SERVER=prosody, for which it has
+# no compose file, it is refused with the server that has; a part asking
+# for a port another has is refused; a planned part is refused as not
+# available yet and passed over by PROTOCOLS; the tree's own scripts are
+# byte for byte the repository's.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+tmp=$(mktemp -d)
+[ -d "$tmp" ] || exit 1
+cleanup() { cd "$tmp" && cd .. && rm -rf -- "$(basename "$tmp")"; }
+on_exit cleanup
+mkdir "$tmp/t" && tar -C "$root" --exclude=./state --exclude=./.git --exclude=./dist -cf - . | tar -xf - -C "$tmp/t"
+t=$tmp/t D=part.example.org
+mk() { make -C "$t" --no-print-directory -s "$@" ENGINE="$here/compat/engine" REGISTRY=registry.example.org/im 2>&1; }
+line() { grep -qxF "$2" "$1"; }
+
+mkdir "$t/components/bridge"
+cat > "$t/components/bridge/component" <<'EOF'
+title=the Example gateway
+switch=BRIDGE
+order=35
+between=xmpp example
+needs=component
+image=BRIDGE_IMAGE
+image_default=bridge:1.0
+secret=BRIDGE_COMPONENT b bridge
+compose_ejabberd=components/bridge/compose.yaml
+name=bridge federated the Example gateway, which other servers reach on 5269;
+port=5555/tcp the Example gateway's API
+EOF
+cat > "$t/components/bridge/compose.yaml" <<'EOF'
+services:
+  bridge:
+    image: ${BRIDGE_IMAGE:?}
+    network_mode: service:ejabberd
+    env_file:
+      - state/${DOMAIN:?}/bridge/env
+EOF
+cat > "$t/components/bridge/env.sh" <<'EOF'
+bridge_check() {
+    bridge_mode=$(keep bridge/env BRIDGE_MODE fast)
+    case $bridge_mode in fast|slow) ;; *) die "BRIDGE_MODE is fast or slow, not '$bridge_mode'" ;; esac
+}
+bridge_compose() { echo "BRIDGE_API_PORT=5555"; }
+bridge_write() {
+    mkdir -p "$state/bridge"
+    (umask 077; printf '%s\n' "BRIDGE_DOMAIN=bridge.$DOMAIN" "COMPONENT_SECRET=$secret_bridge" "BRIDGE_MODE=$bridge_mode" > "$state/bridge/env")
+    echo "make env: the Example gateway: bridge.$DOMAIN" >&2
+}
+EOF
+
+out=$(mk show)
+check "make show lists it, with the server it goes with and what it needs" \
+    grep -q 'BRIDGE  *the Example gateway, between xmpp and example; with ejabberd; needs of the server: a component port' <<<"$out"
+out=$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=1 BRIDGE_MODE=slow)
+s=$t/state/$D
+check "BRIDGE=1: its compose file after the others, in its place among the parts" \
+    line "$s/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:components/bridge/compose.yaml
+check "its image, REGISTRY's default, and its own line in compose.env" \
+    eval 'line "$s/compose.env" BRIDGE_IMAGE=registry.example.org/im/bridge:1.0 && line "$s/compose.env" BRIDGE_API_PORT=5555'
+secret=$(sed -n "s/^EJABBERD_MACRO_BRIDGE_COMPONENT={bridge\.$D: {password: \(b[A-Za-z0-9]*\)}}\$/\1/p" "$s/secrets.env")
+check "its secret in secrets.env, and in its env with its setting" \
+    eval '[ -n "$secret" ] && line "$s/bridge/env" "COMPONENT_SECRET=$secret" && line "$s/bridge/env" BRIDGE_MODE=slow'
+check "its summary line" grep -q "make env: the Example gateway: bridge.$D" <<<"$out"
+out=$(mk dns DOMAIN=$D IP=192.0.2.8)
+check "make dns: its A record and the servers' SRV" \
+    eval 'grep -qE "^bridge +IN A +192.0.2.8$" <<<"$out" && grep -qE "^_xmpp-server._tcp.bridge +IN SRV +0 5 5269 $D\.$" <<<"$out"'
+check "the certificate's names have it" grep -q "bridge.$D" <<<"$(DOMAIN=$D "$t/dns.sh" certnames)"
+check "make show DOMAIN=: it is on" grep -q 'BRIDGE=1' <<<"$(mk show DOMAIN=$D)"
+mk env DOMAIN=$D IP=192.0.2.8 >/dev/null
+check "a second make env keeps it, its secret and its setting" \
+    eval 'grep -q "components/bridge/compose.yaml" "$s/compose.env" && line "$s/bridge/env" "COMPONENT_SECRET=$secret" && line "$s/bridge/env" BRIDGE_MODE=slow'
+check "BRIDGE_MODE=odd is refused by its own check" grep -q 'BRIDGE_MODE is fast or slow' <<<"$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE_MODE=odd || true)"
+check "BRIDGE=2 is refused" grep -q 'BRIDGE is 0 or 1' <<<"$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=2 || true)"
+mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=0 >/dev/null
+check "BRIDGE=0 takes its file and image out of compose.env" eval '! grep -q "bridge\|BRIDGE" "$s/compose.env"'
+out=$(mk env DOMAIN=p.$D IP=192.0.2.8 SERVER=prosody BRIDGE=1 || true)
+echo "      $out"
+check "with SERVER=prosody, no compose file for it: refused, naming the server that has" \
+    eval 'grep -q "SERVER=prosody has no BRIDGE=1: there is no compose file for it with prosody yet" <<<"$out" && grep -q "SERVER=ejabberd does" <<<"$out" && [ ! -e "$t/state/p.$D" ]'
+echo "port=5555/tcp another thing" >> "$t/components/mux/component"
+out=$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=1 MUX=1 || true)
+echo "      $out"
+check "two parts on one port: refused, naming both" grep -q 'port 5555/tcp is asked for twice' <<<"$out"
+out=$(mk env DOMAIN=$D IP=192.0.2.8 SYNAPSE=1 || true)
+check "a planned part is refused as not available yet, with what exists" \
+    grep -q 'SYNAPSE=1 is not available yet: .*MATRIX_GW=1' <<<"$out"
+mk env DOMAIN=m.$D IP=192.0.2.8 'PROTOCOLS=xmpp matrix imap' DELTAGRAM_IMAGE=x >/dev/null
+check "PROTOCOLS passes the planned parts over for those that exist" \
+    line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.deltagram.yaml:compose.matrix-gw.yaml
+check "PROTOCOLS=xmpp turns them off again" \
+    eval 'mk env DOMAIN=m.$D IP=192.0.2.8 PROTOCOLS=xmpp >/dev/null; line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml'
+check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
+    eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
+
+[ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
+exit $fail

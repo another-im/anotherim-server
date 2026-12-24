@@ -1,0 +1,161 @@
+# Adding a part or a server
+
+For developers. A deployment is a server and the parts beside it. Each is a
+directory with a description, which is data, and optional hooks, which are
+shell functions. `env.sh`, `dns.sh`, `check.sh` and `show.sh` read them
+through `frame.sh` and name none of them: adding a part or a server means
+adding files, not editing those scripts or the Makefile.
+
+    components/<name>/component    the description (required)
+    components/<name>/env.sh       hooks for make env (optional)
+    components/<name>/dns.sh       hooks for make dns and make check (optional)
+    <server>/server                the description (required)
+    <server>/env.sh                hooks for make env (required)
+    <server>/dns.sh                make check's DNS query in the server's image (optional)
+
+A description is `key=value` lines and `#` comments. It is read with sed
+and never run, so a value is plain text: no quotes, no `$VARIABLES`. Some
+keys may come more than once (`port=`, `name=`). `make show` prints what
+the descriptions say; run it after adding one.
+
+## A part: `components/<name>/component`
+
+`<name>` is lower case with `_` for a break; it is the prefix of its hooks.
+
+| key | | example (MUX) |
+|---|---|---|
+| `title` | what it is, in a few words, as messages say it | `the group rooms (MUX)` |
+| `switch` | the variable that turns it on at `make env` (1 or 0) | `MUX` |
+| `order` | a number: where its compose files, lines and messages come among the parts' (default 50) | `30` |
+| `between` | for a gateway: the two protocols it stands between | `xmpp telegram` |
+| `serves` | the protocol it brings to the deployment: a word of `PROTOCOLS` | `matrix` |
+| `serves_note` | one line saying what one gets with that word today, and what not | |
+| `needs` | what it needs of the server: words the server's `has=` must contain | `component` |
+| `uses` | what it uses when the server has it and does without otherwise | `anonymous` |
+| `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
+| `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
+| `image_default` | the image under `REGISTRY` when that variable is empty | `mux:0.2` |
+| `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
+| `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |
+| `compose_<server>` | its compose file with that server; no such line means it does not go with that server yet | `compose.mux.yaml` |
+| `compose_<server>_acme` | one more file with `CERTS=acme` | `compose.mux-acme.yaml` |
+| `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `mux federated the group rooms ...` |
+| `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
+| `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
+| `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | `MATRIX_GW=1` |
+| `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
+| `zone` | `given`: its records are added to `make dns` only when its switch is given there | |
+| `planned` | the part does not exist yet: the reason, in a line. See below | |
+
+A gateway says what it depends on as data: `between=xmpp telegram`,
+`needs=component privilege`. The frame compares `needs` with the server's
+`has`; a part is refused with the reason and the servers that can carry it,
+both computed from the descriptions:
+
+    make env: SERVER=prosody has no DELTAGRAM=1: the Delta Chat gateway needs privileged access (XEP-0356), which prosody has not (...); SERVER=ejabberd does
+
+### Its hooks: `components/<name>/env.sh`
+
+Shell functions, each optional, run by `env.sh` for a part that is on
+(`<name>_secrets` for every part). They see the frame's variables
+(`DOMAIN`, `IP`, `state`, `SERVER`, `CERTS`, `ENGINE`, `IMAGE`, `public`,
+`federation`, `secret_<NAME>`) and its functions (`die`, `keep`, `pick`,
+`saved`, `sget`, `cget`, `is_on`, `taken`, `rand`). Prefix your own
+variables; there is no `local` in POSIX sh.
+
+| hook | when | may |
+|---|---|---|
+| `<name>_check` | before anything is written | read its settings (`keep FILE NAME DEFAULT`), `die` on a bad one. Must not write. |
+| `<name>_secrets` | after the common secrets, on or off | add a line to `secrets.env` once |
+| `<name>_compose` | while `compose.env` is written | print its lines (`NAME=value`) |
+| `<name>_write` | last | write `state/<domain>/<name>/`, make keys once, print one summary line to stderr |
+
+`components/<name>/dns.sh` may define `<name>_zone` (print zone lines for
+`make dns`, as `components/deltagram/dns.sh` does for mail) and
+`<name>_check_dns` (lines for `make check`, with `say ok|WRONG|-- WHAT
+DETAIL`, `ask TYPE NAME`, `fetch HOST PATH`, as
+`components/matrix_gw/dns.sh` does for the Matrix delegation). A check asks
+DNS and the deployment's own names only; for an outside service it prints
+the address.
+
+### Worked example: a new gateway
+
+Say a gateway `bridge.<domain>` with an image, a component secret and one
+public port:
+
+    components/bridge/component
+        title=the Example gateway
+        switch=BRIDGE
+        order=35
+        between=xmpp example
+        needs=component
+        image=BRIDGE_IMAGE
+        image_default=bridge:1.0
+        secret=BRIDGE_COMPONENT b bridge
+        compose_ejabberd=components/bridge/compose.yaml
+        port=5555/tcp the Example gateway's API
+    components/bridge/compose.yaml      its service, in the server's network namespace
+    components/bridge/env.sh            bridge_write: state/<domain>/bridge/env with $secret_bridge
+
+`make env ... BRIDGE=1` then adds its file to `COMPOSE_FILE` and
+`BRIDGE_IMAGE` to `compose.env`; `make env BRIDGE=0` takes them out; `make
+show` lists it; `make check` tries port 5555. The server must also accept
+the component: for ejabberd a listener and its hosts map macro in
+`ejabberd/ejabberd.yml`, for Prosody a `Component` in `prosody.cfg.lua`.
+That part is the server's configuration and is not generated.
+
+A compose file's paths are relative to the repository's root, where
+`compose.yaml` is, wherever the file itself lies. The parts that exist keep
+their files at the root (`compose.tackygram.yaml`, ...); a new one may keep
+its own in its directory.
+
+### A part that is planned
+
+A part that does not exist yet has a description with `title`, `switch`,
+`order`, `serves` and `planned=<why, and what exists today>`, nothing else
+(`components/synapse`, `components/mailhost`). Asking for it is refused in
+one line, `PROTOCOLS` passes it over for a part that exists, and `make
+show` lists it as not available yet. When it is built, `planned` goes and
+the other keys come; nothing in the frame changes. The README does not
+list a planned part among the features.
+
+## A server: `<server>/server`
+
+| key | | example (Prosody) |
+|---|---|---|
+| `title` | its name as messages say it | `Prosody` |
+| `protocol` | the protocol it speaks: the deployment's own | `xmpp` |
+| `has` | what it offers the parts: `component` (XEP-0114), `privilege` (XEP-0356), `anonymous` (anonymous logins), `cluster` | `component` |
+| `federation` | what it can do of `FEDERATION`: words of `on off list` | `on off` |
+| `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `CERTS=acme`, with `MODE=cluster` | `compose.prosody.yaml` |
+| `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
+| `component_port` | if it has one port for every component | |
+| `port` | as a part's | `5222/tcp clients, STARTTLS` |
+
+Its hooks in `<server>/env.sh`: `<server>_check` (refuse the settings it
+has none of; nothing written yet), `<server>_settings` (write
+`settings.env` and its other files; the secrets exist by then; read
+`$federation`: `on`, `off` or domains separated by spaces) and, optional,
+`<server>_compose` (lines for `compose.env`). The image is built from
+`<server>/Dockerfile` by `make image SERVER=<server>`.
+
+A list for `FEDERATION` means: both directions, each domain and its
+subdomains, and the deployment's own names never asked about. A server
+says `list` only when its image does all of that; `tests/federation.sh`
+is the proof to run.
+
+The deployment's server need not speak XMPP. The frame takes the protocol
+from `protocol=` and compares the parts' `needs` with `has`; a server of
+another protocol is the same kind of directory, and the parts that need an
+XMPP component port are then refused by the data. Nothing of that kind
+exists today.
+
+## Proving it
+
+    make test-compat      no image: state directories made by master's make env go on, byte for byte
+    make test-check       no image: make check against a stand-in resolver
+    make test-federation  live: FEDERATION on, a list, off, against two other servers
+
+Add a case to `tests/compat.sh` for a new server (one `run` line with the
+commit it came in), and a dry test like `tests/mux.sh` for a new part
+(`make env`, `make dns`, `compose config`).
