@@ -60,6 +60,7 @@ call each check the `<what>: <outcome>` lines it prints):
   anonflood HOST PORT DOMAIN COUNT
   mucroom HOST PORT JID PASSWORD ROOM NICK
   muxroom HOST PORT JID PASSWORD SERVICE SLUG
+  muxlink HOST PORT JID PASSWORD SERVICE SLUG JID2 PASSWORD2
   xchat PORT ALICE PASSWORD BOB PASSWORD HOSTA HOSTB HOSTC
   xmuc PORT ROOM OWNER PASSWORD HOST U2 PASSWORD HOST2 U3 PASSWORD HOST3
   mucafter PORT ROOM TAG U2 PASSWORD HOST2 U3 PASSWORD HOST3
@@ -1111,6 +1112,51 @@ def muxroom(host, port, jid, password, service, slug):
     else:
         print("create: %s" % outcome(r), flush=True)
     s.close()
+
+
+def muxlink(host, port, jid, password, service, slug, other, other_password):
+    """JID makes the room SLUG, by invitation only, guests welcome, with its
+    invitation link. Three join it as an ordinary MUC client does: an account
+    with the link, a guest with it, a guest without. Prints for each
+    `WHO: affiliation A, role R`, or `WHO: refused CONDITION`."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    fields = [("slug", slug), ("template", "meeting"), ("public", "0"), ("join-model", "invite"), ("guests", "1")]
+    x = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v)) for k, v in fields)
+    r = ask(s, "<create xmlns='https://ns.another.im/mux/0'><x xmlns='jabber:x:data' type='submit'>%s</x></create>" % x,
+            "m1", "set", service)
+    if r.get("type") != "result":
+        print("create: %s" % outcome(r), flush=True)
+        return
+    room = "%s@%s" % (slug, service)
+    uri = next((el.get("uri") for el in r.iter("{https://ns.another.im/mux/0}invite") if el.get("uri")), "")
+    token = uri.partition("password=")[2].partition(";")[0]
+    print("link: %s" % ("given" if token else "none"), flush=True)
+
+    def enter(who, c, word):
+        c.write("<presence to=%s id='j1'><x xmlns='%s'>%s</x></presence>"
+                % (quoteattr(room + "/" + who), NS_MUC, "<password>%s</password>" % escape(word) if word else ""))
+        while True:
+            el = c.read(20)
+            if el is None:
+                print("%s: no answer" % who, flush=True)
+                return
+            if el.tag != q(NS_CLIENT, "presence") or el.get("from", "").partition("/")[0] != room:
+                continue
+            if el.get("type") == "error":
+                print("%s: refused %s" % (who, outcome(el)), flush=True)
+                return
+            if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
+                item = next(el.iter("{%s#user}item" % NS_MUC))
+                print("%s: affiliation %s, role %s" % (who, item.get("affiliation"), item.get("role")), flush=True)
+                return
+    a, _ = sasl2_password(host, port, other, other_password, str(uuid.uuid4()))
+    g, _, _ = anonymous_login(host, port, jid.partition("@")[2])
+    n, _, _ = anonymous_login(host, port, jid.partition("@")[2])
+    enter("account", a, token)
+    enter("guest", g, token)
+    enter("nolink", n, "")
+    for c in (a, g, n, s):
+        c.close()
 
 
 def jid_of(s):
@@ -3947,6 +3993,8 @@ if __name__ == "__main__":
         mucroom(args[0], int(args[1]), *args[2:])
     elif cmd == "muxroom" and len(args) == 6:
         muxroom(args[0], int(args[1]), *args[2:])
+    elif cmd == "muxlink" and len(args) == 8:
+        muxlink(args[0], int(args[1]), *args[2:])
     elif cmd == "webroom" and len(args) in (7, 8):
         webroom(args[0], int(args[1]), *args[2:])
     elif cmd == "webregister" and len(args) == 5:
