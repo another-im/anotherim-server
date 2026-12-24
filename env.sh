@@ -42,7 +42,12 @@
 #               default), the server's own; or mux, the group rooms'
 #               component in their place (it implies MUX=1; the server's
 #               own rooms are then not loaded, and mux.<domain> is not
-#               used). Kept in compose.env when not muc. A change on a
+#               used). With MORE_DOMAINS one MUX a domain, each
+#               conference.<its domain> with a secret, a store and a
+#               container of its own; ROOMS_DOMAINS names the domains that
+#               have one (not given: all; the first always), and a domain
+#               left out has no rooms' service. Voice and guests are the
+#               first domain's MUX's alone. Kept in compose.env when not muc. A change on a
 #               deployment there is leaves its rooms behind and is refused
 #               unless ROOMS_CONVERTED=1 says they were converted (migrate/).
 #   FEDERATION  on (the default), off, or the domains federation is with
@@ -196,8 +201,24 @@ if [ -n "$more" ]; then
     [ "$(sget domains || echo one)" = many ] || die "SERVER=$SERVER has one domain: $(sget domains_why || echo "more are not built for it").$(
         f=$(for s in $(servers); do [ "$(get "$here/$s/server" domains || echo one)" != many ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/')
         [ -z "$f" ] || echo " SERVER=$f can have more.")"
-    [ "$rooms" = muc ] ||
+fi
+# ROOMS_DOMAINS: with a part as the rooms and more domains, the domains that
+# have rooms: one instance of the part each, conference.<each>. Not given:
+# all of them. The first domain always has; one left out has no rooms'
+# service at all.
+rooms_domains=
+if [ "$rooms" != muc ] && [ -n "$more" ]; then
+    rooms_domains=$(keep compose.env ROOMS_DOMAINS '' | tr ',' ' ')
+    rooms_domains=$(echo $rooms_domains)
+    for d in $rooms_domains; do
+        has_word "$d" "$DOMAIN" $more || die "ROOMS_DOMAINS: $d is not a domain of this deployment ($DOMAIN $more)"
+    done
+    [ -z "$rooms_domains" ] || has_word "$DOMAIN" $rooms_domains ||
+        die "ROOMS_DOMAINS leaves out $DOMAIN: the first domain always has rooms (its $(cget "$rooms" title) carries the voice and the guests)"
+    cget "$rooms" rooms_many >/dev/null ||
         die "ROOMS=$rooms with MORE_DOMAINS: $(cget "$rooms" title) is one service, conference.$DOMAIN, and the other domains would have no rooms. ROOMS=muc, or one domain"
+elif [ -n "${ROOMS_DOMAINS:-}" ]; then
+    die "ROOMS_DOMAINS is for ROOMS=mux with MORE_DOMAINS: which of the domains have rooms"
 fi
 
 # --- each part that is on: does it go with this server, is its image named
@@ -427,6 +448,8 @@ else
         is_on "$c" || continue
         files=$files:$(cget "$c" "compose_$SERVER")
         [ "$CERTS" != acme ] || ! f=$(cget "$c" "compose_${SERVER}_acme") || files=$files:$f
+        # and those the part makes itself (its hook <part>_files: a name a line)
+        for f in $(hook "${c}_files"); do files=$files:$f; done
     done
     for f in $(hook "${SERVER}_more_files"); do files=$files:$f; done
 fi
@@ -462,6 +485,7 @@ fi
     for v in $matrix_federation; do echo "$v"; done
     [ "$rooms" = muc ] || echo "ROOMS=$rooms"
     [ -z "$more" ] || echo "MORE_DOMAINS=$more"
+    [ -z "$rooms_domains" ] || echo "ROOMS_DOMAINS=$rooms_domains"
 } > "$state/compose.env"
 
 # --- apushd: the component, Web Push always, iOS and FCM when their keys are there
@@ -532,14 +556,14 @@ for c in $(components); do ! is_on "$c" || hook "${c}_write"; done
 
 # --- what was chosen, in a line or two (make show DOMAIN=... says it all)
 if [ -n "$more" ]; then
-    echo "make env: domains: $DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts and rooms (conference.<each>) on each; uploads (${upload_url}) and push (push.$DOMAIN) are the first domain's for all; the administrator is admin@$DOMAIN alone" >&2
+    echo "make env: domains: $DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts$([ "$rooms" != muc ] || echo " and rooms (conference.<each>)") on each; uploads (${upload_url}) and push (push.$DOMAIN) are the first domain's for all; the administrator is admin@$DOMAIN alone" >&2
     for c in $(components); do
-        ! is_on "$c" || [ "$(cget "$c" domains || echo one)" != one ] ||
+        ! is_on "$c" || [ "$(cget "$c" domains || echo one)" != one ] || [ "$rooms" = "$c" ] ||
             echo "make env: $(cget "$c" switch)=1 serves $DOMAIN alone$(n=$(cget "$c" domains_note) && echo ": $n")" >&2
     done
 fi
 [ "$rooms" = muc ] ||
-    echo "make env: rooms: $(cget "$rooms" title) is conference.$DOMAIN, and the server's own rooms are not loaded. $(cget "$rooms" rooms_note || :)$([ "$mode" != cluster ] || echo " In a cluster every room is on this one service.")" >&2
+    echo "make env: rooms: $(cget "$rooms" title) is conference.$DOMAIN$(for d in $more; do ! has_rooms "$d" || printf ', and one of its own is conference.%s' "$d"; done), and the server's own rooms are not loaded.$(for d in $more; do has_rooms "$d" || printf ' %s has no rooms of its own: its accounts make theirs on conference.%s.' "$d" "$DOMAIN"; done) $(cget "$rooms" rooms_note || :)$([ "$mode" != cluster ] || echo " In a cluster every room is on this one service.")" >&2
 for c in $(components); do
     is_on "$c" && p=$(cget "$c" serves) || continue
     echo "make env: $p: $(cget "$c" serves_note || cget "$c" title)" >&2

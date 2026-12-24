@@ -154,6 +154,16 @@ part_names() {
     done
 }
 
+# has_rooms DOMAIN: the domain has a rooms' service, conference.<domain>:
+# always with the server's own rooms; with a part in their place, when it is
+# the first domain or one of $rooms_domains (ROOMS_DOMAINS; not given: all)
+has_rooms() {
+    [ "${rooms:-muc}" != muc ] || return 0
+    [ "$1" != "$DOMAIN" ] || return 0
+    [ -n "${rooms_domains:-}" ] || return 0
+    has_word "$1" $rooms_domains
+}
+
 # --- names and ports
 # names_of NAME KIND: the part's name= labels of that kind (federated or host)
 names_of() {
@@ -168,8 +178,12 @@ cert_names() {
     for _c in $(components); do
         ! is_on "$_c" || for _l in $(names_of "$_c" federated); do _n="$_n $_l.$DOMAIN"; done
     done
-    # the other domains of the deployment ($more: MORE_DOMAINS): each, and its rooms
-    for _d in ${more:-}; do _n="$_n $_d conference.$_d"; done
+    # the other domains of the deployment ($more: MORE_DOMAINS): each, and
+    # its rooms where it has any
+    for _d in ${more:-}; do
+        _n="$_n $_d"
+        ! has_rooms "$_d" || _n="$_n conference.$_d"
+    done
     echo "$_n"
 }
 # taken PROTO: the ports of that protocol (udp or tcp) the server and the

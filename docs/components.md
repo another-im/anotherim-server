@@ -43,6 +43,7 @@ the descriptions say; run it after adding one.
 | `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `mux federated the group rooms ...` |
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
 | `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. Its own name is then not used: its secret's map, its env, the zone and the certificate's names follow (`rooms_label`, `part_names` in frame.sh) | `conference` |
+| `rooms_many` | it can be the rooms of several domains, an instance each (its hooks make them); without it `ROOMS=<name>` beside `MORE_DOMAINS` is refused | `1` |
 | `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
 | `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | `MATRIX_GW=1` |
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
@@ -72,6 +73,7 @@ variables; there is no `local` in POSIX sh.
 | `<name>_check` | before anything is written | read its settings (`keep FILE NAME DEFAULT`), `die` on a bad one. Must not write. |
 | `<name>_secrets` | after the common secrets, on or off | add a line to `secrets.env` once |
 | `<name>_compose` | while `compose.env` is written | print its lines (`NAME=value`) |
+| `<name>_files` | while compose's files are listed | print compose files beside the description's, a name a line (MUX: the file it writes for the other domains' instances) |
 | `<name>_write` | last | write `state/<domain>/<name>/`, make keys once, print one summary line to stderr |
 
 `components/<name>/dns.sh` may define `<name>_zone` (print zone lines for

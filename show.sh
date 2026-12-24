@@ -61,6 +61,7 @@ done
 public=$(saved compose.env PUBLIC_PUSH || :)
 rooms=$(saved compose.env ROOMS || echo muc)
 more=$(saved compose.env MORE_DOMAINS || :)
+rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
 fed=$(saved compose.env FEDERATION || echo on)
 echo "$DOMAIN (state/$DOMAIN)"
 [ -z "$more" ] || row domains "$DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts and rooms of each; uploads, push and the parts are $DOMAIN's"
@@ -80,7 +81,11 @@ for c in $(components); do
     row "" "$(cget "$c" title): with $(cget "$c" peers)"
 done
 if [ "$rooms" = muc ]; then row ROOMS "muc: the server's own rooms, conference.$DOMAIN"
-else row ROOMS "$rooms: $(cget "$rooms" title) as conference.$DOMAIN; the server's own rooms are not loaded"; fi
+else row ROOMS "$rooms: $(cget "$rooms" title) as conference.$DOMAIN; the server's own rooms are not loaded"
+    for d in $more; do
+        if has_rooms "$d"; then row "" "and one of its own as conference.$d"; else row "" "$d has no rooms of its own"; fi
+    done
+fi
 on= off=
 for c in $(components); do
     cget "$c" planned >/dev/null && continue

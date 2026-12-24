@@ -16,7 +16,12 @@
 # part's name) and the first's is as without; the certificate's names are
 # all of them; MORE_DOMAINS= clears it; DOMAIN itself, a name twice and what
 # is no domain are refused; Prosody and Openfire refuse it with their
-# reason; ROOMS=mux beside it is refused; a quota-exempt.yml in the state
+# reason; ROOMS=mux beside it gives one MUX a domain that has rooms
+# (ROOMS_DOMAINS; not given: all), each conference.<its domain> with a
+# secret, an env and a store of its own and no voice, the first domain's
+# keeping the voice, the guests and its secret, and taking the accounts of
+# a domain without rooms as its own for making rooms; the names and zones
+# follow; a quota-exempt.yml in the state
 # directory adds its compose file, and none without it.
 #
 # LIVE=1 (this tree's ejabberd.yml and entry point mounted over the
@@ -26,7 +31,9 @@
 # service discovery lists push.<first> and its own conference; admin@<first>
 # is the administrator and admin@<second> is not, nor can a client register
 # it; with a quota-exempt.yml the server starts and the named account is
-# outside the quota's access rule.
+# outside the quota's access rule. With MUX_IMAGE too: ROOMS=mux for the two
+# domains, each one's own MUX connected as conference.<its domain>, the
+# second without voice.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -38,7 +45,7 @@ cd "$root"
 live=${LIVE:-0}
 if [ "$live" = 1 ]; then
     engine=$ENGINE
-    images=(IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}")
+    images=(IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" ${MUX_IMAGE:+MUX_IMAGE="$MUX_IMAGE"})
 else
     engine=$here/compat/engine
     images=(REGISTRY=registry.example.org/im)
@@ -85,8 +92,47 @@ for bad in "$D" "$B $B" "not_a_domain"; do
     out=$(menv MORE_DOMAINS="$bad" || true)
     check "MORE_DOMAINS=\"$bad\" is refused" eval 'grep -q "^make env: MORE_DOMAINS" <<<"$out" && line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"'
 done
-out=$(menv ROOMS=mux ROOMS_CONVERTED=1 || true)
-check "ROOMS=mux beside it is refused: one rooms' service" grep -q 'ROOMS=mux with MORE_DOMAINS' <<<"$out"
+# ROOMS=mux with more domains: one MUX a domain that has rooms
+T=three.domains.test
+key() { sed -n 's/^COMPONENT_SECRET=//p' "$1"; }
+first=$(key "$state/mux/env")
+out=$(menv ROOMS=mux ROOMS_CONVERTED=1 ROOMS_DOMAINS="$D $B")
+sed 's/^/      /' <<<"$out" | grep 'rooms' | cut -c1-260
+check "ROOMS=mux beside it: a MUX of its own for the second domain, its env and a secret of its own" \
+    eval 'e=$state/mux-$B/env; line $e "MUX_DOMAIN=conference.$B" && line $e "MUX_SERVER=$B" && [ -n "$(key $e)" ] && [ "$(key $e)" != "$first" ]'
+check "the first domain's MUX keeps its secret and is conference.<first>" \
+    eval 'line "$state/mux/env" "MUX_DOMAIN=conference.$D" && [ "$(key "$state/mux/env")" = "$first" ]'
+check "the server's component map names both, each with its own secret" \
+    line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={conference.$D: {password: $first}, conference.$B: {password: $(key "$state/mux-$B/env")}}"
+r=$state/compose.rooms.yaml
+check "compose.rooms.yaml is among compose's files, last of MUX's" grep -q "^COMPOSE_FILE=.*:compose.mux.yaml:state/$D/compose.rooms.yaml" "$state/compose.env"
+check "it has the second domain's MUX: its own env and store, no voice" \
+    eval 'grep -q "^  mux-two-domains-test:" $r && grep -q "state/$D/mux-$B/env" $r && grep -q "mux-two-domains-test:/var/lib/mux" $r && grep -q "\"-voice\", \"off\"" $r'
+check "and the first one's creation policy: the accounts of the domain without rooms are local to it" \
+    grep -q "\"-policy-local\", \"$D $T\"" $r
+check "make env says who has rooms, who has none and where its accounts make theirs" \
+    eval 'grep -q "one of its own is conference.$B" <<<"$out" && grep -q "$T has no rooms of its own: its accounts make theirs on conference.$D" <<<"$out" && grep -q "no voice and no guests there" <<<"$out"'
+check "the certificate's names: rooms for the two, none for the third" \
+    [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D $B conference.$B $T" ]
+mk dns DOMAIN=$D IP=$IP >/dev/null
+check "the zones: conference for the second, none for the third" \
+    eval 'grep -qE "^conference +IN A" "$state/dns.$B.zone" && ! grep -q conference "$state/dns.$T.zone" && grep -qE "^_xmpp-client" "$state/dns.$T.zone"'
+second=$(key "$state/mux-$B/env")
+menv >/dev/null
+check "a second make env keeps every secret and the list" \
+    eval '[ "$(key "$state/mux-$B/env")" = "$second" ] && [ "$(key "$state/mux/env")" = "$first" ] && line "$state/compose.env" "ROOMS_DOMAINS=$D $B"'
+out=$(menv ROOMS_DOMAINS="$B" || true)
+check "ROOMS_DOMAINS without the first domain is refused" grep -q "ROOMS_DOMAINS leaves out $D" <<<"$out"
+out=$(menv ROOMS_DOMAINS="$D elsewhere.test" || true)
+check "and one that names a domain that is not the deployment's" grep -q 'elsewhere.test is not a domain of this deployment' <<<"$out"
+menv ROOMS_DOMAINS= >/dev/null
+check "ROOMS_DOMAINS= : every domain has its MUX, and nobody's accounts are added to the first's policy" \
+    eval '[ -f "$state/mux-$T/env" ] && ! grep -q policy-local $r && grep -q "^  mux-three-domains-test:" $r && [ "$(key "$state/mux-$B/env")" = "$second" ]'
+menv ROOMS=muc ROOMS_CONVERTED=1 >/dev/null
+check "back to the server's own rooms: no compose.rooms.yaml, the map names mux.<first> alone with its secret" \
+    eval '[ ! -e $r ] && ! grep -q compose.rooms "$state/compose.env" && line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$D: {password: $first}}"'
+out=$(menv ROOMS_DOMAINS="$D" || true)
+check "ROOMS_DOMAINS without ROOMS=mux is refused" grep -q 'ROOMS_DOMAINS is for ROOMS=mux with MORE_DOMAINS' <<<"$out"
 menv MORE_DOMAINS= >/dev/null
 check "MORE_DOMAINS= clears it: one domain as before" \
     eval '! grep -q "DOMAINS\|HOST_CONFIG\|DISCO_EXTRA" "$state/settings.env" "$state/compose.env" && line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=[sql, anonymous]"'
@@ -155,6 +201,26 @@ s.close()' "ann@$D" secret-ann 2>&1 || true)
     echo "      $items"
     check "the first domain's lists push.<first> once" [ "$(tr ' ' '\n' <<<"$items" | grep -cx "push.$D")" = 1 ]
     [ $fail = 0 ] || compose logs --tail 30 ejabberd
+    if [ -n "${MUX_IMAGE:-}" ]; then
+        echo "--- live: ROOMS=mux, a MUX for each of the two domains"
+        compose down -v >/dev/null 2>&1 || true
+        wipe
+        menv MORE_DOMAINS=$B ROOMS=mux POW_DIFFICULTY=1 | sed 's/^/      /' | grep rooms | cut -c1-220
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3 -subj "/CN=$D" \
+            -addext "subjectAltName=$(DOMAIN=$D "$root/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
+            -keyout "$state/certs/k" -out "$state/certs/c" 2>/dev/null
+        cat "$state/certs/c" "$state/certs/k" > "$state/certs/server.pem"; rm "$state/certs/c" "$state/certs/k"; chmod 0644 "$state/certs/server.pem"
+        compose up -d >/dev/null 2>&1
+        wait_for 180 ready || { echo "ejabberd did not start"; compose logs --tail 40 ejabberd; exit 1; }
+        logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -- "$2" <<<"$l" >/dev/null; }
+        wait_for 120 logged mux "connected as conference.$D" || true
+        check "the first domain's MUX is connected as conference.$D" logged mux "connected as conference.$D"
+        wait_for 120 logged mux-two-domains-test "connected as conference.$B" || true
+        check "the second domain's own MUX is connected as conference.$B" logged mux-two-domains-test "connected as conference.$B"
+        check "and runs without voice" eval '! logged mux-two-domains-test "livekit: started"'
+        check "the first one has it" logged mux "livekit: started"
+        [ $fail = 0 ] || { compose ps; compose logs --tail 20 mux mux-two-domains-test; }
+    fi
 fi
 
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"

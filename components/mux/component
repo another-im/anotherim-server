@@ -10,6 +10,8 @@ guests=mux
 # ROOMS=mux: it is the rooms' service, conference.<domain>, in place of the
 # server's own
 rooms_as=conference
+# with more domains one instance a domain (env.sh here: mux_secrets, mux_files, mux_write)
+rooms_many=1
 domains_note=the accounts of the other domains are to it users of another server
 rooms_note=Meant for MUX 0.4.0-beta2 on: with an older MUX ordinary clients (Conversations, Gajim, Dino, Monal) cannot make a room.
 image=MUX_IMAGE

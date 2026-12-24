@@ -11,6 +11,50 @@
 # Other servers reach mux.<domain> over federation, so make dns lists it
 # and the certificate names it (name= in its description).
 
+# With ROOMS=mux and more domains (MORE_DOMAINS, ROOMS_DOMAINS) there is one
+# MUX a domain that has rooms: the first domain's is the service `mux` as
+# ever, with the voice and the guests; each other one is a service
+# mux-<domain> of its own, conference.<its domain>, with its own secret, its
+# own store (the volume mux-<domain>) and no voice (-voice off: every box
+# would start a LiveKit on the same ports). They are written into
+# state/<domain>/compose.rooms.yaml, which make env adds to compose's files;
+# their envs are state/<domain>/mux-<their domain>/env. The server's
+# component map (MUX_COMPONENT) names every one with its secret.
+
+mux_others() {  # the other domains that have a MUX of their own
+    [ "$rooms" = mux ] || return 0
+    for _d in $more; do ! has_rooms "$_d" || echo "$_d"; done
+}
+mux_norooms() { # the domains without rooms, whose accounts make theirs at the first domain's MUX
+    [ "$rooms" = mux ] || return 0
+    for _d in $more; do has_rooms "$_d" || echo "$_d"; done
+}
+
+# The component map, after the frame made it for the first name: every
+# other instance's name with a secret of its own, kept when it has one; and
+# no name that is no instance's any more.
+mux_secrets() {
+    line=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT=//p' "$state/secrets.env")
+    first=$(rooms_label mux).$DOMAIN
+    want="$first: {password: $secret_mux}"
+    for d in $(mux_others); do
+        s=$(printf '%s\n' "$line" | sed -n "s/.*[{ ]conference\.$d: {password: \([A-Za-z0-9]*\)}.*/\1/p")
+        want="$want, conference.$d: {password: ${s:-m$(rand)}}"
+    done
+    [ "$line" = "{$want}" ] || {
+        (umask 077; { grep -v '^EJABBERD_MACRO_MUX_COMPONENT=' "$state/secrets.env" || :
+            echo "EJABBERD_MACRO_MUX_COMPONENT={$want}"; } > "$state/secrets.env.tmp")
+        mv "$state/secrets.env.tmp" "$state/secrets.env"
+    }
+}
+mux_secret_of() {   # mux_secret_of DOMAIN: its instance's secret, from the map
+    sed -n "s/^EJABBERD_MACRO_MUX_COMPONENT=.*[{ ]conference\.$1: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"
+}
+
+mux_files() {   # compose files beside the description's
+    [ -z "$(mux_others)$(mux_norooms)" ] || echo "state/$DOMAIN/compose.rooms.yaml"
+}
+
 mux_compose() {     # compose.env's line
     echo "MUX_PUBLIC_IP=$IP"
 }
@@ -25,5 +69,48 @@ mux_write() {
         "COMPONENT_SECRET=$secret_mux" \
         "MUX_WEB=${MUX_WEB-https://web.$DOMAIN/}" > "$dir/env.tmp")
     mv "$dir/env.tmp" "$dir/env"
+    # the other domains' instances, and the first one's creation policy
+    # when a domain has none (its accounts count as the first's own there)
+    for d in $(ls "$state" | sed -n 's/^mux-//p'); do
+        has_word "$d" $(mux_others) || echo "make env: state/$DOMAIN/mux-$d is no instance's any more: its env is left there, its store is the volume mux-$(echo "$d" | tr . -)" >&2
+    done
+    if [ -n "$(mux_others)$(mux_norooms)" ]; then
+        { echo "# make env: one MUX for each other domain that has rooms (ROOMS=mux with MORE_DOMAINS; rewritten by every make env)"
+          echo "services:"
+          if [ -n "$(mux_norooms)" ]; then
+              # compose.mux.yaml's command again, with the creation policy: the
+              # accounts of the domains without rooms are local to this one
+              echo "  mux:"
+              echo "    command: [\"-data\", \"/var/lib/mux\", \"-public-ip\", \"\${MUX_PUBLIC_IP:?}\","
+              echo "              \"-voice-bind\", \"0.0.0.0:7880\", \"-turn\", \"off\", \"-voice-turn-udp\", \"3479\", \"-voice-turn-tls\", \"5349\","
+              echo "              \"-turn-host\", \"\${DOMAIN:?}\", \"-tls-cert\", \"/run/tls/cert.pem\", \"-tls-key\", \"/run/tls/key.pem\","
+              echo "              \"-anonymous-users\", \"^[0-9]{16,}\$\$\", \"-policy-local\", \"$DOMAIN $(mux_norooms | xargs)\"]"
+          fi
+          for d in $(mux_others); do
+              n=mux-$(echo "$d" | tr . -)
+              echo "  $n:"
+              echo "    extends: {file: ../../compose.mux.yaml, service: mux}"
+              echo "    command: [\"-data\", \"/var/lib/mux\", \"-voice\", \"off\", \"-turn\", \"off\","
+              echo "              \"-tls-cert\", \"/run/tls/cert.pem\", \"-tls-key\", \"/run/tls/key.pem\"]"
+              echo "    env_file: !override"
+              echo "      - state/$DOMAIN/mux-$d/env"
+              echo "    volumes: !override"
+              echo "      - $n:/var/lib/mux"
+              echo "      - mux-tls:/run/tls:ro"
+          done
+          [ -z "$(mux_others)" ] || { echo "volumes:"; for d in $(mux_others); do echo "  mux-$(echo "$d" | tr . -):"; done; }
+        } > "$state/compose.rooms.yaml.tmp"
+        mv "$state/compose.rooms.yaml.tmp" "$state/compose.rooms.yaml"
+        for d in $(mux_others); do
+            mkdir -p "$state/mux-$d"; chmod 0700 "$state/mux-$d"
+            (umask 077; printf '%s\n' "# make env: the group rooms of $d, a MUX of its own (rewritten by every make env)" \
+                "MUX_DOMAIN=conference.$d" "MUX_SERVER=$d" "MUX_PORT=$(sget component_port || cget mux component_port)" \
+                "COMPONENT_SECRET=$(mux_secret_of "$d")" "MUX_WEB=" > "$state/mux-$d/env.tmp")
+            mv "$state/mux-$d/env.tmp" "$state/mux-$d/env"
+            echo "make env: group rooms (MUX) of $d: conference.$d, a MUX of its own (its store the volume mux-$(echo "$d" | tr . -)); no voice and no guests there: those are $DOMAIN's" >&2
+        done
+    else
+        rm -f "$state/compose.rooms.yaml"
+    fi
     echo "make env: group rooms (MUX): $(rooms_label mux).$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2
 }

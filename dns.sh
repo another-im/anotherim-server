@@ -30,6 +30,7 @@ SERVER=${SERVER:-$(saved compose.env SERVER || echo ejabberd)}
 IP6=${IP6:-} NODES=${NODES:-}
 rooms=$(saved compose.env ROOMS || echo muc)
 more=$(saved compose.env MORE_DOMAINS || :)
+rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
 for c in $(components); do [ ! -f "$here/components/$c/dns.sh" ] || . "$here/components/$c/dns.sh"; done
 
 # parts ALL: every part's switch 1 or empty. As given, else as the
@@ -58,7 +59,8 @@ zone() {
     echo "; make dns DOMAIN=$DOMAIN IP=$IP${IP6:+ IP6=$IP6}"
     echo "\$ORIGIN $DOMAIN."
     echo '$TTL 3600'
-    for h in @ conference; do
+    # (a domain without a rooms' service, ROOMS_DOMAINS, has no conference name)
+    for h in @ $([ -n "${noconf:-}" ] || echo conference); do
         for addr in ${NODES:-$IP}; do printf '%-30s IN A     %s\n' $h "$addr"; done
         [ -z "$IP6" ] || printf '%-30s IN AAAA  %s\n' $h "$IP6"
     done
@@ -74,7 +76,7 @@ zone() {
     for t in $targets; do
         printf "%-30s IN SRV   0 5 %s $t\n" \
             _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
-            _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
+            _xmpp-server._tcp 5269 $([ -n "${noconf:-}" ] || echo _xmpp-server._tcp.conference 5269) \
             _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478
     done
     if [ "$public" = 1 ]; then
@@ -109,7 +111,10 @@ zone() {
 # (MORE_DOMAINS): the host and its rooms, the SRV records; the uploads, push
 # and the parts are the first domain's, in the first domain's zone
 zone_more() {
-    (first=$DOMAIN DOMAIN=$1 public=
+    (first=$DOMAIN public=
+     # whether it has rooms is asked while DOMAIN is still the first
+     noconf=; has_rooms "$1" || noconf=1
+     DOMAIN=$1
      for c in $(components); do eval "$(cget "$c" switch)="; done
      UPLOAD_URL="https://upload.$first/, the first domain's, for this one too"
      zone | sed "s/^; push\.$1 needs no record.*/; push.$first, the first domain's, serves this domain's accounts too: no record here/")

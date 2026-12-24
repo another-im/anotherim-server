@@ -694,8 +694,16 @@ server, beside `DOMAIN`, which stays the first: the name of
 |---|---|---|---|
 | `MORE_DOMAINS` | configured, not yet brought up [`test-domains`: what `make env` writes] | no, refused: not built into its configuration here | no, refused: Openfire serves one domain by design |
 
-Not with `ROOMS=mux`: MUX is one rooms' service, and the other domains would
-have none.
+**With `ROOMS=mux`** there is one MUX for each domain, not one with several
+names: `conference.<each domain>`, each with a secret, a store (the volume
+`mux-<domain>`, to back up beside `mux`) and a container of its own.
+`ROOMS_DOMAINS="a.example.org b.example.org"` narrows it to the domains
+named; the first domain always has one, and a domain left out has no rooms'
+service at all: `make env` says so, and its accounts make their rooms at
+the first domain's MUX, where they count as its own. Voice and guests are
+the first domain's MUX's alone: the others run without voice (each would
+start a media server on the same ports). In a cluster one instance of each
+is active at a time, as with one. (Configured, not yet brought up.)
 
 **The account quota's exceptions.** A file
 `state/<domain>/quota-exempt.yml`, an ejabberd configuration file with the
