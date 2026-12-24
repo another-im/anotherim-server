@@ -145,7 +145,7 @@ mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=on IMAGE=registry.example.org/im/olde
 check "FEDERATION=on on the older image: nothing to ask, make up goes on" grep -q 'compose-would-run .* up -d' <<<"$(up DOMAIN=u.$D)"
 out=$(mk update COMPOSE="echo compose-would-run" DOMAIN=u.$D || true)
 check "make update pulls the deployment's images first, then does make up" \
-    eval '[ "$(grep -o "compose-would-run .* \(pull\|up -d\)$" <<<"$out" | sed "s/.* //; s/-d//" | xargs)" = "pull up" ]'
+    eval '[ "$(sed -n "s/^compose-would-run .* \(pull\|up\)\( -d\)\{0,1\}$/\1/p" <<<"$out" | xargs)" = "pull up" ]'
 mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody FEDERATION=off IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
 check "the same with SERVER=prosody" grep -q 'make up: FEDERATION=off is set' <<<"$(up DOMAIN=up.$D)"
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
