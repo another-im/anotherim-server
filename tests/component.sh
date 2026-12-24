@@ -20,7 +20,9 @@
 # taken out of a deployment that has it, and let through by the variable
 # its description names; make up stops, before compose, on an image that
 # does not know a setting the deployment relies on (FEDERATION=off), and
-# goes on with one that does; the tree's own scripts are
+# goes on with one that does; in a cluster the parts run on the host
+# without SEED or with PARTS_HERE=1 alone, connected to the nodes of
+# CLUSTER, and make forget takes a lost node out; the tree's own scripts are
 # byte for byte the repository's.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -45,6 +47,7 @@ image=BRIDGE_IMAGE
 image_default=bridge:1.0
 secret=BRIDGE_COMPONENT b bridge
 compose_ejabberd=components/bridge/compose.yaml
+compose_ejabberd_cluster=components/bridge/cluster.yaml
 name=bridge federated the Example gateway, which other servers reach on 5269;
 port=5555/tcp the Example gateway's API
 EOF
@@ -234,6 +237,62 @@ check "SERVER=openfire: no line without the file" eval '! grep -q RESERVED "$t/s
 printf '%s\n' root front.desk > "$t/state/ro.$D/reserved-names"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
 check "with it, RESERVED_NAMES is that list" line "$t/state/ro.$D/settings.env" 'RESERVED_NAMES=root front.desk'
+# a cluster: what runs once (a component with a secret) runs on the hosts
+# that say so; the settings of the server are the same on all
+cl=(MODE=cluster SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" IP=192.0.2.8 BRIDGE_TEST=1)
+mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.1 MUX=1 BRIDGE=1 >/dev/null
+c1=$t/state/c1.$D
+check "MODE=cluster: the parts run on the first host" \
+    line "$c1/compose.env" COMPOSE_FILE=compose.yaml:compose.cluster.yaml:compose.mux-cluster.yaml:components/bridge/cluster.yaml:state/c1.$D/compose.nodes.yaml
+check "with their cluster files, and one address of the nodes, its own, CLUSTER not given" \
+    eval 'line "$c1/compose.env" CLUSTER=10.0.0.1 && [ "$(grep -c "nodes:" "$c1/compose.nodes.yaml")" = 2 ]'
+mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER="10.0.0.1 10.0.0.2,10.0.0.3" >/dev/null
+check "CLUSTER: each part is given the address of every node" \
+    eval 'line "$c1/compose.env" "CLUSTER=10.0.0.1 10.0.0.2 10.0.0.3" && [ "$(grep -A4 "^  mux:" "$c1/compose.nodes.yaml" | xargs)" = "mux: extra_hosts: - nodes:10.0.0.1 - nodes:10.0.0.2 - nodes:10.0.0.3" ] &&
+          grep -q "^  bridge:" "$c1/compose.nodes.yaml"'
+check "CLUSTER without this NODE, or with what is no address, is refused" \
+    eval 'grep -q "leaves out this host.s NODE, 10.0.0.1" <<<"$(mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER=10.0.0.2 || true)" &&
+          grep -q ".node2. is none" <<<"$(mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER="10.0.0.1 node2" || true)"'
+cp "$c1/settings.env" "$tmp/settings.first"; cp "$c1/secrets.env" "$tmp/secrets.first"
+out=$(mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.2 SEED=10.0.0.1)
+check "another host, that state copied and SEED given: none of their services, and it says so" \
+    eval 'line "$c1/compose.env" COMPOSE_FILE=compose.yaml:compose.cluster.yaml && line "$c1/compose.env" PARTS_HERE=0 && grep -q "make env: .*not run on this host" <<<"$out"'
+check "the server's settings and the parts' secrets are the first host's, but for NODE and SEED" \
+    eval 'cmp -s <(grep -v "^NODE=\|^SEED=" "$c1/settings.env") <(grep -v "^NODE=\|^SEED=" "$tmp/settings.first") &&
+          cmp -s "$c1/secrets.env" "$tmp/secrets.first" && grep -q "AUTH_METHOD=\[sql, anonymous\]" "$c1/settings.env"'
+mk env DOMAIN=c1.$D "${cl[@]}" >/dev/null
+check "a second make env there: the same, the guests' logins too" \
+    eval 'line "$c1/compose.env" "PARTS_ELSEWHERE=mux bridge" && grep -q "AUTH_METHOD=\[sql, anonymous\]" "$c1/settings.env"'
+check "make show says where they run" grep -q 'run on another host (PARTS_HERE=0)' <<<"$(mk show DOMAIN=c1.$D)"
+check "make up there stops what it still ran of them; the first host's does not" \
+    eval 'grep -q " up -d --remove-orphans$" <<<"$(mk up DOMAIN=c1.$D COMPOSE="echo compose-would-run")" &&
+          ! grep -q remove-orphans <<<"$(mk up DOMAIN=plain.$D COMPOSE="echo compose-would-run")"'
+mk env DOMAIN=c1.$D "${cl[@]}" PARTS_HERE=1 >/dev/null
+mk env DOMAIN=c1.$D "${cl[@]}" >/dev/null
+check "PARTS_HERE=1 moves them there, and the next make env keeps it" \
+    eval 'grep -q "^COMPOSE_FILE=.*:compose.mux-cluster.yaml:" "$c1/compose.env" && line "$c1/compose.env" PARTS_HERE=1'
+mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.3 >/dev/null
+check "that state copied to a third host: not there" line "$c1/compose.env" PARTS_HERE=0
+mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.1 SEED=10.0.0.2 >/dev/null
+check "the first host made anew with SEED: it joins, and runs them only when told" \
+    eval 'line "$c1/settings.env" SEED=10.0.0.2 && line "$c1/compose.env" PARTS_HERE=0'
+check "ROOMS=mux with rooms on a further domain is refused in a cluster, and taken with the first domain's alone" \
+    eval 'out=$(mk env DOMAIN=c3.$D "${cl[@]}" NODE=10.0.0.1 ROOMS=mux MORE_DOMAINS=d.$D || true); grep -q "is not built yet: ROOMS_DOMAINS=c3.$D" <<<"$out" && [ ! -e "$t/state/c3.$D" ] &&
+          mk env DOMAIN=c3.$D "${cl[@]}" NODE=10.0.0.1 ROOMS=mux MORE_DOMAINS=d.$D ROOMS_DOMAINS=c3.$D >/dev/null && grep -q "compose.mux-cluster.yaml" "$t/state/c3.$D/compose.env"'
+# make forget: the lost node is taken out by a running one, never a running one or this host's own
+fake=$tmp/compose
+cat > "$fake" <<'EOF'
+#!/bin/sh
+case "$*" in *list_cluster) printf "'ejabberd@10.0.0.1'\\n'ejabberd@10.0.0.2'\\n" ;; *) echo "ran: $*" ;; esac
+EOF
+chmod +x "$fake"
+forget() { mk forget DOMAIN=c1.$D COMPOSE="$fake" "$@" || true; }
+check "make forget NODE= of a lost node: ejabberdctl leave_cluster on this host's node" \
+    grep -q "^ran: .*exec -T ejabberd ejabberdctl leave_cluster ejabberd@10.0.0.3$" <<<"$(forget NODE=10.0.0.3)"
+check "of one that runs: refused" eval 'out=$(forget NODE=10.0.0.2); grep -q "ejabberd@10.0.0.2 runs" <<<"$out" && ! grep -q "^ran: .*leave_cluster" <<<"$out"'
+check "of this host's own: refused" eval 'out=$(forget NODE=10.0.0.1); grep -q "own node" <<<"$out" && ! grep -q "^ran: .*leave_cluster" <<<"$out"'
+check "PARTS_HERE=0 without MODE=cluster is refused" \
+    grep -q 'PARTS_HERE is for MODE=cluster' <<<"$(mk env DOMAIN=c2.$D IP=192.0.2.8 PARTS_HERE=0 || true)"
 # what is fixed once a deployment has started, and what stays free
 fx=$t/state/fx.$D
 K=IMAGE=registry.example.org/im/knows:2    # an image make up takes (it knows MORE_DOMAINS and the like)
@@ -295,6 +354,13 @@ check "a deployment without the mark, as every one made before, counts as starte
 mk env DOMAIN=fc.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" $K >/dev/null; start fc.$D
 check "the server's own fixed choice: the uploads' directory of a cluster" \
     grep -q 'UPLOAD_DIR is fixed once a deployment has started' <<<"$(mkdir -p "$tmp/u2"; mk env DOMAIN=fc.$D IP=192.0.2.8 UPLOAD_DIR="$tmp/u2" || true)"
+mk env DOMAIN=fh.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" MUX=1 $K >/dev/null; start fh.$D
+check "a started first host with the bundled database, its state copied to another host: SQL_HOST is the first's address there, and nothing is refused" \
+    eval 'out=$(mk env DOMAIN=fh.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 || true); ! grep -q "is fixed" <<<"$out" && line "$t/state/fh.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.1 && line "$t/state/fh.$D/compose.env" PARTS_HERE=0'
+check "and on that host it is fixed again" grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fh.$D IP=192.0.2.8 SQL_HOST=10.0.0.9 || true)"
+mk env DOMAIN=fj.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fj.$D
+check "another NODE beside a database that is not the first host's is still refused" \
+    grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
 # the server's image: named by the release's tag, never :latest; kept until another is given
 for s in ejabberd prosody openfire; do
     n=anotherim-server$([ $s = ejabberd ] || echo -$s)

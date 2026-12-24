@@ -15,6 +15,7 @@ awaits=the Delta Chat gateway has no released image yet
 secret=DELTA_COMPONENT d delta
 component_port=5351
 compose_ejabberd=compose.deltagram.yaml
+compose_ejabberd_cluster=compose.deltagram-cluster.yaml
 compose_prosody=compose.prosody-deltagram.yaml
 compose_openfire=compose.openfire-deltagram.yaml
 port=25/tcp mail, in: the gateway's SMTP server

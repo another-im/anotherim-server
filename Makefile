@@ -17,7 +17,7 @@
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
-#   make test-cluster-hosts            live: two hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
+#   make test-cluster-hosts            live: three hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-ejabberd-apush DEBS=DIR | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
@@ -79,11 +79,12 @@
 #   make update DOMAIN=...             the deployment's images fetched anew, then make up: the way to a newer
 #                                      image of the same tag (make up alone fetches only what is missing)
 #   make leave DOMAIN=...              this host's node leaves its cluster (README.md "Modes and cluster")
+#   make forget DOMAIN=... NODE=...    on another host: a node that is gone for good is taken out of the cluster
 #
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ejabberd-apush test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
+.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ejabberd-apush test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load test-matrix-cluster
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -618,3 +619,16 @@ leave:
 	[ -n "$$other" ] || { echo "make leave: no other node of ejabberd@$$node's cluster is running"; exit 1; }; \
 	$(compose) stop ejabberd && \
 	$(compose) run --rm --no-deps -T -e NODE=$${other#ejabberd@} ejabberd leave_cluster "ejabberd@$$node"
+
+# A node whose host is lost cannot leave by itself: this host's running
+# node takes it out (ejabberdctl leave_cluster with the dead one's name).
+# One that runs is refused: make leave on its own host.
+forget:
+	$(need_domain)
+	$(need_env)
+	$(if $(filter-out ejabberd,$(server)),$(error SERVER=$(server) has no cluster))
+	$(if $(NODE),,$(error NODE=... is the lost node's private address))
+	@! grep -qxF 'NODE=$(NODE)' $(STATE)/compose.env || { echo "make forget: $(NODE) is this host's own node: make leave"; exit 1; }
+	@run=$$($(compose) exec -T ejabberd ejabberdctl list_cluster) || { echo "make forget: this host's node does not answer"; exit 1; }; \
+	! printf '%s\n' "$$run" | tr -d "'\r" | grep -qxF 'ejabberd@$(NODE)' || { echo "make forget: ejabberd@$(NODE) runs: make leave on its own host"; exit 1; }
+	$(compose) exec -T ejabberd ejabberdctl leave_cluster 'ejabberd@$(NODE)'

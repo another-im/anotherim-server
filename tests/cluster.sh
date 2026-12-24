@@ -71,8 +71,7 @@ compose() { $COMPOSE "$@"; }
 # on N COMMAND...: ejabberdctl on node N; node N's container
 on() { local n=$1; shift; compose exec -T "ejabberd$n" ejabberdctl "$@"; }
 box() { compose ps -q "ejabberd$1"; }
-# x ARGS...: tests/xmpp-client.py on the rig's network (a node is ejabberdN)
-x() { xmpp_client "$net" "$@"; }
+work=$(mktemp -d)       # lib.sh's x: the client on the rig's network (a node is ejabberdN)
 pw() { echo "secret-${1%@*}"; }
 bg_pids=()
 
@@ -139,6 +138,7 @@ for n in 1 2 3; do
 done
 wait_for 120 three 1 || true
 
+clients_up
 echo "1. the cluster"
 for n in 1 2 3; do
     wait_for 30 three $n || true
@@ -250,10 +250,11 @@ check "of kind message, bob's chat" has_all "$(summaries $before)" '"kind":"mess
 
 # grace across nodes: pc's laptop on ejabberd1 writes bob (its grace
 # period); bob through ejabberd2 writes pc twice: held while the laptop is
-# there, one push (counting two) when it leaves
+# there, one push (counting two) when it leaves (a minute, for a machine
+# whose engine takes its time)
 check "pc's phone registers through ejabberd3" register pc 3
 holdlog=$(mktemp)
-x hold ejabberd1 5223 "pc@$DOMAIN" secret-pc 15 "<message to='bob@$DOMAIN' type='chat' id='h1'><body>on the laptop</body></message>" \
+x hold ejabberd1 5223 "pc@$DOMAIN" secret-pc 60 "<message to='bob@$DOMAIN' type='chat' id='h1'><body>on the laptop</body></message>" \
     >"$holdlog" 2>&1 & bg_pids+=($!)
 wait_for 20 grep -qxF ready "$holdlog" || true
 sleep 1
@@ -261,7 +262,7 @@ before=$(envelopes | wc -l)
 x send ejabberd2 5223 "bob@$DOMAIN" secret-bob "pc@$DOMAIN" "one" "two" >/dev/null
 sleep 4
 check "pc's laptop on ejabberd1 active: no push for bob's messages through ejabberd2 ($(count $before))" [ "$(count $before)" = 0 ]
-wait_for 20 grep -qxF closed "$holdlog" || true
+wait_for 80 grep -qxF closed "$holdlog" || true
 left=$(date +%s)
 more "$before" 15
 took=$(( $(date +%s) - left ))
@@ -316,8 +317,8 @@ check "three messages through three nodes at once: one push at once ($first), on
 on 1 register pg "$DOMAIN" "$(pw pg)" >/dev/null
 check "pg's phone registers through ejabberd3" register pg 3
 holdlog=$(mktemp)
-x hold ejabberd1 5223 "pg@$DOMAIN" secret-pg 16 "<message to='bob@$DOMAIN' type='chat' id='g1'><body>on the laptop</body></message>" \
-    +8 "<message to='bob@$DOMAIN' type='chat' id='g2'><displayed xmlns='urn:xmpp:chat-markers:0' id='x'/></message>" \
+x hold ejabberd1 5223 "pg@$DOMAIN" secret-pg 24 "<message to='bob@$DOMAIN' type='chat' id='g1'><body>on the laptop</body></message>" \
+    +16 "<message to='bob@$DOMAIN' type='chat' id='g2'><displayed xmlns='urn:xmpp:chat-markers:0' id='x'/></message>" \
     >"$holdlog" 2>&1 & bg_pids+=($!)
 wait_for 20 grep -qxF ready "$holdlog" || true
 before=$(envelopes | wc -l)

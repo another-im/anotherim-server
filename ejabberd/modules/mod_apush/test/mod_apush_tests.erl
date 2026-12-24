@@ -3845,7 +3845,10 @@ sibling_store() ->
 %% One node per account, the same whatever order the nodes are listed in;
 %% a node leaving moves only its own accounts. The call there carries the
 %% push's marks and brings the subscription counter back; a node that
-%% cannot be asked leaves the decision here.
+%% cannot be asked leaves the decision here. One that did not answer in
+%% time (this node by another road, slower than the wait) is asked no more
+%% for a while, and what it is only told is then done here; telling waits
+%% for nobody.
 owner_node() ->
     A = ?ANN,
     ?assertEqual(node(), mod_apush:owner(A, [])),
@@ -3863,11 +3866,24 @@ owner_node() ->
 	?assertEqual([false, false], mod_apush:on_owner(node(), A, reads, [A, [none, {<<"bob@example.com">>, 0}]])),
 	?assertEqual(2, get(apush_subscribe_sent)),
 	?assertEqual([false], mod_apush:on_owner('nowhere@nohost', A, reads, [A, [none]])),
+	?assertNot(mod_apush:silent('nowhere@nohost')),		% gone, not silent
+	?assertNot(mod_apush:silent(node())),
+	?assertEqual(slept, mod_apush:ask_owner(node(), A, slow_for_test, [1300])),
+	?assert(mod_apush:silent(node())),
+	{Took, _} = timer:tc(fun() -> mod_apush:on_owner(node(), A, slow_for_test, [0]) end),
+	?assert(Took < 500000),
+	?assertEqual(slept, mod_apush:tell_node(node(), slow_for_test, [0])),	% done here
+	persistent_term:put({mod_apush, silent, node()}, mod_apush:now_ms() - 30001),
+	?assertNot(mod_apush:silent(node())),
+	{Told, ok} = timer:tc(fun() -> mod_apush:tell_node(node(), slow_for_test, [1300]) end),
+	?assert(Told < 500000),
+	?assertEqual(ok, mod_apush:tell_owner(A, slow_for_test, [0])),
 	put(apush_here, true),
 	?assertEqual([false], mod_apush:on_owner(A, reads, [A, [none]]))
     after
 	erase(apush_here),
-	erase(apush_subscribe_sent)
+	erase(apush_subscribe_sent),
+	persistent_term:erase({mod_apush, silent, node()})
     end.
 
 collapse_secret() ->

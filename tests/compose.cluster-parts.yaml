@@ -1,0 +1,39 @@
+# The parts that run once beside a cluster (tests/cluster-loss.sh with
+# MUX_IMAGE, tests/cluster-parts.sh), on the rig of
+# tests/compose.cluster-test.yaml: each on the rig's network, as one on a
+# host of its own is, connected to the nodes by PART_HOST: a node's name,
+# or `nodes`, which names the three (an A record each, those that run).
+services:
+  ejabberd1: {networks: {default: {aliases: [nodes]}}}
+  ejabberd2: {networks: {default: {aliases: [nodes]}}}
+  ejabberd3: {networks: {default: {aliases: [nodes]}}}
+  mux:
+    image: ${MUX_IMAGE:-localhost/none}
+    profiles: [mux]
+    env_file:
+      - path: ${STATE:?}/mux/env
+        required: false
+    environment: {MUX_HOST: "${PART_HOST:-nodes}"}
+    command: ["-data", "/var/lib/mux", "-voice", "off", "-turn", "off", "-anonymous-users", "^[0-9]{16,}$$"]
+    volumes:
+      - ${STORE_MUX:-mux}:/var/lib/mux
+    cpus: 0.25
+    mem_limit: 512m
+    restart: unless-stopped
+  tackygram:
+    image: ${TACKYGRAM_IMAGE:-localhost/none}
+    profiles: [tackygram]
+    command: ["-data", "/var/lib/tackygram", "-host", "${PART_HOST:-nodes}", "-port", "5350"]
+    env_file:
+      - path: ${STATE:?}/tackygram/env
+        required: false
+    environment: {CREDENTIALS_DIRECTORY: /run/credentials, TACKYGRAM_HTTPS_LISTEN: "off", TACKYGRAM_PROXY_URL: ""}
+    volumes:
+      - ${STORE_TG:-tackygram}:/var/lib/tackygram
+      - ${STATE:?}/tackygram/key:/run/credentials/gateway-key:ro,Z
+    cpus: 0.25
+    mem_limit: 512m
+    restart: unless-stopped
+volumes:
+  mux:
+  tackygram:

@@ -76,7 +76,15 @@
 #               mounts; ERLANG_COOKIE in secrets.env (made once: copy the
 #               state directory to the other hosts). CERTS=acme is refused
 #               there; SQL_HOST is needed but on the first node, whose
-#               bundled PostgreSQL is then published on NODE.
+#               bundled PostgreSQL is then published on NODE. PARTS_HERE
+#               1 or 0: whether the parts that run once (MUX, the gateways)
+#               run on this host; every host has their settings and secrets.
+#               Not given: 1 on the host without SEED, 0 on the others; kept
+#               for this NODE alone, so a state directory copied to another
+#               host does not take it along. CLUSTER, the private addresses
+#               of all the nodes (this host's NODE among them), is where
+#               those parts connect, to one that runs; not given: those known
+#               here, NODE and SEED among them. (NODES of make dns are the public addresses.)
 #   the PostgreSQL   SQL_HOST given: the operator's, which make pg-schema
 #               prepares; not given or `postgres`: the bundled one. SQL_PORT
 #               5432, SQL_DATABASE and SQL_USER the server's name, SQL_POOL
@@ -386,6 +394,27 @@ case $mode in
         ;;
     *) die "MODE is single or cluster, not '$mode'" ;;
 esac
+# where the parts that run once run
+parts_here=1
+if [ "$mode" = cluster ]; then
+    [ -z "$seed" ] || parts_here=0
+    parts_here=$(printenv PARTS_HERE || { [ "$(saved compose.env NODE)" = "$node" ] && saved compose.env PARTS_HERE; } || echo $parts_here)
+    case $parts_here in 0|1) ;; *) die "PARTS_HERE is 0 or 1, not '$parts_here'" ;; esac
+    # (the further domains' instances are not built for it: they would sit in one node's namespace)
+    [ "$rooms" = muc ] || for d in $more; do ! has_rooms "$d" ||
+        die "MODE=cluster with ROOMS=$rooms and rooms on more domains ($d) is not built yet: ROOMS_DOMAINS=$DOMAIN gives the first domain rooms alone, or ROOMS=muc"; done
+    # given: as it is; else what is kept (a copied state's too), this node and its seed added
+    cluster=$(echo ${CLUSTER:-} | tr ',' ' ')
+    [ -n "$cluster" ] || for n in $(saved compose.env CLUSTER) $node $seed; do has_word "$n" $cluster || cluster="$cluster $n"; done
+    cluster=$(echo $cluster)
+    for n in $cluster; do is_ip "$n" || die "CLUSTER is the private IPv4 addresses of all the nodes, and '$n' is none"; done
+    has_word "$node" $cluster || die "CLUSTER=\"$cluster\" leaves out this host's NODE, $node"
+else
+    [ -z "${CLUSTER:-}" ] || die "CLUSTER is for MODE=cluster: the private addresses of its nodes"
+    [ -z "${PARTS_HERE:-}" ] || die "PARTS_HERE is for MODE=cluster: one server alone runs its parts itself"
+fi
+# elsewhere PART: it runs once, and on another host of the cluster
+elsewhere() { [ "$parts_here" = 0 ] && cget "$1" secret >/dev/null; }
 
 # registration, the uploads' and the ACME directory's addresses: the servers' common settings
 anon_pow=$(pick settings.env ANONYMOUS_POW auto)
@@ -482,18 +511,21 @@ with() {    # with KEY: the server's compose file of that key, when it has one
 if command -v "${SERVER}_files" >/dev/null 2>&1; then
     files=$(${SERVER}_files)       # a server that lists its files itself
 else
-    files=$(sget compose)
+    files=$(sget compose) nodes_for=
     [ -z "$pg_bundled" ] || with compose_postgres
     [ "$mode" != cluster ] || with compose_cluster
     [ "$mode" != cluster ] || [ -z "$pg_bundled" ] || with compose_cluster_postgres
     [ "$CERTS" != acme ] || with compose_acme
     for c in $(components); do
-        is_on "$c" || continue
-        files=$files:$(cget "$c" "compose_$SERVER")
+        is_on "$c" && ! elsewhere "$c" || continue
+        # in a cluster a file of its own: outside the node's namespace, to any node
+        if [ "$mode" = cluster ] && f=$(cget "$c" "compose_${SERVER}_cluster"); then files=$files:$f nodes_for="$nodes_for $c"
+        else files=$files:$(cget "$c" "compose_$SERVER"); fi
         [ "$CERTS" != acme ] || ! f=$(cget "$c" "compose_${SERVER}_acme") || files=$files:$f
         # and those the part makes itself (its hook <part>_files: a name a line)
         for f in $(hook "${c}_files"); do files=$files:$f; done
     done
+    [ -z "$nodes_for" ] || files=$files:state/$DOMAIN/compose.nodes.yaml
     for f in $(hook "${SERVER}_more_files"); do files=$files:$f; done
 fi
 {
@@ -515,6 +547,10 @@ fi
         echo "SEED=$seed"
         echo "ERL_DIST_PORT=$dist_port"
         echo "UPLOAD_DIR=$upload_dir"
+        echo "PARTS_HERE=$parts_here"
+        echo "CLUSTER=$cluster"
+        away=$(for c in $(components); do ! is_on "$c" || ! elsewhere "$c" || echo "$c"; done | xargs)
+        [ -z "$away" ] || echo "PARTS_ELSEWHERE=$away"
     fi
     echo "UPLOAD_PORT=$upload_port"
     for c in $(components); do
@@ -530,6 +566,13 @@ fi
     [ -z "$more" ] || echo "MORE_DOMAINS=$more"
     [ -z "$rooms_domains" ] || echo "ROOMS_DOMAINS=$rooms_domains"
 } > "$state/compose.env"
+# the parts that run once connect to `nodes`: every node's address, for one that runs
+if [ -n "${nodes_for:-}" ]; then
+    { echo "# make env: the cluster's nodes (CLUSTER), for the parts that run here (rewritten by every make env)"
+      echo "services:"
+      for c in $nodes_for; do echo "  $c:"; echo "    extra_hosts:"; for n in $cluster; do echo "      - \"nodes:$n\""; done; done
+    } > "$state/compose.nodes.yaml"
+fi
 
 # --- apushd: the component, Web Push always, iOS and FCM when their keys are there
 dir=$state/apushd
@@ -616,3 +659,8 @@ case $kind in
     off) echo "make env: federation: off, with no other XMPP server" >&2 ;;
     *) echo "make env: federation: with $(echo $federation | sed 's/ /, /g') and their subdomains alone, both ways" >&2 ;;
 esac
+if [ "$mode" = cluster ]; then
+    once=$(for c in $(components); do ! is_on "$c" || ! cget "$c" secret >/dev/null || cget "$c" switch; done | paste -sd, - | sed 's/,/, /g')
+    if [ -n "$once" ] && [ "$parts_here" = 1 ]; then echo "make env: $once: run on this host ($node), and on no other of the cluster (PARTS_HERE=0 there, which SEED= gives); they connect to one of $cluster$([ "$cluster" != "$node" ] || echo ", this node alone: CLUSTER=\"$node ...\" names the others too")" >&2
+    elif [ -n "$once" ]; then echo "make env: $once: not run on this host, which has their settings alone; they run on one host of the cluster (PARTS_HERE=1 moves them here, once that one has PARTS_HERE=0)" >&2; fi
+fi

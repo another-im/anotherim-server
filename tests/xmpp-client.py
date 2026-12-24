@@ -100,6 +100,10 @@ call each check the `<what>: <outcome>` lines it prints):
   roster HOST PORT JID PASSWORD [CONTACT NAME]
   closedroom HOST PORT OWNER PASSWORD ROOM ADMIN MEMBER
   roommembers HOST PORT OWNER PASSWORD ROOM
+  iqto HOST PORT JID PASSWORD TO get|set XML
+  xguest PORT DOMAIN GUESTHOST ROOM MEMBER PASSWORD MEMBERHOST HOLD
+  xroster PORT NAME SECRET COMPONENTPORT COMPONENTHOST JID PASSWORD HOST ITEM
+  cert PORT DOMAIN HOST...
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -3617,6 +3621,94 @@ def archive(host, port, jid, password, to):
     print("done", flush=True)
 
 
+def iqto(host, port, jid, password, to, type_, xml):
+    """One iq to TO: its outcome and what is in the answer."""
+    c = Session(host, port, jid, password)
+    try:
+        r = c.ask(xml, type_, to)
+        print("iq: %s %s" % (outcome(r), " ".join(e.tag.split("}")[-1] for e in r.iter() if e is not r)[:300]), flush=True)
+    except RuntimeError as e:
+        print("iq: %s" % e, flush=True)
+    c.s.close()
+
+
+def xguest(port, domain, host_g, room_jid, member, password, host_m, hold_):
+    """A guest (anonymous login) on HOST_G and MEMBER on HOST_M in one room:
+    each hears the other; the guest stays HOLD seconds."""
+    m = Session(host_m, port, member, password)
+    m.s.write("<presence/>")
+    join(m.s, room_jid, "member")
+    g, _, _ = anonymous_login(host_g, port, domain)
+    print("guest: %s" % g.bound.split("/")[0], flush=True)
+    g.write("<presence/>")
+    ask(g, "<query xmlns='jabber:iq:private'><note xmlns='guest:note'>mine</note></query>", "x1", "set")
+    ask(g, "<vCard xmlns='vcard-temp'><FN>a guest</FN></vCard>", "v1", "set")
+    tag = uuid.uuid4().hex[:8]
+    print("guest (%s) in the room: %s" % (host_g, muc_echo(g, room_jid, "visitor", "from the guest " + tag)), flush=True)
+    print("member (%s) hears the guest: %s" % (host_m, yes(await_el(m, with_body("from the guest " + tag)))), flush=True)
+    m.s.write("<message to=%s type='groupchat' id='mm'><body>to the guest %s</body></message>" % (quoteattr(room_jid), tag))
+    heard_ = "no"
+    deadline = time.time() + 10
+    while heard_ == "no" and time.time() < deadline:
+        el = g.read(deadline - time.time())
+        if el is not None and with_body("to the guest " + tag)(el):
+            heard_ = "yes"
+    print("guest hears the member: %s" % heard_, flush=True)
+    print("ready", flush=True)
+    time.sleep(float(hold_))
+    for c in (g, m.s):
+        c.close()
+    print("closed", flush=True)
+
+
+def xroster(port, name, secret, component_port, component_host, jid, password, host, item):
+    """The component NAME on COMPONENT_HOST sets a roster item of JID, whose
+    session is on HOST, by its privilege (XEP-0356): the server's answer, and
+    whether the session got the roster push."""
+    c = Session(host, port, jid, password)
+    c.ask("<query xmlns='jabber:iq:roster'/>")
+    c.s.write("<presence/>")
+    sock = socket.create_connection((component_host, component_port), timeout=30)
+    parser = ET.XMLPullParser(events=("start", "end"))
+    st = {"depth": 0, "sid": None}
+    elements = []
+
+    def until(pred):
+        while not pred():
+            data = sock.recv(65536)
+            if not data:
+                raise EOFError("closed")
+            parser.feed(data)
+            for event, el in parser.read_events():
+                st["depth"] += 1 if event == "start" else -1
+                if event == "start" and st["depth"] == 1:
+                    st["sid"] = el.get("id")
+                elif event == "end" and st["depth"] == 1:
+                    elements.append(el)
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    until(lambda: st["sid"] is not None)
+    sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((st["sid"] + secret).encode()).hexdigest()).encode())
+    until(lambda: any(e.tag.endswith("handshake") for e in elements))
+    sock.sendall(("<iq type='set' id='ro1' from=%s to=%s><query xmlns='jabber:iq:roster'>"
+                  "<item jid=%s name='From the gateway' subscription='both'/></query></iq>"
+                  % (quoteattr(name), quoteattr(jid), quoteattr(item))).encode())
+    until(lambda: any(e.get("id") == "ro1" for e in elements))
+    print("roster set by the component: %s" % outcome(next(e for e in elements if e.get("id") == "ro1")), flush=True)
+    got = await_el(c, lambda el: any(i.get("jid") == item for i in el.iter("{jabber:iq:roster}item")))
+    print("the session on %s got the roster push: %s" % (host, yes(got)), flush=True)
+    sock.close()
+    c.s.close()
+
+
+def cert(port, domain, *hosts):
+    """The SHA-256 of the certificate each of HOSTS serves for DOMAIN."""
+    for host in hosts:
+        s = Stream(host, port, domain)
+        print("%s %s" % (host, hashlib.sha256(s.sock.getpeercert(True)).hexdigest()[:16]), flush=True)
+        s.close()
+
+
 def classic(host, port, jid, password, seconds):
     """A client of the older kind: SASL (RFC 6120) with SCRAM-SHA-256, a
     stream restart, resource binding, a presence; no SASL2, no Bind 2, no
@@ -3835,6 +3927,14 @@ if __name__ == "__main__":
         xwebroom(args[0], int(args[1]), *args[2:])
     elif cmd == "xwebreg" and len(args) == 5:
         xwebreg(*args)
+    elif cmd == "iqto" and len(args) == 7:
+        iqto(args[0], int(args[1]), *args[2:])
+    elif cmd == "xguest" and len(args) == 8:
+        xguest(int(args[0]), *args[1:])
+    elif cmd == "xroster" and len(args) == 9:
+        xroster(int(args[0]), args[1], args[2], int(args[3]), *args[4:])
+    elif cmd == "cert" and len(args) >= 3:
+        cert(int(args[0]), *args[1:])
     elif cmd == "iqset" and len(args) == 6:
         iqset(args[0], int(args[1]), *args[2:])
     elif cmd == "features" and len(args) == 5:

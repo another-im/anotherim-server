@@ -54,6 +54,15 @@ fixed_was() {   # fixed_was NAME FILE DEFAULT: what the deployment has
 # fixed_check [NAME]: a fixed choice (NAME alone) given another value on a started deployment
 # is refused, before anything is written; CONVERTED=1 says the data was moved
 # (ROOMS_CONVERTED=1, the older word, for the rooms alone)
+# (a cluster's other host, made from the first one's copied state: NODE is
+# another, and its database is the first's, by address and not `postgres`)
+# Only that: the state keeps the bundled database and the first host's NODE,
+# and the database given is that address. Another NODE beside another
+# database is still a change of where the data lies.
+other_node() {
+    [ -n "${NODE:-}" ] && _n=$(saved compose.env NODE) && [ "$_n" != "$NODE" ] &&
+        [ "$(saved settings.env SQL_HOST || echo postgres)" = postgres ] && [ "${SQL_HOST:-}" = "$_n" ]
+}
 fixed_check() {
     started || return 0
     [ "${CONVERTED:-}" != 1 ] || return 0
@@ -61,6 +70,7 @@ fixed_check() {
         [ "$_file" != - ] || continue
         [ -z "${1:-}" ] || [ "$_name" = "$1" ] || continue
         [ "$_name" != ROOMS ] || [ "${ROOMS_CONVERTED:-}" != 1 ] || continue
+        [ "$_name" != SQL_HOST ] || ! other_node || continue
         _was=$(fixed_was "$_name" "$_file" "$_def")
         _what=${_text%% | *} _proc=${_text#* | }
         case $_how in
@@ -118,8 +128,10 @@ hook() {    # hook FUNCTION ARGS...: run it when there is one
 
 # --- which parts are on
 # was_on NAME: the deployment has the part, by compose.env's COMPOSE_FILE
-# naming one of its overlays (how a part has always been kept)
+# naming one of its overlays (how a part has always been kept); in a
+# cluster PARTS_ELSEWHERE names those that run on another host
 was_on() {
+    ! has_word "$1" $(saved compose.env PARTS_ELSEWHERE || :) || return 0
     _files=:$(saved compose.env COMPOSE_FILE || :):
     for _o in $(sed -n 's/^compose_[a-z0-9_]*=//p' "$here/components/$1/component"); do
         case $_files in *":$_o:"*) return 0 ;; esac

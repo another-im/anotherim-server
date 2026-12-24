@@ -79,16 +79,18 @@ copy() {    # copy FROM TO: TO is a copy of the directory FROM, whatever it was
 # taken out; each one's reason is in `reasons`, printed at the end.
 explained() {
     case $1 in
-        compose.env) grep -vx 'SERVER=ejabberd' ;;
+        compose.env) grep -vx -e 'SERVER=ejabberd' -e 'PARTS_HERE=1' -e 'CLUSTER=.*' |
+            sed '/^COMPOSE_FILE=/{s/-cluster\.yaml/.yaml/g; s|:state/[^:]*/compose\.nodes\.yaml||}' ;;
         *) cat ;;
     esac
 }
 reasons='compose.env: the line SERVER=ejabberd is new to a deployment made before a server could be chosen (it was ejabberd; compose reads past the line)
+compose.env in a cluster: PARTS_HERE=1 and CLUSTER are new, and MUX and the gateways have their cluster files (compose.<part>-cluster.yaml: outside the node, to any node of CLUSTER, whose addresses are in the new compose.nodes.yaml). A host with SEED is given PARTS_HERE=1 here; without it the parts, which every host ran a copy of, go from it
 unstarted: an empty file in a deployment made new and not started yet, which make up takes away (the mark for what is fixed once started; a deployment that is there gets none)'
 
 same() {    # same A B: the two state directories hold the same files, modes and bytes
     local a=$1 b=$2 f ok=0
-    diff <(cd "$a" && find . -printf '%P %m %y\n' | sort) <(cd "$b" && find . -printf '%P %m %y\n' | sort) || ok=1
+    diff <(cd "$a" && find . -printf '%P %m %y\n' | sort) <(cd "$b" && find . ! -name compose.nodes.yaml -printf '%P %m %y\n' | sort) || ok=1
     while IFS= read -r f; do
         [ -f "$b/$f" ] || continue
         diff -u --label "old/$f" --label "new/$f" "$a/$f" <(explained "$f" < "$b/$f") || ok=1
@@ -97,7 +99,7 @@ same() {    # same A B: the two state directories hold the same files, modes and
 }
 masked() {  # masked DIR: every file's lines, what is random in them replaced
     [ -d "$1" ] || return 0
-    (cd "$1" && find . -type f ! -name dns.zone ! -name unstarted -printf '%P\n' | sort | while IFS= read -r f; do
+    (cd "$1" && find . -type f ! -name dns.zone ! -name compose.nodes.yaml ! -name unstarted -printf '%P\n' | sort | while IFS= read -r f; do
         case $f in
             apushd/vapid.pem|apushd/register-*.key|tackygram/key|deltagram/key|deltagram/dkim.pem|deltagram/dkim.txt|certs/*)
                 echo "$f: (random)" ;;
@@ -106,7 +108,7 @@ masked() {  # masked DIR: every file's lines, what is random in them replaced
                 explained "$f" < "$f" | sed -E 's/(password: |PASSWORD=|SECRET=|COOKIE=|KEY=|"componentKey": ")[A-Za-z0-9+\/=]+/\1(random)/g' | sort | sed "s|^|$f: |" ;;
             *) explained "$f" < "$f" | sed "s|^|$f: |" ;;
         esac
-    done; find . ! -name dns.zone ! -name unstarted -printf '%P %m %y\n' | sort)
+    done; find . ! -name dns.zone ! -name compose.nodes.yaml ! -name unstarted -printf '%P %m %y\n' | sort)
 }
 
 # step OLDTREE NAME WHAT SETTING...: both trees run make env on a copy of
@@ -158,7 +160,7 @@ run old every TACKYGRAM=1 TG_API_ID=12345 TG_API_HASH=0123abcd TACKYGRAM_CALL_PO
     POW_DIFFICULTY=4 REGISTRATION_TIMEOUT=60 ANONYMOUS_POW=3 UPLOAD_PORT=6445 NOFILE=65536 TACKYGRAM_HTTPS_PORT=6444
 run old database SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_PORT=6432 SQL_DATABASE=chat SQL_USER=chat SQL_SSL=1 SQL_POOL=20 MUX=1
 run old first-node MODE=cluster NODE=10.0.0.1 MUX=1 "NODES=10.0.0.1 10.0.0.2" -- UPLOAD_DIR="$tmp/uploads"
-run old node MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 ERL_DIST_PORT=4371 TACKYGRAM=1 -- UPLOAD_DIR="$tmp/uploads"
+run old node MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 ERL_DIST_PORT=4371 TACKYGRAM=1 -- PARTS_HERE=1 UPLOAD_DIR="$tmp/uploads"
 run old-prosody prosody SERVER=prosody
 run old-prosody prosody-every SERVER=prosody TACKYGRAM=1 DELTAGRAM=1 LEGACY_MX=mx.example.net:25 MUX=1 CERTS=acme USER_INVITES=1 PUBLIC_PUSH=1 \
     REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1

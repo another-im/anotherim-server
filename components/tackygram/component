@@ -15,6 +15,7 @@ image_default=tackygram:0.6
 secret=TELEGRAM_COMPONENT t telegram
 component_port=5350
 compose_ejabberd=compose.tackygram.yaml
+compose_ejabberd_cluster=compose.tackygram-cluster.yaml
 compose_ejabberd_acme=compose.tackygram-acme.yaml
 compose_prosody=compose.prosody-tackygram.yaml
 compose_openfire=compose.openfire-tackygram.yaml

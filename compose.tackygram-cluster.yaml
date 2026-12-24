@@ -1,0 +1,18 @@
+# The Telegram gateway in a cluster (MODE=cluster), in place of
+# compose.tackygram.yaml: the same one service, on the host with
+# PARTS_HERE=1, on its own network (compose.mux-cluster.yaml says why and
+# what `nodes` is), its calls' and media links' ports published on it.
+services:
+  tackygram:
+    extends: {file: compose.tackygram.yaml, service: tackygram}
+    network_mode: !reset null
+    command: ["-data", "/var/lib/tackygram", "-host", "nodes", "-port", "5350"]
+    ports:
+      - "${TACKYGRAM_CALL_PORTS:?}:${TACKYGRAM_CALL_PORTS:?}/udp"
+      - "${TACKYGRAM_HTTPS_PORT:?}:${TACKYGRAM_HTTPS_PORT:?}"
+  tackygram-tls:
+    extends: {file: compose.tackygram.yaml, service: tackygram-tls}
+
+volumes:
+  tackygram:
+  tackygram-tls:

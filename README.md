@@ -607,7 +607,14 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   empty database they make the tables one at a time). After a restart a
   node finds itself listed. `make leave` takes this node out:
   it stops and another running node removes it from the cluster; `make up`
-  brings it in again. To run it alone instead, empty its `database` volume
+  brings it in again. **A host lost for good** cannot leave by itself:
+  `make forget DOMAIN=... NODE=<its private address>` on a host that runs
+  takes it out. A new one at the same address needs no `forget`: with an
+  empty `database` volume and `SEED=` a host that runs, it joins in the old
+  one's place. **The first host too must then be given `SEED=`**: it was made
+  without, and an empty node without `SEED` starts a cluster of its own on
+  the same PostgreSQL, two servers that do not know each other's sessions
+  (`make env DOMAIN=... IP=... SEED=10.0.0.2`, then `make up`). To run it alone instead, empty its `database` volume
   and `make env` without `SEED` first (its mnesia still names the
   cluster). A node that was single first starts with an empty `database`
   volume (its mnesia names the old node).
@@ -621,12 +628,21 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   writable by uid 9000; `upload.<domain>` proxies to any node.
 - Components: the component listeners take connections on `NODE` too
   (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
-  runs beside every node; MUX and the gateways are meant to run once,
-  connected to any node, and every node's users reach them. As this tree
-  stands, a host made from the first's copied state directory would start
-  its own copy of them: the mend (a host with `SEED` runs none) is written
-  and waits for its run on three hosts, so until it is in, a cluster with
-  MUX or a gateway is not something to rely on. **MUX is one
+  runs beside every node; MUX and the gateways run once, connected to any
+  node, and every node's users reach them. They run on the host whose
+  `PARTS_HERE` is 1: the one made without `SEED`, unless said otherwise;
+  the others have their settings and secrets (the guests' logins with them)
+  and no service of theirs. They are outside the node there and connect to
+  `CLUSTER`, the private addresses of all the nodes: when the node they are
+  on stops, they connect to another. Give it on that host:
+  `make env DOMAIN=... IP=... CLUSTER="10.0.0.1 10.0.0.2 10.0.0.3"` (`NODES`, of
+  `make dns`, are the public ones). To move them: `PARTS_HERE=0` and `make
+  up` there first, their volumes (`mux`, `tackygram`) and
+  `state/<domain>/tackygram/` copied, then `PARTS_HERE=1`, `CLUSTER=` and
+  `make up` on the other host, and the records of `sfu.<domain>` and the
+  ports they publish follow. Two that run at once split the traffic: each
+  node's users would have a MUX of their own. (`ROOMS=mux` with rooms on
+  more domains is not built for a cluster and refused.) **MUX is one
   instance on one server, also beside a cluster.** While its host or its
   container is away, its rooms are away: nobody enters them or writes
   there, their voice calls end, and with `ROOMS=mux` those are all the
@@ -638,18 +654,41 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   gateway (switched off now, "Matrix" below) would run on every node, its rows in PostgreSQL
   (ejabberd/modules/mod_matrix_gw/README.md, "In a cluster").
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
+- **What people notice when a node goes** (measured with three writing 5 to
+  8 messages a second, 2026-12-24; `tests/cluster-loss.sh`). A node
+  stopped, or replaced by a new one, loses nothing: its people are
+  signed in on another node after half a second, a room that ran on it is
+  silent for up to 7 seconds, MUX's rooms for 2. Killed, the same, but for
+  a message on its way into a room of that node at that very moment (one of
+  1255 in three runs): it is there only if the client sends it again. A
+  message a client got no answer for and sends again may be there twice.
+  A host that vanishes without a word (power, cable) is another matter: the
+  others notice it only after about a minute. Messages written in that
+  minute to people whose connection was on it can be missing from their
+  archive, though the sender was told "received"; rooms, MUX's too, are
+  silent for a minute and a half, and what is written into them meanwhile
+  is there only if the client sends it again. That is ejabberd's design and
+  no setting: it writes a message into the recipient's archive in the
+  recipient's own session, wherever that is. `net_ticktime` in `ejabberd.yml` (60 seconds, ejabberd's
+  default) shortens that minute, for all nodes at once and with all of them
+  stopped: a short one takes a busy node or a brief cut for a dead one, and
+  what comes of that split mnesia does not heal by itself.
+- One ejabberd on a good host is simpler, and a cluster is no backup.
 - Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
   the load), `SQL_POOL=32`, PostgreSQL with `max_connections` above the
   pools' sum; `NOFILE` (compose.env, 524288) descriptors per node (rootless
   podman: the user's own hard limit at most); the image's ejabberdctl.cfg
   raises Erlang's ports and processes.
 - Tested on one machine: `make test-cluster` (three nodes of one compose
-  project) and `make test-cluster-hosts` (two hosts made by `make env
+  project), `make test-cluster-hosts` (three hosts made by `make env
   MODE=cluster`, each its own project and network, joined by a network
   standing for the private link, the operator's PostgreSQL prepared by
-  `make pg-schema`, `make status`, `make dns`, `make leave` and back).
+  `make pg-schema`, `make status`, `make dns`, `make leave` and back, a host
+  lost and made anew), `tests/cluster-loss.sh` (above) and
+  `tests/cluster-roll.sh` (one node at a time from our 26.09 image to 26.12
+  while people write: 4,967 messages, none lost).
   Not tested: two real machines; `compose.cluster.yaml`'s published ports
-  (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5351`: the test
+  (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5352`: the test
   puts the node on the private network instead) and compose.yaml's;
   `make pg-schema`'s psql over `--network host` (the test runs it on the
   private network); `compose.cluster-postgres.yaml` (the first node's

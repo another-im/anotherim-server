@@ -28,6 +28,7 @@ image_rooms_note=a pre-release of MUX
 secret=MUX_COMPONENT m mux
 component_port=5348
 compose_ejabberd=compose.mux.yaml
+compose_ejabberd_cluster=compose.mux-cluster.yaml
 compose_ejabberd_acme=compose.mux-acme.yaml
 compose_prosody=compose.prosody-mux.yaml
 compose_openfire=compose.openfire-mux.yaml

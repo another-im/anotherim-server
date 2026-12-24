@@ -576,6 +576,16 @@ restart: at worst one push too many or one late. A restart starts the
 counts over and loses an open window's trailing push. The rooms' salts are
 cached per node.
 
+These calls are made in the session of whoever writes. What the account's
+node is only told (a chat read or written, a call over) is sent and not
+waited for. A decision is waited for, a second at most: `mod_push` takes the
+hook's answer in the same call, to send the push and to drop a registration
+the App Server refuses, and only a decision made wholly outside the session,
+with that handling of our own, would never wait. A node that did not answer
+in that second (a host gone without a word counts as running for a minute)
+is not asked again for 30 seconds; the push is decided on the spot
+meanwhile, so none is lost and one may go twice.
+
 ## Tests
 
 `test/mod_apush_tests.erl`: the rules on their own, then every path on an

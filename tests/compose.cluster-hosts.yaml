@@ -6,6 +6,10 @@
 services:
   ejabberd:
     ports: !reset []
+    cpus: ${NODE_CPUS:-2}
+    mem_limit: ${NODE_MEM:-2g}
+    volumes:
+      - ${STORE_DB:-database}:/opt/ejabberd/database
     networks:
       default: {}
       private: {ipv4_address: "${NODE:?}"}
