@@ -182,14 +182,11 @@ end
 -- the bind: other modules store something of a login too (the client's name
 -- and device, mod_client_management). One that has not bound in time is
 -- closed, and that is removed.
-local function enter(name, session)
-	local guest = { session = session };
-	guests[name] = guest;
-	made:set(name, { guest = true });
+local function await_bind(name, guest)
 	module:add_timer(BIND_WITHIN, function ()
 		if guests[name] ~= guest or guest.bound then return end
 		guests[name] = nil;
-		session:close({ condition = "connection-timeout", text = "No resource was bound" });
+		guest.session:close({ condition = "connection-timeout", text = "No resource was bound" });
 		purge(name);
 	end);
 end
@@ -200,7 +197,11 @@ local function logged_in(event)
 	session.role = prosody.hosts[host].authz.get_role_by_name("prosody:guest");
 	session.fast_token_request = nil;
 	if session.conn and session.conn.setlimit then session.conn:setlimit(rate) end
-	if not guests[session.guest] then enter(session.guest, session) end
+	local name = session.guest;
+	if guests[name] then return end
+	guests[name] = { session = session };
+	made:set(name, { guest = true });
+	await_bind(name, guests[name]);
 end
 module:hook("sasl2/c2s/success", logged_in, 999);
 module:hook("authentication-success", logged_in, 1000);
@@ -313,9 +314,34 @@ local function sweep()
 end
 module:hook_global("server-started", sweep);
 
+-- A reload keeps the guests that are in; without the module nothing keeps
+-- them to the rooms, so an unload ends them.
+function module.save()
+	return { guests = guests };
+end
+function module.restore(saved)
+	for name, guest in pairs(saved.guests or {}) do
+		if not guest.bound then
+			guests[name] = guest;
+			await_bind(name, guest);
+		elseif prosody.hosts[host].sessions[name] then
+			guests[name] = guest;
+			count = count + 1;
+		else   -- gone in the very second of the reload
+			purge(name);
+		end
+	end
+end
+
 function module.unload()
 	unloaded = true;   -- for the streams that hold a handler of ours, and a module that wrapped ours
 	if provider.get_sasl_handler == get_handler_with_guests then provider.get_sasl_handler = get_sasl_handler end
+	if module.reloading then return end
+	for name, guest in pairs(guests) do
+		guests[name] = nil;
+		guest.session:close({ condition = "policy-violation", text = "Guests are not welcome any more" });
+		purge(name);
+	end
 end
 
 if services:empty() then

@@ -266,5 +266,29 @@ eq("logins gathered beforehand do not bind past the three places", bound or cond
 unbind(waiting[1]);
 eq("and one that left makes room for it", bind(waiting[3]), true);
 
+---------------------------------------------------------------------------
+-- Guests that are in when the module is reloaded, or unloaded
+---------------------------------------------------------------------------
+stores.guests = {}; purged = {};
+load_guests();
+local here, waits = login(), login(); bind(here);
+module.reloading = true;
+local saved = module.save and module.save();
+module.unload();
+load_guests();
+if module.restore then module.restore(saved) end
+module.reloading = nil;
+eq("reloaded: the guests stay", here.closed or waits.closed, nil);
+eq("and one that had not bound yet binds", bind(waits), true);
+bind((login()));
+eq("they are counted as before", select(2, login()), "too many guests, try again later");
+unbind(waits);
+eq("and what they leave is removed as before", purged[1], waits.username);
+local fresh = login();
+purged = {};
+module.unload();
+eq("unloaded: the fence is gone, so they are closed, bound or not", tostring(here.closed) .. " " .. tostring(fresh.closed), "policy-violation policy-violation");
+eq("and what they left is removed", #purged, 3);
+
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

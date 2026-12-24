@@ -12,8 +12,8 @@
 # in a room and what it stored gone; another host's own anonymous logins
 # (authentication = "anonymous", or a module's own that wants a token) as they
 # were before the package; guests where the accounts' backend knows every
-# name; on SQLite the quota refusing and
-# trimming; the bytestreams proxy's last block; Prosody upgraded to
+# name; guests that are in while the module is reloaded, and unloaded; on
+# SQLite the quota refusing and trimming; the bytestreams proxy's last block; Prosody upgraded to
 # packages.prosody.im's 13.0.9 under it, all of that again; the package
 # removed: Prosody starts and serves as before. KEEP=1 leaves the container.
 set -euo pipefail
@@ -147,6 +147,7 @@ check "so do token_session without mod_sasl2_fast and guests without rooms" \
 in_ mv /tmp/mod_sasl2_fast /usr/lib/prosody/modules/
 
 # --- used
+usage() { in_ prosodyctl shell quota usage "$1" | awk '$1 == "total" {print $2}'; }
 use() {     # use WHAT: everything, on the Prosody that is there now
     local n=$RANDOM out guest
     configure 'storage = "sql"
@@ -187,7 +188,7 @@ account_quota = 60000' "$OURS" '"guests"'
     sleep 3
     guest=$(sed -n 's/^ready \(.*\)/\1/p' <<<"$out")
     check "$1: and leaves nothing ($guest)" \
-        eval '[ -n "$guest" ] && [ "$(in_ prosodyctl shell quota usage "$guest" | awk "\$1 == \"total\" {print \$2}")" = 0 ]'
+        eval '[ -n "$guest" ] && [ "$(usage "$guest")" = 0 ]'
     out=$(for i in 1 2 3; do c publish1 bob$n@$DOMAIN secret urn:test:quota$i 25000; done)
     check "$1: a publish past the quota is refused" eval '[ "$(grep -c "resource-constraint" <<<"$out")" = 1 ] && [ "$(grep -c "result$" <<<"$out")" = 2 ]'
     c mamfill bob$n@$DOMAIN secret ann$n@$DOMAIN 6 5000 >/dev/null
@@ -195,6 +196,22 @@ account_quota = 60000' "$OURS" '"guests"'
     check "$1: the archive is trimmed to it" [ "$(in_ prosodyctl shell quota usage bob$n@$DOMAIN | awk '$1 == "total" {print $2}')" -le 60000 ]
     out=$(client proxy65 localhost 5223 proxy.$DOMAIN ann$n@$DOMAIN secret2 bob$n@$DOMAIN secret 2>&1 || true)
     check "$1: a bytestream arrives to its last byte" has "relayed: 65636 bytes, the same"
+    # the module reloaded, then unloaded, with guests in: one bound, one not
+    c guest $DOMAIN bob$n@$DOMAIN room$n@conference.$DOMAIN - 30 plain > "$work/guest" &
+    local bound=$!
+    c anonidle $DOMAIN 60 > "$work/idle" &
+    local idle=$!
+    wait_for 30 eval 'grep -q "^ready " "$work/guest" && grep -q "^idle " "$work/idle"' || true
+    in_ prosodyctl shell module reload guests $DOMAIN >/dev/null 2>&1
+    sleep 2
+    guest=$(sed -n 's/^ready \(.*\)/\1/p' "$work/guest")
+    check "$1: guests reloaded, those that are in stay" \
+        eval '[ "$(usage "$guest")" -gt 0 ] && ! grep -q "closed\|still open" "$work/idle"'
+    in_ prosodyctl shell module unload guests $DOMAIN >/dev/null 2>&1
+    wait $idle || true
+    check "$1: guests unloaded, they are closed and leave nothing" \
+        eval 'grep -q "^closed policy-violation" "$work/idle" && [ "$(usage "$guest")" = 0 ]'
+    wait $bound || true
 }
 "$ENGINE" cp "$root/prosody/mod_apush/test/open.lua" "$NAME:/tmp/open.lua"
 use "$(running)"
