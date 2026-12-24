@@ -440,11 +440,11 @@ dns:
 .PHONY: check test-check
 check:
 	$(need_domain)
-	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) ./dns.sh check
-	@if grep -qx MODE=cluster $(STATE)/compose.env 2>/dev/null; then \
+	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) ./dns.sh check; rc=$$?; \
+	if grep -qx MODE=cluster $(STATE)/compose.env 2>/dev/null; then \
 	    echo "--- the cluster, as this host's node sees it"; \
-	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | ./cluster.sh; \
-	fi
+	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | ./cluster.sh || rc=1; \
+	fi; exit $$rc
 
 # make check against a stand-in resolver and stand-in ports (tests/check.sh). No image, no network.
 test-check:
