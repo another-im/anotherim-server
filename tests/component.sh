@@ -343,6 +343,10 @@ check "CONVERTED=1, the one word for all: the operator moved the data, the choic
 out=$(fenv ROOMS=mux ROOMS_CONVERTED=1)
 check "ROOMS_CONVERTED=1 still does it for the rooms" line "$fx/compose.env" ROOMS=mux
 check "  and for nothing else" grep -q 'SQL_HOST is fixed' <<<"$(fenv SQL_HOST=db3.example.org ROOMS_CONVERTED=1)"
+fenv FEDERATION=off PUBLIC_PUSH=0 >/dev/null; fenv FEDERATION= >/dev/null
+check "FEDERATION= given empty is not given: a closed server stays closed" line "$fx/compose.env" FEDERATION=off
+fenv FEDERATION=on >/dev/null
+check "  and FEDERATION=on opens it" eval '! grep -q "^FEDERATION=" "$fx/compose.env"'
 check "the part's own fixed choice: a domain's rooms are not taken away (ROOMS_DOMAINS)" \
     grep -q "ROOMS_DOMAINS is fixed once a deployment has started.*the rooms of b.$D" <<<"$(fenv ROOMS_DOMAINS="fx.$D d.$D")"
 out=$(mk show DOMAIN=fx.$D)

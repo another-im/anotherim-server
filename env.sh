@@ -291,8 +291,8 @@ for proto in udp tcp; do
 done
 ${SERVER}_check
 
-# --- federation
-federation=$(keep compose.env FEDERATION on | tr ',' ' ')
+# --- federation (an empty FEDERATION= is not given: it must not open a closed server)
+federation=$(pick compose.env FEDERATION on | tr ',' ' ')
 federation=$(echo $federation)     # one space between names
 case $federation in
     ''|on) federation=on kind=on ;;
