@@ -25,6 +25,7 @@
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
+#   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
@@ -190,6 +191,15 @@ test-prosody:
 	$(MAKE) --no-print-directory image SERVER=prosody
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
+
+# A deployment on ejabberd as make env writes it, with the settings of
+# SETTINGS (make env's own: SETTINGS="MUX=1 TACKYGRAM=1", "ROOMS=mux", ...;
+# none: the default), used as a person uses it (tests/ejabberd.sh). DOMAIN
+# and COMPOSE_PROJECT_NAME in the environment place the run.
+.PHONY: test-ejabberd
+test-ejabberd:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    tests/ejabberd.sh $(SETTINGS)
 
 .PHONY: test-openfire
 # A deployment with SERVER=openfire as make env writes it (tests/openfire.sh).

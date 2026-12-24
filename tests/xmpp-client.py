@@ -92,6 +92,7 @@ call each check the `<what>: <outcome>` lines it prints):
   token HOST PORT JID PASSWORD DEVICE
   tokenlogin HOST PORT JID TOKEN DEVICE
   archive HOST PORT JID PASSWORD TO
+  classic HOST PORT JID PASSWORD SECONDS
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -3479,6 +3480,42 @@ def archive(host, port, jid, password, to):
     print("done", flush=True)
 
 
+def classic(host, port, jid, password, seconds):
+    """A client of the older kind: SASL (RFC 6120) with SCRAM-SHA-256, a
+    stream restart, resource binding, a presence; no SASL2, no Bind 2, no
+    archive query. Prints the mechanisms offered and each message with a
+    body that comes within SECONDS, with `delayed` when it carries XEP-0203."""
+    user, domain = jid.split("@", 1)
+    ns_sasl, ns_bind = "urn:ietf:params:xml:ns:xmpp-sasl", "urn:ietf:params:xml:ns:xmpp-bind"
+    s = Stream(host, port, domain)
+    feats = s.expect("{http://etherx.jabber.org/streams}features")
+    print("sasl: %s" % " ".join(sorted(m.text for m in feats.iter(q(ns_sasl, "mechanism")))), flush=True)
+    scram = Scram(user, password)
+    s.write("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>" % (ns_sasl, b64(scram.first)))
+    while True:
+        el = s.read()
+        if el is not None and el.tag == q(ns_sasl, "challenge"):
+            s.write("<response xmlns='%s'>%s</response>" % (ns_sasl, b64(scram.final(base64.b64decode(el.text).decode()))))
+        elif el is not None and el.tag == q(ns_sasl, "success"):
+            break
+        else:
+            print("login: refused", flush=True)
+            return
+    s.open()
+    s.expect("{http://etherx.jabber.org/streams}features")
+    r = ask(s, "<bind xmlns='%s'><resource>classic</resource></bind>" % ns_bind, "b1", "set")
+    print("bind: %s" % outcome(r), flush=True)
+    s.write("<presence/>")
+    deadline = time.time() + float(seconds)
+    while time.time() < deadline:
+        el = s.read(max(0.1, deadline - time.time()))
+        if el is not None and el.tag == q(NS_CLIENT, "message") and el.find(q(NS_CLIENT, "body")) is not None:
+            print("message %s %s%s" % (el.get("from"), message_line(el),
+                                       " delayed" if el.find("{urn:xmpp:delay}delay") is not None else ""), flush=True)
+    s.close()
+    print("done", flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "offer" and len(args) in (3, 4):
@@ -3581,6 +3618,8 @@ if __name__ == "__main__":
         blocked(args[0], int(args[1]), *args[2:])
     elif cmd == "bounces" and len(args) == 7:
         bounces(args[0], int(args[1]), *args[2:])
+    elif cmd == "classic" and len(args) == 5:
+        classic(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
     elif cmd == "phone" and len(args) >= 8 and args[6] in ("sm", "csi", "nosm", "noenable", "healthy"):
