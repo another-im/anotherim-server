@@ -56,11 +56,13 @@ final class Decider {
     /** What an App Server that came back gets of the held at once, per tick and lane; apushd takes 512 at a time. */
     static final int PACE = 12;
     private static final int PUSHED_MAX = 16;
-    /** A registration's pushes: so many at once, then one each so many ms, whoever sends the messages. */
+    /** A registration's pushes, and an account's enables: so many at once, then one each so many ms. */
     private static final double BURST = 60;
     private static final double BURST_CALLS = 20;
     private static final double EVERY = 1000;
     private static final double EVERY_CALLS = 5000;
+
+    static final String BUSY = "too many enables";
 
     private enum Mode {
         /** As the message comes. */
@@ -139,8 +141,11 @@ final class Decider {
 
     // ---- registrations ----------------------------------------------------
 
-    /** Keeps a client's enable; the reason when it is refused. */
+    /** Keeps a client's enable; the reason when it is refused, BUSY for one to try again later. */
     String enable(String username, String resource, String service, String node, Element form) {
+        if (!allowed("e" + username, BURST, EVERY)) {
+            return BUSY;
+        }
         JID jid = Jids.parse(service);
         if (jid == null || jid.getResource() != null) {
             return "the App Server is no JID";
@@ -396,18 +401,23 @@ final class Decider {
 
     /** Whether the registration may be pushed now: one sender, or many, make no flood of it. */
     private boolean allowed(Registration r, boolean call) {
+        boolean goes = call ? allowed("c" + r.id, BURST_CALLS, EVERY_CALLS) : allowed("m" + r.id, BURST, EVERY);
+        if (!goes) {
+            Log.debug("No push to {}: over its rate", r);
+        }
+        return goes;
+    }
+
+    private boolean allowed(String key, double burst, double every) {
         long now = server.now();
-        double burst = call ? BURST_CALLS : BURST;
-        String key = (call ? "c" : "m") + r.id;
         double[] bucket = rates.get(key, now);
         if (bucket == null) {
             bucket = new double[] {burst, now};
         }
-        bucket[0] = Math.min(burst, bucket[0] + (now - bucket[1]) / (call ? EVERY_CALLS : EVERY));
+        bucket[0] = Math.min(burst, bucket[0] + (now - bucket[1]) / every);
         bucket[1] = now;
         rates.put(key, bucket, now);
         if (bucket[0] < 1) {
-            Log.debug("No push to {}: over its rate", r);
             return false;
         }
         bucket[0]--;

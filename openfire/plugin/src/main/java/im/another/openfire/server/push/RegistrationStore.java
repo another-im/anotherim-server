@@ -183,7 +183,8 @@ final class RegistrationStore implements Store {
                 c.setAutoCommit(auto);
             }
         } catch (SQLException e) {
-            Log.error("The push registration {} of {} cannot be kept", r, r.username, e);
+            // not its message: a database may put the row there, token and all
+            Log.error("The push registration {} of {} cannot be kept: {} {}", r, r.username, e.getClass().getSimpleName(), e.getSQLState());
             return false;
         }
         others.removeIf(o -> o.id.equals(r.id));

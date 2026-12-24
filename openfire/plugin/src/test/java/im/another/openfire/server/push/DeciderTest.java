@@ -97,6 +97,16 @@ class DeciderTest {
     }
 
     @Test
+    void aFloodOfEnablesIsToldToWait() {
+        for (int i = 0; i < 100; i++) {
+            ann.decider.enable("ann", "phone", PUSH, "tok", form("apushCalls=also", "apushMuted=u" + i + "@x.test"));
+        }
+        assertEquals(Decider.BUSY, ann.decider.enable("ann", "phone", PUSH, "tok", form("apushCalls=also")));
+        ann.now += 2_000;
+        assertNull(ann.decider.enable("ann", "phone", PUSH, "tok", form("apushCalls=also")));
+    }
+
+    @Test
     void aDisableByNodeAndByService() {
         ann.enable("phone", "tok2");
         ann.enable("phone", "tok3");
