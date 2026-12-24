@@ -379,13 +379,17 @@ if ours; then
     c mamfill quinn@$DOMAIN secret-quinn rita@$DOMAIN 30 200000 >/dev/null
     past() { [ "$(part rita mam)" -gt 6000000 ]; }
     check "an archive goes past it" wait_for 30 past
+    # Openfire writes the 30000 bytes of her node up to 20 seconds late
+    written() { [ "$(part rita pep)" -ge 30000 ]; }
+    check "her node is written too" wait_for 40 written
     pep=$(part rita pep)
     out=$(octl quota-cleanup)
     show
     gone=$(sed -n "s/^rita@$DOMAIN: \([0-9]*\) archived messages .*/\1/p" <<<"$out")
     total=$(part rita total)
     check "the oldest messages go, no more than it takes ($total)" [ "$total" -le $LIMIT -a $((total + 210000)) -gt $LIMIT ]
-    check "all of them for the account whose nodes fill it, the nodes left" [ "$(part quinn mam)/$(part rita pep)" = "0/$pep" ]
+    left="$(part quinn mam)/$(part rita pep)"
+    check "all of them for the account whose nodes fill it, the nodes left ($left)" [ "$left" = "0/$pep" ]
     out=$(c held rita@$DOMAIN secret-rita)
     show
     check "the archive begins after what went; the vCard and the node are there" \
