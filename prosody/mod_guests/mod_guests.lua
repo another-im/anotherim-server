@@ -9,7 +9,8 @@
 --   P random for the stream, once, for 120 seconds, S guests_pow hex digits;
 --   the ANONYMOUS trace is pow:P:S:C with SHA-256(P C) ending in S;
 -- * at most guests_max_per_ip (20) logins an address (an IPv6 /64) in
---   guests_window (60) seconds, and guests_max (1000) at once;
+--   guests_window (60) seconds, and guests_max (1000) at once; a login that
+--   has not bound a resource within a minute is closed;
 -- * the fence: it writes to its own JIDs, asks the domain a few things
 --   (DOMAIN_NS) and writes to the rooms of guests_services; anything else
 --   is not-allowed: other users and servers, subscriptions, push, a room's
@@ -39,6 +40,7 @@ local window = module:get_option_integer("guests_window", 60, 1);
 local max_guests = module:get_option_integer("guests_max", 1000, 0);
 local rate = module:get_option_integer("guests_bytes_per_second", 3000, 1);
 local POW_LIFETIME = 120;
+local BIND_WITHIN = 60;
 
 local DOMAIN_NS = set.new {
 	"http://jabber.org/protocol/disco#info"; "http://jabber.org/protocol/disco#items";
@@ -49,8 +51,8 @@ local DOMAIN_NS = set.new {
 -- The login
 ---------------------------------------------------------------------------
 local provider = prosody.hosts[host].users;
-local made = module:open_store("guests");   -- the names this module made, while they have a session
-local guests, count = {}, 0;   -- the guests with a bound session: name -> true
+local made = module:open_store("guests");   -- the names this module made, while anything may be stored for them
+local guests, count = {}, 0;   -- the guests there are, name -> { session, bound }; how many of them are bound
 local logins = {};             -- address -> { since, count }
 
 local V4_MAPPED = ("\0"):rep(10) .. "\255\255";
@@ -164,25 +166,62 @@ module:hook("stream-features", function (event)
 	event.features:text_tag("pow", pow.suffix, { xmlns = xmlns_pow, algo = "sha-256", prefix = pow.prefix });
 end);
 
+-- Never an account, should a name written down here have become one.
+-- (The accounts' lookup cannot tell "nobody" from "no answer": Prosody's own
+-- says nil and a message for both. What keeps an account made by hand under
+-- a guest's kind of name safe is that only names written down here are ever
+-- asked about, each read back from that store first. And a yes counts only
+-- from a backend that does not say it of a name drawn this moment too.)
+local function purge(name)
+	if provider.user_exists(name) and not provider.user_exists(digits(20)) then return false end
+	storagemanager.purge(name, host);
+	return true;
+end
+
+-- Written down (the sweep below removes no other name) at the login, not at
+-- the bind: other modules store something of a login too (the client's name
+-- and device, mod_client_management). One that has not bound in time is
+-- closed, and that is removed.
+local function enter(name, session)
+	local guest = { session = session };
+	guests[name] = guest;
+	made:set(name, { guest = true });
+	module:add_timer(BIND_WITHIN, function ()
+		if guests[name] ~= guest or guest.bound then return end
+		guests[name] = nil;
+		session:close({ condition = "connection-timeout", text = "No resource was bound" });
+		purge(name);
+	end);
+end
+
 local function logged_in(event)
 	local session = event.session;
 	if not session.guest or session.username ~= session.guest then return end
 	session.role = prosody.hosts[host].authz.get_role_by_name("prosody:guest");
 	session.fast_token_request = nil;
 	if session.conn and session.conn.setlimit then session.conn:setlimit(rate) end
+	if not guests[session.guest] then enter(session.guest, session) end
 end
 module:hook("sasl2/c2s/success", logged_in, 999);
 module:hook("authentication-success", logged_in, 1000);
 
--- A guest is counted (guests_max) when it binds, since only a bound session
--- is taken off again (resource-unbind): one that logs in and drops its
--- connection is no guest yet. The logins an address makes are counted above.
-module:hook("resource-bind", function (event)
+-- A guest is counted (guests_max) when it binds: one that logs in and drops
+-- its connection is no guest yet. So the places are looked at here again:
+-- logins may wait for their bind. The logins an address makes are counted above.
+module:hook("pre-resource-bind", function (event)
 	local name = event.session.guest;
-	if not name or guests[name] then return end
-	guests[name] = true;
+	if not name then return end
+	if not guests[name] then return false end
+	if max_guests > 0 and count >= max_guests then
+		event.error = { type = "wait", condition = "resource-constraint", text = "too many guests, try again later" };
+		return false;
+	end
+end);
+module:hook("resource-bind", function (event)
+	local guest = guests[event.session.guest];
+	if not guest or guest.bound then return end
+	guest.bound = true;
 	count = count + 1;
-	made:set(name, { guest = true });   -- written down: the sweep below removes no other name
 end);
 
 ---------------------------------------------------------------------------
@@ -235,25 +274,15 @@ end, 20);
 ---------------------------------------------------------------------------
 -- Its end
 ---------------------------------------------------------------------------
--- Never an account, should a name written down here have become one.
--- (The accounts' lookup cannot tell "nobody" from "no answer": Prosody's own
--- says nil and a message for both. What keeps an account made by hand under
--- a guest's kind of name safe is that only names written down here are ever
--- asked about, each read back from that store first. And a yes counts only
--- from a backend that does not say it of a name drawn this moment too.)
-local function purge(name)
-	if provider.user_exists(name) and not provider.user_exists(digits(20)) then return false end
-	storagemanager.purge(name, host);
-	return true;
-end
-
 module:hook("resource-unbind", function (event)
 	local name = event.session.guest;
-	if not name then return end
+	local guest = guests[name];
+	if not guest then return end
 	-- after what other modules write of a session that ends
 	module:add_timer(1, function ()
-		if prosody.hosts[host].sessions[name] then return end
-		if guests[name] then guests[name] = nil; count = count - 1 end
+		if guests[name] ~= guest then return end
+		guests[name] = nil;
+		count = count - 1;
 		purge(name);
 	end);
 end);

@@ -38,7 +38,13 @@ function module:get_option_set(name, default)
 end
 function module:get_option_integer(name, default) return options[name] == nil and default or options[name] end
 function module:log() end
-function module:add_timer(delay, f) timers[#timers + 1] = f end
+function module:add_timer(delay, f) timers[#timers + 1] = { delay = delay, f = f } end
+local function pass(seconds)   -- SECONDS go by: what is due by then runs once
+	local all = timers; timers = {};
+	for _, t in ipairs(all) do
+		if t.delay <= seconds then t.f() else t.delay = t.delay - seconds; timers[#timers + 1] = t end
+	end
+end
 function module:hook(name, f) hooks[name] = hooks[name] or {}; table.insert(hooks[name], f) end
 function module:hook_global(name, f) self:hook("global/" .. name, f) end
 function module:open_store(name)
@@ -88,6 +94,10 @@ end
 -- An anonymous login as mod_saslauth runs it; the session, or nil and why
 local function login()
 	local session = { type = "c2s_unauthed", ip = "192.0.2.1", secure = true, host = HOST };
+	function session:close(reason)
+		self.closed = reason and reason.condition or "closed";
+		if self.resource then sessions[self.username] = nil; fire("resource-unbind", { session = self }) end
+	end
 	local handler = provider.get_sasl_handler(session);
 	if not handler:select("ANONYMOUS") then return nil, "ANONYMOUS is not offered" end
 	local status, condition, text = handler:process("");
@@ -96,16 +106,18 @@ local function login()
 	fire("authentication-success", { session = session });
 	return session;
 end
-local function bind(session)
+local function bind(session)   -- as core.sessionmanager; true, or nil and the condition
+	local event = { session = session };
+	if fire("pre-resource-bind", event) == false then return nil, event.error and event.error.condition or "not-allowed" end
 	session.type, session.resource = "c2s", "r";
 	sessions[session.username] = { sessions = { r = session } };
 	fire("resource-bind", { session = session });
+	return true;
 end
 local function unbind(session)
 	sessions[session.username] = nil;
 	fire("resource-unbind", { session = session });
-	local due = timers; timers = {};
-	for _, f in ipairs(due) do f() end
+	pass(1);
 end
 
 ---------------------------------------------------------------------------
@@ -229,6 +241,30 @@ if ok and one then
 	eq("and what the guest kept there is removed", table.concat(purged, " "), one.username);
 end
 provider.user_exists = user_exists;
+
+---------------------------------------------------------------------------
+-- A login that never binds
+---------------------------------------------------------------------------
+stores.guests = {}; purged = {};
+load_guests();
+local silent, soon = login(), login();
+eq("a guest's name is written down when it logs in", stores.guests[silent.username] ~= nil and stores.guests[soon.username] ~= nil, true);
+pass(30); bind(soon); pass(29);
+eq("within a minute nothing is done to it", silent.closed or #purged, 0);
+pass(1);
+eq("one that has not bound after a minute is closed", silent.closed, "connection-timeout");
+eq("what its login left is removed, and nobody else's", table.concat(purged, " "), silent.username);
+eq("the one that bound in time stays", soon.closed, nil);
+eq("and the closed one cannot bind any more", bind(silent), nil);
+
+for _ = 1, 4 do login() end
+local waiting = {};
+for i = 1, 3 do waiting[i] = login() end   -- before the places are taken
+bind(waiting[1]); bind(waiting[2]);        -- with SOON: three
+local bound, condition = bind(waiting[3]);
+eq("logins gathered beforehand do not bind past the three places", bound or condition, "resource-constraint");
+unbind(waiting[1]);
+eq("and one that left makes room for it", bind(waiting[3]), true);
 
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);
