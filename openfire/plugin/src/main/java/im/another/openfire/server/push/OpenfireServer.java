@@ -256,7 +256,8 @@ final class OpenfireServer implements Server {
             return null;
         }
         MultiUserChatService service = server.getMultiUserChatManager().getMultiUserChatService(jid);
-        return service == null ? null : service.getChatRoom(jid.getNode());
+        // Openfire finds the service by the subdomain alone
+        return service == null || !service.getServiceDomain().equals(jid.getDomain()) ? null : service.getChatRoom(jid.getNode());
     }
 
     @Override
