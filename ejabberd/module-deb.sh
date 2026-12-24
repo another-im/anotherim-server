@@ -226,7 +226,7 @@ is kept)"; the latest per chat goes out if it connects within deferred_max
 To remove the module: its lines out of ejabberd.yml first, restart, then
 apt-get remove. ejabberd does not start with a module it cannot find.
 
-This package depends on exactly ejabberd $DEPENDS: rebuild it
+This package depends on exactly $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
@@ -278,7 +278,10 @@ then: systemctl restart ejabberd, on each node. (After a first install a
 reload is refused: the running ejabberd does not know the module yet. A
 change of its options alone takes ejabberdctl reload_config.)
 
-This package depends on exactly ejabberd $DEPENDS: rebuild it
+To remove the module: its lines out of ejabberd.yml first, restart, then
+apt-get remove. ejabberd does not start with a module it cannot find.
+
+This package depends on exactly $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
@@ -327,7 +330,10 @@ then: systemctl restart ejabberd, on each node. (After a first install a
 reload is refused: the running ejabberd does not know the module yet. A
 change of its options alone takes ejabberdctl reload_config.)
 
-This package depends on exactly ejabberd $DEPENDS: rebuild it
+To remove the module: its lines out of ejabberd.yml first, restart, then
+apt-get remove. ejabberd does not start with a module it cannot find.
+
+This package depends on exactly $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
@@ -376,7 +382,15 @@ or, on a host that takes anonymous logins too (ejabberd-mod-guests), only
 for the accounts, so a guest'"'"'s removal at every logout leaves no row:
 
   mod_tombstones:
-    access: accounts         # an access rule: deny anonymous, allow local
+    access: accounts
+
+with that access rule defined, as ejabberd-mod-guests'"'"' README has the ACL
+anonymous (the rule has to be defined: named alone it is not this one):
+
+  access_rules:
+    accounts:
+      - deny: anonymous
+      - allow: local
 
 or, for names that come back after a while,
 
@@ -387,7 +401,10 @@ then: systemctl restart ejabberd, on each node (a first install; a change of
 the options alone takes ejabberdctl reload_config). Accounts removed before
 the module ran have no tombstone.
 
-This package depends on exactly ejabberd $DEPENDS: rebuild it
+To remove the module: its lines out of ejabberd.yml first, restart, then
+apt-get remove. ejabberd does not start with a module it cannot find.
+
+This package depends on exactly $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 
@@ -520,7 +537,10 @@ then: systemctl restart ejabberd, on each node. (After a first install a
 reload is refused: the running ejabberd does not know the module yet. A
 change of its options alone takes ejabberdctl reload_config.)
 
-This package depends on exactly ejabberd $DEPENDS: rebuild it
+To remove the module: its lines out of ejabberd.yml first, restart, then
+apt-get remove. ejabberd does not start with a module it cannot find.
+
+This package depends on exactly $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
 EOF
 pack ejabberd-mod-megolm "$MEGOLM_VERSION" "Description: the one-time-key claim of https://ns.another.im/megolm/0 for ejabberd (mod_megolm)
@@ -529,7 +549,7 @@ pack ejabberd-mod-megolm "$MEGOLM_VERSION" "Description: the one-time-key claim 
  Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.megolm mod_megolm
 { printf "%s\n\n" "mod_account_quota $ACCOUNT_QUOTA_VERSION -- one storage quota per account for ejabberd $RELEASE (ProcessOne .deb)"
   cat /build/mod_account_quota/README.md
-  printf "\nThis package depends on exactly ejabberd %s: rebuild it\n(anotherim-server: make module-deb) for any other ejabberd release.\n" "$DEPENDS"; } > /tmp/README.account-quota
+  printf "\nThis package depends on exactly %s: rebuild it\n(anotherim-server: make module-deb) for any other ejabberd release.\n" "$DEPENDS"; } > /tmp/README.account-quota
 pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one storage quota per account for ejabberd (mod_account_quota)
  What the server keeps for an account counts: PEP, the vCard, private
  storage, the offline spool and the message archive (mod_mam on SQL). Past
@@ -550,6 +570,8 @@ pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation
  encryption translated for the devices (https://ns.another.im/megolm/0: keys
  from their PEP, to-device messages, room events; no key held); its
  beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
+ anotherim-server'"'"'s own deployments have this gateway switched off since
+ 2026-12-24 (its README, "Matrix"); the package is for a server that keeps it.
  Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.matrix-gw \
     $(cd /build/out && for b in mod_matrix_gw*.beam; do echo "${b%.beam}"; done)
 '
