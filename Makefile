@@ -1,5 +1,5 @@
-# anotherim-server: ejabberd (upstream's master at a pinned commit, with the
-# patches master lacks; ejabberd/Dockerfile) with the organisation's modules,
+# anotherim-server: ejabberd (upstream's release from source, with the
+# patches it lacks; ejabberd/Dockerfile) with the organisation's modules,
 # the push daemon beside it and, when wanted, the Telegram gateway, the Delta Chat
 # gateway and the group rooms (MUX), run by compose
 # (docker or podman). One image and one configuration everywhere; a
@@ -27,9 +27,10 @@
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
-#   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.09-1 (ejabberd/module-deb.sh)
-#   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.09-1 .deb, loaded and used
-#   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.09-1 .deb, federating
+#   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
+#   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.12-1 .deb, loaded and used
+#   make test-deb-upgrade FROM_DEBS=DIR  live: a 26.09 .deb server with DIR's packages and its data, upgraded and rolled back
+#   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.12-1 .deb, federating
 #   make test-matrix-cluster           live: the Matrix gateway on two nodes, Synapse on either, a node stopped
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
@@ -72,7 +73,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
+.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -104,6 +105,10 @@ BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown) --ulim
 # The Delta Chat gateway (DELTAGRAM=1): the mail kept for an older MX and
 # the smarthost; given (empty too) they replace deltagram/env's, else kept.
 DELTAGRAM ?=
+# The Matrix gateway, matrigram (MATRIGRAM=1): no released image yet, so
+# make env takes it only with MATRIGRAM_IMAGE given (components/matrigram/component)
+MATRIGRAM ?=
+MATRIGRAM_IMAGE ?=
 LEGACY_MX ?=
 SMARTHOST ?=
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
@@ -124,13 +129,18 @@ test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
 
 # The modules and the patch package as .debs under dist/, for ProcessOne's
-# ejabberd 26.09-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
+# ejabberd 26.12-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
 module-deb:
 	ejabberd/module-deb.sh $(ENGINE) dist
 
 # The .debs of make module-deb beside ProcessOne's own ejabberd .deb (tests/module-deb.sh).
 test-module-deb: module-deb
-	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/module-deb.sh
+	ENGINE=$(ENGINE) tests/module-deb.sh
+
+# A 26.09 .deb server with the packages in FROM_DEBS and data in PostgreSQL,
+# upgraded to the .debs of make module-deb and rolled back (tests/deb-upgrade.sh).
+test-deb-upgrade: module-deb
+	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/deb-upgrade.sh
 
 # The Matrix gateway refused at make env; dry, nothing is started.
 test-matrix-off:
@@ -307,9 +317,9 @@ env:
 	$(need_ip)
 	SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) \
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
+	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MUX_IMAGE=$(MUX_IMAGE) \
+	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MATRIGRAM_IMAGE=$(MATRIGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's (dns.sh, which

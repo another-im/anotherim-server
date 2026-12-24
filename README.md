@@ -51,9 +51,10 @@ not mail hosting and there are no IMAP mailboxes, and `make env` says so in
 a line when you choose it. Its image is not released yet: until then the
 word and the switch are
 answered "not available yet" unless you give an image of your own
-(`DELTAGRAM_IMAGE=`). `matrix` has nothing behind it now: the Matrix
-gateway is switched off ("Matrix" below) and what replaces it is not
-available yet, so `make env` refuses the word and says why. The parts' own
+(`DELTAGRAM_IMAGE=`). `matrix` is the same: ejabberd's own Matrix gateway
+is switched off ("Matrix" below), and matrigram, which replaces it, has no
+released image yet, so `make env` refuses the word and says why unless you
+give an image (`MATRIGRAM_IMAGE=`). The parts' own
 switches work as before, alone or beside `PROTOCOLS`.
 
 A choice the server cannot meet is refused, with the reason and what can be
@@ -99,10 +100,10 @@ anotherim-server/
   frame.sh                 what those share: reading the descriptions below
   components/<part>/       a part: its description (component) and its hooks (docs/components.md)
   ejabberd/
-    Dockerfile             the image: ejabberd master at a pinned commit, built from source with
-                           patches-master/, on Debian trixie; the modules compiled with the
-                           release's erl, their tests run in the build
-    deb.Dockerfile         the .debs' build (make module-deb): ProcessOne's 26.09-1 with patches/
+    Dockerfile             the image: ejabberd's release 26.12 from source with patches/, and the
+                           modules compiled with its erl, their tests run in the build
+    deb.Dockerfile         the .debs' build (make module-deb): the same patches and modules for
+                           ProcessOne's 26.12 .deb
     ejabberd.yml           the configuration, carried by the image
     server, env.sh         its description; its part of make env: settings.env's macros
     build-modules.sh       compiles the modules and runs their tests
@@ -113,8 +114,7 @@ anotherim-server/
       mod_client_access/   XEP-0494: a user's sessions, FAST tokens and push registrations, listed and revoked
       mod_guests/          anonymous sessions (the rooms' guests): the fence, proof of work, rate, cap, sweep
       mod_tombstones/      a deleted account's username never registered again
-    patches/               changes to ejabberd 26.09's own source, for the .debs (see "Patched ejabberd")
-    patches-master/        those master does not have yet, for the image (see "Patched ejabberd")
+    patches/               changes to ejabberd's own source that 26.12 lacks (see "Patched ejabberd")
   prosody/
     Dockerfile             the other image: Prosody 13's package on Debian trixie, mod_apush, the
                            community modules modules.sha256 pins
@@ -170,6 +170,7 @@ Realtime.
 | MUX: voice | in MUX's own container | the same | the same |
 | MUX: guests from a link | `mod_guests` [`test-guests`] | `mod_guests` for Prosody [`test-prosody`] | our plugin: the login, its proof, fence and number [`test-openfire`]; a guest inside a MUX room is not tested |
 | Matrix (`MATRIX_GW=1`) | `mod_matrix_gw` [`test-matrix`] | no | no |
+| Matrix (`MATRIGRAM=1`), no image yet | the component's place, configured | the same | the same |
 | sticker packs on `pubsub.<domain>` | stock | stock, nodes made by the admins | not tested here |
 | **Files and calls** | | | |
 | uploads (XEP-0363) | stock [`test-login`] | stock, 1 GiB an account a day [`test-prosody`] | the HTTP File Upload plugin, patched [`test-openfire`] |
@@ -177,8 +178,29 @@ Realtime.
 | STUN and TURN with credentials (XEP-0215) | stock | stock, with eturnal beside it [`test-prosody`] | the External Service Discovery plugin, patched, with eturnal beside it [`test-openfire`] |
 | **Running it** | | | |
 | certificates: files, Let's Encrypt | stock [`test-acme`] | stock, with lego beside it for Let's Encrypt [`test-prosody`] | files: a new one is served without dropping the clients, a patch [`test-openfire`]; Let's Encrypt with lego beside it, configured |
-| backup | `pg_dump`, the `uploads` volume, `state/<domain>/` | `pg_dump`, the `prosody` volume, `state/<domain>/` | `pg_dump`, the `openfire` volume, `state/<domain>/` |
+| backup | `pg_dump`, the `uploads` volume, `state/<domain>/`; with matrigram its volume `matrigram` (the signing key) | `pg_dump`, the `prosody` volume, `state/<domain>/`; with matrigram its volume | `pg_dump`, the `openfire` volume, `state/<domain>/`; with matrigram its volume |
 | a cluster (`MODE=cluster`) | stock, and patches [`test-cluster`] | no: one process | no: one Openfire |
+
+### Tested: servers and components
+
+How far each server has been run together with each part, on 2026-12-24.
+Numbers are checks passed / failed. **whole**: the full run of that version,
+clean. **part**: some of it, or an earlier version, as named. **none**: never
+run together. The work goes on; this table is renewed with it.
+
+| | ejabberd | Prosody | Openfire |
+|---|---|---|---|
+| the server with our parts | **whole**: 26.12's upgrade 77/0, a cluster of three nodes on one machine 95/0, push 70/0, guests 61/0 | part: 77/0; 93/0 with ten restarts, cut short at its end | part: 96/1, a race in the test, not run again |
+| the server with nothing of ours | none | none | part: 40/0, stopped before its end |
+| [MUX](https://dev.another.im/another-im/mux) 0.3.2 | **whole**: 171/0 | **whole**: 163/0 | none |
+| MUX 0.4.0-beta2, in work | part: 128/1, the test's own fault; with an older client in one encrypted group: clean | part: 125/0 | part, on the released Openfire 5.1.2: 250/5, four of them the tests' own; voice and federation clean |
+| [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole** with privileges: 2200/0; without them running | part, 0.6.3: 1622/7 with privileges, 1854/12 without; whose faults is open | part, 0.6.4: 2161/0 |
+| tackygram 0.7.0-beta2, in work | part: 1323/3, two of them the test's, one open | part: subscriptions 33/1, the test's own fault | part: 317/0, stopped by a missing file |
+| [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 | part: 353/1 | part: 343/11 | none |
+| deltagram 0.1.0, a tag only | none | none | part: 169/1, without rooms |
+| deltagram 0.2, in work | no build yet | no build yet | no build yet |
+| matrigram 0.2, in work | no build yet | no build yet | no build yet |
+| all parts at once | none | none | none |
 
 ## What the server does
 
@@ -1366,6 +1388,28 @@ it.
 A `/.well-known/matrix/server` that names this server, or a published port
 8448, has no use while it is off.
 
+**matrigram** ([its repository](https://dev.another.im/another-im/matrigram))
+takes its place: a program beside the server, with any of the three, as
+the component `matrix.<domain>`. It has no released image yet, so
+`MATRIGRAM=1` is answered "not available yet" unless `MATRIGRAM_IMAGE=`
+names one; its place is ready and has not been run:
+
+- the server gives it a component listener (ejabberd 5352, Prosody 5352,
+  Openfire its one port 5347), a secret of its own and no privilege;
+- other Matrix servers reach it on tcp 8448, with the domain's
+  certificate; the accounts are `@user:<domain>`. It federates with every
+  Matrix server or is off, so `FEDERATION=off` beside it is refused
+  unless `MATRIX_FEDERATION=on` says it is meant;
+- `make env` writes its one file of configuration,
+  `state/<domain>/matrigram/config.json`, readable by its container's
+  user alone since the component's secret is in it;
+- **back up the volume `matrigram`**: it holds the gateway's signing key,
+  which is the domain's identity to the Matrix federation. With a lost key
+  the domain is a new server to every other one, and nothing brings the
+  old one back.
+
+It serves the first domain alone, and one instance, also beside a cluster.
+
 ### Guests
 
 (On Prosody `prosody/mod_guests` does the same, over the same protocol and
@@ -1378,7 +1422,7 @@ ejabberd `auth_method: [sql, anonymous]` (the macro `AUTH_METHOD`) and
 `ejabberd.yml` has `anonymous_protocol: sasl_anon`. Whoever opens a room's
 link in the web app without an account joins as a guest (MUX's
 `docs/guests.md`): a client offering SASL ANONYMOUS gets a random user on
-the domain itself, `guest-<16 hex>@<domain>` (`guest-7fa598d93c1e04b2`),
+the domain itself, digits alone (`83020187743518290031@<domain>`),
 for one session. No other host,
 so no DNS record and no certificate name is added. The accounts log in,
 register and are pushed as before.
@@ -1449,8 +1493,7 @@ register and are pushed as before.
 - **After a crash.** A guest whose server stops or crashes under it runs no
   logout: its rows stay, its user no longer exists. At start (once ejabberd
   has started) `mod_guests` removes them, as `ejabberdctl unregister
-  <guest> <domain>` would for one: every user of a guest's name (starting
-  with `guest-`, or the release's digits alone) that is neither an account
+  <guest> <domain>` would for one: every user of a guest's name (digits alone) that is neither an account
   nor connected, found in `mod_last`'s store (each
   session leaves a row there) and, on Mnesia, in the roster, private
   storage and vCard tables (`sweep: false` turns it off). In a cluster
@@ -1459,14 +1502,11 @@ register and are pushed as before.
 - **Not purged, anywhere.** What a guest left outside ejabberd stays: its
   rows in MUX's store (a guest is never a member there, but the archive
   keeps its messages), Matrix gateway rooms, apushd's registrations.
-- **Named by ejabberd, told apart by the session.** The image's ejabberd
-  (upstream's master) names an anonymous user by digits alone (a random
+- **Named by ejabberd, told apart by the session.** ejabberd names an anonymous user by digits alone (a random
   number and a counter) and has the ACL rule `anonymous_user: true`
   (processone/ejabberd#4670): the ACL `anonymous` is that rule, which
   matches a session by how it logged in and a JID by its user's live
-  anonymous sessions. (ProcessOne's 26.09 has no such rule: a server on
-  the .debs names its guests `guest-<16 hex>` with the patch package's
-  option `anonymous_username` and matches them by name, below.)
+  anonymous sessions.
 - **No account of a guest's name.** An account named as a guest could be
   taken for one while that guest is connected, so none may be made: the
   access rule `register` (`- deny: guest_names`, 16 digits or more, then
@@ -1474,8 +1514,7 @@ register and are pushed as before.
   band and through an invitation (both go through `mod_register`; the
   client gets `forbidden`); and `mod_guests` refuses it on every path,
   `ejabberdctl register` and the admin API included, on a host where
-  anonymous logins are on (`check_register_user`: 16 digits or more, and
-  with `anonymous_username` set, any name starting with its prefix).
+  anonymous logins are on (`check_register_user`: 16 digits or more).
   `guest-carol`, `guestbook` and a phone number's 15 digits register.
 - **Fewer rights.** Besides the fence, the ACL `anonymous` is
   refused rooms on `conference.<domain>` (`muc_create`), nodes on
@@ -1500,8 +1539,8 @@ A server on ProcessOne's ejabberd package gets the same with four things:
 
 1. `ejabberd-patch-captcha-pow` of this release or later and
    `ejabberd-mod-guests` (`make module-deb`), and a restart. Without the
-   patch no guest's data is ever removed and the guests are named by
-   digits; without `mod_guests` a guest reaches anyone.
+   patch package a resumption waits a second (see "Patched ejabberd");
+   without `mod_guests` a guest reaches anyone.
 2. In its `ejabberd.yml`, anonymous logins for the one domain only, under
    `host_config` (at the top level they would be every virtual host's),
    the host's own method kept, with `mod_guests`; the ACL and rules of
@@ -1509,9 +1548,6 @@ A server on ProcessOne's ejabberd package gets the same with four things:
    `anonymous`):
 
    ```yaml
-   anonymous_username:         # global: the guests' names, guest-<16 hex>
-     prefix: guest-
-     hex: 16
    host_config:
      another.im:
        auth_method: [sql, anonymous]  # the method the host had (production: sql, on pgsql), then anonymous
@@ -1527,13 +1563,10 @@ A server on ProcessOne's ejabberd package gets the same with four things:
            max_sessions: 1000
    acl:
      anonymous:
-       user_regexp:
-         - "^guest-[0-9a-f]+$"
-         - "^[0-9]{16,}$"      # the release's guests, for one release
+       anonymous_user: true    # by how a session logged in
+       user_regexp: "^[0-9]{16,}$"   # and by name, for one that has left (tombstones)
      guest_names:              # what no account may be named
-       user_regexp:
-         - "^guest-"
-         - "^[0-9]{16,}$"
+       user_regexp: "^[0-9]{16,}$"
    access_rules:
      register:                 # global: harmless on a host without guests
        - deny: guest_names
@@ -1637,10 +1670,7 @@ docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl o
 curl -H "Authorization: Bearer <token>" -d '{"host":"<domain>"}' http://127.0.0.1:5280/api/registered_users   # inside the container's network
 ```
 
-No sidecar calls the API; ejabberdctl does the work. (The image's
-ejabberd is master's, whose `oauth_issue_token` takes the user and the
-host apart; on ProcessOne's 26.09 it is `oauth_issue_token
-admin@<domain> 3600 ejabberd:admin`.)
+No sidecar calls the API; ejabberdctl does the work.
 
 ### Deleted accounts
 
@@ -1806,63 +1836,143 @@ None of them needs a line in ejabberd.yml here.
 
 ## Patched ejabberd
 
-Two ejabberds, two sets of patches:
+One release for the image and for the .debs, 26.12, and one series of patches
+on it, `ejabberd/patches/`, applied in the order of its `series`: those
+upstream has taken since the release (none now) and those it has not taken
+yet. The image is built from source at upstream's tag (`ejabberd/Dockerfile`);
+the .debs are for ProcessOne's package of the same release
+(`ejabberd/deb.Dockerfile`), the patched files compiled with its erl. Each
+patch's own header says what it changes and why, `series` where it stands.
 
-- **The image** (`make image`, `ejabberd/Dockerfile`) is upstream's master
-  at a pinned commit (`EJABBERD_COMMIT`: 2897ef11a of 2026-12-10, which
-  upstream's configure calls 26.09.196), built from its source (pinned by
-  SHA-256) as upstream's own release in `/opt/ejabberd-26.09.196`, with
-  `ejabberd/patches-master/` applied in the order of its `series`.
-- **Production's .debs** (`make module-deb`, `ejabberd/deb.Dockerfile`)
-  stay on ProcessOne's 26.09-1 with `ejabberd/patches/` (the 26.09 set).
+The base is always the newest release, never a commit after it; what is needed
+from upstream's master comes in as a patch. A newer release: in
+`ejabberd/Dockerfile` set `EJABBERD_VERSION` and `EJABBERD_SRC_SHA256`; in
+`ejabberd/deb.Dockerfile` `EJABBERD_VERSION` and the two URLs and SHA-256; in
+`ejabberd/module-deb.sh` `ejabberd_version` and `release_dir`; and drop from
+`ejabberd/patches/` what the release has.
 
-A newer master: set `EJABBERD_COMMIT`, `EJABBERD_SRC_SHA256`,
-`EJABBERD_VERSION` (`git describe --tags` there, `-g...` dropped, the
-first `-` a dot) in `ejabberd/Dockerfile`, and drop from
-`ejabberd/patches-master/` what upstream has taken. Each patch's own
-header says what it changes and why.
+The aim is none: what is needed goes upstream, what upstream would not take
+belongs in a module. "Offered" is the state on 2026-12-24.
 
-| patch | what it fixes | upstream | 26.09 set | master set |
-|---|---|---|---|---|
-| captcha-pow-challenges | `captcha_pow` in room and subscription challenges too | #4669 merged in master | yes | no |
-| muc-captcha-grace | no new challenge for a user who just solved one | #4659 merged in master | yes | no |
-| muc-captcha-subscribe | a MUC/Sub subscribe through the CAPTCHA answered, room alive | #4660 merged in master | yes | no |
-| muc-captcha-subscribe-grace | a subscribe's solve counts for the grace period | #4683 open | no | yes |
-| mod-privilege | plain component iqs pass; no crash on payload-less results | #4651 merged in master | yes | no |
-| sm-replaced-wait | stream resumption no longer waits a second | #4662 open | yes | yes |
-| sasl-anonymous | an anonymous session's user exists and is removed after | #4667, #4668 merged in master | yes | no |
-| anonymous-username | guests named prefix plus random hex (`anonymous_username`) | none (master: #4670 `anonymous_user` ACL instead) | yes | no |
-| xmpp-anonymous-username | the xmpp library's half of the above | none | yes | no |
-| sasl2-anonymous | SASL2 for anonymous logins; no FAST or upgrade for them | #4671 merged in master | yes | no |
-| xmpp-sasl2-anonymous | SASL2 offered to a stream that names no user | processone/xmpp#121 merged | yes | no |
-| roster-probe | a contact approved last hears the user's PEP events | #4663 merged in master (other fix), #4674 closed | yes | no |
-| blocking-error | XEP-0191's `<blocked/>` in the error | #4684 open | yes | yes |
-| blocked-not-archived | a blocked message neither archived nor carboned | #4685 open | yes | yes |
-| muc-membersonly | a members-only room holds no non-member | #4686 open | yes | yes |
-| captcha-pow-web | the proof of work solved in a web page | #4682 open | yes | yes |
-| invite-preauth-captcha | an invitation registers without a CAPTCHA | #4680 open | yes | yes |
-| muc-captcha-kick | a kick or ban revokes the CAPTCHA pass | 715e21bc1 merged in master | yes | no |
-| muc-captcha-pass-bound | CAPTCHA passes only in captcha rooms, at most 10000 | none | yes | yes |
-| muc-captcha-retry | a retried join not failed by its abandoned challenge | none | yes | yes |
-| pubsub-pep-from | a PEP node's last item from the owner's bare JID | a816495f8 merged in master | yes | no |
-| pubsub-pep-last-items | contacts' last PEP items sent when their caps arrive | c1119a136 merged in master | yes | no |
-| http-upload-cluster-slot | an upload slot from another node of a cluster accepted | none | yes | yes |
-| captcha-cluster | a challenge's page or answer on another node of a cluster | none | yes | yes |
-| sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | none | yes | yes |
+| patch | what it fixes | upstream | dropped when |
+|---|---|---|---|
+| muc-captcha-subscribe-grace | a MUC/Sub subscribe's CAPTCHA solve counts for the grace period | #4683, open | a release has it |
+| sm-replaced-wait | stream resumption no longer waits a second | #4662, open | a release has it |
+| blocking-error | XEP-0191's `<blocked/>` in the error | #4684, open | a release has it |
+| blocked-not-archived | a blocked message neither archived nor carboned | #4685, open | a release has it |
+| muc-membersonly | a members-only room holds no non-member | #4686, open | a release has it |
+| captcha-pow-web | the proof of work solved in a web page | #4682, open | a release has it |
+| invite-preauth-captcha | an invitation registers without a CAPTCHA | #4680, open; our rule that an invited account's own invitations ask for it is the option `captcha_if_inviter_invited`, #4715, open | a release has both, the option set |
+| muc-admin-affiliations | `get_room_affiliations` on a room stored by an older release | #4711, open | a release has it, or every room's affiliations are stored anew |
+| muc-captcha-retry | a retried join not failed by its abandoned challenge | #4695, open | a release has it |
+| muc-captcha-pass-bound | CAPTCHA passes only in captcha rooms, at most 10000 | #4694, open | a release has it |
+| http-upload-cluster-slot | an upload slot from another node of a cluster accepted | #4712, open | a release has it |
+| sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | #4713, open | a release has it |
+| register-web-host | `mod_register_web`'s page asked for by a name that is no virtual host | #4716, open (a bug of 26.12) | a release has it |
+| captcha-cluster | a challenge's page or answer on another node of a cluster | not offered; to be reshaped after #4682, whose functions it wraps | a release has it, or no cluster is run |
 
-Every name is `ejabberd-<patch>.patch` but the two `xmpp-*`, which go to
-the release's xmpp library (1.13.5).
+None of the last seven can be a module: each changes what a function of
+ejabberd's own does, where there is no hook. `entrypoint.sh`'s shared key goes
+with a release whose nodes, upgraded in a cluster, share one key from their
+first start; upstream's b05d02426 (after 26.12) does it from the second.
 
-On a server running ProcessOne's 26.09-1 .deb, `make module-deb` builds
-`ejabberd-patch-captcha-pow`: the patched beams (and `mod_muc_room.hrl`)
+Every name is `ejabberd-<patch>.patch`.
+
+On a server running ProcessOne's 26.12-1 .deb, `make module-deb` builds the
+modules' packages and `ejabberd-patch-captcha-pow`: the patched beams
 installed over the release's with `dpkg-divert` (the release's kept as
-`<name>.distrib`); removing the package puts them back, and an upgrade that
-drops a file gives the release's back. `ejabberd-mod-apush` is built
-against the patched header, so the two name the header's version and break
-an older partner; remove them together. Restart ejabberd (`systemctl
-restart ejabberd`) after installing or removing it. It depends on exactly
-26.09-1: remove it (`apt remove ejabberd-patch-captcha-pow`) before moving
-to another ejabberd release, and rebuild it for that one.
+`<name>.distrib`); removing the package puts them back. Each package depends
+on exactly 26.12-1.
+
+### The modules on an ejabberd of your own
+
+For ProcessOne's 26.12-1 .deb on Debian 13 (amd64), each package alone or
+several; the modules need neither the image nor `ejabberd-patch-captcha-pow`
+(fixes to ejabberd itself, taken or left).
+
+1. `apt-get install ./ejabberd-mod-apush_*.deb` (and others). Nothing changes yet.
+2. Add the module's lines to `/opt/ejabberd/conf/ejabberd.yml`. They are in
+   `/usr/share/doc/<package>/README`. A line for a module whose package is not
+   installed keeps ejabberd from starting ("unknown ejabberd module"), so
+   the package comes first.
+3. `systemctl restart ejabberd`. The first time a reload is not enough: the
+   running ejabberd does not know a module installed after its start and
+   refuses the file, changing nothing. Later changes of options take
+   `ejabberdctl reload_config`.
+4. `mod_apush` also needs [apushd](https://dev.another.im/another-im/apushd),
+   the service that sends to Apple, Google and the browsers, with the keys of
+   the app it pushes to. Its README has the settings; in `ejabberd.yml`, under
+   `listen`:
+
+   ```yaml
+     -
+       port: 5347
+       ip: "127.0.0.1"
+       module: ejabberd_service
+       hosts:
+         push.example.org:
+           password: "<componentKey of apushd's settings.json>"
+   ```
+
+   Without apushd everything else works and ejabberd's log says, for each
+   message to a device that is away, "Push of a message through
+   push.example.org held: it is not connected (the registration is kept)";
+   the latest per chat goes out if apushd connects within `deferred_max`
+   (2 minutes).
+
+To remove one: take its lines out of `ejabberd.yml`, `systemctl restart
+ejabberd`, then `apt-get remove <package>`. The other way round ejabberd runs
+on until its next start, which fails. A module's tables stay in the database.
+A newer ejabberd needs our packages built for it, all in one `apt-get install`.
+
+### Upgrading a .deb server from 26.09
+
+Never under a running node, and with every package in one apt run
+(`make test-deb-upgrade` does these steps, and the way back):
+
+1. Back up the database, `/opt/ejabberd/conf` and, once stopped,
+   `/opt/ejabberd/database`.
+2. `systemctl stop ejabberd`, then `systemctl mask ejabberd`: ProcessOne's
+   package restarts the service as soon as it is configured, before ours are.
+   `/opt/ejabberd-26.09/erts-*/bin/epmd -kill` ends the old epmd.
+3. `ejabberd.yml`: take out `anonymous_username` (26.12 refuses a file with
+   an option it does not know). The guests are named by digits alone from
+   then on, which the ACLs `anonymous` and `guest_names` must match
+   (`^[0-9]{16,}$`, "Guests" above).
+4. `ejabberdctl.cfg`: the Matrix gateway's `-pa` path to
+   `/opt/ejabberd-26.12/...`; and where `ERLANG_NODE` is not
+   `ejabberd@localhost`, `INET_DIST_INTERFACE` and `ERL_EPMD_ADDRESS` set to
+   the address its host name resolves to: both are 127.0.0.1 by default since
+   26.12, and `ejabberdctl` asks the epmd at the node's own address.
+5. `apt-get install -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ./ejabberd_26.12-1_amd64.deb
+   ./ejabberd-*.deb`.
+6. `ejabberd.yml`, with the new packages in place: under `mod_invites`
+   `captcha_if_inviter_invited: true` (the 26.09 patch had this rule always;
+   without the line an invited account's invitations ask for no CAPTCHA). An
+   ejabberd without the option refuses the file, so before a rollback it goes.
+   Where `default_db` is `sql`, `db_type: mnesia` under `mod_client_access`
+   for as long as a way back is wanted: else it moves the remembered clients
+   to SQL at the first start and 26.09 finds none after a rollback.
+   `systemctl unmask ejabberd`, `systemctl start ejabberd`.
+
+The SQL schema is the same in both. Back to 26.09: stop, mask, the old
+packages with `--allow-downgrades`, the two files as they were, and
+`psql -d ejabberd -f ejabberd/sql/migrate/muc-rollback-26.09.sql` before the
+start: 26.12 stores a changed room affiliation in a form that crashes the
+room in 26.09. What changes for users and scripts: the
+occupant ids (XEP-0421) of every room are new, once (26.12 computes them
+another way); guests are named by digits alone; the commands `oauth_issue_token`,
+`add_rosteritem`, `delete_rosteritem`, `create_room`, `create_room_with_opts`,
+`get_room_affiliation`, `user_sessions_info` and `connected_users_info` take or
+give other arguments (`ejabberdctl help <command>`; `ejabberdctl --version 3
+<command>` for the old ones). Never `apt remove ejabberd`: its script deletes
+the user and the cookie.
+
+A cluster made without this image: since 26.12 each node makes a random
+shared key at its first start (`ejabberd.shared_key.txt` in the mnesia
+directory) and takes the cluster's only when it joins. Nodes upgraded in
+place must be given one file, or an answer to an iq of ejabberd's own that
+reaches another node is dropped. The image does it (`entrypoint.sh`).
 
 ## Licence
 
@@ -1880,7 +1990,7 @@ model.
 
 What is somebody else's code changed keeps that code's licence:
 
-- the patches to ejabberd (`ejabberd/patches/`, `ejabberd/patches-master/`)
+- the patches to ejabberd (`ejabberd/patches/`)
   and the Matrix gateway `ejabberd/modules/mod_matrix_gw`, a fork of
   ejabberd's own module, are under ejabberd's GNU General Public License,
   version 2 or later;
@@ -1922,7 +2032,8 @@ make test-tombstones    # live: a deleted username refused, freed by hand, expir
 make test-account-quota # live: the account quota: PEP to the byte, the archive trimmed
 make test-archive-partition # the archive partitioned: migration under a writer, plans, rollback, the image on it; ~5 min
 make test-admin-api     # live: the admin API takes the admin's OAuth token alone; ~30 s
-make test-module-deb    # the module .debs and the patch package beside ProcessOne's 26.09-1 .deb
+make test-module-deb    # the module .debs and the patch package beside ProcessOne's 26.12-1 .deb
+make test-deb-upgrade FROM_DEBS=DIR  # a 26.09 .deb server with DIR's packages and data in PostgreSQL, upgraded and rolled back
 make test-matrix        # live: Matrix federation with a Synapse, both ways
 make test-matrix-deb    # the Matrix gateway's .deb on ProcessOne's release
 make test-megolm        # live: MUX channels in Megolm mode with libtacky's device

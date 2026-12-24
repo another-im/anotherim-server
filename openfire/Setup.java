@@ -285,7 +285,7 @@ public class Setup {
         // deltagram's companion ("Translate for my OpenPGP client") publishes the user's key too, in a node named after it,
         // urn:xmpp:openpgp:0:public-keys:<fingerprint>, which no list of nodes can name: it needs "iq both
         // http://jabber.org/protocol/pubsub" whole, in place of the bookmarks' entry, once a deltagram has the command again.
-        // matrix. (matrigram, not released yet) is a component like any other and is granted nothing.
+        // matrix. (matrigram) is a component like any other and is granted nothing.
         grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking");
         grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
             + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");

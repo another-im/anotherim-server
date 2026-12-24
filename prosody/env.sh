@@ -8,7 +8,9 @@
 #                  UPLOAD_URL, ACME_URL, ACME_NAMES (the certificate's, with
 #                  CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP, ANONYMOUS_POW
 #                  (the guests' with MUX=1; auto is 6), MUX, TACKYGRAM, DELTAGRAM,
-#                  FEDERATION when it is not on, RESERVED_NAMES with
+#                  FEDERATION when it is not on, MATRIGRAM=1 when the
+#                  Matrix gateway is (and then MATRIX_SECRET in
+#                  prosody.env), RESERVED_NAMES with
 #                  state/<domain>/reserved-names
 #   prosody.env    0600: the secrets Prosody reads (rewritten from
 #                  secrets.env, where they are kept)
@@ -42,6 +44,8 @@ prosody_settings() {
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
     # the rooms on a part (prosody.cfg.lua: a component in place of its own muc)
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
+    # the Matrix gateway's component (prosody.cfg.lua), when it is on
+    ! is_on matrigram || echo "MATRIGRAM=1" >> "$state/settings.env"
     # the deployment's own reserved names, in place of the image's list
     [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env"
     # federation with nobody (prosody.cfg.lua); without the line, with every server
@@ -51,6 +55,7 @@ prosody_settings() {
     printf '%s\n' '# make env: the secrets Prosody reads (rewritten by every make env)' \
         "SQL_PASSWORD=$sql_password" "TURN_SECRET=$turn_secret" "PUSH_SECRET=$secret" \
         "MUX_SECRET=$secret_mux" "TELEGRAM_SECRET=$secret_telegram" "DELTA_SECRET=$secret_delta" > "$state/prosody.env.tmp"
+    ! is_on matrigram || echo "MATRIX_SECRET=$secret_matrix" >> "$state/prosody.env.tmp"
     printf '%s\n' '# make env: the TURN server, eturnal (rewritten by every make env)' \
         "ETURNAL_SECRET=$turn_secret" "ETURNAL_RELAY_IPV4_ADDR=$IP" \
         ETURNAL_RELAY_MIN_PORT=49160 ETURNAL_RELAY_MAX_PORT=49199 STUN_SERVICE=false > "$state/turn.env.tmp")

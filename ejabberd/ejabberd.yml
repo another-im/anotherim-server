@@ -30,7 +30,8 @@
 ###                         (POW_DIFFICULTY's) unless given, 0 none
 ###   STUN_SECRET           generated once, kept in secrets.env
 ###   PUSH_COMPONENT, MUX_COMPONENT, TELEGRAM_COMPONENT,
-###   DELTA_COMPONENT       the component listeners' hosts maps,
+###   DELTA_COMPONENT, MATRIX_COMPONENT
+###                         the component listeners' hosts maps,
 ###                         {<name>: {password: <its own secret>}, ...},
 ###                         generated once, kept in secrets.env
 ###   S2S_ACCESS, S2S_SERVERS
@@ -49,7 +50,7 @@
 ###
 ### What this server is (README.md):
 ###
-### * One virtual host. ejabberd 26.09 (ProcessOne's release) with the
+### * One virtual host. ejabberd 26.12 (ProcessOne's release) with the
 ###   modules of ours compiled in: mod_apush (a plugin for the stock
 ###   mod_push: what a device is woken for, sealed to its key, published to
 ###   the apushd daemon on the component port), mod_tombstones (a
@@ -104,10 +105,13 @@
 ###   peers cannot reach each other.
 
 ## Federation with every server unless make env says otherwise (below,
-## s2s_access): the two macros that have a default.
+## s2s_access): the macros that have a default.
 define_macro:
   S2S_ACCESS: all
   S2S_SERVERS: ["federation.invalid"]
+  ## The Matrix gateway's listener (matrigram, 5352) has no name and no
+  ## secret until make env MATRIGRAM=1 writes the map: nothing can attach.
+  MATRIX_COMPONENT: {}
   ## The names no client registers (the ACL role_names): the repository's
   ## file reserved-names, which tests/component.sh holds this list to. A
   ## deployment with a list of its own (state/<domain>/reserved-names)
@@ -281,12 +285,14 @@ listen:
   ## secrets.env, every name with a secret of its own. apushd is
   ## push.<domain> on 5347, the group rooms
   ## mux.<domain> on 5348, the Telegram gateway telegram.<domain> on 5350,
-  ## the Delta Chat gateway delta.<domain> on 5351. Other servers reach
+  ## the Delta Chat gateway delta.<domain> on 5351, the Matrix gateway
+  ## matrix.<domain> (matrigram) on 5352, with no privilege. Other servers reach
   ## a component over federation (5269), like any of this server's names.
   - {port: 5347, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: PUSH_COMPONENT}
   - {port: 5348, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MUX_COMPONENT}
   - {port: 5350, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
   - {port: 5351, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: DELTA_COMPONENT}
+  - {port: 5352, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MATRIX_COMPONENT}
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is
@@ -499,8 +505,7 @@ api_permissions:
     what: "*"
   ## The HTTP API (the 5280 listener) takes an OAuth token alone, of the
   ## admin, with the scope ejabberd:admin: `ejabberdctl oauth_issue_token
-  ## admin <domain> <seconds> ejabberd:admin` (the image's ejabberd is
-  ## master's; on ProcessOne's 26.09: `admin@<domain> <seconds> ...`). No password (Basic auth),
+  ## admin <domain> <seconds> ejabberd:admin`. No password (Basic auth),
   ## and the address alone is nothing: the sidecars share ejabberd's network namespace, so
   ## a request from the loopback says nothing of who sent it (an SSRF in
   ## one of them: the tackygram audits of 2026-10-25 and 2026-11-02, the
@@ -617,6 +622,8 @@ modules:
   ## one ask for the proof of work (ejabberd-invite-preauth-captcha.patch).
   mod_invites:
     access_create_account: accounts
+    ## an invited account's own invitations ask for the proof of work
+    captcha_if_inviter_invited: true
     max_invites: 10
     site_name: "@HOST@"
   mod_last: {}

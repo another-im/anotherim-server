@@ -21,8 +21,7 @@
 # its description names; make up stops, before compose, on an image that
 # does not know a setting the deployment relies on (FEDERATION=off), and
 # goes on with one that does; the tree's own scripts are
-# byte for byte the repository's. And matrigram's place with
-# SERVER=openfire: refused, and what it would get with a build.
+# byte for byte the repository's.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -125,10 +124,46 @@ mk env DOMAIN=aw.$D IP=192.0.2.8 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.or
 mk env DOMAIN=aw.$D IP=192.0.2.8 >/dev/null
 check "with an image given it is taken, and the deployment keeps that image at the next make env" \
     line "$t/state/aw.$D/compose.env" DELTAGRAM_IMAGE=registry.example.org/own/deltagram:1
-out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 MATRIGRAM=1 || true)
-check "matrigram has its place: not available yet, a release of its own" grep -q 'MATRIGRAM=1 is not available yet: matrigram, the Matrix gateway, comes in a release of its own' <<<"$out"
-check "and with SERVER=openfire" \
-    eval 'grep -q "MATRIGRAM=1 is not available yet" <<<"$(mk env DOMAIN=mo.$D IP=192.0.2.8 SERVER=openfire MATRIGRAM=1 || true)" && [ ! -e "$t/state/mo.$D" ]'
+# matrigram: its place on every server, taken once it has an image
+for s in ejabberd prosody openfire; do
+    out=$(mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s MATRIGRAM=1 || true)
+    check "MATRIGRAM=1 with SERVER=$s and no image: not available yet, nothing written" \
+        eval 'grep -q "MATRIGRAM=1 is not available yet: matrigram, the Matrix gateway, has no released image yet. With an image of your own: MATRIGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/mg-$s.$D" ]'
+    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
+    check "  a deployment without it has no trace of it, no secret either" \
+        eval '! grep -rqi "matrigram\|MATRIX_COMPONENT\|MATRIX_SECRET" "$t/state/mg-$s.$D" && [ ! -e "$t/state/mg-$s.$D/matrigram" ]'
+    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1 >/dev/null
+    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
+    pw=$(sed -n 's/^EJABBERD_MACRO_MATRIX_COMPONENT=.*password: \([A-Za-z0-9]*\).*/\1/p' "$t/state/mg-$s.$D/secrets.env")
+    f=$([ $s = ejabberd ] && echo compose.matrigram.yaml || echo compose.$s-matrigram.yaml)
+    port=$([ $s = openfire ] && echo 5347 || echo 5352)
+    check "  with an image it is on and stays on: its map and secret" \
+        eval 'grep -q "^EJABBERD_MACRO_MATRIX_COMPONENT={matrix.mg-$s.$D: {password: x[A-Za-z0-9]*}}$" "$t/state/mg-$s.$D/secrets.env"' &&
+    check "  its compose file, its image" \
+        eval 'grep -q "^COMPOSE_FILE=.*:$f" "$t/state/mg-$s.$D/compose.env" && line "$t/state/mg-$s.$D/compose.env" MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1'
+    check "  its one JSON file: the domain, its own secret, the server's component listener on $port" \
+        eval 'python3 -c "
+import json,sys
+c=json.load(open(sys.argv[1]))
+assert c[\"domain\"]==sys.argv[2] and c[\"secret\"]==sys.argv[3] and c[\"xmpp\"]==[\"127.0.0.1:\"+sys.argv[4]], c
+assert set(c)=={\"domain\",\"secret\",\"xmpp\",\"matrix\"}" "$t/state/mg-$s.$D/matrigram/config.json" mg-$s.$D "$pw" $port'
+    out=$(mk show DOMAIN=mg-$s.$D)
+    check "  make show: on, matrix among the protocols, whom it federates with, its image" \
+        eval 'grep -q "MATRIGRAM=1" <<<"$out" && grep -q "PROTOCOLS  *xmpp matrix" <<<"$out" && grep -q "the Matrix gateway (matrigram): with every Matrix server" <<<"$out" && grep -q "own/matrigram:1" <<<"$out"'
+done
+check "SERVER=prosody: MATRIGRAM=1 in settings.env and the secret in prosody.env" \
+    eval 'line "$t/state/mg-prosody.$D/settings.env" MATRIGRAM=1 && grep -q "^MATRIX_SECRET=x" "$t/state/mg-prosody.$D/prosody.env"'
+check "SERVER=openfire: the same in its settings.env and openfire.env, the secret its own" \
+    eval 'line "$t/state/mg-openfire.$D/settings.env" MATRIGRAM=1 && m=$(sed -n "s/^MATRIX_SECRET=\(x.*\)/\1/p" "$t/state/mg-openfire.$D/openfire.env") && [ -n "$m" ] && [ "$(grep -c "=$m\$" "$t/state/mg-openfire.$D/openfire.env")" = 1 ]'
+check "FEDERATION=off with it is refused: Matrix federates with every server or is off" \
+    grep -q 'FEDERATION=off and the Matrix gateway (matrigram): it would still federate with every Matrix server' <<<"$(mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 FEDERATION=off || true)"
+check "make up does not start an Openfire image that does not know matrix.<domain>" \
+    grep -q 'make up: MATRIGRAM=1 is set, and the image .* does not know that setting' <<<"$(mk up COMPOSE="echo compose-would-run" DOMAIN=mg-openfire.$D || true)"
+mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 MATRIGRAM=0 >/dev/null
+check "MATRIGRAM=0 turns it off; its file and its secret stay" \
+    eval '! grep -q matrigram "$t/state/mg-ejabberd.$D/compose.env" && [ -f "$t/state/mg-ejabberd.$D/matrigram/config.json" ] && grep -q MATRIX_COMPONENT "$t/state/mg-ejabberd.$D/secrets.env"'
+check "ejabberd.yml has an empty map for the listener of a deployment without it" \
+    grep -q '^  MATRIX_COMPONENT: {}$' "$root/ejabberd/ejabberd.yml"
 check "PROTOCOLS=xmpp turns them off again" \
     eval 'mk env DOMAIN=m.$D IP=192.0.2.8 PROTOCOLS=xmpp >/dev/null; line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml'
 # a part that is withdrawn: refused when asked for, taken from a deployment that has it, let through for a test
@@ -199,17 +234,6 @@ check "SERVER=openfire: no line without the file" eval '! grep -q RESERVED "$t/s
 printf '%s\n' root front.desk > "$t/state/ro.$D/reserved-names"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
 check "with it, RESERVED_NAMES is that list" line "$t/state/ro.$D/settings.env" 'RESERVED_NAMES=root front.desk'
-# matrigram's place with SERVER=openfire, as if its build were there: the description without planned=, with what a gateway has
-check "nothing of matrigram in an Openfire deployment until then" eval '! grep -q "MATRI" "$t/state/ro.$D/settings.env" "$t/state/ro.$D/openfire.env"'
-printf '%s\n' title=matrigram switch=MATRIGRAM order=41 'between=xmpp matrix' needs=component image=MATRIGRAM_IMAGE \
-    'secret=MATRIX_COMPONENT m matrix' compose_openfire=components/matrigram/compose.yaml > "$t/components/matrigram/component"
-printf '%s\n' 'services: {matrigram: {image: "${MATRIGRAM_IMAGE:?}"}}' > "$t/components/matrigram/compose.yaml"
-mk env DOMAIN=ro.$D IP=192.0.2.8 MATRIGRAM=1 MATRIGRAM_IMAGE=x >/dev/null
-check "with a build of it: MATRIGRAM=1 for the image, and matrix.<domain>'s secret, its own" \
-    eval 'line "$t/state/ro.$D/settings.env" MATRIGRAM=1 && m=$(sed -n "s/^MATRIX_SECRET=//p" "$t/state/ro.$D/openfire.env") && [ -n "$m" ] &&
-          grep -qF "EJABBERD_MACRO_MATRIX_COMPONENT={matrix.ro.$D: {password: $m}}" "$t/state/ro.$D/secrets.env" && [ "$(grep -c "=$m\$" "$t/state/ro.$D/openfire.env")" = 1 ]'
-mk env DOMAIN=ro.$D IP=192.0.2.8 MATRIGRAM=0 >/dev/null
-check "MATRIGRAM=0 takes both out again" eval '! grep -q "MATRI" "$t/state/ro.$D/settings.env" "$t/state/ro.$D/openfire.env"'
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

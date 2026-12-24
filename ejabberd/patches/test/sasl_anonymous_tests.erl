@@ -1,4 +1,4 @@
-%%% ../ejabberd-sasl-anonymous.patch in an ejabberd started in this node
+%%% processone/ejabberd#4667 and #4668 (ours, in 26.12) in an ejabberd started in this node
 %%% with the accounts' mnesia and SASL ANONYMOUS on one host. A session
 %%% logged in by SASL ANONYMOUS is recorded by ejabberd_c2s with
 %%% auth_module `anonymous' (xmpp_sasl_anonymous's own name), which the
@@ -10,8 +10,7 @@
 %%%    its data at logout and its last activity is stored;
 %%%  - a password change is refused from an anonymous session (mod_register,
 %%%    as from a FAST token's), allowed from a password session;
-%%%  - with anonymous_username unset (../ejabberd-anonymous-username.patch),
-%%%    a SASL ANONYMOUS login gets the release's name, digits alone.
+%%%  - a SASL ANONYMOUS login gets the release's name, digits alone.
 -module(sasl_anonymous_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -27,24 +26,10 @@ anonymous_test_() ->
 	       fun anonymous_purged/0},
 	      {"a registered user keeps its data and its last activity", fun registered_kept/0},
 	      {"no password change from an anonymous session", fun password_change/0},
-	      {"without anonymous_username, the release's name: digits alone", fun digits/0}]
+	      {"its name: digits alone", fun digits/0}]
      end}.
 
-%% is_anonymous_session/1 is the 26.09 patch's export; upstream's master
-%% (processone/ejabberd#4667) keeps its own internal, which
-%% anonymous_purged/0 checks by what it does.
 sessions() ->
-    {module, _} = code:ensure_loaded(ejabberd_auth_anonymous),
-    case erlang:function_exported(ejabberd_auth_anonymous, is_anonymous_session, 1) of
-	true ->
-	    ?assert(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, anonymous}])),
-	    ?assert(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_anonymous}])),
-	    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, ejabberd_auth_mnesia}])),
-	    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([{auth_module, mod_auth_fast}])),
-	    ?assertNot(ejabberd_auth_anonymous:is_anonymous_session([]));
-	false ->
-	    ok
-    end,
     ?assert(ejabberd_auth_anonymous:is_anonymous_auth_module(anonymous)),
     ?assertNot(ejabberd_auth_anonymous:is_anonymous_auth_module(unknown)).
 
@@ -109,12 +94,7 @@ password_change() ->
     ?assert(Change(mod_auth_fast)),
     ?assertNot(Change(ejabberd_auth_mnesia)).
 
-%% (anonymous_username is the 26.09 patch's option; upstream's master has
-%% none, its names are always digits)
 digits() ->
-    {module, _} = code:ensure_loaded(ejabberd_option),
-    erlang:function_exported(ejabberd_option, anonymous_username, 0) andalso
-	?assertEqual(undefined, ejabberd_option:anonymous_username()),
     F = fun(_) -> {false, undefined} end,
     State = xmpp_sasl:server_new(?HOST, F, fun(_, _, _) -> false end,
 				 fun(_, _, _, _, _) -> false end, undefined),

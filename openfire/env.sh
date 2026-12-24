@@ -9,7 +9,6 @@
 #                  ACME_URL, ACME_NAMES (the certificate's, with CERTS=acme),
 #                  the PostgreSQL's SQL_*, HEAP (512m, the Java heap's
 #                  bound), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM when it is on
-#                  (not before there is a build: components/matrigram)
 #   openfire.env   0600: the secrets Openfire reads (rewritten from
 #                  secrets.env, where they are kept): beside the parts',
 #                  the password of the account admin, the admin API's
