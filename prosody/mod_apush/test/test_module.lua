@@ -255,19 +255,24 @@ stores.cloud_notify.ann = {};   -- as push_max_errors leaves it: a new table, no
 eq("none to a registration mod_cloud_notify dropped", read_push_after("e2@x.test"), 0);
 
 ---------------------------------------------------------------------------
--- A registration without a key: contentless pushes, no kind in the clear,
--- and the placeholder body without which apushd's public path makes a wake
--- of it, which rings no phone
+-- A registration without a key: contentless pushes, the kind in the clear
+-- on each that is no message (apushd 0.6 takes a publish without a mark of
+-- ours for a stock module's), and the placeholder body without which an
+-- older apushd's public path makes a wake of a call, which rings no phone
 ---------------------------------------------------------------------------
 local keyless = register(session_at("tablet"), "nokey", nil);
 local function keyless_push(stanza)
 	local s, why, fields = push(keyless, stanza);
 	return s and tostring(fields.apushKind) .. " " .. tostring(fields.apushEncrypted) .. " " .. tostring(fields["last-message-body"]) or why;
 end
-eq("no key: a call is a contentless message", keyless_push(msg("k1@x.test/r", PROPOSE:format("k1", described "audio"))), "nil nil New message");
+eq("no key: a call says that it is one, with the placeholder (an App Server that reads no kind makes a message of it)",
+	keyless_push(msg("k1@x.test/r", PROPOSE:format("k1", described "audio"))), "voip nil New message");
+eq("no key: a wake-up says that it is one", keyless_push(nil), "wake nil nil");
 eq("no key: a message too", keyless_push(msg("k2@x.test/r")), "nil nil New message");
 local _, _, call_fields = push(info, msg("k3@x.test/r", PROPOSE:format("k3", described "audio")));
 eq("with a key a call has its kind and no placeholder", call_fields.apushKind .. " " .. tostring(call_fields["last-message-body"]), "voip nil");
+local _, _, wake_fields = push(info, nil);
+eq("with a key a wake-up has its kind", wake_fields and wake_fields.apushKind, "wake");
 pings = {};
 reads("desktop", "k2@x.test");
 fire("message/bare", { stanza = msg("k1@x.test/r", "<retract xmlns='urn:xmpp:jingle-message:0' id='k1'/>") });
