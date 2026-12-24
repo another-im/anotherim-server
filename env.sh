@@ -398,8 +398,8 @@ case $mode in
         # a state made for another host (the first one's, copied) and no
         # SEED: this host would join nothing and be a second first node, a
         # second server on the one database with a MUX and gateways of its own
-        ! was_node=$(saved compose.env NODE) || [ "$was_node" = "$node" ] || [ -n "$seed" ] ||
-            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (README.md \"Modes and cluster\"); without it there would be two servers on one database"
+        ! was_node=$(saved compose.env NODE) || [ "$was_node" = "$node" ] || [ -n "$seed" ] || [ "${CONVERTED:-}" = 1 ] ||
+            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (README.md \"Modes and cluster\"); without it there would be two servers on one database. If it is this same host and its address changed: make down, empty its \`database\` volume (it names the old address), then this make env with SEED=<a host that runs>, or with CONVERTED=1 when no other host runs; CLUSTER= names the new address too"
         ;;
     *) die "MODE is single or cluster, not '$mode'" ;;
 esac

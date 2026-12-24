@@ -368,6 +368,11 @@ mk env DOMAIN=fj.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K
 before=$(snap "$t/state/fj.$D")
 check "a first host's copied state given another NODE and no SEED would be a second first node: refused, nothing written" \
     eval 'grep -q "NODE=10.0.0.2 is another host than the one this state was made for (10.0.0.1), and no SEED" <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SQL_HOST=10.0.0.1 || true)" && [ "$(snap "$t/state/fj.$D")" = "$before" ]'
+check "  and it says what to do when it is this same host whose address changed" \
+    grep -q "If it is this same host and its address changed: make down, empty its .database. volume" <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SQL_HOST=10.0.0.1 || true)"
+mk env DOMAIN=fk.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fk.$D
+check "  with CONVERTED=1 it is taken: the first host under its new address, still the one that runs the parts" \
+    eval 'mk env DOMAIN=fk.$D IP=192.0.2.8 NODE=10.0.0.2 CLUSTER="10.0.0.2 10.0.0.3" CONVERTED=1 >/dev/null; line "$t/state/fk.$D/compose.env" NODE=10.0.0.2 && line "$t/state/fk.$D/compose.env" PARTS_HERE=1 && line "$t/state/fk.$D/compose.env" "CLUSTER=10.0.0.2 10.0.0.3"'
 check "another NODE beside a database that is not the first host's is still refused" \
     grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
 check "make pg-schema SERVER_TABLES=1 on a deployment whose server runs is refused" \

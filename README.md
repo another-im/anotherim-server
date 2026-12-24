@@ -644,7 +644,12 @@ sudo tar --numeric-owner -C state -cf - chat.example |
   (`make env DOMAIN=... IP=... SEED=10.0.0.2`, then `make up`). To run it alone instead, empty its `database` volume
   and `make env` without `SEED` first (its mnesia still names the
   cluster). A node that was single first starts with an empty `database`
-  volume (its mnesia names the old node).
+  volume (its mnesia names the old node), and so does the first host when
+  its own private address changes: `make down`, the volume emptied, then
+  `make env` with the new `NODE`, `CLUSTER=` with it, and `SEED=` a host
+  that runs, or `CONVERTED=1` when no other does (by reading, not run; the
+  other hosts are given its new address where they name the old one, in
+  `SQL_HOST`, `SEED` and `CLUSTER`).
 - Clients: `make dns ... NODES=` gives every node an A record and an SRV
   target of equal weight, or put a TCP balancer in front of 5222, 5223 and
   5443. A session lives on the node its connection reached; resumption and
