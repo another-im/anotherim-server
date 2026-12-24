@@ -18,7 +18,7 @@
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-cluster-hosts            live: two hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
@@ -79,7 +79,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and README.md, "Running a server"; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
+.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave test-archive-partition test-load test-matrix-cluster
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -246,6 +246,12 @@ test-openfire:
 # asking stores or wakes; tests/probe.sh stock runs ProcessOne's image. ~5 min.
 test-probe: image
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/probe.sh
+
+# The ways to have push side by side: our app's registration, a
+# Conversations-like one and one with no form; with mod_apush, without it,
+# on ProcessOne's image, on its .deb with ours added (tests/push-ways.sh). ~9 min.
+test-push-ways: image
+	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-ways.sh
 
 # Pushes to a phone whose connection went quiet without a goodbye (stream
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.

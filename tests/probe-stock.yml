@@ -46,7 +46,9 @@ modules:
   mod_last: {}
   mod_mam:
     default: always
-  mod_muc: {}
+  mod_muc:            # rooms that stay; MUC/Sub is off by default (allow_subscription)
+    default_room_options:
+      persistent: true
   mod_offline: {}
   mod_ping: {}
   mod_privacy: {}

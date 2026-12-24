@@ -1,4 +1,4 @@
-### tests/push-public.sh's foreign-ej.test: ProcessOne's ejabberd 26.09
+### tests/push-public.sh's foreign-ej.test: ProcessOne's ejabberd 26.12
 ### image as another operator runs it, with nothing of ours: the stock
 ### mod_push with its defaults (a push for a message with a body carries
 ### the static last-message-body "New message", never the text; no

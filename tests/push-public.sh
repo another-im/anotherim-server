@@ -4,7 +4,7 @@
 # compose deployment `make env PUBLIC_PUSH=1` writes, beside two foreign
 # servers that know nothing of ours (tests/compose.push-public.yaml):
 #
-#   foreign-ej.test   ProcessOne's ejabberd 26.09 image, stock mod_push
+#   foreign-ej.test   ProcessOne's ejabberd 26.12 image, stock mod_push
 #   foreign-pr.test   Prosody 13, the core mod_cloud_notify
 #
 # all three under a test CA made here (every certificate checked, as on the
@@ -181,7 +181,7 @@ EOF
 push-public rig up ($(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$state/compose.env")), test CA $RIG/ca.pem
   $DOMAIN        clients 127.0.0.1:$SX_HOME_C2S (STARTTLS), :$SX_HOME_C2S_TLS (TLS); ann/secret-ann
   push.$DOMAIN   apushd, public path on, module "demo" (logs "demo push token=#<sha256[:4]> kind=...")
-  $EJ  ProcessOne ejabberd 26.09, mod_push: 127.0.0.1:$SX_EJ_C2S / :$SX_EJ_C2S_TLS; alice, bob (secret-<name>)
+  $EJ  ProcessOne ejabberd 26.12, mod_push: 127.0.0.1:$SX_EJ_C2S / :$SX_EJ_C2S_TLS; alice, bob (secret-<name>)
   $PR  Prosody 13, mod_cloud_notify: 127.0.0.1:$SX_PR_C2S / :$SX_PR_C2S_TLS; carol, dave (secret-<name>)
   more users:  $ENGINE exec $(compose ps -q foreign-ej | cut -c1-12) ejabberdctl register U $EJ P
                $ENGINE exec $(compose ps -q foreign-pr | cut -c1-12) prosodyctl register U $PR P
