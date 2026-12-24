@@ -594,7 +594,9 @@ a cluster.
 
 ```sh
 # the first host (10.0.0.1), its bundled PostgreSQL published on 10.0.0.1
-# for the others; or SQL_HOST=... of your own on every node
+# for the others; or SQL_HOST=... of your own on every node. With MUX=1 or
+# TACKYGRAM=1 also CLUSTER="10.0.0.1 10.0.0.2 ..." ("Components", below).
+# The certificate goes into state/<domain>/certs/ before make up
 make env DOMAIN=chat.example IP=203.0.113.7 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR=/srv/uploads
 make up DOMAIN=chat.example
 # each other host: the first's state/<domain>/ copied (the same secrets,
@@ -711,6 +713,15 @@ sudo tar --numeric-owner -C state -cf - chat.example |
   default) shortens that minute, for all nodes at once and with all of them
   stopped: a short one takes a busy node or a brief cut for a dead one, and
   what comes of that split mnesia does not heal by itself.
+- **With the bundled PostgreSQL the whole cluster hangs on the first host.**
+  While its database is away nobody can log in on any node, and those who
+  are signed in lose their connection within seconds of writing; ten
+  seconds after it is back they are in again. Nothing that was acknowledged
+  in a chat was lost in our test, but what the apps then sent again was often there
+  twice. If the first host is lost for good, everything the database held
+  is lost with it, whatever the other nodes do. A cluster that is to
+  outlive any one host has its PostgreSQL elsewhere, with its own standby
+  and backups (`SQL_HOST=`).
 - One ejabberd on a good host is simpler, and a cluster is no backup.
 - Sizes (100k connected): three nodes of 8 vCPU and 16 GB (any two carry
   the load), `SQL_POOL=32`, PostgreSQL with `max_connections` above the
@@ -725,12 +736,13 @@ sudo tar --numeric-owner -C state -cf - chat.example |
   lost and made anew), `tests/cluster-loss.sh` (above) and
   `tests/cluster-roll.sh` (one node at a time from our 26.09 image to 26.12
   while people write: 4,967 messages, none lost).
-  Not tested: two real machines; `compose.cluster.yaml`'s published ports
-  (`NODE:ERL_DIST_PORT`, `NODE:5347-5348`, `NODE:5350-5352`: the test
-  puts the node on the private network instead) and compose.yaml's;
-  `make pg-schema`'s psql over `--network host` (the test runs it on the
-  private network); `compose.cluster-postgres.yaml` (the first node's
-  bundled PostgreSQL on `NODE:5432`); firewalling the private ports;
+  The example above was also walked once by hand: the first host with its
+  bundled PostgreSQL, MUX and the Telegram gateway, the state copied to two
+  more, each host's published TCP ports (4370, 5347-5352 and 5432 on `NODE`
+  among them) forwarded as its compose files name them.
+  Not tested: two real machines, so the engine's own publishing of those
+  ports, and UDP; `make pg-schema`'s psql over `--network host` (the test
+  runs it on the private network); firewalling the private ports;
   `SQL_SSL=1`; TLS for the distribution; an upload directory on NFS or
   CephFS.
 
