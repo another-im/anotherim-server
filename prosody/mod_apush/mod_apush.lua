@@ -782,11 +782,14 @@ local function call_summary(username, account, msg)
 		media = array(media), t = now_ms() };
 end
 
--- The form apushd gets: the summary sealed and its kind in the clear
--- (neither without a key: a contentless push), a message's collapse tag;
--- and a placeholder last-message-body for a message and for a call without
--- a key: apushd's public path makes a wake, which rings no phone, of a
--- publish with neither an envelope nor a body (any without a body before 0.5.0).
+-- The form apushd gets: the summary sealed (not without a key: a
+-- contentless push); the kind in the clear on every publish that is not a
+-- message, key or no key (apushd 0.6 takes a publish without a field of
+-- ours for a stock module's: a message if it has a body, else a wake-up
+-- held with others); a message's collapse tag; and a placeholder
+-- last-message-body for a message and for a call without a key: an apushd
+-- before 0.6 makes a wake, which rings no phone, of a public publish with
+-- neither an envelope nor a body (any without a body before 0.5.0).
 local function notification_form(reg, summary)
 	local form = st.stanza("x", { xmlns = xmlns_data, type = "submit" })
 		:tag("field", { var = "FORM_TYPE" }):text_tag("value", "urn:xmpp:push:summary"):up();
@@ -794,9 +797,9 @@ local function notification_form(reg, summary)
 		local plain;
 		summary, plain = fitted(summary);
 		form:add_child(text_field("apushEncrypted", base64.encode(seal(reg.key, plain))));
-		if summary.kind ~= "message" then
-			form:add_child(text_field("apushKind", summary.kind == "call" and "voip" or summary.kind));
-		end
+	end
+	if summary.kind ~= "message" then
+		form:add_child(text_field("apushKind", summary.kind == "call" and "voip" or summary.kind));
 	end
 	if summary.kind == "message" then
 		form:add_child(text_field("apushCollapse", collapse(summary.account, summary.chat)));

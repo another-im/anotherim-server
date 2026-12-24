@@ -105,6 +105,10 @@ that is not valid) is dropped at the first such answer, through
 mod_cloud_notify's own disable: 13.0's mod_cloud_notify never drops one for
 an error, whatever its `push_max_errors`, as its error handler fails. One
 without a device key gets contentless pushes, and no read or call-end push.
+Every publish that is not a message names its kind in the clear
+(`apushKind`: `voip`, `wake`, `read`, `callend`), with a key or without:
+apushd from 0.6 takes a publish with no field of ours for a stock
+module's.
 
 ## What it does not do (that the ejabberd module does)
 
