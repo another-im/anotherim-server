@@ -116,7 +116,7 @@ mk certs-selfsigned >/dev/null
 # --- up
 files
 mk up >/dev/null 2>&1 || true
-up() { mk status 2>&1 | grep -q 'Openfire is running'; }
+up() { mk status 2>&1 | grep 'Openfire is running' >/dev/null; }
 check "make up, and make status finds Openfire running" wait_for 180 up
 [ "$fail" = 0 ] || { compose logs --tail 60 openfire; exit 1; }
 wait_for 60 logged apushd msg=connected || true
