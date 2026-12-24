@@ -460,12 +460,15 @@ pg-schema:
 # part that make env turned off are taken away (--remove-orphans: compose
 # alone would leave them running, and on podman they keep the server's
 # container from being made anew), which the line before says; a volume is
-# never touched. When the server's own container must be made anew (a part
+# never touched; they go first of all and by themselves, since they too may
+# share the server's network. When the server's own container must be made anew (a part
 # turned on or off that changes its ports or settings), the deployment's
 # containers are taken down first and all started again: apushd and the
 # parts run in the server's network, and podman does not remove a container
 # others depend on ('has dependent containers which must be removed before
-# it'), so compose up alone ended there with an error. Then,
+# it'), so compose up alone ended there with an error. Only where the engine
+# calls itself podman: with Docker compose up alone makes the server's
+# container anew, which is the shorter way (not run by us). Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
@@ -477,10 +480,15 @@ up:
 	$(need_env)
 	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) ./up.sh
 	@rm -f $(STATE)/unstarted
-	@have=$$($(compose) config --services 2>/dev/null); [ -z "$$have" ] || \
-	    gone=$$($(compose) ps -a --format '{{.Service}}' 2>/dev/null | sort -u | grep -vxF "$$have" | xargs); \
-	[ -z "$${gone:-}" ] || echo "make up: taking away the containers of $$gone, which this deployment no longer has; what they kept (their volumes) stays"
-	@if $(compose) --dry-run up -d --remove-orphans 2>&1 | grep -Eq 'Container .*[-_]$(server)[-_]1 +Recreate'; then \
+	@have=$$($(compose) config --services 2>/dev/null); [ -n "$$have" ] || exit 0; \
+	left=$$($(compose) ps -a --format '{{.Service}} {{.ID}}' 2>/dev/null | while read -r s i; do \
+	    case $$i in ''|*[!0-9a-f]*) continue ;; esac; \
+	    printf '%s\n' "$$have" | grep -qxF "$$s" || echo "$$s $$i"; done); \
+	[ -n "$$left" ] || exit 0; \
+	echo "make up: taking away the containers of $$(echo "$$left" | cut -d' ' -f1 | sort -u | xargs), which this deployment no longer has; what they kept (their volumes) stays"; \
+	$(ENGINE) rm -f $$(echo "$$left" | cut -d' ' -f2) >/dev/null
+	@if $(ENGINE) --version 2>/dev/null | grep -qi podman && \
+	    $(compose) --dry-run up -d --remove-orphans 2>&1 | grep -Eq 'Container .*[-_]$(server)[-_]1 +Recreate'; then \
 	    echo "make up: $(server)'s container is made anew (its settings changed), and those that share its network with it: all of the deployment's containers are stopped first and started again; volumes are not touched"; \
 	    $(compose) down --remove-orphans; \
 	fi
