@@ -107,8 +107,10 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo"}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
+# once started (the mark of a deployment not yet started taken away, as make up does)
+rm -f "$state/unstarted"
 out=$(menv SERVER=prosody || true)
-check "a deployment stays Openfire's" matches 'deployment with SERVER=openfire'
+check "a deployment that has started stays Openfire's" matches 'this one has SERVER=openfire'
 check "its secrets are 0600" eval '[ "$(stat -c %a "$state/openfire.env" "$state/turn.env" "$state/secrets.env" | sort -u)" = 600 ]'
 out=$(mk dns IP=$IP)
 check "make dns names the uploads' address" matches "https://upload.$DOMAIN/httpfileupload/"
