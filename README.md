@@ -520,10 +520,12 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
 - **What people notice when a node goes** (measured with three writing 5 to
   8 messages a second, 2026-12-24; `tests/cluster-loss.sh`). A node
-  stopped, killed or replaced by a new one loses nothing: its people are
+  stopped, or replaced by a new one, loses nothing: its people are
   signed in on another node after half a second, a room that ran on it is
-  silent for up to 7 seconds, MUX's rooms for 2. A message a client got no
-  answer for and sends again may be there twice.
+  silent for up to 7 seconds, MUX's rooms for 2. Killed, the same, but for
+  a message on its way into a room of that node at that very moment (one of
+  1255 in three runs): it is there only if the client sends it again. A
+  message a client got no answer for and sends again may be there twice.
   A host that vanishes without a word (power, cable) is another matter: the
   others notice it only after about a minute. Messages written in that
   minute to people whose connection was on it can be missing from their

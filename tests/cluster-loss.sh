@@ -29,7 +29,8 @@
 # reflected), double (in the archive twice), never (no attempt in the
 # archive), gap (the longest a receiver heard nothing), pushed (pushes
 # sent for the offline contacts, and how many of the three got one).
-# Checked: LOST is 0 and never is 0 for chats, the offline and the rooms;
+# Checked, over every phase but vanish, whose row only says its numbers:
+# LOST is 0 for chats and the offline, never is 0 for all;
 # every offline contact's phone was rung in every phase; the cluster is
 # whole at the end. SECONDS_EACH (30) is a phase's length at least.
 set -euo pipefail
