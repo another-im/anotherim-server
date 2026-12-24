@@ -103,7 +103,7 @@ check "ejabberd.yml without the lines marked ROOMS=muc has no mod_muc, and still
 if [ "$live" = 1 ]; then
     echo "--- live, ROOMS=mux"
     wipe
-    menv ROOMS=mux POW_DIFFICULTY=1 | sed 's/^/      /'
+    menv ROOMS=mux $([ $SERVER = prosody ] || echo POW_DIFFICULTY=1) | sed 's/^/      /'
     mk certs-selfsigned DOMAIN=$D >/dev/null
     logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -- "$2" <<<"$l" >/dev/null; }
     compose up -d >/dev/null 2>&1
