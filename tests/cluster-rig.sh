@@ -19,8 +19,9 @@ mux=mux.$DOMAIN; [ "${ROOMS:-muc}" = muc ] || mux=conference.$DOMAIN    # ROOMS=
 work=$(mktemp -d)
 bg_pids=()
 compose() { $COMPOSE "$@"; }
-on() { local n=$1; shift; compose exec -T "ejabberd$n" ejabberdctl "$@"; }   # ejabberdctl on node N
-box() { compose ps -q "ejabberd$1"; }
+# the engine asked directly, by the container's name: compose costs seconds a call on a busy machine
+box() { echo "$COMPOSE_PROJECT_NAME-ejabberd$1-1"; }
+on() { local n=$1; shift; "$ENGINE" exec "$(box "$n")" ejabberdctl "$@"; }   # ejabberdctl on node N
 rig_cleanup() {
     for p in "${bg_pids[@]}"; do kill "$p" 2>/dev/null || true; done
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE down -v"; return; fi
@@ -30,7 +31,7 @@ rig_cleanup() {
 }
 # erl_eval N: the Erlang expression on stdin evaluated in node N
 erl_eval() {
-    compose exec -T "ejabberd$1" sh -c '. /opt/ejabberd/conf/ejabberdctl.cfg
+    "$ENGINE" exec -i "$(box "$1")" sh -c '. /opt/ejabberd/conf/ejabberdctl.cfg
         $(ls -d /opt/ejabberd-*/erts-*/bin)/erl_call -address "127.0.0.1:$ERL_DIST_PORT" \
             -c "$(cat ~/.erlang.cookie)" -e'
 }

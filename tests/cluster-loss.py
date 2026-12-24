@@ -422,8 +422,8 @@ for p, (name, since) in enumerate(phases[:-1]):
         if kind == "offline":
             live = "-"
         else:
-            devs = {"direct": 1}.get(kind, len(nodes))
-            live = sum(1 for m in ms if len({d for d in m.live if d != "r1b"} or ({"r1"} & m.live)) >= devs)
+            # a chat: any device of the receiver; a room: each node's receiver (not counting the second device)
+            live = sum(1 for m in ms if (m.live if kind == "direct" else len(m.live - {"r1b"}) >= len(nodes)))
         gap = 0
         for times in seen.get(kind, {}).values():
             ts = [since] + [t for t in times if since <= t < until] + [until]
