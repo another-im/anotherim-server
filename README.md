@@ -759,9 +759,17 @@ history and their owners, admins and members; uploads; push
 registrations. A real client kept its room list and its OMEMO sessions,
 with no question about trust.
 
-The steps, on the deployment's host, in the directory it is run from. They
-take the server down for as long as the import lasts (the test's 300,000
-messages: under half a minute on a loaded machine).
+The steps, on the deployment's host, in the directory it is run from.
+**The server is away from step 3 to the end of step 6**, not only while
+the import runs (the import of the test's 300,000 messages: under half a
+minute on a loaded machine). **And keep the clients out during steps 5 and
+6**: between the first start of step 5 and the stop of step 6 the new
+server is reachable and knows nobody. Every login is refused then (what
+an app does with a refused password is not tested; some may drop the
+saved login), and with registration open a stranger could register
+somebody's name for those seconds. So close 5222, 5223 and 5443 at the
+firewall for that minute, and do steps 5 and 6 in one go, without a
+pause.
 
 1. **A full copy first**, which is the way back: the volumes `database`
    and `uploads` and `state/<domain>/`, with the server stopped
@@ -789,7 +797,8 @@ messages: under half a minute on a loaded machine).
    ```
 5. **This line's deployment on the same state directory**, and its first
    start, at which ejabberd makes its tables (an import before it finds
-   none):
+   none). With the clients' ports closed, as said above: from this `make
+   up` until step 6 stops the server, it answers and has no account.
 
    ```sh
    make env DOMAIN=<domain> IP=<address> MOVED_FROM_01=1
