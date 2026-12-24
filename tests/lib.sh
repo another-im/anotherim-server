@@ -134,17 +134,9 @@ conf_without() {
 debs() {
     local dir=$1 file=$2; shift 2
     IMAGE=$(sed -n 's/^ARG DEBIAN_IMAGE=//p' "$root/ejabberd/deb.Dockerfile")
-    conf=(--entrypoint /bin/bash --ulimit nofile=1024:4096 -v "$dir:/debs:ro" -v "$file:/conf.yml:ro,z")
+    conf=(--entrypoint /bin/bash --ulimit nofile=1024:4096 -v "$dir:/debs:ro" -v "$file:/conf.yml:ro,z"
+        -v "$here/deb-start.sh:/deb-start.sh:ro,z")
     CERTS_AT=/certs-ro     # the package's chown refuses a read-only mount in its tree
-    SERVER_CMD=(-c 'set -e
-        if [ ! -d /opt/ejabberd-26.12 ]; then
-            mkdir /certs && cp /certs-ro/*.pem /certs/ && mkdir /run/debs && cd /debs
-            printf "#!/bin/sh\n" | tee /usr/bin/systemctl >/usr/local/bin/deb-systemd-invoke
-            chmod 755 /usr/bin/systemctl /usr/local/bin/deb-systemd-invoke
-            id ejabberd >/dev/null 2>&1 || useradd -r -d /opt/ejabberd ejabberd
-            dpkg --force-depends -i ejabberd_*.deb; for p; do dpkg -i ejabberd-"$p"_*.deb; done
-            chown -R ejabberd /certs; sed "s|/opt/ejabberd/conf/certs/|/certs/|" /conf.yml >/opt/ejabberd/conf/ejabberd.yml
-        fi
-        cd /; exec setpriv --reuid ejabberd --regid "$(id -g ejabberd)" --init-groups env HOME=/opt/ejabberd /opt/ejabberd-26.12/bin/ejabberdctl foreground' bash "$@")
+    SERVER_CMD=(/deb-start.sh "$@")
     ctl() { "$ENGINE" exec -u ejabberd "$NAME" /opt/ejabberd-26.12/bin/ejabberdctl "$@"; }
 }

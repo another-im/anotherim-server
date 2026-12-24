@@ -47,7 +47,8 @@
 # and asked again: none; dave, whom ann blocks, asks: none. Then ann links
 # a gateway (a component, telegram.<domain>) that asks for her presence on
 # behalf of its contacts: no push for any; a stranger after it: one.
-# Exit status 0 when every check holds; KEEP=1 leaves the project running.
+# Exit status 0 when every check holds; KEEP=1 leaves the project running;
+# MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -119,6 +120,8 @@ done
 # a push window of 15 seconds instead of the configuration's 20, for the throttle's case
 # (5 were over before a loaded machine had counted the first push)
 window=15
+# MOUNT_CONFIG=1: this tree's ejabberd.yml on the image, taken by the same reload
+[ "${MOUNT_CONFIG:-0}" != 1 ] || compose exec -T ejabberd sh -c 'cat >conf/ejabberd.yml' <ejabberd/ejabberd.yml
 compose exec -T ejabberd sh -c "sed -i 's/^    push_window: 20\$/    push_window: $window/' conf/ejabberd.yml &&
     grep -qx '    push_window: $window' conf/ejabberd.yml && ejabberdctl reload_config" >/dev/null
 check "mod_apush's push_window set to $window" \

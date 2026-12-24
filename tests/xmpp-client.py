@@ -67,6 +67,7 @@ call each check the `<what>: <outcome>` lines it prints):
   xwebreg FORMBASE POSTBASE DOMAIN USER PASSWORD
   info HOST PORT JID PASSWORD TO
   iqset HOST PORT JID PASSWORD TO XML
+  features HOST PORT JID PASSWORD TO
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
   offer HOST PORT DOMAIN [PLAINPORT]
   turn HOST PORT JID PASSWORD
@@ -2855,6 +2856,16 @@ def iqset(host, port, jid, password, to, xml):
     s.close()
 
 
+def features(host, port, jid, password, to):
+    """Every feature of TO's disco#info, a line each: `feature VAR`."""
+    s = legacy_login(host, port, jid, password)
+    r = ask(s, "<query xmlns='%s'/>" % NS_DISCO_INFO, "f1", "get", to)
+    for f in r.iter(q(NS_DISCO_INFO, "feature")):
+        print("feature %s" % f.get("var"), flush=True)
+    print("done %s" % outcome(r), flush=True)
+    s.close()
+
+
 def info(host, port, jid, password, to):
     """disco#info of TO: `info: <the outcome> <the identity's name>`."""
     c = Session(host, port, jid, password)
@@ -3791,6 +3802,8 @@ if __name__ == "__main__":
         xwebreg(*args)
     elif cmd == "iqset" and len(args) == 6:
         iqset(args[0], int(args[1]), *args[2:])
+    elif cmd == "features" and len(args) == 5:
+        features(args[0], int(args[1]), *args[2:])
     elif cmd == "info" and len(args) == 5:
         info(args[0], int(args[1]), *args[2:])
     elif cmd == "stubcomp" and len(args) == 5:
