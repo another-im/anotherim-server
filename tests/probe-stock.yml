@@ -1,0 +1,61 @@
+### tests/probe.sh stock: ProcessOne's ejabberd image with nothing of ours,
+### the stock mod_push, mod_mam and mod_offline with their defaults (the
+### archive always on), on the test's own PostgreSQL. The two components
+### have the deployment's ports and secrets, no privilege (XEP-0356).
+hosts: [XMPP_DOMAIN]
+loglevel: info
+certfiles:
+  - /opt/ejabberd/conf/certs/*.pem
+default_db: sql
+default_ram_db: mnesia
+sql_type: pgsql
+sql_server: SQL_HOST
+sql_port: SQL_PORT
+sql_database: SQL_DATABASE
+sql_username: SQL_USER
+sql_password: SQL_PASSWORD
+sql_schema_multihost: true
+update_sql_schema: true
+auth_method: [sql]
+auth_password_format: scram
+auth_stored_password_types: [scram_sha256]
+listen:
+  - {port: 5223, ip: "::", module: ejabberd_c2s, tls: true}
+  - {port: 5347, ip: "127.0.0.1", module: ejabberd_service, hosts: PUSH_COMPONENT}
+  - {port: 5348, ip: "127.0.0.1", module: ejabberd_service, hosts: MUX_COMPONENT}
+  - {port: 5350, ip: "127.0.0.1", module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
+acl:
+  local:
+    user_regexp: ""
+access_rules:
+  local:
+    allow: local
+api_permissions:
+  "console commands":
+    from: ejabberd_ctl
+    who: all
+    what: "*"
+modules:
+  mod_adhoc: {}
+  mod_admin_extra: {}
+  mod_blocking: {}
+  mod_caps: {}
+  mod_carboncopy: {}
+  mod_client_state: {}
+  mod_disco: {}
+  mod_last: {}
+  mod_mam:
+    default: always
+  mod_muc: {}
+  mod_offline: {}
+  mod_ping: {}
+  mod_privacy: {}
+  mod_private: {}
+  mod_pubsub:
+    plugins: [flat, pep]
+  mod_push: {}
+  mod_push_keepalive: {}
+  mod_roster: {}
+  mod_stream_mgmt: {}
+  mod_vcard: {}
+  mod_version: {}

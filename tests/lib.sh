@@ -118,3 +118,10 @@ compose_up() {
     wait_for 60 ctl status >/dev/null 2>&1 || ctl status >/dev/null 2>&1 \
         || { echo "the server did not start"; compose logs --tail 20 ejabberd; exit 1; }
 }
+
+# conf_without MODULE...: this tree's ejabberd.yml without these modules
+# (what an operator who wants them off mounts; make env has no switch).
+conf_without() {
+    awk -v off=" $* " '/^  [^ ]/ {drop = 0} /^  mod_[a-z0-9_]*:/ {m = $1; sub(/:.*/, "", m); drop = index(off, " " m " ") > 0} !drop' \
+        "$root/ejabberd/ejabberd.yml"
+}

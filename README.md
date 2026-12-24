@@ -2153,6 +2153,7 @@ make test-tls-sync      # tls-sync.sh on the certificate layouts a server keeps
 make test-guests        # live: anonymous logins with MUX=1, proof of work, fence, rate, sweep; ~1 min
 make test-acme          # live: the compose deployment with CERTS=acme against step-ca; ~2 min
 make test-push          # live: a push end to end on the compose deployment
+make test-probe         # live: does an account exist? what a component learns by asking, and what that stores or wakes; ~5 min
 make test-push-dead     # live: pushes to phones gone quiet, and to an apushd away; ~5 min
 make test-push-public   # live: other servers' accounts pushed through push.<domain> (also a rig); ~10 min; apushd 0.5 on
 make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_cloud_notify, through push.<domain>; ~4 min
