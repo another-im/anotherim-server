@@ -1,0 +1,32 @@
+# tests/federation.sh with SERVER=openfire: our ejabberd as another server,
+# ejpeer.fedrig, as its own make env wrote it (state/ejpeer.fedrig), with a
+# PostgreSQL of its own that lives as long as the rig.
+services:
+  ejpeer-pg:
+    image: ${POSTGRES_IMAGE:?}
+    environment:
+      POSTGRES_USER: ejabberd
+      POSTGRES_DB: ejabberd
+      POSTGRES_PASSWORD: peerSecret1
+    tmpfs: [/var/lib/postgresql/data]
+    shm_size: 256m
+    cpus: 0.5
+    mem_limit: 1g
+    volumes:
+      - ./ejabberd/sql:/anotherim-sql:ro,z
+      - ./ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z
+  ejpeer:
+    image: ${EJPEER_IMAGE:?}
+    cpus: 1
+    mem_limit: 2g
+    depends_on: [ejpeer-pg]
+    env_file:
+      - state/ejpeer.fedrig/settings.env
+      - state/ejpeer.fedrig/secrets.env
+    volumes:
+      - ./state/ejpeer.fedrig/certs:/opt/ejabberd/conf/certs:ro,z
+      - ${RIG:?}/ca.pem:/opt/ejabberd/conf/cacert.pem:ro,z
+      - ${RIG:?}/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro,z
+    networks:
+      default:
+        aliases: [ejpeer.fedrig, conference.ejpeer.fedrig]

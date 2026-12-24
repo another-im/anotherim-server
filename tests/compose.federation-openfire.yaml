@@ -1,0 +1,21 @@
+# tests/federation.sh with SERVER=openfire: the deployment's server beside
+# the peers of tests/compose.federation.yaml and our ejabberd as another
+# server (tests/compose.federation-ejpeer.yaml). Nothing published on the
+# host; the rig's CA comes as a trust store the test makes (RIG/ca.yaml).
+services:
+  openfire:
+    cpus: 2
+    mem_limit: 2g
+    ports: !reset []
+    networks:
+      default:
+        aliases: ["${DOMAIN:?}", "conference.${DOMAIN:?}"]
+  postgres:
+    cpus: 0.5
+    mem_limit: 1g
+  apushd:
+    cpus: 0.25
+    mem_limit: 256m
+  turn:
+    cpus: 0.25
+    mem_limit: 256m

@@ -5,7 +5,7 @@
 # under a test CA made here, every certificate checked as on the public
 # network. ~4 min for ejabberd, ~2 min for Prosody.
 #
-#   tests/federation.sh [ejabberd|prosody]      `make test-federation [SERVER=prosody]`
+#   tests/federation.sh [ejabberd|prosody|openfire]      `make test-federation [SERVER=prosody]`
 #
 # IMAGE is the deployment's image; this tree's ejabberd.yml (prosody.cfg.lua)
 # is mounted over the image's. KEEP=1 leaves the rig up.
@@ -27,7 +27,11 @@
 # neither peer either way; make env's refusals beside (PUBLIC_PUSH=1, the
 # Matrix gateway without MATRIX_FEDERATION=on). With Prosody: on, a peer
 # both ways; off, neither way, and no listener on 5269; a list refused by
-# make env.
+# make env. With Openfire, which has on alone: that it federates at all, TLS
+# required and every certificate checked (the rig's CA in a trust store
+# mounted for the test): a message each way with a stock Prosody, and with
+# our ejabberd as another server (EJPEER_IMAGE, its own PostgreSQL beside
+# it: tests/compose.federation-ejpeer.yaml); off and a list refused.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -35,14 +39,17 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 SERVER=${1:-ejabberd}
 case $SERVER in ejabberd) IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server:latest} ;;
     prosody) IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-prosody:latest} ;;
-    *) echo "usage: $0 [ejabberd|prosody]" >&2; exit 2 ;; esac
+    openfire) IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-openfire:latest}
+        export EJPEER_IMAGE=${EJPEER_IMAGE:-dev.another.im/another-im/anotherim-server:latest} ;;
+    *) echo "usage: $0 [ejabberd|prosody|openfire]" >&2; exit 2 ;; esac
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=$SERVER.fedrig IP=127.0.0.1
 state=$root/state/$DOMAIN
 export RIG=$state/rig
 cd "$root"
-compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.federation.yaml:tests/compose.federation-$SERVER.yaml:$RIG/ca.yaml \
+EJ=ejpeer.fedrig
+compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.federation.yaml:tests/compose.federation-$SERVER.yaml:$RIG/ca.yaml$([ $SERVER != openfire ] || echo :tests/compose.federation-ejpeer.yaml) \
     $COMPOSE --env-file "$state/compose.env" "$@"; }
 menv() { make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
     $([ $SERVER != ejabberd ] || echo POW_DIFFICULTY=1) REGISTRATION_TIMEOUT=infinity "$@" 2>&1; }
@@ -50,7 +57,7 @@ down() { [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || tru
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN"; return; fi
     down
-    cd "$root/state" && rm -rf -- "$DOMAIN"
+    cd "$root/state" && rm -rf -- "$DOMAIN" "$EJ"
 }
 on_exit cleanup
 
@@ -77,7 +84,19 @@ cert $DOMAIN $DOMAIN conference.$DOMAIN
 # the test CA for the deployment's server: ejabberd's ca_file and the
 # system's bundle; for Prosody a file in /etc/ssl/certs under the name
 # OpenSSL looks a CA up by
-if [ $SERVER = ejabberd ]; then
+if [ $SERVER = openfire ]; then
+    # Openfire's trust store with the rig's CA alone, made with the image's
+    # keytool; and our ejabberd as another server, by its own make env
+    "$ENGINE" run --rm --user 0 --entrypoint keytool -v "$RIG:/rig:Z" "$IMAGE" -importcert -noprompt -alias rig \
+        -file /rig/ca.pem -keystore /rig/truststore -storepass changeit -storetype JKS >/dev/null 2>&1
+    "$ENGINE" unshare chmod 0644 "$RIG/truststore" 2>/dev/null || chmod 0644 "$RIG/truststore"
+    printf '%s\n' 'services:' '  openfire:' '    volumes:' \
+        "      - $RIG/truststore:/opt/openfire/resources/security/truststore:ro,z" > "$RIG/ca.yaml"
+    make -C "$root" --no-print-directory -s env DOMAIN=$EJ IP=$IP SERVER=ejabberd IMAGE="$EJPEER_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
+        SQL_HOST=ejpeer-pg SQL_PASSWORD=peerSecret1 POW_DIFFICULTY=1 >/dev/null 2>&1
+    cert $EJ $EJ conference.$EJ
+    cp "$RIG/$EJ.pem" "$root/state/$EJ/certs/server.pem"; chmod 0644 "$root/state/$EJ/certs/server.pem"
+elif [ $SERVER = ejabberd ]; then
     printf '%s\n' 'services:' '  ejabberd:' '    volumes:' \
         "      - $RIG/ca.pem:/opt/ejabberd/conf/cacert.pem:ro,z" "      - $RIG/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro,z" > "$RIG/ca.yaml"
 else
@@ -115,6 +134,9 @@ listening() {   # listening SERVICE: 5269 (0x1495) is listened on in it
 }
 home_ready() {
     if [ $SERVER = ejabberd ]; then compose exec -T ejabberd ejabberdctl status >/dev/null 2>&1
+    elif [ $SERVER = openfire ]; then
+        local l; l=$(compose exec -T openfire openfirectl status 2>/dev/null) && grep 'is running' <<<"$l" >/dev/null &&
+            compose exec -T ejpeer ejabberdctl status >/dev/null 2>&1
     else compose exec -T prosody prosodyctl shell "server:version()" >/dev/null 2>&1; fi
 }
 # start SETTING...: make env with it, and every server anew
@@ -122,11 +144,15 @@ start() {
     menv "$@" >/dev/null
     compose down >/dev/null 2>&1 || true
     compose up -d >/dev/null 2>&1
-    wait_for 120 home_ready || { echo "the deployment's server did not start"; compose logs --tail 40 $SERVER; exit 1; }
+    wait_for $([ $SERVER = openfire ] && echo 300 || echo 120) home_ready || { echo "the deployment's server did not start"; compose logs --tail 40 $SERVER; exit 1; }
     for p in friend stranger; do
         wait_for 60 listening $p || { echo "$p did not start"; compose logs --tail 30 $p; exit 1; }
     done
     [ $SERVER != ejabberd ] || compose exec -T ejabberd ejabberdctl register ann $DOMAIN secret-ann >/dev/null 2>&1 || true
+    if [ $SERVER = openfire ]; then
+        compose exec -T openfire openfirectl register ann secret-ann >/dev/null 2>&1 || true
+        compose exec -T ejpeer ejabberdctl register bob $EJ secret-bob >/dev/null 2>&1 || true
+    fi
     sleep 2
 }
 shell() {   # shell SERVICE COMMAND: prosodyctl shell there
@@ -142,6 +168,9 @@ out() {
     if [ $SERVER = ejabberd ]; then
         compose exec -T ejabberd ejabberdctl send_stanza "ann@$DOMAIN/t" "$1.fedrig" \
             '<iq type="get" id="fed1"><ping xmlns="urn:xmpp:ping"/></iq>' >/dev/null 2>&1 || true
+    elif [ $SERVER = openfire ]; then
+        # an account's client writes to an address there
+        xmpp_client "container:$(compose ps -q openfire)" send localhost 5223 "ann@$DOMAIN" secret-ann "nobody@$1.fedrig" "to $1" >/dev/null 2>&1 || true
     else
         shell prosody "xmpp:ping('$DOMAIN', '$1.fedrig')" >/dev/null
     fi
@@ -152,6 +181,28 @@ out() {
     return 1
 }
 no() { ! "$@"; }
+
+if [ $SERVER = openfire ]; then
+    echo "--- Openfire federates (on is all it has)"
+    start
+    check "out to friend.fedrig, a stock Prosody: it lists the connection" out friend
+    check "in from friend.fedrig: its ping is answered" in_ friend.fedrig
+    peer() { compose exec -T ejpeer ejabberdctl "$@"; }
+    n0=$(peer get_offline_count bob $EJ)
+    xmpp_client "container:$(compose ps -q openfire)" send localhost 5223 "ann@$DOMAIN" secret-ann "bob@$EJ" "to our ejabberd" >/dev/null 2>&1 || true
+    arrived() { [ "$(peer get_offline_count bob $EJ)" -gt "$n0" ]; }
+    check "a message from Openfire's account reaches an account of our ejabberd" wait_for 30 arrived
+    peer send_message chat "bob@$EJ" "ann@$DOMAIN" "" "from our ejabberd" >/dev/null 2>&1 || true
+    got() { local o; o=$(xmpp_client "container:$(compose ps -q openfire)" recv localhost 5223 "ann@$DOMAIN" secret-ann 3 2>&1 || true); grep "from our ejabberd" <<<"$o" >/dev/null; }
+    check "and one from our ejabberd reaches Openfire's account" wait_for 30 got
+    out=$(menv FEDERATION=off || true)
+    check "FEDERATION=off is refused by make env: Openfire has on alone" grep -q 'SERVER=openfire cannot turn federation off; it has on alone' <<<"$out"
+    out=$(menv FEDERATION=friend.fedrig || true)
+    check "and a list" grep -q 'SERVER=openfire cannot limit federation to a list of domains' <<<"$out"
+    [ $fail = 0 ] || { compose logs --tail 40 openfire; compose logs --tail 15 ejpeer; }
+    [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
+    exit $fail
+fi
 
 echo "--- FEDERATION=on"
 start FEDERATION=on
