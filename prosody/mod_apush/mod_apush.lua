@@ -721,9 +721,10 @@ local function call_summary(username, account, msg)
 end
 
 -- The form apushd gets: the summary sealed and its kind in the clear
--- (neither without a key: a contentless push), a message's collapse tag; and for an apushd that does
--- not read apushKind on its public path (before 0.5.0) a placeholder
--- last-message-body that makes a message one there.
+-- (neither without a key: a contentless push), a message's collapse tag;
+-- and a placeholder last-message-body for a message and for a call without
+-- a key: apushd's public path makes a wake, which rings no phone, of a
+-- publish with neither an envelope nor a body (any without a body before 0.5.0).
 local function notification_form(reg, summary)
 	local form = st.stanza("x", { xmlns = xmlns_data, type = "submit" })
 		:tag("field", { var = "FORM_TYPE" }):text_tag("value", "urn:xmpp:push:summary"):up();
@@ -737,6 +738,8 @@ local function notification_form(reg, summary)
 	end
 	if summary.kind == "message" then
 		form:add_child(text_field("apushCollapse", collapse(summary.account, summary.chat)));
+	end
+	if summary.kind == "message" or (summary.kind == "call" and not reg.key) then
 		form:add_child(text_field("last-message-body", "New message"));
 	end
 	return form;
