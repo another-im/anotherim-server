@@ -260,7 +260,7 @@ public class Setup {
         else run(db, "INSERT INTO ofMucService (serviceID, subdomain, isHidden) VALUES (1, 'conference', 0) ON CONFLICT DO NOTHING");
     }
 
-    /** push.<domain> always, mux. (conference. with ROOMS=mux), telegram. and delta. when they are on: who may connect, each with its secret. */
+    /** push.<domain> always, mux. (conference. with ROOMS=mux), telegram., delta. and matrix. when they are on: who may connect, each with its secret. */
     static void components(Connection db) throws SQLException {
         Map<String, String> parts = new LinkedHashMap<>();
         parts.put("push", need("PUSH_SECRET"));
@@ -269,6 +269,7 @@ public class Setup {
         parts.put("conference", rooms ? need("MUX_SECRET") : null);
         parts.put("telegram", "1".equals(env.get("TACKYGRAM")) ? need("TELEGRAM_SECRET") : null);
         parts.put("delta", "1".equals(env.get("DELTAGRAM")) ? need("DELTA_SECRET") : null);
+        parts.put("matrix", "1".equals(env.get("MATRIGRAM")) ? need("MATRIX_SECRET") : null);
         for (Map.Entry<String, String> p : parts.entrySet()) {
             run(db, "DELETE FROM ofExtComponentConf WHERE subdomain = ?", p.getKey());
             if (p.getValue() != null) {
@@ -284,6 +285,7 @@ public class Setup {
         // deltagram's companion ("Translate for my OpenPGP client") publishes the user's key too, in a node named after it,
         // urn:xmpp:openpgp:0:public-keys:<fingerprint>, which no list of nodes can name: it needs "iq both
         // http://jabber.org/protocol/pubsub" whole, in place of the bookmarks' entry, once a deltagram has the command again.
+        // matrix. (matrigram, not released yet) is a component like any other and is granted nothing.
         grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking");
         grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
             + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");

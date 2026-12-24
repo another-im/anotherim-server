@@ -269,7 +269,10 @@ as expected to fail there. A stock Openfire of the same line has the
 faults ours has patched (a new certificate not served until a restart, the
 component's sender not checked, a removed account's personal nodes kept),
 and a device's first contact with an offline one uses the fallback key (no
-Megolm key claim). In the container, `openfirectl` has `status`, and with
+Megolm key claim). An Openfire with its own defaults delivers a chat
+message for a bare address to one of the person's sessions, not to all,
+unless `route.all-resources` is `true` (our image sets it, with or without
+our plugin); RFC 6121 8.5.2.1.1 allows either. In the container, `openfirectl` has `status`, and with
 our plugin `quota`, `quota-cleanup`, `tombstones` and `free` (a deleted
 name given free). What our plugin does and how it differs from `mod_apush`:
 [openfire/plugin/README.md](openfire/plugin/README.md).

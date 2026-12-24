@@ -8,7 +8,8 @@
 #                  /httpfileupload/ unless your proxy maps another to it),
 #                  ACME_URL, ACME_NAMES (the certificate's, with CERTS=acme),
 #                  the PostgreSQL's SQL_*, HEAP (512m, the Java heap's
-#                  bound), MUX, TACKYGRAM and DELTAGRAM
+#                  bound), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM when it is on
+#                  (not before there is a build: components/matrigram)
 #   openfire.env   0600: the secrets Openfire reads (rewritten from
 #                  secrets.env, where they are kept): beside the parts',
 #                  the password of the account admin, the admin API's
@@ -51,6 +52,7 @@ openfire_settings() {
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
     # the deployment's own reserved names, in place of the plugin's list
     [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env"
+    [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env"
     # the rooms on a part (Setup.java: no service of Openfire's own, the component named conference)
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")
@@ -62,6 +64,7 @@ openfire_settings() {
         "SQL_PASSWORD=$sql_password" "ADMIN_PASSWORD=$admin_password" "API_SECRET=$api_secret" \
         "PROPERTY_KEY=$property_key" "TURN_SECRET=$turn_secret" "PUSH_SECRET=$secret" \
         "MUX_SECRET=$secret_mux" "TELEGRAM_SECRET=$secret_telegram" "DELTA_SECRET=$secret_delta" > "$state/openfire.env.tmp"
+    [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIX_SECRET=$secret_matrix" >> "$state/openfire.env.tmp"
     printf '%s\n' '# make env: the TURN server, eturnal (rewritten by every make env)' \
         "ETURNAL_SECRET=$turn_secret" "ETURNAL_RELAY_IPV4_ADDR=$IP" \
         ETURNAL_RELAY_MIN_PORT=49160 ETURNAL_RELAY_MAX_PORT=49199 STUN_SERVICE=false > "$state/turn.env.tmp")
