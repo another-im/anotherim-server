@@ -19,6 +19,11 @@ ejabberd_check() {
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's: with ejabberd every account may invite (mod_invites)"
 }
 
+ejabberd_more_files() {  # compose files beside the description's
+    # the accounts the quota is not for, when their file is there
+    [ ! -s "$state/quota-exempt.yml" ] || echo compose.quota-exempt.yaml
+}
+
 ejabberd_settings() {
     # with a part that has guests the domain takes anonymous logins too (SASL
     # ANONYMOUS beside the accounts' SCRAM and FAST)
@@ -29,6 +34,12 @@ ejabberd_settings() {
         # the part's own name, unless it is the rooms' service: conference.<domain> is named already
         [ "$rooms" = "$c" ] || services="$services, $(cget "$c" guests).$DOMAIN"
     done
+    # with more domains the guests are the first domain's alone: anonymous
+    # logins go into its host_config, and the other domains have accounts only
+    host_config=
+    if [ -n "$more" ] && [ "$auth" != sql ]; then
+        host_config="{\"$DOMAIN\": {auth_method: $auth}}" auth=sql
+    fi
     printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
         "EJABBERD_MACRO_XMPP_DOMAIN=$DOMAIN" "EJABBERD_MACRO_TURN_IP=$IP" \
         "EJABBERD_MACRO_POW_DIFFICULTY=$pow" "EJABBERD_MACRO_REGISTRATION_TIMEOUT=$reg" \
@@ -46,6 +57,13 @@ ejabberd_settings() {
     for c in $(components); do
         ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env"
     done
+    # more domains: the hosts, push.<first> in each one's service discovery
+    # (the clients look their push service up there), the first's guests
+    if [ -n "$more" ]; then
+        printf '%s\n' "EJABBERD_MACRO_XMPP_DOMAINS=[$(for d in $DOMAIN $more; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')]" \
+            "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$DOMAIN\"]" >> "$state/settings.env"
+        [ -z "$host_config" ] || echo "EJABBERD_MACRO_HOST_CONFIG=$host_config" >> "$state/settings.env"
+    fi
     # the rooms on a part: the image's entry point then leaves mod_muc out
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env"
     # federation, when it is not with everybody (ejabberd.yml: s2s_access;

@@ -7,6 +7,8 @@ has=component privilege anonymous
 federation=on
 # ROOMS: its own rooms alone for now
 rooms=muc
+domains=one
+domains_why=Openfire serves one domain by design
 rooms_why=not tried with MUX itself on Openfire yet
 compose=compose.openfire.yaml
 compose_postgres=compose.openfire-postgres.yaml

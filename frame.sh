@@ -168,6 +168,8 @@ cert_names() {
     for _c in $(components); do
         ! is_on "$_c" || for _l in $(names_of "$_c" federated); do _n="$_n $_l.$DOMAIN"; done
     done
+    # the other domains of the deployment ($more: MORE_DOMAINS): each, and its rooms
+    for _d in ${more:-}; do _n="$_n $_d conference.$_d"; done
     echo "$_n"
 }
 # taken PROTO: the ports of that protocol (udp or tcp) the server and the

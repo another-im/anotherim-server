@@ -13,7 +13,10 @@
 # PUBLIC_PUSH=1 push.<domain>'s; each name of a part that is on (name= in
 # components/<part>/component: MUX=1 gives mux.<domain>, which other
 # servers look up, and sfu.<domain>); the uploads' host; and what a part's
-# own dns.sh adds (components/deltagram/dns.sh: the domain's mail). A part
+# own dns.sh adds (components/deltagram/dns.sh: the domain's mail). With
+# MORE_DOMAINS a zone for each of the other domains follows, in
+# state/<domain>/dns.<other>.zone: its host, its rooms and the SRV records;
+# the uploads, push and the parts stay the first domain's. A part
 # is on when its switch is given as 1, else when the deployment has it
 # (compose.env); a part with zone=given in its description (DELTAGRAM) adds
 # its records to make dns only when its switch is given.
@@ -26,6 +29,7 @@ SERVER=${SERVER:-$(saved compose.env SERVER || echo ejabberd)}
 [ -f "$here/$SERVER/server" ] || die "no server '$SERVER'"
 IP6=${IP6:-} NODES=${NODES:-}
 rooms=$(saved compose.env ROOMS || echo muc)
+more=$(saved compose.env MORE_DOMAINS || :)
 for c in $(components); do [ ! -f "$here/components/$c/dns.sh" ] || . "$here/components/$c/dns.sh"; done
 
 # parts ALL: every part's switch 1 or empty. As given, else as the
@@ -101,13 +105,27 @@ zone() {
     for c in $(components); do ! is_on "$c" || hook "${c}_zone"; done
 }
 
+# zone_more DOMAIN: the zone of another domain of the deployment
+# (MORE_DOMAINS): the host and its rooms, the SRV records; the uploads, push
+# and the parts are the first domain's, in the first domain's zone
+zone_more() {
+    (first=$DOMAIN DOMAIN=$1 public=
+     for c in $(components); do eval "$(cget "$c" switch)="; done
+     UPLOAD_URL="https://upload.$first/, the first domain's, for this one too"
+     zone | sed "s/^; push\.$1 needs no record.*/; push.$first, the first domain's, serves this domain's accounts too: no record here/")
+}
+
 case ${1:-} in
 zone)
     : "${IP:?}"
     parts 0
     mkdir -p "$state"
     zone > "$state/dns.zone"
-    cat "$state/dns.zone" ;;
+    cat "$state/dns.zone"
+    for d in $more; do
+        zone_more "$d" > "$state/dns.$d.zone"
+        echo; cat "$state/dns.$d.zone"
+    done ;;
 certnames)  # the certificate's names: the deployment's, or with `all` every name a part could add
     if [ "${2:-}" = all ]; then
         public=1

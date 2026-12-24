@@ -18,3 +18,4 @@ no_openfire=the Delta Chat gateway has not passed its tests on Openfire yet
 port=25/tcp mail, in: the gateway's SMTP server
 # make dns prints its records (dns.sh here) when DELTAGRAM=1 is given to it
 zone=given
+domains_note=one mail domain and one DKIM key

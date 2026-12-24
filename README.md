@@ -33,6 +33,7 @@ keeps them in `state/<domain>/`, and keeps every one you do not give again.
 | `SERVER` | `ejabberd`, `prosody` or `openfire`: the server itself. Fixed once made | `ejabberd` |
 | `PROTOCOLS` | words of `xmpp`, `imap` (and `matrix`, which nothing serves now): what the deployment speaks | `xmpp` |
 | `FEDERATION` | `on`, `off`, or the domains it is with | `on` |
+| `MORE_DOMAINS` | more domains beside `DOMAIN` on the one server ("More domains") | none |
 | `ROOMS` | `muc`: the server's own rooms; `mux`: the group rooms (MUX) in their place ("Rooms") | `muc` |
 | the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `PUBLIC_PUSH=1` push for other servers' accounts | off |
 | database | `SQL_HOST=...`: your PostgreSQL | a bundled one |
@@ -646,6 +647,51 @@ What goes with it:
   federation, from any server: beside `off` or a list `make env` refuses it.
 - Port 5269 stays published by compose either way; with `off` ejabberd
   answers there and refuses, Prosody does not listen.
+
+### More domains
+
+`MORE_DOMAINS="b.example.org c.example.net"` puts more domains on the one
+server, beside `DOMAIN`, which stays the first: the name of
+`state/<domain>/`, of the compose project and of every component.
+
+- Each domain has its accounts, its registration and its rooms
+  (`conference.<each>`); accounts of the domains write to each other as
+  accounts of one server do.
+- One for all, and the first domain's: the database, the uploads (one
+  address, `UPLOAD_URL`), push (`push.<first>`, which every domain's service
+  discovery lists, since the apps look their push service up there), the
+  administrator (`admin@<first>` alone; `admin@` of another domain is an
+  ordinary account, and no client can register it), the guests (anonymous
+  logins on the first domain only), `FEDERATION`.
+- The parts serve the first domain, and `make env` says so for each that is
+  on: the Telegram gateway and the Delta Chat gateway are its users' alone;
+  to MUX the accounts of the other domains are users of another server.
+- `make dns` writes a zone for each domain (`state/<first>/dns.<other>.zone`:
+  the host, its rooms, the SRV records), `make check` goes over all of them,
+  and the certificate must name every domain and its `conference.`.
+  With `CERTS=acme` one name that cannot be proven fails the whole order.
+- `MORE_DOMAINS=` (empty) goes back to one domain; the accounts of the
+  others stay in the database, unreachable.
+
+| | ejabberd | Prosody | Openfire |
+|---|---|---|---|
+| `MORE_DOMAINS` | configured, not yet brought up [`test-domains`: what `make env` writes] | no, refused: not built into its configuration here | no, refused: Openfire serves one domain by design |
+
+Not with `ROOMS=mux`: MUX is one rooms' service, and the other domains would
+have none.
+
+**The account quota's exceptions.** A file
+`state/<domain>/quota-exempt.yml`, an ejabberd configuration file with the
+ACL `quota_exempt` alone, names accounts the quota is not for; when it is
+there `make env` mounts it and the server includes it. Without the file the
+quota is for every account, as before. (Configured, not yet brought up.)
+
+```yaml
+acl:
+  quota_exempt:
+    user:
+      - "archive@chat.example.org"
+```
 
 ### Rooms
 
@@ -1749,6 +1795,7 @@ make test-megolm        # live: MUX channels in Megolm mode with libtacky's devi
 make test-compat        # state directories made by master's make env go on: same files, modes, bytes; no image needed
 make test-check         # make check against a stand-in resolver and ports; no image needed
 make test-component     # a part added as a directory and nothing else; no image needed
+make test-domains       # MORE_DOMAINS: make env, the zones, the refusals; LIVE=1 brings two domains up on ejabberd; no image needed dry
 make test-rooms         # ROOMS=mux: make env, dns, show and the refusals; SERVER=prosody for Prosody; LIVE=1 brings it up; no image needed dry
 make test-parts         # live: ejabberd with the Telegram gateway and MUX together, both connected; ~2 min
 make test-federation    # live: FEDERATION on, a list, off, against two other servers; SERVER=prosody for Prosody; ~4 min

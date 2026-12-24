@@ -10,6 +10,9 @@ federation=on off list
 knows=FEDERATION /opt/ejabberd/conf/ejabberd.yml S2S_ACCESS
 # ROOMS: its own rooms (muc), or the group rooms in their place (the entry point leaves mod_muc out)
 rooms=muc mux
+# MORE_DOMAINS: several domains on the one server
+domains=many
+knows=MORE_DOMAINS /opt/ejabberd/conf/ejabberd.yml XMPP_DOMAINS
 knows=ROOMS /usr/local/bin/ejabberd-entrypoint ROOMS
 compose=compose.yaml
 compose_postgres=compose.postgres.yaml

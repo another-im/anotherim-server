@@ -108,12 +108,21 @@
 define_macro:
   S2S_ACCESS: all
   S2S_SERVERS: ["federation.invalid"]
+  ## more domains (MORE_DOMAINS at make env): nothing for the others' hosts
+  ## alone, and no name added to their service discovery
+  HOST_CONFIG: {}
+  DISCO_EXTRA: []
 
 define_keyword:
   DOMAIN: XMPP_DOMAIN
 
-hosts:
-  - XMPP_DOMAIN
+## One domain, or with MORE_DOMAINS several: XMPP_DOMAINS, which the entry
+## point makes of XMPP_DOMAIN when make env wrote none. XMPP_DOMAIN and the
+## keyword @DOMAIN@ stay the first: the components' names, the
+## administrator, the guests. Below `modules:` a name is of the host the
+## module runs on, @HOST@.
+hosts: XMPP_DOMAINS
+host_config: HOST_CONFIG
 
 loglevel: info
 
@@ -437,6 +446,13 @@ access_rules:
   ## (the ACL guest_names): digits alone, 16 or more. Nor the name of a
   ## role (the ACL role_names: admin and the like). mod_register's access (below) names this rule, and an
   ## invitation's registration goes through it too.
+  ## Whom the account quota is for (mod_account_quota's access): everybody
+  ## but the accounts of the ACL quota_exempt. This file has no such ACL, so
+  ## the name matches nobody; one comes with state/<domain>/quota-exempt.yml
+  ## when that file is there (the entry point includes it, its acl alone).
+  quota:
+    - deny: quota_exempt
+    - allow: all
   register:
     - deny: guest_names
     - deny: role_names
@@ -539,7 +555,10 @@ modules:
   mod_client_access: {}
   mod_client_state: {}
   mod_configure: {}
-  mod_disco: {}
+  ## extra_domains: with more domains, push.<first domain> in every one's
+  ## items, where the clients look for their push service
+  mod_disco:
+    extra_domains: DISCO_EXTRA
   ## The guests, anonymous sessions (with MUX=1; ejabberd/modules/mod_guests),
   ## by how the session logged in, not by name: a guest writes only to its
   ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
@@ -561,7 +580,7 @@ modules:
     login_window: 60
     max_sessions: 1000
   mod_host_meta:
-    websocket_url: "wss://@DOMAIN@:5443/websocket"
+    websocket_url: "wss://@HOST@:5443/websocket"
   mod_http_api: {}
   ## Invitations (XEP-0401 account creation by invitation, XEP-0445 pre-auth
   ## in-band registration): an account here, or the admin over the API,
@@ -574,7 +593,7 @@ modules:
   mod_invites:
     access_create_account: accounts
     max_invites: 10
-    site_name: "@DOMAIN@"
+    site_name: "@HOST@"
   mod_last: {}
   ## https://ns.another.im/megolm/0's one-time-key claim (ejabberd/modules/
   ## mod_megolm): an iq to an account's bare JID takes one key of a
@@ -599,7 +618,7 @@ modules:
   ## file without the lines from here to "end": the group rooms' component
   ## is conference.<domain> then, and no mod_muc holds the name)
   mod_muc:
-    host: "conference.@DOMAIN@"
+    host: "conference.@HOST@"
     access_create: muc_create
     access_persistent: muc_create
     access_mam: all
@@ -681,7 +700,7 @@ modules:
   ## to proxy65_shaper (2 MiB/s, the admin unshaped) and a user to ten at
   ## once.
   mod_proxy65:
-    host: "proxy.@DOMAIN@"
+    host: "proxy.@HOST@"
     ip: "::"
     port: 7777
     hostname: TURN_IP
@@ -712,6 +731,7 @@ modules:
   ## account_quota_cleanup, account_quota_cleanup_account USER HOST.
   mod_account_quota:
     limit: 134217728
+    access: quota
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
   ## apps and seals it; other clients' registrations are mod_push's alone.
@@ -822,22 +842,22 @@ modules:
     offer_local_services: false
     services:
       -
-        host: "@DOMAIN@"
+        host: "@HOST@"
         port: 3478
         type: stun
         transport: udp
       -
-        host: "@DOMAIN@"
+        host: "@HOST@"
         port: 3478
         type: turn
         transport: udp
       -
-        host: "@DOMAIN@"
+        host: "@HOST@"
         port: 3478
         type: stun
         transport: tcp
       -
-        host: "@DOMAIN@"
+        host: "@HOST@"
         port: 3478
         type: turn
         transport: tcp

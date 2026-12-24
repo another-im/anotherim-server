@@ -38,7 +38,7 @@
 #            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
-#            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux [ROOMS_CONVERTED=1]]
+#            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux [ROOMS_CONVERTED=1]] [MORE_DOMAINS="b.example c.example"]
 #            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1] [NODES="ip1 ip2 ..."]
@@ -54,6 +54,7 @@
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
 #   make test-parts                    live: ejabberd with TACKYGRAM=1 and MUX=1 together, both connected (tests/parts.sh)
+#   make test-domains [LIVE=1]         MORE_DOMAINS: what make env writes and refuses (tests/domains.sh)
 #   make test-rooms [SERVER=prosody] [LIVE=1]  ROOMS=mux: what make env writes and refuses (tests/rooms.sh)
 #   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
@@ -335,6 +336,13 @@ test-federation:
 .PHONY: test-parts
 test-parts: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) tests/parts.sh
+
+# MORE_DOMAINS: what make env writes and refuses, a zone a domain, the
+# quota's exempt file (tests/domains.sh; dry, no image). LIVE=1 with IMAGE
+# and APUSHD_IMAGE brings two domains up on ejabberd.
+.PHONY: test-domains
+test-domains:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" LIVE=$(LIVE) $(if $(LIVE),IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE)) tests/domains.sh
 
 # ROOMS=muc or mux: what make env writes and refuses, the zone, make show
 # (tests/rooms.sh; dry, no image). LIVE=1 with IMAGE, APUSHD_IMAGE and

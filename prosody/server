@@ -12,6 +12,8 @@ federation=on off
 knows=FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION
 # ROOMS: its own rooms (muc), or the group rooms in their place (a component where its muc was)
 rooms=muc mux
+domains=one
+domains_why=a second VirtualHost is not built into its configuration here
 knows=ROOMS /etc/prosody/prosody.cfg.lua ENV_ROOMS
 compose=compose.prosody.yaml
 compose_postgres=compose.prosody-postgres.yaml

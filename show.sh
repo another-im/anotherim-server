@@ -37,6 +37,7 @@ if [ -z "$DOMAIN" ]; then
     done
     row PUBLIC_PUSH "push.<domain> open to the accounts of other servers"
     echo
+    echo "MORE_DOMAINS  more domains beside DOMAIN on one server: with $(for s in $(servers); do [ "$(get "$here/$s/server" domains || echo one)" != many ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g')"
     echo "ROOMS       muc (default): the server's own rooms as conference.<domain>; or the part that is the rooms instead:"
     for c in $(components); do
         cget "$c" rooms_as >/dev/null || continue
@@ -59,8 +60,10 @@ for c in $(components); do
 done
 public=$(saved compose.env PUBLIC_PUSH || :)
 rooms=$(saved compose.env ROOMS || echo muc)
+more=$(saved compose.env MORE_DOMAINS || :)
 fed=$(saved compose.env FEDERATION || echo on)
 echo "$DOMAIN (state/$DOMAIN)"
+[ -z "$more" ] || row domains "$DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts and rooms of each; uploads, push and the parts are $DOMAIN's"
 row SERVER "$SERVER ($(sget title))"
 row PROTOCOLS "$(protocols)"
 for c in $(components); do

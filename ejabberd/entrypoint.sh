@@ -25,6 +25,10 @@ case "${MATRIX_GW:-}" in
     ''|0) ;;
     *) echo "ejabberd-entrypoint: MATRIX_GW is 0 or 1, not '$MATRIX_GW'" >&2; exit 1 ;;
 esac
+# One domain unless make env wrote more (MORE_DOMAINS): ejabberd.yml's hosts
+# is the macro XMPP_DOMAINS, a list, made here of the one domain.
+: "${EJABBERD_MACRO_XMPP_DOMAINS:=[${EJABBERD_MACRO_XMPP_DOMAIN:-}]}"
+export EJABBERD_MACRO_XMPP_DOMAINS
 case "${ROOMS:-}" in
     ''|muc) ;;
     mux)
@@ -35,6 +39,15 @@ case "${ROOMS:-}" in
         export EJABBERD_CONFIG_PATH=/tmp/ejabberd-rooms-mux.yml ;;
     *) echo "ejabberd-entrypoint: ROOMS is muc or mux, not '$ROOMS'" >&2; exit 1 ;;
 esac
+# The accounts the quota is not for: when state/<domain>/quota-exempt.yml
+# is there (make env then mounts it), ejabberd runs on a file that includes
+# the configuration and, of that file, its acl alone (the ACL quota_exempt).
+# Without it nothing is included and the quota is for everybody.
+if [ -s /opt/ejabberd/conf/quota-exempt.yml ]; then
+    printf '%s\n' 'include_config_file:' "  \"${EJABBERD_CONFIG_PATH:-/opt/ejabberd/conf/ejabberd.yml}\": {}" \
+        '  "/opt/ejabberd/conf/quota-exempt.yml":' '    allow_only: [acl]' > /tmp/ejabberd-top.yml
+    export EJABBERD_CONFIG_PATH=/tmp/ejabberd-top.yml
+fi
 # A cluster's nodes share ERLANG_COOKIE (make env: secrets.env); without
 # it the release makes one of its own at the first start.
 if [ -n "${ERLANG_COOKIE:-}" ]; then

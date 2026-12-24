@@ -46,6 +46,7 @@ the descriptions say; run it after adding one.
 | `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
 | `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | `MATRIX_GW=1` |
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
+| `domains`, `domains_note` | with `MORE_DOMAINS`: `one` (the default: `make env` says that the part serves the first domain alone, with the note) or `all` | |
 | `zone` | `given`: its records are added to `make dns` only when its switch is given there | |
 | `planned` | the part does not exist yet: the reason, in a line. See below | |
 | `withdrawn`, `unless` | the part exists but is not to be had: the reason, in a line. Asking for it is refused; a deployment that has it loses it at its next `make env` and is told so, and what it kept stays. `unless` names a variable that, set to 1, lets it through (a test rig's) | |
@@ -133,6 +134,7 @@ list a planned part among the features.
 | `rooms`, `rooms_why` | what can serve its rooms: `muc` (its own) and the parts it can have in their place; the reason when a part is not among them | `muc mux` |
 | `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `CERTS=acme`, with `MODE=cluster` | `compose.prosody.yaml` |
 | `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` and does not start one that lacks it (`up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
+| `domains`, `domains_why` | `many` when it can have more domains beside the first (`MORE_DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |
 | `port` | as a part's | `5222/tcp clients, STARTTLS` |
@@ -141,7 +143,8 @@ Its hooks in `<server>/env.sh`: `<server>_check` (refuse the settings it
 has none of; nothing written yet), `<server>_settings` (write
 `settings.env` and its other files; the secrets exist by then; read
 `$federation`: `on`, `off` or domains separated by spaces) and, optional,
-`<server>_compose` (lines for `compose.env`). The image is built from
+`<server>_compose` (lines for `compose.env`) and `<server>_more_files` (compose
+files beside the description's, a name a line). The image is built from
 `<server>/Dockerfile` by `make image SERVER=<server>`.
 
 A list for `FEDERATION` means: both directions, each domain and its

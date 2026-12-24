@@ -98,8 +98,9 @@ elif [ -n "$ns" ]; then echo "make check: DNS asked of $ns, a name server of the
 else echo "make check: DNS asked of this machine's resolver, with $how (no name server of the zone answered: a fresh change may not show yet)"; fi
 ask() { q "$1" "$2" ${ns:+"$ns"}; }    # ask TYPE NAME: of the zone's name server
 
-fqdn() {    # fqdn LABEL: the zone's label as a full name
-    case $1 in @) echo "$DOMAIN" ;; *.) echo "${1%.}" ;; *) echo "$1.$DOMAIN" ;; esac
+zdom=$DOMAIN
+fqdn() {    # fqdn LABEL: the label of the zone of $zdom as a full name
+    case $1 in @) echo "$zdom" ;; *.) echo "${1%.}" ;; *) echo "$1.$zdom" ;; esac
 }
 txt() {     # stdin: TXT data lines; each one's strings joined, quotes off
     sed 's/" *"//g; s/^"//; s/"$//'
@@ -116,18 +117,32 @@ same() {
 
 # --- the records of the zone
 echo "--- records"
-zone > "$state/dns.need.tmp"
-grep -v '^[;$]' "$state/dns.need.tmp" | awk '$2 == "IN" { n = $1; t = $3; sub(/^[^ ]+ +IN +[A-Z]+ +/, ""); print t "\t" n "\t" $0 }' > "$state/dns.recs.tmp"
-rm -f "$state/dns.need.tmp"
-for type in A AAAA SRV MX; do
-    for label in $(awk -F'\t' -v t=$type '$1 == t && !s[$2]++ { print $2 }' "$state/dns.recs.tmp"); do
-        IFS='
+# records: the A, AAAA, SRV and MX records of the zone on stdin, whose
+# origin is $zdom, each name against what resolves; its other lines are left
+# in $state/dns.recs.tmp
+records() {
+    grep -v '^[;$]' | awk '$2 == "IN" { n = $1; t = $3; sub(/^[^ ]+ +IN +[A-Z]+ +/, ""); print t "\t" n "\t" $0 }' > "$state/dns.recs.tmp"
+    for type in A AAAA SRV MX; do
+        for label in $(awk -F'\t' -v t=$type '$1 == t && !s[$2]++ { print $2 }' "$state/dns.recs.tmp"); do
+            IFS='
 '
-        set -- $(awk -F'\t' -v t=$type -v n="$label" '$1 == t && $2 == n { print $3 }' "$state/dns.recs.tmp")
-        unset IFS
-        same $type "$(fqdn "$label")" "$@"
+            set -- $(awk -F'\t' -v t=$type -v n="$label" '$1 == t && $2 == n { print $3 }' "$state/dns.recs.tmp")
+            unset IFS
+            same $type "$(fqdn "$label")" "$@"
+        done
     done
+}
+# the other domains first (MORE_DOMAINS), the deployment's own last: its
+# TXT records are looked at below
+for d in $more; do
+    zone_more "$d" > "$state/dns.need.tmp"
+    zdom=$d
+    records < "$state/dns.need.tmp"
 done
+zone > "$state/dns.need.tmp"
+zdom=$DOMAIN
+records < "$state/dns.need.tmp"
+rm -f "$state/dns.need.tmp"
 # TXT: SPF and DMARC by what they must say, DKIM by its key
 awk -F'\t' '$1 == "TXT" { print $2 "\t" $3 }' "$state/dns.recs.tmp" | while IFS='	' read -r label data; do
     name=$(fqdn "$label") need=$(printf '%s\n' "$data" | sed 's/^( *//; s/ *)$//' | txt)
@@ -231,7 +246,7 @@ if [ "$(saved compose.env CERTS || echo files)" = files ]; then
 else say -- "certs/" "CERTS=acme: the certificate is in the server's volume; see the lines below"; fi
 for n in $names; do
     # the domain as clients see it (direct TLS), the other names as servers do (STARTTLS)
-    if [ "$n" = "$DOMAIN" ]; then port=5223 kind=tls; else port=5269 kind=starttls-server; fi
+    if has_word "$n" "$DOMAIN" $more; then port=5223 kind=tls; else port=5269 kind=starttls-server; fi
     has_word $port $up || { say -- "$n on $port" "nothing answers there, so the certificate presented cannot be seen"; continue; }
     pem=$(probe "$IP" $port $kind "$n") || pem=
     if [ -z "$pem" ]; then say -- "$n on $port" "no certificate was presented to this probe"
