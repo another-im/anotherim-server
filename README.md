@@ -1765,6 +1765,11 @@ with the same limits, with two differences: a guest makes no roster
 invitation, and its proof of work is 6 digits unless `ANONYMOUS_POW` says
 otherwise. The text below names ejabberd's parts.)
 
+(On Openfire our plugin does it, and a guest's name is a random UUID.
+**Leave the proof of work on there**, as it is by default: with it turned
+off (`ANONYMOUS_POW=0`, or `POW_DIFFICULTY=0` alone) guests of apps on
+libtacky 1.5.0-rc1 or older cannot log in.)
+
 With `MUX=1` the domain also takes anonymous logins: `make env` gives
 ejabberd `auth_method: [sql, anonymous]` (the macro `AUTH_METHOD`) and
 `ejabberd.yml` has `anonymous_protocol: sasl_anon`. Whoever opens a room's
@@ -2147,7 +2152,16 @@ certificate.
 100 MiB of a file: no limit a day or in all, the account quota does not count
 uploads, and nothing removes them. Give their volume (`openfire`) a file
 system of its own, apart from the database's (`postgres`), so that uploads
-that fill it do not stop the server.
+that fill it do not stop the server. For a directory `/srv/uploads` on such a
+file system, before the first `make up` (`<project>`: `COMPOSE_PROJECT_NAME`
+in `compose.env`; `9000` is the container's user; with podman, `podman
+unshare chown` and `podman volume`):
+
+    chown 9000:9000 /srv/uploads
+    docker volume create --opt type=none --opt o=bind \
+        --opt device=/srv/uploads <project>_openfire
+
+`make up` then warns that it did not make that volume itself, and uses it.
 
 Nothing expires files: remove old ones from the volume if that is wanted
 (not with sticker packs in the catalogue, whose files are uploads too).
