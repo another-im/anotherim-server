@@ -304,6 +304,7 @@ def services(host, port, jid, password):
 def send(host, port, jid, password, to, *bodies, extra=""):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     s.write("<presence/>")
+    print("at %.2f" % time.time(), flush=True)
     for body in bodies:
         s.write("<message to=%s type='chat' id=%s><body>%s</body>%s</message>"
                 % (quoteattr(to), quoteattr("t%d" % time.time_ns()), escape(body), extra))
