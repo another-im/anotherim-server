@@ -216,7 +216,7 @@ before=$(counts); rooms_before=$(rooms)
 echo "$before" | sed 's/^/      /'; echo "$rooms_before" | sed 's/^/      /'
 # (production's 26.09 mod_tombstones keeps none on a schema without
 # server_host: "Tombstone for ... not kept" in its log; TOMB says which)
-TOMB=$(sql "select count(*) from tombstones")
+TOMB=$(sql "select count(*) from tombstones") GONE=dora
 check "the data is in SQL: a row at least in each table" eval '! grep -vE "^(spool|tombstones) " <<<"$before" | grep -q " 0$"'
 schema() { sql "select table_name||'.'||column_name||' '||data_type from information_schema.columns where table_schema='public' order by 1"; }
 schema_before=$(schema)
@@ -235,7 +235,7 @@ works() {   # works WHEN
     out=$(x groupchat 5223 carl@$DOMAIN secret-carl lobby@conference.$DOMAIN carl "room $1"; x archive 5223 carl@$DOMAIN secret-carl lobby@conference.$DOMAIN)
     check "$1: and a message in it" has "archived: room $1"
     if [ "$TOMB" = 0 ]; then echo "      $1: no tombstone to check"
-    else check "$1: a deleted name is not free" eval '! quiet ctl register dora $DOMAIN x'; fi
+    else check "$1: a deleted name is not free" eval '! quiet ctl register $GONE $DOMAIN x'; fi
     out=$(ctl get_vcard ann $DOMAIN FN 2>&1)
     check "$1: ann's vCard" has "Ann Example"
     check "$1: bob's push registration" [ "$(sql "select username||' '||service||' '||node from push_session")" = "bob push.example.net tok-bob" ]
@@ -287,7 +287,7 @@ works "${NEW%-*}"
 quiet ctl register emil $DOMAIN secret-emil; quiet ctl unregister emil $DOMAIN
 check "a name deleted now leaves its tombstone and is not free" \
     eval '[ "$(sql "select count(*) from tombstones where username='"'emil'"'")" = 1 ] && ! quiet ctl register emil $DOMAIN x'
-TOMB=$(sql "select count(*) from tombstones")
+TOMB=$(sql "select count(*) from tombstones") GONE=emil
 check "ejabberdctl reaches the module commands (API v4)" quiet ctl account_quota_usage ann $DOMAIN
 affiliation carl admin
 x groupchat 5223 bob@$DOMAIN secret-bob lobby@conference.$DOMAIN bob "room again" >/dev/null

@@ -1221,6 +1221,7 @@ A newer release: in `ejabberd/Dockerfile` set `EJABBERD_VERSION`,
 | http-upload-cluster-slot | an upload slot from another node of a cluster accepted | none |
 | captcha-cluster | a challenge's page or answer on another node of a cluster | none |
 | sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | none |
+| muc-admin-affiliations | `get_room_affiliations` on a room stored by an older release | none |
 
 Every name is `ejabberd-<patch>.patch`.
 

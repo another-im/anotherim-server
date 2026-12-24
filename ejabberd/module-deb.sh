@@ -351,6 +351,8 @@ Each patch'"'"'s own header says more.
     challenge'"'"'s page or answer may reach any node.
 12. ejabberd-sql-schema-lock.patch (ejabberd_sql_schema): nodes started at
     once on one PostgreSQL make its tables one at a time.
+13. ejabberd-muc-admin-affiliations.patch (mod_muc_admin): the command
+    get_room_affiliations works on rooms stored by an older release.
 
 What the 26.09 package carried besides is in ejabberd $RELEASE itself, but
 for the option anonymous_username, which is gone: take it out of
