@@ -78,6 +78,10 @@ what is free. A deployment made before this rule counts as started. What
 is fixed is data, not code: the file `choices`, and a `fixed=` line in a
 server's or a part's description.
 
+[docs/cores.md](docs/cores.md) is the plan behind these choices: which
+core servers there are, which component needs which, and what is only
+planned (mail alone, Matrix alone).
+
 ```sh
 make show                           # what there is to choose, and which server can carry what
 make show DOMAIN=chat.example.org   # what this deployment is
@@ -611,6 +615,21 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 
 They are on the registry at dev.another.im: `make publish` pushes each from
 its own repository, after you log in to dev.another.im. A server pulls what it does not have.
+
+**Back up before you update.** A newer server may change what is in the
+database at its first start (ejabberd 26.12 stores a room's changed
+affiliations in a form 26.09 does not read), so an older image named
+again does not simply bring the old state back. With the bundled
+PostgreSQL:
+
+```sh
+docker compose --env-file state/<domain>/compose.env exec -T postgres \
+    pg_dump -Fc -U ejabberd -d ejabberd > ejabberd-before-update.dump
+```
+
+(the user and database are the server's name unless `SQL_USER` and
+`SQL_DATABASE` say otherwise; your own PostgreSQL by your own means), and
+keep `state/<domain>/` with it. The way back is that backup.
 
 **Updating.** `make up` starts the images that are on the machine and
 fetches only one that is missing, so after a release it starts the old
@@ -2021,8 +2040,10 @@ A newer ejabberd needs our packages built for it, all in one `apt-get install`.
 Never under a running node, and with every package in one apt run
 (`make test-deb-upgrade` does these steps, and the way back):
 
-1. Back up the database, `/opt/ejabberd/conf` and, once stopped,
-   `/opt/ejabberd/database`.
+1. Back up the database (`pg_dump -Fc -d ejabberd -f ejabberd-26.09.dump`,
+   with your connection's options), `/opt/ejabberd/conf` and, once
+   stopped, `/opt/ejabberd/database`. That backup is the sure way back;
+   the rollback below is the other.
 2. `systemctl stop ejabberd`, then `systemctl mask ejabberd`: ProcessOne's
    package restarts the service as soon as it is configured, before ours are.
    `/opt/ejabberd-26.09/erts-*/bin/epmd -kill` ends the old epmd.

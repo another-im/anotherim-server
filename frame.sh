@@ -28,8 +28,15 @@ pick() {    # pick FILE NAME DEFAULT: as keep, but an empty NAME is not given
 }
 
 # --- what is fixed once a deployment has started (the file `choices`)
-started() {     # the deployment is there and has been started: make env marks a new one, make up takes the mark away
-    [ -f "$state/compose.env" ] && [ ! -f "$state/unstarted" ]
+# started: the deployment is there and has been started. make env marks a
+# new one and make up takes the mark away; one started with compose by hand
+# keeps the mark, so a container that compose runs from its compose.env
+# says the same (compose's own label; an engine that cannot be asked, or a
+# compose without the label, leaves it to the mark).
+started() {
+    [ -f "$state/compose.env" ] || return 1
+    [ -f "$state/unstarted" ] || return 0
+    [ -n "${ENGINE:-}" ] && [ -n "$("$ENGINE" ps -q --filter "label=com.docker.compose.project.environment_file=$state/compose.env" 2>/dev/null)" ]
 }
 fixed_lines() { # every fixed= line: the frame's, the server's, the parts'
     getall "$here/choices" fixed
