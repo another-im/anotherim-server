@@ -121,7 +121,7 @@ final class Requests {
         request.component().send(result);
     }
 
-    /** Whether a roster request is one for the plugin: to an account's bare address. Openfire answers any other. */
+    /** Whether an iq asks for the roster of a user of this server, there or not. Openfire answers any other. */
     boolean isRoster(final IQ iq) {
         final List<Element> children = iq.getElement().elements();
         if (!iq.isRequest() || iq.getID() == null || children.size() != 1 || !"query".equals(children.get(0).getName())
@@ -129,7 +129,8 @@ final class Requests {
             return false;
         }
         try {
-            return isManaged(Stanzas.prepared(iq.getTo()));
+            final JID to = Stanzas.prepared(iq.getTo());
+            return to != null && to.getNode() != null && to.getResource() == null && server.domain().equals(to.getDomain());
         } catch (final IllegalArgumentException e) {
             return false;
         }
@@ -141,6 +142,9 @@ final class Requests {
             return Condition.forbidden;
         }
         final JID user = Stanzas.prepared(iq.getTo());
+        if (!isManaged(user)) {
+            return Condition.forbidden;
+        }
         final IQ answer;
         try {
             if (iq.getType() == IQ.Type.get) {

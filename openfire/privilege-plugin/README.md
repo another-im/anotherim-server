@@ -59,11 +59,22 @@ what its documentation asks for and no more.
   accounts, not for their contacts elsewhere: Openfire does not keep that.
 - Not done: messages in the name of the server itself (the XEP allows them),
   requests that another plugin of Openfire answers (`service-unavailable`; its
-  answer has no way to a user without a client), and a component connected to
-  another node of a cluster gets no pushes and presence from this one.
+  answer has no way to a user without a client). A component connected to
+  another node of a cluster gets no pushes and presence from this one. Of several
+  connections of one component (`allowMultiple`) the first alone is told at its
+  start; all may use the grant.
 - Of Openfire's own handlers a few need a client of the user's: such a request
   ends with `internal-server-error` (`get` of the block list does not, the
   plugin reads it itself).
 - One plugin should grant a component privileges. When something else on the
   server does too, the log says so.
 - The settings are system properties; there is no page of their own.
+
+## Tested
+
+Its unit tests, and `tests/openfire-privilege.py` with a stand-in gateway on an
+unpatched Openfire main (0493fa90) with its embedded database: roster, message,
+`presence managed_entity` and iq, each with its refusals, and the plugin
+unloaded and loaded again under a connected component. By unit tests alone:
+`presence roster`, roster pushes, a grant changed while the component is
+connected. Not tried: a cluster, a component over TLS, a real gateway.

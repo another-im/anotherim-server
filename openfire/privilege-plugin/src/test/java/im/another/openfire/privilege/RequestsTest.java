@@ -219,13 +219,20 @@ class RequestsTest {
     }
 
     @Test
+    void thereIsNoRosterOfNobody() {
+        final Fakes s = new Fakes("roster both");
+        assertTrue(s.comes(s.gateway, roster(Fakes.GATEWAY, "nobody@example.org", "set")));
+        assertEquals("forbidden", Fakes.error(s.gateway.last()));
+        assertTrue(s.rosterSets.isEmpty());
+    }
+
+    @Test
     void openfireAnswersTheOthersRosterRequests() {
         final Fakes s = new Fakes("roster both");
         assertFalse(s.comes(s.other, roster(Fakes.OTHER, "ann@example.org", "set")));
         assertFalse(s.comes(s.other, roster(Fakes.GATEWAY, "ann@example.org", "set")));
         assertFalse(s.comes(s.gateway, roster("ann@example.org", "ann@example.org", "set")));
         assertFalse(s.comes(null, roster(Fakes.GATEWAY, "ann@example.org", "set")));
-        assertFalse(s.comes(s.gateway, roster(Fakes.GATEWAY, "nobody@example.org", "set")));
         assertFalse(s.comes(s.gateway, roster(Fakes.GATEWAY, "ann@far.example", "set")));
         assertFalse(s.comes(s.gateway, roster(Fakes.GATEWAY, "ann@example.org/phone", "set")));
         assertFalse(s.comes(null, Fakes.session(ClientSession.class, "ann@example.org/x"), Fakes.stanza(roster("ann@example.org/x", "ann@example.org", "get"))));

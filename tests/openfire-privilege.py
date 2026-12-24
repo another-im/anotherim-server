@@ -159,7 +159,7 @@ check("a subscription is the user's to give, not its own", mine is not None and 
 r = gw.ask(carol_jid, "set", ITEM % ("8", ""))
 check("so for a user who is not there", condition(r) == "" and r.get("type") == "result", r)
 r = gw.ask("nobody@" + DOMAIN, "get", ROSTER % "")
-check("not for one there is not (%s)" % condition(r), condition(r) not in ("", "no answer"), r)
+check("not for one there is not", condition(r) == "forbidden", r)
 for name, c, from_ in (("the other component", other, None), ("the other under the gateway's name", other, GW)):
     c.ask(ann_jid, "set", ITEM % ("66", ""), from_)
 r = gw.ask(ann_jid, "get", ROSTER % "")
@@ -172,7 +172,7 @@ m = heard(bob, "as ann")
 check("it writes to a user as another", m is not None and m.get("from") == ann_jid, m)
 m = heard(ann, "as ann", 1)
 check("whose own client has a copy", m is not None and m.find("{urn:xmpp:carbons:2}sent") is not None, m)
-for what, user in (("from another server", "eve@elsewhere.example"), ("not from an account", "nobody@" + DOMAIN),
+for what, user in (("from another server", "eve@elsewhere.example"), ("as nobody's", "nobody@" + DOMAIN),
                    ("as the server", DOMAIN), ("with a resource", ann_jid + "/x")):
     check("not %s" % what, gw.refusal(gw.write_as(user, bob_jid, "no")) == "forbidden")
 check("the other component does not", other.refusal(other.write_as(ann_jid, bob_jid, "no")) == "forbidden")
