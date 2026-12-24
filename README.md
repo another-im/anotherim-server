@@ -976,8 +976,10 @@ acl:
 (Conversations, Gajim, Dino, Monal) makes a room by entering an address
 nobody uses, and MUX allows that only where it is told to, from MUX 0.4.0
 on (an older MUX made rooms by its own request alone, and ignores the
-setting). `ROOMS_BY_JOIN` says whether it is told
-(`MUX_POLICY_CREATE_BY_PRESENCE` in `state/<domain>/mux/env`):
+setting; the default image, the 0.3 line's, is such a one). It is seen
+working with MUX 0.4.0-rc1, on Prosody: a room made by joining, and its
+message read by another ordinary client. `ROOMS_BY_JOIN` says whether MUX
+is told (`MUX_POLICY_CREATE_BY_PRESENCE` in `state/<domain>/mux/env`):
 
 - a deployment **made new** with `ROOMS=mux` has `ROOMS_BY_JOIN=1`;
 - a deployment that **had rooms of the server's own** (`ROOMS_CONVERTED=1`
