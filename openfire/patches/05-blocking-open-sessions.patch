@@ -1,0 +1,223 @@
+From 131db967a1bf5cd8612b43f8ca449545e5ac69c0 Mon Sep 17 00:00:00 2001
+From: "Paavel A." <pd@narayana.im>
+Date: Thu, 24 Dec 2026 04:54:50 +0200
+Subject: [PATCH 5/5] Apply the first block of a user to sessions that exist
+ already
+
+IQBlockingHandler keeps a blocklist (XEP-0191) in the default privacy list of a user. A session obtains that list when it
+is established, by name. When a user blocks an address for the first time, the list is created and made the default one,
+but sessions that existed already keep having no default list: they continue to receive everything from the blocked
+address until they are established again. With stream resumption, that can take long.
+
+Give the new list to the existing sessions of the user. Blocks that are added later were not affected, as these change
+the list that sessions refer to already.
+---
+ .../openfire/handler/IQBlockingHandler.java   |   8 +-
+ .../handler/IQBlockingHandlerTest.java        | 174 ++++++++++++++++++
+ 2 files changed, 181 insertions(+), 1 deletion(-)
+ create mode 100644 xmppserver/src/test/java/org/jivesoftware/openfire/handler/IQBlockingHandlerTest.java
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQBlockingHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQBlockingHandler.java
+index dd49a89..95fff77 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQBlockingHandler.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQBlockingHandler.java
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (C) 2018-2025 Ignite Realtime Foundation. All rights reserved.
++ * Copyright (C) 2018-2026 Ignite Realtime Foundation. All rights reserved.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -260,6 +260,12 @@ public class IQBlockingHandler extends IQHandler implements ServerFeaturesProvid
+ 
+             defaultPrivacyList = PrivacyListManager.getInstance().createPrivacyList( user.getUsername(), "blocklist", listElement );
+             PrivacyListManager.getInstance().changeDefaultList( user.getUsername(), defaultPrivacyList, null );
++
++            // Sessions obtain the default list of their user when they are established. Those that exist already need to be given the new list.
++            for ( final ClientSession session : sessionManager.getSessions( XMPPServer.getInstance().createJID( user.getUsername(), null ) ) )
++            {
++                session.setDefaultList( defaultPrivacyList );
++            }
+         }
+ 
+         Log.debug( "Adding {} JIDs as blocked items to the beginning of list '{}' (belonging to '{}')", toBlocks.size(), defaultPrivacyList.getName(), user.getUsername() );
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/handler/IQBlockingHandlerTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/handler/IQBlockingHandlerTest.java
+new file mode 100644
+index 0000000..ff5843d
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/handler/IQBlockingHandlerTest.java
+@@ -0,0 +1,174 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package org.jivesoftware.openfire.handler;
++
++import org.dom4j.DocumentHelper;
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.database.DbConnectionManager;
++import org.jivesoftware.openfire.SessionManager;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.privacy.PrivacyList;
++import org.jivesoftware.openfire.privacy.PrivacyListManager;
++import org.jivesoftware.openfire.privacy.PrivacyListProvider;
++import org.jivesoftware.openfire.session.ClientSession;
++import org.jivesoftware.openfire.user.User;
++import org.jivesoftware.openfire.user.UserManager;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.MockedStatic;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++
++import java.sql.Connection;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that {@link IQBlockingHandler} applies a blocklist to the sessions of its owner.
++ */
++public class IQBlockingHandlerTest
++{
++    private static final String USERNAME = "john";
++
++    private final JID owner = new JID(USERNAME, Fixtures.XMPP_DOMAIN, "first");
++    private final ClientSession first = mock(ClientSession.class);
++    private final ClientSession second = mock(ClientSession.class);
++    private PrivacyListManager privacyListManager;
++
++    private MockedStatic<UserManager> userManagers;
++    private MockedStatic<PrivacyListManager> privacyListManagers;
++    private MockedStatic<PrivacyListProvider> privacyListProviders;
++    private IQBlockingHandler handler;
++
++    @BeforeAll
++    public static void setupClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++
++        // PrivacyListProvider queries the database when it is initialized, which happens only once.
++        try (final MockedStatic<DbConnectionManager> database = mockStatic(DbConnectionManager.class)) {
++            database.when(DbConnectionManager::getConnection).thenReturn(mock(Connection.class, RETURNS_DEEP_STUBS));
++            PrivacyListProvider.getInstance();
++        }
++    }
++
++    @BeforeEach
++    public void setup() throws Exception
++    {
++        final User user = mock(User.class);
++        when(user.getUsername()).thenReturn(USERNAME);
++        final UserManager userManager = mock(UserManager.class);
++        when(userManager.isRegisteredUser(any(JID.class), eq(false))).thenReturn(true);
++        when(userManager.getUser(USERNAME)).thenReturn(user);
++
++        final SessionManager sessionManager = mock(SessionManager.class);
++        when(sessionManager.getSessions(owner.asBareJID())).thenReturn(List.of(first, second));
++
++        final XMPPServer xmppServer = Fixtures.mockXMPPServer();
++        doReturn(userManager).when(xmppServer).getUserManager();
++        doReturn(sessionManager).when(xmppServer).getSessionManager();
++        doReturn(owner.asBareJID()).when(xmppServer).createJID(USERNAME, null);
++        XMPPServer.setInstance(xmppServer);
++
++        userManagers = mockStatic(UserManager.class);
++        userManagers.when(UserManager::getInstance).thenReturn(userManager);
++        privacyListManager = mock(PrivacyListManager.class);
++        privacyListManagers = mockStatic(PrivacyListManager.class);
++        privacyListManagers.when(PrivacyListManager::getInstance).thenReturn(privacyListManager);
++        privacyListProviders = mockStatic(PrivacyListProvider.class);
++        privacyListProviders.when(PrivacyListProvider::getInstance).thenReturn(mock(PrivacyListProvider.class));
++
++        handler = new IQBlockingHandler();
++        handler.initialize(xmppServer);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        privacyListProviders.close();
++        privacyListManagers.close();
++        userManagers.close();
++    }
++
++    private static PrivacyList emptyList()
++    {
++        final PrivacyList list = mock(PrivacyList.class);
++        when(list.asElement()).thenAnswer(invocation -> DocumentHelper.createElement(QName.get("list", "jabber:iq:privacy")));
++        return list;
++    }
++
++    private IQ block(final String jid) throws Exception
++    {
++        final IQ request = new IQ(IQ.Type.set);
++        request.setFrom(owner);
++        final Element block = request.setChildElement("block", "urn:xmpp:blocking");
++        block.addElement("item").addAttribute("jid", jid);
++        return handler.handleIQ(request);
++    }
++
++    /**
++     * Verifies that the first block of a user, for which a privacy list is created, applies to all sessions of the user
++     * that exist already: these were established when the user had no default privacy list.
++     */
++    @Test
++    public void testFirstBlockAppliesToExistingSessions() throws Exception
++    {
++        // Setup test fixture: a user without a default privacy list.
++        final PrivacyList created = emptyList();
++        when(privacyListManager.getDefaultPrivacyList(USERNAME)).thenReturn(null);
++        when(privacyListManager.createPrivacyList(eq(USERNAME), any(), any())).thenReturn(created);
++
++        // Execute system under test.
++        final IQ response = block("jane@example.org");
++
++        // Verify results.
++        assertEquals(IQ.Type.result, response.getType());
++        verify(privacyListManager).changeDefaultList(USERNAME, created, null);
++        verify(first).setDefaultList(created);
++        verify(second).setDefaultList(created);
++    }
++
++    /**
++     * Verifies that a block that is added to an existing default privacy list does not replace the list of a session:
++     * sessions refer to the list that was changed.
++     */
++    @Test
++    public void testLaterBlockLeavesListOfSessions() throws Exception
++    {
++        // Setup test fixture: a user that has a default privacy list.
++        final PrivacyList existing = emptyList();
++        when(privacyListManager.getDefaultPrivacyList(USERNAME)).thenReturn(existing);
++
++        // Execute system under test.
++        final IQ response = block("jane@example.org");
++
++        // Verify results.
++        assertEquals(IQ.Type.result, response.getType());
++        verify(existing).updateList(any());
++        verify(first, never()).setDefaultList(any());
++        verify(second, never()).setDefaultList(any());
++    }
++}

@@ -1,0 +1,9 @@
+# Ignite Realtime's own plugins (Apache-2.0), each from its release:
+#   https://github.com/igniterealtime/openfire-<repository>-plugin/releases/download/v<version>/<file>
+# Columns: SHA-256, file, repository, version. The three marked - are built with
+# patches of ours instead (patched-plugins.sha256); an image with PATCHES=0
+# has these.
+4f10f887596d6ad14eeb16387b2d3e29fd02d1dc57b457870e0e6d3eab8635e1  monitoring.jar  monitoring  2.8.1  -
+e79c1a7e27aa84724ec2735003218d32dd2dac5cd40535f6352c6c73f828fcdc  httpfileupload.jar  httpFileUpload  1.5.1  -
+ad6a969bc6153771ccac1c36d614539bd0f2d635fefac6635ed8270d0604740e  externalservicediscovery.jar  externalservicediscovery  1.0.4  -
+a1cd5b71437e5d6cd0bbf6a298537baa78f19a50f2104f4c1bb94595a350ccf6  restAPI.jar  restAPI  1.12.0

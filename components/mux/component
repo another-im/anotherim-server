@@ -13,6 +13,7 @@ component_port=5348
 compose_ejabberd=compose.mux.yaml
 compose_ejabberd_acme=compose.mux-acme.yaml
 compose_prosody=compose.prosody-mux.yaml
+compose_openfire=compose.openfire-mux.yaml
 # names: LABEL federated|host NOTE (federated: other servers reach it, so SRV and the certificate)
 name=mux federated the group rooms (MUX=1), which other servers reach on 5269;
 name=sfu host the voice signalling, your TLS proxy to 127.0.0.1:7880 (README, "Group rooms (MUX)")

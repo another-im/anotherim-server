@@ -1,0 +1,125 @@
+/*
+ * Copyright (C) 2026 Paavel A.
+ *
+ * Licensed under the GNU General Public License, version 3 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.gnu.org/licenses/gpl-3.0.txt
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package im.another.openfire.privilege;
+
+import org.dom4j.Element;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.xmpp.packet.IQ;
+
+import java.util.Set;
+
+import static im.another.openfire.privilege.Fakes.xml;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class GrantTest {
+
+    private static final String PUBSUB = "http://jabber.org/protocol/pubsub";
+
+    @Test
+    void nothingIsNoGrant() {
+        assertTrue(Grant.parse(null).isNone());
+        assertTrue(Grant.parse("").isNone());
+        assertTrue(Grant.parse(" ; \n ;").isNone());
+    }
+
+    @Test
+    void everyEntryIsRead() {
+        final Grant g = Grant.parse("roster both; message outgoing\npresence roster;iq get urn:xmpp:blocking; iq both " + PUBSUB + " node a b");
+        assertEquals(Grant.Access.BOTH, g.roster());
+        assertTrue(g.push());
+        assertTrue(g.message());
+        assertEquals(Grant.Presence.ROSTER, g.presence());
+        assertEquals(new Grant.Iq(Grant.Access.GET, Set.of()), g.iq().get("urn:xmpp:blocking"));
+        assertEquals(new Grant.Iq(Grant.Access.BOTH, Set.of("a", "b")), g.iq().get(PUBSUB));
+    }
+
+    @Test
+    void pushesComeWithReadingAlone() {
+        assertTrue(Grant.parse("roster get").push());
+        assertFalse(Grant.parse("roster set").push());
+        assertFalse(Grant.parse("roster both nopush").push());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"roster", "roster all", "roster both push", "roster both nopush x", "roster get; roster set", "Roster get",
+        "message", "message incoming", "message outgoing x", "message outgoing; message outgoing", "presence", "presence all",
+        "presence roster", "presence roster; roster set", "iq", "iq both", "iq all urn:xmpp:blocking", "iq both *", "iq both any",
+        "iq both urn:xmpp:blocking node x", "iq both " + PUBSUB + " node", "iq both " + PUBSUB + " urn:x:y",
+        "iq get urn:x:y; iq set urn:x:y", "iq both jabber:iq:roster", "iq both urn:xmpp:privilege:2", "admin", "*",
+        "message outgoing, roster get", "roster=both"})
+    void aWordNotUnderstoodRefusesTheWholeGrant(final String text) {
+        assertThrows(IllegalArgumentException.class, () -> Grant.parse(text));
+        assertThrows(IllegalArgumentException.class, () -> Grant.parse("iq get vcard-temp; " + text));
+    }
+
+    @Test
+    void aLongTextIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> Grant.parse("roster get" + " ".repeat(9000)));
+    }
+
+    private static boolean permits(final String grant, final IQ.Type type, final String payload, final boolean own) {
+        return Grant.parse(grant).permits(type, xml(payload), own);
+    }
+
+    @Test
+    void aNamespaceIsGrantedByType() {
+        final String block = "<block xmlns='urn:xmpp:blocking'/>";
+        assertTrue(permits("iq both urn:xmpp:blocking", IQ.Type.get, block, true));
+        assertTrue(permits("iq both urn:xmpp:blocking", IQ.Type.set, block, true));
+        assertTrue(permits("iq set urn:xmpp:blocking", IQ.Type.set, block, false));
+        assertFalse(permits("iq set urn:xmpp:blocking", IQ.Type.get, block, true));
+        assertFalse(permits("iq get urn:xmpp:blocking", IQ.Type.set, block, true));
+        assertFalse(permits("iq both urn:xmpp:blocking", IQ.Type.get, "<vCard xmlns='vcard-temp'/>", true));
+        assertFalse(permits("roster both; message outgoing", IQ.Type.get, block, true));
+        assertFalse(permits("iq both urn:xmpp:blocking", IQ.Type.get, "<block/>", true));
+    }
+
+    @Test
+    void nodesLimitPubsubToThoseOfTheUsersOwn() {
+        final String grant = "iq both " + PUBSUB + " node urn:xmpp:bookmarks:1";
+        final String open = "<pubsub xmlns='" + PUBSUB + "'>";
+        final String[] good = {"<items node='urn:xmpp:bookmarks:1'/>", "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish><publish-options/>",
+            "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='r'/></retract>"};
+        final String[] bad = {"", "<publish-options/>", "<items/>", "<items node='urn:xmpp:omemo:2:devices'/>", "<publish node='urn:xmpp:avatar:data'/>",
+            "<subscribe node='urn:xmpp:bookmarks:1' jid='a@b'/>", "<create node='urn:xmpp:bookmarks:1'/>",
+            "<items node='urn:xmpp:bookmarks:1'/><publish node='urn:xmpp:avatar:data'/>"};
+        for (final String s : good) {
+            assertTrue(permits(grant, IQ.Type.set, open + s + "</pubsub>", true), s);
+            assertFalse(permits(grant, IQ.Type.set, open + s + "</pubsub>", false), s);
+        }
+        for (final String s : bad) {
+            assertFalse(permits(grant, IQ.Type.set, open + s + "</pubsub>", true), s);
+        }
+        assertFalse(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "#owner'><delete node='urn:xmpp:bookmarks:1'/></pubsub>", true));
+        assertTrue(permits("iq both " + PUBSUB, IQ.Type.get, open + "<items node='x'/></pubsub>", false));
+    }
+
+    @Test
+    void theAdvertisementSaysWhatThereIs() {
+        final Element p = xml("<privilege xmlns='urn:xmpp:privilege:2'/>");
+        Grant.parse("roster both nopush; iq set urn:xmpp:blocking").describe(p);
+        assertEquals("[roster both false, message none null, iq null null, presence none null]", p.elements().stream()
+            .map(e -> e.attributeValue("access") + " " + e.attributeValue("type") + " " + e.attributeValue("push")).toList().toString());
+        final Element ns = p.elements().get(2).elements().get(0);
+        assertEquals("urn:xmpp:blocking set", ns.attributeValue("ns") + " " + ns.attributeValue("type"));
+        assertEquals("urn:xmpp:privilege:2", ns.getNamespaceURI());
+    }
+}

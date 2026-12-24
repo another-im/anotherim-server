@@ -1,0 +1,20 @@
+# Openfire as the deployment's server (SERVER=openfire). docs/components.md
+# describes the keys.
+title=Openfire
+protocol=xmpp
+has=component privilege anonymous
+# FEDERATION: with every server (off and a list: not in this image)
+federation=on
+compose=compose.openfire.yaml
+compose_postgres=compose.openfire-postgres.yaml
+compose_acme=compose.openfire-acme.yaml
+upload_path=httpfileupload
+# one port for every component
+component_port=5347
+port=5222/tcp clients, STARTTLS
+port=5223/tcp clients, direct TLS
+port=5269/tcp other servers
+port=5443/tcp the WebSocket, BOSH
+port=3478/tcp STUN and TURN over TCP
+port=3478/udp the TURN server's STUN and TURN, 3478
+port=49160-49199/udp the TURN server's relay, 49160-49199

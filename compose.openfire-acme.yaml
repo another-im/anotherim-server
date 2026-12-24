@@ -1,0 +1,22 @@
+# Let's Encrypt with SERVER=openfire and CERTS=acme: Openfire has no ACME of
+# its own, so the service acme (prosody/acme.sh, lego from the server's
+# image) asks for the certificate over HTTP-01 on the host's port 80 and
+# renews it, in the volume acme. Openfire reads that volume, waits for the
+# first certificate and reloads a new one without a restart. The service
+# holds nothing of the server's: no secrets, a network of its own.
+services:
+  acme:
+    image: ${IMAGE:?}
+    entrypoint: ["/usr/bin/tini", "--", "/usr/local/bin/acme.sh"]
+    env_file:
+      - state/${DOMAIN:?}/settings.env
+    ports:
+      - "80:8080"
+    volumes:
+      - acme:/acme
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  acme:

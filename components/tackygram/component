@@ -15,6 +15,7 @@ component_port=5350
 compose_ejabberd=compose.tackygram.yaml
 compose_ejabberd_acme=compose.tackygram-acme.yaml
 compose_prosody=compose.prosody-tackygram.yaml
+compose_openfire=compose.openfire-tackygram.yaml
 # its ports are settings (env.sh here checks them against the others')
 port=TACKYGRAM_CALL_PORTS/udp the gateway's calls
 port=TACKYGRAM_HTTPS_PORT/tcp the gateway's media links

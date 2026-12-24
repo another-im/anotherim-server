@@ -16,8 +16,8 @@
 # The choices (make show DOMAIN=... prints them as they are, make show what
 # there is to choose):
 #
-#   SERVER      a directory with a file `server`: ejabberd (the default) or
-#               prosody. Given once and kept in compose.env: a deployment
+#   SERVER      a directory with a file `server`: ejabberd (the default),
+#               prosody or openfire. Given once and kept in compose.env: a deployment
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
 #   the parts   a directory under components/, each with its switch:

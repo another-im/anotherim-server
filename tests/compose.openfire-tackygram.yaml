@@ -1,0 +1,7 @@
+# tests/openfire.sh's TACKYGRAM=1: the gateway on its engine's fake Telegram
+# (README "Telegram"), no account and no API credentials needed.
+services:
+  tackygram:
+    command: [-data, /var/lib/tackygram, -port, "5347", -upload, "httpfileupload.${DOMAIN:?}", -engine-args, -fake]
+    mem_limit: 384m
+    cpus: 0.2

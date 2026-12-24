@@ -1,0 +1,5 @@
+# tests/openfire.sh's MUX=1: limits of memory and CPU.
+services:
+  mux:
+    mem_limit: 384m
+    cpus: 0.2

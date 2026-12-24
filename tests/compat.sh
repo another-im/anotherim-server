@@ -8,7 +8,7 @@
 #
 # OLD (default master) is the tree the ejabberd deployments are made by,
 # OLD_PROSODY (default abf375d, where SERVER=prosody came) the Prosody
-# ones'. Each is checked out into a temporary directory beside a copy of
+# ones', OLD_OPENFIRE (default 6f006d3, feat/of-image) the Openfire ones'. Each is checked out into a temporary directory beside a copy of
 # this tree, and for every case below:
 #
 #   made      OLD makes the deployment (fresh: secrets and keys are random)
@@ -30,6 +30,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 OLD=${OLD:-master}
 OLD_PROSODY=${OLD_PROSODY:-abf375d}
+OLD_OPENFIRE=${OLD_OPENFIRE:-6f006d3}
 IP=192.0.2.7
 IP6=2001:db8::7
 tmp=$(mktemp -d)
@@ -42,6 +43,7 @@ tree() {    # tree REF DIR: REF's files in DIR
 }
 tree "$OLD" "$tmp/old"
 tree "$OLD_PROSODY" "$tmp/old-prosody"
+tree "$OLD_OPENFIRE" "$tmp/old-openfire"
 mkdir "$tmp/new" && tar -C "$root" --exclude=./state --exclude=./.git --exclude=./dist -cf - . | tar -xf - -C "$tmp/new"
 mkdir "$tmp/uploads"
 cat > "$tmp/fcm.json" <<'JSON'
@@ -88,8 +90,8 @@ masked() {  # masked DIR: every file's lines, what is random in them replaced
             apushd/vapid.pem|apushd/register-*.key|tackygram/key|deltagram/key|deltagram/dkim.pem|deltagram/dkim.txt|certs/*)
                 echo "$f: (random)" ;;
             # the lines sorted: the order secrets are first made in is no one's concern
-            secrets.env|postgres.env|prosody.env|turn.env|apushd/settings.json|*/env)
-                explained "$f" < "$f" | sed -E 's/(password: |PASSWORD=|SECRET=|COOKIE=|MATRIX_KEY=|"componentKey": ")[A-Za-z0-9+\/=]+/\1(random)/g' | sort | sed "s|^|$f: |" ;;
+            secrets.env|postgres.env|prosody.env|openfire.env|turn.env|apushd/settings.json|*/env)
+                explained "$f" < "$f" | sed -E 's/(password: |PASSWORD=|SECRET=|COOKIE=|KEY=|"componentKey": ")[A-Za-z0-9+\/=]+/\1(random)/g' | sort | sed "s|^|$f: |" ;;
             *) explained "$f" < "$f" | sed "s|^|$f: |" ;;
         esac
     done; find . ! -name dns.zone -printf '%P %m %y\n' | sort)
@@ -121,7 +123,7 @@ run() {
         { cat "$tmp/out"; check "$name: $old makes it" false; return; }
     step "$old" "$name" again ${again[@]+"${again[@]}"}
     step "$old" "$name" given ${first[@]+"${first[@]}"} ${again[@]+"${again[@]}"}
-    step "$old" "$name" off TACKYGRAM=0 DELTAGRAM=0 MUX=0 $([ "$old" = old-prosody ] || echo MATRIX_GW=0) PUBLIC_PUSH=0 \
+    step "$old" "$name" off TACKYGRAM=0 DELTAGRAM=0 MUX=0 $([ "$old" != old ] || echo MATRIX_GW=0) PUBLIC_PUSH=0 \
         ${again[@]+"${again[@]}"}
     copy "$(st "$old" "$d")" "$(st new "$d")"
     for t in "$old" new; do
@@ -148,6 +150,9 @@ run old node MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 ERL_DIST
 run old-prosody prosody SERVER=prosody
 run old-prosody prosody-every SERVER=prosody TACKYGRAM=1 MUX=1 CERTS=acme USER_INVITES=1 PUBLIC_PUSH=1 \
     REGISTRATION_TIMEOUT=infinity SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1
+run old-openfire openfire SERVER=openfire
+run old-openfire openfire-every SERVER=openfire TACKYGRAM=1 MUX=1 CERTS=acme PUBLIC_PUSH=1 HEAP=1g \
+    POW_DIFFICULTY=4 ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_POOL=20
 # iOS push: apns.p8 put there by hand, its settings given at every make env
 d=apns.example.org
 mk old env $d && touch "$(st old $d)/apushd/apns.p8"

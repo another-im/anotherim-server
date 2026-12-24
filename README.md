@@ -25,7 +25,7 @@ keeps them in `state/<domain>/`, and keeps every one you do not give again.
 | choice | values | default |
 |---|---|---|
 | `DOMAIN`, `IP` | the domain and the server's public IPv4 address | required |
-| `SERVER` | `ejabberd` or `prosody`: the server itself. Fixed once made | `ejabberd` |
+| `SERVER` | `ejabberd`, `prosody` or `openfire`: the server itself. Fixed once made | `ejabberd` |
 | `PROTOCOLS` | words of `xmpp`, `matrix`, `imap`: what the deployment speaks | `xmpp` |
 | `FEDERATION` | `on`, `off`, or the domains it is with | `on` |
 | the parts | `TACKYGRAM=1` Telegram gateway, `DELTAGRAM=1` Delta Chat gateway, `MUX=1` group rooms, `MATRIX_GW=1` Matrix gateway, `PUBLIC_PUSH=1` push for other servers' accounts | off |
@@ -563,11 +563,11 @@ names (`conference.`, `push.`, `mux.`, ...) are never asked about: they are
 not other servers. With ejabberd the list is the access rule `s2s_access`
 (two macros in `settings.env`, written only when `FEDERATION` is not `on`).
 
-| | ejabberd | Prosody |
-|---|---|---|
-| `on` | yes | yes |
-| `off` | yes | yes: no listener on 5269, `mod_s2s` not loaded |
-| a list | yes | no, refused by `make env`: the community module for it (`mod_s2s_whitelist`) compares whole names, so no subdomains, and acts only on the hosts it is loaded on |
+| | ejabberd | Prosody | Openfire |
+|---|---|---|---|
+| `on` | yes | yes | yes |
+| `off` | yes | yes: no listener on 5269, `mod_s2s` not loaded | no, refused by `make env`: not built |
+| a list | yes | no, refused by `make env`: the community module for it (`mod_s2s_whitelist`) compares whole names, so no subdomains, and acts only on the hosts it is loaded on | no, refused: not built |
 
 `make test-federation` and `make test-federation SERVER=prosody` are the
 proof: the deployment beside two other servers, each setting, each
