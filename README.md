@@ -556,7 +556,11 @@ the online rooms, caches.
   managed PostgreSQL, or your own): `SQL_PORT` (5432), `SQL_DATABASE` and
   `SQL_USER` (`ejabberd`), `SQL_SSL=1` for TLS. The database and the user
   exist and the user owns the database; then `make pg-schema DOMAIN=...`
-  applies `ejabberd/sql/` before ejabberd first starts on it. `SQL_HOST=postgres`
+  applies `ejabberd/sql/` before ejabberd first starts on it. (`make
+  pg-schema ... SERVER_TABLES=1` also has ejabberd make its own tables,
+  by a first start that publishes no port and is ended: for an import
+  that must come before anybody reaches the server, "Moving a 0.1.x
+  deployment".) `SQL_HOST=postgres`
   goes back to the bundled one.
 - `SQL_POOL` is the connections a node opens (10; 32 past tens of
   thousands of users); `max_connections` must hold every node's pool
@@ -799,16 +803,12 @@ registrations. A real client kept its room list and its OMEMO sessions,
 with no question about trust.
 
 The steps, on the deployment's host, in the directory it is run from.
-**The server is away from step 3 to the end of step 6**, not only while
-the import runs (the import of the test's 300,000 messages: under half a
-minute on a loaded machine). **And keep the clients out during steps 5 and
-6**: between the first start of step 5 and the stop of step 6 the new
-server is reachable and knows nobody. Every login is refused then (what
-an app does with a refused password is not tested; some may drop the
-saved login), and with registration open a stranger could register
-somebody's name for those seconds. So close 5222, 5223 and 5443 at the
-firewall for that minute, and do steps 5 and 6 in one go, without a
-pause.
+**The server is away from the 0.1 server's stop (step 3) to the `make up`
+that ends step 6.** Clients find no server meanwhile, and never one that
+refuses them: the new server is first reachable when it has the accounts
+(the test has a client trying to log in the whole time: no server, then
+in). The import of the test's 300,000 messages took under half a minute
+on a loaded machine.
 
 1. **A full copy first**, which is the way back: the volumes `database`
    and `uploads` and `state/<domain>/`, with the server stopped
@@ -834,26 +834,25 @@ pause.
        -v "$PWD/ejabberd/move-01/archive.py:/archive.py:ro" docker.io/library/python:3-slim \
        python3 /archive.py /db/ejabberd.sqlite > archive.sql      # <project>: COMPOSE_PROJECT_NAME in compose.env
    ```
-5. **This line's deployment on the same state directory**, and its first
-   start, at which ejabberd makes its tables (an import before it finds
-   none). With the clients' ports closed, as said above: from this `make
-   up` until step 6 stops the server, it answers and has no account.
+5. **This line's deployment on the same state directory, and its
+   tables**, with no server anybody can reach. ejabberd makes its own
+   tables at its first start, and an import before that finds none; `make
+   pg-schema SERVER_TABLES=1` does that start in a one-off container that
+   publishes no port, ends it, and leaves PostgreSQL running:
 
    ```sh
    make env DOMAIN=<domain> IP=<address> MOVED_FROM_01=1
-   make pg-schema DOMAIN=<domain>
-   make up DOMAIN=<domain>          # wait until it answers: make status
+   make pg-schema DOMAIN=<domain> SERVER_TABLES=1      # says: made; the server is not running
    ```
-6. **The import**, with the server stopped, then the sequences, once
-   (without them every publish that makes a new PEP node fails):
+6. **The import**, then the sequences, once (without them every publish
+   that makes a new PEP node fails); then the server, for the first time:
 
    ```sh
-   $C stop ejabberd
    P='psql -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -'
    $C exec -T postgres sh -c "$P" < export.sql
    $C exec -T postgres sh -c "$P" < archive.sql
    $C exec -T postgres sh -c "$P" < ejabberd/move-01/sequences.sql
-   $C start ejabberd
+   make up DOMAIN=<domain>
    ```
 
 **The way back:** `$C down`, check out `v0.1.1` again, put the copy of
