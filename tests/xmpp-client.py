@@ -46,6 +46,7 @@ call each check the `<what>: <outcome>` lines it prints):
   unregister HOST PORT JID PASSWORD
   cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
   pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
+  burst HOST PORT JID PASSWORD READER PASSWORD COUNT PAGE [ROOM]
   fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS|resumed:SECONDS FIELD=VALUE...
   fsend HOST PORT JID PASSWORD TO KIND...
   fmuc HOST PORT JID PASSWORD ROOM NICK KIND...
@@ -3606,6 +3607,49 @@ def tokenlogin(host, port, jid, tok, device):
         print("token login: refused %s" % e, flush=True)
 
 
+def order_of(sent, back):
+    """How BACK, bodies in the archive's order, compares with SENT."""
+    if back == sent:
+        return "in order"
+    for i, body in enumerate(back):
+        if body in back[:i]:
+            return "%r twice" % body
+    missing = [b for b in sent if b not in back]
+    if missing:
+        return "%d missing, %r the first" % (len(missing), missing[0])
+    at = next(i for i, (b, s) in enumerate(zip(back, sent)) if b != s)
+    return "out of order at %d: %r where %r was sent" % (at + 1, back[at], sent[at])
+
+
+def burst(host, port, jid, password, reader, reader_password, count, page, room=None):
+    """COUNT messages written at once by JID to READER (or in ROOM, which
+    JID makes); then a new session of READER pages the archive, PAGE at a
+    time: `burst: COUNT sent, N back in P pages, in order`, or what is not."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    if room:
+        join(s, room, "burst")
+        ask(s, "<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'/></query>" % NS_MUC, "own", "set", room)
+    tag = uuid.uuid4().hex[:8]
+    sent = ["%s %d" % (tag, i) for i in range(1, int(count) + 1)]
+    s.write("".join("<message to=%s type='%s' id='%s-%d'><body>%s</body></message>"
+                    % (quoteattr(room or reader), "groupchat" if room else "chat", tag, i, body) for i, body in enumerate(sent)))
+    ask(s, "<ping xmlns='urn:xmpp:ping'/>", "written", "get", jid.split("@", 1)[1])
+    c = Session(host, port, reader, reader_password)
+    if room:
+        join(c.s, room, "reader")
+    form = "" if room else "<field var='with'><value>%s</value></field>" % escape(jid)
+    until = time.time() + 20
+    while True:     # a server may write its archive some time after the messages
+        bodies, pages = mam_bodies(c, room or reader, form, page=int(page))
+        back = [b for b in bodies if b.startswith(tag)]
+        if len(back) >= len(sent) or time.time() > until:
+            break
+        time.sleep(1)
+    print("burst%s: %d sent, %d back in %d pages, %s" % (" in a room" if room else "", len(sent), len(back), pages, order_of(sent, back)), flush=True)
+    s.close()
+    c.s.close()
+
+
 def archive(host, port, jid, password, to):
     """Every body in TO's archive (the user's own bare JID, or a room)."""
     c = Session(host, port, jid, password)
@@ -3685,6 +3729,8 @@ if __name__ == "__main__":
         {"token": token, "tokenlogin": tokenlogin, "archive": archive}[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "services" and len(args) == 4:
         services(args[0], int(args[1]), *args[2:])
+    elif cmd == "burst" and len(args) in (8, 9):
+        burst(args[0], int(args[1]), *args[2:])
     elif cmd == "send" and len(args) >= 6:
         send(args[0], int(args[1]), *args[2:])
     elif cmd == "mamfill" and len(args) == 7:

@@ -214,6 +214,15 @@ sleep 2
 out=$(roomlog)
 show
 check "its archive read by another" matches "^archived room@.*hello room"
+# what one session writes at once has one date to the millisecond: the archive gives it back by its ids, in the order it
+# came (monitoring-patches/03-page-order). Accounts and a room of their own: the other cases read their first page alone
+for u in walter wendy; do octl register $u secret-$u >/dev/null; done
+out=$(c burst walter@$DOMAIN secret-walter wendy@$DOMAIN secret-wendy 60 20
+      c burst walter@$DOMAIN secret-walter wendy@$DOMAIN secret-wendy 60 20 burst@conference.$DOMAIN)
+show
+burst=("60 messages written at once come back from the archive once each, in the order sent, to a person and in a room" \
+    eval 'matches "^burst: 60 sent, 60 back in [0-9]* pages, in order$" && matches "^burst in a room: 60 sent, 60 back in [0-9]* pages, in order$"')
+if [ -n "$patches" ]; then check "${burst[@]}"; else xfail "the Monitoring plugin has no 03-page-order" "${burst[@]}"; fi
 # ann's node keeps one item; bob's, of the same name, ten. What is over the
 # limit goes when Openfire stops
 out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
