@@ -39,7 +39,7 @@ TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
 DOMAIN=prosody.test IP=192.0.2.60
 state=$root/state/$DOMAIN
-export STEP_VOLUME=anotherim-prosody-test-step STEP_ROOT=$state/step-root.crt
+export STEP_VOLUME=${STEP_VOLUME:-anotherim-prosody-test-step} STEP_ROOT=$state/step-root.crt
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
