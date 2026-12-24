@@ -66,7 +66,8 @@ ours() { [[ " $plugins " = *" anotherim "* ]]; }
 for u in ann bob carol dave; do octl register $u secret-$u >/dev/null; done
 pushes() { alog | grep -c 'demo push envelope' || true; }
 pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command brings
-    local what=$1 n; shift; n=$(pushes); "$@" >/dev/null; sleep "${WAIT:-8}"; got=$(($(pushes) - n)); echo "      $what: $got at apushd"; }
+    local what=$1 n said; shift; n=$(pushes); said=$("$@" 2>&1 || true); sleep "${WAIT:-8}"; got=$(($(pushes) - n)); echo "      $what: $got at apushd"
+    [ "$got" != 0 ] || sed 's/^/        said: /' <<<"$said" | cut -c1-300; }
 offline() { sql "SELECT count(*) FROM ofOffline WHERE username='$1'"; }
 F="pushModule=demo apushEncryptionPublicKey=$PUB apushCalls=also"
 R=pushroom@conference.$DOMAIN
@@ -81,14 +82,17 @@ push_round() {
     # the room's maker stays in it (a room all have left is made anew, locked, by the next join)
     xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 150 \
         "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" +2 \
-        "<iq type='set' id='cfg' to='$R'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'/></query></iq>" >/dev/null 2>&1 & maker=$!
+        "<iq type='set' id='cfg' to='$R'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'/></query></iq>" > "$state/maker.log" 2>&1 & maker=$!
     sleep 6
     out=$(c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F); show; sleep 3
+    out=$(octl api GET sessions/carol 2>&1 | tr -d '\n' | cut -c1-400; echo; octl api GET chatrooms/pushroom/participants 2>&1 | tr -d '\n' | cut -c1-400); show
+    grep -q carol <<<"$(octl api GET chatrooms/pushroom/participants 2>&1)" && is "$1: carol's session is gone from her socket and she is still in the room" || is "$1: carol is NOT in the room any more: the two room lines below say nothing"
     pushed "a room's message, carol's session held in the room" c fmuc dave@$DOMAIN secret-dave $R dave groupchat
     [ "$got" -ge 1 ] && is "$1: a room's message is pushed to a held session" || is "$1: a room's message is NOT pushed to a held session"
     pushed "the same, naming her" c fmuc dave@$DOMAIN secret-dave $R dave mention:carol
     [ "$got" -ge 1 ] && is "$1: a mention in a room is pushed to a held session" || is "$1: a mention in a room is NOT pushed to a held session"
     wait $maker 2>/dev/null || true
+    echo "      the room's maker: $(xargs < "$state/maker.log" | cut -c1-200)"
 }
 if ours; then push_round "push"; else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
 
@@ -105,9 +109,8 @@ for who in ann carol; do
     [ "$(sql "SELECT count(*) FROM ofMessageArchive")" = "$a" ] && is "the probe ($state_) is not in the archive" || is "the probe ($state_) IS in the archive"
 done
 probe nobody; show
-    pushed tok-carol "a chat message to carol, her session held" c fsend bob@$D secret-bob carol@$D message; h=$got
-    [ "$h" -ge 1 ] && is "$1: a chat message to a held session is pushed" || is "$1: a chat message to a held session is NOT pushed"
-    pushed tok-carol "a room's message, carol's session held in the room" is "the probe to an address nobody has: silence, for the ping and the message"
+matches '^got \(iq \(result\|error\)\|message error\)' && is "the probe to an address nobody has: $(grep '^got \(iq \(result\|error\)\|message error\)' <<<"$out" | xargs)" ||
+    is "the probe to an address nobody has: silence, for the ping and the message"
 o=$(offline ann) n=$(pushes)
 out=$(comp "<message type='chat' id='p3' from='probe@telegram.$DOMAIN' to='ann@$DOMAIN'><body>control</body></message>"); sleep "${WAIT:-8}"
 check "the control, the same message with a body, waits in the offline store" [ "$(offline ann)" -gt "$o" ]

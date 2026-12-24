@@ -109,8 +109,8 @@ is() { echo "is:   $*"; }
 alog() { "$ENGINE" logs "$NAME-apushd" 2>&1; }
 pushes() { alog | grep -c "token=$(printf '#%s' "$(printf %s "$1" | sha256sum | cut -c1-8)")" || true; }
 pushed() {  # pushed TOKEN WHAT COMMAND...: how many lines apushd has for TOKEN after the command
-    local t=$1 what=$2 n; shift 2; n=$(pushes "$t"); "$@" >/dev/null; sleep "${WAIT:-8}"; got=$(($(pushes "$t") - n))
-    echo "      $what: $got at apushd"; }
+    local t=$1 what=$2 n said; shift 2; n=$(pushes "$t"); said=$("$@" 2>&1 || true); sleep "${WAIT:-8}"; got=$(($(pushes "$t") - n))
+    echo "      $what: $got at apushd"; [ "$got" != 0 ] || sed 's/^/        said: /' <<<"$said" | cut -c1-300; }
 echo "      $("$ENGINE" exec "$NAME" sh -c 'ls /opt/openfire/lib/xmppserver-*.jar; ls /opt/openfire/plugins/*.jar' | xargs -n1 basename | xargs)"
 "$ENGINE" exec "$NAME" sh -c 'grep -hE "The module|Push is|Moderation|deleted accounts|privilege|anotherim" /opt/openfire/logs/openfire.log | cut -c1-230 | head -30' | sed 's/^/      /' || true
 for u in alice bob carol ann eve; do "$ENGINE" exec "$NAME" of-register $u $D secret-$u; done
@@ -155,6 +155,9 @@ push_round() {
     sleep 6
     out=$(c fenable carol@$D secret-carol push.$D tok-carol hibernate join=pushroom@conference.$D/carol $F); show
     sleep 3
+    out=$("$ENGINE" exec "$NAME" curl -s -H 'Authorization: rig-restapi-secret' -H 'Accept: application/json' \
+        http://127.0.0.1:9090/plugins/restapi/v1/chatrooms/pushroom/participants 2>&1 | cut -c1-400); show
+    matches carol && is "$1: carol's socket is gone and she is still in the room" || is "$1: carol is NOT in the room any more: the two room lines below say nothing"
     pushed tok-carol "a chat message to carol, her session held" c fsend bob@$D secret-bob carol@$D message; h=$got
     [ "$h" -ge 1 ] && is "$1: a chat message to a held session is pushed" || is "$1: a chat message to a held session is NOT pushed"
     pushed tok-carol "a room's message, carol's session held in the room" c fmuc bob@$D secret-bob pushroom@conference.$D bob groupchat; r=$got
@@ -183,7 +186,7 @@ check "the probe leaves the offline store as it was ($o waiting)" [ "$(count ali
 out=$(c inbox alice@$D secret-alice 6); show
 check "and nothing of the probe comes at the next login" eval '! matches "matrix.$D"'
 probe nobody; show
-matches '^got \(iq \(result\|error\)\|message\)' && is "the probe to an address nobody has: $(grep '^got \(iq \(result\|error\)\|message\)' <<<"$out" | xargs)" || is "the probe to an address nobody has: silence (ping and message)"
+matches '^got \(iq \(result\|error\)\|message error\)' && is "the probe to an address nobody has: $(grep '^got \(iq \(result\|error\)\|message error\)' <<<"$out" | xargs)" || is "the probe to an address nobody has: silence (ping and message)"
 # the positive control: the same message with a body is stored and pushed
 c fenable alice@$D secret-alice push.$D tok-alice offline $F >/dev/null
 n=$(pushes tok-alice)

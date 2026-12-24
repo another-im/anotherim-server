@@ -2202,6 +2202,8 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
             if el.tag == q(NS_SM, "r"):
                 s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
             if el.tag == q(NS_CLIENT, "presence") and el.get("from", "").lower() == room.lower():
+                if el.get("type") == "error":
+                    raise RuntimeError("the join was refused: %s" % ET.tostring(el).decode()[:300])
                 break
     form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
                    for k, v in (f.split("=", 1) for f in fields))
@@ -2223,6 +2225,16 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
     s.write("<presence/>")
     time.sleep(1)
     if mode == "hibernate":
+        # everything read before the socket goes: with data unread the kernel sends a reset, Openfire takes a
+        # reset for a stream error, and a session closed with an error is ended, not held
+        while True:
+            el = s.read(1)
+            if el is None:
+                break
+            if el.tag in (q(NS_CLIENT, "message"), q(NS_CLIENT, "presence"), q(NS_CLIENT, "iq")):
+                h += 1
+            if el.tag == q(NS_SM, "r"):
+                s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         time.sleep(0.5)
         s.sock.close()      # no </stream>: the session waits to be resumed
