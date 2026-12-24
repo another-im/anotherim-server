@@ -38,7 +38,13 @@ function module:get_option_set(name, default)
 end
 function module:get_option_integer(name, default) return options[name] == nil and default or options[name] end
 function module:log() end
-function module:add_timer(delay, f) timers[#timers + 1] = f end
+function module:add_timer(delay, f) timers[#timers + 1] = { delay = delay, f = f } end
+local function pass(seconds)   -- SECONDS go by: what is due by then runs once
+	local all = timers; timers = {};
+	for _, t in ipairs(all) do
+		if t.delay <= seconds then t.f() else t.delay = t.delay - seconds; timers[#timers + 1] = t end
+	end
+end
 function module:hook(name, f) hooks[name] = hooks[name] or {}; table.insert(hooks[name], f) end
 function module:hook_global(name, f) self:hook("global/" .. name, f) end
 function module:open_store(name)
@@ -75,11 +81,23 @@ local sessions = {};
 local prosody = { hosts = { [HOST] = { users = provider, sessions = sessions, modules = {},
 	authz = { get_role_by_name = function (name) return { name = name } end } } } };
 local env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
-assert(loadfile(dir .. "/mod_guests.lua", "t", env))();
+local function load_guests() hooks, timers = {}, {}; assert(loadfile(dir .. "/mod_guests.lua", "t", env))() end
+load_guests();
+-- F(...), stopped with an error where it does not end
+local function ending(f, ...)
+	debug.sethook(function () error("it never ends", 0) end, "", 10000000);
+	local r = table.pack(pcall(f, ...));
+	debug.sethook();
+	return table.unpack(r, 1, r.n);
+end
 
 -- An anonymous login as mod_saslauth runs it; the session, or nil and why
 local function login()
 	local session = { type = "c2s_unauthed", ip = "192.0.2.1", secure = true, host = HOST };
+	function session:close(reason)
+		self.closed = reason and reason.condition or "closed";
+		if self.resource then sessions[self.username] = nil; fire("resource-unbind", { session = self }) end
+	end
 	local handler = provider.get_sasl_handler(session);
 	if not handler:select("ANONYMOUS") then return nil, "ANONYMOUS is not offered" end
 	local status, condition, text = handler:process("");
@@ -88,16 +106,18 @@ local function login()
 	fire("authentication-success", { session = session });
 	return session;
 end
-local function bind(session)
+local function bind(session)   -- as core.sessionmanager; true, or nil and the condition
+	local event = { session = session };
+	if fire("pre-resource-bind", event) == false then return nil, event.error and event.error.condition or "not-allowed" end
 	session.type, session.resource = "c2s", "r";
 	sessions[session.username] = { sessions = { r = session } };
 	fire("resource-bind", { session = session });
+	return true;
 end
 local function unbind(session)
 	sessions[session.username] = nil;
 	fire("resource-unbind", { session = session });
-	local due = timers; timers = {};
-	for _, f in ipairs(due) do f() end
+	pass(1);
 end
 
 ---------------------------------------------------------------------------
@@ -106,7 +126,7 @@ end
 local function elsewhere()
 	local handler = sasl.new("guest.elsewhere.test", { anonymous = function () return true end });
 	if not handler:select("ANONYMOUS") then return "ANONYMOUS is not offered" end
-	local ok, status, condition = pcall(handler.process, handler, "");
+	local ok, status, condition = ending(handler.process, handler, "");
 	if not ok then return "error: " .. tostring(status):gsub("^.-:%d+: ", "") end
 	return status == "success" and handler.username ~= nil and handler.role == nil and "success as Prosody's own" or condition;
 end
@@ -169,6 +189,106 @@ eq("unloaded: the accounts' handler is the one it was", provider.get_sasl_handle
 eq("unloaded: the other host's anonymous logins still work", elsewhere(), "success as Prosody's own");
 local h = provider.get_sasl_handler({ type = "c2s_unauthed" });
 eq("unloaded: no ANONYMOUS among the accounts' mechanisms", h:select("ANONYMOUS") and "offered" or "not offered", "not offered");
+
+---------------------------------------------------------------------------
+-- Another module's own ANONYMOUS, one that refuses (a token is asked for),
+-- registered with util.sasl before this module is loaded, or after it
+---------------------------------------------------------------------------
+local function theirs(_, message)
+	return "failure", "not-authorized", message == "" and "a token is required" or "a wrong token";
+end
+sasl.registerMechanism("ANONYMOUS", { "their_token" }, theirs);
+local function their_host()
+	local handler = sasl.new("theirs.test", { their_token = true, anonymous = function () return false end });
+	if not handler:select("ANONYMOUS") then return "ANONYMOUS is not offered" end
+	local ok, status, _, text = ending(handler.process, handler, "");
+	return not ok and "error: " .. tostring(status) or text or status;
+end
+load_guests();
+eq("another module's ANONYMOUS, there first, refuses as before, and ends", their_host(), "a token is required");
+guest, why = login();
+eq("and a guest logs in beside it", guest and "let in" or why, "let in");
+module.unload();
+eq("unloaded: it is still there", their_host(), "a token is required");
+load_guests();
+sasl.registerMechanism("ANONYMOUS", { "their_token" }, theirs);
+eq("another module's ANONYMOUS, there later, refuses as before", their_host(), "a token is required");
+guest, why = login();
+eq("and a guest logs in beside that one", guest and "let in" or why, "let in");
+
+local session = { type = "c2s_unauthed", ip = "192.0.2.1", secure = true, host = HOST };
+h = provider.get_sasl_handler(session);
+h:select("PLAIN");
+eq("an account's mechanism is the accounts' own, whatever is asked for after it", h:process("\0ann\0wrong") == "failure" and not h:select("ANONYMOUS"), true);
+h = h:clean_clone();
+eq("after a failed login the stream's next one may be a guest's", h:select("ANONYMOUS") and h:process(""), "success");
+h = provider.get_sasl_handler({ type = "c2s_unauthed", ip = "192.0.2.1", secure = true, host = HOST });
+h:select("ANONYMOUS");
+module.unload();
+eq("unloaded: a stream that was offered ANONYMOUS before gets no guest", h:process(""), "failure");
+
+---------------------------------------------------------------------------
+-- Accounts whose backend says yes to every name (OAuth, Dovecot, HTTP)
+---------------------------------------------------------------------------
+load_guests();
+local user_exists = provider.user_exists;
+provider.user_exists = function () return true end;
+local ok, one, text = ending(login);
+eq("a backend that knows every name does not hold the server up, and lets a guest in", ok and (one and "let in" or text) or one, "let in");
+if ok and one then
+	purged = {};
+	bind(one); unbind(one);
+	eq("and what the guest kept there is removed", table.concat(purged, " "), one.username);
+end
+provider.user_exists = user_exists;
+
+---------------------------------------------------------------------------
+-- A login that never binds
+---------------------------------------------------------------------------
+stores.guests = {}; purged = {};
+load_guests();
+local silent, soon = login(), login();
+eq("a guest's name is written down when it logs in", stores.guests[silent.username] ~= nil and stores.guests[soon.username] ~= nil, true);
+pass(30); bind(soon); pass(29);
+eq("within a minute nothing is done to it", silent.closed or #purged, 0);
+pass(1);
+eq("one that has not bound after a minute is closed", silent.closed, "connection-timeout");
+eq("what its login left is removed, and nobody else's", table.concat(purged, " "), silent.username);
+eq("the one that bound in time stays", soon.closed, nil);
+eq("and the closed one cannot bind any more", bind(silent), nil);
+
+for _ = 1, 4 do login() end
+local waiting = {};
+for i = 1, 3 do waiting[i] = login() end   -- before the places are taken
+bind(waiting[1]); bind(waiting[2]);        -- with SOON: three
+local bound, condition = bind(waiting[3]);
+eq("logins gathered beforehand do not bind past the three places", bound or condition, "resource-constraint");
+unbind(waiting[1]);
+eq("and one that left makes room for it", bind(waiting[3]), true);
+
+---------------------------------------------------------------------------
+-- Guests that are in when the module is reloaded, or unloaded
+---------------------------------------------------------------------------
+stores.guests = {}; purged = {};
+load_guests();
+local here, waits = login(), login(); bind(here);
+module.reloading = true;
+local saved = module.save and module.save();
+module.unload();
+load_guests();
+if module.restore then module.restore(saved) end
+module.reloading = nil;
+eq("reloaded: the guests stay", here.closed or waits.closed, nil);
+eq("and one that had not bound yet binds", bind(waits), true);
+bind((login()));
+eq("they are counted as before", select(2, login()), "too many guests, try again later");
+unbind(waits);
+eq("and what they leave is removed as before", purged[1], waits.username);
+local fresh = login();
+purged = {};
+module.unload();
+eq("unloaded: the fence is gone, so they are closed, bound or not", tostring(here.closed) .. " " .. tostring(fresh.closed), "policy-violation policy-violation");
+eq("and what they left is removed", #purged, 3);
 
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

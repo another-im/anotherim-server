@@ -134,8 +134,9 @@ check "nor a reserved name, with an invitation either: both refused as not accep
     eval '[ "$(grep -c "^register [^:]*: error not-acceptable" <<<"$out")" = 2 ] && ! grep -qi "invitation\|wait\|resource-constraint" <<<"$out"'
 # the README's command for the first admin: an invitation for a name of a person's; one for `admin` could not be used
 out=$(c invitereg $DOMAIN erin secret-erin "$(invite --admin erin@$DOMAIN)"; c invitereg $DOMAIN admin secret-a "$(invite --admin admin@$DOMAIN)")
-check "an admin's invitation registers the name it gives, and none registers admin" \
-    eval 'has "register erin: result" && matches "^register admin: error"'
+sed 's/^/      /' <<<"$out"
+check "an admin's invitation registers the name it gives, and admin with one is refused as a reserved name" \
+    eval 'has "register erin: result" && matches "^register admin: error not-acceptable"'
 out=$(c login carol@$DOMAIN secret-carol secret-carol2)
 sed 's/^/      /' <<<"$out"
 check "SCRAM over SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"
@@ -347,6 +348,16 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     swept() { [ "$(kept "$guest")" = 0 ]; }
     check "after a crash the next start sweeps it ($left rows before), and keeps the accounts" \
         eval '[ "$left" -gt 0 ] && wait_for 20 swept && [ "$(kept ann)" -gt 0 ]'
+    # two that log in over SASL2 and never bind: one goes at once, one stays
+    idle=($(c anonidle $DOMAIN 0 | sed -n 's/^idle \([^@]*\)@.*/\1/p'))
+    left=$(kept "${idle[0]:-none}")
+    out=$(c anonidle $DOMAIN 90)
+    sed 's/^/      /' <<<"$out"
+    idle+=($(sed -n 's/^idle \([^@]*\)@.*/\1/p' <<<"$out"))
+    check "a guest that binds nothing is closed after a minute" matches '^closed connection-timeout after [56][0-9] s'
+    gone() { [ "$(kept "${idle[0]}")$(kept "${idle[1]}")" = 00 ]; }
+    check "and what its login left is gone, as that of one that logged in and went ($left rows before)" \
+        eval '[ ${#idle[@]} = 2 ] && [ "$left" -gt 0 ] && wait_for 10 gone'
     out=$(c invitereg $DOMAIN 1234567890123456 secret-n "$(invite $DOMAIN)")
     check "no account takes a guest's name" matches '^register 1234567890123456: error forbidden'
     out=$(c anonflood $DOMAIN 25)

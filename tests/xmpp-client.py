@@ -55,6 +55,7 @@ call each check the `<what>: <outcome>` lines it prints):
   guest HOST PORT DOMAIN CONTACT ROOM MUXROOM HOLD [plain|sasl2]
   anon HOST PORT DOMAIN pow|nopow|wrong
   anon2 HOST PORT DOMAIN pow|nopow|wrong
+  anonidle HOST PORT DOMAIN SECONDS
   nouser2 HOST PORT JID PASSWORD
   sasl2offer HOST PORT JID
   anonflood HOST PORT DOMAIN COUNT
@@ -831,7 +832,7 @@ def anon(host, port, domain, mode):
 NS_UPGRADE = "urn:xmpp:sasl:upgrade:0"
 
 
-def anonymous_login2(host, port, domain, mode="pow"):
+def anonymous_login2(host, port, domain, mode="pow", bind=True):
     """SASL ANONYMOUS over SASL2 (XEP-0388) with Bind 2 inline, on a stream
     whose header names no user, which ejabberd offers SASL2 with the
     mechanisms of SASL (xmpp-sasl2-anonymous.patch). The proof of work as in
@@ -866,8 +867,9 @@ def anonymous_login2(host, port, domain, mode="pow"):
             "<user-agent id='%s'><software>xmpp-client.py</software></user-agent>"
             "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>"
             "<upgrade xmlns='%s'>UPGR-SCRAM-SHA-256</upgrade>"
-            "<bind xmlns='%s'><tag>guest</tag></bind></authenticate>"
-            % (NS_SASL2, b64(trace), uuid.uuid4(), NS_FAST, NS_UPGRADE, NS_BIND2))
+            "%s</authenticate>"
+            % (NS_SASL2, b64(trace), uuid.uuid4(), NS_FAST, NS_UPGRADE,
+               "<bind xmlns='%s'><tag>guest</tag></bind>" % NS_BIND2 if bind else ""))
     el = s.read()
     if el is None or el.tag != q(NS_SASL2, "success"):
         s.close()
@@ -903,6 +905,24 @@ def anon2(host, port, domain, mode):
     print("bind2: %s" % ("bound" if info["bound"] and "/" in (s.bound or "") else "not bound"), flush=True)
     print("token: %s" % ("given" if info["token"] else "none"), flush=True)
     print("roster: %s" % outcome(ask(s, "<query xmlns='jabber:iq:roster'/>", "r0")), flush=True)
+    s.close()
+
+
+def anonidle(host, port, domain, seconds):
+    """An anonymous login over SASL2, the client's id and name with it, that
+    binds no resource: `idle JID`, then `closed <condition> after N s` when
+    the server ends it within SECONDS, else `still open`."""
+    s, _ = anonymous_login2(host, port, domain, bind=False)
+    print("idle %s" % s.bound, flush=True)
+    t0, seconds = time.time(), float(seconds)
+    while time.time() - t0 < seconds:
+        el = s.read(seconds - (time.time() - t0))
+        if el is None:
+            break
+        if el.tag == "{http://etherx.jabber.org/streams}error":
+            print("closed %s after %d s" % (el[0].tag.split("}")[1], time.time() - t0), flush=True)
+            return
+    print("still open", flush=True)
     s.close()
 
 
@@ -3954,6 +3974,8 @@ if __name__ == "__main__":
         guest(args[0], int(args[1]), *args[2:])
     elif cmd == "anon" and len(args) == 4 and args[3] in ("pow", "nopow", "wrong"):
         anon(args[0], int(args[1]), *args[2:])
+    elif cmd == "anonidle" and len(args) == 4:
+        anonidle(args[0], int(args[1]), *args[2:])
     elif cmd == "anon2" and len(args) == 4 and args[3] in ("pow", "nopow", "wrong"):
         anon2(args[0], int(args[1]), *args[2:])
     elif cmd == "nouser2" and len(args) == 4:

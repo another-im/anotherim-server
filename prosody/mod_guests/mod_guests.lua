@@ -9,7 +9,8 @@
 --   P random for the stream, once, for 120 seconds, S guests_pow hex digits;
 --   the ANONYMOUS trace is pow:P:S:C with SHA-256(P C) ending in S;
 -- * at most guests_max_per_ip (20) logins an address (an IPv6 /64) in
---   guests_window (60) seconds, and guests_max (1000) at once;
+--   guests_window (60) seconds, and guests_max (1000) at once; a login that
+--   has not bound a resource within a minute is closed;
 -- * the fence: it writes to its own JIDs, asks the domain a few things
 --   (DOMAIN_NS) and writes to the rooms of guests_services; anything else
 --   is not-allowed: other users and servers, subscriptions, push, a room's
@@ -22,7 +23,6 @@ local hashes = require "prosody.util.hashes";
 local ip_util = require "prosody.util.ip";
 local jid = require "prosody.util.jid";
 local random = require "prosody.util.random";
-local sasl = require "prosody.util.sasl";
 local set = require "prosody.util.set";
 local st = require "prosody.util.stanza";
 local storagemanager = require "prosody.core.storagemanager";
@@ -40,6 +40,7 @@ local window = module:get_option_integer("guests_window", 60, 1);
 local max_guests = module:get_option_integer("guests_max", 1000, 0);
 local rate = module:get_option_integer("guests_bytes_per_second", 3000, 1);
 local POW_LIFETIME = 120;
+local BIND_WITHIN = 60;
 
 local DOMAIN_NS = set.new {
 	"http://jabber.org/protocol/disco#info"; "http://jabber.org/protocol/disco#items";
@@ -50,8 +51,8 @@ local DOMAIN_NS = set.new {
 -- The login
 ---------------------------------------------------------------------------
 local provider = prosody.hosts[host].users;
-local made = module:open_store("guests");   -- the names this module made, while they have a session
-local guests, count = {}, 0;   -- the guests with a bound session: name -> true
+local made = module:open_store("guests");   -- the names this module made, while anything may be stored for them
+local guests, count = {}, 0;   -- the guests there are, name -> { session, bound }; how many of them are bound
 local logins = {};             -- address -> { since, count }
 
 local V4_MAPPED = ("\0"):rep(10) .. "\255\255";
@@ -102,39 +103,59 @@ local function digits(n)
 	return table.concat(out);
 end
 
--- util.sasl's own ANONYMOUS says neither why it refuses nor lets the name be
--- chosen. util.sasl keeps ONE function a mechanism's name for the whole
--- server, so this one answers every host's ANONYMOUS: for a handler that is
--- not one of those made below (a host with Prosody's own anonymous logins,
--- authentication = "anonymous": a Jitsi Meet's guests) it does what Prosody's
--- own does, and unloading puts Prosody's own back.
-local stock;
-require "prosody.util.sasl.anonymous".init(function (_, _, f) stock = f end);
-local function anonymous(self, message)
-	local session = self.profile.guest_session;
-	if not session then return stock(self, message) end
+-- A guest's login. util.sasl keeps ONE function a mechanism's name for the
+-- whole server, so nothing is registered there: another host's anonymous
+-- logins, Prosody's own or another module's, are no business of this one.
+-- The handlers this host makes answer ANONYMOUS themselves (below).
+local unloaded = false;
+local function anonymous(session, handler, message)
+	if unloaded then return "failure", "temporary-auth-failure", "guests are not welcome any more" end
 	if not solved(session, message) then
 		return "failure", "not-authorized", "proof of work required";
 	end
 	local why = over(session.ip);
 	if why then return "failure", "temporary-auth-failure", why end
-	repeat self.username = digits(20) until not provider.user_exists(self.username);
-	self.role = "prosody:guest";
-	session.guest = self.username;
+	-- nobody is asked whether it is free: of 10^20 names it is, and some
+	-- backends (OAuth, Dovecot) say yes to every name
+	handler.username = digits(20);
+	handler.role = "prosody:guest";
+	session.guest = handler.username;
 	return "success";
 end
-sasl.registerMechanism("ANONYMOUS", { "guest_session" }, anonymous);
 
--- The accounts' handler, with ANONYMOUS beside its mechanisms
-local get_sasl_handler = provider.get_sasl_handler;
-function provider.get_sasl_handler(session)
-	local handler = get_sasl_handler(session);
-	if session and session.type == "c2s_unauthed" then
-		handler.profile.guest_session = session;
-		handler.profile.mechanisms["ANONYMOUS"] = true;
+-- HANDLER, one stream's, with ANONYMOUS beside its mechanisms; so has every
+-- clone of it (a failed login goes on with one)
+local function with_guests(handler, session)
+	if not handler then return end
+	local mechanisms, select, process, clean_clone = handler.mechanisms, handler.select, handler.process, handler.clean_clone;
+	function handler:mechanisms()
+		local all = { ANONYMOUS = true };
+		for name in pairs(mechanisms(self)) do all[name] = true end
+		return all;
+	end
+	function handler:select(name)
+		if name ~= "ANONYMOUS" then return select(self, name) end
+		if self.selected then return end
+		self.selected = name;
+		return true;
+	end
+	function handler:process(message)
+		if self.selected ~= "ANONYMOUS" then return process(self, message) end
+		return anonymous(session, self, message);
+	end
+	function handler:clean_clone()
+		return with_guests(clean_clone(self), session);
 	end
 	return handler;
 end
+
+local get_sasl_handler = provider.get_sasl_handler;
+local function get_handler_with_guests(session)
+	local handler = get_sasl_handler(session);
+	if unloaded or not session or session.type ~= "c2s_unauthed" then return handler end
+	return with_guests(handler, session);
+end
+provider.get_sasl_handler = get_handler_with_guests;
 
 module:hook("stream-features", function (event)
 	local session = event.origin;
@@ -145,25 +166,63 @@ module:hook("stream-features", function (event)
 	event.features:text_tag("pow", pow.suffix, { xmlns = xmlns_pow, algo = "sha-256", prefix = pow.prefix });
 end);
 
+-- Never an account, should a name written down here have become one.
+-- (The accounts' lookup cannot tell "nobody" from "no answer": Prosody's own
+-- says nil and a message for both. What keeps an account made by hand under
+-- a guest's kind of name safe is that only names written down here are ever
+-- asked about, each read back from that store first. And a yes counts only
+-- from a backend that does not say it of a name drawn this moment too.)
+local function purge(name)
+	if provider.user_exists(name) and not provider.user_exists(digits(20)) then return false end
+	storagemanager.purge(name, host);
+	return true;
+end
+
+-- Written down (the sweep below removes no other name) at the login, not at
+-- the bind: other modules store something of a login too (the client's name
+-- and device, mod_client_management). One that has not bound in time is
+-- closed, and that is removed.
+local function await_bind(name, guest)
+	module:add_timer(BIND_WITHIN, function ()
+		if guests[name] ~= guest or guest.bound then return end
+		guests[name] = nil;
+		guest.session:close({ condition = "connection-timeout", text = "No resource was bound" });
+		purge(name);
+	end);
+end
+
 local function logged_in(event)
 	local session = event.session;
 	if not session.guest or session.username ~= session.guest then return end
 	session.role = prosody.hosts[host].authz.get_role_by_name("prosody:guest");
 	session.fast_token_request = nil;
 	if session.conn and session.conn.setlimit then session.conn:setlimit(rate) end
+	local name = session.guest;
+	if guests[name] then return end
+	guests[name] = { session = session };
+	made:set(name, { guest = true });
+	await_bind(name, guests[name]);
 end
 module:hook("sasl2/c2s/success", logged_in, 999);
 module:hook("authentication-success", logged_in, 1000);
 
--- A guest is counted (guests_max) when it binds, since only a bound session
--- is taken off again (resource-unbind): one that logs in and drops its
--- connection is no guest yet. The logins an address makes are counted above.
-module:hook("resource-bind", function (event)
+-- A guest is counted (guests_max) when it binds: one that logs in and drops
+-- its connection is no guest yet. So the places are looked at here again:
+-- logins may wait for their bind. The logins an address makes are counted above.
+module:hook("pre-resource-bind", function (event)
 	local name = event.session.guest;
-	if not name or guests[name] then return end
-	guests[name] = true;
+	if not name then return end
+	if not guests[name] then return false end
+	if max_guests > 0 and count >= max_guests then
+		event.error = { type = "wait", condition = "resource-constraint", text = "too many guests, try again later" };
+		return false;
+	end
+end);
+module:hook("resource-bind", function (event)
+	local guest = guests[event.session.guest];
+	if not guest or guest.bound then return end
+	guest.bound = true;
 	count = count + 1;
-	made:set(name, { guest = true });   -- written down: the sweep below removes no other name
 end);
 
 ---------------------------------------------------------------------------
@@ -216,24 +275,15 @@ end, 20);
 ---------------------------------------------------------------------------
 -- Its end
 ---------------------------------------------------------------------------
--- Never an account, should a name written down here have become one.
--- (The accounts' lookup cannot tell "nobody" from "no answer": Prosody's own
--- says nil and a message for both. What keeps an account made by hand under
--- a guest's kind of name safe is that only names written down here are ever
--- asked about, each read back from that store first.)
-local function purge(name)
-	if provider.user_exists(name) then return false end
-	storagemanager.purge(name, host);
-	return true;
-end
-
 module:hook("resource-unbind", function (event)
 	local name = event.session.guest;
-	if not name then return end
+	local guest = guests[name];
+	if not guest then return end
 	-- after what other modules write of a session that ends
 	module:add_timer(1, function ()
-		if prosody.hosts[host].sessions[name] then return end
-		if guests[name] then guests[name] = nil; count = count - 1 end
+		if guests[name] ~= guest then return end
+		guests[name] = nil;
+		count = count - 1;
 		purge(name);
 	end);
 end);
@@ -264,9 +314,34 @@ local function sweep()
 end
 module:hook_global("server-started", sweep);
 
+-- A reload keeps the guests that are in; without the module nothing keeps
+-- them to the rooms, so an unload ends them.
+function module.save()
+	return { guests = guests };
+end
+function module.restore(saved)
+	for name, guest in pairs(saved.guests or {}) do
+		if not guest.bound then
+			guests[name] = guest;
+			await_bind(name, guest);
+		elseif prosody.hosts[host].sessions[name] then
+			guests[name] = guest;
+			count = count + 1;
+		else   -- gone in the very second of the reload
+			purge(name);
+		end
+	end
+end
+
 function module.unload()
-	provider.get_sasl_handler = get_sasl_handler;
-	sasl.registerMechanism("ANONYMOUS", {}, stock);
+	unloaded = true;   -- for the streams that hold a handler of ours, and a module that wrapped ours
+	if provider.get_sasl_handler == get_handler_with_guests then provider.get_sasl_handler = get_sasl_handler end
+	if module.reloading then return end
+	for name, guest in pairs(guests) do
+		guests[name] = nil;
+		guest.session:close({ condition = "policy-violation", text = "Guests are not welcome any more" });
+		purge(name);
+	end
 end
 
 if services:empty() then

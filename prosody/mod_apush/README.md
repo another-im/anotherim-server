@@ -62,7 +62,7 @@ Nothing else to install.
    }
    ```
 
-3. `prosodyctl reload`, or restart. The log says
+3. Restart Prosody (a reload does not load a module newly named). The log says
    `apush: ready (grace 120s, window 20s, ...)`.
 
 The apps register at `push.another.im` themselves, over s2s: the server
