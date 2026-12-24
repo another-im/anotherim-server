@@ -26,7 +26,8 @@
 # right one: accepted both times, since a login that succeeds clears the
 # count. Last, the server again with the setting make env writes in a
 # cluster: more wrong passwords than the limit, nobody shut out.
-# MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
+# MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image (not with BAN,
+# which writes into the image's).
 # Exit status 0 when every check holds; KEEP=1 leaves the containers.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -41,7 +42,8 @@ priv=$NAME-private pub=$NAME-public
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME, $NAME-pg, networks $priv, $pub"; return; fi
-    "$ENGINE" rm -f "$NAME" "$NAME-pg" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true     # (second: the server is in its network)
     "$ENGINE" network rm "$priv" "$pub" >/dev/null 2>&1 || true
 }
 on_exit cleanup
@@ -69,8 +71,11 @@ ctl register ann "$DOMAIN" secret-ann >/dev/null
 max=$("$ENGINE" exec "$NAME" sed -n 's/^    c2s_max_auth_failures: *\([0-9]*\).*/\1/p' /opt/ejabberd/conf/ejabberd.yml)
 life=$("$ENGINE" exec "$NAME" sed -n 's/^    c2s_auth_ban_lifetime: *\([0-9]*\).*/\1/p' /opt/ejabberd/conf/ejabberd.yml)
 check "the image's ejabberd.yml: $max failed logins, $life seconds (20 and 600 as shipped)" [ "$max:$life" = 20:600 ]
-check "ejabberd started with it, mod_fail2ban loaded" \
-    [ "$(ctl restart_module "$DOMAIN" mod_fail2ban 2>/dev/null | tr -d '[:space:]')" = 0 ]
+# (asked by its own command, which reads its table. Not by restart_module:
+# that leaves the module without the table, and the limit is off until the
+# server is started again: ejabberd's own fault, 26.12)
+check "ejabberd started with it: mod_fail2ban is loaded and has its table" \
+    [ "$(ctl unban_ip 192.0.2.99 2>/dev/null | tr -d '[:space:]')" = 0 ]
 if [ -n "${BAN:-}" ]; then
     "$ENGINE" exec "$NAME" sh -c "sed -i 's/^    c2s_auth_ban_lifetime: .*/    c2s_auth_ban_lifetime: $BAN/' conf/ejabberd.yml && ejabberdctl reload_config" >/dev/null
     echo "      the ban shortened to $BAN s in the running server, for this test"
