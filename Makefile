@@ -156,7 +156,7 @@ test-prosody-apush: image
 test-prosody:
 	$(MAKE) --no-print-directory image SERVER=prosody
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
+	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) tests/prosody.sh
 
 # Pushes to a phone whose connection went quiet without a goodbye (stream
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.

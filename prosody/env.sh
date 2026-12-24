@@ -7,7 +7,7 @@
 #                  account may invite new accounts, not the admins alone),
 #                  UPLOAD_URL, ACME_URL, ACME_NAMES (the certificate's, with
 #                  CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP, ANONYMOUS_POW
-#                  (the guests' with MUX=1; auto is 6), MUX and TACKYGRAM
+#                  (the guests' with MUX=1; auto is 6), MUX, TACKYGRAM, DELTAGRAM
 #   prosody.env    0600: the secrets Prosody reads (rewritten from
 #                  secrets.env, where they are kept)
 #   turn.env       0600: the TURN server's settings and secret
@@ -25,7 +25,6 @@ prosody_check() {
         eval "[ -z \"\${$v:-}\" ]" || no "$v" "it is a cluster's setting"
     done
     [ -z "$MATRIX_GW" ] || no MATRIX_GW=1 "the Matrix gateway is an ejabberd module"
-    [ -z "$DELTAGRAM" ] || no DELTAGRAM=1 "the Delta Chat gateway has not passed its tests on Prosody yet"
     [ -z "${POW_DIFFICULTY:-}" ] || no POW_DIFFICULTY "its registration is by invitation, with no proof of work"
     [ -z "${SQL_POOL:-}" ] || no SQL_POOL "Prosody opens one connection to PostgreSQL"
     user_invites=$(pick settings.env USER_INVITES 0)
@@ -45,12 +44,12 @@ prosody_settings() {
         "UPLOAD_URL=$upload_url" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" "SQL_SSL=$sql_ssl" \
         "PUBLIC_IP=$IP" "ANONYMOUS_POW=$([ "$anon_pow" = auto ] && echo 6 || echo "$anon_pow")" \
-        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" > "$state/settings.env"
+        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")
     (umask 077
     printf '%s\n' '# make env: the secrets Prosody reads (rewritten by every make env)' \
         "SQL_PASSWORD=$sql_password" "TURN_SECRET=$turn_secret" "PUSH_SECRET=$secret" \
-        "MUX_SECRET=$mux_secret" "TELEGRAM_SECRET=$tg_secret" > "$state/prosody.env.tmp"
+        "MUX_SECRET=$mux_secret" "TELEGRAM_SECRET=$tg_secret" "DELTA_SECRET=$delta_secret" > "$state/prosody.env.tmp"
     printf '%s\n' '# make env: the TURN server, eturnal (rewritten by every make env)' \
         "ETURNAL_SECRET=$turn_secret" "ETURNAL_RELAY_IPV4_ADDR=$IP" \
         ETURNAL_RELAY_MIN_PORT=49160 ETURNAL_RELAY_MAX_PORT=49199 STUN_SERVICE=false > "$state/turn.env.tmp")
@@ -63,6 +62,7 @@ prosody_files() {   # the compose files
     [ -z "$pg_bundled" ] || f=$f:compose.prosody-postgres.yaml
     [ "$CERTS" != acme ] || f=$f:compose.prosody-acme.yaml
     [ -z "$TACKYGRAM" ] || f=$f:compose.prosody-tackygram.yaml
+    [ -z "$DELTAGRAM" ] || f=$f:compose.prosody-deltagram.yaml
     [ -z "$MUX" ] || f=$f:compose.prosody-mux.yaml
     echo "$f"
 }
