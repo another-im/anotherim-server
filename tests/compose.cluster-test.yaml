@@ -9,7 +9,8 @@
 # MODE=cluster has them. The variables: IMAGE, APUSHD_IMAGE,
 # POSTGRES_IMAGE, STATE (state/<domain>), ROOT (the repository); IMAGE1..3
 # for a node on another image (tests/cluster-roll.sh), SEED1 for a first
-# node that comes back empty, NODE_CPUS, NODE_MEM and PG_CPUS.
+# node that comes back empty, NODE_CPUS, NODE_MEM and PG_CPUS; STORE_PG,
+# STORE_DB1..3: directories in place of the volumes (on a memory disk).
 x-node: &node
   image: ${IMAGE:?}
   env_file:
@@ -40,7 +41,7 @@ services:
       - ${STATE:?}/postgres.env
     command: [postgres, -c, max_connections=200]
     volumes:
-      - postgres:/var/lib/postgresql/data
+      - ${STORE_PG:-postgres}:/var/lib/postgresql/data
       - ${ROOT:?}/ejabberd/sql:/anotherim-sql:ro,z
       - ${ROOT:?}/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z
     healthcheck:
@@ -56,7 +57,7 @@ services:
     hostname: ejabberd1
     environment: {NODE: ejabberd1, SEED: "${SEED1:-}", ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
-      - db1:/opt/ejabberd/database
+      - ${STORE_DB1:-db1}:/opt/ejabberd/database
       - uploads:/opt/ejabberd/upload
       - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
   ejabberd2:
@@ -65,7 +66,7 @@ services:
     hostname: ejabberd2
     environment: {NODE: ejabberd2, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
-      - db2:/opt/ejabberd/database
+      - ${STORE_DB2:-db2}:/opt/ejabberd/database
       - uploads:/opt/ejabberd/upload
       - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
   ejabberd3:
@@ -74,7 +75,7 @@ services:
     hostname: ejabberd3
     environment: {NODE: ejabberd3, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
-      - db3:/opt/ejabberd/database
+      - ${STORE_DB3:-db3}:/opt/ejabberd/database
       - uploads:/opt/ejabberd/upload
       - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
 

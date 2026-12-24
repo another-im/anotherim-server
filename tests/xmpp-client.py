@@ -433,13 +433,14 @@ NS_MUC = "http://jabber.org/protocol/muc"
 
 
 def join(s, room, nick):
-    """Joins ROOM as NICK; returns the self-presence."""
+    """Joins ROOM as NICK; returns the self-presence, which may name another
+    nick (210: a member's own in MUX; XEP-0045 7.2.3)."""
     s.write("<presence to=%s><x xmlns='%s'/></presence>" % (quoteattr(room + "/" + nick), NS_MUC))
     while True:
         el = s.read()
         if el is None:
             raise RuntimeError("no self-presence from %s" % room)
-        if el.tag == q(NS_CLIENT, "presence") and el.get("from") == room + "/" + nick:
+        if el.tag == q(NS_CLIENT, "presence") and (el.get("from") or "").split("/")[0] == room:
             if el.get("type") == "error":
                 raise RuntimeError("join: %s" % ET.tostring(el).decode())
             if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):

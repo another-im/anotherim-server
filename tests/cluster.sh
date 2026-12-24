@@ -71,8 +71,7 @@ compose() { $COMPOSE "$@"; }
 # on N COMMAND...: ejabberdctl on node N; node N's container
 on() { local n=$1; shift; compose exec -T "ejabberd$n" ejabberdctl "$@"; }
 box() { compose ps -q "ejabberd$1"; }
-# x ARGS...: tests/xmpp-client.py on the rig's network (a node is ejabberdN)
-x() { xmpp_client "$net" "$@"; }
+work=$(mktemp -d)       # lib.sh's x: the client on the rig's network (a node is ejabberdN)
 pw() { echo "secret-${1%@*}"; }
 bg_pids=()
 
@@ -139,6 +138,7 @@ for n in 1 2 3; do
 done
 wait_for 120 three 1 || true
 
+clients_up
 echo "1. the cluster"
 for n in 1 2 3; do
     wait_for 30 three $n || true
@@ -317,8 +317,8 @@ check "three messages through three nodes at once: one push at once ($first), on
 on 1 register pg "$DOMAIN" "$(pw pg)" >/dev/null
 check "pg's phone registers through ejabberd3" register pg 3
 holdlog=$(mktemp)
-x hold ejabberd1 5223 "pg@$DOMAIN" secret-pg 16 "<message to='bob@$DOMAIN' type='chat' id='g1'><body>on the laptop</body></message>" \
-    +8 "<message to='bob@$DOMAIN' type='chat' id='g2'><displayed xmlns='urn:xmpp:chat-markers:0' id='x'/></message>" \
+x hold ejabberd1 5223 "pg@$DOMAIN" secret-pg 24 "<message to='bob@$DOMAIN' type='chat' id='g1'><body>on the laptop</body></message>" \
+    +16 "<message to='bob@$DOMAIN' type='chat' id='g2'><displayed xmlns='urn:xmpp:chat-markers:0' id='x'/></message>" \
     >"$holdlog" 2>&1 & bg_pids+=($!)
 wait_for 20 grep -qxF ready "$holdlog" || true
 before=$(envelopes | wc -l)

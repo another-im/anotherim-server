@@ -77,6 +77,12 @@ server_up() {
         || { echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1; }
 }
 
+# empty_dir DIR: what is in DIR (a store on the memory disk, /dev/shm/...) gone, DIR itself kept.
+empty_dir() {
+    case $1 in /dev/shm/?*/?*) ;; *) echo "empty_dir: '$1' is not under /dev/shm"; return 1 ;; esac
+    "$ENGINE" unshare find "$1" -mindepth 1 -delete
+}
+
 # POSTGRES_IMAGE: the bundled PostgreSQL's (the Makefile's)
 POSTGRES_IMAGE=${POSTGRES_IMAGE:-$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Makefile")}
 
@@ -117,4 +123,33 @@ compose_up() {
     compose up -d >/dev/null 2>&1
     wait_for 60 ctl status >/dev/null 2>&1 || ctl status >/dev/null 2>&1 \
         || { echo "the server did not start"; compose logs --tail 20 ejabberd; exit 1; }
+}
+
+# x ARGS...: tests/xmpp-client.py on the network $net of a compose project,
+# in one container that stays (clients_up) and takes its commands as files
+# under $work/q: a container for each costs seconds on a busy machine
+x() {
+    local id; id=$(mktemp -u "$work/q/XXXXXXXX")
+    printf '%s\0' "$@" >"$id.tmp"; mv "$id.tmp" "$id.args"
+    until [ -e "$id.out" ] || [ -e "$id.rc" ]; do sleep 0.1; done
+    tail -n +1 -f "$id.out" & local t=$!
+    until [ -e "$id.rc" ]; do sleep 0.1; done
+    sleep 0.3; kill "$t" 2>/dev/null || true; wait "$t" 2>/dev/null || true
+    return "$(cat "$id.rc")"
+}
+clients_up() {
+    mkdir -p "$work/q"
+    "$ENGINE" run -d --name "${CLIENT:-$COMPOSE_PROJECT_NAME-client}" --network "$net" --init --cpus 0.5 --memory 512m \
+        -v "$here/xmpp-client.py:/c.py:ro,z" -v "$work/q:/q:z" "$PYTHON_IMAGE" python3 -c '
+import glob, os, subprocess, threading, time
+def run(b):
+    args = open(b + ".mine").read().split("\0")[:-1]
+    with open(b + ".out", "w") as o:
+        rc = subprocess.call(["python3", "-u", "/c.py"] + args, stdout=o, stderr=subprocess.STDOUT)
+    open(b + ".end", "w").write(str(rc)); os.rename(b + ".end", b + ".rc")
+while True:
+    for f in glob.glob("/q/*.args"):
+        os.rename(f, f[:-5] + ".mine")
+        threading.Thread(target=run, args=(f[:-5],), daemon=True).start()
+    time.sleep(0.05)' >/dev/null
 }

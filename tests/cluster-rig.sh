@@ -21,34 +21,6 @@ bg_pids=()
 compose() { $COMPOSE "$@"; }
 on() { local n=$1; shift; compose exec -T "ejabberd$n" ejabberdctl "$@"; }   # ejabberdctl on node N
 box() { compose ps -q "ejabberd$1"; }
-# x ARGS...: tests/xmpp-client.py on the rig's network (a node is ejabberdN),
-# in one container that stays (clients_up) and takes its commands as files
-# under $work/q: a container for each costs seconds on a busy machine
-x() {
-    local id; id=$(mktemp -u "$work/q/XXXXXXXX")
-    printf '%s\0' "$@" >"$id.tmp"; mv "$id.tmp" "$id.args"
-    until [ -e "$id.out" ] || [ -e "$id.rc" ]; do sleep 0.1; done
-    tail -n +1 -f "$id.out" & local t=$!
-    until [ -e "$id.rc" ]; do sleep 0.1; done
-    sleep 0.3; kill "$t" 2>/dev/null || true; wait "$t" 2>/dev/null || true
-    return "$(cat "$id.rc")"
-}
-clients_up() {
-    mkdir -p "$work/q"
-    "$ENGINE" run -d --name "$COMPOSE_PROJECT_NAME-client" --network "$net" --init --cpus 0.5 --memory 512m \
-        -v "$here/xmpp-client.py:/c.py:ro,z" -v "$work/q:/q:z" "$PYTHON_IMAGE" python3 -c '
-import glob, os, subprocess, threading, time
-def run(b):
-    args = open(b + ".mine").read().split("\0")[:-1]
-    with open(b + ".out", "w") as o:
-        rc = subprocess.call(["python3", "-u", "/c.py"] + args, stdout=o, stderr=subprocess.STDOUT)
-    open(b + ".end", "w").write(str(rc)); os.rename(b + ".end", b + ".rc")
-while True:
-    for f in glob.glob("/q/*.args"):
-        os.rename(f, f[:-5] + ".mine")
-        threading.Thread(target=run, args=(f[:-5],), daemon=True).start()
-    time.sleep(0.05)' >/dev/null
-}
 rig_cleanup() {
     for p in "${bg_pids[@]}"; do kill "$p" 2>/dev/null || true; done
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE down -v"; return; fi
@@ -77,7 +49,8 @@ start_node() {
 # new_node N: node N's containers and its database volume gone, and made anew
 new_node() {
     compose rm -sf "apushd$1" "ejabberd$1" >/dev/null 2>&1 || true
-    "$ENGINE" volume rm "${COMPOSE_PROJECT_NAME}_db$1" >/dev/null
+    local d; d=$(printenv "STORE_DB$1" || true)
+    if [ -n "$d" ]; then empty_dir "$d"; else "$ENGINE" volume rm "${COMPOSE_PROJECT_NAME}_db$1" >/dev/null; fi
     start_node "$1"
 }
 # accounts USER...: each on the domain, its password secret-USER, at once

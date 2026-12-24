@@ -16,7 +16,7 @@ services:
     environment: {MUX_HOST: "${PART_HOST:-nodes}"}
     command: ["-data", "/var/lib/mux", "-voice", "off", "-turn", "off", "-anonymous-users", "^[0-9]{16,}$$"]
     volumes:
-      - mux:/var/lib/mux
+      - ${STORE_MUX:-mux}:/var/lib/mux
     cpus: 0.25
     mem_limit: 512m
     restart: unless-stopped
@@ -29,7 +29,7 @@ services:
         required: false
     environment: {CREDENTIALS_DIRECTORY: /run/credentials, TACKYGRAM_HTTPS_LISTEN: "off"}
     volumes:
-      - tackygram:/var/lib/tackygram
+      - ${STORE_TG:-tackygram}:/var/lib/tackygram
       - ${STATE:?}/tackygram/key:/run/credentials/gateway-key:ro,Z
     cpus: 0.25
     mem_limit: 512m

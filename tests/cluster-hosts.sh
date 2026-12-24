@@ -10,6 +10,7 @@
 # before the first node starts); one uploads directory they all mount.
 #
 #   tests/cluster-hosts.sh [IMAGE]    `make test-cluster-hosts`
+#   STORE=/dev/shm/DIR                the nodes' database directories DIR/a, b, c there (made before, uid 9000's)
 #   MUX_IMAGE=...                     MUX with it, on host A alone, connected to any node (CLUSTER)
 #
 # What one machine cannot do, and how it is done instead: a host's
@@ -74,18 +75,17 @@ files() {
 # hc H ARGS...: compose in host H's project
 hc() {
     local h=$1; shift
-    (cd "$work/$h" && COMPOSE_PROJECT_NAME=$lane-$h COMPOSE_FILE=$(files "$h") \
+    (cd "$work/$h" && STORE_DB=${STORE:+$STORE/$h} COMPOSE_PROJECT_NAME=$lane-$h COMPOSE_FILE=$(files "$h") \
         $COMPOSE --env-file "state/$DOMAIN/compose.env" "$@")
 }
 # mk H TARGET ARGS...: make TARGET on host H
 mk() {
     local h=$1; shift
     local f=; [ ! -f "$work/$h/state/$DOMAIN/compose.env" ] || f=$(files "$h")
-    COMPOSE_PROJECT_NAME=$lane-$h COMPOSE_FILE=$f make -C "$work/$h" --no-print-directory -s \
+    STORE_DB=${STORE:+$STORE/$h} COMPOSE_PROJECT_NAME=$lane-$h COMPOSE_FILE=$f make -C "$work/$h" --no-print-directory -s \
         ENGINE="$ENGINE" COMPOSE="$COMPOSE" DOMAIN=$DOMAIN "$@"
 }
 on() { local h=$1; shift; hc "$h" exec -T ejabberd ejabberdctl "$@"; }
-x() { xmpp_client "$PRIVATE_NET" "$@"; }
 nodes_of() { on "$1" list_cluster 2>/dev/null | tr -d "'" | sort | tr '\n' ' '; }
 all() { [ "$(nodes_of "$1")" = "ejabberd@$ipA ejabberd@$ipB ejabberd@$ipC " ]; }
 
@@ -96,12 +96,14 @@ for h in a b c; do
 done
 # the private link, its addresses: the PostgreSQL .10, host A .11, host B .12, host C .13
 "$ENGINE" network create "$PRIVATE_NET" >/dev/null
+net=$PRIVATE_NET CLIENT=$lane-client     # lib.sh's x
+clients_up
 subnet=$("$ENGINE" network inspect -f '{{range .Subnets}}{{.Subnet}} {{end}}' "$PRIVATE_NET" | tr ' ' '\n' | grep -m1 '\.0/24$' || true)
 [ -n "$subnet" ] || { echo "no /24 IPv4 subnet on $PRIVATE_NET"; exit 1; }
 base=${subnet%.0/24}
 ipP=$base.10 ipA=$base.11 ipB=$base.12 ipC=$base.13
 echo "the private network $subnet: PostgreSQL $ipP, host A $ipA, host B $ipB, host C $ipC"
-"$ENGINE" run -d --name "$pg" --network "$PRIVATE_NET" --ip "$ipP" --cpus 2 --memory 1g --shm-size 256m \
+"$ENGINE" run -d --name "$pg" --network "$PRIVATE_NET" --ip "$ipP" --cpus "${PG_CPUS:-2}" --memory 1g --shm-size 256m \
     --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=ejabberd -e POSTGRES_DB=ejabberd -e "POSTGRES_PASSWORD=$sqlpw" \
     "$POSTGRES_IMAGE" postgres -c max_connections=100 >/dev/null
 pg_up() { "$ENGINE" exec "$pg" pg_isready -q -h 127.0.0.1 -U ejabberd >/dev/null 2>&1; }
@@ -251,7 +253,8 @@ check "each node by name" eval 'zone_has node1 A 192.0.2.21 && zone_has node2 A 
 check "an SRV target per node for clients, direct TLS and servers, equal priority and weight" \
     eval 'for n in 1 2 3; do zone_has _xmpp-client._tcp SRV "0 5 5222 node$n.$DOMAIN." && zone_has _xmpps-client._tcp SRV "0 5 5223 node$n.$DOMAIN." &&
         zone_has _xmpp-server._tcp SRV "0 5 5269 node$n.$DOMAIN." || exit 1; done'
-check "no SRV target is the domain itself" eval '! grep -q "IN SRV .* $DOMAIN\.\$" <<<"$out"'
+check "no SRV target of the server's own is the domain itself (a part's is: it has every node's address)" \
+    eval '! grep -v "^_xmpp-server._tcp.mux " <<<"$out" | grep -q "IN SRV .* $DOMAIN\.\$"'
 
 echo "5. make leave, and back"
 rc=0; out=$(mk b leave 2>&1) || rc=$?
@@ -278,6 +281,7 @@ echo "6. a host lost for good, a new one in its place"
 lose() {
     "$ENGINE" kill -s KILL "$(hc "$1" ps -q ejabberd)" >/dev/null
     hc "$1" down -v >/dev/null 2>&1 || true
+    [ -z "${STORE:-}" ] || empty_dir "$STORE/$1"
 }
 lose c
 two() { [ "$(nodes_of "$1")" = "ejabberd@$ipA ejabberd@$ipB " ]; }

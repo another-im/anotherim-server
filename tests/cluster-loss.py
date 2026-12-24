@@ -85,7 +85,7 @@ class Person(threading.Thread):
             raise
 
     def enter(self):
-        self.joined, self.joining = set(), {}
+        self.joined, self.joining, self.nicks = set(), {}, {}
         self.s, _ = c.sasl2_password(nodes[self.at], port, self.jid, "secret-" + self.user, str(uuid.uuid4()),
                                      bind_extra="<enable xmlns='%s'/>" % c.NS_SM if self.sm else "")
         self.out, self.got, self.unacked, self.heard = 0, 0, [], time.time()
@@ -127,7 +127,9 @@ class Person(threading.Thread):
             return True
         if el.tag == q(CL, "presence"):
             room, _, nick = (el.get("from") or "").partition("/")
-            if room in kind_of and nick == self.nick():
+            mine = any(x.get("code") == "110" for x in el.iter("{%s#user}status" % MUC))
+            if room in kind_of and (mine or el.get("type") == "error" or nick == self.nicks.get(room)):
+                self.nicks[room] = nick
                 if el.get("type") == "error":
                     self.joined.discard(room)
                     self.joining[room] = time.time() - 9        # asked again in a second
@@ -252,7 +254,7 @@ class Writer(Person):
                     self.outbox.append(m)
                     if m.to in self.joined:
                         self.join(m.to)
-            elif el.get("type") == "groupchat" and el.get("from") == "%s/%s" % (m.to, self.nick()):
+            elif el.get("type") == "groupchat" and el.get("from") == "%s/%s" % (m.to, self.nicks.get(m.to)):
                 m.reflected = True
                 self.reflecting.pop(m.id, None)
 
@@ -287,7 +289,7 @@ class Receiver(Person):
                         if r not in self.pings:
                             self.pings[r] = now
                             self.send("<iq type='get' id='room-%s' to='%s/%s'><ping xmlns='%s'/></iq>"
-                                      % (kind_of[r], r, self.nick(), c.NS_PING))
+                                      % (kind_of[r], r, self.nicks.get(r), c.NS_PING))
             for r, t in list(self.pings.items()):
                 if now - t > 10:
                     say(self.dev, kind_of[r], "self-ping unanswered")
