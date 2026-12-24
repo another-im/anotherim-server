@@ -20,6 +20,9 @@
 #               prosody or openfire. Given once and kept in compose.env: a deployment
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
+#               A state directory of the 0.1 line (accounts in mnesia) is
+#               refused: MOVED_FROM_01=1 says that it was moved (README.md
+#               "Images").
 #   the parts   a directory under components/, each with its switch:
 #               TACKYGRAM, DELTAGRAM, MUX (1 or 0); MATRIX_GW, which is
 #               switched off (refused but in the gateway's own rigs). On when

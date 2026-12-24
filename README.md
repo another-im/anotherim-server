@@ -466,7 +466,15 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 - Components: the component listeners take connections on `NODE` too
   (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
   runs beside every node; MUX, the gateways and the directory run once,
-  connected to any node, and every node's users reach them. The Matrix
+  connected to any node, and every node's users reach them. **MUX is one
+  instance on one server, also beside a cluster.** While its host or its
+  container is away, its rooms are away: nobody enters them or writes
+  there, their voice calls end, and with `ROOMS=mux` those are all the
+  rooms there are. Chats between two people, the gateways and push go on.
+  The rooms and their history are in MUX's store and are there again when
+  it runs again; a second instance on the same store, waiting to take over,
+  is described in `compose.mux.yaml` (a lease), and is not set up by `make
+  env`. The Matrix
   gateway (switched off now, "Matrix" below) would run on every node, its rows in PostgreSQL
   (ejabberd/modules/mod_matrix_gw/README.md, "In a cluster").
 - Per node: guests' rate and cap (`mod_guests`), `mod_megolm`'s rates.
@@ -542,8 +550,9 @@ the date-tagged line alone.
   with this tree's `make env` (it keeps the secrets), `make pg-schema`,
   `psql -f <file>` into the new database, then `make up`. Keep the old
   `database` volume until you have seen your accounts, rosters and
-  archives in the new one. This tree's `make env` on a 0.1.x state
-  directory does not ask: it writes the PostgreSQL settings at once. An image built on the machine (`make image`) is not on a registry and
+  archives in the new one. This tree's `make env` refuses a 0.1.x state
+  directory, so that nobody writes the PostgreSQL settings over one by
+  accident; `MOVED_FROM_01=1`, once, says that you are doing the move. An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
 Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
 `DELTAGRAM_IMAGE=` and `MUX_IMAGE=` at `make env`.

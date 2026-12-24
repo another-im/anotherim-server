@@ -9,7 +9,8 @@
 # OLD (default 672ffc9, master) is the tree the ejabberd deployments are made
 # by, OLD_GW (default f8362cc, master before the Matrix gateway was switched
 # off) the one that makes a deployment with the gateway on, which OLD and
-# this tree then both take on without it,
+# this tree then both take on without it, OLD_01 (default v0.1.1) the 0.1
+# line, whose deployment (accounts in mnesia) this tree's make env refuses,
 # OLD_PROSODY (default c6e9aa5, feat/server-prosody) the Prosody
 # ones', OLD_OPENFIRE (default c805c8d, feat/of-image) the Openfire ones'. Each is checked out into a temporary directory beside a copy of
 # this tree, and for every case below:
@@ -33,6 +34,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 OLD=${OLD:-672ffc9}
 OLD_GW=${OLD_GW:-f8362cc}
+OLD_01=${OLD_01:-v0.1.1}
 OLD_PROSODY=${OLD_PROSODY:-c6e9aa5}
 OLD_OPENFIRE=${OLD_OPENFIRE:-c805c8d}
 IP=192.0.2.7
@@ -47,6 +49,7 @@ tree() {    # tree REF DIR: REF's files in DIR
 }
 tree "$OLD" "$tmp/old"
 tree "$OLD_GW" "$tmp/old-gw"
+tree "$OLD_01" "$tmp/old-01"
 tree "$OLD_PROSODY" "$tmp/old-prosody"
 tree "$OLD_OPENFIRE" "$tmp/old-openfire"
 mkdir "$tmp/new" && tar -C "$root" --exclude=./state --exclude=./.git --exclude=./dist -cf - . | tar -xf - -C "$tmp/new"
@@ -179,6 +182,22 @@ echo "EJABBERD_MACRO_PEOPLE_COMPONENT={people.$d: {password: pabc}}" >> "$(st ol
 echo "TACKYGRAM_LOG=debug" >> "$(st old $d)/tackygram/env"
 step old older again
 step old older off TACKYGRAM=0
+
+# a deployment of the 0.1 line: not taken on, not touched, unless the operator says it was moved
+echo "--- line01: made by $OLD_01"
+d=line01.example.org
+mk old-01 env $d MUX=1 || { cat "$tmp/out"; check "line01: $OLD_01 makes it" false; }
+copy "$(st old-01 $d)" "$(st new $d)"
+before=$(masked "$(st new $d)" | cksum)
+if mk new env $d; then r=taken; else r=refused; fi
+sed 's/^/      /' "$tmp/out" | cut -c1-330 | head -2
+check "line01: this tree's make env refuses a state directory of the 0.1 line, naming :0.1 and the README" \
+    eval '[ $r = refused ] && grep -q "deployment of the 0.1 line" "$tmp/out" && grep -q ":0.1" "$tmp/out" && grep -q "README.md" "$tmp/out"'
+check "line01: and leaves it as it was" [ "$(masked "$(st new $d)" | cksum)" = "$before" ]
+check "line01: with MOVED_FROM_01=1 it is taken, PostgreSQL's settings written, the secrets kept" \
+    eval 'mk new env $d MOVED_FROM_01=1 && grep -q "^EJABBERD_MACRO_AUTH_METHOD=\[sql, anonymous\]" "$(st new $d)/settings.env" &&
+          [ "$(grep COMPONENT_SECRET "$(st new $d)/secrets.env")" = "$(grep COMPONENT_SECRET "$(st old-01 $d)/secrets.env")" ]'
+check "line01: and the next make env needs no flag" mk new env $d
 
 echo "--- refused by both, the state as it was"
 refused() { # refused TREE DOMAIN SETTING...: make env fails, state/<domain> not changed
