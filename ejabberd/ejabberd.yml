@@ -112,6 +112,9 @@ define_macro:
   ## The Matrix gateway's listener (matrigram, 5352) has no name and no
   ## secret until make env MATRIGRAM=1 writes the map: nothing can attach.
   MATRIX_COMPONENT: {}
+  ## Who is never shut out for failed logins (mod_fail2ban below): the rule
+  ## never_banned, or `all`, everybody, which make env writes in a cluster.
+  FAIL2BAN_EXEMPT: never_banned
   ## The names no client registers (the ACL role_names): the repository's
   ## file reserved-names, which tests/component.sh holds this list to. A
   ## deployment with a list of its own (state/<domain>/reserved-names)
@@ -625,13 +628,18 @@ modules:
     max_logins_per_ip: 20
     login_window: 60
     max_sessions: 1000
-  ## Failed logins are limited: 20 from one address and that address is
-  ## refused for ten minutes (not the release's hour: a phone with an old
-  ## password must not shut a whole office, or a mobile operator's shared
-  ## address, out for long; a guesser is still held to 20 tries in ten
-  ## minutes). Never the loopback and the private ranges (never_banned).
+  ## Failed logins are limited: 20 in a row from one address and that
+  ## address is refused for ten minutes (not the release's hour: a phone
+  ## with an old password must not shut a whole office, or a mobile
+  ## operator's shared address, out for long). It slows simple guessing and
+  ## is no more than that: any login that succeeds from the address clears
+  ## its count, an IPv6 address counts by itself, and the loopback and the
+  ## private ranges are never counted (never_banned). What protects an
+  ## account is its password. In a cluster nobody is counted (make env:
+  ## FAIL2BAN_EXEMPT=all): behind a balancer all clients have one address,
+  ## and a stranger's twenty wrong passwords would shut everybody out.
   mod_fail2ban:
-    access: never_banned
+    access: FAIL2BAN_EXEMPT
     c2s_max_auth_failures: 20
     c2s_auth_ban_lifetime: 600     # seconds
   mod_host_meta:

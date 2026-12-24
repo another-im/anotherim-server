@@ -1321,7 +1321,7 @@ A reverse proxy on 443 is the deployment's choice.
 
 The published ports must reach the containers with each client's own
 address: ejabberd's per-address limits (one registration an address per
-`REGISTRATION_TIMEOUT`, the guests' rate, the limit on failed logins) and
+`REGISTRATION_TIMEOUT`, the guests' rate) and
 the Telegram gateway's (its rate limit and its places for streams) key on
 it. A port forwarder that relays connections in user space shows every
 client as one internal address, and those limits then act on all users
@@ -1331,6 +1331,24 @@ published ports so (rootlessport), and Docker's userland proxy does for
 IPv6 clients of an IPv4-only network; rootful Podman and Docker forward
 IPv4 in the kernel and keep the address. Check it once: ejabberd's log
 line for a login names the client's address, not a private one.
+
+**The limit on failed logins** (ejabberd, `mod_fail2ban`): twenty in a row
+from one address, and that address is refused for ten minutes. It slows
+simple guessing and no more: any login that succeeds from the address
+clears its count, so somebody with an account there can go on guessing;
+private addresses are never counted, so behind rootless Podman or a proxy
+with a private address there is no limit at all. A long random password is
+what protects the administrator ("The admin"). Two places where it can shut
+out people who did nothing:
+
+- Clients that reach the server through one public address, a proxy or a
+  balancer in front of the ports or a NAT: anybody there, or for a proxy
+  anybody at all, shuts all of them out with twenty wrong passwords. Give
+  the proxy a private address towards the server. With `MODE=cluster` the
+  limit is off for this reason.
+- Many devices behind one address right after a move from 0.1.x, whose
+  remembered logins are no longer good: ten minutes' wait, or `ejabberdctl
+  unban_ip <address>`.
 
 ### Push
 
@@ -2045,6 +2063,9 @@ A server on ProcessOne's ejabberd package gets the same with four things:
 docker compose --env-file state/<domain>/compose.env exec ejabberd ejabberdctl register admin <domain> <password>
 ```
 
+Take a long random password (`openssl rand -base64 24`): this account can
+set every other one's, and nothing else holds a guesser off for good
+("Ports", the limit on failed logins).
 Do it right after the first `make up`. No client can register `admin`, in
 band or through an invitation, nor another reserved name; `ejabberdctl
 register` makes them. The admin may run the ad-hoc administration commands

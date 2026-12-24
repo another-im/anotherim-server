@@ -60,8 +60,9 @@ ejabberd_settings() {
         "EJABBERD_MACRO_SQL_POOL=$sql_pool" "EJABBERD_MACRO_SQL_SSL=$sql_ssl_macro" \
         "EJABBERD_MACRO_COMPONENT_LISTEN=$([ "$mode" = cluster ] && echo 0.0.0.0 || echo 127.0.0.1)" > "$state/settings.env.tmp"
     # a cluster's node: its name, the seed it joins, the distribution's port
-    # (the image's ejabberdctl.cfg and entry point)
-    [ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" >> "$state/settings.env.tmp"
+    # (the image's ejabberdctl.cfg and entry point); no limit on failed
+    # logins, since a balancer in front gives all clients one address
+    [ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" "EJABBERD_MACRO_FAIL2BAN_EXEMPT=all" >> "$state/settings.env.tmp"
     # what the parts that are on ask of the image's entry point
     for c in $(components); do
         ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env.tmp"

@@ -22,6 +22,11 @@
 # skips that last wait (ten minutes as shipped) and says so; BAN=<seconds>
 # shortens the ban in the running server for the test (the file's own
 # number is then not what was waited for, which the line says).
+# Before that, twice one wrong password fewer than the limit and then the
+# right one: accepted both times, since a login that succeeds clears the
+# count. Last, the server again with the setting make env writes in a
+# cluster: more wrong passwords than the limit, nobody shut out.
+# MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 # Exit status 0 when every check holds; KEEP=1 leaves the containers.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -45,6 +50,8 @@ show() { sed 's/^/      /' <<<"$out"; }
 
 make_env
 certs
+mount=()
+[ "${MOUNT_CONFIG:-0}" != 1 ] || mount=(-v "$root/ejabberd/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z")
 "$ENGINE" network create "$priv" >/dev/null
 "$ENGINE" network create --subnet "$PUBLIC_NET" "$pub" >/dev/null
 # start_postgres, on the two networks (it holds the server's network namespace)
@@ -55,7 +62,7 @@ certs
     "$POSTGRES_IMAGE" postgres -c max_connections=200 >/dev/null
 "$ENGINE" run -d --name "$NAME" --network "container:$NAME-pg" \
     --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 \
-    -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" ${RUN_OPTS:-} "$IMAGE" >/dev/null
+    -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" ${mount[@]+"${mount[@]}"} ${RUN_OPTS:-} "$IMAGE" >/dev/null
 server_up
 ctl register ann "$DOMAIN" secret-ann >/dev/null
 
@@ -80,7 +87,15 @@ show
 check "from a private address $((max + 5)) wrong passwords are each refused as wrong, none shut out" has "wrong: $((max + 5)) refused, 0 shut out"
 check "and the right password is accepted at once" has "right password: accepted"
 
-# --- an address outside the private ranges: shut out at the limit
+# --- an address outside the private ranges: a login that succeeds clears what was counted
+for n in first second; do
+    out=$(from "$pub" $((max - 1)))
+    show
+    check "from a public address $((max - 1)) wrong passwords and the right one, the $n time: accepted (it counts failures in a row)" \
+        has "wrong: $((max - 1)) refused, 0 shut out" "right password: accepted"
+done
+
+# --- shut out at the limit
 out=$(from "$pub" "$max")
 show
 check "from a public address $max wrong passwords are each refused as wrong" has "wrong: $max refused, 0 shut out"
@@ -105,5 +120,16 @@ else
     show
     check "after the ban's $life seconds the public address is in again with the right password" has "right password: accepted"
 fi
+
+# --- with what make env gives a cluster's node: nobody is counted
+"$ENGINE" rm -f "$NAME" >/dev/null
+"$ENGINE" run -d --name "$NAME" --network "container:$NAME-pg" \
+    --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 -e EJABBERD_MACRO_FAIL2BAN_EXEMPT=all \
+    -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" ${mount[@]+"${mount[@]}"} ${RUN_OPTS:-} "$IMAGE" >/dev/null
+server_up
+out=$(from "$pub" $((max + 5)))
+show
+check "with FAIL2BAN_EXEMPT=all, as in a cluster: $((max + 5)) wrong passwords from a public address, none shut out, and the right one is accepted" \
+    has "wrong: $((max + 5)) refused, 0 shut out" "right password: accepted"
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

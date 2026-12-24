@@ -437,8 +437,10 @@ check "make check too, and also when DNS is WRONG before it" \
 check "a node that does not answer (an empty list) is WRONG, not ok" \
     eval 'rc=0; out=$("$root/cluster.sh" </dev/null) || rc=$?; [ $rc = 1 ] && grep -q "^WRONG  this host.s node" <<<"$out"'
 # failed logins are limited (ejabberd.yml: mod_fail2ban), never for the loopback and the private ranges
-check "ejabberd.yml limits failed logins: 20 an address, ten minutes, by the access rule never_banned" \
-    eval 'sed -n "/^  mod_fail2ban:/,/^  mod_host_meta:/p" "$root/ejabberd/ejabberd.yml" | tr -s " \n" " " | grep -q "mod_fail2ban: access: never_banned c2s_max_auth_failures: 20 c2s_auth_ban_lifetime: 600 "'
+check "ejabberd.yml limits failed logins: 20 an address, ten minutes, but for the access rule never_banned (the macro FAIL2BAN_EXEMPT)" \
+    eval 'sed -n "/^  mod_fail2ban:/,/^  mod_host_meta:/p" "$root/ejabberd/ejabberd.yml" | tr -s " \n" " " | grep -q "mod_fail2ban: access: FAIL2BAN_EXEMPT c2s_max_auth_failures: 20 c2s_auth_ban_lifetime: 600 " && line "$root/ejabberd/ejabberd.yml" "  FAIL2BAN_EXEMPT: never_banned"'
+check "in a cluster everybody is exempt (a balancer gives all clients one address), on a single server not" \
+    eval 'line "$t/state/cs.$D/settings.env" EJABBERD_MACRO_FAIL2BAN_EXEMPT=all && ! grep -q FAIL2BAN_EXEMPT "$t/state/plain.$D/settings.env"'
 check "the addresses never banned are the loopback and the private ranges; an IPv4 client seen as ::ffff:a.b.c.d falls under its IPv4 range, a public one under none" \
     python3 -c '
 import ipaddress, re, sys
