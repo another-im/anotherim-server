@@ -9,6 +9,7 @@ federation=on
 # takes Openfire's own service out and names the component conference)
 rooms=muc mux
 knows=ROOMS /opt/setup/openfire.properties ROOMS
+knows=MATRIGRAM /opt/setup/openfire.properties MATRIGRAM
 knows=RESERVED_NAMES /opt/setup/openfire.properties RESERVED_NAMES
 domains=one
 domains_why=Openfire serves one domain by design

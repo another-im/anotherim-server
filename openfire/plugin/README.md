@@ -2,7 +2,8 @@
 
 What anotherim-server adds to Openfire, one plugin of several modules
 (`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
-Openfire main at the commit the image pins; it needs no patched Openfire.
+Openfire main at the commit the image pins, or on the released 5.1.2 ("On a
+server our image did not set up" below); it needs no patched Openfire.
 MIT (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> ./build.sh [OUT]`
@@ -99,6 +100,45 @@ acknowledged is off while it is not, and the log says so at start.
   domain must be `push.<domain>` or a connected component.
 - No call from the Matrix gateway: there is none here.
 
+## On a server our image did not set up
+
+One jar for Openfire main and the released 5.1.2, built against main for
+Java 17. The plugin changes none of Openfire's settings. For push to work as
+above:
+
+1. Take the `pushnotification` plugin out if it is there: beside it push stays
+   off.
+2. Allow your App Server as an external component, `push.<domain>`, with a
+   secret of its own (Server Settings, External Components). An App Server
+   elsewhere needs nothing here.
+3. `xmpp.component.idle` = -1. Openfire disconnects a component that says
+   nothing for six minutes, and an App Server with nothing to push says
+   nothing.
+4. `stream.management.requestFrequency` = 1. Else a frozen phone is pushed only
+   once its connection ends.
+5. `route.all-resources` = true. Else a message reaches one of a person's
+   sessions, not all.
+
+What is not so is said at the start, a line in the log each, with the value
+found and what does not work for it.
+
+The other modules:
+
+| module | Openfire main | 5.1.2, which has no SASL2, Bind 2 or FAST |
+|---|---|---|
+| tombstones, moderation | on (tombstones with PostgreSQL) | off, not tried there: `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
+| quota | off until `quota.limit` is set: it deletes history | the same, and not tried there |
+| register, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
+
+What is off is said in the log too. On 5.1.2 nothing of it has run yet: the
+unit tests run on main's classes, and every class, method and field that the
+modules which can be on name was looked up in 5.1.2's and is there.
+
+The table `ofAnotherimPush` is made when the plugin is first loaded, on
+PostgreSQL or the embedded database; `anotherim_tombstones` with two triggers
+on `ofUser`, and `anotherim_archive_floor` (quota), by their modules, on
+PostgreSQL.
+
 ## tombstones, register, guests, access
 
 The accounts, as the ejabberd modules of these names have them. Properties
@@ -170,7 +210,7 @@ stores it: the next one, sent within the same moment, may pass the limit.
 
 | property | default | |
 |---|---|---|
-| `quota.limit` | 134217728 | bytes (up to 2147483647); 0 none |
+| `quota.limit` | none | bytes (up to 2147483647); 0 none. Our image sets 134217728 where there is no value |
 | `quota.interval` | 3600 | seconds; 0 by `openfirectl` alone |
 
 ## moderation

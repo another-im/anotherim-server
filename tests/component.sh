@@ -153,8 +153,12 @@ assert set(c)=={\"domain\",\"secret\",\"xmpp\",\"matrix\"}" "$t/state/mg-$s.$D/m
 done
 check "SERVER=prosody: MATRIGRAM=1 in settings.env and the secret in prosody.env" \
     eval 'line "$t/state/mg-prosody.$D/settings.env" MATRIGRAM=1 && grep -q "^MATRIX_SECRET=x" "$t/state/mg-prosody.$D/prosody.env"'
+check "SERVER=openfire: the same in its settings.env and openfire.env, the secret its own" \
+    eval 'line "$t/state/mg-openfire.$D/settings.env" MATRIGRAM=1 && m=$(sed -n "s/^MATRIX_SECRET=\(x.*\)/\1/p" "$t/state/mg-openfire.$D/openfire.env") && [ -n "$m" ] && [ "$(grep -c "=$m\$" "$t/state/mg-openfire.$D/openfire.env")" = 1 ]'
 check "FEDERATION=off with it is refused: Matrix federates with every server or is off" \
     grep -q 'FEDERATION=off and the Matrix gateway (matrigram): it would still federate with every Matrix server' <<<"$(mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 FEDERATION=off || true)"
+check "make up does not start an Openfire image that does not know matrix.<domain>" \
+    grep -q 'make up: MATRIGRAM=1 is set, and the image .* does not know that setting' <<<"$(mk up COMPOSE="echo compose-would-run" DOMAIN=mg-openfire.$D || true)"
 mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 MATRIGRAM=0 >/dev/null
 check "MATRIGRAM=0 turns it off; its file and its secret stay" \
     eval '! grep -q matrigram "$t/state/mg-ejabberd.$D/compose.env" && [ -f "$t/state/mg-ejabberd.$D/matrigram/config.json" ] && grep -q MATRIX_COMPONENT "$t/state/mg-ejabberd.$D/secrets.env"'

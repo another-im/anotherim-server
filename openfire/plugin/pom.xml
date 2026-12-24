@@ -54,7 +54,8 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <configuration>
-                    <release>21</release>
+                    <!-- 5.1.2 runs on 17 -->
+                    <release>17</release>
                 </configuration>
             </plugin>
             <!-- Assembles the plugin jar from the shared descriptor. -->
