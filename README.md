@@ -1289,8 +1289,9 @@ A reverse proxy on 443 is the deployment's choice.
 
 The published ports must reach the containers with each client's own
 address: ejabberd's per-address limits (one registration an address per
-`REGISTRATION_TIMEOUT`, the guests' rate) and the Telegram gateway's (its
-rate limit and its places for streams) key on it. A port forwarder that relays connections in user space shows every
+`REGISTRATION_TIMEOUT`, the guests' rate, the limit on failed logins) and
+the Telegram gateway's (its rate limit and its places for streams) key on
+it. A port forwarder that relays connections in user space shows every
 client as one internal address, and those limits then act on all users
 together: one registration holds back everyone's, one video seek slows
 every user's files. Rootless Podman relays a compose network's

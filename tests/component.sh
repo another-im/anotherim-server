@@ -388,6 +388,21 @@ printf '#!/bin/sh\ncase "$*" in *list_cluster_detailed*) cat "%s/parted" ;; *) e
 printf '%s\n' "$parted" > "$tmp/parted"
 check "make status on such a cluster ends with an error and the line" \
     eval 'rc=0; out=$(mk status DOMAIN=cs.$D COMPOSE="$tmp/compose-stub") || rc=$?; [ $rc != 0 ] && grep -q "^WRONG  the node ejabberd@ejabberd2" <<<"$out"'
+# failed logins are limited (ejabberd.yml: mod_fail2ban), never for the loopback and the private ranges
+check "ejabberd.yml limits failed logins: 20 an address, ten minutes, by the access rule never_banned" \
+    eval 'sed -n "/^  mod_fail2ban:/,/^  mod_host_meta:/p" "$root/ejabberd/ejabberd.yml" | tr -s " \n" " " | grep -q "mod_fail2ban: access: never_banned c2s_max_auth_failures: 20 c2s_auth_ban_lifetime: 600 "'
+check "the addresses never banned are the loopback and the private ranges; an IPv4 client seen as ::ffff:a.b.c.d falls under its IPv4 range, a public one under none" \
+    python3 -c '
+import ipaddress, re, sys
+t = open(sys.argv[1]).read()
+nets = [ipaddress.ip_network(n) for n in re.findall(r"^      - (\S+)$", t[t.index("  private_addresses:"):t.index("## The administrator")], re.M)]
+def exempt(a):      # as ejabberd matches: an IPv4 address in IPv6 dress against the IPv4 ranges
+    a = ipaddress.ip_address(a); a = getattr(a, "ipv4_mapped", None) or a
+    return any(a.version == n.version and a in n for n in nets)
+assert len(nets) == 7, nets
+for a in "127.0.0.1 ::1 10.89.0.5 ::ffff:10.89.0.5 172.20.1.1 192.168.1.9 ::ffff:192.168.1.9 100.64.3.3 fd00::5".split(): assert exempt(a), a
+for a in "203.0.113.7 ::ffff:203.0.113.7 2001:db8::7 172.32.0.1 100.128.0.1 8.8.8.8".split(): assert not exempt(a), a
+' "$root/ejabberd/ejabberd.yml"
 # DOMAIN and IP are looked at before anything is made of them
 for bad in ../x 'Chat.example.org' 'a..example.org' '.example.org' 'example.org.' 'a b.example.org'; do
     check "DOMAIN='$bad' is refused, and no directory is made for it" \

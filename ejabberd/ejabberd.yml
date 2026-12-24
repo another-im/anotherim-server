@@ -389,6 +389,21 @@ acl:
     ip:
       - 127.0.0.0/8
       - ::1/128
+  ## Addresses that are never banned for failed logins (the access rule
+  ## never_banned, mod_fail2ban below): the loopback and the private
+  ## ranges. Behind a forwarder that relays in user space (rootless
+  ## Podman) every client arrives from one such address, and a ban would
+  ## shut everybody out; there the limit does nothing. An IPv4 client on a
+  ## listener of "::" is seen as ::ffff:a.b.c.d and matches its IPv4 range.
+  private_addresses:
+    ip:
+      - 127.0.0.0/8
+      - ::1/128
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - fc00::/7
   ## The administrator: admin@<domain>, the whole address. The operator
   ## makes the account (ejabberdctl register admin <domain> <password>); no
   ## client can (role_names below). By the name alone, as this was before
@@ -483,6 +498,8 @@ access_rules:
   quota:
     - deny: quota_exempt
     - allow: all
+  never_banned:
+    - allow: private_addresses
   register:
     - deny: guest_names
     - deny: role_names
@@ -608,6 +625,15 @@ modules:
     max_logins_per_ip: 20
     login_window: 60
     max_sessions: 1000
+  ## Failed logins are limited: 20 from one address and that address is
+  ## refused for ten minutes (not the release's hour: a phone with an old
+  ## password must not shut a whole office, or a mobile operator's shared
+  ## address, out for long; a guesser is still held to 20 tries in ten
+  ## minutes). Never the loopback and the private ranges (never_banned).
+  mod_fail2ban:
+    access: never_banned
+    c2s_max_auth_failures: 20
+    c2s_auth_ban_lifetime: 600     # seconds
   mod_host_meta:
     websocket_url: "wss://@HOST@:5443/websocket"
   mod_http_api: {}
