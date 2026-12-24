@@ -48,7 +48,7 @@ local DOMAIN_NS = set.new {
 ---------------------------------------------------------------------------
 -- The login
 ---------------------------------------------------------------------------
-local guests, count = {}, 0;   -- the guests logged in: name -> true
+local guests, count = {}, 0;   -- the guests with a bound session: name -> true
 local logins = {};             -- address -> { since, count }
 
 local V4_MAPPED = ("\0"):rep(10) .. "\255\255";
@@ -141,11 +141,20 @@ local function logged_in(event)
 	if not session.guest or session.username ~= session.guest then return end
 	session.role = prosody.hosts[host].authz.get_role_by_name("prosody:guest");
 	session.fast_token_request = nil;
-	if not guests[session.guest] then guests[session.guest] = true; count = count + 1 end
 	if session.conn and session.conn.setlimit then session.conn:setlimit(rate) end
 end
 module:hook("sasl2/c2s/success", logged_in, 999);
 module:hook("authentication-success", logged_in, 1000);
+
+-- A guest is counted (guests_max) when it binds, since only a bound session
+-- is taken off again (resource-unbind): one that logs in and drops its
+-- connection is no guest yet. The logins an address makes are counted above.
+module:hook("resource-bind", function (event)
+	local name = event.session.guest;
+	if not name or guests[name] then return end
+	guests[name] = true;
+	count = count + 1;
+end);
 
 ---------------------------------------------------------------------------
 -- The fence
