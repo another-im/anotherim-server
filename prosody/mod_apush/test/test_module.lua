@@ -45,6 +45,7 @@ end });
 local module = { host = HOST, _log = function () end };
 local function option(_, _, default) return default end
 module.get_option_number, module.get_option_boolean = option, option;
+function module:get_option_inherited_set() return require "prosody.util.set".new { "smacks" } end
 function module:depends() end
 function module:log() end
 function module:add_feature() end

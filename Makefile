@@ -30,6 +30,9 @@
 #   make test-prosody-mux [ROOMS_AS=side|rooms]  live: MUX inside a Prosody deployment, beside its rooms or as them (tests/prosody-mux.sh)
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
+#   make modules [SERVER=prosody]      our modules alone, for a server you keep yourself, into dist/ with their
+#                                      checksums: Prosody's as one .deb (prosody/MODULES.md), ejabberd's as module-deb's
+#   make test-prosody-modules          live: that .deb on Debian 13's own Prosody (tests/prosody-modules.sh)
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.12-1 .deb, loaded and used
 #   make test-deb-upgrade FROM_DEBS=DIR  live: a 26.09 .deb server with DIR's packages and its data, upgraded and rolled back
@@ -130,6 +133,21 @@ publish:
 
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
+
+# Our modules alone, for a server the operator keeps himself: a server's
+# own <server>/modules.sh makes them, and ejabberd's are module-deb's.
+.PHONY: modules
+modules:
+	@if [ -x $(server)/modules.sh ]; then $(server)/modules.sh $(ENGINE) dist; \
+	elif [ $(server) = ejabberd ]; then $(MAKE) --no-print-directory module-deb; \
+	else echo "make modules: SERVER=$(server) has no package of its modules yet" >&2; exit 1; fi
+
+# prosody/modules.sh's package on a clean Debian 13 with its own Prosody:
+# installed, used, Prosody upgraded under it, removed. ~3 min.
+.PHONY: test-prosody-modules
+test-prosody-modules:
+	$(MAKE) --no-print-directory modules SERVER=prosody
+	ENGINE=$(ENGINE) tests/prosody-modules.sh
 
 # The modules and the patch package as .debs under dist/, for ProcessOne's
 # ejabberd 26.12-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
