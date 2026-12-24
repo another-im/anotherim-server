@@ -25,6 +25,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 : "${OLD_IMAGE:?the 0.1.1 image}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
+# compose takes ${IMAGE} from the environment before compose.env: the new
+# image is kept under another name here, and IMAGE is not left exported
+NEW_IMAGE=$IMAGE; unset IMAGE
 DOMAIN=${DOMAIN:-move01.test} IP=127.0.0.1
 old=$(mktemp -d "${TMPDIR:-/tmp}/move01.XXXXXX")
 git -C "$root" archive v0.1.1 | tar -xf - -C "$old"
@@ -102,9 +105,9 @@ ocompose down >/dev/null 2>&1    # the containers; the volumes stay
 
 echo "--- step 3: this tree's make env on the same state directory (MOVED_FROM_01=1)"
 cp -a "$ostate" "$nstate"
-out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1 || true)
+out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1 || true)
 check "without MOVED_FROM_01=1 make env refuses the 0.1 state directory" matches 'deployment of the 0.1 line'
-out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MOVED_FROM_01=1 2>&1) || true
+out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MOVED_FROM_01=1 2>&1) || true
 show
 check "with it make env writes the new deployment" grep -q 'compose.postgres.yaml' "$nstate/compose.env"
 which=ncompose

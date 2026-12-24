@@ -509,10 +509,17 @@ docker compose --env-file state/chat.example.org/compose.env up -d    # or podma
   which; their volumes stay;
 - when the server's own container has to be made anew (a new image, a
   part turned on or off that changes its ports or settings), it says so,
-  stops all of the deployment's containers and starts them again: apushd
-  and the parts run in the server's network, and Podman does not replace
-  a container others depend on. The users are disconnected for that
-  time and reconnect by themselves; no volume is touched;
+  and on Podman stops all of the deployment's containers and starts them
+  again: apushd and the parts run in the server's network, and Podman
+  does not replace a container others depend on. With Docker, compose
+  replaces the server's container itself, the shorter way (not run by us
+  on Docker). Either way everybody is disconnected while the server
+  starts anew, and reconnects by themselves; no volume is touched.
+  Measured on Podman, on a loaded machine: 35 seconds from `make up` to
+  the server answering again. Turning the group rooms on or off does
+  that (MUX adds ports to the server's service); turning the Telegram
+  gateway on or off does not, and a `make up` with nothing changed
+  touches no container;
 - with `CERTS=acme` it asks for the certificate once (below).
 
 Compose can be used the same way by hand; it does none of these.
@@ -2199,8 +2206,8 @@ make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_clo
 make test-prosody-mux   # live: MUX inside a Prosody deployment, beside its own rooms (ROOMS_AS=side) or as them (ROOMS_AS=rooms); IMAGE= a Prosody image
 make test-prosody-combos # live: Prosody by combination of push modules (PUSH=both|cloud_notify|none) and of ours (OURS=); tests/prosody-probe.sh measures the account probe on what it leaves up
 make test-ejabberd      # live: a deployment on ejabberd as make env writes it, used as a person uses it; SETTINGS="MUX=1 TACKYGRAM=1" and the like for the parts
-make test-switch        # live: the parts turned on one at a time, all together, off and on again, on a deployment with a person's data in it; SERVER= for the other servers
-make test-update        # live: a running deployment on an older image (OLD_IMAGE=) takes the new one by make env and make up; not passed yet
+make test-switch        # live: the parts turned on one at a time, all together, off and on again, on a deployment with a person's data in it; SERVER= for the other servers (ejabberd: 43 of 43)
+make test-update        # live: a running deployment on an older image (OLD_IMAGE=) takes the new one by make env and make up
 make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) moved to this line by the by-hand steps this README had: it does NOT pass, the steps do not work; kept for the import that is being written
 make test-ejabberd-deb  # live: ProcessOne's 26.12-1 package as a person uses it, alone or with our .debs (PACKAGES="mod-apush", "all")
 make test-prosody-modules # live: make modules SERVER=prosody on a clean Debian 13, used, Prosody upgraded under it, removed; ~4 min
