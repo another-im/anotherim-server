@@ -155,10 +155,6 @@ final class OpenfireServer implements Server {
         }
     }
 
-    boolean seesUnacked() {
-        return unacked != null;
-    }
-
     Packet queued(LocalClientSession s, Message sent) {
         try {
             return unacked == null || !Base.streamManager(s).isEnabled() ? null : unacked.copyOf(Base.streamManager(s), sent);

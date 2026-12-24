@@ -25,7 +25,7 @@ record Settings(long graceMs, long deferredMaxMs, long windowMs, long unackedMes
 
     /** Whether Openfire asks for an acknowledgement of each stanza; else a healthy client may be silent for long. */
     static boolean asksEachTime() {
-        return JiveGlobals.getIntProperty("stream.management.requestFrequency", 5) == 1;
+        return JiveGlobals.getLongProperty("stream.management.requestFrequency", 5) == 1;
     }
 
     /** Days a registration no session enabled again is kept; 0 for ever. */

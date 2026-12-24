@@ -84,6 +84,7 @@ public class Setup {
             db.setAutoCommit(false);
             if (version(db, "openfire") < 0) firstStart(db);
             settings(db);
+            quota(db);
             password(db, "admin", need("ADMIN_PASSWORD"));
             rooms(db);
             components(db);
@@ -225,6 +226,11 @@ public class Setup {
                 if (!value.isEmpty()) run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES (?, ?, 0)", kv[0], value);
             }
         }
+    }
+
+    /** Our plugin's quota is off until its limit is set. 128 MiB here; another number, or 0 for none, stays. */
+    static void quota(Connection db) throws SQLException {
+        run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES ('plugin.anotherim.quota.limit', '134217728', 0) ON CONFLICT (name) DO NOTHING");
     }
 
     /** The account's password, as the hashes Openfire logs in with; nothing when there is no such account. */

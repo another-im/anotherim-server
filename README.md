@@ -296,8 +296,8 @@ message for a bare address to one of the person's sessions, not to all,
 unless `route.all-resources` is `true` (our image sets it, with or without
 our plugin); RFC 6121 8.5.2.1.1 allows either. The two plugins
 (`openfire/plugin/`, `openfire/privilege-plugin/`) can be added to a released
-Openfire 5.1.2 too: push and XEP-0356 are there, the modules that need SASL2
-are off; what to set is in their READMEs. In the container, `openfirectl` has `status`, and with
+Openfire 5.1.2 too, for push and XEP-0356: what to set, and what is off there,
+is in their READMEs. In the container, `openfirectl` has `status`, and with
 our plugin `quota`, `quota-cleanup`, `tombstones` and `free` (a deleted
 name given free). What our plugin does and how it differs from `mod_apush`:
 [openfire/plugin/README.md](openfire/plugin/README.md).
