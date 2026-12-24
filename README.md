@@ -523,12 +523,27 @@ first of its day), with nothing behind it, and its image has that tag;
 all there is to do. With a date tag (`IMAGE=...:20261224.1`) a newer release
 is a new name: `make env ... IMAGE=...:<the newer tag>`, then `make up`.
 
-The releases before this scheme were 0.1.0 and 0.1.1, with the image tags
-`:0.1.0`, `:0.1.1` and `:0.1`. No later release moves those three: a
-deployment that names one of them stays on that image until its `IMAGE=`
-is changed (`make show DOMAIN=<domain>` says so): `make env DOMAIN=<domain>
-IP=... IMAGE=dev.another.im/another-im/anotherim-server:latest`, or a date
-tag, then `make update`. Nothing else of the deployment changes by that. An image built on the machine (`make image`) is not on a registry and
+**The 0.1 line is another line.** 0.1.0 and 0.1.1 keep the accounts in
+mnesia; everything since keeps them in PostgreSQL, and neither image starts
+on the other's deployment. Their image tags are `:0.1.0`, `:0.1.1` and
+`:0.1`, and `:0.1` is the one that a fix of that line moves; `:latest` is
+the date-tagged line alone.
+
+- A deployment made with 0.1.x: let its `IMAGE=` say `...:0.1`, not
+  `:latest` (`make show DOMAIN=<domain>` tells you which line a deployment
+  is of), and update it with that line's `make update`.
+- A deployment made by this tree names `:latest` or a date tag. Until the
+  first date-tagged release is published, `:latest` on the registry is
+  still the 0.1 line: build the image here (`make image`) or name a tag of
+  this line at `make env`.
+- Moving a 0.1.x deployment to this line is by hand and not automated, and
+  no test of this repository runs it: stop the server, `ejabberdctl
+  export2sql <domain> <file>` with the 0.1 image, make the deployment anew
+  with this tree's `make env` (it keeps the secrets), `make pg-schema`,
+  `psql -f <file>` into the new database, then `make up`. Keep the old
+  `database` volume until you have seen your accounts, rosters and
+  archives in the new one. This tree's `make env` on a 0.1.x state
+  directory does not ask: it writes the PostgreSQL settings at once. An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
 Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
 `DELTAGRAM_IMAGE=` and `MUX_IMAGE=` at `make env`.

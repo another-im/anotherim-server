@@ -105,6 +105,11 @@ row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
 row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"
-# a tag of the old numbered releases gets no newer image
-! sed -n 's/^IMAGE=//p' "$state/compose.env" | grep -q ':0\.[0-9]' ||
-    row "" "IMAGE names a 0.x tag, which no later release moves: for the releases since (tags YYYYMMDD.N) make env ... IMAGE=<the same name>:latest, or a date tag, then make update"
+# The 0.1 line (0.1.0, 0.1.1: accounts in mnesia) and the date-tagged line
+# (PostgreSQL) are two: a deployment of the first stays on :0.1, and one
+# of the second names no 0.x tag.
+if grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null; then
+    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 and not :latest, which is the newer line and does not start on this state. Moving to the newer line: README.md, \"Images\""
+elif sed -n 's/^IMAGE=//p' "$state/compose.env" | grep -q ':0\.[0-9]'; then
+    row "" "IMAGE names a tag of the 0.1 line, which does not start on this deployment's settings (PostgreSQL): make env ... IMAGE=<the same name>:latest, or a date tag, then make update"
+fi
