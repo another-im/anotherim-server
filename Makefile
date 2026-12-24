@@ -460,7 +460,12 @@ pg-schema:
 # part that make env turned off are taken away (--remove-orphans: compose
 # alone would leave them running, and on podman they keep the server's
 # container from being made anew), which the line before says; a volume is
-# never touched. Then,
+# never touched. When the server's own container must be made anew (a part
+# turned on or off that changes its ports or settings), the deployment's
+# containers are taken down first and all started again: apushd and the
+# parts run in the server's network, and podman does not remove a container
+# others depend on ('has dependent containers which must be removed before
+# it'), so compose up alone ended there with an error. Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
@@ -475,6 +480,10 @@ up:
 	@have=$$($(compose) config --services 2>/dev/null); [ -z "$$have" ] || \
 	    gone=$$($(compose) ps -a --format '{{.Service}}' 2>/dev/null | sort -u | grep -vxF "$$have" | xargs); \
 	[ -z "$${gone:-}" ] || echo "make up: taking away the containers of $$gone, which this deployment no longer has; what they kept (their volumes) stays"
+	@if $(compose) --dry-run up -d --remove-orphans 2>&1 | grep -Eq 'Container .*[-_]$(server)[-_]1 +Recreate'; then \
+	    echo "make up: $(server)'s container is made anew (its settings changed), and those that share its network with it: all of the deployment's containers are stopped first and started again; volumes are not touched"; \
+	    $(compose) down --remove-orphans; \
+	fi
 	$(compose) up -d --remove-orphans
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \
