@@ -1,0 +1,10 @@
+# The community modules the image takes from https://hg.prosody.im/prosody-modules/
+# at the commit REV, each file checked by its SHA-256 (prosody/Dockerfile).
+# To move to a newer commit: REV, then the sums of the files there.
+# REV ab902813457ccbe7b691f156cb0b7b509dcff8ef
+aab7c412d0d74ff1174c7c4ec4463e2755907ef59316aa752e1e93ea366d054c  mod_sasl2/mod_sasl2.lua
+c111a83c79d7e969e76f0b0dc2808d8a556ae3e1adc7f9e00292e84a0da57492  mod_sasl2_bind2/mod_sasl2_bind2.lua
+5b0b96fc765aa47c7e7768fdaa1106f9a6d11ef543efbe787753652065152a03  mod_sasl2_sm/mod_sasl2_sm.lua
+1c21d97918b064614b4b59c9132e727176665ec45c879b8e57aa29c547645de4  mod_sasl2_fast/mod_sasl2_fast.lua
+ef3b8bd63d1236c754f2ecbfa74ff23bfb8ca9e13d2143301c5266dc3fc65937  mod_client_management/mod_client_management.lua
+26da8e40c7c1afd9b0e2b0717e8296150a0552a74ac8926eb10feb97ed2ca408  mod_muc_moderation/mod_muc_moderation.lua

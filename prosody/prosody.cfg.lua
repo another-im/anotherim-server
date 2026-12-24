@@ -1,0 +1,184 @@
+-- anotherim-server's Prosody, as the image carries it at
+-- /etc/prosody/prosody.cfg.lua: one file for every deployment with
+-- SERVER=prosody. What differs between deployments is in the environment
+-- (ENV_<NAME> here is the container's <NAME>), which `make env` writes into
+-- state/<domain>/settings.env and prosody.env (prosody/env.sh):
+--
+--   XMPP_DOMAIN           the one virtual host
+--   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
+--   USER_INVITES          1: every account may invite new accounts; 0: the
+--                         admins alone
+--   UPLOAD_URL            where uploads are put and read: https://upload.<domain>/files/,
+--                         the operator's TLS proxy to the plain HTTP port (5445)
+--   SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER, SQL_PASSWORD
+--                         the PostgreSQL (its TLS, SQL_SSL=1, is libpq's
+--                         PGSSLMODE, set by entrypoint.sh)
+--   TURN_SECRET           shared with the TURN server beside (compose.prosody.yaml)
+--   PUSH_SECRET           push.<domain>'s, apushd
+--   MUX, TACKYGRAM        1: the component mux.<domain>, telegram.<domain>
+--   MUX_SECRET, TELEGRAM_SECRET
+--                         their secrets, each its own
+--
+-- Beside ejabberd/ejabberd.yml, which this follows wherever Prosody can;
+-- where it cannot, README.md "Two servers" says so.
+
+local domain = ENV_XMPP_DOMAIN
+
+-- UPLOAD_URL's parts: https://host[:port] and /path
+local upload_origin, upload_path = ENV_UPLOAD_URL:match("^(https?://[^/]+)(.-)/*$")
+local upload_host = upload_origin:match("^https?://([^:]+)")
+
+-- No admin by name: a name could be registered by whoever holds an
+-- invitation. `prosodyctl shell invite create_account --admin admin@<domain>`
+-- (README.md, "Accounts and invitations") makes one by role.
+admins = { }
+
+pidfile = "/run/prosody/prosody.pid"
+log = { { levels = { min = "info" }, to = "console" } }
+plugin_paths = { "/usr/local/lib/prosody/modules" }
+
+---- Storage: PostgreSQL for everything but the uploaded files
+storage = "sql"
+sql = {
+	driver = "PostgreSQL";
+	host = ENV_SQL_HOST;
+	port = Lua.tonumber(ENV_SQL_PORT);
+	database = ENV_SQL_DATABASE;
+	username = ENV_SQL_USER;
+	password = ENV_SQL_PASSWORD;
+}
+
+---- Certificates: what entrypoint.sh found in /certs, a pair of files a
+-- certificate; it signals Prosody when they change
+certificates = "/run/prosody/certs"
+
+---- Login: SCRAM-SHA-256 with channel binding, over TLS only, and FAST's
+-- tokens (mod_sasl2_fast). One hash is kept, no password. OAUTHBEARER would
+-- come with mod_tokenauth (mod_client_management loads it); nothing here
+-- issues such tokens.
+authentication = "internal_hashed"
+password_hash = "SHA-256"
+disable_sasl_mechanisms = { "PLAIN"; "LOGIN"; "DIGEST-MD5"; "SCRAM-SHA-1"; "SCRAM-SHA-1-PLUS"; "OAUTHBEARER" }
+c2s_require_encryption = true
+c2s_ports = { 5222 }
+c2s_direct_tls_ports = { 5223 }
+c2s_timeout = 120
+
+---- Federation: TLS and a certificate that is valid for the name
+s2s_ports = { 5269 }
+s2s_require_encryption = true
+s2s_secure_auth = true
+
+---- Limits: bytes a second of one connection (bursts of two seconds'), the
+-- size of a stanza
+limits = {
+	c2s = { rate = "10kb/s" };
+	s2sin = { rate = "100kb/s" };
+}
+c2s_stanza_size_limit = 262144
+s2s_stanza_size_limit = 524288
+-- A connection silent for four minutes is asked for an acknowledgement
+-- (XEP-0198; others get a space, a WebSocket a ping), and closed when it is
+-- as silent four minutes more
+network_settings = { read_timeout = 240 }
+
+---- Components (XEP-0114), on the loopback only. The three ports are the
+-- ones ejabberd's listeners have, so that a component's settings are the
+-- same on both servers; Prosody knows a component by its name and secret,
+-- on any of them, and lets it send from its own name alone.
+component_ports = { 5347; 5348; 5350 }
+component_interfaces = { "127.0.0.1" }
+
+---- HTTP: 5443 with the domain's certificate (the WebSocket, host-meta,
+-- uploads), 5445 plain, for the operator's TLS proxy to the uploads
+https_ports = { 5443 }
+http_ports = { 5445 }
+http_paths = { websocket = "/websocket" }
+http_external_url = "https://"..domain..":5443/"
+
+modules_enabled = {
+	-- Prosody's own
+	"disco"; "roster"; "saslauth"; "tls"; "s2s_bidi"; "dialback"; "limits"; "admin_shell";
+	"blocklist"; "bookmarks"; "carbons"; "csi_simple"; "lastactivity"; "mam"; "offline";
+	"pep"; "ping"; "private"; "smacks"; "time"; "vcard4"; "vcard_legacy"; "version";
+	"http"; "websocket"; "http_altconnect"; "turn_external";
+	-- accounts: XEP-0077 with an invitation alone (XEP-0401, XEP-0445), a
+	-- deleted account's name never registered again
+	"register_ibr"; "register_limits"; "user_account_management"; "tombstones";
+	"invites"; "invites_adhoc"; "invites_register";
+	-- XEP-0357 push, and another.im's decisions and sealed summaries (ours)
+	"cloud_notify"; "apush";
+	-- community modules (prosody/modules.sha256): XEP-0388 SASL2, XEP-0386
+	-- Bind 2, XEP-0198 inline, XEP-0484 FAST, XEP-0494 client access
+	"sasl2"; "sasl2_bind2"; "sasl2_sm"; "sasl2_fast"; "client_management";
+}
+
+---- Registration: with an invitation, one account an address every
+-- REGISTRATION_TIMEOUT seconds (Prosody has no proof of work)
+allow_registration = true
+registration_invite_only = true
+if ENV_REGISTRATION_TIMEOUT ~= "infinity" then
+	min_seconds_between_registrations = Lua.tonumber(ENV_REGISTRATION_TIMEOUT)
+end
+allow_user_invites = ENV_USER_INVITES == "1"
+allow_contact_invites = true
+
+---- Archives: kept until deleted, as ejabberd's (no quota per account here)
+archive_expires_after = "never"
+default_archive_policy = true
+max_archive_query_results = 250
+
+pep_max_items = 10000
+
+---- A dropped session is held for resumption five minutes, one with push
+-- enabled a day, five minutes again from its first push
+smacks_hibernation_time = 300
+push_max_hibernation_timeout = 86400
+
+---- STUN and TURN: the server beside (XEP-0215, credentials for a day)
+turn_external_host = domain
+turn_external_port = 3478
+turn_external_tcp = true
+turn_external_secret = ENV_TURN_SECRET
+
+VirtualHost (domain)
+
+Component ("conference."..domain) "muc"
+	name = "Rooms"
+	modules_enabled = { "muc_mam"; "muc_moderation" }
+	restrict_room_creation = "local"
+	muc_room_default_persistent = true
+	-- a new room takes others at once, as ejabberd's, not once it is configured
+	muc_room_locking = false
+	muc_log_expires_after = "never"
+	max_archive_query_results = 250
+
+Component ("upload."..domain) "http_file_share"
+	name = "Uploads"
+	http_host = upload_host
+	http_external_url = upload_origin.."/"
+	http_paths = { file_share = upload_path ~= "" and upload_path or "/" }
+	http_file_share_size_limit = 104857600
+	-- an account's uploads of a day
+	http_file_share_daily_quota = 1073741824
+	http_file_share_expires_after = "never"
+	http_file_share_access = ENV_TACKYGRAM == "1" and { "telegram."..domain } or { }
+
+-- the sticker catalogue (README.md "Sticker packs"): nodes made by the admins
+Component ("pubsub."..domain) "pubsub"
+	name = "Publish-subscribe"
+	pubsub_max_items = 10000
+
+-- apushd, the push App Server
+Component ("push."..domain)
+	component_secret = ENV_PUSH_SECRET
+
+if ENV_MUX == "1" then
+	Component ("mux."..domain)
+		component_secret = ENV_MUX_SECRET
+end
+
+if ENV_TACKYGRAM == "1" then
+	Component ("telegram."..domain)
+		component_secret = ENV_TELEGRAM_SECRET
+end
