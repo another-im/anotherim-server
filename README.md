@@ -51,9 +51,10 @@ not mail hosting and there are no IMAP mailboxes, and `make env` says so in
 a line when you choose it. Its image is not released yet: until then the
 word and the switch are
 answered "not available yet" unless you give an image of your own
-(`DELTAGRAM_IMAGE=`). `matrix` has nothing behind it now: the Matrix
-gateway is switched off ("Matrix" below) and what replaces it is not
-available yet, so `make env` refuses the word and says why. The parts' own
+(`DELTAGRAM_IMAGE=`). `matrix` is the same: ejabberd's own Matrix gateway
+is switched off ("Matrix" below), and matrigram, which replaces it, has no
+released image yet, so `make env` refuses the word and says why unless you
+give an image (`MATRIGRAM_IMAGE=`). The parts' own
 switches work as before, alone or beside `PROTOCOLS`.
 
 A choice the server cannot meet is refused, with the reason and what can be
@@ -170,6 +171,7 @@ Realtime.
 | MUX: voice | in MUX's own container | the same | the same |
 | MUX: guests from a link | `mod_guests` [`test-guests`] | `mod_guests` for Prosody [`test-prosody`] | our plugin: the login, its proof, fence and number [`test-openfire`]; a guest inside a MUX room is not tested |
 | Matrix (`MATRIX_GW=1`) | `mod_matrix_gw` [`test-matrix`] | no | no |
+| Matrix (`MATRIGRAM=1`), no image yet | the component's place, configured | the same | the same |
 | sticker packs on `pubsub.<domain>` | stock | stock, nodes made by the admins | not tested here |
 | **Files and calls** | | | |
 | uploads (XEP-0363) | stock [`test-login`] | stock, 1 GiB an account a day [`test-prosody`] | the HTTP File Upload plugin, patched [`test-openfire`] |
@@ -177,7 +179,7 @@ Realtime.
 | STUN and TURN with credentials (XEP-0215) | stock | stock, with eturnal beside it [`test-prosody`] | the External Service Discovery plugin, patched, with eturnal beside it [`test-openfire`] |
 | **Running it** | | | |
 | certificates: files, Let's Encrypt | stock [`test-acme`] | stock, with lego beside it for Let's Encrypt [`test-prosody`] | files: a new one is served without dropping the clients, a patch [`test-openfire`]; Let's Encrypt with lego beside it, configured |
-| backup | `pg_dump`, the `uploads` volume, `state/<domain>/` | `pg_dump`, the `prosody` volume, `state/<domain>/` | `pg_dump`, the `openfire` volume, `state/<domain>/` |
+| backup | `pg_dump`, the `uploads` volume, `state/<domain>/`; with matrigram its volume `matrigram` (the signing key) | `pg_dump`, the `prosody` volume, `state/<domain>/`; with matrigram its volume | `pg_dump`, the `openfire` volume, `state/<domain>/`; with matrigram its volume |
 | a cluster (`MODE=cluster`) | stock, and patches [`test-cluster`] | no: one process | no: one Openfire |
 
 ### Tested: servers and components
@@ -1383,6 +1385,28 @@ it.
 
 A `/.well-known/matrix/server` that names this server, or a published port
 8448, has no use while it is off.
+
+**matrigram** ([its repository](https://dev.another.im/another-im/matrigram))
+takes its place: a program beside the server, with any of the three, as
+the component `matrix.<domain>`. It has no released image yet, so
+`MATRIGRAM=1` is answered "not available yet" unless `MATRIGRAM_IMAGE=`
+names one; its place is ready and has not been run:
+
+- the server gives it a component listener (ejabberd 5352, Prosody 5352,
+  Openfire its one port 5347), a secret of its own and no privilege;
+- other Matrix servers reach it on tcp 8448, with the domain's
+  certificate; the accounts are `@user:<domain>`. It federates with every
+  Matrix server or is off, so `FEDERATION=off` beside it is refused
+  unless `MATRIX_FEDERATION=on` says it is meant;
+- `make env` writes its one file of configuration,
+  `state/<domain>/matrigram/config.json`, readable by its container's
+  user alone since the component's secret is in it;
+- **back up the volume `matrigram`**: it holds the gateway's signing key,
+  which is the domain's identity to the Matrix federation. With a lost key
+  the domain is a new server to every other one, and nothing brings the
+  old one back.
+
+It serves the first domain alone, and one instance, also beside a cluster.
 
 ### Guests
 

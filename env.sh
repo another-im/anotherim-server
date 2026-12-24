@@ -430,6 +430,13 @@ secret=$(component PUSH_COMPONENT "$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=
 for c in $(components); do
     if s=$(cget "$c" secret); then
         set -- $s
+        # a part whose map is made when it is first on (secret_on=): until
+        # then no line, and the image's configuration has an empty map
+        if cget "$c" secret_on >/dev/null && ! is_on "$c" && ! grep -q "^EJABBERD_MACRO_$1=" "$state/secrets.env"; then
+            eval "secret_$3="
+            hook "${c}_secrets"
+            continue
+        fi
         v=$(component "$1" "$2$(rand)" "$(rooms_label "$c")") || exit 1
         eval "secret_$3=\$v"
     fi

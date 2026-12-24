@@ -1,10 +1,31 @@
-# Not released yet: matrigram, the Matrix gateway that takes the place of
-# mod_matrix_gw (components/matrix_gw, switched off), in a release of its
-# own. Here so that asking for it is answered plainly; docs/components.md,
-# "A part that is planned".
+# The Matrix gateway, matrigram (https://dev.another.im/another-im/matrigram):
+# the component matrix.<domain>, itself the Matrix server <domain> towards
+# the Matrix federation. It takes the place of mod_matrix_gw
+# (components/matrix_gw, switched off) and goes with every server.
+# docs/components.md describes the keys.
 title=the Matrix gateway (matrigram)
 switch=MATRIGRAM
 order=41
 between=xmpp matrix
 serves=matrix
-planned=matrigram, the Matrix gateway, comes in a release of its own; there is no part for Matrix now (README.md, "Matrix")
+serves_note=the gateway matrigram: the accounts are @user:<domain> to Matrix servers; not a Matrix homeserver for Matrix clients
+# of the server: a component port, nothing else (no privilege)
+needs=component
+# it federates with every Matrix server or is off: no allow list
+federation=on
+peers=every Matrix server
+image=MATRIGRAM_IMAGE
+# no released image yet: MATRIGRAM=1 is taken with MATRIGRAM_IMAGE given (or
+# as the deployment has it) and else answered "not available yet"
+awaits=matrigram, the Matrix gateway, has no released image yet
+# the server's hosts map for its listener: macro, the secret's first letter, the name
+secret=MATRIX_COMPONENT x matrix
+# made when the part is first on: a deployment without it has no line of it
+secret_on=1
+component_port=5352
+compose_ejabberd=compose.matrigram.yaml
+compose_ejabberd_acme=compose.matrigram-acme.yaml
+compose_prosody=compose.prosody-matrigram.yaml
+compose_openfire=compose.openfire-matrigram.yaml
+port=8448/tcp Matrix federation: the gateway's own listener
+domains_note=one Matrix server name

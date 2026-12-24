@@ -104,6 +104,10 @@ BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown) --ulim
 # The Delta Chat gateway (DELTAGRAM=1): the mail kept for an older MX and
 # the smarthost; given (empty too) they replace deltagram/env's, else kept.
 DELTAGRAM ?=
+# The Matrix gateway, matrigram (MATRIGRAM=1): no released image yet, so
+# make env takes it only with MATRIGRAM_IMAGE given (components/matrigram/component)
+MATRIGRAM ?=
+MATRIGRAM_IMAGE ?=
 LEGACY_MX ?=
 SMARTHOST ?=
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
@@ -307,9 +311,9 @@ env:
 	$(need_ip)
 	SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) \
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
+	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
-	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MUX_IMAGE=$(MUX_IMAGE) \
+	    DELTAGRAM_IMAGE=$(if $(filter command line environment,$(origin DELTAGRAM_IMAGE)),$(DELTAGRAM_IMAGE)) MATRIGRAM_IMAGE=$(MATRIGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
 # The zone the server needs, to paste into the domain's (dns.sh, which

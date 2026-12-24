@@ -1,0 +1,21 @@
+# The Matrix gateway (MATRIGRAM=1) with SERVER=openfire:
+# compose.matrigram.yaml's services in Openfire's network namespace, the
+# gateway's listener published on it.
+services:
+  openfire:
+    ports:
+      - "8448:8448"   # Matrix federation, the gateway's listener
+  matrigram:
+    extends: {file: compose.matrigram.yaml, service: matrigram}
+    network_mode: service:openfire
+    depends_on: !override [openfire]
+  matrigram-tls:
+    extends: {file: compose.matrigram.yaml, service: matrigram-tls}
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - matrigram-tls:/tls
+
+volumes:
+  matrigram:
+  matrigram-tls:
