@@ -767,8 +767,12 @@ modules:
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
   ## apps and seals it; other clients' registrations are mod_push's alone.
-  ## notify_on all, so that a call (no body) reaches mod_apush too; no body
-  ## and no sender here, since mod_apush writes the whole summary. A room's
+  ## notify_on all, so that a call (no body) reaches mod_apush too, which
+  ## writes the whole summary for our apps. include_body is for the other
+  ## clients: a fixed text, "New message", by which their App Server tells a
+  ## message from a receipt. It is ejabberd's default (26.12), written out so
+  ## that no later default ever sends real bodies, as `true` would; no
+  ## sender. Nobody's words or names leave the server by a push. A room's
   ## message that mentions the user (nick, XEP-0372 reference, or XEP-0513
   ## mention by occupant id, JID or #channel; the occupant id recomputed
   ## from mod_muc's room salt) is pushed from a mentions-only room, flagged
@@ -782,7 +786,7 @@ modules:
   ## registration kept.
   mod_push:
     notify_on: all
-    include_body: false
+    include_body: "New message"
     include_sender: false
   ## A session with push enabled whose connection drops (or is closed by
   ## mod_ping above) is held for resumption up to resume_timeout instead

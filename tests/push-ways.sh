@@ -36,7 +36,8 @@
 # read each one push, the three messages two, receipts none, the laptop's
 # held. About ten minutes. KEEP=1, WORK as in tests/probe.sh. OFF="mod_..."
 # leaves more modules of ejabberd.yml out; MNESIA=1 keeps everything but the
-# modules that need SQL in mnesia (not a way make env offers).
+# modules that need SQL in mnesia (not a way make env offers); MOUNT_CONFIG=1
+# runs this tree's ejabberd.yml on the image, as the other two do.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -65,7 +66,7 @@ certs
 conf=()
 [ "$mode" != noapush ] || OFF="mod_apush ${OFF:-}"
 case $mode in
-    ours|noapush) if [ -n "${OFF:-}${MNESIA:-}" ]; then
+    ours|noapush) if [ -n "${OFF:-}${MNESIA:-}${MOUNT_CONFIG:-}" ]; then
             conf_without ${OFF:-} >"$work/ejabberd.yml"
             [ "${MNESIA:-0}" != 1 ] || sed -i 's/^default_db: sql$/default_db: mnesia/; s/^auth_method: AUTH_METHOD$/auth_method: mnesia/' "$work/ejabberd.yml"
             conf=(-v "$work/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z")
