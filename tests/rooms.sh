@@ -106,6 +106,10 @@ check "the operator turns it on by hand, and it stays: MUX's env says 1, its com
 }
 menv >/dev/null
 check "a make env without ROOMS keeps it" eval 'line "$state/compose.env" ROOMS=mux && line "$state/mux/env" "MUX_DOMAIN=conference.$D"'
+before2=$(cat "$state/compose.env" "$state/settings.env" "$state/mux/env")
+out=$(menv ROOMS= || true)
+check "ROOMS= given empty is not a way back to the server's own rooms: it is as not given, and nothing changes" \
+    eval 'line "$state/compose.env" ROOMS=mux && line "$state/settings.env" ROOMS=mux && line "$state/mux/env" "MUX_DOMAIN=conference.$D" && [ "$(cat "$state/compose.env" "$state/settings.env" "$state/mux/env")" = "$before2" ]'
 out=$(menv MUX=0 || true)
 check "MUX=0 beside it is refused" grep -q 'MUX=0 beside it cannot be' <<<"$out"
 out=$(menv ROOMS=muc || true)

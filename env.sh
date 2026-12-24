@@ -163,8 +163,9 @@ done
 switches
 
 # --- ROOMS: the server's own rooms (muc), or a part in their place
-rooms=$(keep compose.env ROOMS muc)
-[ -n "$rooms" ] || rooms=muc
+# (an empty ROOMS= is not given: it must not be a way from a part back to
+# the server's own rooms past the fixed choices)
+rooms=$(pick compose.env ROOMS muc)
 if [ "$rooms" != muc ]; then
     cget "$rooms" rooms_as >/dev/null 2>&1 ||
         die "ROOMS is muc or $(for c in $(components); do ! cget "$c" rooms_as >/dev/null || echo "$c"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'), not '$rooms'"
