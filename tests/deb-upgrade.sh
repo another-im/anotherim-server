@@ -19,7 +19,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-arg() { sed -n "s/^ARG $1=//p" "$root/ejabberd/Dockerfile"; }
+arg() { sed -n "s/^ARG $1=//p" "$root/ejabberd/deb.Dockerfile"; }
 DEBIAN_IMAGE=$(arg DEBIAN_IMAGE)
 NEW_URL=$(arg EJABBERD_DEB_URL) NEW_SHA256=$(arg EJABBERD_DEB_SHA256) NEW=$(arg EJABBERD_VERSION)
 OLD=26.09-1

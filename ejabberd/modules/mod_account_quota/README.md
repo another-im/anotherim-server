@@ -207,7 +207,8 @@ On ProcessOne's package (`ejabberd-mod-account-quota`), in
     limit: 134217728
 ```
 
-then `ejabberdctl reload_config` (or restart), on each node. With
+then restart ejabberd, on each node (`ejabberdctl reload_config` for a change
+of the options of a running module). With
 `mod_mam` on SQL the archive is trimmed; on Mnesia it is not counted.
 
 Nothing to migrate: the ledger is built from the storage as accounts

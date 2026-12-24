@@ -1,11 +1,11 @@
 #!/bin/sh
 # make module-deb: this repository's ejabberd modules as Debian packages for
-# ProcessOne's ejabberd .deb (ejabberd_version below, the image's own base): one
+# ProcessOne's ejabberd .deb (ejabberd_version below, the image's own release): one
 # ejabberd-mod-* per module (the Matrix gateway's in a directory of its own,
 # first on the code path by -pa) and ejabberd-patch-captcha-pow, the
 # release's files with ejabberd/patches/ applied, put over the release's by
 # dpkg-divert (README.md, "Patched ejabberd"). The beams are
-# ejabberd/Dockerfile's build stage's (the release's erl, eunit passed);
+# ejabberd/deb.Dockerfile's build stage's (the release's erl, eunit passed);
 # each package depends on exactly that release's package. Its version is
 # <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time of its
 # module's last commit, so builds of one day sort in order and a newer
@@ -44,7 +44,7 @@ captcha_pow_version=$(version ejabberd/patches)
 matrix_gw_stamp=$(git -C "$here" log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null || true)
 matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
 
-"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/Dockerfile" "$here"
+"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here"
 mkdir -p "$here/$out"
 # the packages of an earlier build go: each build is versioned by its commit,
 # and two sets in dist/ would make the test's globs ambiguous
@@ -164,8 +164,25 @@ then: systemctl restart ejabberd   (a first install or an upgrade of the
 module adds hooks and a process only a module start registers; a change
 of the options alone takes ejabberdctl reload_config)
 
-The push service (apushd) connects as an XEP-0114 component (push.<domain>);
-see anotherim-server/compose.yaml and env.sh.
+The push service, apushd (https://dev.another.im/another-im/apushd, its
+README has its settings), connects as the component push.<domain>. Under
+listen:
+
+  -
+    port: 5347
+    ip: "127.0.0.1"
+    module: ejabberd_service
+    hosts:
+      push.example.org:
+        password: "<componentKey of its settings.json>"
+
+While it is not connected the log says, for each message to push, "Push of a
+message through push.example.org held: it is not connected (the registration
+is kept)"; the latest per chat goes out if it connects within deferred_max
+(120 seconds).
+
+To remove the module: its lines out of ejabberd.yml first, restart, then
+apt-get remove. ejabberd does not start with a module it cannot find.
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
@@ -215,7 +232,9 @@ and, under the guests'"'"' host'"'"'s host_config (anotherim-server'"'"'s README
       max_sessions: 1000
       anonymous_pow: auto
 
-then: ejabberdctl reload_config   (or restart ejabberd), on each node.
+then: systemctl restart ejabberd, on each node. (After a first install a
+reload is refused: the running ejabberd does not know the module yet. A
+change of its options alone takes ejabberdctl reload_config.)
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
@@ -251,7 +270,9 @@ tokens to list or revoke):
     keep_for: 30days        # 0 remembers nothing past the session
     store_ip: false
 
-then: ejabberdctl reload_config   (or restart ejabberd), on each node.
+then: systemctl restart ejabberd, on each node. (After a first install a
+reload is refused: the running ejabberd does not know the module yet. A
+change of its options alone takes ejabberdctl reload_config.)
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
@@ -309,8 +330,9 @@ or, for names that come back after a while,
   mod_tombstones:
     expire: 365days        # the default is infinity: never
 
-then: systemctl restart ejabberd   (or ejabberdctl reload_config), on each
-node. Accounts removed before the module ran have no tombstone.
+then: systemctl restart ejabberd, on each node (a first install; a change of
+the options alone takes ejabberdctl reload_config). Accounts removed before
+the module ran have no tombstone.
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.
@@ -439,7 +461,9 @@ plugin, as ProcessOne'"'"'s default configuration has it):
     claims_per_minute: 60    # keys one bare JID may claim a minute (its domain x10)
     keys_per_minute: 100     # one-time keys of one account a minute, then the fallback
 
-then: ejabberdctl reload_config   (or restart ejabberd), on each node.
+then: systemctl restart ejabberd, on each node. (After a first install a
+reload is refused: the running ejabberd does not know the module yet. A
+change of its options alone takes ejabberdctl reload_config.)
 
 This package depends on exactly ejabberd $DEPENDS: rebuild it
 (anotherim-server: make module-deb) for any other ejabberd release.

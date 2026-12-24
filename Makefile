@@ -1,5 +1,5 @@
-# anotherim-server: ejabberd (upstream's master at a pinned commit, with the
-# patches master lacks; ejabberd/Dockerfile) with the organisation's modules,
+# anotherim-server: ejabberd (upstream's release from source, with the
+# patches it lacks; ejabberd/Dockerfile) with the organisation's modules,
 # the push daemon beside it and, when wanted, the Telegram gateway, the Delta Chat
 # gateway and the group rooms (MUX), run by compose
 # (docker or podman). One image and one configuration everywhere; a

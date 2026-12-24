@@ -1,8 +1,8 @@
 # anotherim-server
 
-The XMPP server for the AnotherIM clients: ejabberd (ProcessOne's release
-26.12 with the patches it lacks; a server on its .deb takes the same as
-packages of ours) with the modules of ours and one
+The XMPP server for the AnotherIM clients: ejabberd (the release 26.12,
+built from source, with the patches it lacks; a server on ProcessOne's .deb
+of it takes the same as packages of ours) with the modules of ours and one
 configuration for every deployment, run by compose (Docker or Podman) with the push daemon
 [apushd](https://dev.another.im/another-im/apushd) beside it. Optional
 parts, each off until `make env` turns it on: the Telegram gateway
@@ -21,9 +21,10 @@ anotherim-server/
   compose.mux.yaml        the group rooms (MUX) beside them, when MUX=1
   env.sh                   make env: every file of a deployment, from its settings
   ejabberd/
-    Dockerfile             the image, and the .debs' build (make module-deb): ProcessOne's 26.12
-                           .deb on Debian trixie; patches/ and the modules compiled with the
-                           release's erl, their tests run in the build
+    Dockerfile             the image: ejabberd's release 26.12 from source with patches/, and the
+                           modules compiled with its erl, their tests run in the build
+    deb.Dockerfile         the .debs' build (make module-deb): the same patches and modules for
+                           ProcessOne's 26.12 .deb
     ejabberd.yml           the configuration, carried by the image
     build-modules.sh       compiles the modules and runs their tests
     test_runner.erl        runs the tests under cover; starts the ejabberd they test on
@@ -1232,16 +1233,20 @@ None of them needs a line in ejabberd.yml here.
 
 ## Patched ejabberd
 
-One ejabberd for the image and for the .debs: ProcessOne's release 26.12 (its
-.deb, pinned by SHA-256, with its own Erlang/OTP), and `ejabberd/patches/`
-applied in the order of its `series` to the files they change, compiled with
-the release's erl (`ejabberd/Dockerfile`). Each patch's own header says what
-it changes and why.
+One release for the image and for the .debs, 26.12, and one series of patches
+on it, `ejabberd/patches/`, applied in the order of its `series`: those
+upstream has taken since the release (none now) and those it has not taken
+yet. The image is built from source at upstream's tag (`ejabberd/Dockerfile`);
+the .debs are for ProcessOne's package of the same release
+(`ejabberd/deb.Dockerfile`), the patched files compiled with its erl. Each
+patch's own header says what it changes and why, `series` where it stands.
 
-A newer release: in `ejabberd/Dockerfile` set `EJABBERD_VERSION`,
-`EJABBERD_DEB_URL`, `EJABBERD_DEB_SHA256`, `EJABBERD_SRC_URL` and
-`EJABBERD_SRC_SHA256`, in `ejabberd/module-deb.sh` `ejabberd_version` and
-`release_dir`, and drop from `ejabberd/patches/` what upstream has taken.
+The base is always the newest release, never a commit after it; what is needed
+from upstream's master comes in as a patch. A newer release: in
+`ejabberd/Dockerfile` set `EJABBERD_VERSION` and `EJABBERD_SRC_SHA256`; in
+`ejabberd/deb.Dockerfile` `EJABBERD_VERSION` and the two URLs and SHA-256; in
+`ejabberd/module-deb.sh` `ejabberd_version` and `release_dir`; and drop from
+`ejabberd/patches/` what the release has.
 
 The aim is none: what is needed goes upstream, what upstream would not take
 belongs in a module. "Offered" is the state on 2026-12-24.
@@ -1260,12 +1265,13 @@ belongs in a module. "Offered" is the state on 2026-12-24.
 | muc-captcha-pass-bound | CAPTCHA passes only in captcha rooms, at most 10000 | #4694, open | a release has it |
 | http-upload-cluster-slot | an upload slot from another node of a cluster accepted | #4712, open | a release has it |
 | sql-schema-lock | nodes started at once on one PostgreSQL make its tables one at a time | #4713, open | a release has it |
-| register-web-host | `mod_register_web`'s page asked for by a name that is no virtual host | not offered; ready, a bug of 26.12 | a release has it |
+| register-web-host | `mod_register_web`'s page asked for by a name that is no virtual host | #4716, open (a bug of 26.12) | a release has it |
 | captcha-cluster | a challenge's page or answer on another node of a cluster | not offered; to be reshaped after #4682, whose functions it wraps | a release has it, or no cluster is run |
 
 None of the last seven can be a module: each changes what a function of
 ejabberd's own does, where there is no hook. `entrypoint.sh`'s shared key goes
-with the release that has upstream's b05d02426 (on master, after 26.12).
+with a release whose nodes, upgraded in a cluster, share one key from their
+first start; upstream's b05d02426 (after 26.12) does it from the second.
 
 Every name is `ejabberd-<patch>.patch`.
 
@@ -1273,8 +1279,48 @@ On a server running ProcessOne's 26.12-1 .deb, `make module-deb` builds the
 modules' packages and `ejabberd-patch-captcha-pow`: the patched beams
 installed over the release's with `dpkg-divert` (the release's kept as
 `<name>.distrib`); removing the package puts them back. Each package depends
-on exactly 26.12-1. The code is loaded at start: stop ejabberd, install,
-start it.
+on exactly 26.12-1.
+
+### The modules on an ejabberd of your own
+
+For ProcessOne's 26.12-1 .deb on Debian 13 (amd64), each package alone or
+several; the modules need neither the image nor `ejabberd-patch-captcha-pow`
+(fixes to ejabberd itself, taken or left).
+
+1. `apt-get install ./ejabberd-mod-apush_*.deb` (and others). Nothing changes yet.
+2. Add the module's lines to `/opt/ejabberd/conf/ejabberd.yml`. They are in
+   `/usr/share/doc/<package>/README`. A line for a module whose package is not
+   installed keeps ejabberd from starting ("unknown ejabberd module"), so
+   the package comes first.
+3. `systemctl restart ejabberd`. The first time a reload is not enough: the
+   running ejabberd does not know a module installed after its start and
+   refuses the file, changing nothing. Later changes of options take
+   `ejabberdctl reload_config`.
+4. `mod_apush` also needs [apushd](https://dev.another.im/another-im/apushd),
+   the service that sends to Apple, Google and the browsers, with the keys of
+   the app it pushes to. Its README has the settings; in `ejabberd.yml`, under
+   `listen`:
+
+   ```yaml
+     -
+       port: 5347
+       ip: "127.0.0.1"
+       module: ejabberd_service
+       hosts:
+         push.example.org:
+           password: "<componentKey of apushd's settings.json>"
+   ```
+
+   Without apushd everything else works and ejabberd's log says, for each
+   message to a device that is away, "Push of a message through
+   push.example.org held: it is not connected (the registration is kept)";
+   the latest per chat goes out if apushd connects within `deferred_max`
+   (2 minutes).
+
+To remove one: take its lines out of `ejabberd.yml`, `systemctl restart
+ejabberd`, then `apt-get remove <package>`. The other way round ejabberd runs
+on until its next start, which fails. A module's tables stay in the database.
+A newer ejabberd needs our packages built for it, all in one `apt-get install`.
 
 ### Upgrading a .deb server from 26.09
 
