@@ -1,0 +1,17 @@
+# The Delta Chat gateway, deltagram (https://dev.another.im/another-im/deltagram):
+# delta.<domain>, and the domain's mail on port 25. docs/components.md
+# describes the keys.
+title=the Delta Chat gateway
+switch=DELTAGRAM
+order=20
+between=xmpp mail
+serves=imap
+serves_note=the Delta Chat gateway (chat with Delta Chat users, over mail), not mail hosting: no mailboxes, no IMAP
+needs=component privilege
+image=DELTAGRAM_IMAGE
+secret=DELTA_COMPONENT d delta
+component_port=5351
+compose_ejabberd=compose.deltagram.yaml
+port=25/tcp mail, in: the gateway's SMTP server
+# make dns prints its records (dns.sh here) when DELTAGRAM=1 is given to it
+zone=given

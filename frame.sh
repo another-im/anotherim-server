@@ -1,0 +1,148 @@
+# frame.sh: what env.sh, dns.sh and show.sh share, read by each after `here`
+# (this directory), DOMAIN and `state` (state/<domain>) are set. It knows no
+# server and no part by name: those are described by files, which it reads.
+#
+#   <server>/server               a server: key=value lines
+#   <server>/env.sh               its hooks for make env
+#   components/<name>/component   a part: key=value lines
+#   components/<name>/env.sh      its hooks for make env (optional)
+#   components/<name>/dns.sh      its hook for make dns (optional)
+#
+# docs/components.md describes the keys and the hooks. A description is
+# read, never run: a line is KEY=VALUE, a # line a comment; a key may come
+# more than once (port=, name=).
+
+die() { echo "${0##*/}: $*" >&2; exit 1; }
+[ "${0##*/}" != env.sh ] || die() { echo "make env: $*" >&2; exit 1; }
+
+saved() {   # saved FILE NAME: NAME's (or EJABBERD_MACRO_NAME's) value in state/<domain>/FILE
+    grep -q "^\(EJABBERD_MACRO_\)\{0,1\}$2=" "$state/$1" 2>/dev/null &&
+        sed -n "s/^\(EJABBERD_MACRO_\)\{0,1\}$2=//p" "$state/$1"
+}
+keep() {    # keep FILE NAME DEFAULT: the environment's (empty too), else saved, else DEFAULT
+    printenv "$2" || saved "$1" "$2" || echo "$3"
+}
+pick() {    # pick FILE NAME DEFAULT: as keep, but an empty NAME is not given
+    eval "[ -z \"\${$2:-}\" ]" || { eval "echo \"\$$2\""; return; }
+    saved "$1" "$2" || echo "$3"
+}
+
+# --- descriptions
+get() {     # get FILE KEY: KEY's value in a description (the first); fails when it has none
+    sed -n "s/^$2=//p" "$1" 2>/dev/null | grep -m1 .
+}
+getall() {  # getall FILE KEY: every value of KEY, a line each
+    sed -n "s/^$2=//p" "$1" 2>/dev/null
+}
+sget() { get "$here/$SERVER/server" "$1"; }                 # the server's
+cget() { get "$here/components/$1/component" "$2"; }        # a part's
+servers() { # the servers there are
+    for f in "$here"/*/server; do [ -f "$f" ] || continue; f=${f%/server}; echo "${f##*/}"; done
+}
+components() {  # the parts there are, in their order
+    for f in "$here"/components/*/component; do
+        [ -f "$f" ] || continue
+        n=${f%/component}; echo "$(get "$f" order || echo 50) ${n##*/}"
+    done | sort -n | sed 's/^[0-9]* //'
+}
+has_word() {    # has_word WORD LIST...
+    _w=$1; shift
+    case " $* " in *" $_w "*) return 0 ;; esac
+    return 1
+}
+hook() {    # hook FUNCTION ARGS...: run it when there is one
+    _f=$1; shift
+    ! command -v "$_f" >/dev/null 2>&1 || "$_f" "$@"
+}
+
+# --- which parts are on
+# was_on NAME: the deployment has the part, by compose.env's COMPOSE_FILE
+# naming one of its overlays (how a part has always been kept)
+was_on() {
+    _files=:$(saved compose.env COMPOSE_FILE || :):
+    for _o in $(sed -n 's/^compose_[a-z0-9_]*=//p' "$here/components/$1/component"); do
+        case $_files in *":$_o:"*) return 0 ;; esac
+    done
+    return 1
+}
+is_on() {   # is_on NAME: its switch is 1 (after switches)
+    eval "[ -n \"\${$(cget "$1" switch):-}\" ]"
+}
+# switches: every part's switch (TACKYGRAM, MUX, ...) becomes 1 or empty: as
+# given (1 or 0), else as the deployment has it, else off
+switches() {
+    for _c in $(components); do
+        _sw=$(cget "$_c" switch) || die "components/$_c/component has no switch="
+        eval "_v=\${$_sw:-}"
+        case $_v in
+            1) ;;
+            0) _v= ;;
+            '') ! was_on "$_c" || _v=1 ;;
+            *) die "$_sw is 0 or 1, not '$_v'" ;;
+        esac
+        eval "$_sw=\$_v"
+    done
+}
+protocols() {   # in $(...): the protocols the deployment speaks: the server's, then those its parts serve
+    p=$(sget protocol)
+    for c in $(components); do
+        is_on "$c" && s=$(cget "$c" serves) || continue
+        has_word "$s" $p || p="$p $s"
+    done
+    echo "$p"
+}
+
+# --- what a part needs of the server
+need_words() {  # a `needs` word in plain words
+    case $1 in
+        component) echo "a component port (XEP-0114)" ;;
+        privilege) echo "privileged access (XEP-0356)" ;;
+        anonymous) echo "anonymous logins" ;;
+        *) echo "$1" ;;
+    esac
+}
+# unfit NAME [SERVER]: why the part does not go with the server; prints
+# nothing when it does. (These three run in $(...): their variables are their own.)
+unfit() {
+    s=${2:-$SERVER} f=$here/components/$1/component srv=$here/${2:-$SERVER}/server
+    if r=$(get "$f" planned); then echo "not available yet: $r"; return; fi
+    if only=$(get "$f" servers) && ! has_word "$s" $only; then
+        echo "$(get "$f" servers_why || echo "it goes with $only alone")"; return
+    fi
+    for n in $(get "$f" needs || :); do
+        has_word "$n" $(get "$srv" has || :) || { echo "$(get "$f" title) needs $(need_words "$n"), which $s has not"; return; }
+    done
+    get "$f" "compose_$s" >/dev/null || echo "there is no compose file for it with $s yet"
+}
+fits() {    # fits NAME: the servers the part goes with, "A, B"
+    for s in $(servers); do [ -n "$(unfit "$1" "$s")" ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g'
+}
+
+# --- names and ports
+# names_of NAME KIND: the part's name= labels of that kind (federated or host)
+names_of() {
+    getall "$here/components/$1/component" name | while read -r _l _k _; do [ "$_k" != "$2" ] || echo "$_l"; done
+}
+# cert_names: the names the certificate is for: the domain, its rooms,
+# push.<domain> when it is open to other servers ($public), and the
+# federated names of the parts that are on
+cert_names() {
+    _n="$DOMAIN conference.$DOMAIN"
+    [ "${public:-}" != 1 ] || _n="$_n push.$DOMAIN"
+    for _c in $(components); do
+        ! is_on "$_c" || for _l in $(names_of "$_c" federated); do _n="$_n $_l.$DOMAIN"; done
+    done
+    echo "$_n"
+}
+# taken PROTO: the ports of that protocol (udp or tcp) the server and the
+# parts that are on publish, "LOW-HIGH what it is" a line; a port that is a
+# setting (port=NAME/udp) is its part's own to check
+taken() {
+    { getall "$here/$SERVER/server" port
+      for _c in $(components); do ! is_on "$_c" || getall "$here/components/$_c/component" port; done
+    } | while read -r _p _what; do
+        case $_p in [0-9]*/$1) ;; *) continue ;; esac
+        _p=${_p%/*}
+        case $_p in *-*) echo "$_p $_what" ;; *) echo "$_p-$_p $_what" ;; esac
+    done
+}

@@ -1,0 +1,18 @@
+# The Matrix gateway: ejabberd's own mod_matrix_gw (our fork,
+# ejabberd/modules/mod_matrix_gw), @user:<domain> to Matrix homeservers.
+# docs/components.md describes the keys.
+title=the Matrix gateway
+switch=MATRIX_GW
+order=40
+between=xmpp matrix
+serves=matrix
+serves_note=the gateway inside ejabberd: the accounts are @user:<domain> to Matrix homeservers; not a Matrix homeserver for Matrix clients
+servers=ejabberd
+servers_why=the Matrix gateway is an ejabberd module
+# it federates with every homeserver or is off: no allow list
+federation=on
+peers=every Matrix homeserver
+# a line of the server's settings.env when it is on (the image's entry point reads it)
+settings=MATRIX_GW=1
+compose_ejabberd=compose.matrix-gw.yaml
+port=8448/tcp Matrix federation

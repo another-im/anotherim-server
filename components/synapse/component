@@ -1,0 +1,8 @@
+# Not built: a Matrix homeserver of its own beside the chat server. Here so
+# that asking for it is answered plainly; docs/components.md, "A part that
+# is planned".
+title=a separate Matrix homeserver (Synapse)
+switch=SYNAPSE
+order=45
+serves=matrix
+planned=a Matrix homeserver of its own is not built; Matrix today is MATRIX_GW=1, the gateway inside ejabberd

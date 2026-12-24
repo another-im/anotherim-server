@@ -1,0 +1,18 @@
+# Prosody as the deployment's server (SERVER=prosody). docs/components.md
+# describes the keys.
+title=Prosody
+protocol=xmpp
+has=component
+# FEDERATION: with every server (off and a list: not in this image yet)
+federation=on
+compose=compose.prosody.yaml
+compose_postgres=compose.prosody-postgres.yaml
+compose_acme=compose.prosody-acme.yaml
+upload_path=files
+port=5222/tcp clients, STARTTLS
+port=5223/tcp clients, direct TLS
+port=5269/tcp other servers
+port=5443/tcp the WebSocket, host-meta
+port=3478/tcp STUN and TURN over TCP
+port=3478/udp the TURN server's STUN and TURN, 3478
+port=49160-49199/udp the TURN server's relay, 49160-49199

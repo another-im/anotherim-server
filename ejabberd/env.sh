@@ -1,0 +1,55 @@
+# env.sh's part for SERVER=ejabberd, read by it (its variables and functions
+# are env.sh's).
+#
+#   settings.env   ejabberd's macros (rewritten), EJABBERD_MACRO_<NAME> each:
+#                  XMPP_DOMAIN, TURN_IP, POW_DIFFICULTY (6),
+#                  REGISTRATION_TIMEOUT (600), UPLOAD_URL, ACME_URL; the
+#                  PostgreSQL's (SQL_HOST, SQL_PORT 5432, SQL_DATABASE and
+#                  SQL_USER ejabberd, SQL_POOL 10, SQL_SSL); AUTH_METHOD,
+#                  which takes anonymous logins too when a part that is on
+#                  has guests (MUX=1: the group rooms'), GUEST_SERVICES,
+#                  which then names that part beside conference.<domain>,
+#                  and ANONYMOUS_POW (auto, 0 or a number of hex digits;
+#                  default auto); COMPONENT_LISTEN; in a cluster NODE, SEED
+#                  and ERL_DIST_PORT; each line a part that is on adds
+#                  (settings= in its description: MATRIX_GW=1); with
+#                  FEDERATION off or a list, S2S_ACCESS and S2S_SERVERS
+
+ejabberd_check() {
+    [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's: with ejabberd every account may invite (mod_invites)"
+}
+
+ejabberd_settings() {
+    # with a part that has guests the domain takes anonymous logins too (SASL
+    # ANONYMOUS beside the accounts' SCRAM and FAST)
+    auth=sql services="conference.$DOMAIN"
+    for c in $(components); do
+        is_on "$c" && g=$(cget "$c" guests) || continue
+        auth='[sql, anonymous]' services="$services, $g.$DOMAIN"
+    done
+    printf '%s\n' '# make env: this deployment (rewritten by every make env)' \
+        "EJABBERD_MACRO_XMPP_DOMAIN=$DOMAIN" "EJABBERD_MACRO_TURN_IP=$IP" \
+        "EJABBERD_MACRO_POW_DIFFICULTY=$pow" "EJABBERD_MACRO_REGISTRATION_TIMEOUT=$reg" \
+        "EJABBERD_MACRO_UPLOAD_URL=$upload_url" "EJABBERD_MACRO_ACME_URL=$acme_url" \
+        "EJABBERD_MACRO_AUTH_METHOD=$auth" "EJABBERD_MACRO_GUEST_SERVICES=[$services]" \
+        "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" \
+        "EJABBERD_MACRO_SQL_HOST=$sql_host" "EJABBERD_MACRO_SQL_PORT=$sql_port" \
+        "EJABBERD_MACRO_SQL_DATABASE=$sql_db" "EJABBERD_MACRO_SQL_USER=$sql_user" \
+        "EJABBERD_MACRO_SQL_POOL=$sql_pool" "EJABBERD_MACRO_SQL_SSL=$sql_ssl_macro" \
+        "EJABBERD_MACRO_COMPONENT_LISTEN=$([ "$mode" = cluster ] && echo 0.0.0.0 || echo 127.0.0.1)" > "$state/settings.env"
+    # a cluster's node: its name, the seed it joins, the distribution's port
+    # (the image's ejabberdctl.cfg and entry point)
+    [ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" >> "$state/settings.env"
+    # what the parts that are on ask of the image's entry point
+    for c in $(components); do
+        ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env"
+    done
+    # federation, when it is not with everybody (ejabberd.yml: s2s_access;
+    # without these lines its defaults, every server)
+    case $federation in
+        on) ;;
+        off) echo "EJABBERD_MACRO_S2S_ACCESS=none" >> "$state/settings.env" ;;
+        *)  printf '%s\n' "EJABBERD_MACRO_S2S_ACCESS=federation" \
+                "EJABBERD_MACRO_S2S_SERVERS=[$(for d in $federation; do printf '"%s"\n"*.%s"\n' "$d" "$d"; done | paste -sd, - | sed 's/,/, /g')]" >> "$state/settings.env" ;;
+    esac
+}

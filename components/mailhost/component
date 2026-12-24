@@ -1,0 +1,8 @@
+# Not built: mail hosting (mailboxes over IMAP) for the domain. Here so that
+# asking for it is answered plainly; docs/components.md, "A part that is
+# planned".
+title=mail hosting (IMAP mailboxes)
+switch=MAILHOST
+order=25
+serves=imap
+planned=mail hosting with IMAP mailboxes is not built; mail today is DELTAGRAM=1, the Delta Chat gateway
