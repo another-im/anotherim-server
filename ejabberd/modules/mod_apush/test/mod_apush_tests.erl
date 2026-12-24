@@ -635,8 +635,8 @@ quiet_kinds() ->
     ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), geoloc(), live([Until])])),
     ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), geoloc()])),
     ?assertEqual(skip, E(<<"geo:1.1,2">>, [replace(<<"L">>), live([Until, {<<"stopped">>, <<"1">>}])])),
-    %% what changes a message already there (the user, 2026-11-06: "hx26 ·
-    %% another.im team -- 72 new messages", the last message not hx26's):
+    %% what changes a message already there (the user, 2026-11-06: "dora ·
+    %% garden club -- 72 new messages", the last message not dora's):
     %% a correction, a retraction or a moderation with their fallback
     %% bodies, the older forms in XEP-0422's apply-to, a reaction, with a
     %% body or none -- in a 1:1, in a room, as a MucSub event
@@ -651,10 +651,10 @@ quiet_kinds() ->
     ?assertEqual(skip, E(<<"moderated">>, [el(<<"moderated">>, <<"urn:xmpp:message-moderate:1">>, [], [])])),
     ?assertEqual(skip, E(<<"\360\237\221\215"/utf8>>, [reactions()])),
     ?assertEqual(skip, E(<<>>, [reactions()])),
-    ?assertMatch({skip, _}, mod_apush:event(groupchat(<<"hx26">>, <<"fixed">>, [replace(<<"X">>)]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(groupchat(<<"hx26">>, <<"This message was retracted.">>,
+    ?assertMatch({skip, _}, mod_apush:event(groupchat(<<"dora">>, <<"fixed">>, [replace(<<"X">>)]), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(groupchat(<<"dora">>, <<"This message was retracted.">>,
 						    [retract(<<"urn:xmpp:message-retract:1">>)]), Me)),
-    ?assertMatch({skip, _}, mod_apush:event(mucsub(groupchat(<<"hx26">>, <<>>, [reactions()])), Me)),
+    ?assertMatch({skip, _}, mod_apush:event(mucsub(groupchat(<<"dora">>, <<>>, [reactions()])), Me)),
     %% the elements in another namespace are nothing; an apply-to fastening
     %% anything else is a message
     ?assertEqual(message, E(<<"x">>, [el(<<"vote">>, <<"urn:example">>, [], [])])),
@@ -1733,10 +1733,10 @@ read_position() ->
     %% publishes for it -- the item the room's bare JID, as libtacky
     %% publishes it -- starts its count over
     [_] = pushes([Phone], groupchat(<<"carol">>, <<"one">>, [])),
-    ?assertEqual([], pushes([Phone], groupchat(<<"hx26">>, <<"fixed">>, [replace(<<"X">>)]))),
-    ?assertEqual([], pushes([Phone], groupchat(<<"hx26">>, <<"This message was retracted.">>,
+    ?assertEqual([], pushes([Phone], groupchat(<<"dora">>, <<"fixed">>, [replace(<<"X">>)]))),
+    ?assertEqual([], pushes([Phone], groupchat(<<"dora">>, <<"This message was retracted.">>,
 					       [retract(<<"urn:xmpp:message-retract:1">>)]))),
-    ?assertEqual([], pushes([Phone], groupchat(<<"hx26">>, <<>>, [reactions()]))),
+    ?assertEqual([], pushes([Phone], groupchat(<<"dora">>, <<>>, [reactions()]))),
     [RoomTwo] = pushes([Phone], groupchat(<<"carol">>, <<"two">>, [])),
     ?assertMatch(#{<<"count">> := 2, <<"nick">> := <<"carol">>}, summary(RoomTwo, Priv)),
     RoomRead = #iq{type = set, id = <<"rr">>, from = Reader, to = j(?ANN),

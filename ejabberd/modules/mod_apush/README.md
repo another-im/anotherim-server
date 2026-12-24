@@ -129,8 +129,8 @@ attachment (`<sources xmlns='urn:xmpp:sfs:0'/>` with XEP-0367's
 XEP-0308 correction moving a live
 location (`<live xmlns='https://ns.another.im/live-location/0'/>` or a `<geoloc/>`).
 Nor what changes a message already there rather than bringing one, whose
-body is a fallback or the same message again (the user, 2026-11-06: "hx26 ·
-another.im team -- 72 new messages", the room's last message not hx26's):
+body is a fallback or the same message again (the user, 2026-11-06: "dora ·
+garden club -- 72 new messages", the room's last message not dora's):
 any other XEP-0308 correction, a XEP-0424
 retraction (`<retract/>` of `urn:xmpp:message-retract:1` or `:0`, also in
 XEP-0422's `<apply-to/>`), a XEP-0425 moderation (`<moderated/>`, likewise)
@@ -344,7 +344,7 @@ answer drops it).
 
 A notice a push put up on a phone whose app is frozen or killed stays
 until that app connects, though the user read the chat elsewhere (the
-user, 2026-11-06: "hx26 · another.im team -- 72 new messages" on the lock
+user, 2026-11-06: "dora · garden club -- 72 new messages" on the lock
 screen, the room read on the desktop long before). So when the user reads
 or writes a chat on one device -- what starts the grace period and the
 chat's count over: a message with content, a `<displayed/>` marker, a

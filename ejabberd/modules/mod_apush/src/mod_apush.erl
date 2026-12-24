@@ -138,7 +138,7 @@
 %%%
 %%% The read push. A notice a push put up on a phone whose app is frozen
 %%% or killed stays until that app connects, though the user read the chat
-%%% on the desktop meanwhile (the user, 2026-11-06: "hx26 · another.im team
+%%% on the desktop meanwhile (the user, 2026-11-06: "dora · garden club
 %%% -- 72 new messages" on the lock screen, the room read long before). So
 %%% when a stanza from one of the account's resources reads or writes a
 %%% chat (what starts its count over, above) and the chat has a count, each
@@ -314,8 +314,8 @@
 %%% a XEP-0424 retraction, a XEP-0425 moderation (also in XEP-0422's
 %%% <apply-to/>) and a XEP-0444 reaction -- each was a push and one more of
 %%% the chat's count, named after whoever edited, retracted or reacted
-%%% (the user, 2026-11-06: "hx26 · another.im team -- 72 new messages",
-%%% the room's last message not hx26's); libtacky alerts for none of them
+%%% (the user, 2026-11-06: "dora · garden club -- 72 new messages",
+%%% the room's last message not dora's); libtacky alerts for none of them
 %%% either. All by elements in the clear: what
 %%% only an OMEMO payload carries is pushed as any message, unless the
 %%% sender says so (or, under OMEMO 2, it has no body beside it: below): a message with https://ns.another.im/hints/0's <no-push/> as a
