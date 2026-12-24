@@ -43,8 +43,8 @@
 # publish), Prosody 13.0 never (its push error handler fails). With
 # PUBLIC_PUSH_DENY naming foreign-pr.test (make env again, apushd
 # restarted) its command and its publishes are refused. Contentless messages
-# to one registration within 30 s are two pushes (apushd 0.5 on): the first
-# at once, the rest acknowledged and one more when the 30 s end; they do not
+# to one registration within 10 s are two pushes (apushd 0.5 on): the first
+# at once, the rest acknowledged and one more when the 10 s end; they do not
 # spend the domain's rate. Past that rate a publish is answered `wait`, the
 # registration kept: a push gets through once the bucket has refilled.
 # apushd never logs a message's text.
@@ -203,9 +203,9 @@ refusals() {    # refusals TOKEN WHY: how many public publishes for TOKEN apushd
 }
 more() { [ "$($1 "$2" "$3")" -gt "$4" ]; }    # more FUNCTION TOKEN KIND N: above N
 
-settled() {     # settled TOKEN: until apushd holds no message for TOKEN back (30 s after its last push)
+settled() {     # settled TOKEN: until apushd holds no message for TOKEN back (10 s after its last push)
     local n
-    while n=$(pushes "$1" message); sleep 33; [ "$(pushes "$1" message)" != "$n" ]; do :; done
+    while n=$(pushes "$1" message); sleep 13; [ "$(pushes "$1" message)" != "$n" ]; do :; done
 }
 
 secret_of() { sed -n 's/^secret: //p' <<<"$1"; }
@@ -349,7 +349,7 @@ client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message >/dev/null
 check "bob's message to alice still a push" wait_for 15 more pushes tok-alice message "$before"
 
 # A burst to one registration: the first message at once, the rest held for
-# one more push 30 s later, none of them on the domain's rate (3 a minute here).
+# one more push 10 s later, none of them on the domain's rate (3 a minute here).
 rate() {        # rate N: the domain's rate N a minute, apushd restarted
     DOMAIN_RATE=$1 home_env PUBLIC_PUSH_DENY=
     n=$(connected)
@@ -363,7 +363,7 @@ client fsend $EJ 5223 bob@$EJ secret-bob alice@$EJ message message message messa
 sleep 5
 got=$(($(pushes tok-alice message) - before)) waits=$(($(limited) - waits))
 check "six messages at once: 1 pushed ($got), the rest held, none answered wait ($waits)" [ "$got" = 1 -a "$waits" = 0 ]
-check "one more push for them when the 30 s end" wait_for 35 more pushes tok-alice message $((before + 1))
+check "one more push for them when the 10 s end" wait_for 15 more pushes tok-alice message $((before + 1))
 sleep 5
 check "and no third ($(($(pushes tok-alice message) - before)))" [ "$(pushes tok-alice message)" = $((before + 2)) ]
 
