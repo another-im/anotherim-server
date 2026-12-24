@@ -491,6 +491,10 @@ certs-selfsigned:
 # (SQL_HOST) from this host with psql in POSTGRES_IMAGE, the password from
 # secrets.env, before ejabberd first starts on it. Prosody makes its tables
 # itself.
+# SERVER_TABLES=1: ejabberd's own tables too, which it makes at its first
+# start: that start is done here in a one-off container that publishes no
+# port, and ended, so that an import can follow before anybody reaches a
+# server that knows nobody (README, "Moving a 0.1.x deployment").
 pg-schema:
 	$(need_domain)
 	$(need_env)
@@ -506,6 +510,15 @@ pg-schema:
 	        'export PGHOST=$$EJABBERD_MACRO_SQL_HOST PGPORT=$$EJABBERD_MACRO_SQL_PORT PGDATABASE=$$EJABBERD_MACRO_SQL_DATABASE \
 	            PGUSER=$$EJABBERD_MACRO_SQL_USER PGPASSWORD=$$EJABBERD_MACRO_SQL_PASSWORD \
 	            PGSSLMODE=$$([ "$$EJABBERD_MACRO_SQL_SSL" = true ] && echo require || echo prefer); exec /anotherim-sql/init.sh'; \
+	fi
+	@if [ "$(SERVER_TABLES)" = 1 ] && [ $(server) = ejabberd ]; then \
+	    echo "make pg-schema: ejabberd's own tables, by a first start in a container that publishes no port: nobody reaches it"; \
+	    c=$$($(compose) run -d ejabberd | tail -1) && [ -n "$$c" ] || { echo "make pg-schema: that container did not start"; exit 1; }; \
+	    for _ in $$(seq 180); do $(ENGINE) exec "$$c" ejabberdctl status >/dev/null 2>&1 && ok=1 && break; sleep 1; done; \
+	    [ -z "$${ok:-}" ] || $(ENGINE) exec "$$c" ejabberdctl stop >/dev/null 2>&1; \
+	    $(ENGINE) rm -f "$$c" >/dev/null 2>&1; \
+	    [ -n "$${ok:-}" ] || { echo "make pg-schema: ejabberd did not start there (its log went with the container: $(compose) run ejabberd shows it)"; exit 1; }; \
+	    echo "make pg-schema: made; the server is not running"; \
 	fi
 
 # First, up.sh: an image that does not know a setting the deployment relies

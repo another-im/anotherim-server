@@ -20,10 +20,12 @@
 # not held to, since ejabberdctl export2sql fails by a fault of ejabberd's
 # own on that image); the same export called in the running node through
 # erl_call; the archive, which the 0.1 line keeps in SQLite, as INSERTs;
-# this tree's make env (MOVED_FROM_01=1); make pg-schema; make up (the
-# server makes its own tables at its first start); the server stopped,
+# this tree's make env (MOVED_FROM_01=1); make pg-schema SERVER_TABLES=1
+# (ejabberd's own tables, by a first start in a container nobody reaches);
 # psql -f <file> into the new database, the sequences set after the
-# imported ids (ejabberd/move-01/sequences.sql), the server started.
+# imported ids (ejabberd/move-01/sequences.sql); make up, the first time
+# the new server can be reached. A client of hers tries to log in during
+# all of it: she may find no server, never one that refuses her.
 # After, a line each, ARRIVED or NOT: a login with the old password, the
 # contact, the archive, the room, its history, the bookmark, the upload,
 # the push registration. Then the way back: the new one down, the 0.1.1
@@ -167,14 +169,22 @@ out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$
 show
 check "with it make env writes the new deployment" grep -q 'compose.postgres.yaml' "$nstate/compose.env"
 which=ncompose
-echo "--- make pg-schema, then make up: ejabberd makes its own tables at its first start (psql -f before it, as README had the order, finds no table users)"
-out=$(cd "$root" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig make --no-print-directory -s pg-schema DOMAIN=$DOMAIN 2>&1 || true)
-export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig
-out=$(cd "$root" && make --no-print-directory -s up DOMAIN=$DOMAIN 2>&1) || { show; }
-unset COMPOSE_FILE
-check "make up: the server answers on the new image, on the old deployment's volumes" wait_for 240 ready
-echo "--- the server stopped, psql -f <file> into the new database, the server started"
-ncompose stop ejabberd >/dev/null 2>&1
+echo "--- make pg-schema SERVER_TABLES=1: ejabberd's own tables by a first start nobody reaches; then the import; then make up for the first time"
+# somebody's client tries to log in the whole time: it may find no server,
+# never one that refuses her
+( while [ ! -e "$old/watch.stop" ]; do
+      id=$(ncompose ps -q ejabberd 2>/dev/null | head -1)
+      if [ -z "$id" ]; then echo "no server"
+      else r=$(xmpp_client "container:$id" roster localhost 5223 ann@$DOMAIN secret-ann 2>&1 || true)
+           # a login the server refuses is SASL's not-authorized; a port not yet open is no server
+           if grep -q '^done' <<<"$r"; then echo "in"; elif grep -q 'not-authorized' <<<"$r"; then echo "REFUSED: $(tail -1 <<<"$r" | cut -c1-80)"; else echo "no server"; fi
+      fi
+      sleep 2
+  done > "$old/watch.log" ) &
+watcher=$!
+out=$(cd "$root" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig make --no-print-directory -s pg-schema DOMAIN=$DOMAIN SERVER_TABLES=1 2>&1) || { show; }
+check "make pg-schema SERVER_TABLES=1 makes ejabberd's tables and leaves no server running" \
+    eval 'matches "made; the server is not running" && [ -z "$(ncompose ps -q ejabberd 2>/dev/null)" ]'
 t=$(date +%s)
 out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=0 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$old/export.sql" 2>&1 || true)
 echo "      psql: $(( $(date +%s) - t )) s, $(grep -c ERROR <<<"$out" || true) errors; the first: $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
@@ -182,8 +192,15 @@ check "psql -f takes the file without an error" eval '! grep -q ERROR <<<"$out"'
 # the sequences after the imported ids (ejabberd/move-01/sequences.sql says why)
 out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$root/ejabberd/move-01/sequences.sql" 2>&1) || { show; }
 check "the sequences are set after the imported ids" eval '! grep -q ERROR <<<"$out"'
-ncompose start ejabberd >/dev/null 2>&1
-check "the server answers again" wait_for 240 ready
+export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig
+out=$(cd "$root" && make --no-print-directory -s up DOMAIN=$DOMAIN 2>&1) || { show; }
+unset COMPOSE_FILE
+check "make up, for the first time: the server answers on the new image, with everybody in it" wait_for 240 ready
+sleep 6; : > "$old/watch.stop"; wait $watcher 2>/dev/null || true
+echo "      her client, trying the whole time, in order: $(uniq -c "$old/watch.log" | xargs)"
+check "nobody was refused a login at any moment of the move, and she is in at its end" \
+    eval '! grep -q REFUSED "$old/watch.log" && [ "$(tail -1 "$old/watch.log")" = in ]'
+[ "$fail" = 0 ] || ncompose logs --tail 12 ejabberd 2>&1 | tail -12 | cut -c1-250
 [ "$fail" = 0 ] || ncompose logs --tail 12 ejabberd 2>&1 | tail -12 | cut -c1-250
 
 # --- what arrived
