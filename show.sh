@@ -97,3 +97,4 @@ mode=$(saved compose.env MODE || echo single)
 row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE)$(s=$(saved compose.env SEED) && [ -n "$s" ] && echo ", joins $s")")"
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
+row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"

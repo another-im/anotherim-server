@@ -370,6 +370,7 @@ make env  DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
 make dns  DOMAIN=chat.example.org IP=203.0.113.7 IP6=2001:db8::7
 make up   DOMAIN=chat.example.org
 make status DOMAIN=chat.example.org     # also: make logs, make down
+make update DOMAIN=chat.example.org     # later: fetch the images anew, then up ("Images")
 ```
 
 `make env` writes everything a deployment is into `state/<domain>/`. `make
@@ -499,6 +500,22 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 
 They are on the registry at dev.another.im: `make publish` pushes each from
 its own repository, after you log in to dev.another.im. A server pulls what it does not have.
+
+**Updating.** `make up` starts the images that are on the machine and
+fetches only one that is missing, so after a release it starts the old
+image again. `make update DOMAIN=<domain>` fetches every image the
+deployment names anew (`compose pull`) and then does `make up`:
+
+```sh
+make update DOMAIN=chat.example.org
+```
+
+A deployment names its images in `state/<domain>/compose.env` (`IMAGE=`
+and the parts'), `:latest` unless you gave another at `make env`; `make
+show DOMAIN=<domain>` lists them. With a tag of one version (`IMAGE=...:0.1.1`)
+a newer release is a new name: `make env ... IMAGE=...:0.1.2`, then `make
+up`. An image built on the machine (`make image`) is not on a registry and
+cannot be fetched: build it anew, then `make up`.
 Other names are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
 `DELTAGRAM_IMAGE=` and `MUX_IMAGE=` at `make env`.
 
@@ -1523,7 +1540,8 @@ set any account's password and so open it: look in ejabberd's log (`make
 logs`) for the passwords changed since the server was made, give those
 users new ones, and look at the accounts that are there (`ejabberdctl
 registered_users <domain>`). The fix is in the image: pull
-0.1.1 and `make up`; nothing in `state/` changes, and an administrator
+the one your deployment names (`IMAGE=` in its `compose.env`, `:latest` by
+default: `make up` alone fetches no newer one) and `make up`; nothing in `state/` changes, and an administrator
 called `admin@<domain>` stays one.
 
 With `SERVER=prosody` there is no such name: the first administrator comes

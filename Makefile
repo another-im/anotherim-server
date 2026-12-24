@@ -65,6 +65,8 @@
 #   make pg-schema DOMAIN=...          ejabberd/sql/ (ejabberd/sql/init.sh) into the PostgreSQL: the
 #                                      operator's (SQL_HOST) before ejabberd first starts, or the bundled one
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
+#   make update DOMAIN=...             the deployment's images fetched anew, then make up: the way to a newer
+#                                      image of the same tag (make up alone fetches only what is missing)
 #   make leave DOMAIN=...              this host's node leaves its cluster (README.md "Modes and cluster")
 #
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
@@ -421,6 +423,18 @@ up:
 	        $(compose) exec -T ejabberd ejabberdctl request_certificate $$(echo $$names | tr ' ' ,); \
 	    fi; \
 	fi
+
+# The deployment's images fetched anew from their registries, then make up:
+# how a deployment gets a newer image of a tag it names (:latest, :0.1). make
+# up alone starts what is on this machine and fetches only what is missing.
+# An image that is on this machine alone (make image, a localhost/ name)
+# cannot be fetched, and the pull stops there: build it anew and make up.
+.PHONY: update
+update:
+	$(need_domain)
+	$(need_env)
+	$(compose) pull
+	@$(MAKE) --no-print-directory up DOMAIN=$(DOMAIN)
 
 down:
 	$(need_domain)
