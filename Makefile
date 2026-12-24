@@ -89,10 +89,6 @@ need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
-# PUBLIC_PUSH as given, else as make env kept it
-public_push = $(or $(PUBLIC_PUSH),$(shell sed -n 's/^PUBLIC_PUSH=//p' $(STATE)/compose.env 2>/dev/null))
-# MUX as given, else 1 when make env wrote it into compose.env
-mux = $(or $(MUX),$(shell grep -q '^MUX_IMAGE=' $(STATE)/compose.env 2>/dev/null && echo 1))
 
 image:
 	$(ENGINE) build $(BUILD_ARGS) -t $(IMAGE) -f $(server)/Dockerfile .
@@ -270,94 +266,29 @@ env:
 	$(need_ip)
 	SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) \
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) \
+	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) MUX_IMAGE=$(MUX_IMAGE) \
 	    POSTGRES_IMAGE=$(POSTGRES_IMAGE) ./env.sh
 
-# The zone the server needs, to paste into the domain's: the host and the
-# MUC service, the SRV records clients, servers and calls look up; with
-# DELTAGRAM=1 the domain's mail too: the MX (this host, whose A/AAAA are
-# above), SPF, the DKIM key make env made (its record as dkim-keygen printed
-# it, a whole line or the TXT value alone), DMARC, and the PTR to ask the
-# hosting provider for; with PUBLIC_PUSH=1 push.<domain>'s too, and with
-# MUX=1 mux.<domain>'s, which other servers look up.
+# The zone the server needs, to paste into the domain's (dns.sh, which
+# says what is in it; a part adds its names by its description).
 dns:
 	$(need_domain)
 	$(need_ip)
-	@mkdir -p $(STATE)
-	@{ \
-	  echo '; make dns DOMAIN=$(DOMAIN) IP=$(IP)$(if $(IP6), IP6=$(IP6))'; \
-	  echo '$$ORIGIN $(DOMAIN).'; \
-	  echo '$$TTL 3600'; \
-	  for h in @ conference; do \
-	    for a in $(or $(NODES),$(IP)); do printf '%-30s IN A     %s\n' $$h $$a; done; \
-	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' $$h $(IP6);) \
-	  done; \
-	  targets='$(DOMAIN).'; \
-	  if [ -n '$(NODES)' ]; then \
-	    echo '; a cluster: each node by name, one SRV target each (equal priority and weight)'; \
-	    i=0 targets=; for a in $(NODES); do i=$$((i + 1)); \
-	      printf '%-30s IN A     %s\n' node$$i $$a; targets="$$targets node$$i.$(DOMAIN)."; done; \
-	  fi; \
-	  for t in $$targets; do \
-	    printf "%-30s IN SRV   0 5 %s $$t\n" \
-	      _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
-	      _xmpp-server._tcp 5269 _xmpp-server._tcp.conference 5269 \
-	      _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478; \
-	  done; \
-	  if [ '$(public_push)' = 1 ]; then \
-	    echo '; push.$(DOMAIN): the App Server of other servers'"'"' accounts (PUBLIC_PUSH=1), reached on 5269;'; \
-	    echo '; its A record is for the certificate'"'"'s HTTP-01 with CERTS=acme'; \
-	    printf '%-30s IN A     %s\n' push $(IP); \
-	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' push $(IP6);) \
-	    printf '%-30s IN SRV   0 5 5269 $(DOMAIN).\n' _xmpp-server._tcp.push; \
-	  else \
-	    echo '; push.$(DOMAIN) needs no record while only this server'"'"'s accounts push there (PUBLIC_PUSH=1 adds them)'; \
-	  fi; \
-	  if [ '$(mux)' = 1 ]; then \
-	    echo '; mux.$(DOMAIN): the group rooms (MUX=1), which other servers reach on 5269;'; \
-	    echo '; its A record is for the certificate'"'"'s HTTP-01 with CERTS=acme'; \
-	    printf '%-30s IN A     %s\n' mux $(IP); \
-	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' mux $(IP6);) \
-	    printf '%-30s IN SRV   0 5 5269 $(DOMAIN).\n' _xmpp-server._tcp.mux; \
-	    echo '; sfu.$(DOMAIN): the voice signalling, your TLS proxy to 127.0.0.1:7880 (README, "Group rooms (MUX)")'; \
-	    printf '%-30s IN A     %s\n' sfu $(IP); \
-	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' sfu $(IP6);) \
-	  fi; \
-	  echo '; proxy.$(DOMAIN), the bytestreams proxy, needs no record: clients reach $(IP):7777 by address;'; \
-	  echo '; to have the name resolve too: proxy IN A $(IP)$(if $(IP6), and proxy IN AAAA $(IP6))'; \
-	  if [ -n '$(UPLOAD_URL)' ]; then \
-	    echo '; uploads: $(UPLOAD_URL), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, "Uploads")'; \
-	  else \
-	    echo '; upload.$(DOMAIN): the uploads (https://upload.$(DOMAIN)/files/), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, "Uploads")'; \
-	    printf '%-30s IN A     %s\n' upload $(IP); \
-	    $(if $(IP6),printf '%-30s IN AAAA  %s\n' upload $(IP6);) \
-	  fi; \
-	  $(if $(filter 1,$(DELTAGRAM)),$(dns_mail)) \
-	} > $(STATE)/dns.zone
-	@cat $(STATE)/dns.zone
+	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' SERVER=$(SERVER) ./dns.sh zone
 
-# make dns's mail records, with DELTAGRAM=1 (a shell fragment inside its braces)
-dns_mail = \
-	  echo '; mail (DELTAGRAM=1): the Delta Chat gateway on port 25 of this host'; \
-	  printf '%-30s IN MX    10 %s\n' @ $(DOMAIN).; \
-	  printf '%-30s IN TXT   "%s"\n' @ 'v=spf1 a mx -all'; \
-	  if [ -s $(STATE)/deltagram/dkim.txt ]; then \
-	      if grep -q '^deltagram\._domainkey' $(STATE)/deltagram/dkim.txt; then cat $(STATE)/deltagram/dkim.txt; \
-	      else v=$$(cat $(STATE)/deltagram/dkim.txt); \
-	          case $$v in \"*) ;; *) v=$$(printf %s "$$v" | fold -w 250 | sed 's/.*/"&"/' | tr '\n' ' '); esac; \
-	          printf '%-30s IN TXT   %s\n' deltagram._domainkey "$$v"; fi; \
-	  else echo '; deltagram._domainkey IN TXT: no DKIM key yet, make env DOMAIN=$(DOMAIN) ... DELTAGRAM=1 first'; fi; \
-	  printf '%-30s IN TXT   "%s"\n' _dmarc 'v=DMARC1; p=reject; adkim=s; aspf=s'; \
-	  echo '; PTR: ask the hosting provider to point $(IP)$(if $(IP6), and $(IP6)) back at $(DOMAIN). (reverse DNS; receivers check it)';
+# What there is to choose; with DOMAIN, what that deployment is (show.sh).
+.PHONY: show
+show:
+	@DOMAIN=$(DOMAIN) ./show.sh
 
 certs-selfsigned:
 	$(need_domain)
 	mkdir -p $(STATE)/certs
 	chmod 0700 $(STATE)
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=DNS:$(DOMAIN),DNS:conference.$(DOMAIN),DNS:push.$(DOMAIN),DNS:mux.$(DOMAIN)" \
+	    -subj "/CN=$(DOMAIN)" -addext "subjectAltName=$$(DOMAIN=$(DOMAIN) ./dns.sh certnames all | sed 's/^/DNS:/; s/ /,DNS:/g')" \
 	    -keyout $(STATE)/certs/key.tmp -out $(STATE)/certs/cert.tmp 2>/dev/null
 	cat $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp > $(STATE)/certs/server.pem
 	rm -f $(STATE)/certs/cert.tmp $(STATE)/certs/key.tmp
@@ -399,7 +330,7 @@ up:
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) = prosody ]; then \
 	    echo "make up: the service acme asks for the certificate, and Prosody starts once it is there (make logs)"; \
 	elif grep -qx CERTS=acme $(STATE)/compose.env; then \
-	    names="$(DOMAIN) conference.$(DOMAIN)$(if $(filter 1,$(public_push)), push.$(DOMAIN))$(if $(filter 1,$(mux)), mux.$(DOMAIN))"; \
+	    names=$$(DOMAIN=$(DOMAIN) ./dns.sh certnames); \
 	    $(compose) exec -T ejabberd ejabberdctl started || exit 1; \
 	    held=$$($(compose) exec -T ejabberd ejabberdctl list_certificates) || exit 1; \
 	    for n in $$names; do printf '%s\n' "$$held" | grep -q "^$$n[[:space:]]" || missing=1; done; \

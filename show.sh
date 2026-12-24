@@ -1,0 +1,85 @@
+#!/bin/sh
+# make show: what there is to choose, or with DOMAIN what the deployment in
+# state/<domain>/ is (README.md "What you choose"). It reads the
+# descriptions and compose.env; it writes and starts nothing.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+DOMAIN=${DOMAIN:-}
+state=$here/state/$DOMAIN
+. "$here/frame.sh"
+list() { paste -sd, - | sed 's/,/, /g'; }
+row() { printf '  %-12s %s\n' "$1" "$2"; }
+
+if [ -z "$DOMAIN" ]; then
+    echo "make env DOMAIN=<domain> IP=<address> and, as you choose (each kept from then on):"
+    echo
+    echo "SERVER      the deployment's server (default ejabberd; fixed once made)"
+    for s in $(servers); do
+        f=$here/$s/server
+        row "$s" "$(get "$f" title), speaks $(get "$f" protocol); federation: $(get "$f" federation | sed 's/ /, /g; s/list/a list of domains/')"
+    done
+    echo
+    echo "PROTOCOLS   the protocols it speaks (default: the server's own); each word turns on the part that serves it"
+    for c in $(components); do
+        p=$(cget "$c" serves) || continue
+        if r=$(cget "$c" planned); then row "$p" "$(cget "$c" switch)=1, $(cget "$c" title): not available yet"
+        else row "$p" "$(cget "$c" switch)=1: $(cget "$c" serves_note || cget "$c" title)"; fi
+    done
+    echo
+    echo "the parts   each off until its switch is 1 (0 turns it off again)"
+    for c in $(components); do
+        f=$here/components/$c/component
+        if r=$(get "$f" planned); then row "$(get "$f" switch)" "$(get "$f" title): not available yet"; continue; fi
+        row "$(get "$f" switch)" "$(get "$f" title)$(b=$(get "$f" between) && echo ", between $(echo $b | sed 's/ / and /')"); with $(fits "$c")$(
+            n=$(get "$f" needs) && echo "; needs of the server: $(for w in $n; do need_words $w; done | list)")"
+    done
+    row PUBLIC_PUSH "push.<domain> open to the accounts of other servers"
+    echo
+    echo "FEDERATION  on (default), off, or the domains it is with; what a server can do of it is above"
+    echo "CERTS       files (default: your certificate in state/<domain>/certs) or acme (Let's Encrypt)"
+    echo "MODE        single (default) or cluster"
+    echo "SQL_HOST    your PostgreSQL; not given: the bundled one"
+    echo
+    echo "make show DOMAIN=<domain>: what a deployment is. Every setting: README.md and env.sh."
+    exit 0
+fi
+
+[ -f "$state/compose.env" ] || die "no $state/compose.env: make env DOMAIN=$DOMAIN IP=... first"
+SERVER=$(saved compose.env SERVER || echo ejabberd)
+[ -f "$here/$SERVER/server" ] || die "$state is a deployment with SERVER=$SERVER, which this tree does not have"
+for c in $(components); do
+    if was_on "$c"; then eval "$(cget "$c" switch)=1"; else eval "$(cget "$c" switch)="; fi
+done
+public=$(saved compose.env PUBLIC_PUSH || :)
+fed=$(saved compose.env FEDERATION || echo on)
+echo "$DOMAIN (state/$DOMAIN)"
+row SERVER "$SERVER ($(sget title))"
+row PROTOCOLS "$(protocols)"
+for c in $(components); do
+    is_on "$c" && p=$(cget "$c" serves) || continue
+    row "" "$p is $(cget "$c" serves_note || cget "$c" title)"
+done
+case $fed in
+    on) row FEDERATION "on: with every XMPP server$(saved compose.env FEDERATION >/dev/null || echo " (the default; nothing else was chosen)")" ;;
+    off) row FEDERATION "off: with no other XMPP server" ;;
+    *) row FEDERATION "with $(echo $fed | sed 's/ /, /g') alone: both ways, their subdomains too, and this deployment's own names" ;;
+esac
+for c in $(components); do
+    is_on "$c" && cget "$c" federation >/dev/null || continue
+    row "" "$(cget "$c" title): with $(cget "$c" peers)"
+done
+on= off=
+for c in $(components); do
+    cget "$c" planned >/dev/null && continue
+    if is_on "$c"; then on="$on $(cget "$c" switch)=1"; else off="$off $(cget "$c" switch)"; fi
+done
+row parts "${on:- none on}${off:+; off:$off}"
+for c in $(components); do ! is_on "$c" || row "" "$(cget "$c" switch): $(cget "$c" title)"; done
+row PUBLIC_PUSH "$([ "$public" = 1 ] && echo "1: push.$DOMAIN open to other servers' accounts$(d=$(saved compose.env PUBLIC_PUSH_DENY) && echo ", refusing $d")" || echo "0: this server's accounts alone")"
+if [ -f "$state/postgres.env" ]; then row database "the bundled PostgreSQL"
+else row database "your PostgreSQL at $(saved settings.env SQL_HOST || echo '?')"; fi
+row CERTS "$(saved compose.env CERTS || echo files)"
+mode=$(saved compose.env MODE || echo single)
+row MODE "$mode$([ "$mode" != cluster ] || echo ": node $(saved compose.env NODE)$(s=$(saved compose.env SEED) && [ -n "$s" ] && echo ", joins $s")")"
+row names "$(cert_names) (the certificate's)"
+row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
