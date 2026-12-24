@@ -243,6 +243,10 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
 
 def sasl2_password(host, port, jid, password, user_agent, want_token=False, device=None, inline="", bind_extra="",
                    name_user=True):
+    if os.environ.get("LEGACY_LOGIN"):  # a server without SASL2 (Openfire 5.1.2): SASL PLAIN, a resource bound
+        s = legacy_login(host, port, jid, password)
+        s.bound = jid
+        return s, None
     scram = Scram(jid.split("@", 1)[0], password)
     inline += "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>" % NS_FAST if want_token else ""
     return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent, device, bind_extra,
@@ -1713,6 +1717,29 @@ def recv(host, port, jid, password, seconds):
             if m.find(q(NS_CLIENT, "body")) is not None:
                 print("archived %s %s" % (m.get("from"), message_line(m)), flush=True)
     print("done" if outcome(r) == "result" else "mam: " + outcome(r), flush=True)
+    c.s.close()
+
+
+def inbox(host, port, jid, password, seconds):
+    """What waits for JID: the offline store's number before any presence
+    (XEP-0013), then every message that comes in SECONDS after it, whole;
+    the number alone with SECONDS 0."""
+    c = Session(host, port, jid, password)
+    r = c.ask("<query xmlns='http://jabber.org/protocol/disco#info' node='http://jabber.org/protocol/offline'/>",
+              to=jid.split("/")[0])
+    n = [v.text for f in r.iter("{jabber:x:data}field") if f.get("var") == "number_of_messages"
+         for v in f.iter("{jabber:x:data}value")]
+    print("offline: %s" % (n[0] if n else outcome(r)), flush=True)
+    c.s.close()     # a session that asked for the store is not sent it at its presence (XEP-0013): another one
+    if not seconds:
+        return
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    c.drain(seconds)
+    for el in c.events:
+        if el.tag == q(NS_CLIENT, "message"):
+            print("message %s" % ET.tostring(el).decode().replace("\n", " "), flush=True)
+    print("done", flush=True)
     c.s.close()
 
 
@@ -3623,6 +3650,8 @@ if __name__ == "__main__":
         bounces(args[0], int(args[1]), *args[2:])
     elif cmd == "classic" and len(args) == 5:
         classic(args[0], int(args[1]), *args[2:])
+    elif cmd == "inbox" and len(args) == 5:
+        inbox(args[0], int(args[1]), args[2], args[3], float(args[4]))
     elif cmd == "recv" and len(args) == 5:
         recv(args[0], int(args[1]), *args[2:])
     elif cmd == "phone" and len(args) >= 8 and args[6] in ("sm", "csi", "nosm", "noenable", "healthy"):
