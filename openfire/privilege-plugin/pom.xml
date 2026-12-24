@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.igniterealtime.openfire</groupId>
+        <artifactId>plugins</artifactId>
+        <version>5.2.0-SNAPSHOT</version>
+        <relativePath/>
+    </parent>
+    <groupId>im.another.openfire</groupId>
+    <artifactId>privilege</artifactId>
+    <version>${revision}</version>
+    <name>Privileged Entity (XEP-0356)</name>
+    <description>Lets chosen external components act for the users of this server (XEP-0356).</description>
+    <url>https://dev.another.im/another-im/anotherim-server</url>
+
+    <licenses>
+        <license>
+            <name>GNU General Public License, version 3</name>
+            <url>https://www.gnu.org/licenses/gpl-3.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <properties>
+        <!-- The version and its day, from build.sh: plugin.xml carries both. -->
+        <revision>0.0.0</revision>
+        <plugin.date>1980-02-01</plugin.date>
+        <!-- The parent refuses a release on a snapshot; the base is one, of a pinned commit. -->
+        <enforcer.skip>true</enforcer.skip>
+    </properties>
+
+    <dependencies>
+        <!-- The unit tests; nothing is bundled: Openfire's lib has the rest. -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.11.4</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <release>21</release>
+                </configuration>
+            </plugin>
+            <!-- Assembles the plugin jar from the shared descriptor. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-assembly-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.2</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>

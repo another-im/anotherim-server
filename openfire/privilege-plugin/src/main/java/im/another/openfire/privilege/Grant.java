@@ -1,0 +1,226 @@
+/*
+ * Copyright (C) 2026 Paavel A.
+ *
+ * Licensed under the GNU General Public License, version 3 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.gnu.org/licenses/gpl-3.0.txt
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package im.another.openfire.privilege;
+
+import org.dom4j.Element;
+import org.xmpp.packet.IQ;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * What one component may do, as its property says: entries divided by semicolons or line ends, each a few words.
+ * <pre>
+ * roster get|set|both [nopush]
+ * message outgoing
+ * presence managed_entity|roster
+ * iq get|set|both NAMESPACE [node NODE...]
+ * </pre>
+ * A text with anything else in it is no grant at all.
+ *
+ * @param roster   which roster requests
+ * @param push     whether the component gets the users' roster pushes
+ * @param message  whether it may send messages as the users
+ * @param presence whose presence it sees
+ * @param iq       the namespaces it may send requests in as the users
+ */
+record Grant(Access roster, boolean push, boolean message, Presence presence, Map<String, Iq> iq) {
+
+    static final Grant NONE = new Grant(Access.NONE, false, false, Presence.NONE, Map.of());
+    static final String NS_PUBSUB = "http://jabber.org/protocol/pubsub";
+    private static final int MAX_LENGTH = 8192;
+    /** The pubsub operations a grant limited to nodes covers. */
+    private static final Set<String> NODE_OPERATIONS = Set.of("items", "publish", "retract");
+
+    enum Access {
+        NONE, GET, SET, BOTH;
+
+        boolean permits(final IQ.Type type) {
+            return type == IQ.Type.get && (this == GET || this == BOTH) || type == IQ.Type.set && (this == SET || this == BOTH);
+        }
+
+        static Access of(final String word) {
+            return switch (word) {
+                case "get" -> GET;
+                case "set" -> SET;
+                case "both" -> BOTH;
+                default -> throw new IllegalArgumentException("'" + word + "' is not get, set or both");
+            };
+        }
+    }
+
+    enum Presence { NONE, MANAGED_ENTITY, ROSTER }
+
+    /** One namespace's grant; with nodes, only for these of the user's own personal nodes. */
+    record Iq(Access access, Set<String> nodes) { }
+
+    boolean isNone() {
+        return equals(NONE);
+    }
+
+    /**
+     * Reads a property's value.
+     *
+     * @throws IllegalArgumentException if any part of it is not understood; the message says which
+     */
+    static Grant parse(final String text) {
+        if (text == null) {
+            return NONE;
+        }
+        if (text.length() > MAX_LENGTH) {
+            throw new IllegalArgumentException("longer than " + MAX_LENGTH + " characters");
+        }
+        Access roster = Access.NONE;
+        boolean push = false;
+        boolean message = false;
+        Presence presence = Presence.NONE;
+        final Map<String, Iq> iq = new LinkedHashMap<>();
+        for (final String entry : text.split("[;\\r\\n]")) {
+            if (entry.isBlank()) {
+                continue;
+            }
+            final String[] w = entry.trim().split("\\s+");
+            switch (w[0]) {
+                case "roster" -> {
+                    once(roster == Access.NONE, "roster");
+                    count(w, 2, 3);
+                    roster = Access.of(w[1]);
+                    if (w.length == 3 && !"nopush".equals(w[2])) {
+                        throw new IllegalArgumentException("'" + w[2] + "' is not nopush");
+                    }
+                    push = w.length == 2 && roster.permits(IQ.Type.get);
+                }
+                case "message" -> {
+                    once(!message, "message");
+                    count(w, 2, 2);
+                    if (!"outgoing".equals(w[1])) {
+                        throw new IllegalArgumentException("'" + w[1] + "' is not outgoing");
+                    }
+                    message = true;
+                }
+                case "presence" -> {
+                    once(presence == Presence.NONE, "presence");
+                    count(w, 2, 2);
+                    presence = switch (w[1]) {
+                        case "managed_entity" -> Presence.MANAGED_ENTITY;
+                        case "roster" -> Presence.ROSTER;
+                        default -> throw new IllegalArgumentException("'" + w[1] + "' is not managed_entity or roster");
+                    };
+                }
+                case "iq" -> {
+                    count(w, 3, Integer.MAX_VALUE);
+                    final Access access = Access.of(w[1]);
+                    once(!iq.containsKey(w[2]), "iq " + w[2]);
+                    iq.put(w[2], new Iq(access, namespace(w)));
+                }
+                default -> throw new IllegalArgumentException("'" + w[0] + "' is not roster, message, presence or iq");
+            }
+        }
+        if (presence == Presence.ROSTER && !roster.permits(IQ.Type.get)) {
+            throw new IllegalArgumentException("'presence roster' needs 'roster get' or 'roster both'");
+        }
+        return new Grant(roster, push, message, presence, Collections.unmodifiableMap(iq));
+    }
+
+    private static void once(final boolean first, final String what) {
+        if (!first) {
+            throw new IllegalArgumentException("'" + what + "' is there twice");
+        }
+    }
+
+    private static void count(final String[] words, final int least, final int most) {
+        if (words.length < least || words.length > most) {
+            throw new IllegalArgumentException("'" + String.join(" ", words) + "' has too " + (words.length < least ? "few" : "many") + " words");
+        }
+    }
+
+    /** Checks the namespace of an iq entry and returns the nodes it is limited to. */
+    private static Set<String> namespace(final String[] w) {
+        final String ns = w[2];
+        if (Stanzas.NS_ROSTER.equals(ns)) {
+            throw new IllegalArgumentException("the roster is granted by 'roster', not by 'iq'");
+        }
+        if (Stanzas.NS_PRIVILEGE.equals(ns) || !ns.contains(":") && !ns.contains("-") && !ns.contains("/")) {
+            throw new IllegalArgumentException("'" + ns + "' is not a namespace that can be granted");
+        }
+        if (w.length == 3) {
+            return Set.of();
+        }
+        if (!"node".equals(w[3]) || w.length == 4) {
+            throw new IllegalArgumentException("after 'iq " + w[1] + " " + ns + "' comes nothing, or 'node' and the nodes");
+        }
+        if (!NS_PUBSUB.equals(ns)) {
+            throw new IllegalArgumentException("'node' goes with " + NS_PUBSUB + " alone");
+        }
+        final Set<String> nodes = new LinkedHashSet<>();
+        for (int i = 4; i < w.length; i++) {
+            nodes.add(w[i]);
+        }
+        return Collections.unmodifiableSet(nodes);
+    }
+
+    /**
+     * Whether a request may be sent as a user.
+     *
+     * @param payload the request's child element
+     * @param own     whether it goes to the user's own account, not to another address
+     */
+    boolean permits(final IQ.Type type, final Element payload, final boolean own) {
+        final Iq granted = iq.get(payload.getNamespaceURI());
+        if (granted == null || !granted.access().permits(type)) {
+            return false;
+        }
+        if (granted.nodes().isEmpty()) {
+            return true;
+        }
+        if (!own || !"pubsub".equals(payload.getName())) {
+            return false;
+        }
+        boolean operation = false;
+        for (final Element child : payload.elements()) {
+            if ("publish-options".equals(child.getName())) {
+                continue;
+            }
+            final String node = child.attributeValue("node");
+            if (!NODE_OPERATIONS.contains(child.getName()) || node == null || !granted.nodes().contains(node)) {
+                return false;
+            }
+            operation = true;
+        }
+        return operation;
+    }
+
+    /** Writes the grant into the advertisement's {@code <privilege/>}; what is not granted is said to be none. */
+    void describe(final Element privilege) {
+        final Element r = privilege.addElement("perm").addAttribute("access", "roster").addAttribute("type", word(roster));
+        if (roster != Access.NONE) {
+            r.addAttribute("push", Boolean.toString(push));
+        }
+        privilege.addElement("perm").addAttribute("access", "message").addAttribute("type", message ? "outgoing" : "none");
+        if (!iq.isEmpty()) {
+            final Element perm = privilege.addElement("perm").addAttribute("access", "iq");
+            iq.forEach((ns, granted) -> perm.addElement("namespace").addAttribute("ns", ns).addAttribute("type", word(granted.access())));
+        }
+        privilege.addElement("perm").addAttribute("access", "presence").addAttribute("type", word(presence));
+    }
+
+    private static String word(final Enum<?> value) {
+        return value.name().toLowerCase(java.util.Locale.ROOT);
+    }
+}
