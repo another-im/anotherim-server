@@ -231,30 +231,31 @@ Realtime.
 ### Tested: servers and components
 
 How far each server has been run together with each part, on 2026-12-24,
-18:22. Numbers are checks passed / failed. **whole**: the full run of that
+19:59. Numbers are checks passed / failed. **whole**: the full run of that
 version, clean, or with each failure shown to be the test's. **part**: some
 of it, or an earlier version, as named. **none**: never run together. The
 work goes on; this table is renewed with it.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, two kinds of registration at once 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0, MUX beside its rooms 35/0. part: a cluster of three hosts 56/0; a node stopped, one killed and replaced while three people wrote: 3788 messages, none lost, none doubled; a rolling upgrade from 26.09 to 26.12 with people writing: 49/0, 4967 messages, none lost, one doubled; a host that vanishes without a word loses some of its people's messages of that minute (15 of 844) | **whole**, with MUX 0.3.3 and tackygram 0.6.5: 77/0; 93/0 with ten restarts; federation 14/0 | part, experimental: 79/0 on today's image without the parts, stopped half way; 96/1 on an earlier one, a race in the test |
+| the server with our parts | **whole**, 26.12: one person's day on `make env`'s default 30/0, the upgrade 77/0, push 70/0, two kinds of registration at once 70/0, guests 61/0, reserved names 31/0, two domains with a MUX each 54/0, MUX beside its rooms 35/0. part: a cluster of three nodes 95/0 and of three hosts 56/0; a node stopped, one killed and replaced while three people wrote: 3788 messages, none lost, none doubled; a rolling upgrade from 26.09 to 26.12 with people writing: 49/0, 4967 messages, none lost, one doubled; a host that vanishes without a word loses some of its people's messages of that minute (15 of 844) | **whole**, with MUX 0.3.3 and tackygram 0.6.5: 81/0; 93/0 with ten restarts; federation 14/0 | **whole** for what it offers, on our image from its main branch: 111/0, one failure expected, Openfire's own (bookmarks with their publish options); the archive in the order sent, guests behind their fence. No Delta Chat, no real Telegram account, no Apple or Google push in it |
 | the server with nothing of ours | part, 26.12: one person's day on ProcessOne's package 18/0, who has an account 16/0 | **whole**, 13.0.1 and 13.0.9 on files, SQLite and PostgreSQL: all clean, every failure the test's own and repeated; a message, a room and a mention are pushed, a call as an ordinary message, rooms no more once the session has ended | part, the released 5.1.2: 13/2, the tests' own faults; a message is pushed, a call is not; a room's message and a mention are, while the phone's session is held |
-| that server with our modules added by its owner | part, 26.12, ProcessOne's package: with the push module alone one person's day 20/0, pushes 60/0, and 56 of 56 with a push server elsewhere; a room's only when its owner allows MUC/Sub; with the client-access module alone 20/0 | **whole**, 13.0.1 and 13.0.9: all six modules 82/0, each alone clean | part: on main 16/0, a message, a call, a room's message and a mention pushed, also after a restart, a room's only while the phone's session is held; on the released 5.1.2 one person's day too, a frozen phone, privileges for gateways 30/0, moderation stays off there. |
-| MUX 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0; beside its own rooms 10/0 | part: the plugin's start and stop |
-| [MUX](https://dev.another.im/another-im/mux) 0.3.3 | **whole**: 171/0 | **whole**: 163/0 | none |
-| MUX 0.4.0-rc1, a pre-release | **whole**: 268/0, the same before and after its review's mends; as the only rooms 25/0; its unit suite 677/0 | **whole**: 258/0, likewise; as the only rooms 10/0, a phone rings for them | part, on the released 5.1.2: 250/5, four of them the tests' own; as the only rooms on our image 10/0 |
+| that server with our modules added by its owner | part, 26.12, ProcessOne's package: with the push module alone one person's day 20/0, pushes 60/0, and 56 of 56 with a push server elsewhere; a room's only when its owner allows MUC/Sub; with the client-access module alone 20/0 | **whole**, 13.0.1 and 13.0.9: all six modules 96/0, the package put on, upgraded and taken off 38/0, each alone clean | part: on main 16/0, a message, a call, a room's message and a mention pushed, also after a restart, a room's only while the phone's session is held; on the released 5.1.2 one person's day too, a frozen phone, privileges for gateways 30/0, moderation stays off there. |
+| [MUX](https://dev.another.im/another-im/mux) 0.3.2 | **whole**: 171/0; as the only rooms 25/0 | **whole**: 163/0; beside its own rooms 10/0 | part: the plugin's start and stop |
+| MUX 0.3.3 | **whole**: 171/0 | **whole**: 163/0 | none |
+| MUX 0.4.0-rc1, a pre-release | **whole**: 268/0, the same before and after its review's mends; as the only rooms 33/0; its unit suite 677/0 | **whole**: 258/0, likewise; as the only rooms 10/0, a phone rings for them | **whole** on our image: 242/12, all twelve about guests; with the proof of work and MUX told how Openfire names guests, as our release does, the guests' suites 27/0; on the released 5.1.2 only the plugin's start and stop |
 | the same, a new and an older client in one encrypted group | clean | clean | none |
 | [tackygram](https://dev.another.im/another-im/tackygram) 0.6.5 | **whole**: 2200/0 with privileges; part: 2163/1 without, the test's own timing | **whole** without privileges: 2162/0; part with them: 1496/4, six parts of ten, none of the four the gateway's | part, 0.6.4: 2161/0 |
-| tackygram 0.7.0-rc1, in work | part: 1323/3, two of them the test's, one open | part: subscriptions 33/1, the test's own fault | part: 317/0, stopped by a missing file |
+| tackygram 0.6.6 | **whole**: 2200/0 with privileges, 2164/0 without | none; 0.6.5 above | the plugin's start and stop |
+| tackygram 0.7.0-rc1, a pre-release | whole suite: 2203/0 with privileges, 2165/0 without | whole suite: 2184/0 with privileges, 2163/0 without | whole suite without privileges, on the plain server: main 2157/0, 9 skipped; the released 5.1.2 2163/0 |
 | [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 | part: 353/1 | part: 343/11 | none |
 | deltagram 0.1.0, a tag only | part: 80/0 | none | part: 169/1, a wrong test, without rooms |
 | deltagram 0.2.0-rc1, in work | part, 26.09: all its cases 665/0 with privileges, 658/0 without, the mail side a stand-in; against Delta Chat's own core so far with the older gateway | none | none |
-| matrigram 0.1.0-rc1, in work | part, with a real Synapse and Element Web: one-to-one messages, rooms and restarts, all clean; files and calls not yet | part, with a real Synapse: one-to-one messages, rooms and restarts clean; the account check to be run again | none |
-| all parts at once | part: MUX 0.3.2 and tackygram 0.6.5 41/0 | MUX 0.3.3 and tackygram 0.6.5: in the whole run above | none |
-| a person's day with our real client engine (libtacky 1.4.5 and 1.5.0-rc1) | tomorrow; its move from 0.1 with 1.4.5 and 1.5.0-beta1 seen | **whole**: 51/0 | none |
-| the move of a 0.1.x deployment | **whole**: 29/0 with 300,000 messages; our client engine sees nothing but an ordinary restart | | |
-| parts turned on, off and on again on a running server | **whole**: 43/0; an update of a running one 10/0, 35 seconds | **whole**: 43/0; every switch restarts the server | tonight |
+| matrigram 0.1.0-rc1, in work | part, with a real Synapse and Element Web, on 26.09: one-to-one messages, rooms, calls with sound both ways, against a test peer and not yet a real XMPP app; files and 26.12 not yet | part, with a real Synapse and Element Web: the same, all clean | none |
+| all parts at once | MUX 0.3.3 and tackygram 0.6.5: 41/0 | MUX 0.3.3 and tackygram 0.6.5: in the whole run above | MUX 0.3.3 and tackygram 0.6.5: in the whole run above |
+| a person's day with our real client engine (libtacky 1.4.5 and 1.5.0-rc1) | its move from 0.1 with 1.4.5 and 1.5.0-beta1 seen | **whole**: 51/0 | none |
+| the move of a 0.1.x deployment | **whole**: 32/0 with 300,000 messages; by the README's own commands in one shell 37/0, an empty or a cut file stops it; our client engine sees nothing but an ordinary restart | | |
+| parts turned on, off and on again on a running server | **whole**: 43/0; an update of a running one 14/0, 35 seconds | **whole**: 43/0; every switch restarts the server | not yet |
 
 ## What the server does
 
@@ -769,8 +770,8 @@ sudo tar --numeric-owner -C state -cf - chat.example |
 | the server with `SERVER=prosody` | `make image SERVER=prosody` here | `dev.another.im/another-im/anotherim-server-prosody:<the release's tag>` |
 | the server with `SERVER=openfire` (experimental) | `make image SERVER=openfire` here | `dev.another.im/another-im/anotherim-server-openfire:<the release's tag>` |
 | its TURN server, eturnal | `ghcr.io/processone/eturnal`, 1.12.3 by digest | the Makefile's `TURN_IMAGE` |
-| apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:0.5`, the 0.5 line |
-| tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:0.6`, the 0.6 line: 0.6.5 now (`sha256:3e584d7b...`) |
+| apushd | its own repository (`make image` there) | `dev.another.im/another-im/apushd:0.5`, the 0.5 line: 0.5.3 now (0.6.0-rc1 is a pre-release) |
+| tackygram, with `TACKYGRAM=1` | its own repository (`make image` there) | `dev.another.im/another-im/tackygram:0.6`, the 0.6 line: 0.6.6 now (`sha256:bcfd1cb7...`) |
 | deltagram, with `DELTAGRAM=1` | its own repository (`make image` there) | none yet: it has no released image, and until it has `make env` answers `DELTAGRAM=1` with "not available yet" unless `DELTAGRAM_IMAGE=` names an image of your own |
 | MUX, with `MUX=1` | its own repository (`make image` there) | `dev.another.im/another-im/mux:0.3`, the 0.3 line: 0.3.3 now, a security release (`sha256:9bfc85f6...`); with `ROOMS=mux` `mux:0.4.0-rc1` (`sha256:200033a5...`), a pre-release, which alone lets an ordinary client make a room ("Rooms") |
 | matrigram, with `MATRIGRAM=1` | its own repository | none yet: as deltagram, with `MATRIGRAM_IMAGE=` |
@@ -858,7 +859,7 @@ volume: expect a new one to be asked for); the graphical apps; push and
 calls after the move; a deployment larger than the test's (17 accounts,
 300,000 archived messages).
 
-What comes, each read back by a client in `make test-move-01` (29 of 29,
+What comes, each read back by a client in `make test-move-01` (every check,
 from the 0.1.1 image to this line): the accounts with their passwords, a
 non-Latin name among them; rosters; the archive, every row; messages
 waiting for somebody offline; vCards with their photos; PEP (bookmarks,
@@ -1275,7 +1276,7 @@ on the one MUX.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| `ROOMS=mux` | live with MUX 0.4.0-rc1: MUX is `conference.<domain>`, the server's own rooms are not there [`test-rooms`: 29 of 29] | live with MUX 0.4.0-rc1 [10 of 10] | live with MUX 0.4.0-rc1 [10 of 10]; its own service is taken out before the start |
+| `ROOMS=mux` | live with MUX 0.4.0-rc1: MUX is `conference.<domain>`, the server's own rooms are not there [`test-rooms`: 30 of 30] | live with MUX 0.4.0-rc1 [10 of 10] | live with MUX 0.4.0-rc1 [10 of 10]; its own service is taken out before the start |
 
 **The rooms that exist stay where they were made.** The server's rooms,
 their members and their history are the server's; MUX keeps its own. So
@@ -2539,10 +2540,10 @@ make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_clo
 make test-prosody-mux   # live: MUX inside a Prosody deployment, beside its own rooms (ROOMS_AS=side) or as them (ROOMS_AS=rooms); IMAGE= a Prosody image
 make test-prosody-combos # live: Prosody by combination of push modules (PUSH=both|cloud_notify|none) and of ours (OURS=); tests/prosody-probe.sh measures the account probe on what it leaves up
 make test-ejabberd      # live: a deployment on ejabberd as make env writes it, used as a person uses it; SETTINGS="MUX=1 TACKYGRAM=1" and the like for the parts
-make test-fail2ban      # live: the limit on failed logins from both sides: a private address is never shut out, another is after 20 wrong passwords, for ten minutes (it waits them once; WAIT=0 skips); not passed yet
+make test-fail2ban      # live: the limit on failed logins from both sides: a private address is never shut out, another is after 20 wrong passwords, for ten minutes (it waits them once; WAIT=0 skips), and nobody with a cluster's setting; 12 of 12
 make test-switch        # live: the parts turned on one at a time, all together, off and on again, on a deployment with a person's data in it; SERVER= for the other servers (ejabberd and Prosody: 43 of 43 each)
 make test-update        # live: a running deployment on an older image (OLD_IMAGE=) takes the new one by make env and make up
-make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) with a person's data moved to this line by the steps of "Moving a 0.1.x deployment", and the way back; 29 of 29
+make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) with a person's data moved to this line by the steps of "Moving a 0.1.x deployment", and the way back, its commands read out of this file and run in one shell
 make test-ejabberd-deb  # live: ProcessOne's 26.12-1 package as a person uses it, alone or with our .debs (PACKAGES="mod-apush", "all")
 make test-prosody-modules # live: make modules SERVER=prosody on a clean Debian 13, used, Prosody upgraded under it, removed; ~4 min
 make test-prosody       # live: a deployment with SERVER=prosody, all it does, CERTS=acme, MUX and the Telegram gateway; ~6 min
