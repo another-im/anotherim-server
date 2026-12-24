@@ -10,7 +10,7 @@
 # by, OLD_GW (default f8362cc, master before the Matrix gateway was switched
 # off) the one that makes a deployment with the gateway on, which OLD and
 # this tree then both take on without it,
-# OLD_PROSODY (default 08622cf, feat/server-prosody) the Prosody
+# OLD_PROSODY (default c6e9aa5, feat/server-prosody) the Prosody
 # ones', OLD_OPENFIRE (default 6f006d3, feat/of-image) the Openfire ones'. Each is checked out into a temporary directory beside a copy of
 # this tree, and for every case below:
 #
@@ -33,7 +33,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 OLD=${OLD:-672ffc9}
 OLD_GW=${OLD_GW:-f8362cc}
-OLD_PROSODY=${OLD_PROSODY:-08622cf}
+OLD_PROSODY=${OLD_PROSODY:-c6e9aa5}
 OLD_OPENFIRE=${OLD_OPENFIRE:-6f006d3}
 IP=192.0.2.7
 IP6=2001:db8::7
@@ -153,7 +153,7 @@ run old database SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_PORT=6432 SQL
 run old first-node MODE=cluster NODE=10.0.0.1 MUX=1 "NODES=10.0.0.1 10.0.0.2" -- UPLOAD_DIR="$tmp/uploads"
 run old node MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 ERL_DIST_PORT=4371 TACKYGRAM=1 -- UPLOAD_DIR="$tmp/uploads"
 run old-prosody prosody SERVER=prosody
-run old-prosody prosody-every SERVER=prosody TACKYGRAM=1 MUX=1 CERTS=acme USER_INVITES=1 PUBLIC_PUSH=1 \
+run old-prosody prosody-every SERVER=prosody TACKYGRAM=1 DELTAGRAM=1 LEGACY_MX=mx.example.net:25 MUX=1 CERTS=acme USER_INVITES=1 PUBLIC_PUSH=1 \
     REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1
 run old-openfire openfire SERVER=openfire
 run old-openfire openfire-every SERVER=openfire TACKYGRAM=1 MUX=1 CERTS=acme PUBLIC_PUSH=1 HEAP=1g \
@@ -233,7 +233,6 @@ for t in old-prosody new; do mk $t env $d SERVER=prosody; done
 both old-prosody $d <<'LIST'
 SERVER=ejabberd
 MATRIX_GW=1
-DELTAGRAM=1
 MODE=cluster
 NODE=10.0.0.1
 POW_DIFFICULTY=4

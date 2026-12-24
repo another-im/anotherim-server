@@ -15,11 +15,12 @@
 --                         PGSSLMODE, set by entrypoint.sh)
 --   TURN_SECRET           shared with the TURN server beside (compose.prosody.yaml)
 --   PUSH_SECRET           push.<domain>'s, apushd
---   MUX, TACKYGRAM        1: the component mux.<domain>, telegram.<domain>;
+--   MUX, TACKYGRAM, DELTAGRAM
+--                         1: the component mux., telegram., delta.<domain>;
 --                         with MUX the domain takes the rooms' guests
 --   ANONYMOUS_POW         the guests' proof of work in hex digits, 0 none
 --   PUBLIC_IP             the bytestreams proxy's address
---   MUX_SECRET, TELEGRAM_SECRET
+--   MUX_SECRET, TELEGRAM_SECRET, DELTA_SECRET
 --                         their secrets, each its own
 --   FEDERATION            off: no federation (make env writes the line when
 --                         FEDERATION is not on); else with every server
@@ -92,11 +93,11 @@ s2s_stanza_size_limit = 524288
 -- as silent four minutes more
 network_settings = { read_timeout = 240 }
 
----- Components (XEP-0114), on the loopback only. The three ports are the
+---- Components (XEP-0114), on the loopback only. The four ports are the
 -- ones ejabberd's listeners have, so that a component's settings are the
 -- same on both servers; Prosody knows a component by its name and secret,
 -- on any of them, and lets it send from its own name alone.
-component_ports = { 5347; 5348; 5350 }
+component_ports = { 5347; 5348; 5350; 5351 }
 component_interfaces = { "127.0.0.1" }
 
 proxy65_ports = { 7777 }
@@ -162,12 +163,26 @@ turn_external_port = 3478
 turn_external_tcp = true
 turn_external_secret = ENV_TURN_SECRET
 
----- XEP-0356 (mod_privilege, a community module): what the Telegram gateway
--- may do for this domain's users, that component alone, by name: read and
--- write their rosters, send messages as them, and iqs of the two
--- namespaces, the blocklist and pubsub (bookmarks). Loaded only with it.
+---- XEP-0356 (mod_privilege, a community module): what a gateway may do for
+-- this domain's users, by its name alone: read and write their rosters, send
+-- messages as them, and iqs of pubsub (bookmarks); the Telegram one of the
+-- blocklist too. Loaded only with a gateway.
+local xmlns_pubsub, with_gateway = "http://jabber.org/protocol/pubsub", false
+local gateways, uploaders = { }, { }
+if ENV_TACKYGRAM == "1" then
+	gateways["telegram."..domain] = { roster = "both"; message = "outgoing";
+		iq = { [xmlns_pubsub] = "both"; ["urn:xmpp:blocking"] = "both" } }
+	uploaders[#uploaders + 1] = "telegram."..domain
+	with_gateway = true
+end
+if ENV_DELTAGRAM == "1" then
+	gateways["delta."..domain] = { roster = "both"; message = "outgoing"; iq = { [xmlns_pubsub] = "both" } }
+	uploaders[#uploaders + 1] = "delta."..domain
+	with_gateway = true
+end
+
 local with_parts = { }
-if ENV_TACKYGRAM == "1" then with_parts[#with_parts + 1] = "privilege" end
+if with_gateway then with_parts[#with_parts + 1] = "privilege" end
 if ENV_MUX == "1" then with_parts[#with_parts + 1] = "guests" end
 
 VirtualHost (domain)
@@ -175,16 +190,7 @@ VirtualHost (domain)
 	-- anonymous logins for the group rooms' guests (mod_guests)
 	guests_services = { "conference."..domain; "mux."..domain }
 	guests_pow = Lua.tonumber(ENV_ANONYMOUS_POW)
-	privileged_entities = ENV_TACKYGRAM == "1" and {
-		["telegram."..domain] = {
-			roster = "both";
-			message = "outgoing";
-			iq = {
-				["urn:xmpp:blocking"] = "both";
-				["http://jabber.org/protocol/pubsub"] = "both";
-			};
-		};
-	} or { }
+	privileged_entities = gateways
 
 Component ("conference."..domain) "muc"
 	name = "Rooms"
@@ -205,7 +211,7 @@ Component ("upload."..domain) "http_file_share"
 	-- an account's uploads of a day
 	http_file_share_daily_quota = 1073741824
 	http_file_share_expires_after = "never"
-	http_file_share_access = ENV_TACKYGRAM == "1" and { "telegram."..domain } or { }
+	http_file_share_access = uploaders
 
 -- XEP-0065 bytestreams, the relay of file transfers whose two clients
 -- cannot connect to each other, for the accounts, by address: no DNS name
@@ -229,5 +235,11 @@ end
 if ENV_TACKYGRAM == "1" then
 	Component ("telegram."..domain)
 		component_secret = ENV_TELEGRAM_SECRET
+		modules_enabled = { "privilege" }
+end
+
+if ENV_DELTAGRAM == "1" then
+	Component ("delta."..domain)
+		component_secret = ENV_DELTA_SECRET
 		modules_enabled = { "privilege" }
 end

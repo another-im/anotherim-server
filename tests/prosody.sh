@@ -36,6 +36,7 @@ IMAGE=${IMAGE:-dev.another.im/another-im/anotherim-server-prosody:latest}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.2}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
+DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:latest}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
 DOMAIN=prosody.test IP=192.0.2.60
 state=$root/state/$DOMAIN
@@ -43,7 +44,7 @@ export STEP_VOLUME=${STEP_VOLUME:-anotherim-prosody-test-step} STEP_ROOT=$state/
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
-menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" "$@" 2>&1; }
+menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" "$@" 2>&1; }
 files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.prosody.yaml${1:+:$1}; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 pctl() { compose exec -T prosody prosodyctl "$@"; }
@@ -64,7 +65,7 @@ on_exit cleanup
 wipe
 
 # --- make env
-for s in MODE=cluster MATRIX_GW=1 DELTAGRAM=1 POW_DIFFICULTY=5 ANONYMOUS_POW=x SQL_POOL=20 UPLOAD_DIR=/tmp USER_INVITES=yes; do
+for s in MODE=cluster MATRIX_GW=1 POW_DIFFICULTY=5 ANONYMOUS_POW=x SQL_POOL=20 UPLOAD_DIR=/tmp USER_INVITES=yes; do
     out=$(menv SERVER=prosody "$s" || true)
     check "make env SERVER=prosody $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
@@ -102,8 +103,8 @@ out=$(compose exec -T prosody sh -c 'id -u; cat /proc/[0-9]*/status | sed -n "s/
 check "nothing in the container is root, no capabilities" has 9000 "$(printf 'CapEff:\t0000000000000000')"
 out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | sort)
 check "the component ports are on the loopback alone, 5445 is not, and no port else but the documented ($(xargs <<<"$out"))" \
-    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5443 5445 7777" ] &&
-          ! grep -E ":(14E3|14E4|14E6|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
+    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5351 5443 5445 7777" ] &&
+          ! grep -E ":(14E3|14E4|14E6|14E7|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
 out=$(c offer $DOMAIN 5222)
 sed 's/^/      /' <<<"$out"
 check "SCRAM-SHA-256 alone, with channel binding, over SASL and SASL2" \
@@ -249,6 +250,7 @@ check "ann's push registration too" wait_for 20 pushes
 parts=()
 ! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(MUX=1)
 ! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
+! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" >/dev/null 2>&1 || parts+=(DELTAGRAM=1)
 echo "      with CERTS=acme ${parts[*]:-and no optional part (their images are not here)}"
 compose down >/dev/null 2>&1
 menv CERTS=acme USER_INVITES=1 ANONYMOUS_POW=1 ACME_URL=https://localhost:9000/acme/acme/directory ${parts[@]+"${parts[@]}"} | sed 's/^/      /'
@@ -337,6 +339,19 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
             'privilege iq urn:xmpp:blocking: both' 'privilege message: outgoing' 'privilege roster: both')" ]
     [ -z "${mux:-}" ] ||
         check "MUX's name is granted nothing" [ "$(client component localhost 5348 mux.$DOMAIN "$(secret MUX_SECRET)" | xargs)" = "handshake: ok privilege: none" ] ;;
+esac
+case " ${parts[*]:-} " in *" DELTAGRAM=1 "*)
+    wait_for 60 logged deltagram "connected as delta.$DOMAIN" || true
+    check "the Delta Chat gateway is connected" logged deltagram "connected as delta.$DOMAIN"
+    out=$(c info ann@$DOMAIN secret-ann delta.$DOMAIN)
+    check "and answers a user ($out)" matches '^info: result'
+    out=$(compose exec -T prosody bash -c 'exec 3<>/dev/tcp/127.0.0.1/2525; head -1 <&3; echo QUIT >&3')
+    check "its SMTP server answers ($(tr -d "\r" <<<"$out"))" matches '^220 '
+    compose stop deltagram >/dev/null 2>&1
+    out=$(client component localhost 5351 delta.$DOMAIN "$(secret DELTA_SECRET)" | sort)
+    check "its name is granted the roster, messages and pubsub, and nothing more" \
+        [ "$out" = "$(printf '%s\n' 'handshake: ok' 'privilege iq http://jabber.org/protocol/pubsub: both' \
+            'privilege message: outgoing' 'privilege roster: both')" ] ;;
 esac
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail

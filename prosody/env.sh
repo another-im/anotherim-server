@@ -7,7 +7,7 @@
 #                  account may invite new accounts, not the admins alone),
 #                  UPLOAD_URL, ACME_URL, ACME_NAMES (the certificate's, with
 #                  CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP, ANONYMOUS_POW
-#                  (the guests' with MUX=1; auto is 6), MUX and TACKYGRAM,
+#                  (the guests' with MUX=1; auto is 6), MUX, TACKYGRAM, DELTAGRAM,
 #                  FEDERATION when it is not on
 #   prosody.env    0600: the secrets Prosody reads (rewritten from
 #                  secrets.env, where they are kept)
@@ -37,14 +37,14 @@ prosody_settings() {
         "UPLOAD_URL=$upload_url" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" "SQL_SSL=$sql_ssl" \
         "PUBLIC_IP=$IP" "ANONYMOUS_POW=$([ "$anon_pow" = auto ] && echo 6 || echo "$anon_pow")" \
-        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" > "$state/settings.env"
+        "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env"
     # federation with nobody (prosody.cfg.lua); without the line, with every server
     [ "$federation" = on ] || echo "FEDERATION=$federation" >> "$state/settings.env"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")
     (umask 077
     printf '%s\n' '# make env: the secrets Prosody reads (rewritten by every make env)' \
         "SQL_PASSWORD=$sql_password" "TURN_SECRET=$turn_secret" "PUSH_SECRET=$secret" \
-        "MUX_SECRET=$secret_mux" "TELEGRAM_SECRET=$secret_telegram" > "$state/prosody.env.tmp"
+        "MUX_SECRET=$secret_mux" "TELEGRAM_SECRET=$secret_telegram" "DELTA_SECRET=$secret_delta" > "$state/prosody.env.tmp"
     printf '%s\n' '# make env: the TURN server, eturnal (rewritten by every make env)' \
         "ETURNAL_SECRET=$turn_secret" "ETURNAL_RELAY_IPV4_ADDR=$IP" \
         ETURNAL_RELAY_MIN_PORT=49160 ETURNAL_RELAY_MAX_PORT=49199 STUN_SERVICE=false > "$state/turn.env.tmp")

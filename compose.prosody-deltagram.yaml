@@ -1,0 +1,15 @@
+# The Delta Chat gateway (DELTAGRAM=1) with SERVER=prosody:
+# compose.deltagram.yaml's service in Prosody's network namespace, port 25
+# published on it. Prosody grants delta.<domain> what it needs by
+# mod_privilege (prosody/prosody.cfg.lua).
+services:
+  prosody:
+    ports:
+      - "25:2525"                     # mail, in: the gateway's SMTP server
+  deltagram:
+    extends: {file: compose.deltagram.yaml, service: deltagram}
+    network_mode: service:prosody
+    depends_on: !override [prosody]
+
+volumes:
+  deltagram:

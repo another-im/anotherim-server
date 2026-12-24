@@ -12,8 +12,8 @@ image=DELTAGRAM_IMAGE
 secret=DELTA_COMPONENT d delta
 component_port=5351
 compose_ejabberd=compose.deltagram.yaml
+compose_prosody=compose.prosody-deltagram.yaml
 # why it has no compose file for a server that has what it needs
-no_prosody=the Delta Chat gateway has not passed its tests on Prosody yet
 no_openfire=the Delta Chat gateway has not passed its tests on Openfire yet
 port=25/tcp mail, in: the gateway's SMTP server
 # make dns prints its records (dns.sh here) when DELTAGRAM=1 is given to it
