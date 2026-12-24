@@ -163,7 +163,7 @@ Realtime.
 | our apps: who wrote, sealed; mutes; calls ring and stop | `mod_apush` [`test-push`] | `mod_apush` for Prosody [`test-prosody`, `test-prosody-apush`] | our plugin: a push sealed for the device and opened with its key [`test-openfire`]; what differs from `mod_apush`: openfire/plugin/README.md |
 | accounts of other servers (`PUBLIC_PUSH=1`): says only that a message came, a call does not ring as a call | apushd [`test-push-public`] | apushd | apushd; not tested here |
 | **Gateways and groups** | | | |
-| Telegram (`TACKYGRAM=1`) | stock, and a `mod_privilege` patch | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone [`test-openfire`: it connects and is granted that]; with tackygram 0.6 groups come as invitations, since the bookmarks are not in its grant |
+| Telegram (`TACKYGRAM=1`) | stock, and a `mod_privilege` patch | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone [`test-openfire`: it connects and is granted that]; groups come as invitations, each to be accepted, until tackygram 0.7 is the stable one |
 | its media links (`/tg/`) and upload slots | the gateway's own port; stock | the gateway's own port; stock | the gateway's own port; the HTTP File Upload plugin, patched |
 | Delta Chat (`DELTAGRAM=1`) | stock, and the same patch | stock, and module `mod_privilege` for the gateway's name alone; mail to an address nobody has is dropped at each message, not for an hour at a time [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone; configured, not run on Openfire yet; it needs a deltagram later than 0.0.6 (with 0.0.6 the groups' bookmarks are lost) |
 | MUX (`MUX=1`): text channels | a component [`test-mux`: it connects] | a component: a room made, written to, its archive read [`test-prosody`] | a component: a room is made there [`test-openfire`] |
@@ -259,7 +259,10 @@ The last line prints the link the first account, an admin, registers with.
 With Openfire the same four `make` lines with `SERVER=openfire`; its first
 account is `admin`, whose password `make env` made
 (`ADMIN_PASSWORD` in `state/<domain>/openfire.env`), and `HEAP=1g` bounds
-the Java heap (512m unless given).
+the Java heap (512m unless given). **`SERVER=openfire` is experimental in
+this release**: it is built from Openfire's main branch, not from a released
+version. With `TACKYGRAM=1` a user gets her Telegram groups there as
+invitations, each to be accepted, until tackygram 0.7 is the stable one.
 
 `SERVER` is given once; `make env` refuses another for the same
 `state/<domain>/`. **There is no migration between the servers**, in any
