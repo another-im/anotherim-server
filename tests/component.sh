@@ -361,8 +361,13 @@ check "a started first host with the bundled database, its state copied to anoth
     eval 'out=$(mk env DOMAIN=fh.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 || true); ! grep -q "is fixed" <<<"$out" && line "$t/state/fh.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.1 && line "$t/state/fh.$D/compose.env" PARTS_HERE=0'
 check "and on that host it is fixed again" grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fh.$D IP=192.0.2.8 SQL_HOST=10.0.0.9 || true)"
 mk env DOMAIN=fj.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fj.$D
+before=$(snap "$t/state/fj.$D")
+check "a first host's copied state given another NODE and no SEED would be a second first node: refused, nothing written" \
+    eval 'grep -q "NODE=10.0.0.2 is another host than the one this state was made for (10.0.0.1), and no SEED" <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SQL_HOST=10.0.0.1 || true)" && [ "$(snap "$t/state/fj.$D")" = "$before" ]'
 check "another NODE beside a database that is not the first host's is still refused" \
     grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
+check "make pg-schema SERVER_TABLES=1 on a deployment whose server runs is refused" \
+    grep -q "SERVER_TABLES=1 is for a deployment whose server does not run" <<<"$(mk pg-schema DOMAIN=fx.$D SERVER_TABLES=1 COMPOSE="echo a-container-id" || true)"
 # DOMAIN and IP are looked at before anything is made of them
 for bad in ../x 'Chat.example.org' 'a..example.org' '.example.org' 'example.org.' 'a b.example.org'; do
     check "DOMAIN='$bad' is refused, and no directory is made for it" \

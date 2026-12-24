@@ -395,6 +395,11 @@ case $mode in
         [ -d "$upload_dir" ] || die "UPLOAD_DIR=$upload_dir: no such directory"
         [ -z "$pg_bundled" ] || [ -z "$seed" ] ||
             die "MODE=cluster: SQL_HOST is the PostgreSQL the nodes share (the first node's NODE when it runs the bundled one)"
+        # a state made for another host (the first one's, copied) and no
+        # SEED: this host would join nothing and be a second first node, a
+        # second server on the one database with a MUX and gateways of its own
+        ! was_node=$(saved compose.env NODE) || [ "$was_node" = "$node" ] || [ -n "$seed" ] ||
+            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (README.md \"Modes and cluster\"); without it there would be two servers on one database"
         ;;
     *) die "MODE is single or cluster, not '$mode'" ;;
 esac
