@@ -75,7 +75,15 @@ local sessions = {};
 local prosody = { hosts = { [HOST] = { users = provider, sessions = sessions, modules = {},
 	authz = { get_role_by_name = function (name) return { name = name } end } } } };
 local env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
-assert(loadfile(dir .. "/mod_guests.lua", "t", env))();
+local function load_guests() hooks, timers = {}, {}; assert(loadfile(dir .. "/mod_guests.lua", "t", env))() end
+load_guests();
+-- F(...), stopped with an error where it does not end
+local function ending(f, ...)
+	debug.sethook(function () error("it never ends", 0) end, "", 10000000);
+	local r = table.pack(pcall(f, ...));
+	debug.sethook();
+	return table.unpack(r, 1, r.n);
+end
 
 -- An anonymous login as mod_saslauth runs it; the session, or nil and why
 local function login()
@@ -106,7 +114,7 @@ end
 local function elsewhere()
 	local handler = sasl.new("guest.elsewhere.test", { anonymous = function () return true end });
 	if not handler:select("ANONYMOUS") then return "ANONYMOUS is not offered" end
-	local ok, status, condition = pcall(handler.process, handler, "");
+	local ok, status, condition = ending(handler.process, handler, "");
 	if not ok then return "error: " .. tostring(status):gsub("^.-:%d+: ", "") end
 	return status == "success" and handler.username ~= nil and handler.role == nil and "success as Prosody's own" or condition;
 end
@@ -169,6 +177,43 @@ eq("unloaded: the accounts' handler is the one it was", provider.get_sasl_handle
 eq("unloaded: the other host's anonymous logins still work", elsewhere(), "success as Prosody's own");
 local h = provider.get_sasl_handler({ type = "c2s_unauthed" });
 eq("unloaded: no ANONYMOUS among the accounts' mechanisms", h:select("ANONYMOUS") and "offered" or "not offered", "not offered");
+
+---------------------------------------------------------------------------
+-- Another module's own ANONYMOUS, one that refuses (a token is asked for),
+-- registered with util.sasl before this module is loaded, or after it
+---------------------------------------------------------------------------
+local function theirs(_, message)
+	return "failure", "not-authorized", message == "" and "a token is required" or "a wrong token";
+end
+sasl.registerMechanism("ANONYMOUS", { "their_token" }, theirs);
+local function their_host()
+	local handler = sasl.new("theirs.test", { their_token = true, anonymous = function () return false end });
+	if not handler:select("ANONYMOUS") then return "ANONYMOUS is not offered" end
+	local ok, status, _, text = ending(handler.process, handler, "");
+	return not ok and "error: " .. tostring(status) or text or status;
+end
+load_guests();
+eq("another module's ANONYMOUS, there first, refuses as before, and ends", their_host(), "a token is required");
+guest, why = login();
+eq("and a guest logs in beside it", guest and "let in" or why, "let in");
+module.unload();
+eq("unloaded: it is still there", their_host(), "a token is required");
+load_guests();
+sasl.registerMechanism("ANONYMOUS", { "their_token" }, theirs);
+eq("another module's ANONYMOUS, there later, refuses as before", their_host(), "a token is required");
+guest, why = login();
+eq("and a guest logs in beside that one", guest and "let in" or why, "let in");
+
+local session = { type = "c2s_unauthed", ip = "192.0.2.1", secure = true, host = HOST };
+h = provider.get_sasl_handler(session);
+h:select("PLAIN");
+eq("an account's mechanism is the accounts' own, whatever is asked for after it", h:process("\0ann\0wrong") == "failure" and not h:select("ANONYMOUS"), true);
+h = h:clean_clone();
+eq("after a failed login the stream's next one may be a guest's", h:select("ANONYMOUS") and h:process(""), "success");
+h = provider.get_sasl_handler({ type = "c2s_unauthed", ip = "192.0.2.1", secure = true, host = HOST });
+h:select("ANONYMOUS");
+module.unload();
+eq("unloaded: a stream that was offered ANONYMOUS before gets no guest", h:process(""), "failure");
 
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

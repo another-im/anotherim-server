@@ -22,7 +22,6 @@ local hashes = require "prosody.util.hashes";
 local ip_util = require "prosody.util.ip";
 local jid = require "prosody.util.jid";
 local random = require "prosody.util.random";
-local sasl = require "prosody.util.sasl";
 local set = require "prosody.util.set";
 local st = require "prosody.util.stanza";
 local storagemanager = require "prosody.core.storagemanager";
@@ -102,39 +101,57 @@ local function digits(n)
 	return table.concat(out);
 end
 
--- util.sasl's own ANONYMOUS says neither why it refuses nor lets the name be
--- chosen. util.sasl keeps ONE function a mechanism's name for the whole
--- server, so this one answers every host's ANONYMOUS: for a handler that is
--- not one of those made below (a host with Prosody's own anonymous logins,
--- authentication = "anonymous": a Jitsi Meet's guests) it does what Prosody's
--- own does, and unloading puts Prosody's own back.
-local stock;
-require "prosody.util.sasl.anonymous".init(function (_, _, f) stock = f end);
-local function anonymous(self, message)
-	local session = self.profile.guest_session;
-	if not session then return stock(self, message) end
+-- A guest's login. util.sasl keeps ONE function a mechanism's name for the
+-- whole server, so nothing is registered there: another host's anonymous
+-- logins, Prosody's own or another module's, are no business of this one.
+-- The handlers this host makes answer ANONYMOUS themselves (below).
+local unloaded = false;
+local function anonymous(session, handler, message)
+	if unloaded then return "failure", "temporary-auth-failure", "guests are not welcome any more" end
 	if not solved(session, message) then
 		return "failure", "not-authorized", "proof of work required";
 	end
 	local why = over(session.ip);
 	if why then return "failure", "temporary-auth-failure", why end
-	repeat self.username = digits(20) until not provider.user_exists(self.username);
-	self.role = "prosody:guest";
-	session.guest = self.username;
+	repeat handler.username = digits(20) until not provider.user_exists(handler.username);
+	handler.role = "prosody:guest";
+	session.guest = handler.username;
 	return "success";
 end
-sasl.registerMechanism("ANONYMOUS", { "guest_session" }, anonymous);
 
--- The accounts' handler, with ANONYMOUS beside its mechanisms
-local get_sasl_handler = provider.get_sasl_handler;
-function provider.get_sasl_handler(session)
-	local handler = get_sasl_handler(session);
-	if session and session.type == "c2s_unauthed" then
-		handler.profile.guest_session = session;
-		handler.profile.mechanisms["ANONYMOUS"] = true;
+-- HANDLER, one stream's, with ANONYMOUS beside its mechanisms; so has every
+-- clone of it (a failed login goes on with one)
+local function with_guests(handler, session)
+	if not handler then return end
+	local mechanisms, select, process, clean_clone = handler.mechanisms, handler.select, handler.process, handler.clean_clone;
+	function handler:mechanisms()
+		local all = { ANONYMOUS = true };
+		for name in pairs(mechanisms(self)) do all[name] = true end
+		return all;
+	end
+	function handler:select(name)
+		if name ~= "ANONYMOUS" then return select(self, name) end
+		if self.selected then return end
+		self.selected = name;
+		return true;
+	end
+	function handler:process(message)
+		if self.selected ~= "ANONYMOUS" then return process(self, message) end
+		return anonymous(session, self, message);
+	end
+	function handler:clean_clone()
+		return with_guests(clean_clone(self), session);
 	end
 	return handler;
 end
+
+local get_sasl_handler = provider.get_sasl_handler;
+local function get_handler_with_guests(session)
+	local handler = get_sasl_handler(session);
+	if unloaded or not session or session.type ~= "c2s_unauthed" then return handler end
+	return with_guests(handler, session);
+end
+provider.get_sasl_handler = get_handler_with_guests;
 
 module:hook("stream-features", function (event)
 	local session = event.origin;
@@ -265,8 +282,8 @@ end
 module:hook_global("server-started", sweep);
 
 function module.unload()
-	provider.get_sasl_handler = get_sasl_handler;
-	sasl.registerMechanism("ANONYMOUS", {}, stock);
+	unloaded = true;   -- for the streams that hold a handler of ours, and a module that wrapped ours
+	if provider.get_sasl_handler == get_handler_with_guests then provider.get_sasl_handler = get_sasl_handler end
 end
 
 if services:empty() then
