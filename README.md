@@ -499,12 +499,28 @@ up` runs compose on it:
 docker compose --env-file state/chat.example.org/compose.env up -d    # or podman compose
 ```
 
-`make up` does three things more: it asks the image whether it knows the
-settings the deployment relies on and does not start one that would
-ignore them, it marks the deployment as started (from then on some
-choices are fixed, "What you choose"), and with `CERTS=acme` it asks for
-the certificate once (below). Compose can be used the same way by hand;
-it does none of the three.
+`make up` does more than that line:
+
+- it asks the image whether it knows the settings the deployment relies
+  on, and does not start one that would ignore them;
+- it marks the deployment as started (from then on some choices are
+  fixed, "What you choose");
+- it takes away the containers of a part that was turned off, and says
+  which; their volumes stay;
+- when the server's own container has to be made anew (a new image, a
+  part turned on or off that changes its ports or settings), it says so,
+  stops all of the deployment's containers and starts them again: apushd
+  and the parts run in the server's network, and Podman does not replace
+  a container others depend on. The users are disconnected for that
+  time and reconnect by themselves; no volume is touched;
+- with `CERTS=acme` it asks for the certificate once (below).
+
+Compose can be used the same way by hand; it does none of these.
+
+An `IMAGE` (or a part's `..._IMAGE`) exported in your shell goes before
+the one `make env` wrote: compose reads the environment first, and the
+deployment would run another image than `compose.env` names. Give images
+to `make env`, not to the shell that runs `make up`.
 `IP` is the server's public IPv4 address: the TURN relay's, and the zone's.
 
 ### PostgreSQL
@@ -779,7 +795,13 @@ Chat, below), with `MUX=1`
 what it is given before it writes anything, so a refused `make env`
 changes nothing, and running it again keeps the secrets, the keys and
 every setting not given: `CERTS`, the parts (`TACKYGRAM=1`, `MUX=1`, ...)
-and the rest. A part is turned off with `0` (`MUX=0`).
+and the rest. A part is turned off with `0` (`MUX=0`): the next `make up`
+takes its containers away and says which, and what the part kept (its
+volume: rooms, links, keys) stays for when it is turned on again. `make up`
+takes away every container of the deployment's compose project that none
+of its compose files names, so one you added to that project by hand goes
+too: give such a container a project of its own, or a compose file the
+deployment names.
 
 In the configuration the domain is the macro `XMPP_DOMAIN` where a whole
 value is the domain, and the keyword `@DOMAIN@` inside module options.
@@ -2171,6 +2193,10 @@ make test-prosody-apush # live: prosody/mod_apush on a Prosody 13 beside mod_clo
 make test-prosody-mux   # live: MUX inside a Prosody deployment, beside its own rooms (ROOMS_AS=side) or as them (ROOMS_AS=rooms); IMAGE= a Prosody image
 make test-prosody-combos # live: Prosody by combination of push modules (PUSH=both|cloud_notify|none) and of ours (OURS=); tests/prosody-probe.sh measures the account probe on what it leaves up
 make test-ejabberd      # live: a deployment on ejabberd as make env writes it, used as a person uses it; SETTINGS="MUX=1 TACKYGRAM=1" and the like for the parts
+make test-switch        # live: the parts turned on one at a time, all together, off and on again, on a deployment with a person's data in it; SERVER= for the other servers
+make test-update        # live: a running deployment on an older image (OLD_IMAGE=) takes the new one by make env and make up; not passed yet
+make test-move-01       # live: a 0.1.1 deployment (OLD_IMAGE= its image) moved to this line by the steps of "Images"; not passed yet
+make test-ejabberd-deb  # live: ProcessOne's 26.12-1 package as a person uses it, alone or with our .debs (PACKAGES="mod-apush", "all")
 make test-prosody-modules # live: make modules SERVER=prosody on a clean Debian 13, used, Prosody upgraded under it, removed; ~4 min
 make test-prosody       # live: a deployment with SERVER=prosody, all it does, CERTS=acme, MUX and the Telegram gateway; ~6 min
 make test-offline       # live: an archived message never bounced as "queue full"; ~30 s

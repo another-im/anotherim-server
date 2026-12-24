@@ -14,7 +14,8 @@
 # IMAGE, APUSHD_IMAGE, MUX_IMAGE and TACKYGRAM_IMAGE are the images to run;
 # TACKYGRAM=1 is given a made-up TG_API_ID and TG_API_HASH here (the gateway
 # connects to the server and to no Telegram). DOMAIN (ejabberd.test) and
-# COMPOSE_PROJECT_NAME place the run, so that two stand beside each other.
+# COMPOSE_PROJECT_NAME place the run, so that two stand beside each other;
+# RIG_TMP (a directory, e.g. /dev/shm) takes the deployment's stores.
 #
 # Checked, whatever the settings: the server and apushd up, make show
 # naming the choices; four accounts registered in band behind the proof of
@@ -60,7 +61,11 @@ c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }
 matches() { grep -q -- "$1" <<<"$out"; }
 logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -- "$2" <<<"$l" >/dev/null; }
 show() { sed 's/^/      /' <<<"$out"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+mem=${RIG_TMP:+$RIG_TMP/$COMPOSE_PROJECT_NAME}
+wipe() {
+    [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"
+    [ -z "$mem" ] || [ ! -d "$mem" ] || rm -rf "$mem" 2>/dev/null || "$ENGINE" unshare rm -rf "$mem"
+}
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v >/dev/null 2>&1 || true
@@ -100,6 +105,16 @@ PY
   echo "  apushd: {cpus: 0.25, mem_limit: 256m, environment: {APUSHD_LOG: debug}}"
   [ -z "$mux" ] || echo "  mux: {cpus: 0.75, mem_limit: 1g}"
   [ -z "$tg" ] || echo "  tackygram: {cpus: 0.5, mem_limit: 1g}"
+  # RIG_TMP: the stores of this throw-away deployment in a directory there
+  # (a memory disk: the databases' commits are what a loaded machine's disk
+  # is slowest at); they outlast make down as the volumes they stand for do
+  if [ -n "${RIG_TMP:-}" ]; then
+      echo "volumes:"
+      for v in database postgres ${mux:+mux} ${tg:+tackygram}; do
+          mkdir -p "$mem/$v" && chmod 0777 "$mem/$v"
+          echo "  $v: {driver: local, driver_opts: {type: none, o: bind, device: $mem/$v}}"
+      done
+  fi
 } > "$state/rig.yaml"
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml
 

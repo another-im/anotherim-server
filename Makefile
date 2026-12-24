@@ -30,6 +30,10 @@
 #   make test-prosody-mux [ROOMS_AS=side|rooms]  live: MUX inside a Prosody deployment, beside its rooms or as them (tests/prosody-mux.sh)
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
+#   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
+#   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
+#   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by README's steps (tests/move-01.sh)
+#   make test-ejabberd-deb [PACKAGES=] live: ProcessOne's package alone, or with our .debs beside it (tests/ejabberd-deb.sh)
 #   make modules [SERVER=prosody]      our modules alone, for a server you keep yourself, into dist/ with their
 #                                      checksums: Prosody's as one .deb (prosody/MODULES.md), ejabberd's as module-deb's
 #   make test-prosody-modules          live: that .deb on Debian 13's own Prosody (tests/prosody-modules.sh)
@@ -223,6 +227,24 @@ test-prosody-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh $(ROOMS_AS)
 test-prosody-combos:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-combos.sh $(PUSH) $(OURS)
+
+# Switching, updating, the move from the 0.1 line, and somebody else's
+# ejabberd (tests/switch.sh, update.sh, move-01.sh, ejabberd-deb.sh; each
+# file's head says what it checks). The parts' images come from the
+# environment as the Makefile names them; OLD_IMAGE is the image a
+# deployment runs before (update: an older one of this line; move-01: the
+# 0.1.1 image); PACKAGES names our .debs for test-ejabberd-deb (none: the
+# package alone), DEBS their directory.
+.PHONY: test-switch test-update test-move-01 test-ejabberd-deb
+test-switch:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    tests/switch.sh $(server)
+test-update:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/update.sh $(server)
+test-move-01:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/move-01.sh
+test-ejabberd-deb:
+	ENGINE=$(ENGINE) $(if $(DEBS),DEBS=$(DEBS)) tests/ejabberd-deb.sh $(PACKAGES)
 
 # A deployment on ejabberd as make env writes it, with the settings of
 # SETTINGS (make env's own: SETTINGS="MUX=1 TACKYGRAM=1", "ROOMS=mux", ...;
@@ -456,7 +478,16 @@ pg-schema:
 	fi
 
 # First, up.sh: an image that does not know a setting the deployment relies
-# on (FEDERATION=off on an older image) is not started. Then,
+# on (FEDERATION=off on an older image) is not started. The containers of a
+# part that make env turned off are taken away (--remove-orphans: compose
+# alone would leave them running, and on podman they keep the server's
+# container from being made anew), which the line before says; a volume is
+# never touched. When the server's own container must be made anew (a part
+# turned on or off that changes its ports or settings), the deployment's
+# containers are taken down first and all started again: apushd and the
+# parts run in the server's network, and podman does not remove a container
+# others depend on ('has dependent containers which must be removed before
+# it'), so compose up alone ended there with an error. Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
@@ -468,7 +499,14 @@ up:
 	$(need_env)
 	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) ./up.sh
 	@rm -f $(STATE)/unstarted
-	$(compose) up -d
+	@have=$$($(compose) config --services 2>/dev/null); [ -z "$$have" ] || \
+	    gone=$$($(compose) ps -a --format '{{.Service}}' 2>/dev/null | sort -u | grep -vxF "$$have" | xargs); \
+	[ -z "$${gone:-}" ] || echo "make up: taking away the containers of $$gone, which this deployment no longer has; what they kept (their volumes) stays"
+	@if $(compose) --dry-run up -d --remove-orphans 2>&1 | grep -Eq 'Container .*[-_]$(server)[-_]1 +Recreate'; then \
+	    echo "make up: $(server)'s container is made anew (its settings changed), and those that share its network with it: all of the deployment's containers are stopped first and started again; volumes are not touched"; \
+	    $(compose) down --remove-orphans; \
+	fi
+	$(compose) up -d --remove-orphans
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \
 	elif grep -qx CERTS=acme $(STATE)/compose.env; then \

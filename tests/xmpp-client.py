@@ -93,6 +93,7 @@ call each check the `<what>: <outcome>` lines it prints):
   tokenlogin HOST PORT JID TOKEN DEVICE
   archive HOST PORT JID PASSWORD TO
   classic HOST PORT JID PASSWORD SECONDS
+  roster HOST PORT JID PASSWORD [CONTACT NAME]
 """
 
 import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
@@ -3519,6 +3520,20 @@ def classic(host, port, jid, password, seconds):
     print("done", flush=True)
 
 
+def roster(host, port, jid, password, contact=None, name=None):
+    """The roster, a `contact JID NAME` line each; CONTACT is put into it
+    as NAME first."""
+    c = Session(host, port, jid, password)
+    if contact:
+        print("set: %s" % outcome(c.ask("<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>"
+                                         % (quoteattr(contact), quoteattr(name or "")), "set", jid)), flush=True)
+    r = c.ask("<query xmlns='jabber:iq:roster'/>", "get", jid)
+    for item in r.iter("{jabber:iq:roster}item"):
+        print("contact %s %s" % (item.get("jid"), item.get("name") or ""), flush=True)
+    c.s.close()
+    print("done", flush=True)
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "offer" and len(args) in (3, 4):
@@ -3621,6 +3636,8 @@ if __name__ == "__main__":
         blocked(args[0], int(args[1]), *args[2:])
     elif cmd == "bounces" and len(args) == 7:
         bounces(args[0], int(args[1]), *args[2:])
+    elif cmd == "roster" and len(args) in (4, 6):
+        roster(args[0], int(args[1]), *args[2:])
     elif cmd == "classic" and len(args) == 5:
         classic(args[0], int(args[1]), *args[2:])
     elif cmd == "recv" and len(args) == 5:
