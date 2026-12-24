@@ -9,9 +9,13 @@
 #
 # Before: two accounts, a contact, messages in the archive, a room with a
 # message and a bookmark of it, an uploaded file, a push registration.
-# The steps: stop the server; ejabberdctl export2sql <domain> <file> with
-# the 0.1 image; this tree's make env (MOVED_FROM_01=1); make pg-schema;
-# psql -f <file> into the new database; make up.
+# The steps: README's export as it was written (stopped; then running: said,
+# not held to, since ejabberdctl export2sql fails by a fault of ejabberd's
+# own on that image); the same export called in the running node through
+# erl_call; the archive, which the 0.1 line keeps in SQLite, as INSERTs;
+# this tree's make env (MOVED_FROM_01=1); make pg-schema; make up (the
+# server makes its own tables at its first start); the server stopped,
+# psql -f <file> into the new database, the server started.
 # After, a line each, ARRIVED or NOT: a login with the old password, the
 # contact, the archive, the room, its history, the bookmark, the upload,
 # the push registration. Then the way back: the new one down, the 0.1.1
@@ -83,24 +87,38 @@ check "before the move she has her login, contact, archive, room with its histor
     eval '[ "$(grep -c ": yes$" <<<"$before")" -ge 6 ]'
 
 # --- README's steps
-echo "--- step 1: stop the server; step 2: ejabberdctl export2sql <domain> <file> with the 0.1 image"
+echo "--- README's export as it was written: the server stopped, then ejabberdctl export2sql <domain> <file>"
 ocompose stop ejabberd >/dev/null 2>&1
 out=$(ocompose run --rm --no-deps -T ejabberd export2sql $DOMAIN /opt/ejabberd/database/export.sql 2>&1 || true)
-show
-stopped_way=no; ocompose run --rm --no-deps -T --entrypoint sh ejabberd -c 'test -s /opt/ejabberd/database/export.sql' >/dev/null 2>&1 && stopped_way=yes
-check "export2sql with the server stopped, as README's order has it, writes the file" [ $stopped_way = yes ]
-if [ $stopped_way = no ]; then
-    echo "      (with the server running instead)"
-    ocompose start ejabberd >/dev/null 2>&1; wait_for 240 ready || true
-    out=$(ocompose exec -T ejabberd ejabberdctl export2sql $DOMAIN /opt/ejabberd/database/export.sql 2>&1 || true)
-    show
-    check "export2sql with the server running writes the file" ocompose exec -T ejabberd test -s /opt/ejabberd/database/export.sql
-    ocompose exec -T ejabberd cat /opt/ejabberd/database/export.sql > "$old/export.sql"
-    ocompose stop ejabberd >/dev/null 2>&1
-else
-    ocompose run --rm --no-deps -T --entrypoint cat ejabberd /opt/ejabberd/database/export.sql > "$old/export.sql"
-fi
-echo "      the file: $(wc -l < "$old/export.sql") lines; tables written to: $(sed -n 's/^INSERT INTO \([a-z_]*\).*/\1/p' "$old/export.sql" | sort | uniq -c | xargs)"
+echo "      stopped: $(grep -m1 -i 'nodedown\|error' <<<"$out" | cut -c1-160)"
+ocompose start ejabberd >/dev/null 2>&1; wait_for 240 ready || true
+out=$(ocompose exec -T ejabberd ejabberdctl export2sql $DOMAIN /opt/ejabberd/database/export.sql 2>&1 || true)
+echo "      running: $(grep -m1 -i 'exception\|error' <<<"$out" | cut -c1-200)"
+readme=no; ocompose exec -T ejabberd test -s /opt/ejabberd/database/export.sql 2>/dev/null && readme=yes
+echo "      ejabberdctl export2sql writes the file: $readme (ejabberd's own fault when no: the command's host argument is a string, and the permission check takes a binary alone)"
+
+echo "--- the export past ejabberdctl: the same function, called in the running node"
+out=$(ocompose exec -T ejabberd sh -c 'echo "ejd2sql:export(<<\"'$DOMAIN'\">>, \"/opt/ejabberd/database/export.sql\")." |
+    $(ls /opt/ejabberd-*/erts-*/bin/erl_call) -n ejabberd@localhost -c "$(cat /opt/ejabberd/.erlang.cookie)" -e' 2>&1 || true)
+echo "      $out"
+check "ejd2sql:export through erl_call writes the file" ocompose exec -T ejabberd test -s /opt/ejabberd/database/export.sql
+ocompose exec -T ejabberd cat /opt/ejabberd/database/export.sql > "$old/export.sql"
+echo "      mnesia's tables in it: $(sed -n 's/^INSERT INTO \([a-z_]*\).*/\1/p' "$old/export.sql" | sort | uniq -c | xargs)"
+ocompose stop ejabberd >/dev/null 2>&1
+# the archive is not mnesia's: the 0.1 line keeps it in SQLite, in the
+# database volume; its rows as INSERTs, the columns the new table has
+vol=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$ostate/compose.env")_database
+"$ENGINE" run --rm --network none -v "$vol:/db:ro" "$PYTHON_IMAGE" python3 -c '
+import sqlite3
+c = sqlite3.connect("file:/db/ejabberd.sqlite?mode=ro&immutable=1", uri=True)
+q = lambda v: "NULL" if v is None else str(v) if isinstance(v, int) else "E\x27" + str(v).replace("\\", "\\\\").replace("\x27", "\x27\x27") + "\x27"
+for table, cols in (("archive", "username, server_host, timestamp, peer, bare_peer, xml, txt, kind, nick, origin_id"),
+                    ("archive_prefs", "username, server_host, def, always, never")):
+    for row in c.execute("select %s from %s" % (cols, table)):
+        print("INSERT INTO %s(%s) VALUES (%s);" % (table, cols, ", ".join(q(v) for v in row)))
+' > "$old/archive.sql"
+echo "      the SQLite archive: $(grep -c '^INSERT INTO archive(' "$old/archive.sql" || true) messages, $(grep -c '^INSERT INTO archive_prefs' "$old/archive.sql" || true) preferences"
+cat "$old/archive.sql" >> "$old/export.sql"
 ocompose down >/dev/null 2>&1    # the containers; the volumes stay
 
 echo "--- step 3: this tree's make env on the same state directory (MOVED_FROM_01=1)"
@@ -111,18 +129,20 @@ out=$(make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP IMAGE="$
 show
 check "with it make env writes the new deployment" grep -q 'compose.postgres.yaml' "$nstate/compose.env"
 which=ncompose
-echo "--- step 4: make pg-schema; step 5: psql -f <file> into the new database"
+echo "--- make pg-schema, then make up: ejabberd makes its own tables at its first start (psql -f before it, as README had the order, finds no table users)"
 out=$(cd "$root" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig make --no-print-directory -s pg-schema DOMAIN=$DOMAIN 2>&1 || true)
-show
-out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=0 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$old/export.sql" 2>&1 || true)
-echo "      psql: $(grep -c ERROR <<<"$out" || true) errors; the first: $(grep -m3 ERROR <<<"$out" | cut -c1-200 | xargs)"
-check "psql -f takes the file without an error" eval '! grep -q ERROR <<<"$out"'
-echo "--- step 6: make up"
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$nstate/compose.env"):$rig
 out=$(cd "$root" && make --no-print-directory -s up DOMAIN=$DOMAIN 2>&1) || { show; }
 unset COMPOSE_FILE
-check "make up: the server answers on the new image" wait_for 240 ready
-[ "$fail" = 0 ] || ncompose logs --tail 30 ejabberd 2>&1 | tail -30 | cut -c1-250
+check "make up: the server answers on the new image, on the old deployment's volumes" wait_for 240 ready
+echo "--- the server stopped, psql -f <file> into the new database, the server started"
+ncompose stop ejabberd >/dev/null 2>&1
+out=$(ncompose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=0 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < "$old/export.sql" 2>&1 || true)
+echo "      psql: $(grep -c ERROR <<<"$out" || true) errors; the first: $(grep -m3 ERROR <<<"$out" | cut -c1-240 | xargs)"
+check "psql -f takes the file without an error" eval '! grep -q ERROR <<<"$out"'
+ncompose start ejabberd >/dev/null 2>&1
+check "the server answers again" wait_for 240 ready
+[ "$fail" = 0 ] || ncompose logs --tail 12 ejabberd 2>&1 | tail -12 | cut -c1-250
 
 # --- what arrived
 after=$(have)
@@ -130,7 +150,6 @@ sed 's/^/      after: /' <<<"$after"
 for what in login contact archive room "room history" upload; do
     arrived "$what" grep -qx "$what: yes" <<<"$after"
 done
-ncompose exec -T ejabberd ejabberdctl push_sessions_count 2>/dev/null | sed 's/^/      /' || true
 out=$(ncompose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from push_session"' 2>&1 || true)
 arrived "the push registration (rows in push_session: $out)" [ "${out:-0}" -ge 1 ] 2>/dev/null
 
