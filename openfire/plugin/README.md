@@ -47,6 +47,9 @@ A registration goes when the App Server refuses it for good (`forbidden`,
 when the same install enables a new token, after 30 days without an enable,
 with the account, and when the account has more than 20 (the oldest).
 
+Tested so far by its unit tests alone, on HSQLDB: it has not run in a
+server, nor on PostgreSQL.
+
 ### Properties
 
 All `anotherim.push.*`, times in seconds, read as they are now.
