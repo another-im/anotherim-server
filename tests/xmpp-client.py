@@ -1075,8 +1075,13 @@ def guest_probes(s, domain, user):
     print("invite roster: %s" % adhoc(s, domain, "urn:xmpp:invite#invite", [], "i2"), flush=True)
     say("password change", ask(s, "<query xmlns='jabber:iq:register'><username>%s</username><password>pw-%s</password></query>"
                                   % (user, user), "w1", "set", domain))
+    items = ask(s, "<query xmlns='http://jabber.org/protocol/disco#items'/>", "i3", "get", domain)
+    # the uploads' own address: httpfileupload.<domain> on Openfire
+    upload = next((i.get("jid") for i in items.iter("{http://jabber.org/protocol/disco#items}item")
+                   if "upload" in (i.get("jid") or "")), "upload." + domain) if items is not None else "upload." + domain
+    print("upload service: %s" % upload, flush=True)
     say("upload slot", ask(s, "<request xmlns='urn:xmpp:http:upload:0' filename='a.txt' size='10' content-type='text/plain'/>",
-                           "u1", "get", "upload." + domain))
+                           "u1", "get", upload))
     say("pubsub node", ask(s, "<pubsub xmlns='http://jabber.org/protocol/pubsub'><create node='guest-%s'/></pubsub>" % user,
                            "n1", "set", "pubsub." + domain))
     print("room create: %s" % muc_echo(s, "guest-%s@conference.%s" % (user, domain), "guest", "mine"), flush=True)
