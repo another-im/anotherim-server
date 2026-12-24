@@ -29,6 +29,7 @@ import org.jivesoftware.openfire.pubsub.PublishedItem;
 import org.jivesoftware.openfire.roster.RosterItem;
 import org.jivesoftware.openfire.session.LocalClientSession;
 import org.jivesoftware.openfire.user.UserNotFoundException;
+import org.jivesoftware.util.JiveGlobals;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xmpp.component.IQResultListener;
@@ -64,6 +65,7 @@ final class OpenfireServer implements Server {
     /** Null when Openfire does not show its queue. */
     private final UnackedQueue unacked;
     private volatile Lanes lanes;
+    private volatile boolean stamps;
 
     OpenfireServer(UnackedQueue unacked) {
         this.unacked = unacked;
@@ -87,6 +89,20 @@ final class OpenfireServer implements Server {
     Predicate<String> notRooms() {
         String pubsub = Jids.key(server.getPubSubModule().getServiceDomain());
         return d -> d.equals(domain) || d.equals(pubsub);
+    }
+
+    /**
+     * Whether one-to-one messages carry the account's own archive id: the
+     * monitoring plugin gives it and takes off a forged one, Openfire alone
+     * does neither.
+     */
+    boolean stamps() {
+        return stamps;
+    }
+
+    void look() {
+        stamps = server.getPluginManager().isLoaded("monitoring")
+            && JiveGlobals.getBooleanProperty("conversation.messageArchiving", false);
     }
 
     // ---- sessions ---------------------------------------------------------

@@ -14,6 +14,6 @@ podman run --rm --cpus "${CPUS:-2}" --memory "${MEMORY:-3g}" \
     -v "$here:/src:ro,z" -v "$M2:/m2:z" -v "$out:/out:z" \
     docker.io/library/maven@sha256:80034909d9a9f0b89d3d2c583f07f3b7650309bc4e6b886ad5b860b9e1bfa439 \
     sh -eu -c 'cp -r /src /build; cd /build; rm -rf target
-        mvn -B -q --no-transfer-progress -Dmaven.repo.local=/m2 -Drevision="$1" -Dplugin.date="$2" package
+        mvn -B -q --no-transfer-progress -Dmaven.repo.local=/m2 -Drevision="$1" -Dplugin.date="$2" package || { cat target/surefire-reports/*.txt 2>/dev/null | head -150; exit 1; }
         cp target/anotherim-openfire-plugin-assembly.jar /out/anotherim.jar' build "$version" "$date"
 ls -l "$out/anotherim.jar"

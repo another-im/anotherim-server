@@ -91,7 +91,9 @@ public final class PushModule implements Module {
                 .filter(r -> r.resource.equals(s.getAddress().getResource()))
                 .forEach(r -> server.registered(user, r.resource, true))));
         }
+        server.look();
         lanes.start();
+        lanes.every(server::look, 1, 1);
         lanes.every(this::sweep, 60, 60);
         UserEventDispatcher.addListener(users);
         InterceptorManager.getInstance().addInterceptor(taps);

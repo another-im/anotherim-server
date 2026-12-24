@@ -71,8 +71,10 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
      * @param account  the account's key
      * @param domain   this server's
      * @param notRooms the domains whose JIDs are no rooms: this server's own and its pubsub service's
+     * @param stamped  whether this server gives one-to-one messages the account's archive id and takes off a forged one
      */
-    static Event of(Element stanza, String account, String domain, Predicate<String> notRooms, long now) {
+    static Event of(Element stanza, String account, String domain, Predicate<String> notRooms, boolean stamped,
+                    long now) {
         if ("error".equals(stanza.attributeValue("type"))) {
             return null;
         }
@@ -117,10 +119,11 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         if (from == null || Jids.key(from).equals(account)) {
             return null;
         }
-        return read(msg, from, account, domain, msg == stanza, forwarded, now);
+        return read(msg, from, account, domain, msg == stanza, forwarded, stamped, now);
     }
 
-    private static Event read(Element msg, JID from, String account, String domain, boolean direct, boolean forwarded, long now) {
+    private static Event read(Element msg, JID from, String account, String domain, boolean direct,
+                              boolean forwarded, boolean stamped, long now) {
         String type = msg.attributeValue("type", "normal");
         boolean group = type.equals("groupchat");
         boolean priv = !group && from.getResource() != null && Xml.has(msg, "x", Xml.MUC_USER);
@@ -140,7 +143,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             kind = Kind.OTHER;
         }
         String id = Xml.attr(msg, "id");
-        String archiveId = group ? archiveId(msg, bare) : null;
+        String archiveId = group ? archiveId(msg, bare) : stamped ? archiveId(msg, account) : null;
         Element body = Xml.own(msg, "body");
         String text = body == null ? "" : body.getText();
         Element delay = Xml.child(msg, "delay", Xml.DELAY);
@@ -149,7 +152,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             : Math.min(now, stamp(delay.attributeValue("stamp"), now));
         Element occupant = Xml.child(msg, "occupant-id", Xml.OCCUPANT_ID);
         Element encrypted = msg.elements().stream().filter(e -> e.getName().equals("encrypted")).findFirst().orElse(null);
-        String key = archiveId != null ? Bounded.key("s", bare, archiveId)
+        String key = group && archiveId != null ? Bounded.key("s", bare, archiveId)
             : Bounded.key("i", from.toString(), id != null ? id : "at " + at / 1000,
                 Integer.toHexString(Objects.hash(text, encrypted == null ? "" : encrypted.getStringValue(),
                     propose == null ? "" : propose.attributeValue("id"))));
@@ -227,9 +230,9 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         return Xml.has(msg, "openpgp", "urn:xmpp:openpgp:0") || Xml.has(msg, "x", "jabber:x:encrypted");
     }
 
-    private static String archiveId(Element msg, String room) {
+    private static String archiveId(Element msg, String archive) {
         return msg.elements("stanza-id").stream().limit(MENTIONS_MAX)
-            .filter(e -> e.getNamespaceURI().equals(Xml.STANZA_ID) && room.equals(Jids.key(e.attributeValue("by"))))
+            .filter(e -> e.getNamespaceURI().equals(Xml.STANZA_ID) && archive.equals(Jids.key(e.attributeValue("by"))))
             .map(e -> shortId(Xml.attr(e, "id"))).filter(Objects::nonNull).findFirst().orElse(null);
     }
 

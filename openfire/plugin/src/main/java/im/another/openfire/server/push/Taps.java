@@ -104,7 +104,8 @@ final class Taps implements PacketInterceptor {
     }
 
     private Event event(Message m, String username) {
-        return Event.of(m.getElement(), username + "@" + server.domain(), server.domain(), notRooms, server.now());
+        return Event.of(m.getElement(), username + "@" + server.domain(), server.domain(), notRooms, server.stamps(),
+            server.now());
     }
 
     /** A message was routed, whoever took it: the caller's word, and the devices with no session. */
@@ -170,7 +171,7 @@ final class Taps implements PacketInterceptor {
         Element items = Xml.child(Xml.child(m.getElement(), "event", Xml.PUBSUB_EVENT), "items", Xml.PUBSUB_EVENT);
         boolean position = items != null && Xml.MDS.equals(items.attributeValue("node")) && m.getFrom() != null
             && m.getFrom().getResource() == null && account(s).equals(Jids.key(m.getFrom()));
-        if (!position && !(m.getBody() == null && Event.hasContent(m.getElement()))) {
+        if (!position && !(m.getBody() == null && Xml.has(m.getElement(), "file-sharing", Xml.SFS))) {
             return;
         }
         try {
