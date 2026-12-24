@@ -195,6 +195,7 @@ Realtime.
 | a deleted name never registered again | `mod_tombstones` [`test-tombstones`] | stock, and `mod_tombstones_stored` until its next release [`test-prosody`] | our plugin: kept, and freed by hand [`test-openfire`] |
 | who has access to the account, revoking it (XEP-0494) | `mod_client_access` [`test-client-access`] | module `mod_client_management` with a fix, under its older namespace [`test-prosody`] | our plugin [`test-openfire`] |
 | storage quota per account: 128 MiB, the oldest history goes first | `mod_account_quota` [`test-account-quota`] | `mod_account_quota` for Prosody [`test-prosody`] | our plugin, 128 MiB, without uploads; a message between two accounts of this server stays until both have let it go [`test-openfire`] |
+| reserved names, which no client registers ("Reserved names") | the ACL `role_names`: 119 names, or the deployment's own list | module `mod_block_registrations`, the same list, look-alikes too | our plugin, the same list |
 | **Messages** | | | |
 | archive, offline | stock [`test-offline`] | stock [`test-prosody`] | the Monitoring plugin, patched, and stock [`test-openfire`] |
 | carbons, bookmarks, blocking, client state | stock | stock | stock; carbons [`test-openfire`]; bookmarks: our app keeps, changes and reads them on a second client (run by hand), a client that knows only XEP-0402's own options cannot keep a second one |
@@ -208,13 +209,13 @@ Realtime.
 | our apps: who wrote, sealed; mutes; calls ring and stop | `mod_apush` [`test-push`] | `mod_apush` for Prosody [`test-prosody`, `test-prosody-apush`] | our plugin: a push sealed for the device and opened with its key [`test-openfire`]; what differs from `mod_apush`: openfire/plugin/README.md |
 | accounts of other servers (`PUBLIC_PUSH=1`): says only that a message came, a call does not ring as a call | apushd [`test-push-public`] | apushd | apushd; not tested here |
 | **Gateways and groups** | | | |
-| Telegram (`TACKYGRAM=1`) | stock, and a `mod_privilege` patch | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone [`test-openfire`: it connects and is granted that]; groups come as invitations, each to be accepted, until tackygram 0.7 is the stable one |
+| Telegram (`TACKYGRAM=1`) | stock (26.12 has what was our `mod_privilege` patch) | stock, and module `mod_privilege` for the gateway's name alone; its contacts are in the roster at once as mutual [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone [`test-openfire`: it connects and is granted that]; groups come as invitations, each to be accepted, until tackygram 0.7 is the stable one |
 | its media links (`/tg/`) and upload slots | the gateway's own port; stock | the gateway's own port; stock | the gateway's own port; the HTTP File Upload plugin, patched |
-| Delta Chat (`DELTAGRAM=1`) | stock, and the same patch | stock, and module `mod_privilege` for the gateway's name alone; mail to an address nobody has is dropped at each message, not for an hour at a time [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone; configured, not run on Openfire yet; it needs a deltagram later than 0.0.6 (with 0.0.6 the groups' bookmarks are lost) |
+| Delta Chat (`DELTAGRAM=1`), no released image yet | stock | stock, and module `mod_privilege` for the gateway's name alone; mail to an address nobody has is dropped at each message, not for an hour at a time [`test-prosody`: it connects and is granted that; the gateway's own tests ran against Prosody by hand] | our XEP-0356 plugin, for the gateway's name alone; configured, not run on Openfire yet; it needs a deltagram later than 0.0.6 (with 0.0.6 the groups' bookmarks are lost) |
 | MUX (`MUX=1`): text channels | a component [`test-mux`: it connects] | a component: a room made, written to, its archive read [`test-prosody`] | a component: a room is made there [`test-openfire`] |
 | MUX: voice | in MUX's own container | the same | the same |
 | MUX: guests from a link | `mod_guests` [`test-guests`] | `mod_guests` for Prosody [`test-prosody`] | our plugin: the login, its proof, fence and number [`test-openfire`]; a guest inside a MUX room is not tested |
-| Matrix (`MATRIX_GW=1`) | `mod_matrix_gw` [`test-matrix`] | no | no |
+| Matrix (`MATRIX_GW=1`): switched off, refused by `make env` ("Matrix") | `mod_matrix_gw`, still run by its own rig [`test-matrix`] | no | no |
 | Matrix (`MATRIGRAM=1`), no image yet | the component's place, configured | the same | the same |
 | sticker packs on `pubsub.<domain>` | stock | stock, nodes made by the admins | not tested here |
 | **Files and calls** | | | |
@@ -253,11 +254,11 @@ work goes on; this table is renewed with it.
 
 ## What the server does
 
-With ejabberd; what of it Prosody has is in the table above.
+With ejabberd; what of it Prosody and Openfire have is in the table above.
 
 | | |
 |---|---|
-| **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. A client that pings while its user solves the proof on the web page (Gajim) keeps its stream (`mod_tombstones`), up to `negotiation_timeout`, 120 s from the connection. The username of a deleted account is never registered again (`mod_tombstones`, see "Deleted accounts" below). |
+| **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. A client that pings while its user solves the proof on the web page (Gajim) keeps its stream (`mod_tombstones`), up to `negotiation_timeout`, 120 s from the connection. The username of a deleted account is never registered again (`mod_tombstones`, see "Deleted accounts" below), and no client registers a reserved name ("Reserved names"). |
 | **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself, or, for a client that cannot, a web browser on the challenge's page (`/captcha` on 5443, linked from the challenge); the release needs patches of ours for it (see "Patched ejabberd"). |
 | **login** | SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484); SCRAM-SHA-256 and -512, with channel binding, are the only password mechanisms, and passwords are stored only as those hashes. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/hints/0`'s `<silent/>`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
@@ -265,7 +266,7 @@ With ejabberd; what of it Prosody has is in the table above.
 | **uploads** | XEP-0363 on `upload.<domain>` by the release's own `mod_http_upload`, the files in the `uploads` volume, behind the operator's TLS proxy. See "Uploads" below. |
 | **account quota** | 128 MiB per account over what the server keeps for it (`mod_account_quota`): PEP (XEP-0163: the avatar, OMEMO, bookmarks, the sync store, sticker packs, saved items…), the vCard, private storage, the offline spool and the message archive; not uploads. Soft: hourly, an account past it loses its oldest archived messages until it is within it, and nothing else is ever deleted; a PEP publish that would take PEP + vCard + private storage past it is refused with `<resource-constraint/>`. `ejabberdctl account_quota_usage USER HOST`, `account_quota_cleanup`, `account_quota_cleanup_account USER HOST`. Details: `ejabberd/modules/mod_account_quota/README.md`. |
 | **Telegram** | Optional: the gateway [tackygram](https://dev.another.im/another-im/tackygram) as the component `telegram.<domain>`, with the XEP-0356 privileges `mod_privilege` grants that name alone. See "Telegram" below. |
-| **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. See "Delta Chat" below. |
+| **Delta Chat** | Optional: the gateway [deltagram](https://dev.another.im/another-im/deltagram) as `delta.<domain>` and the domain's mail server on port 25, so every user is reachable at their JID from Delta Chat. It has no released image yet. See "Delta Chat" below. |
 | **sticker packs** | A catalogue of public XEP-0449 packs on `pubsub.<domain>`, published by the admin (libtacky's `tackyd stickers publish`) and by the Telegram gateway (sets its users import). See "Sticker packs" below. |
 | **user directory** | None by default. An organisation that wants one turns on stock `mod_vcard` search (XEP-0055, `vjud.<domain>`), commented out in `ejabberd.yml`; it lists everyone, no opt-in. See "User directory" below. |
 | **group rooms (MUX)** | Optional: the component [MUX](https://dev.another.im/another-im/mux) as `mux.<domain>`: rooms of text, voice and feed channels with members, roles and invite links, open to the users of every server over federation; any MUC client joins a text channel as an XEP-0045 room. See "Group rooms (MUX)" below. |
@@ -385,6 +386,7 @@ three; `make show` lists which part goes with which server.
   | `mod_client_management` | prosody-modules, pinned, with a fix (`prosody/patches/`: revoking a connected client left its token valid) | XEP-0494: who has access to the account |
   | `mod_privilege` | prosody-modules, pinned; loaded with a gateway | XEP-0356 for `telegram.<domain>` and `delta.<domain>` alone: roster, messages, iqs on pubsub and, for the first, the blocklist |
   | `mod_muc_moderation` | prosody-modules, pinned | XEP-0425: moderation in rooms |
+  | `mod_block_registrations` | prosody-modules, pinned | the reserved names, which no invitation registers ("Reserved names") |
   | `mod_guests` | here; loaded with `MUX=1` | the rooms' guests, as "Guests" below says for ejabberd: proof of work, fence, rate, cap, nothing kept |
   | `mod_account_quota` | here | 128 MiB an account for PEP, private storage, offline and archived messages: `prosodyctl shell quota usage ann@<domain>`, `quota trim <domain>` |
   | `mod_token_session` | here | no password change from a session signed in with a token |
@@ -407,8 +409,9 @@ three; `make show` lists which part goes with which server.
   for the first one, looks for a change every minute and takes a new one
   without a restart or a dropped connection. Two valid certificates for
   one name: Prosody takes either, so replace the old one.
-- **Components** are all on the loopback's 5347, 5348 and 5350, each with
-  its own secret; Prosody lets a component speak as its own name alone.
+- **Components** are all on the loopback's 5347, 5348 and 5350 to 5352,
+  each with its own secret; Prosody lets a component speak as its own name
+  alone.
 
 ### A Prosody without our modules
 
@@ -540,7 +543,9 @@ not automated.
 `MODE=cluster` makes this host one node of several on one PostgreSQL;
 everything else (the image, `ejabberd.yml`, the parts) is the same. The
 nodes hold nothing that lasts (mnesia has only RAM tables), so a broken
-node is wiped and joins again.
+node is wiped and joins again. `MODE` is chosen before the first start: it
+is fixed after it ("What you choose"), since the uploads lie elsewhere in
+a cluster.
 
 ```sh
 # the first host (10.0.0.1), its bundled PostgreSQL published on 10.0.0.1
@@ -582,8 +587,12 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   writable by uid 9000; `upload.<domain>` proxies to any node.
 - Components: the component listeners take connections on `NODE` too
   (`COMPONENT_LISTEN` 0.0.0.0, published on the private address). apushd
-  runs beside every node; MUX, the gateways and the directory run once,
-  connected to any node, and every node's users reach them. **MUX is one
+  runs beside every node; MUX and the gateways are meant to run once,
+  connected to any node, and every node's users reach them. As this tree
+  stands, a host made from the first's copied state directory would start
+  its own copy of them: the mend (a host with `SEED` runs none) is written
+  and waits for its run on three hosts, so until it is in, a cluster with
+  MUX or a gateway is not something to rely on. **MUX is one
   instance on one server, also beside a cluster.** While its host or its
   container is away, its rooms are away: nobody enters them or writes
   there, their voice calls end, and with `ROOMS=mux` those are all the
@@ -691,7 +700,7 @@ the date-tagged line alone.
 An image built on the machine (`make image`) is not on a registry and
 cannot be fetched: build it anew, then `make up`.
 The names at `make env` are `IMAGE=`, `APUSHD_IMAGE=`, `TACKYGRAM_IMAGE=`,
-`DELTAGRAM_IMAGE=` and `MUX_IMAGE=` at `make env`.
+`DELTAGRAM_IMAGE=`, `MATRIGRAM_IMAGE=` and `MUX_IMAGE=`.
 
 ### Certificate
 
@@ -733,7 +742,10 @@ below that it has are the same.) `ejabberd/ejabberd.yml` is the same everywhere.
 
   | variable | | default |
   |---|---|---|
-  | `SERVER` | `ejabberd`, `prosody` or `openfire`, given once ("Three servers"; in `compose.env`) | `ejabberd` |
+  | `SERVER` | `ejabberd`, `prosody` or `openfire`, fixed once started ("Three servers"; in `compose.env`) | `ejabberd` |
+  | `ROOMS`, `ROOMS_BY_JOIN`, `ROOMS_DOMAINS` | the server's own rooms or MUX in their place, whether a client makes a room there by joining, and with more domains which have rooms ("Rooms"; in `compose.env`) | `muc` |
+  | `MORE_DOMAINS` | more domains on the one server ("More domains"; in `compose.env`) | none |
+  | `CONVERTED` | `1`, once, beside a new value of a fixed choice: you moved the data yourself ("What you choose"); not kept | |
   | `PROTOCOLS` | `xmpp`, `imap` ("What you choose"); not kept by itself: it is what the parts that are on say | `xmpp` |
   | `FEDERATION` | `on`, `off` or domains ("Federation" below; in `compose.env` when not `on`) | `on` |
   | `USER_INVITES` | with `SERVER=prosody` alone: 1 lets every account invite new accounts | 0 |
@@ -756,6 +768,8 @@ below that it has are the same.) `ejabberd/ejabberd.yml` is the same everywhere.
 - `compose.env`, compose's own variables: the project's name, the compose
   files, the domain, the images and `UPLOAD_PORT` (the upload listener on
   the host's loopback, 5445 unless given).
+- `unstarted`, an empty file from the first `make env` until the first
+  `make up`: while it is there every choice may still be changed.
 
 Beside them are `apushd/` (Push, below) and, with `TACKYGRAM=1`,
 `tackygram/` (Telegram, below), with `DELTAGRAM=1` `deltagram/` (Delta
@@ -773,11 +787,12 @@ Each component has a listener of its own on 127.0.0.1, its `hosts` map a
 macro in `secrets.env` naming it alone with a secret of its own, and only
 its own secret in its env: apushd (`push.<domain>`) on
 5347, MUX on 5348, the Telegram gateway on 5350, the Delta Chat gateway
-on 5351. A listener lets a component send
+on 5351, the Matrix gateway matrigram on 5352. A listener lets a component send
 from any name in its map, so one component per listener is what keeps
 apushd or a gateway from acting as another (the gateways
 hold XEP-0356 privileges). A part that is off still has its entry, its
-secret in no one's env.
+secret in no one's env; matrigram's is made when it is first turned on,
+and until then its listener's map is empty and nothing can attach.
 
 ### DNS
 
@@ -1012,16 +1027,16 @@ Published on the host:
   component's `-voice-bind`), for the TLS proxy that is `wss://sfu.<domain>`
   (see "Group rooms (MUX)").
 
-The component ports (5347-5351) and the admin API on 5280 stay inside the container.
+The component ports (5347-5352) and the admin API on 5280 stay inside the container.
 A reverse proxy on 443 is the deployment's choice.
 
 The published ports must reach the containers with each client's own
-address: ejabberd's per-address limits (mod_fail2ban, the shapers) and
-the Telegram gateway's (its rate limit and its places for streams) key on
-it. A port forwarder that relays connections in user space shows every
+address: ejabberd's per-address limits (one registration an address per
+`REGISTRATION_TIMEOUT`, the guests' rate) and the Telegram gateway's (its
+rate limit and its places for streams) key on it. A port forwarder that relays connections in user space shows every
 client as one internal address, and those limits then act on all users
-together: one user's failed logins lock everyone out, one video seek
-slows every user's files. Rootless Podman relays a compose network's
+together: one registration holds back everyone's, one video seek slows
+every user's files. Rootless Podman relays a compose network's
 published ports so (rootlessport), and Docker's userland proxy does for
 IPv6 clients of an IPv4-only network; rootful Podman and Docker forward
 IPv4 in the kernel and keep the address. Check it once: ejabberd's log
@@ -1116,10 +1131,8 @@ name, and no other component, may ask `upload.<domain>` for a slot: the
 stickers users get from Telegram go there (see "Uploads"). ejabberd's
 mod_privilege drops every iq a component sends to a bare JID that is not
 the domain itself, such as `upload.<domain>` and `pubsub.<domain>`
-(processone/ejabberd#4472); the patched ejabberd here
-(`ejabberd/patches/ejabberd-mod-privilege.patch`, our
-processone/ejabberd#4651) lets those that wrap no privileged iq go as
-they are. It may also
+(processone/ejabberd#4472); since 26.12 (our processone/ejabberd#4651,
+a patch here before) those that wrap no privileged iq go as they are. It may also
 create and publish on `pubsub.<domain>`, where its users import Telegram
 sticker sets into the sticker catalogue (see "Sticker packs"). Users of
 other servers cannot use it, so the name needs no DNS record.
@@ -1253,7 +1266,10 @@ The fake account links by QR code or by phone `+15550000000` with code
 
 ### Delta Chat
 
-**Optional, not part of the default stack.** Without `DELTAGRAM=1` no
+**Optional, not part of the default stack, and with no released image
+yet**: `make env` answers `DELTAGRAM=1` with "not available yet" unless
+`DELTAGRAM_IMAGE=` names an image of your own; what follows describes the
+gateway as 0.0.6 runs. Without `DELTAGRAM=1` no
 mail runs: no gateway container, no port 25, no mail records in `make
 dns`. ejabberd.yml keeps `delta.<domain>`'s loopback listener (5351), ACL
 and privileges; they are idle while nothing connects as that name, whose
@@ -1554,10 +1570,9 @@ register and are pushed as before.
 
 - **SASL2 or SASL1.** A guest's stream names no user. The release offers
   SASL2 only to a stream whose `from` names one, and then accepts no
-  identity but that user's, which an anonymous one never is; with
-  `xmpp-sasl2-anonymous.patch` and `ejabberd-sasl2-anonymous.patch`
-  (upstream's processone/xmpp#121 and processone/ejabberd#4671, Patched
-  ejabberd, below) a stream that names no user is offered SASL2 with the
+  identity but that user's, which an anonymous one never is; since 26.12
+  (processone/xmpp#121 and processone/ejabberd#4671, patches here
+  before) a stream that names no user is offered SASL2 with the
   mechanisms of SASL, ANONYMOUS among them, so a guest
   logs in and binds inline with Bind 2 as an account does, with no FAST
   token and no SCRAM upgrade (a token would outlive the user, an upgrade
@@ -1568,7 +1583,7 @@ register and are pushed as before.
   how the session logged in, not by its name. A guest's stanza goes only to
   its own JIDs (its roster, PEP, private storage, vCard, archive), the bare
   domain and `GUEST_SERVICES`, the rooms: `conference.<domain>` and, with
-  `MUX=1`, `mux.<domain>` (`mux.<domain>` after the rename), their
+  `MUX=1`, `mux.<domain>`, their
   occupants included. Anything else gets `not-allowed`: another user of
   this or any server (no s2s connection is opened), the gateways
   (`telegram.`, `delta.`, the Matrix gateway's `matrix.`),
@@ -1607,11 +1622,11 @@ register and are pushed as before.
   times as many).
 - **Gone at logout.** When a guest's session ends, ejabberd removes
   everything it kept for it: roster, archive, PEP, private storage,
-  vCard, push registrations, invitations, last activity. The release
-  removes none of it (its anonymous backend does not recognise a SASL
-  ANONYMOUS session as its own): `ejabberd-sasl-anonymous.patch` (Patched
-  ejabberd, below) fixes that, and also stops a guest setting a password,
-  which in the release turned it into an account with no registration.
+  vCard, push registrations, invitations, last activity. 26.09 removed
+  none of it (its anonymous backend did not recognise a SASL ANONYMOUS
+  session as its own) and let a guest set a password, which turned it
+  into an account with no registration; 26.12 has the fix, a patch here
+  before.
   A guest whose connection drops is held for resumption five minutes
   (stream management's default): it cannot enable push, so never the 24
   hours a push-enabled session is held.
