@@ -180,8 +180,11 @@ guests' module needs none.
   fence of its own: when the plugin is unloaded or replaced while the server
   runs it ends the guests' sessions and sets `xmpp.auth.anonymous` to false.
   Leave that property false yourself and set `guests.on`: the module turns
-  anonymous logins on once its fence is up, so a plugin that does not load
-  leaves them off. Our image does so.
+  anonymous logins on once its fence is up and off when it stops, also when
+  the server is shut down, so a plugin that does not load at the next start
+  leaves them off. A server that was killed has had no time for that: set the
+  property to false before a start without the plugin. Our image writes it
+  false before every start.
 - **access**: XEP-0494 for one's own account: sessions, FAST tokens and push
   registrations of each client, and ending them. Announced to the account's
   own sessions alone.
