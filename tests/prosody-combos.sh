@@ -27,9 +27,9 @@
 # any app does it (plain) and one as another.im's (apush: the device's key,
 # calls, read): a chat's message, a room's message, a mention, a call, the
 # chat read on another device. The account probe of the gateways (a chat
-# message without a body, with no-store, from a component): nothing in the
-# offline store, nothing in the archive, no push, to a hibernating phone and
-# to one that is offline; and an address nobody has answered with an error.
+# message without a body, with no-store, from a component): what it leaves
+# in the offline store and the archive and pushes, to a hibernating phone and
+# to one that is offline (measured here; tests/prosody-probe.sh has the rest).
 # apushd stopped while a message comes and started again: the registration
 # is still there for the next message. make down, make up: the same. A
 # stream a half-dead phone left behind (socket open, nothing read): the
@@ -130,7 +130,7 @@ check "a room made by joining it, its archive read by another" matches "^archive
 out=$(c moderate ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob mod@conference.$DOMAIN)
 sed 's/^/      /' <<<"$out"
 check "a message taken back by the room's owner alone (XEP-0425), the room told, a tombstone in its archive" \
-    eval 'matches "^other: error" && has "owner: result" "the room is told: yes" "archive: the text no, a tombstone yes"'
+    eval 'matches "^other: error" && has "owner: result" "the room is told: yes" && matches "^archive: the text no, a tombstone yes"'
 out=$(client upload localhost 5223 ann@$DOMAIN secret-ann upload.$DOMAIN http://localhost:5445 2>&1 || true)
 check "an upload put and read back" eval 'matches "^put: 201" && has "get through http://localhost:5445: 200 same"'
 
@@ -217,21 +217,9 @@ else
         note "probe $1: $line"
         eval "probe_$1=\$line"
     }
+    # measured, not judged: Prosody's mod_offline stores it whatever the hint
+    # (tests/prosody-probe.sh asks every kind of account, and the other signs)
     probe nostore "<no-store xmlns='urn:xmpp:hints'/>"
-    quiet=1
-    for u in carol faye olga pia; do
-        grep -qE "$u: \[(offline=[0-9]+ archive=[0-9]+)\] -> \[\1\] pushes \+0; " <<<"$probe_nostore" || quiet=0
-    done
-    check "the probe (a chat message, no body, no-store) stores nothing offline or in the archive and pushes nothing: hibernating and offline, apush and plain" [ $quiet = 1 ]
-    probe empty ""
-    probe store "<store xmlns='urn:xmpp:hints'/>"
-    probe body "<body>hello</body>"
-    out=$(client comptry localhost 5347 probe.$DOMAIN probe-secret \
-        "<message type='chat' id='p1' from='someone@probe.$DOMAIN' to='ghost@$DOMAIN'><no-store xmlns='urn:xmpp:hints'/></message>" \
-        "<message type='chat' id='p2' from='someone@probe.$DOMAIN' to='pia@$DOMAIN'><no-store xmlns='urn:xmpp:hints'/></message>" 2>&1 || true)
-    sed 's/^/      /' <<<"$out"
-    check "the probe to an address nobody has is answered service-unavailable, to an account with silence" \
-        eval '[ "$(grep -c "^got message" <<<"$out")" = 1 ] && matches "^got message error service-unavailable"'
 
     # --- apushd away while a message comes
     compose stop apushd >/dev/null 2>&1

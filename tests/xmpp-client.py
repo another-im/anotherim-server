@@ -3277,7 +3277,10 @@ def moderate(host, port, owner, password, other, other_password, room_jid):
         if res is not None:
             text = "yes" if "take this back" in "".join(res.itertext()) else text
             if res.get("id") == id_:
-                tomb = "yes" if res.find(".//" + q("urn:xmpp:message-retract:1", "retracted")) is not None else "no"
+                # Prosody's mod_muc_moderation writes it under the older namespace
+                tomb = ("yes" if res.find(".//" + q("urn:xmpp:message-retract:1", "retracted")) is not None else
+                        "yes, as urn:xmpp:message-retract:0" if res.find(".//" + q("urn:xmpp:message-retract:0", "retracted")) is not None
+                        else "no")
     print("archive: the text %s, a tombstone %s" % (text, tomb), flush=True)
     a.close()
     b.close()
