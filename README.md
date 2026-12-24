@@ -479,7 +479,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   one's place. **The first host too must then be given `SEED=`**: it was made
   without, and an empty node without `SEED` starts a cluster of its own on
   the same PostgreSQL, two servers that do not know each other's sessions
-  (`make env DOMAIN=... SEED=10.0.0.2`, then `make up`). To run it alone instead, empty its `database` volume
+  (`make env DOMAIN=... IP=... SEED=10.0.0.2`, then `make up`). To run it alone instead, empty its `database` volume
   and `make env` without `SEED` first (its mnesia still names the
   cluster). A node that was single first starts with an empty `database`
   volume (its mnesia names the old node).
@@ -500,7 +500,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
   and no service of theirs. They are outside the node there and connect to
   `CLUSTER`, the private addresses of all the nodes: when the node they are
   on stops, they connect to another. Give it on that host:
-  `make env DOMAIN=... CLUSTER="10.0.0.1 10.0.0.2 10.0.0.3"` (`NODES`, of
+  `make env DOMAIN=... IP=... CLUSTER="10.0.0.1 10.0.0.2 10.0.0.3"` (`NODES`, of
   `make dns`, are the public ones). To move them: `PARTS_HERE=0` and `make
   up` there first, their volumes (`mux`, `tackygram`) and
   `state/<domain>/tackygram/` copied, then `PARTS_HERE=1`, `CLUSTER=` and

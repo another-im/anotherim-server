@@ -303,7 +303,7 @@ lose a
 two() { [ "$(nodes_of "$1")" = "ejabberd@$ipB ejabberd@$ipC " ]; }
 wait_for 60 two b || true
 check "the first host lost: B and C go on ($(nodes_of b))" two b
-mk a env SEED=$ipB >/dev/null
+mk a env IP=192.0.2.21 SEED=$ipB "${common[@]}" >/dev/null
 demo a
 mk a up >/dev/null 2>&1 || true
 wait_for 120 on a started >/dev/null 2>&1 || true
