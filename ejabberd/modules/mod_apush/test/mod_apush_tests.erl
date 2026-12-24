@@ -1386,12 +1386,15 @@ is_for(#iq{sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, {_, _, Node
 is_for(_, _) -> false.
 
 %% The occupant id the room itself gave Full, as soon as it has joined
-%% (Tries of 20 ms: ten seconds, for a loaded machine).
+%% (Tries of 20 ms: ten seconds, for a loaded machine). Asked for among the
+%% running rooms only: mod_muc_admin:get_room_pid/2 starts a stored room that
+%% is not running, and a room being created is stored before it is
+%% registered, so asked just then it starts a second one, without Full.
 room_occupant_id(_Name, _Full, 0) ->
     error(no_occupant);
 room_occupant_id(Name, Full, Tries) ->
-    case mod_muc_admin:get_room_pid(Name, <<"conference.example.com">>) of
-	Pid when is_pid(Pid) ->
+    case mod_muc:find_online_room(Name, <<"conference.example.com">>) of
+	{ok, Pid} ->
 	    {ok, #state{users = Users}} = mod_muc_room:get_state(Pid),
 	    case maps:find(jid:tolower(j(Full)), Users) of
 		{ok, #user{occupant_id = Id}} -> Id;
