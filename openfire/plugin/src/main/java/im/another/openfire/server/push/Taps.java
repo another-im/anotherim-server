@@ -1,0 +1,231 @@
+/*
+ * Copyright (C) 2026 Paavel A.
+ *
+ * Licensed under the GNU General Public License, version 3 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.gnu.org/licenses/gpl-3.0.txt
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package im.another.openfire.server.push;
+
+import org.dom4j.Element;
+import org.dom4j.QName;
+import org.jivesoftware.openfire.auth.UnauthorizedException;
+import org.jivesoftware.openfire.interceptor.PacketInterceptor;
+import org.jivesoftware.openfire.interceptor.PacketRejectedException;
+import org.jivesoftware.openfire.session.LocalClientSession;
+import org.jivesoftware.openfire.session.Session;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.xmpp.packet.IQ;
+import org.xmpp.packet.JID;
+import org.xmpp.packet.Message;
+import org.xmpp.packet.Packet;
+import org.xmpp.packet.Presence;
+
+import java.util.List;
+import java.util.function.Predicate;
+
+/**
+ * Sees every stanza. This runs on Openfire's own threads, for a room under
+ * its lock: it looks whether the account has a registration, reads what the
+ * stanza is and leaves the rest to the account's lane.
+ */
+final class Taps implements PacketInterceptor {
+    private static final Logger Log = LoggerFactory.getLogger(Taps.class);
+
+    private final OpenfireServer server;
+    private final RegistrationStore store;
+    private final Lanes lanes;
+    private final Predicate<String> notRooms;
+
+    Taps(OpenfireServer server, RegistrationStore store, Lanes lanes) {
+        this.server = server;
+        this.store = store;
+        this.lanes = lanes;
+        notRooms = server.notRooms();
+    }
+
+    @Override
+    public void interceptPacket(Packet packet, Session session, boolean incoming, boolean processed)
+        throws PacketRejectedException {
+        try {
+            LocalClientSession client = session instanceof LocalClientSession c && !c.isAnonymousUser() ? c : null;
+            if (!incoming) {
+                if (client != null && packet instanceof Message m && store.knows(client.getAddress().getNode())) {
+                    if (processed) {
+                        sent(m, client);
+                    } else {
+                        pastInactivity(m, client);
+                    }
+                }
+            } else if (packet instanceof Message m) {
+                if (processed) {
+                    arrived(m);
+                } else if (client != null) {
+                    active(client, Activity.of(m.getElement(), account(client)));
+                }
+            } else if (!processed && packet instanceof IQ iq && iq.getType() == IQ.Type.set) {
+                if (client != null && store.knows(client.getAddress().getNode())) {
+                    request(iq, client);
+                }
+            } else if (!processed && packet instanceof Presence p) {
+                presence(p, client);
+            }
+        } catch (RuntimeException | StackOverflowError e) {
+            // caught here: Openfire would log the stanza with it
+            Log.error("A stanza is not looked at: {} at {}", e.getClass().getName(),
+                e.getStackTrace().length == 0 ? "" : e.getStackTrace()[0]);
+        }
+    }
+
+    private String account(LocalClientSession client) {
+        return client.getAddress().getNode() + "@" + server.domain();
+    }
+
+    /** The local user with a registration that a stanza is for, or null. */
+    private String user(Packet packet) {
+        JID to = packet.getTo();
+        if (to == null || to.getNode() == null || !server.domain().equals(Jids.key(to.getDomain()))) {
+            return null;
+        }
+        if (store.knows(to.getNode())) {
+            return to.getNode();
+        }
+        JID prepared = Jids.parse(to.toString());
+        return prepared != null && store.knows(prepared.getNode()) ? prepared.getNode() : null;
+    }
+
+    private Event event(Message m, String username) {
+        return Event.of(m.getElement(), username + "@" + server.domain(), server.domain(), notRooms, server.stamps(),
+            server.now());
+    }
+
+    /** A message was routed, whoever took it: the caller's word, and the devices with no session. */
+    private void arrived(Message m) {
+        String user = user(m);
+        if (user == null) {
+            return;
+        }
+        for (String name : List.of("retract", "finish")) {
+            String id = Event.shortId(Xml.attr(Xml.child(m.getElement(), name, Xml.JMI), "id"));
+            String caller = m.getFrom() == null ? null : Jids.key(m.getFrom());
+            if (id != null && caller != null && m.getType() != Message.Type.groupchat && m.getType() != Message.Type.error) {
+                lanes.submit(user, d -> d.retracted(user, caller, id, name.equals("finish")));
+            }
+        }
+        Event e = event(m, user);
+        if (e != null) {
+            lanes.submit(user, d -> d.arrived(user, e));
+        }
+    }
+
+    /** A message was handed to a session: held for resumption, it is a push now; else if not acknowledged in time. */
+    private void sent(Message m, LocalClientSession s) {
+        String user = s.getAddress().getNode();
+        String resource = s.getAddress().getResource();
+        Event e = event(m, user);
+        if (e == null) {
+            return;
+        }
+        if (s.isDetached()) {
+            lanes.submit(user, d -> d.queued(user, resource, e, true));
+            return;
+        }
+        if (e.kind() == Event.Kind.OTHER) {
+            return;
+        }
+        Settings settings = Settings.current();
+        long wait = e.kind() == Event.Kind.CALL ? settings.unackedCallMs() : settings.unackedMessageMs();
+        Packet copy = wait == 0 || !Settings.asksEachTime() ? null : server.queued(s, m);
+        if (copy != null) {
+            lanes.later(user, wait, d -> {
+                // a session that ended since has its messages routed again
+                if (server.holds(s, copy) && server.session(user, resource) == s) {
+                    boolean held = s.isDetached();
+                    if (!held) {
+                        server.track(s).away = copy;
+                    }
+                    d.queued(user, resource, e, held);
+                }
+            });
+        }
+    }
+
+    /**
+     * What a client that said it is inactive (XEP-0352) needs now and Openfire
+     * would keep back: an album's announcement, and the account's own read
+     * position, by which a device hears of a chat read on another.
+     */
+    private void pastInactivity(Message m, LocalClientSession s) throws PacketRejectedException {
+        if (s.getCsiManager().isActive()) {
+            return;
+        }
+        Element items = Xml.child(Xml.child(m.getElement(), "event", Xml.PUBSUB_EVENT), "items", Xml.PUBSUB_EVENT);
+        boolean position = items != null && Xml.MDS.equals(items.attributeValue("node")) && m.getFrom() != null
+            && m.getFrom().getResource() == null && account(s).equals(Jids.key(m.getFrom()));
+        if (!position && !(m.getBody() == null && Xml.has(m.getElement(), "file-sharing", Xml.SFS))) {
+            return;
+        }
+        try {
+            s.pushPackets(List.of(m.createCopy()));
+        } catch (UnauthorizedException e) {
+            Log.debug("Not sent past the client's inactivity", e);
+            return;
+        }
+        sent(m, s);
+        throw new PacketRejectedException("sent already");
+    }
+
+    private void active(LocalClientSession client, Activity activity) {
+        String user = client.getAddress().getNode();
+        if (activity != null && store.knows(user)) {
+            String resource = client.getAddress().getResource();
+            lanes.submit(user, d -> d.active(user, resource, activity));
+        }
+    }
+
+    /** A read position published, a contact removed. */
+    private void request(IQ iq, LocalClientSession client) {
+        String own = account(client);
+        if (iq.getTo() != null && !own.equals(Jids.key(iq.getTo())) && !server.domain().equals(Jids.key(iq.getTo()))) {
+            return;
+        }
+        active(client, Activity.ofIq(iq.getElement()));
+        Element roster = iq.getElement().element(QName.get("query", "jabber:iq:roster"));
+        if (roster != null) {
+            roster.elements("item").stream().limit(10).filter(i -> "remove".equals(i.attributeValue("subscription")))
+                .forEach(i -> answered(client, Jids.key(i.attributeValue("jid"))));
+        }
+    }
+
+    private void presence(Presence p, LocalClientSession client) {
+        if (client != null && (p.getType() == Presence.Type.subscribed || p.getType() == Presence.Type.unsubscribed)
+            && p.getTo() != null) {
+            answered(client, Jids.key(p.getTo()));
+        }
+        String user = p.getType() == Presence.Type.subscribe && p.getFrom() != null ? user(p) : null;
+        // the roster, as Openfire reads it here itself a moment later
+        if (user != null && server.isNewRequest(user, p.getFrom())) {
+            String from = p.getFrom().toString();
+            Element nick = Xml.child(p.getElement(), "nick", Xml.NICK);
+            String name = nick == null ? null : Event.capped(nick.getText(), Event.NAME_MAX);
+            String status = Event.capped(p.getStatus(), 200);
+            lanes.submit(user, d -> d.asked(user, from, name, status));
+        }
+    }
+
+    private void answered(LocalClientSession client, String requester) {
+        String user = client.getAddress().getNode();
+        if (requester != null && store.knows(user)) {
+            lanes.submit(user, d -> d.answeredRequest(user, requester));
+        }
+    }
+}

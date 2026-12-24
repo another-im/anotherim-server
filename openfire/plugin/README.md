@@ -1,0 +1,120 @@
+# The Openfire plugin
+
+What anotherim-server adds to Openfire, one plugin of several modules
+(`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
+Openfire main at the commit the image pins; it needs no patched Openfire.
+GPL-3 (`LICENSE`); nothing is bundled.
+
+`M2=<a Maven repository with that Openfire's artifacts> ./build.sh [OUT]`
+builds it and runs its unit tests in a container. A module that does not
+start is logged, and the others run.
+
+## push
+
+Push notifications (XEP-0357) for every client, with what
+[mod_apush](../../ejabberd/modules/mod_apush/README.md) decides for
+another.im's apps: that README has the fields, the rules and the summary's
+format. The official `pushnotification` plugin cannot run beside it, since
+Openfire gives a namespace one handler: with it installed push stays off
+and the log says so.
+
+An enable with one of the fields only another.im's apps set is an apush
+registration:
+
+- a push for a new message, a call, a subscription request, a read
+  elsewhere and a call's end, and for nothing else; muted chats, mentions-only
+  rooms and quiet chats are the registration's own;
+- the summary sealed to the device's key (`apush-v2`, byte for byte as the
+  ejabberd and Prosody modules seal it). The App Server sees the kind of a
+  push that is no message, a message's collapse tag, "New message" and the
+  client's own `pushModule`, `secret` and `apushTag`: never who, where, what
+  or how many;
+- one push at once per chat and one more after 20 s with the count; none for
+  the chat the user is in on another device, until its grace period ends;
+- a device with no session, one held for resumption, and one that has not
+  acknowledged a message for 5 s (a call 2 s) are pushed;
+- a session with push is held a day for resumption, then its device is woken
+  and has two minutes; after a push it has Openfire's own time to come back;
+- while `push.<domain>` is not connected, the latest message of a chat waits
+  up to two minutes, a call up to one.
+
+Any other client's registration gets a contentless push for each message its
+own session did not take, as ejabberd's `mod_push` gives it. At
+`push.<domain>` such a registration is refused.
+
+A registration goes when the App Server refuses it for good (`forbidden`,
+`item-not-found`, `not-acceptable`, `policy-violation`, never on `wait`),
+when the same install enables a new token, after 30 days without an enable,
+with the account, and when the account has more than 20 (the oldest).
+
+Tested so far by its unit tests alone, on HSQLDB: it has not run in a
+server, nor on PostgreSQL.
+
+### Properties
+
+All `anotherim.push.*`, times in seconds, read as they are now.
+
+| | default | |
+|---|---|---|
+| `grace` | 120 | the grace period; 0 off |
+| `deferredMax` | 120 | a held message older than this is dropped |
+| `window` | 20 | a chat's window; 0 off |
+| `unackedMessage`, `unackedCall` | 5, 2 | wait for an acknowledgement; 0 off |
+| `readPush` | true | read pushes |
+| `hold` | 86400 | how long a session with push is held |
+| `staleAfter` | 30 | days; 0 for ever |
+| `maxRegistrations` | 20 | of one account |
+| `collapseSecret` | made once | the collapse tags' key, encrypted |
+
+`stream.management.requestFrequency` must be 1: Openfire asks for an
+acknowledgement at every fifth stanza otherwise, and a healthy client that
+answers only when asked would be pushed. The check for messages not
+acknowledged is off while it is not, and the log says so at start.
+
+### What differs from mod_apush
+
+- One node only. Counts, windows and what is held are in memory; a restart
+  starts them over.
+- Openfire shows no plugin the stanzas a client has not acknowledged:
+  `UnackedQueue` reads them by reflection, or through
+  `getUnacknowledgedStanzas()` where Openfire has it
+  (`../patches/90-sm-unacked-accessor.patch.proposed`, not applied). Where
+  neither works the check is off, the log says so at start, and a frozen
+  device is pushed once its connection ends.
+- A room is pushed while a session of the account is in it (a held one too).
+  With none, there is no MUC/Sub to tell this server; wrappers that other
+  servers' and MUX's rooms send are read.
+- A client that says it is active again (XEP-0352) does not start the grace
+  period by that: a plugin does not see it.
+- A read position (XEP-0490) or a marker is compared by the order the
+  messages were pushed: Openfire's archive ids are UUIDs.
+- A one-to-one message has its archive id in the summary only with the
+  monitoring plugin and archiving on: it stamps the id and removes a forged one.
+- A summary past the App Server's limit loses its name, nick and ids, as
+  Prosody's does, before it is given up; a key of low order is refused.
+- Added: a limit on each registration's pushes (60 at once, then one a
+  second; calls 20, then one in 5 s), and an App Server under this server's
+  domain must be `push.<domain>` or a connected component.
+- No call from the Matrix gateway: there is none here.
+
+## moderation
+
+A room's moderator retracts another's message (XEP-0425, `urn:xmpp:message-moderate:1`, with XEP-0424's retraction).
+Neither Openfire nor a plugin of Ignite Realtime's has it; without this module clients offer no such thing here.
+
+- Only an occupant who is a moderator at that moment, from the client that is in the room, and in that room alone;
+  everyone else, and a room that does not exist, gets `forbidden`.
+- The room is told by a message of its own, with the moderator's nick, occupant id and the reason (up to 1000
+  characters).
+- What the message said goes from the history newcomers are shown at once, and from Openfire's room log and the
+  Monitoring plugin's archive soon after: a tombstone takes its place, with its id, author and time. A message not
+  written yet is looked for again after 3 and 15 seconds.
+- A client that was away finds the notice in the archive only where the Monitoring plugin keeps messages without a
+  body (`../monitoring-patches/02-bodiless.patch`). Without it, it sees the tombstone where it reads the archive again.
+- At most 200 messages wait for their tombstone, 20 of one room; beyond that the request gets `resource-constraint`.
+  What waits when the server stops keeps its text in the archive.
+- The text index of the Monitoring plugin, when it is on, finds the message by its old words until it is rebuilt.
+
+Differences from the other image's ejabberd: it deletes the message from the archive and archives no notice; owners and
+admins moderate there without being in the room; it knows the older `urn:xmpp:message-moderate:0` too. No properties.
+Tested by its unit tests alone.
