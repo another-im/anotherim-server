@@ -34,8 +34,13 @@ export EJABBERD_MACRO_XMPP_DOMAINS
 #   - with ROOMS=mux or more domains, a copy of ejabberd.yml without the
 #     lines marked for it: mod_muc and mod_muc_admin (ROOMS=mux), and
 #     mod_http_upload (more domains);
-#   - with more domains, mod_http_upload for the first domain alone: one
-#     upload service on one address, which ejabberd lets one host run;
+#   - with more domains, mod_http_upload for each domain by itself
+#     (append_host_config): the first domain's as ejabberd.yml has it, its
+#     address and its files' place unchanged; a further domain's on the same
+#     address with the domain's name after it (UPLOAD_URL/<domain>/) and its
+#     files in a directory of that name under the first's. ejabberd names an
+#     upload service by its address and path, so each is one of its own on
+#     the one HTTP name, and an account's files go with the account;
 #   - state/<domain>/quota-exempt.yml when make env mounted it, its acl alone
 #     (the accounts the quota is not for; without it, everybody).
 conf=/opt/ejabberd/conf/ejabberd.yml
@@ -47,11 +52,20 @@ case "${ROOMS:-}" in
 esac
 case $EJABBERD_MACRO_XMPP_DOMAINS in
     *,*) cut="$cut -e /^\ \ ##\ UPLOAD:\ begin/,/^\ \ ##\ UPLOAD:\ end/d"
-        first=/tmp/ejabberd-first.yml
-        { printf '%s\n' 'append_host_config:' "  \"$EJABBERD_MACRO_XMPP_DOMAIN\":" '    modules:'
-          sed -n '/^  ## UPLOAD: begin/,/^  ## UPLOAD: end/p' "$conf" | sed 's/^/    /'; } > "$first"
-        grep -q '^      mod_http_upload:' "$first" ||
-            { echo "ejabberd-entrypoint: more domains: ejabberd.yml has no lines marked UPLOAD to give to the first" >&2; exit 1; } ;;
+        first=/tmp/ejabberd-hosts.yml
+        url=${EJABBERD_MACRO_UPLOAD_URL%/}
+        { echo 'append_host_config:'
+          for d in $(printf '%s' "$EJABBERD_MACRO_XMPP_DOMAINS" | tr -d '[]" ' | tr ',' ' '); do
+              printf '%s\n' "  \"$d\":" '    modules:'
+              if [ "$d" = "$EJABBERD_MACRO_XMPP_DOMAIN" ]; then
+                  sed -n '/^  ## UPLOAD: begin/,/^  ## UPLOAD: end/p' "$conf" | sed 's/^/    /'
+              else
+                  sed -n '/^  ## UPLOAD: begin/,/^  ## UPLOAD: end/p' "$conf" | grep -v '^  ##' |
+                      sed "s|^    put_url: .*|    put_url: \"$url/$d\"|; s|^    docroot: \(.*\)|    docroot: \1/$d|; s/^/    /"
+              fi
+          done; } > "$first"
+        [ "$(grep -c '^      mod_http_upload:' "$first")" -ge 2 ] && [ -n "$url" ] ||
+            { echo "ejabberd-entrypoint: more domains: ejabberd.yml has no lines marked UPLOAD to give to each domain, or there is no UPLOAD_URL" >&2; exit 1; } ;;
 esac
 if [ -n "$cut" ]; then
     [ "${MATRIX_GW:-}" != 1 ] || { echo "ejabberd-entrypoint: MATRIX_GW=1 is not run together with ROOMS=mux or more domains" >&2; exit 1; }

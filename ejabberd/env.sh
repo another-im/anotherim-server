@@ -57,11 +57,11 @@ ejabberd_settings() {
     for c in $(components); do
         ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env"
     done
-    # more domains: the hosts, push.<first> and upload.<first> in each one's
-    # service discovery (the clients look them up there), the first's guests
+    # more domains: the hosts, push.<first> in each one's service discovery
+    # (the clients look their push service up there), the first's guests
     if [ -n "$more" ]; then
         printf '%s\n' "EJABBERD_MACRO_XMPP_DOMAINS=[$(for d in $DOMAIN $more; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')]" \
-            "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$DOMAIN\", \"upload.$DOMAIN\"]" >> "$state/settings.env"
+            "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$DOMAIN\"]" >> "$state/settings.env"
         [ -z "$host_config" ] || echo "EJABBERD_MACRO_HOST_CONFIG=$host_config" >> "$state/settings.env"
     fi
     # the rooms on a part: the image's entry point then leaves mod_muc out

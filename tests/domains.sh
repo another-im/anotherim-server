@@ -28,8 +28,11 @@
 # image's): ejabberd starts with both hosts; an account of each, by
 # ejabberdctl and in band; a message from one domain's account to the
 # other's arrives; each domain's own rooms answer; the second domain's
-# service discovery lists push.<first>, upload.<first> and its own
-# conference; an account of each domain uploads a file and reads it back;
+# service discovery lists push.<first> and its own conference and uploads;
+# an account of each domain uploads a file and reads it back, the first's
+# at its address as with one domain, the second's at that address with its
+# domain after the path and in a directory of its own, which goes when the
+# account is deleted while the first's stays;
 # admin@<first>
 # is the administrator and admin@<second> is not, nor can a client register
 # it; with a quota-exempt.yml the server starts and the named account is
@@ -74,12 +77,12 @@ out=$(menv MORE_DOMAINS="$B, three.domains.test")
 sed 's/^/      /' <<<"$out" | cut -c1-240
 check "the hosts' list is in settings.env, the first domain first" \
     line "$state/settings.env" "EJABBERD_MACRO_XMPP_DOMAINS=[\"$D\", \"$B\", \"three.domains.test\"]"
-check "push.<first> and upload.<first> go into every domain's service discovery" line "$state/settings.env" "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$D\", \"upload.$D\"]"
+check "push.<first> goes into every domain's service discovery" line "$state/settings.env" "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$D\"]"
 check "anonymous logins (MUX's guests) are the first domain's alone; the others have accounts" \
     eval 'line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql" && line "$state/settings.env" "EJABBERD_MACRO_HOST_CONFIG={\"$D\": {auth_method: [sql, anonymous]}}"'
 check "compose.env keeps the list" line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"
 check "make env says what is the first domain's, and that a part serves it alone" \
-    eval 'grep -q "push (push.$D) are the first domain.s for all; the administrator is admin@$D alone" <<<"$out" && grep -q "MUX=1 serves $D alone" <<<"$out"'
+    eval 'grep -q "push (push.$D) is the first domain.s for all; the administrator is admin@$D alone" <<<"$out" && grep -q "MUX=1 serves $D alone" <<<"$out"'
 zone=$(mk dns DOMAIN=$D IP=$IP)
 check "the first domain's zone is as without" [ "$(sed -n "1,/^\$/p" <<<"$zone" | sed '$d')" = "$zone1" ]
 check "a zone for each other domain: its host, rooms and SRV records" \
@@ -190,14 +193,19 @@ r = c.ask(s, "<query xmlns=\"http://jabber.org/protocol/disco#info\"/>", "d2", "
 print("rooms: " + " ".join(sorted("%s/%s" % (i.get("category"), i.get("type")) for i in r.iter("{http://jabber.org/protocol/disco#info}identity"))))
 s.close()' "bob@$B" secret-bob 2>&1 || true)
     sed 's/^/      /' <<<"$items"
-    check "the second domain's service discovery lists its own rooms, push.<first> and upload.<first>" \
-        eval 'l=$(head -1 <<<"$items"); grep -qw "conference.$B" <<<"$l" && grep -qw "push.$D" <<<"$l" && grep -qw "upload.$D" <<<"$l" && ! grep -qw "conference.$D" <<<"$l" && ! grep -qw "upload.$B" <<<"$l"'
-    out=$(py /c.py upload localhost 5223 bob@$B secret-bob upload.$D http://localhost:5445 2>&1 || true); sed 's/^/      /' <<<"$out" | tail -3
+    check "the second domain's service discovery lists its own rooms and uploads, and push.<first>" \
+        eval 'l=$(head -1 <<<"$items"); grep -qw "conference.$B" <<<"$l" && grep -qw "push.$D" <<<"$l" && grep -qw "upload.$B" <<<"$l" && ! grep -qw "conference.$D" <<<"$l" && ! grep -qw "upload.$D" <<<"$l"'
+    out=$(py /c.py upload localhost 5223 bob@$B secret-bob upload.$B http://localhost:5445 2>&1 || true); sed 's/^/      /' <<<"$out" | cut -c1-200
     out1=$(py /c.py upload localhost 5223 ann@$D secret-ann upload.$D http://localhost:5445 2>&1 || true)
     check "an account of the first domain uploads and reads its file back, as with one domain" \
         eval 'grep -q "^put: 201" <<<"$out1" && grep -q "^get through .*: 200 same" <<<"$out1" && grep -q "^put https://upload.$D/files/" <<<"$out1"'
-    check "an account of the second domain uploads through upload.<first> and reads its file back" \
-        eval 'grep -q "^put: 201" <<<"$out" && grep -q "^get through .*: 200 same" <<<"$out"'
+    check "an account of the second domain uploads to its own service, on the first's name with the domain after the path, and reads its file back" \
+        eval 'grep -q "^put: 201" <<<"$out" && grep -q "^get through .*: 200 same" <<<"$out" && grep -q "^put https://upload.$D/files/$B/" <<<"$out"'
+    dirs() { compose exec -T ejabberd sh -c "ls /opt/ejabberd/upload/$1 2>/dev/null | grep -c '^[0-9a-f]\{40\}\$'" 2>/dev/null || true; }
+    check "its file is in the second domain's own directory, the first's in the first's" eval '[ "$(dirs $B)" = 1 ] && [ "$(dirs "")" = 1 ]'
+    ctl unregister bob $B >/dev/null
+    sleep 2
+    check "the account of the second domain deleted: its files are gone, the first domain's untouched" eval '[ "$(dirs $B)" = 0 ] && [ "$(dirs "")" = 1 ]'
     check "and its rooms answer" grep -q '^rooms: .*conference/text' <<<"$items"
     items=$(py -c '
 import importlib.util, sys, uuid
@@ -207,8 +215,8 @@ r = c.ask(s, "<query xmlns=\"http://jabber.org/protocol/disco#items\"/>", "d1", 
 print(" ".join(sorted(i.get("jid") for i in r.iter("{http://jabber.org/protocol/disco#items}item"))))
 s.close()' "ann@$D" secret-ann 2>&1 || true)
     echo "      $items"
-    check "the first domain's lists push.<first> and upload.<first> once each" \
-        eval '[ "$(tr " " "\n" <<<"$items" | grep -cx "push.$D")" = 1 ] && [ "$(tr " " "\n" <<<"$items" | grep -cx "upload.$D")" = 1 ]'
+    check "the first domain's lists push.<first> and upload.<first> once each, and not the second's uploads" \
+        eval '[ "$(tr " " "\n" <<<"$items" | grep -cx "push.$D")" = 1 ] && [ "$(tr " " "\n" <<<"$items" | grep -cx "upload.$D")" = 1 ] && ! grep -qw "upload.$B" <<<"$items"'
     [ $fail = 0 ] || compose logs --tail 30 ejabberd
     if [ -n "${MUX_IMAGE:-}" ]; then
         echo "--- live: ROOMS=mux, a MUX for each of the two domains"

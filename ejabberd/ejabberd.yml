@@ -555,9 +555,8 @@ modules:
   mod_client_access: {}
   mod_client_state: {}
   mod_configure: {}
-  ## extra_domains: with more domains, push.<first domain> and
-  ## upload.<first domain> in every one's items, where the clients look for
-  ## their push service and their uploads
+  ## extra_domains: with more domains, push.<first domain> in every one's
+  ## items, where the clients look for their push service
   mod_disco:
     extra_domains: DISCO_EXTRA
   ## The guests, anonymous sessions (with MUX=1; ejabberd/modules/mod_guests),
@@ -804,9 +803,11 @@ modules:
   ## The access rule upload lets the gateways ask too. CORS for the web
   ## client: any origin may GET, HEAD and PUT.
   ## UPLOAD: begin (with more domains the entry point takes the lines from
-  ## here to "end" out of the modules of all and gives them to the first
-  ## domain alone: ejabberd runs one upload service on one address, and the
-  ## other domains' accounts find upload.<first> in their service discovery)
+  ## here to "end" out of the modules of all and gives them to each domain
+  ## by itself: ejabberd names an upload service by its put_url, so two
+  ## hosts cannot have one. The first domain's is these lines as they are;
+  ## a further one's has the same address with the domain's name after it
+  ## and a directory of that name under docroot)
   mod_http_upload:
     access: upload
     put_url: UPLOAD_URL

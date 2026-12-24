@@ -674,8 +674,17 @@ server, beside `DOMAIN`, which stays the first: the name of
 - Each domain has its accounts, its registration and its rooms
   (`conference.<each>`); accounts of the domains write to each other as
   accounts of one server do.
-- One for all, and the first domain's: the database, the uploads (one
-  address, `UPLOAD_URL`), push (`push.<first>`, which every domain's service
+- Uploads: one HTTP name for all. The first domain's address and files are
+  as with one domain (`UPLOAD_URL`, by default
+  `https://upload.<first>/files/`); each further domain has a service of its
+  own, `upload.<that domain>` (a name inside the server; no DNS record), on
+  the same address with the domain after it
+  (`https://upload.<first>/files/<that domain>/`) and its files in a
+  directory of that name. Your TLS proxy passes them if its rule goes by
+  the name or by the path's beginning. An account's files go with the
+  account, on every domain.
+- One for all, and the first domain's: the database, push (`push.<first>`,
+  which every domain's service
   discovery lists, since the apps look their push service up there), the
   administrator (`admin@<first>` alone; `admin@` of another domain is an
   ordinary account, and no client can register it), the guests (anonymous

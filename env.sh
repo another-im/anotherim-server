@@ -556,7 +556,7 @@ for c in $(components); do ! is_on "$c" || hook "${c}_write"; done
 
 # --- what was chosen, in a line or two (make show DOMAIN=... says it all)
 if [ -n "$more" ]; then
-    echo "make env: domains: $DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts$([ "$rooms" != muc ] || echo " and rooms (conference.<each>)") on each; uploads (${upload_url}) and push (push.$DOMAIN) are the first domain's for all; the administrator is admin@$DOMAIN alone" >&2
+    echo "make env: domains: $DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts$([ "$rooms" != muc ] || echo " and rooms (conference.<each>)") on each; uploads at ${upload_url} for $DOMAIN and at ${upload_url}<domain>/ for each other one, on the one name; push (push.$DOMAIN) is the first domain's for all; the administrator is admin@$DOMAIN alone" >&2
     for c in $(components); do
         ! is_on "$c" || [ "$(cget "$c" domains || echo one)" != one ] || [ "$rooms" = "$c" ] ||
             echo "make env: $(cget "$c" switch)=1 serves $DOMAIN alone$(n=$(cget "$c" domains_note) && echo ": $n")" >&2
