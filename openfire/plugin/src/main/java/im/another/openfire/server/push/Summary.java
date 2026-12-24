@@ -8,6 +8,8 @@ import org.dom4j.DocumentHelper;
 import org.dom4j.Element;
 import org.dom4j.QName;
 import org.json.JSONObject;
+import org.xmpp.forms.DataForm;
+import org.xmpp.forms.FormField;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -68,10 +70,25 @@ final class Summary {
                     field(form, "last-message-body", "New message");
                 }
             }
+            // meant to be seen, and no kind of its own: to a device without a key it is what a stock module sends for a
+            // message, and apushd treats it so (shown, one in ten seconds)
             case "subscribe" -> field(form, "last-message-body", "New message");
             default -> field(form, "apushKind", kind);
         }
         return form;
+    }
+
+    /**
+     * What Ignite Realtime's pushnotification plugin sends of a message with a body, by its defaults: an App Server that
+     * shows something only when it is given a body shows it for ours too. The same for every message.
+     */
+    static Element placeholder() {
+        DataForm form = new DataForm(DataForm.Type.form);
+        form.addField("FORM_TYPE", null, FormField.Type.hidden).addValue("urn:xmpp:push:summary");
+        form.addField("message-count", null, FormField.Type.text_single).addValue(1);
+        form.addField("last-message-sender", null, FormField.Type.text_single);
+        form.addField("last-message-body", null, FormField.Type.text_single).addValue("New Message");
+        return form.getElement().createCopy();
     }
 
     private static Element field(Element form, String var, String value) {
