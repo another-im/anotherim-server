@@ -499,6 +499,9 @@ certs-selfsigned:
 pg-schema:
 	$(need_domain)
 	$(need_env)
+	@if [ "$(SERVER_TABLES)" = 1 ] && [ $(server) = ejabberd ] && [ -n "$$($(compose) ps -q ejabberd 2>/dev/null)" ]; then \
+	    echo "make pg-schema: SERVER_TABLES=1 is for a deployment whose server does not run: this one's does, and a second ejabberd on its database would take the guests that are in for leftovers. Its tables are there already" >&2; exit 1; \
+	fi
 	@if [ $(server) != ejabberd ]; then \
 	    echo "make pg-schema: nothing to do, $(server) makes its tables at its first start"; \
 	elif [ -f $(STATE)/postgres.env ]; then \
@@ -535,7 +538,9 @@ pg-schema:
 # others depend on ('has dependent containers which must be removed before
 # it'), so compose up alone ended there with an error. Only where the engine
 # calls itself podman: with Docker compose up alone makes the server's
-# container anew, which is the shorter way (not run by us). Then,
+# container anew, which is the shorter way (not run by us). Before that
+# taking down, the images that are not on the machine are fetched: a name
+# mistyped or a registry away then leaves the old containers running. Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
@@ -556,6 +561,7 @@ up:
 	$(ENGINE) rm -f $$(echo "$$left" | cut -d' ' -f2) >/dev/null
 	@if $(ENGINE) --version 2>/dev/null | grep -qi podman && \
 	    $(compose) --dry-run up -d --remove-orphans 2>&1 | grep -Eq 'Container .*[-_]$(server)[-_]1 +Recreate'; then \
+	    $(compose) pull -q --policy missing || { echo "make up: an image this deployment names is not here and cannot be fetched: nothing is stopped. See the image's name (make show), or build it (make image)" >&2; exit 1; }; \
 	    echo "make up: $(server)'s container is made anew (its settings changed), and those that share its network with it: all of the deployment's containers are stopped first and started again; volumes are not touched"; \
 	    $(compose) down --remove-orphans; \
 	fi
