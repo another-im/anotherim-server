@@ -17,6 +17,8 @@ call each check the `<what>: <outcome>` lines it prints):
   held HOST PORT JID PASSWORD
   publish1 HOST PORT JID PASSWORD NODE SIZE
   upload HOST PORT JID PASSWORD SERVICE BASE...
+  slots HOST PORT JID PASSWORD SERVICE BASE [N*]SIZE[?|~SECONDS]...
+  compslots HOST PORT NAME SECRET FROM SERVICE BASE [N*]SIZE[?|~SECONDS]...
   peplast HOST PORT DOMAIN
   raw HOST PORT JID PASSWORD STANZA...
   kinds HOST PORT JID PASSWORD TO
@@ -2496,6 +2498,94 @@ def compsend(host, port, name, secret, from_, to, xml):
     print("sent", flush=True)
 
 
+def put_slowly(url, base, headers, size, seconds):
+    """PUT of SIZE bytes to URL's path at BASE over SECONDS: the status."""
+    import http.client, urllib.parse
+    u, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
+    c = http.client.HTTPConnection(b.hostname, b.port, timeout=120)
+    c.putrequest("PUT", u.path + ("?" + u.query if u.query else ""), skip_host=True, skip_accept_encoding=True)
+    for name, value in {"Host": u.netloc, "Content-Type": "application/octet-stream", "Content-Length": str(size), **headers}.items():
+        c.putheader(name, value)
+    c.endheaders()
+    sent, begun = 0, time.monotonic()
+    while sent < size:
+        due = size if not seconds else min(size, int(size * (time.monotonic() - begun) / seconds) + 1)
+        while sent < due:
+            n = min(due - sent, 65536)
+            c.sock.sendall(bytes(n))
+            sent += n
+        if sent < size:
+            time.sleep(1)
+    status = c.getresponse().status
+    c.close()
+    return status
+
+
+def slots_through(write, read, sender, service, base, items):
+    """Each of ITEMS in turn, on a stream that WRITEs a stanza and READs one:
+    `SIZE` a slot and its file, `SIZE?` a slot alone, `SIZE~S` its file sent
+    over S seconds, `N*...` N slots asked at once and then their files. A line
+    each: `SIZE: put 201`, `SIZE: slot`, or `SIZE: error <condition> <type>
+    (<text>)`."""
+    for n, item in enumerate(items):
+        m = re.fullmatch(r"(?:(\d+)\*)?(\d+)(\?|~(\d+))?", item)
+        size, ids = m.group(2), ["up%d-%d" % (n, i) for i in range(int(m.group(1) or 1))]
+        write("".join("<iq type='get' id='%s'%s to=%s><request xmlns='%s' filename='a.bin' size='%s' content-type='application/octet-stream'/></iq>"
+                      % (i, sender, quoteattr(service), NS_UPLOAD, size) for i in ids))
+        answers = []
+        while len(answers) < len(ids):
+            el = read()
+            if el is None:
+                raise RuntimeError("no answer to %s" % item)
+            if el.tag.endswith("}iq") and el.get("id") in ids:
+                answers.append(el)
+        for el in answers:
+            sl = el.find("{%s}slot" % NS_UPLOAD)
+            if sl is None:
+                text = next((t.text for t in el.iter("{%s}text" % NS_STANZAS)), "")
+                print("%s: %s (%s)" % (size, condition(el), text), flush=True)
+            elif m.group(3) == "?":
+                print("%s: slot" % size, flush=True)
+            else:
+                headers = {h.get("name"): h.text for h in sl.iter("{%s}header" % NS_UPLOAD)}
+                print("%s: put %d" % (size, put_slowly(sl.find("{%s}put" % NS_UPLOAD).get("url"), base, headers, int(size),
+                                                      int(m.group(4) or 0))), flush=True)
+
+
+def slots(host, port, jid, password, service, base, *items):
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    slots_through(s.write, s.read, "", service, base, items)
+    s.close()
+
+
+def compslots(host, port, name, secret, from_, service, base, *items):
+    """As slots, by the external component NAME, from an address of its own."""
+    sock = socket.create_connection((host, port), timeout=30)
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to=%s>" % quoteattr(name)).encode())
+    parser, depth, done = ET.XMLPullParser(events=("start", "end")), [0, None], []
+
+    def read():
+        while not done:
+            data = sock.recv(65536)
+            if not data:
+                raise EOFError("stream closed by the server")
+            parser.feed(data)
+            for event, el in parser.read_events():
+                depth[0] += 1 if event == "start" else -1
+                if event == "start" and depth[0] == 1:
+                    depth[1] = el.get("id")
+                    digest = hashlib.sha1((depth[1] + secret).encode()).hexdigest()
+                    sock.sendall(("<handshake>%s</handshake>" % digest).encode())
+                elif event == "end" and depth[0] == 1:
+                    done.append(el)
+        return done.pop(0)
+    while not read().tag.endswith("handshake"):
+        pass
+    slots_through(lambda x: sock.sendall(x.encode()), read, " from=%s" % quoteattr(from_), service, base, items)
+    sock.close()
+
+
 def condition(iq):
     """`result`, or `error <condition> <type>`."""
     if iq.get("type") == "result":
@@ -4135,6 +4225,10 @@ if __name__ == "__main__":
         peplast(args[0], int(args[1]), args[2])
     elif cmd == "upload" and len(args) >= 6:
         upload(args[0], int(args[1]), *args[2:])
+    elif cmd == "slots" and len(args) >= 7:
+        slots(args[0], int(args[1]), *args[2:])
+    elif cmd == "compslots" and len(args) >= 8:
+        compslots(args[0], int(args[1]), *args[2:])
     elif cmd == "raw" and len(args) >= 5:
         raw(args[0], int(args[1]), *args[2:])
     elif cmd == "kinds" and len(args) == 5:

@@ -10,7 +10,8 @@
 #                  has guests (MUX=1: the group rooms'), GUEST_SERVICES,
 #                  which then names that part beside conference.<domain>,
 #                  and ANONYMOUS_POW (auto, 0 or a number of hex digits;
-#                  default auto); COMPONENT_LISTEN; in a cluster NODE, SEED
+#                  default auto); COMPONENT_LISTEN; UPLOAD_QUOTA (1G) and
+#                  MESSAGE_QUOTA (128M) when they are not that; in a cluster NODE, SEED
 #                  and ERL_DIST_PORT; each line a part that is on adds
 #                  (settings= in its description); with
 #                  FEDERATION off or a list, S2S_ACCESS and S2S_SERVERS;
@@ -59,6 +60,7 @@ ejabberd_settings() {
         "EJABBERD_MACRO_SQL_DATABASE=$sql_db" "EJABBERD_MACRO_SQL_USER=$sql_user" \
         "EJABBERD_MACRO_SQL_POOL=$sql_pool" "EJABBERD_MACRO_SQL_SSL=$sql_ssl_macro" \
         "EJABBERD_MACRO_COMPONENT_LISTEN=$([ "$mode" = cluster ] && echo 0.0.0.0 || echo 127.0.0.1)" > "$state/settings.env.tmp"
+    quota_lines EJABBERD_MACRO_ >> "$state/settings.env.tmp"
     # a cluster's node: its name, the seed it joins, the distribution's port
     # (the image's ejabberdctl.cfg and entry point); no limit on failed
     # logins, since a balancer in front gives all clients one address

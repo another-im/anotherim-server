@@ -56,12 +56,11 @@ set_opt() {
 make_env
 certs
 start_server
-check "ejabberd.yml's limit is 128 MiB" [ "$("$ENGINE" exec "$NAME" sed -n '/^  mod_account_quota:$/,/^  [a-z]/p' \
-    /opt/ejabberd/conf/ejabberd.yml | grep -c '^    limit: 134217728$')" = 1 ]
-set_opt limit $LIMIT
 # the admin, whose connection no shaper slows (c2s_shaper: everyone
 # else's 3000 bytes a second would take minutes for a few MiB)
 ctl register admin "$DOMAIN" secret-admin >/dev/null
+check "ejabberd.yml's limit is 128 MiB" [ "$(part admin limit)" = 134217728 ]
+set_opt limit $LIMIT
 ctl register bob "$DOMAIN" secret-bob >/dev/null
 check "account_quota_usage of a new account: nothing, and the limit" \
     [ "$(part bob total)/$(part bob limit)" = "0/$LIMIT" ]
