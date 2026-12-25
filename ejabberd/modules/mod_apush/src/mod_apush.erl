@@ -1524,13 +1524,14 @@ call_answered(Msg, #jid{lserver = LServer, lresource = R} = JID) ->
     end.
 
 %% A stanza reaching one of the account's sessions (a pending one too).
-user_receive_packet({#message{} = Pkt, #{jid := JID} = State}) ->
+user_receive_packet({#message{} = Pkt0, #{jid := JID} = State}) ->
+    Pkt = mark_old(Pkt0, JID, State),
     call_retracted(Pkt, JID),
     room_line(Pkt, State),
     erase(?WENT),	% what mod_push makes of it next (keep_session/3)
-    %% to a session asleep mod_push pushes it next: not our own line
+    %% to a session asleep mod_push pushes it next: not our own line, nor history
     case State of
-	#{mgmt_state := pending, apush_session := true} -> put(?OWN_LINE, is_own_line(Pkt, JID, State));
+	#{mgmt_state := pending, apush_session := true} -> put(?OWN_LINE, is_history(Pkt) orelse is_own_line(Pkt, JID, State));
 	_ -> erase(?OWN_LINE)
     end,
     {Pkt, entered(Pkt, State)};
@@ -1642,15 +1643,42 @@ is_room_line(Pkt, JID, State) ->
     case event(Pkt, key(JID)) of
 	{Kind, #message{type = groupchat, from = From, meta = Meta} = Msg} when Kind == message; Kind == change ->
 	    Place = maps:get(key(From), maps:get(apush_rooms, State, #{}), none),
-	    Delays = [By || #delay{from = By} <- xmpp:get_subtags(Msg, #delay{})],
-	    IsOld = case Place of
-			{_, _, true} when Pkt#message.type == groupchat -> Delays /= [];
-			_ -> lists:member(jid:remove_resource(From), Delays) orelse was_kept(Pkt)
-		    end,
-	    not IsOld andalso not is_ours(Msg, From#jid.lresource, Meta, key(JID), Place);
+	    not is_old(Pkt, Msg, Place) andalso not is_ours(Msg, From#jid.lresource, Meta, key(JID), Place);
 	_ ->
 	    false
     end.
+
+%% Msg is the room's message Pkt is or holds.
+is_old(Pkt, #message{from = From} = Msg, Place) ->
+    Delays = [By || #delay{from = By} <- xmpp:get_subtags(Msg, #delay{})],
+    case Place of
+	{_, _, true} when Pkt#message.type == groupchat -> Delays /= [];
+	_ -> lists:member(jid:remove_resource(From), Delays) orelse was_kept(Pkt)
+    end.
+
+%% A room's old line is marked as it reaches the session, which knows by then
+%% whether it is entering: `history`, or `kept` by this server (was_kept/1).
+%% The checks of what the client did not acknowledge (unacked/2,
+%% c2s_session_pending/1) see it later, and took it for a new one
+%% (2026-12-25: a desktop signed in, busy with its catch-up, and the phone
+%% was woken for a mention twenty minutes old).
+mark_old(Pkt, JID, State) ->
+    case xmpp:has_subtag(Pkt, #delay{}) andalso unwrap(Pkt, key(JID)) of
+	#message{type = groupchat, from = #jid{} = From} = Msg ->
+	    case is_old(Pkt, Msg, maps:get(key(From), maps:get(apush_rooms, State, #{}), none)) of
+		true when Pkt#message.type == groupchat -> xmpp:put_meta(Pkt, apush_old, history);
+		true -> xmpp:put_meta(Pkt, apush_old, kept);
+		false -> Pkt
+	    end;
+	_ ->
+	    Pkt
+    end.
+
+is_history(#message{meta = #{apush_old := history}}) -> true;
+is_history(_) -> false.
+
+is_kept(#message{meta = #{apush_old := kept}}) -> true;
+is_kept(_) -> false.
 
 %% A wrapper this server kept for the account while nobody was online
 %% (mod_offline, whose <delay/> is of the server itself): the phones were
@@ -2028,6 +2056,9 @@ c2s_handle_info(State, _Info) ->
 %% `call`, `message` or `none`: what a stanza to the session is worth
 %% checking for; a `change` counts only for a registration that is woken for
 %% it, which unacked/2 looks at (no database is asked for a stanza sent).
+%% A room's history is worth nothing.
+ack_kind(#message{meta = #{apush_old := history}}, _JID) ->
+    none;
 ack_kind(#message{meta = Meta} = Pkt, JID) ->
     Account = key(JID),
     IsEcho = case Meta of
@@ -2064,7 +2095,9 @@ arm(State, N, Ms) ->
     end.
 
 %% The check: what is still unacknowledged up to N and worth a push, not
-%% pushed before, in the order sent.
+%% pushed before, in the order sent. A room's line the server had kept is
+%% worth one to the session's own registration, which may not have been told
+%% of it; the others were when it came.
 unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
     Done = maps:get(apush_pushed, State, -1),
     case [{Kind, queued(E)} || {Num, _, P} = E <- p1_queue:to_list(Queue), Num =< N, Num > Done,
@@ -2074,9 +2107,10 @@ unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
 	Late ->
 	    #jid{luser = LUser, lserver = LServer} = JID,
 	    {Whose, Clients} = case registrations(State) of [] -> {own, []}; Found -> Found end,
-	    Pkts = [P || {_, P} <- Late],
+	    New = [E || {_, P} = E <- Late, Whose == own orelse not is_kept(P)],
+	    Pkts = [P || {_, P} <- New],
 	    Sealed = [{C, sealed_lines(X, JID, Pkts)} || {_, _, _, X} = C <- Clients],
-	    case lists:any(fun({Kind, _}) -> Kind /= change end, Late) orelse lists:any(fun({_, Lines}) -> Lines /= [] end, Sealed) of
+	    case lists:any(fun({Kind, _}) -> Kind /= change end, New) orelse lists:any(fun({_, Lines}) -> Lines /= [] end, Sealed) of
 		false ->
 		    State;	% changes only, and nobody here is woken for one
 		true ->
@@ -2088,7 +2122,7 @@ unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
 		    [begin
 			 erase(?WENT),
 			 [mod_push:notify(LUser, LServer, clients({Whose, [C]}, P), P, recv)
-			  || {Kind, P} <- Late, Kind /= change, not lists:keymember(P, 3, Lines)],
+			  || {Kind, P} <- New, Kind /= change, not lists:keymember(P, 3, Lines)],
 			 %% one wake for all the sealed lines, none beside another push
 			 erase(?WENT) /= undefined orelse one_wake(JID, C, newest(Lines))
 		     end || {C, Lines} <- Sealed],
@@ -2154,7 +2188,7 @@ c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = S
     Queued = [queued(E) || {Num, _, P} = E <- p1_queue:to_list(Queue), Num > Done,
 			   not xmpp:get_meta(P, mod_push_notified, false)],
     Read = on_owner(Account, reads, [Account, [read_key(Q, Account) || Q <- Queued]]),
-    Left = [Q || {Q, false} <- lists:zip(Queued, Read), not is_own_line(Q, JID, State)],
+    Left = [Q || {Q, false} <- lists:zip(Queued, Read), not is_history(Q), not is_own_line(Q, JID, State)],
     Find = fun(F) ->
 		   case lists:search(F, Left) of
 		       {value, P} -> P;

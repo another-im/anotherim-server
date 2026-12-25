@@ -1045,6 +1045,7 @@ ejabberd_test_() ->
 			       {"a room's line: the desktop used, read, dropped", fun room_line_used/0},
 			       {"a room's line: a desktop outside the room, wrappers", fun room_line_outside/0},
 			       {"a room's line: kept while nobody was online, no news in the morning", fun room_line_kept/0},
+			       {"a room's history not acknowledged is no news", fun room_history_unacked/0},
 			       {"a room's line: our own, to our sleeping phone in the room", fun room_line_own_asleep/0},
 			       {"a room's line: any order of lines, desktops, reads", fun room_orders/0},
 			       {"the sealed wake: turned off", fun sealed_off/0},
@@ -3602,6 +3603,72 @@ room_line_kept() ->
 	%% one that comes now is told
 	New = in_room_msg(?MUX_ROOM, <<"carol">>, <<"good morning">>, []),
 	?assertEqual([New#message.id], ids(reaches(State, xml_mucsub(New, [])), Priv))
+    end).
+
+%% A room's history, sent as a session enters, not acknowledged in time or in
+%% the queue of a session falling asleep: no new line (the app's emulator,
+%% 2026-12-25: the desktop signed in, and the phone was woken for a mention
+%% twenty minutes old). Plain, signed and encrypted; a new line behind it is
+%% pushed alone. What the server kept is no news by another's session, and
+%% is by the phone's own, which may never have been told.
+room_history_unacked() ->
+    {Pub, Priv} = keypair(),
+    no_bookmarks(),
+    bookmark(?ROOM),
+    Fields = [key_field(Pub), {<<"apushSealed">>, [<<"1">>]}, {<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>, ?MUX_ROOM]}],
+    Own = <<"ann@example.com/histown">>,
+    gone_phone(<<"ann@example.com/histphone">>, Fields),
+    By = fun(Who) -> #delay{from = j(Who), stamp = misc:usec_to_now(erlang:system_time(microsecond) - 20 * 60000000)} end,
+    Line = fun(Body, Els) -> stamped_line(?ROOM, <<"carol">>, Body, Els) end,
+    Signed = [omemo2(true), any(<<"1">>)],
+    History = [Line(<<"Ann: look">>, [By(?ROOM)]), Line(<<"[e]">>, [By(?ROOM) | Signed]),
+	       Line(<<"[e]">>, [By(?CAROL) | Signed])],	% (some rooms name the author)
+    New = Line(<<"[e]">>, Signed),
+    Late = in_room_msg(?MUX_ROOM, <<"carol">>, <<"[e]">>, Signed),
+    Kept = begin #message{sub_els = Els} = W = xml_mucsub(Late, []), W#message{sub_els = [By(?HOST) | Els]} end,
+    %% what the session is handed, numbered and queued as mod_stream_mgmt does
+    Send = fun(Pkt0, St0) ->
+		   {Pkt, St} = mod_apush:user_receive_packet({Pkt0#message{to = maps:get(jid, St0)}, St0}),
+		   N = maps:get(mgmt_stanzas_out, St) + 1,
+		   mod_apush:c2s_handle_send(St#{mgmt_stanzas_out => N,
+						 mgmt_queue => p1_queue:in({N, erlang:timestamp(), Pkt}, maps:get(mgmt_queue, St))}, Pkt, ok)
+	   end,
+    Enters = fun(Jid, More) ->
+		     St = enters(maps:merge(#{jid => j(Jid), lserver => ?HOST, mgmt_state => active, mgmt_stanzas_out => 0,
+					      mgmt_queue => p1_queue:new()}, More), ?ROOM, <<"Ann">>),
+		     lists:foldl(Send, St, History ++ [subject(?ROOM, Jid)])
+	     end,
+    Unacked = fun(St) ->
+		      collect(),	% (what it was told of as it came)
+		      fresh(),
+		      mod_apush:unacked(St, maps:get(mgmt_stanzas_out, St)),
+		      ids(collect(), Priv)
+	      end,
+    Sleeps = fun(St) ->
+		     collect(),
+		     fresh(),
+		     ejabberd_hooks:run_fold(c2s_session_pending, ?HOST, St#{mgmt_state => pending}, []),
+		     ids(collect(), Priv)
+	     end,
+    with_apushd(?HOST, fun() ->
+	Desk = Enters(?DESK, #{}),
+	?assertEqual([], Unacked(Desk)),
+	?assertNot(maps:is_key(apush_ack, Desk)),
+	?assertEqual([], Unacked(Send(Kept, Desk))),
+	?assertEqual([New#message.id], Unacked(Send(New, Desk))),
+	{ID, _, _, _} = enable(Own, Fields),
+	Phone = Enters(Own, #{push_session_id => ID, push_enabled => true, apush_session => true, lang => <<"en">>,
+			      push_resume_timeout => undefined, push_wake_on_timeout => false}),
+	?assertEqual([], Unacked(Phone)),
+	?assertEqual([], Sleeps(Phone)),
+	?assertEqual([New#message.id], Sleeps(Send(New, Phone))),
+	?assertEqual([Late#message.id], Sleeps(Send(Kept, Phone))),
+	?assertEqual([Late#message.id], Unacked(Send(Kept, Phone))),
+	%% and history that reaches it asleep
+	fresh(),
+	Asleep = enters(Phone#{mgmt_state => pending}, ?ROOM, <<"Ann">>),
+	[ejabberd_hooks:run_fold(user_receive_packet, ?HOST, {H#message{to = j(Own)}, Asleep}, []) || H <- History],
+	?assertEqual([], ids(collect(), Priv))
     end).
 
 %% The phone asleep in a room on "all" (its session held), a room that does
