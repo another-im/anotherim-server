@@ -20,9 +20,8 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
     `mod_http_upload`, `captcha_if_inviter_invited` of `mod_invites`, `nodes` of `mod_privilege`: without it a gateway has
     all personal data or none); stop ejabberd; `apt-get remove 'ejabberd-mod-*' ejabberd-patch-captcha-pow`, never
     `ejabberd` itself; copy the modules' files, start. The patches' mending goes with the package.
-
 - **From before 202612.1 go to 202612.1 first.** `make env` and `make up` stop at a deployment of 0.1.x, 20261225.0 or .1
-  and say so. The move from 0.1.x, `PUBLIC_PUSH=1` (it is `PUSH_SERVICE=apushd-public`) and `MATRIX_GW` are gone.
+  and say so. The move from 0.1.x, `PUBLIC_PUSH` and `MATRIX_GW` are gone.
 - **`PUSH_SERVICE=apushd-public` is gone.** `push.<domain>` serves this server's accounts alone and is always closed to
   other servers. Where a deployment has it, `make env` and `make up` stop and say so: phones with accounts on other servers
   get no push from it any more. `make env ... PUSH_SERVICE=apushd` goes on; then `make up`, and restart apushd. The signing
@@ -34,6 +33,9 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
 - **`quota-exempt.yml` is not read any more** (ejabberd). `make env` stops where one is. Before the update, for each account
   in it: `./quota.sh <domain> set <name> messages unlimited`; then delete the file.
 - `ROOMS_CONVERTED=1` is `CONVERTED=1`.
+- **From an ejabberd of ProcessOne's package to the image**, on the same directory, database and `ejabberd.yml`, and back:
+  [docs/move-from-package.md](docs/move-from-package.md).
+- `state/<domain>/compose.local.yaml`: your own additions to the compose files. `make env` keeps it and puts it last.
 - **Apps before 0.10** (libtacky before 1.4): their quiet messages ring, and their receipts are no longer sealed. The hints'
   old names are not read any more. Update the app.
 - Openfire: our plugins run on the version in our image alone, not on the released 5.1.2 too.

@@ -205,6 +205,20 @@ mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_PORT=6446 >/dev/null; mk env DOMA
 check "another WEB_PORT is kept" line "$t/state/web-ejabberd.$D/compose.env" WEB_PORT=6446
 mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB=0 >/dev/null
 check "WEB=0 takes it out" eval '! grep -q "compose.web\|^WEB" "$t/state/web-ejabberd.$D/compose.env"'
+# the operator's own compose file: last in the list, whatever make env is run for, on every server
+for s in ejabberd prosody openfire; do
+    d=own-$s.$D
+    mk env DOMAIN=$d IP=192.0.2.8 SERVER=$s >/dev/null
+    before=$(grep '^COMPOSE_FILE=' "$t/state/$d/compose.env")
+    printf 'services:\n  %s:\n    labels: [own]\n' $s > "$t/state/$d/compose.local.yaml"; sum=$(cksum < "$t/state/$d/compose.local.yaml")
+    mk env DOMAIN=$d IP=192.0.2.8 >/dev/null
+    check "state/<domain>/compose.local.yaml with SERVER=$s: make env puts it last" line "$t/state/$d/compose.env" "$before:state/$d/compose.local.yaml"
+    mk env DOMAIN=$d IP=192.0.2.9 WEB=1 >/dev/null; mk env DOMAIN=$d IP=192.0.2.9 >/dev/null
+    check "  a part turned on, and make env once more: still last, once, the file untouched" \
+        eval 'grep -q "^COMPOSE_FILE=.*:compose.web.yaml:state/$d/compose.local.yaml$" "$t/state/$d/compose.env" && [ "$(grep -o compose.local.yaml "$t/state/$d/compose.env" | wc -l)" = 1 ] && [ "$(cksum < "$t/state/$d/compose.local.yaml")" = "$sum" ]'
+    rm "$t/state/$d/compose.local.yaml"; mk env DOMAIN=$d IP=192.0.2.9 WEB=0 >/dev/null
+    check "  taken away: make env leaves it out" line "$t/state/$d/compose.env" "$before"
+done
 # make up asks the image whether it knows a setting the deployment relies on
 up() { mk up COMPOSE="echo compose-would-run" "$@" || true; }
 mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=off IMAGE=registry.example.org/im/older:1 >/dev/null

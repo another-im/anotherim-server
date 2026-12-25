@@ -544,6 +544,8 @@ else
     done
     [ -z "$nodes_for" ] || files=$files:state/$DOMAIN/compose.nodes.yaml
 fi
+# the operator's own compose file, last, so that it has the last word (docs/settings.md)
+[ ! -s "$state/compose.local.yaml" ] || files=$files:state/$DOMAIN/compose.local.yaml
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"

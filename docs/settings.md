@@ -167,8 +167,24 @@ Keep it: it holds every secret.
 | `mux/`, `tackygram/`, `deltagram/`, `matrigram/` | each part's settings and keys |
 | `unstarted` | there until the first `make up` |
 
-You may add one more, then `make env` and `make up`: `reserved-names`, your own
-list of names no client registers ([accounts.md](accounts.md)).
+You may add two more, then `make env` and `make up`:
+
+- `compose.local.yaml`: your own additions to the compose files, on every
+  server. It is read last, so it has the last word, and `make env` never writes
+  to it. Paths in it start at the repository's directory. **What it changes is
+  your own business**: no test of ours has run it, `make check` does not know of
+  it, and a later release may name a service or a port otherwise. Read it again
+  before every update. For instance the push service's port for a program on
+  this host:
+
+  ```yaml
+  services:
+    ejabberd:
+      ports:
+        - "127.0.0.1:5347:5347"
+  ```
+- `reserved-names`: your own list of names no client registers
+  ([accounts.md](accounts.md)).
 
 The server's own configuration is in the image, the same everywhere:
 `ejabberd/ejabberd.yml`, `prosody/prosody.cfg.lua`,
