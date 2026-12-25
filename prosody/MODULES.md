@@ -36,7 +36,7 @@ an error for each module it no longer finds.)
 | module | gives | needs beside it |
 |---|---|---|
 | `mod_apush` | notifications for the another.im apps that say who wrote | an App Server; Prosody's `cloud_notify`, `smacks` |
-| `mod_account_quota` | a storage quota per account | `storage = "sql"`, PostgreSQL or SQLite |
+| `mod_account_quota` | storage quotas per account: for messages, and for the files sent | for messages `storage = "sql"`, PostgreSQL or SQLite; for files Prosody's `http_file_share` |
 | `mod_guests` | anonymous logins for the guests of group rooms | rooms: MUX, or a MUC service |
 | `mod_token_session` | no password change with a device's token alone | `mod_sasl2_fast` |
 | `mod_tombstones_stored` | a deleted name refused at once | Prosody's `tombstones` (loaded with it) |
@@ -76,7 +76,7 @@ push...` when somebody writes to a closed app.
 ## mod_account_quota
 
 128 MiB an account for PEP (avatars, bookmarks, keys), private storage,
-offline messages and the message archive; uploads are not in it. Hourly an
+offline messages and the message archive. Hourly an
 account past it loses its oldest archived messages; a PEP publish that
 cannot fit is refused.
 
@@ -89,6 +89,40 @@ account_quota = 134217728                -- bytes, the default
 Moving a server from the internal storage to SQL is Prosody's own matter
 (`prosodyctl migrator`), and Prosody's archive must be kept for longer than
 its default week (`archive_expires_after`) for a quota to matter.
+
+**The files.** Named on the upload service too, it bounds what an account
+stores there: a file past the limit is refused, saying so, and none is
+deleted. Without `upload_quota` there is no limit. Prosody's own quota of a
+day is 100 MB unless you set it:
+
+```lua
+upload_quota = 1073741824                -- bytes, or "unlimited", the default; beside account_quota
+Component "upload.example.org" "http_file_share"
+    modules_enabled = { "account_quota" }
+    http_file_share_daily_quota = 1073741824
+    http_file_share_expires_after = "never"      -- its default is a week
+```
+
+Prosody keeps an upload under 10 MiB in memory and refuses it at its end if it
+took more than ten minutes. `http_max_content_size = 16384`, global, mends that.
+**Not with `mod_bosh`** or another module that takes HTTP requests with a body:
+it is their limit too, and larger ones would be cut off.
+
+With `upload_delete = true` beside it (off unless set) people may delete files
+they uploaded, with a client that can: as proposed for XEP-0363 (xsf/xeps 1584,
+not adopted yet). With `http_file_share_global_quota` a deleted file counts there
+until Prosody's weekly count.
+
+An account's own limits, while Prosody runs:
+
+```sh
+prosodyctl shell quota get ann@example.org
+prosodyctl shell quota set ann@example.org uploads 5G        # a size, unlimited, or 0: none
+prosodyctl shell quota set ann@example.org messages 256M     # `yes` after it when that deletes messages
+prosodyctl shell quota reset ann@example.org uploads
+prosodyctl shell quota list example.org
+prosodyctl shell quota files ann@example.org 365 yes         # deletes files older than a year; without yes counts them
+```
 
 See that it works: `account_quota: ready: 134217728 bytes an account`, and
 `prosodyctl shell quota usage ann@example.org`; `quota trim example.org`

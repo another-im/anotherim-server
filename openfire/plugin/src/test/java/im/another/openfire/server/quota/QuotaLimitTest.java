@@ -21,6 +21,6 @@ class QuotaLimitTest {
             props.set("plugin.anotherim.quota.limit", 134_217_728);
             assertEquals(134_217_728, QuotaModule.limit());
         }
-        assertEquals(Long.MAX_VALUE, QuotaModule.limit(0), "openfirectl quota-cleanup where there is no limit");
+        assertEquals(5L << 30, Limits.option(Limits.MESSAGES, "5368709120"), "past an int");
     }
 }

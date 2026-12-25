@@ -32,3 +32,7 @@ ejabberd-sql-schema-lock.patch
 ejabberd-muc-admin-affiliations.patch
 # #4716, open
 ejabberd-register-web-host.patch
+# not offered yet
+ejabberd-http-upload-slot-timeout.patch
+# not offered yet; follows xsf/xeps #1584, open
+ejabberd-http-upload-delete.patch

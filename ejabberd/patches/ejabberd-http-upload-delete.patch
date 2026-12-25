@@ -1,0 +1,211 @@
+mod_http_upload: New option allow_delete
+Upstreamable. An uploaded file could be deleted by nobody but the
+administrator, on the server's disk. With the new option, off by default,
+whoever uploaded a file can delete it from any of their clients, by an IQ
+with its GET URL to the upload service, as proposed for XEP-0363 in
+https://github.com/xsf/xeps/pull/1584 (open: the text may still change).
+The uploader is known from the URL itself, whose user directory is a digest
+of the uploader's bare JID, so nothing has to be stored and older files can
+be deleted as well. Having the URL is not enough. The feature is announced
+and offered with jid_in_url sha1 (the default) only, and not with
+service_url or external_secret. The hook http_upload_delete_file is run
+right before a file is deleted.
+
+diff --git a/src/mod_http_upload.erl b/src/mod_http_upload.erl
+index cdc968c9b..f8948c713 100644
+--- a/src/mod_http_upload.erl
++++ b/src/mod_http_upload.erl
+@@ -32,6 +32,8 @@
+ -define(SERVICE_REQUEST_TIMEOUT, 5000). % 5 seconds.
+ -define(CALL_TIMEOUT, 60000). % 1 minute.
+ -define(DEFAULT_CONTENT_TYPE, <<"application/octet-stream">>).
++%% Proposed for XEP-0363 in https://github.com/xsf/xeps/pull/1584
++-define(NS_HTTP_UPLOAD_DELETE, <<"urn:xmpp:http:upload:delete:0">>).
+ 
+ %% gen_mod/supervisor callbacks.
+ -export([start/2,
+@@ -143,6 +145,8 @@ mod_opt_type(name) ->
+     econf:binary();
+ mod_opt_type(access) ->
+     econf:acl();
++mod_opt_type(allow_delete) ->
++    econf:bool();
+ mod_opt_type(max_size) ->
+     econf:pos_int(infinity);
+ mod_opt_type(secret_length) ->
+@@ -208,6 +212,7 @@ mod_options(Host) ->
+      {name, ?T("HTTP File Upload")},
+      {vcard, undefined},
+      {access, local},
++     {allow_delete, false},
+      {max_size, 104857600},
+      {secret_length, 40},
+      {jid_in_url, sha1},
+@@ -280,6 +285,16 @@ mod_doc() ->
+                      "permitted to use the HTTP upload service. "
+                      "The default value is 'local'. If no access rule of "
+                      "that name exists, no user will be allowed to use the service.")}},
++           {allow_delete,
++            #{value => "true | false",
++              desc =>
++                  ?T("Whether users can delete the files they uploaded, from "
++                     "any of their clients that supports it. This is as "
++                     "proposed for XEP-0363 in "
++                     "https://github.com/xsf/xeps/pull/1584 and may change "
++                     "with it. It requires 'jid_in_url' to be 'sha1', and "
++                     "neither 'service_url' nor 'external_secret' to be set. "
++                     "The default value is 'false'.")}},
+            {max_size,
+             #{value => ?T("Size"),
+               desc =>
+@@ -836,12 +851,112 @@ process_iq(#iq{type = get, sub_els = [#upload_request_0{filename = File,
+ 							xmlns = XMLNS}]} = IQ,
+ 	   State) ->
+     process_slot_request(IQ, File, Size, CType, XMLNS, State);
+-process_iq(#iq{type = T, lang = Lang} = IQ, _State) when T == get; T == set ->
+-    Txt = ?T("No module is handling this query"),
+-    xmpp:make_error(IQ, xmpp:err_service_unavailable(Txt, Lang));
++process_iq(#iq{type = T, lang = Lang, sub_els = SubEls} = IQ,
++	   #state{server_host = ServerHost} = State) when T == get; T == set ->
++    case {T, SubEls} of
++	{set, [#xmlel{name = <<"delete">>} = El]} ->
++	    case fxml:get_tag_attr_s(<<"xmlns">>, El) == ?NS_HTTP_UPLOAD_DELETE
++		andalso delete_supported(ServerHost) of
++		true ->
++		    process_delete_request(IQ, fxml:get_tag_attr_s(<<"url">>, El), State);
++		false ->
++		    unhandled_iq(IQ, Lang)
++	    end;
++	_ ->
++	    unhandled_iq(IQ, Lang)
++    end;
+ process_iq(#iq{}, _State) ->
+     not_request.
+ 
++-spec unhandled_iq(iq(), binary()) -> iq().
++unhandled_iq(IQ, Lang) ->
++    Txt = ?T("No module is handling this query"),
++    xmpp:make_error(IQ, xmpp:err_service_unavailable(Txt, Lang)).
++
++%% Files can be deleted by who uploaded them, which is known from the URL
++%% itself: its user directory is a digest of the uploader's bare JID. That's
++%% not possible if it's the user name, which other users' names may map to as
++%% well, or if the files are kept elsewhere.
++-spec delete_supported(binary()) -> boolean().
++delete_supported(ServerHost) ->
++    mod_http_upload_opt:allow_delete(ServerHost)
++	andalso mod_http_upload_opt:jid_in_url(ServerHost) == sha1
++	andalso mod_http_upload_opt:service_url(ServerHost) == undefined
++	andalso mod_http_upload_opt:external_secret(ServerHost) == <<>>.
++
++-spec process_delete_request(iq(), binary(), state()) -> iq().
++process_delete_request(#iq{lang = Lang} = IQ, <<>>, _State) ->
++    xmpp:make_error(IQ, xmpp:err_bad_request(?T("No URL specified"), Lang));
++process_delete_request(#iq{from = From, lang = Lang} = IQ, URL,
++		       #state{docroot = DocRoot} = State) ->
++    case parse_get_url(URL, State) of
++	{ok, [UserStr, RandStr, _FileStr] = Slot} ->
++	    case {filelib:is_regular(str:join([DocRoot | Slot], <<$/>>)),
++		  make_user_string(From, sha1)} of
++		{true, UserStr} ->
++		    delete_upload(IQ, UserStr, RandStr, State);
++		{true, _} ->
++		    xmpp:make_error(IQ, xmpp:err_forbidden(
++					  ?T("Access denied by service policy"), Lang));
++		{false, _} ->
++		    xmpp:make_error(IQ, xmpp:err_item_not_found())
++	    end;
++	{error, unknown} ->
++	    xmpp:make_error(IQ, xmpp:err_item_not_found());
++	{error, malformed} ->
++	    xmpp:make_error(IQ, xmpp:err_bad_request(?T("Malformed URL"), Lang))
++    end.
++
++-spec delete_upload(iq(), binary(), binary(), state()) -> iq().
++delete_upload(#iq{from = From} = IQ, UserStr, RandStr,
++	      #state{server_host = ServerHost, docroot = DocRoot}) ->
++    UserDir = <<DocRoot/binary, $/, UserStr/binary>>,
++    Dir = <<UserDir/binary, $/, RandStr/binary>>,
++    ejabberd_hooks:run(http_upload_delete_file, ServerHost,
++		       [ServerHost, From, UserDir, RandStr]),
++    case misc:delete_dir(Dir) of
++	ok ->
++	    ?INFO_MSG("Deleted HTTP upload ~ts as requested by ~ts",
++		      [Dir, jid:encode(From)]),
++	    xmpp:make_iq_result(IQ);
++	{error, Error} ->
++	    ?ERROR_MSG("Cannot delete HTTP upload ~ts: ~ts",
++		       [Dir, format_error(Error)]),
++	    Err = xmpp:err_internal_server_error(),
++	    xmpp:make_error(IQ, Err#stanza_error{type = wait})
++    end.
++
++-spec parse_get_url(binary(), state()) -> {ok, slot()} | {error, malformed | unknown}.
++parse_get_url(URL, #state{get_url = GetPrefix}) ->
++    Prefix = reencode_url(<<GetPrefix/binary, $/>>),
++    PrefixLen = byte_size(Prefix),
++    case URL of
++	<<Prefix:PrefixLen/binary, Path/binary>> ->
++	    try [iolist_to_binary(uri_string:percent_decode(Part))
++		 || Part <- binary:split(Path, <<$/>>, [global])] of
++		[_, _, _] = Slot ->
++		    case lists:all(fun is_path_component/1, Slot) of
++			true -> {ok, Slot};
++			false -> {error, unknown}
++		    end;
++		_ ->
++		    {error, unknown}
++	    catch _:_ ->
++		    {error, malformed}
++	    end;
++	<<"http://", _/binary>> ->
++	    {error, unknown};
++	<<"https://", _/binary>> ->
++	    {error, unknown};
++	_ ->
++	    {error, malformed}
++    end.
++
++-spec is_path_component(binary()) -> boolean().
++is_path_component(Part) ->
++    Part /= <<>> andalso Part /= <<".">> andalso Part /= <<"..">>
++	andalso binary:match(Part, [<<$/>>, <<0>>]) == nomatch.
++
+ -spec process_slot_request(iq(), binary(), pos_integer(), binary(), binary(),
+ 			   state()) -> {iq(), state()} | iq().
+ process_slot_request(#iq{lang = Lang, from = From} = IQ,
+@@ -1080,7 +1195,8 @@ iq_disco_info(Host, Lang, Name, AddInfo) ->
+ 			    ?NS_HTTP_UPLOAD_OLD,
+ 			    ?NS_VCARD,
+ 			    ?NS_DISCO_INFO,
+-			    ?NS_DISCO_ITEMS],
++			    ?NS_DISCO_ITEMS
++			    | [?NS_HTTP_UPLOAD_DELETE || delete_supported(Host)]],
+ 		xdata = Form}.
+ 
+ %% HTTP request handling.
+diff --git a/src/mod_http_upload_opt.erl b/src/mod_http_upload_opt.erl
+index ff3457a75..2e2ebf895 100644
+--- a/src/mod_http_upload_opt.erl
++++ b/src/mod_http_upload_opt.erl
+@@ -4,6 +4,7 @@
+ -module(mod_http_upload_opt).
+ 
+ -export([access/1]).
++-export([allow_delete/1]).
+ -export([append_module_config/1]).
+ -export([content_types/1]).
+ -export([custom_headers/1]).
+@@ -31,6 +32,12 @@ access(Opts) when is_map(Opts) ->
+ access(Host) ->
+     gen_mod:get_module_opt(Host, mod_http_upload, access).
+ 
++-spec allow_delete(gen_mod:opts() | global | binary()) -> boolean().
++allow_delete(Opts) when is_map(Opts) ->
++    gen_mod:get_opt(allow_delete, Opts);
++allow_delete(Host) ->
++    gen_mod:get_module_opt(Host, mod_http_upload, allow_delete).
++
+ -spec append_module_config(gen_mod:opts() | global | binary()) -> [{binary(),any()}].
+ append_module_config(Opts) when is_map(Opts) ->
+     gen_mod:get_opt(append_module_config, Opts);

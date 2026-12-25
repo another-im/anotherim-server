@@ -23,7 +23,7 @@ class QuotaDatabaseTest extends DatabaseTest {
 
     @BeforeEach
     void tables() throws Exception {
-        Sql.define("DROP TABLE IF EXISTS anotherim_archive_floor, ofMessageArchive, ofConversation",
+        Sql.define("DROP TABLE IF EXISTS anotherim_account_limit, anotherim_archive_floor, ofMessageArchive, ofConversation",
             "CREATE TABLE ofConversation (conversationID INTEGER PRIMARY KEY, room VARCHAR(1024) NULL)",
             "CREATE TABLE ofMessageArchive (messageID BIGINT NULL, conversationID INTEGER NOT NULL, fromJID VARCHAR(1024) NOT NULL,"
                 + " toJID VARCHAR(1024) NOT NULL, stanza TEXT NULL, body TEXT NULL)",

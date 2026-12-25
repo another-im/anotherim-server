@@ -44,6 +44,7 @@ final class Quota {
     }
 
     static void define() throws SQLException {
+        Limits.define();
         Sql.define("CREATE TABLE IF NOT EXISTS anotherim_archive_floor (jid text PRIMARY KEY, messageID bigint NOT NULL)");
     }
 
@@ -84,7 +85,7 @@ final class Quota {
             String.join("\u0001", given), String.join("\u0001", given), jid, node, given.length).get(0);
     }
 
-    /** The accounts with an archive whose total is past LIMIT. */
+    /** The accounts with an archive whose total is past their own limit, or without one past LIMIT. */
     static List<String> past(String domain, long limit) throws SQLException {
         if (!archived()) {
             return List.of();
@@ -104,7 +105,9 @@ final class Quota {
             SELECT u.username FROM ofUser u JOIN mam ON mam.jid = u.username || '@' || ?
               LEFT JOIN pep ON pep.jid = mam.jid LEFT JOIN offline o ON o.username = u.username
               LEFT JOIN ofVCard v ON v.username = u.username
-             WHERE mam.bytes + coalesce(pep.bytes, 0) + coalesce(o.bytes, 0) + coalesce(octet_length(v.vcard), 0) > ?
+              LEFT JOIN anotherim_account_limit l ON l.username = u.username AND l.what = 'messages'
+             WHERE mam.bytes + coalesce(pep.bytes, 0) + coalesce(o.bytes, 0) + coalesce(octet_length(v.vcard), 0) > coalesce(l.bytes, ?)
+               AND coalesce(l.bytes, 0) >= 0
              ORDER BY u.username""", rs -> rs.getString(1), domain, limit);
     }
 

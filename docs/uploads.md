@@ -52,13 +52,42 @@ With Openfire the address ends in `/httpfileupload/` here too.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | one file | 100 MiB | 100 MiB | 100 MiB |
-| one account | no limit | 1 GiB a day | **no limit** |
+| one account | 1 GiB | 1 GiB | 1 GiB |
 | the files are in | the volume `uploads` | the volume `prosody` | the volume `openfire` |
 
-- Nothing removes old files, on any server, and uploads do not count towards
-  the account quota. Watch the disk. ejabberd's `mod_http_upload_quota` could
-  remove them; it is not loaded.
-- ejabberd deletes an account's files with the account.
+- **One account**: `make env UPLOAD_QUOTA=...` for everybody, `quota.sh` for one
+  account ([accounts.md](accounts.md), "The quotas"). A file that does not fit
+  is refused before it is sent: "Your storage for files on this server is full
+  (1 GiB)". Conversations and Gajim have that text to show; Dino 0.5 only marks
+  the file as failed.
+- **Nothing removes old files by itself.** A full account sends files again when
+  you give it more room or delete its old files:
+  `./quota.sh <domain> files ann 365 --delete`.
+- **People delete their own files** with a client that can: the server takes a
+  request with the file's URL from whoever uploaded it, on any of their devices,
+  and from nobody else. The room is free at once. `make env UPLOAD_DELETE=0`
+  turns it off. It is as proposed for XEP-0363 (xsf/xeps 1584, not adopted yet:
+  it may change with that text). No client we
+  know of does it yet. On Openfire it works for files since this quota came.
+- A link to a deleted file is dead for everybody who got it. Copies they
+  downloaded stay.
+- What counts is what is stored, files from before this quota too. A file
+  whose upload was asked for and never came counts for ten minutes at most
+  (five on Openfire). A slow upload is not cut.
+- **On Openfire, files sent before this quota came count for nobody.** Openfire
+  did not write down whose they were. `quota.sh <domain> list` shows them
+  together, under the address `null`.
+- **Files the gateways bring have no limit.** A gateway sends them under its own
+  address and cannot say for whom. `list` shows what each one's take: watch the
+  disk. On ejabberd those from before this quota are under `null`, until
+  somebody the gateway sent files for sends another.
+- ejabberd deletes an account's files with the account. On Prosody and Openfire
+  they stay; `files ann 1 --delete` works there for an account that is gone.
+  Do it before you give the name free: whoever takes it takes the files too.
+- An account may have 200 uploads announced and not sent; more are refused for
+  some minutes. On ejabberd and Openfire somebody who has very many files
+  (tens of thousands) and sends more than 200 at once may be told so too,
+  though all were sent; it passes by itself.
 - Only the server's own users may upload, and the gateways for the files they
   bring. Guests may not.
 - Whoever has a file's URL can read the file. The URL cannot be guessed, and

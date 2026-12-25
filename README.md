@@ -126,7 +126,7 @@ All settings: [docs/settings.md](docs/settings.md). `make show DOMAIN=...`: your
 | people join | openly after a proof of work, or invited | invited | openly after a proof of work, or invited |
 | federation | on, off, a list | on, off | on |
 | several domains, a cluster | yes | no | no |
-| uploads of one account | no limit | 1 GiB a day | no limit |
+| files of one account | 1 GiB, or what you set | the same | the same; files from before it are not counted |
 | its own rooms ring a sleeping phone | yes, in our apps | until its session ends | until its session ends |
 
 `SERVER` is fixed, and nothing moves accounts from one server to another yet.
@@ -176,8 +176,11 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 - **Rootless Podman hides the clients' addresses.** Limits per address then
   hold back everybody at once, and the one on failed logins does nothing
   ([more](docs/certificates-dns-ports.md)).
-- Nothing removes uploads. Watch the disk. On Openfire give them one of their
-  own ([docs/uploads.md](docs/uploads.md)).
+- Nothing removes uploads. An account past its 1 GiB of files sends no more
+  until you give it room or delete its old ones
+  ([docs/accounts.md](docs/accounts.md), "The quotas"). The gateways' files have
+  no limit: watch the disk. On Openfire give the files one of their own
+  ([docs/uploads.md](docs/uploads.md)).
 - Turning a part on or off disconnects everybody for about half a minute.
 - Nothing converts rooms between the server and MUX yet.
 - MUX in place of the server's rooms (`ROOMS=mux`) needs a pre-release of MUX.

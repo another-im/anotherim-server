@@ -47,6 +47,9 @@ deployment holds nothing you keep, start over: [install.md](install.md),
 | `ANONYMOUS_POW` | the guests' proof of work: `auto` (as `POW_DIFFICULTY`; 6 on Prosody), hex digits, or 0 for none | `auto` | free |
 | `UPLOAD_URL` | where clients put and get files ([uploads.md](uploads.md)) | `https://upload.<domain>/files/`; Openfire `.../httpfileupload/` | free |
 | `UPLOAD_PORT` | the uploads' port on the host's loopback, for your proxy | 5445 | free |
+| `UPLOAD_QUOTA` | the files an account may keep: `500M`, `5G`, `unlimited`; `0`: nobody sends files ([accounts.md](accounts.md), "The quotas") | `1G` | free |
+| `UPLOAD_DELETE` | `0`: people cannot delete files they uploaded ([uploads.md](uploads.md), "Limits") | `1` | free |
+| `MESSAGE_QUOTA` | the messages and personal data an account may keep, 1M or more. **Lowering it deletes** the oldest messages of every account past it, within the hour | `128M` | free |
 | `HEAP` | Openfire alone: the Java heap, such as `1g` | `512m` | free |
 
 ## The database
@@ -134,8 +137,9 @@ You may add two more, then `make env` and `make up`:
 
 - `reserved-names`: your own list of names no client registers
   ([accounts.md](accounts.md)).
-- `quota-exempt.yml`, ejabberd alone: accounts the quota of 128 MiB does not
-  touch. The server starts with it. That a named account passes the quota was
+- `quota-exempt.yml`, ejabberd alone: accounts the quota of messages does not
+  touch, whatever limit they were given. Their files have a limit as
+  everybody's. The server starts with it. That a named account passes the quota was
   not tried.
 
   ```yaml

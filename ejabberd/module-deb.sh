@@ -446,6 +446,12 @@ Each patch'"'"'s own header says more.
     get_room_affiliations works on rooms stored by an older release.
 14. ejabberd-register-web-host.patch (mod_register_web): the page answers
     when asked for by a name that is no virtual host.
+15. ejabberd-http-upload-slot-timeout.patch (mod_http_upload): the option
+    slot_timeout, how long after it was asked a slot can be used (default
+    5 hours, as before).
+16. ejabberd-http-upload-delete.patch (mod_http_upload): who uploaded a file
+    deletes it by its URL, as proposed for XEP-0363 (xsf/xeps 1584), with
+    the new option allow_delete: true (false by default).
 
 What the 26.09 package carried besides is in ejabberd $RELEASE itself, but
 for the option anonymous_username, which is gone: take it out of
@@ -548,5 +554,5 @@ pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one stora
  archived messages; a PEP publish that would take PEP, vCard and private
  storage past it is refused with <resource-constraint/>. ejabberdctl
  account_quota_usage, account_quota_cleanup, account_quota_cleanup_account.
- Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.account-quota mod_account_quota mod_account_quota_sql
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.account-quota mod_account_quota mod_account_quota_sql mod_account_quota_limits mod_account_quota_uploads mod_account_quota_admin
 '

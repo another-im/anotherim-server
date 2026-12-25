@@ -44,6 +44,8 @@ every check holds.
 |---|---|
 | `test-login`, `test-fail2ban [WAIT=0]`, `test-admin-name`, `test-admin-api` | logins, the limit on failed ones, reserved names, the admin API |
 | `test-guests`, `test-tombstones`, `test-client-access`, `test-account-quota` | our modules |
+| `test-upload-quota [SERVER=] [SLOW=1]` | the quota of files, an account's own limits by `quota.sh`; `SLOW=1`: also an upload of eleven minutes |
+| `test-upload-quota-cluster` | that quota on two nodes |
 | `test-offline`, `test-ping`, `test-probe` | offline messages, silent clients, does an account exist |
 | `test-tls-sync` | the parts' copy of the certificate |
 | `test-archive-partition` | the archive's partitions |

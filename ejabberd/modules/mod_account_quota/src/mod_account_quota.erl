@@ -1,5 +1,9 @@
 %%% mod_account_quota: one storage quota per account (bare JID) over what
-%%% the server keeps for it -- not the files of HTTP upload.
+%%% the server keeps for it, and another for the files it sent by HTTP upload
+%%% (mod_account_quota_uploads). Either limit is the option's, or the
+%%% account's own (mod_account_quota_limits), which the commands of
+%%% mod_account_quota_admin change while ejabberd runs. What follows is the
+%%% first quota, `messages` in those commands.
 %%%
 %%% Counted, in bytes of serialised XML:
 %%%
@@ -59,7 +63,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([filter_packet/1, pubsub_publish_item/6, pubsub_delete_item/5,
 	 pubsub_delete_node/4, remove_user/2]).
--export([usage/2, cleanup_account/2, cleanup_host/1]).
+-export([usage/2, total/2, cleanup_account/2, cleanup_host/1, limit/2, applies/2, with_account/3, cmd_error/3]).
 -export([account_quota_usage/2, account_quota_cleanup/0, account_quota_cleanup_account/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 -include_lib("xmpp/include/xmpp.hrl").
@@ -69,7 +73,7 @@
 -include("ejabberd_commands.hrl").
 
 -ifdef(TEST).
--export([payload_size/1, rebuild/2, node_rows/2, ledger/2, total/1, set_pause/1, leader/0]).
+-export([payload_size/1, rebuild/2, node_rows/2, ledger/2, total/1, set_pause/1, leader/0, account/5]).
 -endif.
 
 %% the least time between two rebuilds of one account a refusal asks for,
@@ -92,13 +96,21 @@ start(Host, Opts) ->
     ejabberd_mnesia:create(?MODULE, account_quota_account,
 			   [{ram_copies, [node()]},
 			    {attributes, record_info(fields, account_quota_account)}]),
+    %% (its error is logged: a quota does not keep ejabberd from starting)
+    _ = mod_account_quota_limits:init(Host),
+    mod_account_quota_uploads:init(),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
-    {ok, [{commands, commands()},
-	  {hook, filter_packet, filter_packet, 50, global},
-	  {hook, pubsub_publish_item, pubsub_publish_item, 50},
-	  {hook, pubsub_delete_item, pubsub_delete_item, 50},
-	  {hook, pubsub_delete_node, pubsub_delete_node, 50},
-	  {hook, remove_user, remove_user, 50}]}.
+    {ok, hooks()}.
+
+hooks() ->
+    [{commands, commands() ++ mod_account_quota_admin:commands()},
+     {hook, filter_packet, filter_packet, 50, global},
+     {hook, pubsub_publish_item, pubsub_publish_item, 50},
+     {hook, pubsub_delete_item, pubsub_delete_item, 50},
+     {hook, pubsub_delete_node, pubsub_delete_node, 50},
+     {hook, http_upload_slot_request, mod_account_quota_uploads, slot_request, 50},
+     {hook, http_upload_delete_file, mod_account_quota_uploads, delete_file, 50},
+     {hook, remove_user, remove_user, 50}].
 
 stop(Host) ->
     gen_mod:stop_child(?MODULE, Host).
@@ -107,9 +119,10 @@ reload(Host, _NewOpts, _OldOpts) ->
     gen_server:cast(gen_mod:get_module_proc(Host, ?MODULE), schedule).
 
 depends(_Host, _Opts) ->
-    [{mod_pubsub, soft}, {mod_mam, soft}].
+    [{mod_pubsub, soft}, {mod_mam, soft}, {mod_http_upload, soft}].
 
-mod_opt_type(limit) -> econf:pos_int();
+mod_opt_type(limit) -> econf:pos_int(infinity);
+mod_opt_type(uploads_limit) -> econf:non_neg_int(infinity);
 mod_opt_type(access) -> econf:acl();
 mod_opt_type(cleanup_interval) -> econf:timeout(second, infinity);
 mod_opt_type(cleanup_batch) -> econf:pos_int();
@@ -117,6 +130,7 @@ mod_opt_type(delete_batch) -> econf:pos_int().
 
 mod_options(_Host) ->
     [{limit, 134217728},
+     {uploads_limit, infinity},
      {access, all},
      {cleanup_interval, timer:hours(1)},
      {cleanup_batch, 500},
@@ -130,6 +144,9 @@ mod_doc() ->
 		  "<resource-constraint/> (ejabberd/modules/mod_account_quota).")],
       opts => [{limit, #{value => "Bytes",
 			 desc => ?T("The quota; the default is 128 MiB (134217728).")}},
+	       {uploads_limit, #{value => "Bytes | infinity",
+				 desc => ?T("The files an account may keep with mod_http_upload: a slot for "
+					    "one past it is refused, 0 refuses all; the default is infinity.")}},
 	       {access, #{value => "AccessName",
 			  desc => ?T("The accounts the quota holds for; the default is 'all'.")}},
 	       {cleanup_interval, #{value => "timeout() | infinity",
@@ -154,6 +171,7 @@ handle_cast(_Msg, State) ->
     {noreply, State}.
 
 handle_info({timeout, TRef, cleanup}, {Host, TRef} = State) ->
+    _ = mod_account_quota_limits:ready(Host),
     _ = leader() andalso cleanup_host(Host),
     {noreply, schedule(State)};
 handle_info(_Info, State) ->
@@ -189,14 +207,34 @@ usage(U, S) ->
 	  end,
     Parts = [{pep, pep_stored({U, S})}, {vcard, vcard_bytes(U, S)}, {private, private_bytes(U, S)},
 	     {offline, offline_bytes(U, S)}, {mam, Mam}],
-    Parts ++ [{total, lists:sum([B || {_, B} <- Parts])}, {limit, limit(S)}].
+    Parts ++ [{total, lists:sum([B || {_, B} <- Parts])},
+	      {limit, case limit(U, S) of infinity -> 0; Limit -> Limit end}].
+
+%% Their sum, or an error when the archive cannot be measured: what decides
+%% whether something is deleted.
+-spec total(binary(), binary()) -> {ok, non_neg_integer()} | {error, any()}.
+total(U, S) ->
+    case not mod_account_quota_sql:available(S) orelse mod_account_quota_sql:mam_bytes(S, U) of
+	true -> {ok, rest(U, S)};
+	{ok, Mam} -> {ok, Mam + rest(U, S)};
+	Err -> Err
+    end.
+
+rest(U, S) ->
+    pep_stored({U, S}) + vcard_bytes(U, S) + private_bytes(U, S) + offline_bytes(U, S).
 
 %% The account's archive trimmed to the quota: {ok, Rows, Bytes} deleted.
 -spec cleanup_account(binary(), binary()) -> {ok, non_neg_integer(), non_neg_integer()} | {error, any()}.
 cleanup_account(U, S) ->
     case applies(U, S) andalso mod_account_quota_sql:available(S)
 	andalso mod_account_quota_sql:mam_bytes(S, U) of
-	{ok, Mam} -> trim(U, S, Mam);
+	{ok, Mam} ->
+	    %% an own limit that cannot be read deletes nothing
+	    case mod_account_quota_limits:own(messages, U, S) of
+		{ok, Limit} -> trim(U, S, Mam, Limit);
+		none -> trim(U, S, Mam, limit(S));
+		Err -> Err
+	    end;
 	false -> {ok, 0, 0};
 	Err -> Err
     end.
@@ -206,33 +244,45 @@ cleanup_account(U, S) ->
 -spec cleanup_host(binary()) -> {ok, non_neg_integer(), non_neg_integer(), non_neg_integer()} | {error, any()}.
 cleanup_host(S) ->
     case mod_account_quota_sql:available(S) of
-	true -> pages(S, <<>>, {0, 0, 0});
+	true ->
+	    case mod_account_quota_limits:all(S) of
+		{ok, Own} -> pages(S, Own, <<>>, {0, 0, 0});
+		{error, Reason} = Err ->
+		    ?WARNING_MSG("The accounts' own limits on ~ts cannot be read, no archive is trimmed: ~p", [S, Reason]),
+		    Err
+	    end;
 	false -> {ok, 0, 0, 0}
     end.
 
-pages(S, After, {A, R, B} = Acc) ->
+pages(S, Own, After, {A, R, B} = Acc) ->
     case mod_account_quota_sql:mam_page(S, After, gen_mod:get_module_opt(S, ?MODULE, cleanup_batch)) of
 	{ok, []} ->
 	    {ok, A, R, B};
 	{ok, Page} ->
 	    {Last, _} = lists:last(Page),
-	    pages(S, Last, lists:foldl(fun({U, Mam}, Acc0) -> account(S, U, Mam, Acc0) end, Acc, Page));
+	    pages(S, Own, Last,
+		  lists:foldl(fun({U, Mam}, Acc0) ->
+				      account(S, U, Mam, maps:is_key(U, Own), Acc0)
+			      end, Acc, Page));
 	{error, Reason} = Err ->
 	    ?WARNING_MSG("The archive of ~ts cannot be measured for the account quota: ~p", [S, Reason]),
 	    Err
     end.
 
 %% A room's archive is under its JID (name@service), not an account's.
-account(S, U, Mam, {A, R, B} = Acc) ->
-    case binary:match(U, <<"@">>) == nomatch andalso applies(U, S) andalso trim(U, S, Mam) of
+account(S, U, Mam, HasOwn, {A, R, B} = Acc) ->
+    %% before anything is deleted its own limit is asked for: it may be of
+    %% later than the start of a long run
+    case binary:match(U, <<"@">>) == nomatch andalso applies(U, S)
+	andalso (HasOwn orelse over(U, S, Mam, limit(S)) > 0) andalso cleanup_account(U, S) of
 	{ok, Rows, Bytes} when Rows > 0 -> {A + 1, R + Rows, B + Bytes};
 	_ -> Acc
     end.
 
 %% The oldest archived messages deleted until the account is within the
 %% quota, or its archive is empty.
-trim(U, S, Mam) ->
-    Over = Mam + pep_stored({U, S}) + vcard_bytes(U, S) + private_bytes(U, S) + offline_bytes(U, S) - limit(S),
+trim(U, S, Mam, Limit) ->
+    Over = over(U, S, Mam, Limit),
     case Over > 0 andalso Mam > 0 of
 	true ->
 	    Jid = jid:encode(jid:make(U, S)),
@@ -249,11 +299,22 @@ trim(U, S, Mam) ->
 	    {ok, 0, 0}
     end.
 
+over(_, _, _, infinity) -> 0;
+over(U, S, Mam, Limit) -> Mam + rest(U, S) - Limit.
+
 applies(U, S) ->
     acl:match_rule(S, gen_mod:get_module_opt(S, ?MODULE, access), jid:make(U, S)) == allow.
 
 limit(S) ->
     gen_mod:get_module_opt(S, ?MODULE, limit).
+
+%% The account's: its own, else the option's.
+-spec limit(binary(), binary()) -> mod_account_quota_limits:limit().
+limit(U, S) ->
+    case mod_account_quota_limits:own(messages, U, S) of
+	{ok, Limit} -> Limit;
+	_ -> limit(S)
+    end.
 
 %% PEP as the storage has it (the ledger's total if it cannot be read).
 pep_stored({U, S} = US) ->
@@ -291,7 +352,7 @@ commands() ->
     [#ejabberd_commands{name = account_quota_usage, tags = [accounts],
 			desc = "What the server keeps for an account, by part, in bytes",
 			longdesc = "pep, vcard, private, offline and mam (the message archive), "
-				   "their total and the account's limit (mod_account_quota).",
+				   "their total and the account's limit, 0 for none (mod_account_quota).",
 			module = ?MODULE, function = account_quota_usage,
 			args = [{user, binary}, {host, binary}],
 			args_desc = ["Username", "Server name"],
@@ -393,11 +454,10 @@ publish(IQ) ->
     end.
 
 allowed({U, S} = US, Node, Items) ->
-    case applies(U, S) of
-	false ->
+    case applies(U, S) andalso limit(U, S) of
+	None when None == false; None == infinity ->
 	    true;
-	true ->
-	    Limit = limit(S),
+	Limit ->
 	    case mnesia:dirty_read(account_quota_account, US) of
 		[] -> rebuild(US, now_ms());
 		_ -> ok
@@ -503,7 +563,9 @@ pubsub_delete_node(_, _, _, _) ->
     ok.
 
 remove_user(User, Server) ->
-    US = {jid:nodeprep(User), jid:nameprep(Server)},
+    {U, S} = US = {jid:nodeprep(User), jid:nameprep(Server)},
+    mod_account_quota_uploads:remove_user(U, S),
+    _ = mod_account_quota_limits:remove_user(U, S),
     [mnesia:dirty_delete(account_quota_item, K) || K <- keys(US, '_')],
     mnesia:dirty_delete(account_quota_account, US).
 

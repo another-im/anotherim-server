@@ -91,8 +91,8 @@ row needed on both sides stands in both, with the same first three cells.
 
 | Name | What it does | Why no standard serves | Client | Server | With somebody who does not know it | State | Details |
 |---|---|---|---|---|---|---|---|
-| Deleting one's upload (`urn:xmpp:http:upload:delete:0`, proposed in xsf/xeps 1584) | Who uploaded a file may delete it from the server, from any of their devices. | XEP-0363 has only upload and download. The proposal is not adopted, and its text may change. | yes | ejabberd, Prosody, Openfire; `UPLOAD_DELETE=0` turns it off. In our packages for a server of your own it is off until turned on | The file stays on the server | a proposed standard, from 20261225.2 | [xsf/xeps 1584](https://github.com/xsf/xeps/pull/1584) <!-- waits: delete --> |
-| No more room for files (XEP-0363, `<resource-constraint/>` with a text) | An account that has used up its room gets an answer the app can show. | A standard as it is; only the limit is ours. | yes | ejabberd, Prosody, Openfire; `UPLOAD_QUOTA` | Most clients say that the upload failed, and not why | from 20261225.2 | [accounts.md](accounts.md) <!-- waits: quota --> |
+| Deleting one's upload (`urn:xmpp:http:upload:delete:0`, proposed in xsf/xeps 1584) | Who uploaded a file may delete it from the server, from any of their devices. | XEP-0363 has only upload and download. The proposal is not adopted, and its text may change. | yes | ejabberd, Prosody, Openfire; `UPLOAD_DELETE=0` turns it off. In our packages for a server of your own it is off until turned on | The file stays on the server | a proposed standard, from 20261225.2 | [xsf/xeps 1584](https://github.com/xsf/xeps/pull/1584) |
+| No more room for files (XEP-0363, `<resource-constraint/>` with a text) | An account that has used up its room gets an answer the app can show. | A standard as it is; only the limit is ours. | yes | ejabberd, Prosody, Openfire; `UPLOAD_QUOTA` | Most clients say that the upload failed, and not why | from 20261225.2 | [accounts.md](accounts.md) |
 
 ## Of the server alone
 

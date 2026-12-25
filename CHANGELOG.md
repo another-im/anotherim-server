@@ -64,6 +64,22 @@ takes this line.
 - **Packages:** there is no new `ejabberd-mod-matrix-gw`. An installed one stays until `ejabberd-mod-megolm` is upgraded, and
   apt then removes it. Take it out of `ejabberd.yml` first (docs/ejabberd.md).
 - `mod_apush` no longer rings for that gateway's Matrix calls. `mod_megolm` hands out one-time keys as before.
+- **A limit on the files an account keeps: 1 GiB, on all three servers.** Before, ejabberd and Openfire had none and
+  Prosody 1 GiB a day. An account past it keeps every file, and a new one is refused with a text the client can show. Files
+  already there count, so **somebody who has sent more than 1 GiB sends no more after this update** until you give them more
+  room or delete their old files. `make env UPLOAD_QUOTA=5G` (or `unlimited`, as it was) sets it for everybody.
+- **`quota.sh`: an account's own limits**, for files and for messages, read and changed while the server runs, the same
+  commands and JSON for the three servers; what the gateways' files take; an account's files older than so many days
+  counted and deleted (docs/accounts.md, "The quotas"). `MESSAGE_QUOTA` sets the 128 MiB of messages for everybody.
+- **People may delete files they uploaded**, from any of their devices, once their client can: the servers announce and take
+  the request proposed for XEP-0363 (xsf/xeps 1584, not adopted yet; a server and its clients may have to follow a later
+  text). Nobody else can, whoever has the link. `make env UPLOAD_DELETE=0` turns it off; in our packages for somebody
+  else's server it is off until turned on.
+- **Openfire: files sent before this release count for nobody.** Openfire did not write down whose they were.
+- **Prosody: a file under 10 MiB that takes more than ten minutes to send arrives.** Before, it was refused at its end.
+- Prosody's limit of 1 GiB a day is gone. It held a gateway's files too; now nothing does, on any server.
+- ejabberd: an upload begins within 10 minutes of being asked for, not 5 hours; it may take as long as it takes. A new
+  option of `mod_http_upload`, `slot_timeout` (`ejabberd/patches/ejabberd-http-upload-slot-timeout.patch`).
 
 ## 20261225.1 — 2026-12-25
 

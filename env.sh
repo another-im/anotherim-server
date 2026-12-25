@@ -433,6 +433,30 @@ upload_url=$(pick settings.env UPLOAD_URL "https://upload.$DOMAIN/$(sget upload_
 acme_url=$(pick settings.env ACME_URL https://acme-v02.api.letsencrypt.org/directory)
 case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
 
+# --- the quotas an account has unless it was given its own (quota.sh)
+# quota_bytes NAME VALUE LEAST: the size in bytes, or `unlimited`
+quota_bytes() {
+    [ "$2" != unlimited ] || { echo unlimited; return; }
+    echo "$2" | grep -qxE '0|[1-9][0-9]{0,15}|[1-9][0-9]{0,5}[KMGT]' || die "$1 is a size such as 500M or 5G, or unlimited, not '$2'"
+    case $2 in *K) b=$((${2%K} << 10)) ;; *M) b=$((${2%M} << 20)) ;; *G) b=$((${2%G} << 30)) ;; *T) b=$((${2%T} << 40)) ;; *) b=$2 ;; esac
+    [ "$b" -ge "$3" ] || die "$1 is 1M or more, not '$2': the oldest messages past it are deleted"
+    echo "$b"
+}
+upload_quota=$(quota_bytes UPLOAD_QUOTA "$(pick settings.env UPLOAD_QUOTA 1G)" 0) || exit 1
+message_quota=$(quota_bytes MESSAGE_QUOTA "$(pick settings.env MESSAGE_QUOTA 128M)" 1048576) || exit 1
+was_quota=$(saved settings.env MESSAGE_QUOTA || echo 134217728)
+[ ! -f "$state/settings.env" ] || [ "$message_quota" = unlimited ] ||
+    { [ "$was_quota" != unlimited ] && [ "$message_quota" -ge "$was_quota" ]; } ||
+    echo "make env: MESSAGE_QUOTA is lower than it was: within an hour of make up every account past it LOSES its oldest messages, for good" >&2
+# whether people may delete files they uploaded (each server writes 0 its own way, and nothing for 1, its default)
+upload_delete=$(pick settings.env UPLOAD_DELETE 1)
+case $upload_delete in 0|1) ;; false) upload_delete=0 ;; *) die "UPLOAD_DELETE is 0 or 1, not '$upload_delete'" ;; esac
+# quota_lines [PREFIX]: the server's lines for them, for each that is not the default its configuration has
+quota_lines() {
+    [ "$upload_quota" = 1073741824 ] || echo "${1:-}UPLOAD_QUOTA=$upload_quota"
+    [ "$message_quota" = 134217728 ] || echo "${1:-}MESSAGE_QUOTA=$message_quota"
+}
+
 # ====== everything is checked: from here on, the files ======
 # --- what is fixed once the deployment has started (the file `choices`, and
 # fixed= in the server's and the parts' descriptions): refused here, when

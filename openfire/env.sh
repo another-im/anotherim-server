@@ -8,7 +8,9 @@
 #                  /httpfileupload/ unless your proxy maps another to it),
 #                  ACME_URL, ACME_NAMES (the certificate's, with CERTS=acme),
 #                  the PostgreSQL's SQL_*, HEAP (512m, the Java heap's
-#                  bound), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM when it is on
+#                  bound), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM when it is on;
+#                  UPLOAD_QUOTA (1G) and MESSAGE_QUOTA (128M) when they are not that,
+#                  UPLOAD_DELETE when it is 0
 #   openfire.env   0600: the secrets Openfire reads (rewritten from
 #                  secrets.env, where they are kept): beside the parts',
 #                  the password of the account admin, the admin API's
@@ -49,6 +51,11 @@ openfire_settings() {
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" \
         "SQL_POOL=$sql_pool" "SQL_SSL=$sql_ssl" "HEAP=$heap" \
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env.tmp"
+    quota_lines >> "$state/settings.env.tmp"
+    [ "$upload_delete" = 1 ] || echo "UPLOAD_DELETE=false" >> "$state/settings.env.tmp"
+    # once it was given it is always written: without it Setup.java leaves the number that is in the database
+    [ "$message_quota" != 134217728 ] || { [ -z "${MESSAGE_QUOTA:-}" ] && ! saved settings.env MESSAGE_QUOTA >/dev/null; } ||
+        echo "MESSAGE_QUOTA=$message_quota" >> "$state/settings.env.tmp"
     # the deployment's own reserved names, in place of the plugin's list
     [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env.tmp"
     [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"

@@ -1,0 +1,53 @@
+# The ejabberd mod_account_quota_uploads_tests starts: mod_http_upload with
+# slots good for two seconds, its files under @DIR@ (the test's own
+# directory), 1000 bytes of files and 2000 of the rest an account; zed is
+# exempt from the second. nouploads.example has no mod_http_upload.
+hosts:
+  - example.com
+  - nouploads.example
+  - names.example
+  - second.example
+loglevel: warning
+default_db: mnesia
+auth_method: mnesia
+listen: []
+acl:
+  free:
+    user: zed
+access_rules:
+  quota:
+    - deny: free
+    - allow: all
+modules:
+  mod_vcard:
+    search: false
+  mod_http_upload:
+    put_url: "http://example.com:5443/upload"
+    docroot: "@DIR@/upload"
+    access: all
+    slot_timeout: 2s
+  mod_account_quota:
+    limit: 2000
+    uploads_limit: 1000
+    access: quota
+host_config:
+  nouploads.example:
+    modules:
+      mod_account_quota: {}
+  names.example:
+    modules:
+      mod_http_upload:
+        put_url: "http://names.example:5443/upload"
+        docroot: "@DIR@/names"
+        jid_in_url: node
+        slot_timeout: 2s
+      mod_account_quota: {}
+  second.example:
+    modules:
+      mod_http_upload:
+        put_url: "http://second.example:5443/upload"
+        docroot: "@DIR@/upload/second"
+        access: all
+        slot_timeout: 2s
+      mod_account_quota:
+        uploads_limit: 500

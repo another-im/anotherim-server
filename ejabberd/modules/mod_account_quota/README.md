@@ -2,8 +2,10 @@
 
 One storage quota per account (bare JID) over what the server keeps for
 it, so that a sudden rise in users or in what they keep cannot outgrow
-the server's disk. Files sent by HTTP upload (XEP-0363) are not in it:
-they are `mod_http_upload`'s, with limits of their own.
+the server's disk; and another over the files it sent by HTTP upload
+(XEP-0363, `mod_http_upload`). Either limit is the option's or the
+account's own, changed while ejabberd runs ("An account's own limits").
+From "What counts" to "The policy" it is about the first.
 
 ```yaml
 modules:
@@ -18,6 +20,7 @@ modules:
     cleanup_interval: 1h     # the default; infinity: by ejabberdctl only
     cleanup_batch: 500       # accounts one query of the cleanup measures
     delete_batch: 1000       # archived messages one query deletes at most
+    uploads_limit: 1073741824  # bytes of files; the default: infinity, no limit
 ```
 
 ## What counts
@@ -194,6 +197,62 @@ each) in one node per audience: at 128 MiB that is up to ~1800 items in
 one node, so `max_items_node` must stay at 10000 (or `unlimited`)
 wherever this module runs — a deployment on ProcessOne's package needs
 that line in its own ejabberd.yml too. Those items count like any other.
+
+## Files (HTTP upload)
+
+A slot for a file that would take the account past `uploads_limit` is
+refused, by `mod_http_upload`'s hook, with XEP-0363's
+`<resource-constraint/>` (type `wait`) and the text "Your storage for files
+on this server is full (1 GiB)"; a limit of 0 refuses all, `<forbidden/>`.
+No file is ever deleted but by `account_quota_files_delete`, or by who
+uploaded it, on an ejabberd with our patch `ejabberd-http-upload-delete` and
+its option `allow_delete`; what it took is free at once.
+
+Counted is what is stored, read from the account's directory under
+`docroot` (files from before the module too), and each slot not used yet at
+its full size, for as long as it can be used. On an ejabberd without our
+patch `ejabberd-http-upload-slot-timeout` that is five hours; with it,
+`slot_timeout` of `mod_http_upload`. A long upload counts whole until it is
+done. The directory is read at an account's first slot after a start, once
+an hour, and before a refusal (at most every ten seconds); between that a
+row in Mnesia (RAM, on every node) follows the slots. Slots of an account
+are given one at a time across the cluster. An
+account has at most 200 slots not used yet. With more domains it may ask
+the upload service of any: it has its own domain's limit, and one sum over
+all of them. Uploaders that are no accounts
+(gateways) have no limit; whose their directories are is written down
+(`upload_owner`), for the list.
+
+## An account's own limits
+
+```
+$ ejabberdctl account_quota_get alice example.com
+{"account":"alice@example.com","uploads":{"limit":1073741824,"own":false,"used":52311},"messages":{"limit":134217728,"own":false,"used":10480}}
+$ ejabberdctl account_quota_set alice example.com uploads 5G no
+$ ejabberdctl account_quota_reset alice example.com uploads no
+$ ejabberdctl account_quota_list example.com
+$ ejabberdctl account_quota_files alice example.com
+$ ejabberdctl account_quota_files_delete alice example.com 365 no
+```
+
+`uploads` or `messages`; a size such as `500M` or `5G`, a number of bytes,
+or `unlimited` (`null` in the JSON). The last word: `yes` sets a limit on
+messages under what is kept, which deletes the oldest at the next cleanup,
+and deletes the files older than so many days; `no` refuses the first and
+counts the second. The admin API has the same commands; each answers the
+JSON as a string. The limits are in the table `account_limit` with
+`default_db: sql` on PostgreSQL or SQLite, else in Mnesia on disk; they go
+with the account. An account the `access` rule leaves free has no limit on
+messages whatever was set, and a limit on files as any other.
+
+When the tables cannot be made at the start (PostgreSQL away, or a user
+that may not create tables), ejabberd starts and logs it: no account has a
+limit of its own and no archive is trimmed until they can; it is tried
+again hourly (`cleanup_interval`) and by `account_quota_set`.
+
+With `jid_in_url: node` in `mod_http_upload` names that differ in signs
+only, and accounts of domains with one `docroot`, share a directory: they
+share its count too, and `account_quota_files_delete` deletes nothing there.
 
 ## Upgrade and removal
 

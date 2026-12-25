@@ -36,7 +36,8 @@ import java.util.TimerTask;
 /**
  * One storage quota an account, as mod_account_quota has it on ejabberd: every quota.interval seconds an account past
  * quota.limit loses its oldest archived messages, nothing else is ever deleted, and a publish to a personal node that
- * would take what cannot be trimmed past the limit is refused resource-constraint. Uploads are not counted.
+ * would take what cannot be trimmed past the limit is refused resource-constraint. An account's own limit (Limits) comes
+ * before quota.limit. Uploads have a quota of their own (UploadsModule).
  */
 public class QuotaModule implements Module, PacketInterceptor {
     private static final Logger Log = LoggerFactory.getLogger(QuotaModule.class);
@@ -62,13 +63,17 @@ public class QuotaModule implements Module, PacketInterceptor {
         return "quota";
     }
 
+    /** A quota nobody has set is none: it deletes history. */
     static long limit() {
-        return limit(Settings.number("quota.limit", 0));
+        return Limits.option(Limits.MESSAGES, Settings.text("quota.limit"));
     }
 
-    /** A quota nobody has set is none: it deletes history. */
-    static long limit(long bytes) {
-        return bytes <= 0 ? Long.MAX_VALUE : bytes;
+    /** The accounts' own limits as of some seconds ago, for the publishes; the cleanup asks the database. */
+    private volatile Map<String, Map<String, Long>> own = Map.of();
+
+    private long limit(String username) {
+        Long limit = own.getOrDefault(username, Map.of()).get(Limits.MESSAGES);
+        return limit != null ? limit : limit();
     }
 
     @Override
@@ -77,13 +82,15 @@ public class QuotaModule implements Module, PacketInterceptor {
             return;
         }
         Quota.define();
-        if (limit() == Long.MAX_VALUE) {
-            Log.info("Accounts have no storage quota: plugin.anotherim.quota.limit is not set, or 0");
+        own = Limits.all();
+        if (limit() == Limits.NONE) {
+            Log.info("Accounts have no storage quota but one of their own: plugin.anotherim.quota.limit is not set, or 0");
         }
-        worker = new Worker("quota", 1);
+        worker = new Worker("quota", 2);
         timer = new TimerTask() {
             @Override
             public void run() {
+                worker.submit(() -> own = Limits.all());
                 int interval = Settings.number("quota.interval", 3600);
                 if (interval > 0 && System.nanoTime() - last >= Duration.ofSeconds(interval).toNanos()
                         && worker.submit(QuotaModule.this::cleanup)) {
@@ -105,13 +112,10 @@ public class QuotaModule implements Module, PacketInterceptor {
     }
 
     private void cleanup() throws SQLException {
-        long limit = limit();
-        if (limit == Long.MAX_VALUE) {
-            return;
-        }
         String domain = domain();
-        for (String username : Quota.past(domain, limit)) {
-            Quota.Trimmed t = Quota.trim(username, domain, limit);
+        for (String username : Quota.past(domain, limit())) {
+            Long own = Limits.own(Limits.MESSAGES, username);
+            Quota.Trimmed t = Quota.trim(username, domain, own != null ? own : limit());
             if (t.messages() > 0) {
                 Log.info("{} is past its quota: its {} oldest archived messages went ({} bytes)", username, t.messages(), t.bytes());
             }
@@ -157,8 +161,11 @@ public class QuotaModule implements Module, PacketInterceptor {
     }
 
     private boolean fits(JID self, Element publish) throws SQLException {
-        long limit = limit();
-        if (limit == Long.MAX_VALUE) {
+        long limit = limit(self.getNode());
+        if (limit == Limits.NONE) {
+            synchronized (kept) {
+                kept.remove(self.getNode()); // not followed: measured when a limit comes
+            }
             return true;
         }
         long size = 0;

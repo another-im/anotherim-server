@@ -307,8 +307,8 @@ others() ->
 					   <<"i">>)),
     ?assertEqual(ok, ?M:pubsub_delete_node(?HOST, <<"pubsub.", ?HOST/binary>>, <<"n">>, 1)),
     %% the module's options and the rest of gen_mod
-    ?assertEqual([{mod_pubsub, soft}, {mod_mam, soft}], ?M:depends(?HOST, #{})),
-    ?assertMatch(#{desc := _, opts := [_, _, _, _, _]}, ?M:mod_doc()).
+    ?assertEqual([{mod_pubsub, soft}, {mod_mam, soft}, {mod_http_upload, soft}], ?M:depends(?HOST, #{})),
+    ?assertMatch(#{desc := _, opts := [_, _, _, _, _, _]}, ?M:mod_doc()).
 
 no_pubsub() ->
     S = <<"nopubsub.example">>,

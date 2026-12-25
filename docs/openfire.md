@@ -27,6 +27,7 @@ state/<domain>/compose.env exec openfire openfirectl ...`):
 | `register NAME`, `password NAME`, `unregister NAME` | make, give a new password, remove. The password is read from the standard input |
 | `tombstones`, `free NAME` | deleted names; let one be registered again |
 | `quota NAME`, `quota-cleanup [NAME]` | what an account keeps; trim now |
+| `quota-get`, `quota-set`, `quota-reset`, `quota-list`, `quota-files` | an account's limits: [accounts.md](accounts.md), "The quotas" |
 | `api METHOD PATH [JSON]` | any call of the admin API |
 
 ## Its own rooms with other clients
