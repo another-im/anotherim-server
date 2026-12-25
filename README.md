@@ -235,7 +235,7 @@ and an earlier build of our Openfire.
 | the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |
 | Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
-| MUX 0.4.0-rc2 | **274/0** | **NN/0** | 74/0 |
+| MUX 0.4.0-rc2 | **274/0** | **261/0** | 74/0 |
 | MUX 0.4.0-rc2 as the only rooms | **34/0** | 27/0 | 29/0 |
 | tackygram 0.7.0-rc2 (2) | **2238/0** | **2342/0** | **2418/0** |
 | MUX 0.3.4, which older deployments keep (1) | **171/0** | **163/0** | 51/0 |
