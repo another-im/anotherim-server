@@ -13,6 +13,11 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## Unreleased
+
+- **Two accounts of one server on one phone, on Prosody:** a message in a room both are in rang for one of them only, and a
+  message from a contact both have could come up to 20 seconds late for the second. Each is told now.
+
 ## 20261225.2 — 2026-12-25
 
 - **The README is short:** what this is, the way to a running server, the choices, the limits, what is tested. Everything

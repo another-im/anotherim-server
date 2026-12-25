@@ -16,7 +16,7 @@
 # XEP-0494's list; the WebSocket and host-meta; an offline message and the
 # archive; a room, its archive and a stranger's component unable to make
 # one; an upload; a bytestream through the proxy; the account's quota; the push of a message through apushd, sealed, opened with
-# the device's key; components with their own secret alone, the port on the
+# the device's key; two accounts on one phone, each told; components with their own secret alone, the port on the
 # loopback alone; STUN and TURN with XEP-0215's credentials, no relay to
 # the loopback or a private network; a new certificate served with the
 # server and a client's connection left running; everything there after make
@@ -226,6 +226,32 @@ voip="token=#$(printf tok-voip | sha256sum | cut -c1-8)"
 wait_for 20 logged apushd "$voip kind=call" || true
 check "a call reaches her PushKit registration, sealed, and nothing else does" \
     [ "$(compose logs --no-log-prefix apushd 2>&1 | grep 'msg="demo push"' | grep -oE "$voip kind=[a-z]+ sealed=[a-z]+" | sort -u)" = "$voip kind=call sealed=true" ]
+
+# two accounts on one phone, so one token: both in the room, both with bob as a contact
+both="token=#$(printf tok-both | sha256sum | cut -c1-8)"
+told() {    # what was pushed to that phone, opened: ACCOUNT CHAT TIME(ms), one a line
+    compose logs --no-log-prefix apushd 2>&1 | grep 'msg="demo push envelope"' | grep -F "$both " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' |
+        "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 |
+        python3 -c 'import json, sys
+for l in sys.stdin:
+    s = json.loads(l)
+    print(s["account"].split("@")[0], s["chat"], s["t"])'
+}
+for u in ivy jake; do
+    c invitereg $DOMAIN $u secret-$u "$(invite $DOMAIN)" >/dev/null
+    c fenable $u@$DOMAIN secret-$u push.$DOMAIN tok-both hibernate "join=room@conference.$DOMAIN/$u" "roster=bob@$DOMAIN|Bob" \
+        pushModule=demo "apushEncryptionPublicKey=$PUB" | sed "s/^/      $u: /"
+done
+c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello both" >/dev/null
+c raw bob@$DOMAIN secret-bob "<message to='ivy@$DOMAIN' type='chat' id='b1'><body>hi ivy</body></message>" \
+    "<message to='jake@$DOMAIN' type='chat' id='b2'><body>hi jake</body></message>" >/dev/null
+wait_for 30 eval '[ "$(told | wc -l)" -ge 4 ]' || true
+out=$(told)
+sed 's/^/      /' <<<"$out"
+check "two accounts on one phone: a message in the room both are in is pushed for each" \
+    [ "$(awk '$2 ~ /^room@/ {print $1}' <<<"$out" | sort | xargs)" = "ivy jake" ]
+check "and one from a contact both have, for neither late" \
+    awk '$2 ~ /^bob@/ {n[$1]++; t[$1] = $3} END {d = t["ivy"] - t["jake"]; exit !(n["ivy"] == 1 && n["jake"] == 1 && d < 5000 && d > -5000)}' <<<"$out"
 
 # --- components, TURN
 secret() { sed -n "s/^$1=//p" "$state/prosody.env"; }

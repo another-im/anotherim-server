@@ -124,9 +124,9 @@ end
 -- The push mod_cloud_notify would publish for a stanza: its summary, or nil
 -- and why not; and the form's fields.
 local publishes = 0;
-local function push(info, stanza)
+local function push(info, stanza, username)
 	publishes = publishes + 1;
-	local event = { username = "ann", push_info = info, original_stanza = stanza,
+	local event = { username = username or "ann", push_info = info, original_stanza = stanza,
 		notification_stanza = st.iq({ type = "set", id = "p" .. publishes, to = info.jid }),
 		notification_payload = st.stanza("notification", { xmlns = "urn:xmpp:push:0" }) };
 	if fire("cloud_notify/push", event) then return nil, event.reason end
@@ -538,6 +538,24 @@ do
 	eq("nor with one that is no groupchat message", flags(push(info, mmn("m6@mux.test", nil, { inner_type = "chat" }))), NOTHING);
 	eq("nor from an account of this server", flags(push(info, mmn("eve@" .. HOST))), NOTHING);
 	eq("an empty one is nothing", flags(push(info, msg("m7@mux.test", "<mentions xmlns='urn:xmpp:mmn:0'/>", { type = "normal" }))), NOTHING);
+end
+
+---------------------------------------------------------------------------
+-- Two accounts of this server on one phone: one token, two registrations
+---------------------------------------------------------------------------
+do
+	local anns = register(session_at("shared"), "shared", PUB);
+	local eve = session_at("shared");
+	eve.username, eve.full_jid = "eve", "eve@home.test/shared";
+	local eves = register(eve, "shared", PUB);
+	local function line(to) return msg("both@muc.test/bob", "<body>all</body><stanza-id xmlns='urn:xmpp:sid:0' by='both@muc.test' id='both-1'/>",
+		{ type = "groupchat", to = to }) end
+	eq("a room's message to the first is a push", (push(anns, line(ME)) or {}).account, ME);
+	eq("and the same to the second another, its own", (push(eves, line("eve@home.test"), "eve") or {}).account, "eve@home.test");
+	push(anns, msg("carl@x.test/r"));
+	eq("nor does one's window hold the other's chat with the same contact",
+		(push(eves, msg("carl@x.test/r", nil, { to = "eve@home.test" }), "eve") or {}).account, "eve@home.test");
+	stores.cloud_notify.ann = {};
 end
 
 ---------------------------------------------------------------------------

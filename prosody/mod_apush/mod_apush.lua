@@ -258,6 +258,13 @@ local function identifier_of(push_info)
 	return push_info.jid .. "<" .. (push_info.node or "");
 end
 
+-- The registration's own name in this module's memory. mod_cloud_notify's
+-- identifier names a phone's token alone, and two accounts of this server on
+-- one phone share it.
+local function registration_of(push_info)
+	return push_info.apush.account .. " " .. identifier_of(push_info);
+end
+
 module:hook("account-disco-info", function (event)
 	(event.reply or event.stanza):tag("feature", { var = FEATURE }):up();
 end);
@@ -855,8 +862,8 @@ end
 
 -- Per registration and chat: the first message push goes now and opens a
 -- window; the next ones in it are held, the latest sent when it closes.
-local windows = {}; -- identifier\0chat -> { account, held = { username, push_info, msg, at } }
-local deferred = {}; -- identifier\0chat -> { username, push_info, msg, at, timer }
+local windows = {}; -- registration\0chat -> { account, held = { username, push_info, msg, at } }
+local deferred = {}; -- registration\0chat -> { username, push_info, msg, at, timer }
 
 local decide; -- below
 
@@ -881,7 +888,7 @@ end
 -- to seal_cache takes tens of milliseconds.
 local AWAY_POLL, AWAY_BATCH, AWAY_MAX, CALL_HOLD_MS = 0.5, 5, 1000, 60000;
 local HELD_AWAY = "the push service is not connected: held";
-local held_away, held_away_n = {}, 0; -- identifier\0chat or \0call\0id -> { username, identifier, msg, at, call = the call's id }
+local held_away, held_away_n = {}, 0; -- registration\0chat or \0call\0id -> { username, identifier, msg, at, call = the call's id }
 
 local function is_away_service(service)
 	local h = prosody.hosts[service];
@@ -950,7 +957,7 @@ end
 
 local function defer(username, push_info, msg, chat, ms, at)
 	local identifier = identifier_of(push_info);
-	local dkey = ck(identifier, chat);
+	local dkey = ck(registration_of(push_info), chat);
 	local d = deferred[dkey];
 	deferred[dkey] = { username = username, push_info = push_info, msg = msg, at = at };
 	if d then return end -- its timer is set
@@ -985,7 +992,7 @@ function decide(username, push_info, msg, opts)
 	end
 	local verdict, why = filter(reg, msg);
 	if not verdict then return nil, why end
-	local wkey = ck(identifier, chat);
+	local wkey = ck(registration_of(push_info), chat);
 	unhold(wkey); -- an older one: this stands for it
 	local held = held_ms(username, account, chat, reg.resource);
 	if held > 0 then
@@ -1038,7 +1045,7 @@ end
 -- Each message and call is decided once per registration, whichever path
 -- brings it first: the session's queue (below), mod_cloud_notify's offline
 -- or archive path, a session that does not acknowledge.
-local seen = cache.new(20000); -- identifier\0message key -> true
+local seen = cache.new(20000); -- registration\0message key -> true
 
 -- at: when the stanza came (unix ms), where the caller knows.
 local function verdict_for(username, push_info, stanza, at)
@@ -1048,7 +1055,7 @@ local function verdict_for(username, push_info, stanza, at)
 	local identifier = identifier_of(push_info);
 	if kind == "call" or kind == "message" then
 		local propose = kind == "call" and msg:get_child("propose", NS.jmi);
-		local sk = ck(identifier, propose and ("call:" .. tostring(propose.attr.id)) or message_key(msg));
+		local sk = ck(registration_of(push_info), propose and ("call:" .. tostring(propose.attr.id)) or message_key(msg));
 		if seen:get(sk) then return nil, "decided already" end
 		seen:set(sk, true);
 	end
@@ -1065,7 +1072,7 @@ local function verdict_for(username, push_info, stanza, at)
 		end
 		if not is_away_now then return s end
 		if not s.id then return nil, "the push service is not connected: lost, a call without an id" end
-		return hold_away(ck(identifier, "call", s.id), { username = username, identifier = identifier,
+		return hold_away(ck(registration_of(push_info), "call", s.id), { username = username, identifier = identifier,
 			service = push_info.jid, msg = msg, at = at or now_ms(), call = s.id });
 	end
 	if reg.calls == "only" then return nil, "not a call, and the registration takes only calls" end
