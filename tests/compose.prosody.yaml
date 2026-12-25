@@ -5,6 +5,7 @@
 services:
   prosody:
     ports: !reset []
+    logging: {driver: "${RIG_LOG:?}"}
     environment:
       CERT_CHECK_EVERY: 3
       ACCOUNT_QUOTA: 60000

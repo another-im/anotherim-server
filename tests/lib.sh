@@ -5,6 +5,8 @@ root=$(cd "$here/.." && pwd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 fail=0
+# the log driver of a rig's server whose log is read: under load the host's journal, Podman's own choice, drops lines
+export RIG_LOG=$(case $ENGINE in *podman) echo k8s-file ;; *) echo local ;; esac)
 
 # check DESCRIPTION COMMAND...: "ok" or "FAIL" with DESCRIPTION, a FAIL
 # setting fail. With CHECK_MEASURE=1 nothing is checked ("--").

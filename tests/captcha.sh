@@ -51,7 +51,7 @@ wipe
 
 menv REGISTRATION_TIMEOUT=infinity >/dev/null
 { echo "services:"
-  echo "  $SERVER: {ports: !reset [], cpus: 1.2, mem_limit: 1500m, logging: {driver: k8s-file}, networks: {default: {aliases: [$DOMAIN]}}}"
+  echo "  $SERVER: {ports: !reset [], cpus: 1.2, mem_limit: 1500m, logging: {driver: $RIG_LOG}, networks: {default: {aliases: [$DOMAIN]}}}"
   [ "$SERVER" = ejabberd ] || echo "  turn: {ports: !reset []}"
   echo "  postgres: {cpus: 0.4, command: [postgres, -c, fsync=off, -c, synchronous_commit=off]}"
   echo "networks:"

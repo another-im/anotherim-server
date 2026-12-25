@@ -82,7 +82,7 @@ overlay() {
       echo "  $SERVER: {ports: !reset []}"
       [ $SERVER = ejabberd ] || echo "  turn: {ports: !reset []}"
       echo "  postgres: {command: [postgres, -c, fsync=off, -c, synchronous_commit=off]}"
-      echo "  apushd: {environment: {APUSHD_LOG: debug, SSL_CERT_FILE: /rig/ca.pem}, networks: [default, $1], volumes: ['$rig:/rig:ro,z'], logging: {driver: k8s-file}}"
+      echo "  apushd: {environment: {APUSHD_LOG: debug, SSL_CERT_FILE: /rig/ca.pem}, networks: [default, $1], volumes: ['$rig:/rig:ro,z'], logging: {driver: $RIG_LOG}}"
       if [ "${2:-}" != off ]; then
           # (ntfy's address stays over its restarts, as the host's loopback does)
           echo "  ntfy: {networks: {ntfy: {ipv4_address: 10.213.78.5}}}"
@@ -148,7 +148,7 @@ req() {
 node() { "$ENGINE" run --rm --network none -v "$here/push-ntfy.mjs:/p.mjs:ro,z" -v "$rig:/rig:z" "$NODE_IMAGE" node /p.mjs "$@"; }
 listen() {      # listen NAME ws|json USER:PASSWORD: the phone NAME hangs on ntfy, as P-NAME
     "$ENGINE" rm -f -t 0 "$P-$1" >/dev/null 2>&1 || true
-    "$ENGINE" run -d --name "$P-$1" --log-driver k8s-file --network "${P}_$net" -v "$here/push-ntfy.mjs:/p.mjs:ro,z" -v "$rig:/rig:ro,z" \
+    "$ENGINE" run -d --name "$P-$1" --log-driver "$RIG_LOG" --network "${P}_$net" -v "$here/push-ntfy.mjs:/p.mjs:ro,z" -v "$rig:/rig:ro,z" \
         -e NODE_EXTRA_CA_CERTS=/rig/ca.pem "$NODE_IMAGE" node /p.mjs listen "/rig/${4:-phone}" "https://$host" "$2" "$3" >/dev/null
 }
 heard() { "$ENGINE" logs "$P-$1" 2>&1 | grep -c "${2:-^push}" || true; }
