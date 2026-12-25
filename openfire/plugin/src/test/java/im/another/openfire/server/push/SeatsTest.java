@@ -309,6 +309,26 @@ class SeatsTest {
     }
 
     @Test
+    void whatWaitsIsNotLostWhenTheDesktopSignsOut() {
+        for (Object[] c : new Object[][] {{Server.Bookmark.KEPT, "", 1}, {Server.Bookmark.NONE, ROOM + " ann", 1},
+            {Server.Bookmark.NONE, "", 0}}) {
+            ann = new Fakes();
+            ann.enable("phone", "tok", "apushQuiet=" + c[1]);
+            ann.marks.put(ROOM, Server.Bookmark.KEPT);
+            ann.devices.put("laptop", Device.ACTIVE);
+            ann.present.put(ROOM, Set.of("ann/laptop"));
+            ann.sends("laptop", ROOM, "<composing xmlns='http://jabber.org/protocol/chatstates'/>");
+            stands(ROOM, "l1", "bob", body("hi"));
+            ann.marks.put(ROOM, (Server.Bookmark) c[0]);
+            ann.decider.bookmarked("ann");
+            ann.devices.put("laptop", Device.NONE);
+            ann.present.clear();
+            ann.pass(2_000);
+            assertEquals(c[2], ann.pushed().size(), c[0] + " " + c[1]);
+        }
+    }
+
+    @Test
     void ourOwnLineAndOldOnesRingNothing() {
         ann.devices.put("laptop", Device.ACTIVE);
         Activity a = Activity.of(stanza(null, ROOM, "groupchat", "mine", body("mine")), ANN);
@@ -320,6 +340,9 @@ class SeatsTest {
         String person = body("old") + "<delay xmlns='urn:xmpp:delay' from='bob@example.com/x' stamp='2023-11-14T21:13:20Z'/>";
         ann.decider.enters("ann", ROOM); // Openfire's history where everybody may see who is who
         stands(ROOM, "p1", "bob", person);
+        assertEquals(List.of(), ann.pushed());
+        stands(ROOM, "p3", "bob", person.replace(" from='bob@example.com/x'", "")); // a room's that names nobody
+        stands(ROOM, "p4", "bob", person.replace("bob@example.com/x", "conference.elsewhere.example"));
         assertEquals(List.of(), ann.pushed());
         ann.pass(61_000);
         stands(ROOM, "p2", "bob", person); // dated by its author, written offline

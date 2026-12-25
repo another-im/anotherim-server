@@ -228,7 +228,11 @@ class EventTest {
         assertTrue(group("carol", delay.formatted(ROOM)).history() && group("carol", delay.formatted(ROOM + "/bob")).history());
         Event person = group("carol", delay.formatted("bob@openfire.example/phone"));
         assertTrue(person.dated() && !person.history());
-        assertFalse(group("carol", delay.formatted("gateway.test")).dated());
+        for (String from : List.of("bob@example.com", "conference.elsewhere.example")) {
+            assertTrue(group("carol", delay.formatted(from)).dated(), from);
+        }
+        assertTrue(group("carol", body("hi") + "<delay xmlns='urn:xmpp:delay' stamp='2023-11-14T21:13:20Z'/>").dated());
+        assertFalse(group("carol", body("hi")).dated());
         assertFalse(group("carol", delay.formatted("gateway.test")).history());
         assertFalse(group("carol", body("hi") + "<delay xmlns='urn:xmpp:delay' stamp='2023-11-14T21:13:20Z'/>").history());
     }

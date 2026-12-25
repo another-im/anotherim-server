@@ -48,7 +48,7 @@ final class Decider {
     static final long LOOK_EVERY = 1000;
     /** What an App Server that came back gets of the held at once, per tick and lane; apushd takes 512 at a time. */
     static final int PACE = 12;
-    /** How long after a join a line with a person's delay is one of the room's history. */
+    /** How long after a join a line with anybody's delay is one of the room's history. */
     private static final long ENTERING = 60_000;
     private static final long NAMELESS = 10_000;
     private static final int PUSHED_MAX = 16;
@@ -395,7 +395,10 @@ final class Decider {
         return any && server.isBlocked(username, e.from(), false);
     }
 
-    /** Whether the user is still of the room of a message that waited: not shut out, and not gone from it for good. */
+    /**
+     * Whether the user is still of the room of a message that waited: it does not shut them out, and a session is there or
+     * their app knows the room still.
+     */
     boolean isStillOf(Registration r, Event e) {
         if (!e.group()) {
             return true;
@@ -404,11 +407,10 @@ final class Decider {
             return false;
         }
         Set<String> in = server.present(e.bare());
-        if (in == null || in.stream().anyMatch(o -> o.startsWith(r.username + "/"))) {
+        if (in == null || r.names(e.bare()) || in.stream().anyMatch(o -> o.startsWith(r.username + "/"))) {
             return true;
         }
-        Bookmark b = bookmark(r.username, e.bare());
-        return b == Bookmark.ENTERED || b == Bookmark.UNKNOWN;
+        return bookmark(r.username, e.bare()) != Bookmark.NONE;
     }
 
     /**
