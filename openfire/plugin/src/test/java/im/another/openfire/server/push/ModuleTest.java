@@ -113,6 +113,13 @@ class ModuleTest {
     }
 
     @Test
+    void theLogSaysWhatFailedAndWhereAndNoStanza() {
+        String said = Lanes.where(new IllegalStateException("<body>secret</body>", new RuntimeException("<body>secret</body>")));
+        assertFalse(said.contains("secret"));
+        assertTrue(said.startsWith("java.lang.IllegalStateException at ") && said.contains("ModuleTest"), said);
+    }
+
+    @Test
     void whatConcernsManyIsSortedOutOnTheLanes() throws Exception {
         Lanes lanes = new Lanes(() -> new Fakes().decider, () -> Settings.DEFAULTS);
         java.util.Set<Seats.Seat> all = new java.util.HashSet<>();

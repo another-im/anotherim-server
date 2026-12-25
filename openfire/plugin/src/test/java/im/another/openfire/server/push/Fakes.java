@@ -62,6 +62,8 @@ final class Fakes implements Server, Store {
     /** The rooms of this server's she is shut out of, and who is in them: "ann/phone". */
     final Set<String> shut = new HashSet<>();
     final Map<String, Set<String>> present = new HashMap<>();
+    /** What fails: a node's push, or a room's question who is in it. */
+    final Set<String> broken = new HashSet<>();
     final Occupants told = new Occupants();
     final List<String> unseated = new ArrayList<>();
     /** What was asked that may ask the database. */
@@ -117,6 +119,9 @@ final class Fakes implements Server, Store {
 
     @Override
     public boolean letsIn(String username, String room) {
+        if (broken.contains(room)) {
+            throw new IllegalStateException("a test's");
+        }
         return !shut.contains(room);
     }
 
@@ -177,6 +182,9 @@ final class Fakes implements Server, Store {
 
     @Override
     public void publish(Registration r, Element form, boolean told) {
+        if (broken.contains(r.node)) {
+            throw new IllegalStateException("a test's");
+        }
         Map<String, String> fields = new HashMap<>();
         if (form != null) {
             form.elements("field").forEach(f -> fields.put(f.attributeValue("var"), f.elementText("value")));

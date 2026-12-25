@@ -583,6 +583,19 @@ class DeciderTest {
     }
 
     @Test
+    void aHeldPushThatFailsTakesNoOtherWithIt() {
+        ann.away.add(PUSH);
+        ann.decider.stands("ann", event(stanza("bad@conference.example.com/x", ANN, "groupchat", "b1", body("hi")), ann.now()));
+        ann.comes(BOB);
+        ann.broken.add("bad@conference.example.com");
+        ann.away.clear();
+        ann.pass(1_000);
+        assertEquals(List.of("tok message bob@example.com 1"), ann.pushed());
+        ann.comes("carol@example.com/x");
+        assertEquals(1, ann.pushed().size());
+    }
+
+    @Test
     void whatWaitedTooLongIsDropped() {
         ann.away.add(PUSH);
         ann.comes(BOB);

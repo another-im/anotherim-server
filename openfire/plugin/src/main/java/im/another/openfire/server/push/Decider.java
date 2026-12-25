@@ -490,7 +490,7 @@ final class Decider {
     private void another(Registration r, Event e) {
         boolean seen = e.body() && (e.kind() == Event.Kind.MESSAGE || e.kind() == Event.Kind.OTHER && !e.noPush());
         if (!server.isAway(r.serviceDomain()) && allowed(r, false)) {
-            server.publish(r, seen ? Summary.placeholder() : null, seen || e.kind() != Event.Kind.OTHER);
+            send(r, seen ? Summary.placeholder() : null, seen || e.kind() != Event.Kind.OTHER);
         }
     }
 
@@ -621,9 +621,18 @@ final class Decider {
         return true;
     }
 
+    /** One that fails costs the account's other devices nothing. */
+    private void send(Registration r, Element form, boolean told) {
+        try {
+            server.publish(r, form, told);
+        } catch (RuntimeException e) {
+            Log.error("A push to {} is not sent: {}", r, Lanes.where(e));
+        }
+    }
+
     void publish(Registration r, JSONObject summary, boolean told) {
         try {
-            server.publish(r, Summary.form(r, summary, server.collapseSecret()), told);
+            send(r, Summary.form(r, summary, server.collapseSecret()), told);
         } catch (GeneralSecurityException e) {
             Log.error("A summary for {} cannot be sealed: {}", r, e.toString());
         }
@@ -869,7 +878,7 @@ final class Decider {
                 if (r.apush) {
                     publish(r, Summary.of("wake", account(username)), false);
                 } else {
-                    server.publish(r, null, false);
+                    send(r, null, false);
                 }
             }
         }
@@ -887,13 +896,19 @@ final class Decider {
         for (Map.Entry<String, Slot> e : parked.entrySet()) {
             Slot s = e.getValue();
             boolean isCall = s.held != null && s.held.kind() == Event.Kind.CALL;
-            boolean goes = switch (s.why) {
-                case WINDOW -> s.due <= now;
-                case GRACE -> s.due <= now
-                    || look && busyMs(s.r.username, s.account, s.held.bare(), s.r.resource) == 0;
-                case AWAY -> isStale(s, now)
-                    || (isCall || pace > 0) && !server.isAway(s.r.serviceDomain());
-            };
+            boolean goes;
+            try {
+                goes = switch (s.why) {
+                    case WINDOW -> s.due <= now;
+                    case GRACE -> s.due <= now
+                        || look && busyMs(s.r.username, s.account, s.held.bare(), s.r.resource) == 0;
+                    case AWAY -> isStale(s, now)
+                        || (isCall || pace > 0) && !server.isAway(s.r.serviceDomain());
+                };
+            } catch (RuntimeException failed) { // taken out, or it would end every tick here
+                Log.error("A held push is not looked at: {}", Lanes.where(failed));
+                goes = true;
+            }
             if (goes) {
                 if (s.why == Why.AWAY && !isCall) {
                     pace--;
@@ -902,7 +917,7 @@ final class Decider {
             }
         }
         due.keySet().forEach(parked::remove);
-        due.values().stream().filter(s -> s.held != null).forEach(s -> release(s, now));
+        due.values().stream().filter(s -> s.held != null).forEach(s -> Lanes.guarded(() -> release(s, now)));
         sealed.tick(now, look, Math.max(0, pace));
     }
 

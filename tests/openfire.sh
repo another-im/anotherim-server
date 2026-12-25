@@ -567,5 +567,9 @@ if [[ " ${parts[*]:-} " = *" MUX=1 "* && " $plugins " = *" anotherim "* ]]; then
     check "and offers no anonymous login, though guests are wanted" \
         eval 'has "wanted: true" && matches "^sasl: .*SCRAM-SHA-256" && matches "^anonymous: refused no ANONYMOUS" && ! matches "^sasl.*: .*ANONYMOUS"'
 fi
+# a hook that throws is logged and the server goes on: no row above sees it. Its database was taken away once
+out=$(compose logs --no-log-prefix openfire 2>&1 | tests/openfire-faults.sh org.postgresql.util.PSQLException java.net.UnknownHostException) || true
+show
+check "no exception of our plugins or of a class our patches change in the whole log" [ -z "$out" ]
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail

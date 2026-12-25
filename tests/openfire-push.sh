@@ -160,17 +160,17 @@ held_round() {  # a sleeping phone's session: 20 seconds in place of five minute
 }
 seat_round() {  # seat_round WHEN: dave's phone was in the room, bookmarked, and has no session any more
     pushed "$1: a room's message, dave's phone signed out" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
-    check "$1: a phone with no session is pushed for its bookmarked room" [ "$got" = 1 ]
+    check "$1: a phone with no session is pushed for its bookmarked room" one_for dave
 }
 raw_line() { echo "<message to='$R' type='groupchat' id='$1'>$2</message>"; }
-hers() { out=$(opened "$got"); show; [ "$(grep -c '"account":"erin@' <<<"$out")" = 1 ]; }     # carol's phone is woken for the last of them too
+one_for() { out=$(opened "$got"); show; [ "$(grep -c "\"account\":\"$1@" <<<"$out")" = "${2:-1}" ]; }     # of what was just pushed; others sit in the room too
 three_lines() {  # three_lines WHERE ID: each a line of dave's, past the chat's window of 20 seconds; erin's phone has no session
     pushed "$1: a line" says "$(raw_line "$2-plain" "<body>hello all</body>")"
-    check "$1: a room's line is pushed to the phone, once" hers; sleep 21
+    check "$1: a room's line is pushed to the phone, once" one_for erin; sleep 21
     pushed "$1: a mention" says "$(raw_line "$2-names" "<body>erin: look</body><reference xmlns='urn:xmpp:reference:0' type='mention' begin='0' end='4' uri='xmpp:erin@$DOMAIN'/>")"
-    check "$1: and a mention, once" eval 'hers && matches "\"mention\":true"'; sleep 21
+    check "$1: and a mention, once" eval 'one_for erin && matches "\"mention\":true"'; sleep 21
     pushed "$1: an encrypted line that mentions somebody" says "$(sealed_line "$2-sealed" "$(sign 1)")"
-    check "$1: and an encrypted line, once" hers
+    check "$1: and an encrypted line, once" one_for erin
     WAIT=24 pushed "$1: after that" true
     check "$1: none comes twice" [ "$got" = 0 ]
 }
@@ -200,7 +200,7 @@ desk_round() {
     while [ $((SECONDS - began)) -lt 415 ]; do sleep 1; done
     check "put out of the room, the session sleeps on" eval '! sits /erin && grep -q "erin@" <<<"$(octl api GET sessions/erin 2>&1)"'
     pushed "a line then" says "$(raw_line kicked "<body>hello all</body>")"
-    check "a phone whose session sleeps is pushed for a room that does not have it any more, once" [ "$got" = 1 ]
+    check "a phone whose session sleeps is pushed for a room that does not have it any more, once" one_for erin
     wait $maker 2>/dev/null || true
 }
 if ours; then
@@ -211,7 +211,7 @@ if ours; then
     c raw dave@$DOMAIN secret-dave "<iq type='set' id='rt'><pubsub xmlns='http://jabber.org/protocol/pubsub'><retract node='urn:xmpp:bookmarks:1'><item id='$R'/></retract></pubsub></iq>" >/dev/null
     sleep 3
     pushed "the bookmark gone" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
-    check "with the bookmark gone it is not" [ "$got" = 0 ]
+    check "with the bookmark gone it is not" one_for dave 0
     # the seat went with the bookmark: with both back it rings again
     c bookmark dave@$DOMAIN secret-dave $R >/dev/null
     c fenable dave@$DOMAIN secret-dave push.$DOMAIN tok-dave offline join=$R/dave $F >/dev/null
@@ -253,6 +253,10 @@ if ours; then
     pushed "frank's desktop signs in" c fread frank@$DOMAIN secret-frank bob@$DOMAIN marker
     check "a desktop that signs in gets the line, and the phone is not rung again" eval '[ "$got" = 0 ] && [ "$(offline frank)" = 0 ]'
 fi
+# a hook that throws is logged and the server goes on: no row above sees it
+out=$(compose logs --no-log-prefix openfire 2>&1 | tests/openfire-faults.sh) || true
+show
+check "no exception of our plugins or of a class our patches change in the whole log" [ -z "$out" ]
 out=$(compose logs --no-log-prefix openfire 2>&1 | grep -E '^[0-9: -]* (ERROR|WARN)' | sed 's/^[0-9. :-]*//' | cut -c1-160 | sort | uniq -c | sort -rn | head -12 || true)
 echo "      the server's warnings and errors, by kind:"; show
 exit $fail

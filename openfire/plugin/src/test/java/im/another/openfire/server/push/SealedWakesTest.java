@@ -678,4 +678,28 @@ class SealedWakesTest {
         line(OMEMO2 + sign("1"));
         assertEquals(List.of("signed g3"), went());
     }
+
+    @Test
+    void whatFailsForOnePhoneCostsNoOtherIts() {
+        String bad = "bad@conference.example.com";
+        ann.decider.disable("ann", PUSH, "tok");
+        for (int d = 0; d < 4; d++) { // two phones each: one whose room fails, one that is fine
+            assertNull(ann.decider.enable("ann", "d" + d, PUSH, "n" + d, manyRooms(List.of(d % 2 == 0 ? bad : ROOM))));
+        }
+        ann.away.add(PUSH);
+        line(bad, "bob", OMEMO2 + sign("1"));
+        line(ROOM, "bob", OMEMO2 + sign("1"));
+        ann.broken.add(bad);
+        ann.away.clear();
+        ann.pass(2_000);
+        assertEquals(List.of("n1", "n3"), ann.pushes.stream().filter(p -> p.kind().equals("sealed")).map(Push::node).sorted().toList());
+        ann.pushes.clear();
+        ann.broken.clear();
+        ann.broken.add("n0"); // its push cannot be sent
+        ann.pass(10_000);
+        for (String room : List.of(bad, ROOM)) {
+            line(room, "bob", OMEMO2 + sign("1"));
+        }
+        assertEquals(List.of("n1", "n2", "n3"), ann.pushes.stream().filter(p -> p.kind().equals("sealed")).map(Push::node).sorted().toList());
+    }
 }
