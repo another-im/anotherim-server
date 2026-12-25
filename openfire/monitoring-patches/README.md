@@ -11,6 +11,7 @@ missing.
 | `02-bodiless` | keeps messages that have no body but belong to a conversation (the rule below) | a device that was away learns of calls, reactions, retractions, read positions | issues 166 and 37, open; pull request 179 (2021), open, stores every kind by a setting each | the same |
 | `03-page-order` | orders a page by the id it is asked by | two messages of the same millisecond could be skipped at a page's edge | issue 93 is near it, open | the same |
 | `04-routed-again` | archives a message once when Openfire delivers it a second time after a session ended unacknowledged, and keeps its stanza id | the same message shows twice | issue 391, open | the same |
+| `05-complete` | answers a query for a room without an archive as complete | Gajim waited for the rest for ever ("Fetching messages...") | no ticket found | the same |
 
 ## The rule
 
