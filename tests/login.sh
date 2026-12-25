@@ -161,7 +161,7 @@ check "the gateway's secret opens it there" handshake 5350 "telegram.$DOMAIN" "$
 
 ctl register bob "$DOMAIN" secret-bob >/dev/null
 out=$(client proxy65 localhost 5223 "proxy.$DOMAIN" "ann@$DOMAIN" new-secret-ann "bob@$DOMAIN" secret-bob 2>&1 || true)
-out+=$'\n'$(client component 127.0.0.1 5347 "push.$DOMAIN" "$secret" "proxy.$DOMAIN" streamhost: 2>&1 | grep '^streamhost' || true)
+out+=$'\n'$(client component 127.0.0.1 5350 "telegram.$DOMAIN" "$(own TELEGRAM_COMPONENT)" "proxy.$DOMAIN" streamhost: 2>&1 | grep '^streamhost' || true)
 echo "$out" | sed 's/^/      /'
 check "proxy.$DOMAIN is a proxy/bytestreams" grep -q "^proxy: proxy/bytestreams .*http://jabber.org/protocol/bytestreams" <<<"$out"
 check "its streamhost is the deployment's IP, port 7777" grep -q "^streamhost: proxy.$DOMAIN/[^ ]* $IP 7777\$" <<<"$out"

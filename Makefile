@@ -506,7 +506,7 @@ pg-schema:
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain> and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
-# database volume, MUX=1 newly given); it is kept there
+# database volume, MUX=1 newly given: ask-cert.sh); it is kept there
 # and ejabberd renews it. With SERVER=prosody the service acme asks by
 # itself, and Prosody (Openfire) starts once it has one.
 up:
@@ -536,14 +536,7 @@ up:
 	@if grep -qx CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \
 	elif grep -qx CERTS=acme $(STATE)/compose.env; then \
-	    names=$$(DOMAIN=$(DOMAIN) ./dns.sh certnames); \
-	    $(compose) exec -T ejabberd ejabberdctl started || exit 1; \
-	    held=$$($(compose) exec -T ejabberd ejabberdctl list_certificates) || exit 1; \
-	    for n in $$names; do printf '%s\n' "$$held" | grep -q "^$$n[[:space:]]" || missing=1; done; \
-	    if [ -n "$${missing:-}" ]; then \
-	        echo "make up: asking Let's Encrypt for $$(echo $$names | sed 's/ \([^ ]*\)$$/ and \1/; s/ \([^ ]*\) and/, \1 and/')"; \
-	        $(compose) exec -T ejabberd ejabberdctl request_certificate $$(echo $$names | tr ' ' ,); \
-	    fi; \
+	    COMPOSE='$(compose)' ./ask-cert.sh $$(DOMAIN=$(DOMAIN) ./dns.sh certnames); \
 	fi
 
 # The deployment's images fetched anew from their registries, then make up:
