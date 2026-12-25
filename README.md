@@ -217,13 +217,14 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 Checks passed / failed, with Podman. Bold: the whole suite of that part; plain: a
 part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 [CHANGELOG.md](CHANGELOG.md). (2): its own suite, on ejabberd 26.09, Prosody 13.0
-and an earlier build of our Openfire.
+and an earlier build of our Openfire. (3): two checks more failed in that run by a
+fault of the test; the part they belong to is mended and ran again, 4/0.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
 | one person's day | **31/0** | **90/0** | **133/0** |
 | MUX and Telegram at once | **44/0** | in the first row | in the first row |
-| pushes | **93/0** | in the first row | in the first row |
+| pushes (3) | **95/0** | in the first row | in the first row |
 | guests | **61/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
 | the limit on a message's size | **68/0** | **73/0** | **66/0** |
