@@ -68,7 +68,7 @@ logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -q -- "$
 show() { sed 's/^/      /' <<<"$out"; }
 secret() { sed -n "s/^$1=//p" "$state/openfire.env"; }
 sql() { compose exec -T postgres psql -qAt -U openfire -d openfire -c "$1"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
     [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
@@ -529,11 +529,17 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
         # stand-ins under the gateway's and the push daemon's names, the first with the gateway's grant
         compose stop tackygram apushd >/dev/null 2>&1
         for u in bob carol; do octl password $u secret-$u >/dev/null; done
+        # (2026-12-25, once, on Docker: ann's requests had no answer for eleven seconds. Its threads as they stand
+        # then go into its log, and the log from here on is shown when the case is red)
+        since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        for s in 5 9 13; do sleep $s; compose exec -T openfire sh -c 'kill -3 $(pidof java)' </dev/null >/dev/null 2>&1 || true; done & dumps=$!
         out=$("$ENGINE" run --rm --network "container:$(compose ps -q openfire)" -v "$here:/t:ro,z" "$PYTHON_IMAGE" \
             python3 /t/openfire-privilege.py localhost $DOMAIN telegram "$(secret TELEGRAM_SECRET)" push "$(secret PUSH_SECRET)" 2>&1 || true)
         show
         check "it acts for the users in what it was granted, no more, and a component without a grant not at all (XEP-0356)" \
             eval 'matches "^ok " && ! matches "FAIL\|Traceback"'
+        wait $dumps 2>/dev/null || true
+        ! matches "FAIL\|Traceback" || compose logs --no-log-prefix --since "$since" openfire 2>&1 | sed 's/^/      openfire: /'
         bookmarks=$(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")
         check "the rooms' bookmarks are in its grant from tackygram 0.7 on ($TACKYGRAM_IMAGE: $bookmarks)" [ "$bookmarks" = "$(sql "SELECT count(*)
             FROM ofProperty WHERE name = 'plugin.privilege.grant.telegram.$DOMAIN' AND propValue LIKE '%; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1'")" ]
