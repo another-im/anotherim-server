@@ -24,7 +24,7 @@
 # level mentions, logged out: nothing for a message, one push when named.
 # Encrypted lines with a room on mentions only (the sealed wake): signed out in
 # the MUX room, and held in Prosody's own. A phone signed out while a desktop
-# of its account is online outside the MUX room. MUX stopped and
+# of its account is online outside the MUX room, and while it stands in a room. MUX stopped and
 # started: it connects again, the room and its archive are there. KEEP=1
 # leaves it running.
 set -euo pipefail
@@ -89,7 +89,7 @@ check "Prosody runs" wait_for 120 up
 wait_for 150 logged mux "connected as $svc" || true
 check "MUX is connected as $svc" logged mux "connected as $svc"
 [ "$fail" = 0 ] || { compose logs --tail 30 mux; exit 1; }
-for u in ann bob carol faye dave frank olga pia mona rhea sam hugo tess ulla; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
+for u in ann bob carol faye dave frank olga pia mona rhea sam hugo tess ulla vera wade xena yuri; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
 
 # --- rooms
 # as a client does it: it enters an address nobody has and, told that the room is new (201), sends the settings form
@@ -168,6 +168,10 @@ step "the same, members not in the room" olga pia
 out=$(c recv pia@$DOMAIN secret-pia 3 | head -5)
 note "what the plain member's client gets at its next login: $(tr '\n' ' ' <<<"$out" | cut -c1-240)"
 
+sealed_line() {     # sealed_line ROOM ID CHILDREN
+    echo "<message to='$1' type='groupchat' id='$2'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$3<store xmlns='urn:xmpp:hints'/></message>"
+}
+sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
 # --- a desktop online outside the room, the phone's session over: tess at level all, ulla at mentions. The desktop
 # gets what the room sends to the bare address; the phone is to be told of it as with no desktop at all
 c room tess@$DOMAIN secret-tess $room tess >/dev/null
@@ -187,16 +191,47 @@ c fmuc frank@$DOMAIN secret-frank $room frank groupchat >/dev/null
 desk "a message" message+1 nothing
 for u in tess ulla; do last[$u]=$(kinds tok-$u); done
 c fmuc frank@$DOMAIN secret-frank $room frank mention:tess mention:ulla >/dev/null
-desk "a mention of each" message+1 message+1
+desk "a mention of each" message+2 message+1     # ulla's is a message like any to tess
+
+# --- the desktop standing IN the room, unused, the phone's session over: the first at level all (bookmarked), the
+# second at mentions and asking for sealed wakes
+within() {      # within ROOM ALL ONLY WHAT
+    local at=$1 a=$2 b=$3 what=$4 u t v
+    c iqset $a@$DOMAIN secret-$a $a@$DOMAIN "<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:xmpp:bookmarks:1'><item id='$at'><conference xmlns='urn:xmpp:bookmarks:1' name='Team' autojoin='true'/></item></publish></pubsub>" >/dev/null
+    enable $a offline "${apush_fields[@]}" >/dev/null
+    enable $b offline "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=$at $b" >/dev/null
+    for u in $a $b; do
+        c hold $u@$DOMAIN secret-$u 420 "<presence to='$at/$u'><x xmlns='http://jabber.org/protocol/muc'/></presence>" +420 > "$state/$u.log" 2>&1 &
+    done
+    wait_for 60 eval 'grep -q ready "$state/'$a'.log" && grep -q ready "$state/'$b'.log"' || true
+    sleep 5
+    told() {    # told LINE FOR-A FOR-B: FOR-B may be `wake`, of either name
+        sleep 25
+        t=$(pushed $a) v=$(pushed $b)
+        check "a desktop standing in $what, $1: the phone at level all is told [$t], the one at mentions [$v]" [ "$t / ${v/sealed/wake}" = "$2 / $3" ]
+        for u in $a $b; do last[$u]=$(kinds tok-$u); done
+    }
+    for u in $a $b; do last[$u]="message=0 wake=0 sealed=0 call=0 read=0 callend=0"; done
+    told "entering it, with its old lines" nothing nothing
+    c fmuc frank@$DOMAIN secret-frank $at frank groupchat >/dev/null
+    told "a message" message+1 nothing
+    c fmuc frank@$DOMAIN secret-frank $at frank mention:$a mention:$b >/dev/null
+    told "a mention of each" message+2 message+1
+    c roomraw frank@$DOMAIN secret-frank $at frank "$(sealed_line $at said "$(sign 1)")" >/dev/null
+    told "an encrypted line that mentions somebody" message+1 wake+1
+    for u in $a $b; do c groupchat $u@$DOMAIN secret-$u $at $u "from my other device" >/dev/null; done
+    sleep 100   # a push held for the desktop's own use would come within two minutes
+    t=$(pushed $a) v=$(pushed $b)
+    # each account's line is a message like any to the other
+    check "a desktop standing in $what, the account's own lines from another device: none for them [$t] [$v]" [ "$t / $v" = "message+1 / nothing" ]
+}
+within $room vera wade "the MUX room"
+[ $MODE != side ] || within own@conference.$DOMAIN xena yuri "Prosody's own room"
 
 # --- the sealed wake: encrypted lines in a room on mentions only. rhea is signed out, in the MUX room; hugo's
 # session is held, in Prosody's own (side mode); both phones asked for it (apushSealed). sam's, as rhea's, did not.
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 gap=16      # an apushd that does not know apushSealed lets one wake-up through per 15 seconds and phone
-sealed_line() {     # sealed_line ROOM ID CHILDREN
-    echo "<message to='$1' type='groupchat' id='$2'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$3<store xmlns='urn:xmpp:hints'/></message>"
-}
-sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
 summaries() {       # summaries TOKEN: what was pushed to it, opened, one JSON a line
     { apushd_log | grep -F 'msg="demo push envelope"' | grep -F "token=$(fp "$1") " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p'; } |
         "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 || true

@@ -24,8 +24,9 @@ takes this line.
   within two minutes, a call within one. Before, that notice was lost.
 - **Prosody: a mention in a group room (MUX) rings** a member who asked for mentions alone, also after signing out. Before,
   it never did.
-- **Prosody: a phone rings for a group room (MUX) while a desktop of the same person is online** outside the room. Before, it
-  heard nothing, or with MUX 0.4 mentions alone.
+- **Prosody: a phone rings for its rooms while a desktop of the same person is on.** A desktop left standing in a room, or
+  online outside a group room (MUX), made the phone silent for that room once its app was closed. Now only a desktop that is
+  used does: typing or reading there holds the phone for two minutes, and what was read does not ring.
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
   limits.
 - **Turning Telegram on or off disconnects nobody on ejabberd** any more: the server goes on running.

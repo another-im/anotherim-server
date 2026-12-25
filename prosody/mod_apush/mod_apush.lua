@@ -58,6 +58,7 @@ local NS = {
 	reactions = "urn:xmpp:reactions:0";
 	reply = "urn:xmpp:reply:0";
 	markup = "urn:xmpp:markup:0";
+	muc = "http://jabber.org/protocol/muc";
 	muc_user = "http://jabber.org/protocol/muc#user";
 	nick = "http://jabber.org/protocol/nick";
 	stanza_id = "urn:xmpp:sid:0";
@@ -225,6 +226,7 @@ end
 
 local cn_store = module:open_store("cloud_notify");
 local sealed_seen; -- below
+local phones = cache.new(10000); -- username -> { untl, list } (tell_phones)
 
 module:hook("cloud_notify/registration", function (event)
 	local origin, stanza, push_info = event.origin, event.stanza, event.push_info;
@@ -239,6 +241,7 @@ module:hook("cloud_notify/registration", function (event)
 	push_info.apush = reg;
 	push_info.options = st.preserialize(public_options(form));
 	sealed_seen(reg.account, identifier_of(push_info), false);
+	phones:set(origin.username, nil);
 	origin.log("info", "apush registration at %s (%d muted, %d mentions-only, %d quiet, key %s, calls %s, read %s)",
 		push_info.jid, #reg.muted, #reg.mentions, #reg.quiet, reg.key and "yes" or "no",
 		tostring(reg.calls), tostring(reg.read));
@@ -829,9 +832,15 @@ local function archive_id(msg, account, chat)
 	end
 end
 
+-- One message, whichever way it comes: a room's by the stanza-id the room
+-- gave it (another's may be a sender's own invention, the same on each).
 local function message_key(msg)
-	local sid = msg:get_child("stanza-id", NS.stanza_id);
-	if sid and sid.attr.id then return "sid:" .. sid.attr.id end
+	local room = msg.attr.type == "groupchat" and key(msg.attr.from);
+	for sid in msg:childtags("stanza-id", NS.stanza_id) do
+		if sid.attr.id and (not room or key(sid.attr.by) == room) then
+			return "sid:" .. (room or "") .. "\0" .. sid.attr.id;
+		end
+	end
 	if msg.attr.id then return (msg.attr.from or "") .. "\0" .. msg.attr.id end
 	return "x:" .. hashes.sha256(tostring(msg), true);
 end
@@ -1241,6 +1250,7 @@ end
 module:wrap_event("iq-set/self/" .. xmlns_push .. ":disable", function (handlers, name, event)
 	local ret = handlers(name, event);
 	local username = event.origin.username;
+	if username then phones:set(username, nil) end
 	local account = username and key(username .. "@" .. host);
 	local regs = account and sealed_rows[account] and registrations(username);
 	for _, row in pairs(regs and sealed_rows[account] or {}) do
@@ -1521,21 +1531,39 @@ module:hook("smacks-ack-delayed", function (event)
 	one_wake(on_queue, event.origin, event.stanza and { event.stanza } or event.queue);
 end, 10);
 
--- A room's message for a member with no session in the room (room_event),
--- while the account has one elsewhere, a desktop: it is delivered there, and
--- mod_cloud_notify tells the other devices of what mod_mam archives alone. It
--- archives none without a body or a store hint, and these have no body (and
--- the hint only as XEP-0452 notifications of MUX 0.4). So the phones whose
--- session is over are told here. With no session at all the message goes the
--- offline way, a sleeping one's is in its queue; one pushed for the archive
--- already is `seen`. After mod_blocklist and mod_mam, before the delivery.
-module:hook("message/bare", function (event)
-	local msg = event.stanza;
-	local username = jid_split(msg.attr.to);
-	if not username or not host_sessions[username] or not room_event(msg) then return end
-	for identifier, push_info in pairs(registrations(username)) do
-		local session = push_info.apush and session_of(username, identifier, push_info);
-		if push_info.apush and not (session and (session.push_identifier == identifier or is_active(session))) then
+-- A room's message that reaches a session of the account, and the phones
+-- whose session is over. mod_cloud_notify asks about those only for what
+-- mod_mam archives, or when the account has no session at all; so a desktop
+-- left on made their rooms silent. Two ways: a message to the bare address
+-- for a member with no session in the room (room_event), which is not
+-- archived: it has no body of its own, and a store hint only as a XEP-0452
+-- notification of MUX 0.4; and the room's groupchat message to a session
+-- that is in it, which never is. Both are decided as if they had come for the
+-- phone alone, once, whichever way comes first (`seen`). A desktop that is
+-- used holds or drops them as ever (the grace period, a read); one that
+-- merely stands there does not. A sleeping phone's are in its queue.
+
+-- The account's registrations of ours, read again after PHONES_S or a
+-- change: a room asks for each line and each account in it.
+local PHONES_S = 30;
+local function phones_of(username)
+	local known, now = phones:get(username), os.time();
+	if not known or known.untl <= now then
+		known = { untl = now + PHONES_S, list = {} };
+		for identifier, push_info in pairs(registrations(username)) do
+			if push_info.apush then known.list[identifier] = push_info end
+		end
+		phones:set(username, known);
+	end
+	return known.list;
+end
+
+-- MSG for each phone without a session; WANTED(push_info), where given, is
+-- asked for one that would be told.
+local function tell_phones(username, msg, wanted)
+	for identifier, push_info in pairs(phones_of(username)) do
+		local session = session_of(username, identifier, push_info);
+		if not (session and (session.push_identifier == identifier or is_active(session))) and (not wanted or wanted(push_info)) then
 			local summary, why = verdict_for(username, push_info, msg);
 			if summary then
 				send_summary(username, identifier, push_info, summary);
@@ -1544,6 +1572,76 @@ module:hook("message/bare", function (event)
 			end
 		end
 	end
+end
+
+-- After mod_blocklist and mod_mam, before the delivery. With no session at
+-- all the message goes the offline way.
+module:hook("message/bare", function (event)
+	local msg = event.stanza;
+	local username = jid_split(msg.attr.to);
+	if username and host_sessions[username] and room_event(msg) then tell_phones(username, msg) end
+end, -0.7);
+
+local own_lines = cache.new(10000); -- account\0room\0id -> true: what the account wrote into a room (on_user_message)
+
+-- What a room sends back to its sender, from whichever device: by its id, or
+-- the address one of the account's sessions entered under.
+local function is_from_us(username, account, msg, room)
+	if msg.attr.id and own_lines:get(ck(account, room, msg.attr.id)) then return true end
+	for _, session in pairs(sessions_of(username)) do
+		if session.directed and session.directed[msg.attr.from] then return true end
+	end
+	return false;
+end
+
+-- An old line, sent at a join: with the room's own delay; or with a
+-- person's (an Openfire's room names the author there) in the minute after
+-- the session entered. Later that is a line sent late, and new here; and a
+-- gateway's delay, a bare domain's, says when it was written.
+local ENTERING_MS = 60000;
+module:hook("pre-presence/full", function (event)
+	local origin, room, t = event.origin, key(event.stanza.attr.to), event.stanza.attr.type;
+	if not room or origin.type ~= "c2s" then return end
+	if t == "unavailable" then
+		if origin.apush_entered then origin.apush_entered[room] = nil end
+	elseif t == nil and child(event.stanza, "x", NS.muc) then
+		origin.apush_entered = origin.apush_entered or {};
+		origin.apush_entered[room] = now_ms();
+	end
+end, 100);
+local function is_old_line(msg, room, session)
+	local entered = session and session.apush_entered and session.apush_entered[room];
+	for delay in msg:childtags("delay", NS.delay) do
+		local node, _, resource = jid_split(delay.attr.from);
+		if node and not resource and key(delay.attr.from) == room then return true end
+		if node and key(delay.attr.from) ~= room and entered and now_ms() - entered < ENTERING_MS then return true end
+	end
+	return false;
+end
+
+-- A room the phone's app knows: on one of its lists, or in the bookmarks.
+-- Another is one somebody looks into with another client, elsewhere.
+local function is_known_room(username, reg, room)
+	for _, entries in ipairs { reg.mentions, reg.quiet, reg.muted } do
+		for _, e in ipairs(entries) do if e.chat == room then return true end end
+	end
+	return bookmark(username, room) ~= nil;
+end
+
+module:hook("message/full", function (event)
+	local msg = event.stanza;
+	if msg.attr.type ~= "groupchat" then return end
+	local username, _, resource = jid_split(msg.attr.to);
+	if not username or not host_sessions[username] or next(phones_of(username)) == nil then return end
+	local room = key(msg.attr.from);
+	if not room or not select(3, jid_split(msg.attr.from)) or is_old_line(msg, room, sessions_of(username)[resource]) then return end
+	local kind;
+	tell_phones(username, msg, function (push_info)
+		local reg = push_info.apush;
+		kind = classify(msg, reg.account, reg.sealed);
+		return kind == "message" and filter(reg, msg) ~= nil and not is_from_us(username, reg.account, msg, room)
+			and is_known_room(username, reg, room);
+	end);
 end, -0.7);
 
 ---------------------------------------------------------------------------
@@ -1625,6 +1723,7 @@ local function on_user_message(event)
 	if not chat or chat == account then return end
 	local t = msg.attr.type;
 	if t ~= "chat" and t ~= "groupchat" and t ~= "normal" and t ~= nil then return end
+	if t == "groupchat" and msg.attr.id then own_lines:set(ck(account, chat, msg.attr.id), true) end
 	if (has_content(msg) or child(msg, "displayed", NS.markers)) then
 		note_activity(origin, chat, true);
 	elseif child(msg, "composing", NS.chatstates) or child(msg, "paused", NS.chatstates)
