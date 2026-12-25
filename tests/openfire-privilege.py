@@ -100,8 +100,15 @@ class Component:
             except (EOFError, ConnectionError):
                 if not self.again:
                     raise
-                self.__init__(self.name, self.again, True)
-                return None
+                # it may not let the name in again at once
+                for left in range(9, -1, -1):
+                    time.sleep(1)
+                    try:
+                        self.__init__(self.name, self.again, True)
+                        return None
+                    except (EOFError, ConnectionError, SystemExit):
+                        if not left:
+                            raise
 
     def ask(self, to, type_, payload, from_=None):
         self.n += 1
@@ -187,6 +194,14 @@ check("the other component does not", other.refusal(other.write_as(ann_jid, bob_
 check("under the gateway's name either", other.refusal(other.write_as(ann_jid, bob_jid, "no", GW)) in ("forbidden", "no answer"))
 check("and nothing of it arrived", heard(bob, "no", 1) is None)
 
+# what looks like the change of a user's device list, in a message as that user
+EVENT = "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:omemo:2:devices'><item id='current'><f xmlns='urn:test:forged'/></item></items></event>"
+CARBON = "<sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client'>%s</message></forwarded></sent>"
+for what, el in (("a made-up notification", EVENT), ("one in a carbon", CARBON % EVENT)):
+    check("%s is refused" % what, gw.refusal(gw.write_as(ann_jid, bob_jid, "forged</body>%s<body xml:lang='x'>" % el)) == "forbidden")
+bob.drain(1)
+check("and reaches nobody", not any("urn:test:forged" in show(el) for el in bob.events))
+
 # --- requests as the user
 BLOCK, PUBSUB = "urn:xmpp:blocking", "http://jabber.org/protocol/pubsub"
 if BLOCK in spaces:
@@ -197,14 +212,28 @@ if BLOCK in spaces:
         check("and reads the list", r is not None and "9@" + GW in show(r), r)
 if PUBSUB in spaces:
     PUB = "<pubsub xmlns='%s'>%%s</pubsub>" % PUBSUB
+    BOOKMARK = ("<publish node='urn:xmpp:bookmarks:1'><item id='r@%s'><conference xmlns='urn:xmpp:bookmarks:1' name='R'/>"
+                "</item></publish>" % GW)
+    ACCESS = ("<publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
+              "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+              "<field var='pubsub#access_model'><value>%s</value></field></x></publish-options>")
     for jid in (ann_jid, carol_jid):
-        r = gw.ask_as(jid, "set", PUB % ("<publish node='urn:xmpp:bookmarks:1'><item id='r@%s'><conference xmlns='urn:xmpp:bookmarks:1' name='R'/>"
-                                         "</item></publish>" % GW), jid)
+        for what, options in (("saying nothing of who may read them", ""), ("open to all", ACCESS % "open"),
+                              ("private only by a second, empty form", ACCESS % "whitelist" + "<publish-options/>"),
+                              ("private only in a foreign element", "<publish-options><y xmlns='urn:y'><field xmlns='jabber:x:data' "
+                               "var='pubsub#access_model'><value>whitelist</value></field></y></publish-options>")):
+            r = gw.ask_as(jid, "set", PUB % (BOOKMARK + options), jid)
+            check("bookmarks it may create, %s, are refused" % what, condition(r) == "forbidden", r)
+        r = gw.ask_as(jid, "set", PUB % (BOOKMARK + ACCESS % "whitelist"), jid)
         check("it keeps a bookmark for %s" % jid, r is not None and r.get("type") == "result", r)
         r = gw.ask_as(jid, "get", PUB % "<items node='urn:xmpp:bookmarks:1'/>", jid)
         check("and reads it", r is not None and "r@" + GW in show(r), r)
     r = gw.ask_as(ann_jid, "set", PUB % "<publish node='urn:test:other'><item id='x'/></publish>", ann_jid)
     check("another node is refused", condition(r) == "forbidden", r)
+    for node in ("eu.siacs.conversations.axolotl.devicelist", "urn:xmpp:omemo:2:devices"):
+        for what, type_, el in (("read", "get", "<items node='%s'/>"), ("changed", "set", "<publish node='%s'><item id='current'/></publish>")):
+            r = gw.ask_as(ann_jid, type_, PUB % (el % node), ann_jid)
+            check("the OMEMO device list %s is not %s" % (node, what), condition(r) == "forbidden", r)
 if "http://jabber.org/protocol/disco#info" in spaces:
     r = gw.ask_as(carol_jid, "get", "<query xmlns='http://jabber.org/protocol/disco#info'/>", "conference." + DOMAIN)
     check("an answer that comes from elsewhere finds its way", r is not None and r.get("type") == "result" and r.get("from") == "conference." + DOMAIN

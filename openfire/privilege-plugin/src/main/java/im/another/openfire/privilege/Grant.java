@@ -21,6 +21,7 @@ import org.xmpp.packet.IQ;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -45,6 +46,8 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
 
     static final Grant NONE = new Grant(Access.NONE, false, false, Presence.NONE, Map.of());
     static final String NS_PUBSUB = "http://jabber.org/protocol/pubsub";
+    private static final String NS_DATA = "jabber:x:data";
+    private static final String BOOKMARKS = "urn:xmpp:bookmarks:1";
     private static final int MAX_LENGTH = 8192;
     /** The end of a node's name that stands for whatever follows the colon. */
     private static final String EVERY = ":*";
@@ -212,7 +215,11 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
             return false;
         }
         boolean operation = false;
+        boolean bookmarks = false;
         for (final Element child : payload.elements()) {
+            if (!NS_PUBSUB.equals(child.getNamespaceURI())) {
+                return false;
+            }
             if ("publish-options".equals(child.getName())) {
                 continue;
             }
@@ -221,8 +228,39 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
                 return false;
             }
             operation = true;
+            bookmarks |= "publish".equals(child.getName()) && BOOKMARKS.equals(node);
         }
-        return operation;
+        // a publish may create the node, for the user's contacts to read if the options do not say another access model:
+        // bookmarks are private (XEP-0402)
+        return operation && (!bookmarks || isPrivate(payload.elements().stream().filter(e -> "publish-options".equals(e.getName())).toList()));
+    }
+
+    /** Whether the publish options, said where Openfire reads them, make a node nobody else can read or write. */
+    private static boolean isPrivate(final List<Element> options) {
+        if (options.size() != 1 || options.get(0).elements().size() != 1) {
+            return false;
+        }
+        final Element form = options.get(0).elements().get(0);
+        return "x".equals(form.getName()) && NS_DATA.equals(form.getNamespaceURI()) && "submit".equals(form.attributeValue("type"))
+            && values(form, "FORM_TYPE").equals(List.of(List.of(NS_PUBSUB + "#publish-options")))
+            && values(form, "pubsub#access_model").equals(List.of(List.of("whitelist")))
+            && Set.of(List.of(), List.of(List.of("publishers"))).contains(values(form, "pubsub#publish_model"));
+    }
+
+    /** The values of each of the form's own fields of that name. */
+    private static List<List<String>> values(final Element form, final String name) {
+        return form.elements().stream()
+            .filter(field -> "field".equals(field.getName()) && NS_DATA.equals(field.getNamespaceURI()) && name.equals(field.attributeValue("var")))
+            .map(field -> field.elements().stream().map(Element::getText).toList()).toList();
+    }
+
+    /**
+     * Whether it may send pubsub notifications as a user: with all of pubsub alone. A made-up one would pass for a change
+     * of any node, the user's OMEMO device list for one.
+     */
+    boolean notifications() {
+        final Iq granted = iq.get(NS_PUBSUB);
+        return granted != null && granted.nodes().isEmpty() && granted.access().permits(IQ.Type.set);
     }
 
     /** Writes the grant into the advertisement's {@code <privilege/>}; what is not granted is said to be none. */

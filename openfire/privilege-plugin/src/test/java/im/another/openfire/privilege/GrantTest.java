@@ -97,7 +97,8 @@ class GrantTest {
     void nodesLimitPubsubToThoseOfTheUsersOwn() {
         final String grant = "iq both " + PUBSUB + " node urn:xmpp:bookmarks:1";
         final String open = "<pubsub xmlns='" + PUBSUB + "'>";
-        final String[] good = {"<items node='urn:xmpp:bookmarks:1'/>", "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish><publish-options/>",
+        final String[] good = {"<items node='urn:xmpp:bookmarks:1'/>", "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish><publish-options><x xmlns='jabber:x:data' type='submit'>"
+            + "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#publish-options</value></field><field var='pubsub#access_model'><value>whitelist</value></field></x></publish-options>",
             "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='r'/></retract>"};
         final String[] bad = {"", "<publish-options/>", "<items/>", "<items node='urn:xmpp:omemo:2:devices'/>", "<publish node='urn:xmpp:avatar:data'/>",
             "<subscribe node='urn:xmpp:bookmarks:1' jid='a@b'/>", "<create node='urn:xmpp:bookmarks:1'/>",
@@ -113,6 +114,46 @@ class GrantTest {
         assertTrue(permits("iq both " + PUBSUB, IQ.Type.get, open + "<items node='x'/></pubsub>", false));
     }
 
+    @Test
+    void theBookmarksAPublishMayCreateArePrivate() {
+        final String grant = "iq both " + PUBSUB + " node urn:xmpp:bookmarks:1 urn:x:keys";
+        final String open = "<pubsub xmlns='" + PUBSUB + "'><publish node='%s'><item id='r'/></publish>%s</pubsub>";
+        final String type = "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>";
+        final String form = "<publish-options><x xmlns='jabber:x:data' type='submit'>" + type + "%s</x></publish-options>";
+        final String access = "<field var='pubsub#access_model'>%s</field>";
+        final String whitelist = access.formatted("<value>whitelist</value>");
+        assertTrue(permits(grant, IQ.Type.set, open.formatted("urn:xmpp:bookmarks:1", form.formatted(whitelist)), true));
+        final String[] bad = {"", form.formatted(""), "<publish-options/>", form.formatted(access.formatted("<value>open</value>")), form.formatted(access.formatted("<value>presence</value>")),
+            form.formatted(access.formatted("")), form.formatted(access.formatted("<value>whitelist</value><value>open</value>")),
+            form.formatted(whitelist + access.formatted("<value>open</value>")), form.formatted(whitelist) + form.formatted(access.formatted("<value>open</value>")),
+            form.formatted(whitelist + "<field var='pubsub#publish_model'><value>open</value></field>")};
+        // the right field where Openfire does not read it
+        final String good = form.formatted(whitelist);
+        final String other = form.formatted("<field var='pubsub#max_items'><value>max</value></field>");
+        final String field = whitelist.replace("<field ", "<field xmlns='jabber:x:data' ");
+        final String decoy = "<y xmlns='urn:y'>" + field + "</y>";
+        final String[] decoys = {other.replace("</x>", decoy + "</x>"), other.replace("</publish-options>", decoy + "</publish-options>"),
+            "<publish-options>" + decoy + "</publish-options>", good + "<publish-options/>", "<publish-options/>" + good,
+            good.replace("</publish-options>", "<x xmlns='jabber:x:data' type='submit'/></publish-options>"),
+            other.replace("</x>", field.replace("jabber:x:data", "urn:y") + "</x>"), good.replace("submit", "form"),
+            good.replace("jabber:x:data", "urn:y"), good.replace("publish-options</value>", "node_config</value>"), good.replace(type, "")};
+        for (final String options : decoys) {
+            assertFalse(permits(grant, IQ.Type.set, open.formatted("urn:xmpp:bookmarks:1", options), true), options);
+        }
+        for (final String options : new String[] {"", other}) {
+            assertFalse(permits(grant, IQ.Type.set, open.formatted("urn:xmpp:bookmarks:1", options)
+                .replace("<item id='r'/>", "<item id='r'>" + field + "</item>"), true), options);
+        }
+        assertTrue(permits(grant, IQ.Type.set, open.formatted("urn:xmpp:bookmarks:1",
+            form.formatted(whitelist + "<field var='pubsub#publish_model'><value>publishers</value></field>")), true));
+        for (final String options : bad) {
+            assertFalse(permits(grant, IQ.Type.set, open.formatted("urn:xmpp:bookmarks:1", options), true), options);
+        }
+        assertTrue(permits(grant, IQ.Type.set, open.formatted("urn:x:keys", bad[3]), true));
+        assertTrue(permits("iq both " + PUBSUB, IQ.Type.set, open.formatted("urn:xmpp:bookmarks:1", bad[3]), true));
+        assertFalse(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><publish xmlns='" + PUBSUB + "#owner' node='urn:x:keys'/></pubsub>", true));
+    }
+
     /** What deltagram needs: the bookmarks, the list of OpenPGP keys, and the keys' own nodes, which are named by fingerprint. */
     @Test
     void aNodeMayBeNamedByTheBeginningOfItsName() {
@@ -122,10 +163,10 @@ class GrantTest {
             "urn:xmpp:openpgp:0:secret-key", "urn:xmpp:openpgp:0", "xurn:xmpp:openpgp:0:public-keys:0123", "URN:XMPP:OPENPGP:0:PUBLIC-KEYS:0123",
             "urn:xmpp:bookmarks:1:x", "urn:xmpp:omemo:2:devices", "eu.siacs.conversations.axolotl.devicelist"};
         for (final String node : good) {
-            assertTrue(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><publish node='" + node + "'><item/></publish></pubsub>", true), node);
+            assertTrue(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><retract node='" + node + "'><item/></retract></pubsub>", true), node);
         }
         for (final String node : bad) {
-            assertFalse(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><publish node='" + node + "'><item/></publish></pubsub>", true), node);
+            assertFalse(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><retract node='" + node + "'><item/></retract></pubsub>", true), node);
         }
         assertFalse(permits("iq both " + PUBSUB + " node urn:x:*", IQ.Type.get, "<pubsub xmlns='" + PUBSUB + "'><items node='urn:x'/></pubsub>", true));
     }

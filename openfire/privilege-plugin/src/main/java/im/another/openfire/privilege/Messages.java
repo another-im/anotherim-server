@@ -56,6 +56,9 @@ final class Messages {
                 || !server.isAccount(user) || Stanzas.privilege(message, "privilege") != null) {
             return Condition.forbidden;
         }
+        if (!grant.notifications() && isNotification(message.getElement())) {
+            return Condition.forbidden;
+        }
         if (message.getTo() == null) {
             message.setTo(user);
         }
@@ -72,5 +75,11 @@ final class Messages {
             server.carbons(message);
         }
         return null;
+    }
+
+    /** Whether there is a pubsub notification anywhere in it, in a carbon or another forwarded message too. */
+    private static boolean isNotification(final Element element) {
+        return "event".equals(element.getName()) && (Grant.NS_PUBSUB + "#event").equals(element.getNamespaceURI())
+            || element.elements().stream().anyMatch(Messages::isNotification);
     }
 }

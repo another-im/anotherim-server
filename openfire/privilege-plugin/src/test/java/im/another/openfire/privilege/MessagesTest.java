@@ -100,6 +100,28 @@ class MessagesTest {
     }
 
     @Test
+    void noNotificationIsMadeUp() {
+        final String event = "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:omemo:2:devices'/></event>";
+        final String carbon = "<sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client'>%s</message></forwarded></sent>";
+        final String prefixed = "<p:event xmlns:p='http://jabber.org/protocol/pubsub#event'><p:items node='x'/></p:event>";
+        final String nodes = "message outgoing; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1";
+        for (final String grant : new String[] {"message outgoing", nodes, "message outgoing; iq get http://jabber.org/protocol/pubsub"}) {
+            for (final String content : new String[] {event, carbon.formatted(event), prefixed}) {
+                refused(new Fakes(grant), wrap(Fakes.GATEWAY, "example.org", INNER.replace("<body>hi</body>", "<body>hi</body>" + content)), "forbidden");
+            }
+        }
+        for (final String content : new String[] {carbon.formatted("<body>hi</body>"), "<event xmlns='urn:x'/>",
+            "<displayed xmlns='urn:xmpp:chat-markers:0' id='1'/>", "<x xmlns='jabber:x:conference' jid='r@rooms.example'/>"}) {
+            final Fakes s = new Fakes(nodes);
+            s.comes(s.gateway, wrap(Fakes.GATEWAY, "example.org", INNER.replace("<body>hi</body>", content)));
+            assertEquals(1, s.routed.size(), content);
+        }
+        final Fakes s = new Fakes("message outgoing; iq both http://jabber.org/protocol/pubsub");
+        s.comes(s.gateway, wrap(Fakes.GATEWAY, "example.org", INNER.replace("<body>hi</body>", event)));
+        assertEquals(1, s.routed.size());
+    }
+
+    @Test
     void whomTheUserBlocksTheyDoNotWriteTo() {
         final Fakes s = new Fakes("message outgoing");
         s.blocked.add("friend@far.example");
