@@ -180,7 +180,7 @@
 %%% it the call was over when the user answered on the desktop or the
 %%% caller gave up -- a <proceed/> carbon or a <retract/> is no push -- so
 %%% it rang to its own deadline (r14). So each XEP-0353 call pushed to a
-%%% registration (a <propose/>, not a Matrix invite) is remembered for 120
+%%% registration (a <propose/>) is remembered for 120
 %%% seconds: the account and the call's id, the caller, and every
 %%% registration pushed (App Server, node, apushResource). Then, once per
 %%% call, the first of
@@ -433,7 +433,6 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(NS_GEOLOC, <<"http://jabber.org/protocol/geoloc">>).
 -define(NS_REPLY, <<"urn:xmpp:reply:0">>).
 -define(NS_MMN, <<"urn:xmpp:mmn:0">>).
--define(NS_MEGOLM, <<"https://ns.another.im/megolm/0">>).
 -define(INFO, <<"apush-v2">>).
 %% The fields only an apush client sets: any of them makes a registration apush.
 -define(CLIENT_FIELDS, [<<"apushEncryptionPublicKey">>, <<"apushCalls">>,
@@ -1390,17 +1389,12 @@ session_closed(_SID, #jid{lserver = S} = JID, _Info) ->
 %%--------------------------------------------------------------------
 %% A call pushed to a registration (the push about to go, IQ): the
 %% account's call id remembered with the caller and the registration, for
-%% the call-end push. A XEP-0353 call only: a Matrix call ends otherwise.
+%% the call-end push.
 note_call(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, Reg,
-	  #{kind := call, account := Account, chat := Caller, id := Sid}, Pkt) when Sid /= <<>> ->
-    case is_jmi_call(Pkt, Account) of
-	true ->
-	    This = {jid:tolower(To), Node, field(<<"apushResource">>, Reg)},
-	    note_ring(Account, Caller, Sid, fun(Rs) -> [This | lists:delete(This, Rs)] end);
-	false ->
-	    ok
-    end;
-note_call(_IQ, _Reg, _Summary, _Pkt) ->
+	  #{kind := call, account := Account, chat := Caller, id := Sid}) when Sid /= <<>> ->
+    This = {jid:tolower(To), Node, field(<<"apushResource">>, Reg)},
+    note_ring(Account, Caller, Sid, fun(Rs) -> [This | lists:delete(This, Rs)] end);
+note_call(_IQ, _Reg, _Summary) ->
     ok.
 
 %% The call remembered, its registrations changed by F.
@@ -1411,10 +1405,6 @@ note_ring(Account, Caller, Sid, F) ->
 	   end,
     ets_cache:update(?CALLS, {Account, Sid}, {ok, {Caller, Regs}}, fun() -> ok end),
     ok.
-
-is_jmi_call(Pkt, Account) ->
-    #message{sub_els = Els} = unwrap(Pkt, Account),
-    lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, top(Els)).
 
 %% The JMI element of a message that ends a call, and the call's id:
 %% {Name, Id}, or false.
@@ -1923,20 +1913,15 @@ push_send_notification_off(Acc, _Pkt) ->
 %% service is back (trailing/4), or dropped once older than deferred_max.
 %% A call is parked by its id for ?CALL_HOLD, and remembered with no
 %% registration it was pushed to: its end, seen on any node, marks it
-%% ended (call_ended_here/6) and it is not sent (verdict/4). Only a
-%% XEP-0353 one with an id: the end of another (Matrix) is not known here,
-%% and it would ring late. Nor is any other push held: a read push, a
-%% call-end push and a subscription request's are lost.
+%% ended (call_ended_here/6) and it is not sent (verdict/4). Only one with
+%% an id: the end of another is not known here, and it would ring late. Nor
+%% is any other push held: a read push, a call-end push and a subscription
+%% request's are lost.
 hold_away(LServer, IQ, #{kind := message, account := Account, chat := Chat}, Pkt) ->
     park(LServer, IQ, Account, Chat, stamped(Pkt), away_ms(LServer, Chat));
 hold_away(LServer, IQ, #{kind := call, account := Account, chat := Caller, id := Sid}, Pkt) when Sid /= <<>> ->
-    case is_jmi_call(Pkt, Account) of
-	true ->
-	    note_ring(Account, Caller, Sid, fun(Rs) -> Rs end),
-	    park(LServer, IQ, Account, {call, Sid}, stamped(Pkt), away_ms(LServer, {call, Sid}));
-	false ->
-	    lost
-    end;
+    note_ring(Account, Caller, Sid, fun(Rs) -> Rs end),
+    park(LServer, IQ, Account, {call, Sid}, stamped(Pkt), away_ms(LServer, {call, Sid}));
 hold_away(_LServer, _IQ, _Summary, _Pkt) ->
     lost.
 
@@ -2039,7 +2024,7 @@ apush_notification(#iq{from = #jid{lserver = LServer}, to = #jid{lserver = Servi
 		    drop;
 		send ->
 		    note_pushed(IQ, Summary),
-		    note_call(IQ, Reg, Summary, Pkt),
+		    note_call(IQ, Reg, Summary),
 		    Form = stand_in(Service, notification(Reg, Summary), Summary),
 		    Item1 = Item#ps_item{sub_els = [#push_notification{xdata = Form}]},
 		    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
@@ -2161,10 +2146,8 @@ read_since(Account, Chat, At) ->
     end.
 
 %% What a stanza wakes the device for: an incoming call (a XEP-0353
-%% <propose/>, or a Matrix m.call.invite the Matrix gateway forwards as its
-%% https://ns.another.im/megolm/0 <event/>), an incoming message with a body or an OMEMO
-%% 0.3 payload (has_content/1), or
-%% nothing (receipts, markers, chat states, key transports, errors, what
+%% <propose/>), an incoming message with a body or an OMEMO 0.3 payload
+%% (has_content/1), or nothing (receipts, markers, chat states, key transports, errors, what
 %% the account sent itself). `none`, no stanza, is the keepalive's wake.
 event(none, _Account) ->
     {wake, none};
@@ -2172,15 +2155,9 @@ event(#message{} = Pkt, Account) ->
     case unwrap(Pkt, Account) of
 	#message{type = error} = Msg ->
 	    {skip, Msg};
-	#message{from = #jid{} = From, to = To, sub_els = Els, meta = Meta} = Msg ->
+	#message{from = #jid{} = From, sub_els = Els, meta = Meta} = Msg ->
 	    IsOwn = key(From) == Account orelse maps:get(apush_own, Meta, false),
-	    %% a Matrix invite rings only in a direct chat, from the gateway
-	    %% (AUDIT-A A20: any JID could send the element)
-	    IsMatrixCall = Msg#message.type /= groupchat andalso
-		is_matrix_gateway(From, To) andalso
-		lists:any(fun is_matrix_invite/1, Els),
-	    IsCall = IsMatrixCall orelse
-		lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, Els),
+	    IsCall = lists:any(fun(El) -> is_el(El, <<"propose">>, ?NS_JMI) end, Els),
 	    if IsOwn -> {skip, Msg};
 	       IsCall -> {call, Msg};
 	       true ->
@@ -3247,69 +3224,15 @@ is_silent(#message{sub_els = Els}) ->
 	      end, Els).
 
 call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
-    {Id, Media} = case [El || El <- Els, is_el(El, <<"propose">>, ?NS_JMI)] of
-		      [Propose | _] ->
-			  {fxml:get_tag_attr_s(<<"id">>, Propose),
-			   [M || #xmlel{name = <<"description">>} = D <- Propose#xmlel.children,
-				 xmlns(D) == ?NS_RTP,
-				 M <- [fxml:get_tag_attr_s(<<"media">>, D)], M /= <<>>]};
-		      [] ->
-			  [Invite | _] = [El || El <- Els, is_matrix_invite(El)],
-			  matrix_call(Invite)
-		  end,
+    [Propose | _] = [El || El <- Els, is_el(El, <<"propose">>, ?NS_JMI)],
+    Id = fxml:get_tag_attr_s(<<"id">>, Propose),
+    Media = [M || #xmlel{name = <<"description">>} = D <- Propose#xmlel.children,
+		  xmlns(D) == ?NS_RTP,
+		  M <- [fxml:get_tag_attr_s(<<"media">>, D)], M /= <<>>],
     with(name, capped(contact_name(Account, LServer, From, Msg)),
 	 #{v => 2, kind => call, account => Account, chat => key(From),
 	   id => case short_id(Id) of undefined -> <<>>; _ -> Id end,
 	   media => lists:usort(Media), t => erlang:system_time(millisecond)}).
-
-%% A Matrix m.call.invite, as the Matrix gateway forwards it
-%% (mod_matrix_gw_call): <event xmlns='https://ns.another.im/megolm/0'
-%% type='m.call.invite'> with the event's content as JSON in its character
-%% data. The gateway's first name for it, https://ns.another.im/matrix-e2e/0,
-%% is no longer read.
-is_matrix_invite(El) ->
-    is_el(El, <<"event">>, ?NS_MEGOLM) andalso
-	fxml:get_tag_attr_s(<<"type">>, El) == <<"m.call.invite">>.
-
-%% Whether From is the Matrix gateway of To's server: mod_matrix_gw's host
-%% when it runs there, else its default, matrix.<server> (no gateway, no
-%% stanza from that name: the domain is ours).
-is_matrix_gateway(#jid{lserver = From}, #jid{lserver = Server}) ->
-    Loaded = try gen_mod:is_loaded(Server, mod_matrix_gw)
-	     catch _:_ -> false
-	     end,
-    Gateway = case Loaded of
-		  true ->
-		      try gen_mod:get_module_opt(Server, mod_matrix_gw, host)
-		      catch _:_ -> undefined
-		      end;
-		  false ->
-		      <<"matrix.", Server/binary>>
-	      end,
-    From == Gateway;
-is_matrix_gateway(_, _) ->
-    false.
-
-%% The invite's call id (the call's id on the device too) and its media:
-%% the offer SDP's m= lines, audio and video, which are what a Jingle
-%% <propose/>'s descriptions say.
-matrix_call(Invite) ->
-    Content = try misc:json_decode(fxml:get_tag_cdata(Invite)) of
-		  #{} = C -> C;
-		  _ -> #{}
-	      catch _:_ -> #{}
-	      end,
-    Id = case Content of
-	     #{<<"call_id">> := I} when is_binary(I) -> I;
-	     _ -> <<>>
-	 end,
-    Sdp = case Content of
-	      #{<<"offer">> := #{<<"sdp">> := S}} when is_binary(S) -> S;
-	      _ -> <<>>
-	  end,
-    {Id, [M || <<"m=", Rest/binary>> <- binary:split(Sdp, [<<"\r\n">>, <<"\n">>], [global]),
-	       [M | _] <- [binary:split(Rest, <<" ">>)],
-	       M == <<"audio">> orelse M == <<"video">>]}.
 
 with(_Key, Value, Map) when Value == <<>>; Value == undefined ->
     Map;

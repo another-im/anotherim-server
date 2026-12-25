@@ -1,14 +1,15 @@
 #!/bin/sh
 # make module-deb: this repository's ejabberd modules as Debian packages for
 # ProcessOne's ejabberd .deb (ejabberd_version below, the image's own release): one
-# ejabberd-mod-* per module (the Matrix gateway's in a directory of its own,
-# first on the code path by -pa) and ejabberd-patch-captcha-pow, the
+# ejabberd-mod-* per module and ejabberd-patch-captcha-pow, the
 # release's files with ejabberd/patches/ applied, put over the release's by
 # dpkg-divert (docs/ejabberd.md). The beams are
 # ejabberd/deb.Dockerfile's build stage's (the release's erl, eunit passed);
 # each package depends on exactly that release's package. Its version is
-# <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time of its
-# module's last commit, so builds of one day sort in order and a newer
+# <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time (UTC) of the tree's
+# last commit, one for the whole set, so that every package of a later set
+# is newer (with its module's own date an unchanged one was newer or older
+# by the hash alone, and apt refused the set for a downgrade) and a newer
 # release's package after an older one's of the same commit (and after the
 # 26.09 ones, 0~YYYYMMDD...+ejabberd26.09). The
 # configuration each needs is in its /usr/share/doc/<package>/README.
@@ -24,53 +25,45 @@ release_dir=/opt/ejabberd-$release/lib/ejabberd-26.12.0/ebin
 commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
 tag=${MODULE_DEB_TAG:-anotherim-modules-build:local}
 
-# version DIR...: the package version for the modules in DIR..., from their last commit
+stamp=$(TZ=UTC git -C "$here" log -1 --format=%cd --date=format-local:%Y%m%d.%H%M%S 2>/dev/null || date -u +%Y%m%d.%H%M%S)
+
+# version DIR...: the package version for the modules in DIR...: the tree's last commit, .dirty when DIR... are changed
 version() {
     dirty=$(git -C "$here" diff --quiet -- "$@" 2>/dev/null || echo .dirty)
-    stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S -- "$@" 2>/dev/null || true)
-    stamp=${stamp:-$(date +%Y%m%d.%H%M%S)}
     echo "${release}+${stamp}.${commit}${dirty}"
 }
 apush_version=$(version ejabberd/modules/mod_apush)
 client_access_version=$(version ejabberd/modules/mod_client_access)
 guests_version=$(version ejabberd/modules/mod_guests)
 tombstones_version=$(version ejabberd/modules/mod_tombstones)
-matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 megolm_version=$(version ejabberd/modules/mod_megolm)
 account_quota_version=$(version ejabberd/modules/mod_account_quota)
 captcha_pow_version=$(version ejabberd/patches)
 
-# the fork's federation/v1/version names its last commit, as in the image (the Makefile's)
-matrix_gw_stamp=$(git -C "$here" log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null || true)
-matrix_gw_stamp=${matrix_gw_stamp:-unknown}$(git -C "$here" diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
-
-"$engine" build --target build --ulimit nofile=1024:4096 --build-arg MATRIX_GW_STAMP="$matrix_gw_stamp" -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here"
+"$engine" build --target build --ulimit nofile=1024:4096 -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here"
 mkdir -p "$here/$out"
 # the packages of an earlier build go: each build is versioned by its commit,
 # and two sets in dist/ would make the test's globs ambiguous
 rm -f "$here/$out"/ejabberd-mod-*.deb "$here/$out"/ejabberd-patch-*.deb
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" \
     -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" \
-    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-$release/lib/anotherim-mod_matrix_gw/ebin \
+    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE="$release" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
-# beams into $dest (the release'"'"'s ebin unless set); with DIVERT over the
-# release'"'"'s files of the same names, which dpkg-divert keeps; MORE_DEPENDS
-# adds to the control file
-dest=$RELEASE_DIR
-MORE_DEPENDS=
+# beams into the release'"'"'s ebin; with DIVERT over the
+# release'"'"'s files of the same names, which dpkg-divert keeps
 pack() {
     name=$1; ver=$2; summary=$3; readme=$4; shift 4
     pkg=/tmp/pkg-$name
     rm -rf "$pkg"
-    mkdir -p "$pkg/DEBIAN" "$pkg$dest" "$pkg/usr/share/doc/$name"
-    for beam in "$@"; do install -m 0644 "/build/out/$beam.beam" "$pkg$dest/$beam.beam"; done
+    mkdir -p "$pkg/DEBIAN" "$pkg$RELEASE_DIR" "$pkg/usr/share/doc/$name"
+    for beam in "$@"; do install -m 0644 "/build/out/$beam.beam" "$pkg$RELEASE_DIR/$beam.beam"; done
     diverted=
     for beam in "$@"; do diverted="$diverted $RELEASE_DIR/$beam.beam"; done
     install -m 0644 "$readme" "$pkg/usr/share/doc/$name/README"
     # the licence: MIT for a module of ours; LICENCE names another for what
-    # is ejabberd'"'"'s own code changed (its patches, the Matrix gateway'"'"'s fork)
+    # is ejabberd'"'"'s own code changed (its patches)
     { echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
       echo "Upstream-Name: $name"
       echo "Source: https://dev.another.im/another-im/anotherim-server"
@@ -99,7 +92,7 @@ Package: $name
 Version: $ver
 Architecture: amd64
 Maintainer: another.im <pd@narayana.im>
-Depends: $DEPENDS${MORE_DEPENDS:+, $MORE_DEPENDS}
+Depends: $DEPENDS
 Installed-Size: $size
 Section: net
 Priority: optional
@@ -489,7 +482,6 @@ pack ejabberd-mod-apush "$APUSH_VERSION" "Description: another.im push plugin fo
  a plugin for ejabberd'"'"'s mod_push (XEP-0357) publishing to apushd, with
  mod_apush_muc for mentions. Built for ProcessOne'"'"'s ejabberd $RELEASE
  package (/opt/ejabberd-$RELEASE)." /tmp/README.apush mod_apush mod_apush_muc
-MORE_DEPENDS=
 pack ejabberd-mod-client-access "$CLIENT_ACCESS_VERSION" "Description: XEP-0494 client access management for ejabberd (mod_client_access)
  Lists a user'"'"'s sessions, hibernated sessions, FAST tokens and push
  registrations to the user, and revokes one: tokens and registrations deleted,
@@ -519,8 +511,7 @@ device <missing/>. The feature https://ns.another.im/megolm/0#claim is in
 the disco#info of the server and of every account. The module reads the
 two nodes of local accounts and retracts the one pool item it hands out,
 inside the server; it keeps no key and no device (rate counters only, in
-memory). The Matrix gateway (ejabberd-mod-matrix-gw) uses the same claim
-for the federation'"'"'s /user/keys/claim and depends on this package.
+memory).
 
 Without the module a device publishes no pool and its peers take its
 fallback key (the protocol'"'"'s 4.3): Megolm works, the first message of a
@@ -558,20 +549,4 @@ pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one stora
  storage past it is refused with <resource-constraint/>. ejabberdctl
  account_quota_usage, account_quota_cleanup, account_quota_cleanup_account.
  Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.account-quota mod_account_quota mod_account_quota_sql
-{ printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd $RELEASE (ProcessOne .deb)"
-  cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw
-dest=$MATRIX_GW_DIR
-LICENCE=GPL-2+
-MORE_DEPENDS="ejabberd-mod-megolm (= $MEGOLM_VERSION)"
-pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation for ejabberd, another.im'"'"'s fork of mod_matrix_gw
- ProcessOne'"'"'s Matrix gateway made to federate (spec-shaped answers, EDUs,
- verified TLS, rooms kept across restarts), with files, 1:1 calls, rooms as
- complete MUC rooms, replies, mentions, polls and profiles, and end-to-end
- encryption translated for the devices (https://ns.another.im/megolm/0: keys
- from their PEP, to-device messages, room events; no key held); its
- beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
- anotherim-server'"'"'s own deployments have this gateway switched off since
- 2026-12-24 (docs/not-yet.md there); the package is for a server that keeps it.
- Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.matrix-gw \
-    $(cd /build/out && for b in mod_matrix_gw*.beam; do echo "${b%.beam}"; done)
 '

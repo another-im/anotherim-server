@@ -170,7 +170,7 @@ module's.
   (`push.<domain>` as a component, as anotherim-server's Prosody has it) a
   closed iPhone rings: its second registration, for calls alone, is kept
   beside the session's.
-- Subscription request pushes, and the Matrix gateway's call invites.
+- Subscription request pushes.
 - A stale XEP-0490 read position (one behind the newest message pushed) is
   still a read: Prosody's archive ids are not ordered.
 - The legacy nick-in-text mention does not check longer nicks of the

@@ -7,9 +7,9 @@
 #   tests/compat.sh       `make test-compat`
 #
 # OLD (default 672ffc9, master) is the tree the ejabberd deployments are made
-# by, OLD_GW (default f8362cc, master before the Matrix gateway was switched
-# off) the one that makes a deployment with the gateway on, which OLD and
-# this tree then both take on without it, OLD_01 (default v0.1.1) the 0.1
+# by, OLD_GW (default f8362cc, master when ejabberd had a Matrix gateway of
+# its own) the one that makes a deployment with that gateway on, which this
+# tree takes on without it, at make env and at make up alone, OLD_01 (default v0.1.1) the 0.1
 # line, whose deployment (accounts in mnesia) this tree's make env refuses,
 # OLD_PROSODY (default c6e9aa5, feat/server-prosody) the Prosody
 # ones', OLD_OPENFIRE (default c805c8d, feat/of-image) the Openfire ones'. Each is checked out into a temporary directory beside a copy of
@@ -90,6 +90,7 @@ reasons='compose.env: the line SERVER=ejabberd is new to a deployment made befor
 compose.env in a cluster: PARTS_HERE=1 and CLUSTER are new, and MUX and the gateways have their cluster files (compose.<part>-cluster.yaml: outside the node, to any node of CLUSTER, whose addresses are in the new compose.nodes.yaml). A host with SEED is given PARTS_HERE=1 here; without it the parts, which every host ran a copy of, go from it
 settings.env in a cluster: EJABBERD_MACRO_FAIL2BAN_EXEMPT=all is new: no limit on failed logins there, since a balancer gives all clients one address
 apushd/settings.json: the name of the server in place of the loopback: the push service has a network of its own (make up refuses a state without it: make env first)
+secrets.env: a deployment made new gets no EJABBERD_MACRO_MATRIX_KEY, the key of the Matrix gateway inside ejabberd, which is gone; one that has it keeps it
 unstarted: an empty file in a deployment made new and not started yet, which make up takes away (the mark for what is fixed once started; a deployment that is there gets none)'
 
 same() {    # same A B: the two state directories hold the same files, modes and bytes
@@ -109,7 +110,7 @@ masked() {  # masked DIR: every file's lines, what is random in them replaced
                 echo "$f: (random)" ;;
             # the lines sorted: the order secrets are first made in is no one's concern
             secrets.env|postgres.env|prosody.env|openfire.env|turn.env|apushd/settings.json|*/env)
-                explained "$f" < "$f" | sed -E 's/(password: |PASSWORD=|SECRET=|COOKIE=|KEY=|"componentKey": ")[A-Za-z0-9+\/=]+/\1(random)/g' | sort | sed "s|^|$f: |" ;;
+                explained "$f" < "$f" | grep -v '^EJABBERD_MACRO_MATRIX_KEY=' | sed -E 's/(password: |PASSWORD=|SECRET=|COOKIE=|KEY=|"componentKey": ")[A-Za-z0-9+\/=]+/\1(random)/g' | sort | sed "s|^|$f: |" ;;
             *) explained "$f" < "$f" | sed "s|^|$f: |" ;;
         esac
     done; find . ! -name dns.zone ! -name compose.nodes.yaml ! -name unstarted -printf '%P %m %y\n' | sort)
@@ -174,15 +175,44 @@ run old-prosody prosody-every SERVER=prosody TACKYGRAM=1 DELTAGRAM=1 LEGACY_MX=m
 run old-openfire openfire SERVER=openfire
 run old-openfire openfire-every SERVER=openfire TACKYGRAM=1 DELTAGRAM=1 MUX=1 CERTS=acme PUBLIC_PUSH=1 HEAP=1g \
     POW_DIFFICULTY=4 ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_POOL=20
-# a deployment with the Matrix gateway on, from before it was switched off:
-# master and this tree go on without it, the same way
+# a deployment with ejabberd's own Matrix gateway on: this tree has none any
+# more, and make env, make up and the rest go on without it, saying so once
 d=gateway.example.org
 mk old-gw env $d MATRIX_GW=1 MUX=1 && copy "$(st old-gw $d)" "$(st old $d)"
 echo "--- gateway: made by $OLD_GW with MATRIX_GW=1"
 step old gateway again
-check "gateway: it is off, its signing key kept" \
-    eval '! grep -q matrix-gw "$(st new $d)/compose.env" && ! grep -q "^MATRIX_GW=" "$(st new $d)/settings.env" &&
-          [ "$(grep MATRIX_KEY "$(st new $d)/secrets.env")" = "$(grep MATRIX_KEY "$(st old-gw $d)/secrets.env")" ]'
+gone_said() { [ "$(grep -c "Matrix gateway is not part of this release any more" "$tmp/out")" = "$1" ]; }
+without_gw() {  # no line of the gateway, every compose file there, the secrets as they were
+    ! grep -q matrix-gw "$(st new $d)/compose.env" && ! grep -q "^MATRIX_GW=" "$(st new $d)/settings.env" &&
+        grep -q '^EJABBERD_MACRO_MATRIX_KEY=.' "$(st new $d)/secrets.env" &&
+        cmp "$(st old-gw $d)/secrets.env" "$(st new $d)/secrets.env" &&
+        (cd "$tmp/new" && ls $(sed -n 's/^COMPOSE_FILE=//p' "$(st new $d)/compose.env" | tr : ' ') >/dev/null)
+}
+as_made() { copy "$(st old-gw $d)" "$(st new $d)"; }    # the state as OLD_GW left it
+grep -q ':compose.matrix-gw.yaml' "$(st old-gw $d)/compose.env" && grep -qx MATRIX_GW=1 "$(st old-gw $d)/settings.env" ||
+    check "gateway: $OLD_GW makes it with the gateway on" false
+as_made
+check "gateway: make env goes on without it, its signing key kept" eval 'mk new env $d && without_gw'
+check "gateway: and says so in one sentence" gone_said 1
+check "gateway: the next make env has nothing to say" eval 'mk new env $d && gone_said 0'
+as_made
+check "gateway: make env MATRIX_GW=1 is no error either: one sentence, and on without it" eval 'mk new env $d MATRIX_GW=1 && gone_said 1 && without_gw'
+as_made
+check "gateway: make env MATRIX_GW=0 on it, the same" eval 'mk new env $d MATRIX_GW=0 && gone_said 1 && without_gw'
+check "gateway: MATRIX_GW=0 where there is none: not a word" eval 'mk new env $d MATRIX_GW=0 && gone_said 0'
+for t in down logs; do
+    as_made
+    check "gateway: make $t alone, with no make env before it: one sentence, then compose on the files there are" \
+        eval 'mk new $t $d COMPOSE="echo compose-would-run" && gone_said 1 && grep -q compose-would-run "$tmp/out" && without_gw'
+done
+as_made
+DNSQ=/bin/false PROBE=/bin/false FETCH=/bin/false mk new check $d || :
+check "gateway: make check alone (in a cluster it runs compose): one sentence, the state mended" eval 'gone_said 1 && without_gw'
+as_made
+check "gateway: make up alone: the sentence, and make env asked for first, as of every state of an older tree" \
+    eval '! mk new up $d COMPOSE="echo compose-would-run" && gone_said 1 && grep -q "Run make env" "$tmp/out" && ! grep -q compose-would-run "$tmp/out"'
+check "gateway: then make env and make up go on, with nothing more to say of it" \
+    eval 'mk new env $d && gone_said 0 && mk new up $d COMPOSE="echo compose-would-run" && gone_said 0 && grep -q "compose-would-run .* up -d" "$tmp/out" && without_gw'
 step old gateway off MATRIX_GW=0 MUX=0
 # iOS push: apns.p8 put there by hand, its settings given at every make env
 d=apns.example.org
@@ -234,7 +264,6 @@ for t in old new; do mk $t env $d MUX=1 TACKYGRAM=1; done
 both old $d <<'LIST'
 CERTS=dns
 MUX=2
-MATRIX_GW=1
 MODE=cluster
 MODE=cluster NODE=10.0.0.2 CERTS=acme UPLOAD_DIR=/
 TACKYGRAM_CALL_PORTS=50100-50199
@@ -266,7 +295,6 @@ d=refuse-p.example.org
 for t in old-prosody new; do mk $t env $d SERVER=prosody; done
 both old-prosody $d <<'LIST'
 SERVER=ejabberd
-MATRIX_GW=1
 MODE=cluster
 NODE=10.0.0.1
 POW_DIFFICULTY=4

@@ -1,6 +1,6 @@
 # ejabberd: patches, modules, packages
 
-The image is ejabberd 26.12, built from source, with 14 patches and seven
+The image is ejabberd 26.12, built from source, with 14 patches and six
 modules of ours. The same patches and modules come as packages for ProcessOne's
 `.deb` of 26.12, for a server you keep yourself.
 
@@ -14,7 +14,6 @@ modules of ours. The same patches and modules come as packages for ProcessOne's
 | `mod_guests` | what an anonymous guest may do | `ejabberd-mod-guests` |
 | `mod_tombstones` | a deleted name is never registered again | `ejabberd-mod-tombstones` |
 | `mod_megolm` | one-time keys for Megolm channels | `ejabberd-mod-megolm` |
-| `mod_matrix_gw` | the Matrix gateway, switched off in the image | `ejabberd-mod-matrix-gw` |
 
 ## On an ejabberd of your own
 
@@ -56,6 +55,29 @@ place of the release's, and removing it puts those back. Each package fits
 26.12-1 alone; for a newer ejabberd install all new ones in one `apt-get
 install`.
 
+## A newer set of our packages, on 26.12
+
+> **First, if `dpkg-query -W ejabberd-mod-matrix-gw` finds the Matrix gateway:**
+> it has no new versions, and it does not go with a newer
+> `ejabberd-mod-megolm`. Take `mod_matrix_gw` and its listener out of
+> `ejabberd.yml` and its `-pa` out of `ejabberdctl.cfg`,
+> `systemctl restart ejabberd`, then `apt-get remove ejabberd-mod-matrix-gw`. In
+> the other order the next start fails: ejabberd's own module of that name does
+> not know our options. `dpkg -i` does not remove it, and apt then refuses every
+> install until `apt-get --fix-broken install`, which does. Its table and its
+> key stay.
+
+Keep the packages you have: they are the way back.
+
+```sh
+apt-get install -s ./ejabberd-*.deb     # says what it would do: nothing removed, nothing downgraded
+systemctl stop ejabberd
+apt-get install ./ejabberd-*.deb
+systemctl start ejabberd
+```
+
+**Back**: the same with the old packages and `--allow-downgrades`.
+
 ## From 26.09 to 26.12 with packages
 
 `make test-deb-upgrade` runs these steps and the way back.
@@ -67,10 +89,9 @@ install`.
    starts the server before our packages are in.
 3. In `ejabberd.yml` take out `anonymous_username`. The ACLs `anonymous` and
    `guest_names` must match `^[0-9]{16,}$`.
-4. In `ejabberdctl.cfg` change the Matrix gateway's `-pa` path to
-   `/opt/ejabberd-26.12/...`. Where `ERLANG_NODE` is not `ejabberd@localhost`,
-   set `INET_DIST_INTERFACE` and `ERL_EPMD_ADDRESS` to the address of its host
-   name.
+4. Take the Matrix gateway, if you have it, out of both files (the box above). In
+   `ejabberdctl.cfg`, where `ERLANG_NODE` is not `ejabberd@localhost`, set
+   `INET_DIST_INTERFACE` and `ERL_EPMD_ADDRESS` to the address of its host name.
 5. All packages in one run:
 
    ```sh

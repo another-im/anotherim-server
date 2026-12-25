@@ -112,7 +112,7 @@ patches=$("$ENGINE" run --rm --entrypoint cat "$IMAGE" /opt/openfire/patches.txt
 echo "      the image's patches: ${patches:-none}"
 
 # --- make env
-for s in MODE=cluster MATRIX_GW=1 UPLOAD_DIR=/tmp USER_INVITES=1 HEAP=lots; do
+for s in MODE=cluster UPLOAD_DIR=/tmp USER_INVITES=1 HEAP=lots; do
     out=$(menv SERVER=openfire "$s" || true)
     check "make env SERVER=openfire $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'

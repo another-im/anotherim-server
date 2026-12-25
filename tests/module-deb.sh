@@ -21,6 +21,13 @@ DEB_SHA256=$(sed -n 's/^ARG EJABBERD_DEB_SHA256=//p' "$root/ejabberd/deb.Dockerf
 DOMAIN=deb.test
 NAME=anotherim-server-module-deb-test-$$
 
+# the version's time is the commit's moment in UTC, whatever zone it was made
+# in: a merge made on the forge is +0000, a commit here is not, and the later
+# of two has to sort after
+stamp=$(here=$root; eval "$(sed -n '/^stamp=/p' "$root/ejabberd/module-deb.sh")"; echo "$stamp")
+utc=$(date -u -d "@$(git -C "$root" log -1 --format=%ct)" +%Y%m%d.%H%M%S)
+check "the packages' version has the last commit's time in UTC ($stamp, $utc)" [ "$stamp" = "$utc" ]
+
 debs=("$root"/dist/ejabberd-mod-apush_*.deb
       "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
       "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-account-quota_*.deb
@@ -49,6 +56,28 @@ in_box "apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get i
     && curl -fsSL -o /tmp/ejabberd.deb '$DEB_URL' && echo '$DEB_SHA256  /tmp/ejabberd.deb' | sha256sum -c - >/dev/null \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/ejabberd.deb >/dev/null 2>&1"
 check "ProcessOne's ejabberd 26.12-1 installs" in_box "dpkg -s ejabberd | grep -qx 'Version: 26.12-1'"
+
+# A server that still has the Matrix gateway's package of an earlier set,
+# which depends on that set's mod_megolm by its exact version (both made
+# here, of an older version): apt takes the gateway away with the upgrade
+# and leaves it where mod_megolm is not touched (docs/ejabberd.md).
+stand_in() {    # stand_in PACKAGE DEPENDS: an empty package of an older version
+    in_box "mkdir -p /tmp/s/DEBIAN && printf '%s\n' 'Package: $1' 'Version: 26.12+20261224.000000.0000000' 'Architecture: amd64' \
+        'Maintainer: test <test@example.org>' 'Depends: $2' 'Description: stand-in' > /tmp/s/DEBIAN/control && dpkg-deb --build /tmp/s /tmp/$1.deb >/dev/null"
+}
+stand_in ejabberd-mod-megolm 'ejabberd (= 26.12-1)'
+stand_in ejabberd-mod-matrix-gw 'ejabberd (= 26.12-1), ejabberd-mod-megolm (= 26.12+20261224.000000.0000000)'
+installed() { in_box "dpkg-query -W -f '\${Status} \${Version}' $1 2>/dev/null | grep -q '^install ok installed'"; }
+apt_debs() { in_box "DEBIAN_FRONTEND=noninteractive apt-get install -y -q $* 2>&1"; }
+in_box "dpkg -i /tmp/ejabberd-mod-megolm.deb /tmp/ejabberd-mod-matrix-gw.deb >/dev/null"
+apush=$(ls "$root"/dist/ejabberd-mod-apush_*.deb) all=$(printf '/dist/%s ' "${debs[@]##*/}")
+check "beside the Matrix gateway's old package: another of ours goes in and it stays" \
+    eval 'apt_debs "/dist/${apush##*/}" >/dev/null && installed ejabberd-mod-apush && installed ejabberd-mod-matrix-gw'
+out=$(apt_debs $all || true); echo "$out" | grep -A1 'REMOVED\|upgraded,' | sed 's/^/      /'
+check "the whole set by apt: everything new, the gateway's package taken away, nothing broken" \
+    eval 'grep -q " 1 to remove" <<<"$out" && ! installed ejabberd-mod-matrix-gw && in_box "[ -z \"\$(dpkg --audit)\" ] && apt-get check >/dev/null 2>&1"'
+in_box "dpkg -r ejabberd-mod-apush ejabberd-mod-client-access ejabberd-mod-guests ejabberd-mod-tombstones ejabberd-mod-megolm \
+    ejabberd-mod-account-quota ejabberd-patch-captcha-pow >/dev/null 2>&1"
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
@@ -80,10 +109,14 @@ check "the beams are in the release's ebin" \
         -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam \
         -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_account_quota.beam -a -f $ebin/mod_account_quota_sql.beam"
 check "each depends on exactly ejabberd 26.12-1" \
-    in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.12-1\\)(, ejabberd-mod-megolm \\(= [^)]+\\))?' || exit 1; done"
-# The version: the release, then the module's last commit's date and time,
+    in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.12-1\\)' || exit 1; done"
+# The version: the release, then the tree's last commit's date and time,
 # then the hash: two builds of one day sort by time and not by the hash's
-# text, and any of them after a 26.09 one of the same commit.
+# text, and any of them after a 26.09 one of the same commit. One for the
+# whole set: an unchanged module's package is newer in a later set too, and
+# apt finds no downgrade in it.
+check "the packages of a set have one version" \
+    in_box "[ \$(for d in $(printf '/dist/%s ' "${debs[@]##*/}"); do dpkg-deb -f \$d Version | sed 's/\.dirty\$//'; echo; done | grep . | sort -u | wc -l) = 1 ]"
 check "each version is release+date.time.hash, a later time sorting after, any after 26.09's" \
     in_box "for d in $(printf '/dist/%s ' "${debs[@]##*/}"); do v=\$(dpkg-deb -f \$d Version); echo \"\$v\" | grep -Eqx '26\.12\+[0-9]{8}\.[0-9]{6}\.[0-9a-f]{7,}(\.dirty)?' \
             && dpkg --compare-versions \"\$v\" gt 0~20991231.235959.fffffff+ejabberd26.09 || exit 1; done \

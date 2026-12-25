@@ -1,7 +1,6 @@
 # The Matrix gateway, matrigram (https://dev.another.im/another-im/matrigram):
 # the component matrix.<domain>, itself the Matrix server <domain> towards
-# the Matrix federation. It takes the place of mod_matrix_gw
-# (components/matrix_gw, switched off) and goes with every server.
+# the Matrix federation. It goes with every server.
 # docs/components.md describes the keys.
 title=the Matrix gateway (matrigram)
 switch=MATRIGRAM

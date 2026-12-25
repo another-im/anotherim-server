@@ -18,7 +18,7 @@
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-cluster-hosts            live: three hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-ejabberd-apush DEBS=DIR | test-offline | test-ping | test-client-access | test-matrix | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-ejabberd-apush DEBS=DIR | test-offline | test-ping | test-client-access | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
@@ -42,9 +42,7 @@
 #   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
 #   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.12-1 .deb, loaded and used
 #   make test-deb-upgrade FROM_DEBS=DIR  live: a 26.09 .deb server with DIR's packages and its data, upgraded and rolled back
-#   make test-matrix-deb               live: the Matrix gateway's .deb on ProcessOne's ejabberd 26.12-1 .deb, federating
-#   make test-matrix-cluster           live: the Matrix gateway on two nodes, Synapse on either, a node stopped
-#   make test-megolm                   live: Megolm MUX channels with libtacky's device, matrix-nio and Element Web
+#   make test-megolm                   live: Megolm MUX channels with libtacky's device (tests/megolm.sh)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
@@ -86,7 +84,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and docs/settings.md; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ejabberd-apush test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load test-matrix-cluster
+.PHONY: image publish module-deb test-module-deb test-deb-upgrade test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ejabberd-apush test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -119,11 +117,8 @@ MUX_IMAGE ?= $(REGISTRY)/mux:0.3
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 # the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
 TURN_IMAGE ?= ghcr.io/processone/eturnal@sha256:88258657ba5e82bd52e58ad3735899ee1b4bddcec08a33aa73dee1671eb2c949
-# The Matrix gateway fork's version stamp: its last commit (+dirty when its
-# files are changed and not committed), in federation/v1/version.
-MATRIX_GW_STAMP := $(shell git log -1 --format=%h -- ejabberd/modules/mod_matrix_gw 2>/dev/null)$(shell git diff --quiet HEAD -- ejabberd/modules/mod_matrix_gw 2>/dev/null || echo .dirty)
 # apt in the build's RUN steps sees no half-million descriptor table (tests/module-deb.sh)
-BUILD_ARGS = --build-arg MATRIX_GW_STAMP=$(or $(MATRIX_GW_STAMP),unknown) --ulimit nofile=1024:4096
+BUILD_ARGS = --ulimit nofile=1024:4096
 # The Delta Chat gateway (DELTAGRAM=1): the mail kept for an older MX and
 # the smarthost; given (empty too) they replace deltagram/env's, else kept.
 DELTAGRAM ?=
@@ -135,7 +130,7 @@ LEGACY_MX ?=
 SMARTHOST ?=
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))$(if $(word 2,$(DOMAIN)),$(error DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$(DOMAIN)'))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
-need_env    = $(if $(wildcard $(STATE)/compose.env),,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
+need_env    = $(if $(wildcard $(STATE)/compose.env),@DOMAIN=$(DOMAIN) ./gone.sh,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 
 image:
@@ -177,13 +172,6 @@ test-module-deb: module-deb
 # upgraded to the .debs of make module-deb and rolled back (tests/deb-upgrade.sh).
 test-deb-upgrade: module-deb
 	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/deb-upgrade.sh
-
-# The Matrix gateway refused at make env; dry, nothing is started.
-test-matrix-off:
-	tests/matrix-off.sh
-
-test-matrix-deb: module-deb
-	ENGINE=$(ENGINE) tests/matrix-deb.sh dist
 
 # A login with a FAST token, and the password change it may not make.
 test-login: image
@@ -396,23 +384,13 @@ test-compat:
 test-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/mux.sh
 
-# Matrix federation through the gateway fork (mod_matrix_gw), against a
-# Synapse under a test CA, both sides driven by the rig's clients (tests/matrix/).
-test-matrix: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-rig) tests/matrix.sh
-
-# The Matrix gateway on two nodes (tests/matrix-cluster.sh): a room joined
-# through one node, Synapse on the other, the first stopped and back.
-test-matrix-cluster: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-matrix-cluster) tests/matrix-cluster.sh
-
-# Megolm channels with real clients (tests/megolm.sh): the Matrix rig with
-# MUX beside the server and libtacky's device in MUX channels in Megolm mode
+# Megolm channels with real clients (tests/megolm.sh): MUX beside the
+# server and libtacky's device in MUX channels in Megolm mode
 # (a text channel, a voice channel's chat), the one-time keys claimed
 # through mod_megolm. IMAGE (the server's, default
 # localhost/anotherim-server:latest), MUX_IMAGE (default localhost/mux:megolm-0),
 # TACKY_SRC/TACKY_EXT (a built libtacky, by default ../libtacky and its
-# _build/ext, checked by tests/matrix.sh); nothing is built here.
+# _build/ext); nothing is built here.
 test-megolm:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" $(if $(filter command line environment,$(origin IMAGE)),IMAGE=$(IMAGE)) \
 	    COMPOSE_PROJECT_NAME=$(or $(COMPOSE_PROJECT_NAME),anotherim-megolm-rig) tests/megolm.sh
@@ -424,7 +402,7 @@ env:
 	$(need_ip)
 	SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) \
 	    DOMAIN=$(DOMAIN) IP=$(IP) CERTS=$(CERTS) TACKYGRAM=$(TACKYGRAM) DELTAGRAM=$(DELTAGRAM) \
-	    MUX=$(MUX) MATRIX_GW=$(MATRIX_GW) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
+	    MUX=$(MUX) MATRIGRAM=$(MATRIGRAM) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE)) IMAGE_DEFAULT=$(IMAGE) \
 	    APUSHD_IMAGE=$(if $(filter command line environment,$(origin APUSHD_IMAGE)),$(APUSHD_IMAGE)) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) \
 	    TACKYGRAM_IMAGE=$(if $(filter command line environment,$(origin TACKYGRAM_IMAGE)),$(TACKYGRAM_IMAGE)) \
@@ -444,6 +422,7 @@ dns:
 .PHONY: check test-check
 check:
 	$(need_domain)
+	@[ ! -f $(STATE)/compose.env ] || DOMAIN=$(DOMAIN) ./gone.sh
 	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) ./dns.sh check; rc=$$?; \
 	if grep -qx MODE=cluster $(STATE)/compose.env 2>/dev/null; then \
 	    echo "--- the cluster, as this host's node sees it"; \

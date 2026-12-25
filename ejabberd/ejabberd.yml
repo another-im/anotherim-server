@@ -41,9 +41,6 @@
 ###                         all, none (FEDERATION=off) or federation (a
 ###                         list), and S2S_SERVERS then the globs of the
 ###                         servers it is with, each domain and *.<domain>
-###   MATRIX_KEY            the Matrix federation's ed25519 signing key (a
-###                         base64 seed), generated once, kept in secrets.env;
-###                         read by matrix-gw.yml alone
 ###
 ### A macro replaces a whole value and never part of one, and ejabberd
 ### refuses an empty one.
@@ -85,11 +82,6 @@
 ###   as delta.<domain>, with the XEP-0356 privileges mod_privilege grants
 ###   those two names alone. Both are optional (TACKYGRAM=1, DELTAGRAM=1 at
 ###   make env); while off, their listeners, ACLs and privileges are idle.
-### * The Matrix gateway (mod_matrix_gw, MATRIX_GW=1 at make env) is off
-###   here: its listener on 8448, its module and its ACL are in
-###   matrix-gw.yml, which includes this file and which the image's
-###   entry point starts ejabberd on when the container's MATRIX_GW is 1.
-###   mod_megolm (megolm/0's key claim) is on either way.
 ### * No user directory: mod_vcard's search is off (search: false below,
 ###   and a commented-out vjud.<domain> for organisations that want one).
 ### * The group rooms (MUX=1 at make env) run beside as the component
@@ -483,15 +475,12 @@ access_rules:
   ## XEP-0363 slots: the accounts, the Telegram gateway's JIDs
   ## (<id>@telegram.<domain>), which put the stickers they send there, the
   ## Delta Chat gateway's (<address>@delta.<domain>), which put there the
-  ## files that come by mail, and the Matrix gateway, which puts there the
-  ## files it fetches from Matrix (the ACL matrix_gateway is matrix-gw.yml's:
-  ## with the gateway off it is undefined and matches nobody)
+  ## files that come by mail
   upload:
     - deny: anonymous
     - allow: local
     - allow: telegram_gateway
     - allow: delta_gateway
-    - allow: matrix_gateway
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list. Not a name an anonymous user could have
   ## (the ACL guest_names): digits alone, 16 or more. Nor the name of a
@@ -667,9 +656,7 @@ modules:
   ## https://ns.another.im/megolm/0's one-time-key claim (ejabberd/modules/
   ## mod_megolm): an iq to an account's bare JID takes one key of a
   ## device's PEP pool (…megolm/0#otk), retracts it and answers it, one
-  ## claim at a time per account, else the device's fallback key. With or
-  ## without the Matrix gateway (matrix-gw.yml, MATRIX_GW=1), which uses it
-  ## for /user/keys/claim.
+  ## claim at a time per account, else the device's fallback key.
   ## The budgets (FR13 S1): keys a minute per claimer (a remote server's
   ## accounts are one), a device's pool keys an hour per claimer and in all
   ## (below the fifty it keeps), an account's a minute; past any of them the

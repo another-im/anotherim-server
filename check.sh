@@ -14,8 +14,7 @@
 #             IP and IP6 when mail is on; that there is no record a client
 #             or server would follow elsewhere (_xmpps-server: the servers
 #             have no direct TLS port here); what a part adds
-#             (<part>_check_dns in components/<part>/dns.sh: the Matrix
-#             delegation, .well-known and SRV)
+#             (<part>_check_dns in components/<part>/dns.sh)
 #   ports     every TCP port of the server and the parts that are on, at IP:
 #             does it take a connection. UDP cannot be seen from here.
 #             And the uploads' address (UPLOAD_URL): does anything answer

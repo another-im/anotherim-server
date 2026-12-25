@@ -1,23 +1,82 @@
-# tests/megolm.sh's rig (make test-megolm), over compose.matrix.yaml: MUX
-# beside the server as mux.another.test, in ejabberd's network namespace on
-# its own component listener (make env MUX=1's mux/env: 127.0.0.1:5348 and
-# its own secret), as compose.mux.yaml runs it in a deployment. Its Megolm
-# channels need no gateway (megolm-0 §5.2: the events at the channel
-# itself), so none is named. No voice server (-voice off: a voice
-# channel's chat needs none), so no box and no published port. Only with
-# COMPOSE_PROFILES naming megolm, which tests/matrix.sh sets when the
-# megolm block runs.
+# tests/megolm.sh's rig (make test-megolm): the server image as another.test
+# with its PostgreSQL, MUX beside it as mux.another.test, libtacky's device
+# and a plain client, on a network of their own and nothing published on the
+# host. The server's certificate is of a test CA the script makes (CA).
 services:
+  ejabberd:
+    image: ${IMAGE:?}
+    env_file:
+      - ${STATE:?}/settings.env
+      - ${STATE:?}/secrets.env
+    volumes:
+      - database:/opt/ejabberd/database
+      - ${STATE:?}/certs:/opt/ejabberd/conf/certs:ro,z
+    networks:
+      default:
+        aliases: [another.test]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # the server's PostgreSQL, as compose.postgres.yaml's (make env's postgres.env)
+  postgres:
+    image: ${POSTGRES_IMAGE:?}
+    env_file:
+      - ${STATE:?}/postgres.env
+    command: [postgres, -c, max_connections=200]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ${ROOT:?}/ejabberd/sql:/anotherim-sql:ro,z
+      - ${ROOT:?}/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      retries: 60
+
+  # MUX on its own component listener of ejabberd's (make env MUX=1's
+  # mux/env), as compose.mux.yaml runs it in a deployment. No
+  # voice server (-voice off: a voice channel's chat needs none).
   mux:
     image: ${MUX_IMAGE:?}
-    profiles: [megolm]
-    network_mode: service:ejabberd
     depends_on: [ejabberd]
     command: ["-data", "/var/lib/mux", "-voice", "off", "-log", "debug"]
+    environment:
+      MUX_HOST: ejabberd
     env_file:
       - ${STATE:?}/mux/env
     volumes:
       - mux:/var/lib/mux
 
+  # the plain client (tests/megolm/xmpp.py)
+  client:
+    image: ${PYTHON_IMAGE:?}
+    command: ["sleep", "infinity"]
+    init: true
+    volumes:
+      - ./megolm:/rig:ro,z
+      - ./xmpp-client.py:/rig-xmpp-client.py:ro,z
+
+  # libtacky's device (tests/megolm/device.tcl): the libtacky build image
+  # with a libtacky checkout mounted read-only at /src and its build's native
+  # extensions over its _build/ext (TACKY_SRC, TACKY_EXT: tests/megolm.sh
+  # checks them), the devices' stores on a volume of their own.
+  device:
+    image: ${DEVICE_IMAGE:?}
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp
+      XMPP_DOMAIN: another.test
+      DEVICE_LOG_LEVEL: ${DEVICE_LOG_LEVEL:-info}
+    volumes:
+      - ${TACKY_SRC:?}:/src:ro
+      - ${TACKY_EXT:?}:/src/_build/ext:ro
+      - ./megolm:/rig:ro,z
+      - ${CA:?}/ca.crt:/ca.crt:ro,z
+      - scratch:/scratch
+
 volumes:
+  database:
+  postgres:
   mux:
+  scratch:

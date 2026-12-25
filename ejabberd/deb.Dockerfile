@@ -6,8 +6,7 @@
 # is the only pairing BEAM files are safe in. The server's image is
 # ejabberd/Dockerfile: the same release from source, the same patches.
 #
-# Stages. `base` is the release as ProcessOne ships it (tests/matrix-deb.sh
-# runs it); `build` applies the patches to the 26.12 source, compiles the
+# Stages. `base` is the release as ProcessOne ships it; `build` applies the patches to the 26.12 source, compiles the
 # files they touch and the modules and runs every eunit suite (eunit comes
 # from the official erlang image of the release's OTP major; the release
 # ships none); ejabberd/module-deb.sh packages its beams. A red test fails
@@ -104,11 +103,7 @@ COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_megolm /build/mod_megolm
 COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
-COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
-# the fork's last commit, for its federation/v1/version (the Makefile's)
-ARG MATRIX_GW_STAMP=unknown
 ARG EJABBERD_VERSION
-RUN EJABBERD_ROOT=/opt/ejabberd-${EJABBERD_VERSION%-*} MATRIX_GW_STAMP=$MATRIX_GW_STAMP /build/build-modules.sh \
- && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
- && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
+RUN EJABBERD_ROOT=/opt/ejabberd-${EJABBERD_VERSION%-*} /build/build-modules.sh \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed

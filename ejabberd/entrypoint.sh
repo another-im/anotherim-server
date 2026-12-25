@@ -8,22 +8,14 @@
 # Here a SIGTERM (or SIGINT) of a foreground run is `ejabberdctl stop`, the
 # VM's own orderly shutdown, waited for.
 #
-# MATRIX_GW=1 in the environment (make env MATRIX_GW=1) turns the Matrix
-# gateway on: ejabberd runs on conf/matrix-gw.yml, which is ejabberd.yml
-# with the gateway's listener, ACL and module added. Off (0 or unset) it
-# runs on ejabberd.yml, with no mod_matrix_gw and nothing on 8448.
-#
 # ROOMS=mux in the environment (make env ROOMS=mux): the group rooms'
 # component is the rooms' service, conference.<domain>, and ejabberd runs
 # without its own mod_muc and mod_muc_admin (below, "The configuration").
 #
 # A foreground run waits for PostgreSQL to take connections first, and
 # with NODE and SEED (a cluster) joins the seed's cluster once started.
-case "${MATRIX_GW:-}" in
-    1) export EJABBERD_CONFIG_PATH=/opt/ejabberd/conf/matrix-gw.yml ;;
-    ''|0) ;;
-    *) echo "ejabberd-entrypoint: MATRIX_GW is 0 or 1, not '$MATRIX_GW'" >&2; exit 1 ;;
-esac
+[ "${MATRIX_GW:-0}" = 0 ] ||
+    echo "ejabberd-entrypoint: MATRIX_GW=$MATRIX_GW is passed over: this image has no Matrix gateway of its own any more" >&2
 # One domain unless make env wrote more (MORE_DOMAINS): ejabberd.yml's hosts
 # is the macro XMPP_DOMAINS, a list, made here of the one domain.
 : "${EJABBERD_MACRO_XMPP_DOMAINS:=[${EJABBERD_MACRO_XMPP_DOMAIN:-}]}"
@@ -35,8 +27,8 @@ case "${APUSHD:-1}" in
     0) export EJABBERD_MACRO_APUSHD_ON=false ;;
     *) echo "ejabberd-entrypoint: APUSHD is 0 or 1, not '$APUSHD'" >&2; exit 1 ;;
 esac
-# The configuration ejabberd runs on. As the image has it, ejabberd.yml (or
-# matrix-gw.yml), unless something asks for more; then a file made here at
+# The configuration ejabberd runs on. As the image has it, ejabberd.yml,
+# unless something asks for more; then a file made here at
 # each start that includes:
 #   - with ROOMS=mux or more domains, a copy of ejabberd.yml without the
 #     lines marked for it: mod_muc and mod_muc_admin (ROOMS=mux), and
@@ -75,7 +67,6 @@ case $EJABBERD_MACRO_XMPP_DOMAINS in
             { echo "ejabberd-entrypoint: more domains: ejabberd.yml has no lines marked UPLOAD to give to each domain, or there is no UPLOAD_URL" >&2; exit 1; } ;;
 esac
 if [ -n "$cut" ]; then
-    [ "${MATRIX_GW:-}" != 1 ] || { echo "ejabberd-entrypoint: MATRIX_GW=1 is not run together with ROOMS=mux or more domains" >&2; exit 1; }
     main=/tmp/ejabberd-main.yml
     eval "sed $cut \"\$conf\"" > "$main"
     case ${ROOMS:-} in mux) ! grep -q '^  mod_muc' "$main" ||
@@ -88,8 +79,7 @@ if [ "$main" != "$conf" ] || [ -n "$first$exempt" ]; then
       [ -z "$first" ] || echo "  \"$first\": {}"
       [ -z "$exempt" ] || printf '%s\n' "  \"$exempt\":" '    allow_only: [acl]'
     } > /tmp/ejabberd-top.yml
-    # matrix-gw.yml alone needs no file made here
-    [ "$main" = /opt/ejabberd/conf/matrix-gw.yml ] && [ -z "$first$exempt" ] || export EJABBERD_CONFIG_PATH=/tmp/ejabberd-top.yml
+    export EJABBERD_CONFIG_PATH=/tmp/ejabberd-top.yml
 fi
 # A cluster's nodes share ERLANG_COOKIE (make env: secrets.env); without
 # it the release makes one of its own at the first start.

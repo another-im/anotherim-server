@@ -1,5 +1,5 @@
 %%% mod_megolm: the server's side of https://ns.another.im/megolm/0
-%%% (libtacky's docs/protocol/megolm-0.md), which needs no Matrix gateway.
+%%% (libtacky's docs/protocol/megolm-0.md).
 %%%
 %%% The devices keep their public keys in their account's PEP: the node
 %%% https://ns.another.im/megolm/0 (one item per device, its Matrix
@@ -44,13 +44,6 @@
 %%% item of the #otk node it hands out, retracted as its owner would. It
 %%% keeps no key and no device: what it knows of a device is its PEP item
 %%% at the moment it is asked.
-%%%
-%%% For the Matrix gateway (mod_matrix_gw, which depends on this module)
-%%% the same functions answer the federation's /user/keys/claim and read
-%%% the devices for /user/keys/query; a change of a local account's node
-%%% runs the hook megolm_node_changed(Host, LUser, {published | retracted,
-%%% ItemId}). And the pure rules of the document: the user id of §1.1 and
-%%% the device id of §1.2.
 -module(mod_megolm).
 -behaviour(gen_mod).
 -behaviour(gen_server).
@@ -58,14 +51,11 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2,
          code_change/3]).
--export([process_iq/1, decode_iq_subel/1, disco_local_features/5, disco_sm_features/5,
-         pubsub_publish_item/6, pubsub_delete_item/5]).
-%% §1.1, §1.2, the PEP items and the claim, for the gateway
--export([enc/1, dec/1, ace/1, devices/2, device/3, device_of/3, cross_signing/2, claim/4]).
+-export([process_iq/1, decode_iq_subel/1, disco_local_features/5, disco_sm_features/5]).
 
 -ifdef(TEST).
--export([punycode/1, base32_80/1, parse_pool_item/2, pool/3, purge/2,
-         user_id/2, device_id/3, parse_device/3, parse_cross_signing/2, rate/4]).
+-export([enc/1, ace/1, punycode/1, user_id/2, devices/2, device/3, parse_device/3,
+         parse_pool_item/2, pool/3, claim/4, purge/2, rate/4]).
 -endif.
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -78,8 +68,6 @@
 -define(NODE_OTK, <<"https://ns.another.im/megolm/0#otk">>).
 -define(FEATURE_CLAIM, <<"https://ns.another.im/megolm/0#claim">>).
 -define(OTK_ALG, <<"signed_curve25519">>).
--define(XSIGN_ITEM, <<"cross-signing">>).
--define(DEVICE_TAG, <<"another.im megolm 0 device">>).
 %% the keys one <claim/> may name
 -define(MAX_KEYS, 20).
 %% a claimer's domain may claim this many times a claimer's keys a minute
@@ -96,9 +84,7 @@ start(Host, _Opts) ->
         {ok, _} ->
             {ok, [{iq_handler, ejabberd_sm, ?NS, process_iq},
                   {hook, disco_local_features, disco_local_features, 50},
-                  {hook, disco_sm_features, disco_sm_features, 50},
-                  {hook, pubsub_publish_item, pubsub_publish_item, 50},
-                  {hook, pubsub_delete_item, pubsub_delete_item, 50}]};
+                  {hook, disco_sm_features, disco_sm_features, 50}]};
         Err ->
             Err
     end.
@@ -259,32 +245,6 @@ enc_byte(B) ->
 hex(N) when N < 10 -> $0 + N;
 hex(N) -> $a + N - 10.
 
-%% The local part whose enc/1 is E, only when E is that very form (so
-%% that one user id is one account).
--spec dec(binary()) -> {ok, binary()} | error.
-dec(E) ->
-    try
-        L = dec(E, <<>>),
-        case enc(L) of
-            E -> {ok, L};
-            _ -> error
-        end
-    catch throw:bad -> error
-    end.
-
-dec(<<>>, Acc) ->
-    Acc;
-dec(<<$=, A, B, Rest/binary>>, Acc) ->
-    dec(Rest, <<Acc/binary, (unhex(A) * 16 + unhex(B))>>);
-dec(<<$=, _/binary>>, _) ->
-    throw(bad);
-dec(<<C, Rest/binary>>, Acc) ->
-    dec(Rest, <<Acc/binary, C>>).
-
-unhex(C) when C >= $0, C =< $9 -> C - $0;
-unhex(C) when C >= $a, C =< $f -> C - $a + 10;
-unhex(_) -> throw(bad).
-
 %% The domain with each label in its A-label form (RFC 5891, the label
 %% already prepared: lower case); error for an IP literal or a port.
 -spec ace(binary()) -> {ok, binary()} | error.
@@ -376,24 +336,6 @@ user_id(LUser, Domain) ->
     end.
 
 %%--------------------------------------------------------------------
-%% §1.2 The device id
-%%--------------------------------------------------------------------
-
-%% base32(SHA-256("another.im megolm 0 device" 0 bareJID 0 resource 0
-%% ed25519))[0..15]; Ed25519 the 32 raw bytes.
--spec device_id(binary(), binary(), binary()) -> binary().
-device_id(BareJID, Resource, Ed25519) ->
-    Hash = crypto:hash(sha256, [?DEVICE_TAG, 0, BareJID, 0, Resource, 0, Ed25519]),
-    base32_80(Hash).
-
-%% RFC 4648 base32 (upper case) of the first 80 bits: sixteen characters.
-base32_80(<<First:10/binary, _/binary>>) ->
-    << <<(b32(X))>> || <<X:5>> <= First >>.
-
-b32(X) when X < 26 -> $A + X;
-b32(X) -> $2 + X - 26.
-
-%%--------------------------------------------------------------------
 %% §2 The items
 %%--------------------------------------------------------------------
 
@@ -420,31 +362,6 @@ device(Host, LUser, DeviceID) ->
     case [D || #{id := ID} = D <- devices(Host, LUser), ID == DeviceID] of
         [D | _] -> {ok, D};
         [] -> none
-    end.
-
-%% The device id of the session LUser@Host/LRes (§1.2: the item whose id is
-%% that of its Ed25519 key under this resource), or none.
--spec device_of(binary(), binary(), binary()) -> binary() | none.
-device_of(Host, LUser, LRes) ->
-    Bare = <<LUser/binary, $@, Host/binary>>,
-    case [ID || #{id := ID, ed25519 := Ed} <- devices(Host, LUser),
-                device_id(Bare, LRes, Ed) == ID] of
-        [ID | _] -> ID;
-        [] -> none
-    end.
-
-%% The cross-signing item: #{master, self_signing, user_signing} (those
-%% present), each the CrossSigningKey object naming the account's user id.
--spec cross_signing(binary(), binary()) -> map().
-cross_signing(Host, LUser) ->
-    case user_id(LUser, Host) of
-        {ok, UserID} ->
-            case [P || #pubsub_item{itemid = {?XSIGN_ITEM, _}, payload = P} <- items(Host, LUser, ?NODE)] of
-                [Payload | _] -> parse_cross_signing(UserID, Payload);
-                [] -> #{}
-            end;
-        error ->
-            #{}
     end.
 
 %% A device's item (§2.1): its id, the id attribute and device_id one
@@ -485,20 +402,6 @@ fallback(Text) ->
             none
     catch _:_ ->
             none
-    end.
-
-%% §2.2's objects that name the account's user id.
--spec parse_cross_signing(binary(), [xmlel() | term()]) -> map().
-parse_cross_signing(UserID, Payload) ->
-    case [E || #xmlel{name = <<"cross-signing">>} = E <- Payload, xmlns(E) == ?NS] of
-        [El | _] ->
-            maps:from_list(
-              [{K, O} || {K, Name} <- [{master, <<"master">>}, {self_signing, <<"self-signing">>},
-                                      {user_signing, <<"user-signing">>}],
-                         O <- [catch json(child_text(El, Name))],
-                         is_map(O), maps:get(<<"user_id">>, O, none) == UserID]);
-        [] ->
-            #{}
     end.
 
 %% A pool item (§4.1) of device Dev: {KeyID, JSON as published} or error.
@@ -735,22 +638,3 @@ disco_sm_features(Acc, _From, _To, _Node, _Lang) ->
 add_feature({error, _} = Acc) -> Acc;
 add_feature({result, Features}) -> {result, [?FEATURE_CLAIM | Features]};
 add_feature(empty) -> {result, [?FEATURE_CLAIM]}.
-
-%%--------------------------------------------------------------------
-%% Changes of a node, for the gateway
-%%--------------------------------------------------------------------
-
-pubsub_publish_item(ServerHost, ?NODE, _Publisher, #jid{luser = U, lserver = S}, ItemID, _Payload)
-  when U /= <<>>, S == ServerHost ->
-    changed(ServerHost, U, {published, ItemID});
-pubsub_publish_item(_, _, _, _, _, _) ->
-    ok.
-
-pubsub_delete_item(ServerHost, ?NODE, _Publisher, #jid{luser = U, lserver = S}, ItemID)
-  when U /= <<>>, S == ServerHost ->
-    changed(ServerHost, U, {retracted, ItemID});
-pubsub_delete_item(_, _, _, _, _) ->
-    ok.
-
-changed(Host, LUser, What) ->
-    ejabberd_hooks:run(megolm_node_changed, Host, [Host, LUser, What]).

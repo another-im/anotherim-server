@@ -29,7 +29,9 @@ FROM_DEBS=$(cd "${FROM_DEBS:?the directory of the 26.09 packages installed befor
 DOMAIN=deb.test
 NAME=anotherim-server-deb-upgrade-$$
 NET=$NAME-net
-packages=$(cd "$FROM_DEBS" && ls ejabberd-*.deb | sed 's/_.*//' | sort)
+# (the Matrix gateway's package has no successor: apt takes it away)
+packages=$(cd "$FROM_DEBS" && ls ejabberd-*.deb | sed 's/_.*//' | grep -v '^ejabberd-mod-matrix-gw$' | sort)
+gone=0; ! ls "$FROM_DEBS"/ejabberd-mod-matrix-gw_*.deb >/dev/null 2>&1 || gone=1
 for p in $packages; do
     ls "$root"/dist/"$p"_*.deb >/dev/null 2>&1 || { echo "no $p in dist/: make module-deb first"; exit 1; }
 done
@@ -258,14 +260,15 @@ box "systemctl stop ejabberd; systemctl is-active ejabberd | grep -qx inactive; 
     systemctl mask ejabberd >/dev/null 2>&1"
 box "set -e; cd /opt/ejabberd/conf
     sed -i '/^anonymous_username:/,/^  hex:/d' ejabberd.yml
-    sed -i 's|/opt/ejabberd-26.09/|/opt/ejabberd-${NEW%-*}/|' ejabberdctl.cfg"
+    sed -i 's| -pa /opt/ejabberd-26.09/lib/anotherim-mod_matrix_gw/ebin||' ejabberdctl.cfg; ! grep -q matrix_gw ejabberdctl.cfg"
 [ "${EPMD_LOOPBACK:-0}" = 1 ] || box "echo 'ERL_EPMD_ADDRESS=$ip' >> /opt/ejabberd/conf/ejabberdctl.cfg"
 apt_install="DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Dpkg::Options::=--force-confold"
 new=$(for p in $packages; do echo "/new/$(cd "$root/dist" && ls "$p"_*.deb)"; done | tr '\n' ' ')
 out=$(box "$apt_install /root/ejabberd_$NEW.deb $new 2>&1") || { echo "$out" | tail -20; check "apt installs the new set" false; }
 echo "$out" | grep -E "upgraded|DOWNGRADED|REMOVED" | sed 's/^/      /'
-check "apt upgrades every package in one run, none removed or downgraded" \
-    grep -q "^$(($(wc -w <<<"$packages") + 1)) upgraded, 0 newly installed, 0 to remove" <<<"$out"
+check "apt upgrades every package in one run, none downgraded, none removed but the Matrix gateway's" \
+    grep -q "^$(($(wc -w <<<"$packages") + 1)) upgraded, 0 newly installed, $gone to remove" <<<"$out"
+[ $gone = 0 ] || check "and that one is gone" box "! dpkg-query -W -f '\${Status}' ejabberd-mod-matrix-gw 2>/dev/null | grep -q 'ok installed'"
 check "ejabberd did not start meanwhile" eval '! quiet box "pgrep beam.smp"'
 check "dpkg --audit is clean, all at the new release" \
     box "[ -z \"\$(dpkg --audit)\" ] && ! dpkg-query -W -f '\${Status} \${Version}\n' 'ejabberd*' | grep '^install' | grep -qv ' ok installed ${NEW%-*}'"

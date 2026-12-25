@@ -22,7 +22,7 @@ every check holds.
 | `test-component`, `test-compat` | the frame of `make env`; state directories of older trees |
 | `test-check` | `make check` |
 | `test-domains`, `test-rooms` | `MORE_DOMAINS`, `ROOMS`; `LIVE=1` runs them for real |
-| `test-mux`, `test-deltagram`, `test-matrix-off` | what `make env` writes and refuses for these parts |
+| `test-mux`, `test-deltagram` | what `make env` writes and refuses for these parts |
 
 ## A whole deployment
 
@@ -48,7 +48,7 @@ every check holds.
 | `test-tls-sync` | the parts' copy of the certificate |
 | `test-archive-partition` | the archive's partitions |
 | `test-load [CLIENTS= RATE= DURATION=]` | a small load |
-| `test-megolm`, `test-matrix`, `test-matrix-cluster`, `test-matrix-deb` | Megolm channels; the switched-off Matrix gateway |
+| `test-megolm` | Megolm channels in MUX, with libtacky's device |
 
 ## Push
 

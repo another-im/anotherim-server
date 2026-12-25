@@ -107,7 +107,6 @@ acknowledged is off while it is not, and the log says so at start.
 - Added: a limit on each registration's pushes (60 at once, then one a
   second; calls 20, then one in 5 s), and an App Server under this server's
   domain must be `push.<domain>` or a connected component.
-- No call from the Matrix gateway: there is none here.
 
 ## On a server our image did not set up
 
