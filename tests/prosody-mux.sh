@@ -307,5 +307,6 @@ errors=$(compose logs --no-log-prefix prosody 2>&1 | grep -E '[[:space:]](error|
 muxerr=$([ $ROOMS = muc ] || compose logs --no-log-prefix mux 2>&1 | grep -i -E 'error|panic|traceback' | head -10 || true)
 [ -z "$muxerr" ] || { echo "      MUX's lines with an error:"; sed 's/^/        /' <<<"$muxerr" | cut -c1-260; }
 log_clean
+wait    # for the desktops: their containers share Prosody's network, and it cannot be taken down before they end
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail
