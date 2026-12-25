@@ -90,8 +90,9 @@ server {
 }
 ```
 
-With `WEB=1` the same proxy serves the web client, and `https://chat.example.org`
-needs two lines more: [docs/web.md](docs/web.md) has them. <!-- WEB -->
+With `WEB=1` the same proxy serves the web client and a few lines at
+`https://chat.example.org`. It needs certificates of its own for `web.` and for
+the domain itself: [docs/web.md](docs/web.md). <!-- WEB -->
 
 No proxy? Run `make env` again with
 `UPLOAD_URL=https://chat.example.org:5443/files/`, then `make up`.
