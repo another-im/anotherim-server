@@ -8,6 +8,7 @@ import im.another.openfire.server.common.Base;
 import org.dom4j.Element;
 import org.jivesoftware.openfire.SessionManager;
 import org.jivesoftware.openfire.XMPPServer;
+import org.jivesoftware.openfire.muc.Affiliation;
 import org.jivesoftware.openfire.muc.MUCOccupant;
 import org.jivesoftware.openfire.muc.MUCRoom;
 import org.jivesoftware.openfire.muc.MultiUserChatService;
@@ -55,6 +56,7 @@ final class OpenfireServer implements Server {
     /** Null when Openfire does not show its queue. */
     private final UnackedQueue unacked;
     private volatile Lanes lanes;
+    private volatile Seats seats;
     private volatile boolean stamps;
 
     OpenfireServer(UnackedQueue unacked) {
@@ -63,6 +65,10 @@ final class OpenfireServer implements Server {
 
     void lanes(Lanes lanes) {
         this.lanes = lanes;
+    }
+
+    void seats(Seats seats) {
+        this.seats = seats;
     }
 
     @Override
@@ -153,8 +159,12 @@ final class OpenfireServer implements Server {
     @Override
     public void registered(String username, String resource, boolean has) {
         LocalClientSession s = session(username, resource);
+        if (!has) {
+            seats.leave(new Seats.Seat(username, resource));
+        }
         if (s != null && has) {
             track(s).registered = true;
+            seat(s);
         } else if (s != null) {
             Track t = tracks.get(s);
             if (t != null) {
@@ -249,6 +259,26 @@ final class OpenfireServer implements Server {
     @Override
     public boolean isBookmarked(String username, String room) {
         return bookmark(username, room) != null;
+    }
+
+    @Override
+    public boolean sits(String username, String room) {
+        MUCRoom r = room(room);
+        Element conference = r == null ? null : bookmark(username, room);
+        if (conference == null || !Registration.isTrue(conference.attributeValue("autojoin"))) {
+            return false;
+        }
+        Affiliation affiliation = r.getAffiliation(new JID(username, xmppDomain, null, true));
+        return affiliation != Affiliation.outcast && (affiliation != Affiliation.none || !r.isMembersOnly());
+    }
+
+    /** The device's rooms: those it sits in now, for a registration made after it came in. */
+    private void seat(LocalClientSession s) {
+        Seats.Seat seat = new Seats.Seat(s.getAddress().getNode(), s.getAddress().getResource());
+        for (MultiUserChatService service : server.getMultiUserChatManager().getMultiUserChatServices()) {
+            service.getOccupantManager().roomNamesForAddress(s.getAddress())
+                .forEach(name -> seats.take(seat, new JID(name, service.getServiceDomain(), null, true).toString()));
+        }
     }
 
     private MUCRoom room(String room) {

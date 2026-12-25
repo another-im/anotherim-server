@@ -125,7 +125,21 @@ sealed_round() {  # the sealed wake: a phone on "mentions only", its session hel
     check "one more at the window's end, the newest line's" eval '[ "$got" = 1 ] && matches s-third'
     wait $maker 2>/dev/null || true
 }
-if ours; then push_round "push"; sealed_round; else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
+seat_round() {  # seat_round WHEN: dave's phone was in the room, bookmarked, and has no session any more
+    pushed "$1: a room's message, dave's phone signed out" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
+    check "$1: a phone with no session is pushed for its bookmarked room" [ "$got" = 1 ]
+}
+if ours; then
+    push_round "push"; sealed_round
+    c bookmark dave@$DOMAIN secret-dave $R | sed 's/^/      /'
+    out=$(c fenable dave@$DOMAIN secret-dave push.$DOMAIN tok-dave offline join=$R/dave $F); show; sleep 2
+    seat_round "signed out"
+    c raw dave@$DOMAIN secret-dave "<iq type='set' id='rt'><pubsub xmlns='http://jabber.org/protocol/pubsub'><retract node='urn:xmpp:bookmarks:1'><item id='$R'/></retract></pubsub></iq>" >/dev/null
+    sleep 62
+    pushed "the bookmark gone" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
+    check "with the bookmark gone it is not" [ "$got" = 0 ]
+    c bookmark dave@$DOMAIN secret-dave $R >/dev/null
+else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
 
 # --- the gateways' account probe
 probe() { out=$(comp "<iq type='get' id='p1' from='telegram.$DOMAIN' to='$1@$DOMAIN'><ping xmlns='urn:xmpp:ping'/></iq>" \
@@ -153,6 +167,7 @@ if ours; then
     back() { [ "$(alog | grep -c msg=connected || true)" -ge 2 ]; }; wait_for 60 back || true
     pushed "after the restart, no new enable: a message to ann" c fsend bob@$DOMAIN secret-bob ann@$DOMAIN message
     check "after a restart the phone is still pushed, with no new enable" [ "$got" -ge 1 ]
+    sleep 2; seat_round "after a restart"
     push_round "after a restart"
 fi
 out=$(compose logs --no-log-prefix openfire 2>&1 | grep -E '^[0-9: -]* (ERROR|WARN)' | sed 's/^[0-9. :-]*//' | cut -c1-160 | sort | uniq -c | sort -rn | head -12 || true)

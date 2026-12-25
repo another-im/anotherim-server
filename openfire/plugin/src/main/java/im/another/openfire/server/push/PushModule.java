@@ -11,12 +11,17 @@ import org.jivesoftware.openfire.component.ExternalComponentManager;
 import org.jivesoftware.openfire.event.UserEventDispatcher;
 import org.jivesoftware.openfire.event.UserEventListener;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
+import org.jivesoftware.openfire.muc.MUCEventDispatcher;
 import org.jivesoftware.openfire.user.User;
+import org.dom4j.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Push (XEP-0357): what mod_apush does on anotherim-server's ejabberd, for
@@ -35,6 +40,7 @@ public final class PushModule implements Module {
     private OpenfireServer server;
     private RegistrationStore store;
     private Lanes lanes;
+    private Seats seats;
     private Taps taps;
     private PushIqHandler handler;
     private final UserEventListener users = new UserEventListener() {
@@ -45,8 +51,12 @@ public final class PushModule implements Module {
         @Override
         public void userDeleting(User user, Map<String, Object> params) {
             String name = user.getUsername();
-            if (store.knows(name) && !lanes.submit(name, d -> store.deleteAll(name))) {
+            Runnable gone = () -> {
                 store.deleteAll(name);
+                seats.leave(name);
+            };
+            if (store.knows(name) && !lanes.submit(name, d -> gone.run())) {
+                gone.run();
             }
         }
 
@@ -72,6 +82,11 @@ public final class PushModule implements Module {
         server = new OpenfireServer(unacked());
         lanes = new Lanes(() -> new Decider(server, store), Settings::current);
         server.lanes(lanes);
+        seats = new Seats(Seats.table(), store::knows,
+            (user, resource) -> store.of(user).stream().anyMatch(r -> r.resource.equals(resource)),
+            (user, task) -> lanes.submit(user, d -> task.run()), this::inRoom);
+        seats.open();
+        server.seats(seats);
         taps = new Taps(server, store, lanes);
         handler = new PushIqHandler(server, lanes);
 
@@ -87,11 +102,25 @@ public final class PushModule implements Module {
         lanes.every(this::sweep, 60, 60);
         UserEventDispatcher.addListener(users);
         InterceptorManager.getInstance().addInterceptor(taps);
+        MUCEventDispatcher.addListener(seats);
         xmpp.getIQRouter().addHandler(handler);
         xmpp.getIQDiscoInfoHandler().addUserFeaturesProvider(handler);
         Xml.SEALED_SIGNALS.forEach(xmpp.getIQDiscoInfoHandler()::addServerFeature);
         Advice.lines(server.domain(), ExternalComponentManager.canAccess("push")).forEach(Log::warn);
         Log.info("Push is on: {}, {} accounts registered", Settings.current(), store.known().size());
+    }
+
+    /** A message in a room of Openfire's own, for the devices that were in it. */
+    private void inRoom(Set<Seats.Seat> of, Element message) {
+        Map<String, Set<String>> devices = new HashMap<>();
+        of.forEach(s -> devices.computeIfAbsent(s.username(), u -> new HashSet<>()).add(s.resource()));
+        String domain = server.domain();
+        lanes.each(devices.keySet(), (d, user) -> {
+            Event e = Event.of(message, user + "@" + domain, domain, server.notRooms(), server.stamps(), server.now());
+            if (e != null) {
+                d.inRoom(user, devices.get(user), e);
+            }
+        });
     }
 
     private static UnackedQueue unacked() {
@@ -114,6 +143,9 @@ public final class PushModule implements Module {
         }
         if (taps != null) {
             InterceptorManager.getInstance().removeInterceptor(taps);
+        }
+        if (seats != null) {
+            MUCEventDispatcher.removeListener(seats);
         }
         UserEventDispatcher.removeListener(users);
         if (lanes != null) {

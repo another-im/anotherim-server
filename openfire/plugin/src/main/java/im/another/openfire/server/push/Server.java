@@ -36,6 +36,12 @@ interface Server {
 
     boolean isBookmarked(String username, String room);
 
+    /**
+     * Whether a user who is not in a room of this server's is of it all the same: it is among their bookmarks, to be
+     * entered by itself, and it lets them in.
+     */
+    boolean sits(String username, String room);
+
     /** The user's occupant id in a room of this server's, or null. */
     String occupantId(String room, String username);
 

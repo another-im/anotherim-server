@@ -40,6 +40,8 @@ final class Decider {
     static final long CALL_LIFE = 120_000;
     /** How long a call waits for an App Server that is away. */
     static final long CALL_HOLD = 60_000;
+    /** How long it is not asked again whether the user is still of a room. */
+    static final long SEATED_FOR = 60_000;
     /** How often what is held is looked at again: is the App Server back, the busy device gone. */
     static final long LOOK_EVERY = 1000;
     /** What an App Server that came back gets of the held at once, per tick and lane; apushd takes 512 at a time. */
@@ -110,10 +112,11 @@ final class Decider {
     private final Bounded<Boolean> sent = new Bounded<>(STATES, HOUR);
     private final Bounded<Call> calls = new Bounded<>(1000, CALL_LIFE);
     private final Bounded<Boolean> ended = new Bounded<>(STATES, CALL_LIFE);
+    private final Bounded<Boolean> seated = new Bounded<>(STATES, SEATED_FOR);
     private final Bounded<Boolean> asked = new Bounded<>(STATES, DAY);
     private final Bounded<double[]> rates = new Bounded<>(STATES, HOUR);
     private final Map<String, Slot> parked = new LinkedHashMap<>();
-    private final SealedWakes sealed;
+    final SealedWakes sealed;
     private long looked;
 
     Decider(Server server, Store store) {
@@ -262,6 +265,33 @@ final class Decider {
                 consider(r, e);
             }
         }
+    }
+
+    /**
+     * A message in a room of this server's that the account's devices were in: for one that has no session. Openfire
+     * writes to nobody who is not in the room.
+     */
+    void inRoom(String username, Set<String> resources, Event e) {
+        if (isEcho(username, e)) {
+            return;
+        }
+        for (Registration r : List.copyOf(store.of(username))) {
+            if (resources.contains(r.resource) && server.device(username, r.resource) == Device.NONE && !r.callsOnly()
+                && !server.isBlocked(username, e.from(), false) && sits(username, e.bare())) {
+                consider(r, e);
+            }
+        }
+    }
+
+    private boolean sits(String username, String room) {
+        long now = server.now();
+        String key = Bounded.key(username, room);
+        Boolean sits = seated.get(key, now);
+        if (sits == null) {
+            sits = server.sits(username, room);
+            seated.put(key, sits, now);
+        }
+        return sits;
     }
 
     /**

@@ -96,15 +96,16 @@ acknowledged is off while it is not, and the log says so at start.
   (`../patches/90-sm-unacked-accessor.patch.proposed`, not applied). Where
   neither works the check is off, the log says so at start, and a frozen
   device is pushed once its connection ends.
-- A room of Openfire's own is pushed only while a session of the account is in
-  it, and Openfire ends the session of a phone that has fallen silent, for good,
-  after `xmpp.client.idle` (six minutes; four in our image). It is out of the
-  room then, and neither a message there nor a mention is pushed any more;
-  one-to-one messages and calls still are. A session whose connection ended
-  cleanly is held for resumption and stays in the room. (The held session
-  is measured: a room's message and a mention are pushed then. The end
-  after the idle time is by the code, not measured yet.) MUX's rooms are pushed all the time: MUX tells its members'
-  accounts itself, and this plugin reads its wrappers and other servers'.
+- Openfire's own rooms write to those who sit in them alone, and Openfire ends
+  the session of a phone that has fallen silent after `xmpp.client.idle` (six
+  minutes; four in our image). The plugin remembers which rooms a device with
+  a registration was in (the table `anotherim_seats`; on another database than
+  PostgreSQL until a restart) and goes on pushing for them, by the
+  registration's own rules, while the account has the room among its bookmarks
+  (XEP-0402) with `autojoin`, and the room lets it in. A room left on another
+  device rings no more after a minute. At most 1000 rooms a device. MUX tells
+  its members' accounts itself, and this plugin reads its wrappers and other
+  servers'.
 - A client that says it is active again (XEP-0352) does not start the grace
   period by that: a plugin does not see it. A look each second finds the change
   from inactive to active, and that ends a sealed wake's window; an app that

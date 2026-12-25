@@ -3657,7 +3657,7 @@ def bookmark(host, port, jid, password, *rooms):
         ("persist_items", "true"), ("max_items", "max"), ("send_last_published_item", "never"), ("access_model", "whitelist")))
     for i, r in enumerate(rooms):
         print("bookmark %s: %s" % (r, outcome(ask(
-            s, "<pubsub xmlns='%s'><publish node='urn:xmpp:bookmarks:1'><item id=%s><conference xmlns='urn:xmpp:bookmarks:1'/></item></publish>"
+            s, "<pubsub xmlns='%s'><publish node='urn:xmpp:bookmarks:1'><item id=%s><conference xmlns='urn:xmpp:bookmarks:1' autojoin='true'/></item></publish>"
                "<publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
                "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></publish-options></pubsub>"
                % (NS_PUBSUB, quoteattr(r), options), "bm%d" % i, "set"))), flush=True)

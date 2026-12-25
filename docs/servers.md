@@ -85,9 +85,8 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 
 ## What else differs on Openfire
 
-- Its own rooms ring a phone only while the phone's session lives or is held:
-  for some four to six minutes after the phone falls silent (read in the code,
-  not measured).
+- Its own rooms ring a phone whose app is closed for the rooms the person has
+  bookmarked to be entered by itself, as our apps and others do.
 - While apushd is away the latest message of each chat is held for two
   minutes, a call for one (seen in unit tests alone).
 - Leave the guests' proof of work on. With `ANONYMOUS_POW=0` or

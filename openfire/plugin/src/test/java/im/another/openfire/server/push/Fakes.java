@@ -55,6 +55,7 @@ final class Fakes implements Server, Store {
     final Map<String, String> bookmarks = new HashMap<>();
     final Map<String, List<String>> occupants = new HashMap<>();
     final Set<String> blocked = new HashSet<>();
+    final Set<String> sits = new HashSet<>();
     final Set<String> away = new HashSet<>();
     final Set<String> held = new HashSet<>();
     final List<Push> pushes = new ArrayList<>();
@@ -91,6 +92,11 @@ final class Fakes implements Server, Store {
     @Override
     public boolean isBookmarked(String username, String room) {
         return bookmarks.containsKey(room);
+    }
+
+    @Override
+    public boolean sits(String username, String room) {
+        return sits.contains(room);
     }
 
     @Override

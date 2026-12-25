@@ -8,8 +8,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
@@ -19,6 +22,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -116,6 +120,17 @@ final class Lanes {
             lost();
         }
         return taken;
+    }
+
+    /** Has each account's Decider do something, in one task a lane. */
+    void each(Collection<String> usernames, BiConsumer<Decider, String> task) {
+        Map<Lane, List<String>> of = new HashMap<>();
+        usernames.forEach(u -> of.computeIfAbsent(of(u), l -> new ArrayList<>()).add(u));
+        of.forEach((lane, users) -> {
+            if (!lane.submit(() -> users.forEach(u -> guarded(() -> task.accept(lane.decider, u))))) {
+                lost();
+            }
+        });
     }
 
     /** The same, delay ms from now. */
