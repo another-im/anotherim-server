@@ -85,7 +85,9 @@ With Openfire the address ends in `/httpfileupload/` here too.
   they stay; `files ann 1 --delete` works there for an account that is gone.
   Do it before you give the name free: whoever takes it takes the files too.
 - An account may have 200 uploads announced and not sent; more are refused for
-  some minutes.
+  some minutes. On ejabberd and Openfire somebody who has very many files
+  (tens of thousands) and sends more than 200 at once may be told so too,
+  though all were sent; it passes by itself.
 - Only the server's own users may upload, and the gateways for the files they
   bring. Guests may not.
 - Whoever has a file's URL can read the file. The URL cannot be guessed, and

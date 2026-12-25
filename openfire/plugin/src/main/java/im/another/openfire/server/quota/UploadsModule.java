@@ -84,13 +84,8 @@ public class UploadsModule implements Module, PacketInterceptor, UserEventListen
             }
         };
         TaskEngine.getInstance().schedule(timer, Duration.ofMinutes(1), Duration.ofHours(1));
-        delete = new DeleteHandler((owner, id) -> {
-            Uploads.Deletion deletion = Uploads.delete(directory(), owner, id);
-            if (deletion.what() == Uploads.Deleted.DONE) {
-                accounting.deleted(owner, deletion.bytes());
-            }
-            return deletion.what();
-        }, service(), UploadsModule::deletes);
+        delete = new DeleteHandler((owner, id) -> accounting.delete(owner, id, (o, i) -> Uploads.delete(directory(), o, i)), service(),
+            UploadsModule::deletes);
         XMPPServer.getInstance().getIQRouter().addHandler(delete);
         InterceptorManager.getInstance().addInterceptor(this);
         UserEventDispatcher.addListener(this);

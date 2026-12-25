@@ -273,6 +273,24 @@ end
 os.remove(files .. "/" .. slow2 .. "~"); put(slow2, 100);
 eq("... and once when it is there", (slot(kim, 401)), FULL);
 eq("... and no more", (slot(kim, 400)), "slot");
+accounts.lou = true;
+local lou, rounds = "lou@" .. HOST, {};
+for round = 1, 4 do   -- slow uploads to the limit, looked at under way, ended, deleted before the next look
+	local under = {};
+	while true do
+		local given, id = slot(lou, 200);
+		if given ~= "slot" then break end
+		under[#under + 1] = id; put(id, 10, "~");
+	end
+	rounds[round] = #under;
+	shift = shift + 720;
+	for _, id in ipairs(under) do assert(require "lfs".touch(files .. "/" .. id .. "~", os.time())) end
+	slot(lou, 200);
+	for _, id in ipairs(under) do os.remove(files .. "/" .. id .. "~"); put(id, 200) end
+	if round < 4 then for _, id in ipairs(under) do assert(delete(lou, "https://up.test/files/" .. id .. "/f") == "result") end end
+end
+eq("slow uploads deleted as they end make their own room and no more", table.concat(rounds, " "), "5 5 5 5");
+eq("... the limit is not passed", run("get", lou):match('"used":(%d+)'), "1000");
 archive.find = find;
 
 ---------------------------------------------------------------------------

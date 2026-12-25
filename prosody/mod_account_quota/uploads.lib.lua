@@ -179,7 +179,9 @@ local function remove(uploader, slots)
 			if left > 0 then module:add_timer(left, function () drop({ slot }) end) else over[#over + 1] = slot end
 			if have then
 				have.bytes = have.bytes - size;
-				if file[2] < have.since then have.base = have.base - size end
+				-- (one that was under way at the last look is not in the sum)
+				if have.long[slot] then have.long[slot] = nil;
+				elseif file[2] < have.since then have.base = have.base - size end
 			end
 		end
 	end

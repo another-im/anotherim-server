@@ -30,6 +30,10 @@ final class Accounting {
         void slot(String id, String owner, long size) throws SQLException;
     }
 
+    interface Delete {
+        Uploads.Deletion file(String owner, String id) throws SQLException, IOException;
+    }
+
     private static final long SECOND = 1_000_000_000L;
     private static final long FRESH = 3600 * SECOND;
     private static final long PAUSE = 10 * SECOND;
@@ -106,13 +110,19 @@ final class Accounting {
         return known.bytes() + size > limit ? Answer.FULL : known.open() >= OPEN ? Answer.MANY : Answer.YES;
     }
 
-    /** A file of OWNER was deleted: its bytes are free at once, without another count. */
-    void deleted(String owner, long bytes) {
+    /**
+     * Deletes the file ID of OWNER; its bytes are free at once, without another count. Both under the account's lock, so
+     * that of two requests for one file one alone frees them, and no count comes between.
+     */
+    Uploads.Deleted delete(String owner, String id, Delete delete) throws SQLException, IOException {
         Account account = account(owner);
         synchronized (account) {
-            if (account.known != null) {
-                account.known = new Known(Math.max(account.known.bytes() - bytes, 0), account.known.open(), account.known.at(), account.known.took());
+            Uploads.Deletion deletion = delete.file(owner, id);
+            if (account.known != null && deletion.what() == Uploads.Deleted.DONE) {
+                account.known = new Known(Math.max(account.known.bytes() - deletion.bytes(), 0), account.known.open(), account.known.at(),
+                    account.known.took());
             }
+            return deletion.what();
         }
     }
 

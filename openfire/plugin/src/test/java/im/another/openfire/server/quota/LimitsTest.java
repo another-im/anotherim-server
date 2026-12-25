@@ -125,11 +125,48 @@ class LimitsTest {
     void whatIsDeletedMakesRoomAtOnce() throws Exception {
         stored = 1000;
         assertFalse(ask("1", 400));
-        accounting.deleted("ann", 500);
+        assertEquals(Uploads.Deleted.DONE, accounting.delete("ann", "f", (o, i) -> new Uploads.Deletion(Uploads.Deleted.DONE, 500)));
+        accounting.delete("ann", "f", (o, i) -> new Uploads.Deletion(Uploads.Deleted.NONE, 500));
         assertTrue(ask("1", 400));
         assertFalse(ask("2", 101), "for its own bytes alone");
         assertEquals(1, counts, "and not by counting all again");
-        accounting.deleted("bob", 5); // never seen: nothing to do
+        accounting.delete("bob", "f", (o, i) -> new Uploads.Deletion(Uploads.Deleted.DONE, 5)); // never counted: nothing to do
+    }
+
+    @Test
+    void oneFileDeletedManyTimesAtOnceIsFreedOnce() throws Exception {
+        stored = 1000;
+        assertFalse(ask("1", 1));
+        java.util.concurrent.atomic.AtomicBoolean there = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        Thread[] threads = new Thread[8];
+        for (int i = 0; i < threads.length; i++) {
+            threads[i] = new Thread(() -> {
+                try {
+                    go.await();
+                    // as Uploads.delete: it looks, then removes
+                    accounting.delete("ann", "f", (owner, id) -> {
+                        boolean found = there.get();
+                        try {
+                            Thread.sleep(20);
+                        } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                        }
+                        there.set(false);
+                        return new Uploads.Deletion(found ? Uploads.Deleted.DONE : Uploads.Deleted.NONE, 100);
+                    });
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            threads[i].start();
+        }
+        go.countDown();
+        for (Thread t : threads) {
+            t.join();
+        }
+        assertFalse(ask("2", 101));
+        assertTrue(ask("2", 100));
     }
 
     @Test
