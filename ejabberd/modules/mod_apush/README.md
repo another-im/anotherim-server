@@ -28,6 +28,7 @@ modules:
                             # a stand-in and never the text, no sender
   mod_push_keepalive: {}
   mod_apush:
+    enabled: true           # false: push is mod_push's alone, no registration lost by it (below)
     grace_period: 120       # seconds, per chat; 0 turns it off
     deferred_max: 120       # seconds: an older deferred push is dropped
     push_window: 20         # seconds; 0 turns it off
@@ -36,6 +37,12 @@ modules:
     stale_after: 30         # days; 0 turns it off
     read_push: true         # false turns it off
 ```
+
+`enabled: false` is for a server whose App Server is another program (Monal's
+fpush at `push.<host>`, say). Nothing is decided, sealed or announced then.
+Two pushes are not sent, since each would cost its registration: one to an App
+Server under a host of this server that is not connected, and one of another.im's
+own registrations at `push.<host>`. Turned on again, all of them are there.
 
 `include_body` is for the other clients' registrations: `mod_push` then
 says of each push whether a message made it, and an App Server such as

@@ -46,6 +46,7 @@ the descriptions say; run it after adding one.
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
 | `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. Its own name is then not used: its secret's map, its env, the zone and the certificate's names follow (`rooms_label`, `part_names` in frame.sh) | `conference` |
 | `rooms_many` | it can be the rooms of several domains, an instance each (its hooks make them); without it `ROOMS=<name>` beside `MORE_DOMAINS` is refused | `1` |
+| `default`, `without` | `default=1`: on unless its switch is 0; its service is in the servers' own compose files, and `without` is the one compose file that leaves it out | `1`, `compose.no-apushd.yaml` (apushd) |
 | `secret_on` | the map and secret are made when the part is first on, not for every deployment (a part added later: existing deployments get no new line) | `1` (matrigram) |
 | `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
 | `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | `MATRIX_GW=1` |

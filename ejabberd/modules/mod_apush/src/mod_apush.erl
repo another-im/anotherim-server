@@ -380,7 +380,7 @@
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
-	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, roster_in_subscription/2]).
+	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, push_send_notification_off/2, roster_in_subscription/2]).
 -export([sweep/1, disco_features/5, disco_account_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
 -export([on_owner_here/3, activity/2, busy_here/4, request_answered_here/2, subscription_request/1,
 	 call_ended_here/6, recheck_here/2, apush_notification/2, reads/2]).
@@ -499,6 +499,16 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 start(Host, Opts) ->
     init_tables(Host, Opts),
     init_siblings(Host, gen_mod:get_opt(db_type, Opts)),
+    start(Host, Opts, gen_mod:get_opt(enabled, Opts)).
+
+%% Off (enabled: false): push is the stock mod_push's, for whatever App
+%% Server a client names. What stays is that no registration is lost by it
+%% (push_send_notification_off/2), so that ours are there when it is on
+%% again, and that a removed account leaves none behind.
+start(_Host, _Opts, false) ->
+    {ok, [{hook, push_send_notification, push_send_notification_off, 50},
+	  {hook, remove_user, remove_user, 50}]};
+start(Host, Opts, true) ->
     collapse_secret(),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, [{hook, user_send_packet, user_send_packet, 50},
@@ -528,6 +538,8 @@ reload(Host, NewOpts, _OldOpts) ->
 depends(_Host, _Opts) ->
     [{mod_push, hard}].
 
+mod_opt_type(enabled) ->
+    econf:bool();
 mod_opt_type(grace_period) ->
     econf:non_neg_int();
 mod_opt_type(push_window) ->
@@ -546,13 +558,22 @@ mod_opt_type(db_type) ->
     econf:enum([mnesia, sql]).
 
 mod_options(Host) ->
-    [{grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+    [{enabled, true}, {grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
      {stale_after, 30}, {read_push, true}, {db_type, ejabberd_option:default_db(Host)}].
 
 mod_doc() ->
     #{desc => ["Decides what another.im's devices are woken for and seals what "
 	       "they are told; a plugin for mod_push (ejabberd/modules/mod_apush)."],
-      opts => [{grace_period,
+      opts => [{enabled,
+		#{value => "true | false",
+		  desc => "'false' leaves push to 'mod_push' alone: nothing is "
+			  "decided, sealed or announced here. Only a push that "
+			  "would cost a registration is not sent: one to an App "
+			  "Server under one of this server's own hosts that is not "
+			  "connected, and one of another.im's own registrations "
+			  "at 'push.<host>', where another App Server may be. "
+			  "The default is 'true'."}},
+	       {grace_period,
 		#{value => "Seconds",
 		  desc => "For this long after the user read, wrote or typed in a "
 			  "chat on one of their devices, while that device stays "
@@ -1883,6 +1904,16 @@ push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publ
 	    IQ
     end;
 push_send_notification(Acc, _Pkt) ->
+    Acc.
+
+%% The same with the module off: as mod_push made it, but for the two that
+%% would cost the registration.
+push_send_notification_off(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publish_options = Reg}]} = IQ, _Pkt) ->
+    case is_away(Service) orelse (is_push_service(Service) andalso is_apush(Reg)) of
+	true -> drop;
+	false -> IQ
+    end;
+push_send_notification_off(Acc, _Pkt) ->
     Acc.
 
 %% A push decided, and its App Server not connected (apushd restarting;

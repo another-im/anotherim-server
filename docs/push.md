@@ -62,6 +62,26 @@ and option is in the modules' own pages:
 [Prosody](../prosody/mod_apush/README.md),
 [Openfire](../openfire/plugin/README.md).
 
+## Without our push service
+
+```sh
+make env DOMAIN=<domain> IP=<address> APUSHD=0
+make up  DOMAIN=<domain>
+```
+
+apushd is not run then, and our push module decides nothing. The server's stock
+push goes on: it tells whatever push service a client names that there is a "New
+message". Nothing more is lost by it: apushd's keys and every phone's
+registration stay, and `APUSHD=1` finds them again. Meanwhile another.im's apps
+that use your `push.<domain>` ring only while they are open.
+
+- `PUBLIC_PUSH=1` cannot stand beside it.
+- A push service of your own choice can take the name `push.<domain>`.
+- It works with ejabberd. With the other two `make env` says so if it does not.
+
+With apushd running, a client that names a push service elsewhere is pushed
+there too, as on any server.
+
 ## Pushes for other servers
 
 `PUBLIC_PUSH=1` lets accounts on any XMPP server use your `push.<domain>`, as

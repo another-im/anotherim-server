@@ -19,8 +19,8 @@
 ###                         the PostgreSQL everything durable is kept in:
 ###                         the bundled one (`postgres`, compose.postgres.yaml)
 ###                         or the operator's (SQL_HOST at make env)
-###   COMPONENT_LISTEN      where the component listeners listen: 127.0.0.1,
-###                         0.0.0.0 in a cluster (MODE=cluster)
+###   COMPONENT_LISTEN      where the component listeners listen: 0.0.0.0
+###                         (compose.yaml, in place of make env's 127.0.0.1)
 ###   SQL_PASSWORD          its password, generated once for the bundled one,
 ###                         kept in secrets.env
 ###   GUEST_SERVICES        where a guest may write besides itself and the
@@ -845,7 +845,8 @@ modules:
   ## reinstall or a new token leaves the old one behind, and the clients
   ## enable on every connect. An enable from the same install and module
   ## replaces its earlier token at once; a non-apush enable at push.<domain>
-  ## is refused. read_push: a chat read or answered on one device sends
+  ## is refused. enabled: false with APUSHD=0 (the entry point): push is
+  ## mod_push's alone then, no registration is lost by it. read_push: a chat read or answered on one device sends
   ## the others that asked for it (apushRead) and are not connected one
   ## silent push of kind read, so that the chat's notice goes.
   ## grace_period is per chat: reading, writing or typing in a chat on one
@@ -853,6 +854,7 @@ modules:
   ## every other chat is pushed at once. A deferred push whose message is
   ## older than deferred_max seconds by then is dropped, not sent.
   mod_apush:
+    enabled: APUSHD_ON
     grace_period: 120
     deferred_max: 120
     push_window: 20

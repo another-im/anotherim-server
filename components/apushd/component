@@ -1,0 +1,10 @@
+# The push service, apushd (https://dev.another.im/another-im/apushd):
+# push.<domain>. docs/components.md describes the keys. It is on unless
+# APUSHD=0, and its service is in the servers' own compose files.
+title=our push service (apushd)
+switch=APUSHD
+order=5
+default=1
+needs=component
+without=compose.no-apushd.yaml
+domains=all

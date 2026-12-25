@@ -16,6 +16,7 @@ Switched on by name:
 - `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
 - `PUBLIC_PUSH=1`: pushes for accounts of other servers
+- `APUSHD=0`: without our push service, the server's stock push alone
 - `MODE=cluster`: several ejabberd hosts for one domain
 
 Gateways to Delta Chat and Matrix have [no release yet](docs/not-yet.md).

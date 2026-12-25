@@ -1002,6 +1002,7 @@ ejabberd_test_() ->
 			       {"a public App Server: the secret, the tag and the sealed summary; a plain registration there", fun public_service/0},
 			       {"the account's disco#info names the module", fun account_feature/0},
 			       {"a push service not connected: dropped, the registration kept", fun away/0},
+			       {"turned off: the stock push, and no registration lost", fun turned_off/0},
 			       {"a push service not connected: held, sent on reconnect", fun away_held/0},
 			       {"held: read, muted, ended or the app open meanwhile, not sent", fun away_decided_again/0},
 			       {"held: too old, or another push of the chat gone first", fun away_overtaken/0},
@@ -1123,10 +1124,11 @@ collect() ->
     end.
 
 lifecycle() ->
-    ?assertMatch(#{desc := _, opts := [{grace_period, _}, {deferred_max, _}, {push_window, _}, {unacked_message, _},
+    ?assertMatch(#{desc := _, opts := [{enabled, _}, {grace_period, _}, {deferred_max, _}, {push_window, _}, {unacked_message, _},
 				       {unacked_call, _}, {stale_after, _}, {read_push, _}, {db_type, _}]},
 		 mod_apush:mod_doc()),
-    ?assertEqual([{grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+    ?assert(is_function(mod_apush:mod_opt_type(enabled))),
+    ?assertEqual([{enabled, true}, {grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
 		  {stale_after, 30}, {read_push, true}, {db_type, mnesia}],
 		 mod_apush:mod_options(?HOST)),
     ?assert(is_function(mod_apush:mod_opt_type(read_push))),
@@ -1976,6 +1978,47 @@ away() ->
     ejabberd_router:unregister_route(?PUSH),
     ?assertEqual(drop, mod_apush:push_send_notification(
 			 #iq{type = set, to = j(?PUSH), sub_els = [#pubsub{publish_options = undefined}]}, none)).
+
+%% enabled: false on off.example. Another client's push goes out as mod_push
+%% made it, through push.<host> too; ours goes to a foreign App Server that
+%% way and not to push.<host>, where another server's may be; while
+%% push.<host> is not connected nothing goes. Every registration is kept,
+%% and nothing of ours is announced or decided.
+turned_off() ->
+    Host = <<"off.example">>, Push = <<"push.off.example">>,
+    {Pub, _} = keypair(),
+    Store = fun(N, Service, Node, Xdata) ->
+		    {ok, R} = mod_push_mnesia:store_session(<<"ann">>, Host, misc:usec_to_now(1000000 * N), j(Service), Node, Xdata),
+		    R
+	    end,
+    Other = form([{<<"secret">>, [<<"s">>]}]),
+    Ours = form([key_field(Pub), {<<"apushAccount">>, [<<"ann@off.example">>]}]),
+    Regs = [Store(1, Push, <<"other-here">>, Other), Store(2, <<"p2.siacs.eu">>, <<"other-there">>, Other),
+	    Store(3, Push, <<"ours-here">>, Ours), Store(4, <<"p2.siacs.eu">>, <<"ours-there">>, Ours)],
+    Ask = fun(Service, Xdata) ->
+		  IQ = #iq{type = set, to = j(Service), sub_els = [#pubsub{publish_options = Xdata}]},
+		  case ejabberd_hooks:run_fold(push_send_notification, Host, IQ, [none]) of
+		      IQ -> as_it_was;
+		      R -> R
+		  end
+	  end,
+    ?assertEqual([drop, as_it_was, drop, as_it_was],
+		 [Ask(S, X) || {S, X} <- [{Push, Other}, {<<"p2.siacs.eu">>, Other}, {Push, Ours}, {<<"p2.siacs.eu">>, Ours}]]),
+    %% what another hook dropped stays dropped
+    ?assertEqual(drop, mod_apush:push_send_notification_off(drop, none)),
+    ok = ejabberd_router:register_route(Push, Host),
+    ?assertEqual([as_it_was, drop, as_it_was], [Ask(S, X) || {S, X} <- [{Push, Other}, {Push, Ours}, {Push, undefined}]]),
+    ejabberd_router:unregister_route(Push),
+    mod_push:notify(<<"ann">>, Host, [R || {_, #jid{lserver = S}, _, _} = R <- Regs, S == Push], msg(?BOB, <<"hi">>), recv),
+    ?assertEqual([], collect()),
+    timer:sleep(200),
+    {ok, Left} = mod_push_mnesia:lookup_sessions(<<"ann">>, Host),
+    ?assertEqual(4, length(Left)),
+    ?assertEqual(undefined, whereis(mod_apush:proc(Host))),
+    Hooked = [H || H <- [user_send_packet, offline_message_hook, c2s_handle_send, disco_local_features, c2s_filter_send],
+		   lists:any(fun(Fold) -> lists:member(mod_apush, tuple_to_list(Fold)) end,
+			     [list_to_tuple(tuple_to_list(E)) || E <- try ets:lookup_element(hooks, {H, Host}, 2) catch _:_ -> [] end])],
+    ?assertEqual([], Hooked).
 
 -define(A_PHONE, <<"ann@example.com/aphone">>).
 -define(A_LAPTOP, <<"ann@example.com/alaptop">>).

@@ -138,6 +138,10 @@ hook() {    # hook FUNCTION ARGS...: run it when there is one
 was_on() {
     ! has_word "$1" $(saved compose.env PARTS_ELSEWHERE || :) || return 0
     _files=:$(saved compose.env COMPOSE_FILE || :):
+    # one that is on unless it was turned off (default=1): the file that leaves it out
+    if [ "$(cget "$1" default || :)" = 1 ]; then
+        case $_files in *":$(cget "$1" without):"*) return 1 ;; *) return 0 ;; esac
+    fi
     for _o in $(sed -n 's/^compose_[a-z0-9_]*=//p' "$here/components/$1/component"); do
         case $_files in *":$_o:"*) return 0 ;; esac
     done
@@ -207,7 +211,7 @@ unfit() {
     for n in $(get "$f" needs || :); do
         has_word "$n" $(get "$srv" has || :) || { echo "$(get "$f" title) needs $(need_words "$n"), which $s has not"; return; }
     done
-    get "$f" "compose_$s" >/dev/null || { get "$f" "no_$s" || echo "there is no compose file for it with $s yet"; return; }
+    get "$f" "compose_$s" >/dev/null || get "$f" without >/dev/null || { get "$f" "no_$s" || echo "there is no compose file for it with $s yet"; return; }
     # an image that is not released yet, and none given or kept
     if r=$(get "$f" awaits) && i=$(get "$f" image); then
         eval "[ -n \"\${$i:-}\" ]" || saved compose.env "$i" >/dev/null || echo "not available yet: $r"

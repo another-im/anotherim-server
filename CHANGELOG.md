@@ -37,6 +37,9 @@ takes this line.
   named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the phone is woken at once,
   else at most once a minute. `mod_apush`'s new option `apush_sealed_window` (60 seconds; 0 turns it off). See
   [docs/push.md](docs/push.md).
+- **Our push service can be left out:** `APUSHD=0`, at any time. The server's stock push goes on, for whatever push service
+  a client names, and another one can take the name `push.<domain>`. Keys and registrations stay for `APUSHD=1`.
+  ([docs/push.md](docs/push.md#without-our-push-service)). With ejabberd.
 - MUX's default line, `mux:0.3`, is at 0.3.4.
 - **After a crash of the server's process everything comes back by itself.** Before, the server did, but pushes, the group
   rooms (MUX), the Telegram gateway and, on Prosody and Openfire, the TURN server stayed cut off until `make down` and

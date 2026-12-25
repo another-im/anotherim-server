@@ -318,6 +318,11 @@ done
 # --- push (apushd), the uploads' port
 public=$(keep compose.env PUBLIC_PUSH '')
 case $public in ''|0|1) ;; *) die "PUBLIC_PUSH is 0 or 1, not '$public'" ;; esac
+if ! is_on apushd; then
+    [ "$public" != 1 ] || die "PUBLIC_PUSH=1 opens our push service to other servers, and APUSHD=0 turns it off: PUBLIC_PUSH=0 beside it, or APUSHD=1"
+    getall "$here/$SERVER/server" knows | grep -q '^APUSHD ' ||
+        die "APUSHD=0 does not go with SERVER=$SERVER yet: its push module cannot be turned off without losing registrations"
+fi
 [ "$public" != 1 ] || [ $kind = on ] ||
     die "PUBLIC_PUSH=1 with FEDERATION=$federation: other servers' accounts reach push.$DOMAIN over federation, with any server. PUBLIC_PUSH=0, or FEDERATION=on"
 deny=$(keep compose.env PUBLIC_PUSH_DENY '' | tr ',' ' ')
@@ -342,7 +347,7 @@ if [ -n "${FCM_KEY:-}" ]; then
             "(a JSON file with \"type\": \"service_account\", project_id, client_email and private_key)"
     done
 fi
-if [ -f "$state/apushd/apns.p8" ]; then
+if is_on apushd && [ -f "$state/apushd/apns.p8" ]; then
     : "${APNS_KEY_ID:?apushd/apns.p8 is there: APNS_KEY_ID is needed}" "${APNS_TEAM_ID:?and APNS_TEAM_ID}" "${IOS_BUNDLE:?and IOS_BUNDLE}"
 fi
 # --- the parts' own settings
@@ -405,7 +410,7 @@ if [ "$mode" = cluster ]; then
     [ -z "$seed" ] || parts_here=0
     parts_here=$(printenv PARTS_HERE || { [ "$(saved compose.env NODE)" = "$node" ] && saved compose.env PARTS_HERE; } || echo $parts_here)
     case $parts_here in 0|1) ;; *) die "PARTS_HERE is 0 or 1, not '$parts_here'" ;; esac
-    # (the further domains' instances are not built for it: they would sit in one node's namespace)
+    # (the further domains' instances are not built for it: they connect to this host's node alone)
     [ "$rooms" = muc ] || for d in $more; do ! has_rooms "$d" ||
         die "MODE=cluster with ROOMS=$rooms and rooms on more domains ($d) is not built yet: ROOMS_DOMAINS=$DOMAIN gives the first domain rooms alone, or ROOMS=muc"; done
     # given: as it is; else what is kept (a copied state's too), this node and its seed added
@@ -514,6 +519,7 @@ fi
 # ones, never half a file that the next run would read defaults from)
 rm -f "$state/settings.env.tmp"
 ${SERVER}_settings
+is_on apushd || echo "APUSHD=0" >> "$state/settings.env.tmp"
 mv "$state/settings.env.tmp" "$state/settings.env"
 with() {    # with KEY: the server's compose file of that key, when it has one
     f=$(sget "$1") && files=$files:$f || :
@@ -527,7 +533,8 @@ else
     [ "$mode" != cluster ] || [ -z "$pg_bundled" ] || with compose_cluster_postgres
     [ "$CERTS" != acme ] || with compose_acme
     for c in $(components); do
-        is_on "$c" && ! elsewhere "$c" || continue
+        is_on "$c" || { ! f=$(cget "$c" without) || files=$files:$f; continue; }
+        ! elsewhere "$c" && ! cget "$c" without >/dev/null || continue
         # in a cluster a file of its own: outside the node's namespace, to any node
         if [ "$mode" = cluster ] && f=$(cget "$c" "compose_${SERVER}_cluster"); then files=$files:$f nodes_for="$nodes_for $c"
         else files=$files:$(cget "$c" "compose_$SERVER"); fi
@@ -586,6 +593,8 @@ if [ -n "${nodes_for:-}" ]; then
 fi
 
 # --- apushd: the component, Web Push always, iOS and FCM when their keys are there
+# (APUSHD=0: nothing is written and nothing taken away, its keys are there when it is on again)
+if is_on apushd; then
 dir=$state/apushd
 if [ -n "${FCM_KEY:-}" ]; then
     (umask 077; cp "$FCM_KEY" "$dir/fcm.json.tmp") && mv "$dir/fcm.json.tmp" "$dir/fcm.json"
@@ -647,6 +656,9 @@ services="Web Push"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
 [ "$public" = 1 ] && services="$services; open to other servers' accounts (key $signer${deny:+, refusing $deny})"
 echo "make env: push: $services" >&2
+else
+    echo "make env: push: APUSHD=0, our push service is not run and its keys stay; $SERVER's stock push serves whatever App Server a client names; docs/push.md says how another one takes the name push.$DOMAIN" >&2
+fi
 
 # --- what each part that is on keeps of its own
 for c in $(components); do ! is_on "$c" || hook "${c}_write"; done

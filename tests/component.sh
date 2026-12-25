@@ -244,6 +244,24 @@ echo bridge > "$tmp/netmode"
 rc=0; out=$(pup localhost/im/own:latest) || rc=$?
 check "  every container with a network of its own: nothing is taken down, make up alone" \
     eval '[ $rc = 0 ] && [ "$(moves)" = up ]'
+# APUSHD=0: our push service left out, its files as they were, and back
+as=$t/state/as.$D
+mk env DOMAIN=as.$D IP=192.0.2.8 >/dev/null
+check "the push service is on unless it is turned off, and nothing is written of it" \
+    eval '! grep -q "APUSHD=\|no-apushd" "$as/compose.env" "$as/settings.env" && grep -q "parts .*APUSHD=1" <<<"$(mk show DOMAIN=as.$D)"'
+(cd "$as/apushd" && sha256sum *) > "$tmp/apushd.sums"
+check "PUBLIC_PUSH=1 with APUSHD=0 is refused, in a sentence" grep -q 'PUBLIC_PUSH=1 opens our push service.* APUSHD=0 turns it off' <<<"$(mk env DOMAIN=as.$D IP=192.0.2.8 APUSHD=0 PUBLIC_PUSH=1 || true)"
+out=$(mk env DOMAIN=as.$D IP=192.0.2.8 APUSHD=0)
+check "APUSHD=0: the compose file that leaves it out, the server told, its keys and settings untouched" \
+    eval 'grep -q "^COMPOSE_FILE=.*:compose.no-apushd.yaml" "$as/compose.env" && line "$as/settings.env" APUSHD=0 && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums") && grep -q "push: APUSHD=0" <<<"$out"'
+mk env DOMAIN=as.$D IP=192.0.2.8 >/dev/null
+check "  kept by the next make env" line "$as/settings.env" APUSHD=0
+check "  make show says it; make dns has no push" eval 'out=$(mk show DOMAIN=as.$D); grep -q "off:.* APUSHD" <<<"$out" && grep -q "PUBLIC_PUSH .*APUSHD=0" <<<"$out" && ! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push "'
+mk env DOMAIN=as.$D IP=192.0.2.8 APUSHD=1 >/dev/null
+check "APUSHD=1: it is there again with the same keys" \
+    eval '! grep -q "APUSHD=\|no-apushd" "$as/compose.env" "$as/settings.env" && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums")'
+check "a server whose push module cannot be turned off yet refuses it" \
+    eval 'for s in prosody openfire; do grep -q "^knows=APUSHD " "$t/$s/server" || grep -q "APUSHD=0 does not go with SERVER=$s yet" <<<"$(mk env DOMAIN=as-$s.$D IP=192.0.2.8 SERVER=$s APUSHD=0 || true)" || exit 1; done'
 # the reserved names: one list for the servers, and a deployment's own
 want=$(grep -v '^#' "$root/reserved-names" | xargs)
 check "ejabberd.yml's RESERVED_NAMES is the file reserved-names, name for name" \

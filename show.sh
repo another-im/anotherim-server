@@ -109,7 +109,7 @@ for c in $(components); do
 done
 row parts "${on:- none on}${off:+; off:$off}"
 for c in $(components); do ! is_on "$c" || row "" "$(cget "$c" switch): $(cget "$c" title)"; done
-row PUBLIC_PUSH "$([ "$public" = 1 ] && echo "1: push.$DOMAIN open to other servers' accounts$(d=$(saved compose.env PUBLIC_PUSH_DENY) && echo ", refusing $d")" || echo "0: this server's accounts alone")"
+row PUBLIC_PUSH "$([ "$public" = 1 ] && echo "1: push.$DOMAIN open to other servers' accounts$(d=$(saved compose.env PUBLIC_PUSH_DENY) && echo ", refusing $d")" || { is_on apushd && echo "0: this server's accounts alone" || echo "0: our push service is off (APUSHD=0)"; })"
 if [ -f "$state/postgres.env" ]; then row database "the bundled PostgreSQL"
 else row database "your PostgreSQL at $(saved settings.env SQL_HOST || echo '?')"; fi
 row CERTS "$(saved compose.env CERTS || echo files)"
