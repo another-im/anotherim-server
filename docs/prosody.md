@@ -42,14 +42,15 @@ An administrator can make the first two in a client too. `USER_INVITES=1` at
   `mod_muc_moderation`; `mod_block_registrations`; with a gateway
   `mod_privilege`.
 - Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`,
-  `mod_tombstones_stored`, `mod_proxy65_flush`; with MUX `mod_guests`.
+  `mod_tombstones_stored`, `mod_proxy65_flush`,
+  `mod_message_bounds`; with MUX `mod_guests`.
 
 ## Our modules on a Prosody of your own
 
 `make modules SERVER=prosody` makes one package,
 `dist/prosody-modules-anotherim_<version>_all.deb`, for Prosody 13 on Debian 13
 (Debian's or packages.prosody.im's). It turns nothing on.
-[prosody/MODULES.md](../prosody/MODULES.md) says for each of the six what it
+[prosody/MODULES.md](../prosody/MODULES.md) says for each of the seven what it
 gives, what it needs, what to paste, and how to remove it.
 
 ## A stock Prosody without them

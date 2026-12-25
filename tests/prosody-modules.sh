@@ -84,7 +84,7 @@ VirtualHost "yes.$DOMAIN"
     guests_pow = 1
 CFG
 }
-OURS='"apush"; "account_quota"; "guests"; "token_session"; "tombstones_stored"; "proxy65_flush";'
+OURS='"apush"; "account_quota"; "guests"; "token_session"; "tombstones_stored"; "proxy65_flush"; "message_bounds";'
 
 "$ENGINE" run -d --name "$NAME" --cpus 2 "$DEBIAN" sleep infinity >/dev/null
 in_ sh -euc 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends prosody prosody-modules \
@@ -155,8 +155,8 @@ use() {     # use WHAT: everything, on the Prosody that is there now
 sql = { driver = "SQLite3"; database = "prosody.sqlite" }
 account_quota = 60000' "$OURS" '"guests"'
     restart
-    for m in apush account_quota guests token_session tombstones_stored proxy65_flush; do said "$m.*\(ready\|welcome\)" || echo "      $m is not ready"; done
-    check "$1: all six are ready" eval 'for m in apush account_quota guests token_session tombstones_stored proxy65_flush; do
+    for m in apush account_quota guests token_session tombstones_stored proxy65_flush message_bounds; do said "$m.*\(ready\|welcome\)" || echo "      $m is not ready"; done
+    check "$1: all seven are ready" eval 'for m in apush account_quota guests token_session tombstones_stored proxy65_flush message_bounds; do
         said "$m.*\(ready\|welcome\)" || exit 1; done'
     grep -i "error" <<<"$(log)" | grep -v "certificate\|localhost" | head -5 | sed 's/^/      /' || true
     for u in ann bob gone; do in_ prosodyctl shell user create $u$n@$DOMAIN secret >/dev/null; done

@@ -11,7 +11,7 @@
 set -eu
 engine=${1:-podman} out=${2:-dist}
 root=$(cd "$(dirname "$0")/.." && pwd)
-modules="mod_apush mod_account_quota mod_guests mod_token_session mod_tombstones_stored mod_proxy65_flush"
+modules="mod_apush mod_account_quota mod_guests mod_token_session mod_tombstones_stored mod_proxy65_flush mod_message_bounds"
 cd "$root"
 paths="prosody/modules.sh prosody/MODULES.md $(for m in $modules; do echo "prosody/$m"; done)"
 # the release's tag where one is reached, 20261225.0 at it and
@@ -63,7 +63,8 @@ Priority: optional
 Homepage: https://dev.another.im/another-im/anotherim-server
 Description: Prosody modules of anotherim-server
  Push for the another.im apps, a storage quota per account, guests for group
- rooms, and three small ones. None is enabled by installing them: see
+ rooms, a limit on the size and structure of a message, and three small
+ ones. None is enabled by installing them: see
  /usr/share/doc/prosody-modules-anotherim/README.md.
 END
 (cd $pkg && find usr -type f | LC_ALL=C sort | xargs md5sum > DEBIAN/md5sums)
