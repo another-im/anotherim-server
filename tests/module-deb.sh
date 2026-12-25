@@ -452,6 +452,23 @@ sleep 1
 check "its payload-less results crash no hook" \
     in_box "! grep -h 'component_send_packet crashed' /opt/ejabberd/logs/error.log /opt/ejabberd/logs/ejabberd.log"
 check "and mod_privilege dropped nothing" in_box "! grep -h 'IQ not forwarded' /opt/ejabberd/logs/ejabberd.log"
+# what an operator has given the whole of pubsub keeps it, and single nodes
+# (ejabberd-privilege-nodes) are those nodes alone
+grant() {
+    in_box "c=/opt/ejabberd/conf/ejabberd.yml
+        sed -i '/^  mod_privilege:/,/^  #privilege-end/d' \$c
+        printf '%s\n' '  mod_privilege:' '    message: {outgoing: all}' '    iq:' '      http://jabber.org/protocol/pubsub:' $1 '  #privilege-end' > /tmp/privilege
+        sed -i '/^  mod_account_quota: {}\$/r /tmp/privilege' \$c"
+    ctl reload_config >/dev/null
+    out=$(client pepnodes localhost 5347 "privcomp.$DOMAIN" comp-secret "$2@$DOMAIN" "secret-$2" 2>&1 || true)
+    echo "$out" | sed 's/^/      /'
+}
+grant "'        both: all'" bob
+check "a grant of the whole of pubsub, as an operator has it, stays one" \
+    has "avatar: allowed" "openpgp secret key: allowed" "bookmarks items: allowed" "urn:xmpp:omemo:2:devices publish: allowed" \
+    "message, a notification: allowed"
+grant "'        nodes:' '          \"urn:xmpp:bookmarks:1\":' '            both: all'" ann
+check "one of the bookmarks' node reaches that alone" pep_nodes "$out" telegram
 
 # mod_pubsub (upstream c1119a136 and a816495f8, in 26.12): dora online with an
 # item on her PEP node, eli (her contact both ways) comes online again with

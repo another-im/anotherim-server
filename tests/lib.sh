@@ -158,14 +158,15 @@ pep_nodes() {
         label=${line%: *}
         case $line in
             *": result" | *": yes" | "its own get of "*": answered, "*) ;;
+            "bookmarks items before: allowed"* | "message: allowed") ;;
             "bookmarks publish with options: allowed" | "bookmarks items: allowed" | "bookmarks one item: allowed" | "bookmarks retract: allowed") ;;
             *": allowed") [[ $label =~ ^($own)$ ]] || { echo "      not to be allowed: $line"; return 1; } ;;
-            *": refused") ! [[ $label =~ ^($own|bookmarks publish with options|bookmarks items|bookmarks one item|bookmarks retract)$ ]] ||
+            *": refused") ! [[ $label =~ ^($own|message|bookmarks items before|bookmarks publish with options|bookmarks items|bookmarks one item|bookmarks retract)$ ]] ||
                 { echo "      not to be refused: $line"; return 1; } ;;
             *) echo "      $line"; return 1 ;;
         esac
     done <<<"$1"
-    [ "$(wc -l <<<"$1")" = 30 ] || { echo "      $(wc -l <<<"$1") answers, not 30"; return 1; }
+    [ "$(wc -l <<<"$1")" = 37 ] || { echo "      $(wc -l <<<"$1") answers, not 37"; return 1; }
 }
 
 # compose_up: a compose deployment (the script's compose, its ctl the

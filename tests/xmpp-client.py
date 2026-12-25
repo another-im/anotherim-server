@@ -116,8 +116,9 @@ call each check the `<what>: <outcome>` lines it prints):
   pepnodes HOST PORT NAME SECRET JID PASSWORD
       the component NAME (PORT its listener on HOST) asks pubsub things as JID (XEP-0356), whose own
       session made its OMEMO device lists and bookmarks: a line each, `allowed` (the server ran it),
-      `refused` (an error) or `no answer`; the same of NAME's own plain gets, not in JID's name; and
-      whether the device lists are as JID left them
+      `refused` (an error) or `no answer`; the same of messages in JID's name, a made-up
+      pubsub notification among them, and of NAME's own plain gets, not in JID's name; and whether
+      JID was shown no such notification and the device lists are as JID left them
   xroster PORT NAME SECRET COMPONENTPORT COMPONENTHOST JID PASSWORD HOST ITEM
   cert PORT DOMAIN HOST...
 """
@@ -4080,10 +4081,15 @@ def pepnodes(host, port, name, secret, jid, password):
         print("%s makes %s: %s" % (jid, node, outcome(c.ask(
             "<pubsub xmlns='%s'><publish node='%s'>%s</publish></pubsub>" % (NS_PUBSUB, node, item % "own"), "set", jid))), flush=True)
 
+    c.s.write("<presence/>")
+
     def publish(node, more=""):
         return "set", "<publish node='%s'>%s</publish>%s" % (node, item % "gateway", more)
     bookmark_ = ("<publish node='urn:xmpp:bookmarks:1'><item id='room@rooms.test'><conference xmlns='urn:xmpp:bookmarks:1'/></item></publish>")
-    asks = [("bookmarks publish with options", "set", bookmark_ + options % "whitelist"),
+    # on an account's first run the bookmarks' node is not there yet: an error, but of the user's own server
+    asks = [("bookmarks items before", "get", "<items node='urn:xmpp:bookmarks:1'/>"),
+            ("bookmarks made open", "set", bookmark_ + options % "open"),
+            ("bookmarks publish with options", "set", bookmark_ + options % "whitelist"),
             ("bookmarks items", "get", "<items node='urn:xmpp:bookmarks:1'/>"),
             ("bookmarks one item", "get", "<items node='urn:xmpp:bookmarks:1'><item id='room@rooms.test'/></items>"),
             ("bookmarks retract", "set", "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='room@rooms.test'/></retract>"),
@@ -4138,7 +4144,7 @@ def pepnodes(host, port, name, secret, jid, password):
         sock.sendall(("<iq type='%s' id='p%d' from=%s to=%s><privileged_iq xmlns='urn:xmpp:privilege:2'>"
                       "<iq xmlns='jabber:client' type='%s' id='in%d' from=%s to=%s>%s</iq></privileged_iq></iq>"
                       % (type_, i, quoteattr(name), quoteattr(jid), type_, i, quoteattr(jid), quoteattr(to), payload)).encode())
-        # one after the other, as a gateway does; ejabberd does not answer what it refuses
+        # one after the other, as a gateway does
         until(lambda: "p%d" % i in answers, 2)
     for i, (label, _, _, _) in enumerate(asks):
         el = answers.get("p%d" % i)
@@ -4146,6 +4152,21 @@ def pepnodes(host, port, name, secret, jid, password):
         inner = next((x for x in el.iter() if x.tag == q(NS_CLIENT, "iq")), None) if ran else None
         print("%s: %s" % (label, "allowed" + ("" if inner is None or inner.get("type") == "result" else " (error)") if ran
                          else "no answer" if el is None else "refused"), flush=True)
+    # messages in JID's name: an ordinary one, and what looks like the change of a device list
+    event = "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='%s'>%s</items></event>" % (lists[1], item % "forged")
+    for label, payload in (("message", "<body>as the user</body>"), ("message, a notification", event),
+                           ("message, a notification in a carbon", "<sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'>"
+                            "<message xmlns='jabber:client' from=%s to=%s>%s</message></forwarded></sent>" % (quoteattr(jid), quoteattr(jid), event))):
+        id_ = "m-" + label
+        sock.sendall(("<message id=%s from=%s to=%s><privilege xmlns='urn:xmpp:privilege:2'><forwarded xmlns='urn:xmpp:forward:0'>"
+                      "<message xmlns='jabber:client' type='headline' from=%s to=%s>%s</message></forwarded></privilege></message>"
+                      % (quoteattr(id_), quoteattr(name), quoteattr(jid.split("@", 1)[1]), quoteattr(jid), quoteattr(jid), payload)).encode())
+        until(lambda: id_ in answers, 2)
+        print("%s: %s" % (label, "refused" if id_ in answers and answers[id_].get("type") == "error" else "allowed"), flush=True)
+    c.drain(2)
+    seen = [ET.tostring(e, "unicode") for e in c.events]
+    print("%s got the message: %s" % (jid, yes(any("as the user" in e for e in seen))), flush=True)
+    print("%s was shown no made-up notification: %s" % (jid, yes(not any("urn:test:forged" in e for e in seen))), flush=True)
     # NAME's own requests, not in JID's name: whatever the service says, they reach it
     for i, (node, to) in enumerate((("http://jabber.org/protocol/nick", jid), ("urn:xmpp:avatar:metadata", jid), ("urn:xmpp:avatar:data", jid),
                                     ("urn:xmpp:stickers:0", "pubsub." + jid.split("@", 1)[1]))):
