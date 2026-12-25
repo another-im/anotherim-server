@@ -1,6 +1,5 @@
-# The patches on ejabberd 26.12, in the order ejabberd/Dockerfile (the image,
-# from source) and ejabberd/deb.Dockerfile (the .debs, for ProcessOne's
-# package) apply them to its source, each after the ones above it. The state
+# The patches on ejabberd 26.12, in the order ejabberd/Dockerfile
+# applies them to its source, each after the ones above it. The state
 # of each upstream is above it: a pull request of processone/ejabberd, or
 # "merged, <commit>" for one taken since the release. A patch goes with the
 # release that has it. States of 2026-12-24.

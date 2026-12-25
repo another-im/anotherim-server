@@ -59,9 +59,7 @@ module adds.
 
 anotherim-server's own Prosody (`make env SERVER=prosody`, officially
 supported beside its ejabberd) has the module in its image, enabled, and an
-apushd beside it: nothing to do there. On any other Prosody
-of Debian's, the package of `make modules SERVER=prosody` has it
-(`prosody/MODULES.md`); by hand:
+apushd beside it: nothing to do there. On any other Prosody:
 
 Prosody 13.0 or later on Lua 5.4, as our image and Debian 13 have it. On
 Lua 5.2 the module does not load. 5.3 should do; we have not run it there.

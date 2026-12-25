@@ -1,5 +1,4 @@
-# The browser of tests/module-deb.sh's web CAPTCHA checks: Playwright's
-# headless Chromium and the
+# The browser of the web CAPTCHA checks: Playwright's headless Chromium and the
 # playwright package, driven by tests/captcha/solve.mjs, which is mounted.
 ARG PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
 FROM ${PLAYWRIGHT_IMAGE}

@@ -52,11 +52,9 @@ An administrator can make the first two in a client too. `USER_INVITES=1` at
 
 ## Our modules on a Prosody of your own
 
-`make modules SERVER=prosody` makes one package,
-`dist/prosody-modules-anotherim_<version>_all.deb`, for Prosody 13 on Debian 13
-(Debian's or packages.prosody.im's). It turns nothing on.
-[prosody/MODULES.md](../prosody/MODULES.md) says for each of the seven what it
-gives, what it needs, what to paste, and how to remove it.
+`make modules SERVER=prosody OUT=<folder>` lays them out, with a README: which
+Prosody they are made for and where they go. You are on your own there: we run
+them in our image alone.
 
 ## A stock Prosody without them
 

@@ -25,7 +25,7 @@ Start with the [README](../README.md).
 - [cluster.md](cluster.md): several ejabberd hosts for one domain
 - [move-from-0.1.md](move-from-0.1.md): bringing over a 0.1.x deployment
 
-**Each server, and our modules on a server of your own**
+**Each server**
 
 - [ejabberd.md](ejabberd.md), [prosody.md](prosody.md), [openfire.md](openfire.md)
 

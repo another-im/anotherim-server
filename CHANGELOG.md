@@ -13,6 +13,19 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## 202612.2 (in work)
+
+- **No more packages.** A release is source code and container images. You run our images: nothing changes.
+  The Debian packages `prosody-modules-anotherim` (published with 20261225.0) and `ejabberd-...` (`make module-deb`) get
+  no newer version; what you have installed works on. `make modules SERVER=... OUT=<folder>` lays our modules out as files
+  for whoever wants to try them on a server of their own; we do not test or support that.
+  - To leave the Prosody package: copy the folders into `/usr/local/lib/prosody/modules/`,
+    `apt remove prosody-modules-anotherim`, restart. The configuration stays as it is.
+  - To leave the ejabberd ones: take out of `ejabberd.yml` what our patches alone know (`slot_timeout` and `allow_delete` of
+    `mod_http_upload`, `captcha_if_inviter_invited` of `mod_invites`, `nodes` of `mod_privilege`: without it a gateway has
+    all personal data or none); stop ejabberd; `apt-get remove 'ejabberd-mod-*' ejabberd-patch-captcha-pow`, never
+    `ejabberd` itself; copy the modules' files, start. The patches' mending goes with the package.
+
 ## 202612.1 — 2026-12-25
 
 The first release: a chat server for your own domain, in containers, set up with a few `make` commands.

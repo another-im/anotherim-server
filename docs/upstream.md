@@ -16,7 +16,6 @@ word to look for there.
 | what | from | pin | licence | where the pin is |
 |---|---|---|---|---|
 | [ejabberd](https://github.com/processone/ejabberd) 26.12, source | `https://github.com/processone/ejabberd/archive/refs/tags/26.12.tar.gz` | `26.12`, `sha256:9944fa2dcecb` | GPL-2.0 or later | [ejabberd/Dockerfile](../ejabberd/Dockerfile) `EJABBERD_VERSION`, `EJABBERD_SRC_SHA256` |
-| ProcessOne's package of it, for our `.deb`s alone | `https://github.com/processone/ejabberd/releases/download/26.12/ejabberd_26.12-1_amd64.deb` | `26.12-1`, `sha256:1f951eaed19a` | the same | [ejabberd/deb.Dockerfile](../ejabberd/deb.Dockerfile) `EJABBERD_VERSION`, `EJABBERD_DEB_SHA256` |
 | [Erlang](https://hub.docker.com/_/erlang) image, OTP 28 | `docker.io/library/erlang` | `sha256:c4bccaf81286` | Apache-2.0 | [ejabberd/Dockerfile](../ejabberd/Dockerfile) `ERLANG_IMAGE` |
 | [Debian](https://hub.docker.com/_/debian) image, trixie | `docker.io/library/debian` | `sha256:7792b1f7702a` | each package its own | [ejabberd/Dockerfile](../ejabberd/Dockerfile) `DEBIAN_IMAGE` |
 
@@ -282,6 +281,7 @@ cd .. ; diff -ru monitoring monitoring-ours | less
 - Prosody: its package is installed as it is; the community modules, patched, and ours are copied in.
 - Openfire: compiled from the patched source, and so are its three patched plugins and our two. The REST API plugin is copied as released.
 - PostgreSQL, eturnal, apushd, MUX, tackygram and the web client run from their own images.
+- A release is this source code and the images; there are no packages.
 - Who runs a server builds nothing: `make up` fetches the finished images. `make image` is for those who want to build the server's image themselves.
 
 ## When upstream moves
@@ -291,11 +291,8 @@ with the server's name (a patch that no longer fits stops the build), then the
 server's test. Correct this page; `tests/upstream.sh` says what is missing.
 
 **ejabberd**: in `ejabberd/Dockerfile` `EJABBERD_VERSION` and
-`EJABBERD_SRC_SHA256`; in `ejabberd/deb.Dockerfile` `EJABBERD_VERSION`, the two
-URLs and their SHA-256; in `ejabberd/module-deb.sh` `ejabberd_version` and
-`release_dir`. A patch that goes leaves `ejabberd/patches/` and its line in
-`series`. Then `make image`, `make test-ejabberd`, and for the packages
-`make test-module-deb`.
+`EJABBERD_SRC_SHA256`. A patch that goes leaves `ejabberd/patches/` and its line in
+`series`. Then `make image`, `make test-ejabberd`.
 
 **Prosody**: in `prosody/Dockerfile` `PROSODY_VERSION` and the two sums. For the
 community modules `REV` in `prosody/modules.sha256`, then the sum of each file.

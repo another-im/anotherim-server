@@ -7,7 +7,7 @@
 # modules are in /build/<name>, the patched files in /build/patched, OTP's
 # eunit in /build/otp-lib, the patches' suites in /build/patches/test and
 # upstream's that the patches change in /build/patched-test. Writes
-# /build/out (the image's and the .debs' beams).
+# /build/out (the image's beams).
 set -eu
 root=$EJABBERD_ROOT
 ebin=$(find "$root/lib" -mindepth 1 -maxdepth 1 -type d -name 'ejabberd-*' -print -quit)/ebin

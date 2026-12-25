@@ -133,7 +133,7 @@ default, 30 days, is mod_auth_fast's token lifetime. A live session's
 address comes from ejabberd's own session record and is always listed.
 An account removed takes its record with it.
 
-**Going back to a version that kept them in Mnesia only** (the packages for
+**Going back to a version that kept them in Mnesia only** (ours for
 ejabberd 26.09): the copy into SQL drops the Mnesia table, so that version
 starts with an empty list; no login depends on it. `db_type: mnesia`, set
 before the new version's first start, keeps the list where it is; without
@@ -147,7 +147,7 @@ its info) is visible to the admin's `user_sessions_info` too.
 
 `test/mod_client_access_tests.erl` (the image build, `make test`) and
 `make test-client-access` (tests/client-access.sh, real clients against the
-image); `make test-module-deb` runs the scenario against the package.
+image).
 
 ## Namespaces
 

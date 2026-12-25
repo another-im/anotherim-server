@@ -126,7 +126,7 @@ between them. MUX can run a waiting second one with a lease; how is written at
 the head of `compose.mux.yaml`, and `make env` does not set it up. In a cluster
 too MUX is one instance ([cluster.md](cluster.md)).
 
-## MUX beside an ejabberd package of your own
+## MUX beside an ejabberd of your own
 
 ```sh
 podman run -d --name mux --network host --restart unless-stopped \
@@ -155,7 +155,5 @@ podman run -d --name mux --network host --restart unless-stopped \
 4. The voice ports, the proxy for `sfu.<domain>` to `127.0.0.1:7880`, and
    `-tls-cert` and `-tls-key` for TURN over TLS are yours to set. `-turn off` is
    right only where ejabberd's TURN is on 3478.
-5. Pushes for its rooms need our package `ejabberd-mod-apush`
-   ([ejabberd.md](ejabberd.md)).
 
 MUX's repository has the same as a Podman quadlet, `deploy/mux.container`.

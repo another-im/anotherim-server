@@ -1,7 +1,7 @@
 -- mod_guests.lua itself against Prosody's own util libraries (its SASL
 -- among them), the server around it a stub: who is counted as a guest and
 -- when, whose anonymous logins it answers, what its sweep removes. No
--- network (tests/prosody.sh and tests/prosody-modules.sh have a live guest).
+-- network (tests/prosody.sh has a live guest).
 --   lua5.4 test_guests.lua DIR (in the Prosody image; the image's build runs it)
 local dir = arg[1] or "..";
 package.cpath = "/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;" .. package.cpath;

@@ -63,17 +63,13 @@ every check holds.
 | `test-push-ways`, `test-push-mux` | every kind of registration; MUX's rooms |
 | `test-push-public`, `test-prosody-apush` | other servers' accounts; our module on their Prosody |
 | `test-push-fpush [SERVER=] [WAY=instead\|foreign]` | Monal's push service, fpush, as `push.<domain>` with `PUSH_SERVICE=`, and back to apushd; a client whose push service is on another server; on each server |
-| `test-ejabberd-apush DEBS=DIR` | our package on ProcessOne's server |
 
-## A cluster, and packages
+## A cluster
 
 | `make` | tests |
 |---|---|
 | `test-cluster`, `test-cluster-hosts` | three nodes; three simulated hosts |
 | `tests/cluster-loss.sh`, `tests/cluster-roll.sh` (scripts) | a node lost while people write; 26.09 to 26.12, node by node |
-| `test-module-deb`, `test-ejabberd-deb [PACKAGES=]` | our packages beside ProcessOne's |
-| `test-deb-upgrade FROM_DEBS=DIR` | 26.09 to 26.12 with packages, and back |
-| `test-prosody-modules` | our package on Debian's Prosody |
 
 What has passed on which server, and what was never run, is in the
 [README](../README.md).

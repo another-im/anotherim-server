@@ -1,4 +1,4 @@
-// A browser on ejabberd_captcha's web proof of work (tests/module-deb.sh):
+// A browser on ejabberd_captcha's web proof of work (no script runs it now):
 // Playwright's headless Chromium opens the page and lets the page's own
 // script solve it; nothing here computes a hash.
 //

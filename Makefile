@@ -18,7 +18,7 @@
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-cluster-hosts            live: three hosts of a cluster made by make env MODE=cluster (tests/cluster-hosts.sh)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-ejabberd-apush DEBS=DIR | test-offline | test-ping | test-client-access | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-offline | test-ping | test-client-access | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
@@ -39,13 +39,7 @@
 #   make test-alone [SERVER=]          live: each container killed, all restarted in any order: all is back by itself (tests/alone.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
 #   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by the steps of docs/move-from-0.1.md (tests/move-01.sh)
-#   make test-ejabberd-deb [PACKAGES=] live: ProcessOne's package alone, or with our .debs beside it (tests/ejabberd-deb.sh)
-#   make modules [SERVER=prosody]      our modules alone, for a server you keep yourself, into dist/ with their
-#                                      checksums: Prosody's as one .deb (prosody/MODULES.md), ejabberd's as module-deb's
-#   make test-prosody-modules          live: that .deb on Debian 13's own Prosody (tests/prosody-modules.sh)
-#   make module-deb                    the modules and ejabberd-patch-captcha-pow as .debs for ProcessOne's ejabberd 26.12-1 (ejabberd/module-deb.sh)
-#   make test-module-deb               live: the .debs installed beside ProcessOne's ejabberd 26.12-1 .deb, loaded and used
-#   make test-deb-upgrade FROM_DEBS=DIR  live: a 26.09 .deb server with DIR's packages and its data, upgraded and rolled back
+#   make modules [SERVER=] [OUT=dir]   our modules of that server as files, for a server of your own (modules.sh)
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device (tests/megolm.sh)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
@@ -90,7 +84,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and docs/settings.md; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish module-deb test-module-deb test-deb-upgrade test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ejabberd-apush test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load
+.PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -123,7 +117,7 @@ MUX_IMAGE ?= $(REGISTRY)/mux:0.4.0-rc2
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 # the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
 TURN_IMAGE ?= ghcr.io/processone/eturnal@sha256:88258657ba5e82bd52e58ad3735899ee1b4bddcec08a33aa73dee1671eb2c949
-# apt in the build's RUN steps sees no half-million descriptor table (tests/module-deb.sh)
+# apt in the build's RUN steps sees no half-million descriptor table
 BUILD_ARGS = --ulimit nofile=1024:4096
 # The Delta Chat gateway (DELTAGRAM=1): the mail kept for an older MX and
 # the smarthost; given (empty too) they replace deltagram/env's, else kept.
@@ -150,34 +144,10 @@ publish:
 test:
 	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
 
-# Our modules alone, for a server the operator keeps himself: a server's
-# own <server>/modules.sh makes them, and ejabberd's are module-deb's.
+# Our modules as files, for a server somebody keeps without us (modules.sh).
 .PHONY: modules
 modules:
-	@if [ -x $(server)/modules.sh ]; then $(server)/modules.sh $(ENGINE) dist; \
-	elif [ $(server) = ejabberd ]; then $(MAKE) --no-print-directory module-deb; \
-	else echo "make modules: SERVER=$(server) has no package of its modules yet" >&2; exit 1; fi
-
-# prosody/modules.sh's package on a clean Debian 13 with its own Prosody:
-# installed, used, Prosody upgraded under it, removed. ~3 min.
-.PHONY: test-prosody-modules
-test-prosody-modules:
-	$(MAKE) --no-print-directory modules SERVER=prosody
-	ENGINE=$(ENGINE) tests/prosody-modules.sh
-
-# The modules and the patch package as .debs under dist/, for ProcessOne's
-# ejabberd 26.12-1 .deb (ejabberd/module-deb.sh; each one's README its configuration).
-module-deb:
-	ejabberd/module-deb.sh $(ENGINE) dist
-
-# The .debs of make module-deb beside ProcessOne's own ejabberd .deb (tests/module-deb.sh).
-test-module-deb: module-deb
-	ENGINE=$(ENGINE) tests/module-deb.sh
-
-# A 26.09 .deb server with the packages in FROM_DEBS and data in PostgreSQL,
-# upgraded to the .debs of make module-deb and rolled back (tests/deb-upgrade.sh).
-test-deb-upgrade: module-deb
-	ENGINE=$(ENGINE) FROM_DEBS=$(FROM_DEBS) tests/deb-upgrade.sh
+	./modules.sh $(server) $(ENGINE) $(IMAGE) $(or $(OUT),dist/$(server))
 
 # A login with a FAST token, and the password change it may not make.
 test-login: image
@@ -241,14 +211,12 @@ test-prosody-mux:
 test-prosody-combos:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-combos.sh $(PUSH) $(OURS)
 
-# Switching, updating, the move from the 0.1 line, and somebody else's
-# ejabberd (tests/switch.sh, update.sh, move-01.sh, ejabberd-deb.sh; each
-# file's head says what it checks). The parts' images come from the
+# Switching, updating and the move from the 0.1 line
+# (tests/switch.sh, update.sh, move-01.sh; each file's head says what it checks). The parts' images come from the
 # environment as the Makefile names them; OLD_IMAGE is the image a
 # deployment runs before (update: an older one of this line; move-01: the
-# 0.1.1 image); PACKAGES names our .debs for test-ejabberd-deb (none: the
-# package alone), DEBS their directory.
-.PHONY: test-upload-quota test-upload-quota-cluster test-switch test-update test-move-01 test-ejabberd-deb test-alone
+# 0.1.1 image).
+.PHONY: test-upload-quota test-upload-quota-cluster test-switch test-update test-move-01 test-alone
 test-upload-quota:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) SLOW=$(SLOW) tests/upload-quota.sh $(server)
 test-upload-quota-cluster:
@@ -263,8 +231,6 @@ test-update:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/update.sh $(server)
 test-move-01:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/move-01.sh
-test-ejabberd-deb:
-	ENGINE=$(ENGINE) $(if $(DEBS),DEBS=$(DEBS)) tests/ejabberd-deb.sh $(PACKAGES)
 
 # The limit on failed logins, live from both sides: a client from a private
 # address is never shut out, one from another is after 20 wrong passwords,
@@ -299,7 +265,7 @@ test-probe: image
 
 # The ways to have push side by side: our app's registration, a
 # Conversations-like one and one with no form; with mod_apush, without it,
-# on ProcessOne's image, on its .deb with ours added (tests/push-ways.sh). ~9 min.
+# on ProcessOne's image (tests/push-ways.sh). ~9 min.
 test-push-ways: image
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-ways.sh
 
@@ -307,11 +273,6 @@ test-push-ways: image
 # an encrypted channel's too (tests/push-mux.sh; ROOMS=mux). ~5 min.
 test-push-mux: image
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/push-mux.sh
-
-# ejabberd-mod-apush on ProcessOne's .deb with no apushd of its own, pushing
-# through a public one (tests/ejabberd-apush.sh). DEBS: the .debs' directory. ~3 min.
-test-ejabberd-apush: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) DEBS=$(DEBS) tests/ejabberd-apush.sh
 
 # Pushes to a phone whose connection went quiet without a goodbye (stream
 # management, mod_apush's unacked check, mod_ping) and to an apushd that is away. ~5 min.

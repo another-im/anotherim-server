@@ -13,7 +13,7 @@
 %%%    bounces it after the hook), and a state that is no c2s session's
 %%%    (mod_admin_extra's, mod_privilege's #{jid => JID}) is not checked.
 %%% The <blocked/> in ejabberd_c2s's error and mod_carboncopy's copy are
-%%% checked live by tests/module-deb.sh (xmpp-client.py blocked).
+%%% checked live by xmpp-client.py's command blocked.
 -module(blocking_tests).
 
 -include_lib("eunit/include/eunit.hrl").

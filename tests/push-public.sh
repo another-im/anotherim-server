@@ -27,7 +27,6 @@
 # for the typical one PROSODY_PUSH_EXTENSIONS=1 loads
 # mod_cloud_notify_extensions from there, PROSODY_SMACKS_HIBERNATION sets
 # smacks_hibernation_time and PROSODY_LOG_LEVEL the log's level.
-# FOREIGN_EJ_COMPOSE is one more compose file, foreign-ej.test's (tests/ejabberd-apush.sh).
 #
 # The checks: make env writes apushd's public path and its key; apushd is
 # connected with it on. On each foreign server an account runs the
@@ -67,7 +66,7 @@ export RIG=$state/rig
 export SX_HOME_C2S=$((base + 122)) SX_HOME_C2S_TLS=$((base + 123))
 export SX_EJ_C2S=$((base + 222)) SX_EJ_C2S_TLS=$((base + 223))
 export SX_PR_C2S=$((base + 322)) SX_PR_C2S_TLS=$((base + 323))
-export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:tests/compose.push-public.yaml${FOREIGN_EJ_COMPOSE:+:$FOREIGN_EJ_COMPOSE}
+export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:tests/compose.push-public.yaml
 cd "$root"
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 

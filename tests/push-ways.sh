@@ -3,16 +3,13 @@
 # with our app, one with a client like Conversations and one whose client
 # sends no form are rung by, message by message.
 #
-#   tests/push-ways.sh [ours|noapush|stock|debs]    IMAGE and APUSHD_IMAGE are the images to run
+#   tests/push-ways.sh [ours|noapush|stock]    IMAGE and APUSHD_IMAGE are the images to run
 #
 #   ours      our image as shipped: mod_push with mod_apush
 #   noapush   our image, mod_apush cut out of its ejabberd.yml: mod_push alone
 #   stock     STOCK_IMAGE, ProcessOne's, on tests/probe-stock.yml
-#   debs      ProcessOne's .deb on that configuration with ejabberd-mod-apush
-#             of ours added by its owner, from DEBS, a directory with both
-#             (PATCH=1: ejabberd-patch-captcha-pow too)
 #
-# ProcessOne's defaults take no MUC/Sub subscription, so on stock and debs
+# ProcessOne's defaults take no MUC/Sub subscription, so on stock
 # off is not in the room, and nothing of it is pushed there (a note).
 #
 # Two accounts, each with every registration at once: off, offline and
@@ -42,7 +39,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 mode=${1:-ours}
-case $mode in ours|noapush|stock|debs) ;; *) echo "usage: $0 [ours|noapush|stock|debs]" >&2; exit 2 ;; esac
+case $mode in ours|noapush|stock) ;; *) echo "usage: $0 [ours|noapush|stock]" >&2; exit 2 ;; esac
 IMAGE=${IMAGE:?IMAGE=<the image of the server>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 ERL_IMAGE=$IMAGE
@@ -71,15 +68,11 @@ case $mode in
             [ "${MNESIA:-0}" != 1 ] || sed -i 's/^default_db: sql$/default_db: mnesia/; s/^auth_method: AUTH_METHOD$/auth_method: mnesia/' "$work/ejabberd.yml"
             conf=(-v "$work/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z")
         fi ;;
-    debs)   # mod_push and mod_apush as mod_apush's README says
-        sed 's/^  mod_push: {}$/&\n  mod_apush: {}/' \
-            "$here/probe-stock.yml" >"$work/ejabberd.yml"
-        debs "${DEBS:?the directory of the .debs}" "$work/ejabberd.yml" mod-apush ${PATCH:+patch-captcha-pow} ;;
     stock) IMAGE=$STOCK_IMAGE; conf=(-v "$here/probe-stock.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z") ;;
 esac
-apush=; case $mode in ours|debs) apush=1 ;; esac
+apush=; [ "$mode" != ours ] || apush=1
 start_server --cpus "${CPUS:-1.5}" --memory 2g ${conf[@]+"${conf[@]}"}
-echo "      $mode${OFF:+, without $OFF}${PATCH:+, with ejabberd-patch-captcha-pow}${MNESIA:+, on mnesia}: $IMAGE, ejabberd $(ctl status | sed -n 's/^ejabberd \([^ ]*\) is running.*/\1/p')"
+echo "      $mode${OFF:+, without $OFF}${MNESIA:+, on mnesia}: $IMAGE, ejabberd $(ctl status | sed -n 's/^ejabberd \([^ ]*\) is running.*/\1/p')"
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 nclient() { local n=$1; shift; xmpp_client --name "$NAME-$n" "container:$NAME-pg" "$@"; }
 client() { xmpp_client "container:$NAME-pg" "$@"; }

@@ -195,7 +195,7 @@ below the quota (`unlimited` works too). Nodes made with a small
 owner asked. The apps' saved GIFs and apps are many data items (≤ 72 KB
 each) in one node per audience: at 128 MiB that is up to ~1800 items in
 one node, so `max_items_node` must stay at 10000 (or `unlimited`)
-wherever this module runs — a deployment on ProcessOne's package needs
+wherever this module runs — an ejabberd of your own needs
 that line in its own ejabberd.yml too. Those items count like any other.
 
 ## Files (HTTP upload)
@@ -256,7 +256,7 @@ share its count too, and `account_quota_files_delete` deletes nothing there.
 
 ## Upgrade and removal
 
-On ProcessOne's package (`ejabberd-mod-account-quota`), in
+On an ejabberd of your own ([docs/ejabberd.md](../../../docs/ejabberd.md)), in
 `/opt/ejabberd/conf/ejabberd.yml` under `modules`:
 
 ```yaml

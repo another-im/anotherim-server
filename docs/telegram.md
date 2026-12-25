@@ -84,7 +84,7 @@ needs nothing opened. Calls between different networks were never tried.
 Any other setting of tackygram goes as a `KEY=value` line into
 `state/<domain>/tackygram/env`; `make env` keeps it.
 
-## Behind nginx, beside an ejabberd package of your own
+## Behind nginx, beside an ejabberd of your own
 
 There the gateway is started by hand, with `-http-listen 127.0.0.1:5380` and
 `-proxy-url https://<host>/tg/`. In the server block of that host:

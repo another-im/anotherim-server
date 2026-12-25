@@ -4,9 +4,7 @@
 # own Erlang/OTP 28 runtime on Debian trixie, with the organisation's modules
 # compiled against that release with its own erl, which is the only pairing
 # BEAM files are safe in. The modules are ejabberd/modules/*; where each patch
-# stands upstream: ejabberd/patches/series and docs/ejabberd.md.
-# The same patches and modules for ProcessOne's package of the same release:
-# ejabberd/deb.Dockerfile.
+# stands upstream: ejabberd/patches/series and docs/upstream.md.
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is
