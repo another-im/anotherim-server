@@ -210,4 +210,5 @@ commit it came in), and a dry test like `tests/mux.sh` for a new part
 
 another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`, and
 only these: every module and apushd read, advertise, answer and send them
-alone.
+alone. Each one stands in [out-of-standard.md](out-of-standard.md), and a change
+that adds or retires one changes that page.

@@ -1,0 +1,27 @@
+# Names of ours on docs/out-of-standard.md that this repository's code does
+# not have, since they are another repository's: NAME REPOSITORY a line, the
+# name without https://ns.another.im/. tests/out-of-standard.sh reads it.
+contact/0 tackygram
+spans/0 tackygram
+animation/0 tackygram
+gateway-login/1 tackygram
+room/1 tackygram
+service/0 tackygram
+folders/0 tackygram
+mtproto/1 tackygram
+mtproto-e2e/0 tackygram
+jingle/gateway-sas/0 tackygram
+hat/admin tackygram
+schedule/0 tackygram
+mail/0 deltagram
+mux/0 mux
+mux/perm/0 mux
+mux/hat mux
+mux/policy/0 mux
+mux/audit/0 mux
+mux/clear/0 mux
+mux/pubsub-node-bookmark/0 mux
+mux/voice/0 mux
+push/check/0 apushd
+push/webpush/0 apushd
+push/fcm/0 apushd
