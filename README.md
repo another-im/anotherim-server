@@ -234,7 +234,8 @@ How far each server has been run together with each part, on 2026-12-24,
 19:59. Numbers are checks passed / failed. **whole**: the full run of that
 version, clean, or with each failure shown to be the test's. **part**: some
 of it, or an earlier version, as named. **none**: never run together. The
-work goes on; this table is renewed with it.
+work goes on; this table is renewed with it. No push to a phone was tried
+with a real foreign client yet, on any server.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
@@ -254,6 +255,7 @@ work goes on; this table is renewed with it.
 | matrigram 0.1.0-rc1, in work | part, with a real Synapse and Element Web, on 26.09: one-to-one messages, rooms, calls with sound both ways, against a test peer and not yet a real XMPP app; files and 26.12 not yet | part, with a real Synapse and Element Web: the same, all clean | none |
 | all parts at once | MUX 0.3.3 and tackygram 0.6.5: 41/0 | MUX 0.3.3 and tackygram 0.6.5: in the whole run above | MUX 0.3.3 and tackygram 0.6.5: in the whole run above |
 | a person's day with our real client engine (libtacky 1.4.5 and 1.5.0-rc1) | its move from 0.1 with 1.4.5 and 1.5.0-beta1 seen | **whole**: 51/0 | none |
+| real clients of others, one run each, night of 2026-12-25 | part. Dino 0.5.1: log in, a password change in the app, messages, rooms and pictures each way, all encrypted, a correction, messages while offline, a second device with the archive, an audio call to another Dino heard both ways. Conversations 2.21.5: log in, an account by an invitation link (not openly), encrypted messages and rooms, pictures, messages while it was closed. Gajim 2.1.1: log in, an account (the proof solved on a web page), encrypted messages with Conversations, rooms, pictures. Profanity 0.15.0: log in, messages, a public room; it cannot register. No call through a NAT | part. Dino 0.5.1: log in with PLAIN inside TLS, encrypted messages each way | part. Dino 0.5.1: log in, encrypted messages each way |
 | the move of a 0.1.x deployment | **whole**: 32/0 with 300,000 messages; by the README's own commands in one shell 37/0, an empty or a cut file stops it; our client engine sees nothing but an ordinary restart | | |
 | parts turned on, off and on again on a running server | **whole**: 43/0; an update of a running one 18/0, 35 seconds | **whole**: 43/0; every switch restarts the server | not yet |
 
