@@ -1,0 +1,72 @@
+Subject: `mod_push` clears its cached list of a person's devices after the change is in the database, not before
+Why: whoever read the list in between kept the old one for the cache's life, two hours in our image: a phone that
+  signed in at that moment stayed silent, or one that was signed off was still pushed to
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+mod_push: drop the cached list of a user's sessions after the write
+
+store_session/6 dropped the cached list of the user's push sessions, then
+wrote the new session to the database. A lookup in between, for a message
+that arrives just then, read the list without the session and cached it.
+Nothing dropped it again: the client had its push enabled, and got none
+until the user's next change or the end of cache_life_time. The same in
+delete_sessions/4, the other way round: a disabled session stayed in the
+cached list and was still notified.
+
+Now the list is dropped after the write, as delete_session/3 does it. A
+lookup that is under way then does not cache what it read: ets_cache:delete
+counts as a change.
+
+diff --git a/src/mod_push.erl b/src/mod_push.erl
+index 5e43a9d..2c995e6 100644
+--- a/src/mod_push.erl
++++ b/src/mod_push.erl
+@@ -622,15 +622,18 @@ store_session(LUser, LServer, ID, PushJID, Node, XData) ->
+     delete_session(LUser, LServer, PushJID, Node),
+     case use_cache(Mod, LServer) of
+ 	true ->
++	    Ret = ets_cache:update(
++		    ?PUSH_CACHE,
++		    {LUser, LServer, ID}, {ok, {ID, PushJID, Node, XData}},
++		    fun() ->
++			    Mod:store_session(LUser, LServer, ID, PushJID, Node,
++					      XData)
++		    end, cache_nodes(Mod, LServer)),
++	    %% After the write: a lookup during it caches the list without
++	    %% this session.
+ 	    ets_cache:delete(?PUSH_CACHE, {LUser, LServer},
+ 			     cache_nodes(Mod, LServer)),
+-	    ets_cache:update(
+-		?PUSH_CACHE,
+-		{LUser, LServer, ID}, {ok, {ID, PushJID, Node, XData}},
+-		fun() ->
+-			Mod:store_session(LUser, LServer, ID, PushJID, Node,
+-					  XData)
+-		end, cache_nodes(Mod, LServer));
++	    Ret;
+ 	false ->
+ 	    Mod:store_session(LUser, LServer, ID, PushJID, Node, XData)
+     end.
+@@ -706,18 +709,14 @@ delete_sessions(LUser, LServer, LookupFun, Mod) ->
+ 	{ok, []} ->
+ 	    {error, notfound};
+ 	{ok, Clients} ->
+-	    case use_cache(Mod, LServer) of
+-		true ->
+-		    ets_cache:delete(?PUSH_CACHE, {LUser, LServer},
+-				     cache_nodes(Mod, LServer));
+-		false ->
+-		    ok
+-	    end,
+ 	    lists:foreach(
+ 	      fun({ID, _, _, _}) ->
+ 		      ok = Mod:delete_session(LUser, LServer, ID),
+ 		      case use_cache(Mod, LServer) of
+ 			  true ->
++			      ets_cache:delete(?PUSH_CACHE,
++					       {LUser, LServer},
++					       cache_nodes(Mod, LServer)),
+ 			      ets_cache:delete(?PUSH_CACHE,
+ 					       {LUser, LServer, ID},
+ 					       cache_nodes(Mod, LServer));

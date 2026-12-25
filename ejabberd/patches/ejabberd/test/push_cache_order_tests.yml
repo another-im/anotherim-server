@@ -1,0 +1,10 @@
+# The ejabberd push_cache_order_tests starts: mod_push alone, its
+# registrations in Mnesia, cached.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+listen: []
+modules:
+  mod_push:
+    use_cache: true

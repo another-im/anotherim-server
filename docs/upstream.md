@@ -108,7 +108,7 @@ States of 2026-12-25.
 ### ejabberd
 
 <!-- made patches ejabberd/patches/ejabberd -->
-18 patches, applied in the order of the numbers.
+19 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -130,6 +130,7 @@ States of 2026-12-25.
 | [`16-http-upload-delete`](../ejabberd/patches/ejabberd/16-http-upload-delete.patch) | an option that lets a person delete a file they uploaded | only the administrator could, on the disk. As proposed in [xsf/xeps 1584](https://github.com/xsf/xeps/pull/1584), which is open | not offered yet |
 | [`17-privilege-nodes`](../ejabberd/patches/ejabberd/17-privilege-nodes.patch) | `mod_privilege` can name the personal nodes (PEP) a gateway may use | before, it was all of them or none; more in [ejabberd.md](ejabberd.md#the-patches) | not offered yet |
 | [`18-push-final-errors`](../ejabberd/patches/ejabberd/18-push-final-errors.patch) | `mod_push` drops a device's push registration only when the push service says that the device is gone or not accepted | any error dropped it: a push service restarted at the wrong moment, and the phone stayed silent until its app was opened | not offered yet |
+| [`19-push-cache-order`](../ejabberd/patches/ejabberd/19-push-cache-order.patch) | `mod_push` clears its cached list of a person's devices after the change is in the database, not before | whoever read the list in between kept the old one for the cache's life, two hours in our image: a phone that signed in at that moment stayed silent, or one that was signed off was still pushed to | not offered yet |
 <!-- end -->
 
 **Ours, new code** (`ejabberd/modules/`):
