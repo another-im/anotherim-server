@@ -27,7 +27,7 @@
 #                                      live: Monal's fpush in apushd's place, and as another server's push service (tests/push-fpush.sh)
 #   make test-ejabberd [SETTINGS="ROOMS=mux ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
-#   make test-prosody-mux         live: MUX as the rooms of a Prosody deployment (tests/prosody-mux.sh)
+#   make test-prosody-mux [ROOMS=muc]  live: MUX as the rooms of a Prosody deployment; muc: pushes in its own (tests/prosody-mux.sh)
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
@@ -191,7 +191,7 @@ test-prosody:
 # (tests/prosody-combos.sh).
 .PHONY: test-prosody-mux test-prosody-combos
 test-prosody-mux:
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh $(ROOMS)
 test-prosody-combos:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-combos.sh $(PUSH) $(OURS)
 

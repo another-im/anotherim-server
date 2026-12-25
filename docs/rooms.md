@@ -8,7 +8,7 @@ the two and never both, made **before the first `make up`**:
 | `muc` (the default) | the server's own rooms (XEP-0045), which every client knows | channels, voice and invite links; guests |
 | `mux` | [MUX](https://dev.another.im/another-im/mux): text, voice and feed channels in one room, members, roles, invite links, [guests](guests.md) | see below |
 
-With both an ordinary client joins rooms, talks in them and makes new ones.
+With either, an ordinary client joins rooms, talks in them and makes new ones.
 
 **MUX 0.4.0-rc2 is a pre-release.**
 

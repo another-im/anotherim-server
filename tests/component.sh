@@ -383,7 +383,7 @@ check "with it, RESERVED_NAMES is that list" line "$t/state/ro.$D/settings.env" 
 # a cluster: what runs once (a component with a secret) runs on the hosts
 # that say so; the settings of the server are the same on all
 cl=(MODE=cluster SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" IP=192.0.2.8 BRIDGE_TEST=1)
-mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.1 ROOMS=mux BRIDGE=1 >/dev/null
+mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.1 ROOMS=mux BRIDGE=1 IMAGE=registry.example.org/im/knows:1 >/dev/null
 c1=$t/state/c1.$D
 check "MODE=cluster: the parts run on the first host" \
     line "$c1/compose.env" COMPOSE_FILE=compose.yaml:compose.cluster.yaml:compose.mux-cluster.yaml:components/bridge/cluster.yaml:state/c1.$D/compose.nodes.yaml

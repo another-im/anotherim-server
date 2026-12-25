@@ -3,7 +3,10 @@
 # with a stock client meets them; MUX's own suites test MUX, this tests the
 # deployment around it.
 #
-#   tests/prosody-mux.sh     IMAGE, APUSHD_IMAGE, MUX_IMAGE are the images to run
+#   tests/prosody-mux.sh [mux|muc]     IMAGE, APUSHD_IMAGE, MUX_IMAGE are the images to run
+#
+# muc: Prosody's own rooms and no MUX, for the pushes alone tests/prosody.sh has not:
+# a desktop left standing in the room, the sealed wake to a held session.
 #
 # The image's configuration is what runs (and this tree's mod_apush.lua over
 # the image's), with SASL PLAIN allowed (the stock
@@ -27,7 +30,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-IMAGE=${IMAGE:?} APUSHD_IMAGE=${APUSHD_IMAGE:?} MUX_IMAGE=${MUX_IMAGE:?}
+ROOMS=${1:-mux}
+case $ROOMS in mux|muc) ;; *) echo "usage: $0 [mux|muc]" >&2; exit 2 ;; esac
+IMAGE=${IMAGE:?} APUSHD_IMAGE=${APUSHD_IMAGE:?} MUX_IMAGE=${MUX_IMAGE:-}
 DOMAIN=${COMBO_DOMAIN:-pmux.test} IP=192.0.2.62
 state=$root/state/$DOMAIN
 project anotherim-prosody-mux
@@ -53,7 +58,7 @@ on_exit cleanup
 [ ! -f "$state/combo.yaml" ] || compose down -v >/dev/null 2>&1 || true
 wipe
 
-mk env SERVER=prosody IP=$IP REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=1 ROOMS=mux \
+mk env SERVER=prosody IP=$IP REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=1 ROOMS=$ROOMS \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" 2>&1 | sed 's/^/      /'
 mk certs-selfsigned >/dev/null
 cfg=$state/combo.cfg.lua
@@ -65,7 +70,8 @@ printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    po
     "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
     "      - $root/prosody/modules/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
     "  postgres: {cpus: 0.5, mem_limit: 1g, command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]}" '  apushd: {cpus: 0.25, mem_limit: 256m}' \
-    '  turn: {cpus: 0.25, mem_limit: 256m, ports: !reset []}' '  mux: {cpus: 1, mem_limit: 1g, ports: !reset []}' > "$state/combo.yaml"
+    '  turn: {cpus: 0.25, mem_limit: 256m, ports: !reset []}' > "$state/combo.yaml"
+[ $ROOMS = muc ] || echo '  mux: {cpus: 1, mem_limit: 1g, ports: !reset []}' >> "$state/combo.yaml"
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -78,21 +84,26 @@ compose up -d >/dev/null 2>&1 || true
 up() { pctl shell "server:version()" >/dev/null 2>&1; }
 check "Prosody runs" wait_for 120 up
 [ "$fail" = 0 ] || { compose logs --tail 40 prosody; exit 1; }
+if [ $ROOMS = mux ]; then
 wait_for 150 logged mux "connected as $svc" || true
 check "MUX is connected as $svc" logged mux "connected as $svc"
 [ "$fail" = 0 ] || { compose logs --tail 30 mux; exit 1; }
-for u in ann bob carol faye dave frank olga pia mona rhea sam tess ulla vera wade; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
+fi
+for u in ann bob carol faye dave frank hugo olga pia mona rhea sam tess ulla vera wade; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
 
 # --- rooms
 # as a client does it: it enters an address nobody has and, told that the room is new (201), sends the settings form
 out=$(c ownroom ann@$DOMAIN secret-ann stock@$svc ann "made the stock way"; c mammuc bob@$DOMAIN secret-bob stock@$svc bob)
 check "a room made the stock way, by entering an unused address and sending its form, and read by another" \
     eval 'has "made: result" && matches "^archived stock@.*made the stock way"'
+room=stock@$svc
+if [ $ROOMS = mux ]; then
 out=$(c muxroom ann@$DOMAIN secret-ann $svc lounge)
 check "a room made by MUX's own request ($out)" matches "^created lounge@$svc"
 room=lounge@$svc
 out=$(c groupchat ann@$DOMAIN secret-ann $room ann "hello mux"; c mammuc bob@$DOMAIN secret-bob $room bob)
 check "a stock client speaks there and another reads its archive" matches "^archived lounge@.*hello mux"
+fi
 out=$(c services ann@$DOMAIN secret-ann)
 note "the domain's services: $(sed -n 's/^items: //p' <<<"$out")"
 
@@ -123,6 +134,7 @@ step() {        # step WHAT A B: what the phones of A (apush) and B (plain) were
     last[$2]=$a last[$3]=$b
 }
 declare -A last
+if [ $ROOMS = mux ]; then
 # members who are not in the room: subscribed (MUC/Sub), then logged out with push on
 for u in olga pia; do
     out=$(c room $u@$DOMAIN secret-$u $room $u | tail -2)
@@ -169,11 +181,14 @@ last[olga]=$(kinds tok-olga) o0=$(offline olga)
 c hold olga@$DOMAIN secret-olga 25 +20 >/dev/null
 check "a desktop signs in and takes the room's kept lines ($o0, then $(offline olga)): the phone is told of none ($(delta "${last[olga]}" "$(kinds tok-olga)"))" \
     eval '[ "$o0" -gt 0 ] && [ "$(offline olga)" = 0 ] && [ "$(kinds tok-olga)" = "${last[olga]}" ]'
+fi
 
 sealed_line() {     # sealed_line ROOM ID CHILDREN
     echo "<message to='$1' type='groupchat' id='$2'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$3<store xmlns='urn:xmpp:hints'/></message>"
 }
+pushed() { delta "${last[$1]}" "$(kinds tok-$1)"; }
 sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
+if [ $ROOMS = mux ]; then
 # --- a desktop online outside the room, the phone's session over: tess at level all, ulla at mentions. The desktop
 # gets what the room sends to the bare address; the phone is to be told of it as with no desktop at all
 c room tess@$DOMAIN secret-tess $room tess >/dev/null
@@ -182,7 +197,6 @@ enable tess offline "${apush_fields[@]}" >/dev/null
 enable ulla offline "${apush_fields[@]}" "apushMentionsOnly=$room ulla" >/dev/null
 for u in tess ulla; do c hold $u@$DOMAIN secret-$u 400 +400 > "$state/$u.log" 2>&1 & done
 wait_for 60 eval 'grep -q ready "$state/tess.log" && grep -q ready "$state/ulla.log"' || true
-pushed() { delta "${last[$1]}" "$(kinds tok-$1)"; }
 desk() {        # desk WHAT TESS ULLA: what each phone is to be told of it
     sleep 25    # the push window, twenty seconds, over
     local t u; t=$(pushed tess) u=$(pushed ulla)
@@ -194,6 +208,7 @@ desk "a message" message+1 nothing
 for u in tess ulla; do last[$u]=$(kinds tok-$u); done
 c fmuc frank@$DOMAIN secret-frank $room frank mention:tess mention:ulla >/dev/null
 desk "a mention of each" message+2 message+1     # ulla's is a message like any to tess
+fi
 
 # --- the desktop standing IN the room, unused, the phone's session over: the first at level all (bookmarked), the
 # second at mentions and asking for sealed wakes
@@ -228,7 +243,7 @@ within() {      # within ROOM ALL ONLY WHAT
     # before, so the phone's older notice is withdrawn (read)
     check "a desktop standing in $what, the account's own lines from another device: none for them [$t] [$v]" [ "$t / $v" = "message+1 read+1 / read+1" ]
 }
-within $room vera wade "the MUX room"
+within $room vera wade "the room"
 
 # --- the sealed wake: encrypted lines in a room on mentions only. rhea is signed out, in the MUX room;
 # her phone asked for it (apushSealed), sam's did not.
@@ -267,6 +282,7 @@ print(round((t.get("third", 0) - t.get("first", 0)) / 1000))' 2>/dev/null || ech
     out=$(kinds tok-$who)
     check "$3: apushd took each for a wake-up ($out)" grep -qE '^message=0 (wake=4 sealed=0|wake=0 sealed=4) call=0 ' <<<"$out"
 }
+if [ $ROOMS = mux ]; then
 for u in rhea sam; do c room $u@$DOMAIN secret-$u $room $u >/dev/null; done
 enable rhea offline "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=$room rhea" >/dev/null
 enable sam offline "${apush_fields[@]}" "apushMentionsOnly=$room sam" >/dev/null
@@ -280,10 +296,15 @@ again() { [ "$(compose logs --no-log-prefix mux 2>&1 | grep -c "connected as $sv
 check "MUX stopped and started connects again" wait_for 150 again
 out=$(c mammuc bob@$DOMAIN secret-bob $room bob)
 check "the room and its archive are still there" matches "^archived lounge@.*hello mux"
+else
+    out=$(enable hugo hibernate "join=$room/hugo" "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=$room hugo")
+    check "a phone held in the room enables push" matches "^push: result"
+    sealed_row hugo $room "a held session in the room"
+fi
 
 errors=$(compose logs --no-log-prefix prosody 2>&1 | grep -E '[[:space:]](error|warn)[[:space:]]' || true)
 [ -z "$errors" ] || { echo "      Prosody's errors and warnings:"; sed 's/^/        /' <<<"$errors" | cut -c1-260 | sort | uniq -c | sort -rn | head -20; }
-muxerr=$(compose logs --no-log-prefix mux 2>&1 | grep -i -E 'error|panic|traceback' | head -10 || true)
+muxerr=$([ $ROOMS = muc ] || compose logs --no-log-prefix mux 2>&1 | grep -i -E 'error|panic|traceback' | head -10 || true)
 [ -z "$muxerr" ] || { echo "      MUX's lines with an error:"; sed 's/^/        /' <<<"$muxerr" | cut -c1-260; }
 log_clean
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
