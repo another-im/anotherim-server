@@ -399,7 +399,7 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 
 %% Our own namespaces are https://ns.another.im/ names only (libtacky 1.3
 %% on); libtacky 1.2.x's urn:tacky: ones, deprecated since 2026-11-21, are
-%% neither read nor advertised (README, "Namespaces").
+%% neither read nor advertised (docs/components.md).
 -define(NS_JMI, <<"urn:xmpp:jingle-message:0">>).
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).

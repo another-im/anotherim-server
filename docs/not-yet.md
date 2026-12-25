@@ -1,0 +1,36 @@
+# Not yet: Delta Chat and Matrix
+
+Neither gateway has a released image. `make env` answers `DELTAGRAM=1`,
+`MATRIGRAM=1` and the words `imap` and `matrix` of `PROTOCOLS` with "not
+available yet", unless you name an image of your own (`DELTAGRAM_IMAGE=`,
+`MATRIGRAM_IMAGE=`). Without them no mail runs and no Matrix server is
+reachable. ejabberd's own Matrix gateway is switched off: `MATRIX_GW=1` is
+refused, and a deployment that had it on loses it at the next `make env`. Keep
+such a deployment's `secrets.env` and database: they hold its Matrix key and
+the list of its users' Matrix rooms, which are out of reach meanwhile.
+
+What the two will be, and what is prepared:
+
+| | [deltagram](https://dev.another.im/another-im/deltagram) | [matrigram](https://dev.another.im/another-im/matrigram) |
+|---|---|---|
+| gives | chats with Delta Chat users, by encrypted mail; every user is reachable there under their own address | chats and rooms with Matrix users; every user is `@name:<domain>` there |
+| is not | a mail server with mailboxes | a server for Matrix apps |
+| name | `delta.<domain>` | `matrix.<domain>` |
+| port to open | 25 tcp, in and out | 8448 tcp |
+| settings | `LEGACY_MX=host[:port]`: where other mail of the domain goes; `SMARTHOST='host:port [user:pass]'`: a way out where port 25 is blocked | `MATRIX_FEDERATION=on`: lets it federate although `FEDERATION` is `off` or a list |
+| **back up** | `state/<domain>/deltagram/key` and `dkim.pem`, and the volume `deltagram` | the volume `matrigram`: a lost signing key makes the domain a stranger to every Matrix server, for good |
+| serves | the first domain | the first domain; one instance, in a cluster too |
+
+deltagram makes this host the domain's mail server, so before you try it:
+
+- `make dns ... DELTAGRAM=1` prints MX, SPF, DKIM and DMARC. **The domain's mail
+  then comes here.** If there is an SPF record, add `a mx` to it; do not add a
+  second one.
+- Ask your hosting provider to point the address back at the domain (PTR).
+  Most receivers refuse mail without it.
+- Rootless Podman needs `sysctl net.ipv4.ip_unprivileged_port_start=25`.
+- A lost `dkim.pem` is made anew by `make env`; change the DNS record with it.
+  With a lost `key` the queued mail and the users' settings are gone.
+- Strangers' messages come as contact requests.
+  `DELTAGRAM_STRANGERS=encrypted` in a compose override refuses them. Each user
+  chooses in the gateway's settings whether ordinary mail reaches them.

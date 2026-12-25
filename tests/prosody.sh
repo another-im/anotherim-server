@@ -141,7 +141,7 @@ out=$(c invitereg $DOMAIN postmaster secret-p "$(invite $DOMAIN)"; c invitereg $
 sed 's/^/      /' <<<"$out"
 check "nor a reserved name, with an invitation either: both refused as not acceptable, neither for want of an invitation nor for haste" \
     eval '[ "$(grep -c "^register [^:]*: error not-acceptable" <<<"$out")" = 2 ] && ! grep -qi "invitation\|wait\|resource-constraint" <<<"$out"'
-# the README's command for the first admin: an invitation for a name of a person's; one for `admin` could not be used
+# the command of docs/prosody.md for the first admin: an invitation for a name of a person's; one for `admin` could not be used
 out=$(c invitereg $DOMAIN erin secret-erin "$(invite --admin erin@$DOMAIN)"; c invitereg $DOMAIN admin secret-a "$(invite --admin admin@$DOMAIN)")
 sed 's/^/      /' <<<"$out"
 check "an admin's invitation registers the name it gives, and admin with one is refused as a reserved name" \

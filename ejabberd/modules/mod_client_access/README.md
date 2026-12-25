@@ -154,5 +154,5 @@ image); `make test-module-deb` runs the scenario against the package.
 The namespaces of ours named here are `https://ns.another.im/...`
 (libtacky 1.3 on), and only these: their first names, `urn:tacky:...`
 (libtacky 1.2.x), deprecated since 2026-11-21, are no longer read,
-advertised or answered in, as the repository's README says
+advertised or answered in, as the repository's docs/components.md says
 ("Namespaces").

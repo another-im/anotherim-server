@@ -1,0 +1,150 @@
+# Settings
+
+Give a setting to `make env`, then run `make up`:
+
+```sh
+make env DOMAIN=chat.example.org IP=203.0.113.7 FEDERATION=off
+make up  DOMAIN=chat.example.org
+```
+
+`make env` checks everything before it writes, so a refused one changes
+nothing. It keeps every setting you do not name, all secrets and all keys. A
+part is turned off with `0` (`MUX=0`); its data stays.
+
+**Fixed** in the last column: the choice decides where data lies or who an
+address is. Until the first `make up` you may change it. After that `make env`
+refuses, and says what would be left behind. No release moves that data for
+you yet. If you have moved it yourself, add `CONVERTED=1` once. If the
+deployment holds nothing you keep, start over: [install.md](install.md),
+"Throwing a trial away".
+
+## The deployment
+
+| setting | what it does | default | |
+|---|---|---|---|
+| `DOMAIN` | the XMPP domain, in small letters | required | fixed |
+| `IP` | the server's public IPv4 address, also for calls and file transfers | required | free |
+| `SERVER` | `ejabberd`, `prosody` or `openfire` | `ejabberd` | fixed |
+| `CERTS` | `files`: your certificate; `acme`: Let's Encrypt | `files` | free |
+| `ACME_URL` | the ACME directory, with `CERTS=acme` | Let's Encrypt's | free |
+| `FEDERATION` | `on`, `off`, or the domains it is with ([federation-domains.md](federation-domains.md)) | `on` | free |
+| `MORE_DOMAINS` | more domains on the one server; ejabberd alone | none | adding is free, taking out is fixed |
+| `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place ([rooms.md](rooms.md)) | `muc` | fixed |
+| `ROOMS_BY_JOIN` | with `ROOMS=mux`: 1 lets a client make a room by joining an unused address | 1 on a new deployment, else 0 | free |
+| `ROOMS_DOMAINS` | with `ROOMS=mux` and `MORE_DOMAINS`: the domains that have rooms | all | taking out is fixed |
+| `PROTOCOLS` | a short way to the parts: `xmpp`, `imap`, `matrix`. Nothing is released behind the last two ([not-yet.md](not-yet.md)) | `xmpp` | free |
+| `NOFILE` | file descriptors of the server's container; with rootless Podman your user's hard limit at most | 524288 | free |
+| `CONVERTED` | 1, once, beside a new value of a fixed choice (`ROOMS_CONVERTED=1`: the older word, for `ROOMS`) | | not kept |
+| `MOVED_FROM_01` | 1, once, in [the move from 0.1.x](move-from-0.1.md) | | not kept |
+
+## Accounts and uploads
+
+| setting | what it does | default | |
+|---|---|---|---|
+| `POW_DIFFICULTY` | the registration's proof of work in hex digits. 6 is a few seconds; each digit more takes 16 times as long. Not on Prosody | 6 | free |
+| `REGISTRATION_TIMEOUT` | seconds between registrations from one address, or `infinity` for no limit in time | 600 | free |
+| `USER_INVITES` | Prosody alone: 1 lets every account invite new accounts | 0 | free |
+| `ANONYMOUS_POW` | the guests' proof of work: `auto` (as `POW_DIFFICULTY`; 6 on Prosody), hex digits, or 0 for none | `auto` | free |
+| `UPLOAD_URL` | where clients put and get files ([uploads.md](uploads.md)) | `https://upload.<domain>/files/`; Openfire `.../httpfileupload/` | free |
+| `UPLOAD_PORT` | the uploads' port on the host's loopback, for your proxy | 5445 | free |
+| `HEAP` | Openfire alone: the Java heap, such as `1g` | `512m` | free |
+
+## The database
+
+| setting | what it does | default | |
+|---|---|---|---|
+| `SQL_HOST`, `SQL_PORT` | your PostgreSQL; not given: a bundled one ([postgresql.md](postgresql.md)) | `postgres`, 5432 | fixed |
+| `SQL_DATABASE` | its database | the server's name | fixed |
+| `SQL_USER` | its user | the server's name | free |
+| `SQL_PASSWORD` | letters, digits and `. _ ~ -`, a letter first | made once | free |
+| `SQL_POOL` | connections of a node; 32 past tens of thousands of users. Not on Prosody | 10 | free |
+| `SQL_SSL` | 1 for TLS (not tried) | 0 | free |
+
+The bundled PostgreSQL takes its user and password at its very first start
+alone. Later, change them inside it first (`ALTER USER`).
+
+## A cluster (ejabberd alone, [cluster.md](cluster.md))
+
+| setting | what it does | default | |
+|---|---|---|---|
+| `MODE` | `single` or `cluster` | `single` | fixed |
+| `NODE` | this host's private IPv4 address | required | by the steps in cluster.md |
+| `SEED` | the node this one joins; empty on the first | none | free |
+| `UPLOAD_DIR` | the directory every node mounts | required | fixed |
+| `ERL_DIST_PORT` | the port the nodes talk on | 4370 | free |
+| `CLUSTER` | the private addresses of all nodes, for MUX and the gateways | those known here | free |
+| `PARTS_HERE` | 1: MUX and the gateways run on this host | 1 without `SEED`, else 0 | free |
+
+## Push ([push.md](push.md))
+
+| setting | what it does | default | |
+|---|---|---|---|
+| `FCM_KEY` | path of the Firebase service account's key; copied once | none | free |
+| `APNS_KEY_ID`, `APNS_TEAM_ID`, `IOS_BUNDLE` | needed at **every** `make env` once `apushd/apns.p8` is there | none | not kept |
+| `PUBLIC_PUSH` | 1 opens `push.<domain>` to other servers' accounts | 0 | free |
+| `PUBLIC_PUSH_DENY` | servers refused there | none | free |
+
+## The parts
+
+| setting | what it does | default | |
+|---|---|---|---|
+| `MUX` | 1: the group rooms ([rooms.md](rooms.md)) | 0 | free |
+| `MUX_WEB` | the web app that takes the rooms' guests; empty for none | `https://web.<domain>/` | free |
+| `TACKYGRAM` | 1: the Telegram gateway ([telegram.md](telegram.md)) | 0 | free |
+| `TG_API_ID`, `TG_API_HASH` | your application's, from https://my.telegram.org | none | free |
+| `TACKYGRAM_HTTPS_PORT` | the port of its media links | 5444 | free |
+| `TACKYGRAM_CALL_PORTS` | UDP ports of its calls | `50300-50399` | free |
+| `TACKYGRAM_CALL_IP` | the address its calls announce; give it at **every** `make env` | `IP` | not kept |
+| `TACKYGRAM_CALL_STUN` | the STUN server it asks; empty for none | `stun:<domain>:3478` | free |
+| `TACKYGRAM_TEST_DC` | 1: Telegram's test servers, for test accounts | 0 | free |
+| `DELTAGRAM`, `MATRIGRAM` | no released image ([not-yet.md](not-yet.md)) | 0 | free |
+| `IMAGE`, `APUSHD_IMAGE`, `..._IMAGE` | another image ([update-backup.md](update-backup.md)) | the release's | free |
+
+## What a server refuses
+
+`make env` says why, names the server that can, and writes nothing.
+
+| server | refused |
+|---|---|
+| ejabberd | `USER_INVITES` (every account may invite there) |
+| Prosody | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` as a list, `POW_DIFFICULTY`, `SQL_POOL` |
+| Openfire | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` other than `on`, `USER_INVITES` |
+| all | `MATRIX_GW=1`; two parts on one port |
+
+## The files in `state/<domain>/`
+
+`make env` writes them, and no other user of the host may enter the directory.
+Keep it: it holds every secret.
+
+| file | what it holds |
+|---|---|
+| `compose.env` | the project's name, compose files, images, choices |
+| `settings.env` | the server's settings, without secrets |
+| `secrets.env` | passwords and secrets, made once: the database's (`SQL_PASSWORD`), the TURN secret, `ERLANG_COOKIE`, each part's own |
+| `postgres.env` | the bundled PostgreSQL's user, database and password |
+| `prosody.env`, `openfire.env`, `turn.env` | the same secrets as those servers read them; `openfire.env` has `ADMIN_PASSWORD` |
+| `certs/` | your certificate |
+| `dns.zone` | what `make dns` printed last |
+| `apushd/` | push: settings and keys |
+| `mux/`, `tackygram/`, `deltagram/`, `matrigram/` | each part's settings and keys |
+| `unstarted` | there until the first `make up` |
+
+You may add two more, then `make env` and `make up`:
+
+- `reserved-names`: your own list of names no client registers
+  ([accounts.md](accounts.md)).
+- `quota-exempt.yml`, ejabberd alone: accounts the quota of 128 MiB does not
+  touch. The server starts with it. That a named account passes the quota was
+  not tried.
+
+  ```yaml
+  acl:
+    quota_exempt:
+      user:
+        - "archive@chat.example.org"
+  ```
+
+The server's own configuration is in the image, the same everywhere:
+`ejabberd/ejabberd.yml`, `prosody/prosody.cfg.lua`,
+`openfire/openfire.properties`. To change it, edit the file, build an image
+(`make image`) and give its name to `make env`.

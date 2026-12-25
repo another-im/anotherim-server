@@ -13,17 +13,21 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
-## Unreleased
+## 20261225.2 — 2026-12-25
 
-- `prosody/mod_apush`: a member of a group room (MUX) who is signed out is rung when a message mentions them. MUX sends such a
-  message as a XEP-0452 notification (`urn:xmpp:mmn:0`), at the member's level `mentions` and at `all`, and Prosody's module
-  did not know it: it rang nobody. Opened and judged as ejabberd's module does. Still silent, with MUX up to 0.3.4: a phone
-  whose session has ended while another device of the person is online outside the room.
-- `prosody/mod_apush`: pushes made while apushd is not connected are held, not lost, as ejabberd's module does: the latest
-  message of each chat for two minutes, a call for one, a thousand at most. Before, a message in the first ten seconds or so
-  after a start of the whole deployment could ring no phone.
-- `prosody/mod_guests`: a reload whose new file does not start ends the guests that are in (they stayed, without the fence), and
-  one guest whose session fails to close no longer keeps the others in.
+- **The README is short:** what this is, the way to a running server, the choices, the limits, what is tested. Everything
+  else is in `docs/`, one file a subject ([docs/README.md](docs/README.md)). Messages of `make env`, `make dns` and
+  `make check` name the new files.
+- **Registering on ejabberd with Dino:** the form's first line is the link to the page that solves the proof of work. Dino
+  shows that line alone, and it had no link.
+- **Prosody: no push is lost while the push service is away** or still starting. A message rings the phone when it is back
+  within two minutes, a call within one. Before, that notice was lost.
+- **Prosody: a mention in a group room (MUX) rings** somebody who is signed out. Before, it never did.
+- Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
+  limits.
+- Said in the documentation now: turning Telegram on or off starts ejabberd anew, since the gateway's ports are published
+  there; and after the first `make up`, `ejabberdctl started` waits until the administrator's account can be made.
+- MUX's default line, `mux:0.3`, is at 0.3.4.
 
 ## 20261225.1 — 2026-12-25
 

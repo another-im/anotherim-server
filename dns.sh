@@ -1,5 +1,5 @@
 #!/bin/sh
-# make dns and make check (README.md "DNS").
+# make dns and make check (docs/certificates-dns-ports.md).
 #
 #   dns.sh zone    state/<domain>/dns.zone: the records the domain needs, to
 #                  paste into the domain's zone, and printed
@@ -99,9 +99,9 @@ zone() {
     echo "; proxy.$DOMAIN, the bytestreams proxy, needs no record: clients reach $IP:7777 by address;"
     echo "; to have the name resolve too: proxy IN A $IP${IP6:+ and proxy IN AAAA $IP6}"
     if [ -n "${UPLOAD_URL:-}" ]; then
-        echo "; uploads: $UPLOAD_URL, your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, \"Uploads\")"
+        echo "; uploads: $UPLOAD_URL, your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (docs/uploads.md)"
     else
-        echo "; upload.$DOMAIN: the uploads (https://upload.$DOMAIN/$(sget upload_path || echo files)/), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (README, \"Uploads\")"
+        echo "; upload.$DOMAIN: the uploads (https://upload.$DOMAIN/$(sget upload_path || echo files)/), your TLS proxy to 127.0.0.1:UPLOAD_PORT, 5445 by default (docs/uploads.md)"
         a upload
     fi
     for c in $(components); do ! is_on "$c" || hook "${c}_zone"; done

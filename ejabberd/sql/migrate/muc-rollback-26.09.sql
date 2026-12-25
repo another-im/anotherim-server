@@ -1,5 +1,5 @@
 -- PostgreSQL: the way back from ejabberd 26.12 to 26.09, with ejabberd
--- stopped (README.md, "Upgrading a .deb server"). 26.12 writes an
+-- stopped (docs/ejabberd.md). 26.12 writes an
 -- affiliation it changed as {affiliation,Affiliation,Reason,Actor,Meta} in
 -- the room's stored options; 26.09 knows {Affiliation,Reason} alone and the
 -- room crashes at that user's join. Safe to run again.

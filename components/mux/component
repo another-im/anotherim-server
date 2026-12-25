@@ -34,7 +34,7 @@ compose_prosody=compose.prosody-mux.yaml
 compose_openfire=compose.openfire-mux.yaml
 # names: LABEL federated|host NOTE (federated: other servers reach it, so SRV and the certificate)
 name=mux federated the group rooms (MUX=1), which other servers reach on 5269;
-name=sfu host the voice signalling, your TLS proxy to 127.0.0.1:7880 (README, "Group rooms (MUX)")
+name=sfu host the voice signalling, your TLS proxy to 127.0.0.1:7880 (docs/rooms.md)
 port=50000-50200/udp the group rooms' voice (MUX=1), 50000-50200
 port=3479/udp the group rooms' TURN (MUX=1), 3479
 port=7881/tcp the group rooms' voice over TCP

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The move of a 0.1.x deployment (accounts in mnesia, the archive in SQLite)
-# to this line (PostgreSQL) by README's own steps, "Moving a 0.1.x
-# deployment": their command blocks are read out of README.md, the names in
+# to this line (PostgreSQL) by the steps of docs/move-from-0.1.md: their
+# command blocks are read out of that file, the names in
 # <...> filled in, and run one after another in ONE shell, as somebody
 # pastes them, in a clone of this repository that stands at v0.1.1 and runs
 # a deployment on the 0.1.1 image with a person's data in it.
@@ -25,7 +25,7 @@
 # find no server, never one that refuses her.
 # After, a line each, ARRIVED or NOT: a login with the old password, the
 # contact, the archive, the room, its history, the bookmark, the upload,
-# the push registration. Then README's way back, and what was there before
+# the push registration. Then the page's way back, and what was there before
 # is there, apushd too; then its last step takes the files away. Exit status
 # 0 when every step runs and everything arrived.
 # What is checked out in step 3 is this repository's HEAD: commit first.
@@ -67,10 +67,9 @@ cleanup() {
 }
 on_exit cleanup
 
-# README's command blocks of the section, in their order: steps 1 to 7, then the way back (8)
+# the page's command blocks, in their order: steps 1 to 7, then the way back (8)
 block() {
-    awk -v want="$1" '/^### Moving a 0.1.x deployment/ { s = 1; next } /^### / { s = 0 }
-        s && /^ *```sh$/ { n++; b = 1; next } s && /^ *```$/ { b = 0 } s && b && n == want { sub(/^   /, ""); print }' "$root/README.md" |
+    awk -v want="$1" '/^ *```sh$/ { n++; b = 1; next } /^ *```$/ { b = 0 } b && n == want { sub(/^   /, ""); print }' "$root/docs/move-from-0.1.md" |
         sed -e "s|<domain>|$DOMAIN|g; s|<project>|$project|g; s|<address>|$IP|g; s|<this release's tag>|$release|g" \
             -e "s|^E=docker .*|E=$ENGINE|; s|MOVED_FROM_01=1|& IMAGE=$NEW_IMAGE APUSHD_IMAGE=$NEW_APUSHD|"
 }
@@ -79,10 +78,10 @@ mkfifo "$old/steps"
 (cd "$tree" && umask 022 && exec bash --norc -c 'while read -r f <&3; do . "$f" > "$f.out" 2>&1; echo $? > "$f.tmp"; mv "$f.tmp" "$f.rc"; done' 3< "$old/steps" </dev/null) &
 exec 4> "$old/steps"
 ran=0
-step() {    # step N: README's block N in that shell; its output in $out, its status in $rc, the seconds in $took
+step() {    # step N: the page's block N in that shell; its output in $out, its status in $rc, the seconds in $took
     ran=$((ran + 1)); local f=$old/step$ran t; t=$(date +%s)
     block "$1" > "$f"
-    [ -s "$f" ] && ! grep -q '<[a-z]' "$f" || { echo "README's block $1 is empty, or has a name in <...> this test does not know:"; cat "$f"; exit 1; }
+    [ -s "$f" ] && ! grep -q '<[a-z]' "$f" || { echo "the page's block $1 is empty, or has a name in <...> this test does not know:"; cat "$f"; exit 1; }
     echo "$f" >&4
     until [ -e "$f.rc" ]; do sleep 0.5; done
     rc=$(cat "$f.rc") out=$(cat "$f.out") took=$(( $(date +%s) - t ))
@@ -141,15 +140,15 @@ check "before the move everything is there ($(grep -c ': yes$' <<<"$before") of 
 # MOVE_BEFORE: a command of the caller's with a real client (NET is the server's network namespace)
 [ -z "${MOVE_BEFORE:-}" ] || { NET="container:$(compose ps -q ejabberd)" DOMAIN=$DOMAIN sh -c "$MOVE_BEFORE" 2>&1 | sed 's/^/      before, by the caller: /' || true; }
 
-# --- README's steps
+# --- the page's steps
 echo "--- step 1: a full copy first"
 step 1; show
-check "README's step 1 runs ($took s), and the 0.1.1 server is up again" eval '[ "$rc" = 0 ] && ! matches "stop here" && wait_for 240 ready'
+check "step 1 runs ($took s), and the 0.1.1 server is up again" eval '[ "$rc" = 0 ] && ! matches "stop here" && wait_for 240 ready'
 echo "--- step 2: the export, with the server running"
 step 2; show
 check "step 2: ejabberd's export answers {ok, ok}, and the file has the accounts" \
     eval 'matches "{ok, ok}" && grep -qi "^insert into users" "$tree/move-files/export.sql"'
-check "README's comparison: as many accounts in export.sql as on the server, and no table left out" \
+check "the page's comparison: as many accounts in export.sql as on the server, and no table left out" \
     eval 'n=$(sed -n "s/^accounts on the server: *//p" <<<"$out"); [ "${n:-0}" -ge 5 ] && [ "$n" = "$(sed -n "s/^accounts in export.sql: *//p" <<<"$out")" ] && ! matches "Failed export"'
 echo "      mnesia's tables in it: $(sed -n 's/^[Ii][Nn][Ss][Ee][Rr][Tt] [Ii][Nn][Tt][Oo] \([a-z_]*\).*/\1/p' "$tree/move-files/export.sql" | sort | uniq -c | xargs)"
 echo "--- step 3: the 0.1 server down, this release checked out"
@@ -240,7 +239,7 @@ check "after the move a new PEP node is made, by an account that had none and by
 out=$(pg 'select count(*) from push_session')
 arrived "the push registration (rows in push_session: $out)" [ "${out:-0}" -ge 1 ] 2>/dev/null
 
-# --- README's way back: the 0.1.1 deployment starts again on its volumes
+# --- the way back: the 0.1.1 deployment starts again on its volumes
 echo "--- the way back"
 step 8; show
 check "the way back runs ($took s): the 0.1.1 deployment starts again on its state and volumes" eval '[ "$rc" = 0 ] && wait_for 240 ready'

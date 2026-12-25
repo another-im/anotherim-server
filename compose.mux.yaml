@@ -22,8 +22,7 @@
 # not its loopback, so the component binds the signalling and API on every
 # address there (-voice-bind 0.0.0.0:7880, mux 0.2 and later), and 7880 is
 # published to the host's loopback alone (127.0.0.1:7880), for the TLS
-# proxy the operator runs as wss://sfu.<domain> (README, "Group rooms
-# (MUX)"); the
+# proxy the operator runs as wss://sfu.<domain> (docs/rooms.md); the
 # media goes straight to the host on UDP 50000-50200 and TCP 7881, announced
 # at -public-ip (MUX_PUBLIC_IP in compose.env, the deployment's IP: the box
 # asks no STUN server), published here on the ejabberd service, since a

@@ -4,10 +4,10 @@
 # gateway and the group rooms (MUX), run by compose
 # (docker or podman). One image and one configuration everywhere; a
 # deployment is its environment, which `make env` writes into
-# state/<domain>/ (README.md).
+# state/<domain>/ (docs/settings.md).
 #
 # SERVER=prosody instead runs Prosody 13 with our mod_apush (prosody/,
-# compose.prosody*.yaml; README.md "Three servers": what it has and lacks).
+# compose.prosody*.yaml; docs/servers.md: what it has and lacks).
 # It is given at make env and kept there, and to make image and publish,
 # which know no domain; every other target finds it in state/<domain>/.
 # SERVER=openfire runs Openfire, built from its main branch (openfire/,
@@ -33,7 +33,7 @@
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
 #   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
-#   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by README's steps (tests/move-01.sh)
+#   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by the steps of docs/move-from-0.1.md (tests/move-01.sh)
 #   make test-ejabberd-deb [PACKAGES=] live: ProcessOne's package alone, or with our .debs beside it (tests/ejabberd-deb.sh)
 #   make modules [SERVER=prosody]      our modules alone, for a server you keep yourself, into dist/ with their
 #                                      checksums: Prosody's as one .deb (prosody/MODULES.md), ejabberd's as module-deb's
@@ -79,11 +79,11 @@
 #   make up | down | logs | status DOMAIN=...   (up with CERTS=acme: the certificate, once)
 #   make update DOMAIN=...             the deployment's images fetched anew, then make up: the way to a newer
 #                                      image of the same tag (make up alone fetches only what is missing)
-#   make leave DOMAIN=...              this host's node leaves its cluster (README.md "Modes and cluster")
+#   make leave DOMAIN=...              this host's node leaves its cluster (docs/cluster.md)
 #   make forget DOMAIN=... NODE=...    on another host: a node that is gone for good is taken out of the cluster
 #
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
-# env.sh and README.md, "Running a server"; make env keeps every setting not
+# env.sh and docs/settings.md; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
 .PHONY: image publish module-deb test-module-deb test-deb-upgrade test-matrix-off test-matrix-deb test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ejabberd-apush test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-matrix test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load test-matrix-cluster
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
@@ -508,7 +508,7 @@ certs-selfsigned:
 # SERVER_TABLES=1: ejabberd's own tables too, which it makes at its first
 # start: that start is done here in a one-off container that publishes no
 # port, and ended, so that an import can follow before anybody reaches a
-# server that knows nobody (README, "Moving a 0.1.x deployment").
+# server that knows nobody (docs/move-from-0.1.md).
 pg-schema:
 	$(need_domain)
 	$(need_env)
@@ -636,7 +636,7 @@ status:
 # its mnesia still names), then taken out of the cluster by another
 # running node (ejabberdctl leave_cluster there, from a one-off
 # container). make up starts it into the cluster again; to start it
-# alone, its database volume emptied first (README.md "Modes and cluster").
+# alone, its database volume emptied first (docs/cluster.md).
 leave:
 	$(need_domain)
 	$(need_env)

@@ -164,7 +164,7 @@ if wants guests && [ -n "${MUX_IMAGE:-}" ]; then
     echo "      its node killed: $before rows before, $(left "${g:-0}") after 15 s"
     check "its session is gone from the cluster" eval '[ -n "$g" ] && ! grep -q "^$g@" <<<"$(on 1 connected_users)"'
     start_node 2; wait_for 60 all_three || true; sleep 10
-    # by design (README, "Guests"): in a cluster only a node that starts alone sweeps
+    # by design (docs/guests.md): in a cluster only a node that starts alone sweeps
     echo "      its node back: $(left "${g:-0}") rows of it stay, until a node starts with no other running"
 fi
 

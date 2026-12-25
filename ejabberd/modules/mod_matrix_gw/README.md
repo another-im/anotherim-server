@@ -26,7 +26,7 @@ joined and left by presence.
 | `src/mod_matrix_gw_http.erl` | the fork's: server discovery, verified TLS, the API's JSON answers |
 | `src/mod_matrix_gw_xmpp.erl` | the fork's: XMPP stanzas to Matrix events and EDUs and back, as functions of their input |
 | `src/mod_matrix_gw_store.erl` | the fork's: everything the gateway keeps, in SQL (one table), and the cluster's room and connection registries |
-| `src/mod_matrix_gw_media.erl` | the fork's: files, images, audio and video through the server's upload store (root README, "Matrix files") |
+| `src/mod_matrix_gw_media.erl` | the fork's: files, images, audio and video through the server's upload store (below, "Matrix files") |
 | `src/mod_matrix_gw_call.erl` | the fork's: 1:1 calls, `m.call.*` of a direct chat to the local user (below, "Matrix calls") |
 | `src/mod_matrix_gw_e2e.erl` | the fork's: the end-to-end keys translated, the devices' PEP items to the federation and Matrix users' keys to XMPP; the claim through `mod_megolm` (below) |
 | `src/mod_matrix_gw_todevice.erl` | the fork's: to-device messages, `<message><to-device/></message>` to a bare JID and `m.direct_to_device`, both ways (below) |
@@ -147,7 +147,7 @@ branch changes the directory again.
 | XEP-0334 hints | | everything a user sends crosses (`<no-store/>`, `<no-copy/>` change nothing on the Matrix side) |
 | vCard (`NICKNAME`, else `FN`; `PHOTO`) | `query/profile` `displayname`, `avatar_url` | ours: the photo is put into the store once per picture (XEP-0363 slot) and named by an `mxc` of ours, which the federation downloads; a direct room's join the gateway makes carries the name, and the avatar once its `mxc` was minted (a photo never put into the store yet goes with the next join; Synapse asks `query/profile` anyway) |
 | vcard-temp get on `u%srv@matrix.<domain>`, XEP-0172 `<nick/>`, XEP-0153 | the Matrix user's `query/profile` (kept an hour) | the vCard has `FN`, `NICKNAME` and the avatar as `PHOTO` (fetched through the media module); a direct chat's message names its sender in `<nick/>` (her `m.room.member`, else the cache); a subscription to the JID is accepted and a probe answered with an unavailable presence carrying the photo's hash and `<nick/>`: the contact shows offline, by the ruling below |
-| XEP-0447 share (XEP-0446 metadata), XEP-0066 | `m.image`, `m.video`, `m.audio`, `m.file` (an `mxc://`) | both ways through the server's upload store (root README, "Matrix files"); an EncryptedFile goes to the device as its `<event/>` |
+| XEP-0447 share (XEP-0446 metadata), XEP-0066 | `m.image`, `m.video`, `m.audio`, `m.file` (an `mxc://`) | both ways through the server's upload store (below, "Matrix files"); an EncryptedFile goes to the device as its `<event/>` |
 | `<event type='m.call.*'/>` in a direct chat | the VoIP module's `m.call.*` | both ways (below, "Matrix calls"); `m.call.invite` rings a phone through mod_apush |
 | `<event xmlns='https://ns.another.im/megolm/0' type/>` | any message event type, as JSON | both ways, below ("End-to-end room events"): `m.room.encrypted`, redactions (with an XEP-0424 retraction), `m.room.encryption`, membership in direct chats, verification |
 | `<send xmlns='https://ns.another.im/matrix-rtc/0'/>`, `<state/>` | MatrixRTC's membership, slot, notification and decline events | both ways, chats and rooms, below ("MatrixRTC calls") |
@@ -783,5 +783,39 @@ mapping and a service room on a running gateway.
 The namespaces of ours named here are `https://ns.another.im/...`
 (libtacky 1.3 on), and only these: their first names, `urn:tacky:...`
 (libtacky 1.2.x), deprecated since 2026-11-21, are no longer read,
-advertised or answered in, as the repository's README says
+advertised or answered in, as the repository's docs/components.md says
 ("Namespaces").
+
+## Matrix files
+
+`mod_matrix_gw_media` carries files both ways through the server's upload
+store (`mod_http_upload`) and keeps no bytes itself:
+
+- **From Matrix.** A file in a Matrix chat is fetched once over the
+  federation (the signed `/_matrix/federation/v1/media/download`, the
+  older unauthenticated `/_matrix/media/v3/download` for servers that lack
+  it), put here through a slot the gateway asks for as its own JID
+  `matrix.<domain>` (the ACL `matrix_gateway` in the access rule `upload`),
+  and the XMPP side gets that link (XEP-0066 and XEP-0447). In an encrypted
+  chat the device asks the gateway for the copy and gets the ciphertext's
+  link; the key never leaves the device.
+- **To Matrix.** A share of a file here gets an `mxc://<domain>/<id>`, and
+  other servers fetching it are sent to the file's URL here (a `Location`
+  in the federation's answer, a 307 on the old endpoint when it allows
+  one, else the bytes read from the store). A link anywhere else is sent
+  as text.
+
+What the gateway keeps, in mnesia: for each file of ours, the id it named
+it by, its URL, name, type, size and when (`matrix_media`, at most
+`media_max_entries`, the oldest forgotten first); for each file it fetched,
+the remote server and id, the URL of the copy here, name, type, size and
+when (`matrix_media_remote`), so a file is fetched once however many ask.
+The copies are ordinary uploads, kept as any other.
+
+| `mod_matrix_gw` option | default | |
+|---|---|---|
+| `upload_url` | where `mod_http_upload` says its files are read (`get_url`, else `put_url`) | the store's base URL: only a file under it crosses to Matrix |
+| `media_max_bytes` | `104857600` | the largest file fetched from Matrix or served from the store, as the store's own limit |
+| `media_max_entries` | `100000` | how many of the users' files have an `mxc://` id |
+
+None of them needs a line in ejabberd.yml here.

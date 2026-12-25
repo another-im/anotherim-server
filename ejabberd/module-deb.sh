@@ -4,7 +4,7 @@
 # ejabberd-mod-* per module (the Matrix gateway's in a directory of its own,
 # first on the code path by -pa) and ejabberd-patch-captcha-pow, the
 # release's files with ejabberd/patches/ applied, put over the release's by
-# dpkg-divert (README.md, "Patched ejabberd"). The beams are
+# dpkg-divert (docs/ejabberd.md). The beams are
 # ejabberd/deb.Dockerfile's build stage's (the release's erl, eunit passed);
 # each package depends on exactly that release's package. Its version is
 # <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time of its
@@ -571,7 +571,7 @@ pack ejabberd-mod-matrix-gw "$MATRIX_GW_VERSION" "Description: Matrix federation
  from their PEP, to-device messages, room events; no key held); its
  beams shadow the release'"'"'s through -pa in ejabberdctl.cfg.
  anotherim-server'"'"'s own deployments have this gateway switched off since
- 2026-12-24 (its README, "Matrix"); the package is for a server that keeps it.
+ 2026-12-24 (docs/not-yet.md there); the package is for a server that keeps it.
  Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.matrix-gw \
     $(cd /build/out && for b in mod_matrix_gw*.beam; do echo "${b%.beam}"; done)
 '

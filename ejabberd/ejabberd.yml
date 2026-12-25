@@ -2,7 +2,7 @@
 ### /opt/ejabberd/conf/ejabberd.yml: one file for every deployment. What
 ### differs between deployments is in the environment, as macros ejabberd
 ### reads from EJABBERD_MACRO_<NAME> (the container's --env-file; `make env`
-### writes them, README.md):
+### writes them, docs/settings.md):
 ###
 ###   XMPP_DOMAIN           the one virtual host; also the keyword @DOMAIN@,
 ###                         which ejabberd expands in module options
@@ -48,7 +48,7 @@
 ### A macro replaces a whole value and never part of one, and ejabberd
 ### refuses an empty one.
 ###
-### What this server is (README.md):
+### What this server is (docs/servers.md):
 ###
 ### * One virtual host. ejabberd 26.12 (ProcessOne's release) with the
 ###   modules of ours compiled in: mod_apush (a plugin for the stock
@@ -78,8 +78,8 @@
 ###   mechanisms and no PLAIN.
 ### * Storage: PostgreSQL for everything that lasts, mnesia for what is
 ###   in RAM and rebuilt (sessions, routes, the online rooms), one node or
-###   a cluster of them (README.md "Modes and cluster"). Not here, by decision: TLS
-###   for upload.<domain> (the operator's proxy, README.md "Uploads").
+###   a cluster of them (docs/cluster.md). Not here, by decision: TLS
+###   for upload.<domain> (the operator's proxy, docs/uploads.md).
 ### * Gateways: the Telegram gateway (tackygram) runs beside, as the
 ###   component telegram.<domain>, and the Delta Chat gateway (deltagram)
 ###   as delta.<domain>, with the XEP-0356 privileges mod_privilege grants
@@ -162,7 +162,7 @@ loglevel: info
 ## The certificate and key, from state/<domain>/certs: PEM files at its top
 ## (`make certs-selfsigned`, or one of your own). With PUBLIC_PUSH=1 one of
 ## them names push.<domain> too: other servers reach apushd there over
-## federation and check the name (README.md "Push for other servers").
+## federation and check the name (docs/push.md).
 ## With CERTS=acme the directory is empty and the certificate is
 ## ejabberd's own (acme below). A pattern that matches nothing is a
 ## warning, and a reload_config picks up what has appeared since.
@@ -176,7 +176,7 @@ certfiles:
 ## (update_sql_schema), the new schema with server_host. mnesia keeps only
 ## what lives in RAM and is rebuilt (sessions, routes, the online rooms,
 ## caches): on a cluster's nodes too, so that a node holds nothing a
-## wiped and rejoined one would miss (README.md "Modes and cluster"). The pool is
+## wiped and rejoined one would miss (docs/cluster.md). The pool is
 ## SQL_POOL connections a node (10; 32 past tens of thousands of users);
 ## ejabberd reconnects by itself when PostgreSQL comes back. The caches
 ## keep the reads of rosters, accounts and vCards off it.
@@ -203,8 +203,7 @@ cache_life_time: 2h
 ## digits; the accounts log in as before. The
 ## guest is mod_guests below (where it may write, its proof of work, the
 ## rate and the cap, the sweep after a crash), the ACL `anonymous` (the
-## rights it is refused) and ejabberd-sasl-anonymous.patch (README.md
-## "Patched ejabberd"): when its session ends everything ejabberd kept for
+## rights it is refused) and docs/guests.md: when its session ends everything ejabberd kept for
 ## it goes (roster, archive, PEP, private storage, vCard, push
 ## registrations), and it can set no password (upstream since #4667,
 ## #4668).

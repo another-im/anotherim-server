@@ -5,4 +5,4 @@ title=a separate Matrix homeserver (Synapse)
 switch=SYNAPSE
 order=45
 serves=matrix
-planned=a Matrix homeserver of its own is not built, and there is no other part for Matrix now (README.md, "Matrix")
+planned=a Matrix homeserver of its own is not built, and there is no other part for Matrix now (docs/not-yet.md)

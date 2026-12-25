@@ -3,7 +3,7 @@
 # published). Its first start makes the user and the database of
 # postgres.env and applies ejabberd/sql/ (init.sh); ejabberd starts once it
 # answers. max_connections: a node's SQL_POOL and room for psql and a
-# second node or two (README.md "PostgreSQL").
+# second node or two (docs/postgresql.md).
 services:
   postgres:
     image: ${POSTGRES_IMAGE:?}

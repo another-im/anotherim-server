@@ -1,5 +1,4 @@
--- After the import of a 0.1.x deployment's export (README, "Moving a 0.1.x
--- deployment"): ejabberd's export writes rows with the ids they had
+-- After the import of a 0.1.x deployment's export (docs/move-from-0.1.md): ejabberd's export writes rows with the ids they had
 -- (pubsub_node.nodeid and others), and PostgreSQL's sequences still stand at
 -- their start, so the next row ejabberd makes itself would take an id that
 -- is in use: every publish to a NEW PEP node failed with item-not-found

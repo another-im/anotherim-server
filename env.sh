@@ -1,6 +1,5 @@
 #!/bin/sh
-# make env: everything a deployment is, in state/<domain>/ (README.md,
-# "Configuration"). This is the frame: it reads the choices, checks them
+# make env: everything a deployment is, in state/<domain>/ (docs/settings.md). This is the frame: it reads the choices, checks them
 # together before anything is written, and writes what every deployment
 # has. What a server or a part adds is its own: <server>/server and
 # <server>/env.sh, components/<name>/component and components/<name>/env.sh
@@ -22,8 +21,7 @@
 #               is ejabberd's). What a server has none of is refused.
 #               A state directory of the 0.1 line (accounts in mnesia) is
 #               refused, unless MOVED_FROM_01=1 says that it is being moved
-#               by hand (README.md "Moving a 0.1.x deployment"; README.md
-#               "Images").
+#               by hand (docs/move-from-0.1.md; docs/update-backup.md).
 #   the parts   a directory under components/, each with its switch:
 #               TACKYGRAM, DELTAGRAM, MUX (1 or 0); MATRIX_GW, which is
 #               switched off (refused but in the gateway's own rigs). On when
@@ -67,8 +65,7 @@
 #               Matrix gateway, with every homeserver) is refused beside
 #               off or a list unless MATRIX_FEDERATION=on says it is meant.
 #   CERTS       files (the default) or acme
-#   MODE        single (the default) or cluster (README.md "Modes and
-#               cluster"), kept in compose.env. In a cluster: NODE, this
+#   MODE        single (the default) or cluster (docs/cluster.md), kept in compose.env. In a cluster: NODE, this
 #               host's private IPv4 address; SEED, the first node's (empty
 #               on the first node itself), which this one joins;
 #               ERL_DIST_PORT (4370), the distribution's one port, published
@@ -90,8 +87,7 @@
 #               5432, SQL_DATABASE and SQL_USER the server's name, SQL_POOL
 #               10, SQL_SSL 0 or 1.
 #   PUBLIC_PUSH 1 opens push.<domain> to the accounts of other servers
-#               (XEP-0357 over federation: README.md "Push for other
-#               servers"), 0 closes it; PUBLIC_PUSH_DENY lists the server
+#               (XEP-0357 over federation: docs/push.md), 0 closes it; PUBLIC_PUSH_DENY lists the server
 #               domains refused there (spaces or commas; a domain's
 #               subdomains too).
 #
@@ -260,7 +256,7 @@ for c in $(components); do
         if cget "$c" planned >/dev/null; then die "$sw=1 is $u"; fi
         case $u in "not available yet:"*) die "$sw=1 is $u. With an image of your own: $(cget "$c" image)=..." ;; esac
         f=$(fits "$c")
-        die "SERVER=$SERVER has no $sw=1: $u (README.md \"What each server has\").${f:+ SERVER=$f does.}"
+        die "SERVER=$SERVER has no $sw=1: $u (docs/servers.md).${f:+ SERVER=$f does.}"
     fi
     if img=$(cget "$c" image); then
         # the image: IMAGE_NAME as given, else the deployment's own, else
@@ -390,7 +386,7 @@ case $mode in
         [ -z "$seed" ] || is_ip "$seed" || die "SEED is the first node's private IPv4 address, not '$seed'"
         [ "$seed" != "$node" ] || seed=
         case $dist_port in ''|0*|*[!0-9]*) die "ERL_DIST_PORT is a port, not '$dist_port'" ;; esac
-        [ "$CERTS" != acme ] || die "MODE=cluster takes CERTS=files: ejabberd's ACME answers on one node only (README.md \"Modes and cluster\")"
+        [ "$CERTS" != acme ] || die "MODE=cluster takes CERTS=files: ejabberd's ACME answers on one node only (docs/cluster.md)"
         case $upload_dir in /*) ;; *) die "MODE=cluster: UPLOAD_DIR is the absolute path of the uploads' directory all nodes share, not '$upload_dir'" ;; esac
         [ -d "$upload_dir" ] || die "UPLOAD_DIR=$upload_dir: no such directory"
         [ -z "$pg_bundled" ] || [ -z "$seed" ] ||
@@ -399,7 +395,7 @@ case $mode in
         # SEED: this host would join nothing and be a second first node, a
         # second server on the one database with a MUX and gateways of its own
         ! was_node=$(saved compose.env NODE) || [ "$was_node" = "$node" ] || [ -n "$seed" ] || [ "${CONVERTED:-}" = 1 ] ||
-            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (README.md \"Modes and cluster\"); without it there would be two servers on one database. If it is this same host and its address changed: make down, empty its \`database\` volume (it names the old address; NOT \`postgres\`, which holds the accounts and the messages), then CONVERTED=1 with this make env; README.md \"Modes and cluster\" has the steps for the other hosts, and for a PostgreSQL of your own"
+            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (docs/cluster.md); without it there would be two servers on one database. If it is this same host and its address changed: make down, empty its \`database\` volume (it names the old address; NOT \`postgres\`, which holds the accounts and the messages), then CONVERTED=1 with this make env; docs/cluster.md has the steps for the other hosts, and for a PostgreSQL of your own"
         ;;
     *) die "MODE is single or cluster, not '$mode'" ;;
 esac

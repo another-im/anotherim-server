@@ -16,7 +16,7 @@
 #                  which is lost with it
 #   turn.env       0600: the TURN server's settings and secret
 
-openfire_no() { die "SERVER=openfire has no $1: $2 (README.md); SERVER=ejabberd does"; }
+openfire_no() { die "SERVER=openfire has no $1: $2 (docs/servers.md); SERVER=ejabberd does"; }
 
 openfire_check() {
     [ "${MODE:-single}" = single ] || openfire_no "MODE=$MODE" "one Openfire on one host"

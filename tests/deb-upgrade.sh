@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A production server moved from ejabberd 26.09 to this repository's release,
-# by the steps README "Upgrading a .deb server" gives, and back.
+# by the steps docs/ejabberd.md gives, and back.
 #
 # The server is a Debian trixie with systemd: ProcessOne's 26.09-1 .deb, the
 # packages production had (FROM_DEBS, a directory), PostgreSQL, a node name

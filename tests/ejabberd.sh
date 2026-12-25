@@ -207,7 +207,7 @@ else
     room=room@conference.$DOMAIN
     out=$(c groupchat ann@$DOMAIN secret-ann newroom@conference.$DOMAIN ann "hello" ; c mammuc bob@$DOMAIN secret-bob newroom@conference.$DOMAIN bob)
     show
-    echo "      (ROOMS=mux: a room joined at a new address by a stock client, as above; README: only our apps make rooms unless MUX's policy allows it)"
+    echo "      (ROOMS=mux: a room joined at a new address by a stock client, as above; docs/rooms.md: only our apps make rooms unless MUX's policy allows it)"
     out=$(c muxroom ann@$DOMAIN secret-ann conference.$DOMAIN room)
     check "a room made by MUX's request at conference.$DOMAIN ($out)" matches "^created room@conference"
     c groupchat ann@$DOMAIN secret-ann $room ann "hello room" >/dev/null

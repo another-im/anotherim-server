@@ -1,7 +1,7 @@
 # tests/matrix.sh's media block (8), sourced after scenarios.sh and calls.sh
 # (their functions and variables: check, has, run, bg, rx, want, compose,
 # ANN, GW, tmp). Files cross the fork through the server's upload store
-# (mod_matrix_gw_media, README "Matrix files"); in the rig that store is
+# (mod_matrix_gw_media, mod_matrix_gw's README); in the rig that store is
 # tests/matrix/store.py in the client container, store.test:9443, which
 # mod_http_upload's slots point at (UPLOAD_URL in matrix.sh's make env).
 # Matrix user gina (mxmedia.py), ann on XMPP (xmpp.py's upload, share and

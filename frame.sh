@@ -80,11 +80,11 @@ fixed_check() {
                 for _w in $(echo $_was | tr ',' ' '); do has_word "$_w" $_new || _gone="$_gone $_w"; done
                 [ -n "$_gone" ] || continue
                 _gone=$(echo $_gone | sed 's/ /, /g')
-                die "$_name is fixed once a deployment has started: this one has $_name=\"$_was\", and with $_gone taken out $(printf "$_what" "$_gone"). The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=\"$_new\" CONVERTED=1. If it was started only to try and holds nothing to keep, not that word but a new start (README.md \"What you choose\": its volumes and state directory go, and everything with them)" ;;
+                die "$_name is fixed once a deployment has started: this one has $_name=\"$_was\", and with $_gone taken out $(printf "$_what" "$_gone"). The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=\"$_new\" CONVERTED=1. If it was started only to try and holds nothing to keep, not that word but a new start (docs/install.md: its volumes and state directory go, and everything with them)" ;;
             *)
                 eval "_new=\${$_name:-}"
                 [ -n "$_new" ] && [ "$_new" != "$_was" ] || continue
-                die "$_name is fixed once a deployment has started: this one has $_name=${_was:-(none)}, and with $_name=$_new $_what. The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=$_new CONVERTED=1. If it was started only to try and holds nothing to keep, not that word but a new start (README.md \"What you choose\": its volumes and state directory go, and everything with them)" ;;
+                die "$_name is fixed once a deployment has started: this one has $_name=${_was:-(none)}, and with $_name=$_new $_what. The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=$_new CONVERTED=1. If it was started only to try and holds nothing to keep, not that word but a new start (docs/install.md: its volumes and state directory go, and everything with them)" ;;
         esac
     done || exit 1
 }

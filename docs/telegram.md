@@ -1,0 +1,110 @@
+# The Telegram gateway
+
+[tackygram](https://dev.another.im/another-im/tackygram) lets the people of
+your domain use their Telegram account in their XMPP app: chats, groups, files,
+stickers, voice calls. Users of other servers cannot use it.
+
+## Turning it on
+
+1. Make an application at https://my.telegram.org. It gives an API id and hash.
+2. ```sh
+   make env DOMAIN=<domain> IP=<address> TACKYGRAM=1 TG_API_ID=<id> TG_API_HASH=<hash>
+   make up  DOMAIN=<domain>                # everybody is disconnected for half a minute
+   ```
+3. Open TCP 5444 (files) and UDP 50300-50399 (calls).
+4. The certificate must name `<domain>` itself, not only `*.<domain>`.
+5. **Back up `state/<domain>/tackygram/key`, apart from the volume
+   `tackygram`.** The volume holds the users' Telegram sessions, sealed with
+   that key. Without it everybody links again. With rootless Podman it reads as
+   `podman unshare cat state/<domain>/tackygram/key`.
+
+`make logs` says `connected as telegram.<domain>`. People link their account
+in the app, by QR code or phone number; other clients use the commands of
+`telegram.<domain>`. No DNS record is needed.
+
+`make env ... TACKYGRAM=0` and `make up` turn it off. The links are kept.
+
+## What it may do
+
+The server gives the name `telegram.<domain>`, and no other, rights over your
+users' accounts (XEP-0356): it puts Telegram contacts into their contact list,
+adds messages they wrote in Telegram's own apps, keeps the two block lists the
+same, and adds their groups as bookmarks. It may also upload files.
+
+| | ejabberd | Prosody | Openfire |
+|---|---|---|---|
+| groups | appear by themselves | appear by themselves | as invitations, each to be accepted, until tackygram 0.7 is stable |
+
+On a server that does not give these rights, a stock Prosody for one: messages
+from your other Telegram devices do not arrive, contacts appear when you write
+to them, groups come as invitations, and the block lists are apart.
+
+## Files
+
+The gateway serves Telegram's files itself, at
+`https://<domain>:5444/tg/...`, and stores none on the server.
+`TACKYGRAM_HTTPS_PORT` changes the port. The service `tackygram-tls` hands it
+the server's certificate and looks for a new one every hour. When its log says
+"no certificate for <domain> with its key yet", the gateway copies files into
+the uploads instead.
+
+**A link is the only key to its file, and is good for a year.** No log of yours
+should hold such links. ejabberd writes them only at `loglevel: debug`.
+
+## Calls
+
+| setting of `make env` | what it does | default |
+|---|---|---|
+| `TACKYGRAM_CALL_PORTS=min-max` | the UDP ports. A call takes one or two, so they bound the calls at once | `50300-50399` |
+| `TACKYGRAM_CALL_IP` | the public address the calls announce, or several by commas. Give it at every `make env` | `IP` |
+| `TACKYGRAM_CALL_STUN` | the STUN server; empty for none | `stun:<domain>:3478` |
+| `TACKYGRAM_TEST_DC=1` | Telegram's test servers, for test accounts; empty turns it off | off |
+
+`make env` refuses ports that something else uses. Telegram's side of a call
+needs nothing opened. Calls between different networks were never tried.
+
+Any other setting of tackygram goes as a `KEY=value` line into
+`state/<domain>/tackygram/env`; `make env` keeps it.
+
+## Behind nginx, beside an ejabberd package of your own
+
+There the gateway is started by hand, with `-http-listen 127.0.0.1:5380` and
+`-proxy-url https://<host>/tg/`. In the server block of that host:
+
+```nginx
+location /tg/ {
+    proxy_pass http://127.0.0.1:5380;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+    client_max_body_size 4g;
+    access_log off;
+}
+```
+
+Keep every line. Without `X-Real-IP` all users share one limit, and a client
+may name any address. Without `access_log off` nginx writes the links into its
+log. The others let long transfers through in one piece.
+
+## Trying it without Telegram
+
+The gateway has a fake Telegram inside. With a file `fake.yaml`:
+
+```yaml
+# fake.yaml
+services:
+  tackygram:
+    command: [-data, /var/lib/tackygram, -engine-args, -fake]
+```
+
+```sh
+COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' state/<domain>/compose.env):fake.yaml \
+    docker compose --env-file state/<domain>/compose.env up -d   # the deployment's own files, and yours last
+```
+
+Link by QR code, or by the phone `+15550000000` with the code `12345`. The
+contact `@alice` answers with an echo.
