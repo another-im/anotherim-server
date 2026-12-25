@@ -24,6 +24,12 @@ in the app, by QR code or phone number; other clients use the commands of
 
 `make env ... TACKYGRAM=0` and `make up` turn it off. The links are kept.
 
+The gateway of this release is tackygram 0.7.0-rc2, **a pre-release**. A deployment
+that has 0.6 keeps it until you give the newer name: back up the volume
+`tackygram` and its key, then
+`make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7.0-rc2` and
+`make up`.
+
 ## What it may do
 
 The server gives the name `telegram.<domain>`, and no other, rights over your
@@ -35,7 +41,7 @@ nothing.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| groups | appear by themselves | appear by themselves | as invitations, each to be accepted, with tackygram 0.6; by themselves from 0.7 on |
+| groups | appear by themselves | appear by themselves | appear by themselves; with tackygram 0.6 as invitations, each to be accepted |
 
 On Openfire `make env` tells the version by the image's tag. A tag that says
 none, such as `latest`, is taken for 0.6: a newer gateway then sends

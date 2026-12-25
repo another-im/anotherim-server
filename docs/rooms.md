@@ -14,6 +14,10 @@ ordinary client joins a text channel as it joins any room.
 **`ROOMS` is fixed once the deployment has started.** The rooms, their members
 and history stay where they were made; no release converts them yet.
 
+The MUX of this release is 0.4.0-rc2, **a pre-release**. A deployment that has an
+older one keeps it until you give the newer name: back up the volume `mux`, then
+`make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4.0-rc2` and `make up`.
+
 ## Turning MUX on beside the server's rooms
 
 ```sh
@@ -59,8 +63,7 @@ With MUX on, people without an account can enter a room by its link:
 make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 ```
 
-- It takes MUX 0.4.0-rc1, **a pre-release**. An older MUX lets no ordinary
-  client make a room.
+- It needs MUX 0.4. An older one lets no ordinary client make a room.
 - On a new deployment a client makes a room by joining an address nobody uses,
   as usual (`ROOMS_BY_JOIN=1`).
 - On a deployment that had rooms of its own, `ROOMS=mux CONVERTED=1` leaves

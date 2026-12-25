@@ -20,7 +20,7 @@ Start with the [README](../README.md).
 - [rooms.md](rooms.md): the server's rooms, and MUX's with voice
 - [guests.md](guests.md): people without an account in a room
 - [telegram.md](telegram.md): the Telegram gateway
-- [not-yet.md](not-yet.md): the Delta Chat and Matrix gateways, not in this release
+- [not-yet.md](not-yet.md): telephone calls, Delta Chat and Matrix, which come with the next release
 - [cluster.md](cluster.md): several ejabberd hosts for one domain
 - [move-from-0.1.md](move-from-0.1.md): bringing over a 0.1.x deployment
 

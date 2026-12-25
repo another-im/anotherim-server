@@ -27,7 +27,7 @@ Switched on by name:
 - also Nextcloud, one sign-in for all of it (SSO), ntfy and fpush for push, and
   moving accounts from another server
 
-[What is prepared](docs/not-yet.md) says more. Leave their switches alone until then.
+More: [docs/not-yet.md](docs/not-yet.md). Leave their switches alone until then.
 
 ## The shortest way to a running server
 
@@ -198,8 +198,9 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   file of your own, move those lines first, or the ports are open to everybody
   ([CHANGELOG.md](CHANGELOG.md), "For an operator").
 - Turning MUX on or off disconnects everybody for about half a minute.
-- Nothing converts rooms between the server and MUX. MUX in place of the server's
-  rooms (`ROOMS=mux`) needs a pre-release of MUX.
+- MUX 0.4.0-rc2, tackygram 0.7.0-rc2 and apushd 0.6.0-rc2 are pre-releases. A
+  deployment keeps the ones it names; `make env` says how to take these.
+- Nothing converts rooms between the server and MUX.
 - Dino 0.5 cannot log in to an ejabberd account made with 20261225.0, or moved
   from 0.1.x, until its password is set again ([docs/accounts.md](docs/accounts.md)).
 - A 0.1.x deployment does not start on this line's image, and `:latest` is
@@ -217,25 +218,22 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 |---|---|---|---|
 | one person's day | **NN/0** | **NN/0** | **NN/0** |
 | MUX and Telegram at once | **NN/0** | in the first row | in the first row |
-| pushes | **NN/0** | in the first row | in the first row |
+| pushes | **88/0** | in the first row | in the first row |
 | guests | **NN/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
 | the limit on a message's size | **74/0** | **72/0** | **66/0** |
-| each container killed, every part comes back | **35/0** | **38/0** | **38/0** |
+| each container killed, every part comes back | **NN/0** | **NN/0** | **NN/0** |
 | update from the release before, and back | **NN/0** | **NN/0** | **NN/0** |
 | parts turned on and off on a running server | **NN/0** | **NN/0** | **NN/0** |
 | the move from 0.1.x, 300,000 messages (1) | **39/0** | - | - |
 | a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |
 | Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
-| MUX 0.3.4 (1) | **171/0** | **163/0** | 51/0 |
-| MUX 0.4.0-rc1 (1) | **268/0** | **258/0** | **242/0** without our parts; 27/0 its guests with them |
-| MUX 0.4.0-rc1 as the only rooms (1) | **33/0** | 14/0 | 13/1 (2) |
-| tackygram 0.6.6 (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
-| tackygram 0.7.0-rc1 (1) | **2203/0** | **2184/0** | 2157/0 |
+| MUX 0.4.0-rc2 | **NN/0** | **NN/0** | NN/0 |
+| MUX 0.4.0-rc2 as the only rooms | **NN/0** | NN/0 | NN/0 |
+| tackygram 0.7.0-rc2 | **NN/0** | **NN/0** | NN/0 |
+| MUX 0.3.4, which older deployments keep (1) | **171/0** | **163/0** | 51/0 |
+| tackygram 0.6.6, the same (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
 | our modules on a server of your own (1) | push alone 60/0 | **96/0** | 16/0 |
-
-(2) Who joined with an ordinary client is not notified after signing out: meant so
-by MUX.
 
 Never run: Docker, a cluster on separate machines, calls between different
 networks, pushes of other people's clients to a real phone.

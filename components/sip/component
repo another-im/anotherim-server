@@ -1,0 +1,6 @@
+# Not in this release: telephone calls. Here so that asking for it is
+# answered plainly; docs/components.md, "A part that is planned".
+title=telephone calls (SIP)
+switch=SIP
+order=60
+planned=telephone calls (SIP) come with the next release (docs/not-yet.md)

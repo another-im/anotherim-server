@@ -43,7 +43,7 @@ what people have instead.
 | our apps: who wrote, sealed; mutes; calls ring and stop; a wake for encrypted rooms | our module | our module | our plugin |
 | other servers' accounts (`PUSH_SERVICE=apushd-public`) | yes | yes | not tested |
 | **Parts** | | | |
-| Telegram | yes | yes | yes; with tackygram 0.6 groups come as invitations, each to be accepted |
+| Telegram | yes | yes | yes; with tackygram 0.6, which an older deployment keeps, groups come as invitations |
 | MUX with voice | yes | yes | yes |
 | MUX's guests from a link | our module | our module | our plugin; a guest inside a MUX room is not tested |
 | **Files and calls** | | | |
