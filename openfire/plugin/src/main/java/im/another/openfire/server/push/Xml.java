@@ -37,6 +37,7 @@ final class Xml {
     static final String STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas";
     static final String PUBSUB = "http://jabber.org/protocol/pubsub";
     static final String PUBSUB_EVENT = "http://jabber.org/protocol/pubsub#event";
+    static final String MUC = "http://jabber.org/protocol/muc";
     static final String MUC_USER = "http://jabber.org/protocol/muc#user";
     static final String NICK = "http://jabber.org/protocol/nick";
     static final String STANZA_ID = "urn:xmpp:sid:0";

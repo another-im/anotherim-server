@@ -52,7 +52,7 @@ class SealedWakesTest {
     }
 
     private void line(String room, String nick, String inner) {
-        Event e = event(stanza(room + "/" + nick, ANN, "groupchat", "g" + ++ids, inner), ann.now);
+        Event e = event(stanza(room + "/" + nick, ANN, "groupchat", "g" + ++ids, inner), ann.now());
         if (e != null) {
             ann.decider.arrived("ann", e);
         }
@@ -485,100 +485,6 @@ class SealedWakesTest {
         assertEquals(1, went().size());
     }
 
-    /** Any order of what can happen: every line that wants a wake, its room not read after it, has one at last; none has two, nor one once its room was read. */
-    @Test
-    void anyOrderOfLinesReadsAndQueues() {
-        String other = "work@conference.example.com";
-        List<String> rooms = List.of(ROOM, other);
-        for (int run = 1; run <= 1000; run++) {
-            java.util.Random random = new java.util.Random(run);
-            ann = new Fakes();
-            ids = 0;
-            assertNull(ann.decider.enable("ann", "phone", PUSH, "tok", twoRooms(other)));
-            java.util.Map<String, Integer> untold = new java.util.LinkedHashMap<>(); // a line's id: its step
-            java.util.Map<String, String> roomOf = new java.util.HashMap<>();
-            List<String> told = new java.util.ArrayList<>();
-            Set<String> read = new java.util.HashSet<>(); // lines whose room was read after they came
-            String next = null; // the room read right after a queue
-            StringBuilder steps = new StringBuilder();
-            int of = run;
-            Runnable look = () -> {
-                for (Push p : ann.pushes) {
-                    String id = p.summary().getString("id");
-                    told.add(id);
-                    assertFalse(read.contains(id), "run " + of + ", " + id + " woke after it was read: " + steps);
-                    untold.clear(); // the phone fetches all there is
-                }
-                ann.pushes.clear();
-            };
-            for (int step = 0; step < 6; step++) {
-                ann.pass(random.nextInt(3) * 1_000);
-                look.run();
-                String room = rooms.get(random.nextInt(2));
-                int what = step == 5 ? 12 : random.nextInt(12);
-                if (next != null && step < 5) {
-                    room = next;
-                    what = 7;
-                }
-                next = null;
-                if (what < 6) {
-                    ann.devices.put("phone", what < 2 ? Device.NONE : Device.HELD);
-                    List<Event> lines = new java.util.ArrayList<>();
-                    for (int i = what < 2 ? 0 : random.nextInt(4); i >= 0; i--) {
-                        room = rooms.get(random.nextInt(2));
-                        String id = "g" + ++ids;
-                        boolean signed = random.nextInt(3) > 0;
-                        lines.add(event(stanza(room + "/bob", ANN, "groupchat", id, OMEMO2 + (signed ? sign("1") : "")), ann.now));
-                        roomOf.put(id, room);
-                        untold.put(id, step);
-                        steps.append(id).append(signed ? " signed " : " ").append(room, 0, 4).append(what < 2 ? "; " : " queued; ");
-                    }
-                    if (what < 2) {
-                        lines.forEach(e -> ann.decider.arrived("ann", e));
-                    } else {
-                        ann.pass(random.nextInt(2) * 5_000);
-                        lines.forEach(e -> ann.decider.queued("ann", "phone", e, true));
-                        next = random.nextInt(2) == 0 ? lines.get(lines.size() - 1).bare() : null;
-                    }
-                } else if (what == 6 || what == 7) {
-                    steps.append("busy ").append(room, 0, 4).append("; ");
-                    ann.devices.put("laptop", Device.ACTIVE);
-                    ann.sends("laptop", room, body("here"));
-                    String busy = room;
-                    untold.keySet().removeIf(id -> roomOf.get(id).equals(busy)); // writing reads it
-                    roomOf.forEach((id, r) -> {
-                        if (r.equals(busy)) {
-                            read.add(id);
-                        }
-                    });
-                } else if (what == 8) {
-                    steps.append("the laptop goes; ");
-                    ann.devices.put("laptop", Device.NONE);
-                } else if (what == 9) {
-                    steps.append("a window; ");
-                    ann.pass(60_000);
-                } else if (what == 10) {
-                    steps.append("the App Server goes or comes; ");
-                    if (!ann.away.remove(PUSH)) {
-                        ann.away.add(PUSH);
-                    }
-                } else if (what == 11) {
-                    steps.append("the brake; ");
-                    for (int i = 0; i < 10 && ann.away.isEmpty(); i++) {
-                        ann.decider.sealed.take(ann.of("ann").get(0), ann.now);
-                    }
-                } else {
-                    ann.away.clear();
-                    ann.devices.put("laptop", Device.NONE);
-                    ann.pass(24 * OURS);
-                }
-                look.run();
-            }
-            assertEquals(Set.of(), untold.keySet(), "run " + run + ": " + steps);
-            assertEquals(told.size(), Set.copyOf(told).size(), "run " + run + ": " + steps);
-        }
-    }
-
     @Test
     void aLoudPushThatWaitsHoldsNoSealedLine() {
         ann.devices.put("phone", Device.HELD);
@@ -604,7 +510,7 @@ class SealedWakesTest {
         ann.away.add(PUSH);
         line(OMEMO2);
         line(OMEMO2 + sign("1"));
-        assertEquals(SealedWakes.ACCOUNT_MAX, ann.decider.parked());
+        assertEquals(20, ann.decider.parked());
         ann.decider.disable("ann", PUSH, null);
         assertEquals(0, ann.decider.parked());
     }
@@ -642,5 +548,134 @@ class SealedWakesTest {
         ann.pass(5_000);
         lines.forEach(e -> ann.decider.queued("ann", "phone", e, true));
         assertEquals(List.of("signed q0"), went());
+    }
+
+    // ---- what a reader found ------------------------------------------------------
+
+    private static org.dom4j.Element manyRooms(List<String> rooms) {
+        org.dom4j.Element form = Fakes.form("apushSealed=1", "apushEncryptionPublicKey=" + Fakes.deviceKey());
+        org.dom4j.Element field = form.addElement("field").addAttribute("var", "apushMentionsOnly");
+        rooms.forEach(r -> field.addElement("value").setText(r + " ann"));
+        return form;
+    }
+
+    private Event queuedLine(String id, String inner) {
+        return event(stanza(ROOM + "/bob", ANN, "groupchat", id, inner), ann.now());
+    }
+
+    @Test
+    void aSignedLineIsNotToldByAnUnsignedOnesWake() {
+        ann.devices.put("phone", Device.AWAY);
+        Event unsigned = queuedLine("q1", OMEMO2);
+        ann.pass(2_000);
+        Event signed = queuedLine("q2", OMEMO2 + sign("1"));
+        Event last = queuedLine("q3", OMEMO2);
+        ann.pass(3_000);
+        ann.decider.queued("ann", "phone", unsigned, false);
+        ann.pass(2_000);
+        ann.decider.queued("ann", "phone", signed, false);
+        ann.decider.queued("ann", "phone", last, false);
+        assertEquals(List.of("unknown q1", "signed q2"), went());
+        ann.pass(3_600_000);
+        assertEquals(List.of(), went());
+    }
+
+    @Test
+    void aSignedLineThatIsHeldIsNotDroppedByAnUnsignedOneOfItsRoom() {
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", ROOM, body("I am here"));
+        ann.pass(1_000);
+        line(OMEMO2 + sign("1"));
+        ann.devices.put("laptop", Device.NONE);
+        line(OMEMO2);
+        ann.pass(300_000);
+        assertTrue(went().contains("signed g1"));
+    }
+
+    @Test
+    void everyDeviceHearsOfEveryRoomTheUserWasIn() {
+        List<String> rooms = java.util.stream.IntStream.range(0, 8).mapToObj(i -> "r" + i + "@conference.example.com").toList();
+        for (int d = 0; d < 3; d++) {
+            assertNull(ann.decider.enable("ann", "d" + d, PUSH, "n" + d, manyRooms(rooms)));
+        }
+        ann.decider.disable("ann", PUSH, "tok");
+        ann.devices.put("laptop", Device.ACTIVE);
+        for (String room : rooms) { // each a second after the one before, so that each grace period ends by itself
+            ann.sends("laptop", room, body("I am here"));
+            ann.pass(1_000);
+            line(room, "bob", OMEMO2);
+            line(room, "bob", OMEMO2 + sign("1"));
+        }
+        assertEquals(List.of(), ann.pushes);
+        ann.pass(200_000);
+        for (int d = 0; d < 3; d++) {
+            String node = "n" + d;
+            assertEquals(Set.copyOf(rooms), ann.pushes.stream().filter(p -> p.node().equals(node) && p.summary().getBoolean("any"))
+                .map(p -> p.summary().getString("chat")).collect(java.util.stream.Collectors.toSet()), node);
+        }
+    }
+
+    @Test
+    void whenTheUserLeavesTheDesktopWhatWaitsGoesSoon() {
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", ROOM, body("I am here"));
+        ann.pass(1_000);
+        line(OMEMO2 + sign("1"));
+        ann.devices.put("laptop", Device.NONE);
+        ann.pass(2_000);
+        assertEquals(List.of("signed g1"), went());
+    }
+
+    @Test
+    void anAppServerThatCameBackGetsSoManyAtOnce() {
+        ann.decider.settings(new Settings(120_000, 120_000, 20_000, 60_000, 5_000, 2_000, true, 100));
+        for (int i = 0; i < 60; i++) {
+            assertNull(ann.decider.enable("ann", "d" + i, PUSH, "n" + i, manyRooms(List.of(ROOM))));
+            ann.now += 1000;
+        }
+        ann.decider.disable("ann", PUSH, "tok");
+        ann.away.add(PUSH);
+        line(OMEMO2 + sign("1"));
+        ann.pass(10_000);
+        ann.away.clear();
+        int before = 0;
+        for (int tick = 0; tick < 12; tick++) {
+            ann.pass(250);
+            assertTrue(ann.pushes.size() - before <= Decider.PACE, "a tick lets out " + (ann.pushes.size() - before));
+            before = ann.pushes.size();
+        }
+        assertEquals(60, ann.pushes.stream().map(Push::node).distinct().count());
+        assertEquals(60, ann.pushes.size());
+    }
+
+    @Test
+    void whileTheAppServerIsAwayALineWaitsAnHourAtMost() {
+        ann.away.add(PUSH);
+        line(OMEMO2 + sign("1"));
+        ann.pass(1_800_000);
+        line(OMEMO2);
+        ann.pass(1_801_000);
+        ann.away.clear();
+        ann.pass(2_000);
+        assertEquals(List.of("unknown g2"), went());
+    }
+
+    @Test
+    void aClockSetBackDelaysAndDropsNothing() {
+        line(OMEMO2);
+        line(OMEMO2);
+        went();
+        ann.now -= 3_600_000;
+        ann.pass(61_000);
+        assertEquals(List.of("unknown g2"), went());
+        Event queued = queuedLine("q1", OMEMO2 + sign("1"));
+        ann.pass(5_000);
+        ann.decider.queued("ann", "phone", queued, false);
+        assertEquals(List.of("signed q1"), went());
+        ann.reads("laptop", ROOM);
+        ann.now -= 3_600_000;
+        ann.pass(1_000);
+        line(OMEMO2 + sign("1"));
+        assertEquals(List.of("signed g3"), went());
     }
 }

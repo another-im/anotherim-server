@@ -17,11 +17,11 @@ import org.dom4j.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Push (XEP-0357): what mod_apush does on anotherim-server's ejabberd, for
@@ -83,7 +83,7 @@ public final class PushModule implements Module {
         lanes = new Lanes(() -> new Decider(server, store), Settings::current);
         server.lanes(lanes);
         seats = new Seats(Seats.table(), store::knows,
-            (user, resource) -> store.of(user).stream().anyMatch(r -> r.resource.equals(resource)),
+            (user, resource) -> store.of(user).stream().anyMatch(r -> r.apush && r.resource.equals(resource)),
             (user, task) -> lanes.submit(user, d -> task.run()), this::inRoom);
         seats.open();
         server.seats(seats);
@@ -94,12 +94,18 @@ public final class PushModule implements Module {
         for (String user : store.known()) {
             xmpp.getSessionManager().getSessions(user).forEach(s -> lanes.submit(user, d -> store.of(user).stream()
                 .filter(r -> r.resource.equals(s.getAddress().getResource()))
-                .forEach(r -> server.registered(user, r.resource, true))));
+                .forEach(r -> {
+                    server.registered(user, r.resource, true);
+                    if (r.apush) {
+                        server.seat(user, r.resource);
+                    }
+                })));
         }
         server.look();
         lanes.start();
-        lanes.every(server::look, 1, 1);
-        lanes.every(this::sweep, 60, 60);
+        lanes.every(server::look, 60);
+        lanes.every(server::lookForActive, 1);
+        lanes.every(this::sweep, 3600);
         UserEventDispatcher.addListener(users);
         InterceptorManager.getInstance().addInterceptor(taps);
         MUCEventDispatcher.addListener(seats);
@@ -110,15 +116,28 @@ public final class PushModule implements Module {
         Log.info("Push is on: {}, {} accounts registered", Settings.current(), store.known().size());
     }
 
-    /** A message in a room of Openfire's own, for the devices that were in it. */
+    /** A message in a room of Openfire's own, for the devices that were in it. Under the room's lock: the work is the lanes'. */
     private void inRoom(Set<Seats.Seat> of, Element message) {
-        Map<String, Set<String>> devices = new HashMap<>();
-        of.forEach(s -> devices.computeIfAbsent(s.username(), u -> new HashSet<>()).add(s.resource()));
-        String domain = server.domain();
-        lanes.each(devices.keySet(), (d, user) -> {
-            Event e = Event.of(message, user + "@" + domain, domain, server.notRooms(), server.stamps(), server.now());
+        long now = server.now();
+        long wall = server.wall();
+        // the same event for all: a room's message says nothing that depends on whose it is; read once, by the first lane
+        Supplier<Event> event = new Supplier<>() {
+            private Event read;
+            private boolean isRead;
+
+            @Override
+            public synchronized Event get() {
+                if (!isRead) {
+                    isRead = true;
+                    read = Event.of(message, "", server.domain(), server.notRooms(), server.stamps(), now, wall);
+                }
+                return read;
+            }
+        };
+        lanes.each(of, Seats.Seat::username, (d, user, seats) -> {
+            Event e = event.get();
             if (e != null) {
-                d.inRoom(user, devices.get(user), e);
+                d.inRoom(user, seats.stream().map(Seats.Seat::resource).collect(Collectors.toSet()), e);
             }
         });
     }

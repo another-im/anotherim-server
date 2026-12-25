@@ -7,6 +7,7 @@ package im.another.openfire.server.push;
 import org.dom4j.Element;
 
 import java.util.List;
+import java.util.Set;
 
 /** What the decisions ask of the server around them; the tests stand in for it. */
 interface Server {
@@ -21,7 +22,23 @@ interface Server {
         AWAY
     }
 
+    /** A room among the user's bookmarks (XEP-0402). */
+    enum Bookmark {
+        /** It is none, or none any more. */
+        NONE,
+        /** It is one, not to be entered by itself. */
+        KEPT,
+        /** One to be entered by itself. */
+        ENTERED,
+        /** It could not be read. */
+        UNKNOWN
+    }
+
+    /** What the decisions compare by, in ms: it is never set back. */
     long now();
+
+    /** The time, in unix ms, as the user and others have it. */
+    long wall();
 
     /** This server's domain, as an A-label. */
     String domain();
@@ -36,17 +53,32 @@ interface Server {
 
     boolean isBookmarked(String username, String room);
 
-    /**
-     * Whether a user who is not in a room of this server's is of it all the same: it is among their bookmarks, to be
-     * entered by itself, and it lets them in.
-     */
-    boolean sits(String username, String room);
+    /** Asks the database unless Openfire remembers it. */
+    Bookmark bookmark(String username, String room);
 
-    /** The user's occupant id in a room of this server's, or null. */
+    /** Whether a room lets the user in, as it is now; true for one that is not this server's. */
+    boolean letsIn(String username, String room);
+
+    /** Who of this server's users is in a room, "username/resource" each; null for a room that is not this server's. */
+    Set<String> present(String room);
+
+    /** The devices of another.im's at the resource are in the rooms it is in now. */
+    void seat(String username, String resource);
+
+    /** The user's devices are of the room no more, until one comes in again. */
+    void unseat(String username, String room);
+
+    /** The nicks the user's sessions have in a room, as it told them; null when none is known to be in it. */
+    Set<String> ownNicks(String room, String username);
+
+    /** The user's occupant id in a room: of one elsewhere as it told a session that is in it. Or null. */
     String occupantId(String room, String username);
 
     /** The nicks present in a room of this server's, or null for another. */
     List<String> occupants(String room);
+
+    /** Whether the user has a privacy or block list at all. */
+    boolean blocksAnybody(String username);
 
     /** Whether the user blocks the sender. */
     boolean isBlocked(String username, String from, boolean presence);

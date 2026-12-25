@@ -22,13 +22,12 @@ import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /**
- * Which devices with a registration were in which of Openfire's own rooms.
+ * Which devices with a registration of another.im's were in which of Openfire's own rooms.
  * Such a room writes to those who sit in it alone, and a phone's session
  * ends minutes after it falls silent: from then on the room's messages are
  * looked at here for it. A seat is kept when the session ends, over a
- * restart too, until the device comes in again, its registration goes or the
- * room is destroyed; whether the user is still of the room, the decision
- * asks each time (Server.sits). Read on Openfire's threads, for a room under
+ * restart too, until its registration goes, the room is destroyed or the
+ * decision, which asks each time, finds the user of the room no more. Read on Openfire's threads, for a room under
  * its lock: the work itself is the lanes'.
  */
 final class Seats implements MUCEventListener {
@@ -47,10 +46,13 @@ final class Seats implements MUCEventListener {
 
         void remove(Seat seat) throws SQLException;
 
+        /** The account's in the room, whichever the device. */
+        void remove(String username, String room) throws SQLException;
+
         void remove(String room) throws SQLException;
     }
 
-    /** What a message in a room is given to: one task a lane, not one a seat. */
+    /** What a message in a room is given to; the seats are the live set, not to be gone through on Openfire's threads. */
     interface Sink {
         void inRoom(Set<Seat> seats, Element message);
     }
@@ -70,6 +72,10 @@ final class Seats implements MUCEventListener {
         }
 
         @Override
+        public void remove(String username, String room) {
+        }
+
+        @Override
         public void remove(String room) {
         }
     };
@@ -81,10 +87,11 @@ final class Seats implements MUCEventListener {
     private final BiPredicate<String, String> registered;
     private final Later later;
     private final Sink sink;
+    private final Lost full = new Lost(Log, "A device was in more than " + ROOMS_MAX + " rooms: {} do not ring it once its session has ended");
 
     /**
-     * @param known      whether an account has a registration
-     * @param registered whether the account has one at the resource; asked later alone
+     * @param known      whether an account has a registration, any client's
+     * @param registered whether the account has one of another.im's at the resource; asked later alone
      */
     Seats(Table table, Predicate<String> known, BiPredicate<String, String> registered, Later later, Sink sink) {
         this.table = table;
@@ -123,6 +130,11 @@ final class Seats implements MUCEventListener {
             }
 
             @Override
+            public void remove(String username, String room) throws SQLException {
+                Sql.update("DELETE FROM anotherim_seats WHERE username = ? AND room = ?", username, room);
+            }
+
+            @Override
             public void remove(String room) throws SQLException {
                 Sql.update("DELETE FROM anotherim_seats WHERE room = ?", room);
             }
@@ -141,7 +153,11 @@ final class Seats implements MUCEventListener {
     /** A device with a registration is in the room. */
     void take(Seat seat, String room) {
         Set<String> of = seats.computeIfAbsent(seat, s -> ConcurrentHashMap.newKeySet());
-        if (of.contains(room) || of.size() >= ROOMS_MAX) {
+        if (of.contains(room)) {
+            return;
+        }
+        if (of.size() >= ROOMS_MAX) {
+            full.one();
             return;
         }
         found(seat, room);
@@ -154,6 +170,28 @@ final class Seats implements MUCEventListener {
         if (of != null) {
             of.forEach(room -> without(room, seat));
             kept(() -> table.remove(seat));
+        }
+    }
+
+    /**
+     * The user is of the room no more. The table comes first: Openfire tells a bookmark that is gone and a database that
+     * does not answer alike, and with the second the seats stay.
+     */
+    void leave(String username, String room) {
+        try {
+            table.remove(username, room);
+        } catch (SQLException e) {
+            Log.error("The rooms a phone was in cannot be written down: {}", e.getSQLState());
+            return;
+        }
+        for (Seat seat : List.copyOf(rooms.getOrDefault(room, Set.of()))) {
+            if (seat.username.equals(username)) {
+                without(room, seat);
+                seats.computeIfPresent(seat, (s, of) -> {
+                    of.remove(room);
+                    return of.isEmpty() ? null : of;
+                });
+            }
         }
     }
 
@@ -187,7 +225,7 @@ final class Seats implements MUCEventListener {
     public void messageReceived(JID roomJID, JID user, String nickname, Message message) {
         Set<Seat> of = rooms.get(roomJID.toBareJID());
         if (of != null && message != null) {
-            sink.inRoom(Set.copyOf(of), message.getElement().createCopy());
+            sink.inRoom(of, message.getElement().createCopy());
         }
     }
 
