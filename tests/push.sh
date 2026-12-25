@@ -34,7 +34,7 @@
 # secret only (Conversations) and one with no form; bob's call and message
 # both reach each of them as mod_push makes the push, and ann's apush
 # registration gets the message alone, sealed as before. Also
-# checked: the component port listens on the loopback only, apushd connects
+# checked: no component port is published on the host, apushd connects
 # with the deployment's secret, and its Web Push key and FCM module's name
 # reach the clients. Last, the read push: ann's registration asks for it
 # (apushRead), bob's message is pushed, ann answers him from another
@@ -129,9 +129,9 @@ compose exec -T ejabberd sh -c "sed -i 's/^    push_window: 20\$/    push_window
 check "mod_apush's push_window set to $window" \
     sh -c "$COMPOSE --env-file '$state/compose.env' exec -T ejabberd grep -qx '    push_window: $window' conf/ejabberd.yml"
 
-# 5347 = 0x14E3: on 127.0.0.1 (0100007F), on no other address, not on IPv6
-listeners=$(compose exec -T ejabberd sh -c 'cat /proc/net/tcp /proc/net/tcp6' | awk '$4 == "0A" && $2 ~ /:14E3$/ {print $2}')
-check "the component port listens on 127.0.0.1 only ($listeners)" [ "$listeners" = 0100007F:14E3 ]
+# the component port, 5347: for this deployment's containers, on no port of the host
+published=$("$ENGINE" port "$(compose ps -q ejabberd)" 2>/dev/null | grep -E '^53(4[78]|5[0-2])/' || true)
+check "no component port is published on the host${published:+ ($published)}" [ -z "$published" ]
 # apushd retries until ejabberd's component port is up
 for _ in $(seq 30); do
     compose logs apushd 2>&1 | grep 'msg=connected' >/dev/null && break
