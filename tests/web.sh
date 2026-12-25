@@ -127,8 +127,12 @@ sed 's/^/      /' <<<"$out" | cut -c1-600
 sed -i 's|location /not-there|location /.well-known/host-meta|' "$state/front/nginx.conf"
 compose restart front >/dev/null 2>&1; wait_for 30 there || true
 
-kill -9 "$("$ENGINE" inspect -f '{{.State.Pid}}' "$(compose ps -q web)")"; sleep 2
-check "the web client's process killed: it is there again by itself" wait_for 30 there
+# (asked in its container: the rig's proxy keeps the address it had, the
+# operator's goes by the port on the loopback)
+pid() { "$ENGINE" inspect -f '{{.State.Pid}}' "$(compose ps -aq web)"; }
+was=$(pid); kill -9 "$was"
+again() { [ "$(pid)" != "$was" ] && compose exec -T web wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1; }
+check "the web client's process killed: it is there again by itself" wait_for 30 again
 
 # off: the server is not touched
 before=$(id) since=$("$ENGINE" inspect -f '{{.State.StartedAt}}' "$(id)")
