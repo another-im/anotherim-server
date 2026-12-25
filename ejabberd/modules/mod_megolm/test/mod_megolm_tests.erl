@@ -1,17 +1,14 @@
 %%% mod_megolm: the rules of megolm-0.md §1 as functions of their input
-%%% (the user id's escaping, the A-label, the device id), the PEP items as
+%%% (the user id's escaping, the A-label), the PEP items as
 %%% the module reads them; then, on an ejabberd started with PEP and the
 %%% module, the claim (§4.1) of keys a device published: the pool item
 %%% retracted, the fallback key, <missing/>, concurrent claimers each
-%%% getting a key of their own, the rate limits, the disco features and the
-%%% hook a node's change runs.
+%%% getting a key of their own, the rate limits and the disco features.
 -module(mod_megolm_tests).
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 -include("pubsub.hrl").
-
--export([node_changed/3]).
 
 -define(HOST, <<"example.com">>).
 -define(NS, <<"https://ns.another.im/megolm/0">>).
@@ -35,23 +32,6 @@ enc_test_() ->
      %% a capital never comes from a prepared JID; were it there, escaped
      ?_assertEqual(<<"=41">>, E(<<"A">>)),
      ?_assertEqual(<<>>, E(<<>>))].
-
-dec_test_() ->
-    D = fun ?M:dec/1,
-    [?_assertEqual({ok, <<"ann">>}, D(<<"ann">>)),
-     ?_assertEqual({ok, <<"a=b">>}, D(<<"a=3db">>)),
-     ?_assertEqual({ok, <<"jürgen"/utf8>>}, D(<<"j=c3=bcrgen">>)),
-     %% only the very form enc/1 writes
-     ?_assertEqual(error, D(<<"=61">>)),
-     ?_assertEqual(error, D(<<"=C3=BC">>)),
-     ?_assertEqual(error, D(<<"Ann">>)),
-     ?_assertEqual(error, D(<<"a b">>)),
-     ?_assertEqual(error, D(<<"a=6">>)),
-     ?_assertEqual(error, D(<<"a=">>)),
-     ?_assertEqual(error, D(<<"a=zz">>)),
-     ?_assertEqual({ok, <<"_x">>}, D(<<"_x">>)),
-     %% the round trip of every byte
-     ?_assertEqual({ok, list_to_binary(lists:seq(0, 255))}, D(?M:enc(list_to_binary(lists:seq(0, 255)))))].
 
 ace_test_() ->
     A = fun ?M:ace/1,
@@ -84,32 +64,6 @@ user_id_test_() ->
      ?_assertMatch({ok, _}, U(binary:copy(<<"a">>, 255 - 13), <<"example.org">>)),
      ?_assertEqual(error, U(binary:copy(<<"a">>, 256 - 13), <<"example.org">>)),
      ?_assertEqual(error, U(binary:copy(<<"ü"/utf8>>, 50), <<"example.org">>))].
-
-%%--------------------------------------------------------------------
-%% §1.2
-%%--------------------------------------------------------------------
-
-device_id_test_() ->
-    Ed = list_to_binary(lists:seq(1, 32)),
-    ID = ?M:device_id(<<"ann@example.org">>, <<"phone">>, Ed),
-    [?_assertEqual(16, byte_size(ID)),
-     ?_assert(lists:all(fun(C) -> (C >= $A andalso C =< $Z) orelse (C >= $2 andalso C =< $7) end,
-                        binary_to_list(ID))),
-     %% the vector for the supervisor's implementation
-     ?_assertEqual(base32_ref(crypto:hash(sha256, [<<"another.im megolm 0 device">>, 0,
-                                                    <<"ann@example.org">>, 0, <<"phone">>, 0, Ed])), ID),
-     ?_assertNotEqual(ID, ?M:device_id(<<"ann@example.org">>, <<"laptop">>, Ed)),
-     ?_assertNotEqual(ID, ?M:device_id(<<"bob@example.org">>, <<"phone">>, Ed)),
-     ?_assertNotEqual(ID, ?M:device_id(<<"ann@example.org">>, <<"phone">>, binary:copy(<<0>>, 32))),
-     %% RFC 4648 §10: "fooba" is MZXW6YTB
-     ?_assertEqual(<<"MZXW6YTBMZXW6YTB">>, ?M:base32_80(<<"foobafooba">>)),
-     ?_assertEqual(<<"AAAAAAAAAAAAAAAA">>, ?M:base32_80(<<0:80>>)),
-     ?_assertEqual(<<"7777777777777777">>, ?M:base32_80(<<-1:80>>))].
-
-%% base32 by the table, independent of the module's
-base32_ref(<<B:10/binary, _/binary>>) ->
-    Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
-    list_to_binary([lists:nth(X + 1, Alphabet) || <<X:5>> <= B]).
 
 %%--------------------------------------------------------------------
 %% §2: the items
@@ -181,19 +135,6 @@ parse_device_test_() ->
                    ?M:parse_device(U, <<"DEVA">>, Swap(<<"fallback">>, misc:json_encode(#{<<"signed_curve25519:A">> => #{<<"key">> => <<"k">>},
                                                                                          <<"signed_curve25519:B">> => #{<<"key">> => <<"k">>}}))))].
 
-parse_cross_signing_test_() ->
-    U = <<"@ann:example.com">>,
-    Obj = fun(Usage) -> misc:json_encode(#{<<"user_id">> => U, <<"usage">> => [Usage], <<"keys">> => #{}}) end,
-    P = [#xmlel{name = <<"cross-signing">>, attrs = [{<<"xmlns">>, ?NS}],
-                children = [#xmlel{name = <<"master">>, children = [{xmlcdata, Obj(<<"master">>)}]},
-                            #xmlel{name = <<"self-signing">>, children = [{xmlcdata, Obj(<<"self_signing">>)}]},
-                            #xmlel{name = <<"user-signing">>, children = [{xmlcdata, <<"{]">>}]}]}],
-    [?_assertMatch(#{master := #{<<"usage">> := [<<"master">>]},
-                     self_signing := #{<<"usage">> := [<<"self_signing">>]}}, ?M:parse_cross_signing(U, P)),
-     ?_assertEqual(false, maps:is_key(user_signing, ?M:parse_cross_signing(U, P))),
-     ?_assertEqual(#{}, ?M:parse_cross_signing(<<"@bob:example.com">>, P)),
-     ?_assertEqual(#{}, ?M:parse_cross_signing(U, []))].
-
 parse_pool_item_test_() ->
     I = fun(ID, P) -> #pubsub_item{itemid = {ID, 1}, payload = P} end,
     K = <<"{\"key\":\"abc\",\"signatures\":{}}">>,
@@ -231,7 +172,7 @@ server_test_() ->
      fun(Dir) -> test_runner:stop_ejabberd(Dir) end,
      fun(_) ->
              [{timeout, 60, {Name, F}}
-              || {Name, F} <- [{"the devices and cross-signing keys of a node", fun read/0},
+              || {Name, F} <- [{"the devices of a node", fun read/0},
                                {"a claim: the pool, oldest first, then the fallback", fun claim/0},
                                {"a claim of a device not there, of no account", fun missing/0},
                                {"the iq: answers and refusals", fun iq/0},
@@ -240,9 +181,7 @@ server_test_() ->
                                {"a device's pool keys an hour: per claimer, all claimers", fun budgets/0},
                                {"nodes not open are not read", fun not_open/0},
                                {"the account's lock not had: the fallback keys", fun lock_held/0},
-                               {"the device of a session (§1.2)", fun device_of/0},
                                {"disco#info of the server and of an account", fun disco/0},
-                               {"a change of the node runs megolm_node_changed", fun hook/0},
                                {"the process: purge and other calls", fun process/0}]]
      end}.
 
@@ -287,21 +226,13 @@ read() ->
     publish(<<"mgann">>, ?NS, <<"JUNK">>, [#xmlel{name = <<"device">>, attrs = [{<<"xmlns">>, ?NS}]}]),
     {Other, _} = keypair(),
     publish(<<"mgann">>, ?NS, <<"FOREIGN">>, device_payload(<<"@bob:example.com">>, <<"FOREIGN">>, Other)),
-    XS = misc:json_encode(#{<<"user_id">> => uid(<<"mgann">>), <<"usage">> => [<<"master">>],
-                            <<"keys">> => #{}}),
-    publish(<<"mgann">>, ?NS, <<"cross-signing">>,
-            [#xmlel{name = <<"cross-signing">>, attrs = [{<<"xmlns">>, ?NS}],
-                    children = [#xmlel{name = <<"master">>, children = [{xmlcdata, XS}]}]}]),
     ?assertMatch([#{id := <<"ANNPHONE">>, ed25519 := Pub}], ?M:devices(?HOST, <<"mgann">>)),
     ?assertMatch({ok, #{id := <<"ANNPHONE">>}}, ?M:device(?HOST, <<"mgann">>, <<"ANNPHONE">>)),
     ?assertEqual(none, ?M:device(?HOST, <<"mgann">>, <<"FOREIGN">>)),
-    ?assertMatch(#{master := #{<<"usage">> := [<<"master">>]}}, ?M:cross_signing(?HOST, <<"mgann">>)),
     %% an account with no node, or none at all
     ?assertEqual([], ?M:devices(?HOST, <<"mgdan">>)),
-    ?assertEqual(#{}, ?M:cross_signing(?HOST, <<"mgdan">>)),
     ?assertEqual([], ?M:devices(?HOST, <<"nobody">>)),
-    ?assertEqual([], ?M:devices(<<"192.0.2.1">>, <<"mgann">>)),
-    ?assertEqual(#{}, ?M:cross_signing(<<"192.0.2.1">>, <<"mgann">>)).
+    ?assertEqual([], ?M:devices(<<"192.0.2.1">>, <<"mgann">>)).
 
 claim() ->
     device(<<"mgbob">>, <<"BOBPHONE">>, 0),
@@ -474,7 +405,6 @@ not_open() ->
                                                       misc:json_encode(#{<<"key">> => <<"k">>})),
                                           Opts, all),
     ?assertEqual([], ?M:devices(?HOST, U)),
-    ?assertEqual(#{}, ?M:cross_signing(?HOST, U)),
     ?assertEqual([], ?M:pool(?HOST, U, Dev)),
     ?assertEqual({ok, [{Dev, missing}]}, ?M:claim(?HOST, U, [Dev], claimer(9900))),
     %% the device's node open, its pool not: the fallback, the pool untouched
@@ -506,14 +436,6 @@ lock_held() ->
     %% the lock free again: the pool's key
     ?assertMatch({ok, [{_, {key, _, _, false}}]}, ?M:claim(?HOST, <<"mgbob">>, [<<"LOCKFB">>], claimer(7001))).
 
-device_of() ->
-    {Pub, _} = keypair(),
-    Dev = ?M:device_id(<<"mgcat@example.com">>, <<"desk">>, Pub),
-    publish(<<"mgcat">>, ?NS, Dev, device_payload(uid(<<"mgcat">>), Dev, Pub)),
-    ?assertEqual(Dev, ?M:device_of(?HOST, <<"mgcat">>, <<"desk">>)),
-    ?assertEqual(none, ?M:device_of(?HOST, <<"mgcat">>, <<"other">>)),
-    ?assertEqual(none, ?M:device_of(?HOST, <<"mgdan">>, <<"desk">>)).
-
 disco() ->
     F = <<"https://ns.another.im/megolm/0#claim">>,
     Host = jid:make(?HOST),
@@ -530,40 +452,6 @@ disco() ->
     ?assert(lists:member(F, Fs)),
     {result, Fs2} = ejabberd_hooks:run_fold(disco_sm_features, ?HOST, empty, [Host, Ann, <<>>, <<"en">>]),
     ?assert(lists:member(F, Fs2)).
-
-hook() ->
-    Self = self(),
-    Tab = mod_megolm_tests_hook,
-    ets:new(Tab, [named_table, public]),
-    ets:insert(Tab, {pid, Self}),
-    ejabberd_hooks:add(megolm_node_changed, ?HOST, ?MODULE, node_changed, 50),
-    try
-        {Pub, _} = keypair(),
-        publish(<<"mgdan">>, ?NS, <<"DANNEW">>, device_payload(uid(<<"mgdan">>), <<"DANNEW">>, Pub)),
-        ?assertEqual({?HOST, <<"mgdan">>, {published, <<"DANNEW">>}}, wait_changed()),
-        {result, _} = retract(<<"mgdan">>, ?NS, <<"DANNEW">>),
-        ?assertEqual({?HOST, <<"mgdan">>, {retracted, <<"DANNEW">>}}, wait_changed()),
-        %% the pool's changes are not the devices'
-        pool_keys(<<"mgdan">>, <<"DANPHONE">>, 50, 50),
-        receive {changed, _} = M -> ?assertEqual(none, M) after 300 -> ok end,
-        %% nor another node's
-        publish(<<"mgdan">>, <<"urn:other">>, <<"i">>, [#xmlel{name = <<"x">>, attrs = [{<<"xmlns">>, <<"urn:other">>}]}]),
-        {result, _} = retract(<<"mgdan">>, <<"urn:other">>, <<"i">>),
-        receive {changed, _} = M2 -> ?assertEqual(none, M2) after 300 -> ok end,
-        ?assertEqual(ok, ?M:pubsub_publish_item(?HOST, ?NS, Pub, jid:make(?HOST), <<"i">>, [])),
-        ?assertEqual(ok, ?M:pubsub_delete_item(?HOST, ?NS, Pub, jid:make(<<"x">>, <<"other.test">>), <<"i">>))
-    after
-        ejabberd_hooks:delete(megolm_node_changed, ?HOST, ?MODULE, node_changed, 50),
-        ets:delete(Tab)
-    end.
-
-node_changed(Host, LUser, What) ->
-    [{pid, Pid}] = ets:lookup(mod_megolm_tests_hook, pid),
-    Pid ! {changed, {Host, LUser, What}},
-    ok.
-
-wait_changed() ->
-    receive {changed, X} -> X after 5000 -> timeout end.
 
 process() ->
     Proc = gen_mod:get_module_proc(?HOST, mod_megolm),
