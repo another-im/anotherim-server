@@ -9,10 +9,19 @@ names them; their attempts are neither counted nor refused. A lock on the
 account still holds.
 
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java
-index 5723963..f6aa67d 100644
+index 5723963..667dad5 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java
-@@ -239,6 +239,30 @@ public class UserLoginLimitManager implements LockOutEventListener
+@@ -63,6 +63,8 @@ import java.util.Locale;
+ import java.util.Map;
+ import java.util.Optional;
+ import java.util.Set;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.concurrent.locks.Lock;
+ import java.util.function.Predicate;
+ import java.util.function.Supplier;
+@@ -239,6 +241,33 @@ public class UserLoginLimitManager implements LockOutEventListener
          .setMaxValue(MAX_DURATION)
          .build();
  
@@ -20,7 +29,8 @@ index 5723963..f6aa67d 100644
 +     * The names of hosts whose attempts these limits neither count nor refuse: those that sign in for many people and
 +     * bound their guessing themselves, by the address each of them has (a mail server that asks this server about
 +     * passwords). Here all of them have that host's address, so one who guesses would shut out the others. Names and
-+     * not addresses, since a container's address changes when it is made anew. An account's own lock still holds.
++     * not addresses, since a container's address changes when it is made anew. Only a private address counts as found: such
++     * a host is on this server's own network, whatever else a name service may say. An account's own lock still holds.
 +     */
 +    public static final SystemProperty<Set<String>> EXEMPT_HOSTS = SystemProperty.Builder.ofType(Set.class)
 +        .setKey("xmpp.auth.loginlimit.exemptHosts")
@@ -40,10 +50,12 @@ index 5723963..f6aa67d 100644
 +
 +    private volatile ExemptHosts exemptHosts = new ExemptHosts(Set.of(), Set.of(), 0);
 +
++    private final AtomicBoolean lookingUpExemptHosts = new AtomicBoolean();
++
      private static class UserLoginLimitManagerContainer {
          private static final UserLoginLimitManager instance = new UserLoginLimitManager();
      }
-@@ -397,7 +421,7 @@ public class UserLoginLimitManager implements LockOutEventListener
+@@ -397,7 +426,7 @@ public class UserLoginLimitManager implements LockOutEventListener
          }
          final String addressKey = address == null ? null : addressKey(address);
          final String userKey = accountName ? usernameKey(user) : null;
@@ -52,12 +64,13 @@ index 5723963..f6aa67d 100644
              // Nothing was counted, so a success has nothing to give back or clear.
              return new Reservation(null, addressKey, NOT_COUNTED, userKey, NOT_COUNTED, true);
          }
-@@ -548,6 +572,36 @@ public class UserLoginLimitManager implements LockOutEventListener
+@@ -548,6 +577,50 @@ public class UserLoginLimitManager implements LockOutEventListener
          return reservation;
      }
  
 +    /**
-+     * Returns whether the address is one of {@link #EXEMPT_HOSTS}'. A host that cannot be found has none.
++     * Returns whether the address is one of {@link #EXEMPT_HOSTS}'. A host that cannot be found has none. What was found
++     * is looked up again beside the logins, which go by the last answer meanwhile: none of them waits for a name service.
 +     */
 +    private boolean isExempt(@Nullable final String address)
 +    {
@@ -65,31 +78,44 @@ index 5723963..f6aa67d 100644
 +        if (address == null || hosts == null || hosts.isEmpty()) {
 +            return false;
 +        }
-+        ExemptHosts known = exemptHosts;
-+        if (!known.hosts.equals(hosts) || clock.millis() >= known.until) {
-+            final Set<String> addresses = new HashSet<>();
-+            for (final String host : hosts) {
-+                if (host.isBlank()) {
-+                    continue; // (an empty name would be this machine)
-+                }
-+                try {
-+                    for (final InetAddress found : InetAddress.getAllByName(host.trim())) {
-+                        addresses.add(found.getHostAddress());
-+                    }
-+                } catch (final UnknownHostException e) {
-+                    Log.debug("A host that is exempt from the login limits, {}, is not found", host);
++        final ExemptHosts known = exemptHosts;
++        if (!known.hosts.equals(hosts)) {
++            synchronized (lookingUpExemptHosts) {
++                if (!exemptHosts.hosts.equals(hosts)) {
++                    exemptHosts = findExemptHosts(hosts);
 +                }
 +            }
-+            known = new ExemptHosts(Set.copyOf(hosts), addresses, clock.millis() + EXEMPT_HOSTS_REFRESH.toMillis());
-+            exemptHosts = known;
++        } else if (clock.millis() >= known.until && lookingUpExemptHosts.compareAndSet(false, true)) {
++            CompletableFuture.runAsync(() -> exemptHosts = findExemptHosts(hosts))
++                .whenComplete((done, failure) -> lookingUpExemptHosts.set(false));
 +        }
-+        return known.addresses.contains(address);
++        return exemptHosts.addresses.contains(address);
++    }
++
++    private ExemptHosts findExemptHosts(@Nonnull final Set<String> hosts)
++    {
++        final Set<String> addresses = new HashSet<>();
++        for (final String host : hosts) {
++            if (host.isBlank()) {
++                continue; // (an empty name would be this machine)
++            }
++            try {
++                for (final InetAddress found : InetAddress.getAllByName(host.trim())) {
++                    if (found.isLoopbackAddress() || found.isSiteLocalAddress() || (found instanceof Inet6Address && (found.getAddress()[0] & 0xfe) == 0xfc)) {
++                        addresses.add(found.getHostAddress());
++                    }
++                }
++            } catch (final UnknownHostException e) {
++                Log.debug("A host that is exempt from the login limits, {}, is not found", host);
++            }
++        }
++        return new ExemptHosts(Set.copyOf(hosts), addresses, clock.millis() + EXEMPT_HOSTS_REFRESH.toMillis());
 +    }
 +
      /**
       * Returns whether a login attempt may proceed, without counting it: false if the account is locked through
       * {@link LockOutManager} (checked whether or not the limits are enabled) or the login limits would refuse it (see
-@@ -582,7 +636,7 @@ public class UserLoginLimitManager implements LockOutEventListener
+@@ -582,7 +655,7 @@ public class UserLoginLimitManager implements LockOutEventListener
       */
      public boolean isLoginAllowed(@Nonnull final String username, @Nullable final String address)
      {
@@ -99,7 +125,7 @@ index 5723963..f6aa67d 100644
          }
          final String user = normalise(username);
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java
-index 95fc3a1..924760c 100644
+index 95fc3a1..0e3165f 100644
 --- a/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java
 @@ -200,6 +200,7 @@ public class UserLoginLimitManagerTest
@@ -110,7 +136,7 @@ index 95fc3a1..924760c 100644
          UserLoginLimitManager.ENABLED.setValue(originalEnabled);
          UserLoginLimitManager.MAX_ATTEMPTS_PER_PAIR.setValue(originalMaxPair);
          UserLoginLimitManager.MAX_ATTEMPTS_PER_ADDRESS.setValue(originalMaxAddress);
-@@ -212,6 +213,55 @@ public class UserLoginLimitManagerTest
+@@ -212,6 +213,75 @@ public class UserLoginLimitManagerTest
          UserLoginLimitManager.PER_ADDRESS_BLOCK_DURATION.setValue(originalAddressBlockDuration);
      }
  
@@ -134,6 +160,26 @@ index 95fc3a1..924760c 100644
 +
 +        fail(OTHER_USER, "127.0.0.8", 2);
 +        assertNull(manager.tryAcquireAttempt(OTHER_USER, "127.0.0.8"));
++    }
++
++    /**
++     * A host with an address outside of private networks exempts nobody, and an exempt one stays so while it is looked up again.
++     */
++    @Test
++    public void onlyAPrivateAddressIsExemptAndTheLastAnswerHolds()
++    {
++        UserLoginLimitManager.MAX_ATTEMPTS_PER_PAIR.setValue(2L);
++        UserLoginLimitManager.EXEMPT_HOSTS.setValue(Set.of(ADDRESS, "10.0.0.7", "fd00::7"));
++
++        fail(USER, ADDRESS, 2);
++        assertNull(manager.tryAcquireAttempt(USER, ADDRESS));
++        for (int i = 0; i < 5; i++) {
++            fail(USER, "10.0.0.7", 5);
++            assertNotNull(manager.tryAcquireAttempt(USER, "10.0.0.7"));
++            clock.advance(Duration.ofSeconds(11));
++        }
++        fail(USER, "fd00:0:0:0:0:0:0:7", 5);
++        assertNotNull(manager.tryAcquireAttempt(USER, "fd00:0:0:0:0:0:0:7"));
 +    }
 +
 +    /**
