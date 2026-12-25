@@ -31,6 +31,7 @@ every check holds.
 | `test-ejabberd [SETTINGS=]`, `test-prosody`, `test-openfire` | one person's day on each server; about 6 minutes |
 | `test-parts` | the Telegram gateway and MUX together |
 | `test-switch [SERVER=]` | parts turned on and off, with data in it |
+| `test-web [SERVER=] BROWSER_IMAGE=` | the web client in a real browser, two people, no internet |
 | `test-alone [SERVER=]` | each container killed, all restarted in any order: everything is back by itself |
 | `test-update [SERVER=] OLD_IMAGE=` | a running deployment takes a newer image |
 | `test-move-01 OLD_IMAGE=` | the move from 0.1.1, by the commands of [move-from-0.1.md](move-from-0.1.md), and back |

@@ -1,0 +1,22 @@
+# The web client (WEB=1 at make env): anotherim-js-web, an nginx with static
+# files, the same with every server. It asks nothing of the server and is on a
+# network of its own: the browser talks to the server itself. Plain HTTP on
+# the host's loopback (WEB_PORT) for the operator's TLS proxy (docs/web.md).
+# state/<domain>/web/, written by make env, says where the server's WebSocket
+# is (host-meta).
+services:
+  web:
+    image: ${WEB_IMAGE:?}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5446}:8080"
+    volumes:
+      - ./state/${DOMAIN:?}/web:/usr/share/nginx/web/.well-known:ro,z
+    networks: [web]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  web:

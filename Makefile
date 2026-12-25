@@ -68,6 +68,8 @@
 #                                      there: ok, WRONG or not checkable a line each (check.sh)
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
+#   make test-web [SERVER=] BROWSER_IMAGE=  live: the web client in a real browser, with no way out to the
+#                                      internet (tests/web.sh)
 #   make test-parts                    live: ejabberd with TACKYGRAM=1 and MUX=1 together, both connected (tests/parts.sh)
 #   make test-domains [LIVE=1]         MORE_DOMAINS: what make env writes and refuses (tests/domains.sh)
 #   make test-rooms [SERVER=prosody] [LIVE=1]  ROOMS=mux: what make env writes and refuses (tests/rooms.sh)
@@ -662,3 +664,9 @@ forget:
 	@run=$$($(compose) exec -T ejabberd ejabberdctl list_cluster) || { echo "make forget: this host's node does not answer"; exit 1; }; \
 	! printf '%s\n' "$$run" | tr -d "'\r" | grep -qxF 'ejabberd@$(NODE)' || { echo "make forget: ejabberd@$(NODE) runs: make leave on its own host"; exit 1; }
 	$(compose) exec -T ejabberd ejabberdctl leave_cluster 'ejabberd@$(NODE)'
+
+# The web client (WEB=1) in a real browser, two people, on networks without a
+# way out: BROWSER_IMAGE, an image with node and chromium (tests/web.sh). ~4 min.
+.PHONY: test-web
+test-web:
+	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) BROWSER_IMAGE=$(BROWSER_IMAGE) tests/web.sh $(server)

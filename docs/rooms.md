@@ -98,7 +98,8 @@ every message that is in no bookmark stays silent while a desktop stands in it.
 ## Options of MUX
 
 `make env` knows `MUX_WEB`, the web app whose page takes guests
-(`https://web.<domain>/`; empty for none). Other options, such as
+(`https://web.<domain>/`; empty for none). The web client of this release does
+not take them yet ([web.md](web.md)). Other options, such as
 administrators or who may create rooms (by default this server's users), are
 options of its command. A compose override replaces the whole command, so copy
 the one in `compose.mux.yaml` and add to it:

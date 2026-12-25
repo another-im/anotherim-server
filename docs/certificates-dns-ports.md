@@ -16,8 +16,8 @@ It must name:
 | `mux.<domain>` | `MUX=1` beside the server's own rooms |
 | every domain of `MORE_DOMAINS` and its `conference.` | with more domains |
 
-`upload.<domain>` and `sfu.<domain>` are your TLS proxy's names; it has
-certificates of its own.
+`upload.<domain>`, `web.<domain>` and `sfu.<domain>` are your TLS proxy's names;
+it has certificates of its own, with `WEB=1` one for `<domain>` too.
 
 **`CERTS=acme`: Let's Encrypt.** Port 80 must reach this host for each name, so
 enter the DNS records first. `make up` asks for the certificate and stops with
@@ -47,7 +47,7 @@ certbot leaves them. A wildcard certificate will do.
 
 | records | for |
 |---|---|
-| A, AAAA | `<domain>`, `conference`, `upload`; with parts `push`, `mux`, `sfu` |
+| A, AAAA | `<domain>`, `conference`, `upload`; with parts `push`, `mux`, `sfu`, `web` |
 | SRV `_xmpp-client._tcp` 5222, `_xmpps-client._tcp` 5223 | clients |
 | SRV `_xmpp-server._tcp` 5269, also for `conference`, `push`, `mux` | other servers |
 | SRV `_stun`, `_turn`, udp and tcp, 3478 | calls |
@@ -65,8 +65,9 @@ Never add `_xmpps-server`: there is no direct TLS port for servers.
 | 3478 udp and tcp, 49160-49199 udp | calls: STUN, TURN and its relay | everybody |
 | 7777 tcp | file transfers between two clients; not on Openfire. On ejabberd 2 MiB/s each, ten at once a user | everybody |
 | 80 tcp | Let's Encrypt, with `CERTS=acme` | everybody |
-| 443 tcp | your TLS proxy: `upload.`, `sfu.` | everybody |
+| 443 tcp | your TLS proxy: `upload.`, `web.`, `sfu.`, and `<domain>` for the web client | everybody |
 | 5445 tcp (`UPLOAD_PORT`) | uploads, on the host's loopback | your proxy |
+| 5446 tcp (`WEB_PORT`) | the web client, on the host's loopback, with `WEB=1` | your proxy |
 | 5444 tcp (`TACKYGRAM_HTTPS_PORT`) | Telegram's files, with `TACKYGRAM=1` | everybody |
 | 50300-50399 udp (`TACKYGRAM_CALL_PORTS`) | Telegram calls, with `TACKYGRAM=1` | everybody |
 | 50000-50200 udp, 7881 tcp | voice in MUX's rooms, with `MUX=1` | everybody |
@@ -89,6 +90,8 @@ needed, or `--` for what cannot be seen from here. It exits 1 when a line is
 - **Ports**: every TCP port at `IP`, and the uploads' address. UDP cannot be
   seen. Run on the server itself, it does not show what a firewall in front
   does.
+- **The web client**, with `WEB=1`: the page, and the address of the server that
+  it asks for at `https://<domain>`.
 - **Certificate**: the names, in the files and as the server presents them.
 
 `IP` and `IP6` are those of the last `make dns` unless you give them. It asks

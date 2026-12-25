@@ -186,6 +186,25 @@ check "PROTOCOLS naming its protocol finds nothing to be had, and says why" \
     grep -q 'PROTOCOLS: example cannot be had with SERVER=ejabberd: the Example gateway is being replaced (BRIDGE=1)' <<<"$out"
 mk env DOMAIN=w.$D IP=192.0.2.8 BRIDGE=1 BRIDGE_TEST=1 >/dev/null
 check "with the variable its unless= names, it is on (a test rig)" grep -q components/bridge "$t/state/w.$D/compose.env"
+# the web client: one file with every server, and the server's own WebSocket in host-meta
+for x in ejabberd/websocket prosody/websocket openfire/ws/; do
+    s=${x%%/*} d=web-${x%%/*}.$D
+    mk env DOMAIN=$d IP=192.0.2.8 SERVER=$s WEB=1 >/dev/null
+    check "WEB=1 with SERVER=$s: its file, its port, and host-meta names wss://<domain>:5443/${x#*/}, readable to the container" \
+        eval 'grep -q "^COMPOSE_FILE=.*:compose.web.yaml$" "$t/state/$d/compose.env" && line "$t/state/$d/compose.env" WEB_PORT=5446 &&
+              grep -qF "href=\"wss://$d:5443/${x#*/}\"" "$t/state/$d/web/host-meta" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"links\"][0][\"href\"] == sys.argv[2]" "$t/state/$d/web/host-meta.json" "wss://$d:5443/${x#*/}" &&
+              [ "$(stat -c %a "$t/state/$d/web" "$t/state/$d/web/host-meta" "$t/state/$d/web/host-meta.json" | xargs)" = "755 644 644" ]'
+done
+check "that path is the one ejabberd, Prosody and Openfire have it at" \
+    eval 'grep -q "^      /websocket: ejabberd_http_ws" "$root/ejabberd/ejabberd.yml" && grep -q "websocket = \"/websocket\"" "$root/prosody/prosody.cfg.lua" && grep -q "WebSocket /ws/" "$root/openfire/openfire.properties"'
+check "make dns gives web.<domain> an address, and the certificate need not name it" \
+    eval 'grep -q "^web  *IN A  *192.0.2.8" <<<"$(mk dns DOMAIN=web-ejabberd.$D IP=192.0.2.8)" && ! grep -q "web\.web-" <<<"$(cd "$t" && DOMAIN=web-ejabberd.$D IP=192.0.2.8 ./dns.sh certnames)"'
+out=$(mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_PORT=5445 || true)
+check "WEB_PORT on the uploads' port is refused" grep -q "WEB_PORT=5445 is the uploads' port" <<<"$out"
+mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_PORT=6446 >/dev/null; mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 >/dev/null
+check "another WEB_PORT is kept" line "$t/state/web-ejabberd.$D/compose.env" WEB_PORT=6446
+mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB=0 >/dev/null
+check "WEB=0 takes it out" eval '! grep -q "compose.web\|^WEB" "$t/state/web-ejabberd.$D/compose.env"'
 # make up asks the image whether it knows a setting the deployment relies on
 up() { mk up COMPOSE="echo compose-would-run" "$@" || true; }
 mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=off IMAGE=registry.example.org/im/older:1 >/dev/null

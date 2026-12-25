@@ -106,6 +106,7 @@ PY
   echo "  postgres: {cpus: 0.5, mem_limit: 1g}"
   echo "  apushd: {cpus: 0.25, mem_limit: 256m, environment: {APUSHD_LOG: debug}}"
   [ -z "$mux" ] || echo "  mux: {ports: !reset [], cpus: 0.75, mem_limit: 1g}"
+  ! grep -q 'compose.web.yaml' "$state/compose.env" || echo "  web: {ports: !reset []}"
   [ -z "$tg" ] || echo "  tackygram: {ports: !reset [], cpus: 0.5, mem_limit: 1g}"
   # RIG_TMP: the stores of this throw-away deployment in a directory there
   # (a memory disk: the databases' commits are what a loaded machine's disk
@@ -139,6 +140,10 @@ if [ -n "$tg" ]; then
     check "the Telegram gateway is connected as telegram.$DOMAIN" logged tackygram "connected as telegram.$DOMAIN"
     wait_for 30 logged tackygram 'the server grants the roster' || true
     check "and is granted the roster (XEP-0356)" logged tackygram 'the server grants the roster'
+fi
+if grep -q 'compose.web.yaml' "$state/compose.env"; then
+    page() { "$ENGINE" run --rm --network "${COMPOSE_PROJECT_NAME}_web" "$PYTHON_IMAGE" python3 -c "import urllib.request as u; print(u.urlopen('http://web:8080/', timeout=5).read().decode())" 2>/dev/null | grep -i '<html' >/dev/null; }
+    check "the web client gives its page" wait_for 60 page
 fi
 if [ -n "$dg" ]; then
     wait_for 120 logged deltagram "connected as delta.$DOMAIN" || true

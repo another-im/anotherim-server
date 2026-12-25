@@ -51,8 +51,11 @@ grep -qx "\$2" "$tmp/open" || exit 1
 EOF
 cat > "$tmp/fetch" <<EOF
 #!/bin/sh
+# FETCH HOST PATH: the answer lies in $tmp/web/HOST-PATH (slashes as _), when there is one
 echo "\$*" >> "$tmp/fetched"
+cat "$tmp/web/\$1-\$(echo "\$2" | tr / _)" 2>/dev/null || :
 EOF
+mkdir "$tmp/web"
 chmod +x "$tmp/dnsq" "$tmp/probe" "$tmp/fetch"
 mk() { make -C "$root" --no-print-directory -s "$@" ENGINE="$here/compat/engine" REGISTRY=registry.example.org/im; }
 # make check, with nothing to ask but the stand-ins
@@ -124,6 +127,24 @@ sed -i "/^TXT _dmarc/d" "$tmp/records";                             spoiled "no 
 sed -i "s/^PTR .*/PTR 9.2.0.192.in-addr.arpa host9.example.net./" "$tmp/records"; spoiled "the PTR elsewhere" "PTR $IP .*is: host9.example.net; needed: $D"
 echo "SRV _xmpps-server._tcp.$D 0 5 5270 $D." >> "$tmp/records";    spoiled "a direct TLS record for servers" "_xmpps-server.*needed: none"
 sed -i '/^7777$/d' "$tmp/open";                                     spoiled "a closed port" "7777/tcp .*nothing answers at $IP:7777"
+
+# the web client: the page, and where the server is at https://<domain>
+sed -i "s/^COMPOSE_FILE=.*/&:compose.web.yaml/" "$state/compose.env"
+cp "$tmp/records" "$tmp/records.plain"
+webgood() {
+    { cat "$tmp/records.plain"; echo "A web.$D $IP"; echo "AAAA web.$D $IP6"; } > "$tmp/records"
+    printf 'HTTP/1.1 200 OK\r\n\r\nok\n' > "$tmp/web/web.$D-_healthz"
+    printf 'HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\n\r\n<XRD><Link rel="urn:xmpp:alt-connections:websocket" href="wss://%s:5443/websocket"/></XRD>\n' $D > "$tmp/web/$D-_.well-known_host-meta"
+}
+webgood; rc=0; chk $D >/dev/null || rc=$?
+check "the web client: its name, the page and the server's address at https://<domain> are ok" \
+    eval '[ $rc = 0 ] && grep -q "^ok     A web.$D " <<<"$out" && grep -q "^ok     https://web.$D/" <<<"$out" && grep -q "^ok     https://$D/.well-known/host-meta .*wss://$D:5443/websocket" <<<"$out"'
+rm "$tmp/web/web.$D-_healthz";                                      spoiled "no page at web.<domain>" "https://web.$D/ .*nothing answers there; needed: your TLS proxy to 127.0.0.1:5446"; webgood
+printf 'HTTP/1.1 404 Not Found\r\n\r\n' > "$tmp/web/web.$D-_healthz"; spoiled "another page at web.<domain>" "https://web.$D/ .*something else"; webgood
+rm "$tmp/web/$D-_.well-known_host-meta";                            spoiled "nothing at https://<domain>" "https://$D/.well-known/host-meta .*nothing answers there"; webgood
+printf 'HTTP/1.1 404 Not Found\r\n\r\n<h1>no</h1>\n' > "$tmp/web/$D-_.well-known_host-meta"; spoiled "another website at https://<domain>" "https://$D/.well-known/host-meta .*names no WebSocket.*state/$D/web/host-meta"; webgood
+sed -i '/^Access/d' "$tmp/web/$D-_.well-known_host-meta";           spoiled "its answer not for other sites" "https://$D/.well-known/host-meta .*Access-Control-Allow-Origin"
+sed -i "s/^\(COMPOSE_FILE=.*\):compose.web.yaml/\1/" "$state/compose.env"; rm -f "$tmp/web"/*; good
 
 touch "$tmp/noproxy";                                               spoiled "no TLS proxy for the uploads" "https://upload.$D/files/ .*nothing answers there.*127.0.0.1:5445"
 rc=0; chk $D UPLOAD_URL=https://files.example.net:8443/up/ >/dev/null || rc=$?
