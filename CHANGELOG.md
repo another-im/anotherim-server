@@ -20,7 +20,7 @@ takes this line.
   `make check` name the new files.
 - **A web client: `WEB=1`** puts another.im into the browser at `https://web.<domain>`, with ejabberd, Prosody and
   Openfire alike. It needs your TLS proxy, for that name and for one address at `https://<domain>`; `make check` says what
-  is missing ([docs/web.md](docs/web.md)). It loads nothing from outside. Guests' links do not work in it yet.
+  is missing ([docs/web.md](docs/web.md)). It is anotherim-js 0.11.0-rc2, a pre-release. It loads nothing from outside. Guests' links do not work in it yet.
 - **Registering on ejabberd with Dino:** the form's first line is the link to the page that solves the proof of work. Dino
   shows that line alone, and it had no link.
 - **A gateway can touch less of your users' data**, on ejabberd and Prosody. Of what a user's account keeps for its apps
