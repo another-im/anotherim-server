@@ -16,7 +16,7 @@
 # spoiled thing (an A record, a missing SRV, a second SRV target, the MX,
 # SPF gone or without this host, DKIM of another key, DMARC gone, the PTR,
 # a direct TLS record for servers, a Matrix delegation to another host by
-# .well-known and by SRV, a closed port, a certificate without a name, one
+# .well-known and by SRV, a closed port, no answer at the uploads' address, a certificate without a name, one
 # beside another's key, no certificate file) is one WRONG line naming what is there and what is
 # needed, and exit 1; a resolver that does not answer gives lines that are
 # not checkable and exit 0; the mail records are checked when the gateway is
@@ -47,6 +47,7 @@ cat > "$tmp/probe" <<EOF
 #!/bin/sh
 # PROBE HOST PORT HOW NAME: answers for the ports of $tmp/open, with the certificate of $tmp/cert.pem
 echo "\$*" >> "$tmp/probed"
+[ "\$1" = upload.$D ] || [ "\$1" = upload.p.$D ] && { [ ! -f "$tmp/noproxy" ]; exit; }
 grep -qx "\$2" "$tmp/open" || exit 1
 [ "\$3" = tcp ] || cat "$tmp/cert.pem"
 EOF
@@ -81,7 +82,7 @@ good() {
     { echo "NS $D ns1.example.net."; echo "SOA $D ns1.example.net."
       echo "PTR 9.2.0.192.in-addr.arpa $D."; } >> "$tmp/records"
     printf '%s\n' 5222 5223 5269 5443 7777 3478 25 7881 5349 8448 5444 > "$tmp/open"
-    rm -f "$tmp/wellknown" "$tmp/dead"
+    rm -f "$tmp/wellknown" "$tmp/dead" "$tmp/noproxy"
 }
 count() { grep -c "^$1" <<<"$out" || :; }
 # spoiled DESCRIPTION PATTERN: make check fails with exactly one WRONG line, which matches
@@ -112,8 +113,10 @@ check "the certificate: the files and what is presented cover the domain, confer
 check "no direct TLS record for servers: ok" grep -q "^ok     SRV _xmpps-server._tcp.$D" <<<"$out"
 check "Matrix: no delegation is ok, and the federation tester's address is printed" \
     eval 'grep -q "^ok     https://$D/.well-known/matrix/server" <<<"$out" && grep -qF "https://federationtester.matrix.org/#$D" <<<"$out"'
-check "nothing but the stand-ins was asked: the probes went to $IP, the fetch to the domain" \
-    eval '! grep -v "^$IP " "$tmp/probed" | grep . >/dev/null && ! grep -v "^$D " "$tmp/fetched" | grep . >/dev/null'
+check "the uploads' address, upload.<domain> on 443, answers: ok" \
+    eval 'grep -q "^ok     https://upload.$D/files/" <<<"$out" && grep -qx "upload.$D 443 tcp upload.$D" "$tmp/probed"'
+check "nothing but the stand-ins was asked: the probes went to $IP and the uploads' address, the fetch to the domain" \
+    eval '! grep -v "^$IP \|^upload.$D " "$tmp/probed" | grep . >/dev/null && ! grep -v "^$D " "$tmp/fetched" | grep . >/dev/null'
 
 sed -i "s/^A $D .*/A $D 198.51.100.1/" "$tmp/records";              spoiled "the domain's A elsewhere" "A $D .*is: 198.51.100.1; needed: $IP"
 sed -i "/^SRV _xmpp-client._tcp.$D /d" "$tmp/records";              spoiled "no SRV for clients" "SRV _xmpp-client._tcp.$D .*is: nothing; needed: 0 5 5222 $D"
@@ -129,6 +132,10 @@ echo "SRV _xmpps-server._tcp.$D 0 5 5270 $D." >> "$tmp/records";    spoiled "a d
 echo '{"m.server": "matrix.example.net:443"}' > "$tmp/wellknown";   spoiled "a Matrix .well-known to another host" "well-known/matrix/server .*is: matrix.example.net:443"
 echo "SRV _matrix-fed._tcp.$D 0 5 8448 matrix.example.net." >> "$tmp/records"; spoiled "a Matrix SRV to another host" "SRV _matrix-fed._tcp.$D .*matrix.example.net"
 sed -i '/^7777$/d' "$tmp/open";                                     spoiled "a closed port" "7777/tcp .*nothing answers at $IP:7777"
+
+touch "$tmp/noproxy";                                               spoiled "no TLS proxy for the uploads" "https://upload.$D/files/ .*nothing answers there.*127.0.0.1:5445"
+rc=0; chk $D UPLOAD_URL=https://files.example.net:8443/up/ >/dev/null || rc=$?
+check "UPLOAD_URL names another address and port: that one is asked" grep -q "^files.example.net 8443 tcp" "$tmp/probed"
 
 echo '{"m.server": "'$D':443"}' > "$tmp/wellknown"
 rc=0; chk $D >/dev/null || rc=$?

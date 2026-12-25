@@ -19,6 +19,8 @@ takes this line.
   mechanism every XMPP client must know (RFC 6120), and the only one Dino 0.5 knows beside PLAIN, which stays off.
   Clients that know a stronger one take it as before. An account made with 20261225.0, or moved from 0.1.x, has no
   SHA-1 form: such a client logs in to it once its password has been set again (it may be the same one).
+- `make check` asks the uploads' address (`UPLOAD_URL`, by default `https://upload.<domain>/`): WRONG when nothing answers
+  there. Without the TLS proxy README's "Uploads" asks for, nobody can send a file or a picture, and nothing said so.
 
 ## 20261225.0 — 2026-12-25
 

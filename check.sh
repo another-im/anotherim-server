@@ -18,6 +18,7 @@
 #             delegation, .well-known and SRV)
 #   ports     every TCP port of the server and the parts that are on, at IP:
 #             does it take a connection. UDP cannot be seen from here.
+#             And the uploads' address (UPLOAD_URL): does anything answer
 #   certificate   the names it must cover: in the files of
 #             state/<domain>/certs (CERTS=files), where its own key must be
 #             too, and as the server presents it on its ports when they answer
@@ -221,6 +222,15 @@ while read -r p what; do
     else say WRONG "$p/tcp" "$what: nothing answers at $IP:${p%-*} (is the deployment up, the port open?)"; fi
 done < "$state/ports.tmp"
 rm -f "$state/ports.tmp"
+# the uploads: the operator's TLS proxy, or another address (UPLOAD_URL),
+# which the server hands to the clients and does not look at itself
+u=${UPLOAD_URL:-$(saved settings.env UPLOAD_URL || :)}
+if [ -n "$u" ]; then
+    h=${u#*://}; h=${h%%/*}
+    case $h in *:*) p=${h##*:} h=${h%:*} ;; *) case $u in http://*) p=80 ;; *) p=443 ;; esac ;; esac
+    if probe "$h" "$p" tcp "$h" >/dev/null; then say ok "$u" "the uploads' address answers"
+    else say WRONG "$u" "nothing answers there, so nobody can send a file or a picture; needed: your TLS proxy to 127.0.0.1:$(saved compose.env UPLOAD_PORT || echo 5445) (README.md \"Uploads\")"; fi
+fi
 
 # --- the certificate
 echo "--- certificate"
