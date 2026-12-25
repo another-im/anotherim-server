@@ -11,7 +11,7 @@ ctl() { $COMPOSE exec -T ejabberd ejabberdctl "$@" </dev/null; }
 list() { echo "$*" | sed 's/ \([^ ]*\)$/ and \1/; s/ \([^ ]*\) and/, \1 and/'; }
 order() { out=$(ctl request_certificate "$(echo "$*" | tr ' ' ,)" 2>&1); }
 # the name ejabberd says it does not serve
-unknown() { printf '%s\n' "$out" | sed -n 's/.*unacceptable virtual host: *\([^ ]*\).*/\1/p' | head -n 1; }
+unknown() { printf '%s\n' "$out" | sed -n 's/.*unacceptable virtual host: *\([^ "]*\).*/\1/p' | head -n 1; }
 fail() { printf '%s\n' "$out" >&2; exit 1; }
 
 ctl started

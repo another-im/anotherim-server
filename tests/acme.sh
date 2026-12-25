@@ -42,9 +42,9 @@ cleanup() {
 }
 on_exit cleanup
 
+[ ! -d "$state" ] || as_root rm -rf "$state"     # an earlier run's: its MUX=1 would be kept
 make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 PUSH_SERVICE=apushd \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
-[ -f "$STEP_ROOT" ] && compose down -v >/dev/null 2>&1 || true
 "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
 # A new CA with an ACME provisioner issuing for a week and a minute; its
 # root is ejabberd's CA bundle and the one the checks verify against.
