@@ -143,8 +143,10 @@ none: a patch goes when a release has it. All but
   (who uploaded a file deletes it, as proposed in xsf/xeps 1584)
 - gateways: `privilege-nodes` (`mod_privilege` can name the PEP nodes a
   component may use, `nodes`, in place of all of them). The image's Telegram
-  gateway gets the bookmarks, the Delta Chat one also the OpenPGP public keys;
-  neither can touch OMEMO device lists. In an `ejabberd.yml` of your own
+  gateway gets the bookmarks, the Delta Chat one also the OpenPGP public keys.
+  Neither can change OMEMO device lists, nor send a made-up notice of a change
+  as a user; with a grant of all of pubsub, or none of single nodes, a component
+  can send such notices. In an `ejabberd.yml` of your own
   nothing changes until you write it so. After such a change the gateway has to
   connect anew: `reload_config` alone leaves it the rights it had.
 

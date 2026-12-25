@@ -42,7 +42,9 @@ An administrator can make the first two in a client too. `USER_INVITES=1` at
   `mod_muc_moderation`; `mod_block_registrations`; with a gateway
   `mod_privilege`, with a patch of ours: it names the personal data a gateway
   may use, the bookmarks and for Delta Chat the OpenPGP public keys, and OMEMO
-  device lists are not among it.
+  device lists are not among it. On a Prosody of your own the community's module
+  has no such choice; there, after any change of a gateway's rights, restart
+  Prosody: after a reload the old ones can stay in force.
 - Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`,
   `mod_tombstones_stored`, `mod_proxy65_flush`; with MUX `mod_guests`.
 

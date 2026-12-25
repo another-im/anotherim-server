@@ -22,8 +22,10 @@ takes this line.
   shows that line alone, and it had no link.
 - **A gateway can touch less of your users' data**, on ejabberd and Prosody. Of what a user's account keeps for its apps
   (PEP) the Telegram gateway reads and writes the bookmarks alone; the Delta Chat one also publishes OpenPGP public keys.
-  Before, both could read and change all of it, everybody's OMEMO device lists too. `make env` and `make up` bring it;
-  nothing is to be set. A server of your own with our packages keeps the rights you gave (docs/ejabberd.md, "The patches").
+  Before, both could read and change all of it, everybody's OMEMO device lists too. Nor can a gateway send a made-up notice
+  of such a change in a user's name, on any of the three servers. The rights are in the server's image, so they come with
+  `make env ... IMAGE=<this release's>` and then `make up`; nothing else is to be set. A server of your own with our
+  packages keeps the rights you gave (docs/ejabberd.md, "The patches").
 - **Prosody: no push is lost while the push service is away** or still starting. A message rings the phone when it is back
   within two minutes, a call within one. Before, that notice was lost.
 - **Prosody: a mention in a group room (MUX) rings** a member who asked for mentions alone, also after signing out. Before,
