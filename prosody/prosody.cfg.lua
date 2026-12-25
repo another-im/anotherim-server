@@ -213,17 +213,23 @@ turn_external_secret = ENV_TURN_SECRET
 ---- XEP-0356 (mod_privilege, a community module): what a gateway may do for
 -- this domain's users, by its name alone: read and write their rosters, send
 -- messages as them, and iqs of pubsub (bookmarks); the Telegram one of the
--- blocklist too. Loaded only with a gateway.
+-- blocklist too. Of pubsub each gets the nodes it needs, by name
+-- (patches/mod_privilege-nodes.patch), never all of it: that would be
+-- everybody's OMEMO device lists too. The Delta Chat one also publishes the
+-- OpenPGP public key it holds for a user (XEP-0373): the list of keys, and
+-- each key in a node named after its fingerprint. Loaded only with a gateway.
 local xmlns_pubsub, with_gateway = "http://jabber.org/protocol/pubsub", false
 local gateways, uploaders = { }, { }
 if ENV_TACKYGRAM == "1" then
 	gateways["telegram."..domain] = { roster = "both"; message = "outgoing";
-		iq = { [xmlns_pubsub] = "both"; ["urn:xmpp:blocking"] = "both" } }
+		iq = { [xmlns_pubsub] = { nodes = { ["urn:xmpp:bookmarks:1"] = "both" } }; ["urn:xmpp:blocking"] = "both" } }
 	uploaders[#uploaders + 1] = "telegram."..domain
 	with_gateway = true
 end
 if ENV_DELTAGRAM == "1" then
-	gateways["delta."..domain] = { roster = "both"; message = "outgoing"; iq = { [xmlns_pubsub] = "both" } }
+	gateways["delta."..domain] = { roster = "both"; message = "outgoing";
+		iq = { [xmlns_pubsub] = { nodes = { ["urn:xmpp:bookmarks:1"] = "both";
+			["urn:xmpp:openpgp:0:public-keys"] = "set"; ["urn:xmpp:openpgp:0:public-keys:*"] = "set" } } } }
 	uploaders[#uploaders + 1] = "delta."..domain
 	with_gateway = true
 end
