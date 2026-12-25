@@ -422,6 +422,7 @@ dns:
 .PHONY: check test-check
 check:
 	$(need_domain)
+	@[ ! -f $(STATE)/compose.env ] || DOMAIN=$(DOMAIN) ./gone.sh
 	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) ./dns.sh check; rc=$$?; \
 	if grep -qx MODE=cluster $(STATE)/compose.env 2>/dev/null; then \
 	    echo "--- the cluster, as this host's node sees it"; \

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Before every target of the Makefile that runs compose on a deployment
-# (need_env): a part this tree has no more goes out of state/<domain>/'s
+# (need_env, and check): a part this tree has no more goes out of state/<domain>/'s
 # compose.env and settings.env, and the operator is told (frame.sh:
 # gone_parts). Without this a deployment that had it could not even be
 # stopped after an update of the tree: compose ends at a file it cannot find.

@@ -206,6 +206,9 @@ for t in down logs; do
         eval 'mk new $t $d COMPOSE="echo compose-would-run" && gone_said 1 && grep -q compose-would-run "$tmp/out" && without_gw'
 done
 as_made
+DNSQ=/bin/false PROBE=/bin/false FETCH=/bin/false mk new check $d || :
+check "gateway: make check alone (in a cluster it runs compose): one sentence, the state mended" eval 'gone_said 1 && without_gw'
+as_made
 check "gateway: make up alone: the sentence, and make env asked for first, as of every state of an older tree" \
     eval '! mk new up $d COMPOSE="echo compose-would-run" && gone_said 1 && grep -q "Run make env" "$tmp/out" && ! grep -q compose-would-run "$tmp/out"'
 check "gateway: then make env and make up go on, with nothing more to say of it" \
