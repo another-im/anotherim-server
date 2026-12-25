@@ -13,6 +13,15 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## 202612.2 (in work)
+
+- **Prosody has ejabberd's proof of work.** `make env OPEN_REGISTRATION=1` opens registration to everybody, behind it: one
+  account an address in ten minutes, invitations as on ejabberd. The default stays as it was, by invitation only.
+  `POW_DIFFICULTY` is taken on Prosody now, and the guests' `ANONYMOUS_POW=auto` follows it.
+- **Prosody: rooms behind a proof of work,** as on ejabberd, turned on by a room's owner ([docs/rooms.md](docs/rooms.md)).
+- Prosody: clients that cannot solve it are sent to a web page on port 5443, which loads nothing from outside.
+- `make test-captcha [SERVER=]`: one script for the proof of work on the servers that have it.
+
 ## 202612.1 — 2026-12-25
 
 The first release: a chat server for your own domain, in containers, set up with a few `make` commands.

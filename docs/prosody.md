@@ -13,7 +13,8 @@ The last but one prints the link the administrator registers with. Uploads need
 your proxy, as with every server: [uploads.md](uploads.md).
 
 It is Prosody 13.0.9's own package on Debian, unchanged, with modules added,
-and eturnal beside it for calls. Registration is by invitation. What differs
+and eturnal beside it for calls. Registration is by invitation unless you open
+it (below). What differs
 from ejabberd is in [servers.md](servers.md).
 
 ## People and invitations
@@ -35,6 +36,24 @@ quota trim <domain>
 An administrator can make the first two in a client too. `USER_INVITES=1` at
 `make env` lets every account invite new ones. There is no limit on them.
 
+## Registration open to everybody
+
+```sh
+make env DOMAIN=<domain> IP=<address> OPEN_REGISTRATION=1
+make up  DOMAIN=<domain>
+```
+
+Anybody then registers in an app, after a proof of work, as on ejabberd: one
+account an address in ten minutes (`REGISTRATION_TIMEOUT`), the difficulty is
+`POW_DIFFICULTY`. Our apps solve it by themselves. Gajim and Dino show a link to
+`https://<domain>:5443/captcha/...`, whose page solves it; port 5443 must be
+open. Conversations needs an invitation. `OPEN_REGISTRATION=0` closes it again.
+Tried with libtacky, which our apps are built on, with test clients and in
+Chromium; not yet with Gajim and Dino themselves.
+
+A room's owner can ask for the same proof before somebody joins:
+[rooms.md](rooms.md#a-room-behind-a-proof-of-work). That needs no setting.
+
 ## The modules
 
 - From Prosody's community, at fixed versions: `mod_sasl2` with `_bind2`, `_sm`
@@ -47,7 +66,9 @@ An administrator can make the first two in a client too. `USER_INVITES=1` at
   Prosody: after a reload the old ones can stay in force.
 - Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`,
   `mod_tombstones_stored`, `mod_proxy65_flush`,
-  `mod_message_bounds`; with MUX `mod_guests`; without our push service
+  `mod_message_bounds`; the proof of work's page `mod_captcha_pow`,
+  `mod_muc_captcha` for rooms and, with `OPEN_REGISTRATION=1`,
+  `mod_register_pow`; with MUX `mod_guests`; without our push service
   `mod_push_fence`, which closes `push.<domain>` to other servers.
 
 ## Our modules on a Prosody of your own
@@ -55,7 +76,7 @@ An administrator can make the first two in a client too. `USER_INVITES=1` at
 `make modules SERVER=prosody` makes one package,
 `dist/prosody-modules-anotherim_<version>_all.deb`, for Prosody 13 on Debian 13
 (Debian's or packages.prosody.im's). It turns nothing on.
-[prosody/MODULES.md](../prosody/MODULES.md) says for each of the seven what it
+[prosody/MODULES.md](../prosody/MODULES.md) says for each of the ten what it
 gives, what it needs, what to paste, and how to remove it.
 
 ## A stock Prosody without them

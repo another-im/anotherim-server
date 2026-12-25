@@ -52,7 +52,7 @@
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUSH_SERVICE=apushd-public PUBLIC_PUSH_DENY=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
-#            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
+#            [SERVER=prosody [USER_INVITES=1] [OPEN_REGISTRATION=1]] [SERVER=openfire [HEAP=512m]]
 #            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux [ROOMS_CONVERTED=1]] [MORE_DOMAINS="b.example c.example"]
 #            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
@@ -67,6 +67,7 @@
 #                                      the records, ports and certificate the deployment needs against what is
 #                                      there: ok, WRONG or not checkable a line each (check.sh)
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
+#   make test-captcha [SERVER=prosody|openfire]  live: the proof of work before a registration and a room, its web page (tests/captcha.sh)
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
 #   make test-web [SERVER=] BROWSER_IMAGE=  live: the web client in a real browser, with no way out to the
 #                                      internet (tests/web.sh)
@@ -463,6 +464,12 @@ test-federation:
 .PHONY: test-message-bounds
 test-message-bounds:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/message-bounds.sh $(server)
+
+# The proof of work before a registration and a room's join, its web page in
+# a browser, invitations (tests/captcha.sh); SERVER=prosody or openfire for the others. ~6 min.
+.PHONY: test-captcha
+test-captcha:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/captcha.sh $(server)
 
 # ejabberd with the Telegram gateway and the group rooms together, up for
 # real: both connect (tests/parts.sh). ~2 min.

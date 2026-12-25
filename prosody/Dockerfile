@@ -56,19 +56,26 @@ COPY prosody/mod_token_session /usr/local/lib/prosody/modules/mod_token_session
 COPY prosody/mod_proxy65_flush /usr/local/lib/prosody/modules/mod_proxy65_flush
 COPY prosody/mod_push_fence/mod_push_fence.lua /usr/local/lib/prosody/modules/mod_push_fence/
 COPY prosody/mod_guests/mod_guests.lua /usr/local/lib/prosody/modules/mod_guests/
+COPY prosody/mod_captcha_pow/*.lua /usr/local/lib/prosody/modules/mod_captcha_pow/
+COPY prosody/mod_register_pow/mod_register_pow.lua /usr/local/lib/prosody/modules/mod_register_pow/
+COPY prosody/mod_muc_captcha/mod_muc_captcha.lua /usr/local/lib/prosody/modules/mod_muc_captcha/
 COPY prosody/mod_account_quota/*.lua /usr/local/lib/prosody/modules/mod_account_quota/
 COPY prosody/mod_message_bounds/mod_message_bounds.lua /usr/local/lib/prosody/modules/mod_message_bounds/
 COPY prosody/prosody.cfg.lua /etc/prosody/prosody.cfg.lua
 COPY --chmod=0755 prosody/entrypoint.sh prosody/acme.sh /usr/local/bin/
-# mod_apush's, mod_guests', mod_account_quota's, mod_message_bounds' and mod_push_fence's own tests and patched mod_privilege's, on the libraries of this very image
+# mod_apush's, mod_guests', the proof of work's (mod_captcha_pow/test), mod_account_quota's, mod_message_bounds' and mod_push_fence's own tests and patched mod_privilege's, on the libraries of this very image
 COPY prosody/mod_apush /tmp/mod_apush
 COPY prosody/mod_guests /tmp/mod_guests
+COPY prosody/mod_captcha_pow /tmp/mod_captcha_pow
+COPY prosody/mod_register_pow /tmp/mod_register_pow
+COPY prosody/mod_muc_captcha /tmp/mod_muc_captcha
 COPY prosody/mod_account_quota /tmp/mod_account_quota
 COPY prosody/mod_message_bounds /tmp/mod_message_bounds
 COPY prosody/mod_push_fence /tmp/mod_push_fence
 COPY prosody/patches/test /tmp/patches
 RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua .. && rm -rf /tmp/mod_apush && \
     cd /tmp/mod_guests/test && lua5.4 test_guests.lua .. && rm -rf /tmp/mod_guests && \
+    cd /tmp/mod_captcha_pow/test && lua5.4 test_captcha.lua ../.. && rm -rf /tmp/mod_captcha_pow /tmp/mod_register_pow /tmp/mod_muc_captcha && \
     cd /tmp/mod_account_quota/test && lua5.4 test_uploads.lua .. && rm -rf /tmp/mod_account_quota && \
     cd /tmp/mod_message_bounds/test && lua5.4 test_message_bounds.lua .. && rm -rf /tmp/mod_message_bounds && \
     cd /tmp/mod_push_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_push_fence && \

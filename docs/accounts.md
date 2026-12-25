@@ -54,7 +54,7 @@ make it:
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| people register in an app | yes, after a proof of work; one per address in 10 minutes | with an invitation | yes, after a proof of work; one per address in 10 minutes |
+| people register in an app | yes, after a proof of work; one per address in 10 minutes | with an invitation; with `OPEN_REGISTRATION=1` as on ejabberd | yes, after a proof of work; one per address in 10 minutes |
 | an invitation from you | `ejabberdctl generate_invite <domain>` | `prosodyctl shell invite create_account <domain>` (good for a week) | from the app |
 | you make the account | `ejabberdctl register <name> <domain> <password>` | `prosodyctl adduser <name>@<domain>` | `openfirectl register <name>` |
 | a new password | `ejabberdctl change_password <name> <domain> <password>` | `prosodyctl shell invite create_reset <name>@<domain>`, a link | `openfirectl password <name>` |
@@ -65,8 +65,15 @@ make it:
   invitation from a user adds a contact, and makes accounts only with
   `USER_INVITES=1`. That is off because Prosody sets no limit: one invited
   stranger could make accounts without end.
-- On ejabberd an invited person registers without the proof of work. The people
-  they invite in turn have to solve it.
+- An invited person registers without the proof of work. The people they invite
+  in turn have to solve it. On Prosody with `OPEN_REGISTRATION=1` and
+  `USER_INVITES=1` it is the same: somebody's first ten invited accounts need no
+  proof, the next ones do. An administrator's never do. Accounts from before
+  that setting count as not invited.
+- **One address, one account in ten minutes.** Where the server does not see the
+  clients' addresses (rootless Podman, a proxy), that is one account in ten
+  minutes for everybody: see [The clients'
+  addresses](certificates-dns-ports.md#the-clients-addresses).
 - **Conversations** cannot register openly: it has no proof of work. Give its
   users an invitation link to open on the phone.
 - **Gajim and Dino** show a form whose first line is a link to a web page. The

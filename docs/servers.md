@@ -7,7 +7,7 @@ use the same commands, the same state directory and the same parts.
 | take | when |
 |---|---|
 | **ejabberd** (default) | you want open registration, several domains, a cluster, or many users |
-| **Prosody** | you want a small server where people come by invitation. PostgreSQL queries hold up its one process, so think of some hundreds of users |
+| **Prosody** | you want a small server, where people come by invitation unless you open it. PostgreSQL queries hold up its one process, so think of some hundreds of users |
 | **Openfire** | you already know Openfire. It is built from its main branch, not from a release |
 
 How each is made and run: [ejabberd.md](ejabberd.md),
@@ -24,8 +24,8 @@ what people have instead.
 | password login, over TLS alone | SCRAM-SHA-1, -256, -512 | SCRAM-SHA-256; PLAIN | SCRAM-SHA-1, -256, -512 |
 | SASL2, Bind 2, FAST tokens | yes | community modules | yes; the released 5.1.2 has none |
 | password change from a session on a device's token | refused | refused, our module | refused, our plugin |
-| open registration behind a proof of work | yes | no: by invitation only | our plugin |
-| invitations, an `xmpp:` link without a web page | any account, ten each | the admins; any account with `USER_INVITES=1` | our plugin: any account, ten each |
+| open registration behind a proof of work | yes | our module, with `OPEN_REGISTRATION=1`; else by invitation only | our plugin |
+| invitations, an `xmpp:` link without a web page | any account, ten each | the admins; any account with `USER_INVITES=1`, without a limit on them | our plugin: any account, ten each |
 | a deleted name never registered again | our module | yes, and our module until its next release | our plugin |
 | the user sees and ends their devices' access (XEP-0494) | our module | community module, an older namespace | our plugin |
 | 128 MiB of messages an account, the oldest go first; 1 GiB of files, a new one past it is refused; both settable for one account | our module | our module | our plugin; a message between two local accounts stays until both let it go; files from before the quota count for nobody |
@@ -36,7 +36,7 @@ what people have instead.
 | resuming a session (XEP-0198) for five minutes; 24 hours with push | yes | yes | yes, held by our plugin |
 | rooms with an archive | yes | yes | yes |
 | moderation in rooms (XEP-0425) | yes | community module | our plugin |
-| rooms behind a CAPTCHA | yes, with patches | no: members-only rooms | no |
+| rooms behind a CAPTCHA (a proof of work) | yes, with patches | our module | no |
 | one-time keys for Megolm channels | our module | no: the device's fallback key | no: the fallback key |
 | **Push** | | | |
 | any client (XEP-0357) | yes | yes | our plugin, unit tests only |
@@ -65,10 +65,14 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 
 ## What else differs on Prosody
 
-- An attempt to register counts against the address's turn, with or without an
-  invitation. Where all clients come from one address (rootless Podman), a
-  stranger who tries every ten minutes keeps every invited person out. (Read
-  in the code, not run.)
+- While registration is by invitation only, every attempt to register counts
+  against the address's turn, with or without an invitation. Where all clients
+  come from one address (rootless Podman), a stranger who tries every ten
+  minutes keeps every invited person out. (Read in the code, not run.) With
+  `OPEN_REGISTRATION=1` only an account made counts, as on ejabberd.
+- The proof of work: an administrator's invitations always stand for it; an
+  IPv6 client counts by its /64, on ejabberd by its single address; a room has
+  no list of addresses that are not asked (make them members).
 - A silent client is asked after four minutes and gone after eight; on ejabberd
   after two and three. Prosody does not notice a silent client without stream
   management.

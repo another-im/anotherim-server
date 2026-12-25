@@ -61,7 +61,7 @@ Never add `_xmpps-server`: there is no direct TLS port for servers.
 |---|---|---|
 | 5222, 5223 tcp | clients: STARTTLS, direct TLS | everybody |
 | 5269 tcp | other servers | everybody, unless `FEDERATION=off` |
-| 5443 tcp | web clients: WebSocket; on ejabberd also the proof of work's page | everybody |
+| 5443 tcp | web clients: WebSocket; on ejabberd and Prosody also the proof of work's page | everybody |
 | 3478 udp and tcp, 49160-49199 udp | calls: STUN, TURN and its relay | everybody |
 | 7777 tcp | file transfers between two clients; not on Openfire. On ejabberd 2 MiB/s each, ten at once a user | everybody |
 | 80 tcp | Let's Encrypt, with `CERTS=acme` | everybody |

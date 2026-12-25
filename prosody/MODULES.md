@@ -42,8 +42,11 @@ an error for each module it no longer finds.)
 | `mod_tombstones_stored` | a deleted name refused at once | Prosody's `tombstones` (loaded with it) |
 | `mod_proxy65_flush` | file transfers through `proxy65` that finish | Prosody's `proxy65` |
 | `mod_message_bounds` | a limit on the size and structure of a message | nothing |
+| `mod_register_pow` | registration open to everybody, behind a proof of work | Prosody's `register_ibr`, `invites`, `invites_register`, its HTTPS port |
+| `mod_muc_captcha` | rooms behind a proof of work | `mod_captcha_pow` on the domain, Prosody's rooms |
+| `mod_captcha_pow` | the challenges of those two, and their web page | Prosody's HTTPS port |
 
-Each works without the others.
+Each works without the others, but for the last three.
 
 ## mod_apush
 
@@ -213,6 +216,36 @@ message_max_depth = 64
 
 Named for one host it works on all of them. See that it works:
 `message_bounds: ready` in the log.
+
+## mod_register_pow, mod_muc_captcha, mod_captcha_pow
+
+Anybody registers in an app after their device has computed for some seconds
+(XEP-0158's field `SHA-256`, the form ejabberd has with `captcha_pow`), one
+account an address in ten minutes. An invitation stands for the proof. A client
+that cannot compute it shows a link, `https://<host>:<port>/captcha/...`, whose
+page does it in the browser.
+
+```lua
+http_external_url = "https://example.org:5281/"   -- how a browser reaches Prosody's HTTPS port
+captcha_pow = 6                          -- hex digits
+
+VirtualHost "example.org"
+    modules_enabled = { "register_ibr"; "invites_register"; "register_pow" }
+    allow_registration = true
+    registration_invite_only = true      -- keep it: the proof stands for the invitation
+    register_pow_period = 600            -- seconds between two accounts of one address
+
+Component "conference.example.org" "muc"
+    modules_enabled = { "muc_captcha" }  -- a room's owner turns it on for the room
+```
+
+`mod_captcha_pow` comes by itself with `register_pow`; for rooms alone name it on
+the domain. Leave `min_seconds_between_registrations` unset beside
+`register_pow`: it counts every try. `muc_captcha_host` names the domain when it is not the component's
+name without its first part.
+
+See that it works: `register_pow: ready`, `captcha_pow: ready ... its page at`
+and `muc_captcha: ready` in the log.
 
 ## The community modules beside them
 

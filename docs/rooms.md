@@ -73,9 +73,29 @@ make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 - In a room's further channels an ordinary client needs OMEMO turned on, unless
   the channel was made unencrypted.
 - Moderators see members' real addresses only with MUX's right `view-jids`.
-- ejabberd's CAPTCHA-protected rooms and `ejabberdctl`'s room commands do not
-  exist there.
+- Rooms behind a CAPTCHA and `ejabberdctl`'s room commands do not exist there.
 - More domains: [federation-domains.md](federation-domains.md).
+
+## A room behind a proof of work
+
+On ejabberd and Prosody the owner of a public room can keep robots out: "Make
+room CAPTCHA protected" in the room's settings (`captcha_protected`). It is off
+in a new room.
+
+- Who is no member then has to solve a proof of work before they are in. Our
+  apps do it by themselves, in some seconds. Other clients show a message with a
+  link; its page solves it and lets the person in. There are 120 seconds.
+- Members, admins and owners are not asked, nor is anybody in a room with a
+  password: that is asked for instead.
+- Who was in the room within the last hour comes back without it. After a kick
+  they are asked again, and after a restart of the server.
+- It is as hard as the registration's (`POW_DIFFICULTY`). Past 6 digits our apps
+  do not solve it by themselves.
+- It guards the way in, not the history: a room that is not for members only
+  gives its archive to anybody who asks for it. On Prosody only who is in the
+  room or has a rank there gets it.
+- Prosody has no list of exceptions as ejabberd has (`captcha_whitelist`): make
+  those people members.
 
 ## Who is rung
 

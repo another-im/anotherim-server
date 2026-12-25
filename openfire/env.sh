@@ -26,6 +26,7 @@ openfire_check() {
     for v in NODE SEED ERL_DIST_PORT UPLOAD_DIR; do
         eval "[ -z \"\${$v:-}\" ]" || openfire_no "$v" "it is a cluster's setting"
     done
+    [ -z "${OPEN_REGISTRATION:-}" ] || die "OPEN_REGISTRATION is SERVER=prosody's: with openfire registration is open"
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's"
     reserved=$(own_reserved) || exit 1
     pow=$(pick settings.env POW_DIFFICULTY 6)

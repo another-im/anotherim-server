@@ -20,7 +20,6 @@
 --   what a crash left of the names written down here (the store `guests`);
 --   no account can take a guest's kind of name.
 local hashes = require "prosody.util.hashes";
-local ip_util = require "prosody.util.ip";
 local jid = require "prosody.util.jid";
 local random = require "prosody.util.random";
 local set = require "prosody.util.set";
@@ -28,6 +27,7 @@ local st = require "prosody.util.stanza";
 local timer = require "prosody.util.timer";
 local storagemanager = require "prosody.core.storagemanager";
 local now = require "prosody.util.time".now;
+local hashcash = module:require "mod_captcha_pow/hashcash";
 
 local host = module.host;
 local xmlns_pow = "https://ns.another.im/pow/0";
@@ -40,7 +40,6 @@ local max_per_ip = module:get_option_integer("guests_max_per_ip", 20, 0);
 local window = module:get_option_integer("guests_window", 60, 1);
 local max_guests = module:get_option_integer("guests_max", 1000, 0);
 local rate = module:get_option_integer("guests_bytes_per_second", 3000, 1);
-local POW_LIFETIME = 120;
 local BIND_WITHIN = 60;
 
 local DOMAIN_NS = set.new {
@@ -56,17 +55,7 @@ local made = module:open_store("guests");   -- the names this module made, while
 local guests, count = {}, 0;   -- the guests there are, name -> { session, bound }; how many of them are bound
 local logins = {};             -- address -> { since, count }
 
-local V4_MAPPED = ("\0"):rep(10) .. "\255\255";
-local function address(ip)
-	local addr = ip and ip_util.new_ip(ip);
-	if not addr then return tostring(ip) end
-	local packed = addr.packed;
-	if #packed == 16 then
-		-- an IPv4 address written as an IPv6 one is that address
-		return packed:sub(1, 12) == V4_MAPPED and packed:sub(13) or packed:sub(1, 8);
-	end
-	return packed;
-end
+local address = hashcash.address;
 
 -- nil, or why this address may not log in another guest now
 local function over(ip)
@@ -91,8 +80,8 @@ local function solved(session, trace)
 	local pow = session.guest_pow;
 	session.guest_pow = nil;   -- once
 	local prefix, suffix, counter = (trace or ""):match("^pow:([^:]*):([^:]*):(.+)$");
-	return pow and prefix == pow.prefix and suffix == pow.suffix and now() - pow.at <= POW_LIFETIME
-		and #counter <= 64 and hashes.sha256(prefix .. counter, true):sub(-#suffix) == suffix;
+	return pow and prefix == pow.prefix and suffix == pow.suffix and now() - pow.at <= hashcash.LIFETIME
+		and #counter <= 64 and hashcash.solves(prefix .. counter, prefix, suffix);
 end
 
 local function digits(n)
@@ -162,7 +151,7 @@ module:hook("stream-features", function (event)
 	local session = event.origin;
 	if session.type ~= "c2s_unauthed" or not session.secure or pow_digits == 0 then return end
 	local pow = { prefix = hashes.sha256(random.bytes(32), true):sub(1, 32), at = now(),
-		suffix = hashes.sha256(random.bytes(32), true):sub(1, pow_digits) };
+		suffix = hashcash.label(pow_digits) };
 	session.guest_pow = pow;
 	event.features:text_tag("pow", pow.suffix, { xmlns = xmlns_pow, algo = "sha-256", prefix = pow.prefix });
 end);

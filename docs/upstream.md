@@ -138,6 +138,10 @@ Prosody itself is unchanged.
 - [mod_account_quota](../prosody/mod_account_quota): the quotas of messages and files
 - [mod_message_bounds](../prosody/mod_message_bounds): a limit on the size and structure of a message
 - [mod_guests](../prosody/mod_guests): anonymous logins for the guests of rooms
+- [mod_captcha_pow](../prosody/mod_captcha_pow),
+  [mod_register_pow](../prosody/mod_register_pow),
+  [mod_muc_captcha](../prosody/mod_muc_captcha): ejabberd's proof of work for
+  registration and rooms; they use Prosody's hooks and patch nothing
 - [mod_token_session](../prosody/mod_token_session): no password change with a device's token alone
 - [mod_push_fence](../prosody/mod_push_fence): closes `push.<domain>` to other servers when the push service is not ours
 - [mod_tombstones_stored](../prosody/mod_tombstones_stored): a deleted name is refused at once; goes when Prosody's own module does it

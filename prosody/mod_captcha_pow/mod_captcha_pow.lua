@@ -1,0 +1,178 @@
+-- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- The challenges of the proof of work (XEP-0158's field SHA-256), as
+-- ejabberd's captcha_pow has them, for mod_register_pow (a registration) and
+-- mod_muc_captcha (a room's join), and their web page, /captcha/<id> of this
+-- host's HTTP, where a browser computes what a client cannot.
+--
+-- * A challenge is answered once, within 120 seconds, by whom it was given
+--   to (the asking module sees to that) or, a room's, from its page. The
+--   server checks it.
+-- * What a stranger can make it hold: 5000 challenges of a KIND at most
+--   (captcha_pow_max: registrations, joins from here, joins from elsewhere),
+--   100 of them of one KEY (captcha_pow_max_per_key: an address, an account,
+--   another server). Past either the oldest goes. Nobody new is refused, for
+--   one address may be everybody's (rootless Podman).
+-- * One costs the server some random bytes, an answer one SHA-256.
+local cache = require "prosody.util.cache";
+local hex = require "prosody.util.hex";
+local random = require "prosody.util.random";
+local now = require "prosody.util.time".monotonic;
+local hashcash = module:require "mod_captcha_pow/hashcash";
+local page = module:require "mod_captcha_pow/page";
+
+module:depends("http");
+
+local digits = module:get_option_integer("captcha_pow", 6, 1, 64);
+local max = module:get_option_integer("captcha_pow_max", 5000, 1);
+local max_per_key = module:get_option_integer("captcha_pow_max_per_key", 100, 1);
+
+local open = {};    -- id -> challenge
+local lists = {};   -- a kind's or a key's name -> its own of them, id -> challenge, the oldest at the tail
+
+local function names(challenge) return challenge.kind, challenge.kind .. " " .. challenge.key end
+
+local function drop(challenge)
+	open[challenge.id] = nil;
+	for _, name in ipairs { names(challenge) } do
+		local list = lists[name];
+		if list then
+			list:set(challenge.id, nil);
+			if list:count() == 0 then lists[name] = nil end
+		end
+	end
+end
+
+-- Tells who made CHALLENGE how it ended, when that was asked for
+local function finish(challenge, solved)
+	if not challenge.done then return end
+	local ok, err = pcall(challenge.done, solved);
+	if not ok then module:log("error", "The end of a challenge: %s", tostring(err)) end
+end
+
+local function evict(_, challenge)
+	drop(challenge);
+	finish(challenge, false);
+end
+
+local function add(challenge)
+	open[challenge.id] = challenge;
+	local kind, key = names(challenge);
+	for name, size in pairs { [kind] = max, [key] = max_per_key } do
+		local list = lists[name] or cache.new(size, evict);
+		list:set(challenge.id, challenge);
+		lists[name] = list;
+	end
+end
+
+-- A new challenge: { prefix = what the solution begins with; kind, key = whom
+-- it counts for; done = nil or a function(solved), called when it ends, and
+-- then its page can answer it too }. It gets id, label, url.
+function create(challenge)
+	challenge.id = hex.encode(random.bytes(16));
+	challenge.label = hashcash.label(digits);
+	challenge.url = module:http_url("captcha", "/captcha"):gsub("/*$", "/") .. challenge.id;
+	challenge.at = now();
+	add(challenge);
+	return challenge;
+end
+
+local function alive(challenge)
+	return challenge and now() - challenge.at < hashcash.LIFETIME and challenge or nil;
+end
+
+-- Forgets CHALLENGE, telling nobody
+function cancel(challenge)
+	drop(challenge);
+end
+
+-- Whether SOLUTION solves CHALLENGE, which it uses up. (One pushed out by newer
+-- ones has no page any more, but whoever still holds it may try it.)
+function solve(challenge, solution)
+	drop(challenge);
+	return alive(challenge) ~= nil and hashcash.solves(solution, challenge.prefix, challenge.label);
+end
+
+-- The form's fields and first line for CHALLENGE, ejabberd's: FORM is an
+-- open jabber:x:data element
+function add_instructions(form, challenge)
+	return form:text_tag("instructions", "If your client cannot solve the proof of work, open "
+		.. challenge.url .. " and enter the answer it shows.");
+end
+local function field(form, var, kind, label, value, required)
+	form:tag("field", { var = var, type = kind, label = label });
+	if required then form:tag("required"):up() end
+	if value then form:text_tag("value", value) end
+	return form:up();
+end
+function add_fields(form, challenge, stanza_id)
+	field(form, "from", "hidden", "Attribute 'to' of stanza that triggered challenge", challenge.prefix);
+	field(form, "challenge", "hidden", "Challenge ID", challenge.id, true);
+	field(form, "sid", "hidden", "Stanza ID", stanza_id or "");
+	return field(form, "SHA-256", "text-single", challenge.label, nil, true);
+end
+
+-- FORM's value of the field VAR, or nil
+function value(form, var)
+	for f in form:childtags("field") do
+		if f.attr.var == var then return f:get_child_text("value") end
+	end
+end
+
+module:add_timer(5, function ()
+	local old = {};
+	for _, challenge in pairs(open) do
+		if not alive(challenge) then old[#old + 1] = challenge end
+	end
+	for _, challenge in ipairs(old) do evict(nil, challenge) end
+	return 5;
+end);
+
+-- The page
+
+-- Whether a browser says that another site's page sends this. (`null` is
+-- what it says of our own form, whose page has no referrer; an address has
+-- 128 random bits that another site does not know.)
+local function foreign(headers)
+	local site, origin = headers.sec_fetch_site, headers.origin;
+	return site and site ~= "same-origin" and site ~= "none"
+		or origin and origin ~= "null" and origin:gsub("^https?://", "") ~= headers.host;
+end
+
+module:provides("http", {
+	name = "captcha";
+	default_path = "/captcha";
+	cors = { enabled = false };
+	route = {
+		["GET /*"] = function (_, id)
+			local challenge = alive(open[id]);
+			return challenge and page.challenge(challenge, challenge.done ~= nil) or page.unknown;
+		end;
+		["POST /*"] = function (event, id)
+			local challenge = alive(open[id]);
+			-- a registration's answer goes into the client's form
+			if not challenge or not challenge.done then return page.unknown end
+			local counter = not foreign(event.request.headers) and ("&" .. (event.request.body or "")):match("&counter=(%d+)");
+			if not counter then return page.wrong end
+			local solved = solve(challenge, challenge.prefix .. counter);
+			finish(challenge, solved);
+			return solved and page.valid or page.wrong;
+		end;
+	};
+});
+
+-- A reload keeps the open challenges; an unload fails them.
+function module.save()
+	local list = {};
+	for _, challenge in pairs(open) do list[#list + 1] = challenge end
+	table.sort(list, function (a, b) return a.at < b.at end);
+	return { open = list };
+end
+function module.restore(saved)
+	for _, challenge in ipairs(saved.open or {}) do add(challenge) end
+end
+function module.unload()
+	if module.reloading then return end
+	for _, challenge in ipairs(module.save().open) do evict(nil, challenge) end
+end
+
+module:log("info", "ready: a proof of work of %d digits, its page at %s", digits, module:http_url("captcha", "/captcha"));
