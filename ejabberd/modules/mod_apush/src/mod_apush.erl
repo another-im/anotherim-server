@@ -484,7 +484,8 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(GRACE, apush_grace).    % {account, chat} -> #{resource => when (ms)}
 -define(TOLD, apush_told).      % {account, push LJID, node, room, line} -> ok: a room's line decided for it
 -define(SENT, apush_sent).      % {account, room, message id} -> ok: a line of the account's own
--define(KNOWS, apush_knows).    % {account, room} -> whether the room is in the account's bookmarks
+-define(BOOKMARKS, apush_bookmarks). % {account, room} -> what bookmark/3 found
+-define(OWN_LINE, apush_own_line). % process dictionary: the stanza this session is handed is the account's own line
 -define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
 -define(ROOMS, apush_rooms).    % room -> {its JID as the room encodes it, salt}
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
@@ -540,6 +541,10 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(KEEP_MEMORY, 32 * 1024 * 1024).
 %% How long a sealed wake is held for apushd to come back.
 -define(SEALED_AWAY, timer:hours(1)).
+%% The most rooms a session's place is remembered in.
+-define(MAX_ROOMS, 500).
+%% The longest id kept or told, in bytes (short_id/1).
+-define(ID_MAX, 128).
 %% The most windows of sealed wakes an account has open at once.
 -define(SEALED_SHARE, 20).
 -define(BRAKE, apush_brake).    % {account, push LJID, node} -> when (ms) all its wakes are back
@@ -714,9 +719,9 @@ init_tables(Host, Opts) ->
     ets_cache:new(?READ_AT, [{max_size, 100000}, {life_time, timer:hours(25)},
 			     {cache_missed, false}]),
     ets_cache:new(?BRAKE, [{max_size, 100000}, {life_time, ?BRAKE_LIFE}, {cache_missed, false}]),
-    ets_cache:new(?TOLD, [{max_size, 100000}, {life_time, timer:hours(1)}, {cache_missed, false}]),
+    ets_cache:new(?TOLD, [{max_size, 100000}, {life_time, timer:minutes(10)}, {cache_missed, false}]),
     ets_cache:new(?SENT, [{max_size, 100000}, {life_time, timer:minutes(10)}, {cache_missed, false}]),
-    ets_cache:new(?KNOWS, [{max_size, 100000}, {life_time, timer:minutes(1)}, {cache_missed, false}]),
+    ets_cache:new(?BOOKMARKS, [{max_size, 100000}, {life_time, timer:minutes(1)}, {cache_missed, false}]),
     ets_cache:new(?CALLS, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?CALLS_ENDED, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?ASKED, [{max_size, 100000}, {life_time, ?ASKED_LIFE}, {cache_missed, false}]),
@@ -774,6 +779,8 @@ user_send_packet({#presence{type = T, to = #jid{} = To}, #{jid := JID}} = Acc)
   when T == subscribed; T == unsubscribed ->
     request_answered(JID, To),
     Acc;
+user_send_packet({#presence{type = available, to = #jid{lresource = Nick} = To} = Pres, State}) when Nick /= <<>> ->
+    {Pres, entering(key(To), xmpp:has_subtag(Pres, #muc{}), State)};
 user_send_packet(Acc) ->
     Acc.
 
@@ -1518,6 +1525,11 @@ user_receive_packet({#message{} = Pkt, #{jid := JID} = State}) ->
     call_retracted(Pkt, JID),
     room_line(Pkt, State),
     erase(?WENT),	% what mod_push makes of it next (keep_session/3)
+    %% to a session asleep mod_push pushes it next: not our own line
+    case State of
+	#{mgmt_state := pending, apush_session := true} -> put(?OWN_LINE, is_own_line(Pkt, JID, State));
+	_ -> erase(?OWN_LINE)
+    end,
     {Pkt, entered(Pkt, State)};
 user_receive_packet({#presence{type = T, from = #jid{lresource = Nick} = From} = Pres, State} = Acc)
   when Nick /= <<>>, (T == available orelse T == unavailable) ->
@@ -1534,21 +1546,31 @@ user_receive_packet({#presence{type = T, from = #jid{lresource = Nick} = From} =
 user_receive_packet(Acc) ->
     Acc.
 
-%% Who we are in a room this session entered, by the room's own word (the
-%% self-presence, status 110): our nick and occupant id there.
-own_place(available, Room, Nick, Pres, State) ->
+%% The rooms this session enters: {our nick, our occupant id, whether the
+%% room's history may still come}. Begun as the session sends its presence
+%% there, with nothing known of us: nobody else can add one. A presence with
+%% <x muc/> asks for the history (once more: the room was restarted, or gave
+%% us up). No more than ?MAX_ROOMS.
+entering(Room, Asks, State) ->
+    case maps:get(apush_rooms, State, #{}) of
+	#{Room := {Nick, Id, _}} = Rooms when Asks -> State#{apush_rooms => Rooms#{Room => {Nick, Id, true}}};
+	#{Room := _} -> State;
+	Rooms when map_size(Rooms) < ?MAX_ROOMS -> State#{apush_rooms => Rooms#{Room => {none, <<>>, true}}};
+	_ -> State
+    end.
+
+%% Who we are there, by the room's own word (the self-presence, status 110).
+own_place(available, Room, Nick, Pres, #{apush_rooms := Rooms} = State) when is_map_key(Room, Rooms) ->
+    #{Room := {_, _, Entering}} = Rooms,
     Id = case xmpp:get_subtag(Pres, #occupant_id{}) of
-	     #occupant_id{id = I} -> I;
-	     false -> <<>>
+	     #occupant_id{id = I} when byte_size(I) =< ?ID_MAX -> I;
+	     _ -> <<>>
 	 end,
-    Rooms = maps:get(apush_rooms, State, #{}),
-    Entering = case Rooms of
-		   #{Room := {_, _, E}} -> E;	% (a new nick, a new role)
-		   _ -> true
-	       end,
     State#{apush_rooms => Rooms#{Room => {Nick, Id, Entering}}};
-own_place(unavailable, Room, _Nick, _Pres, State) ->
-    State#{apush_rooms => maps:remove(Room, maps:get(apush_rooms, State, #{}))}.
+own_place(unavailable, Room, _Nick, _Pres, #{apush_rooms := Rooms} = State) ->
+    State#{apush_rooms => maps:remove(Room, Rooms)};
+own_place(_Type, _Room, _Nick, _Pres, State) ->
+    State.
 
 %% A room sends its history and then its subject as one enters (XEP-0045): with
 %% the subject the session has entered.
@@ -1578,15 +1600,7 @@ room_line(#message{type = T} = Pkt, State) when T == groupchat; T == normal; T =
     case catch ets_cache:lookup(push_cache, {LUser, LServer}) of
 	{ok, []} -> ok;
 	{ok, Found} -> room_line(Pkt, JID, State, Found);
-	_ -> is_room_line(Pkt, JID, State) andalso
-		 spawn(fun() ->
-			       Mod = gen_mod:db_mod(LServer, mod_push),
-			       %% (into the cache, as mod_push itself would)
-			       case ets_cache:lookup(push_cache, {LUser, LServer}, fun() -> Mod:lookup_sessions(LUser, LServer) end) of
-				   {ok, Found} -> room_line(Pkt, JID, State, Found);
-				   _ -> ok
-			       end
-		       end)
+	_ -> is_room_line(Pkt, JID, State) andalso room_line_aside(Pkt, JID, maps:with([apush_rooms], State))
     end;
 room_line(_Pkt, _State) ->
     ok.
@@ -1596,8 +1610,11 @@ room_line(Pkt, #jid{luser = LUser, lserver = LServer} = JID, State, Found) ->
 	[] ->
 	    ok;
 	Ours ->
-	    Online = [ID || {_, Info} <- ejabberd_sm:get_user_info(LUser, LServer), {push_id, ID} <- Info],
-	    case [C || {ID, _, _, _} = C <- Ours, not lists:member(ID, Online)] of
+	    %% (by the resource too: a phone just come has not enabled yet)
+	    Sessions = ejabberd_sm:get_user_info(LUser, LServer),
+	    Online = [ID || {_, Info} <- Sessions, {push_id, ID} <- Info],
+	    case [C || {ID, _, _, X} = C <- Ours, not lists:member(ID, Online),
+		       not lists:keymember(field(<<"apushResource">>, X), 1, Sessions)] of
 		[_ | _] = Free ->
 		    [mod_push:notify(LUser, LServer, [C], Pkt, recv)
 		     || is_room_line(Pkt, JID, State), {_, _, _, X} = C <- Free, knows_room(X, JID, Pkt)];
@@ -1605,6 +1622,17 @@ room_line(Pkt, #jid{luser = LUser, lserver = LServer} = JID, State, Found) ->
 		    ok
 	    end
     end.
+
+%% The same in a process of its own, given what it needs of the session and
+%% not its queue: the registrations into the cache, as mod_push itself would.
+room_line_aside(Pkt, #jid{luser = LUser, lserver = LServer} = JID, Rooms) ->
+    spawn(fun() ->
+		  Mod = gen_mod:db_mod(LServer, mod_push),
+		  case ets_cache:lookup(push_cache, {LUser, LServer}, fun() -> Mod:lookup_sessions(LUser, LServer) end) of
+		      {ok, Found} -> room_line(Pkt, JID, Rooms, Found);
+		      _ -> ok
+		  end
+	  end).
 
 %% Whether it is a room's line, somebody else's and new.
 is_room_line(Pkt, JID, State) ->
@@ -1614,12 +1642,22 @@ is_room_line(Pkt, JID, State) ->
 	    Delays = [By || #delay{from = By} <- xmpp:get_subtags(Msg, #delay{})],
 	    IsOld = case Place of
 			{_, _, true} when Pkt#message.type == groupchat -> Delays /= [];
-			_ -> lists:member(jid:remove_resource(From), Delays)
+			_ -> lists:member(jid:remove_resource(From), Delays) orelse was_kept(Pkt)
 		    end,
 	    not IsOld andalso not is_ours(Msg, From#jid.lresource, Meta, key(JID), Place);
 	_ ->
 	    false
     end.
+
+%% A wrapper this server kept for the account while nobody was online
+%% (mod_offline, whose <delay/> is of the server itself): the phones were
+%% told when it came.
+was_kept(#message{type = groupchat}) ->
+    false;
+was_kept(Pkt) ->
+    lists:any(fun(#delay{from = #jid{luser = <<>>, lserver = Host}}) -> lists:member(Host, ejabberd_option:hosts());
+		 (_) -> false
+	      end, xmpp:get_subtags(Pkt, #delay{})).
 
 is_ours(_Msg, _Nick, #{muc_sender_real_jid := #jid{} = Sender}, Account, _Place) ->
     key(Sender) == Account;
@@ -1650,7 +1688,7 @@ knows_room(Reg, JID, #message{type = groupchat, from = From}) ->
     Room = key(From),
     lists:any(fun(Field) -> lists:any(fun(V) -> hd(binary:split(V, <<" ">>)) == Room end, values(Field, Reg)) end,
 	      [<<"apushMuted">>, <<"apushMentionsOnly">>, <<"apushQuiet">>])
-	orelse {ok, true} == ets_cache:lookup(?KNOWS, {key(JID), Room}, fun() -> {ok, is_bookmarked(JID, Room)} end);
+	orelse is_bookmarked(JID, Room);
 knows_room(_Reg, _JID, _Pkt) ->
     true.
 
@@ -1672,7 +1710,9 @@ told(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, Acco
 		       [] -> {From#jid.lresource, erlang:phash2({Msg#message.body, top(Msg#message.sub_els)})}
 		   end,
 	    ets_cache:lookup(?SENT, {Account, Room, Id}) /= error
-		orelse not ets_cache:insert_new(?TOLD, {Account, jid:tolower(To), Node, Room, Line}, ok, [node()]);
+		%% (no table, the code loaded without a restart: not told)
+		orelse ets:info(?TOLD, size) /= undefined andalso
+		not ets_cache:insert_new(?TOLD, {Account, jid:tolower(To), Node, Room, Line}, ok, [node()]);
 	_ ->
 	    false
     end.
@@ -2022,7 +2062,7 @@ arm(State, N, Ms) ->
 unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
     Done = maps:get(apush_pushed, State, -1),
     case [{Kind, queued(E)} || {Num, _, P} = E <- p1_queue:to_list(Queue), Num =< N, Num > Done,
-			       Kind <- [ack_kind(P, JID)], Kind /= none] of
+			       Kind <- [ack_kind(P, JID)], Kind /= none, not is_own_line(P, JID, State)] of
 	[] ->
 	    State;
 	Late ->
@@ -2247,11 +2287,13 @@ newest(Lines) ->
 push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publish_options = Reg}]} = IQ,
 		       Pkt) ->
     case {is_apush(Reg), is_push_service(Service), is_away(Service)} of
+	{true, _, _} when Pkt /= none ->
+	    case get(?OWN_LINE) of
+		true -> drop;
+		_ -> push_decided(IQ, Reg, Pkt)
+	    end;
 	{true, _, _} ->
-	    push_siblings(IQ, Pkt),
-	    Result = on_owner(field(<<"apushAccount">>, Reg), apush_notification, [IQ, Pkt]),
-	    went(Result),
-	    Result;
+	    push_decided(IQ, Reg, Pkt);
 	{false, _, true} ->
 	    ?INFO_MSG("No push through ~ts: it is not connected (the registration is kept)", [Service]),
 	    drop;
@@ -2279,6 +2321,12 @@ push_send_notification_off(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{
     end;
 push_send_notification_off(Acc, _Pkt) ->
     Acc.
+
+push_decided(IQ, Reg, Pkt) ->
+    push_siblings(IQ, Pkt),
+    Result = on_owner(field(<<"apushAccount">>, Reg), apush_notification, [IQ, Pkt]),
+    went(Result),
+    Result.
 
 %% A push decided, and its App Server not connected (apushd restarting;
 %% review 2026-12-22 M4): a message is parked as one the grace period
@@ -2995,12 +3043,23 @@ is_forwarded_mention(#message{meta = Meta}, Room, Nicks, To) ->
     maps:get(apush_mention, Meta, false) == true andalso
 	(Nicks /= [] orelse is_bookmarked(To, Room)).
 
-is_bookmarked(#jid{luser = LUser, lserver = LServer}, Room) ->
+is_bookmarked(#jid{lserver = LServer} = JID, Room) ->
+    bookmark(key(JID), LServer, Room) /= none.
+
+%% The room in the user's bookmarks (XEP-0402): its name there, or undefined,
+%% or none when it is in none. Remembered a minute: it is asked for every
+%% push of a room's line.
+bookmark(Account, LServer, Room) ->
+    {ok, Found} = ets_cache:lookup(?BOOKMARKS, {Account, Room}, fun() -> {ok, find_bookmark(user(Account), LServer, Room)} end),
+    Found.
+
+find_bookmark(LUser, LServer, Room) ->
     try mod_pubsub:get_item({LUser, LServer, <<>>}, ?NS_BOOKMARKS, Room) of
-	#pubsub_item{} -> true;
-	_ -> false
+	#pubsub_item{payload = [#xmlel{} = Conference | _]} -> {name, fxml:get_tag_attr_s(<<"name">>, Conference)};
+	#pubsub_item{} -> {name, undefined};
+	_ -> none
     catch _:_ ->
-	    false
+	    none
     end.
 
 is_unreadable(#message{sub_els = Els}) ->
@@ -3916,7 +3975,6 @@ message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Verd
 %% ?ID_MAX bytes is left out (one that long names no message a device
 %% could match anyway; a call's is empty).
 -define(NAME_MAX, 128).
--define(ID_MAX, 128).
 
 capped(Name) when is_binary(Name) ->
     case unicode:characters_to_list(Name) of
@@ -3995,13 +4053,9 @@ roster_name(Roster, From, Msg) ->
 
 %% The room's name in the user's bookmarks (XEP-0402).
 bookmark_name(Account, LServer, Room) ->
-    try mod_pubsub:get_item({user(Account), LServer, <<>>}, ?NS_BOOKMARKS, jid:encode(Room)) of
-	#pubsub_item{payload = [#xmlel{} = Conference | _]} ->
-	    fxml:get_tag_attr_s(<<"name">>, Conference);
-	_ ->
-	    undefined
-    catch _:_ ->
-	    undefined
+    case bookmark(Account, LServer, jid:encode(Room)) of
+	{name, Name} -> Name;
+	none -> undefined
     end.
 
 user(Account) ->

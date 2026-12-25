@@ -356,6 +356,8 @@ the push by the grace period.
   room that has no occupant ids.
 - Never a room's history. Until the room has sent its subject any `<delay/>`
   is history, afterwards only the room's own.
+  Nor a wrapper `mod_offline` had kept while nobody was online and hands to a
+  client that signs in: its `<delay/>` is of this server.
 - From an occupant's line only a room the phone's app knows: in the bookmarks
   (XEP-0402, looked up once a minute) or on one of the registration's lists.
   Else looking into a large room with another client would start the phone

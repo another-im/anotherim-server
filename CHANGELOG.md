@@ -38,8 +38,8 @@ takes this line.
 - **ejabberd: a room rings the phone though a desktop stands in it.** Before, a desktop left on in a room, or merely online
   with the rooms of MUX, kept every message there from a phone whose app is closed. Now only a desktop that is used does,
   for two minutes, as with direct messages. Only for our apps, in rooms they have in their bookmarks.
-- ejabberd in a cluster: while nodes are updated one after the other, an old node logs errors that name `seen_here` or
-  `disabled_here`. They end with the update.
+- ejabberd in a cluster: while nodes are updated one after the other, an old node logs errors that name `seen_here`,
+  `disabled_here` or `sent_here`, the last for every message somebody writes into a room. They end with the update.
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
   limits.
 - **Turning Telegram on or off disconnects nobody on ejabberd** any more: the server goes on running.

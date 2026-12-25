@@ -1040,6 +1040,7 @@ ejabberd_test_() ->
 			       {"a room's line: told once, whichever way it comes", fun room_line_once/0},
 			       {"a room's line: the desktop used, read, dropped", fun room_line_used/0},
 			       {"a room's line: a desktop outside the room, wrappers", fun room_line_outside/0},
+			       {"a room's line: kept while nobody was online, no news in the morning", fun room_line_kept/0},
 			       {"a room's line: our own, to our sleeping phone in the room", fun room_line_own_asleep/0},
 			       {"a room's line: any order of lines, desktops, reads", fun room_orders/0},
 			       {"the sealed wake: turned off", fun sealed_off/0},
@@ -1065,7 +1066,7 @@ fresh() ->
     ets_cache:clear(apush_brake),
     ets_cache:clear(apush_told),
     ets_cache:clear(apush_sent),
-    ets_cache:clear(apush_knows),
+    ets_cache:clear(apush_bookmarks),
     ets_cache:clear(apush_grace),
     ets_cache:clear(apush_counts),
     ets_cache:clear(apush_rooms),
@@ -1221,6 +1222,8 @@ room_names() ->
     %% a room with no bookmark: the nick only
     [Unknown] = pushes([Phone], msg(<<"other@conference.example.com/dan">>, ?PHONE, groupchat, <<"x">>, [])),
     ?assertNot(maps:is_key(<<"name">>, summary(Unknown, Priv))),
+    %% (remembered a minute)
+    ets_cache:clear(apush_bookmarks),
     %% bookmarks on a host without pubsub: no name, no crash
     ?assertEqual(undefined, mod_apush:bookmark_name(?ANN, <<"no-such-host.example">>, j(?ROOM))).
 
@@ -1384,6 +1387,7 @@ xml_room_pushes() ->
     ?assertNot(maps:is_key(<<"mention">>, summary(NotYet, Priv))),
     {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>, j(?ANN), KnownRoom,
 					   [el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [], [])]),
+    ets_cache:clear(apush_bookmarks),
     [Known] = pushes([Phone], mmn(KnownRoom, in_room_msg(KnownRoom, <<"carol">>, <<"psst">>, []), [])),
     ?assert(mod_apush:is_bookmarked(j(?PHONE), KnownRoom)),
     ?assertNot(mod_apush:is_bookmarked(j(<<"ann@no-such-host.example">>), KnownRoom)),
@@ -2387,6 +2391,7 @@ sealed_form() ->
     Conference = el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [{<<"name">>, <<"Team">>}], []),
     {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>,
 					   j(?ANN), ?ROOM, [Conference]),
+    ets_cache:clear(apush_bookmarks),
     [N] = pushes([Phone], groupchat(<<"carol">>, B, [omemo2(true), any(<<"1">>)])),
     ?assertMatch(#{<<"name">> := <<"Team">>}, summary(N, Priv)),
     Unknown = groupchat(<<"carol">>, B, [omemo2(true)]),
@@ -2401,6 +2406,7 @@ sealed_form() ->
     Long = fun(Name, Id, To) ->
 		   {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>, j(?ANN), ?ROOM,
 							 [el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [{<<"name">>, Name}], [])]),
+		   ets_cache:clear(apush_bookmarks),
 		   [IQ] = pushes([Phone], (groupchat(<<"carol">>, B, [omemo2(true), any(<<"1">>)]))#message{id = Id, to = To}),
 		   IQ
 	   end,
@@ -3181,9 +3187,14 @@ desk(Full, Room, Nick) ->
     Self = #presence{from = j(<<Room/binary, "/", Nick/binary>>), to = j(Full),
 		     sub_els = [#muc_user{items = [#muc_item{role = participant}], status_codes = [110]},
 				#occupant_id{id = <<"annid">>}]},
-    {_, State} = mod_apush:user_receive_packet({Self, #{jid => j(Full), lserver => (j(Full))#jid.lserver}}),
+    {_, State} = mod_apush:user_receive_packet({Self, enters(#{jid => j(Full), lserver => (j(Full))#jid.lserver}, Room, Nick)}),
     {_, In} = mod_apush:user_receive_packet({subject(Room, Full), State}),
     In.
+
+%% The session of State sends its presence into Room.
+enters(#{jid := JID} = State, Room, Nick) ->
+    {_, State1} = mod_apush:user_send_packet({#presence{from = JID, to = j(<<Room/binary, "/", Nick/binary>>), sub_els = [#muc{}]}, State}),
+    State1.
 
 subject(Room, Full) ->
     #message{type = groupchat, from = j(Room), to = j(Full), subject = [#text{data = <<"news">>}]}.
@@ -3268,7 +3279,7 @@ room_line_never() ->
 	None(Line(<<"carol">>, [Delay(?ROOM)])),
 	%% as the session enters any delay is the history's, till the subject
 	{_, New} = mod_apush:user_receive_packet({#presence{from = j(<<?ROOM/binary, "/Ann">>), to = j(?DESK), sub_els = [#muc_user{status_codes = [110]}]},
-						  #{jid => j(?DESK), lserver => ?HOST}}),
+						  enters(#{jid => j(?DESK), lserver => ?HOST}, ?ROOM, <<"Ann">>)}),
 	Old = Line(<<"carol">>, [Delay(?CAROL)]),
 	fresh(),
 	?assertEqual([], reaches(New, Old)),
@@ -3291,6 +3302,22 @@ room_line_never() ->
 	fresh(),
 	?assertEqual([0, 1, 1, 1], [length(reaches(Renamed, stamped_line(?ROOM, N, <<"x">>, E)))
 				    || {N, E} <- [{<<"Anna">>, []}, {<<"Ann">>, []}, {<<"carol">>, []}, {<<"carol">>, [Delay(?CAROL)]}]]),
+	%% entering once more (the room restarted, no word that we left): history again
+	fresh(),
+	?assertEqual([], reaches(enters(Entered, ?ROOM, <<"Ann">>), Old)),
+	%% a presence that only says away asks for none
+	{_, Away} = mod_apush:user_send_packet({#presence{from = j(?DESK), to = j(<<?ROOM/binary, "/Ann">>), show = away}, Entered}),
+	?assertEqual(Entered, Away),
+	%% a place in a room is the session's to begin: nobody else adds one; no
+	%% more than 500, no long id
+	Stranger = #presence{from = j(<<"x@stranger.example/n">>), to = j(?DESK), sub_els = [#muc_user{status_codes = [110]}]},
+	?assertEqual({Stranger, Entered}, mod_apush:user_receive_packet({Stranger, Entered})),
+	Many = lists:foldl(fun(I, St) -> enters(St, <<"r", (integer_to_binary(I))/binary, "@conference.example.com">>, <<"n">>) end, Entered, lists:seq(1, 510)),
+	?assertEqual(500, map_size(maps:get(apush_rooms, Many))),
+	{_, #{apush_rooms := #{?ROOM := Place}}} =
+	    mod_apush:user_receive_packet({#presence{from = j(<<?ROOM/binary, "/Ann">>), to = j(?DESK),
+						     sub_els = [#muc_user{status_codes = [110]}, #occupant_id{id = binary:copy(<<"i">>, 129)}]}, Entered}),
+	?assertMatch({<<"Ann">>, <<>>, _}, Place),
 	%% presences of others, and no room's
 	Others = [#presence{from = j(?ROOM_CAROL), sub_els = [#muc_user{}]}, #presence{from = j(?BOB)}],
 	[?assertEqual({P, Entered}, mod_apush:user_receive_packet({P, Entered})) || P <- Others],
@@ -3407,10 +3434,51 @@ room_line_outside() ->
 	fresh(),
 	M = In([]),
 	?assertEqual([M#message.id], ids(reaches(Desk, mucsub(M#message{from = j(?ROOM_CAROL)})), Priv)),
+	%% (review G, 1) a stock client signs in: what mod_offline kept is old,
+	%% by the delay the server put on the wrapper; anybody else's delay there is not
+	Kept = fun(By) -> #message{sub_els = Els} = W = xml_mucsub(In([]), []), W#message{sub_els = [#delay{from = j(By), stamp = erlang:timestamp()} | Els]} end,
+	?assertEqual([0, 1], [length(reaches(Desk, Kept(By))) || By <- [?HOST, ?MUX_ROOM]]),
+	%% (review G, 3) the phone's session is there, its enable not yet
+	session(<<"ann@example.com/roomout">>),
+	fresh(),
+	?assertEqual([], reaches(Desk, xml_mucsub(In([]), []))),
+	%% (review G, 5) no table: told, twice rather than never
+	ejabberd_sm:close_session(ejabberd_sm:get_session_sid(<<"ann">>, ?HOST, <<"roomout">>), <<"ann">>, ?HOST, <<"roomout">>),
+	Twice = xml_mucsub(In([]), []),
+	ets_cache:delete(apush_told),
+	?assertEqual([1, 1], [length(reaches(Desk, Twice)) || _ <- [1, 2]]),
+	ets_cache:new(apush_told, [{max_size, 100000}, {life_time, 600000}, {cache_missed, false}]),
 	%% (what was looked up is in mod_push's cache now)
 	?assertMatch({ok, [_ | _]}, ets_cache:lookup(push_cache, {<<"ann">>, ?HOST})),
 	%% an account with none
 	?assertEqual([], reaches(#{jid => j(?CAROL), lserver => ?HOST}, xml_mucsub(In([]), [])))
+    end).
+
+%% The same through mod_offline itself: a wrapper comes with nobody online,
+%% the phone is told and mod_offline keeps it; a client without Bind 2 signs
+%% in, is sent it, and the phone is told nothing more.
+room_line_kept() ->
+    {Pub, Priv} = keypair(),
+    Olga = <<"olga@example.com">>,
+    ok = ejabberd_auth:try_register(<<"olga">>, ?HOST, <<"secret">>),
+    Full = <<"olga@example.com/phone">>,
+    {ID, _, _, _} = enable(Full, [key_field(Pub)]),
+    close(Full, ID),
+    Line = in_room_msg(?MUX_ROOM, <<"carol">>, <<"late at night">>, []),
+    with_apushd(?HOST, fun() ->
+	ejabberd_router:route((xml_mucsub(Line, []))#message{to = j(Olga)}),
+	?assertEqual([Line#message.id], ids(collect(500), Priv)),
+	fresh(),	% (the night is over)
+	Desk = <<"olga@example.com/desk">>,
+	session(Desk),
+	State = #{jid => j(Desk), user => <<"olga">>, server => ?HOST, resource => <<"desk">>, lserver => ?HOST, lang => <<"en">>},
+	ejabberd_hooks:run_fold(c2s_self_presence, ?HOST, {#presence{from = j(Desk), to = j(Olga)}, State}, []),
+	Sent = receive {route, #message{to = #jid{luser = <<"olga">>}} = M} -> M after 2000 -> none end,
+	?assertMatch([#delay{from = #jid{lserver = ?HOST}}], xmpp:get_subtags(Sent, #delay{})),
+	?assertEqual([], reaches(State, Sent)),
+	%% one that comes now is told
+	New = in_room_msg(?MUX_ROOM, <<"carol">>, <<"good morning">>, []),
+	?assertEqual([New#message.id], ids(reaches(State, xml_mucsub(New, [])), Priv))
     end).
 
 %% The phone asleep in a room on "all" (its session held), a room that does
@@ -3435,6 +3503,26 @@ room_line_own_asleep() ->
 			 ids(collect(), Priv)
 		     end)
 	     end,
+    %% a line under our nick that no session of ours sent (a gateway's), as it
+    %% comes to the phone asleep: known by the place, others' are pushed
+    Sleeping = #{jid => j(?PHONE), lserver => ?HOST, push_enabled => true, apush_session => true, push_session_id => ID, mgmt_state => pending,
+		 apush_rooms => #{?MUX_ROOM => {<<"Ann">>, <<>>, false}}},
+    Comes = fun(Nick) ->
+		    with_apushd(?HOST, fun() ->
+			ejabberd_hooks:run_fold(user_receive_packet, ?HOST, {(in_room_msg(?MUX_ROOM, Nick, <<"x">>, []))#message{to = j(?PHONE)}, Sleeping}, []),
+			length(collect(200))
+		    end)
+	    end,
+    fresh(),
+    ?assertEqual([0, 1], [Comes(<<"Ann">>), Comes(<<"carol">>)]),
+    %% and to one that does not acknowledge
+    Unacked = fun(Nick) ->
+		      St = Sleeping#{mgmt_state => active, mgmt_queue =>
+					 p1_queue:in({1, erlang:timestamp(), (in_room_msg(?MUX_ROOM, Nick, <<"x">>, []))#message{to = j(?PHONE)}}, p1_queue:new())},
+		      with_apushd(?HOST, fun() -> _ = mod_apush:unacked(St, 1), length(collect(200)) end)
+	      end,
+    ?assertEqual([0, 1], [Unacked(<<"Ann">>), Unacked(<<"carol">>)]),
+    ejabberd_sm:del_user_info(<<"ann">>, ?HOST, <<"phone">>, apush_away),
     session(?DESK),
     fresh(),
     ?assertEqual([], pushes([Phone], Own())),
@@ -3477,21 +3565,21 @@ room_orders() ->
 		    end
 	   end,
     Says = fun(D, To, Els) -> mod_apush:user_send_packet({msg(D, To, groupchat, <<>>, Els), #{jid => j(D)}}) end,
-    State = fun(D) -> #{jid => j(D), lserver => ?THROTTLE} end,
+    State = fun(D) -> lists:foldl(fun(R, S) -> enters(S, R, <<"Ann">>) end, #{jid => j(D), lserver => ?THROTTLE}, Rooms) end,
     Self = fun(D, Room, Type) -> #presence{type = Type, from = j(<<Room/binary, "/Ann">>), to = j(D), sub_els = [#muc_user{status_codes = [110]}]} end,
     Close = fun() -> [whereis(Proc) ! {close, K, Ref} || {K, Ref, _, _} <- windows()] end,
     Settle = fun(Ms) -> sys:get_state(Proc), timer:sleep(10), sys:get_state(Proc), ids(collect(Ms), Priv) end,
     Do = fun({line, Room, Nick}, In) ->
 		 L = msg(<<Room/binary, "/", Nick/binary>>, ?T_PHONE, groupchat, <<"[e]">>,
 			 [#stanza_id{by = j(Room), id = integer_to_binary(erlang:unique_integer([positive]))}, omemo2(true), any(<<"1">>)]),
-		 case [D || {D, S} <- maps:to_list(In), maps:is_key(Room, maps:get(apush_rooms, S, #{}))] of
+		 case [D || {D, S} <- maps:to_list(In), element(1, maps:get(Room, maps:get(apush_rooms, S, #{}), {none})) /= none] of
 		     [] when Nick == <<"Ann">> -> ok;	% (a room gives its sender no wrapper without the hint)
 		     [] -> mod_push:notify(<<"ann">>, ?THROTTLE, [Phone], mucsub(L), recv);
 		     Ds -> [mod_apush:user_receive_packet({L#message{to = j(D)}, maps:get(D, In)}) || D <- Ds]
 		 end,
 		 {[{Room, Nick, L#message.id}], In};
 	    ({enter, D, Room}, In) ->
-		 {_, S} = mod_apush:user_receive_packet({Self(D, Room, available), maps:get(D, In)}), {[], In#{D => S}};
+		 {_, S} = mod_apush:user_receive_packet({Self(D, Room, available), enters(maps:get(D, In), Room, <<"Ann">>)}), {[], In#{D => S}};
 	    ({leave, D, Room}, In) ->
 		 {_, S} = mod_apush:user_receive_packet({Self(D, Room, unavailable), maps:get(D, In)}), {[], In#{D => S}};
 	    ({busy, D, Room}, In) -> Says(D, Room, [chatstate(<<"composing">>)]), {[], In};
