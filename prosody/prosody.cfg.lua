@@ -8,6 +8,9 @@
 --   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
 --   USER_INVITES          1: every account may invite new accounts; 0: the
 --                         admins alone
+--   OPEN_REGISTRATION     1: anybody registers in an app, behind a proof of
+--                         work; else with an invitation alone
+--   POW_DIFFICULTY        that proof of work and the rooms', in hex digits (6)
 --   UPLOAD_URL            where uploads are put and read: https://upload.<domain>/files/,
 --                         the operator's TLS proxy to the plain HTTP port (5445)
 --   SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER, SQL_PASSWORD
@@ -151,7 +154,7 @@ component_interfaces = { ENV_COMPONENT_LISTEN or "127.0.0.1" }
 proxy65_ports = { 7777 }
 
 ---- HTTP: 5443 with the domain's certificate (the WebSocket, host-meta,
--- uploads), 5445 plain, for the operator's TLS proxy to the uploads
+-- uploads, the proof of work's page), 5445 plain, for the operator's TLS proxy to the uploads
 https_ports = { 5443 }
 http_ports = { 5445 }
 -- not the loopback alone, Prosody's default for it: compose publishes it on
@@ -187,12 +190,18 @@ modules_enabled = {
 }
 
 ---- Registration: with an invitation, one account an address every
--- REGISTRATION_TIMEOUT seconds (Prosody has no proof of work)
+-- REGISTRATION_TIMEOUT seconds. With OPEN_REGISTRATION=1 a proof of work
+-- stands for the invitation (mod_register_pow, ours, which keeps that limit
+-- itself: a try that fails does not count): without the module it stays closed
+local open_registration = ENV_OPEN_REGISTRATION == "1"
 allow_registration = true
 registration_invite_only = true
-if ENV_REGISTRATION_TIMEOUT ~= "infinity" then
+if open_registration then
+	register_pow_period = ENV_REGISTRATION_TIMEOUT ~= "infinity" and Lua.tonumber(ENV_REGISTRATION_TIMEOUT) or 0
+elseif ENV_REGISTRATION_TIMEOUT ~= "infinity" then
 	min_seconds_between_registrations = Lua.tonumber(ENV_REGISTRATION_TIMEOUT)
 end
+captcha_pow = Lua.tonumber(ENV_POW_DIFFICULTY or 6)
 allow_user_invites = ENV_USER_INVITES == "1"
 allow_contact_invites = true
 
@@ -251,6 +260,10 @@ local rooms_mux = ENV_ROOMS == "mux"
 local with_parts = { }
 if with_gateway then with_parts[#with_parts + 1] = "privilege" end
 if ENV_MUX == "1" then with_parts[#with_parts + 1] = "guests" end
+-- the proof of work and its page, https://<domain>:5443/captcha/<id> (ours):
+-- for the registration, and for Prosody's own rooms whose owner wants it
+if open_registration or not rooms_mux then with_parts[#with_parts + 1] = "captcha_pow" end
+if open_registration then with_parts[#with_parts + 1] = "register_pow" end
 
 VirtualHost (domain)
 	modules_enabled = with_parts
@@ -268,7 +281,7 @@ if rooms_mux then
 else
 	Component ("conference."..domain) "muc"
 		name = "Rooms"
-		modules_enabled = { "muc_mam"; "muc_moderation" }
+		modules_enabled = { "muc_mam"; "muc_moderation"; "muc_captcha" }
 		restrict_room_creation = "local"
 		muc_room_default_persistent = true
 		-- a new room takes others at once, as ejabberd's, not once it is configured

@@ -598,6 +598,28 @@ check "make publish away from a release tag pushes nothing, and says that :lates
     eval 'out=$(pub VERSION=20261224.1-3-gabc || true); grep -q "not at a release tag" <<<"$out" && ! grep -q engine-would-run <<<"$out"'
 check "at a release tag it pushes that one name" \
     eval '[ "$(pub VERSION=20261224.1)" = "engine-would-run push registry.example.org/im/anotherim-server:20261224.1" ]'
+# Prosody: registration open behind a proof of work, off unless asked for
+mk env DOMAIN=pw.$D IP=192.0.2.8 SERVER=prosody MUX=1 >/dev/null
+check "SERVER=prosody: no line of the open registration or the proof of work unless given; the guests' is 6" \
+    eval '! grep -q "OPEN_REGISTRATION\|POW_DIFFICULTY" "$t/state/pw.$D/settings.env" && line "$t/state/pw.$D/settings.env" ANONYMOUS_POW=6'
+mk env DOMAIN=pw.$D IP=192.0.2.8 OPEN_REGISTRATION=1 POW_DIFFICULTY=5 >/dev/null
+mk env DOMAIN=pw.$D IP=192.0.2.8 >/dev/null
+check "given they are written and kept, and the guests' follows" \
+    eval 'line "$t/state/pw.$D/settings.env" OPEN_REGISTRATION=1 && line "$t/state/pw.$D/settings.env" POW_DIFFICULTY=5 && line "$t/state/pw.$D/settings.env" ANONYMOUS_POW=5'
+for bad in POW_DIFFICULTY=0 POW_DIFFICULTY=17 OPEN_REGISTRATION=yes; do
+    check "$bad is refused there" grep -q "make env: ${bad%%=*} is" <<<"$(mk env DOMAIN=pw.$D IP=192.0.2.8 $bad || true)"
+done
+for s in ejabberd openfire; do
+    check "OPEN_REGISTRATION with SERVER=$s: refused, it is open there" \
+        grep -q "OPEN_REGISTRATION is SERVER=prosody's" <<<"$(mk env DOMAIN=pwx.$D IP=192.0.2.8 SERVER=$s OPEN_REGISTRATION=1 || true)"
+done
+check "the script of the proof of work's page is ejabberd's, byte for byte" python3 - "$root" <<'PY'
+import ast, re, sys
+patch = open(sys.argv[1] + "/ejabberd/patches/ejabberd-captcha-pow-web.patch").read()
+lines = re.search(r"\+pow_script\(\) ->\n\+    <<\n(.*?)\+    >>\.\n", patch, re.S).group(1).splitlines()
+page = open(sys.argv[1] + "/prosody/mod_captcha_pow/page.lib.lua").read()
+sys.exit("".join(ast.literal_eval(l[1:].strip()) for l in lines) != page.split("[==[\n")[1].split("]==]")[0])
+PY
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
     eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 

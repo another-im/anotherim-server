@@ -9,7 +9,7 @@ server takes no anonymous logins.
 |---|---|---|---|
 | by | `mod_guests`, ours | `mod_guests`, ours | our plugin |
 | a guest's name | 16 digits or more | 16 digits or more | a random UUID |
-| proof of work first | as for registration (6 digits) | 6 digits | as for registration |
+| proof of work first | as for registration (6 digits) | as for registration (6 digits) | as for registration |
 | logins from one address (IPv6: its /64) | 20 a minute | 20 a minute | 20 a minute |
 | guests at once | 1000 | 1000 | 1000 |
 | bytes a second | 1000 | 3000 | no limit of its own |

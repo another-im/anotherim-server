@@ -22,7 +22,7 @@ services:
       - "5222:5222"                   # clients, STARTTLS
       - "5223:5223"                   # clients, direct TLS
       - "5269:5269"                   # other servers
-      - "5443:5443"                   # the WebSocket, host-meta
+      - "5443:5443"                   # the WebSocket, host-meta, the proof of work's page
       - "7777:7777"                   # the SOCKS5 bytestreams proxy (file transfers)
       # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
       # https://upload.<domain>/ (UPLOAD_URL; docs/uploads.md)

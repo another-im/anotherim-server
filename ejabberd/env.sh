@@ -22,6 +22,7 @@ ejabberd_check() {
     # read up to 202612.1: without a word its accounts would get the limit, and lose their oldest messages
     [ ! -s "$state/quota-exempt.yml" ] ||
         die "$state/quota-exempt.yml is not read any more. For each account in it: ./quota.sh $DOMAIN set <name> messages unlimited (docs/accounts.md, \"The quotas\"), while the deployment runs; then delete the file and run make env again. Nothing was written"
+    [ -z "${OPEN_REGISTRATION:-}" ] || die "OPEN_REGISTRATION is SERVER=prosody's: with ejabberd registration is open"
     [ -z "${USER_INVITES:-}" ] || die "USER_INVITES is SERVER=prosody's: with ejabberd every account may invite (mod_invites)"
     # the deployment's own reserved names: admin@<domain> is the
     # administrator here, so no list may give that name to a client

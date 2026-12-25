@@ -78,9 +78,8 @@ make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 
 ## A room behind a proof of work
 
-On ejabberd and Openfire the owner of a public room can keep robots out: "Make
-room CAPTCHA protected" in the room's settings (`captcha_protected`). It is off
-in a new room.
+The owner of a public room can keep robots out: "Make room CAPTCHA protected" in
+the room's settings (`captcha_protected`). It is off in a new room.
 
 - Who is no member then has to solve a proof of work before they are in. Our
   apps do it by themselves, in some seconds. Other clients show a message with a
@@ -92,7 +91,10 @@ in a new room.
 - It is as hard as the registration's (`POW_DIFFICULTY`). Past 6 digits our apps
   do not solve it by themselves.
 - It guards the way in, not the history: a room that is not for members only
-  gives its archive to anybody who asks for it.
+  gives its archive to anybody who asks for it. On Prosody only who is in the
+  room or has a rank there gets it.
+- Prosody and Openfire have no list of exceptions as ejabberd has
+  (`captcha_whitelist`): make those people members.
 - On Openfire our plugin does this: while it is unloaded such a room is open.
 
 ## Who is rung

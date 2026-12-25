@@ -43,7 +43,7 @@
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
 #            [PUSH_SERVICE=] [PUSH_SERVICE=fpush FPUSH_KEYS=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
-#            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
+#            [SERVER=prosody [USER_INVITES=1] [OPEN_REGISTRATION=1]] [SERVER=openfire [HEAP=512m]]
 #            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux] [MORE_DOMAINS="b.example c.example"]
 #            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting

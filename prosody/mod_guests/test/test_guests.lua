@@ -41,6 +41,8 @@ function module:get_option_set(name, default)
 end
 function module:get_option_integer(name, default) return options[name] == nil and default or options[name] end
 function module:log() end
+local env;
+function module:require(lib) return assert(loadfile(dir .. "/../" .. lib .. ".lib.lua", "t", env))() end
 function module:add_timer(delay, f) timers[#timers + 1] = { delay = delay, f = f } end
 local function pass(seconds)   -- SECONDS go by: what is due by then runs once
 	local all = timers; timers = {};
@@ -83,7 +85,7 @@ local provider = {
 local sessions = {};
 local prosody = { hosts = { [HOST] = { users = provider, sessions = sessions, modules = {},
 	authz = { get_role_by_name = function (name) return { name = name } end } } } };
-local env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
+env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
 local function load_guests() hooks, timers = {}, {}; assert(loadfile(dir .. "/mod_guests.lua", "t", env))() end
 load_guests();
 -- F(...), stopped with an error where it does not end

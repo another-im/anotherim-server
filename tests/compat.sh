@@ -223,6 +223,7 @@ ANONYMOUS_POW=x
 SERVER=prosody
 SERVER=jabberd2
 USER_INVITES=1
+OPEN_REGISTRATION=1
 PROTOCOLS=xmpp,matrix
 LIST
 d=refuse-p.example.org
@@ -231,7 +232,6 @@ both old $d <<'LIST'
 SERVER=ejabberd
 MODE=cluster
 NODE=10.0.0.1
-POW_DIFFICULTY=4
 SQL_POOL=5
 USER_INVITES=2
 REGISTRATION_TIMEOUT=soon

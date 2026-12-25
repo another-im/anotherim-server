@@ -40,10 +40,11 @@ deployment holds nothing you keep, start over: [install.md](install.md),
 
 | setting | what it does | default | |
 |---|---|---|---|
-| `POW_DIFFICULTY` | the proof of work of a registration and of rooms behind a CAPTCHA, in hex digits. 6 is a few seconds; each digit more takes 16 times as long. 0 on Openfire: none, and such rooms let everybody in. Not on Prosody | 6 | free |
+| `POW_DIFFICULTY` | the proof of work of a registration and of rooms behind a CAPTCHA, in hex digits. 6 is a few seconds; each digit more takes 16 times as long. On Prosody 1 to 16; 0 on Openfire: none, and such rooms let everybody in | 6 | free |
+| `OPEN_REGISTRATION` | Prosody alone: 1 lets anybody register in an app, behind that proof of work; 0: with an invitation only | 0 | free |
 | `REGISTRATION_TIMEOUT` | seconds between registrations from one address, or `infinity` for no limit in time | 600 | free |
 | `USER_INVITES` | Prosody alone: 1 lets every account invite new accounts | 0 | free |
-| `ANONYMOUS_POW` | the guests' proof of work: `auto` (as `POW_DIFFICULTY`; 6 on Prosody), hex digits, or 0 for none | `auto` | free |
+| `ANONYMOUS_POW` | the guests' proof of work: `auto` (as `POW_DIFFICULTY`), hex digits, or 0 for none | `auto` | free |
 | `UPLOAD_URL` | where clients put and get files ([uploads.md](uploads.md)) | `https://upload.<domain>/files/`; Openfire `.../httpfileupload/` | free |
 | `UPLOAD_PORT` | the uploads' port on the host's loopback, for your proxy | 5445 | free |
 | `UPLOAD_QUOTA` | the files an account may keep: `500M`, `5G`, `unlimited`; `0`: nobody sends files ([accounts.md](accounts.md), "The quotas") | `1G` | free |
@@ -144,9 +145,9 @@ stream limit, and past 512 KiB the one for other servers too
 
 | server | refused |
 |---|---|
-| ejabberd | `USER_INVITES` (every account may invite there) |
-| Prosody | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` as a list, `POW_DIFFICULTY`, `SQL_POOL` |
-| Openfire | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` other than `on`, `USER_INVITES` |
+| ejabberd | `USER_INVITES` (every account may invite there), `OPEN_REGISTRATION` (it is open) |
+| Prosody | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` as a list, `SQL_POOL` |
+| Openfire | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` other than `on`, `USER_INVITES`, `OPEN_REGISTRATION` |
 | all | two parts on one port |
 
 ## The files in `state/<domain>/`
