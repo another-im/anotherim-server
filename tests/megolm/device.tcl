@@ -57,6 +57,12 @@
 #   outsessions:CHAT      `outsession SESSION_ID` per Megolm event this
 #                         device wrote to CHAT, oldest first (its stream's
 #                         console)
+#   claims                `claim to=JID device=ID` and its answer, per one-time
+#                         key this device asked for: `-> key ID`, `-> missing`
+#                         or `-> CONDITION` (the refusal), from its console
+#   otk                   `otk published=N notices=N`: the keys this device put
+#                         into its account's pool node (megolm/0#otk), and the
+#                         messages it was sent about that node
 #
 # A row is rendered `row ts=TS dir=in|out from=JID body=BODY enc=E
 # unread=U retracted=0|1 origin=ID status=S fp=K` (fields with nothing in
@@ -182,6 +188,32 @@ proc outSessions {to} {
         if {[regexp {session_id(?:"|&quot;):(?:"|&quot;)([^"&]+)} $x -> sid]} { lappend sids $sid }
     }
     return $sids
+}
+
+# The claims the stream's console shows this device asking, with the answer.
+proc claims {} {
+    set asked [dict create]
+    foreach f [[C] conn console 1] {
+        set x [dict get $f xml]
+        if {![regexp {^\s*<iq\y[^>]*} $x head] || ![regexp {\yid=["']([^"']+)} $head -> id]} continue
+        if {[string match out* [dict get $f dir]]} {
+            if {![regexp {<claim\y} $x] || ![regexp {\ytype=["']get} $head]} continue
+            regexp {\yto=["']([^"']+)} $head -> to
+            regexp {<key\y[^>]*\ydevice=["']([^"']+)} $x -> dev
+            dict set asked $id "claim to=$to device=$dev"
+        } elseif {[dict exists $asked $id]} {
+            if {[regexp {<claim\y.*} $x x2] && [regexp {<key\y[^>]*\yid=["']([^"']+)} $x2 -> key]} {
+                set how "key $key"
+            } elseif {[regexp {<missing\y} $x]} {
+                set how missing
+            } elseif {![regexp {<((?!text)[a-z-]+)[^>]*urn:ietf:params:xml:ns:xmpp-stanzas} $x -> how]} {
+                set how unreadable
+            }
+            out "[dict get $asked $id] -> $how"
+            dict unset asked $id
+        }
+    }
+    dict for {id line} $asked { out "$line -> no answer yet" }
 }
 
 # megolm/0's namespace and the steps' state: the last MUX room, the last
@@ -477,6 +509,24 @@ proc runStep {step} {
             set sids [outSessions $to]
             foreach sid $sids { out "outsession $sid" }
             return [expr {[llength $sids] > 0}]
+        }
+        claims {
+            claims
+            return 1
+        }
+        otk {
+            set n 0; set m 0
+            foreach f [[C] conn console 1] {
+                set x [dict get $f xml]
+                if {![string match "*$::NS_MG#otk*" $x]} continue
+                if {[string match out* [dict get $f dir]]} {
+                    incr n [regexp -all {<publish\s} $x]
+                } else {
+                    incr m [regexp {^\s*<message\y} $x]
+                }
+            }
+            out "otk published=$n notices=$m"
+            return 1
         }
         megwait {
             lassign [split $rest :] slug secs room

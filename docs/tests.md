@@ -53,7 +53,7 @@ every check holds.
 | `test-tls-sync` | the parts' copy of the certificate |
 | `test-archive-partition` | the archive's partitions |
 | `test-load [CLIENTS= RATE= DURATION=]` | a small load |
-| `test-megolm` | Megolm channels in MUX, with libtacky's device |
+| `test-megolm` | Megolm channels in MUX, with libtacky's device: the keys from device to device, and to one that is off |
 
 ## Push
 

@@ -404,8 +404,9 @@ test-mux:
 
 # Megolm channels with real clients (tests/megolm.sh): MUX beside the
 # server and libtacky's device in MUX channels in Megolm mode
-# (a text channel, a voice channel's chat), the one-time keys claimed
-# through mod_megolm. IMAGE (the server's, default
+# (a text channel, a voice channel's chat); the server names no claim
+# service, so the one-time keys are asked of the devices themselves, and one
+# that is off is reached with its fallback key. IMAGE (the server's, default
 # localhost/anotherim-server:latest), MUX_IMAGE (default localhost/mux:megolm-0),
 # TACKY_SRC/TACKY_EXT (a built libtacky, by default ../libtacky and its
 # _build/ext); nothing is built here.

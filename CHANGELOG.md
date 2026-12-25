@@ -13,6 +13,19 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## 202612.2 (in work)
+
+- **ejabberd's own module for Megolm keys is gone** (`mod_megolm`, which handed out one-time keys). Megolm chats go on: a
+  device that is online is asked for a key directly, one that is off is reached with its fallback key, as on Prosody and
+  Openfire all along. Nothing to do when you update.
+  The keys the devices had laid up for it stay in the database, public halves only, and do no harm. To delete them, once,
+  after the update and with bundled PostgreSQL (a device that is connected just then may put some back until its next sign-in):
+
+      docker compose --env-file state/<domain>/compose.env exec postgres psql -U ejabberd -d ejabberd \
+          -c "DELETE FROM pubsub_node WHERE node = 'https://ns.another.im/megolm/0#otk'"
+
+  Exactly this name, with `#otk`: the node without it holds the devices' own keys.
+
 ## 202612.1 — 2026-12-25
 
 The first release: a chat server for your own domain, in containers, set up with a few `make` commands.

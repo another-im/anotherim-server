@@ -674,19 +674,6 @@ modules:
     max_invites: 10
     site_name: "@HOST@"
   mod_last: {}
-  ## https://ns.another.im/megolm/0's one-time-key claim (ejabberd/modules/
-  ## mod_megolm): an iq to an account's bare JID takes one key of a
-  ## device's PEP pool (…megolm/0#otk), retracts it and answers it, one
-  ## claim at a time per account, else the device's fallback key.
-  ## The budgets (FR13 S1): keys a minute per claimer (a remote server's
-  ## accounts are one), a device's pool keys an hour per claimer and in all
-  ## (below the fifty it keeps), an account's a minute; past any of them the
-  ## device's fallback key.
-  mod_megolm:
-    claims_per_minute: 60
-    keys_per_claimer: 3
-    keys_per_hour: 25
-    keys_per_minute: 20
   ## The message archive, in PostgreSQL as everything else.
   mod_mam:
     assume_mam_usage: true

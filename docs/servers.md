@@ -37,7 +37,6 @@ what people have instead.
 | rooms with an archive | yes | yes | yes |
 | moderation in rooms (XEP-0425) | yes | community module | our plugin |
 | rooms behind a CAPTCHA | yes, with patches | no: members-only rooms | no |
-| one-time keys for Megolm channels | our module | no: the device's fallback key | no: the fallback key |
 | **Push** | | | |
 | any client (XEP-0357) | yes | yes | our plugin, unit tests only |
 | our apps: who wrote, sealed; mutes; calls ring and stop; a wake for encrypted rooms | our module | our module | our plugin |
