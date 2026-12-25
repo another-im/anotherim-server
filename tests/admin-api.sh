@@ -109,6 +109,7 @@ call POST registered_users "bearer:$admin" "$users"
 check "the admin's token, revoked: refused" says "$refused"
 console() { ctl registered_users "$DOMAIN" | grep -qx bob; }
 check "ejabberdctl (the console) still answers" console
+hooks_whole "$ENGINE" exec "$NAME"
 
 [ "$fail" = 0 ] && echo "admin API: all checks passed" || echo "admin API: some checks FAILED"
 exit $fail

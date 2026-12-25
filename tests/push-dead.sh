@@ -196,4 +196,5 @@ check "split: a session that did not enable push, its account's registration pus
 check "and once ($(grep -c ' split$' "$work/pushes"))" [ "$(grep -c ' split$' "$work/pushes")" = 1 ]
 check "the push while apushd was away dropped no registration" bash -c '! grep -q "off@'$DOMAIN'.*disabling push" <<<"$0"' "$log"
 check "and the next one, apushd back, arrived" within 0 "${p_off:-}" 3
+hooks_whole compose exec -T ejabberd
 exit "$fail"

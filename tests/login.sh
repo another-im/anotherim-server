@@ -243,5 +243,6 @@ out=$("$ENGINE" run --rm --network "container:$NAME" -v "$acme/c:/ca.pem:ro,Z" -
 echo "$out" | sed 's/^/      /'
 "$ENGINE" rm -f "$NAME-tg" >/dev/null 2>&1 || true
 check "the gateway, as 65534 with that copy, answers /tg/health over TLS on 5444 for $DOMAIN" has "health: ok"
+hooks_whole "$ENGINE" exec "$NAME"
 
 exit "$fail"

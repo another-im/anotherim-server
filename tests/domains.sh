@@ -220,6 +220,7 @@ s.close()' "ann@$D" secret-ann 2>&1 || true)
     echo "      $items"
     check "the first domain's lists push.<first> and upload.<first> once each, and not the second's uploads" \
         eval '[ "$(tr " " "\n" <<<"$items" | grep -cx "push.$D")" = 1 ] && [ "$(tr " " "\n" <<<"$items" | grep -cx "upload.$D")" = 1 ] && ! grep -qw "upload.$B" <<<"$items"'
+    hooks_whole compose exec -T ejabberd
     [ $fail = 0 ] || compose logs --tail 30 ejabberd
     if [ -n "${MUX_IMAGE:-}" ]; then
         echo "--- live: ROOMS=mux, a MUX for each of the two domains"
@@ -239,6 +240,7 @@ s.close()' "ann@$D" secret-ann 2>&1 || true)
         check "the second domain's own MUX is connected as conference.$B" logged mux-two-domains-test "connected as conference.$B"
         check "and runs without voice" eval '! logged mux-two-domains-test "livekit: started"'
         check "the first one has it" logged mux "livekit: started"
+        hooks_whole compose exec -T ejabberd
         [ $fail = 0 ] || { compose ps; compose logs --tail 20 mux mux-two-domains-test; }
     fi
 fi

@@ -108,5 +108,6 @@ check "the admin's archive empty: a publish past the limit by PEP alone refused"
 out=$(ctl account_quota_cleanup)
 check "account_quota_cleanup: nothing more to do" has "0 accounts trimmed: 0 archived messages (0 bytes) deleted"
 check "no module error in the log" sh -c "! $ENGINE logs $NAME 2>&1 | grep -E '\\[(error|critical)\\].*mod_account_quota'"
+hooks_whole "$ENGINE" exec "$NAME"
 
 exit $fail

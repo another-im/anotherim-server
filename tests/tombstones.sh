@@ -91,4 +91,5 @@ check "with expire, ann's name is free once it is past" has "register ann: resul
 out=$(ctl list_tombstones "$DOMAIN" 2>&1)
 check "and the expired ones are not listed" [ -z "$out" ]
 check "no module error in the log" sh -c "! $ENGINE logs $NAME 2>&1 | grep -E 'mod_tombstones.*(error|crash)|Tombstone.*not kept|tombstones cannot'"
+hooks_whole "$ENGINE" exec "$NAME"
 exit "$fail"

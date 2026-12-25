@@ -115,5 +115,6 @@ EOF
 
 . "$here/megolm/channels.sh"
 
+hooks_whole compose exec -T ejabberd
 [ "$fail" = 0 ] || { echo "--- ejabberd:"; compose logs --tail 40 ejabberd 2>&1; }
 exit "$fail"

@@ -106,4 +106,5 @@ check "held for resumption when its acknowledgement did not come" \
 # 210 s (120 + 60 + 30), less the 2 s of polling and a little early timer
 # down to 200, up to 225 (the loop watches until IDLE - 5 = 230)
 check "offline two minutes, the 60 and the 30 seconds after its presence" within 200 "$t_mutesm" 225
+hooks_whole "$ENGINE" exec "$NAME"
 exit "$fail"

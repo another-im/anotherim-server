@@ -304,6 +304,7 @@ fi
 errors=$(compose logs --no-log-prefix ejabberd 2>&1 | grep -E '\[(error|critical|alert|emergency)\]' | grep -vE "${LOG_KNOWN:-^$}" || true)
 [ -z "$errors" ] || sed 's/^/      /' <<<"$errors" | cut -c1-400
 check "ejabberd's log has no line at error or above that is not known ($(grep -c . <<<"$errors" || true))" [ -z "$errors" ]
+hooks_whole compose exec -T ejabberd
 [ "$fail" = 0 ] || compose logs --tail 40 2>&1 | tail -120
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

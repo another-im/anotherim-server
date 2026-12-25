@@ -552,6 +552,8 @@ for mode in stop kill; do
     rm -f "$holdlog"
 done
 
+for n in 1 2 3; do hooks_whole compose exec -T "ejabberd$n"; done
+
 if [ "${LOAD:-1}" = 1 ]; then
     echo "10. the load smoke on three nodes (a rig of its own)"
     cleanup

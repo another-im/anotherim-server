@@ -67,6 +67,7 @@ menv() {    # menv SETTING...: make env for the test domain
     make_env MUX_IMAGE="$MUX_IMAGE" "$@" 2>/dev/null
 }
 start() {   # start: the server with the environment make env wrote, afresh
+    [ -z "$("$ENGINE" ps -q --filter "name=^$NAME\$")" ] || hooks_whole "$ENGINE" exec "$NAME"
     "$ENGINE" rm -f "$NAME-mux" "$NAME" >/dev/null 2>&1 || true
     start_server
 }
@@ -265,6 +266,7 @@ out=$(client anonflood localhost 5223 $DOMAIN 25 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "anonymous logins from one address past 20 a minute are refused" \
     eval 'grep -q "refused [1-9]" <<<"$out" && has "first refusal: temporary-auth-failure (too many guests from this address, try again later)"'
+hooks_whole "$ENGINE" exec "$NAME"
 
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

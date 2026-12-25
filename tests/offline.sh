@@ -51,6 +51,7 @@ echo "      bob's archive: $archived"
 check "bob's archive holds all $COUNT" [ "$archived" = "$COUNT" ]
 held=$(ctl get_offline_count bob "$DOMAIN" 2>/dev/null || echo "?")
 check "his Bind 2 login empties the spool" [ "$held" = 0 ]
+hooks_whole "$ENGINE" exec "$NAME"
 
 [ "$fail" = 0 ] && echo "all checks passed" || echo "some checks FAILED"
 exit $fail

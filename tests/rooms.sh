@@ -167,6 +167,7 @@ s.close()' "ann@$D" secret-ann "$D" 2>&1 || true)
     check "the domain's disco#items lists conference.$D and no mux.$D" \
         eval 'grep -qw "conference.$D" <<<"$(head -1 <<<"$items")" && ! grep -qw "mux.$D" <<<"$(head -1 <<<"$items")"'
     check "conference.$D answers disco#info as a conference service" grep -q '^conference identities: .*conference/' <<<"$items"
+    [ $SERVER != ejabberd ] || hooks_whole compose exec -T ejabberd
     [ $fail = 0 ] || { compose ps; compose logs --tail 25 mux; }
 fi
 

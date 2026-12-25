@@ -227,3 +227,19 @@ debs() {
     SERVER_CMD=(/deb-start.sh "$@")
     ctl() { "$ENGINE" exec -u ejabberd "$NAME" /opt/ejabberd-26.12/bin/ejabberdctl "$@"; }
 }
+
+# hooks_whole COMMAND...: COMMAND runs what follows it in ejabberd's container
+# (compose exec -T ejabberd). ejabberd logs a hook that crashed and goes on
+# without it, so what it did is missing and nothing else says so (mod_apush,
+# 2026-12-25: a sleeping phone was not pushed). Read from ejabberd's own file,
+# the rotated ones too: journald drops a container's lines under load. At the
+# end of a script, before its containers go; a log not read is a failure.
+hooks_whole() {
+    local log crashed
+    log=$("$@" sh -c 'cd /opt/ejabberd/logs && for f in ejabberd.log*; do case $f in *.gz) gzip -dc "$f" ;; *) cat "$f" ;; esac; done |
+        grep -aE "Hook (subscriber )?[a-z0-9_]+ crashed when running" | grep -aoE "Hook .*" | cut -c1-160 | sort | uniq -c
+        grep -acE "\[info\]" ejabberd.log | sed "s/^/lines /"' 2>/dev/null) || log=
+    crashed=$(grep -v '^lines ' <<<"$log" || true)
+    [ -z "$crashed" ] || sed 's/^/      /' <<<"$crashed"
+    check "no hook crashed, by the server's own log" eval '[ -z "$crashed" ] && grep -q "^lines [1-9]" <<<"$log"'
+}

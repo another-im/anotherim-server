@@ -51,7 +51,7 @@ call each check the `<what>: <outcome>` lines it prints):
   cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
   pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
   burst HOST PORT JID PASSWORD READER PASSWORD COUNT PAGE [ROOM]
-  fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS|resumed:SECONDS FIELD=VALUE...
+  fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS|resumed:SECONDS|cut:ID FIELD=VALUE...
   fsend HOST PORT JID PASSWORD TO KIND...
   fmuc HOST PORT JID PASSWORD ROOM NICK KIND...
   fread HOST PORT JID PASSWORD CHAT marker|mds|message
@@ -2294,8 +2294,10 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
     socket kept open and nothing more read or written for SECONDS, as a
     phone's app frozen by its system leaves it: the server's writes are
     taken by the kernel, its <r/> never answered), or resumed:SECONDS (the
-    socket dropped, the session resumed on a new one, that one frozen),
-    stream management on for the last three."""
+    socket dropped, the session resumed on a new one, that one frozen), or
+    cut:ID (the client inactive, nothing acknowledged, and the socket
+    dropped at the stanza with that id: it and those before it stay in the
+    session's queue), stream management on for the last four."""
     s = legacy_login(host, port, jid, password)
     h = 0
     # roster=JID|NAME: a roster item set first (the summary's name), before
@@ -2306,7 +2308,8 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
             ask(s, "<query xmlns='jabber:iq:roster'><item jid=%s name=%s/></query>" % (quoteattr(item), quoteattr(name)),
                 "roster%d" % time.time_ns(), "set")
     frozen = float(mode.split(":", 1)[1]) if mode.startswith(("frozen:", "resumed:")) else None
-    if mode == "hibernate" or frozen is not None:
+    cut = mode.split(":", 1)[1] if mode.startswith("cut:") else None
+    if mode == "hibernate" or frozen is not None or cut is not None:
         s.write("<enable xmlns='%s' resume='true'/>" % NS_SM)
         while True:
             el = s.read()
@@ -2367,6 +2370,18 @@ def fenable(host, port, jid, password, push_jid, node, mode, *fields):
         s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         time.sleep(0.5)
         s.sock.close()      # no </stream>: the session waits to be resumed
+    elif cut is not None:
+        s.write("<a xmlns='%s' h='%d'/><inactive xmlns='urn:xmpp:csi:0'/>" % (NS_SM, h))
+        print("frozen", flush=True)
+        while True:
+            el = s.read(120)
+            if el is None:
+                raise RuntimeError("the stanza %s did not come" % cut)
+            if el.tag.startswith("{%s}" % NS_CLIENT):
+                print("unacknowledged: %s" % el.tag.split("}")[1], flush=True)
+            if el.get("id") == cut:
+                break
+        s.sock.close()
     elif frozen is not None:
         s.write("<a xmlns='%s' h='%d'/>" % (NS_SM, h))
         if mode.startswith("resumed:"):
@@ -4886,7 +4901,7 @@ if __name__ == "__main__":
         idle(args[0], int(args[1]), *args[2:])
     elif cmd == "pubreg" and len(args) >= 5:
         pubreg(args[0], int(args[1]), *args[2:])
-    elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith(("frozen:", "resumed:"))):
+    elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith(("frozen:", "resumed:", "cut:"))):
         fenable(args[0], int(args[1]), *args[2:])
     elif cmd == "fsend" and len(args) >= 6:
         fsend(args[0], int(args[1]), *args[2:])

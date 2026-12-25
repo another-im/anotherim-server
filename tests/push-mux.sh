@@ -244,4 +244,5 @@ echo "note  an ordinary client that left the lobby offline: ${n[lobby-conv-old]}
 "$ENGINE" logs "$NAME" >"$work/ejabberd.log" 2>&1; apushd_log >"$work/apushd.log"; "$ENGINE" logs "$NAME-mux" >"$work/mux.log" 2>&1
 grep -E '\[(error|critical)\]' "$work/ejabberd.log" | head -5 | sed 's/^/      /' || true
 grep -iE 'error|level=warn' "$work/mux.log" | head -5 | cut -c1-250 | sed 's/^/      mux: /' || true
+hooks_whole "$ENGINE" exec "$NAME"
 exit "$fail"

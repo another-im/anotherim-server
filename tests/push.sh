@@ -53,6 +53,7 @@
 # and none.
 # Last a room on every message with ann's laptop standing in it: her phone,
 # with no session, is told of bob's line once, and never of her own.
+# And a phone that falls asleep with a contact's presence unacknowledged.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running;
 # MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 set -euo pipefail
@@ -614,6 +615,39 @@ sleep $((window + 3))
 n=$(($(envelopes | wc -l) - before))
 check "ann writes there from the laptop: no push of her own line ($n)" eval '[ "$n" = 1 ] && grep -qxF sent "$holdlog"'
 rm -f "$holdlog"
+
+# A phone falling asleep with more than messages unacknowledged: carol's app
+# is in the background, bob's presence and his call come (the presence waits
+# for a stanza of the same contact, the app being inactive), and her
+# connection goes with neither acknowledged. The call has no body, so
+# mod_apush alone sees it. (With a presence there its hook crashed,
+# 2026-12-25: no push of the call, and the session held five minutes.)
+held_for() {    # the milliseconds carol's session waits to be resumed
+    compose exec -T ejabberd sh -c '. /opt/ejabberd/conf/ejabberdctl.cfg
+        $(ls -d /opt/ejabberd-*/erts-*/bin)/erl_call -sname "$ERLANG_NODE" -c "$(cat ~/.erlang.cookie)" -e' \
+        <<<"[{_, P}] = ejabberd_sm:get_session_sids(<<\"carol\">>, <<\"$DOMAIN\">>), #{mgmt_state := pending, mgmt_timeout := T} = sys:get_state(P), T." 2>&1
+}
+sleeplog=$(mktemp)
+before=$(envelopes | wc -l)
+client fenable localhost 5223 "carol@$DOMAIN" secret-carol "push.$DOMAIN" tok-sleep cut:sleep-1 \
+    pushModule=demo apushCalls=also "apushEncryptionPublicKey=$pub" >"$sleeplog" 2>&1 &
+wait_for 60 grep -qxF frozen "$sleeplog" || true
+client raw localhost 5223 "bob@$DOMAIN" secret-bob "<presence to='carol@$DOMAIN'><status>here</status></presence>" \
+    "<message to='carol@$DOMAIN' type='chat' id='sleep-1'><propose xmlns='urn:xmpp:jingle-message:0' id='sleepcall'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/></propose></message>" >/dev/null
+wait_for 40 grep -qxF left "$sleeplog" || true
+check "carol's phone falls asleep with bob's presence and call unacknowledged" \
+    eval 'grep -qxF "unacknowledged: presence" "$sleeplog" && grep -qxF left "$sleeplog"'
+wait_for 40 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+sleep 3
+n=$(($(envelopes | wc -l) - before))
+check "the call is pushed, once ($n)" [ "$n" = 1 ]
+out=$(held_for | tr -dc '0-9a-zA-Z{}, ' || true)
+check "and her session is held for its day (${out:0:60})" eval '[[ "$out" =~ ok,.([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -ge 3600000 ]'
+client raw localhost 5223 "bob@$DOMAIN" secret-bob "<message to='carol@$DOMAIN' type='chat' id='sleep-2'><body>good night</body></message>" >/dev/null
+wait_for 20 eval '[ "$(($(envelopes | wc -l) - before))" -gt 1 ]' || true
+check "a message to it asleep: one more, that one" grep -q '"id":"sleep-2"' <<<"$(opened "$(envelopes | tail -1)")"
+rm -f "$sleeplog"
+hooks_whole compose exec -T ejabberd
 
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1

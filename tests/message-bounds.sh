@@ -198,6 +198,7 @@ if [ -n "${MUX_IMAGE:-}" ]; then
     check "and its archive" has "archive of the MUX room: 10 of 10"
 fi
 for u in ann bob eve; do check "$u's stream is still there" has "$u's stream: result"; done
+[ $SERVER != ejabberd ] || hooks_whole compose exec -T ejabberd
 [ $fail = 0 ] || compose logs --tail 40 $SERVER
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

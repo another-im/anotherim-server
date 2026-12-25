@@ -246,4 +246,5 @@ fi
 echo "      ejabberd's errors: $(grep -cE '\[(error|critical)\]' "$work/ejabberd.log" || true), apushd's: $(grep -cE 'level=(ERROR|WARN)' "$work/apushd.log" || true)"
 grep -E '\[(error|critical)\]' "$work/ejabberd.log" | head -5 | sed 's/^/      /' || true
 grep -E 'level=(ERROR|WARN)' "$work/apushd.log" | cut -c1-300 | sort -k3 | uniq -c -f2 | head -8 | sed 's/^/      /' || true
+hooks_whole "$ENGINE" exec "$NAME"
 exit "$fail"
