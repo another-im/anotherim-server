@@ -1,0 +1,194 @@
+-- mod_account_quota.lua and uploads.lib.lua themselves, on an accounts' host
+-- and an upload service, against Prosody's own util libraries, the server
+-- around them a stub and the files real ones in a directory of the test's:
+-- what counts, what is refused and in what words, own limits, the commands.
+-- The first quota (messages) needs a database: tests/prosody.sh has it live.
+--   lua5.4 test_uploads.lua DIR (in the Prosody image; the image's build runs it)
+local dir = arg[1] or "..";
+package.cpath = "/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;" .. package.cpath;
+package.path = "/usr/share/lua/5.4/?.lua;" .. package.path;
+
+local failed, ran = 0, 0;
+local function eq(name, got, want)
+	ran = ran + 1;
+	if got ~= want then
+		failed = failed + 1;
+		print("FAIL " .. name .. "\n  got  " .. tostring(got) .. "\n  want " .. tostring(want));
+	else
+		print("ok   " .. name);
+	end
+end
+
+---------------------------------------------------------------------------
+-- The server
+---------------------------------------------------------------------------
+local HOST, UPLOAD = "home.test", "upload.home.test";
+local files = os.tmpname(); os.remove(files); assert(require "lfs".mkdir(files));
+local clock, shift = os.time, 0;
+os.time = function (t) return t and clock(t) or clock() + shift end;
+
+package.loaded["prosody.core.storagemanager"] = { olddm = { getpath = function (slot) return files .. "/" .. slot end } };
+local accounts = { ann = true, bob = true };
+package.loaded["prosody.core.usermanager"] = { user_exists = function (user) return accounts[user] or false end };
+package.loaded["prosody.util.async"] = { ready = function () return false end };
+prosody = { hosts = {} };
+local st = require "prosody.util.stanza";
+
+local slots, order, broken = {}, {}, false;   -- http_file_share's store
+local archive = {};
+function archive:find(_, q)
+	if broken then return nil, "down" end
+	local i = 0;
+	return function ()
+		while i < #order do
+			i = i + 1;
+			local s = slots[order[i]];
+			if s and (not q or s.with == q.with) then return order[i], s.request, s.when, s.with end
+		end
+	end;
+end
+function archive:summary()
+	if broken then return nil, "down" end
+	local counts = {};
+	for _, s in pairs(slots) do counts[s.with] = (counts[s.with] or 0) + 1 end
+	return { counts = counts };
+end
+function archive:delete(_, q) for _, id in ipairs(q.ids) do slots[id] = nil end return #q.ids end
+
+local own, own_broken = {}, false;   -- the limits' store
+local keyval = {};
+function keyval:get(user) if own_broken then return nil, "down" end return own[user] end
+function keyval:set(user, data) if own_broken then return nil, "down" end own[user] = data; return true end
+function keyval:users() return next, own end
+
+local handlers, commands = {}, {};
+local function load_module(host, kind, options)
+	local env = setmetatable({}, { __index = _G });
+	local module = { host = host };
+	function module:get_host_type() return kind end
+	function module:get_option(name, default) if options[name] == nil then return default end return options[name] end
+	module.get_option_string, module.get_option_integer = module.get_option, module.get_option;
+	function module:open_store(name) return name == "uploads" and archive or name == "account_quota" and keyval or {} end
+	function module:hook(name, f) handlers[name] = f end
+	function module:hook_global(name, f) handlers["global/" .. name] = f end
+	function module:shared() return {} end
+	function module:hourly() end
+	function module:log() end
+	function module:may(action, who) return action == "http_file_share:upload" and not who:find "^guest" end
+	function module:add_item(_, item) commands[item.name] = item.handler end
+	function module:require(name) return assert(loadfile(dir .. "/" .. name .. ".lib.lua", "t", env))() end
+	env.module = module;
+	assert(loadfile(dir .. "/mod_account_quota.lua", "t", env))();
+	prosody.hosts[host] = { modules = { account_quota = env } };
+end
+load_module(UPLOAD, "component", { http_file_share_size_limit = 5000, upload_quota_pause = 0 });
+load_module(HOST, "local", { upload_quota = 1000 });
+
+local n = 0;
+-- what http_file_share does with a slot that nothing before it refused
+local function slot(who, size)
+	local answer;
+	local iq = st.iq({ from = who .. "/r", to = UPLOAD, type = "get", id = "x" })
+		:tag("request", { xmlns = "urn:xmpp:http:upload:0", filename = "f", size = tostring(size) }):reset();
+	if handlers["iq-get/host/urn:xmpp:http:upload:0:request"] { stanza = iq, origin = { send = function (s) answer = s end } } then
+		local kind, condition, text = answer:get_error();
+		return ("%s %s: %s"):format(kind, condition, text);
+	end
+	n = n + 1;
+	local id = "slot" .. n;
+	order[#order + 1] = id;
+	slots[id] = { with = who, when = os.time(), request = iq.tags[1] };
+	return "slot", id;
+end
+local function put(id, size, suffix)
+	local f = assert(io.open(files .. "/" .. id .. (suffix or ""), "w")); f:write(("x"):rep(size)); f:close();
+end
+local function send(who, size) local r, id = slot(who, size); assert(r == "slot", r); put(id, size); return id end
+local function run(name, ...)
+	local printed;
+	local ok, err = commands[name]({ session = { print = function (s) printed = s end } }, ...);
+	return ok and printed or "error: " .. tostring(err);
+end
+local FULL = "wait resource-constraint: Your storage for files on this server is full (1000 bytes)";
+local ann, bob = "ann@" .. HOST, "bob@" .. HOST;
+
+---------------------------------------------------------------------------
+-- Slots and files
+---------------------------------------------------------------------------
+local first = send(ann, 600);
+eq("past the limit", (slot(ann, 401)), FULL);
+send(ann, 400);
+eq("full", (slot(ann, 1)), FULL);
+eq("another account has its own", (slot(bob, 1000)), "slot");
+eq("an open slot counts", (slot(bob, 1)), FULL);
+shift = shift + 599;
+eq("... for as long as it is good", (slot(bob, 1)), FULL);
+shift = shift + 2;
+local _, slow = slot(bob, 700);
+eq("... and no longer", _, "slot");
+put(slow, 10, "~");
+shift = shift + 700;
+assert(require "lfs".touch(files .. "/" .. slow .. "~", os.time()));
+eq("one being received counts whole past that", (slot(bob, 301)), FULL);
+shift = shift + 301;
+eq("one given up for does not", (slot(bob, 1000)), "slot");
+os.remove(files .. "/" .. first);
+eq("a deleted file no longer counts", (slot(ann, 600)), "slot");
+eq("too large for one file: left to http_file_share", (slot(ann, 5001)), "slot");
+eq("a guest: left to it", (slot("guest1@" .. HOST, 9)), "slot");
+eq("a gateway has no limit", (slot("1@telegram." .. HOST, 4000)), "slot");
+broken = true; shift = shift + 3601;
+eq("what cannot be counted is let through", (slot(ann, 1)), "slot");
+broken = false;
+
+---------------------------------------------------------------------------
+-- The commands
+---------------------------------------------------------------------------
+shift = shift + 601;   -- no slot is open
+local MESSAGES = [["messages":{"limit":134217728,"own":false,"used":0}}]];
+eq("get", run("get", ann), [[{"account":"ann@home.test","uploads":{"limit":1000,"own":false,"used":400},]] .. MESSAGES);
+eq("set", run("set", ann, "uploads", "2K"), [[{"account":"ann@home.test","uploads":{"limit":2048,"own":true,"used":400},]] .. MESSAGES);
+eq("... holds at once", (slot(ann, 1648)), "slot");
+eq("... to its end, in its words", (slot(ann, 1)), "wait resource-constraint: Your storage for files on this server is full (2 KiB)");
+shift = shift + 601;
+send(ann, 1500);
+eq("lower than what is there", run("set", ann, "uploads", "500"):match('"limit":%d+,"own":%a+,"used":%d+'), '"limit":500,"own":true,"used":1900');
+eq("... takes nothing more", (slot(ann, 1)), "wait resource-constraint: Your storage for files on this server is full (500 bytes)");
+eq("unlimited", run("set", ann, "uploads", "unlimited"):match('"limit":(%a+)'), "null");
+send(ann, 3000);
+eq("... what came meanwhile counts", run("set", ann, "uploads", "5K") and (slot(ann, 221)), "wait resource-constraint: Your storage for files on this server is full (5 KiB)");
+eq("... to the byte", (slot(ann, 220)), "slot");
+run("set", ann, "uploads", "0");
+eq("0", (slot(ann, 1)), "auth forbidden: This account cannot send files on this server");
+eq("messages, another", run("set", ann, "messages", "64M"):match('"messages":(.*)}'), '{"limit":67108864,"own":true,"used":0}');
+put(send("1@telegram." .. HOST, 7), 7); send("2@telegram." .. HOST, 8);
+eq("list", run("list", HOST), [[{"accounts":[{"account":"ann@home.test","uploads":0,"messages":67108864}],"gateways":[{"address":"telegram.home.test","files":2,"bytes":15}]}]]);
+eq("reset", run("reset", ann, "uploads"):match('"limit":%d+,"own":%a+'), '"limit":1000,"own":false');
+eq("... of the one alone", own.ann.messages, 67108864);
+run("reset", ann, "messages");
+eq("... nothing left", own.ann, nil);
+eq("no such account", run("get", "zed@" .. HOST), "error: There is no account zed@home.test");
+eq("no such limit", run("set", ann, "files", "5G"), "error: `uploads` or `messages`, not `files`");
+for _, bad in ipairs { "", "5g", "-1", "05", "1.5G", "lots", "99999999T" } do eq("not a limit: " .. bad, run("set", ann, "uploads", bad):match("^error"), "error") end
+for _, bad in ipairs { "0", "128", "1000K" } do eq("not one of messages: " .. bad, run("set", ann, "messages", bad):match("^error"), "error") end
+own_broken = true;
+eq("the limits' store down: set says so", run("set", bob, "uploads", "5G"), "error: down");
+eq("... the default holds", (slot(bob, 1001)), FULL);
+own_broken = false;
+
+---------------------------------------------------------------------------
+-- Files by age
+---------------------------------------------------------------------------
+shift = shift + 100 * 86400;
+send(bob, 30);
+eq("files", run("files", bob), [[{"account":"bob@home.test","files":[{"older_than_days":0,"files":1,"bytes":30},{"older_than_days":30,"files":0,"bytes":0},{"older_than_days":90,"files":0,"bytes":0},{"older_than_days":365,"files":0,"bytes":0}]}]]);
+eq("older, counted", run("files", ann, "90"), [[{"account":"ann@home.test","older_than_days":90,"files":3,"bytes":4900,"deleted":false}]]);
+eq("... another word deletes nothing", run("files", ann, "90", "YES"):match('"deleted":(%a+)'), "false");
+eq("... deleted with yes", run("files", ann, "90", "yes"), [[{"account":"ann@home.test","older_than_days":90,"files":3,"bytes":4900,"deleted":true}]]);
+eq("... they are gone", run("files", ann, "90"):match('"files":(%d+)'), "0");
+eq("... and there is room", (slot(ann, 1000)), "slot");
+eq("not days", run("files", ann, "0", "yes"):match("^error"), "error");
+
+os.execute("rm -r '" .. files .. "'");
+print(("%d checks, %d failed"):format(ran, failed));
+os.exit(failed == 0);

@@ -25,6 +25,9 @@
 --   ROOMS                 mux: the group rooms' component is conference.<domain>
 --                         and Prosody's own rooms are not there (make env
 --                         writes the line when ROOMS is not muc)
+--   UPLOAD_QUOTA, MESSAGE_QUOTA
+--                         an account's quotas in bytes, or unlimited (make env
+--                         writes them when they are not 1 GiB and 128 MiB)
 --   FEDERATION            off: no federation (make env writes the line when
 --                         FEDERATION is not on); else with every server
 --
@@ -183,7 +186,10 @@ archive_expires_after = "never"
 default_archive_policy = true
 max_archive_query_results = 250
 
-account_quota = Lua.tonumber(ENV_ACCOUNT_QUOTA or "134217728") -- another one in tests alone
+---- An account's quotas, unless it was given its own (quota.sh; prosodyctl
+-- shell quota): the archive and the rest, and the files it sent
+account_quota = ENV_ACCOUNT_QUOTA or ENV_MESSAGE_QUOTA or "134217728" -- ACCOUNT_QUOTA: a small one in tests alone
+upload_quota = ENV_UPLOAD_QUOTA or "1073741824"
 
 pep_max_items = 10000
 
@@ -252,8 +258,11 @@ Component ("upload."..domain) "http_file_share"
 	http_external_url = upload_origin.."/"
 	http_paths = { file_share = upload_path ~= "" and upload_path or "/" }
 	http_file_share_size_limit = 104857600
-	-- an account's uploads of a day
-	http_file_share_daily_quota = 1073741824
+	-- what an account may store (upload_quota above): a slot past it is
+	-- refused, no file is deleted. In place of Prosody's quota of a day, which
+	-- would stop an account whose own limit is larger, and so is out of reach
+	modules_enabled = { "account_quota" }
+	http_file_share_daily_quota = 9007199254740991
 	http_file_share_expires_after = "never"
 	http_file_share_access = uploaders
 
