@@ -15,6 +15,9 @@
 --                         PGSSLMODE, set by entrypoint.sh)
 --   TURN_SECRET           shared with the TURN server beside (compose.prosody.yaml)
 --   PUSH_SECRET           push.<domain>'s, apushd
+--   APUSHD                0: no apushd of ours at push.<domain>; mod_apush is
+--                         off, and push is mod_cloud_notify's alone, for
+--                         whatever App Server takes the address (else 1)
 --   MUX, TACKYGRAM, DELTAGRAM
 --                         1: the component mux., telegram., delta.<domain>;
 --                         with MUX the domain takes the rooms' guests
@@ -206,6 +209,9 @@ upload_quota = ENV_UPLOAD_QUOTA or "1073741824"
 
 pep_max_items = 10000
 
+-- mod_apush decides the pushes of another.im's apps; off, it only keeps
+-- their registrations
+apush_enabled = ENV_APUSHD ~= "0"
 ---- A dropped session is held for resumption five minutes, one with push
 -- enabled a day, five minutes again from its first push
 smacks_hibernation_time = 300

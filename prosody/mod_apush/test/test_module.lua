@@ -1090,6 +1090,7 @@ do
 			for _, o in ipairs(sent) do
 				if o.s.kind == "sealed" then
 					local l = by_id[o.s.id];
+					if not l then wrong = "a wake for our own line " .. tostring(o.s.id); break end
 					local k = l.room .. tostring(l.sign);
 					if l.woke then wrong = wrong or l.id .. " woke twice" end
 					if l.read then wrong = wrong or l.id .. " woke after it was read" end
@@ -1120,6 +1121,18 @@ do
 				for _, l in ipairs(all) do if l.room == where then l.read = true end end
 			end);
 		end
+		-- the desktop online, in some of the rooms: a room's line comes to it there, else to the bare address
+		local inside, own = {}, 0;
+		local function comes(l)
+			local m = line(l.id, { room = l.room, sign = l.sign });
+			if inside[l.room] then
+				m.attr.to = ME .. "/desktop";
+				fire("message/full", { origin = {}, stanza = m });
+			else
+				fire("message/bare", { origin = {}, stanza = msg(l.room, "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='1'>"
+					.. tostring(m):gsub("^<message", "<message xmlns='jabber:client'", 1) .. "</item></items></event>", { type = "normal" }) });
+			end
+		end
 		local function switch() gate.connected = not gate.connected; story[#story + 1] = "apushd " .. (gate.connected and "back" or "away") end
 		-- something that puts wakes off, at most starts: the brake full, apushd away, the user in a room
 		local r = math.random(4);
@@ -1129,11 +1142,31 @@ do
 		elseif r == 3 then types(ROOMS[math.random(3)]) end
 		for _ = 1, math.random(3, 7) do   -- few, or a later line's wake hides a lost one
 			clock = clock + 1;
-			local r = math.random(11);
-			if r <= 2 then
+			local r = math.random(14);
+			if r == 12 then
+				local where = ROOMS[math.random(3)];
+				step("desktop " .. (inside[where] and "goes out of " or "enters ") .. where, function ()
+					sessions.desktop = sessions.desktop or session_at("desktop");
+					inside[where] = not inside[where] or nil;
+				end);
+			elseif r >= 13 and sessions.desktop then
+				local l = new_line();
+				step((inside[l.room] and "in the room " or "beside it ") .. l.id .. (l.sign and " signed " or " ") .. l.room, function () comes(l) end);
+				if math.random(3) == 1 and inside[l.room] then   -- the desktop answers: its line comes back
+					own = own + 1;
+					local id, where = "own" .. own, l.room;
+					step("answers in " .. where, function ()
+						fire("pre-message/bare", { origin = sessions.desktop, stanza = msg(nil, BODY .. OMEMO2 .. any "1", { type = "groupchat", to = where, id = id }) });
+						for _, x in ipairs(all) do if x.room == where then x.read = true end end
+						local back = line(id, { room = where, sign = "1" });
+						back.attr.from, back.attr.to = where .. "/desk", ME .. "/desktop";
+						fire("message/full", { origin = {}, stanza = back });
+					end);
+				end
+			elseif r <= 2 then
 				local l, m = new_line();
 				step("line " .. l.id .. (l.sign and " signed " or " ") .. l.room, function () push(wakes, m) end);
-			elseif r <= 4 or r >= 10 then
+			elseif r <= 4 or r >= 10 then   -- (13 and 14 too, with no desktop)
 				local q, ls, said = {}, {}, {};
 				for _ = 1, math.random(4) do
 					if math.random(4) == 1 then q[#q + 1] = msg("dora@x.test/r"); said[#said + 1] = "loud"
@@ -1148,14 +1181,14 @@ do
 				if ls[1] and math.random(2) == 1 then read(ls[#ls].room) end   -- the newest one's
 			elseif r == 5 then types(math.random(4) == 1 and "dora@x.test" or ROOMS[math.random(3)]);
 			elseif r == 6 then read(ROOMS[math.random(3)]);
-			elseif r == 7 then step("desktop leaves", function () sessions.desktop = nil end);
+			elseif r == 7 then step("desktop leaves", function () sessions.desktop, inside = nil, {} end);
 			elseif r == 8 then switch();
 			else
 				local s = ({ 1, 20, 61, 130, 400 })[math.random(5)];
 				step("wait " .. s, function () for _ = 1, s do pass(1); look() end end);
 			end
 		end
-		sessions.desktop, gate.connected = nil, true;
+		sessions.desktop, gate.connected, inside = nil, true, {};
 		for _ = 1, 400 do pass(30); look() end   -- more than the brake's longest
 		for _, l in ipairs(all) do
 			if not (l.told or l.read) then wrong = wrong or l.id .. " never told" end
@@ -1411,6 +1444,476 @@ do
 	eq("a component of Prosody's own kind is never away", why_not(info, msg("h9@x.test/r")), "pushed message");
 	prosody.hosts["push.test"] = nil;
 	eq("nor a service of another server", why_not(info, msg("h10@x.test/r")), "pushed message");
+end
+
+---------------------------------------------------------------------------
+-- A room's message at the bare address while another device is online: it is
+-- delivered there, and not archived, so mod_cloud_notify never asks about it
+---------------------------------------------------------------------------
+do
+	for name in pairs(sessions) do sessions[name] = nil end
+	stores.cloud_notify.ann, stores.cloud_notify.eve = {}, nil;
+	local LOUNGE = "lounge@mux.test";
+	local n, told = 0, {};
+	local ping = hooks["cloud-notify-ping"];
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local s = push(i, nil, event.user);
+			if s then told[#told + 1] = i.node .. " " .. s.kind .. (s.mention and " mention" or "") .. " " .. tostring(s.id) end
+		end
+	end };
+	local function got() local t = table.concat(told, ", "); told = {}; return t end
+	local function wrapper(id, inner, room)
+		n = n + 1; room = room or LOUNGE;
+		return msg(room, "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='i" .. n .. "'>"
+			.. "<message xmlns='jabber:client' type='groupchat' from='" .. room .. "/bob' id='" .. id .. "'>" .. (inner or "<body>hi all</body>")
+			.. "</message></item></items></event>", { type = "normal" });
+	end
+	local function notice(id, room)
+		room = room or LOUNGE;
+		return msg(room, "<mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' type='groupchat' from='"
+			.. room .. "/bob' id='" .. id .. "'><body>ann: look</body></message></forwarded></mentions>", { type = "normal" });
+	end
+	local function arrives(stanza) fire("message/bare", { origin = {}, stanza = stanza }); return stanza end
+	local away = session_at("away");
+	local info = register(away, "p14", PUB);   -- the phone, its session over
+	info.apush.mentions = { { chat = "names@mux.test", nick = "ann" } };
+	sessions.desktop = session_at("desktop");
+
+	arrives(wrapper "a1");
+	eq("a room's message, the desktop online outside the room: the phone is told", got(), "p14 message a1");
+	arrives(notice("a2", "names@mux.test"));
+	eq("a mention in a mentions-only room too", got(), "p14 message mention a2");
+	arrives(wrapper("a3", nil, "names@mux.test"));
+	eq("but no message there", got(), "");
+	info.apush.sealed = true;
+	arrives(wrapper("a4", "<body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>"
+		.. "<mention xmlns='https://ns.another.im/hints/0' any='1'/>", "names@mux.test"));
+	eq("and an encrypted one is a sealed wake", got(), "p14 sealed a4");
+
+	-- once, whichever way comes first
+	local both = arrives(notice("b1", "two@mux.test"));
+	eq("one that is archived as well", got(), "p14 message b1");
+	eq("is not pushed again for the archive", select(2, push(info, both)), "apush: decided already");
+	both = notice("b2", "three@mux.test");
+	push(info, both);
+	arrives(both);
+	eq("nor by this way after the archive's", got(), "");
+
+	-- whom it is not for
+	arrives(msg("carl@x.test/r"));
+	eq("a contact's message is the archive's matter", got(), "");
+	arrives(msg("four@mux.test/bob", nil, { type = "groupchat" }));
+	eq("a room's message to a session in it is that session's", got(), "");
+	sessions.away = away;
+	arrives(wrapper("c1", nil, "five@mux.test"));
+	eq("the phone connected: it has the message itself", got(), "");
+	away.hibernating = true;
+	arrives(wrapper("c2", nil, "six@mux.test"));
+	eq("the phone's session sleeping: its queue's matter", got(), "");
+	sessions.away, away.hibernating = nil, nil;
+	sessions.desktop = nil;
+	prosody.hosts[HOST].sessions.ann = nil;
+	arrives(wrapper("c3", nil, "seven@mux.test"));
+	eq("no session at all: the offline way's matter", got(), "");
+	prosody.hosts[HOST].sessions.ann = { sessions = sessions };
+	sessions.desktop = session_at("desktop");
+
+	-- the desktop in the room, or answering
+	fire("pre-message/bare", { origin = sessions.desktop, stanza = msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { to = "eight@mux.test" }) });
+	arrives(wrapper("d1", nil, "eight@mux.test"));
+	eq("the user busy in that room on the desktop: nothing at once", got(), "");
+	clock = clock + 1;
+	reads("desktop", "eight@mux.test");
+	for _ = 1, 150 do pass(1) end
+	eq("nor later, read there", got(), "");
+	hooks["cloud-notify-ping"] = ping;
+end
+
+---------------------------------------------------------------------------
+-- A room's line to a desktop that is IN the room, the phone's session over
+-- (round-notes' case list, section 8)
+---------------------------------------------------------------------------
+do
+	for name in pairs(sessions) do sessions[name] = nil end
+	for name in pairs(hooks) do hooks[name] = nil end
+	timers = {};
+	load_module();
+	stores.cloud_notify.ann = {};
+	local HALL, told = "hall@muc.test", {};
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local s = push(i, nil, event.user);
+			if s and s.kind ~= "read" then told[#told + 1] = i.node .. " " .. s.kind .. (s.mention and " mention" or "") .. " " .. tostring(s.id) end
+		end
+	end };
+	local function got() table.sort(told); local t = table.concat(told, ", "); told = {}; return t end
+	local function whole(s) for _ = 1, s do pass(1) end end
+	local marked = {};
+	prosody.hosts[HOST].modules.pep = { get_pep_service = function ()
+		return { get_items = function (_, _, _, id)
+			return true, { [id] = marked[id] and st.stanza("item", { id = id }):tag("conference", { xmlns = "urn:xmpp:bookmarks:1" }):reset() or nil };
+		end };
+	end };
+	local function enable(node, mentions, muted)
+		local s = session_at(node);
+		local i = register(s, node, PUB);
+		i.apush.sealed = true;
+		for _, r in ipairs(mentions or {}) do table.insert(i.apush.mentions, { chat = r, nick = "ann" }) end
+		for _, r in ipairs(muted or {}) do table.insert(i.apush.muted, { chat = r }) end
+		return i, s;
+	end
+	local desktop = session_at("desktop");
+	sessions.desktop = desktop;
+	local sid = 0;
+	-- a room's groupchat message as it reaches a session in it
+	local function line(id, a)
+		a = a or {};
+		sid = sid + 1;
+		local room = a.room or HALL;
+		return msg(room .. "/" .. (a.nick or "bob"), (a.inner or "<body>hi all</body>") .. (a.sid ~= false and "<stanza-id xmlns='urn:xmpp:sid:0' by='"
+			.. room .. "' id='" .. (a.sid or "s" .. sid) .. "'/>" or "") .. (a.more or ""), { type = a.type or "groupchat", id = id, to = ME .. "/" .. (a.to or "desktop") });
+	end
+	local function reaches(m) fire("message/full", { origin = {}, stanza = m }); return m end
+	local function sends(session, m) fire("pre-message/bare", { origin = session, stanza = m }) end
+
+	marked[HALL] = true;
+	enable "all";
+	enable("only", { HALL });
+	enable("none", nil, { HALL });
+	local ENC = "<body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>";
+	local function sign(v) return "<mention xmlns='https://ns.another.im/hints/0' any='" .. v .. "'/>" end
+	local NAMES = "<body>ann: look</body><reference xmlns='urn:xmpp:reference:0' type='mention' uri='xmpp:" .. ME .. "'/>";
+	reaches(line "p1");
+	eq("in the room: a plain line rings the phone on all, not mentions nor none", got(), "all message p1"); whole(21);
+	reaches(line("m1", { inner = NAMES }));
+	eq("a mention both but none", got(), "all message mention m1, only message mention m1"); whole(21);
+	reaches(line("e1", { inner = ENC .. sign "1" }));
+	eq("an encrypted one that mentions somebody", got(), "all message e1, only sealed e1"); whole(21);
+	reaches(line("e0", { inner = ENC .. sign "0" }));
+	eq("one that mentions nobody", got(), "all message e0"); whole(21);
+	reaches(line("e", { inner = ENC }));
+	eq("one with no word of it", got(), "all message e, only sealed e"); whole(80); got();
+	stores.cloud_notify.ann = {};
+	local all, phone = enable "all";
+
+	-- once
+	reaches(line("o1", { sid = "one" })); reaches(line("o1", { sid = "one", to = "laptop" }));
+	eq("two devices in the room: once", got(), "all message o1"); whole(21); got();
+	local wrapped = msg(HALL, "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='1'>"
+		.. "<message xmlns='jabber:client' type='groupchat' from='" .. HALL .. "/bob' id='o2'><body>hi</body><stanza-id xmlns='urn:xmpp:sid:0' by='"
+		.. HALL .. "' id='two'/></message></item></items></event>", { type = "normal" });
+	reaches(line("o2", { sid = "two" })); fire("message/bare", { origin = {}, stanza = wrapped });
+	eq("in the room and at the bare address: once", got(), "all message o2"); whole(21); eq("and no more", got(), "");
+	local FORGED = "<stanza-id xmlns='urn:xmpp:sid:0' by='eve@x.test' id='same'/>";
+	reaches(line("f1", { inner = FORGED .. "<body>a</body>" })); eq("a sender's own stanza-id", got(), "all message f1"); whole(21);
+	reaches(line("f2", { inner = FORGED .. "<body>b</body>" })); eq("silences no later line", got(), "all message f2"); whole(21);
+
+	for _, to in ipairs { "desktop", "laptop" } do
+		local m = line("x", { sid = false, to = to });
+		m.attr.id = nil;
+		reaches(m);
+	end
+	eq("a line with no id at all, two devices in the room: once", got(), "all message nil"); whole(21); eq("and not at the window's end", got(), "");
+
+	-- never: our own, from any device
+	sends(desktop, msg(nil, "<body>mine</body>", { type = "groupchat", to = HALL, id = "own1" }));
+	clock = clock + 1;
+	reaches(line("own1", { nick = "somenick" })); whole(150);
+	eq("our own line coming back: never", got(), "");
+	local laptop = session_at("laptop"); sessions.laptop = laptop;
+	sends(laptop, msg(nil, "<body>mine</body>", { type = "groupchat", to = HALL, id = "own2" }));
+	clock = clock + 1;
+	reaches(line("own2", { nick = "somenick" })); whole(150);
+	eq("nor one sent from another device", got(), "");
+	sessions.laptop = nil;
+	-- the desktop asks for a nick, and the room says what it is
+	local MUC = "http://jabber.org/protocol/muc";
+	local function enters(room, nick)
+		fire("pre-presence/full", { origin = desktop, stanza = st.presence({ to = room .. "/" .. (nick or "annie") }):tag("x", { xmlns = MUC }):reset() });
+	end
+	local function is_in(room, nick, codes, type)
+		local p = st.presence({ from = room .. "/" .. nick, to = ME .. "/desktop", type = type }):tag("x", { xmlns = MUC .. "#user" });
+		for _, c in ipairs(codes or { "110" }) do p:tag("status", { code = c }):up() end
+		fire("presence/full", { origin = {}, stanza = p:reset() });
+	end
+	local function subject(from, inner) fire("message/full", { origin = {}, stanza = msg(from, inner or "<subject/>", { type = "groupchat", to = ME .. "/desktop" }) }) end
+	enters(HALL, "anna");           -- somebody has it: a conflict, and the desktop takes another
+	enters(HALL, "annie"); is_in(HALL, "anna", {}); is_in(HALL, "annie"); subject(HALL);
+	reaches(line("own3", { nick = "annie" })); whole(150);
+	eq("nor one under the address the room gave a session", got(), "");
+	reaches(line("an1", { nick = "anna" }));
+	eq("who has the nick the room refused us is somebody else", got(), "all message an1"); whole(21); got();
+	is_in(HALL, "annie", { "303", "110" }, "unavailable"); is_in(HALL, "ann2");
+	reaches(line("own4", { nick = "ann2" })); whole(150);
+	eq("after a change of nick the new one is ours", got(), "");
+	reaches(line("an2", { nick = "annie" }));
+	eq("and the old one somebody's", got(), "all message an2"); whole(21); got();
+	is_in("carl@x.test", "home"); reaches(line("an3", { nick = "home", room = "carl@x.test" }));
+	eq("only a room that was entered says so", next(desktop.apush_rooms or {}), HALL);
+	reaches(line("own1", { room = "saved@muc.test" })); marked["saved@muc.test"] = true;
+	got(); reaches(line("own2", { room = "saved@muc.test" }));
+	eq("the same id in another room is somebody's", got(), "all message own2"); whole(21); got();
+
+	-- never: old lines at a join
+	local function delay(from) return "<delay xmlns='urn:xmpp:delay' from='" .. from .. "' stamp='2027-01-01T00:00:00Z'/>" end
+	reaches(line("h1", { more = delay(HALL) }));
+	eq("an old line the room sends at a join: never", got(), "");
+	reaches(line("h2", { more = delay "gateway.test" }));
+	eq("a gateway's delay is no such thing", got(), "all message h2"); whole(21);
+	reaches(line("h3", { more = delay(HALL .. "/bob") }));
+	eq("nor an occupant's", got() ~= "", true); whole(21); got();
+	-- until the room's subject has come any delay is history: an Openfire's room names the author in it
+	enters(HALL);
+	reaches(line("h4", { more = delay "eve@x.test/home" }));
+	reaches(line("h5", { more = delay "gateway.test" }));
+	whole(70);
+	reaches(line("h6", { more = delay "eve@x.test/home" }));
+	eq("history before the subject, whoever the delay names, however long", got(), "");
+	subject(HALL .. "/bob", "<subject>s</subject><body>words</body>"); whole(61); got();
+	reaches(line("h7", { more = delay "eve@x.test/home" }));
+	eq("a line with words is not the room's subject", got(), "");
+	reaches(line "h8");
+	eq("a line without one is a new line even then", got(), "all message h8"); whole(61); got();
+	subject(HALL);
+	reaches(line("h9", { more = delay "eve@x.test/home" }));
+	eq("after the subject a person's delay is a line sent late, and new", got(), "all message h9"); whole(21); got();
+	fire("pre-presence/full", { origin = desktop, stanza = st.presence({ to = HALL .. "/annie" }) });
+	reaches(line("h10", { more = delay "eve@x.test/home" }));
+	eq("a new nick or status is no new entering", got(), "all message h10"); whole(21); got();
+	-- the subject passes while no phone is registered
+	enters(HALL);
+	local kept = stores.cloud_notify.ann; stores.cloud_notify.ann = {}; whole(31);
+	subject(HALL .. "/bob", "<subject>s</subject>");
+	stores.cloud_notify.ann = kept; whole(31);
+	reaches(line("h11", { more = delay "eve@x.test/home" }));
+	eq("a subject counts with no phone registered too", got(), "all message h11"); whole(21); got();
+	reaches(line("s1", { inner = "<subject>new</subject>" }));
+	reaches(line("s2", { inner = "<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>" }));
+	reaches(line("s3", { type = "error" }));
+	eq("a subject, a marker, an error", got(), "");
+
+	-- never: a room the phone's app does not know
+	reaches(line("u1", { room = "unknown@muc.test" }));
+	eq("a room neither bookmarked nor on a list", got(), "");
+	table.insert(all.apush.quiet, { chat = "listed@muc.test" });
+	reaches(line("u2", { room = "listed@muc.test" }));
+	eq("on a list it is known", got(), "all message u2"); whole(21); got();
+
+	-- the desktop used, and not
+	sends(desktop, msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { type = "groupchat", to = HALL }));
+	clock = clock + 5;
+	reaches(line "d1");
+	eq("typing there: held", got(), "");
+	whole(125);
+	eq("and told when unread", got(), "all message d1"); whole(21); got();
+	reaches(line "d2"); got(); clock = clock + 1; reads("desktop", HALL); got();
+	reaches(line "d3"); whole(60); reads("desktop", HALL); whole(130);
+	eq("read there: not", got():find("message", 1, true), nil);
+	whole(130); got();
+	sends(desktop, msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { type = "groupchat", to = HALL }));
+	clock = clock + 0.02;
+	reaches(line "d5"); for _ = 1, 650 do pass(0.2) end
+	eq("a line at once after the typing is told at the end as well", got(), "all message d5"); whole(21); got();
+	sends(desktop, msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { type = "groupchat", to = HALL }));
+	clock = clock + 5;
+	reaches(line("d6", { more = "<delay xmlns='urn:xmpp:delay' from='" .. ME .. "' stamp='2030-01-01T00:00:00Z'/>" }));
+	whole(20); reads("desktop", HALL); whole(130);
+	eq("a forged mark of the future does not outlive the reading", got(), "");
+	whole(130); desktop.hibernating = true;
+	sends(desktop, msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { type = "groupchat", to = HALL }));
+	reaches(line "d4");
+	eq("its connection gone: at once", got(), "all message d4"); whole(21); got();
+	desktop.hibernating = nil; whole(130);
+
+	-- the phone itself
+	sessions.all = phone;
+	reaches(line("i1", { to = "all" })); reaches(line "i2"); whole(21);
+	eq("the phone connected: nothing", got(), "");
+	local pid, pset = phone.push_identifier, phone.push_settings;
+	phone.push_identifier, phone.push_settings = nil, nil;
+	reaches(line "i4"); whole(21);
+	eq("nor connected and its push not enabled yet", got(), "");
+	phone.push_identifier, phone.push_settings = pid, pset;
+	phone.hibernating = true;
+	reaches(line "i3"); whole(21);
+	eq("the phone asleep: its queue decides", got(), "");
+	local function queued(m) fire("smacks-hibernation-stanza-queued", { origin = phone, stanza = m }) end
+	whole(130); got();
+	sends(desktop, msg(nil, "<body>mine</body>", { type = "groupchat", to = HALL, id = "own5" }));
+	clock = clock + 1;
+	queued(line("own5", { nick = "ann2", to = "all" })); whole(150);
+	eq("our own line in its queue: never", got(), "");
+	queued(line("q1", { to = "all" }));
+	eq("another's there: told", got(), "all message q1"); whole(21); got();
+	sessions.all, phone.hibernating = nil, nil;
+
+	-- the cost: registrations are not read for every line, and never remembered past a change
+	local reads_of, real = 0, stores.cloud_notify.ann;
+	stores.cloud_notify.ann = nil;
+	setmetatable(stores.cloud_notify, { __index = function (_, user) if user == "ann" then reads_of = reads_of + 1; return real end end });
+	whole(31); reads_of = 0;
+	for i = 1, 50 do reaches(line("c" .. i, { inner = "<body>x</body>" })) end
+	eq("fifty lines ask the store once or twice", reads_of <= 2, true);
+	setmetatable(stores.cloud_notify, nil).ann = {};
+	whole(21); got();
+	enable "new";
+	reaches(line "n1");
+	eq("a phone that enables push is known at once", got(), "new message n1"); whole(21); got();
+	local DISABLE = "iq-set/self/urn:xmpp:push:0:disable";
+	wrappers[DISABLE](function () stores.cloud_notify.ann = {}; return true end, DISABLE, { origin = phone });
+	reaches(line "n2");
+	eq("and one that disabled it forgotten", got(), "");
+	prosody.hosts[HOST].modules.pep = nil;
+end
+
+---------------------------------------------------------------------------
+-- Off (apush_enabled = false): push is mod_cloud_notify's alone
+---------------------------------------------------------------------------
+do
+	local OWN, component = "push." .. HOST, { connected = true };
+	prosody.hosts[OWN] = { type = "component", modules = { component = component } };
+	prosody.hosts[HOST].type = "local";
+	stores.cloud_notify.ann = {};
+	-- a stock publish: what mod_cloud_notify would send, untouched, or why not
+	local function publish(info, stanza)
+		publishes = publishes + 1;
+		local form = st.stanza("x", { xmlns = "jabber:x:data" }):tag("field", { var = "last-message-body" }):text_tag("value", "New Message!"):reset();
+		local event = { username = "ann", push_info = info, original_stanza = stanza,
+			notification_stanza = st.iq({ type = "set", id = "o" .. publishes, to = info.jid }),
+			notification_payload = st.stanza("notification", { xmlns = "urn:xmpp:push:0" }):add_child(form) };
+		local before = tostring(event.notification_payload);
+		if fire("cloud_notify/push", event) then return event.reason end
+		return tostring(event.notification_payload) == before and "as it was" or "changed";
+	end
+	local function enable(node, jid, fields)
+		local session = session_at("off-" .. node);
+		local form = st.stanza("x", { xmlns = "jabber:x:data", type = "submit" })
+			:tag("field", { var = "pushModule" }):text_tag("value", "demo"):up();
+		for var, v in pairs(fields or {}) do form:tag("field", { var = var }):text_tag("value", v):up() end
+		local i = { jid = jid, node = node, options = st.preserialize(form) };
+		local r = fire("cloud_notify/registration", { origin = session, push_info = i,
+			stanza = st.iq({ type = "set", id = "e", from = session.full_jid }):tag("enable", { xmlns = "urn:xmpp:push:0" }):add_child(form):reset() });
+		stores.cloud_notify.ann[jid .. "<" .. node] = i;
+		session.push_identifier, session.push_settings = jid .. "<" .. node, i;
+		return i, r, session;
+	end
+	local function afresh()
+		for name in pairs(hooks) do hooks[name] = nil end
+		for name in pairs(wrappers) do wrappers[name] = nil end
+		timers = {};
+		load_module();
+	end
+	local OURS = { apushEncryptionPublicKey = PUB, apushCalls = "also", apushMuted = "m@x.test" };
+	afresh();
+	local before = enable("made-on", OWN, OURS);
+
+	options.apush_enabled = false;
+	afresh();
+	local hooked, wrapped = {}, {};
+	for name in pairs(hooks) do hooked[#hooked + 1] = name end
+	for name in pairs(wrappers) do wrapped[#wrapped + 1] = name end
+	table.sort(hooked);
+	eq("off: it looks at pushes and registrations, nothing else", table.concat(hooked, " ") .. " | " .. table.concat(wrapped, " "),
+		"cloud_notify/push cloud_notify/registration | ");
+	eq("and starts no timer", #timers, 0);
+	local plain = enable("plain", OWN);
+	local M = msg("bob@x.test/r");
+	eq("a plain registration's push goes as it is", publish(plain, M), "as it was");
+	eq("a wake-up too", publish(plain, nil), "as it was");
+	local GONE, KEPT = "apush: the push service is not connected", "apush: off, and a registration of our own at this server's push service";
+	eq("one of ours at our own address gets none", publish(before, M), KEPT);
+	eq("and stays", stores.cloud_notify.ann[OWN .. "<made-on"] == before, true);
+	local far = enable("far", "push.elsewhere.test", OURS);
+	eq("at another App Server it is pushed as any", publish(far, M), "as it was");
+	eq("which is not told the lists nor the key", tostring(st.deserialize(far.options)):find("apush", 1, true), nil);
+	eq("but what else it was given", tostring(st.deserialize(far.options)):find("pushModule", 1, true) ~= nil, true);
+	eq("a plain one's options are left alone", tostring(st.deserialize(plain.options)):find("pushModule", 1, true) ~= nil and plain.apush, nil);
+	local _, refused, session = enable("bad", OWN, { apushEncryptionPublicKey = "no key" });
+	eq("no registration is refused", tostring(refused) .. " " .. #session.sent, "nil 0");
+	component.connected = false;
+	eq("our service away: no push, whose registration it may be", publish(plain, M), GONE);
+	eq("another server's is not ours to know", publish(far, M), "as it was");
+	component.connected = true;
+
+	local made_off = enable("made-off", OWN, OURS);
+	options.apush_enabled = nil;
+	afresh();
+	eq("on again: one from before is there, with its key", (push(before, msg("bob@x.test/r")) or {}).chat, "bob@x.test");
+	eq("one made while it was off too", (push(made_off, msg("bob2@x.test/r")) or {}).chat, "bob2@x.test");
+	eq("and its lists", select(2, push(made_off, msg("m@x.test/r"))), "apush: the chat is muted");
+	prosody.hosts[OWN] = nil;
+end
+
+---------------------------------------------------------------------------
+-- A line for many phones: making a box key stops the server, so one at a
+-- time, and the server's other work between them
+---------------------------------------------------------------------------
+do
+	for name in pairs(sessions) do sessions[name] = nil end
+	for name in pairs(hooks) do hooks[name] = nil end
+	timers = {};
+	load_module();
+	local told = {};
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local n = st.iq({ type = "set", id = "x" }):tag("x", { xmlns = "x" }):reset();
+			local e = { username = event.user, push_info = i, notification_stanza = n, notification_payload = st.stanza "notification" };
+			if not fire("cloud_notify/push", e) then
+				local form = e.notification_payload:get_child("x", "jabber:x:data");
+				local kind = "message";
+				for f in form:childtags "field" do if f.attr.var == "apushKind" then kind = f:get_child_text "value" end end
+				told[#told + 1] = event.user .. " " .. kind;
+			end
+		end
+	end };
+	local PHONES = 20;
+	for i = 1, PHONES do
+		local user = "u" .. i;
+		prosody.hosts[HOST].sessions[user] = { sessions = { desktop = { username = user, host = HOST, resource = "desktop", type = "c2s" } } };
+		local account = user .. "@" .. HOST;
+		stores.cloud_notify[user] = { ["push.test<" .. user] = { jid = "push.test", node = user,
+			apush = { account = account, resource = "phone", key = base64.encode(real_seal.public_key(("%032d"):format(i))),
+				calls = true, read = true, muted = {}, mentions = {}, quiet = {} } } };
+	end
+	local function says(id, from, to)
+		for i = from or 1, to or PHONES do
+			fire("message/bare", { origin = {}, stanza = msg("lounge@mux.test", "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='1'>"
+				.. "<message xmlns='jabber:client' type='groupchat' from='lounge@mux.test/bob' id='" .. id .. "'><body>hi</body></message></item></items></event>",
+				{ type = "normal", to = "u" .. i .. "@" .. HOST }) });
+		end
+	end
+	local keys = box_keys;
+	says "l1";
+	eq("a line for twenty phones: one key made at once", box_keys - keys, 1);
+	eq("and that phone told", #told, 1);
+	local most = 0;
+	for _ = 1, PHONES + 5 do
+		local before = box_keys;
+		pass(0.1);
+		most = math.max(most, box_keys - before);
+	end
+	eq("then one at a time", most, 1);
+	eq("each phone told once", #told, PHONES);
+	eq("a key a phone", box_keys - keys, PHONES);
+	told = {}; pass(21); told = {};
+	says "l2";
+	eq("the keys kept: the next line goes to all at once", #told, PHONES);
+	told = {}; pass(21); told = {};
+	for i = 1, PHONES do
+		for _, info in pairs(stores.cloud_notify["u" .. i]) do info.apush.key = base64.encode(real_seal.public_key(("%032d"):format(100 + i))) end
+	end
+	says "l3";
+	clock = clock + 0.01;
+	fire("pre-message/bare", { origin = prosody.hosts[HOST].sessions.u20.sessions.desktop, stanza = msg("u20@" .. HOST .. "/desktop",
+		"<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>", { type = "groupchat", to = "lounge@mux.test" }) });
+	stores.cloud_notify.u19 = {};
+	for _ = 1, PHONES + 5 do pass(0.1) end
+	table.sort(told);
+	local want = { "u20 read" }; -- its older notice is withdrawn
+	for i = 1, PHONES - 2 do want[#want + 1] = "u" .. i .. " message" end
+	table.sort(want);
+	eq("read or disabled while it waited: not told, and all the others", table.concat(told, ","), table.concat(want, ","));
 end
 
 print(string.format("%d of %d", ran - failed, ran));

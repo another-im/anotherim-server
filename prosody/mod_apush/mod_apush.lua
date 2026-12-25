@@ -58,6 +58,7 @@ local NS = {
 	reactions = "urn:xmpp:reactions:0";
 	reply = "urn:xmpp:reply:0";
 	markup = "urn:xmpp:markup:0";
+	muc = "http://jabber.org/protocol/muc";
 	muc_user = "http://jabber.org/protocol/muc#user";
 	nick = "http://jabber.org/protocol/nick";
 	stanza_id = "urn:xmpp:sid:0";
@@ -87,6 +88,8 @@ local deferred_max_ms = module:get_option_number("apush_deferred_max", 120) * 10
 local unacked_message = module:get_option_number("apush_unacked_message", 5);
 local unacked_call = module:get_option_number("apush_unacked_call", 2);
 local read_push = module:get_option_boolean("apush_read_push", true);
+
+local enabled = module:get_option_boolean("apush_enabled", true);
 
 local host = module.host;
 local host_sessions = prosody.hosts[host].sessions;
@@ -225,24 +228,65 @@ end
 
 local cn_store = module:open_store("cloud_notify");
 local sealed_seen; -- below
+local phones = cache.new(10000); -- username -> { untl, list } (tell_phones)
+
+-- An App Server that is a component of this server and is not connected now.
+local function is_away_service(service)
+	local h = prosody.hosts[service];
+	local component = h and h.type == "component" and h.modules and h.modules.component;
+	return component ~= nil and component ~= false and not component.connected;
+end
+
+-- This server's own push service: push.<domain> of one of its domains.
+local function is_own_service(service)
+	local domain = service:match("^push%.(.+)$");
+	local h = domain and prosody.hosts[domain];
+	return h ~= nil and (domain == host or h.type == "local");
+end
 
 module:hook("cloud_notify/registration", function (event)
 	local origin, stanza, push_info = event.origin, event.stanza, event.push_info;
 	local form = stanza.tags[1]:get_child("x", xmlns_data);
 	local reg, err = apush_of(form, origin);
-	if reg == false then
+	if reg == nil then return end
+	if reg == false and enabled then
 		origin.log("info", "Refusing an apush push registration: %s", err);
 		origin.send(st.error_reply(stanza, "modify", "bad-request", err));
 		return false;
 	end
+	push_info.options = st.preserialize(public_options(form));
 	if not reg then return end
 	push_info.apush = reg;
-	push_info.options = st.preserialize(public_options(form));
-	sealed_seen(reg.account, identifier_of(push_info), false);
+	if sealed_seen then sealed_seen(reg.account, identifier_of(push_info), false) end
+	phones:set(origin.username, nil);
 	origin.log("info", "apush registration at %s (%d muted, %d mentions-only, %d quiet, key %s, calls %s, read %s)",
 		push_info.jid, #reg.muted, #reg.mentions, #reg.quiet, reg.key and "yes" or "no",
 		tostring(reg.calls), tostring(reg.read));
 end, 10);
+
+-- Off (apush_enabled = false; anotherim-server's APUSHD=0): push is
+-- mod_cloud_notify's alone, for whatever App Server a client names; nothing
+-- below this runs. What stays is what keeps the registrations: a
+-- registration of ours is stored as ever, its apush fields kept from the
+-- App Server (above), and none is pushed at this server's own address, where
+-- another App Server may be that knows nothing of it. And nothing goes to a
+-- component that is not connected.
+if not enabled then
+	module:hook("cloud_notify/push", function (event)
+		local push_info = event.push_info;
+		if is_away_service(push_info.jid) then
+			event.reason = "apush: the push service is not connected";
+		elseif push_info.apush and is_own_service(push_info.jid) then
+			event.reason = "apush: off, and a registration of our own at this server's push service";
+		else
+			return;
+		end
+		module:log("debug", "%s: no push to %s", event.reason, identifier_of(push_info));
+		return true;
+	end, -10);
+	module:log("info", "apush: off (apush_enabled = false), push is mod_cloud_notify's alone; the registrations are kept");
+	do return end
+end
 
 -- An iPhone makes two registrations in one session, its alerts' and
 -- PushKit's (apushCalls "only"). mod_cloud_notify keeps both, and takes the
@@ -744,16 +788,20 @@ end
 -- The summary and the notification
 ---------------------------------------------------------------------------
 
-local seal_cache = cache.new(1000);
+local seal_cache = cache.new(10000);
+
+local function has_box(key_b64)
+	local c = seal_cache:get(key_b64);
+	return c ~= nil and c.expires >= os.time();
+end
 
 -- Sealed to the device's key. The box key is kept 10 minutes per device
 -- key (a fresh nonce per seal): making one is two X25519 in Lua, tens of
 -- milliseconds in which Prosody does nothing else.
 local function seal(key_b64, plain)
-	local now = os.time();
 	local c = seal_cache:get(key_b64);
-	if not c or c.expires < now then
-		c = { box = seal_lib.box_to(base64.decode(key_b64)), expires = now + 600 };
+	if not has_box(key_b64) then
+		c = { box = seal_lib.box_to(base64.decode(key_b64)), expires = os.time() + 600 };
 		seal_cache:set(key_b64, c);
 	end
 	return seal_lib.seal_with(c.box, plain);
@@ -829,11 +877,19 @@ local function archive_id(msg, account, chat)
 	end
 end
 
+-- One message, whichever way it comes: a room's by the stanza-id the room
+-- gave it (another's may be a sender's own invention, the same on each).
 local function message_key(msg)
-	local sid = msg:get_child("stanza-id", NS.stanza_id);
-	if sid and sid.attr.id then return "sid:" .. sid.attr.id end
+	local room = msg.attr.type == "groupchat" and key(msg.attr.from);
+	for sid in msg:childtags("stanza-id", NS.stanza_id) do
+		if sid.attr.id and (not room or key(sid.attr.by) == room) then
+			return "sid:" .. (room or "") .. "\0" .. sid.attr.id;
+		end
+	end
 	if msg.attr.id then return (msg.attr.from or "") .. "\0" .. msg.attr.id end
-	return "x:" .. hashes.sha256(tostring(msg), true);
+	local same = st.clone(msg); -- to whichever device
+	same.attr.to = nil;
+	return "x:" .. hashes.sha256(tostring(same), true);
 end
 
 local function message_summary(username, account, msg, verdict)
@@ -964,6 +1020,74 @@ local function close_window(wkey)
 	end
 end
 
+-- A line in a room may be for a thousand phones of this server, and a box key
+-- for each stops it for tens of milliseconds (seal): measured, the server
+-- stood still for a minute. So a push that needs a new key goes at once only
+-- when none was made just now; else it waits its turn, one key at a time and
+-- KEY_GAP between them for the server's other work. What was read or
+-- disabled meanwhile is not sent. A call never waits.
+local takes_turn; -- (username, push_info, summary) -> true: it waits
+do
+	local KEY_GAP, WAITING_MAX = 0.05, 10000;
+	local waiting, first, last = {}, 1, 0; -- first..last -> { username, identifier, summary }
+	local of = {};                         -- account\0identifier -> how many wait: its next one goes behind them
+	local is_running, is_turn = false, false;
+
+	local function give(w)
+		local push_info = registrations(w.username)[w.identifier];
+		local reg, s = push_info and push_info.apush, w.summary;
+		if not reg or is_active(session_of(w.username, w.identifier, push_info)) and s.kind ~= "callend"
+			or s.kind == "message" and read_since(reg.account, s.chat, s.t) then
+			return false;
+		end
+		local is_new = reg.key ~= nil and not has_box(reg.key);
+		send_summary(w.username, w.identifier, push_info, s);
+		return is_new;
+	end
+
+	local function next_ones()
+		for _ = 1, 50 do
+			if first > last then
+				is_running, first, last = false, 1, 0;
+				return nil;
+			end
+			local w = waiting[first];
+			waiting[first], first = nil, first + 1;
+			of[w.k] = of[w.k] > 1 and of[w.k] - 1 or nil;
+			-- an error here would end the timer, and with it all that waits
+			is_turn = true;
+			local ok, made = pcall(give, w);
+			is_turn = false;
+			if not ok then module:log("error", "apush: a waiting push to %s failed: %s", w.identifier, tostring(made)) end
+			if made then break end
+		end
+		return KEY_GAP;
+	end
+
+	function takes_turn(username, push_info, summary)
+		local reg = push_info.apush;
+		if is_turn or not reg.key or summary.kind == "call" then return false end
+		local identifier = identifier_of(push_info);
+		local k = ck(reg.account, identifier);
+		if not of[k] then
+			if has_box(reg.key) then return false end
+			if not is_running then
+				is_running = true;
+				module:add_timer(KEY_GAP, next_ones);
+				return false;
+			end
+		end
+		if last - first + 1 >= WAITING_MAX then
+			module:log("warn", "apush: a push to %s is lost: %d wait for their keys", identifier, WAITING_MAX);
+			return true;
+		end
+		last = last + 1;
+		waiting[last] = { k = k, username = username, identifier = identifier, summary = summary };
+		of[k] = (of[k] or 0) + 1;
+		return true;
+	end
+end
+
 -- A push whose App Server is a component of this server and is not
 -- connected now (apushd restarting, or not up yet at a start of the whole
 -- deployment): published, it would be bounced and lost. Held instead, as
@@ -977,12 +1101,6 @@ end
 local AWAY_POLL, AWAY_BATCH, AWAY_MAX, CALL_HOLD_MS = 0.5, 5, 1000, 60000;
 local HELD_AWAY = "the push service is not connected: held";
 local held_away, held_away_n = {}, 0; -- registration\0chat or \0call\0id -> { username, identifier, msg, at, call = the call's id }
-
-local function is_away_service(service)
-	local h = prosody.hosts[service];
-	local component = h and h.type == "component" and h.modules and h.modules.component;
-	return component ~= nil and component ~= false and not component.connected;
-end
 
 local function unhold(hkey)
 	if held_away[hkey] then
@@ -1095,9 +1213,7 @@ local function sealed_away_s() return 1 + math.random() * sealed_n / 10 end
 -- another, whose limit is lower. (apushd's 6 and 12 minutes, and five seconds
 -- against a push that overtakes the one before.)
 local function brake_measure(service)
-	local domain = service:match("^push%.(.+)$");
-	local h = domain and prosody.hosts[domain];
-	if h and (domain == host or h.type == "local") then return 10, 365000 end
+	if is_own_service(service) then return 10, 365000 end
 	return 5, 725000;
 end
 
@@ -1241,6 +1357,7 @@ end
 module:wrap_event("iq-set/self/" .. xmlns_push .. ":disable", function (handlers, name, event)
 	local ret = handlers(name, event);
 	local username = event.origin.username;
+	if username then phones:set(username, nil) end
 	local account = username and key(username .. "@" .. host);
 	local regs = account and sealed_rows[account] and registrations(username);
 	for _, row in pairs(regs and sealed_rows[account] or {}) do
@@ -1277,7 +1394,8 @@ local function defer(username, push_info, msg, chat, ms, at)
 		local cur = deferred[dkey];
 		deferred[dkey] = nil;
 		if not cur then return end
-		if now_ms() - cur.at > deferred_max_ms then
+		-- (a second more: a line just after the typing waits all of the grace period)
+		if now_ms() - cur.at > deferred_max_ms + 1000 then
 			module:log("debug", "apush: a deferred push for %s went stale", identifier);
 			return;
 		end
@@ -1363,11 +1481,29 @@ end
 -- or archive path, a session that does not acknowledge.
 local seen = cache.new(20000); -- registration\0message key -> true
 
+local own_lines = cache.new(10000); -- account\0room\0id -> true: what the account wrote into a room (on_user_message)
+
+-- What a room sends back to its sender, from whichever device: by its id, or
+-- the address the room gave one of the account's sessions (session.apush_rooms).
+local function is_from_us(username, account, msg)
+	local room = key(msg.attr.from);
+	if not room then return false end
+	if msg.attr.id and own_lines:get(ck(account, room, msg.attr.id)) then return true end
+	for _, session in pairs(sessions_of(username)) do
+		local entered = session.apush_rooms and session.apush_rooms[room];
+		if entered and entered.as == msg.attr.from then return true end
+	end
+	return false;
+end
+
 -- at: when the stanza came (unix ms), where the caller knows.
 local function verdict_for(username, push_info, stanza, at)
 	local reg = push_info.apush;
 	local kind, msg = classify(stanza, reg.account, reg.sealed);
 	if kind == "skip" then return nil, "nothing to wake for" end
+	if kind == "message" and msg.attr.type == "groupchat" and is_from_us(username, reg.account, msg) then
+		return nil, "our own line";
+	end
 	local identifier = identifier_of(push_info);
 	if kind == "call" or kind == "message" then
 		local propose = kind == "call" and msg:get_child("propose", NS.jmi);
@@ -1459,6 +1595,10 @@ module:hook("cloud_notify/push", function (event)
 		module:log("debug", "apush: no push to %s: %s", identifier_of(push_info), tostring(why));
 		return true;
 	end
+	if takes_turn(event.username, push_info, summary) then
+		event.reason = "apush: waits for its turn to be sealed";
+		return true;
+	end
 	published:set(event.notification_stanza.attr.id, { username = event.username, push_info = push_info });
 	local payload = event.notification_payload;
 	payload:remove_children("x", xmlns_data);
@@ -1520,6 +1660,128 @@ module:hook("smacks-hibernation-stanza-queued", function (event) on_queue(event.
 module:hook("smacks-ack-delayed", function (event)
 	one_wake(on_queue, event.origin, event.stanza and { event.stanza } or event.queue);
 end, 10);
+
+-- A room's message that reaches a session of the account, and the phones
+-- whose session is over. mod_cloud_notify asks about those only for what
+-- mod_mam archives, or when the account has no session at all; so a desktop
+-- left on made their rooms silent. Two ways: a message to the bare address
+-- for a member with no session in the room (room_event), which is not
+-- archived: it has no body of its own, and a store hint only as a XEP-0452
+-- notification of MUX 0.4; and the room's groupchat message to a session
+-- that is in it, which never is. Both are decided as if they had come for the
+-- phone alone, once, whichever way comes first (`seen`). A desktop that is
+-- used holds or drops them as ever (the grace period, a read); one that
+-- merely stands there does not. A sleeping phone's are in its queue.
+
+do -- a block of its own: Lua allows a file 200 local names at a time
+
+-- The account's registrations of ours, read again after PHONES_S or a
+-- change: a room asks for each line and each account in it.
+local PHONES_S = 30;
+local function phones_of(username)
+	local known, now = phones:get(username), os.time();
+	if not known or known.untl <= now then
+		known = { untl = now + PHONES_S, list = {} };
+		for identifier, push_info in pairs(registrations(username)) do
+			if push_info.apush then known.list[identifier] = push_info end
+		end
+		phones:set(username, known);
+	end
+	return known.list;
+end
+
+-- MSG for each phone without a session; WANTED(push_info), where given, is
+-- asked for one that would be told.
+local function tell_phones(username, msg, wanted)
+	for identifier, push_info in pairs(phones_of(username)) do
+		local session = session_of(username, identifier, push_info);
+		if not (session and (session.push_identifier == identifier or is_active(session))) and (not wanted or wanted(push_info)) then
+			local summary, why = verdict_for(username, push_info, msg, now_ms());
+			if summary then
+				send_summary(username, identifier, push_info, summary);
+			else
+				module:log("debug", "apush: no push to %s for a room's message: %s", identifier, tostring(why));
+			end
+		end
+	end
+end
+
+-- After mod_blocklist and mod_mam, before the delivery. With no session at
+-- all the message goes the offline way.
+module:hook("message/bare", function (event)
+	local msg = event.stanza;
+	local username = jid_split(msg.attr.to);
+	if username and host_sessions[username] and room_event(msg) then tell_phones(username, msg) end
+end, -0.7);
+
+-- An old line, sent at a join. A room sends its history and then its
+-- subject (XEP-0045, 7.2.2): until that has come to the session any delay is
+-- history, whoever it names (an Openfire's room names the author). Later
+-- only the room's own: anybody may put another into a line of his.
+-- session.apush_rooms: room -> { entering = its subject has not come, as =
+-- the address the room says is the session's (status 110): what a session
+-- asked for may be refused, and somebody else's.
+module:hook("pre-presence/full", function (event)
+	local origin, room, t = event.origin, key(event.stanza.attr.to), event.stanza.attr.type;
+	if not room or origin.type ~= "c2s" then return end
+	local rooms = origin.apush_rooms or {};
+	if t == "unavailable" then
+		rooms[room] = nil;
+	elseif t == nil and child(event.stanza, "x", NS.muc) then
+		rooms[room] = { entering = true, as = rooms[room] and rooms[room].as };
+		origin.apush_rooms = rooms;
+	end
+end, 100);
+module:hook("presence/full", function (event)
+	local p = event.stanza;
+	local username, _, resource = jid_split(p.attr.to);
+	local session = username and sessions_of(username)[resource];
+	local entered = session and session.apush_rooms and session.apush_rooms[key(p.attr.from) or ""];
+	local x = entered and (p.attr.type == nil or p.attr.type == "unavailable") and child(p, "x", NS.muc_user);
+	if not x then return end
+	for status in x:childtags("status") do
+		if status.attr.code == "110" then
+			entered.as = p.attr.type == nil and p.attr.from or nil;
+			return;
+		end
+	end
+end, 10);
+local function is_old_line(msg, room, is_entering)
+	for delay in msg:childtags("delay", NS.delay) do
+		local _, _, resource = jid_split(delay.attr.from);
+		if is_entering or key(delay.attr.from) == room and not resource then return true end
+	end
+	return false;
+end
+
+-- A room the phone's app knows: on one of its lists, or in the bookmarks.
+-- Another is one somebody looks into with another client, elsewhere.
+local function is_known_room(username, reg, room)
+	for _, entries in ipairs { reg.mentions, reg.quiet, reg.muted } do
+		for _, e in ipairs(entries) do if e.chat == room then return true end end
+	end
+	return bookmark(username, room) ~= nil;
+end
+
+module:hook("message/full", function (event)
+	local msg = event.stanza;
+	if msg.attr.type ~= "groupchat" then return end
+	local username, _, resource = jid_split(msg.attr.to);
+	if not username or not host_sessions[username] then return end
+	local session, room = sessions_of(username)[resource], key(msg.attr.from);
+	local entered = room and session and session.apush_rooms and session.apush_rooms[room];
+	if entered and entered.entering and msg:get_child("subject") and not msg:get_child("body") then entered.entering = nil end
+	if next(phones_of(username)) == nil then return end
+	if not room or not select(3, jid_split(msg.attr.from)) or is_old_line(msg, room, entered and entered.entering) then return end
+	local kind;
+	tell_phones(username, msg, function (push_info)
+		local reg = push_info.apush;
+		kind = classify(msg, reg.account, reg.sealed);
+		return kind == "message" and filter(reg, msg) ~= nil and is_known_room(username, reg, room);
+	end);
+end, -0.7);
+
+end
 
 ---------------------------------------------------------------------------
 -- What the user does: reads, writes, typing, answers to calls
@@ -1600,6 +1862,7 @@ local function on_user_message(event)
 	if not chat or chat == account then return end
 	local t = msg.attr.type;
 	if t ~= "chat" and t ~= "groupchat" and t ~= "normal" and t ~= nil then return end
+	if t == "groupchat" and msg.attr.id then own_lines:set(ck(account, chat, msg.attr.id), true) end
 	if (has_content(msg) or child(msg, "displayed", NS.markers)) then
 		note_activity(origin, chat, true);
 	elseif child(msg, "composing", NS.chatstates) or child(msg, "paused", NS.chatstates)

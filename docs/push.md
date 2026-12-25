@@ -86,7 +86,6 @@ open, unless they register at another push service.
 
 - `PUBLIC_PUSH=1` cannot stand beside it.
 - A push service of your own choice can take the name `push.<domain>`.
-- It works with ejabberd and Openfire. With Prosody `make env` says that it does not yet.
 
 With apushd running, a client that names a push service elsewhere is pushed
 there too, as on any server.

@@ -29,8 +29,7 @@ takes this line.
 - **Prosody: no push is lost while the push service is away** or still starting. A message rings the phone when it is back
   within two minutes, a call within one. Before, that notice was lost.
 - **Prosody: a mention in a group room (MUX) rings** a member who asked for mentions alone, also after signing out. Before,
-  it never did. Still silent, with MUX up to 0.3.4: a phone whose session has ended while another device of the person is
-  online outside the room.
+  it never did.
 - **ejabberd: a phone stays in its rooms while it sleeps.** Its session is held for a day until a push the person hears
   of. Before, any message with a text cut that to five minutes, also one that made no push, and the phone then missed
   the mentions in rooms it had only joined. Only for our apps. It costs memory for phones that sleep in busy encrypted
@@ -40,6 +39,13 @@ takes this line.
   for two minutes, as with direct messages. Only for our apps, in rooms they have in their bookmarks.
 - ejabberd in a cluster: while nodes are updated one after the other, an old node logs errors that name `seen_here`,
   `disabled_here` or `sent_here`, the last for every message somebody writes into a room. They end with the update.
+- **Prosody: a phone rings for its rooms while a desktop of the same person is on.** A desktop left standing in a room, or
+  online outside a group room (MUX), made the phone silent for that room once its app was closed. Now only a desktop that is
+  used does: typing or reading there holds the phone for two minutes, and what was read does not ring.
+- **Prosody: your own line in a room does not ring your own phone** two minutes later, its app asleep. It did when you wrote
+  from another device and did nothing more there.
+- Prosody goes on serving while a line in a large room is sealed for many phones. Before, it stood still, for 1,000 phones
+  about a minute.
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
   limits.
 - **Turning Telegram on or off disconnects nobody on ejabberd** any more: the server goes on running.
@@ -54,7 +60,7 @@ takes this line.
   on ejabberd, `apush_sealed_window` on Prosody. See [docs/push.md](docs/push.md).
 - **Our push service can be left out:** `APUSHD=0`, at any time. The server's stock push goes on, for whatever push service
   a client names, and another one can take the name `push.<domain>`. Keys and registrations stay for `APUSHD=1`
-  ([docs/push.md](docs/push.md#without-our-push-service)). With ejabberd and Openfire.
+  ([docs/push.md](docs/push.md#without-our-push-service)). On all three servers.
 - **A limit on the size and structure of a message.** One from a client, another server or a component that is larger than
   256 KiB, has more than 4096 elements or is nested deeper than 64 levels is refused to its sender (`policy-violation`)
   before it is stored or passed on. A presence past it is dropped; what is published to a node is held to twice the

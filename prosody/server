@@ -15,6 +15,7 @@ rooms=muc mux
 domains=one
 domains_why=a second VirtualHost is not built into its configuration here
 knows=ROOMS /etc/prosody/prosody.cfg.lua ENV_ROOMS
+knows=APUSHD /etc/prosody/prosody.cfg.lua ENV_APUSHD
 knows=RESERVED_NAMES /etc/prosody/prosody.cfg.lua ENV_RESERVED_NAMES
 knows=MATRIGRAM /etc/prosody/prosody.cfg.lua ENV_MATRIGRAM
 knows=- /etc/prosody/prosody.cfg.lua ENV_COMPONENT_LISTEN

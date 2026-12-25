@@ -15,6 +15,14 @@ With this module beside mod_cloud_notify, an another.im registration gets:
   rooms (MUX) send it: in a MUC/Sub wrapper, or, when it mentions the
   member, as a XEP-0452 notification (`urn:xmpp:mmn:0`), which is a mention
   for a room on the lists or in the bookmarks;
+- a room's message while another device of the account is online, in the room
+  or, for a group room, outside it: for the phones whose session is over it is
+  decided as if it had come for them alone, once (mod_cloud_notify tells them
+  of archived messages alone, and those are not). A desktop that is used holds
+  or drops it as in any chat; one that merely stands there does not. Never for
+  the account's own lines, whichever device sent them, for old lines a room
+  sends at a join, or, by a device in the room, for a room that is neither in
+  the bookmarks nor on the registration's lists;
 - for an app that asks for it (`apushSealed`), a silent wake for encrypted
   messages in a room on "mentions only", whose mentions the server cannot
   read (below);
@@ -84,6 +92,7 @@ must federate with it (s2s on, `push.another.im` not blocked).
 Options, with their defaults:
 
 ```lua
+apush_enabled = true         -- false: push is mod_cloud_notify's alone (below)
 apush_grace_period = 120     -- s: no push for a chat the user is in on another device; 0 off
 apush_push_window = 20       -- s: per chat, one push now and one at the end; 0 off
 apush_sealed_window = 60     -- s: at most one sealed wake for messages that say nothing of a mention; 0 turns the sealed wake off
@@ -94,6 +103,22 @@ apush_read_push = true       -- read pushes on a read elsewhere
 ```
 
 mod_cloud_notify's own options keep their meaning for other apps.
+
+## Off
+
+`apush_enabled = false` (anotherim-server: `APUSHD=0`) leaves push to
+mod_cloud_notify, for an App Server that is not apushd at `push.<domain>`. No
+push is decided, sealed or announced; everybody gets "New message". The module
+stays loaded because the registrations are kept:
+
+- a registration of our apps at this server's own `push.<domain>` is pushed
+  nothing there, since another App Server would not know it; at any other App
+  Server it is pushed as every client's;
+- its `apush*` fields are stored and not sent to the App Server, on or off, but
+  for `apushTag`, which an apushd elsewhere needs;
+- a push for a component that is not connected is not sent.
+
+Switched on again, the module finds them all.
 
 ## The sealed wake
 
@@ -177,8 +202,18 @@ module's.
   room's occupants (`ann` in `Ann Bee`); it stops at `.` and `-`.
 - Replacing the same install's old token: mod_cloud_notify's
   `push_max_devices` (5) drops the oldest instead.
-- Prosody's own rooms for a phone whose session has ended: a room writes
-  to its occupants alone, and the module never sees such a message.
+- Prosody's own rooms for a phone whose session has ended, unless another
+  device of the account is in the room: a room writes to its occupants alone,
+  and the module never sees such a message.
+- In a room on "mentions only", with a desktop in it: a mention of a role or a
+  hat ("@moderators") rings no phone whose session is over. MUX tells of it
+  outside the room alone; the module sees names, addresses and "everybody".
+
+A push sealed to a key not used for ten minutes costs Prosody 25 to 60
+milliseconds of standstill. Many at once, a line in a large room, go one after
+the other, with 50 milliseconds for its other work between them:
+for 1,000 phones the last rings one to two minutes later. The next lines
+within ten minutes go at once. A call never waits.
 
 ## Tests
 
