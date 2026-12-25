@@ -4,7 +4,7 @@
 # rooms behind a CAPTCHA, invitations. One script and one set of answers for
 # every server that has it, so what passes on both is the same on both.
 #
-#   tests/captcha.sh [ejabberd|openfire]     `make test-captcha [SERVER=openfire]`
+#   tests/captcha.sh [ejabberd|prosody|openfire]     `make test-captcha [SERVER=openfire]`
 #
 # IMAGE, APUSHD_IMAGE and MUX_IMAGE are the images; BROWSER_IMAGE is made of
 # tests/captcha/browser.Dockerfile when it is not there. The clients are
@@ -25,7 +25,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 SERVER=${1:-${SERVER:-ejabberd}}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-case $SERVER in ejabberd | openfire) ;; *) echo "tests/captcha.sh: $SERVER has no proof of work before a registration"; exit 2 ;; esac
+case $SERVER in ejabberd | prosody | openfire) ;; *) echo "tests/captcha.sh: $SERVER has no proof of work before a registration"; exit 2 ;; esac
+# on Prosody both are off unless asked for
+[ $SERVER != prosody ] || open="OPEN_REGISTRATION=1 USER_INVITES=1"
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6.0-rc2}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
@@ -36,7 +38,7 @@ DOMAIN=captcha-$SERVER.test
 state=$root/state/$DOMAIN
 cd "$root"
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
-menv() { mk env IP=192.0.2.90 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" POW_DIFFICULTY=2 "$@" 2>&1; }
+menv() { mk env IP=192.0.2.90 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" POW_DIFFICULTY=2 ${open:-} "$@" 2>&1; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
 cleanup() {
@@ -92,6 +94,7 @@ has_in() { local t=$1 l; shift; for l; do grep -qxF "$l" <<<"$t" || return 1; do
 for u in ann bob carol dave erin gina; do
     case $SERVER in
         ejabberd) compose exec -T ejabberd ejabberdctl register $u $DOMAIN secret-$u ;;
+        prosody) compose exec -T prosody prosodyctl register $u $DOMAIN secret-$u ;;
         openfire) compose exec -T openfire openfirectl register $u secret-$u ;;
     esac >/dev/null 2>&1 || { echo "FAIL  $u is not registered"; exit 1; }
 done
@@ -148,7 +151,7 @@ part "registration" register $DOMAIN rita
 part "a room behind it" rooms $DOMAIN ann bob carol dave
 compose stop apushd >/dev/null 2>&1   # its name is taken by the test
 part "somebody of a component" component $DOMAIN "$(case $SERVER in
-    openfire) sed -n 's/^PUSH_SECRET=//p' "$state/openfire.env" ;;
+    openfire | prosody) sed -n 's/^PUSH_SECRET=//p' "$state/$SERVER.env" ;;
     *) sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env" ;; esac)" ann
 compose start apushd >/dev/null 2>&1
 part "invitations" invited $DOMAIN rita ivan ines
@@ -166,12 +169,17 @@ check "a phone's browser solves a room's challenge by the page's script alone, n
     has_in "$out" "secure context: yes" "status: Your browser is solving a proof of work. Keep this page open." "send button: yes" "csp violations: 0"
 check "sent from the page it lets the person in, whose client shows no form" \
     eval 'grep -q "^answer: 200 The CAPTCHA is valid" <<<"$out" && has_in "$out2" "joined: yes"'
-http() {  # http METHOD URL [CURL'S ARGS...]: the status
-    "$ENGINE" run --rm --network "container:$(id)" --entrypoint curl "$CURL_IMAGE" -sk -o /dev/null -w '%{http_code}' --max-time 20 --resolve "$DOMAIN:5443:127.0.0.1" -X "$1" "${@:3}" "$2"
+http() {  # http METHOD URL [BODY]: the status (by python: Prosody's image has no curl)
+    "$ENGINE" run --rm --network "container:$(id)" "$PYTHON_IMAGE" python3 -c '
+import http.client, ssl, sys
+method, url, body = (sys.argv[1:] + [""])[:3]
+host, path = url[len("https://"):].split("/", 1)
+c = http.client.HTTPSConnection("127.0.0.1", 5443, timeout=20, context=ssl._create_unverified_context())
+c.request(method, "/" + path, body or None, {"Host": host, "Content-Type": "application/x-www-form-urlencoded"})
+print(c.getresponse().status)' "$@"
 }
-CURL_IMAGE=${CURL_IMAGE:-$IMAGE}
 counter=$(sed -n 's/^posted: counter=//p' <<<"$out")
-check "the same answer again finds nothing (404)" [ "$(http POST "$url" --data "counter=$counter")" = 404 ]
+check "the same answer again finds nothing (404)" [ "$(http POST "$url" "counter=$counter")" = 404 ]
 check "an address that is no challenge's: 404" [ "$(http GET "https://$DOMAIN:5443/captcha/%3Cscript%3E")" = 404 ]
 paste() {  # paste PREFIX ARGS...: the client's page solved in the browser, its answer pasted into the client
     "$ENGINE" run --rm -i --network "container:$(id)" -v "$here/xmpp-client.py:/c.py:ro,z" "$PYTHON_IMAGE" python3 /c.py "${@:2}" <"$work/in" >"$work/out" 2>&1 & pid=$!
@@ -189,7 +197,7 @@ check "and into the registration's form, makes the account (Gajim, Dino); that p
     eval 'has_in "$out" "send button: no" "csp violations: 0" && has_in "$out2" "ping: result" "register hank: result"'
 client webroom localhost 5223 "ann@$DOMAIN" secret-ann "carol@$DOMAIN" secret-carol "web3@conference.$DOMAIN" >"$work/out" 2>&1 & pid=$!
 url=$(url_in "$work/out" "body url: ")
-check "a wrong answer to the page: 401" [ "$(http POST "$url" --data counter=1)" = 401 ]
+check "a wrong answer to the page: 401" [ "$(http POST "$url" counter=1)" = 401 ]
 wait $pid || true
 check "and the join is refused with it" has_in "$(cat "$work/out")" "join error: not-authorized"
 rm -rf "$work"
@@ -206,6 +214,7 @@ part "one account of an address in ten minutes" timeout $DOMAIN otto olga
 keep_log; log=$(cat "$state/server.log")
 errors=$(case $SERVER in
     openfire) grep -E -A3 '^[0-9: .-]* ERROR|Exception' <<<"$log" ;;
+    prosody) grep -E $'[ \t]error\t' <<<"$log" ;;
     *) grep -E '\[(error|critical)\]' <<<"$log" ;; esac || true)
 check "no error in the server's log ($(wc -l <<<"$log") lines)" [ -z "$errors" ]
 head -20 <<<"$errors" | cut -c1-300 | sed 's/^/      /'

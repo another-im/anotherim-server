@@ -294,7 +294,7 @@ def rooms(domain, owner, one, two, three):
     state, _ = come(d, room, "three", "<password>word</password>")
     say(state == "in", "and lets in who has it", state)
     leave(d, room, "three")
-    config(o, room, muc_x_roomconfig_passwordprotectedroom="0", captcha_protected="0")
+    config(o, room, muc_x_roomconfig_passwordprotectedroom="0", muc_x_roomconfig_roomsecret="", captcha_protected="0")
     b2 = login(two, domain)
     state, _ = come(b2, room, "two")
     say(state == "in" and option(o, room) == "0", "turned off again nobody is asked", state)
@@ -343,7 +343,8 @@ def by_token(domain, code):
 
 def invited(domain, inviter, one, two):
     s, (r, x) = by_token(domain, token(login(inviter, domain), domain))
-    say(x is None and r.find(".//{%s}username" % REGISTER) is not None, "who is invited is asked for a name and a password alone")
+    say((x is None or "SHA-256" not in fields(x)) and r.find(".//{%s}username" % REGISTER) is not None,    # (Prosody's answer has a form as well)
+        "who is invited is asked for a name and a password alone")
     r = c.ask(s, "<query xmlns='%s'><username>%s</username><password>secret-%s</password></query>" % (REGISTER, one, one), "r1", "set")
     say(error(r) == "result", "and registers", error(r))
     s, (r, x) = by_token(domain, token(login(one, domain), domain))
@@ -373,10 +374,10 @@ def guest(domain, owner):
     o = login(owner, domain)
     protect(o, room)
     try:
-        g, info = c.anonymous_login2("localhost", 5223, domain)
+        g, _, proof = c.anonymous_login("localhost", 5223, domain)
     except c.Refused as e:
         return say(False, "a guest is let in", str(e))
-    say(info["pow"] is not None, "a guest has solved a proof of work to come in")
+    say(proof is not None, "a guest has solved a proof of work to come in")
     state, asked = come(g, room, "guest")
     say(state == "asked", "and is asked at the room's door like anybody else", state)
     if state == "asked":
