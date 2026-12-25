@@ -1702,5 +1702,83 @@ do
 	prosody.hosts[HOST].modules.pep = nil;
 end
 
+---------------------------------------------------------------------------
+-- Off (apush_enabled = false): push is mod_cloud_notify's alone
+---------------------------------------------------------------------------
+do
+	local OWN, component = "push." .. HOST, { connected = true };
+	prosody.hosts[OWN] = { type = "component", modules = { component = component } };
+	prosody.hosts[HOST].type = "local";
+	stores.cloud_notify.ann = {};
+	-- a stock publish: what mod_cloud_notify would send, untouched, or why not
+	local function publish(info, stanza)
+		publishes = publishes + 1;
+		local form = st.stanza("x", { xmlns = "jabber:x:data" }):tag("field", { var = "last-message-body" }):text_tag("value", "New Message!"):reset();
+		local event = { username = "ann", push_info = info, original_stanza = stanza,
+			notification_stanza = st.iq({ type = "set", id = "o" .. publishes, to = info.jid }),
+			notification_payload = st.stanza("notification", { xmlns = "urn:xmpp:push:0" }):add_child(form) };
+		local before = tostring(event.notification_payload);
+		if fire("cloud_notify/push", event) then return event.reason end
+		return tostring(event.notification_payload) == before and "as it was" or "changed";
+	end
+	local function enable(node, jid, fields)
+		local session = session_at("off-" .. node);
+		local form = st.stanza("x", { xmlns = "jabber:x:data", type = "submit" })
+			:tag("field", { var = "pushModule" }):text_tag("value", "demo"):up();
+		for var, v in pairs(fields or {}) do form:tag("field", { var = var }):text_tag("value", v):up() end
+		local i = { jid = jid, node = node, options = st.preserialize(form) };
+		local r = fire("cloud_notify/registration", { origin = session, push_info = i,
+			stanza = st.iq({ type = "set", id = "e", from = session.full_jid }):tag("enable", { xmlns = "urn:xmpp:push:0" }):add_child(form):reset() });
+		stores.cloud_notify.ann[jid .. "<" .. node] = i;
+		session.push_identifier, session.push_settings = jid .. "<" .. node, i;
+		return i, r, session;
+	end
+	local function afresh()
+		for name in pairs(hooks) do hooks[name] = nil end
+		for name in pairs(wrappers) do wrappers[name] = nil end
+		timers = {};
+		load_module();
+	end
+	local OURS = { apushEncryptionPublicKey = PUB, apushCalls = "also", apushMuted = "m@x.test" };
+	afresh();
+	local before = enable("made-on", OWN, OURS);
+
+	options.apush_enabled = false;
+	afresh();
+	local hooked, wrapped = {}, {};
+	for name in pairs(hooks) do hooked[#hooked + 1] = name end
+	for name in pairs(wrappers) do wrapped[#wrapped + 1] = name end
+	table.sort(hooked);
+	eq("off: it looks at pushes and registrations, nothing else", table.concat(hooked, " ") .. " | " .. table.concat(wrapped, " "),
+		"cloud_notify/push cloud_notify/registration | ");
+	eq("and starts no timer", #timers, 0);
+	local plain = enable("plain", OWN);
+	local M = msg("bob@x.test/r");
+	eq("a plain registration's push goes as it is", publish(plain, M), "as it was");
+	eq("a wake-up too", publish(plain, nil), "as it was");
+	local GONE, KEPT = "apush: the push service is not connected", "apush: off, and a registration of our own at this server's push service";
+	eq("one of ours at our own address gets none", publish(before, M), KEPT);
+	eq("and stays", stores.cloud_notify.ann[OWN .. "<made-on"] == before, true);
+	local far = enable("far", "push.elsewhere.test", OURS);
+	eq("at another App Server it is pushed as any", publish(far, M), "as it was");
+	eq("which is not told the lists nor the key", tostring(st.deserialize(far.options)):find("apush", 1, true), nil);
+	eq("but what else it was given", tostring(st.deserialize(far.options)):find("pushModule", 1, true) ~= nil, true);
+	eq("a plain one's options are left alone", tostring(st.deserialize(plain.options)):find("pushModule", 1, true) ~= nil and plain.apush, nil);
+	local _, refused, session = enable("bad", OWN, { apushEncryptionPublicKey = "no key" });
+	eq("no registration is refused", tostring(refused) .. " " .. #session.sent, "nil 0");
+	component.connected = false;
+	eq("our service away: no push, whose registration it may be", publish(plain, M), GONE);
+	eq("another server's is not ours to know", publish(far, M), "as it was");
+	component.connected = true;
+
+	local made_off = enable("made-off", OWN, OURS);
+	options.apush_enabled = nil;
+	afresh();
+	eq("on again: one from before is there, with its key", (push(before, msg("bob@x.test/r")) or {}).chat, "bob@x.test");
+	eq("one made while it was off too", (push(made_off, msg("bob2@x.test/r")) or {}).chat, "bob2@x.test");
+	eq("and its lists", select(2, push(made_off, msg("m@x.test/r"))), "apush: the chat is muted");
+	prosody.hosts[OWN] = nil;
+end
+
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

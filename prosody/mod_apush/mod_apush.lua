@@ -89,6 +89,8 @@ local unacked_message = module:get_option_number("apush_unacked_message", 5);
 local unacked_call = module:get_option_number("apush_unacked_call", 2);
 local read_push = module:get_option_boolean("apush_read_push", true);
 
+local enabled = module:get_option_boolean("apush_enabled", true);
+
 local host = module.host;
 local host_sessions = prosody.hosts[host].sessions;
 
@@ -228,24 +230,63 @@ local cn_store = module:open_store("cloud_notify");
 local sealed_seen; -- below
 local phones = cache.new(10000); -- username -> { untl, list } (tell_phones)
 
+-- An App Server that is a component of this server and is not connected now.
+local function is_away_service(service)
+	local h = prosody.hosts[service];
+	local component = h and h.type == "component" and h.modules and h.modules.component;
+	return component ~= nil and component ~= false and not component.connected;
+end
+
+-- This server's own push service: push.<domain> of one of its domains.
+local function is_own_service(service)
+	local domain = service:match("^push%.(.+)$");
+	local h = domain and prosody.hosts[domain];
+	return h ~= nil and (domain == host or h.type == "local");
+end
+
 module:hook("cloud_notify/registration", function (event)
 	local origin, stanza, push_info = event.origin, event.stanza, event.push_info;
 	local form = stanza.tags[1]:get_child("x", xmlns_data);
 	local reg, err = apush_of(form, origin);
-	if reg == false then
+	if reg == nil then return end
+	if reg == false and enabled then
 		origin.log("info", "Refusing an apush push registration: %s", err);
 		origin.send(st.error_reply(stanza, "modify", "bad-request", err));
 		return false;
 	end
+	push_info.options = st.preserialize(public_options(form));
 	if not reg then return end
 	push_info.apush = reg;
-	push_info.options = st.preserialize(public_options(form));
-	sealed_seen(reg.account, identifier_of(push_info), false);
+	if sealed_seen then sealed_seen(reg.account, identifier_of(push_info), false) end
 	phones:set(origin.username, nil);
 	origin.log("info", "apush registration at %s (%d muted, %d mentions-only, %d quiet, key %s, calls %s, read %s)",
 		push_info.jid, #reg.muted, #reg.mentions, #reg.quiet, reg.key and "yes" or "no",
 		tostring(reg.calls), tostring(reg.read));
 end, 10);
+
+-- Off (apush_enabled = false; anotherim-server's APUSHD=0): push is
+-- mod_cloud_notify's alone, for whatever App Server a client names; nothing
+-- below this runs. What stays is what keeps the registrations: a
+-- registration of ours is stored as ever, its apush fields kept from the
+-- App Server (above), and none is pushed at this server's own address, where
+-- another App Server may be that knows nothing of it. And nothing goes to a
+-- component that is not connected.
+if not enabled then
+	module:hook("cloud_notify/push", function (event)
+		local push_info = event.push_info;
+		if is_away_service(push_info.jid) then
+			event.reason = "apush: the push service is not connected";
+		elseif push_info.apush and is_own_service(push_info.jid) then
+			event.reason = "apush: off, and a registration of our own at this server's push service";
+		else
+			return;
+		end
+		module:log("debug", "%s: no push to %s", event.reason, identifier_of(push_info));
+		return true;
+	end, -10);
+	module:log("info", "apush: off (apush_enabled = false), push is mod_cloud_notify's alone; the registrations are kept");
+	do return end
+end
 
 -- An iPhone makes two registrations in one session, its alerts' and
 -- PushKit's (apushCalls "only"). mod_cloud_notify keeps both, and takes the
@@ -987,12 +1028,6 @@ local AWAY_POLL, AWAY_BATCH, AWAY_MAX, CALL_HOLD_MS = 0.5, 5, 1000, 60000;
 local HELD_AWAY = "the push service is not connected: held";
 local held_away, held_away_n = {}, 0; -- registration\0chat or \0call\0id -> { username, identifier, msg, at, call = the call's id }
 
-local function is_away_service(service)
-	local h = prosody.hosts[service];
-	local component = h and h.type == "component" and h.modules and h.modules.component;
-	return component ~= nil and component ~= false and not component.connected;
-end
-
 local function unhold(hkey)
 	if held_away[hkey] then
 		held_away[hkey] = nil;
@@ -1104,9 +1139,7 @@ local function sealed_away_s() return 1 + math.random() * sealed_n / 10 end
 -- another, whose limit is lower. (apushd's 6 and 12 minutes, and five seconds
 -- against a push that overtakes the one before.)
 local function brake_measure(service)
-	local domain = service:match("^push%.(.+)$");
-	local h = domain and prosody.hosts[domain];
-	if h and (domain == host or h.type == "local") then return 10, 365000 end
+	if is_own_service(service) then return 10, 365000 end
 	return 5, 725000;
 end
 
@@ -1543,6 +1576,10 @@ end, 10);
 -- used holds or drops them as ever (the grace period, a read); one that
 -- merely stands there does not. A sleeping phone's are in its queue.
 
+local own_lines = cache.new(10000); -- account\0room\0id -> true: what the account wrote into a room (on_user_message)
+
+do -- a block of its own: Lua allows a file 200 local names at a time
+
 -- The account's registrations of ours, read again after PHONES_S or a
 -- change: a room asks for each line and each account in it.
 local PHONES_S = 30;
@@ -1581,8 +1618,6 @@ module:hook("message/bare", function (event)
 	local username = jid_split(msg.attr.to);
 	if username and host_sessions[username] and room_event(msg) then tell_phones(username, msg) end
 end, -0.7);
-
-local own_lines = cache.new(10000); -- account\0room\0id -> true: what the account wrote into a room (on_user_message)
 
 -- What a room sends back to its sender, from whichever device: by its id, or
 -- the address one of the account's sessions entered under.
@@ -1643,6 +1678,8 @@ module:hook("message/full", function (event)
 			and is_known_room(username, reg, room);
 	end);
 end, -0.7);
+
+end
 
 ---------------------------------------------------------------------------
 -- What the user does: reads, writes, typing, answers to calls

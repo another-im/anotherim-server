@@ -27,6 +27,9 @@ takes this line.
 - **Prosody: a phone rings for its rooms while a desktop of the same person is on.** A desktop left standing in a room, or
   online outside a group room (MUX), made the phone silent for that room once its app was closed. Now only a desktop that is
   used does: typing or reading there holds the phone for two minutes, and what was read does not ring.
+- **Prosody without our push server** (`APUSHD=0`): `mod_apush` steps back (`apush_enabled = false`). Push is Prosody's own
+  then, for whatever App Server is at `push.<domain>`; the registrations of our apps are kept and work again when it is
+  back on. See [prosody/mod_apush/README.md](prosody/mod_apush/README.md), "Off".
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
   limits.
 - **Turning Telegram on or off disconnects nobody on ejabberd** any more: the server goes on running.

@@ -92,6 +92,7 @@ must federate with it (s2s on, `push.another.im` not blocked).
 Options, with their defaults:
 
 ```lua
+apush_enabled = true         -- false: push is mod_cloud_notify's alone (below)
 apush_grace_period = 120     -- s: no push for a chat the user is in on another device; 0 off
 apush_push_window = 20       -- s: per chat, one push now and one at the end; 0 off
 apush_sealed_window = 60     -- s: at most one sealed wake for messages that say nothing of a mention; 0 turns the sealed wake off
@@ -102,6 +103,21 @@ apush_read_push = true       -- read pushes on a read elsewhere
 ```
 
 mod_cloud_notify's own options keep their meaning for other apps.
+
+## Off
+
+`apush_enabled = false` (anotherim-server: `APUSHD=0`) leaves push to
+mod_cloud_notify, for an App Server that is not apushd at `push.<domain>`. No
+push is decided, sealed or announced; everybody gets "New message". The module
+stays loaded because the registrations are kept:
+
+- a registration of our apps at this server's own `push.<domain>` is pushed
+  nothing there, since another App Server would not know it; at any other App
+  Server it is pushed as every client's;
+- its `apush*` fields are stored and never sent to the App Server, on or off;
+- a push for a component that is not connected is not sent.
+
+Switched on again, the module finds them all.
 
 ## The sealed wake
 
