@@ -39,6 +39,14 @@ registration:
 - while `push.<domain>` is not connected, the latest message of a chat waits
   up to two minutes, a call up to one.
 
+A registration that also says `apushSealed` = 1 is woken for the encrypted
+messages of its mentions-only rooms, as mod_apush does it (its README, "The
+sealed wake"): whom they mention the server cannot read, the app decrypts and
+rings if it is named. One whose sender says that somebody is mentioned wakes
+it at once, others at once and then once per window. A device gets ten such
+wakes and one more in six minutes, at another server's App Server five and one
+in twelve; what is over that waits and is one wake.
+
 Any other client's registration gets a push for each message its own session
 did not take. For one with a body that is what Ignite Realtime's
 pushnotification plugin sends by its defaults: a count of 1 and the words "New
@@ -65,6 +73,7 @@ All `plugin.anotherim.push.*`, times in seconds, read as they are now.
 | `grace` | 120 | the grace period; 0 off |
 | `deferredMax` | 120 | a held message older than this is dropped |
 | `window` | 20 | a chat's window; 0 off |
+| `sealedWindow` | 60 | the sealed wake's window; 0 turns it off |
 | `unackedMessage`, `unackedCall` | 5, 2 | wait for an acknowledgement; 0 off |
 | `readPush` | true | read pushes |
 | `hold` | 86400 | how long a session with push is held |
@@ -97,7 +106,12 @@ acknowledged is off while it is not, and the log says so at start.
   after the idle time is by the code, not measured yet.) MUX's rooms are pushed all the time: MUX tells its members'
   accounts itself, and this plugin reads its wrappers and other servers'.
 - A client that says it is active again (XEP-0352) does not start the grace
-  period by that: a plugin does not see it.
+  period by that: a plugin does not see it. A look each second finds the change
+  from inactive to active, and that ends a sealed wake's window; an app that
+  was started at the front and never said it was inactive is not noticed, its
+  window ends by itself.
+- Several signed messages that waited for one session are one sealed wake, the
+  first one's; ejabberd takes the newest one's.
 - A read position (XEP-0490) or a marker is compared by the order the
   messages were pushed: Openfire's archive ids are UUIDs.
 - A one-to-one message has its archive id in the summary only with the

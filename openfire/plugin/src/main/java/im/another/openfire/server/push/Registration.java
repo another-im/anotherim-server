@@ -68,6 +68,8 @@ final class Registration {
     final String calls;
     final boolean read;
     final boolean nickMentions;
+    /** Whether it is woken for a mentions-only room's encrypted lines. */
+    final boolean sealed;
     final List<Muted> muted;
     final List<Chat> mentionsOnly;
     final List<Chat> quiet;
@@ -92,7 +94,7 @@ final class Registration {
             options = form;
             key = null;
             calls = null;
-            read = nickMentions = false;
+            read = nickMentions = sealed = false;
             muted = List.of();
             mentionsOnly = quiet = List.of();
             return;
@@ -104,6 +106,7 @@ final class Registration {
         }
         read = isTrue(value(form, "apushRead"));
         nickMentions = isTrue(value(form, "apushNickMentions"));
+        sealed = isTrue(value(form, "apushSealed"));
         muted = list(form, "apushMuted", Registration::muted);
         mentionsOnly = list(form, "apushMentionsOnly", v -> chat(v, true));
         quiet = list(form, "apushQuiet", v -> chat(v, false));

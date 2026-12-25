@@ -77,6 +77,24 @@ final class Rules {
         return !e.privateChat() && r.isQuiet(e.bare()) ? Verdict.QUIET : Verdict.PUSH;
     }
 
+    /**
+     * Whether the registration is woken for a room's line that this server cannot read: TRUE when its sender says that
+     * somebody is mentioned, FALSE when they say nothing, null for no wake. One that names the user in the clear is an
+     * ordinary mention, and not asked here.
+     */
+    static Boolean sealed(Registration r, Event e, String account, Server server, Settings settings, long nowSeconds) {
+        if (!r.sealed || r.key == null || r.callsOnly() || settings.sealedWindowMs() == 0 || !e.group() || !e.encrypted()
+            || !r.isMentionsOnly(e.bare()) || r.isMuted(e.bare(), nowSeconds)
+            || e.nick() != null && r.mentionsOnly.stream().anyMatch(c -> c.chat().equals(e.bare()) && e.nick().equals(c.nick()))
+            || isOwn(e, account, server)) {
+            return null;
+        }
+        if ("1".equals(e.any())) {
+            return true;
+        }
+        return "0".equals(e.any()) || e.kind() != Event.Kind.MESSAGE || e.noPush() || e.caption() ? null : false;
+    }
+
     /** A reply to the account, or in a room to a nick of ours there. */
     private static boolean repliesToUs(Registration r, Event e, String account) {
         Event.Mention to = Event.address(e.replyTo());

@@ -128,7 +128,7 @@ final class Taps implements PacketInterceptor {
             lanes.submit(user, d -> d.queued(user, resource, e, true));
             return;
         }
-        if (e.kind() == Event.Kind.OTHER) {
+        if (e.kind() == Event.Kind.OTHER && !(e.encrypted() && "1".equals(e.any()))) {
             return;
         }
         Settings settings = Settings.current();

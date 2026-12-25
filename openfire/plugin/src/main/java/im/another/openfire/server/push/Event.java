@@ -28,12 +28,15 @@ import java.util.function.Predicate;
  * @param history  a room's message with a delay: said earlier
  * @param body     whether it has a <body/> with text, whatever else it is
  * @param text     the body of a room's message, for the nick written in it
+ * @param encrypted a message to see that this server cannot read: OMEMO's, Megolm's
+ * @param any      the sender's word whether somebody is mentioned in it: "1", "0", or another value; null for none
  * @param at       when it came, unix ms
  */
 record Event(Kind kind, String from, String chat, String bare, String nick, boolean group, boolean privateChat,
              String id, String archiveId, String key, String name, boolean silent, boolean noPush, boolean caption,
              boolean forwarded, boolean history, String occupantId, List<Mention> mentions, String replyTo,
-             boolean body, String text, String callId, List<String> media, long at) {
+             boolean body, String text, String callId, List<String> media, boolean encrypted, String any,
+             long at) {
 
     enum Kind {
         /** A XEP-0353 call. */
@@ -157,13 +160,14 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             forwarded, group && delay != null && direct && !domain.equals(Jids.key(delay.attributeValue("from"))), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
             group ? mentions(msg) : List.of(), replyTo == null || replyTo.length() > 3071 ? null : replyTo, !text.isEmpty(),
             group && encrypted == null && !isUnreadable(msg) ? text.substring(0, Math.min(text.length(), TEXT_MAX)) : "",
-            propose == null ? null : shortId(Xml.attr(propose, "id")), media, at);
+            propose == null ? null : shortId(Xml.attr(propose, "id")), media,
+            isEncrypted(msg), shortId(Xml.attr(Xml.child(msg, "mention", Xml.HINTS), "any")), at);
     }
 
     /** The event without what only its first decision needs. */
     Event slim() {
         return new Event(kind, from, chat, bare, nick, group, privateChat, id, archiveId, key, name, silent, noPush,
-            caption, forwarded, history, occupantId, List.of(), replyTo, body, "", callId, media, at);
+            caption, forwarded, history, occupantId, List.of(), replyTo, body, "", callId, media, encrypted, any, at);
     }
 
     private static Element message(Element parent) {
@@ -193,6 +197,16 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         return body != null && !body.getText().isEmpty()
             || Xml.has(msg, "file-sharing", Xml.SFS) // an album's announcement
             || Xml.has(Xml.child(msg, "encrypted", Xml.OMEMO_LEGACY), "payload", Xml.OMEMO_LEGACY);
+    }
+
+    /** Whether its content is encrypted, not a sealed signal's or a key's alone. */
+    static boolean isEncrypted(Element msg) {
+        Element body = Xml.own(msg, "body");
+        boolean told = body != null && !body.getText().isEmpty();
+        Element megolm = Xml.child(msg, "event", Xml.MEGOLM);
+        return Xml.has(Xml.child(msg, "encrypted", Xml.OMEMO_LEGACY), "payload", Xml.OMEMO_LEGACY)
+            || told && (Xml.has(msg, "encrypted", Xml.OMEMO)
+                || megolm != null && "m.room.encrypted".equals(megolm.attributeValue("type")));
     }
 
     /** Archived, but no new thing to see: album sources, corrections, retractions, moderation, reactions. */

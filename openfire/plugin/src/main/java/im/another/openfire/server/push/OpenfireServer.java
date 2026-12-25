@@ -29,6 +29,7 @@ import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
 import org.xmpp.packet.Presence;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +93,21 @@ final class OpenfireServer implements Server {
     void look() {
         stamps = server.getPluginManager().isLoaded("monitoring")
             && JiveGlobals.getBooleanProperty("conversation.messageArchiving", false);
+        // no plugin sees a client's <active/>, so the change is looked for
+        List<LocalClientSession> front = new ArrayList<>();
+        synchronized (tracks) {
+            tracks.forEach((s, t) -> {
+                boolean active = s.getCsiManager().isActive();
+                if (active && t.idle && !s.isDetached()) {
+                    front.add(s);
+                }
+                t.idle = !active;
+            });
+        }
+        for (LocalClientSession s : front) {
+            JID a = s.getAddress();
+            lanes.submit(a.getNode(), d -> d.inUse(a.getNode(), a.getResource()));
+        }
     }
 
     // ---- sessions ---------------------------------------------------------

@@ -42,7 +42,8 @@ final class PushIqHandler extends IQHandler implements UserFeaturesProvider {
     /** What the account's disco#info names: push, and that this server does what the apush fields ask for. */
     @Override
     public Iterator<String> getFeatures() {
-        return List.of(Xml.PUSH, Xml.APUSH_FEATURE).iterator();
+        return (Settings.current().sealedWindowMs() == 0 ? List.of(Xml.PUSH, Xml.APUSH_FEATURE)
+            : List.of(Xml.PUSH, Xml.APUSH_FEATURE, Xml.SEALED_WAKE)).iterator();
     }
 
     /** Whether the stanza's address is the account that sent it: none, the server, or its own bare JID. */
