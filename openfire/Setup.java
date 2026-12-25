@@ -83,6 +83,7 @@ public class Setup {
         try (Connection db = database()) {
             db.setAutoCommit(false);
             if (version(db, "openfire") < 0) firstStart(db);
+            itemIds(db);
             settings(db);
             quota(db);
             password(db, "admin", need("ADMIN_PASSWORD"));
@@ -201,6 +202,20 @@ public class Setup {
         String now = String.format("%015d", System.currentTimeMillis());
         run(db, "UPDATE ofUser SET plainPassword = NULL, encryptedPassword = NULL, email = ?, creationDate = ?, modificationDate = ? "
             + "WHERE username = 'admin'", "admin@" + need("XMPP_DOMAIN"), now, now);
+    }
+
+    /**
+     * A bookmark's item is named by the room's address, which may be longer than the 100 characters Openfire keeps: 600 here,
+     * and the property beside it (openfire.properties). Not the 3071 bytes an address may have: a row of the index holds
+     * about 2700. PostgreSQL widens a column without touching its rows; an older image works with the wider one.
+     */
+    static void itemIds(Connection db) throws SQLException {
+        try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("SELECT atttypmod - 4 FROM pg_attribute "
+                + "WHERE attrelid = 'ofPubsubItem'::regclass AND attname = 'id'")) {
+            if (!r.next() || r.getInt(1) >= 600 || r.getInt(1) < 0) return;
+        }
+        script(db, "ALTER TABLE ofPubsubItem ALTER COLUMN id TYPE VARCHAR(600)");
+        say("the names of personal nodes' items may have 600 characters now");
     }
 
     static void settings(Connection db) throws Exception {

@@ -8,18 +8,19 @@ transaction of its own in that case.
 
 An item, or a node, with an identifier that is longer than the database allows
 is now refused with a not-acceptable error, instead of being acknowledged and
-lost. The maximum is set by the property xmpp.pubsub.id.max-length (default:
-100, the size of the columns).
+lost. The maximums are set by the properties xmpp.pubsub.item.id.max-length
+and xmpp.pubsub.node.id.max-length (default: 100, the size of the columns).
 
 diff --git a/i18n/src/main/resources/openfire_i18n.properties b/i18n/src/main/resources/openfire_i18n.properties
-index ba36d49..03057cd 100644
+index ba36d49..55254d7 100644
 --- a/i18n/src/main/resources/openfire_i18n.properties
 +++ b/i18n/src/main/resources/openfire_i18n.properties
-@@ -1473,6 +1473,7 @@ system_property.stream.management.location.enabled=Tell clients and other server
+@@ -1473,6 +1473,8 @@ system_property.stream.management.location.enabled=Tell clients and other server
  system_property.stream.management.location.terminate-others.enabled=When a Stream Management (XEP-0198) resumption attempt occurs on a cluster node that does not hold the detached session, terminate that session if it lives elsewhere in the cluster.
  system_property.stream.management.max-server.enabled=Announce how long streams are allowed to linger in 'detached' mode before being terminated.
  system_property.xmpp.muc.room.fmuc.enabled=Enables Federated MUC for Constrained Environments functionality (XEP-0289)
-+system_property.xmpp.pubsub.id.max-length=Maximum length (in characters) of the identifier of a pubsub node or item. Should not exceed the size of the corresponding database columns.
++system_property.xmpp.pubsub.item.id.max-length=Maximum length (in characters) of the identifier of a pubsub item. Should not exceed the size of the corresponding database column.
++system_property.xmpp.pubsub.node.id.max-length=Maximum length (in characters) of the identifier of a pubsub node. Should not exceed the size of the corresponding database columns.
  system_property.xmpp.pubsub.create.jid=Bare JIDs of users that are allowed to create nodes. An empty list means that anyone can create nodes.
  system_property.xmpp.pubsub.sysadmin.jid=Bare JIDs of users that are system administrators of the PubSub service. A sysadmin has the same permissions as a node owner.
  system_property.xmpp.pubsub.create.anyone=Returns the permission policy for creating nodes. A false value means that not anyone can create a node, only the JIDs listed in 'xmpp.pubsub.create.jid' are allowed to create nodes.
@@ -97,7 +98,7 @@ index 94995cc..f3e5a10 100644
          finally
          {
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
-index 60a30ed..54394e4 100644
+index 60a30ed..4f1f6fd 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 @@ -30,6 +30,7 @@ import org.jivesoftware.openfire.pubsub.models.AccessModel;
@@ -108,16 +109,27 @@ index 60a30ed..54394e4 100644
  import org.jivesoftware.util.TaskEngine;
  import org.jivesoftware.util.cache.CacheFactory;
  import org.slf4j.Logger;
-@@ -52,6 +53,17 @@ import java.util.concurrent.Future;
+@@ -52,6 +53,28 @@ import java.util.concurrent.Future;
   */
  public class PubSubEngine
  {
 +    /**
-+     * The maximum length (in characters) of the identifier of a node or of an item. Longer identifiers are refused. This
-+     * should not exceed the size of the corresponding columns in the database.
++     * The maximum length (in characters) of the identifier of a node. A longer identifier is refused. This should not
++     * exceed the size of the corresponding columns in the database.
 +     */
-+    public static final SystemProperty<Integer> MAX_ID_LENGTH = SystemProperty.Builder.ofType(Integer.class)
-+        .setKey("xmpp.pubsub.id.max-length")
++    public static final SystemProperty<Integer> MAX_NODE_ID_LENGTH = SystemProperty.Builder.ofType(Integer.class)
++        .setKey("xmpp.pubsub.node.id.max-length")
++        .setDefaultValue(100)
++        .setMinValue(1)
++        .setDynamic(true)
++        .build();
++
++    /**
++     * The maximum length (in characters) of the identifier of an item. A longer identifier is refused. This should not
++     * exceed the size of the corresponding column in the database.
++     */
++    public static final SystemProperty<Integer> MAX_ITEM_ID_LENGTH = SystemProperty.Builder.ofType(Integer.class)
++        .setKey("xmpp.pubsub.item.id.max-length")
 +        .setDefaultValue(100)
 +        .setMinValue(1)
 +        .setDynamic(true)
@@ -126,25 +138,25 @@ index 60a30ed..54394e4 100644
      private static final Logger Log = LoggerFactory.getLogger(PubSubEngine.class);
  
      private static final Interner<JID> userMutex = Interners.newWeakInterner();
-@@ -425,6 +437,13 @@ public class PubSubEngine
+@@ -425,6 +448,13 @@ public class PubSubEngine
                      return;
                  }
              }
 +            // Check that the item can be stored
 +            final String itemID = item.attributeValue("id");
-+            if (itemID != null && itemID.length() > MAX_ID_LENGTH.getValue()) {
-+                Log.debug("Refusing item published by '{}' to node '{}', as its identifier is longer than {} characters.", iq.getFrom(), nodeID, MAX_ID_LENGTH.getValue());
++            if (itemID != null && itemID.length() > MAX_ITEM_ID_LENGTH.getValue()) {
++                Log.debug("Refusing item published by '{}' to node '{}', as its identifier is longer than {} characters.", iq.getFrom(), nodeID, MAX_ITEM_ID_LENGTH.getValue());
 +                sendErrorPacket(iq, PacketError.Condition.not_acceptable, null);
 +                return;
 +            }
              items.add(item);
          }
  
-@@ -1319,6 +1338,10 @@ public class PubSubEngine
+@@ -1319,6 +1349,10 @@ public class PubSubEngine
              }
              while (service.getNode(newNodeID) != null);
          }
-+        else if (nodeID.length() > MAX_ID_LENGTH.getValue()) {
++        else if (nodeID.length() > MAX_NODE_ID_LENGTH.getValue()) {
 +            // The node can not be stored.
 +            return new CreateNodeResponse(PacketError.Condition.not_acceptable, null, null);
 +        }
