@@ -563,14 +563,19 @@ cat > /tmp/README.message-bounds <<EOF
 mod_message_bounds $MESSAGE_BOUNDS_VERSION -- a limit on the size and structure of a message, for ejabberd $RELEASE (ProcessOne .deb)
 
 A message from a client, another server or a component that is larger than
-max_size bytes, has more than max_elements elements or is nested deeper than
-max_depth levels is refused: its sender gets <not-acceptable/> "The message
-is too large", nobody else gets it, and it is not archived. The stream stays.
-A listener'"'"'s own max_stanza_size is for every stanza and ends the stream;
-from a client the smaller of the two is what holds.
+max_size bytes, has more than max_elements elements (or as many attributes) or
+is nested deeper than max_depth levels is refused: its sender gets
+<policy-violation/> "The message is too large", nobody else gets it, and it is
+not archived. Another server and a component may send a little more (4096
+bytes, 64 elements, 8 levels). A presence is held to the same and dropped; what
+is published to a node is held to the elements and levels.
 
-A pubsub event without a body is not held to max_size. An archive'"'"'s results
-from another server'"'"'s room pass whatever they are.
+Not held to it: any other iq, the size of a pubsub event without a body, and
+what another server'"'"'s archive sends to who asked it.
+
+The stream stays, unless its own limit is reached first: a listener'"'"'s
+max_stanza_size, which is for every stanza. From a client the smaller of the
+two is what holds.
 
 In /opt/ejabberd/conf/ejabberd.yml, under modules:
 
@@ -594,7 +599,7 @@ This package depends on exactly $DEPENDS: rebuild it
 EOF
 pack ejabberd-mod-message-bounds "$MESSAGE_BOUNDS_VERSION" "Description: a limit on the size and structure of a message for ejabberd (mod_message_bounds)
  Refuses a message that is too large, or has too many or too deeply nested
- elements, to its sender with <not-acceptable/>; the stream stays.
+ elements, to its sender with <policy-violation/>.
  Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.message-bounds mod_message_bounds
 { printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd $RELEASE (ProcessOne .deb)"
   cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw

@@ -25,6 +25,11 @@ ejabberd_test_() ->
 			       {"MUC/Sub's event by the message inside", fun mucsub/0},
 			       {"a carbon by the message inside", fun carbon/0},
 			       {"an archive's result", fun archive/0},
+			       {"another server and a component have a margin", fun margin/0},
+			       {"an iq that publishes", fun publish/0},
+			       {"presence", fun presence/0},
+			       {"attributes", fun attributes/0},
+			       {"the log", fun log/0},
 			       {"wrapped messages count whole", fun wrapped/0},
 			       {"the answer", fun answer/0},
 			       {"the client's hook", fun user_send_packet_hook/0},
@@ -58,19 +63,26 @@ padded(Size, Host) -> sized(Size, fun(N) -> msg([el(<<"pad">>, <<"test">>, [text
 many(N) -> msg([el(<<"a">>, []) || _ <- lists:seq(2, N)]).
 deep(N) -> msg([lists:foldl(fun(_, El) -> el(<<"a">>, [El]) end, el(<<"a">>, []), lists:seq(3, N))]).
 
-%% pass | refused, the same at every way in (what a server or a component sends).
-%% A client's answer goes down its stream, which a test has none of: the hook
-%% itself is asked with errors, which get none (user_send_packet_hook).
-way(user_send_packet, #message{from = #jid{lserver = Host}} = Msg) ->
-    case mod_message_bounds:refused(Host, client, Msg) of true -> refused; false -> pass end;
+%% pass | refused, or no_store: passed on with that hint added. A client's
+%% answer goes down its stream, which a test has none of: the hook itself is
+%% asked with errors, which get none (user_send_packet_hook).
+way(user_send_packet, Msg) ->
+    #jid{lserver = Host} = xmpp:get_from(Msg),
+    case mod_message_bounds:verdict(Host, client, Msg) of refused -> refused; {pass, Msg} -> pass; {pass, _} -> no_store end;
 way(Hook, Msg) ->
     judged(mod_message_bounds:Hook({Msg, st}), Msg, st).
 
 judged({Msg, State}, Msg, State) -> pass;
-judged({stop, {drop, State}}, _Msg, State) -> refused.
+judged({stop, {drop, State}}, _Msg, State) -> refused;
+judged({#message{sub_els = Els} = New, State}, #message{sub_els = Old} = Msg, State) ->
+    ?assertEqual(Msg#message{sub_els = Old ++ [#hint{type = 'no-store'}]}, New#message{sub_els = Els}),
+    no_store.
 
+%% A client's; and by the default numbers with no margin what a client may.
 judge(Msg) ->
-    [Same] = lists:usort([way(H, Msg) || H <- [user_send_packet, s2s_receive_packet, component_send_packet]]),
+    way(user_send_packet, Msg).
+others(Msg) ->
+    [Same] = lists:usort([way(H, Msg) || H <- [s2s_receive_packet, component_send_packet]]),
     Same.
 
 %%--------------------------------------------------------------------
@@ -110,7 +122,7 @@ devices() ->
     Keys = [#xmlel{name = <<"key">>, attrs = [{<<"rid">>, integer_to_binary(2147480000 + I)}], children = [text(132)]}
 	    || I <- lists:seq(1, 2000)],
     Msg = msg([el(<<"encrypted">>, <<"eu.siacs.conversations.axolotl">>, [el(<<"header">>, Keys), el(<<"payload">>, [text(100)])])]),
-    ?assertEqual(ok, mod_message_bounds:check(xmpp:encode(Msg), infinity, 4096, 64)),
+    ?assertEqual(ok, mod_message_bounds:check(message, xmpp:encode(Msg), [infinity, 4096, 64])),
     ?debugFmt("an OMEMO message to 2000 devices: ~b bytes", [bytes(Msg)]).
 
 event(Item) -> el(<<"event">>, ?NS_PUBSUB_EVENT, [#xmlel{name = <<"items">>, attrs = [{<<"node">>, <<"n">>}], children = [el(<<"item">>, Item)]}]).
@@ -143,33 +155,115 @@ carbon() ->
      end || Name <- [<<"received">>, <<"sent">>]],
     ?assertEqual(refused, judge(msg([el(<<"sent">>, ?NS_CARBONS_2, []), large()]))).
 
+%% Not looked at: what an archive sends, a <result/> alone (or with hints not
+%% to keep it) from an address without a resource to one with. Past a bound it
+%% is passed on not to be kept.
 archive() ->
-    Result = el(<<"result">>, ?NS_MAM_2, [el(<<"forwarded">>, ?NS_FORWARD, [xmpp:encode(many(4097), ?NS_CLIENT), large()])]),
-    Room = (msg([Result]))#message{from = jid:make(<<"room">>, ?HOST)},
-    ?assertEqual(pass, way(s2s_receive_packet, Room)),
-    ?assertEqual(pass, way(component_send_packet, Room)),
-    ?assertEqual(refused, way(user_send_packet, Room)),
-    ?assertEqual(refused, judge(msg([Result]))),
-    ?assertEqual(refused, way(s2s_receive_packet, Room#message{sub_els = [Result, el(<<"body">>, [])]})).
+    Result = fun(Els) -> el(<<"result">>, ?NS_MAM_2, [el(<<"forwarded">>, ?NS_FORWARD, Els)]) end,
+    Over = Result([xmpp:encode(many(4200), ?NS_CLIENT)]),
+    Msg = (msg([Over]))#message{from = jid:make(<<"room">>, ?HOST), to = jid:make(<<"bob">>, ?HOST, <<"phone">>)},
+    Hint = fun(Name) -> el(Name, ?NS_HINTS, []) end,
+    ?assertEqual(no_store, others(Msg)),
+    ?assertEqual(no_store, others(Msg#message{sub_els = [Over, Hint(<<"no-copy">>)]})),
+    ?assertEqual(pass, others(Msg#message{sub_els = [Over, Hint(<<"no-store">>)]})),
+    ?assertEqual(pass, others(Msg#message{sub_els = [Result([xmpp:encode(many(100), ?NS_CLIENT)])]})),
+    [?assertEqual(refused, others(M))
+     || M <- [Msg#message{to = jid:make(<<"bob">>, ?HOST)},			% nobody asked from there
+	      Msg#message{from = jid:make(<<"room">>, ?HOST, <<"x">>)},
+	      Msg#message{sub_els = [Over, Hint(<<"store">>)]},
+	      Msg#message{sub_els = [Over, el(<<"no-store">>, <<"test">>, [])]},
+	      Msg#message{sub_els = [Over, Over]},
+	      Msg#message{subject = xmpp:mk_text(<<"s">>)},
+	      Msg#message{body = xmpp:mk_text(<<"b">>)},
+	      Msg#message{sub_els = [el(<<"result">>, ?NS_MAM_2, []), el(<<"a">>, (many(4200))#message.sub_els)]}]],
+    ?assertEqual(refused, way(user_send_packet, Msg)).
+
+%% A room service elsewhere adds its own to a line of the most a client may send.
+margin() ->
+    ?assertEqual(pass, others(many(4096 + 64))),
+    ?assertEqual(refused, others(many(4096 + 65))),
+    ?assertEqual(pass, others(deep(64 + 8))),
+    ?assertEqual(refused, others(deep(64 + 9))),
+    ?assertEqual(pass, others(padded(262144 + 4096))),
+    ?assertEqual(refused, others(padded(262144 + 4097))).
+
+%% It becomes a message to others: the elements and the depth, not the size.
+publish() ->
+    IQ = fun(Type, Els) -> #iq{type = Type, id = <<"i1">>, from = jid:make(<<"ann">>, ?HOST, <<"p">>), to = jid:make(<<"ann">>, ?HOST), sub_els = Els} end,
+    Item = fun(Els) -> el(<<"item">>, Els) end,
+    Pubsub = fun(Name, Els) -> el(<<"pubsub">>, ?NS_PUBSUB, [el(Name, [Item(Els)])]) end,
+    Many = fun(N) -> [el(<<"a">>, []) || _ <- lists:seq(1, N)] end,
+    [Deep] = (deep(64))#message.sub_els,		% 63 levels of its own
+    Publish = fun(Els) -> IQ(set, [Pubsub(<<"publish">>, Els)]) end,
+    ?assertEqual(pass, judge(Publish(Many(4092)))),
+    ?assertEqual(refused, judge(Publish(Many(4093)))),
+    ?assertEqual(refused, judge(Publish([Deep]))),
+    ?assertEqual(pass, judge(Publish([large()]))),
+    ?assertEqual(pass, others(Publish(Many(4093)))),
+    ?assertEqual(refused, others(Publish(Many(4093 + 64)))),
+    %% a component's as the user (XEP-0356)
+    Inner = #xmlel{name = <<"iq">>, attrs = [{<<"xmlns">>, ?NS_CLIENT}, {<<"type">>, <<"set">>}], children = [Pubsub(<<"publish">>, Many(4200))]},
+    ?assertEqual(refused, others(IQ(set, [el(<<"privileged_iq">>, <<"urn:xmpp:privilege:2">>, [Inner])]))),
+    [?assertEqual(pass, judge(M)) || M <- [IQ(get, [Pubsub(<<"publish">>, Many(4200))]), IQ(set, [Pubsub(<<"retract">>, Many(4200))]),
+					  IQ(set, [el(<<"query">>, <<"test">>, Many(4200))]), IQ(result, [])]],
+    %% the answer
+    ejabberd_router:register_route(<<"peer.example">>, ?HOST),
+    Peer = jid:make(<<"eve">>, <<"peer.example">>, <<"r">>),
+    {stop, {drop, st}} = mod_message_bounds:s2s_receive_packet({(Publish(Many(4200)))#iq{from = Peer}, st}),
+    Err = receive {route, E} -> E after 5000 -> none end,
+    ejabberd_router:unregister_route(<<"peer.example">>),
+    ?assertMatch(#iq{type = error, id = <<"i1">>, to = Peer}, Err),
+    ?assertMatch(#stanza_error{type = modify, reason = 'policy-violation'}, xmpp:get_error(Err)),
+    ?assertMatch([_], (xmpp:encode(Err))#xmlel.children).
+
+%% The same bounds, and nobody is told.
+presence() ->
+    ejabberd_router:register_route(<<"peer.example">>, ?HOST),
+    Pres = fun(Type, Els) -> #presence{type = Type, from = jid:make(<<"eve">>, <<"peer.example">>), to = jid:make(<<"bob">>, ?HOST), sub_els = Els} end,
+    [begin
+	 ?assertEqual(pass, others(Pres(Type, (many(4000))#message.sub_els))),
+	 ?assertEqual(refused, others(Pres(Type, (many(4200))#message.sub_els))),
+	 ?assertEqual(refused, others(Pres(Type, (deep(80))#message.sub_els))),
+	 ?assertEqual(refused, others(Pres(Type, [large()])))
+     end || Type <- [subscribe, available]],
+    receive {route, _} = R -> ?assertEqual(none, R) after 200 -> ok end,
+    ejabberd_router:unregister_route(<<"peer.example">>),
+    State = #{lserver => ?HOST},
+    ?assertEqual({stop, {drop, State}}, mod_message_bounds:user_send_packet({Pres(available, (many(4200))#message.sub_els), State})).
+
+%% As many attributes as elements, all together.
+attributes() ->
+    Attrs = fun(N) -> msg([#xmlel{name = <<"a">>, attrs = [{<<"a", (integer_to_binary(I))/binary>>, <<"1">>} || I <- lists:seq(1, N)]}]) end,
+    ?assertEqual(pass, judge(Attrs(4000))),
+    ?assertEqual(refused, judge(Attrs(4097))).
+
+%% Five lines a minute, then one that says how many there were.
+log() ->
+    mod_message_bounds:log_line(999998),
+    mod_message_bounds:log_line(999999),
+    ?assertEqual([{true, 0}, {true, 0}, {true, 0}, {true, 0}, {true, 0}, false, false],
+		 [mod_message_bounds:log_line(1000000) || _ <- lists:seq(1, 7)]),
+    ?assertEqual({true, 2}, mod_message_bounds:log_line(1000001)),
+    ?assertEqual({true, 0}, mod_message_bounds:log_line(1000002)).
 
 wrapped() ->
     Forwarded = el(<<"forwarded">>, ?NS_FORWARD, [xmpp:encode(padded(262000), ?NS_CLIENT)]),
     ?assertEqual(refused, judge(msg([el(<<"privilege">>, ?NS_PRIVILEGE, [Forwarded])]))),
-    ?assertEqual(refused, judge((padded(262145))#message{type = groupchat})).
+    ?assertEqual(refused, judge((padded(262150))#message{type = groupchat})).
 
-%% <not-acceptable/> to the sender with the id and nothing else of it; none
+%% <policy-violation/> to the sender with the id and nothing else of it; none
 %% to an error. What is sent goes to a route of the test's own.
 answer() ->
     ejabberd_router:register_route(<<"peer.example">>, ?HOST),
     Peer = jid:make(<<"eve">>, <<"peer.example">>, <<"r">>),
     Bob = jid:make(<<"bob">>, ?HOST),
-    Msg = (many(4097))#message{from = Peer, to = Bob, body = xmpp:mk_text(<<"hello">>), thread = #message_thread{data = <<"t">>}},
+    Msg = (many(4200))#message{from = Peer, to = Bob, body = xmpp:mk_text(<<"hello">>), thread = #message_thread{data = <<"t">>}},
     [begin
 	 {stop, {drop, st}} = mod_message_bounds:Hook({Msg, st}),
 	 Err = receive {route, E} -> E after 5000 -> none end,
 	 ?assertMatch(#message{type = error, id = <<"m1">>, from = Bob, to = Peer, body = [], thread = undefined}, Err),
 	 ?assertMatch([_], (xmpp:encode(Err))#xmlel.children),
-	 ?assertMatch(#stanza_error{type = modify, reason = 'not-acceptable', text = [#text{data = <<"The message is too large">>}]},
+	 ?assertMatch(#stanza_error{type = modify, reason = 'policy-violation', text = [#text{data = <<"The message is too large">>}]},
 		      xmpp:get_error(Err)),
 	 {stop, {drop, st}} = mod_message_bounds:Hook({Msg#message{type = error}, st}),
 	 receive {route, _} = R -> ?assertEqual(none, R) after 200 -> ok end
@@ -189,10 +283,10 @@ others() ->
     Large = [large()],
     [?assertEqual({P, #{lserver => ?HOST}}, mod_message_bounds:H({P, #{lserver => ?HOST}}))
      || H <- [user_send_packet, s2s_receive_packet, component_send_packet],
-	P <- [#iq{type = set, id = <<"1">>, sub_els = Large}, #presence{sub_els = Large}]].
+	P <- [#iq{type = set, id = <<"1">>, from = jid:make(<<"ann">>, ?HOST), to = jid:make(?HOST), sub_els = Large}, #stream_error{}]].
 
 unloaded() ->
-    Msg = many(4097),
+    Msg = many(4200),
     ok = gen_mod:stop_module(?OFF, mod_message_bounds),
     Off = Msg#message{from = jid:make(<<"ann">>, ?OFF, <<"p">>), to = jid:make(<<"bob">>, ?OFF)},
     ?assertEqual(pass, judge(Off)),

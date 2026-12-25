@@ -2,27 +2,38 @@
 %%%
 %%% A <message/> from a client, another server or a component is refused
 %%% when it is larger than max_size bytes, holds more than max_elements
-%%% elements or is nested deeper than max_depth levels. Its sender gets
-%%% <not-acceptable/> (type modify) with nothing of the message in it; a
-%%% message of type error is dropped without an answer. The stream stays: a
-%%% listener's own max_stanza_size, which ends it, is a limit apart.
+%%% elements, or as many attributes, or is nested deeper than max_depth
+%%% levels. Its sender gets <policy-violation/> (type modify) with nothing of
+%%% the message in it; a message of type error is dropped without an answer.
+%%% The stream stays: a listener's own max_stanza_size, which ends it, is a
+%%% limit apart. The same holds for
+%%%
+%%%   - a <presence/>, which is dropped without an answer;
+%%%   - an iq that publishes to a node (XEP-0060, a component's as the user by
+%%%     XEP-0356 too), which becomes a message to others: its elements,
+%%%     attributes and depth, not its size.
 %%%
 %%% It is looked at where it comes in (user_send_packet, s2s_receive_packet,
 %%% component_send_packet), before the archive, the offline store, carbons,
-%%% push and the rooms. What the server makes itself (an account's archive
-%%% results, carbons, PEP's events) is not looked at.
+%%% push, the roster and the rooms. What the server makes itself (an
+%%% account's archive results, carbons, PEP's events) is not looked at.
+%%% Another server and a component have a margin over a client (?MORE_*): a
+%%% room there adds its own to a member's message.
 %%%
-%%% Counted: every element, the <message/> too, which is level 1. The size is
+%%% Counted: every element, the stanza too, which is level 1. The size is
 %%% the stanza's as XML, with the from the server stamps, whatever wraps the
 %%% message; but
 %%%
-%%%   - a pubsub event is held to the elements and the depth alone where it is
-%%%     the content: no <body/> and no <encrypted/> beside it;
-%%%   - MUC/Sub's event and a carbon are judged by the message inside;
-%%%   - in these the rest, what is beside the content, is held to max_size too;
-%%%   - an archive's <result/> (XEP-0313) from another server or a component
-%%%     is not looked at when it comes from an address without a resource, as
-%%%     an archive's does, with no <body/> and no <encrypted/> beside it.
+%%%   - a pubsub event is held to all but the size where it is the content:
+%%%     no <body/> and no <encrypted/> beside it;
+%%%   - the size of MUC/Sub's event and of a carbon is that of the message
+%%%     inside;
+%%%   - in these the rest, what is beside the content, is held to max_size too.
+%%%
+%%% What an archive sends to who asked it (XEP-0313, from another server or a
+%%% component) is not refused: a <result/>, alone or with hints not to keep
+%%% it, from an address without a resource to one with. Past a bound it is
+%%% passed on with <no-store/> (XEP-0334), so that it is kept nowhere.
 -module(mod_message_bounds).
 -behaviour(gen_mod).
 
@@ -37,11 +48,18 @@
 -endif.
 
 -define(TEXT, <<"The message is too large">>).
+%% The margin of another server and of a component.
+-define(MORE_SIZE, 4096).
+-define(MORE_ELEMENTS, 64).
+-define(MORE_DEPTH, 8).
+%% The most lines a minute in the log.
+-define(LINES, 5).
 
 %%--------------------------------------------------------------------
 %% gen_mod
 %%--------------------------------------------------------------------
 start(_Host, _Opts) ->
+    persistent_term:get(?MODULE, none) /= none orelse persistent_term:put(?MODULE, counters:new(2, [])),
     {ok, [{hook, user_send_packet, user_send_packet, 1},	% after mod_guests' fence (0)
 	  {hook, s2s_receive_packet, s2s_receive_packet, 1},
 	  {hook, component_send_packet, component_send_packet, 1, global}]}.
@@ -70,36 +88,33 @@ mod_doc() ->
       opts => [{max_size, #{value => "Bytes",
 			    desc => "The most bytes of a message as XML; 0 is no limit. The default is 262144."}},
 	       {max_elements, #{value => "Number",
-				desc => "The most elements in a message; 0 is no limit. The default is 4096."}},
+				desc => "The most elements in a message, and the most attributes; 0 is no limit. The default is 4096."}},
 	       {max_depth, #{value => "Number",
 			     desc => "The most levels of nesting; 0 is no limit. The default is 64."}}]}.
 
 %%--------------------------------------------------------------------
 %% The hooks
 %%--------------------------------------------------------------------
-user_send_packet({#message{} = Msg, #{lserver := Host} = State} = Acc) ->
-    case refused(Host, client, Msg) of
-	false -> Acc;
-	true -> {stop, {drop, answer(Msg, fun(Err) -> ejabberd_c2s:send(State, Err) end, State)}}
-    end;
+user_send_packet({Pkt, #{lserver := Host} = State} = Acc) when ?is_stanza(Pkt) ->
+    judge(Host, client, Acc, fun(Err) -> ejabberd_c2s:send(State, Err) end);
 user_send_packet(Acc) ->
     Acc.
 
-s2s_receive_packet({#message{to = To} = Msg, State} = Acc) ->
-    case refused(host(To), server, Msg) of
-	false -> Acc;
-	true -> {stop, {drop, answer(Msg, fun(Err) -> ejabberd_router:route(Err), State end, State)}}
-    end;
+s2s_receive_packet({Pkt, State} = Acc) when ?is_stanza(Pkt) ->
+    judge(host(xmpp:get_to(Pkt)), server, Acc, fun(Err) -> ejabberd_router:route(Err), State end);
 s2s_receive_packet(Acc) ->
     Acc.
 
-component_send_packet({#message{from = From} = Msg, State} = Acc) ->
-    case refused(host(From), component, Msg) of
-	false -> Acc;
-	true -> {stop, {drop, answer(Msg, fun(Err) -> ejabberd_router:route(Err), State end, State)}}
-    end;
+component_send_packet({Pkt, State} = Acc) when ?is_stanza(Pkt) ->
+    judge(host(xmpp:get_from(Pkt)), component, Acc, fun(Err) -> ejabberd_router:route(Err), State end);
 component_send_packet(Acc) ->
     Acc.
+
+judge(Host, Source, {Pkt, State}, Send) ->
+    case verdict(Host, Source, Pkt) of
+	{pass, Pkt1} -> {Pkt1, State};
+	refused -> {stop, {drop, answer(Pkt, Send, State)}}
+    end.
 
 %% The host whose settings hold for an address of this server's or of a component's.
 host(#jid{lserver = Domain}) ->
@@ -107,64 +122,125 @@ host(#jid{lserver = Domain}) ->
     catch _:_ -> ejabberd_config:get_myname()
     end.
 
-%% None on a host without the module (component_send_packet is every host's).
-refused(Host, Source, Msg) ->
-    gen_mod:is_loaded(Host, ?MODULE) andalso
-	begin
-	    Opts = gen_mod:get_module_opts(Host, ?MODULE),
-	    [Size, Elements, Depth] = [bound(gen_mod:get_opt(O, Opts)) || O <- [max_size, max_elements, max_depth]],
-	    El = xmpp:encode(Msg),
-	    Why = case is_archive_result(Source, Msg, El) of
-		      true -> ok;
-		      false -> check(El, Size, Elements, Depth)
-		  end,
-	    Why /= ok andalso
-		begin
-		    ?INFO_MSG("Message from ~ts to ~ts refused: ~ts",
-			      [jid:encode(Msg#message.from), to(Msg), Why]),
-		    true
-		end
-	end.
+%% Passed on, perhaps with a hint not to keep it, or refused; passed on on a
+%% host without the module (component_send_packet is every host's).
+verdict(Host, Source, Pkt) ->
+    case gen_mod:is_loaded(Host, ?MODULE) andalso kind(Pkt) of
+	false ->
+	    {pass, Pkt};
+	Kind ->
+	    El = xmpp:encode(Pkt),
+	    case check(Kind, El, bounds(Host, Source)) of
+		ok ->
+		    {pass, Pkt};
+		Why ->
+		    case Source /= client andalso is_archive_result(Pkt, El) of
+			true -> {pass, no_store(Pkt)};
+			false -> log(Pkt, Why), refused
+		    end
+	    end
+    end.
 
-to(#message{to = undefined}) -> <<"itself">>;
-to(#message{to = To}) -> jid:encode(To).
+%% What a stanza is held to, or false: nothing.
+kind(#message{}) -> message;
+kind(#presence{}) -> presence;
+kind(#iq{type = set, sub_els = [_ | _]} = IQ) -> publishes(xmpp:encode(IQ)) andalso publish;
+kind(_) -> false.
+
+publishes(#xmlel{children = Els}) ->
+    lists:any(fun(#xmlel{name = <<"pubsub">>, children = C}) -> lists:keymember(<<"publish">>, #xmlel.name, C);
+		 (#xmlel{name = <<"privileged_iq">>, children = C}) -> lists:any(fun publishes/1, [E || #xmlel{} = E <- C]);
+		 (_) -> false
+	      end, Els).
+
+bounds(Host, Source) ->
+    Opts = gen_mod:get_module_opts(Host, ?MODULE),
+    More = fun(_, _) when Source == client -> 0; (_, N) -> N end,
+    [bound(gen_mod:get_opt(Opt, Opts), More(Opt, N))
+     || {Opt, N} <- [{max_size, ?MORE_SIZE}, {max_elements, ?MORE_ELEMENTS}, {max_depth, ?MORE_DEPTH}]].
+
+log(Pkt, Why) ->
+    case log_line(erlang:system_time(second) div 60) of
+	false ->
+	    ok;
+	{true, More} ->
+	    More > 0 andalso ?INFO_MSG("~b more messages were refused, not in this log", [More]),
+	    ?INFO_MSG("A ~ts from ~ts to ~ts is refused: ~ts",
+		      [element(1, Pkt), jid:encode(xmpp:get_from(Pkt)), to(xmpp:get_to(Pkt)), Why])
+    end.
+
+%% ?LINES times {true, 0} in a MINUTE, then false; {true, N} at the first of a
+%% later one, N the lines left out. Two processes at once may cost a line.
+log_line(Minute) ->
+    C = persistent_term:get(?MODULE),
+    case counters:get(C, 1) of
+	Minute ->
+	    counters:add(C, 2, 1),
+	    counters:get(C, 2) =< ?LINES andalso {true, 0};
+	_ ->
+	    More = max(0, counters:get(C, 2) - ?LINES),
+	    counters:put(C, 1, Minute),
+	    counters:put(C, 2, 1),
+	    {true, More}
+    end.
+
+to(undefined) -> <<"itself">>;
+to(To) -> jid:encode(To).
 
 %% 0 is no limit; an atom is greater than any number.
-bound(0) -> infinity;
-bound(N) -> N.
+bound(0, _More) -> infinity;
+bound(N, More) -> N + More.
 
-%% No answer to an error; else one with nothing of the message but its id.
+%% None to an error and to a presence; else one with nothing of the stanza
+%% but its id.
 answer(#message{type = error}, _Send, State) ->
     State;
+answer(#presence{}, _Send, State) ->
+    State;
 answer(#message{id = Id, from = From, to = To, lang = Lang}, Send, _State) ->
-    Sender = case To of undefined -> jid:remove_resource(From); _ -> To end,
-    Send(#message{type = error, id = Id, from = Sender, to = From,
-		  sub_els = [xmpp:err_not_acceptable(?TEXT, Lang)]}).
+    Send(#message{type = error, id = Id, from = answers(From, To), to = From, sub_els = error_els(Lang)});
+answer(#iq{id = Id, from = From, to = To, lang = Lang}, Send, _State) ->
+    Send(#iq{type = error, id = Id, from = answers(From, To), to = From, sub_els = error_els(Lang)}).
+
+answers(From, undefined) -> jid:remove_resource(From);
+answers(_From, To) -> To.
+
+%% not <not-acceptable/>, which a room answers who is not in it (XEP-0045)
+error_els(Lang) -> [xmpp:err_policy_violation(?TEXT, Lang)].
+
+no_store(#message{sub_els = Els} = Msg) ->
+    case [El || #xmlel{} = El <- (xmpp:encode(Msg))#xmlel.children, is_hint(El, [<<"no-store">>])] of
+	[_ | _] -> Msg;
+	[] -> Msg#message{sub_els = Els ++ [#hint{type = 'no-store'}]}
+    end.
 
 %%--------------------------------------------------------------------
 %% The bounds
 %%--------------------------------------------------------------------
-%% ok, or which bound the message is past. One pass over the elements, which
+%% ok, or which bound the stanza is past. One pass over the elements, which
 %% ends at the bound.
-check(El, Size, Elements, Depth) ->
-    try count([El], 1, 0, Elements, Depth) of
+check(Kind, El, [Size, Elements, Depth]) ->
+    try count([El], 1, {0, 0}, Elements, Depth) of
 	_ ->
-	    case Size == infinity orelse fits(El, Size) of
+	    case Size == infinity orelse Kind == publish orelse size_of(El) =< Size
+		orelse Kind == message andalso fits(El, Size) of
 		true -> ok;
 		false -> <<"too large">>
 	    end
     catch throw:Why -> Why
     end.
 
-count([#xmlel{children = Els} | T], Level, N, Elements, Depth) ->
+count([#xmlel{attrs = Attrs, children = Els} | T], Level, {N, A}, Elements, Depth) ->
+    A1 = A + length(Attrs),
     if Level > Depth -> throw(<<"nested too deeply">>);
        N >= Elements -> throw(<<"too many elements">>);
-       true -> count(T, Level, count(Els, Level + 1, N + 1, Elements, Depth), Elements, Depth)
+       A1 > Elements -> throw(<<"too many attributes">>);
+       true -> count(T, Level, count(Els, Level + 1, {N + 1, A1}, Elements, Depth), Elements, Depth)
     end;
-count([_ | T], Level, N, Elements, Depth) ->
-    count(T, Level, N, Elements, Depth);
-count([], _Level, N, _Elements, _Depth) ->
-    N.
+count([_ | T], Level, Counted, Elements, Depth) ->
+    count(T, Level, Counted, Elements, Depth);
+count([], _Level, Counted, _Elements, _Depth) ->
+    Counted.
 
 fits(El, Max) ->
     Size = size_of(El),
@@ -213,10 +289,14 @@ is_plain(#xmlel{children = Els}) ->
 		 (_) -> false
 	      end, Els).
 
-%% A client has no archive to answer from.
-is_archive_result(client, _Msg, _El) ->
-    false;
-is_archive_result(_Source, #message{from = #jid{lresource = <<>>}}, El) ->
-    fxml:get_subtag_with_xmlns(El, <<"result">>, ?NS_MAM_2) /= false andalso not is_plain(El);
-is_archive_result(_Source, _Msg, _El) ->
+%% What an archive sends to who asked it, and nothing that only looks like it.
+is_archive_result(#message{from = #jid{lresource = <<>>}, to = #jid{lresource = R}}, #xmlel{children = Els}) when R /= <<>> ->
+    case [El || #xmlel{} = El <- Els, not is_hint(El, [<<"no-store">>, <<"no-copy">>, <<"no-permanent-store">>])] of
+	[#xmlel{name = <<"result">>} = El] -> fxml:get_tag_attr_s(<<"xmlns">>, El) == ?NS_MAM_2;
+	_ -> false
+    end;
+is_archive_result(_Pkt, _El) ->
     false.
+
+is_hint(#xmlel{name = Name} = El, Names) ->
+    lists:member(Name, Names) andalso fxml:get_tag_attr_s(<<"xmlns">>, El) == ?NS_HINTS.

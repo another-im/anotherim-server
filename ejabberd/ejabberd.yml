@@ -803,9 +803,9 @@ modules:
   ## A limit on the size and structure of a message
   ## (ejabberd/modules/mod_message_bounds): one from a client, another
   ## server or a component that is larger, has more elements or is nested
-  ## deeper is refused to its sender with <not-acceptable/>, and the stream
-  ## stays; 0 is no limit. A listener's max_stanza_size (above) is for every
-  ## stanza and ends the stream (docs/settings.md).
+  ## deeper is refused to its sender with <policy-violation/>; 0 is no
+  ## limit. A listener's max_stanza_size (above) is for every stanza and
+  ## ends the stream (docs/settings.md, "The size of a message").
   mod_message_bounds:
     max_size: 262144
     max_elements: 4096
