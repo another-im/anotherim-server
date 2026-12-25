@@ -1,0 +1,25 @@
+# The ejabberd mod_message_bounds_tests starts: example.com on the module's
+# defaults, small.example with small numbers, off.example with none (0).
+hosts:
+  - example.com
+  - small.example
+  - off.example
+loglevel: info
+default_db: mnesia
+auth_method: mnesia
+listen: []
+modules:
+  mod_message_bounds: {}
+host_config:
+  small.example:
+    modules:
+      mod_message_bounds:
+        max_size: 2000
+        max_elements: 10
+        max_depth: 5
+  off.example:
+    modules:
+      mod_message_bounds:
+        max_size: 0
+        max_elements: 0
+        max_depth: 0

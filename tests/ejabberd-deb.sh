@@ -11,7 +11,7 @@
 #   tests/ejabberd-deb.sh all                    every one of ours
 #
 # The names: mod-apush mod-client-access mod-guests mod-tombstones
-# mod-megolm mod-account-quota patch-captcha-pow. DEBS is the directory of
+# mod-megolm mod-account-quota mod-message-bounds patch-captcha-pow. DEBS is the directory of
 # our .debs (dist/, where make module-deb leaves them); EJABBERD_DEB the
 # release's .deb as a file (else fetched from the address
 # ejabberd/deb.Dockerfile pins, its SHA-256 checked either way).
@@ -40,7 +40,7 @@ DEB_SHA256=$(sed -n 's/^ARG EJABBERD_DEB_SHA256=//p' "$root/ejabberd/deb.Dockerf
 DEBS=${DEBS:-$root/dist}
 DOMAIN=deb.test
 NAME=${NAME:-anotherim-server-ejabberd-deb-test-$$}
-known="mod-apush mod-client-access mod-guests mod-tombstones mod-megolm mod-account-quota patch-captcha-pow"
+known="mod-apush mod-client-access mod-guests mod-tombstones mod-megolm mod-account-quota mod-message-bounds patch-captcha-pow"
 packages=("$@")
 [ "${1:-}" != all ] || read -r -a packages <<<"$known"
 debs=()
@@ -93,6 +93,7 @@ lines=()
 ! with mod-tombstones || lines+=('  mod_tombstones: {}')
 ! with mod-megolm || lines+=('  mod_megolm: {}')
 ! with mod-account-quota || lines+=('  mod_account_quota: {}')
+! with mod-message-bounds || lines+=('  mod_message_bounds: {}')
 ! with mod-guests || lines+=('captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon')
 # the test's own line: no certificate asked of Let's Encrypt for a made-up
 # domain (the package asks by itself at every start, and logs the refusal)

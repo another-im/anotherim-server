@@ -1,6 +1,6 @@
 # ejabberd: patches, modules, packages
 
-The image is ejabberd 26.12, built from source, with 17 patches and six
+The image is ejabberd 26.12, built from source, with 17 patches and seven
 modules of ours. The same patches and modules come as packages for ProcessOne's
 `.deb` of 26.12, for a server you keep yourself.
 
@@ -10,6 +10,7 @@ modules of ours. The same patches and modules come as packages for ProcessOne's
 |---|---|---|
 | `mod_apush` | what a phone is rung for, sealed to it | `ejabberd-mod-apush` |
 | `mod_account_quota` | 128 MiB of messages an account, 1 GiB of files, or its own limits | `ejabberd-mod-account-quota` |
+| `mod_message_bounds` | a limit on the size and structure of a message | `ejabberd-mod-message-bounds` |
 | `mod_client_access` | the user's devices, listed and ended (XEP-0494) | `ejabberd-mod-client-access` |
 | `mod_guests` | what an anonymous guest may do | `ejabberd-mod-guests` |
 | `mod_tombstones` | a deleted name is never registered again | `ejabberd-mod-tombstones` |

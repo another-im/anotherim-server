@@ -126,6 +126,12 @@ limits = {
 }
 c2s_stanza_size_limit = 262144
 s2s_stanza_size_limit = 524288
+-- A message's size and structure (mod_message_bounds, ours): one past a bound
+-- is refused to its sender with <policy-violation/> (the two limits above are
+-- for every stanza and end the stream); 0 is no limit (docs/settings.md)
+message_max_size = 262144
+message_max_elements = 4096
+message_max_depth = 64
 -- A connection silent for four minutes is asked for an acknowledgement
 -- (XEP-0198; others get a space, a WebSocket a ping), and closed when it is
 -- as silent four minutes more
@@ -172,8 +178,9 @@ modules_enabled = {
 	-- Bind 2, XEP-0198 inline, XEP-0484 FAST, XEP-0494 client access
 	"sasl2"; "sasl2_bind2"; "sasl2_sm"; "sasl2_fast"; "client_management";
 	-- ours: a token's session may not change the password; a storage quota
-	-- per account; the bytestreams proxy's last block (each file says why)
-	"token_session"; "account_quota"; "proxy65_flush";
+	-- per account; the bytestreams proxy's last block; a limit on a message
+	-- (each file says why)
+	"token_session"; "account_quota"; "proxy65_flush"; "message_bounds";
 }
 
 ---- Registration: with an invitation, one account an address every

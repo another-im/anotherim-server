@@ -30,7 +30,7 @@ check "the packages' version has the last commit's time in UTC ($stamp, $utc)" [
 
 debs=("$root"/dist/ejabberd-mod-apush_*.deb
       "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
-      "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-account-quota_*.deb
+      "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-account-quota_*.deb "$root"/dist/ejabberd-mod-message-bounds_*.deb
       "$root"/dist/ejabberd-patch-captcha-pow_*.deb)
 for d in "${debs[@]}"; do
     [ -f "$d" ] || { echo "no $d: make module-deb first"; exit 1; }
@@ -81,7 +81,7 @@ in_box "dpkg -r ejabberd-mod-apush ejabberd-mod-client-access ejabberd-mod-guest
 
 out=$(in_box "dpkg -i $(printf '/dist/%s ' "${debs[@]##*/}") 2>&1 && dpkg-query -W -f '\${Package} \${Status}\n' 'ejabberd-mod-*' 'ejabberd-patch-*'" || true)
 echo "$out" | sed 's/^/      /'
-for p in apush client-access guests tombstones megolm account-quota; do
+for p in apush client-access guests tombstones megolm account-quota message-bounds; do
     check "ejabberd-mod-$p installs beside it" has "ejabberd-mod-$p install ok installed"
 done
 ebin=/opt/ejabberd-26.12/lib/ejabberd-26.12.0/ebin
@@ -107,7 +107,7 @@ check "a reinstall of ejabberd 26.12-1 leaves it in place" patched
 check "the beams are in the release's ebin" \
     in_box "test -f $ebin/mod_apush.beam -a -f $ebin/mod_apush_muc.beam -a -f $ebin/mod_client_access.beam -a -f $ebin/mod_guests.beam \
         -a -f $ebin/mod_tombstones.beam -a -f $ebin/mod_tombstones_mnesia.beam -a -f $ebin/mod_tombstones_sql.beam \
-        -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_account_quota.beam -a -f $ebin/mod_account_quota_sql.beam"
+        -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_account_quota.beam -a -f $ebin/mod_account_quota_sql.beam -a -f $ebin/mod_message_bounds.beam"
 check "each depends on exactly ejabberd 26.12-1" \
     in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.12-1\\)' || exit 1; done"
 # The version: the release, then the tree's last commit's date and time,
@@ -134,7 +134,7 @@ in_box "set -e; c=/opt/ejabberd/conf/ejabberd.yml
     printf '%s\n' '  mod_apush:' '    grace_period: 120' '    deferred_max: 120' '    push_window: 20' \
         '  mod_auth_fast: {}' '  mod_scram_upgrade: {}' '  mod_client_access:' '    keep_for: 30days' '    store_ip: false' \
         '  mod_guests:' '    services: [conference.@HOST@]' '  mod_tombstones: {}' \
-        '  mod_megolm: {}' '  mod_account_quota: {}' '  mod_register_web: {}' \
+        '  mod_megolm: {}' '  mod_account_quota: {}' '  mod_message_bounds: {}' '  mod_register_web: {}' \
         'auth_password_format: scram' 'auth_stored_password_types: [scram_sha256, scram_sha512]' >> \$c
     printf '%s\n' 'captcha_pow: 1' 'auth_method: [mnesia, anonymous]' 'anonymous_protocol: sasl_anon' >> \$c
     ! grep -q '^sql_type' \$c"
@@ -149,10 +149,10 @@ check "ejabberd starts with the modules configured" [ $started = yes ]
 ctl() {
     in_box "su -s /bin/sh ejabberd -c '/opt/ejabberd-26.12/bin/ejabberdctl $*'"
 }
-for m in mod_apush mod_client_access mod_guests mod_tombstones mod_megolm mod_account_quota; do
+for m in mod_apush mod_client_access mod_guests mod_tombstones mod_megolm mod_account_quota mod_message_bounds; do
     check "$m is loaded" [ "$(ctl restart_module $DOMAIN $m 2>/dev/null | tr -d '[:space:]')" = 0 ]
 done
-check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|client_access|guests|tombstones|megolm|account_quota)' /opt/ejabberd/logs/ejabberd.log"
+check "no module error in the log" in_box "! grep -E '\\[(error|critical)\\].*mod_(apush|client_access|guests|tombstones|megolm|account_quota|message_bounds)' /opt/ejabberd/logs/ejabberd.log"
 
 ctl register ann $DOMAIN secret-ann >/dev/null
 ctl register bob $DOMAIN secret-bob >/dev/null

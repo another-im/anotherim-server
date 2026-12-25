@@ -6,6 +6,7 @@ package im.another.openfire.server;
 
 import im.another.openfire.server.access.AccessModule;
 import im.another.openfire.server.access.PushRegistrations;
+import im.another.openfire.server.bounds.BoundsModule;
 import im.another.openfire.server.common.Base;
 import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.guests.GuestsModule;
@@ -40,6 +41,7 @@ public class AnotherImPlugin implements Plugin {
         PushModule push = new PushModule();
         if (Base.hasSasl2()) {
             return List.of(
+                new BoundsModule(), // a message's size and structure
                 new TombstonesModule(), // accounts
                 new RegisterModule(), // accounts
                 new GuestsModule(), // accounts
@@ -54,7 +56,7 @@ public class AnotherImPlugin implements Plugin {
             Log.info("The module {} is off: it needs an Openfire with SASL2 (after 5.1.2)", off);
         }
         List<Module> on = new ArrayList<>();
-        for (Module module : List.of(new TombstonesModule(), push, new ModerationModule(), new QuotaModule(), new UploadsModule())) {
+        for (Module module : List.of(new TombstonesModule(), push, new ModerationModule(), new QuotaModule(), new UploadsModule(), new BoundsModule())) {
             boolean tried = module == push || module instanceof QuotaModule; // the quota is off until its limit is set
             if (tried || Settings.on(module.name() + ".on", false)) {
                 on.add(module);

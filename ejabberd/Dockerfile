@@ -134,6 +134,7 @@ COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_megolm /build/mod_megolm
 COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
+COPY ejabberd/modules/mod_message_bounds /build/mod_message_bounds
 COPY ejabberd/patches/test /build/patches/test
 COPY --from=release /build/patched /build/patched
 COPY --from=release /build/patched-test /build/patched-test
@@ -142,7 +143,7 @@ COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 ARG EJABBERD_VERSION
 # (the patched files are in the release: its own beams of them go into the image)
 RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION /build/build-modules.sh \
- && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota, mod_message_bounds and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
  && for m in $(cat /build/patched.list); do rm /build/out/$m.beam; done
 
 # ---- the image

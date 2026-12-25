@@ -136,6 +136,7 @@ The other modules:
 |---|---|---|
 | tombstones, moderation | on (tombstones with PostgreSQL) | off (below): `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
 | quota | off until `quota.limit` is set: it deletes history | the same, and not tried there |
+| bounds | on | off, not tried there: `plugin.anotherim.bounds.on` = true turns it on |
 | register, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
 
 What is off is said in the log too. Run on a released 5.1.2 with its embedded
@@ -250,6 +251,28 @@ its URL, from any client, as proposed for XEP-0363 (xsf/xeps 1584, open), where
 `quota.uploads.delete` is on: only files written down here. It needs PostgreSQL and
 `plugin.httpfileupload.fileRepo`. On the released 5.1.2 the module `uploads` is
 off until `plugin.anotherim.uploads.on` is `true`: not tried there.
+
+## bounds
+
+A limit on the size and structure of a message, as
+[mod_message_bounds](../../ejabberd/modules/mod_message_bounds/src/mod_message_bounds.erl) has it: one from a client,
+another server or an external component that is past a bound is refused to its sender with `policy-violation`, before the
+archive, the offline store, carbons, push and the rooms. Another server and a component have a margin (4096 bytes, 64
+elements, 8 levels). A presence is held to the same and dropped; a client is told of its own. An iq that publishes to a
+node, and the pubsub event it becomes, is held to the depth and to twice the elements, any other iq to the depth alone. The size of MUC/Sub's event and of a carbon is that of the message inside, and what an archive elsewhere sends to
+who asked it is held to the depth alone and marked not to be kept.
+
+The connection stays, unless Openfire's own `xmpp.parser.buffer.size` (1 MiB) is reached, which is for every stanza. A
+message that Openfire routes again, since its receiver did not acknowledge it, is looked at again with the delay Openfire
+adds: one within some 150 bytes of the limit may be refused then.
+
+| property | default | |
+|---|---|---|
+| `bounds.size` | 262144 | bytes of the message as XML; 0 none |
+| `bounds.elements` | 4096 | elements, the `<message/>` too, and as many attributes; 0 none |
+| `bounds.depth` | 64 | levels; 0 none |
+
+On 5.1.2 it is off and was not tried; `bounds.on` = true turns it on.
 
 ## moderation
 

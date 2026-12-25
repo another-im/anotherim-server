@@ -41,6 +41,7 @@ an error for each module it no longer finds.)
 | `mod_token_session` | no password change with a device's token alone | `mod_sasl2_fast` |
 | `mod_tombstones_stored` | a deleted name refused at once | Prosody's `tombstones` (loaded with it) |
 | `mod_proxy65_flush` | file transfers through `proxy65` that finish | Prosody's `proxy65` |
+| `mod_message_bounds` | a limit on the size and structure of a message | nothing |
 
 Each works without the others.
 
@@ -186,6 +187,32 @@ modules_enabled = { "proxy65_flush" }    -- with Component "proxy.example.org" "
 ```
 
 See that it works: `proxy65_flush: ready`.
+
+## mod_message_bounds
+
+A message from a client, another server or a component that is larger than
+256 KiB, has more than 4096 elements (or as many attributes) or is nested
+deeper than 64 levels is refused: its sender gets `policy-violation`, nobody
+else gets it, and it is not archived. Another server and a component may send a
+little more (4096 bytes, 64 elements, 8 levels). A presence is held to the same
+and dropped; what is published to a node, and the event it becomes, is held to
+the levels and to twice the elements. A vCard counts as
+published. Any other iq,
+and what another server's archive sends to who asked it, is held to the levels
+alone.
+
+The connection stays, unless Prosody's own `c2s_stanza_size_limit` is reached
+first, which is for every stanza and the same 256 KiB by default.
+
+```lua
+modules_enabled = { "message_bounds" }
+message_max_size = 262144                -- global; these are the defaults, 0 is no limit
+message_max_elements = 4096
+message_max_depth = 64
+```
+
+Named for one host it works on all of them. See that it works:
+`message_bounds: ready` in the log.
 
 ## The community modules beside them
 

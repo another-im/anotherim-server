@@ -38,6 +38,7 @@ guests_version=$(version ejabberd/modules/mod_guests)
 tombstones_version=$(version ejabberd/modules/mod_tombstones)
 megolm_version=$(version ejabberd/modules/mod_megolm)
 account_quota_version=$(version ejabberd/modules/mod_account_quota)
+message_bounds_version=$(version ejabberd/modules/mod_message_bounds)
 captcha_pow_version=$(version ejabberd/patches)
 
 "$engine" build --target build --ulimit nofile=1024:4096 -t "$tag" -f "$here/ejabberd/deb.Dockerfile" "$here"
@@ -47,7 +48,7 @@ mkdir -p "$here/$out"
 rm -f "$here/$out"/ejabberd-mod-*.deb "$here/$out"/ejabberd-patch-*.deb
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" \
     -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" \
-    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" \
+    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" -e MESSAGE_BOUNDS_VERSION="$message_bounds_version" \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE="$release" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
@@ -564,4 +565,48 @@ pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one stora
  storage past it is refused with <resource-constraint/>. ejabberdctl
  account_quota_usage, account_quota_cleanup, account_quota_cleanup_account.
  Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.account-quota mod_account_quota mod_account_quota_sql mod_account_quota_limits mod_account_quota_uploads mod_account_quota_admin
+cat > /tmp/README.message-bounds <<EOF
+mod_message_bounds $MESSAGE_BOUNDS_VERSION -- a limit on the size and structure of a message, for ejabberd $RELEASE (ProcessOne .deb)
+
+A message from a client, another server or a component that is larger than
+max_size bytes, has more than max_elements elements (or as many attributes) or
+is nested deeper than max_depth levels is refused: its sender gets
+<policy-violation/> "The message is too large", nobody else gets it, and it is
+not archived. Another server and a component may send a little more (4096
+bytes, 64 elements, 8 levels). A presence is held to the same and dropped; what
+is published to a node, and the event it becomes, is held to the levels and to
+twice the elements.
+
+Any other iq, and what another server'"'"'s archive sends to who asked it, is
+held to the levels alone.
+
+The stream stays, unless its own limit is reached first: a listener'"'"'s
+max_stanza_size, which is for every stanza. (One nested too deeply that
+ejabberd cannot decode ends it too.) From a client the smaller of the
+two is what holds.
+
+In /opt/ejabberd/conf/ejabberd.yml, under modules:
+
+  mod_message_bounds: {}
+
+or with other numbers than these, the defaults; 0 is no limit:
+
+  mod_message_bounds:
+    max_size: 262144
+    max_elements: 4096
+    max_depth: 64
+
+then: systemctl restart ejabberd, on each node (a first install; a change of
+the options alone takes ejabberdctl reload_config).
+
+To remove the module: its lines out of ejabberd.yml first, restart, then
+apt-get remove. ejabberd does not start with a module it cannot find.
+
+This package depends on exactly $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+pack ejabberd-mod-message-bounds "$MESSAGE_BOUNDS_VERSION" "Description: a limit on the size and structure of a message for ejabberd (mod_message_bounds)
+ Refuses a message that is too large, or has too many or too deeply nested
+ elements, to its sender with <policy-violation/>.
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.message-bounds mod_message_bounds
 '
