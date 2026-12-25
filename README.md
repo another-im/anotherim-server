@@ -245,6 +245,8 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 Never run: Docker, a cluster on separate machines, calls between different
 networks, pushes of other people's clients to a real phone, the web client in
 Firefox, Safari or a phone's browser.
+On Openfire also never run: its embedded database, clients by hand on this
+release's image, rooms made by joining with MUX.
 
 ## Layout
 
