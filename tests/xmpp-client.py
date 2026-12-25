@@ -100,6 +100,7 @@ call each check the `<what>: <outcome>` lines it prints):
   grants HOST PORT NAME SECRET SECONDS
   bookmark HOST PORT JID PASSWORD ROOM...
   foreignroom HOST PORT JID PASSWORD OTHER OTHERPASSWORD ROOM dino|gajim|noarchive
+  forgedid HOST PORT JID PASSWORD TO TOPASSWORD
   late HOST PORT JID PASSWORD SENDER SENDERPASSWORD ROUNDS [WAITING]
   handover HOST PORT JID PASSWORD SENDER SENDERPASSWORD [MANY]
   token HOST PORT JID PASSWORD DEVICE
@@ -3687,6 +3688,36 @@ def stanzaid(host, port, jid, password, to, to_password, body):
     b.s.close()
 
 
+def forgedid(host, port, jid, password, to, to_password):
+    """A message JID to TO with a stanza-id forged by TO's account and by JID's: what TO's two devices, one with carbons,
+    and JID's other device by its carbon get as their own account's id, and whether that is their archive's."""
+    a, a2 = Session(host, port, jid, password), Session(host, port, jid, password)
+    b, b2 = Session(host, port, to, to_password), Session(host, port, to, to_password)
+    for c in (a2, b, b2):
+        c.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", c.jid)
+        come_online(c)
+    come_online(a)
+    b2.drain(1)
+    full = b.ask("<query xmlns='jabber:iq:version'/>").get("to")
+    body = "forged %d" % time.time_ns()
+    a.s.write("<message to=%s type='chat' id='fi1'><body>%s</body>%s</message>" % (quoteattr(full), body, "".join(
+        "<stanza-id xmlns='urn:xmpp:sid:0' id='evil' by=%s/>" % quoteattr(x) for x in (to, jid, to.upper()))))
+    time.sleep(2)
+    for name, c in (("the receiver", b), ("its other device", b2), ("the sender's other device", a2)):
+        c.drain(0.5)
+        got = [i.get("id") for el in c.events for m in el.iter(q(NS_CLIENT, "message")) if m.findtext(q(NS_CLIENT, "body")) == body
+               for i in m.iter("{urn:xmpp:sid:0}stanza-id") if (i.get("by") or "").lower() == c.jid]
+        c.events.clear()
+        c.ask("<query xmlns='%s'><set xmlns='http://jabber.org/protocol/rsm'><max>5</max><before/></set></query>" % NS_MAM, "set", c.jid)
+        kept = [r.get("id") for el in c.events for r in el.iter(q(NS_MAM, "result"))
+                if any(x.text == body for x in r.iter(q(NS_CLIENT, "body")))]
+        print("%s: %s" % (name, "the archive's id" if got and got == kept else "id %s, archive %s" % (got, kept)), flush=True)
+    prefs = a.ask("<prefs xmlns='%s'/>" % NS_MAM, to=jid)
+    print("archive preferences: %s" % outcome(prefs), flush=True)
+    for c in (a, a2, b, b2):
+        c.s.close()
+
+
 def stubcomp(hosts, port, name, secret, seconds):
     """A component NAME on the first of HOSTS (a,b,...) that takes it, its
     identity's name the host it is on; when the stream goes it connects
@@ -4296,7 +4327,7 @@ if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "mechs" and len(args) >= 5:
         mechs(args[0], int(args[1]), *args[2:])
-    elif cmd in ("foreignroom", "late", "handover") and len(args) in (6, 7, 8):
+    elif cmd in ("foreignroom", "late", "handover", "forgedid") and len(args) in (6, 7, 8):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "openlist" and len(args) == 6:
         openlist(args[0], int(args[1]), *args[2:])

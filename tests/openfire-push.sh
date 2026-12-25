@@ -69,6 +69,11 @@ pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command 
     local what=$1 n said; shift; n=$(pushes); said=$("$@" 2>&1 || true); sleep "${WAIT:-8}"; got=$(($(pushes) - n)); echo "      $what: $got at apushd"
     [ "$got" != 0 ] || sed 's/^/        said: /' <<<"$said" | cut -c1-300; }
 offline() { sql "SELECT count(*) FROM ofOffline WHERE username='$1'"; }
+# the envelopes, opened with the device's key; JAVA_IMAGE as in tests/openfire.sh
+JAVA_IMAGE=${JAVA_IMAGE:-$(sed -n 's/^FROM \(.*maven@[^ ]*\) AS build$/\1/p' "$root/openfire/Dockerfile")}
+PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+envelopes() { alog | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p'; }
+opened() { envelopes | tail -"$1" | "$ENGINE" run --rm -i --network none --cpus 1 -v "$here/openfire-open.java:/Open.java:ro,z" "$JAVA_IMAGE" java /Open.java $PRIV 2>&1 || true; }
 F="pushModule=demo apushEncryptionPublicKey=$PUB apushCalls=also"
 R=pushroom@conference.$DOMAIN
 
@@ -94,7 +99,33 @@ push_round() {
     wait $maker 2>/dev/null || true
     echo "      the room's maker: $(xargs < "$state/maker.log" | cut -c1-200)"
 }
-if ours; then push_round "push"; else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
+sealed_line() { echo "<message to='$R' type='groupchat' id='$1'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$2</message>"; }
+sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
+says() { c roomraw dave@$DOMAIN secret-dave $R dave "$@"; }
+sealed_round() {  # the sealed wake: a phone on "mentions only", its session held in the room, and an encrypted room
+    octl api POST system/properties '{"key":"plugin.anotherim.push.sealedWindow","value":"12"}' >/dev/null
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 90 \
+        "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" > "$state/maker.log" 2>&1 & maker=$!
+    sleep 5
+    out=$(c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F apushSealed=1 "apushMentionsOnly=$R carol"); show; sleep 3
+    WAIT=4 pushed "an encrypted line, its sender says somebody is mentioned" says "$(sealed_line s-one "$(sign 1)")"
+    out=$(opened 1); show
+    check "it wakes the phone, once, saying which line and room" eval '[ "$got" = 1 ] && matches "\"kind\":\"sealed\"" && matches "\"id\":\"s-one\"" && matches "\"any\":true" && matches "\"chat\":\"$R\""'
+    signed=$(envelopes | tail -1 | wc -c)
+    WAIT=4 pushed "a correction with the same" says "$(sealed_line s-edit "<replace xmlns='urn:xmpp:message-correct:0' id='s-one'/>$(sign 1)")"
+    check "a correction with the same wakes it too" [ "$got" = 1 ]
+    WAIT=4 pushed "one that says nobody is" says "$(sealed_line s-nobody "$(sign 0)")"
+    check "one that says nobody is: no wake" [ "$got" = 0 ]
+    WAIT=4 pushed "three with no word of it" says "$(sealed_line s-first)" "$(sealed_line s-second)" "$(sealed_line s-third)"
+    out=$(opened 1); show
+    check "three with no word of it: one wake, naming no room, as long as the signed one" \
+        eval '[ "$got" = 1 ] && matches s-first && matches "\"any\":false" && ! matches chat && [ "$(envelopes | tail -1 | wc -c)" = "$signed" ]'
+    WAIT=28 pushed "until the window's end and after it" true
+    out=$(opened 1); show
+    check "one more at the window's end, the newest line's" eval '[ "$got" = 1 ] && matches s-third'
+    wait $maker 2>/dev/null || true
+}
+if ours; then push_round "push"; sealed_round; else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
 
 # --- the gateways' account probe
 probe() { out=$(comp "<iq type='get' id='p1' from='telegram.$DOMAIN' to='$1@$DOMAIN'><ping xmlns='urn:xmpp:ping'/></iq>" \

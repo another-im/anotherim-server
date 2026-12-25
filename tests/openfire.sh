@@ -235,6 +235,10 @@ check "messages each way, carbons, the archive in pages" \
 out=$(c stanzaid bob@$DOMAIN secret-bob ann@$DOMAIN secret-ann "with an id")
 show
 check "a message carries the id its archive has (XEP-0359)" has "live: yes" "archive: once, the same id"
+out=$(c forgedid ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
+show
+check "on every device's copy too, and a forged one is taken off" \
+    has "the receiver: the archive's id" "its other device: the archive's id" "the sender's other device: the archive's id"
 room=room@conference.$DOMAIN
 out=$(c ownroom ann@$DOMAIN secret-ann $room ann "hello room")
 show
