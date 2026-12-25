@@ -7,10 +7,10 @@ host needs, what `make up` does, and how to throw a trial away.
 
 - Linux with a public IPv4 address, and a domain whose DNS you can change.
 - `git`, `make` and `openssl`.
-- Docker or Podman, with Docker Compose. Podman runs it as the provider of
-  `podman compose`. The Makefile takes Podman when it is there, else Docker;
-  `ENGINE=docker` on every `make` says otherwise. We run everything on Podman.
-  **We have never run it on Docker.**
+- Docker or Podman, with Docker Compose v2 or later. Podman runs it as the
+  provider of `podman compose`. The Makefile takes Podman when it is there, else
+  Docker; `ENGINE=docker` on every `make` says otherwise. For Docker read
+  "[With Docker](#with-docker)" below.
 - With rootless Podman, ports below 1024 need
   `sysctl net.ipv4.ip_unprivileged_port_start=80` (25 for mail). Rootless
   Podman also hides the clients' addresses, and limits per address then act on
@@ -27,6 +27,58 @@ make up DOMAIN=chat.test
 
 Conversations and Psi ask whether to trust such a certificate; Dino does not
 connect with it; other servers refuse it.
+
+## With Docker
+
+Tried: Docker Engine 29.10 with Compose 5.8, from Docker's own packages, on Debian 13
+in a virtual machine. Not tried: rootless Docker, a cluster on it, other versions.
+Docker runs as root after a usual installation. Your user must be root or in the
+group `docker`. The commands and files are the same as with
+Podman. Three things differ.
+
+**1. Docker opens the published ports past `ufw`.** "Deny" in `ufw` closes none of
+them to IPv4 clients. All of [these ports](certificates-dns-ports.md) are meant to
+be open but those on the loopback, which stay closed. IPv6 clients do go through
+`ufw`: open the ports there for them. To close a port to everybody, 5269 here, put
+a rule into Docker's own chain, with your network card in place of `eth0`:
+
+```sh
+iptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 5269 --ctdir ORIGINAL -j DROP
+```
+
+A restart of the host forgets it, unless you save it (Debian's package
+`iptables-persistent`). A firewall in front of the host, your provider's, works
+as ever.
+
+**2. All IPv6 clients seem to come from one address**, Docker's own, and share its
+limits: one registration in ten minutes for all of them together, and no limit on
+their wrong passwords, since a private address is never shut out. IPv4 clients are
+seen with their own address.
+
+**3. Docker runs two small processes for every published port**, and calls need many
+ports: 95 processes by default, about 700 with `MUX=1 TACKYGRAM=1`. In eight
+measurements over the three servers those 700 took 1.3 to 3.2 GB of memory, on a
+machine of 5 GB; the server and its parts take 0.25 GB (ejabberd) to 0.6 GB
+(Openfire). With the file below there are none of these processes, about 4 GB of
+the 5 stay free, and calls and the ports on the loopback work as before.
+
+One file settles the last two. It holds for every container of the host. Write it
+before the first `make up`, to `/etc/docker/daemon.json`:
+
+```json
+{
+  "userland-proxy": false,
+  "default-network-opts": {"bridge": {"com.docker.network.enable_ipv6": "true"}}
+}
+```
+
+Then `systemctl restart docker`. If the deployment is there already, run `make
+down` and `make up` after it: only a new network takes this. From then on Docker
+opens the ports past `ufw` for IPv6 too, and a rule as above is needed in
+`ip6tables` as well.
+
+The logs: `make env` finds out whether Docker writes them without a limit, as it
+does by itself, and then has each container keep 100 MB at most.
 
 ## The commands
 

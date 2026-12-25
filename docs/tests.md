@@ -14,6 +14,20 @@ same time needs `LANE=<a word>` and a tree of its own. Each script in `tests/`
 says at its head what it checks and what else it takes. A test ends with 0 when
 every check holds.
 
+## With Docker
+
+`ENGINE=docker` on `make`, or before a script, runs a test on Docker. The machine
+needs no Docker of its own for that:
+
+```sh
+tests/docker.sh run tests/switch.sh prosody     # any test, in a virtual machine with Docker
+tests/docker.sh operator ejabberd               # README's commands there, every port open, a restart, backup and restore
+```
+
+It takes Podman, `/dev/kvm`, about 25 GB of disk (`DOCKER_RIG=` says where) and
+no root. The first run makes the machine: Debian 13 with Docker's own packages.
+The head of `tests/docker.sh` says the rest.
+
 ## Without an image, in seconds to a minute
 
 | `make` | tests |

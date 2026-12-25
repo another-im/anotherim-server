@@ -80,7 +80,7 @@ call each check the `<what>: <outcome>` lines it prints):
   offer HOST PORT DOMAIN [PLAINPORT]
   mechs HOST PORT JID PASSWORD MECHANISM...
   openlist HOST PORT JID PASSWORD READER READERPASSWORD
-  turn HOST PORT JID PASSWORD [TURN_HOST]
+  turn HOST PORT JID PASSWORD [TURN_HOST [PEER]]
   cinvite HOST PORT JID PASSWORD
   mammuc HOST PORT JID PASSWORD ROOM NICK
   fetch URL BASE
@@ -3231,11 +3231,12 @@ def offer(host, port, domain, plain_port=None):
         sock.close()
 
 
-def turn(host, port, jid, password, turn_host=None):
+def turn(host, port, jid, password, turn_host=None, own=None):
     """XEP-0215's TURN credentials used at TURN_HOST (not given: HOST): 3478 by UDP and TCP: a
     binding, an allocation (its relayed address), a permission for a
     loopback peer (which must be refused); and an allocation with a wrong
-    password."""
+    password. PEER, an address of this machine: a datagram from it to the
+    relayed address comes through the relay."""
     import struct
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     ext = ask(s, "<services xmlns='urn:xmpp:extdisco:2'/>", "x1", to=jid.split("@", 1)[1])
@@ -3290,6 +3291,20 @@ def turn(host, port, jid, password, turn_host=None):
                                                      struct.unpack("!I", socket.inet_aton(peer))[0] ^ cookie))
                 _, e = request(sock, udp, 8, p + cred, key)
                 print("%s peer %s: %s" % (transport, peer, "refused %d" % e if e else "allowed"), flush=True)
+            if own:
+                far = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                far.bind((own, 0))
+                p = attr(0x12, b"\0\1" + struct.pack("!HI", far.getsockname()[1] ^ (cookie >> 16),
+                                                     struct.unpack("!I", socket.inet_aton(own))[0] ^ cookie))
+                _, e = request(sock, udp, 8, p + cred, key)
+                far.sendto(b"through the relay", (addr, rport))
+                sock.settimeout(5)
+                try:
+                    data = b"" if e else sock.recv(4096)
+                except socket.timeout:
+                    data = b""
+                print("%s relay: %s" % (transport, "comes through" if b"through the relay" in data else "refused %d" % e if e else "nothing"), flush=True)
+                far.close()
             sock.close()
 
 
@@ -4821,7 +4836,7 @@ if __name__ == "__main__":
         s2s(args[0], int(args[1]), *args[2:])
     elif cmd == "fetch" and len(args) == 2:
         fetch(*args)
-    elif cmd == "turn" and len(args) in (4, 5):
+    elif cmd == "turn" and len(args) in (4, 5, 6):
         turn(args[0], int(args[1]), *args[2:])
     elif cmd == "login" and len(args) == 5:
         login_steps(args[0], int(args[1]), *args[2:])
