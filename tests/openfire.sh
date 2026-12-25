@@ -54,7 +54,7 @@ cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" "$@" 2>&1; }
-files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.openfire.yaml
+files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.openfire.yaml:$(tests/noports.sh "$state")
     local p
     for p in mux tackygram deltagram; do case $COMPOSE_FILE in *":compose.openfire-$p.yaml"*) COMPOSE_FILE+=:tests/compose.openfire-$p.yaml ;; esac; done; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }

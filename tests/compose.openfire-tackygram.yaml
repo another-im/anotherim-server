@@ -2,6 +2,6 @@
 # (docs/telegram.md), no account and no API credentials needed.
 services:
   tackygram:
-    command: [-data, /var/lib/tackygram, -port, "5347", -upload, "httpfileupload.${DOMAIN:?}", -engine-args, -fake]
+    command: [-data, /var/lib/tackygram, -host, openfire, -port, "5347", -upload, "httpfileupload.${DOMAIN:?}", -engine-args, -fake]
     mem_limit: 384m
     cpus: 0.2

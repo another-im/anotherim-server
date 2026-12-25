@@ -103,7 +103,7 @@ public port:
         secret=BRIDGE_COMPONENT b bridge
         compose_ejabberd=components/bridge/compose.yaml
         port=5555/tcp the Example gateway's API
-    components/bridge/compose.yaml      its service, in the server's network namespace
+    components/bridge/compose.yaml      its service; it reaches the server at `ejabberd`
     components/bridge/env.sh            bridge_write: state/<domain>/bridge/env with $secret_bridge
 
 `make env ... BRIDGE=1` then adds its file to `COMPOSE_FILE` and

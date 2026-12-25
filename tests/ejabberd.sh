@@ -103,8 +103,8 @@ PY
   echo "  ejabberd: {cpus: 2, mem_limit: 3g, ports: !reset []}"
   echo "  postgres: {cpus: 0.5, mem_limit: 1g}"
   echo "  apushd: {cpus: 0.25, mem_limit: 256m, environment: {APUSHD_LOG: debug}}"
-  [ -z "$mux" ] || echo "  mux: {cpus: 0.75, mem_limit: 1g}"
-  [ -z "$tg" ] || echo "  tackygram: {cpus: 0.5, mem_limit: 1g}"
+  [ -z "$mux" ] || echo "  mux: {ports: !reset [], cpus: 0.75, mem_limit: 1g}"
+  [ -z "$tg" ] || echo "  tackygram: {ports: !reset [], cpus: 0.5, mem_limit: 1g}"
   # RIG_TMP: the stores of this throw-away deployment in a directory there
   # (a memory disk: the databases' commits are what a loaded machine's disk
   # is slowest at); they outlast make down as the volumes they stand for do

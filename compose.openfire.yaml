@@ -5,6 +5,12 @@
 # state/<domain>/certs, or the volume acme with CERTS=acme
 # (compose.openfire-acme.yaml).
 services:
+  # Every service has a network of its own and finds the server by its name,
+  # openfire: when the server's process dies and its container starts again,
+  # nothing hangs in the dead one's network, and each part, dying, comes back
+  # alone. So the component ports listen on every address of the server's
+  # container (Openfire has no setting for it): not published, only this deployment's
+  # containers reach them, each name with a secret of its own.
   openfire:
     image: ${IMAGE:?}
     env_file:
@@ -15,9 +21,6 @@ services:
       - "5223:5223"                   # clients, direct TLS
       - "5269:5269"                   # other servers
       - "5443:5443"                   # the WebSocket, BOSH
-      - "3478:3478/udp"               # STUN and TURN (the service turn)
-      - "3478:3478/tcp"
-      - "49160-49199:49160-49199/udp" # the TURN relay
       # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
       # https://upload.<domain>/ (UPLOAD_URL; docs/uploads.md)
       - "127.0.0.1:${UPLOAD_PORT:-5445}:5445"
@@ -33,14 +36,9 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
-  # The push App Server, in Openfire's network namespace: it reaches the
-  # component port on 127.0.0.1, and nothing reaches it. (That port, 5347, is
-  # on every address of the namespace, Openfire has no setting for it: not
-  # published, so that beside these services the bundled PostgreSQL alone
-  # could reach it, and a component's secret is asked for.)
+  # The push App Server: it connects to openfire:5347, and nothing reaches it.
   apushd:
     image: ${APUSHD_IMAGE:?}
-    network_mode: service:openfire
     depends_on: [openfire]
     volumes:
       - ./state/${DOMAIN:?}/apushd:/etc/apushd:ro,Z
@@ -52,8 +50,10 @@ services:
   # gives temporary credentials made with the shared secret.
   turn:
     image: ${TURN_IMAGE:?}
-    network_mode: service:openfire
-    depends_on: [openfire]
+    ports:
+      - "3478:3478/udp"               # STUN and TURN
+      - "3478:3478/tcp"
+      - "49160-49199:49160-49199/udp" # the TURN relay
     env_file:
       - state/${DOMAIN:?}/turn.env
     cap_drop: [ALL]

@@ -127,12 +127,13 @@ s2s_stanza_size_limit = 524288
 -- as silent four minutes more
 network_settings = { read_timeout = 240 }
 
----- Components (XEP-0114), on the loopback only. The four ports are the
+---- Components (XEP-0114), on the loopback, or where COMPONENT_LISTEN says
+-- (compose.prosody.yaml: every address of the container). The five ports are the
 -- ones ejabberd's listeners have, so that a component's settings are the
 -- same on both servers; Prosody knows a component by its name and secret,
 -- on any of them, and lets it send from its own name alone.
 component_ports = { 5347; 5348; 5350; 5351; 5352 }
-component_interfaces = { "127.0.0.1" }
+component_interfaces = { ENV_COMPONENT_LISTEN or "127.0.0.1" }
 
 proxy65_ports = { 7777 }
 

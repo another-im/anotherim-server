@@ -9,5 +9,5 @@ services:
       - ./prosody/prosody.cfg.lua:/etc/prosody/prosody.cfg.lua:ro,z
   postgres: {cpus: 0.5, mem_limit: 1g}
   apushd: {cpus: 0.25, mem_limit: 256m}
-  turn: {cpus: 0.25, mem_limit: 256m}
+  turn: {ports: !reset [], cpus: 0.25, mem_limit: 256m}
   mux: {cpus: 0.75, mem_limit: 1g}

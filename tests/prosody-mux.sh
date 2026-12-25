@@ -66,7 +66,7 @@ printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    po
     "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
     "      - $root/prosody/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
     "  postgres: {cpus: 0.5, mem_limit: 1g, command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]}" '  apushd: {cpus: 0.25, mem_limit: 256m}' \
-    '  turn: {cpus: 0.25, mem_limit: 256m}' '  mux: {cpus: 1, mem_limit: 1g}' > "$state/combo.yaml"
+    '  turn: {cpus: 0.25, mem_limit: 256m, ports: !reset []}' '  mux: {cpus: 1, mem_limit: 1g, ports: !reset []}' > "$state/combo.yaml"
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))

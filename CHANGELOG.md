@@ -30,8 +30,14 @@ takes this line.
 - Said in the documentation now: turning Telegram on or off starts ejabberd anew, since the gateway's ports are published
   there; and after the first `make up`, `ejabberdctl started` waits until the administrator's account can be made.
 - MUX's default line, `mux:0.3`, is at 0.3.4.
-- **Known, and not new:** after a crash of the server's own process, pushes, MUX's rooms and the gateways stay away until
-  `make down` and `make up` ([docs/update-backup.md](docs/update-backup.md#after-a-crash)).
+- **After a crash of the server's process everything comes back by itself.** Before, the server did, but pushes, the group
+  rooms (MUX), the gateways and, on Prosody and Openfire, the TURN server stayed cut off until `make down` and `make up`.
+  Each part now has a network of its own and finds the server by its name.
+- *For an operator:* the first `make up` with this tree takes the whole deployment down once and up again. On Prosody it needs this
+  release's image. The ports on the host are the same; a part's are published by the part itself, so an override file of
+  your own that names them under the server has to name them under the part. A component of your own that you run with
+  `network_mode: service:<server>` goes on working; better, let it connect to `ejabberd`, `prosody` or `openfire` by name.
+- The parts can no longer reach the server's admin API: it listens on the server's own loopback, which they do not share.
 
 ## 20261225.1 — 2026-12-25
 

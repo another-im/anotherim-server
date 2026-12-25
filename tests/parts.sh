@@ -30,7 +30,7 @@ export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-parts-test}
 DOMAIN=parts.test IP=127.0.0.1
 state=$root/state/$DOMAIN
 cd "$root"
-compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.parts.yaml $COMPOSE --env-file "$state/compose.env" "$@"; }
+compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.parts.yaml:$(tests/noports.sh "$state") $COMPOSE --env-file "$state/compose.env" "$@"; }
 # a service's log, read whole before it is searched
 logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -- "$2" <<<"$l" >/dev/null; }
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }

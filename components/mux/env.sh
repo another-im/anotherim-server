@@ -115,6 +115,7 @@ mux_write() {
               echo "    extends: {file: compose.mux.yaml, service: mux}"
               echo "    command: [\"-data\", \"/var/lib/mux\", \"-voice\", \"off\", \"-turn\", \"off\","
               echo "              \"-tls-cert\", \"/run/tls/cert.pem\", \"-tls-key\", \"/run/tls/key.pem\"]"
+              echo "    ports: !reset []"      # the voice's are the first one's
               echo "    env_file: !override"
               echo "      - state/$DOMAIN/mux-$d/env"
               echo "    volumes: !override"

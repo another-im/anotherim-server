@@ -55,6 +55,7 @@ services:
     <<: *node
     image: ${IMAGE1:-${IMAGE}}
     hostname: ejabberd1
+    extra_hosts: ["ejabberd:127.0.0.1"]   # the name in its apushd's settings; that shares its network here
     environment: {NODE: ejabberd1, SEED: "${SEED1:-}", ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
       - ${STORE_DB1:-db1}:/opt/ejabberd/database
@@ -64,6 +65,7 @@ services:
     <<: *node
     image: ${IMAGE2:-${IMAGE}}
     hostname: ejabberd2
+    extra_hosts: ["ejabberd:127.0.0.1"]   # the name in its apushd's settings; that shares its network here
     environment: {NODE: ejabberd2, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
       - ${STORE_DB2:-db2}:/opt/ejabberd/database
@@ -73,6 +75,7 @@ services:
     <<: *node
     image: ${IMAGE3:-${IMAGE}}
     hostname: ejabberd3
+    extra_hosts: ["ejabberd:127.0.0.1"]   # the name in its apushd's settings; that shares its network here
     environment: {NODE: ejabberd3, SEED: ejabberd1, ERL_DIST_PORT: "4370", EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0}
     volumes:
       - ${STORE_DB3:-db3}:/opt/ejabberd/database

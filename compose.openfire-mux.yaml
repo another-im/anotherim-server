@@ -1,17 +1,10 @@
-# The group rooms (MUX=1) with SERVER=openfire: compose.mux.yaml's services in
-# Openfire's network namespace, the voice ports published on it. Everything
-# said there holds.
+# The group rooms (MUX=1) with SERVER=openfire: compose.mux.yaml's services,
+# reaching Openfire. Everything said there holds.
 services:
-  openfire:
-    ports:
-      - "50000-50200:50000-50200/udp" # voice media (LiveKit, in the box)
-      - "7881:7881"                   # voice media over TCP
-      - "3479:3479/udp"               # LiveKit's TURN for the voice (3478 is the service turn's)
-      - "5349:5349"                   # the same over TLS, with the certificate
-      - "127.0.0.1:7880:7880"         # voice signalling, for the host's TLS proxy (wss://sfu.<domain>) only
   mux:
     extends: {file: compose.mux.yaml, service: mux}
-    network_mode: service:openfire
+    environment:
+      MUX_HOST: openfire
     depends_on: !override [openfire, mux-tls]
     # compose.mux.yaml's command again, for -anonymous-users: Openfire names a
     # guest by a random UUID, and one MUX does not know for a guest becomes a

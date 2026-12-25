@@ -17,9 +17,9 @@
 # AAAA and servers' SRV for mux and the A for sfu with MUX=1 given and when
 # compose.env has it, and none without; the self-signed certificate naming
 # mux.<domain>; compose config valid with the file, the component in
-# ejabberd's network namespace with its env, the box's command (the public
+# a network of its own with its env, the box's command (the public
 # address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
-# volumes, the voice ports published on ejabberd and no other, the mux-tls
+# volumes, the voice ports published on it and no other, the mux-tls
 # sidecar with the certificates (and the database volume with CERTS=acme);
 # the voice signalling published as 127.0.0.1:7880 to the component's own
 # -voice-bind 0.0.0.0:7880, no relay service; with the component's image
@@ -108,27 +108,29 @@ config() {  # compose config of the deployment as make env wrote it, as JSON
 python() {  # python ARGS...: python3 in a container, stdin passed
     "$ENGINE" run --rm -i --network none "$PYTHON_IMAGE" python3 "$@"
 }
-ports() {   # ejabberd's published ports, one "published:target/protocol" a line
+ports() {   # ports [SERVICE]: the published ports, one "published:target/protocol" a line
     python -c 'import json,sys
-for p in json.load(sys.stdin)["services"]["ejabberd"]["ports"]:
-    print("%s:%s:%s/%s" % (p.get("host_ip", ""), p.get("published"), p["target"], p.get("protocol", "tcp")))'
+for n, s in json.load(sys.stdin)["services"].items():
+    for p in s.get("ports", []) if sys.argv[1:] in ([], [n]) else []:
+        print("%s:%s:%s/%s" % (p.get("host_ip", ""), p.get("published"), p["target"], p.get("protocol", "tcp")))' "$@"
 }
 menv MUX=1 >/dev/null
 check "compose config is valid with compose.mux.yaml" config >/dev/null
 cfg=$(config || true)
-got=$(ports <<<"$cfg" | sort)
+got=$(ports ejabberd <<<"$cfg" | sort)
 base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null) |
-    ports | sort)
+    ports ejabberd | sort)
 voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7880/tcp"; } | sort)
-check "ejabberd publishes its own ports and the voice ports, no other" \
-    eval '[ -n "$base" ] && [ "$(comm -13 <(echo "$base") <(echo "$got"))" = "$voice" ] && [ -z "$(comm -23 <(echo "$base") <(echo "$got"))" ]'
-check "the component: its image, ejabberd's network, its env, the box's command (the guests' names too), the volumes, restarted" \
+check "ejabberd publishes its own ports, the component the voice's, and no other" \
+    eval '[ -n "$base" ] && [ "$got" = "$base" ] && [ "$(ports mux <<<"$cfg" | sort)" = "$voice" ] && [ "$(ports <<<"$cfg" | wc -l)" = "$(printf "%s\n" "$base" "$voice" | wc -l)" ]'
+check "the component: its image, a network of its own, its env, the box's command (the guests' names too), the volumes, restarted" \
     python -c 'import json,sys
 c=json.load(sys.stdin); m=c["services"]["mux"]
 v={x["target"]: x for x in m["volumes"]}
 assert m["image"] == sys.argv[1], m["image"]
-assert m["network_mode"] == "service:ejabberd", m["network_mode"]
+assert "network_mode" not in m, m["network_mode"]
 e=m["environment"]
+assert e["MUX_HOST"] == "ejabberd"
 assert e["MUX_DOMAIN"] == "mux." + sys.argv[2]
 assert e["MUX_SERVER"] == sys.argv[2]
 assert e["COMPONENT_SECRET"] == sys.argv[3]
@@ -143,7 +145,6 @@ assert cmd[cmd.index("-anonymous-users") + 1].replace("$$", "$") == "^[0-9]{16,}
 assert v["/var/lib/mux"]["type"] == "volume" and "mux" in c["volumes"]
 assert v["/run/tls"]["type"] == "volume" and v["/run/tls"].get("read_only") and "mux-tls" in c["volumes"]
 assert m["restart"] == "unless-stopped"
-assert "ports" not in m
 t=c["services"]["mux-tls"]
 tv={x["target"]: x for x in t["volumes"]}
 assert t["network_mode"] == "none" and t["entrypoint"] == ["/bin/sh", "/tls-sync.sh"]

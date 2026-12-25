@@ -5,19 +5,24 @@
 # state/<domain>/certs, or the volume acme with CERTS=acme
 # (compose.prosody-acme.yaml).
 services:
+  # Every service has a network of its own and finds the server by its name,
+  # prosody: when the server's process dies and its container starts again,
+  # nothing hangs in the dead one's network, and each part, dying, comes back
+  # alone. So the component ports listen on every address of the server's
+  # container (COMPONENT_LISTEN below): not published, only this deployment's
+  # containers reach them, each name with a secret of its own.
   prosody:
     image: ${IMAGE:?}
     env_file:
       - state/${DOMAIN:?}/settings.env
       - state/${DOMAIN:?}/prosody.env
+    environment:
+      COMPONENT_LISTEN: "*"
     ports:
       - "5222:5222"                   # clients, STARTTLS
       - "5223:5223"                   # clients, direct TLS
       - "5269:5269"                   # other servers
       - "5443:5443"                   # the WebSocket, host-meta
-      - "3478:3478/udp"               # STUN and TURN (the service turn)
-      - "3478:3478/tcp"
-      - "49160-49199:49160-49199/udp" # the TURN relay
       - "7777:7777"                   # the SOCKS5 bytestreams proxy (file transfers)
       # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
       # https://upload.<domain>/ (UPLOAD_URL; docs/uploads.md)
@@ -33,11 +38,9 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
-  # The push App Server, in Prosody's network namespace: it reaches the
-  # component port on 127.0.0.1, and nothing reaches it.
+  # The push App Server: it connects to prosody:5347, and nothing reaches it.
   apushd:
     image: ${APUSHD_IMAGE:?}
-    network_mode: service:prosody
     depends_on: [prosody]
     volumes:
       - ./state/${DOMAIN:?}/apushd:/etc/apushd:ro,Z
@@ -49,8 +52,10 @@ services:
   # temporary credentials made with the shared secret.
   turn:
     image: ${TURN_IMAGE:?}
-    network_mode: service:prosody
-    depends_on: [prosody]
+    ports:
+      - "3478:3478/udp"               # STUN and TURN
+      - "3478:3478/tcp"
+      - "49160-49199:49160-49199/udp" # the TURN relay
     env_file:
       - state/${DOMAIN:?}/turn.env
     cap_drop: [ALL]

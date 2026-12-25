@@ -1,14 +1,9 @@
 # The Telegram gateway (TACKYGRAM=1) with SERVER=prosody:
-# compose.tackygram.yaml's services in Prosody's network namespace, the
-# calls' and the media links' ports published on it.
+# compose.tackygram.yaml's services, reaching Prosody.
 services:
-  prosody:
-    ports:
-      - "${TACKYGRAM_CALL_PORTS:?}:${TACKYGRAM_CALL_PORTS:?}/udp" # the gateway's calls
-      - "${TACKYGRAM_HTTPS_PORT:?}:${TACKYGRAM_HTTPS_PORT:?}"     # the gateway's media links
   tackygram:
     extends: {file: compose.tackygram.yaml, service: tackygram}
-    network_mode: service:prosody
+    command: ["-data", "/var/lib/tackygram", "-host", "prosody", "-port", "5350"]
     depends_on: !override [prosody]
   tackygram-tls:
     extends: {file: compose.tackygram.yaml, service: tackygram-tls}

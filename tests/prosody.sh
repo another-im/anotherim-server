@@ -45,7 +45,7 @@ cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" "$@" 2>&1; }
-files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.prosody.yaml${1:+:$1}; }
+files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.prosody.yaml:$(tests/noports.sh "$state")${1:+:$1}; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 pctl() { compose exec -T prosody prosodyctl "$@"; }
 client() { xmpp_client "container:$(compose ps -q prosody)" "$@"; }

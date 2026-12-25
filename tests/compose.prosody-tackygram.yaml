@@ -2,4 +2,4 @@
 # (docs/telegram.md), no account and no API credentials needed.
 services:
   tackygram:
-    command: [-data, /var/lib/tackygram, -port, "5350", -engine-args, -fake]
+    command: [-data, /var/lib/tackygram, -host, prosody, -port, "5350", -engine-args, -fake]

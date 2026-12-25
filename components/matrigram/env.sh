@@ -21,7 +21,7 @@ matrigram_write() {
     (umask 077; printf '%s\n' '{' \
         "  \"domain\": \"$DOMAIN\"," \
         "  \"secret\": \"$secret_matrix\"," \
-        "  \"xmpp\": [\"127.0.0.1:$(sget component_port || cget matrigram component_port)\"]," \
+        "  \"xmpp\": [\"$SERVER:$(sget component_port || cget matrigram component_port)\"]," \
         '  "matrix": {"certificate": "/run/tls/cert.pem", "certificate_key": "/run/tls/key.pem"}' \
         '}' > "$dir/config.json.tmp")
     # handed to the container's user through a container of the server's

@@ -1,7 +1,7 @@
 # The Telegram gateway, tackygram (https://dev.another.im/another-im/tackygram),
-# as the component telegram.<domain> (TACKYGRAM=1 at make env). It runs in
-# ejabberd's network namespace, as apushd does: it reaches its own component
-# listener on 127.0.0.1:5350, and nothing reaches it. ejabberd grants that name the
+# as the component telegram.<domain> (TACKYGRAM=1 at make env). It reaches its own
+# component listener at ejabberd:5350, and nothing reaches it but the ports
+# below. ejabberd grants that name the
 # XEP-0356 privileges it needs (mod_privilege in ejabberd/ejabberd.yml).
 #
 # The gateway's master key is state/<domain>/tackygram/key, made once by
@@ -12,14 +12,13 @@
 #
 # Calls: the engine is one end of the media towards the users' devices
 # (ICE-UDP, DTLS-SRTP), on the UDP range TACKYGRAM_CALL_PORTS, which is
-# published one to one on ejabberd, whose network namespace the gateway
-# shares, and announced at TACKYGRAM_CALL_IP (and through
+# published one to one, and announced at TACKYGRAM_CALL_IP (and through
 # TACKYGRAM_CALL_STUN's server); make env writes the range into compose.env
 # too, and the three into the gateway's env. Telegram's side goes out only.
 #
 # Media links (tackygram 0.5): the gateway serves Telegram files and takes
 # uploads for Telegram chats itself, over HTTPS on its own port,
-# TACKYGRAM_HTTPS_PORT (5444), published on ejabberd; its links are
+# TACKYGRAM_HTTPS_PORT (5444); its links are
 # https://<domain>:<port>/tg/... (TACKYGRAM_PROXY_URL in its env). Its
 # certificate is the server's: tackygram-tls (tls-sync.sh) copies it, with
 # its key, from where ejabberd keeps it (the database volume's acme/live with
@@ -30,19 +29,16 @@
 # DAC_READ_SEARCH, to read ejabberd's files), no network, a read-only root
 # and a tmpfs /tmp; the database volume is mounted into it only with
 # CERTS=acme (compose.tackygram-acme.yaml). The gateway's plain loopback
-# listener is off (TACKYGRAM_HTTP_LISTEN=off in its env): ejabberd and
-# apushd share this network namespace, and that listener
-# believes an X-Real-IP from the loopback.
+# listener is off (TACKYGRAM_HTTP_LISTEN=off in its env): nothing here
+# uses it.
 services:
-  ejabberd:
+  tackygram:
+    image: ${TACKYGRAM_IMAGE:?}
     ports:
       - "${TACKYGRAM_CALL_PORTS:?}:${TACKYGRAM_CALL_PORTS:?}/udp" # the gateway's calls
       - "${TACKYGRAM_HTTPS_PORT:?}:${TACKYGRAM_HTTPS_PORT:?}"     # the gateway's media links
-  tackygram:
-    image: ${TACKYGRAM_IMAGE:?}
-    network_mode: service:ejabberd
     depends_on: [ejabberd]
-    command: ["-data", "/var/lib/tackygram", "-port", "5350"]
+    command: ["-data", "/var/lib/tackygram", "-host", "ejabberd", "-port", "5350"]
     env_file:
       # TACKYGRAM_DOMAIN, COMPONENT_SECRET (its own), TG_API_ID, TG_API_HASH,
       # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN,

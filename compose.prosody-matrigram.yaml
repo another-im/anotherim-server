@@ -1,13 +1,8 @@
 # The Matrix gateway (MATRIGRAM=1) with SERVER=prosody:
-# compose.matrigram.yaml's services in Prosody's network namespace, the
-# gateway's listener published on it.
+# compose.matrigram.yaml's services, reaching Prosody.
 services:
-  prosody:
-    ports:
-      - "8448:8448"   # Matrix federation, the gateway's listener
   matrigram:
     extends: {file: compose.matrigram.yaml, service: matrigram}
-    network_mode: service:prosody
     depends_on: !override [prosody]
   matrigram-tls:
     extends: {file: compose.matrigram.yaml, service: matrigram-tls}

@@ -153,7 +153,7 @@ apply() {   # apply LABEL SETTING...: make env with them, make up; notes a resta
     local label=$1 before; shift
     before=$(started)
     out=$(mk env IP=$IP "${settings[@]}" "${images[@]}" "$@" 2>&1) || { show; check "$label: make env" false; return 1; }
-    export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay)
+    export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay):$(tests/noports.sh "$state")
     out=$(mk up 2>&1) || { show; check "$label: make up" false; return 1; }
     upout=$out
     check "$label: the server answers" wait_for 240 ready

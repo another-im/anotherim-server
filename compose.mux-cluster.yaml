@@ -1,22 +1,14 @@
 # The group rooms, MUX, in a cluster (MODE=cluster), in place of
 # compose.mux.yaml: the same one service, on the host with PARTS_HERE=1,
-# but on its own network and not in this host's node's namespace, so that
-# it goes on when that node stops. It connects to `nodes`, which
+# which goes on when this host's node stops. It connects to `nodes`, which
 # state/<domain>/compose.nodes.yaml (make env's) makes the private
 # addresses of all the nodes (CLUSTER): one that takes it, and when that
-# goes, another. The voice's ports are published on it here.
+# goes, another.
 services:
   mux:
     extends: {file: compose.mux.yaml, service: mux}
-    network_mode: !reset null
     environment:
       MUX_HOST: nodes
-    ports:
-      - "50000-50200:50000-50200/udp"
-      - "7881:7881"
-      - "3479:3479/udp"
-      - "5349:5349"
-      - "127.0.0.1:7880:7880"
   mux-tls:
     extends: {file: compose.mux.yaml, service: mux-tls}
 

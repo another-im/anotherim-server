@@ -178,9 +178,6 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 - Nothing removes uploads. Watch the disk. On Openfire give them one of their
   own ([docs/uploads.md](docs/uploads.md)).
 - Turning a part on or off disconnects everybody for about half a minute.
-- If the server's process itself crashes, the server comes back by itself, but
-  pushes, group rooms (MUX) and the gateways stay away until `make down` and
-  `make up` ([how one sees it](docs/update-backup.md#after-a-crash)).
 - Nothing converts rooms between the server and MUX yet.
 - MUX in place of the server's rooms (`ROOMS=mux`) needs a pre-release of MUX.
 - Dino 0.5 cannot log in to an ejabberd account made with 20261225.0, or moved

@@ -604,7 +604,7 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
 }
 (umask 077; {
     printf '{\n  "component": {"componentHostname": "push.%s", "componentKey": "%s",\n' "$DOMAIN" "$secret"
-    printf '                "serverHostname": "127.0.0.1", "serverPort": 5347},\n'
+    printf '                "serverHostname": "%s", "serverPort": 5347},\n' "$SERVER"
     printf '  "pushModules": {\n'
     printf '    "anotherimWeb": {"type": "webpush", "webpush": {"vapidPrivateKeyPath": "/etc/apushd/vapid.pem", "subject": "mailto:admin@%s"}}' "$DOMAIN"
     if [ -f "$dir/apns.p8" ]; then

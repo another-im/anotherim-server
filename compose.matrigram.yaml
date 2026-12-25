@@ -1,8 +1,7 @@
 # The Matrix gateway, matrigram (https://dev.another.im/another-im/matrigram),
-# as the component matrix.<domain> (MATRIGRAM=1 at make env). It runs in
-# ejabberd's network namespace, as apushd does: it reaches its own component
-# listener on 127.0.0.1:5352, and other Matrix servers reach its one
-# listener on 8448, published on ejabberd. A plain component: ejabberd
+# as the component matrix.<domain> (MATRIGRAM=1 at make env). It reaches
+# its own component listener at ejabberd:5352, and other Matrix servers
+# reach its one listener on 8448. A plain component: ejabberd
 # grants it no privilege.
 #
 # Its configuration is one JSON file, the program's only argument:
@@ -19,12 +18,10 @@
 # tackygram-tls does for the Telegram gateway (tls-sync.sh), into the
 # volume matrigram-tls, owned by the gateway's uid 65534.
 services:
-  ejabberd:
-    ports:
-      - "8448:8448"   # Matrix federation, the gateway's listener
   matrigram:
     image: ${MATRIGRAM_IMAGE:?}
-    network_mode: service:ejabberd
+    ports:
+      - "8448:8448"   # Matrix federation
     depends_on: [ejabberd]
     command: ["/etc/matrigram/config.json"]
     volumes:

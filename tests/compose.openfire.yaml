@@ -18,5 +18,6 @@ services:
     mem_limit: 128m
     cpus: 0.1
   turn:
+    ports: !reset []
     mem_limit: 256m
     cpus: 0.1

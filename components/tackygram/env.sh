@@ -4,8 +4,7 @@
 #     env   0600, rewritten: the gateway's domain, its component secret,
 #           TG_API_ID, TG_API_HASH, the calls' settings and its HTTPS
 #           listener's (TACKYGRAM_HTTPS_PORT, 5444), its plain loopback
-#           listener off (TACKYGRAM_HTTP_LISTEN): the network namespace is
-#           the server's and apushd's too; TACKYGRAM_TEST_DC=1 (Telegram's
+#           listener off (TACKYGRAM_HTTP_LISTEN), which nothing here uses; TACKYGRAM_TEST_DC=1 (Telegram's
 #           test servers, for an interop stand's test accounts) when set,
 #           and every other KEY=value line added by hand kept as it is
 #     key   the master key, made once, 0400 owned by the container's user

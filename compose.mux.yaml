@@ -3,10 +3,9 @@
 # (MUX=1 at make env): rooms that hold several channels, with members,
 # roles (hats) and invite links, whose text channels every MUC client joins
 # as XEP-0045 rooms, and voice channels on the LiveKit server the image
-# runs itself (the box, its docs/in-a-box.md). It runs in ejabberd's network
-# namespace, as apushd and the gateways do: it reaches its own component
-# listener on 127.0.0.1:5348 (mux.<domain> alone, with a secret of its own:
-# ejabberd.yml), and nothing reaches it but the voice ports
+# runs itself (the box, its docs/in-a-box.md). It reaches its own
+# component listener at ejabberd:5348 (mux.<domain> alone, with a secret of
+# its own: ejabberd.yml), and nothing reaches it but the voice ports
 # below. It needs no privilege and no module of ejabberd's: users of this
 # server and of every other one reach mux.<domain> over XMPP, the others
 # over federation (5269), which ejabberd serves for the component's name as
@@ -18,17 +17,16 @@
 # server's own data.
 #
 # Voice, in the box: the component starts livekit-server itself. A
-# published port reaches the container's own address in this namespace,
+# published port reaches the container's own address,
 # not its loopback, so the component binds the signalling and API on every
 # address there (-voice-bind 0.0.0.0:7880, mux 0.2 and later), and 7880 is
 # published to the host's loopback alone (127.0.0.1:7880), for the TLS
 # proxy the operator runs as wss://sfu.<domain> (docs/rooms.md); the
 # media goes straight to the host on UDP 50000-50200 and TCP 7881, announced
 # at -public-ip (MUX_PUBLIC_IP in compose.env, the deployment's IP: the box
-# asks no STUN server), published here on the ejabberd service, since a
-# service in another's namespace publishes nothing of its own. LiveKit's
+# asks no STUN server). LiveKit's
 # own TURN, for the voice participants behind the strictest networks, is on
-# UDP 3479 (3478 is ejabberd's STUN/TURN in this namespace) and, with the
+# UDP 3479 (3478 is the server's STUN/TURN) and, with the
 # certificate, TLS 5349; the box's general TURN server (eturnal, for 1:1
 # calls) stays off (-turn off): ejabberd's TURN serves this server's calls.
 # The certificate for TURN over TLS is the server's own, copied by mux-tls
@@ -61,21 +59,21 @@
 # within -lease-ttl (15 s) of the holder going away. -lease file
 # (-lease-path, a one-line file) is the same for a store that is not shared.
 services:
-  ejabberd:
+  mux:
+    image: ${MUX_IMAGE:?}
     ports:
       - "50000-50200:50000-50200/udp" # voice media (LiveKit, in the box)
       - "7881:7881"                   # voice media over TCP
-      - "3479:3479/udp"               # LiveKit's TURN for the voice (3478 is ejabberd's)
+      - "3479:3479/udp"               # LiveKit's TURN for the voice (3478 is the server's own)
       - "5349:5349"                   # the same over TLS, with the certificate
       - "127.0.0.1:7880:7880"         # voice signalling (-voice-bind), for the host's TLS proxy (wss://sfu.<domain>) only
-  mux:
-    image: ${MUX_IMAGE:?}
-    network_mode: service:ejabberd
     depends_on: [ejabberd, mux-tls]
     command: ["-data", "/var/lib/mux", "-public-ip", "${MUX_PUBLIC_IP:?}",
               "-voice-bind", "0.0.0.0:7880", "-turn", "off", "-voice-turn-udp", "3479", "-voice-turn-tls", "5349",
               "-turn-host", "${DOMAIN:?}", "-tls-cert", "/run/tls/cert.pem", "-tls-key", "/run/tls/key.pem",
               "-anonymous-users", "^[0-9]{16,}$$"]
+    environment:
+      MUX_HOST: ejabberd
     env_file:
       # MUX_DOMAIN, MUX_SERVER, MUX_PORT, COMPONENT_SECRET (its own), MUX_WEB
       # (-web: the web app whose guest page takes the rooms' guests, announced

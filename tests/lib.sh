@@ -93,7 +93,8 @@ POSTGRES_IMAGE=${POSTGRES_IMAGE:-$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Make
 # after NAME (and after every container in NAME's namespace).
 start_postgres() {
     "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
-    "$ENGINE" run -d --name "$NAME-pg" --env-file "$state/postgres.env" --cpus 2 --memory 1g \
+    # (the parts here share this network, where the server's name is the loopback)
+    "$ENGINE" run -d --name "$NAME-pg" --add-host "${SERVER:-ejabberd}:127.0.0.1" --env-file "$state/postgres.env" --cpus 2 --memory 1g \
         --tmpfs /var/lib/postgresql/data --shm-size 256m \
         -v "$root/ejabberd/sql:/anotherim-sql:ro,z" \
         -v "$root/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z" \

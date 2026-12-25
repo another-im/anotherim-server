@@ -162,23 +162,6 @@ the commands. Follow them: a newer image may be a security release, as MUX
 An image built on the machine with `make image` is on no registry, and `make
 update` stops at it. Build it anew, then `make up`.
 
-## After a crash
-
-If the server's process crashes, its container starts again by itself within
-seconds and people are back. The parts that share its network (the push service,
-MUX, the gateways) are not: they stay in the dead container's network. `make
-status` shows all of them running; `make logs` shows it, "could not connect to the
-XMPP server ... connection refused" from `apushd` again and again. `make up` does not
-help, this does, with everybody disconnected meanwhile:
-
-```sh
-make down DOMAIN=<domain>
-make up DOMAIN=<domain>
-```
-
-Seen on ejabberd with MUX and the push service, on Podman; the others are built
-the same way.
-
 ## Images
 
 | image | setting | default, under `dev.another.im/another-im/` |

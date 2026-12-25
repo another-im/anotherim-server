@@ -32,6 +32,7 @@
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
 #   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
+#   make test-alone [SERVER=]          live: each container killed, all restarted in any order: all is back by itself (tests/alone.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
 #   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by the steps of docs/move-from-0.1.md (tests/move-01.sh)
 #   make test-ejabberd-deb [PACKAGES=] live: ProcessOne's package alone, or with our .debs beside it (tests/ejabberd-deb.sh)
@@ -245,10 +246,13 @@ test-prosody-combos:
 # deployment runs before (update: an older one of this line; move-01: the
 # 0.1.1 image); PACKAGES names our .debs for test-ejabberd-deb (none: the
 # package alone), DEBS their directory.
-.PHONY: test-switch test-update test-move-01 test-ejabberd-deb
+.PHONY: test-switch test-alone test-update test-move-01 test-ejabberd-deb
 test-switch:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    tests/switch.sh $(server)
+test-alone:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
+	    tests/alone.sh $(server)
 test-update:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/update.sh $(server)
 test-move-01:
@@ -573,13 +577,13 @@ up:
 	[ -n "$$left" ] || exit 0; \
 	echo "make up: taking away the containers of $$(echo "$$left" | cut -d' ' -f1 | sort -u | xargs), which this deployment no longer has; what they kept (their volumes) stays"; \
 	$(ENGINE) rm -f $$(echo "$$left" | cut -d' ' -f2) >/dev/null
-	@if $(ENGINE) --version 2>/dev/null | grep -qi podman && \
+	@if for i in $$($(compose) ps -aq 2>/dev/null); do $(ENGINE) inspect -f '{{.HostConfig.NetworkMode}}' $$i; done 2>/dev/null | grep -q '^container:' && \
 	    $(compose) --dry-run up -d --remove-orphans 2>&1 | grep -Eq 'Container .*[-_]$(server)[-_]1 +Recreate'; then \
 	    for i in $$($(compose) config --images | sort -u); do \
 	        $(ENGINE) image inspect "$$i" >/dev/null 2>&1 || $(ENGINE) pull -q "$$i" >/dev/null || \
 	            { echo "make up: the image $$i is not here and cannot be fetched: nothing is stopped. See its name (make show), or build it (make image)" >&2; exit 1; }; \
 	    done; \
-	    echo "make up: $(server)'s container is made anew (its settings changed), and those that share its network with it: all of the deployment's containers are stopped first and started again; volumes are not touched"; \
+	    echo "make up: $(server)'s container is made anew, and some of this deployment's containers share its network (as all did up to 20261225.1): all of them are stopped first and started again; volumes are not touched"; \
 	    $(compose) down --remove-orphans; \
 	fi
 	$(compose) up -d --remove-orphans

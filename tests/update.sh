@@ -74,7 +74,7 @@ image() { "$ENGINE" inspect -f '{{.ImageName}}' "$(compose ps -q "$SERVER" 2>/de
 ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
 apply() {   # apply IMAGE: make env with it, make up; its output in $upout, the seconds in $took
     out=$(mk env IP=$IP "${settings[@]}" IMAGE="$1" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || { show; return 1; }
-    export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay)
+    export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay):$(tests/noports.sh "$state")
     local t; t=$(date +%s)
     out=$(mk up 2>&1) || { show; return 1; }
     upout=$out
