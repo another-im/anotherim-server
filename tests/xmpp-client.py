@@ -105,6 +105,7 @@ call each check the `<what>: <outcome>` lines it prints):
   wsguest HOST PORT PATH DOMAIN
   grants HOST PORT NAME SECRET SECONDS
   bookmark HOST PORT JID PASSWORD ROOM...
+  renameroom HOST PORT JID PASSWORD ROOM NAME
   foreignroom HOST PORT JID PASSWORD OTHER OTHERPASSWORD ROOM dino|gajim|noarchive
   forgedid HOST PORT JID PASSWORD TO TOPASSWORD
   late HOST PORT JID PASSWORD SENDER SENDERPASSWORD ROUNDS [WAITING]
@@ -4615,6 +4616,36 @@ def foreignroom(host, port, jid, password, other, other_password, room_jid, kind
     c.s.close()
 
 
+def renameroom(host, port, jid, password, room_jid, name):
+    """A new room of JID's given NAME and nothing else, as Psi does it: the whole form goes back, and a list whose value
+    is not among its choices shows, and sends, the first of them."""
+    c = Session(host, port, jid, password)
+    join(c.s, room_jid, "maker")
+    x = "{jabber:x:data}"
+
+    def form():
+        got = c.ask("<query xmlns='%s#owner'/>" % NS_MUC, "get", room_jid).find(".//" + x + "x")
+        return {f.get("var"): f for f in got.iter(x + "field") if f.get("var")}
+
+    def values(f):
+        return [v.text or "" for v in f.findall(x + "value")]
+    fields, sent = form(), ""
+    for var, f in fields.items():
+        v, choices = values(f), [o.findtext(x + "value") for o in f.findall(x + "option")]
+        if var == "muc#roomconfig_maxusers":
+            print("limit: %s, offered: %s" % (v[0], "yes" if v[0] in choices else "no"), flush=True)
+        if f.get("type") == "list-single" and v and v[0] not in choices:
+            v = choices[:1]
+        if var == "muc#roomconfig_roomname":
+            v = [name]
+        sent += "<field var=%s>%s</field>" % (quoteattr(var), "".join("<value>%s</value>" % escape(i) for i in v))
+    print("renamed: %s" % outcome(c.ask("<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>"
+                                        % (NS_MUC, sent), "set", room_jid)), flush=True)
+    fields = form()
+    print("name: %s, limit: %s" % (values(fields["muc#roomconfig_roomname"])[0], values(fields["muc#roomconfig_maxusers"])[0]), flush=True)
+    c.s.close()
+
+
 def numbers(events, tag):
     """The numbers of the messages `TAG n` among EVENTS, in the order they came."""
     out = []
@@ -4898,6 +4929,8 @@ if __name__ == "__main__":
         muxroom(args[0], int(args[1]), *args[2:])
     elif cmd == "muxlink" and len(args) == 8:
         muxlink(args[0], int(args[1]), *args[2:])
+    elif cmd == "renameroom" and len(args) == 6:
+        renameroom(args[0], int(args[1]), *args[2:])
     elif cmd == "webroom" and len(args) in (7, 8):
         webroom(args[0], int(args[1]), *args[2:])
     elif cmd == "webregister" and len(args) == 5:

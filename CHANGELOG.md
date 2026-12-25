@@ -69,6 +69,7 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
   before MUX had connected. It now gets the domain's certificate at once and MUX's name as soon as MUX is there
 - Openfire: what is sent to a gateway that is not connected is answered with an error at once; it was lost, or the error came
   after seconds
+- Openfire: an owner who changed a room's name in Psi cut its limit from 200 people to 10. The form offers the room's own limit now
 
 ### Gone
 
