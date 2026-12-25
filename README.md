@@ -208,29 +208,34 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 
 ## Tested
 
-<!-- FINAL NUMBERS: every NN before the tag; OPENFIRE-STATE: "experimental" goes if the final image is green -->
-passed / failed. Bold: the whole suite of that part; plain: a part of it. NN
+<!-- FINAL NUMBERS: every NN before the tag -->
+Checks passed / failed, with Podman. Bold: the whole suite of that part; plain: a
+part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
+[CHANGELOG.md](CHANGELOG.md).
 
 | | ejabberd 26.12 | Prosody 13 | Openfire (experimental) <!-- OPENFIRE-STATE --> |
 |---|---|---|---|
-| anotherim-server 20261225.2, one person's day | **NN/0** | **NN/0** | **NN/0** |
+| one person's day | **NN/0** | **NN/0** | **NN/0** |
 | MUX and Telegram at once | **NN/0** | in the first row | in the first row |
-| pushes, the wake for encrypted rooms among them | **NN/0** | **NN/0** | **NN/0** |
+| pushes | **NN/0** | in the first row | in the first row |
 | guests | **NN/0** | in the first row | in the first row |
-| limits on files and on messages | **NN/0** | **NN/0** | **NN/0** |
-| the server crashes, every part comes back | **NN/0** | **NN/0** | **NN/0** |
-| update from the release before | **NN/0** | **NN/0** | **NN/0** |
+| the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
+| the limit on a message's size | **74/0** | **72/0** | **66/0** |
+| each container killed, every part comes back | **35/0** | **38/0** | **38/0** |
+| update from the release before, and back | **NN/0** | **NN/0** | **NN/0** |
 | parts turned on and off on a running server | **NN/0** | **NN/0** | **NN/0** |
-| the move from 0.1.x, 300,000 messages | **NN/0** | - | - |
-| a cluster: three nodes, three hosts, a rolling upgrade | **NN/0** | - | - |
-| Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand | NN | NN | NN |
-| MUX 0.3.4 | **NN/0** | **NN/0** | NN/0 |
-| MUX 0.4, a pre-release | **NN/0** | **NN/0** | **NN/0** |
-| MUX 0.4 as the only rooms | **NN/0** | NN/0 | NN/0 |
-| tackygram 0.6.6 | **NN/0** | NN/0 | NN/0 |
-| tackygram 0.7, a pre-release | **NN/0** | **NN/0** | **NN/0** |
-| the server alone, nothing of ours | NN/0 | NN/0 | NN/0 |
-| our modules on a server of your own | NN/0 | **NN/0** | NN/0 |
+| the move from 0.1.x, 300,000 messages (1) | **39/0** | - | - |
+| a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |
+| Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
+| MUX 0.3.4 (1) | **171/0** | **163/0** | 51/0 |
+| MUX 0.4.0-rc1 (1) | **268/0** | **258/0** | **242/0** without our parts; 27/0 its guests with them |
+| MUX 0.4.0-rc1 as the only rooms (1) | **33/0** | 14/0 | 13/1 (2) |
+| tackygram 0.6.6 (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
+| tackygram 0.7.0-rc1 (1) | **2203/0** | **2184/0** | 2157/0 |
+| our modules on a server of your own (1) | push alone 60/0 | **96/0** | 16/0 |
+
+(2) Who joined with an ordinary client is not notified after signing out: meant so
+by MUX.
 
 Never run: Docker, a cluster on separate machines, calls between different
 networks, pushes of other people's clients to a real phone.

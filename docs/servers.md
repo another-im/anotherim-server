@@ -77,8 +77,8 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 - **Rooms and push.** Prosody's own rooms write to those who sit in them. A
   phone whose session has ended (five minutes after its first notice, or at a
   restart) is not rung for a room until its app is opened again, unless another
-  device of the person is in the room. Nothing is lost: the archive has it. For rooms that ring, take MUX: `ROOMS=mux`, or
-  `MUX=1` beside.
+  device of the person is in the room. Nothing is lost: the archive has it. For
+  rooms that ring, take MUX: `ROOMS=mux`, or `MUX=1` beside.
 - **Pushes while apushd is away**, or not up yet after a start, are held on all
   three servers: the latest message of each chat for two minutes, a call for
   one. On Openfire this is seen in its unit tests alone.
