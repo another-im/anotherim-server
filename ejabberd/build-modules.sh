@@ -39,6 +39,17 @@ compile() {
 modules="/build/mod_apush/src/mod_apush.erl /build/mod_apush/src/mod_apush_muc.erl /build/mod_client_access/src/mod_client_access.erl /build/mod_guests/src/mod_guests.erl /build/mod_tombstones/src/mod_tombstones.erl /build/mod_tombstones/src/mod_tombstones_mnesia.erl /build/mod_tombstones/src/mod_tombstones_sql.erl /build/mod_megolm/src/mod_megolm.erl /build/mod_account_quota/src/mod_account_quota.erl /build/mod_account_quota/src/mod_account_quota_sql.erl"
 # shellcheck disable=SC2086
 compile /build/out "" $modules
+# no call from one module of ours to another names a function it does not
+# export outside its tests (an export under -ifdef(TEST) passes every suite
+# and is undef in the image)
+run -eval "
+    Ours = [list_to_atom(filename:basename(F, \".beam\")) || F <- filelib:wildcard(\"/build/out/*.beam\")],
+    xref:start(s), xref:set_default(s, [{warnings, false}, {verbose, false}]),
+    {ok, _} = xref:add_directory(s, \"/build/out\"),
+    {ok, Undef} = xref:analyze(s, undefined_function_calls),
+    Bad = [C || {_, {M, _, _}} = C <- Undef, lists:member(M, Ours)],
+    io:format(\"calls between our ~B modules to no export: ~p~n\", [length(Ours), Bad]),
+    halt(case Bad of [] -> 0; _ -> 1 end)."
 # ejabberd's own files ejabberd/patches/ change: into the image's beams, and
 # over the release's own here too, so the suites below run on the ejabberd
 # the image carries
