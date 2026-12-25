@@ -136,6 +136,9 @@ sed -i '/^7777$/d' "$tmp/open";                                     spoiled "a c
 touch "$tmp/noproxy";                                               spoiled "no TLS proxy for the uploads" "https://upload.$D/files/ .*nothing answers there.*127.0.0.1:5445"
 rc=0; chk $D UPLOAD_URL=https://files.example.net:8443/up/ >/dev/null || rc=$?
 check "UPLOAD_URL names another address and port: that one is asked" grep -q "^files.example.net 8443 tcp" "$tmp/probed"
+chk $D UPLOAD_URL='https://[2001:db8::9]/up/' >/dev/null || :; chk $D UPLOAD_URL='https://[2001:db8::9]:8443/up/' >/dev/null || :
+check "an IPv6 address, without a port and with one" \
+    eval 'grep -qF "[2001:db8::9] 443 tcp" "$tmp/probed" && grep -qF "[2001:db8::9] 8443 tcp" "$tmp/probed"'
 
 echo '{"m.server": "'$D':443"}' > "$tmp/wellknown"
 rc=0; chk $D >/dev/null || rc=$?

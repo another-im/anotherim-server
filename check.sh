@@ -227,7 +227,8 @@ rm -f "$state/ports.tmp"
 u=${UPLOAD_URL:-$(saved settings.env UPLOAD_URL || :)}
 if [ -n "$u" ]; then
     h=${u#*://}; h=${h%%/*}
-    case $h in *:*) p=${h##*:} h=${h%:*} ;; *) case $u in http://*) p=80 ;; *) p=443 ;; esac ;; esac
+    case $u in http://*) p=80 ;; *) p=443 ;; esac
+    case $h in *]) ;; *:*) p=${h##*:} h=${h%:*} ;; esac      # ([2001:db8::1] is an address without a port)
     if probe "$h" "$p" tcp "$h" >/dev/null; then say ok "$u" "the uploads' address answers"
     else say WRONG "$u" "nothing answers there, so nobody can send a file or a picture; needed: your TLS proxy to 127.0.0.1:$(saved compose.env UPLOAD_PORT || echo 5445) (README.md \"Uploads\")"; fi
 fi

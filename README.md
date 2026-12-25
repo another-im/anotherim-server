@@ -265,7 +265,7 @@ With ejabberd; what of it Prosody and Openfire have is in the table above.
 |---|---|
 | **registration** | In band (XEP-0077) behind a proof of work: an XEP-0158 SHA-256 hashcash, `captcha_pow` with `mod_register`. Invitations (XEP-0401, XEP-0445) register without one. One registration per IP per `REGISTRATION_TIMEOUT`. A client that pings while its user solves the proof on the web page (Gajim) keeps its stream (`mod_tombstones`), up to `negotiation_timeout`, 120 s from the connection. The username of a deleted account is never registered again (`mod_tombstones`, see "Deleted accounts" below), and no client registers a reserved name ("Reserved names"). |
 | **room joins** | A room its owner made CAPTCHA-protected challenges a newcomer with the same XEP-0158 proof of work (`captcha_pow`), which the client solves by itself, or, for a client that cannot, a web browser on the challenge's page (`/captcha` on 5443, linked from the challenge); the release needs patches of ours for it (see "Patched ejabberd"). |
-| **login** | Any standard client's. On ejabberd and Openfire: SCRAM-SHA-1 (RFC 6120's mandatory mechanism), -256 and -512, each with channel binding, over TLS alone, and no PLAIN; passwords are stored only as those three hashes. SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484) for clients that know them. A client takes the strongest it knows, and XEP-0474 lets it see that nobody shortened the list on the way. The SHA-1 form costs something only if the database is stolen: a weak password is guessed from it more cheaply than from the two others. **An account made with 20261225.0, or moved from 0.1.x, has no SHA-1 form**: a client that knows no more than SCRAM-SHA-1 (Dino 0.5) is told "Wrong username or password" there, though the password is right, until it is set once more, by the person in another client or by `ejabberdctl change_password <name> <domain> <password>`; it may be the same password. (On ejabberd; Openfire has always kept all three hashes.) **On Prosody**, which keeps one hash, SHA-256: SCRAM-SHA-256 with channel binding, and PLAIN, as a stock Prosody offers it, for clients that do not know it (Dino 0.5), whatever the account's age. PLAIN is offered and taken inside TLS alone; such a client's password then passes through the server's memory at its login, and is not stored. See "Login" below for how our apps use it. |
+| **login** | Any standard client's. On ejabberd and Openfire: SCRAM-SHA-1 (RFC 6120's mandatory mechanism), -256 and -512, each with channel binding, over TLS alone, and no PLAIN; passwords are stored only as those three hashes. SASL2 (XEP-0388) with Bind 2 and FAST tokens (XEP-0484) for clients that know them. A client takes the strongest it knows, and XEP-0474 lets it see that nobody shortened the list on the way. **An account made with 20261225.0, or moved from 0.1.x, needs its password set once more** before Dino 0.5 can log in to it, on ejabberd. On Prosody: SCRAM-SHA-256 with channel binding, and PLAIN inside TLS. See "Login" below. |
 | **push** | XEP-0357 by `mod_push`, with `mod_apush` deciding each push to another.im's apps (other clients' registrations, such as Conversations' or Monal's, are `mod_push`'s alone): an incoming message or call only, the summary sealed to the device's key and naming the contact or room as the user's roster and bookmarks do; muted chats, mentions-only rooms and a grace period while the user is active elsewhere are held. A room's message that mentions the user (the nick, a XEP-0372 reference, or a XEP-0513 mention by occupant id, JID or `#channel`) is flagged `mention` in the summary and is never held by the window; a message sent quietly (`https://ns.another.im/hints/0`'s `<silent/>`) is flagged `silent`, pushed all the same. A burst in one chat is one push at once and, after a 20-second window, one with the latest count. A chat read or answered on one device sends the others whose app is frozen or killed, and that asked for it (the Android app), a silent read push, so that the chat's notice goes (`read_push`). A call answered or declined on one device, or given up by the caller, sends the other devices it rang a `callend` push, so that they stop ringing. The App Server is [apushd](https://dev.another.im/another-im/apushd). Details: `ejabberd/modules/mod_apush/README.md`. |
 | **sessions** | `mod_client_access`, XEP-0494 Client Access Management (`urn:xmpp:cam:0`, 0.1.0) for the user's own account: the live sessions (device and software as the SASL2 user agent named them, address, resource, since when), sessions waiting for XEP-0198 resumption, clients holding a FAST token and push registrations, each a client with first and last seen; revoking one deletes its tokens and push registrations and ends its sessions (a hibernated one not resumable), so only the password lets it back. A client not connected is remembered 30 days, its address not kept. Details: `ejabberd/modules/mod_client_access/README.md`. |
 | **uploads** | XEP-0363 on `upload.<domain>` by the release's own `mod_http_upload`, the files in the `uploads` volume, behind the operator's TLS proxy. See "Uploads" below. |
@@ -2257,6 +2257,40 @@ neither: it logs in anonymously, see "Guests".)
     (`not-allowed`), so a device's token is never enough to take the
     account.
   - It takes the account back: changing the password ends every token.
+
+**Other clients** (Conversations, Dino, Gajim and the like) log in with the
+address and the password.
+
+- **An older account and a client that knows no more than SCRAM-SHA-1**
+  (Dino 0.5), on ejabberd: an account made with 20261225.0, or moved from
+  0.1.x, has no SHA-1 form of its password. Dino says "Wrong username or
+  password" there, though it is right, until the password is set once
+  more; it may be the same one. Best the person does it, in a client that
+  gets in; else the operator, `ejabberdctl change_password <name> <domain>
+  <password>`, and then the password stands in the shell's history and,
+  for that moment, in the host's list of processes. A client that goes on
+  trying by itself runs into the limit on failed logins ("Ports"): after
+  twenty in a row its whole address, everybody behind it, is refused for
+  ten minutes. On Openfire there is nothing to do: it has always kept all
+  three forms.
+- **Prosody** keeps one form, SCRAM-SHA-256's, and so has no SCRAM-SHA-1
+  beside it. For clients that do not know SCRAM-SHA-256 (Dino 0.5) it takes
+  PLAIN, as a stock Prosody does, inside TLS alone, for every account old
+  or new: the password itself then goes to the server at each such login,
+  which checks it and does not store it. Dino does not tell its user
+  that. Clients that know SCRAM-SHA-256 take that, and their password never
+  leaves the device.
+- **What the SHA-1 form costs.** Something only if the database is stolen:
+  a weak password is guessed from it more cheaply than from the two
+  others.
+- **Registering, on ejabberd.** Conversations cannot make an account in the
+  open way: it wants a CAPTCHA with a picture and has no proof of work. It
+  comes in by an invitation: `ejabberdctl generate_invite <domain>`, or
+  one that somebody with an account makes in the app, and the link opened
+  on the phone.
+- **Files and pictures** need your TLS proxy for `upload.<domain>`
+  ("Uploads" has the block for nginx). Without it a client is given an
+  address where nothing answers; `make check` says so.
 
 Planned:
 - **Pairing by QR code.** A new device shows a one-time key as a QR code.
