@@ -24,8 +24,8 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=${DOMAIN:-alone-$SERVER.test} IP=127.0.0.1
 project anotherim-alone-$SERVER
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
-TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:0.6}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
+TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:0.7.0-rc2}
 state=$root/state/$DOMAIN
 cd "$root"
 

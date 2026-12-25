@@ -110,13 +110,13 @@ IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # follow the line's patches: make update brings those), never :latest, so
 # that a tree with a newer line says so to a deployment on the older one
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6.0-rc2
-TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.6
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7.0-rc2
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
-# (the tests' default. A deployment's is its description's: mux:0.3 beside
+# (the tests' default. A deployment's is its description's: mux:0.4.0-rc2 beside
 # the server's own rooms, and with ROOMS=mux the 0.4 line, which alone lets
 # an ordinary client make a room; components/mux/component)
-MUX_IMAGE ?= $(REGISTRY)/mux:0.3
+MUX_IMAGE ?= $(REGISTRY)/mux:0.4.0-rc2
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 # the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
@@ -601,7 +601,7 @@ up:
 
 # The deployment's images fetched anew from their registries, then make up:
 # how a deployment gets a newer image of a tag that moves (a release line's:
-# apushd:0.5 up to 20261225.1, tackygram:0.6, mux:0.3; a date tag of the server's never
+# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4.0-rc2, and a date tag of the server's never
 # moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)

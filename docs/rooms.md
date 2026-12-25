@@ -128,7 +128,7 @@ too MUX is one instance ([cluster.md](cluster.md)).
 
 ```sh
 podman run -d --name mux --network host --restart unless-stopped \
-    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.3 \
+    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.4.0-rc2 \
     -data /var/lib/mux -public-ip <the host's address> -turn off -voice-turn-udp 3479
 ```
 
