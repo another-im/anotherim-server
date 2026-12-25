@@ -2,9 +2,9 @@ PubSub: refuse an identifier that can not be stored, and do not lose other items
 
 Published items are written to the database together, some time after the
 publication was acknowledged. When one could not be stored, all of these
-changes were rolled back, including those to nodes of other users: each change
-was tried again on its own, but in the same transaction. Each change now has a
-transaction of its own in that case.
+changes to the node were rolled back, including those that were acknowledged
+before: each change was tried again on its own, but in the same transaction.
+Each change now has a transaction of its own in that case.
 
 An item, or a node, with an identifier that is longer than the database allows
 is now refused with a not-acceptable error, instead of being acknowledged and

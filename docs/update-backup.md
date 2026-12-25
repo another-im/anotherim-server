@@ -52,6 +52,17 @@ make up DOMAIN=<domain>
 This was run on ejabberd. To put a volume back, stop the containers, empty it,
 and unpack its tar with `tar -C /v -xpf` in the same kind of container.
 
+Openfire can also go back to 20261225.2 on the database as it is. Tell it first
+that nobody is a "member" of a personal node, a word the older image cannot
+read: without this, bookmarks, keys and pictures of whoever shared something
+with a named contact do not load there. The contact keeps his access:
+
+```sh
+$C stop openfire
+$C exec -T postgres psql -U openfire -d openfire \
+    -c "UPDATE ofPubsubAffiliation SET affiliation='none' WHERE affiliation='member'"
+```
+
 ## Updating
 
 ```sh

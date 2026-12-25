@@ -9,7 +9,9 @@ refused with a bad-request error.
 An entity from which the affiliation is taken away ('none') is no longer an
 affiliate of the node, unless it is subscribed to it. It remained one, which,
 on a node with a whitelist, allowed it to subscribe and to retrieve items. On
-such a node, its subscriptions end too.
+such a node, its subscriptions end too. An affiliate without an affiliation
+does not have access to such a node anymore: this applies to entities from
+which the affiliation was taken away before.
 
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/Node.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/Node.java
 index 58e7691..9167e92 100644
@@ -124,12 +126,31 @@ index 8f84c60..289767b 100644
              // Persistent items are supported
              features.add("http://jabber.org/protocol/pubsub#persistent-items");
              // Presence-based delivery of event notifications is supported
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/models/WhitelistAccess.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/models/WhitelistAccess.java
+index 43560d6..6b3ee9f 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/models/WhitelistAccess.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/models/WhitelistAccess.java
+@@ -40,10 +40,12 @@ public class WhitelistAccess extends AccessModel {
+         if (node.isAdmin(owner)) {
+             return true;
+         }
+-        // User is in the whitelist if he has an affiliation and it is not of type outcast
++        // User is in the whitelist if he has an affiliation and it is not of type outcast (or none, which an entity has that
++        // is subscribed, or that was taken off the whitelist).
+         NodeAffiliate nodeAffiliate = node.getAffiliate(owner);
+         return nodeAffiliate != null &&
+-                nodeAffiliate.getAffiliation() != NodeAffiliate.Affiliation.outcast;
++                nodeAffiliate.getAffiliation() != NodeAffiliate.Affiliation.outcast &&
++                nodeAffiliate.getAffiliation() != NodeAffiliate.Affiliation.none;
+     }
+ 
+     @Override
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PubSubEngineAffiliationsTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PubSubEngineAffiliationsTest.java
 new file mode 100644
-index 0000000..95dbd31
+index 0000000..94bd799
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PubSubEngineAffiliationsTest.java
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,166 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -251,6 +272,18 @@ index 0000000..95dbd31
 +    {
 +        assertNull(modify("none").getError());
 +
++        assertFalse(canAccess());
++    }
++
++    /**
++     * Asserts that an entity that has the affiliation 'none', as one that was taken off the whitelist by an older version, is
++     * not on the whitelist.
++     */
++    @Test
++    public void testExistingNoneIsNotOnWhitelist() throws Exception
++    {
++        node.addNoneAffiliation(CONTACT);
++        assertNotNull(node.getAffiliate(CONTACT));
 +        assertFalse(canAccess());
 +    }
 +

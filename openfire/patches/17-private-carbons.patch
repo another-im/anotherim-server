@@ -2,33 +2,12 @@ Carbons: do not copy a message that the sender marked as private
 
 A message with a 'private' element (XEP-0280, section 6) was copied to the
 other resources of its sender and of its recipient: the element is removed
-when the message is routed, while the check for it was made after that.
-Whether a message can be copied is now evaluated before the element is
-removed. The 'no-copy' hint of XEP-0334 is honored on a message to a full JID.
+when the message is routed, while the check for it is made after that. The
+element is no longer removed (which is a recommendation only), as a message
+can be routed more than once: when the resource that it is addressed to is not
+available, or did not acknowledge it. The 'no-copy' hint of XEP-0334 is
+honored on a message to a full JID.
 
-diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java b/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
-index 8b9d85e..6b8b437 100644
---- a/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
-+++ b/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
-@@ -124,6 +124,9 @@ public class MessageRouter extends BasicModule {
-                     }
-                 }
-                 if (isAcceptable) {
-+                    // Evaluate this before routing, which removes the element with which the sender can exclude the message.
-+                    final boolean isEligibleForCarbonsDelivery = Forwarded.isEligibleForCarbonsDelivery(packet);
-+
-                     try {
-                         // Deliver stanza to requested route
-                         routingTable.routePacket(recipientJID, packet);
-@@ -133,7 +136,7 @@ public class MessageRouter extends BasicModule {
-                     }
- 
-                     // Sent carbon copies to other resources of the sender:
--                    if (session != null && Forwarded.isEligibleForCarbonsDelivery(packet)) {
-+                    if (session != null && isEligibleForCarbonsDelivery) {
-                         List<JID> routes = routingTable.getRoutes(packet.getFrom().asBareJID(), null);
-                         for (JID route : routes) {
-                             // The sending server SHOULD NOT send a forwarded copy to the sending full JID if it is a Carbons-enabled resource.
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/forward/Forwarded.java b/xmppserver/src/main/java/org/jivesoftware/openfire/forward/Forwarded.java
 index adb43ea..265a4eb 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/forward/Forwarded.java
@@ -47,109 +26,37 @@ index adb43ea..265a4eb 100644
  
          // ... it is of type "chat".
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
-index e27813d..0ac1937 100644
+index e27813d..b31aec9 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
-@@ -361,6 +361,8 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+@@ -17,8 +17,6 @@
+ package org.jivesoftware.openfire.spi;
+ 
+ import com.google.common.collect.Multimap;
+-import org.dom4j.Element;
+-import org.dom4j.QName;
+ import org.jivesoftware.openfire.*;
+ import org.jivesoftware.openfire.auth.UnauthorizedException;
+ import org.jivesoftware.openfire.carbons.Received;
+@@ -360,10 +358,8 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+     private boolean routeToLocalDomain(JID jid, Packet packet)
      {
          boolean routed = false;
-         // The receiving server and SHOULD remove the <private/> element before delivering to the recipient.
-+        // It excludes the message from carbons delivery, which therefore is to be evaluated first.
-+        final boolean isEligibleForCarbonsDelivery = packet instanceof Message && Forwarded.isEligibleForCarbonsDelivery((Message) packet);
-         final Element packetEl = packet.getElement();
-         packetEl.elements(QName.get("private", Received.NAMESPACE)).forEach(packetEl::remove);
- 
-@@ -368,7 +370,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+-        // The receiving server and SHOULD remove the <private/> element before delivering to the recipient.
+-        final Element packetEl = packet.getElement();
+-        packetEl.elements(QName.get("private", Received.NAMESPACE)).forEach(packetEl::remove);
+-
++        // XEP-0280 recommends that the <private/> element is removed. It is not: the message would be eligible for carbons delivery
++        // when it is routed again (eg: when it was not acknowledged by the recipient).
+         if (jid.getResource() == null) {
              // RFC 6121: 8.5.2. localpart@domainpart (Packet sent to a bare JID of a user)
              if (packet instanceof Message) {
-                 // Find best route of local user
--                routed = routeToBareJID(jid, (Message) packet);
-+                routed = routeToBareJID(jid, (Message) packet, isEligibleForCarbonsDelivery);
-             }
-             else {
-                 throw new PacketException("Cannot route packet of type IQ or Presence to bare JID: " + packet.toXML());
-@@ -380,7 +382,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
-             if (clientRoute != null) {
-                 // RFC-6121 section 8.5.3.1. Resource Matches
-                 if (localClientRoutingTable.isLocalRoute(jid)) {
--                    if (packet instanceof Message) {
-+                    if (isEligibleForCarbonsDelivery) {
-                         ccMessage(jid, (Message) packet);
-                     }
- 
-@@ -409,10 +411,6 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
-     }
- 
-     private void ccMessage(JID originalRecipient, Message message) {
--        if (!Forwarded.isEligibleForCarbonsDelivery(message)) {
--            return;
--        }
--
-         List<JID> routes = getRoutes(originalRecipient.asBareJID(), null);
-         for (JID ccJid : routes) {
-             // The receiving server MUST NOT send a forwarded copy to the full JID the original <message/> stanza was addressed to, as that recipient receives the original <message/> stanza.
-@@ -642,7 +640,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
-      * @param packet the message to send.
-      * @return true if at least one target session was found
-      */
--    private boolean routeToBareJID(JID recipientJID, Message packet) {
-+    private boolean routeToBareJID(JID recipientJID, Message packet, boolean isEligibleForCarbonsDelivery) {
-         List<ClientSession> sessions = new ArrayList<>();
-         // Get existing AVAILABLE sessions of this user or AVAILABLE to the sender of the packet
-         for (JID address : getRoutes(recipientJID, packet.getFrom())) {
-@@ -679,7 +677,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
-                 // Headline messages are broadcast.
-                 session.process(packet);
-             // Deliver to each session, if is message carbons enabled.
--            } else if (shouldCarbonCopyToResource(session, packet)) {
-+            } else if ((isEligibleForCarbonsDelivery && session.isMessageCarbonsEnabled())) {
-                 session.process(packet);
-             // Deliver to each session if property route.really-all-resources is true
-             // (in case client does not support carbons)
-@@ -701,7 +699,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
- 
-         if (highestPrioritySessions.size() == 1) {
-             // Found only one session so deliver message (if it hasn't already been processed because it has message carbons enabled)
--            if (!shouldCarbonCopyToResource(highestPrioritySessions.get(0), packet)) {
-+            if (!(isEligibleForCarbonsDelivery && highestPrioritySessions.get(0).isMessageCarbonsEnabled())) {
-                 highestPrioritySessions.get(0).process(packet);
-             }
-         }
-@@ -757,7 +755,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
- 
-                 // Make sure, we don't send the packet again, if it has already been sent by message carbons.
-                 ClientSession session = targets.get(0);
--                if (!shouldCarbonCopyToResource(session, packet)) {
-+                if (!(isEligibleForCarbonsDelivery && session.isMessageCarbonsEnabled())) {
-                     // Deliver stanza to session with highest priority, highest show value and most recent activity
-                     session.process(packet);
-                 }
-@@ -765,7 +763,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
-             else {
-                 for (ClientSession session : highestPrioritySessions) {
-                     // Make sure, we don't send the packet again, if it has already been sent by message carbons.
--                    if (!shouldCarbonCopyToResource(session, packet)) {
-+                    if (!(isEligibleForCarbonsDelivery && session.isMessageCarbonsEnabled())) {
-                         session.process(packet);
-                     }
-                 }
-@@ -774,10 +772,6 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
-         return true;
-     }
- 
--    private boolean shouldCarbonCopyToResource(ClientSession session, Message message) {
--        return session.isMessageCarbonsEnabled() && Forwarded.isEligibleForCarbonsDelivery(message );
--    }
--
-     /**
-      * Returns the sessions that had the highest presence priority that is non-negative.
-      *
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/carbons/MessageCarbonsPrivateTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/carbons/MessageCarbonsPrivateTest.java
 new file mode 100644
-index 0000000..023494b
+index 0000000..88d68dc
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/carbons/MessageCarbonsPrivateTest.java
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,214 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -254,7 +161,7 @@ index 0000000..023494b
 +    }
 +
 +    /**
-+     * Asserts that a private message to a full JID is delivered to that resource only, without the element.
++     * Asserts that a private message to a full JID is delivered to that resource only.
 +     */
 +    @Test
 +    public void testPrivateMessageToFullJid()
@@ -270,6 +177,29 @@ index 0000000..023494b
 +    public void testPrivateMessageToBareJid()
 +    {
 +        send(RECIPIENT.asBareJID(), "private", "urn:xmpp:carbons:2");
++        assertDeliveredToRecipientOnly();
++    }
++
++    /**
++     * Asserts that a private message to a full JID that has no session is delivered to one resource only.
++     */
++    @Test
++    public void testPrivateMessageToUnavailableFullJid()
++    {
++        send(new JID("jane", Fixtures.XMPP_DOMAIN, "tablet"), "private", "urn:xmpp:carbons:2");
++        assertDeliveredToRecipientOnly();
++    }
++
++    /**
++     * Asserts that a private message is not copied when it is routed again.
++     */
++    @Test
++    public void testPrivateMessageThatIsRoutedAgain()
++    {
++        send(RECIPIENT, "private", "urn:xmpp:carbons:2");
++        final Message delivered = (Message) received(recipient).get(0);
++        clearInvocations(recipient);
++        messageRouter.route(delivered);
 +        assertDeliveredToRecipientOnly();
 +    }
 +
@@ -300,7 +230,6 @@ index 0000000..023494b
 +        final List<Packet> delivered = received(recipient);
 +        assertEquals(1, delivered.size());
 +        assertEquals("Hello", ((Message) delivered.get(0)).getBody());
-+        assertNull(((Message) delivered.get(0)).getChildElement("private", "urn:xmpp:carbons:2"));
 +        assertEquals(0, received(recipientOther).size(), "The other resource of the recipient should not have received the message.");
 +        assertEquals(0, received(senderOther).size(), "The other resource of the sender should not have received the message.");
 +    }

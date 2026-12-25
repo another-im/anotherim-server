@@ -214,8 +214,9 @@ public class Setup {
                 + "WHERE attrelid = 'ofPubsubItem'::regclass AND attname = 'id'")) {
             if (!r.next() || r.getInt(1) >= 600 || r.getInt(1) < 0) return;
         }
+        // waits for whatever holds the table, a running pg_dump for one
+        say("the names of personal nodes' items get 600 characters; this waits while a backup of the database runs");
         script(db, "ALTER TABLE ofPubsubItem ALTER COLUMN id TYPE VARCHAR(600)");
-        say("the names of personal nodes' items may have 600 characters now");
     }
 
     static void settings(Connection db) throws Exception {
