@@ -82,12 +82,14 @@ explained() {
         compose.env) grep -vx -e 'SERVER=ejabberd' -e 'PARTS_HERE=1' -e 'CLUSTER=.*' |
             sed '/^COMPOSE_FILE=/{s/-cluster\.yaml/.yaml/g; s|:state/[^:]*/compose\.nodes\.yaml||}' ;;
         settings.env) grep -vx -e 'EJABBERD_MACRO_FAIL2BAN_EXEMPT=all' ;;
+        apushd/settings.json) sed -E 's/("serverHostname": ")(ejabberd|prosody|openfire)"/\1127.0.0.1"/' ;;
         *) cat ;;
     esac
 }
 reasons='compose.env: the line SERVER=ejabberd is new to a deployment made before a server could be chosen (it was ejabberd; compose reads past the line)
 compose.env in a cluster: PARTS_HERE=1 and CLUSTER are new, and MUX and the gateways have their cluster files (compose.<part>-cluster.yaml: outside the node, to any node of CLUSTER, whose addresses are in the new compose.nodes.yaml). A host with SEED is given PARTS_HERE=1 here; without it the parts, which every host ran a copy of, go from it
 settings.env in a cluster: EJABBERD_MACRO_FAIL2BAN_EXEMPT=all is new: no limit on failed logins there, since a balancer gives all clients one address
+apushd/settings.json: the name of the server in place of the loopback: the push service has a network of its own (make up writes it too, where make env was not run)
 unstarted: an empty file in a deployment made new and not started yet, which make up takes away (the mark for what is fixed once started; a deployment that is there gets none)'
 
 same() {    # same A B: the two state directories hold the same files, modes and bytes
