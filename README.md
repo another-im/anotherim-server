@@ -53,7 +53,8 @@ make dns DOMAIN=chat.example.org IP=203.0.113.7
 Enter the records it prints at your DNS provider and wait until they resolve.
 `CERTS=acme` gets a certificate from Let's Encrypt. For your own, leave it out
 and put the PEM files into `state/chat.example.org/certs/`; for a trial let
-`make certs-selfsigned DOMAIN=chat.example.org` make one.
+`make certs-selfsigned DOMAIN=chat.example.org` make one. Dino does not connect
+with such a certificate; Conversations and Psi ask first.
 
 **3. Start it.**
 

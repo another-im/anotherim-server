@@ -5,6 +5,10 @@ knows. [MUX](https://dev.another.im/another-im/mux) adds group rooms: text,
 voice and feed channels in one room, members, roles and invite links. An
 ordinary client joins a text channel as it joins any room.
 
+In an encrypted private room Psi 2.1 reads what Conversations and Dino write,
+but cannot write there itself: in rooms it encrypts only by OMEMO's newer form,
+which those two do not have. That is Psi's own limit, on any server.
+
 | choice | `conference.<domain>` | `mux.<domain>` |
 |---|---|---|
 | nothing (`ROOMS=muc`) | the server's own rooms | none |

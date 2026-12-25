@@ -34,6 +34,9 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 
 ### New
 
+- invitations: `./invite.sh <domain>` prints one clean link on all three servers. ejabberd's own command puts a tab behind it,
+  with which Conversations refuses the link; Openfire had none. What the person sees:
+  [docs/accounts.md](docs/accounts.md#an-invitation)
 - registration: a client that cannot solve the proof of work (Gajim, Dino) gets a link to a web page that does, on Openfire
   and Prosody too: `https://<domain>:5443/captcha/...`. It loads nothing from outside
 - Prosody: `OPEN_REGISTRATION=1` lets anybody register behind the proof of work, one account an address in ten minutes. The
@@ -44,9 +47,6 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 - Openfire: the items of a personal node are listed by service discovery
 - push: `PUSH_SERVICE=fpush`, Monal's push service in place of ours, for an app you publish yourself
   ([docs/push.md](docs/push.md))
-- `./invite.sh <domain>` prints an invitation, one clean link, on all three servers; Openfire had no such command, and
-  ejabberd's own puts a tab behind the link, with which Conversations refuses it
-  ([docs/accounts.md](docs/accounts.md#an-invitation))
 - ejabberd: from ProcessOne's package to the image and back, on the same data
   ([docs/move-from-package.md](docs/move-from-package.md))
 - compose: `state/<domain>/compose.local.yaml`, your own additions; `make env` keeps it and puts it last
