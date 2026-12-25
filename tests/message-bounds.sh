@@ -109,7 +109,7 @@ case $SERVER in
         volumes=("$RIG/truststore:/opt/openfire/resources/security/truststore:ro,z") ;;
 esac
 { echo 'services:'; echo "  $SERVER:"; echo '    volumes:'; printf '      - %s\n' "${volumes[@]}"
-  [ -z "${MUX_IMAGE:-}" ] || echo '  mux: {cpus: 0.5, mem_limit: 1g}'
+  [ -z "${MUX_IMAGE:-}" ] || echo '  mux: {ports: !reset [], cpus: 0.5, mem_limit: 1g}'
   echo 'volumes:'
   for v in postgres; do
       mkdir -m 0777 "$mem/$v"
