@@ -8,6 +8,7 @@ Start with the [README](../README.md).
 - [settings.md](settings.md): every setting, its default, what is fixed; the files of a deployment
 - [servers.md](servers.md): ejabberd, Prosody and Openfire compared
 - [accounts.md](accounts.md): the administrator, invitations, logins, reserved and deleted names, the quotas
+- [clients.md](clients.md): what works, and what does not, in Dino, Conversations and Psi
 - [certificates-dns-ports.md](certificates-dns-ports.md): certificates, records, ports, `make check`, failed logins
 - [uploads.md](uploads.md): the proxy for files, limits, deleting, sticker packs
 - [update-backup.md](update-backup.md): backup, restore, updates, images and tags
