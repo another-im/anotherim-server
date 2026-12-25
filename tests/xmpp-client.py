@@ -18,6 +18,7 @@ call each check the `<what>: <outcome>` lines it prints):
   publish1 HOST PORT JID PASSWORD NODE SIZE
   upload HOST PORT JID PASSWORD SERVICE BASE...
   slots HOST PORT JID PASSWORD SERVICE BASE [N*]SIZE[?|~SECONDS]...
+  delfile HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD SERVICE BASE SIZE
   compslots HOST PORT NAME SECRET FROM SERVICE BASE [N*]SIZE[?|~SECONDS]...
   peplast HOST PORT DOMAIN
   raw HOST PORT JID PASSWORD STANZA...
@@ -2469,6 +2470,7 @@ def fsend(host, port, jid, password, to, *kinds_):
 
 NS_PUBSUB = "http://jabber.org/protocol/pubsub"
 NS_UPLOAD = "urn:xmpp:http:upload:0"
+NS_UPLOAD_DELETE = "urn:xmpp:http:upload:delete:0"   # proposed, xsf/xeps 1584
 NS_STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas"
 
 
@@ -2556,6 +2558,44 @@ def slots(host, port, jid, password, service, base, *items):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     slots_through(s.write, s.read, "", service, base, items)
     s.close()
+
+
+def delfile(host, port, jid, password, other, other_password, service, base, size):
+    """JID sends a file of SIZE; OTHER asks SERVICE to delete it by its URL,
+    then JID does from another client, twice, and at once asks for a slot of
+    that size again."""
+    import http.client, urllib.parse
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    info = ask(s, "<query xmlns='%s'/>" % NS_DISCO_INFO, "i1", "get", service)
+    print("announced: %s" % ("yes" if any(f.get("var") == NS_UPLOAD_DELETE for f in info.iter("{%s}feature" % NS_DISCO_INFO)) else "no"), flush=True)
+    request = "<request xmlns='%s' filename='a b.bin' size='%s' content-type='application/octet-stream'/>" % (NS_UPLOAD, size)
+    r = ask(s, request, "u1", "get", service)
+    sl = r.find("{%s}slot" % NS_UPLOAD)
+    if sl is None:
+        print("slot: %s" % condition(r), flush=True)
+        return
+    headers = {h.get("name"): h.text for h in sl.iter("{%s}header" % NS_UPLOAD)}
+    get = sl.find("{%s}get" % NS_UPLOAD).get("url")
+    print("put: %d" % put_slowly(sl.find("{%s}put" % NS_UPLOAD).get("url"), base, headers, int(size), 0), flush=True)
+
+    def status():
+        u, b = urllib.parse.urlsplit(get), urllib.parse.urlsplit(base)
+        c = http.client.HTTPConnection(b.hostname, b.port, timeout=30)
+        c.request("GET", u.path, headers={"Host": u.netloc})
+        return c.getresponse().status
+
+    def delete(stream):
+        return condition(ask(stream, "<delete xmlns='%s' url=%s/>" % (NS_UPLOAD_DELETE, quoteattr(get)), "d%d" % time.time_ns(), "set", service))
+    o, _ = sasl2_password(host, port, other, other_password, str(uuid.uuid4()))
+    print("by another: %s" % delete(o), flush=True)
+    print("get: %d" % status(), flush=True)
+    t, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    print("by its uploader: %s" % delete(t), flush=True)
+    print("a slot again: %s" % ("yes" if ask(t, request, "u2", "get", service).get("type") == "result" else "no"), flush=True)
+    print("get after: %s" % ("gone" if status() in (404, 410) else "there"), flush=True)
+    print("once more: %s" % delete(t), flush=True)
+    for x in (s, o, t):
+        x.close()
 
 
 def compslots(host, port, name, secret, from_, service, base, *items):
@@ -4227,6 +4267,8 @@ if __name__ == "__main__":
         upload(args[0], int(args[1]), *args[2:])
     elif cmd == "slots" and len(args) >= 7:
         slots(args[0], int(args[1]), *args[2:])
+    elif cmd == "delfile" and len(args) == 9:
+        delfile(args[0], int(args[1]), *args[2:])
     elif cmd == "compslots" and len(args) >= 8:
         compslots(args[0], int(args[1]), *args[2:])
     elif cmd == "raw" and len(args) >= 5:

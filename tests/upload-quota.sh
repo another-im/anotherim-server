@@ -12,7 +12,8 @@
 # there (nothing goes, nothing comes), unlimited, 0, the default again; an
 # upload that takes longer than a slot is good for (SLOW=1, eleven minutes)
 # is not cut and counts whole; a gateway's file has no limit and is in the
-# list by its address; the server down and up: limits and count as before;
+# list by its address; a file deleted by its uploader from another client,
+# by nobody else, and its room free at once; the server down and up: limits and count as before;
 # files by age, counted, then deleted with the word for it; a limit on
 # messages that would delete is refused without its word, and the archive
 # trimmed to it with it; no account, no such limit: refused; a removed
@@ -181,6 +182,15 @@ out=$(client compslots localhost 5351 delta.$DOMAIN "$secret" 7@delta.$DOMAIN $s
 check "a gateway's file has no limit" has "4194304: put 201"
 quota list
 check "... and is in the list by its address" matches "\"gateways\":\[{\"address\":\"delta.$DOMAIN\",\"files\":1,\"bytes\":4194304}\]"
+
+# --- a file deleted by its uploader (frank: a file as large as his limit)
+account frank
+out=$(client delfile localhost 5223 frank@$DOMAIN secret-frank bob@$DOMAIN secret-bob $service http://localhost:5445 $((3 * M)) 2>&1 || true); show
+check "deleting is announced" has "announced: yes"
+check "another account may not, and the file stays" has "put: 201" "by another: error forbidden auth" "get: 200"
+check "its uploader may, from another client; there is room again at once; the link is dead" \
+    has "by its uploader: result" "a slot again: yes" "get after: gone"
+check "once more: the answer for a file that is not one's own" has "once more: error forbidden auth"
 
 # --- messages
 archive
