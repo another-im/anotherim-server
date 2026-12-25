@@ -67,6 +67,7 @@ takes this line.
   elements and to the levels, any other request or answer (iq) to the levels. On all three servers, with Openfire the image's main, not the released 5.1.2. The three numbers are settings
   ([docs/settings.md](docs/settings.md), "The size of a message", which also says what is not held to them). On an
   ejabberd or a Prosody of your own: `ejabberd-mod-message-bounds`, and `message_bounds` in our Prosody package.
+  The limit holds for the gateways too: a longer text from Delta Chat or Telegram does not arrive; files do.
 - MUX's default line, `mux:0.3`, is at 0.3.4.
 - **After a crash of the server's process everything comes back by itself.** Before, the server did, but pushes, the group
   rooms (MUX), the Telegram gateway and, on Prosody and Openfire, the TURN server stayed cut off until `make down` and
