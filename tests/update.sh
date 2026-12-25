@@ -68,6 +68,7 @@ wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$st
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
+    [ -z "${muxbox:-}" ] || "$ENGINE" volume rm "${COMPOSE_PROJECT_NAME}_mux" "${COMPOSE_PROJECT_NAME}_mux-tls" >/dev/null 2>&1 || true   # MUX's, which the last compose files do not name
     wipe
     [ -z "$work" ] || { cd "$root"; rmdir "$work/state" 2>/dev/null || true; rm -r -- "$work"; }
     [ -z "${tagged:-}" ] || "$ENGINE" rmi "$tagged" >/dev/null 2>&1 || true
@@ -207,7 +208,7 @@ if [ "$OLD_TREE" = 202612.1 ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspe
     settings=("${alone[@]}" ROOMS=muc) parts=1
     check "with ROOMS=muc: make env, make up, and the server answers" apply "$NEW_IMAGE"
     check "MUX's container is gone, its volume is there" \
-        eval '[ -n "$muxbox" ] && ! "$ENGINE" container inspect "$muxbox" >/dev/null 2>&1 && "$ENGINE" volume ls --format "{{.Name}}" | grep -qx "${COMPOSE_PROJECT_NAME}_mux"'
+        eval '[ -n "$muxbox" ] && ! "$ENGINE" container inspect "$muxbox" >/dev/null 2>&1 && "$ENGINE" volume inspect "${COMPOSE_PROJECT_NAME}_mux" >/dev/null 2>&1'
     day "the server's rooms alone"
 fi
 [ "$fail" = 0 ] || compose logs --tail 25 2>&1 | tail -60
