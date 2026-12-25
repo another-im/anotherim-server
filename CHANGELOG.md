@@ -20,7 +20,7 @@ takes this line.
   Clients that know a stronger one take it as before. Openfire has kept its hash all along, so it works there for
   every account. On ejabberd an account made with 20261225.0, or moved from 0.1.x, has no
   SHA-1 form: Dino says "Wrong username or password" there though it is right, and logs in once the password has been
-  set again (`ejabberdctl change_password`; it may be the same one). Seen with a real Dino 0.5.1 on ejabberd.
+  set again (`ejabberdctl change_password`; it may be the same one). Seen with a real Dino 0.5.1 on all three.
   Prosody keeps one hash, SHA-256, and offers PLAIN beside it for such clients, inside TLS alone, as a stock Prosody does:
   it works for every account; the client's password passes through the server at its login and is not stored.
 - `make check` asks the uploads' address (`UPLOAD_URL`, by default `https://upload.<domain>/`): WRONG when nothing answers
