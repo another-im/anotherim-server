@@ -39,7 +39,7 @@ every check holds.
 | `test-message-bounds [SERVER=]` | the limit on the size and structure of a message, beside another server |
 | `test-acme` | `CERTS=acme` against a test authority |
 | `test-captcha [SERVER=]` | the proof of work before a registration and a room, its web page in a browser, invitations; about 6 minutes |
-| `test-prosody-mux`, `test-prosody-combos [PUSH=] [OURS=]` | Prosody with MUX as its rooms; by combination of modules |
+| `test-prosody-mux [ROOMS=muc]`, `test-prosody-combos [PUSH=] [OURS=]` | Prosody with MUX as its rooms; by combination of modules |
 
 ## One subject on ejabberd
 
