@@ -1044,6 +1044,13 @@ do
 	start(); there();
 	asleep { line("A", { sign = "1", room = ROOM2 }), line("B", { sign = "1" }) };
 	eq("two signed ones queued, the newer's room in its grace period: the other one's wake goes", ids(), "A");
+	whole(125);
+	eq("and the newer one has its own when they have left it unread", ids(), "B");
+	start(); there();
+	asleep { line("B", { sign = "1" }), line("A", { sign = "1", room = ROOM2 }) };
+	eq("the older's in it: the newer one's wake goes", ids(), "A");
+	whole(125);
+	eq("and the older one still has its own", ids(), "B");
 	start(); for i = 1, 10 do signed("y" .. i) end ids();
 	asleep { line("A", { sign = "1", room = ROOM2 }), line("B", { sign = "1" }) };
 	clock = clock + 1; reads("desktop", ROOM); whole(370);
@@ -1065,8 +1072,8 @@ do
 
 	-- Any order of all that. Two rules: a line that is not read elsewhere is
 	-- followed by a wake at last (or by a push the user hears of, that goes
-	-- there and then for the same queue); and none wakes twice, nor after a
-	-- newer one of its room and kind did.
+	-- there and then for the same queue); and none wakes twice, nor after it was
+	-- read, nor after a newer one of its room and kind did.
 	local ROOMS = { ROOM, ROOM2, "third@muc.test" };
 	local function play(seed)
 		math.randomseed(seed);
@@ -1085,6 +1092,7 @@ do
 					local l = by_id[o.s.id];
 					local k = l.room .. tostring(l.sign);
 					if l.woke then wrong = wrong or l.id .. " woke twice" end
+					if l.read then wrong = wrong or l.id .. " woke after it was read" end
 					if last[k] and last[k] > l.n then wrong = wrong or l.id .. " woke after a newer one of its room" end
 					l.woke, last[k] = true, math.max(last[k] or 0, l.n);
 					for _, x in ipairs(all) do if x.n <= n then x.told = true end end
