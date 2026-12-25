@@ -1,6 +1,6 @@
 # ejabberd: patches and modules
 
-The image is ejabberd 26.12, built from source, with 17 patches and seven
+The image is ejabberd 26.12, built from source, with 17 patches and six
 modules of ours. We ship source code and container images, no packages.
 
 ## Our modules
@@ -15,7 +15,6 @@ Each is a folder of `ejabberd/modules/`.
 | `mod_client_access` | the user's devices, listed and ended (XEP-0494) |
 | `mod_guests` | what an anonymous guest may do |
 | `mod_tombstones` | a deleted name is never registered again |
-| `mod_megolm` | one-time keys for Megolm channels |
 
 ## On an ejabberd of your own
 
