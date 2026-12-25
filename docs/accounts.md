@@ -143,19 +143,70 @@ another name. To give a name free:
 - `expire` under `mod_tombstones` in `ejabberd.yml` (such as `365days`) lets
   names come back after that time.
 
-## The quota
+## The quotas
 
-128 MiB an account for personal data (PEP, vCard, private storage), offline
-messages and the archive. Uploads are not in it. Once an hour an account past it
-loses its oldest archived messages, and nothing else. A new avatar, bookmark
-or the like that does not fit is refused. To exempt accounts on ejabberd:
-`quota-exempt.yml` in [settings.md](settings.md).
+An account has two limits:
+
+| | what | unless you set another | an account past it |
+|---|---|---|---|
+| `uploads` | the files it sent in chats | 1 GiB (`UPLOAD_QUOTA`) | keeps all its files; a new one is refused, and the client is told why |
+| `messages` | the archive, offline messages, personal data (PEP, vCard, private storage) | 128 MiB (`MESSAGE_QUOTA`) | loses its oldest archived messages, once an hour; a new avatar, bookmark or the like that does not fit is refused |
+
+An account can have limits of its own, before the server's. On the host, while
+the server runs:
+
+```sh
+./quota.sh chat.example.org get ann                  # her limits, and what she uses
+./quota.sh chat.example.org set ann uploads 5G       # 500M, 5G, unlimited; 0: she sends no files
+./quota.sh chat.example.org set ann messages 256M    # 1M or more, unlimited
+./quota.sh chat.example.org reset ann uploads        # the server's limit again
+./quota.sh chat.example.org list                     # who has limits of their own; what the gateways' files take
+./quota.sh chat.example.org files ann                # her files by age
+./quota.sh chat.example.org files ann 365            # those older than 365 days, counted
+./quota.sh chat.example.org files ann 365 --delete   # ... and deleted
+```
+
+- **Lowering `messages` deletes history for good.** When a limit is under what
+  the account keeps, `set` and `reset` refuse and say so; `--yes` at the end
+  does it. Lowering `uploads` deletes nothing.
+- A change holds at once and survives a restart. The limits are in the
+  server's database, so a backup has them and a cluster's nodes agree. They go
+  with the account.
+- With more domains write `ann@b.example`, and `list b.example`.
+
+**For a program**, a billing system for instance: each command answers one line
+of JSON and 0, or the reason on stderr and 1.
+
+```json
+{"account":"ann@chat.example.org","uploads":{"limit":5368709120,"own":true,"used":73400320},"messages":{"limit":134217728,"own":false,"used":1048576}}
+```
+
+Sizes are bytes, a `limit` of `null` is unlimited, `own` says whether it is the
+account's own. `quota.sh` calls the server's own command, which you may call
+yourself; no port is opened for it:
+
+| ejabberd | Prosody | Openfire |
+|---|---|---|
+| `ejabberdctl account_quota_get ann <domain>` | `prosodyctl shell quota get ann@<domain>` | `openfirectl quota-get ann` |
+| `account_quota_set ann <domain> uploads 5G no` | `quota set ann@<domain> uploads 5G` | `quota-set ann uploads 5G` |
+| `account_quota_reset ann <domain> uploads no` | `quota reset ann@<domain> uploads` | `quota-reset ann uploads` |
+| `account_quota_list <domain>` | `quota list <domain>` | `quota-list` |
+| `account_quota_files ann <domain>`, `account_quota_files_delete ann <domain> 365 no` | `quota files ann@<domain> [365]` | `quota-files ann [365]` |
+
+`yes` as the last word (on ejabberd in place of `no`) is quota.sh's `--yes` and
+`--delete`. On ejabberd the admin API below has the same commands; each answers
+the JSON as a string.
+
+What the messages take by part, and trimming them now:
 
 | | usage | trim now |
 |---|---|---|
 | ejabberd | `ejabberdctl account_quota_usage <name> <domain>` | `ejabberdctl account_quota_cleanup`, or `account_quota_cleanup_account <name> <domain>` |
 | Prosody | `prosodyctl shell quota usage <name>@<domain>` | `prosodyctl shell quota trim <domain>` |
 | Openfire | `openfirectl quota <name>` | `openfirectl quota-cleanup [<name>]` |
+
+On ejabberd `quota-exempt.yml` takes accounts out of the `messages` limit:
+[settings.md](settings.md).
 
 ## Who sees the devices
 

@@ -52,13 +52,30 @@ With Openfire the address ends in `/httpfileupload/` here too.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | one file | 100 MiB | 100 MiB | 100 MiB |
-| one account | no limit | 1 GiB a day | **no limit** |
+| one account | 1 GiB | 1 GiB | 1 GiB |
 | the files are in | the volume `uploads` | the volume `prosody` | the volume `openfire` |
 
-- Nothing removes old files, on any server, and uploads do not count towards
-  the account quota. Watch the disk. ejabberd's `mod_http_upload_quota` could
-  remove them; it is not loaded.
-- ejabberd deletes an account's files with the account.
+- **One account**: `make env UPLOAD_QUOTA=...` for everybody, `quota.sh` for one
+  account ([accounts.md](accounts.md), "The quotas"). A file that does not fit
+  is refused before it is sent: "Your storage for files on this server is full
+  (1 GiB)". Conversations and Gajim have that text to show; Dino 0.5 only marks
+  the file as failed.
+- **Nothing removes old files by itself, and people cannot delete theirs.** A
+  full account sends files again when you give it more room or delete its old
+  files: `./quota.sh <domain> files ann 365 --delete`. Whoever got a link to a
+  deleted file can no longer open it.
+- What counts is what is stored, files from before this quota too. A file
+  whose upload was asked for and never came counts for ten minutes at most
+  (five on Openfire). A slow upload is not cut.
+- **On Openfire, files sent before this quota came count for nobody.** Openfire
+  did not write down whose they were. `quota.sh <domain> list` shows them
+  together, under the address `null`.
+- **Files the gateways bring have no limit.** A gateway sends them under its own
+  address and cannot say for whom. `list` shows what each one's take: watch the
+  disk. On ejabberd those from before this quota are under `null`, until
+  somebody the gateway sent files for sends another.
+- ejabberd deletes an account's files with the account. On Prosody and Openfire
+  they stay; `files ann 1 --delete` works there for an account that is gone.
 - Only the server's own users may upload, and the gateways for the files they
   bring. Guests may not.
 - Whoever has a file's URL can read the file. The URL cannot be guessed, and

@@ -13,6 +13,20 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## Next
+
+- **A limit on the files an account keeps: 1 GiB, on all three servers.** Before, ejabberd and Openfire had none and
+  Prosody 1 GiB a day. An account past it keeps every file, and a new one is refused with a text the client can show. Files
+  already there count, so **somebody who has sent more than 1 GiB sends no more after this update** until you give them more
+  room or delete their old files. `make env UPLOAD_QUOTA=5G` (or `unlimited`, as it was) sets it for everybody.
+- **`quota.sh`: an account's own limits**, for files and for messages, read and changed while the server runs, the same
+  commands and JSON for the three servers; what the gateways' files take; an account's files older than so many days
+  counted and deleted (docs/accounts.md, "The quotas"). `MESSAGE_QUOTA` sets the 128 MiB of messages for everybody.
+- **Openfire: files sent before this release count for nobody.** Openfire did not write down whose they were.
+- Prosody's limit of 1 GiB a day is gone. It held a gateway's files too; now nothing does, on any server.
+- ejabberd: an upload begins within 10 minutes of being asked for, not 5 hours; it may take as long as it takes. A new
+  option of `mod_http_upload`, `slot_timeout` (`ejabberd/patches/ejabberd-http-upload-slot-timeout.patch`).
+
 ## 20261225.2 — 2026-12-25
 
 - **The README is short:** what this is, the way to a running server, the choices, the limits, what is tested. Everything

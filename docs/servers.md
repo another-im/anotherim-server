@@ -28,7 +28,7 @@ what people have instead.
 | invitations, an `xmpp:` link without a web page | any account, ten each | the admins; any account with `USER_INVITES=1` | our plugin: any account, ten each |
 | a deleted name never registered again | our module | yes, and our module until its next release | our plugin |
 | the user sees and ends their devices' access (XEP-0494) | our module | community module, an older namespace | our plugin |
-| 128 MiB an account, the oldest history goes first; no uploads in it | our module | our module | our plugin; a message between two local accounts stays until both let it go |
+| 128 MiB of messages an account, the oldest go first; 1 GiB of files, a new one past it is refused; both settable for one account | our module | our module | our plugin; a message between two local accounts stays until both let it go; files from before the quota count for nobody |
 | reserved names | yes | community module, look-alikes too | our plugin |
 | **Messages** | | | |
 | archive, offline messages, carbons, blocking | yes | yes | yes; the archive by the Monitoring plugin, patched |
@@ -47,7 +47,7 @@ what people have instead.
 | MUX with voice | yes | yes | yes |
 | MUX's guests from a link | our module | our module | our plugin; a guest inside a MUX room is not tested |
 | **Files and calls** | | | |
-| uploads | 100 MiB a file | 100 MiB a file, 1 GiB an account a day | 100 MiB a file, no other limit |
+| uploads | 100 MiB a file | 100 MiB a file | 100 MiB a file |
 | SOCKS5 proxy for transfers between clients | yes | yes, and our module that sends the last block | no: uploads |
 | STUN and TURN with credentials for calls | built in | eturnal beside it | eturnal beside it |
 | **Running it** | | | |

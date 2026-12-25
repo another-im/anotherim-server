@@ -7,7 +7,7 @@ Start with the [README](../README.md).
 - [install.md](install.md): what the host needs, the commands, what `make up` does, throwing a trial away
 - [settings.md](settings.md): every setting, its default, what is fixed; the files of a deployment
 - [servers.md](servers.md): ejabberd, Prosody and Openfire compared
-- [accounts.md](accounts.md): the administrator, invitations, logins, reserved and deleted names, the quota
+- [accounts.md](accounts.md): the administrator, invitations, logins, reserved and deleted names, the quotas
 - [certificates-dns-ports.md](certificates-dns-ports.md): certificates, records, ports, `make check`, failed logins
 - [uploads.md](uploads.md): the proxy for files, limits, sticker packs
 - [update-backup.md](update-backup.md): backup, restore, updates, images and tags
