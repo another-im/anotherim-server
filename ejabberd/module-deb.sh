@@ -450,7 +450,8 @@ Each patch'"'"'s own header says more.
     slot_timeout, how long after it was asked a slot can be used (default
     5 hours, as before).
 16. ejabberd-http-upload-delete.patch (mod_http_upload): who uploaded a file
-    deletes it by its URL, as proposed for XEP-0363 (xsf/xeps 1584).
+    deletes it by its URL, as proposed for XEP-0363 (xsf/xeps 1584), with
+    the new option allow_delete: true (false by default).
 
 What the 26.09 package carried besides is in ejabberd $RELEASE itself, but
 for the option anonymous_username, which is gone: take it out of

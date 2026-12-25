@@ -180,8 +180,11 @@ class UploadsDatabaseTest extends DatabaseTest {
         file("open", ANN, 10, -1, 5);
         file("gate", "7@telegram.example.com", 10, 10, 5);
         Files.write(dir.resolve("nobodys"), new byte[9]);
-        DeleteHandler handler = new DeleteHandler((owner, id) -> Uploads.delete(dir, owner, id), "httpfileupload.example.com");
+        boolean[] on = {false};
+        DeleteHandler handler = new DeleteHandler((owner, id) -> Uploads.delete(dir, owner, id), "httpfileupload.example.com", () -> on[0]);
         String url = "https://upload.example.com:443/httpfileupload/%s/a%%20b.jpg";
+        assertEquals("service-unavailable cancel", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted("mine"))), "off");
+        on[0] = true;
         for (String none : List.of("bobs", "open", "nobodys", "never", "..", "%2e%2e")) {
             assertEquals("forbidden auth", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted(none))), none);
         }

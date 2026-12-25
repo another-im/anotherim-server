@@ -109,6 +109,7 @@ public class Setup {
         String domain = need("XMPP_DOMAIN");
         env.putIfAbsent("RESERVED_NAMES", "");
         env.putIfAbsent("UPLOAD_QUOTA", "1073741824");
+        env.putIfAbsent("UPLOAD_DELETE", "true");
         boolean mux = "1".equals(env.get("MUX"));
         // no anonymous login without the plugin that fences the guests, which turns it on itself (openfire.properties)
         boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));

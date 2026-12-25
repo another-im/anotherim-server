@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.sql.SQLException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Who uploaded a file deletes it, from any of their clients, by an IQ with its URL to the upload service, as proposed for
@@ -35,11 +36,14 @@ final class DeleteHandler extends IQHandler {
 
     private final Delete delete;
     private final String service;
+    private final BooleanSupplier on;
 
-    DeleteHandler(Delete delete, String service) {
+    /** ON: without it the answer is that to a request the server does not know. */
+    DeleteHandler(Delete delete, String service, BooleanSupplier on) {
         super("XEP-0363: deletion of uploaded files");
         this.delete = delete;
         this.service = service;
+        this.on = on;
     }
 
     @Override
@@ -54,7 +58,7 @@ final class DeleteHandler extends IQHandler {
         }
         IQ answer = IQ.createResultIQ(iq);
         answer.setFrom(new JID(service));
-        PacketError error = iq.getType() != IQ.Type.set ? new PacketError(PacketError.Condition.service_unavailable)
+        PacketError error = iq.getType() != IQ.Type.set || !on.getAsBoolean() ? new PacketError(PacketError.Condition.service_unavailable)
             : answer(iq.getFrom().toBareJID(), iq.getChildElement());
         if (error != null) {
             answer.setChildElement(iq.getChildElement().createCopy());

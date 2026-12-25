@@ -17,7 +17,7 @@
 --
 -- Who uploaded a file deletes it, from any of their clients, by an IQ with
 -- its URL, as proposed for XEP-0363 in https://github.com/xsf/xeps/pull/1584
--- (open: the text may still change).
+-- (open: the text may still change), if upload_delete is true (off unless set).
 local DELETE = "urn:xmpp:http:upload:delete:0";
 local dm = require "prosody.core.storagemanager".olddm;
 local jid = require "prosody.util.jid";
@@ -224,7 +224,7 @@ local function file_of(url)
 	return slot, uploader;
 end
 
-module:hook("iq-set/host/" .. DELETE .. ":delete", function (event)
+if module:get_option_boolean("upload_delete", false) then module:hook("iq-set/host/" .. DELETE .. ":delete", function (event)
 	local stanza, origin = event.stanza, event.origin;
 	local slot, uploader = file_of(stanza.tags[1].attr.url);
 	local asker = jid.bare(stanza.attr.from);
@@ -244,5 +244,5 @@ module:hook("iq-set/host/" .. DELETE .. ":delete", function (event)
 	end
 	return true;
 end);
-module:add_feature(DELETE);
+module:add_feature(DELETE); end
 module:log("info", "ready: the uploads of %s's accounts are counted", parent);

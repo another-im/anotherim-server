@@ -13,11 +13,13 @@
 # upload that takes longer than a slot is good for (SLOW=1, eleven minutes)
 # is not cut and counts whole; a gateway's file has no limit and is in the
 # list by its address; a file deleted by its uploader from another client,
-# by nobody else, and its room free at once; the server down and up: limits and count as before;
+# by nobody else, and its room free at once, and not at all with
+# UPLOAD_DELETE=0; the server down and up: limits and count as before;
 # files by age, counted, then deleted with the word for it; a limit on
 # messages that would delete is refused without its word, and the archive
 # trimmed to it with it; no account, no such limit: refused; a removed
 # account's limit gone.
+# MANY=100000: also how long an account of so many files takes to count.
 # DOMAIN and COMPOSE_PROJECT_NAME place the run; RIG_TMP (a directory on a
 # memory disk) is where the databases go; KEEP=1 leaves it running.
 set -euo pipefail
@@ -55,6 +57,9 @@ case $SERVER in
         account() { inside ejabberdctl register "$1" $DOMAIN "secret-$1" >/dev/null; }
         remove() { inside ejabberdctl unregister "$1" $DOMAIN >/dev/null; }
         # files of 400 days ago; 2 MB of archived messages for bob; the archives trimmed now
+        many() {
+            inside perl -e '$d = shift; $n = shift; mkdir $d; for (1..$n) { mkdir "$d/m$_"; open F, ">$d/m$_/a.jpg"; print F "0123456789"; close F }' \
+                "/opt/ejabberd/upload/$(printf %s "$1" | sha1sum | cut -d' ' -f1)" "$2"; }
         old() { inside find /opt/ejabberd/upload -type f -exec touch -d '400 days ago' {} +; }
         archive() { echo "insert into archive (username, server_host, timestamp, peer, bare_peer, xml, txt, kind, nick, origin_id)
             select 'bob', '$DOMAIN', g, 'p@x.test', 'p@x.test', repeat('x', 100000), '', 'chat', '', '' from generate_series(1, 20) g" | psql_; }
@@ -66,6 +71,10 @@ case $SERVER in
             client invitereg localhost 5223 $DOMAIN "$1" "secret-$1" "$t" >/dev/null
         }
         remove() { inside prosodyctl shell user delete "$1@$DOMAIN" >/dev/null; }
+        many() {
+            echo "insert into prosodyarchive (host, \"user\", store, key, \"when\", \"with\", type, value) select host, \"user\", store, 'm' || g, \"when\", '$1', type, value
+                from (select * from prosodyarchive where store = 'uploads' limit 1) one, generate_series(1, $2) g" | psql_
+            inside perl -e '($f) = glob("/var/lib/prosody/upload*/http*share/*.bin"); $f =~ s|[^/]*$||; for (1..$ARGV[0]) { open F, ">${f}m$_.bin"; print F "0123456789"; close F }' "$2"; }
         old() { echo "update prosodyarchive set \"when\" = \"when\" - 400*86400 where store = 'uploads'" | psql_; }
         archive() { echo "insert into prosodyarchive (host, \"user\", store, key, \"when\", \"with\", type, value)
             select '$DOMAIN', 'bob', 'archive', 'k' || g, g, 'p@x.test', 'xml', repeat('x', 100000) from generate_series(1, 20) g" | psql_; }
@@ -75,6 +84,9 @@ case $SERVER in
         account() { inside openfirectl register "$1" "secret-$1" >/dev/null; }
         remove() { inside openfirectl unregister "$1" >/dev/null; }
         ready() { inside openfirectl status 2>/dev/null | grep -q '^Openfire is running'; }
+        many() {
+            echo "insert into anotherim_upload (id, owner, size, created, stored) select 'm' || g, '$1', 10, 1, true from generate_series(1, $2) g" | psql_
+            inside perl -e 'for (1..$ARGV[0]) { open F, ">/var/lib/openfire/uploads/m$_"; print F "0123456789"; close F }' "$2"; }
         old() { inside sh -c 'touch -d "400 days ago" /var/lib/openfire/uploads/*'; }
         archive() { echo "insert into ofConversation (conversationID, room, isExternal, startDate, lastActivity, messageCount) values (999999, null, 0, 1, 1, 20);
             insert into ofMessageArchive (messageID, conversationID, fromJID, toJID, sentDate, body, stanza)
@@ -223,12 +235,20 @@ fi
 
 # --- down and up
 out=$(mk down 2>&1) || { show; check "make down" false; }
+out=$(mk env IP=$IP UPLOAD_DELETE=yes 2>&1 || true)
+check "UPLOAD_DELETE is 0 or 1" matches "^make env: UPLOAD_DELETE is 0 or 1"
+mk env IP=$IP UPLOAD_DELETE=0 >/dev/null 2>&1; mk env IP=$IP >/dev/null 2>&1
 out=$(mk up 2>&1) || show
 check "the deployment down and up: the server answers" wait_for 240 ready
 quota get ann
 check "her limit and what she has are as before" uploads 7340032 true 7340032
 slots ann 1
 check "... and it holds" has "1: $(full "7 MiB")"
+
+account gina
+out=$(client delfile localhost 5223 gina@$DOMAIN secret-gina bob@$DOMAIN secret-bob $service http://localhost:5445 $((3 * M)) 2>&1 || true); show
+check "with UPLOAD_DELETE=0 deleting is not announced, and her own file stays" eval \
+    'has "announced: no" "put: 201" "get after: there" && matches "^by its uploader: error "'
 
 # --- files by age
 quota files ann 365
@@ -255,6 +275,16 @@ sleep 1
 quota list
 check "a removed account's limit is gone" eval '! matches "eve@"'
 
+if [ -n "${MANY:-}" ]; then
+    account many
+    t() { local a; a=$(date +%s%N); "$@" >/dev/null; echo $((($(date +%s%N) - a) / 1000000)); }
+    none=$(t quota get many) login=$(t slots many '1?')
+    many many@$DOMAIN "$MANY"
+    get=$(t quota get many) list=$(t quota list)
+    sleep 11
+    quota set many uploads 1K; first=$(t slots many 100) second=$(t slots many 100)
+    echo "      an account of $MANY files: quota.sh get $get ms (of none: $none ms), list $list ms; a slot, login and refusal and all, $first ms, once more $second ms (before the files: $login ms)"
+fi
 out=$(compose logs "$SERVER" 2>&1 | grep -iE '(\[error\]|\[critical\]| error[ 	]| ERROR ).*(quota|upload)' | grep -v 'no such file' || true); show
 check "no error of the quota or the uploads in the log" [ -z "$out" ]
 exit $fail

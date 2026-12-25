@@ -236,6 +236,7 @@ stores it: the next one, sent within the same moment, may pass the limit.
 |---|---|---|
 | `quota.limit` | none | bytes; 0 none. Our image sets 134217728 where there is no value |
 | `quota.uploads` | none | bytes; 0: no uploads. Our image sets 1073741824 |
+| `quota.uploads.delete` | false | true: people delete files they uploaded. Our image sets it |
 | `quota.interval` | 3600 | seconds; 0 by `openfirectl` alone |
 
 **Uploads.** The official HTTP File Upload plugin's files, bounded: a slot for a
@@ -245,8 +246,8 @@ plugin does not know whose a file is, so each slot it gives is written down
 (`anotherim_upload`); files from before count for nobody. A slot counts while
 it can be used (five minutes) and while its file is being written. Gateways'
 files are written down and have no limit. Who uploaded a file may delete it by
-its URL, from any client, as proposed for XEP-0363 (xsf/xeps 1584, open): only
-files written down here. It needs PostgreSQL and
+its URL, from any client, as proposed for XEP-0363 (xsf/xeps 1584, open), where
+`quota.uploads.delete` is on: only files written down here. It needs PostgreSQL and
 `plugin.httpfileupload.fileRepo`. On the released 5.1.2 the module `uploads` is
 off until `plugin.anotherim.uploads.on` is `true`: not tried there.
 

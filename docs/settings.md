@@ -48,6 +48,7 @@ deployment holds nothing you keep, start over: [install.md](install.md),
 | `UPLOAD_URL` | where clients put and get files ([uploads.md](uploads.md)) | `https://upload.<domain>/files/`; Openfire `.../httpfileupload/` | free |
 | `UPLOAD_PORT` | the uploads' port on the host's loopback, for your proxy | 5445 | free |
 | `UPLOAD_QUOTA` | the files an account may keep: `500M`, `5G`, `unlimited`; `0`: nobody sends files ([accounts.md](accounts.md), "The quotas") | `1G` | free |
+| `UPLOAD_DELETE` | `0`: people cannot delete files they uploaded ([uploads.md](uploads.md), "Limits") | `1` | free |
 | `MESSAGE_QUOTA` | the messages and personal data an account may keep, 1M or more. **Lowering it deletes** the oldest messages of every account past it, within the hour | `128M` | free |
 | `HEAP` | Openfire alone: the Java heap, such as `1g` | `512m` | free |
 

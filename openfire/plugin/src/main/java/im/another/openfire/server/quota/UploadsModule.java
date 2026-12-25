@@ -84,9 +84,13 @@ public class UploadsModule implements Module, PacketInterceptor {
             boolean deleted = Uploads.delete(directory(), owner, id);
             accounting.deleted(owner);
             return deleted;
-        }, service());
+        }, service(), UploadsModule::deletes);
         XMPPServer.getInstance().getIQRouter().addHandler(delete);
         InterceptorManager.getInstance().addInterceptor(this);
+    }
+
+    private static boolean deletes() {
+        return Settings.on("quota.uploads.delete", false);
     }
 
     private static String domain() {
@@ -123,12 +127,12 @@ public class UploadsModule implements Module, PacketInterceptor {
             }
         } else if (iq.getType() == IQ.Type.set && service.equals(iq.getTo().toString())) {
             Element request = iq.getChildElement();
-            if (request != null && DeleteHandler.NAMESPACE.equals(request.getNamespaceURI())) {
+            if (request != null && deletes() && DeleteHandler.NAMESPACE.equals(request.getNamespaceURI())) {
                 iq.setTo(domain); // to DeleteHandler, which answers for the service: the plugin does not know of it
             }
         } else if (service.equals(iq.getFrom().getDomain()) && (iq.getType() == IQ.Type.result || iq.getType() == IQ.Type.error)) {
             Element slot = iq.getType() == IQ.Type.result ? iq.getChildElement() : null;
-            if (slot != null && DISCO.equals(slot.getNamespaceURI()) && slot.attribute("node") == null) {
+            if (slot != null && deletes() && DISCO.equals(slot.getNamespaceURI()) && slot.attribute("node") == null) {
                 slot.addElement("feature").addAttribute("var", DeleteHandler.NAMESPACE);
             }
             boolean given = slot != null && slot.getName().equals("slot") && slot.getNamespaceURI().startsWith(UPLOAD);

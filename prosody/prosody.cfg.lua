@@ -28,6 +28,7 @@
 --   UPLOAD_QUOTA, MESSAGE_QUOTA
 --                         an account's quotas in bytes, or unlimited (make env
 --                         writes them when they are not 1 GiB and 128 MiB)
+--   UPLOAD_DELETE         0: people cannot delete files they uploaded
 --   FEDERATION            off: no federation (make env writes the line when
 --                         FEDERATION is not on); else with every server
 --
@@ -262,6 +263,8 @@ Component ("upload."..domain) "http_file_share"
 	-- refused, no file is deleted. In place of Prosody's quota of a day, which
 	-- would stop an account whose own limit is larger, and so is out of reach
 	modules_enabled = { "account_quota" }
+	-- people delete files they uploaded, as proposed for XEP-0363 (xsf/xeps 1584)
+	upload_delete = ENV_UPLOAD_DELETE ~= "0"
 	http_file_share_daily_quota = 9007199254740991
 	http_file_share_expires_after = "never"
 	http_file_share_access = uploaders

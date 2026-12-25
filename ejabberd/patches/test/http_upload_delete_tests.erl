@@ -2,7 +2,8 @@
 %%% node: who uploaded a file deletes it by its GET URL, from any client,
 %%% its hook run before; once more, a file that never was and another's are
 %%% answered alike; no or a malformed URL; nothing outside the asker's own
-%%% directory is reached; announced only where it works.
+%%% directory is reached; announced only where it is on and works, and off
+%%% unless it is turned on.
 -module(http_upload_delete_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -103,6 +104,9 @@ announced() ->
 		#disco_info{features = Fs} = xmpp:decode(El),
 		lists:member(?NS, Fs)
 	end,
-    ?assertEqual([true, false, false], [F(H) || H <- [?HOST, <<"node.example">>, <<"ext.example">>]]),
-    Del = #xmlel{name = <<"delete">>, attrs = [{<<"xmlns">>, ?NS}, {<<"url">>, <<"https://node.example/up/ann/b/c">>}]},
-    ?assertEqual({'service-unavailable', cancel}, outcome(ask(jid:make(<<"ann">>, <<"node.example">>, <<"r">>), set, Del))).
+    ?assertEqual([true, false, false, false], [F(H) || H <- [?HOST, <<"node.example">>, <<"ext.example">>, <<"off.example">>]]),
+    %% elsewhere the answer is that to any request the service does not know
+    [begin
+	 Del = #xmlel{name = <<"delete">>, attrs = [{<<"xmlns">>, ?NS}, {<<"url">>, <<"https://", H/binary, "/up/ann/b/c">>}]},
+	 ?assertEqual({'service-unavailable', cancel}, outcome(ask(jid:make(<<"ann">>, H, <<"r">>), set, Del)))
+     end || H <- [<<"node.example">>, <<"ext.example">>, <<"off.example">>]].

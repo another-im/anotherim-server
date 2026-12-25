@@ -37,6 +37,7 @@
 ###   UPLOAD_QUOTA, MESSAGE_QUOTA
 ###                         an account's quotas in bytes, or unlimited, with
 ###                         defaults here (mod_account_quota)
+###   UPLOAD_DELETE         false: people cannot delete files they uploaded
 ###   S2S_ACCESS, S2S_SERVERS
 ###                         federation (FEDERATION at make env), the two
 ###                         with defaults here, so that a deployment without
@@ -109,6 +110,7 @@ define_macro:
   ## of the rest.
   UPLOAD_QUOTA: 1073741824
   MESSAGE_QUOTA: 134217728
+  UPLOAD_DELETE: true
   ## The Matrix gateway's listener (matrigram, 5352) has no name and no
   ## secret until make env MATRIGRAM=1 writes the map: nothing can attach.
   MATRIX_COMPONENT: {}
@@ -891,6 +893,9 @@ modules:
     docroot: /opt/ejabberd/upload
     max_size: 104857600
     slot_timeout: 10 minutes
+    ## people delete files they uploaded, as proposed for XEP-0363 (xsf/xeps
+    ## 1584; ejabberd-http-upload-delete.patch, where it is off by default)
+    allow_delete: UPLOAD_DELETE
     custom_headers:
       "Access-Control-Allow-Origin": "*"
       "Access-Control-Allow-Methods": "GET, HEAD, PUT, OPTIONS"

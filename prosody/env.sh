@@ -9,7 +9,7 @@
 #                  CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP, ANONYMOUS_POW
 #                  (the guests' with MUX=1; auto is 6), MUX, TACKYGRAM, DELTAGRAM,
 #                  UPLOAD_QUOTA (1G) and MESSAGE_QUOTA (128M) when they are
-#                  not that, FEDERATION when it is not on, MATRIGRAM=1 when the
+#                  not that, UPLOAD_DELETE when it is 0, FEDERATION when it is not on, MATRIGRAM=1 when the
 #                  Matrix gateway is (and then MATRIX_SECRET in
 #                  prosody.env), RESERVED_NAMES with
 #                  state/<domain>/reserved-names
@@ -44,6 +44,7 @@ prosody_settings() {
         "PUBLIC_IP=$IP" "ANONYMOUS_POW=$([ "$anon_pow" = auto ] && echo 6 || echo "$anon_pow")" \
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env.tmp"
     quota_lines >> "$state/settings.env.tmp"
+    [ "$upload_delete" = 1 ] || echo "UPLOAD_DELETE=0" >> "$state/settings.env.tmp"
     # the rooms on a part (prosody.cfg.lua: a component in place of its own muc)
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"
     # the Matrix gateway's component (prosody.cfg.lua), when it is on

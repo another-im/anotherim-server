@@ -65,8 +65,9 @@ With Openfire the address ends in `/httpfileupload/` here too.
   `./quota.sh <domain> files ann 365 --delete`.
 - **People delete their own files** with a client that can: the server takes a
   request with the file's URL from whoever uploaded it, on any of their devices,
-  and from nobody else. The room is free at once. It is as proposed for XEP-0363
-  (xsf/xeps 1584, not adopted yet: it may change with that text). No client we
+  and from nobody else. The room is free at once. `make env UPLOAD_DELETE=0`
+  turns it off. It is as proposed for XEP-0363 (xsf/xeps 1584, not adopted yet:
+  it may change with that text). No client we
   know of does it yet. On Openfire it works for files since this quota came.
 - A link to a deleted file is dead for everybody who got it. Copies they
   downloaded stay.

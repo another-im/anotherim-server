@@ -68,7 +68,7 @@ local function load_module(host, kind, options)
 	local module = { host = host };
 	function module:get_host_type() return kind end
 	function module:get_option(name, default) if options[name] == nil then return default end return options[name] end
-	module.get_option_string, module.get_option_integer = module.get_option, module.get_option;
+	module.get_option_string, module.get_option_integer, module.get_option_boolean = module.get_option, module.get_option, module.get_option;
 	function module:open_store(name) return name == "uploads" and archive or name == "account_quota" and keyval or {} end
 	function module:hook(name, f) handlers[name] = f end
 	function module:hook_global(name, f) handlers["global/" .. name] = f end
@@ -84,6 +84,8 @@ local function load_module(host, kind, options)
 	prosody.hosts[host] = { modules = { account_quota = env } };
 end
 load_module(UPLOAD, "component", { http_file_share_size_limit = 5000, upload_quota_pause = 0 });
+eq("deleting is off unless turned on", handlers.feature or handlers["iq-set/host/urn:xmpp:http:upload:delete:0:delete"], nil);
+load_module(UPLOAD, "component", { http_file_share_size_limit = 5000, upload_quota_pause = 0, upload_delete = true });
 load_module(HOST, "local", { upload_quota = 1000 });
 prosody.hosts[UPLOAD].modules.http_file_share = { get_url = function (id, name) return "https://up.test/files/" .. id .. "/" .. name end };
 

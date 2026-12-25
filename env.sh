@@ -448,6 +448,9 @@ was_quota=$(saved settings.env MESSAGE_QUOTA || echo 134217728)
 [ ! -f "$state/settings.env" ] || [ "$message_quota" = unlimited ] ||
     { [ "$was_quota" != unlimited ] && [ "$message_quota" -ge "$was_quota" ]; } ||
     echo "make env: MESSAGE_QUOTA is lower than it was: within an hour of make up every account past it LOSES its oldest messages, for good" >&2
+# whether people may delete files they uploaded (each server writes 0 its own way, and nothing for 1, its default)
+upload_delete=$(pick settings.env UPLOAD_DELETE 1)
+case $upload_delete in 0|1) ;; false) upload_delete=0 ;; *) die "UPLOAD_DELETE is 0 or 1, not '$upload_delete'" ;; esac
 # quota_lines [PREFIX]: the server's lines for them, for each that is not the default its configuration has
 quota_lines() {
     [ "$upload_quota" = 1073741824 ] || echo "${1:-}UPLOAD_QUOTA=$upload_quota"
