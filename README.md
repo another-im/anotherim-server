@@ -229,7 +229,7 @@ and an earlier build of our Openfire.
 | pushes | **93/0** | in the first row | in the first row |
 | guests | **61/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
-| the limit on a message's size | **74/0** | **72/0** | **66/0** |
+| the limit on a message's size | **68/0** | **73/0** | **66/0** |
 | the web client 0.11-rc2 in Chromium | **NN/0** | **NN/0** | **NN/0** |
 | each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
 | update from the release before, and back | **33/0** | **35/0** | **33/0** |

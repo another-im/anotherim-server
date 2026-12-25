@@ -63,8 +63,8 @@ apushd beside it: nothing to do there. On any other Prosody
 of Debian's, the package of `make modules SERVER=prosody` has it
 (`prosody/MODULES.md`); by hand:
 
-Prosody 13.0 or later on Lua 5.3 or 5.4 (the Debian and Docker packages
-use 5.4); on Lua 5.2 the module does not load and says so in the log.
+Prosody 13.0 or later on Lua 5.4, as our image and Debian 13 have it. On
+Lua 5.2 the module does not load. 5.3 should do; we have not run it there.
 Nothing else to install.
 
 1. Copy this directory, `mod_apush/` with `mod_apush.lua` and
