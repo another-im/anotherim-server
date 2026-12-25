@@ -317,6 +317,14 @@ class SeatsTest {
         stands(ROOM, "mine", "whoever", body("mine"));
         stands(ROOM, "l1", "other", body("mine") + "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='occupant-ann'/>");
         stands(ROOM, "l2", "bob", body("old") + "<delay xmlns='urn:xmpp:delay' from='" + ROOM + "' stamp='2023-11-14T21:13:20Z'/>");
+        String person = body("old") + "<delay xmlns='urn:xmpp:delay' from='bob@example.com/x' stamp='2023-11-14T21:13:20Z'/>";
+        ann.decider.enters("ann", ROOM); // Openfire's history where everybody may see who is who
+        stands(ROOM, "p1", "bob", person);
+        assertEquals(List.of(), ann.pushed());
+        ann.pass(61_000);
+        stands(ROOM, "p2", "bob", person); // dated by its author, written offline
+        assertEquals(1, ann.pushed().size());
+        ann.pass(30_000);
         ann.enable("phone", "tok", "apushQuiet=" + ROOM + " annie");
         stands(ROOM, "l3", "annie", body("mine"));
         assertEquals(List.of(), ann.pushed());

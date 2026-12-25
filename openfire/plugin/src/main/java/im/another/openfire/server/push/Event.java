@@ -25,8 +25,10 @@ import java.util.function.Predicate;
  * @param nick     the sender's nick in a room
  * @param key      names the message, whichever way it comes
  * @param forwarded a XEP-0452 notification: the room says it mentions the user
- * @param history  a room's message with a delay: said earlier
  * @param body     whether it has a <body/> with text, whatever else it is
+ * @param history  a line the room sends at a join, by its own delay
+ * @param dated    one with a person's delay: Openfire's rooms name the author in their history where everybody may see who
+ *                 it is, and a client may date a line written offline
  * @param text     the body of a room's message, for the nick written in it
  * @param encrypted a message to see that this server cannot read: OMEMO's, Megolm's
  * @param any      the sender's word whether somebody is mentioned in it: "1", "0", or another value; null for none
@@ -34,7 +36,7 @@ import java.util.function.Predicate;
  */
 record Event(Kind kind, String from, String chat, String bare, String nick, boolean group, boolean privateChat,
              String id, String archiveId, String key, String name, boolean silent, boolean noPush, boolean caption,
-             boolean forwarded, boolean history, String occupantId, List<Mention> mentions, String replyTo,
+             boolean forwarded, boolean history, boolean dated, String occupantId, List<Mention> mentions, String replyTo,
              boolean body, String text, String callId, List<String> media, boolean encrypted, String any,
              long at) {
 
@@ -159,7 +161,8 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             group || priv ? from.getResource() : null, group, priv, shortId(id), archiveId, key,
             nick == null ? null : capped(nick.getText(), NAME_MAX),
             Xml.hasAny(msg, "silent", Xml.SILENT) || Xml.has(msg, "no-notify", Xml.XEP0334), noPush, isCaption(msg),
-            forwarded, group && direct && isHistory(msg, bare), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
+            forwarded, group && direct && isDelayed(msg, by -> Jids.key(by).equals(bare)),
+            group && direct && isDelayed(msg, by -> by.getNode() != null && by.getResource() != null), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
             group ? mentions(msg) : List.of(), replyTo == null || replyTo.length() > 3071 ? null : replyTo, !text.isEmpty(),
             group && encrypted == null && !isUnreadable(msg) ? text.substring(0, Math.min(text.length(), TEXT_MAX)) : "",
             propose == null ? null : shortId(Xml.attr(propose, "id")), media,
@@ -169,7 +172,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
     /** The event without what only its first decision needs. */
     Event slim() {
         return new Event(kind, from, chat, bare, nick, group, privateChat, id, archiveId, key, name, silent, noPush,
-            caption, forwarded, history, occupantId, List.of(), replyTo, body, "", callId, media, encrypted, any, at);
+            caption, forwarded, history, dated, occupantId, List.of(), replyTo, body, "", callId, media, encrypted, any, at);
     }
 
     private static Element message(Element parent) {
@@ -232,16 +235,9 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             || e.getName().equals("thread");
     }
 
-    /**
-     * A line a room sends at a join. The room's own delay says so, a gateway's says nothing. A room of Openfire's, on this
-     * server or another, names in it the author's full JID where everybody may see that.
-     */
-    private static boolean isHistory(Element msg, String room) {
-        return msg.elements("delay").stream().filter(d -> d.getNamespaceURI().equals(Xml.DELAY)).anyMatch(d -> {
-            JID by = Jids.parse(d.attributeValue("from"));
-            return by != null && (Jids.key(by).equals(room)
-                || by.getNode() != null && by.getResource() != null);
-        });
+    private static boolean isDelayed(Element msg, Predicate<JID> by) {
+        return msg.elements("delay").stream().filter(d -> d.getNamespaceURI().equals(Xml.DELAY))
+            .map(d -> Jids.parse(d.attributeValue("from"))).anyMatch(from -> from != null && by.test(from));
     }
 
     private static boolean isUnreadable(Element msg) {

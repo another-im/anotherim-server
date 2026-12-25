@@ -48,6 +48,8 @@ final class Decider {
     static final long LOOK_EVERY = 1000;
     /** What an App Server that came back gets of the held at once, per tick and lane; apushd takes 512 at a time. */
     static final int PACE = 12;
+    /** How long after a join a line with a person's delay is one of the room's history. */
+    private static final long ENTERING = 60_000;
     private static final int PUSHED_MAX = 16;
     /** A registration's pushes, and an account's enables: so many at once, then one each so many ms. */
     private static final double BURST = 60;
@@ -120,6 +122,8 @@ final class Decider {
     /** An account's rooms. */
     private final Bounded<Map<String, Marked>> marked = new Bounded<>(STATES, HOUR);
     private final Bounded<Boolean> blocking = new Bounded<>(STATES, MARKED_FOR);
+    /** The rooms an account's sessions came into just now. */
+    private final Bounded<Boolean> entered = new Bounded<>(STATES, ENTERING);
     private final Bounded<Boolean> asked = new Bounded<>(STATES, DAY);
     private final Bounded<double[]> rates = new Bounded<>(STATES, HOUR);
     private final Map<String, Slot> parked = new LinkedHashMap<>();
@@ -265,7 +269,7 @@ final class Decider {
 
     /** A message to the account was routed: for its devices that have no session. */
     void arrived(String username, Event e) {
-        if (e.history() || isEcho(username, e)) {
+        if (isOld(username, e) || isEcho(username, e)) {
             return;
         }
         Boolean blocked = null;
@@ -286,7 +290,7 @@ final class Decider {
      * one that is no bookmark and on none of the registration's lists.
      */
     void stands(String username, Event e) {
-        if (e.history() || isEcho(username, e)) {
+        if (isOld(username, e) || isEcho(username, e)) {
             return;
         }
         for (Registration r : List.copyOf(store.of(username))) {
@@ -411,13 +415,23 @@ final class Decider {
      */
     void queued(String username, String resource, Event e, boolean held) {
         if (!isEcho(username, e)) {
-            at(username, resource).stream().filter(r -> r.apush ? !e.history() : held).forEach(r -> consider(r, e));
+            at(username, resource).stream().filter(r -> r.apush ? !isOld(username, e) : held).forEach(r -> consider(r, e));
         }
     }
 
     /** Whether a registration at the resource asks for the sealed wake. */
     boolean wantsSealed(String username, String resource) {
         return at(username, resource).stream().anyMatch(r -> r.sealed);
+    }
+
+    /** A session of the user's goes into a room. */
+    void enters(String username, String room) {
+        entered.put(Bounded.key(username, room), true, server.now());
+    }
+
+    /** A line of a room's history, sent at a join. */
+    private boolean isOld(String username, Event e) {
+        return e.history() || e.dated() && entered.get(Bounded.key(username, e.bare()), server.now()) != null;
     }
 
     /** The user's own message back from the room. */

@@ -213,6 +213,11 @@ final class Taps implements PacketInterceptor {
             && p.getTo() != null) {
             answered(client, Jids.key(p.getTo()));
         }
+        String room = client != null && p.getTo() != null && p.getType() == null && Xml.has(p.getElement(), "x", Xml.MUC) ? Jids.key(p.getTo()) : null;
+        if (room != null && store.knows(client.getAddress().getNode())) {
+            String name = client.getAddress().getNode();
+            lanes.submit(name, d -> d.enters(name, room));
+        }
         String user = p.getType() == Presence.Type.subscribe && p.getFrom() != null ? user(p) : null;
         // the roster, as Openfire reads it here itself a moment later
         if (user != null && server.isNewRequest(user, p.getFrom())) {

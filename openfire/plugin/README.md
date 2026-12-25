@@ -123,6 +123,10 @@ acknowledged is off while it is not, and the log says so at start.
 - Silent still: a phone that connected and was frozen before it came into its
   rooms. Its connection looks alive until `xmpp.client.idle` ends it, and until
   then the rooms' messages ring nothing.
+- An old message a room sends at a join is known by the room's own delay. One with
+  a person's delay is taken for old only in the minute after the account entered
+  the room: Openfire's rooms name the author there where everybody may see who it
+  is, and a client may date what was written offline.
 - Other clients' registrations hear of a room as they did: through a session
   that is in it.
 - A client that says it is active again (XEP-0352) does not start the grace

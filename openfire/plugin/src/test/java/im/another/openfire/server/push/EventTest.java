@@ -224,9 +224,10 @@ class EventTest {
         assertEquals(START, chat(BOB, delay.formatted("gateway.test")).at());
         assertEquals(START - 3_600_000, chat(BOB, delay.formatted("example.com")).at());
         assertEquals(START, chat(BOB, delay.formatted("example.com").replace("2023", "2033")).at());
-        for (String from : List.of(ROOM, ROOM + "/bob", "bob@openfire.example/phone")) { // the last by Openfire's open rooms
-            assertTrue(group("carol", delay.formatted(from)).history(), from);
-        }
+        assertTrue(group("carol", delay.formatted(ROOM)).history() && group("carol", delay.formatted(ROOM + "/bob")).history());
+        Event person = group("carol", delay.formatted("bob@openfire.example/phone"));
+        assertTrue(person.dated() && !person.history());
+        assertFalse(group("carol", delay.formatted("gateway.test")).dated());
         assertFalse(group("carol", delay.formatted("gateway.test")).history());
         assertFalse(group("carol", body("hi") + "<delay xmlns='urn:xmpp:delay' stamp='2023-11-14T21:13:20Z'/>").history());
     }
