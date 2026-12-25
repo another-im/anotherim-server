@@ -68,7 +68,8 @@ removing accounts, restarting the server.
 - **Gajim, Dino and Psi** show a form whose first line is a link to a web page. The
   page solves the proof of work and shows an answer; paste it into the form.
   There are 120 seconds to finish it. The page is the server's own, on port 5443,
-  and works without the internet.
+  and works without the internet. Dino can do it on ejabberd alone: on Prosody and
+  Openfire make the account for its users.
 - On Prosody `prosodyctl shell invite create_reset <name>@<domain>` prints a link
   with which a person chooses a new password. It is for somebody who no longer
   has the account in the app: where it is still there, Conversations says "This
@@ -95,8 +96,8 @@ The person installs Conversations, opens the link on the phone, or presses the
 QR code's sign on Conversations' first screen and scans it. Conversations says
 "You have been invited to chat.example.org", asks for a name, then shows a
 password, which can be changed there, and is in. Dino 0.5 and Psi 2.1 do nothing
-with such a link: there people register openly (ejabberd, Openfire, Prosody with
-`OPEN_REGISTRATION=1`), or you make the account.
+with such a link: there people register openly, or you make the account. With Dino
+on Prosody or Openfire always make it: it cannot register there.
 
 With more domains: `./invite.sh chat.example.org b.example.org`, on ejabberd.
 

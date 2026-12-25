@@ -46,8 +46,9 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 - invitations: `./invite.sh <domain>` prints one clean link on all three servers. ejabberd's own command puts a tab behind it,
   with which Conversations refuses the link; Openfire had none. What the person sees:
   [docs/accounts.md](docs/accounts.md#an-invitation)
-- registration: a client that cannot solve the proof of work (Gajim, Dino) gets a link to a web page that does, on Openfire
-  and Prosody too: `https://<domain>:5443/captcha/...`. It loads nothing from outside
+- registration: on Openfire and Prosody too the form links a web page that solves the proof of work for a client that cannot:
+  `https://<domain>:5443/captcha/...`. It loads nothing from outside. **Not for Dino there:** it answers on a new connection,
+  which only ejabberd takes, so make the account for its users ([docs/accounts.md](docs/accounts.md)). Psi there: not tried
 - Prosody: `OPEN_REGISTRATION=1` lets anybody register behind the proof of work, one account an address in ten minutes. The
   default stays: by invitation. `POW_DIFFICULTY` is taken there too, and the guests' `ANONYMOUS_POW=auto` follows it
 - rooms: on Openfire and Prosody too an owner can put a room behind the proof of work
