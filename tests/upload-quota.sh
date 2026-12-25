@@ -48,7 +48,7 @@ cleanup() {
 work=$(mktemp -d)
 on_exit cleanup
 
-service=upload.$DOMAIN
+service=upload.$DOMAIN components=5351
 inside() { compose exec -T "$SERVER" "$@"; }
 psql_() { compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; }
 case $SERVER in
@@ -80,7 +80,7 @@ case $SERVER in
             select '$DOMAIN', 'bob', 'archive', 'k' || g, g, 'p@x.test', 'xml', repeat('x', 100000) from generate_series(1, 20) g" | psql_; }
         trim() { inside prosodyctl shell quota trim $DOMAIN; } ;;
     openfire)
-        settings=(SERVER=openfire) stores=postgres service=httpfileupload.$DOMAIN
+        settings=(SERVER=openfire) stores=postgres service=httpfileupload.$DOMAIN components=5347
         account() { inside openfirectl register "$1" "secret-$1" >/dev/null; }
         remove() { inside openfirectl unregister "$1" >/dev/null; }
         ready() { inside openfirectl status 2>/dev/null | grep -q '^Openfire is running'; }
@@ -190,7 +190,7 @@ check "no size: refused" eval '[ $rc = 1 ] && matches "such as 500M or 5G"'
 
 # --- a gateway's
 secret=$(sed -n "s/.*DELTA_COMPONENT=.*password: *\"\{0,1\}\([A-Za-z0-9]*\).*/\1/p" "$state/secrets.env")
-out=$(client compslots localhost 5351 delta.$DOMAIN "$secret" 7@delta.$DOMAIN $service http://localhost:5445 $((4 * M)) 2>&1 || true); show
+out=$(client compslots localhost $components delta.$DOMAIN "$secret" 7@delta.$DOMAIN $service http://localhost:5445 $((4 * M)) 2>&1 || true); show
 check "a gateway's file has no limit" has "4194304: put 201"
 quota list
 check "... and is in the list by its address" matches "\"gateways\":\[{\"address\":\"delta.$DOMAIN\",\"files\":1,\"bytes\":4194304}\]"
