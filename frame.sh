@@ -244,7 +244,7 @@ gone_parts() {
         esac
         echo "${_who:-make env}: $_text" >&2
         [ "${1:-}" = write ] || continue
-        sed "/^COMPOSE_FILE=/{s|:$_file:|:|;s|:$_file\$||;}" "$state/compose.env" > "$state/compose.env.tmp"
+        sed "/^COMPOSE_FILE=/{s|:$_file:|:|;s|:$_file\$||;s|:state/[^:]*/compose.logs.yaml||;}" "$state/compose.env" > "$state/compose.env.tmp"
         sed "/^$_sw=/d" "$state/settings.env" > "$state/settings.env.tmp"
         mv "$state/compose.env.tmp" "$state/compose.env"
         mv "$state/settings.env.tmp" "$state/settings.env"
