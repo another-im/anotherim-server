@@ -44,6 +44,9 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 - Openfire: the items of a personal node are listed by service discovery
 - push: `PUSH_SERVICE=fpush`, Monal's push service in place of ours, for an app you publish yourself
   ([docs/push.md](docs/push.md))
+- `./invite.sh <domain>` prints an invitation, one clean link, on all three servers; Openfire had no such command, and
+  ejabberd's own puts a tab behind the link, with which Conversations refuses it
+  ([docs/accounts.md](docs/accounts.md#an-invitation))
 - ejabberd: from ProcessOne's package to the image and back, on the same data
   ([docs/move-from-package.md](docs/move-from-package.md))
 - compose: `state/<domain>/compose.local.yaml`, your own additions; `make env` keeps it and puts it last

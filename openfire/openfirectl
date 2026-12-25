@@ -8,6 +8,7 @@
 #   openfirectl register USER [PASSWORD]   a new account; no PASSWORD: read from stdin
 #   openfirectl password USER [PASSWORD]
 #   openfirectl unregister USER
+#   openfirectl invite                     a link with which one person makes an account, good for five days
 #   openfirectl tombstones                 the deleted accounts' names, which nobody may register again
 #   openfirectl free USER                  such a name may be registered again
 #   openfirectl quota USER                 what the server keeps for the account, in bytes, and its limit
@@ -64,10 +65,11 @@ quota|quota-*)
     exec /opt/java/openjdk/bin/java -Xmx128m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF -DopenfireHome=/opt/openfire \
         -cp "/opt/openfire/plugins/anotherim/lib/*:/opt/openfire/lib/*" im.another.openfire.server.quota.QuotaCommand \
         "$what" "$XMPP_DOMAIN" "$@" ;;
-tombstones|free)
-    [ "$1" = tombstones ] || { [ -n "${2:-}" ] || usage; }
+tombstones|free|invite)
+    c=$1
+    case $c in free) [ -n "${2:-}" ] || usage; c=tombstones ;; invite) [ $# = 1 ] || usage ;; esac
     exec /opt/java/openjdk/bin/java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF \
-        -cp "/opt/setup:/opt/openfire/lib/*" Setup tombstones ${2:+"$2"} ;;
+        -cp "/opt/setup:/opt/openfire/lib/*" Setup "$c" ${2:+"$2"} ;;
 api) [ $# -ge 3 ] || usage; m=$2 p=$3; shift 3; call "$m" "$p" ${1:+--data-binary "$1"} ;;
 *) usage ;;
 esac

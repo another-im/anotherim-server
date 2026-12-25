@@ -23,7 +23,7 @@ In the container (`docker compose --env-file state/<domain>/compose.env exec
 prosody prosodyctl shell ...`):
 
 ```sh
-invite create_account <domain>               # a link for one new account, any name, a week
+invite create_account <domain>               # a link for one new account, any name, a week; ./invite.sh does it
 invite create_account --admin ann@<domain>   # an administrator's; not a reserved name such as admin
 invite create_reset ann@<domain>             # a new password for ann, by link
 user list <domain>
