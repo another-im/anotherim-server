@@ -88,9 +88,7 @@ make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 | the server's own rooms on Openfire | the same, and after it for rooms bookmarked to be entered by itself |
 
 On ejabberd and Prosody, a member who joined MUX its own way and asked for
-mentions only is rung when a message names them, also after signing out. On
-ejabberd, up to MUX 0.3.4, one phone stays silent: one whose session has ended
-while another device of the same person is online outside the room.
+mentions only is rung when a message names them, also after signing out.
 
 On all three servers a desktop left on silences no phone: only one that is used
 does. A phone whose app is closed rings for a room, also one of the server's own,
