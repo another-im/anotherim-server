@@ -3,11 +3,14 @@ PubSub: process the requests of an entity in order
 Each request to publish an item was processed by a thread of its own. When an
 entity published several items at about the same time, these were processed in
 any order: of the items with the same identifier, another one than the last
-could remain. The requests of an entity are now processed one by one, in the
-order in which these were received, while requests of other entities do not
-wait for these. A request that follows on a publication, such as one to
-retrieve items, is processed after it. When 1000 requests of an entity are
-waiting, another one is refused with a resource-constraint error.
+could remain. The requests of an entity that relate to the same node are now
+processed one by one, in the order in which these were received. A request
+that follows on a publication, such as one to retrieve the items of that node,
+is processed after it. Requests of other entities, or those that relate to
+another node, do not wait for these. A request is refused with a resource-
+constraint error when 1000 requests of the entity, or requests with a total
+size of a megabyte, are waiting. A request that waited and causes an exception
+is answered with an internal-server-error.
 
 Changes to the items of a node could be written to the database by two threads
 at the same time, in any order, and an item could be read from the database
@@ -16,7 +19,7 @@ the order in which these were made, and a reader waits for a change that is
 being written.
 
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java
-index 275fe8a..02bc971 100644
+index 275fe8a..49d05bb 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java
 @@ -16,6 +16,7 @@
@@ -39,7 +42,35 @@ index 275fe8a..02bc971 100644
      /**
       * Queue that holds the (wrapped) items that need to be added to the database.
       */
-@@ -551,6 +557,19 @@ public class CachingPubsubPersistenceProvider implements PubSubPersistenceProvid
+@@ -476,6 +482,19 @@ public class CachingPubsubPersistenceProvider implements PubSubPersistenceProvid
+ 
+     @Override
+     public void purgeNode( final LeafNode leafNode )
++    {
++        // An item that is being written by another thread should not remain.
++        final Lock lock = flushLocks.get(leafNode.getUniqueIdentifier());
++        lock.lock();
++        try {
++            purgePendingItems(leafNode);
++            delegate.purgeNode( leafNode );
++        } finally {
++            lock.unlock();
++        }
++    }
++
++    private void purgePendingItems( final LeafNode leafNode )
+     {
+         // If there are any pending items for this node, don't bother processing them.
+         synchronized (itemsPending) {
+@@ -495,7 +514,6 @@ public class CachingPubsubPersistenceProvider implements PubSubPersistenceProvid
+                 }
+             }
+         }
+-        delegate.purgeNode( leafNode );
+     }
+ 
+     @Override
+@@ -551,6 +569,19 @@ public class CachingPubsubPersistenceProvider implements PubSubPersistenceProvid
          // TODO: figure out if it's required to first flush pending nodes, cluster-wide, synchronously, before flushing items.
          flushPendingNode(nodeUniqueId);
  
@@ -120,7 +151,7 @@ index 924c179..0a5b1bb 100644
          }
  
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
-index 92cf3a9..a0dfb72 100644
+index 92cf3a9..f759567 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 @@ -41,10 +41,12 @@ import org.xmpp.packet.*;
@@ -136,7 +167,7 @@ index 92cf3a9..a0dfb72 100644
  
  /**
   * A PubSubEngine is responsible for handling packets sent to a pub-sub service.
-@@ -88,6 +90,18 @@ public class PubSubEngine
+@@ -88,6 +90,42 @@ public class PubSubEngine
          this.router = router;
      }
  
@@ -146,16 +177,40 @@ index 92cf3a9..a0dfb72 100644
 +    static final int MAX_PENDING_REQUESTS = 1000;
 +
 +    /**
-+     * The requests of an entity that wait for an earlier request of that entity to be processed. An entity of which no request
-+     * is being processed asynchronously has no entry.
++     * The maximum size (in characters) of all requests of one entity that wait to be processed.
++     */
++    static final int MAX_PENDING_SIZE = 1024 * 1024;
++
++    /**
++     * Requests are processed in the order in which these were received when they have the same key.
++     */
++    private record RequestKey(JID sender, String serviceID, String nodeID) {}
++
++    private record PendingRequest(FutureTask<?> task, int size) {}
++
++    /**
++     * The amount and size of the requests of an entity that wait to be processed.
++     */
++    private static class PendingAmount
++    {
++        private int count;
++        private long size;
++    }
++
++    /**
++     * The requests that wait for an earlier request with the same key to be processed. There is no entry when no request with
++     * that key is being processed asynchronously.
 +     */
 +    @GuardedBy("pendingRequests")
-+    final Map<JID, Queue<FutureTask<?>>> pendingRequests = new HashMap<>();
++    final Map<RequestKey, Queue<PendingRequest>> pendingRequests = new HashMap<>();
++
++    @GuardedBy("pendingRequests")
++    final Map<JID, PendingAmount> pendingAmounts = new HashMap<>();
 +
      /**
       * Handles IQ packets sent to the pubsub service. Requests of disco#info and disco#items
       * are not being handled by the engine. Instead the service itself should handle disco packets.
-@@ -105,6 +119,56 @@ public class PubSubEngine
+@@ -105,6 +143,94 @@ public class PubSubEngine
          if (IQ.Type.error == iq.getType() || IQ.Type.result == iq.getType()) {
              return new ImmediateFuture<>();
          }
@@ -165,46 +220,84 @@ index 92cf3a9..a0dfb72 100644
 +        if (isPubSub || "http://jabber.org/protocol/pubsub#owner".equals(namespace)) {
 +            // Complete these asynchronously, as UserManager::isRegisteredUser(JID) blocks, waiting for a result which may come in on this thread
 +            final boolean isAsync = isPubSub && (childElement.element("publish") != null || childElement.element("create") != null);
++            // The requests of an entity that relate to the same node are processed in the order in which these were received: the last
++            // item that it publishes with a certain identifier should be the one that is kept. Requests that relate to another node do
++            // not wait for these: publishing an item takes as long as it takes to notify all subscribers.
++            final RequestKey key = new RequestKey(iq.getFrom(), service.getServiceID(), childElement.elements().stream()
++                .map(element -> element.attributeValue("node")).filter(Objects::nonNull).findFirst().orElse(null));
++            final FutureTask<?> task = new FutureTask<>(() -> executeQueued(service, iq), null);
++            final boolean isFirst;
++            final boolean isRefused;
 +            synchronized (pendingRequests) {
-+                final Queue<FutureTask<?>> pending = pendingRequests.get(iq.getFrom());
-+                if (isAsync || pending != null) {
-+                    // The requests of an entity are processed in the order in which these were received: the last item that it
-+                    // publishes with a certain identifier should be the one that is kept.
-+                    final FutureTask<?> task = new FutureTask<>(() -> execute(service, iq), null);
-+                    if (pending != null && pending.size() >= MAX_PENDING_REQUESTS) {
-+                        Log.warn("Refusing a request of '{}', as {} of its requests are waiting to be processed.", iq.getFrom(), pending.size());
-+                        sendErrorPacket(iq, PacketError.Condition.resource_constraint, null);
-+                        return new ImmediateFuture<>();
++                final Queue<PendingRequest> pending = pendingRequests.get(key);
++                isFirst = pending == null;
++                if (isFirst && !isAsync) {
++                    isRefused = false;
++                } else if (isFirst) {
++                    isRefused = false;
++                    pendingRequests.put(key, new ArrayDeque<>());
++                } else {
++                    final int size = iq.toXML().length();
++                    final PendingAmount amount = pendingAmounts.computeIfAbsent(iq.getFrom(), k -> new PendingAmount());
++                    isRefused = amount.count >= MAX_PENDING_REQUESTS || (amount.count > 0 && amount.size + size > MAX_PENDING_SIZE);
++                    if (!isRefused) {
++                        amount.count++;
++                        amount.size += size;
++                        pending.add(new PendingRequest(task, size));
 +                    }
-+                    if (pending != null) {
-+                        pending.add(task);
-+                    } else {
-+                        TaskEngine.getInstance().submit(() -> processPending(iq.getFrom(), task));
-+                        pendingRequests.put(iq.getFrom(), new ArrayDeque<>());
-+                    }
-+                    return task;
 +                }
++            }
++            // Nothing that can block, or that can fail, is done while the lock is held: it is shared by all entities.
++            if (isRefused) {
++                Log.warn("Refusing a request of '{}', as too many of its requests are waiting to be processed.", iq.getFrom());
++                sendErrorPacket(iq, PacketError.Condition.resource_constraint, null);
++                return new ImmediateFuture<>();
++            }
++            if (!isFirst) {
++                return task;
++            }
++            if (isAsync) {
++                TaskEngine.getInstance().submit(() -> processPending(key, task));
++                return task;
 +            }
 +        }
 +        return execute(service, iq);
 +    }
 +
 +    /**
-+     * Executes a task, followed by all tasks that were added for the same entity in the meantime.
++     * Executes a task, followed by all tasks that were added for the same key in the meantime.
 +     *
-+     * @param sender the entity that sent the requests that are processed.
++     * @param key the key of the requests that are processed.
 +     * @param first the first task to execute.
 +     */
-+    private void processPending(final JID sender, final FutureTask<?> first) {
++    private void processPending(final RequestKey key, final FutureTask<?> first) {
 +        FutureTask<?> task = first;
 +        while (task != null) {
 +            task.run(); // Does not throw: an exception is available from the task.
 +            synchronized (pendingRequests) {
-+                task = pendingRequests.get(sender).poll();
-+                if (task == null) {
-+                    pendingRequests.remove(sender);
++                final PendingRequest next = pendingRequests.get(key).poll();
++                if (next == null) {
++                    pendingRequests.remove(key);
++                    task = null;
++                } else {
++                    final PendingAmount amount = pendingAmounts.get(key.sender());
++                    amount.count--;
++                    amount.size -= next.size();
++                    if (amount.count == 0) {
++                        pendingAmounts.remove(key.sender());
++                    }
++                    task = next.task();
 +                }
 +            }
++        }
++    }
++
++    private void executeQueued(final PubSubService service, final IQ iq) {
++        try {
++            execute(service, iq);
++        } catch (Exception e) {
++            Log.error("An exception occurred while processing a pubsub request: {}", iq, e);
++            sendErrorPacket(iq, PacketError.Condition.internal_server_error, null);
 +        }
 +    }
 +
@@ -212,7 +305,7 @@ index 92cf3a9..a0dfb72 100644
          final Element childElement = iq.getChildElement();
          String namespace = null;
  
-@@ -115,9 +179,8 @@ public class PubSubEngine
+@@ -115,9 +241,8 @@ public class PubSubEngine
              Element action = childElement.element("publish");
              if (action != null) {
                  // Entity publishes an item
@@ -224,7 +317,7 @@ index 92cf3a9..a0dfb72 100644
              }
              action = childElement.element("subscribe");
              if (action != null) {
-@@ -139,9 +202,8 @@ public class PubSubEngine
+@@ -139,9 +264,8 @@ public class PubSubEngine
              action = childElement.element("create");
              if (action != null) {
                  // Entity is requesting to create a new node
@@ -238,10 +331,10 @@ index 92cf3a9..a0dfb72 100644
              if (action != null) {
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemOrderTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemOrderTest.java
 new file mode 100644
-index 0000000..215741b
+index 0000000..230c98e
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemOrderTest.java
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,329 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -291,6 +384,7 @@ index 0000000..215741b
 +import java.util.concurrent.Future;
 +import java.util.concurrent.TimeUnit;
 +import java.util.concurrent.TimeoutException;
++import java.util.function.Consumer;
 +
 +import static org.junit.jupiter.api.Assertions.*;
 +import static org.mockito.ArgumentMatchers.any;
@@ -304,10 +398,12 @@ index 0000000..215741b
 +    private static final Path SCHEMA = Paths.get("..", "distribution", "src", "database", "openfire_hsqldb.sql");
 +
 +    private static final JID OWNER = new JID("owner@example.org");
++    private static final JID OWNER_SESSION = new JID("owner@example.org/res");
 +
 +    private Connection database;
 +    private ConnectionProvider originalConnectionProvider;
 +    private LeafNode node;
++    private PubSubService service;
 +
 +    @BeforeAll
 +    public static void setUpClass() throws Exception
@@ -335,6 +431,8 @@ index 0000000..215741b
 +
 +        //noinspection deprecation
 +        XMPPServer.setInstance(Fixtures.mockXMPPServer());
++        service = mock(PubSubService.class); // It has no nodes: each request is answered with an error.
++        when(service.getServiceID()).thenReturn("service");
 +        node = new LeafNode(new PubSubService.UniqueIdentifier("service"), null, "node", OWNER, new DefaultNodeConfiguration(true));
 +    }
 +
@@ -352,8 +450,8 @@ index 0000000..215741b
 +    }
 +
 +    /**
-+     * Asserts that requests of an entity are processed one by one, in the order in which these were received, while a request of
-+     * another entity does not wait for these.
++     * Asserts that requests of an entity that relate to the same node are processed one by one, in the order in which these were
++     * received, while a request of another entity, or one that relates to another node, does not wait for these.
 +     */
 +    @Test
 +    public void testRequestsAreProcessedInOrder() throws Exception
@@ -361,69 +459,125 @@ index 0000000..215741b
 +        // Setup test fixture.
 +        final CountDownLatch release = new CountDownLatch(1);
 +        final List<String> processed = new CopyOnWriteArrayList<>();
-+        final PubSubService service = mock(PubSubService.class);
-+        when(service.getNode(any(String.class))).thenAnswer(invocation -> {
-+            final String name = invocation.getArgument(0);
-+            if (name.equals("first")) {
-+                assertTrue(release.await(10, TimeUnit.SECONDS));
++        final PubSubEngine engine = new PubSubEngine(router(iq -> {
++            if (iq.getID().equals("first")) {
++                await(release);
 +            }
-+            processed.add(name);
-+            return null;
-+        });
-+        final PubSubEngine engine = new PubSubEngine(mock(PacketRouter.class));
++            processed.add(iq.getID());
++        }));
 +
 +        // Execute system under test.
 +        final List<Future<?>> results = new ArrayList<>();
-+        results.add(engine.process(service, request("owner@example.org/res", "publish", "first")));
-+        results.add(engine.process(service, request("owner@example.org/res", "publish", "second")));
-+        results.add(engine.process(service, request("owner@example.org/res", "items", "third")));
-+        results.add(engine.process(service, request("owner@example.org/res", "publish", "fourth")));
-+        engine.process(service, request("other@example.org/res", "publish", "other")).get(10, TimeUnit.SECONDS);
-+        assertEquals(List.of("other"), processed);
++        results.add(engine.process(service, request(OWNER_SESSION, "publish", "node", "first")));
++        results.add(engine.process(service, request(OWNER_SESSION, "publish", "node", "second")));
++        results.add(engine.process(service, request(OWNER_SESSION, "items", "node", "third")));
++        results.add(engine.process(service, request(OWNER_SESSION, "publish", "node", "fourth")));
++        engine.process(service, request(new JID("other@example.org/res"), "publish", "node", "sender")).get(10, TimeUnit.SECONDS);
++        engine.process(service, request(OWNER_SESSION, "publish", "another", "node")).get(10, TimeUnit.SECONDS);
++        assertEquals(List.of("sender", "node"), processed);
 +        release.countDown();
 +        for (final Future<?> result : results) {
 +            result.get(10, TimeUnit.SECONDS);
 +        }
 +
 +        // Verify results.
-+        assertEquals(List.of("other", "first", "second", "third", "fourth"), processed);
++        assertEquals(List.of("sender", "node", "first", "second", "third", "fourth"), processed);
++        assertNothingIsPending(engine);
 +    }
 +
 +    /**
-+     * Asserts that a request is refused when too many requests of the same entity are waiting, and that nothing is kept for an
-+     * entity of which all requests were processed.
++     * Asserts that a request is refused when too many requests of the same entity are waiting, and that others do not wait when
++     * the entity does not accept the refusal.
 +     */
 +    @Test
 +    public void testAmountOfPendingRequestsIsLimited() throws Exception
 +    {
 +        // Setup test fixture.
 +        final CountDownLatch release = new CountDownLatch(1);
-+        final PubSubService service = mock(PubSubService.class);
-+        when(service.getNode(any(String.class))).thenAnswer(invocation -> {
-+            assertTrue(release.await(10, TimeUnit.SECONDS));
-+            return null;
-+        });
-+        final PacketRouter router = mock(PacketRouter.class);
-+        final PubSubEngine engine = new PubSubEngine(router);
++        final CountDownLatch refusing = new CountDownLatch(1);
++        final List<PacketError.Condition> refusals = new CopyOnWriteArrayList<>();
++        final PubSubEngine engine = new PubSubEngine(router(iq -> {
++            if (iq.getTo().equals(OWNER_SESSION)) {
++                if (iq.getError().getCondition() == PacketError.Condition.resource_constraint) {
++                    refusals.add(iq.getError().getCondition());
++                    refusing.countDown();
++                }
++                await(release);
++            }
++        }));
 +
 +        // Execute system under test.
 +        Future<?> last = null;
 +        for (int i = 0; i <= PubSubEngine.MAX_PENDING_REQUESTS; i++) { // One is processed, the others wait.
-+            last = engine.process(service, request("owner@example.org/res", "publish", "node"));
++            last = engine.process(service, request(OWNER_SESSION, "publish", "node", "id"));
 +        }
-+        verify(router, never()).route(any(IQ.class));
-+        engine.process(service, request("owner@example.org/res", "publish", "node"));
++        assertEquals(List.of(), refusals);
++        final CompletableFuture<Void> refused = CompletableFuture.runAsync(() -> engine.process(service, request(OWNER_SESSION, "publish", "node", "id")));
++        assertTrue(refusing.await(10, TimeUnit.SECONDS));
++        assertFalse(refused.isDone());
++        CompletableFuture.supplyAsync(() -> engine.process(service, request(new JID("other@example.org/res"), "publish", "node", "id")))
++            .get(10, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
 +
 +        // Verify results.
-+        final ArgumentCaptor<IQ> response = ArgumentCaptor.forClass(IQ.class);
-+        verify(router).route(response.capture());
-+        assertEquals(PacketError.Condition.resource_constraint, response.getValue().getError().getCondition());
 +        release.countDown();
++        refused.get(10, TimeUnit.SECONDS);
 +        last.get(10, TimeUnit.SECONDS);
-+        for (int i = 0; i < 100 && !engine.pendingRequests.isEmpty(); i++) {
-+            Thread.sleep(20);
++        assertEquals(List.of(PacketError.Condition.resource_constraint), refusals);
++        assertNothingIsPending(engine);
++    }
++
++    /**
++     * Asserts that the size of the requests that wait is limited.
++     */
++    @Test
++    public void testSizeOfPendingRequestsIsLimited() throws Exception
++    {
++        // Setup test fixture.
++        final CountDownLatch release = new CountDownLatch(1);
++        final List<PacketError.Condition> refusals = new CopyOnWriteArrayList<>();
++        final PubSubEngine engine = new PubSubEngine(router(iq -> {
++            if (iq.getError().getCondition() == PacketError.Condition.resource_constraint) {
++                refusals.add(iq.getError().getCondition());
++            } else {
++                await(release);
++            }
++        }));
++        final IQ large = request(OWNER_SESSION, "publish", "node", "id");
++        large.getChildElement().element("publish").addElement("item").setText("x".repeat(PubSubEngine.MAX_PENDING_SIZE / 2));
++
++        // Execute system under test.
++        final List<Future<?>> results = new ArrayList<>();
++        for (int i = 0; i < 4; i++) { // One is processed, one waits, two are too much.
++            results.add(engine.process(service, large.createCopy()));
 +        }
-+        assertTrue(engine.pendingRequests.isEmpty());
++
++        // Verify results.
++        assertEquals(2, refusals.size());
++        release.countDown();
++        for (final Future<?> result : results) {
++            result.get(10, TimeUnit.SECONDS);
++        }
++        assertNothingIsPending(engine);
++    }
++
++    /**
++     * Asserts that a request that causes an exception is answered, and that later ones are processed.
++     */
++    @Test
++    public void testExceptionIsAnswered() throws Exception
++    {
++        // Setup test fixture.
++        final List<String> conditions = new CopyOnWriteArrayList<>();
++        final PubSubEngine engine = new PubSubEngine(router(iq -> conditions.add(iq.getID() + " " + iq.getError().getCondition())));
++        when(service.getNode("node")).thenThrow(new IllegalStateException("Thrown by the test.")).thenReturn(null);
++
++        // Execute system under test.
++        engine.process(service, request(OWNER_SESSION, "publish", "node", "first")).get(10, TimeUnit.SECONDS);
++        engine.process(service, request(OWNER_SESSION, "publish", "node", "second")).get(10, TimeUnit.SECONDS);
++
++        // Verify results.
++        assertEquals(List.of("first " + PacketError.Condition.internal_server_error, "second " + PacketError.Condition.item_not_found), conditions);
++        assertNothingIsPending(engine);
 +    }
 +
 +    /**
@@ -465,10 +619,39 @@ index 0000000..215741b
 +        assertEquals(List.of("<first/>", "<second/>"), written);
 +    }
 +
-+    private static IQ request(final String from, final String action, final String nodeID)
++    private static PacketRouter router(final Consumer<IQ> onRoute)
++    {
++        final PacketRouter result = mock(PacketRouter.class);
++        doAnswer(invocation -> {
++            onRoute.accept(invocation.getArgument(0));
++            return null;
++        }).when(result).route(any(IQ.class));
++        return result;
++    }
++
++    private static void await(final CountDownLatch latch)
++    {
++        try {
++            assertTrue(latch.await(20, TimeUnit.SECONDS));
++        } catch (InterruptedException e) {
++            throw new IllegalStateException(e);
++        }
++    }
++
++    private static void assertNothingIsPending(final PubSubEngine engine) throws Exception
++    {
++        for (int i = 0; i < 100 && !engine.pendingRequests.isEmpty(); i++) { // The entry is removed after the last request completes.
++            Thread.sleep(20);
++        }
++        assertTrue(engine.pendingRequests.isEmpty());
++        assertTrue(engine.pendingAmounts.isEmpty());
++    }
++
++    private static IQ request(final JID from, final String action, final String nodeID, final String id)
 +    {
 +        final IQ result = new IQ(action.equals("publish") ? IQ.Type.set : IQ.Type.get);
-+        result.setFrom(new JID(from));
++        result.setID(id);
++        result.setFrom(from);
 +        result.setTo(OWNER);
 +        result.setChildElement("pubsub", "http://jabber.org/protocol/pubsub").addElement(action).addAttribute("node", nodeID);
 +        return result;
