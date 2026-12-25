@@ -49,8 +49,8 @@ account an address in ten minutes (`REGISTRATION_TIMEOUT`), the difficulty is
 `https://<domain>:5443/captcha/...`, whose page solves it; port 5443 must be
 open. Conversations needs an invitation. `OPEN_REGISTRATION=0` closes it again.
 Tried with libtacky, which our apps are built on, with test clients and in
-Chromium; not with Gajim or Psi. **Dino cannot register so**: it answers on a new
-connection. Make the account for its users.
+Chromium. **Dino fails**: it answers on a new connection, and this release takes the
+answer only on the one that asked. Make the account for its users. Gajim: not tried.
 
 A room's owner can ask for the same proof before somebody joins:
 [rooms.md](rooms.md#a-room-behind-a-proof-of-work). That needs no setting.

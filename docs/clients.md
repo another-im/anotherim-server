@@ -8,13 +8,16 @@ What people meet who use only these three on your server. Tried on 25 December
 
 | | Dino | Conversations | Psi |
 |---|---|---|---|
-| open registration on ejabberd | a link to the server's page; its answer goes into the form | no: "Registration failed" | as Dino |
-| open registration on Openfire, and on Prosody with `OPEN_REGISTRATION=1` | fails: it answers on a new connection. [Make the account](accounts.md) for them | no | not tried |
+| open registration, ejabberd | a link to the server's page; its answer goes into the form | no: "Registration failed" | as Dino |
+| open registration, Openfire, and Prosody with `OPEN_REGISTRATION=1` | **no**: "The CAPTCHA verification has failed" | no | not tried |
 | an [invitation](accounts.md#an-invitation) | nothing happens | yes | nothing happens |
 | a self-signed certificate | no | asks | asks |
 | a new password, by the person | yes | [only right after adding the account](accounts.md#logging-in) | yes |
 
-Prosody has open registration only with `OPEN_REGISTRATION=1`.
+Dino sends its answer on a new connection, and these two servers take it only on the
+one that asked. Seen on Prosody; on Openfire known from its code, not tried.
+[Make the account](accounts.md#making-accounts) for people with Dino there. Without
+`OPEN_REGISTRATION=1` Prosody tells them that it takes invitations only.
 
 ## What works
 
