@@ -43,6 +43,8 @@ Other clients (Conversations, Monal) use their own push services through the
 server's stock XEP-0357 push. **Not tried: a real push to a phone with somebody
 else's client**, on any server.
 
+Rooms that ring for mentions while they are encrypted need apushd 0.6.
+
 Rooms and push differ between the servers: [servers.md](servers.md). Every rule
 and option is in the modules' own pages:
 [ejabberd](../ejabberd/modules/mod_apush/README.md),

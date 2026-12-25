@@ -22,8 +22,12 @@ Openfire:
   two devices that signed in together got every waiting message twice. Now all come at once, once, in order (measured on
   PostgreSQL; patch 09).
 - **Its own rooms go on ringing** a phone whose app is closed, if the person has the room bookmarked to be entered by
-  itself. Before, they fell silent some minutes after the phone did.
+  itself. Before, they fell silent some minutes after the phone did. This is for another.im's apps; a registration of
+  another client is pushed as before. A room one was banned from or has left does not ring.
+- **A room only the desktop knows does not ring the phone** (another.im's apps): it has to be bookmarked or on one of the
+  phone's own lists. Before, looking into a large room on the desktop rang the phone for every line.
 - **A mention in an encrypted room on "mentions only" rings a closed app**, as on ejabberd: see [docs/push.md](docs/push.md).
+  It needs apushd 0.6.
 - **Rooms made in Dino and Gajim work without a hand:** a new room is open at once, and Gajim's keep their history.
 - Bookmarks as XEP-0402 has them: the second one was refused.
 - What a person shares with one named contact, that contact can read. Openfire had shut out the very one who was named. Who was
