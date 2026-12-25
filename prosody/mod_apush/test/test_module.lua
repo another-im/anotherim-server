@@ -2,7 +2,7 @@
 -- around it a stub: what a registration, a stanza or a session does is seen
 -- as the summary mod_cloud_notify would publish, opened with the device's
 -- key. No network, no clock (tests/prosody-apush.sh has those).
---   lua5.4 test_module.lua DIR (in the Prosody image; tests/prosody-apush.sh runs it)
+--   lua5.4 test_module.lua DIR [FROM TO] (the seeds of the random days, 1 60) (in the Prosody image; tests/prosody-apush.sh runs it)
 local dir = arg[1] or "..";
 package.path = dir .. "/?.lib.lua;/usr/share/lua/5.4/?.lua;" .. package.path;
 package.cpath = "/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;" .. package.cpath;
@@ -1028,6 +1028,140 @@ do
 	eq("one queued while it sleeps", ids(), "q8");
 	eq("a sealed wake does not shorten the session's hold", session.first_hibernated_push, nil);
 	sessions.wakes = nil;
+
+	-- which of a queue's lines is told, when the first choice is put off and then read
+	local function asleep(list)   -- as sleeps, in the state there is
+		session.hibernating = true; sessions.wakes = session;
+		local loud = false;
+		local handlers = function (_, event)
+			for _, m in ipairs(list) do if push(wakes, m) then loud = true end end
+			return fire("smacks-hibernation-start", event);
+		end
+		wrappers["smacks-hibernation-start"](handlers, "smacks-hibernation-start", { origin = session, queue = list });
+		sessions.wakes = nil;
+		return loud;
+	end
+	start(); there();
+	asleep { line("A", { sign = "1", room = ROOM2 }), line("B", { sign = "1" }) };
+	eq("two signed ones queued, the newer's room in its grace period: the other one's wake goes", ids(), "A");
+	start(); for i = 1, 10 do signed("y" .. i) end ids();
+	asleep { line("A", { sign = "1", room = ROOM2 }), line("B", { sign = "1" }) };
+	clock = clock + 1; reads("desktop", ROOM); whole(370);
+	eq("held by the brake, the newer's room read: the other one's goes", ids(), "A");
+	start(); there(); push(wakes, line("A1", { sign = "1" })); sessions.desktop = nil; push(wakes, line("A2", { sign = "1" }));
+	eq("the desktop gone early: the room's next line goes at once", ids(), "A2");
+	whole(800);
+	eq("and the one that waited goes with it", ids(), "");
+	start();   -- ten wakes in a row, the last window ending while the user is in the room
+	for i = 1, 300 do push(wakes, line("l" .. i)); whole(10); if #sent >= 10 then break end end
+	eq("ten in a row", #sent, 10); sent = {};
+	push(wakes, line "last");
+	for t = 1, 700 do if t % 50 == 0 then there() end pass(1) end
+	ids(); push(wakes, line("other", { room = ROOM2 }));
+	eq("another room's line then goes at once", ids(), "other");
+	push(wakes, line("other2", { room = ROOM2 })); whole(590);
+	eq("and its window is the long one", ids(), "");
+	sessions.desktop = nil;
+
+	-- Any order of all that. Two rules: a line that is not read elsewhere is
+	-- followed by a wake at last (or by a push the user hears of, that goes
+	-- there and then for the same queue); and none wakes twice, nor after a
+	-- newer one of its room and kind did.
+	local ROOMS = { ROOM, ROOM2, "third@muc.test" };
+	local function play(seed)
+		math.randomseed(seed);
+		start();
+		session.hibernating = true;
+		enable("wakes", fields { apushMentionsOnly = { ROOM .. " ann", ROOM2 .. " ann", ROOMS[3] .. " ann" } });
+		wakes = stores.cloud_notify.ann[session.push_identifier];
+		session.push_settings = wakes;
+		sent = {};
+		local gate = { connected = true };
+		prosody.hosts[OURS] = { type = "component", modules = { component = gate } };
+		local all, by_id, last, story, n, wrong = {}, {}, {}, {}, 0, nil;
+		local function look()   -- what went since
+			for _, o in ipairs(sent) do
+				if o.s.kind == "sealed" then
+					local l = by_id[o.s.id];
+					local k = l.room .. tostring(l.sign);
+					if l.woke then wrong = wrong or l.id .. " woke twice" end
+					if last[k] and last[k] > l.n then wrong = wrong or l.id .. " woke after a newer one of its room" end
+					l.woke, last[k] = true, math.max(last[k] or 0, l.n);
+					for _, x in ipairs(all) do if x.n <= n then x.told = true end end
+				end
+			end
+			sent = {};
+		end
+		local function new_line()
+			n = n + 1;
+			local l = { id = "z" .. n, n = n, room = ROOMS[math.random(3)], sign = math.random(3) > 1 and "1" or nil };
+			all[n], by_id[l.id] = l, l;
+			return l, line(l.id, { room = l.room, sign = l.sign });
+		end
+		local function step(name, f) story[#story + 1] = name; f(); look() end
+		local function types(where)
+			step("desktop types in " .. where, function ()
+				sessions.desktop = sessions.desktop or session_at("desktop");
+				fire("pre-message/bare", { origin = sessions.desktop,
+					stanza = msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { to = where }) });
+			end);
+		end
+		local function read(where)
+			step("read " .. where, function ()
+				reads("desktop", where);
+				for _, l in ipairs(all) do if l.room == where then l.read = true end end
+			end);
+		end
+		local function switch() gate.connected = not gate.connected; story[#story + 1] = "apushd " .. (gate.connected and "back" or "away") end
+		-- something that puts wakes off, at most starts: the brake full, apushd away, the user in a room
+		local r = math.random(4);
+		if r == 1 then
+			for i = 1, math.random(9, 10) do step("wake " .. i, function () local l, m = new_line(); push(wakes, m) end) end
+		elseif r == 2 then switch();
+		elseif r == 3 then types(ROOMS[math.random(3)]) end
+		for _ = 1, math.random(3, 7) do   -- few, or a later line's wake hides a lost one
+			clock = clock + 1;
+			local r = math.random(11);
+			if r <= 2 then
+				local l, m = new_line();
+				step("line " .. l.id .. (l.sign and " signed " or " ") .. l.room, function () push(wakes, m) end);
+			elseif r <= 4 or r >= 10 then
+				local q, ls, said = {}, {}, {};
+				for _ = 1, math.random(4) do
+					if math.random(4) == 1 then q[#q + 1] = msg("dora@x.test/r"); said[#said + 1] = "loud"
+					else ls[#ls + 1], q[#q + 1] = new_line(); said[#said + 1] = ls[#ls].id .. (ls[#ls].sign and " signed " or " ") .. ls[#ls].room end
+				end
+				step("queue (" .. table.concat(said, ", ") .. ")", function ()
+					local loud = asleep(q);
+					for _, o in ipairs(sent) do if o.s.kind == "message" then loud = true end end
+					if loud then for _, l in ipairs(ls) do l.told = true end end
+				end);
+				clock = clock + 1;
+				if ls[1] and math.random(2) == 1 then read(ls[#ls].room) end   -- the newest one's
+			elseif r == 5 then types(math.random(4) == 1 and "dora@x.test" or ROOMS[math.random(3)]);
+			elseif r == 6 then read(ROOMS[math.random(3)]);
+			elseif r == 7 then step("desktop leaves", function () sessions.desktop = nil end);
+			elseif r == 8 then switch();
+			else
+				local s = ({ 1, 20, 61, 130, 400 })[math.random(5)];
+				step("wait " .. s, function () for _ = 1, s do pass(1); look() end end);
+			end
+		end
+		sessions.desktop, gate.connected = nil, true;
+		for _ = 1, 400 do pass(30); look() end   -- more than the brake's longest
+		for _, l in ipairs(all) do
+			if not (l.told or l.read) then wrong = wrong or l.id .. " never told" end
+		end
+		prosody.hosts[OURS] = nil;
+		return wrong and "seed " .. seed .. ": " .. wrong .. ": " .. table.concat(story, "; ") or nil;
+	end
+	local bad, first = 0, nil;
+	for seed = tonumber(arg[2] or 1), tonumber(arg[3] or 60) do
+		local w = play(seed);
+		if w then bad = bad + 1; if not first or #w < #first then first = w end end
+	end
+	eq("random days: every line told once at last (" .. bad .. " wrong)", first, nil);
+	wakes = enable("wakes", fields());
 
 	-- a session that does not acknowledge a signed correction: away only for a registration that asked
 	local function marked(f)

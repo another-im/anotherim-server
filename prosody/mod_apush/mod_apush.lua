@@ -1072,6 +1072,12 @@ local function sealed_open(row, seconds, grace)
 	end);
 end
 
+-- A wake for the unknown one's: its window, longer after many in a row.
+local function sealed_window(row)
+	row.wakes = row.wakes + 1;
+	sealed_open(row, row.wakes >= SEALED_ROW and math.max(SEALED_LONG, sealed_window_s) or sealed_window_s);
+end
+
 local function sealed_over(row)
 	local rows = sealed_rows[row.account];
 	row.turn = nil;
@@ -1145,8 +1151,8 @@ function sealed_close(row)
 				if row.signed then
 					sealed_over(row);
 				else
-					row.held, row.wakes = {}, row.wakes + 1;
-					sealed_open(row, row.wakes >= SEALED_ROW and math.max(SEALED_LONG, sealed_window_s) or sealed_window_s);
+					row.held = {};
+					sealed_window(row);
 				end
 				return send_sealed(row, push_info, line.msg);
 			end
@@ -1157,25 +1163,31 @@ function sealed_close(row)
 	sealed_open(row, busy_ms / 1000 + 0.05, true);
 end
 
--- One message for the sealed wake: sent, or held for later. Nil and why, as decide says it.
+-- One message for the sealed wake: sent, or held for later. Nil and why, as
+-- decide says it, and whether it was sent.
 local batch; -- a queue's messages while it is gone through (one_wake)
 local line_n = 0;
-local function sealed_line(username, push_info, msg, at, signed)
+local function sealed_line(username, push_info, msg, at, signed, n)
 	local reg, identifier = push_info.apush, identifier_of(push_info);
+	if not n then
+		line_n = line_n + 1;
+		n = line_n;
+	end
 	if batch then
-		batch[#batch + 1] = { username, push_info, msg, at, signed };
+		batch[#batch + 1] = { username, push_info, msg, at, signed, n };
 		return nil, "a sealed wake, one for the queue";
 	end
-	line_n = line_n + 1;
-	local room, line = chat_of(msg), { msg = msg, at = at, n = line_n };
+	local room, line = chat_of(msg), { msg = msg, at = at, n = n };
 	local rows = sealed_rows[reg.account];
 	local row = rows and rows[ck(identifier, tostring(signed))];
 	local busy_ms = held_ms(username, reg.account, room, reg.resource);
-	-- a row that waits for a room the user is in on another device holds no other room's line
-	if row and not (row.grace and busy_ms == 0) then
-		row.held[room] = line;
+	local function hold()
+		local older = row.held[room];
+		if not older or older.n < n then row.held[room] = line end
 		return nil, "a sealed wake, held";
 	end
+	-- a row that waits for a room the user is in on another device holds no other room's line
+	if row and not (row.grace and busy_ms == 0) then return hold() end
 	local wait = busy_ms > 0 and busy_ms / 1000 + 0.05
 		or is_away_service(push_info.jid) and sealed_away_s()
 		or brake(push_info, signed) / 1000;
@@ -1186,33 +1198,41 @@ local function sealed_line(username, push_info, msg, at, signed)
 		row = { username = username, identifier = identifier, account = reg.account, resource = reg.resource, signed = signed, held = {}, wakes = 0 };
 	end
 	if wait > 0 then
-		row.held[room] = line;
 		sealed_open(row, wait, busy_ms > 0);
-		return nil, "a sealed wake, held";
+		return hold();
 	end
-	if not signed then
-		row.wakes = row.wakes + 1;
-		sealed_open(row, sealed_window_s);
-	end
+	row.held[room] = nil; -- an older one: this stands for it
+	if not signed then sealed_window(row) end
 	send_sealed(row, push_info, msg);
-	return nil, "a sealed wake, sent";
+	return nil, "a sealed wake, sent", true;
 end
 
 -- A session's queue gone through by F: of all its messages one sealed wake at
 -- most, for the newest signed one or else the newest, and none beside a push
--- the user hears of.
+-- the user hears of. The others are let go only once a wake has gone, which
+-- stands for them: a line that is held may be dropped, its room read, and then
+-- it stands for nothing. So all are held then, as those of a room the user is
+-- in on another device always are.
 local function one_wake(f, ...)
 	if batch then return f(...) end
 	batch = {};
 	local r = table.pack(pcall(f, ...));
-	local lines, chosen = batch, {};
+	local lines = batch;
 	batch = nil;
+	table.sort(lines, function (a, b)
+		if a[5] ~= b[5] then return a[5] end
+		return a[6] > b[6];
+	end);
+	local told = lines; -- registration -> a push went: a loud one (decide), or the wake
 	for _, line in ipairs(lines) do
-		local registration = registration_of(line[2]);
-		local c = chosen[registration];
-		if not lines[registration] and (not c or line[5] or not c[5]) then chosen[registration] = line end
+		local push_info = line[2];
+		local reg, registration = push_info.apush, registration_of(push_info);
+		local busy = held_ms(line[1], reg.account, chat_of(line[3]), reg.resource) > 0;
+		if busy or not told[registration] then
+			local _, _, sent = sealed_line(table.unpack(line, 1, 6));
+			told[registration] = told[registration] or sent;
+		end
 	end
-	for _, line in pairs(chosen) do sealed_line(table.unpack(line, 1, 5)) end
 	if not r[1] then error(r[2], 0) end
 	return table.unpack(r, 2, r.n);
 end
