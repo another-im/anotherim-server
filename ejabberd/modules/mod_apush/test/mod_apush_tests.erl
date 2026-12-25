@@ -967,6 +967,7 @@ ejabberd_test_() ->
 			       {"reading a chat starts its count over", fun read_position/0},
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
 			       {"presences and iqs beside messages: every hook of a session takes them", fun any_stanza/0},
+			       {"a bookmark is remembered, none is not", fun bookmark_memory/0},
 			       {"a stanza not acknowledged: pushed", fun unacked/0},
 			       {"not acknowledged, push never enabled: the account's", fun unacked_free/0},
 			       {"a public App Server: the secret, the tag and the sealed summary; a plain registration there", fun public_service/0},
@@ -1240,8 +1241,7 @@ room_names() ->
     %% a room with no bookmark: the nick only
     [Unknown] = pushes([Phone], msg(<<"other@conference.example.com/dan">>, ?PHONE, groupchat, <<"x">>, [])),
     ?assertNot(maps:is_key(<<"name">>, summary(Unknown, Priv))),
-    %% (remembered a minute)
-    ets_cache:clear(apush_bookmarks),
+    ets_cache:clear(apush_bookmarks),	% "The Room" is remembered
     %% bookmarks on a host without pubsub: no name, no crash
     ?assertEqual(undefined, mod_apush:bookmark_name(?ANN, <<"no-such-host.example">>, j(?ROOM))).
 
@@ -1405,7 +1405,6 @@ xml_room_pushes() ->
     ?assertNot(maps:is_key(<<"mention">>, summary(NotYet, Priv))),
     {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>, j(?ANN), KnownRoom,
 					   [el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [], [])]),
-    ets_cache:clear(apush_bookmarks),
     [Known] = pushes([Phone], mmn(KnownRoom, in_room_msg(KnownRoom, <<"carol">>, <<"psst">>, []), [])),
     ?assert(mod_apush:is_bookmarked(j(?PHONE), KnownRoom)),
     ?assertNot(mod_apush:is_bookmarked(j(<<"ann@no-such-host.example">>), KnownRoom)),
@@ -1882,6 +1881,40 @@ any_stanza() ->
      || P <- [#presence{from = j(Full), to = j(?ANN)}, #presence{type = unavailable, from = j(Full), to = j(?ROOM_CAROL)},
 	      #presence{from = j(Full), to = j(?ROOM_CAROL), sub_els = [#muc{}]}, Result, Msg]],
     _ = Phone.
+
+%% A bookmark is remembered, that there is none is not (tests/push.sh,
+%% 2026-12-25: a room bookmarked right after a line of it stayed silent for a
+%% minute). Set anew or taken away it is forgotten, one user's alone.
+bookmark_memory() ->
+    Room = <<"fresh@conference.example.com">>,
+    Node = <<"urn:xmpp:bookmarks:1">>,
+    PEP = fun(U) -> {U, ?HOST, <<>>} end,
+    Set = fun(U, Name) ->
+		  {result, _} = mod_pubsub:publish_item(PEP(U), ?HOST, Node, jid:make(U, ?HOST), Room,
+							[el(<<"conference">>, Node, [{<<"name">>, Name}], [])])
+	  end,
+    Name = fun(U) -> mod_apush:bookmark_name(<<U/binary, "@example.com">>, ?HOST, j(Room)) end,
+    Known = fun(U) -> mod_apush:is_bookmarked(jid:make(U, ?HOST), Room) end,
+    Kept = fun() -> lists:sort([A || {{A, R}, _, _} <- ets:tab2list(apush_bookmarks), R == Room]) end,
+    ?assertNot(Known(<<"ann">>)),
+    ?assertEqual([], Kept()),
+    Set(<<"ann">>, <<"One">>),
+    ?assert(Known(<<"ann">>)),
+    ?assertEqual(<<"One">>, Name(<<"ann">>)),
+    Set(<<"bob">>, <<"Bob's">>),
+    ?assertEqual(<<"Bob's">>, Name(<<"bob">>)),
+    ?assertEqual([<<"ann@example.com">>, <<"bob@example.com">>], Kept()),
+    Set(<<"ann">>, <<"Two">>),
+    ?assertEqual([<<"bob@example.com">>], Kept()),
+    ?assertEqual(<<"Two">>, Name(<<"ann">>)),
+    {result, _} = mod_pubsub:delete_item(PEP(<<"ann">>), Node, j(?ANN), Room, true),
+    ?assertNot(Known(<<"ann">>)),
+    ?assertEqual([<<"bob@example.com">>], Kept()),
+    %% another node's item of that id is none of it
+    {result, _} = mod_pubsub:publish_item(PEP(<<"bob">>), ?HOST, <<"urn:x:other">>, j(?BOB), Room, [el(<<"x">>, <<"urn:x">>, [], [])]),
+    ?assertEqual([<<"bob@example.com">>], Kept()),
+    ok = mod_apush:bookmark_gone(?HOST, Node, none, j(?BOB), Room),
+    ?assertEqual([], Kept()).
 
 %% The pick follows the session's own mute lists: a muted chat's message,
 %% or a mentions-only room's without a mention, does not stand for the
@@ -2477,7 +2510,6 @@ sealed_form() ->
     Conference = el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [{<<"name">>, <<"Team">>}], []),
     {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>,
 					   j(?ANN), ?ROOM, [Conference]),
-    ets_cache:clear(apush_bookmarks),
     [N] = pushes([Phone], groupchat(<<"carol">>, B, [omemo2(true), any(<<"1">>)])),
     ?assertMatch(#{<<"name">> := <<"Team">>}, summary(N, Priv)),
     Unknown = groupchat(<<"carol">>, B, [omemo2(true)]),
@@ -2492,7 +2524,6 @@ sealed_form() ->
     Long = fun(Name, Id, To) ->
 		   {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>, j(?ANN), ?ROOM,
 							 [el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [{<<"name">>, Name}], [])]),
-		   ets_cache:clear(apush_bookmarks),
 		   [IQ] = pushes([Phone], (groupchat(<<"carol">>, B, [omemo2(true), any(<<"1">>)]))#message{id = Id, to = To}),
 		   IQ
 	   end,

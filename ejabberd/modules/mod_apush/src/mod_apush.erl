@@ -414,7 +414,8 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, keep_session/3, kept_session/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, push_send_notification_off/2, roster_in_subscription/2]).
--export([sweep/1, disco_features/5, disco_account_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
+-export([sweep/1, disco_features/5, disco_account_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3,
+	 bookmark_set/6, bookmark_gone/5]).
 -export([on_owner_here/3, activity/2, busy_here/4, request_answered_here/2, subscription_request/1,
 	 call_ended_here/6, recheck_here/2, seen_here/3, disabled_here/4, sent_here/3, apush_notification/2, reads/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -484,7 +485,7 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(GRACE, apush_grace).    % {account, chat} -> #{resource => when (ms)}
 -define(TOLD, apush_told).      % {account, push LJID, node, room, line} -> ok: a room's line decided for it
 -define(SENT, apush_sent).      % {account, room, message id} -> ok: a line of the account's own
--define(BOOKMARKS, apush_bookmarks). % {account, room} -> what bookmark/3 found
+-define(BOOKMARKS, apush_bookmarks). % {account, room} -> the bookmark bookmark/3 found
 -define(OWN_LINE, apush_own_line). % process dictionary: the stanza this session is handed is the account's own line
 -define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
 -define(ROOMS, apush_rooms).    % room -> {its JID as the room encodes it, salt}
@@ -591,6 +592,8 @@ start(Host, Opts, true) ->
 	  {hook, c2s_copy_session, c2s_copy_session, 60},
 	  {hook, c2s_filter_send, c2s_filter_send, 40},             % before mod_client_state's 50
 	  {hook, sm_remove_connection_hook, session_closed, 50},
+	  {hook, pubsub_publish_item, bookmark_set, 50},
+	  {hook, pubsub_delete_item, bookmark_gone, 50},
 	  {hook, remove_user, remove_user, 50}]}.
 
 stop(Host) ->
@@ -3050,11 +3053,30 @@ is_bookmarked(#jid{lserver = LServer} = JID, Room) ->
     bookmark(key(JID), LServer, Room) /= none.
 
 %% The room in the user's bookmarks (XEP-0402): its name there, or undefined,
-%% or none when it is in none. Remembered a minute: it is asked for every
-%% push of a room's line.
+%% or none when it is in none. A bookmark is
+%% remembered a minute, as it is asked for every push of a room's line, and
+%% forgotten on every node when it is set anew or taken away. That there is
+%% none is not remembered: a room just joined on a desktop is bookmarked in
+%% the same moment, and has to ring the phone.
 bookmark(Account, LServer, Room) ->
-    {ok, Found} = ets_cache:lookup(?BOOKMARKS, {Account, Room}, fun() -> {ok, find_bookmark(user(Account), LServer, Room)} end),
-    Found.
+    Find = fun() ->
+		   case find_bookmark(user(Account), LServer, Room) of
+		       none -> error;
+		       Found -> {ok, Found}
+		   end
+	   end,
+    case ets_cache:lookup(?BOOKMARKS, {Account, Room}, Find) of
+	{ok, Bookmark} -> Bookmark;
+	error -> none
+    end.
+
+bookmark_set(LServer, Node, Publisher, Owner, Room, _Payload) ->
+    bookmark_gone(LServer, Node, Publisher, Owner, Room).
+
+bookmark_gone(_LServer, ?NS_BOOKMARKS, _Publisher, #jid{} = Owner, Room) ->
+    ets_cache:delete(?BOOKMARKS, {key(Owner), Room}, lists:usort([node() | running_nodes()]));
+bookmark_gone(_LServer, _Node, _Publisher, _Owner, _Room) ->
+    ok.
 
 find_bookmark(LUser, LServer, Room) ->
     try mod_pubsub:get_item({LUser, LServer, <<>>}, ?NS_BOOKMARKS, Room) of
