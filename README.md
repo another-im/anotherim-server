@@ -231,12 +231,12 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 | the web client in Chromium | **12/0** | **12/0** | **13/0** |
 | each container killed, every part comes back | **35/0** | **37/0** | **NN/0** |
 | update from the release before, and back | **NN/0** | **NN/0** | **NN/0** |
-| parts turned on and off on a running server | **52/0** | **NN/0** | **NN/0** |
+| parts turned on and off on a running server | **52/0** | **52/0** | **NN/0** |
 | the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |
 | Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
 | MUX 0.4.0-rc2 | **NN/0** | **NN/0** | NN/0 |
-| MUX 0.4.0-rc2 as the only rooms | **34/0** | NN/0 | NN/0 |
+| MUX 0.4.0-rc2 as the only rooms | **34/0** | NN/0 | 29/0 |
 | tackygram 0.7.0-rc2 | **2238/0** | **NN/0** | NN/0 |
 | MUX 0.3.4, which older deployments keep (1) | **171/0** | **163/0** | 51/0 |
 | tackygram 0.6.6, the same (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
