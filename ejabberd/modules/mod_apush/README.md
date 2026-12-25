@@ -42,7 +42,9 @@ modules:
 fpush at `push.<host>`, say). Nothing is decided, sealed or announced then.
 Two pushes are not sent, since each would cost its registration: one to an App
 Server under a host of this server that is not connected, and one of another.im's
-own registrations at `push.<host>`. Turned on again, all of them are there.
+own registrations at `push.<host>`. Such a registration at a foreign App Server
+is pushed the stock way, less its `apush*` fields: the account, the key and the
+muted chats are told to nobody. Turned on again, all of them are there.
 
 `include_body` is for the other clients' registrations: `mod_push` then
 says of each push whether a message made it, and an App Server such as

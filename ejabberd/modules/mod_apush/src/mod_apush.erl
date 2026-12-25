@@ -1897,11 +1897,17 @@ push_send_notification(Acc, _Pkt) ->
     Acc.
 
 %% The same with the module off: as mod_push made it, but for the two that
-%% would cost the registration.
-push_send_notification_off(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publish_options = Reg}]} = IQ, _Pkt) ->
-    case is_away(Service) orelse (is_push_service(Service) andalso is_apush(Reg)) of
-	true -> drop;
-	false -> IQ
+%% would cost the registration; and what our clients tell this module alone
+%% (the account, the key, who is muted) is for no App Server, off or on.
+push_send_notification_off(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publish_options = Reg} = PubSub]} = IQ, _Pkt) ->
+    case {is_away(Service), is_apush(Reg)} of
+	{true, _} -> drop;
+	{false, false} -> IQ;
+	{false, true} ->
+	    case is_push_service(Service) of
+		true -> drop;
+		false -> IQ#iq{sub_els = [PubSub#pubsub{publish_options = public(Reg)}]}
+	    end
     end;
 push_send_notification_off(Acc, _Pkt) ->
     Acc.

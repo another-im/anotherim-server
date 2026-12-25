@@ -1925,7 +1925,8 @@ turned_off() ->
 		    R
 	    end,
     Other = form([{<<"secret">>, [<<"s">>]}]),
-    Ours = form([key_field(Pub), {<<"apushAccount">>, [<<"ann@off.example">>]}]),
+    Ours = form([key_field(Pub), {<<"apushAccount">>, [<<"ann@off.example">>]}, {<<"apushMuted">>, [<<"bob@example.com">>]},
+		 {<<"pushModule">>, [<<"m">>]}, {<<"secret">>, [<<"s">>]}, {<<"apushTag">>, [<<"t">>]}]),
     Regs = [Store(1, Push, <<"other-here">>, Other), Store(2, <<"p2.siacs.eu">>, <<"other-there">>, Other),
 	    Store(3, Push, <<"ours-here">>, Ours), Store(4, <<"p2.siacs.eu">>, <<"ours-there">>, Ours)],
     Ask = fun(Service, Xdata) ->
@@ -1935,8 +1936,12 @@ turned_off() ->
 		      R -> R
 		  end
 	  end,
-    ?assertEqual([drop, as_it_was, drop, as_it_was],
-		 [Ask(S, X) || {S, X} <- [{Push, Other}, {<<"p2.siacs.eu">>, Other}, {Push, Ours}, {<<"p2.siacs.eu">>, Ours}]]),
+    ?assertEqual([drop, as_it_was, drop],
+		 [Ask(S, X) || {S, X} <- [{Push, Other}, {<<"p2.siacs.eu">>, Other}, {Push, Ours}]]),
+    %% ours at a foreign one: without what is this module's alone to know
+    #iq{sub_els = [#pubsub{publish_options = #xdata{fields = Told}}]} = Ask(<<"p2.siacs.eu">>, Ours),
+    ?assertEqual([<<"apushTag">>, <<"pushModule">>, <<"secret">>],
+		 lists:sort([V || #xdata_field{var = V} <- Told, V /= <<"FORM_TYPE">>])),
     %% what another hook dropped stays dropped
     ?assertEqual(drop, mod_apush:push_send_notification_off(drop, none)),
     ok = ejabberd_router:register_route(Push, Host),
