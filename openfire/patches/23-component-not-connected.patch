@@ -1,0 +1,325 @@
+Components: answer what is sent to an external component that is not connected
+
+A stanza for an external component of which the connection was just closed was
+dropped, as the component remains in the routing table for a moment. A stanza
+that could not be written to the connection was dropped too. Such a stanza is
+now handled in the same way as one for an address without a route: the sender
+of a message or a request obtains an error.
+
+A stanza for a component that is configured, but not connected, was handled as
+one for another server. The sender obtained an error only after an attempt to
+find and connect to that server, which takes a second or more. It is now
+answered immediately.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyComponentConnectionHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyComponentConnectionHandler.java
+index c3ddd62..1aeb6ef 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyComponentConnectionHandler.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyComponentConnectionHandler.java
+@@ -21,8 +21,10 @@ import org.jivesoftware.openfire.XMPPServer;
+ import org.jivesoftware.openfire.net.ComponentStanzaHandler;
+ import org.jivesoftware.openfire.net.StanzaHandler;
+ import org.jivesoftware.openfire.session.ConnectionSettings;
++import org.jivesoftware.openfire.session.LocalComponentSession;
+ import org.jivesoftware.openfire.spi.ConnectionConfiguration;
+ import org.jivesoftware.util.SystemProperty;
++import org.xmpp.packet.Packet;
+ 
+ import java.time.Duration;
+ 
+@@ -51,7 +53,12 @@ public class NettyComponentConnectionHandler extends NettyConnectionHandler<Comp
+     @Override
+     NettyConnection createNettyConnection(ChannelHandlerContext ctx) {
+         final PacketDeliverer backupDeliverer = BACKUP_PACKET_DELIVERY_ENABLED.getValue() ? XMPPServer.getInstance().getPacketDeliverer() : null;
+-        return new NettyConnection(ctx, backupDeliverer, configuration);
++        return new NettyConnection(ctx, backupDeliverer, configuration) {
++            @Override
++            void onDeliveryFailure(final Packet packet) {
++                LocalComponentSession.undeliverable(packet);
++            }
++        };
+     }
+ 
+     @Override
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java b/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java
+index 128872b..2b3bf08 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java
+@@ -323,6 +323,14 @@ public class NettyConnection extends AbstractConnection
+         isEncrypted = encrypted;
+     }
+ 
++    /**
++     * Invoked when a stanza could not be written to the channel. This implementation does nothing.
++     *
++     * @param packet The stanza that was not written.
++     */
++    void onDeliveryFailure(final Packet packet) {
++    }
++
+     @Override
+     public void deliver(Packet packet) throws UnauthorizedException {
+         if (isClosed()) {
+@@ -336,9 +344,12 @@ public class NettyConnection extends AbstractConnection
+             boolean errorDelivering = false;
+             try {
+                 channelHandlerContext.writeAndFlush(packet.getElement().asXML())
+-                    .addListener(l ->
+-                        updateWrittenBytesCounter(channelHandlerContext)
+-                    );
++                    .addListener(l -> {
++                        updateWrittenBytesCounter(channelHandlerContext);
++                        if (!l.isSuccess()) {
++                            onDeliveryFailure(packet);
++                        }
++                    });
+                 // TODO - handle errors more specifically
+                 // Currently errors are handled by the default exceptionCaught method (log error, close channel)
+                 // We can add a new listener to the ChannelFuture f for more specific error handling.
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalComponentSession.java b/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalComponentSession.java
+index e01aea2..3ead356 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalComponentSession.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalComponentSession.java
+@@ -23,6 +23,7 @@ import org.jivesoftware.openfire.component.ExternalComponentManager;
+ import org.jivesoftware.openfire.component.InternalComponentManager;
+ import org.jivesoftware.util.LocaleUtils;
+ import org.jivesoftware.util.StringUtils;
++import org.jivesoftware.util.TaskEngine;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ import org.xmlpull.v1.XmlPullParser;
+@@ -31,6 +32,7 @@ import org.xmpp.component.ComponentException;
+ import org.xmpp.component.ComponentManager;
+ import org.xmpp.packet.IQ;
+ import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
+ import org.xmpp.packet.Packet;
+ import org.xmpp.packet.StreamError;
+ 
+@@ -208,6 +210,23 @@ public class LocalComponentSession extends LocalSession implements ComponentSess
+         return true;
+     }
+ 
++    /**
++     * Handles a stanza that could not be delivered to a component, in the same way as a stanza that is sent to a component that is
++     * not connected: when applicable, its sender obtains an error.
++     *
++     * @param packet The stanza that could not be delivered.
++     */
++    public static void undeliverable(final Packet packet) {
++        // Not on this thread, which can be one that reads or writes the data of other connections.
++        TaskEngine.getInstance().submit(() -> {
++            if (packet instanceof Message) {
++                XMPPServer.getInstance().getMessageRouter().routingFailed(packet.getTo(), packet);
++            } else if (packet instanceof IQ) {
++                XMPPServer.getInstance().getIQRouter().routingFailed(packet.getTo(), packet);
++            }
++        });
++    }
++
+     @Override
+     void deliver(Packet packet) throws PacketException {
+         component.deliver(packet);
+@@ -333,7 +352,11 @@ public class LocalComponentSession extends LocalSession implements ComponentSess
+          * @param packet the packet to deliver.
+          */
+         void deliver(Packet packet) {
+-            if (connection != null && !connection.isClosed()) {
++            if (connection == null || connection.isClosed()) {
++                // The component is still in the routing table: it is removed from that some time after its connection was closed.
++                undeliverable(packet);
++            }
++            else {
+                 try {
+                     connection.deliver(packet);
+                 }
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
+index b31aec9..9b3306e 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
+@@ -308,8 +308,8 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+                 // Packet sent to our domain.
+                 routed = routeToLocalDomain(jid, packet);
+             }
+-            else if (jid.getDomain().endsWith(serverName) && hasComponentRoute(jid)) {
+-                // Packet sent to component hosted in this server
++            else if (jid.getDomain().endsWith(serverName) && (hasComponentRoute(jid) || isExternalComponent(jid))) {
++                // Packet sent to component hosted in this server. One that is not connected has no route: there is no other server to try.
+                 routed = routeToComponent(jid, packet);
+             }
+             else {
+@@ -465,6 +465,19 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+         }
+     }
+ 
++    /**
++     * Returns whether an address has the domain of an external component that is configured for this server, connected or not.
++     *
++     * @param jid the address.
++     * @return true if the domain is that of an external component of this server.
++     */
++    private boolean isExternalComponent(JID jid)
++    {
++        final String suffix = "." + serverName;
++        return jid.getDomain().endsWith(suffix)
++            && ExternalComponentManager.hasConfiguration(jid.getDomain().substring(0, jid.getDomain().length() - suffix.length()));
++    }
++
+     /**
+      * Routes packets that are sent to components of the XMPP domain (which are
+      * subdomains of the XMPP domain)
+@@ -480,8 +493,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+      *         {@code false} otherwise.
+      */
+     private boolean routeToComponent(JID jid, Packet packet) {
+-        if (!hasComponentRoute(jid) 
+-                && !ExternalComponentManager.hasConfiguration(jid.getDomain())) {
++        if (!hasComponentRoute(jid)) {
+             return false;
+         }
+         
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/session/ComponentNotConnectedTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/session/ComponentNotConnectedTest.java
+new file mode 100644
+index 0000000..d3b1d78
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/session/ComponentNotConnectedTest.java
+@@ -0,0 +1,140 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.session;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.Connection;
++import org.jivesoftware.openfire.IQRouter;
++import org.jivesoftware.openfire.MessageRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.cluster.NodeID;
++import org.jivesoftware.openfire.component.ExternalComponentManager;
++import org.jivesoftware.openfire.server.OutgoingSessionPromise;
++import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
++import org.jivesoftware.openfire.spi.RoutingTableImpl;
++import org.jivesoftware.util.JiveGlobals;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.MockedStatic;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++
++import java.nio.charset.StandardCharsets;
++
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that a stanza that is sent to an external component that is not connected, or of which the connection was just closed,
++ * is handled as undeliverable, which has its sender obtain an error.
++ */
++public class ComponentNotConnectedTest
++{
++    private static final JID SENDER = new JID("john", Fixtures.XMPP_DOMAIN, "res");
++    private static final JID RECIPIENT = new JID("jane@gateway." + Fixtures.XMPP_DOMAIN);
++
++    private MessageRouter messageRouter;
++    private IQRouter iqRouter;
++    private XMPPServer server;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        Fixtures.clearExistingProperties();
++        JiveGlobals.setProperty("xmpp.domain", Fixtures.XMPP_DOMAIN);
++        server = Fixtures.mockXMPPServer();
++        messageRouter = mock(MessageRouter.class);
++        iqRouter = mock(IQRouter.class);
++        doReturn(messageRouter).when(server).getMessageRouter();
++        doReturn(iqRouter).when(server).getIQRouter();
++        doReturn(NodeID.getInstance("this-node".getBytes(StandardCharsets.UTF_8))).when(server).getNodeID();
++        //noinspection deprecation
++        XMPPServer.setInstance(server);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that a stanza is not dropped when the connection of the component is closed, while the component still has a route.
++     */
++    @Test
++    public void testStanzaForClosedConnectionIsUndeliverable() throws Exception
++    {
++        final Connection connection = mock(Connection.class);
++        final LocalComponentSession session = new LocalComponentSession(Fixtures.XMPP_DOMAIN, connection, BasicStreamIDFactory.createStreamID("test"));
++        final LocalComponentSession.LocalExternalComponent component = new LocalComponentSession.LocalExternalComponent(session, connection);
++        final Message message = message();
++
++        component.deliver(message);
++        verify(connection).deliver(message);
++
++        when(connection.isClosed()).thenReturn(true);
++        component.deliver(message);
++        verify(messageRouter, timeout(5000)).routingFailed(RECIPIENT, message);
++        verify(connection, times(1)).deliver(any());
++
++        final IQ request = new IQ(IQ.Type.get);
++        request.setTo(RECIPIENT);
++        component.deliver(request);
++        verify(iqRouter, timeout(5000)).routingFailed(RECIPIENT, request);
++    }
++
++    /**
++     * Asserts that no connection to another server is attempted for a component of this server that is not connected.
++     */
++    @Test
++    public void testComponentWithoutRouteIsNotRemote()
++    {
++        final RoutingTableImpl routingTable = new RoutingTableImpl();
++        routingTable.initialize(server);
++        final Message message = message();
++        try (final MockedStatic<ExternalComponentManager> manager = mockStatic(ExternalComponentManager.class);
++             final MockedStatic<OutgoingSessionPromise> remote = mockStatic(OutgoingSessionPromise.class)) {
++            manager.when(() -> ExternalComponentManager.hasConfiguration("gateway")).thenReturn(true);
++
++            routingTable.routePacket(RECIPIENT, message);
++
++            verify(messageRouter).routingFailed(RECIPIENT, message);
++            remote.verifyNoInteractions();
++        }
++    }
++
++    private static Message message()
++    {
++        final Message result = new Message();
++        result.setType(Message.Type.chat);
++        result.setFrom(SENDER);
++        result.setTo(RECIPIENT);
++        result.setBody("Hello");
++        return result;
++    }
++}

@@ -38,6 +38,9 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
 - `state/<domain>/compose.local.yaml`: your own additions to the compose files. `make env` keeps it and puts it last.
 - **Apps before 0.10** (libtacky before 1.4): their quiet messages ring, and their receipts are no longer sealed. The hints'
   old names are not read any more. Update the app.
+- **Openfire:** in a moderated room a visitor can ask for the right to speak and a moderator gives it (once in 30 minutes
+  per person and room). The items of a personal node are listed by service discovery. What is sent to a gateway that is not
+  connected is answered with an error at once.
 - Openfire: our plugins run on the version in our image alone, not on the released 5.1.2 too.
 
 ## 202612.1 — 2026-12-25

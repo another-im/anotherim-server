@@ -148,7 +148,7 @@ Prosody itself is unchanged.
 
 Also ours: the configuration, `prosody/prosody.cfg.lua`.
 
-### Openfire: 22 patches
+### Openfire: 25 patches
 
 Applied in the order of their numbers.
 
@@ -176,6 +176,9 @@ Applied in the order of their numbers.
 | [`20-loginlimit-exempt-hosts`](../openfire/patches/20-loginlimit-exempt-hosts.patch) | neither counts nor refuses sign-ins from the hosts named in `xmpp.auth.loginlimit.exemptHosts` | a part that asks about everybody's password from its one address, such as the mail server of `DELTAGRAM=1`; without it a stranger who guesses there shuts others out | not offered yet; no ticket; not looked for |
 | [`21-closed-connection`](../openfire/patches/21-closed-connection.patch) | a message for a session whose connection has just closed has one keeper: stream management, or else the store | it had both, so it came twice: seen with 300 messages handed to a phone that dropped its line | not offered yet; upstream knows it for a queue that is full (OF-3434), not for the usual one |
 | [`22-lost-connection`](../openfire/patches/22-lost-connection.patch) | a client whose line is reset keeps its session for the five minutes promised, as one whose line ends cleanly does | a reset was taken for an error of the stream and ended the session at once: a phone that changed networks while something came for it was out of its rooms. 0 of 5 resumes before | not offered yet; no ticket found |
+| [`23-component-not-connected`](../openfire/patches/23-component-not-connected.patch) | what is sent to a gateway that is not connected is answered at once, also in the moment its line breaks | in that moment it was dropped without a word (up to 28 ms measured); later the error took 1 to 2 seconds, since Openfire looked for another server of that name | not offered yet; no ticket found |
+| [`24-voice-request`](../openfire/patches/24-voice-request.patch) | a visitor of a moderated room asks for the right to speak and a moderator gives it, by the form of XEP-0045 | the request was refused as a bad one, and no moderator heard of it | not offered yet; no ticket found |
+| [`25-pep-node-items`](../openfire/patches/25-pep-node-items.patch) | lists the items of a personal node, by service discovery, to who may read them | a node with items was answered as one that is not there | not offered yet; no ticket found |
 
 ### Openfire's plugins: 11 patches
 
