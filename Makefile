@@ -32,6 +32,7 @@
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
 #   make test-upload-quota [SERVER=] [SLOW=1]  live: the quota of files and an account's own limits by quota.sh (tests/upload-quota.sh)
+#   make test-upload-quota-cluster     live: the same quota on two nodes of a cluster (tests/upload-quota-cluster.sh)
 #   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
 #   make test-alone [SERVER=]          live: each container killed, all restarted in any order: all is back by itself (tests/alone.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
@@ -235,9 +236,11 @@ test-prosody-combos:
 # deployment runs before (update: an older one of this line; move-01: the
 # 0.1.1 image); PACKAGES names our .debs for test-ejabberd-deb (none: the
 # package alone), DEBS their directory.
-.PHONY: test-upload-quota test-switch test-update test-move-01 test-ejabberd-deb test-alone
+.PHONY: test-upload-quota test-upload-quota-cluster test-switch test-update test-move-01 test-ejabberd-deb test-alone
 test-upload-quota:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) SLOW=$(SLOW) tests/upload-quota.sh $(server)
+test-upload-quota-cluster:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) tests/upload-quota-cluster.sh $(IMAGE)
 test-switch:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) \
 	    tests/switch.sh $(server)
