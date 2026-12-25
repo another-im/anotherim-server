@@ -95,7 +95,9 @@ started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "${1:-$
 parts=1; case " ${SETTINGS:-} " in *" MUX=1 "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
 joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
 image() { "$ENGINE" inspect -f '{{.ImageName}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
-ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
+# (read whole, then looked at: piped into grep -q, which leaves at the first
+# line, the client may end with an error for the lines after it)
+ready() { offered=$(client offer localhost 5223 "$DOMAIN" 2>&1) || true; grep -q '^sasl' <<<"$offered"; }
 apply() {   # apply IMAGE: make env with it, make up; its output in $upout, the seconds in $took
     [ -z "$(started)" ] || log_look
     out=$(mk env IP=$IP "${settings[@]}" $([ "$1" != "$OLD_IMAGE" ] || echo ${OLD_PARTS:-}) IMAGE="$1" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || { show; return 1; }
@@ -169,13 +171,18 @@ check "nothing changed: no container taken down, the server's not started anew (
     eval '! grep -q "made anew\|taking away" <<<"$upout" && [ "$(started)" = "$before" ]'
 
 # an image that is not there: nothing is taken down for it
-before=$(started)
+same() { echo "$(compose ps -q "$SERVER" 2>/dev/null) $(started)"; }     # the server's container and when it started
+before=$(same)
 missing=${MISSING_IMAGE:-localhost/anotherim-test/no-such-image:0}
 out=$(mk env IP=$IP "${settings[@]}" IMAGE="$missing" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1; mk up 2>&1) && rc=0 || rc=$?
 sed 's/^/      /' <<<"$out" | grep -i 'make \(env\|up\)\|error\|pull\|manifest\|not ' | head -5 | cut -c1-240 || true
 check "a new image that does not exist: make env or make up ends with an error" [ "$rc" != 0 ]
-check "and nothing was taken down for it: the server's container is the same, and answers" \
-    eval '[ "$(started)" = "$before" ] && wait_for 20 ready'
+after=$(same)
+check "and nothing was taken down for it: the server's container is the same, started when it was" \
+    eval '[ "${#before}" -gt 64 ] && [ "$after" = "$before" ]'
+[ "$after" = "$before" ] || echo "      before: $before; after: $after"
+check "and it answers, at the first asking" ready || true
+grep -q '^sasl' <<<"$offered" || { echo "      it said: $offered"; compose logs --tail 15 "$SERVER" 2>&1 | cut -c1-200 | sed 's/^/      /'; }
 out=$(mk env IP=$IP "${settings[@]}" IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || true
 day "after the image that was not there"
 # an image of this machine alone, called :latest: on no registry, and not asked for there
