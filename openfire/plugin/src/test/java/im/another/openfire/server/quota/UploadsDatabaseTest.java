@@ -185,8 +185,11 @@ class UploadsDatabaseTest extends DatabaseTest {
         String url = "https://upload.example.com:443/httpfileupload/%s/a%%20b.jpg";
         assertEquals("service-unavailable cancel", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted("mine"))), "off");
         on[0] = true;
-        for (String none : List.of("bobs", "open", "nobodys", "never", "..", "%2e%2e")) {
-            assertEquals("forbidden auth", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted(none))), none);
+        for (String notHers : List.of("bobs", "nobodys")) {
+            assertEquals("forbidden auth", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted(notHers))), notHers);
+        }
+        for (String none : List.of("open", "never", "..", "%2e%2e")) {
+            assertEquals("item-not-found cancel", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted(none))), none);
         }
         for (String bad : new String[] {null, "", "a.jpg", "ftp://x/mine/a", "https://x/%zz/a"}) {
             assertEquals("bad-request modify", outcome(ask(handler, ANN + "/phone", IQ.Type.set, bad)), bad);
@@ -197,7 +200,7 @@ class UploadsDatabaseTest extends DatabaseTest {
         assertEquals("result", outcome(ask(handler, ANN + "/laptop", IQ.Type.set, url.formatted("mine"))));
         assertFalse(Files.exists(dir.resolve("mine")));
         assertEquals(10, Uploads.counted(dir, ANN), "its slot does not count either; the open one does");
-        assertEquals("forbidden auth", outcome(ask(handler, ANN + "/laptop", IQ.Type.set, url.formatted("mine"))));
+        assertEquals("item-not-found cancel", outcome(ask(handler, ANN + "/laptop", IQ.Type.set, url.formatted("mine"))));
         assertEquals("result", outcome(ask(handler, "7@telegram.example.com", IQ.Type.set, url.formatted("gate"))));
         assertTrue(Files.exists(dir.resolve("bobs")) && Files.exists(dir.resolve("nobodys")));
     }

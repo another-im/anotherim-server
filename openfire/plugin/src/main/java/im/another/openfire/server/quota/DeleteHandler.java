@@ -30,8 +30,8 @@ final class DeleteHandler extends IQHandler {
     private static final IQHandlerInfo INFO = new IQHandlerInfo("delete", NAMESPACE);
 
     interface Delete {
-        /** Deletes the file ID of OWNER, a bare address; false when there is none, or it is another's. */
-        boolean file(String owner, String id) throws SQLException, IOException;
+        /** Deletes the file ID of OWNER, a bare address. */
+        Uploads.Deleted file(String owner, String id) throws SQLException, IOException;
     }
 
     private final Delete delete;
@@ -75,16 +75,18 @@ final class DeleteHandler extends IQHandler {
         // the file's name is random and nobody else's, so that and its owner say which it is
         String id = UploadsModule.id(url);
         try {
-            if (id != null && delete.file(owner, id)) {
-                Log.info("The upload {} is deleted, as {} asked", id, owner);
-                return null;
-            }
+            return switch (id == null ? Uploads.Deleted.NONE : delete.file(owner, id)) {
+                case DONE -> {
+                    Log.info("The upload {} is deleted, as {} asked", id, owner);
+                    yield null;
+                }
+                case NONE -> new PacketError(PacketError.Condition.item_not_found, PacketError.Type.cancel);
+                case NOT_YOURS -> new PacketError(PacketError.Condition.forbidden, PacketError.Type.auth);
+            };
         } catch (SQLException | IOException e) {
             Log.warn("The upload {} could not be deleted", id, e);
             return new PacketError(PacketError.Condition.internal_server_error, PacketError.Type.wait);
         }
-        // the same for another's file and for none, not to tell whether there is one
-        return new PacketError(PacketError.Condition.forbidden, PacketError.Type.auth);
     }
 
     private static boolean isUrl(String url) {

@@ -202,7 +202,7 @@ check "deleting is announced" has "announced: yes"
 check "another account may not, and the file stays" has "put: 201" "by another: error forbidden auth" "get: 200"
 check "its uploader may, from another client; there is room again at once; the link is dead" \
     has "by its uploader: result" "a slot again: yes" "get after: gone"
-check "once more: the answer for a file that is not one's own" has "once more: error forbidden auth"
+check "once more: there is no such file" has "once more: error item-not-found cancel"
 
 # --- messages
 archive

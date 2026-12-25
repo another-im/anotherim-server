@@ -81,7 +81,7 @@ public class UploadsModule implements Module, PacketInterceptor {
         };
         TaskEngine.getInstance().schedule(timer, Duration.ofMinutes(1), Duration.ofHours(1));
         delete = new DeleteHandler((owner, id) -> {
-            boolean deleted = Uploads.delete(directory(), owner, id);
+            Uploads.Deleted deleted = Uploads.delete(directory(), owner, id);
             accounting.deleted(owner);
             return deleted;
         }, service(), UploadsModule::deletes);

@@ -1,7 +1,7 @@
 %%% ../ejabberd-http-upload-delete.patch in an ejabberd started in this
 %%% node: who uploaded a file deletes it by its GET URL, from any client,
-%%% its hook run before; once more, a file that never was and another's are
-%%% answered alike; no or a malformed URL; nothing outside the asker's own
+%%% its hook run before; another's is forbidden; once more, and a file that
+%%% never was: not found; no or a malformed URL; nothing outside the asker's own
 %%% directory is reached; announced only where it is on and works, and off
 %%% unless it is turned on.
 -module(http_upload_delete_tests).
@@ -15,6 +15,7 @@
 -define(HOST, <<"example.com">>).
 -define(NS, <<"urn:xmpp:http:upload:delete:0">>).
 -define(FORBIDDEN, {'forbidden', auth}).
+-define(NONE, {'item-not-found', cancel}).
 
 http_upload_delete_test_() ->
     {setup, fun() -> test_runner:start_ejabberd(?MODULE) end, fun test_runner:stop_ejabberd/1,
@@ -70,12 +71,12 @@ own() ->
     ejabberd_hooks:delete(http_upload_delete_file, ?HOST, ?MODULE, hook, 50),
     ?assertEqual({?HOST, <<"ann">>, true}, persistent_term:get(?MODULE)),
     ?assertNot(filelib:is_file(filename:dirname(File))),
-    ?assertEqual(?FORBIDDEN, delete(jid(<<"ann">>), URL)).
+    ?assertEqual(?NONE, delete(jid(<<"ann">>), URL)).
 
 others() ->
     {URL, File} = stored(<<"ann">>, <<"a.txt">>),
     ?assertEqual(?FORBIDDEN, delete(jid(<<"eve">>), URL)),
-    ?assertEqual(?FORBIDDEN, delete(jid(<<"eve">>), <<URL/binary, "x">>)),
+    ?assertEqual(?NONE, delete(jid(<<"eve">>), <<URL/binary, "x">>)),
     ?assert(filelib:is_file(File)).
 
 urls() ->
@@ -83,7 +84,7 @@ urls() ->
     Ann = jid(<<"ann">>),
     [?assertEqual({'bad-request', modify}, delete(Ann, U)) || U <- [none, <<>>, <<"a.txt">>, <<"https://get.example.com/files/%zz/b/c">>]],
     Base = filename:dirname(filename:dirname(URL)),
-    [?assertEqual(?FORBIDDEN, delete(Ann, U))
+    [?assertEqual(?NONE, delete(Ann, U))
      || U <- [<<"https://elsewhere.example/a/b/c">>, <<"http://get.example.com/files/a/b/c">>, filename:dirname(URL), Base,
 	      <<Base/binary, "/../a.txt">>, <<Base/binary, "/./a.txt">>, <<Base/binary, "/%2e%2e/a.txt">>, <<Base/binary, "/x%2f../a.txt">>,
 	      <<URL/binary, "/">>, <<URL/binary, "%00">>, <<URL/binary, "?x">>]],

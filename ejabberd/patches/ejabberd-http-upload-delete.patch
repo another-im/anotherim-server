@@ -12,7 +12,7 @@ service_url or external_secret. The hook http_upload_delete_file is run
 right before a file is deleted.
 
 diff --git a/src/mod_http_upload.erl b/src/mod_http_upload.erl
-index cdc968c9b..bcb0f8cc9 100644
+index cdc968c9b..f8948c713 100644
 --- a/src/mod_http_upload.erl
 +++ b/src/mod_http_upload.erl
 @@ -32,6 +32,8 @@
@@ -58,7 +58,7 @@ index cdc968c9b..bcb0f8cc9 100644
             {max_size,
              #{value => ?T("Size"),
                desc =>
-@@ -836,12 +851,109 @@ process_iq(#iq{type = get, sub_els = [#upload_request_0{filename = File,
+@@ -836,12 +851,112 @@ process_iq(#iq{type = get, sub_els = [#upload_request_0{filename = File,
  							xmlns = XMLNS}]} = IQ,
  	   State) ->
      process_slot_request(IQ, File, Size, CType, XMLNS, State);
@@ -102,40 +102,43 @@ index cdc968c9b..bcb0f8cc9 100644
 +process_delete_request(#iq{lang = Lang} = IQ, <<>>, _State) ->
 +    xmpp:make_error(IQ, xmpp:err_bad_request(?T("No URL specified"), Lang));
 +process_delete_request(#iq{from = From, lang = Lang} = IQ, URL,
-+		       #state{server_host = ServerHost, docroot = DocRoot} = State) ->
-+    UserStr = make_user_string(From, sha1),
++		       #state{docroot = DocRoot} = State) ->
 +    case parse_get_url(URL, State) of
 +	{ok, [UserStr, RandStr, _FileStr] = Slot} ->
-+	    UserDir = <<DocRoot/binary, $/, UserStr/binary>>,
-+	    Dir = <<UserDir/binary, $/, RandStr/binary>>,
-+	    case filelib:is_regular(str:join([DocRoot | Slot], <<$/>>)) of
-+		true ->
-+		    ejabberd_hooks:run(http_upload_delete_file, ServerHost,
-+				       [ServerHost, From, UserDir, RandStr]),
-+		    case misc:delete_dir(Dir) of
-+			ok ->
-+			    ?INFO_MSG("Deleted HTTP upload ~ts as requested by ~ts",
-+				      [Dir, jid:encode(From)]),
-+			    xmpp:make_iq_result(IQ);
-+			{error, Error} ->
-+			    ?ERROR_MSG("Cannot delete HTTP upload ~ts: ~ts",
-+				       [Dir, format_error(Error)]),
-+			    Err = xmpp:err_internal_server_error(),
-+			    xmpp:make_error(IQ, Err#stanza_error{type = wait})
-+		    end;
-+		false ->
-+		    delete_forbidden(IQ, Lang)
++	    case {filelib:is_regular(str:join([DocRoot | Slot], <<$/>>)),
++		  make_user_string(From, sha1)} of
++		{true, UserStr} ->
++		    delete_upload(IQ, UserStr, RandStr, State);
++		{true, _} ->
++		    xmpp:make_error(IQ, xmpp:err_forbidden(
++					  ?T("Access denied by service policy"), Lang));
++		{false, _} ->
++		    xmpp:make_error(IQ, xmpp:err_item_not_found())
 +	    end;
++	{error, unknown} ->
++	    xmpp:make_error(IQ, xmpp:err_item_not_found());
 +	{error, malformed} ->
-+	    xmpp:make_error(IQ, xmpp:err_bad_request(?T("Malformed URL"), Lang));
-+	_ ->
-+	    delete_forbidden(IQ, Lang)
++	    xmpp:make_error(IQ, xmpp:err_bad_request(?T("Malformed URL"), Lang))
 +    end.
 +
-+%% The same error if there's no such file, to not tell whether there is.
-+-spec delete_forbidden(iq(), binary()) -> iq().
-+delete_forbidden(IQ, Lang) ->
-+    xmpp:make_error(IQ, xmpp:err_forbidden(?T("Access denied by service policy"), Lang)).
++-spec delete_upload(iq(), binary(), binary(), state()) -> iq().
++delete_upload(#iq{from = From} = IQ, UserStr, RandStr,
++	      #state{server_host = ServerHost, docroot = DocRoot}) ->
++    UserDir = <<DocRoot/binary, $/, UserStr/binary>>,
++    Dir = <<UserDir/binary, $/, RandStr/binary>>,
++    ejabberd_hooks:run(http_upload_delete_file, ServerHost,
++		       [ServerHost, From, UserDir, RandStr]),
++    case misc:delete_dir(Dir) of
++	ok ->
++	    ?INFO_MSG("Deleted HTTP upload ~ts as requested by ~ts",
++		      [Dir, jid:encode(From)]),
++	    xmpp:make_iq_result(IQ);
++	{error, Error} ->
++	    ?ERROR_MSG("Cannot delete HTTP upload ~ts: ~ts",
++		       [Dir, format_error(Error)]),
++	    Err = xmpp:err_internal_server_error(),
++	    xmpp:make_error(IQ, Err#stanza_error{type = wait})
++    end.
 +
 +-spec parse_get_url(binary(), state()) -> {ok, slot()} | {error, malformed | unknown}.
 +parse_get_url(URL, #state{get_url = GetPrefix}) ->
@@ -171,7 +174,7 @@ index cdc968c9b..bcb0f8cc9 100644
  -spec process_slot_request(iq(), binary(), pos_integer(), binary(), binary(),
  			   state()) -> {iq(), state()} | iq().
  process_slot_request(#iq{lang = Lang, from = From} = IQ,
-@@ -1080,7 +1192,8 @@ iq_disco_info(Host, Lang, Name, AddInfo) ->
+@@ -1080,7 +1195,8 @@ iq_disco_info(Host, Lang, Name, AddInfo) ->
  			    ?NS_HTTP_UPLOAD_OLD,
  			    ?NS_VCARD,
  			    ?NS_DISCO_INFO,

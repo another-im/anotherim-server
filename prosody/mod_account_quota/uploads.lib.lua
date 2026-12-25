@@ -230,7 +230,9 @@ if module:get_option_boolean("upload_delete", false) then module:hook("iq-set/ho
 	local asker = jid.bare(stanza.attr.from);
 	if slot == "bad" then
 		origin.send(st.error_reply(stanza, "modify", "bad-request", "Not the URL of a file"));
-	elseif not slot or uploader ~= asker then   -- the same for both, not to tell whether there is such a file
+	elseif not slot then
+		origin.send(st.error_reply(stanza, "cancel", "item-not-found"));
+	elseif uploader ~= asker then
 		origin.send(st.error_reply(stanza, "auth", "forbidden"));
 	else
 		local gone, err = remove(asker, { slot });

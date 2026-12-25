@@ -163,7 +163,7 @@ local id = send(dan, 600);
 eq("full before", (slot(dan, 401)), FULL);
 eq("another's file", delete(ann, "https://up.test/files/" .. id .. "/f"), "auth forbidden");
 for _, url in ipairs { "https://up.test/files/" .. id .. "/g", "https://else.test/files/" .. id .. "/f", "https://up.test/files/none/f",
-	"https://up.test/files/../f", "https://up.test/files/%2e%2e/f", "https://up.test/f" } do eq("no file: " .. url, delete(dan, url), "auth forbidden") end
+	"https://up.test/files/../f", "https://up.test/files/%2e%2e/f", "https://up.test/f" } do eq("no file: " .. url, delete(dan, url), "cancel item-not-found") end
 eq("no URL", delete(dan, nil), "modify bad-request");
 for _, url in ipairs { "", "f", "https://up.test/files/" .. id .. "/%zz" } do eq("no URL: " .. url, delete(dan, url), "modify bad-request") end
 eq("still there", require "lfs".attributes(files .. "/" .. id, "size"), 600);
@@ -171,8 +171,8 @@ eq("one's own, however it is written", delete(dan, "https://up.test/files/" .. i
 eq("... gone", require "lfs".attributes(files .. "/" .. id, "size"), nil);
 eq("... and its entry", slots[id], nil);
 eq("... there is room at once", (slot(dan, 1000)), "slot");
-eq("... once more", delete(dan, "https://up.test/files/" .. id .. "/f"), "auth forbidden");
-eq("a slot with no file yet", delete(dan, "https://up.test/files/slot" .. n .. "/f"), "auth forbidden");
+eq("... once more", delete(dan, "https://up.test/files/" .. id .. "/f"), "cancel item-not-found");
+eq("a slot with no file yet", delete(dan, "https://up.test/files/slot" .. n .. "/f"), "cancel item-not-found");
 id = send("7@telegram." .. HOST, 5);
 eq("a gateway's own", delete("7@telegram." .. HOST, "https://up.test/files/" .. id .. "/f"), "result");
 
