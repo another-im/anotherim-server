@@ -4,9 +4,13 @@
  */
 package im.another.openfire.server.push;
 
+import org.jivesoftware.openfire.interceptor.PacketRejectedException;
 import org.junit.jupiter.api.Test;
+import org.xmpp.packet.IQ;
 import org.xmpp.packet.Message;
+import org.xmpp.packet.PacketError;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -14,7 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Push without our push service: the pushnotification plugin's defaults, and no registration lost. */
 class StockPushTest {
     private final Fakes ann = new Fakes();
-    private final StockPush push = new StockPush(ann, ann, (user, task) -> task.run());
+    private final List<IQ> refused = new ArrayList<>();
+    private final StockPush push = new StockPush(ann, ann, (user, task) -> task.run(), refused::add);
 
     StockPushTest() {
         ann.decider.plain(true);
@@ -48,6 +53,52 @@ class StockPushTest {
         push.message("ann", message("2", null)); // a call, a mark of having read
         push.message("bob", message("3", "no registration"));
         assertEquals(2, ann.pushes.size());
+    }
+
+    @Test
+    void anEncryptedMessageWithoutATextIsPushedWithTheSameWords() {
+        enable("push.elsewhere.example", "tok");
+        for (String[] e : new String[][] {{"encrypted", "eu.siacs.conversations.axolotl"}, {"encrypted", "urn:xmpp:omemo:2"}, {"openpgp", "urn:xmpp:openpgp:0"}, {"x", "jabber:x:encrypted"}}) {
+            Message m = message("e", null);
+            m.addChildElement(e[0], e[1]);
+            push.message("ann", m);
+        }
+        assertEquals(4, ann.pushes.size());
+        assertEquals(StockPush.summary().asXML(), ann.pushes.get(3).xml());
+
+        Message composing = message("c", null);
+        composing.addChildElement("composing", "http://jabber.org/protocol/chatstates");
+        push.message("ann", composing);
+        Message headline = message("h", null);
+        headline.setType(Message.Type.headline);
+        headline.addChildElement("encrypted", "urn:xmpp:omemo:2");
+        push.message("ann", headline);
+        assertEquals(4, ann.pushes.size());
+    }
+
+    @Test
+    void anotherServerIsRefusedAtPushAndNobodyElse() throws Exception {
+        for (String from : List.of("elsewhere.example", "eve@elsewhere.example/x", "notexample.com")) {
+            IQ iq = iq(from, "push.example.com");
+            assertThrows(PacketRejectedException.class, () -> push.interceptPacket(iq, null, true, false), from);
+        }
+        assertEquals(3, refused.size());
+        assertEquals("elsewhere.example", refused.get(0).getTo().toString());
+        assertEquals(PacketError.Condition.service_unavailable, refused.get(0).getError().getCondition());
+        for (String from : List.of("example.com", "ann@example.com/phone", "mux.example.com")) {
+            push.interceptPacket(iq(from, "push.example.com"), null, true, false);
+        }
+        push.interceptPacket(iq("elsewhere.example", "example.com"), null, true, false);
+        push.interceptPacket(iq("push.example.com", "elsewhere.example"), null, true, false);
+        assertEquals(3, refused.size());
+    }
+
+    private static IQ iq(String from, String to) {
+        IQ iq = new IQ(IQ.Type.set);
+        iq.setFrom(from);
+        iq.setTo(to);
+        iq.setChildElement("pubsub", Xml.PUBSUB);
+        return iq;
     }
 
     @Test

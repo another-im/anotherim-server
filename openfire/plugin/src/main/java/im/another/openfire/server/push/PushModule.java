@@ -111,7 +111,7 @@ public final class PushModule implements Module {
                 if (store.knows(user)) {
                     lanes.submit(user, d -> task.run());
                 }
-            });
+            }, xmpp.getIQRouter()::route);
             UserEventDispatcher.addListener(users);
             InterceptorManager.getInstance().addInterceptor(stock);
             OfflineMessageStrategy.addListener(stock);
