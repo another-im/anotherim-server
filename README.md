@@ -15,7 +15,7 @@ Switched on by name:
 - `SERVER=prosody` or `SERVER=openfire`: another XMPP server in ejabberd's place
 - `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
-- `WEB=1`: a web client at `https://web.<domain>`, behind your TLS proxy ([docs/web.md](docs/web.md)) <!-- WEB -->
+- `WEB=1`: a web client at `https://web.<domain>` ([docs/web.md](docs/web.md))
 - `PUSH_SERVICE=apushd-public`: our push service for other servers' accounts too;
   `PUSH_SERVICE=` (empty): none of ours
 - `MODE=cluster`: several ejabberd hosts for one domain
@@ -90,9 +90,9 @@ server {
 }
 ```
 
-With `WEB=1` the same proxy serves the web client and a few lines at
-`https://chat.example.org`. It needs certificates of its own for `web.` and for
-the domain itself: [docs/web.md](docs/web.md). <!-- WEB -->
+With `WEB=1` the same proxy serves the web client. It then also needs
+certificates for `web.chat.example.org` and `chat.example.org` itself, and a few
+lines there: [docs/web.md](docs/web.md).
 
 No proxy? Run `make env` again with
 `UPLOAD_URL=https://chat.example.org:5443/files/`, then `make up`.
@@ -206,6 +206,7 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 - MUX 0.4.0-rc2, tackygram 0.7.0-rc2 and apushd 0.6.0-rc2 are pre-releases. A
   deployment keeps the ones it names; `make env` says how to take these.
 - Nothing converts rooms between the server and MUX.
+- Guests' links to rooms do not work in the web client yet.
 - Dino 0.5 cannot log in to an ejabberd account made with 20261225.0, or moved
   from 0.1.x, until its password is set again ([docs/accounts.md](docs/accounts.md)).
 - A 0.1.x deployment does not start on this line's image, and `:latest` is
@@ -227,6 +228,7 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 | guests | **NN/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
 | the limit on a message's size | **74/0** | **72/0** | **66/0** |
+| the web client in a browser | NN/0 | NN/0 | NN/0 |
 | each container killed, every part comes back | **NN/0** | **NN/0** | **NN/0** |
 | update from the release before, and back | **NN/0** | **NN/0** | **NN/0** |
 | parts turned on and off on a running server | **NN/0** | **NN/0** | **NN/0** |
