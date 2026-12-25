@@ -149,6 +149,15 @@ diff <(expected) <(echo "$out") | sed 's/^/      /' || true
 
 part "registration" register $DOMAIN rita
 part "a room behind it" rooms $DOMAIN ann bob carol dave
+if [ $SERVER = ejabberd ]; then
+    echo "--- a subscription to a room behind it (MUC/Sub, ejabberd's alone)"
+    out=$(client powroom localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob "sub@conference.$DOMAIN" "carol@$DOMAIN" secret-carol 2>&1) || true
+    show "$out"
+    check "a stranger's subscription is asked the same proof, and taken once it is solved" \
+        has_in "$out" "subscribe challenge: FORM_TYPE,from,challenge,sid,SHA-256" "subscribe answer: result" "subscribed: result" "room alive: yes"
+    check "who is in the room subscribes unasked, and who subscribed comes in unasked" \
+        has_in "$out" "occupant subscribe challenge: none" "occupant subscribed: result" "subscriber join challenge: none (joined)" "room alive after: yes"
+fi
 compose stop apushd >/dev/null 2>&1   # its name is taken by the test
 part "somebody of a component" component $DOMAIN "$(case $SERVER in
     openfire | prosody) sed -n 's/^PUSH_SECRET=//p' "$state/$SERVER.env" ;;
