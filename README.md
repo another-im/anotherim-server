@@ -222,7 +222,7 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 
 | | ejabberd 26.12 | Prosody 13 | Openfire (experimental) <!-- OPENFIRE-STATE --> |
 |---|---|---|---|
-| one person's day | **NN/0** | **NN/0** | **NN/0** |
+| one person's day | **NN/0** | **NN/0** | **133/0** |
 | MUX and Telegram at once | **NN/0** | in the first row | in the first row |
 | pushes | **NN/0** | in the first row | in the first row |
 | guests | **61/0** | in the first row | in the first row |
