@@ -1,0 +1,203 @@
+/*
+ * Copyright (C) 2026 Paavel A.
+ * SPDX-License-Identifier: MIT
+ */
+package im.another.openfire.server.quota;
+
+import im.another.openfire.server.Module;
+import im.another.openfire.server.common.Settings;
+import im.another.openfire.server.common.Sql;
+import im.another.openfire.server.common.Worker;
+import org.dom4j.Element;
+import org.jivesoftware.openfire.XMPPServer;
+import org.jivesoftware.openfire.interceptor.InterceptorManager;
+import org.jivesoftware.openfire.interceptor.PacketInterceptor;
+import org.jivesoftware.openfire.interceptor.PacketRejectedException;
+import org.jivesoftware.openfire.session.Session;
+import org.jivesoftware.openfire.user.UserManager;
+import org.jivesoftware.util.JiveGlobals;
+import org.jivesoftware.util.TaskEngine;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.xmpp.packet.IQ;
+import org.xmpp.packet.JID;
+import org.xmpp.packet.Packet;
+import org.xmpp.packet.PacketError;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.TimerTask;
+
+/**
+ * The files an account sent (XEP-0363, the HTTP File Upload plugin), bounded: a slot for a file that would go past the
+ * account's limit is refused resource-constraint, with a text; no file is ever deleted here. Every slot the plugin gives
+ * is written down with whom it was given to (Uploads), the gateways' too, which have no limit.
+ *
+ * Both are seen on their way through Openfire's router, on every version of the plugin: the request before the plugin has
+ * it, its answer before the client has it.
+ */
+public class UploadsModule implements Module, PacketInterceptor {
+    private static final Logger Log = LoggerFactory.getLogger(UploadsModule.class);
+    private static final String UPLOAD = "urn:xmpp:http:upload"; // and :0
+    static final String DIRECTORY = "plugin.httpfileupload.fileRepo";
+
+    private final Accounting accounting = new Accounting(owner -> Uploads.counted(directory(), owner), Uploads::given, System::nanoTime);
+    private Worker worker;
+    private TimerTask timer;
+
+    @Override
+    public String name() {
+        return "uploads";
+    }
+
+    private static Path directory() throws IOException {
+        String directory = JiveGlobals.getProperty(DIRECTORY);
+        if (directory == null) {
+            throw new IOException("the HTTP File Upload plugin keeps its files in a temporary directory: " + DIRECTORY + " is not set");
+        }
+        return Path.of(directory);
+    }
+
+    @Override
+    public void start() throws Exception {
+        if (!Sql.available(Log, "Uploads have no quota.")) {
+            return;
+        }
+        Limits.define();
+        Uploads.define();
+        worker = new Worker("uploads", 1);
+        timer = new TimerTask() {
+            @Override
+            public void run() {
+                worker.submit(() -> {
+                    Limits.forget();
+                    Uploads.settle(directory());
+                });
+            }
+        };
+        TaskEngine.getInstance().schedule(timer, Duration.ofMinutes(1), Duration.ofHours(1));
+        InterceptorManager.getInstance().addInterceptor(this);
+    }
+
+    @Override
+    public void stop() {
+        InterceptorManager.getInstance().removeInterceptor(this);
+        if (timer != null) {
+            TaskEngine.getInstance().cancelScheduledTask(timer);
+            worker.stop();
+        }
+    }
+
+    @Override
+    public void interceptPacket(Packet packet, Session session, boolean incoming, boolean processed) throws PacketRejectedException {
+        if (!incoming || processed || !(packet instanceof IQ iq) || iq.getFrom() == null || iq.getTo() == null) {
+            return;
+        }
+        String domain = XMPPServer.getInstance().getServerInfo().getXMPPDomain();
+        String service = "httpfileupload." + domain;
+        if (iq.getType() == IQ.Type.get && service.equals(iq.getTo().getDomain())) {
+            Element request = iq.getChildElement();
+            if (request != null && request.getName().equals("request") && request.getNamespaceURI().startsWith(UPLOAD)) {
+                asked(iq, request, domain);
+            }
+        } else if (service.equals(iq.getFrom().getDomain()) && (iq.getType() == IQ.Type.result || iq.getType() == IQ.Type.error)) {
+            Element slot = iq.getType() == IQ.Type.result ? iq.getChildElement() : null;
+            boolean given = slot != null && slot.getName().equals("slot") && slot.getNamespaceURI().startsWith(UPLOAD);
+            if (given || iq.getType() == IQ.Type.error) {
+                answered(iq, given ? id(slot) : null);
+            }
+        }
+    }
+
+    private void asked(IQ iq, Element request, String domain) throws PacketRejectedException {
+        long size = size(request);
+        JID from = iq.getFrom();
+        String owner = from.toBareJID();
+        if (size < 0) {
+            return; // the plugin says what is wrong with it
+        }
+        long limit = Limits.NONE;
+        if (domain.equals(from.getDomain())) {
+            if (from.getNode() == null || !UserManager.getInstance().isRegisteredUser(from, false)) {
+                return; // a guest, refused by the plugin
+            }
+            limit = limit(from.getNode());
+        }
+        if (limit == 0) {
+            throw refusal(PacketError.Condition.forbidden, PacketError.Type.auth, "This account cannot send files on this server");
+        }
+        // a size the plugin refuses itself, in its own words
+        long largest = JiveGlobals.getLongProperty("plugin.httpfileupload.maxFileSize", 50 * 1024 * 1024);
+        if (largest > 0 && size > largest) {
+            return;
+        }
+        try {
+            if (accounting.ask(owner, key(from, iq), size, limit)) {
+                return;
+            }
+        } catch (SQLException | IOException e) {
+            Log.warn("A slot was let through: what {} has stored could not be counted", owner, e);
+            return;
+        }
+        Log.info("An upload slot of {} bytes for {} refused: {} bytes are its limit", size, owner, limit);
+        throw refusal(PacketError.Condition.resource_constraint, PacketError.Type.wait,
+            "Your storage for files on this server is full (" + Limits.human(limit) + ")");
+    }
+
+    private void answered(IQ iq, String id) {
+        try {
+            accounting.answer(iq.getTo().toBareJID(), key(iq.getTo(), iq), id);
+        } catch (SQLException e) {
+            Log.warn("Whose the upload {} is could not be written down: it counts for nobody", id, e);
+        }
+    }
+
+    private static String key(JID who, IQ iq) {
+        return who + "\n" + iq.getID();
+    }
+
+    private static PacketRejectedException refusal(PacketError.Condition condition, PacketError.Type type, String text) {
+        PacketRejectedException refusal = new PacketRejectedException(text);
+        refusal.setRejectionError(new PacketError(condition, type, text, "en"));
+        return refusal;
+    }
+
+    private static long limit(String username) {
+        try {
+            Long own = Limits.own(Limits.UPLOADS, username);
+            if (own != null) {
+                return own;
+            }
+        } catch (SQLException e) {
+            Log.warn("The limits of {} cannot be read, the default holds", username, e);
+        }
+        return Limits.option(Limits.UPLOADS, Settings.text("quota.uploads"));
+    }
+
+    /** The size asked for, read as the plugin reads it (an attribute, or an element of the older namespace); -1: none. */
+    static long size(Element request) {
+        String size = request.attributeValue("size");
+        Element element = request.element("size");
+        if (element != null && !element.getTextTrim().isEmpty()) {
+            size = element.getTextTrim();
+        }
+        try {
+            return size == null ? -1 : Long.parseLong(size.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** The name of a slot's file: the last directory of its URL, as the plugin's own servlet takes it. */
+    static String id(Element slot) {
+        Element put = slot.element("put");
+        if (put == null) {
+            return null;
+        }
+        String[] parts = put.attributeValue("url", put.getTextTrim()).split("/");
+        String id = parts.length < 2 ? "" : parts[parts.length - 2];
+        return id.matches("[A-Za-z0-9_-]+") ? id : null;
+    }
+}

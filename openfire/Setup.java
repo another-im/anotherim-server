@@ -108,6 +108,7 @@ public class Setup {
     static void derive() {
         String domain = need("XMPP_DOMAIN");
         env.putIfAbsent("RESERVED_NAMES", "");
+        env.putIfAbsent("UPLOAD_QUOTA", "1073741824");
         boolean mux = "1".equals(env.get("MUX"));
         // no anonymous login without the plugin that fences the guests, which turns it on itself (openfire.properties)
         boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));
@@ -228,8 +229,16 @@ public class Setup {
         }
     }
 
-    /** Our plugin's quota is off until its limit is set. 128 MiB here; another number, or 0 for none, stays. */
+    /**
+     * Our plugin's quota is off until its limit is set: MESSAGE_QUOTA (make env's), else 128 MiB where there is no number;
+     * another one, or 0 for none, stays, since the quota deletes messages.
+     */
     static void quota(Connection db) throws SQLException {
+        String given = env.getOrDefault("MESSAGE_QUOTA", "");
+        if (!given.isEmpty()) {
+            run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES ('plugin.anotherim.quota.limit', ?, 0)"
+                + " ON CONFLICT (name) DO UPDATE SET propValue = EXCLUDED.propValue", given);
+        }
         run(db, "INSERT INTO ofProperty (name, propValue, encrypted) VALUES ('plugin.anotherim.quota.limit', '134217728', 0) ON CONFLICT (name) DO NOTHING");
     }
 

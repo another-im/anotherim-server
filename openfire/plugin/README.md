@@ -208,7 +208,12 @@ taken; the log says so at the start.
 
 ## quota
 
-One storage quota per account, as
+An account's own limits (`openfirectl quota-get`, `quota-set`, `quota-reset`,
+`quota-list`) come before the properties below, for messages and for uploads;
+they are in the table `anotherim_account_limit`. One for messages holds within
+some seconds, one for uploads at the next file.
+
+**Messages.** One storage quota per account, as
 [mod_account_quota](../../ejabberd/modules/mod_account_quota/README.md) has it:
 personal nodes (private storage is one of them), the vCard, the offline messages
 and the archive, in bytes of XML; not uploads. PostgreSQL only.
@@ -229,8 +234,19 @@ stores it: the next one, sent within the same moment, may pass the limit.
 
 | property | default | |
 |---|---|---|
-| `quota.limit` | none | bytes (up to 2147483647); 0 none. Our image sets 134217728 where there is no value |
+| `quota.limit` | none | bytes; 0 none. Our image sets 134217728 where there is no value |
+| `quota.uploads` | none | bytes; 0: no uploads. Our image sets 1073741824 |
 | `quota.interval` | 3600 | seconds; 0 by `openfirectl` alone |
+
+**Uploads.** The official HTTP File Upload plugin's files, bounded: a slot for a
+file past the account's limit is refused `resource-constraint` (type `wait`)
+with a text, before that plugin has the request; no file is deleted. That
+plugin does not know whose a file is, so each slot it gives is written down
+(`anotherim_upload`); files from before count for nobody. A slot counts while
+it can be used (five minutes) and while its file is being written. Gateways'
+files are written down and have no limit. It needs PostgreSQL and
+`plugin.httpfileupload.fileRepo`. On the released 5.1.2 the module `uploads` is
+off until `plugin.anotherim.uploads.on` is `true`: not tried there.
 
 ## moderation
 

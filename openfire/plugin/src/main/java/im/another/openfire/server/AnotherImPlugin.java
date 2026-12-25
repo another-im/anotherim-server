@@ -12,6 +12,7 @@ import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.push.PushModule;
 import im.another.openfire.server.quota.QuotaModule;
+import im.another.openfire.server.quota.UploadsModule;
 import im.another.openfire.server.register.RegisterModule;
 import im.another.openfire.server.tombstones.TombstonesModule;
 import org.jivesoftware.openfire.container.Plugin;
@@ -45,14 +46,15 @@ public class AnotherImPlugin implements Plugin {
                 push, // push
                 new AccessModule(PushRegistrations.of(push)), // accounts
                 new ModerationModule(), // archive
-                new QuotaModule() // accounts
+                new QuotaModule(), // accounts
+                new UploadsModule() // accounts
             );
         }
         for (String off : List.of("register", "guests", "access")) {
             Log.info("The module {} is off: it needs an Openfire with SASL2 (after 5.1.2)", off);
         }
         List<Module> on = new ArrayList<>();
-        for (Module module : List.of(new TombstonesModule(), push, new ModerationModule(), new QuotaModule())) {
+        for (Module module : List.of(new TombstonesModule(), push, new ModerationModule(), new QuotaModule(), new UploadsModule())) {
             boolean tried = module == push || module instanceof QuotaModule; // the quota is off until its limit is set
             if (tried || Settings.on(module.name() + ".on", false)) {
                 on.add(module);
