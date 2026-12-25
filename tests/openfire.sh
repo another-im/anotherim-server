@@ -120,6 +120,13 @@ menv SERVER=openfire REGISTRATION_TIMEOUT=infinity POW_DIFFICULTY=2 >/dev/null
 menv >/dev/null
 check "a make env without SERVER keeps openfire and its settings" \
     eval 'grep -qx SERVER=openfire "$state/compose.env" && grep -qx REGISTRATION_TIMEOUT=infinity "$state/settings.env"'
+# the users' bookmarks are the Telegram gateway's from tackygram 0.7 on, known by the image's tag
+out=$(for i in x.test/tackygram:0.6 x.test/tackygram:0.6.6 localhost/tackygram:0.6.5-review x.test/tackygram:0.7.0-rc2 x.test:5000/tackygram:0.10 \
+        x.test/tackygram@sha256:0000000000000000000000000000000000000000000000000000000000000000 localhost/mine; do
+    menv TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE=$i >/dev/null; echo "$i $(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")"; done | sed 's/^[^ ]*tackygram//')
+menv TACKYGRAM=0 TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" >/dev/null
+check "make env: no bookmarks for a Telegram gateway of 0.6, for any other image yes ($(xargs <<<"$out" | tr -d '\n' | cut -c1-200))" \
+    [ "$(awk '{print $NF}' <<<"$out" | xargs)" = "0 0 0 1 1 1 1" ]
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -342,12 +349,15 @@ out=$(client component localhost 5347 push.$DOMAIN wrong
 check "a component with a wrong secret, a part that is off, an unknown name: refused" eval '! matches "handshake: ok"'
 compose stop apushd >/dev/null 2>&1
 msg() { echo "<message type='chat' from='$1' to='ann@$DOMAIN'><body>$2</body></message>"; }
-out=$(client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg push.$DOMAIN "from its name")" "$(msg x@push.$DOMAIN "from its user")"
+out=$(client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg push.$DOMAIN "from its name")" "$(msg x@push.$DOMAIN "from its user")" \
+          "$(msg x@push.$DOMAIN "to be kept" | sed "s|</message>|<store xmlns='urn:xmpp:hints'/></message>|")"
       client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg other.$DOMAIN "another sender")") || true
 show
 compose start apushd >/dev/null 2>&1
 out=$(c recv ann@$DOMAIN secret-ann 3)
 check "a component's messages from its own domain arrive" eval 'matches "from its name" && matches "from its user"'
+kept=("what a component asks to have kept is in the archive, the rest is not" eval 'matches "^archived x@.*to be kept" && ! matches "^archived.*from its"')
+if [ -n "$patches" ]; then check "${kept[@]}"; else xfail "the Monitoring plugin has no 06-store-hint" "${kept[@]}"; fi
 patched sender-check "and no others (the sender check)" eval '! matches "another sender"'
 out=$(c turn ann@$DOMAIN secret-ann)
 show
@@ -502,6 +512,9 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
         show
         check "it acts for the users in what it was granted, no more, and a component without a grant not at all (XEP-0356)" \
             eval 'matches "^ok " && ! matches "FAIL\|Traceback"'
+        bookmarks=$(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")
+        check "the rooms' bookmarks are in its grant from tackygram 0.7 on ($TACKYGRAM_IMAGE: $bookmarks)" [ "$bookmarks" = "$(sql "SELECT count(*)
+            FROM ofProperty WHERE name = 'plugin.privilege.grant.telegram.$DOMAIN' AND propValue LIKE '%; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1'")" ]
         client grants localhost 5347 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" 25 > "$state/grants" 2>&1 & a=$!
         told() { [ "$(grep -c '^grant:' "$state/grants")" = "$1" ]; }
         wait_for 15 told 1 || true

@@ -8,7 +8,8 @@
 #                  /httpfileupload/ unless your proxy maps another to it),
 #                  ACME_URL, ACME_NAMES (the certificate's, with CERTS=acme),
 #                  the PostgreSQL's SQL_*, HEAP (512m, the Java heap's
-#                  bound), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM when it is on
+#                  bound), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM when it is on;
+#                  TELEGRAM_BOOKMARKS with TACKYGRAM=1 (openfire_bookmarks)
 #   openfire.env   0600: the secrets Openfire reads (rewritten from
 #                  secrets.env, where they are kept): beside the parts',
 #                  the password of the account admin, the admin API's
@@ -41,6 +42,12 @@ openfire_secret() { # openfire_secret NAME: its value in secrets.env, made once
     sed -n "s/^OPENFIRE_$1=//p" "$state/secrets.env"
 }
 
+# Whether the Telegram gateway is granted the users' room bookmarks: not up to tackygram 0.6, by its image's tag, which takes
+# Openfire's refusal of a publish for a success and loses its groups; an image that does not say its version is taken for newer
+openfire_bookmarks() {
+    case ${1%%@*} in *:v0.[0-6]|*:v0.[0-6][.-]*|*:0.[0-6]|*:0.[0-6][.-]*) echo 0 ;; *) echo 1 ;; esac
+}
+
 openfire_settings() {
     names=$(cert_names)
     printf '%s\n' '# make env: this deployment, SERVER=openfire (rewritten by every make env)' \
@@ -51,6 +58,7 @@ openfire_settings() {
         "MUX=${MUX:-0}" "TACKYGRAM=${TACKYGRAM:-0}" "DELTAGRAM=${DELTAGRAM:-0}" > "$state/settings.env.tmp"
     # the deployment's own reserved names, in place of the plugin's list
     [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env.tmp"
+    [ "${TACKYGRAM:-0}" = 0 ] || echo "TELEGRAM_BOOKMARKS=$(openfire_bookmarks "$TACKYGRAM_IMAGE")" >> "$state/settings.env.tmp"
     [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"
     # the rooms on a part (Setup.java: no service of Openfire's own, the component named conference)
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"

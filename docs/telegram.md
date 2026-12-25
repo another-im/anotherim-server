@@ -33,7 +33,11 @@ same, and adds their groups as bookmarks. It may also upload files.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| groups | appear by themselves | appear by themselves | as invitations, each to be accepted, until tackygram 0.7 is stable |
+| groups | appear by themselves | appear by themselves | as invitations, each to be accepted, with tackygram 0.6; by themselves from 0.7 on |
+
+On Openfire `make env` tells the version by the image's tag. An image given by
+its digest or by a name without a version is taken for 0.7 or newer; with 0.6
+its groups would then be lost without a word, so give 0.6 by its tag.
 
 On a server that does not give these rights, a stock Prosody for one: messages
 from your other Telegram devices do not arrive, contacts appear when you write

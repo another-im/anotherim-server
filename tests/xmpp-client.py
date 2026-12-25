@@ -4318,6 +4318,35 @@ def handover(host, port, jid, password, sender, sender_password, many=1000):
           len(set(got)), len(got) - len(set(got)), yes(got == sorted(got) or None), stored(host, port, jid, password)), flush=True)
     d.s.close()
 
+    # a device that reads nothing: a megabyte handed over to it, six more on the way; it holds up nobody's messages to another
+    leave("full", 700)
+    chat(s, jid, "full", range(700, 701), 100)
+    dead = Session(host, port, jid, password)
+    come_online(dead)
+    time.sleep(0.5)
+    for n in range(12):
+        chat(s, jid, "flood", range(n * 100, n * 100 + 100), 5000)
+    c = Session(host, port, jid, password)
+    start = time.time()
+    come_online(c)
+    other = Session(host, port, sender, sender_password)
+    chat(other, jid, "past", [0])
+    while not numbers(c.events[-1:], "past"):
+        el = c.s.read(20)
+        if el is None:
+            break
+        c.events.append(el)
+    print("beside a device that reads nothing: %s after %.2f s" % (numbers(c.events[-1:], "past") or "nothing", time.time() - start), flush=True)
+    dead.s.sock.close()
+    other.s.close()
+    c.drain(3)
+    c.s.close()
+    time.sleep(1)
+    c = Session(host, port, jid, password)
+    come_online(c)
+    c.drain(3)
+    c.s.close()
+
     many = int(many)
     leave("many", many)
     c = Session(host, port, jid, password)

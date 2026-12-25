@@ -286,13 +286,14 @@ public class Setup {
         // The gateways act for the users (XEP-0356, the plugin privilege): their contacts and their messages from the other
         // network's own apps; for Telegram the block list, for Delta Chat the users' presence and the rooms' bookmarks.
         // deltagram 0.0.6 loses the bookmarks here, a later one is needed: Openfire has no pubsub#send_last_published_item and
-        // refuses a publish that asks for it. tackygram 0.6 takes that refusal for a success, so they are not granted to it,
-        // and its groups come as invitations; the same entry is to be added with 0.7.
+        // refuses a publish that asks for it. tackygram 0.7 then leaves it out; 0.6 takes that refusal for a success and would
+        // lose its groups, so to it they are not granted (TELEGRAM_BOOKMARKS, env.sh), and its groups come as invitations.
         // deltagram's companion ("Translate for my OpenPGP client") publishes the user's key too, in a node named after it,
         // urn:xmpp:openpgp:0:public-keys:<fingerprint>, which no list of nodes can name: it needs "iq both
         // http://jabber.org/protocol/pubsub" whole, in place of the bookmarks' entry, once a deltagram has the command again.
         // matrix. (matrigram) is a component like any other and is granted nothing.
-        grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking");
+        grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking"
+            + ("1".equals(env.get("TELEGRAM_BOOKMARKS")) ? "; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1" : ""));
         grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
             + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");
     }
