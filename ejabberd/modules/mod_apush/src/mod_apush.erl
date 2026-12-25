@@ -1671,14 +1671,17 @@ is_ours(Msg, _Nick, _Meta, _Account, {_, Id, _}) ->
 			   _ -> false
 		       end.
 
-%% A room's line in a session's queue that the account wrote itself.
-is_own_line(Pkt, JID, State) ->
+%% A room's line in a session's queue that the account wrote itself. The
+%% queue holds presences and iqs too.
+is_own_line(#message{} = Pkt, JID, State) ->
     case unwrap(Pkt, key(JID)) of
 	#message{type = groupchat, from = #jid{lresource = Nick} = From, meta = Meta} = Msg ->
 	    is_ours(Msg, Nick, Meta, key(JID), maps:get(key(From), maps:get(apush_rooms, State, #{}), none));
 	_ ->
 	    false
-    end.
+    end;
+is_own_line(_Pkt, _JID, _State) ->
+    false.
 
 %% Whether the phone's app knows the room an occupant's line is from: on one
 %% of the registration's lists, or bookmarked. Somebody looks into a large
