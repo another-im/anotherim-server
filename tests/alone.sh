@@ -7,8 +7,8 @@
 #   tests/alone.sh [ejabberd|prosody|openfire]     IMAGE, APUSHD_IMAGE, MUX_IMAGE, TACKYGRAM_IMAGE
 #
 # Checked: no service shares another's network; from a part's place in the
-# deployment's network the component port answers, and the server's admin
-# API does not; the server's own process killed (SIGKILL from the host, as
+# deployment's network the component port answers, and the admin API of
+# ejabberd and Openfire does not; the server's own process killed (SIGKILL from the host, as
 # a crash or the kernel's memory killer does it), then each other
 # container's: each time every part is connected within a minute and ann
 # logs in; everything stopped and started by hand in three orders, as a
@@ -49,7 +49,7 @@ case $SERVER in
         overlay=$state/rig.yaml
         account() { compose exec -T ejabberd ejabberdctl register ann "$DOMAIN" secret-ann >/dev/null; } ;;
     prosody)
-        settings=(SERVER=prosody) turn=turn admin=5582
+        settings=(SERVER=prosody) turn=turn admin=    # (its admin shell is a socket in its container)
         overlay=tests/compose.prosody.yaml:tests/compose.prosody-tackygram.yaml
         account() {
             local t; t=$(compose exec -T prosody prosodyctl shell invite create_account "$DOMAIN" 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p')
@@ -70,11 +70,7 @@ mk certs-selfsigned >/dev/null
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$overlay:$(tests/noports.sh "$state")
 mk up >/dev/null 2>&1 || { echo "make up failed"; compose ps -a; exit 1; }
 
-# the open connections on the component ports (5347, 5348, 5350), in hex as the kernel writes them
-connected() {
-    [ "$(compose exec -T "$SERVER" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
-        awk '$4 == "01" {n = split($2, a, ":"); print a[n]}' | grep -c '^14E[346]$')" = 3 ]
-}
+connected() { [ "$(links "$(id "$SERVER")")" = 3 ]; }
 login() { c mechs "ann@$DOMAIN" secret-ann SCRAM-SHA-256 | grep '^sasl SCRAM-SHA-256: accepted' >/dev/null; }
 # a STUN binding request to the TURN server's name, from the deployment's network
 beside() { "$ENGINE" run --rm --network "${COMPOSE_PROJECT_NAME}_default" "$PYTHON_IMAGE" python3 -c "$@"; }
@@ -101,7 +97,7 @@ shares=$(for s in $(compose ps -a --format '{{.Service}}'); do "$ENGINE" inspect
 check "no container is in another's network${shares:+ ($shares)}" [ -z "$shares" ]
 try() { beside 'import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 3)' "$SERVER" "$1" >/dev/null 2>&1; }
 check "from a part's place the component port answers" try 5347
-check "and the server's admin API ($admin) does not" eval '! try $admin'
+[ -z "$admin" ] || check "and the server's admin API ($admin) does not" eval '! try $admin'
 
 others=$(compose ps -a --format '{{.Service}}' | sort -u | grep -vx "$SERVER" | xargs)
 for s in $SERVER $others; do

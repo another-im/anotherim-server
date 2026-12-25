@@ -2,17 +2,21 @@
 # An update of a running deployment: it runs on an older image of the
 # server with a person's data in it, then make env names the new image and
 # make up brings it up again, as `make update` does after its pull, with no
-# hand needed. (On podman compose up alone ended in an error there: the
-# server's container cannot be removed while apushd and the parts share its
-# network. make up takes the deployment down first when the server's
-# container must be made anew.)
+# hand needed.
 #
 #   tests/update.sh [ejabberd|prosody|openfire]    OLD_IMAGE, IMAGE, APUSHD_IMAGE
 #
+# OLD_TREE=<a tag or commit> begins with that tree, in a directory of its
+# own, and puts this one (what is committed or in the index) in its place,
+# as git checkout does: up to
+# 20261225.1 the parts shared the server's network, and make up takes such a
+# deployment down once. It ends with the way back: that tree and OLD_IMAGE
+# again. SETTINGS="MUX=1 ..." are more settings of make env, for parts that
+# run; each is connected before and after.
+#
 # Checked: on OLD_IMAGE the server answers and the day passes (a message
 # each way with its carbon and the archive; a contact; a room's history);
-# make env IMAGE=<new> and make up: make up says that the server's
-# container is made anew, the server answers again on the new image, and
+# make env IMAGE=<new> and make up: the server answers again on the new image, and
 # the seconds it was away are printed; the day passes with what was there
 # before; her account still logs in with SCRAM-SHA-256, and with SCRAM-SHA-1
 # (Openfire at once, ejabberd once the password is set again) or, on
@@ -34,6 +38,18 @@ project_free
 state=$root/state/$DOMAIN
 cd "$root"
 : "${OLD_IMAGE:?the older image of the server}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
+work=
+place() {   # place TREE: that tree's files in $work, in place of the ones there; the deployment's own (state/) stay
+    (cd "$work" && { ls -A | grep -vx state || true; } | xargs -r rm -r --)
+    git -C "$root" archive "$1" | tar -x -C "$work"
+}
+if [ -n "${OLD_TREE:-}" ]; then
+    new_tree=$(git -C "$root" write-tree)
+    work=$(mktemp -d "${TMPDIR:-/tmp}/update-tree.XXXXXX")
+    state=$work/state/$DOMAIN
+    place "$OLD_TREE"
+    cd "$work"
+fi
 # compose takes ${IMAGE} from the environment before compose.env: the new
 # image is kept under another name here, and IMAGE is not left exported
 NEW_IMAGE=$IMAGE; unset IMAGE
@@ -49,6 +65,7 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
     wipe
+    [ -z "$work" ] || { cd "$root"; rmdir "$work/state" 2>/dev/null || true; rm -r -- "$work"; }
     [ -z "${tagged:-}" ] || "$ENGINE" untag "$tagged" "$tagged" >/dev/null 2>&1 || true
 }
 on_exit cleanup
@@ -63,19 +80,23 @@ case $SERVER in
             local t; t=$(compose exec -T prosody prosodyctl shell invite create_account "$DOMAIN" 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p')
             c invitereg "$DOMAIN" "$1" "secret-$1" "$t" >/dev/null
         }
-        overlay() { echo tests/compose.prosody.yaml; } ;;
+        overlay() { echo "$root/tests/compose.prosody.yaml"; } ;;
     openfire)
         settings=(SERVER=openfire)
         account() { compose exec -T openfire openfirectl register "$1" "secret-$1" >/dev/null; }
-        overlay() { echo tests/compose.openfire.yaml; } ;;
+        overlay() { echo "$root/tests/compose.openfire.yaml"; } ;;
     *) echo "tests/update.sh: no server is called $SERVER"; exit 2 ;;
 esac
-started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
+settings+=(${SETTINGS:-})
+started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "${1:-$SERVER}" 2>/dev/null)" 2>/dev/null || true; }
+# the parts that run (apushd, and those of SETTINGS) are connected
+parts=1; case " ${SETTINGS:-} " in *" MUX=1 "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
+joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
 image() { "$ENGINE" inspect -f '{{.ImageName}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
 apply() {   # apply IMAGE: make env with it, make up; its output in $upout, the seconds in $took
     out=$(mk env IP=$IP "${settings[@]}" IMAGE="$1" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || { show; return 1; }
-    export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay):$(tests/noports.sh "$state")
+    export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay):$("$root/tests/noports.sh" "$state")
     local t; t=$(date +%s)
     out=$(mk up 2>&1) || { show; return 1; }
     upout=$out
@@ -83,6 +104,7 @@ apply() {   # apply IMAGE: make env with it, make up; its output in $upout, the 
     took=$(( $(date +%s) - t ))
 }
 day() {
+    check "$1: the parts are connected ($parts)" wait_for 90 joined
     out=$(client xchat 5223 ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob localhost localhost localhost 2>&1 || true)
     check "$1: a message each way, its carbon, the archive" \
         eval 'matches "^bob (localhost) got alice.s (localhost) message: yes" && matches "got its carbon: yes" && matches "archive with bob through localhost: a2b b2a"'
@@ -104,11 +126,17 @@ c send bob@$DOMAIN secret-bob ann@$DOMAIN "the first day" >/dev/null
 c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
 day "on the older image"
 
-before=$(started)
+before=$(started) before_push=$(started apushd)
+[ -z "$work" ] || place "$new_tree"
 check "the new image ($NEW_IMAGE): make env, make up, and the server answers again, no hand needed" apply "$NEW_IMAGE"
 sed 's/^/      /' <<<"$upout" | grep 'make up:' | cut -c1-240 || true
-check "make up said that the server's container is made anew and the deployment taken down first" \
-    grep -q "^make up: .*container is made anew" <<<"$upout"
+if [ -n "$work" ]; then
+    check "make up said that the server's container is made anew and the deployment taken down first" \
+        grep -q "^make up: .*container is made anew" <<<"$upout"
+else
+    check "the server alone is made anew: nothing is taken down, the push service's container is the same" \
+        eval '! grep -q "made anew" <<<"$upout" && [ "$(started apushd)" = "$before_push" ]'
+fi
 check "the server runs the new image, its container started anew" \
     eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$NEW_IMAGE" ]'
 echo "      from make up to the server answering again: $took s (the time it was away is within that)"
@@ -149,6 +177,14 @@ before=$(started)
 check "an image that is on this machine alone and called :latest: make up starts it" apply "$own"
 check "the server runs it, its container started anew" eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$own" ]'
 day "on the image of this machine alone"
+if [ -n "$work" ]; then
+    place "$OLD_TREE"
+    check "and back: that tree ($OLD_TREE) and its image, make env, make up: the server answers" apply "$OLD_IMAGE"
+    day "back on the older tree"
+    place "$new_tree"
+    check "and forward once more" apply "$NEW_IMAGE"
+    day "forward once more"
+fi
 [ "$fail" = 0 ] || compose logs --tail 25 2>&1 | tail -60
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

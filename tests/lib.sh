@@ -52,6 +52,14 @@ project_free() {
     exit 2
 }
 
+# links CONTAINER: how many parts are connected to the server in it, the
+# open connections on its component ports (5347, 5348, 5350-5352), in hex
+# as the kernel writes them.
+links() {
+    "$ENGINE" exec "$1" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+        awk '$4 == "01" {n = split($2, a, ":"); if (a[n] ~ /^14E[34678]$/) k++} END {print k + 0}'
+}
+
 # wait_for SECONDS COMMAND...: until COMMAND holds, once a second.
 wait_for() {
     local n=$1; shift
