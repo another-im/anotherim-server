@@ -1,0 +1,414 @@
+Subject: lets a plugin add an element to the stream features of clients (TCP, WebSocket, BOSH), not before TLS
+Why: the guests' proof of work and the invitations' `<register/>` are announced there
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Allow plugins to add stream features for clients
+
+Functionality that a client uses before it is authenticated can be announced only in stream features: service discovery
+is not available yet. Plugins can already add an element to the inline features of Bind 2 (Bind2InlineHandler) and to
+those of SASL2 (Sasl2TaskProvider), but not to the stream features themselves.
+
+This adds StreamFeatureProvider, of which a plugin registers an implementation with StreamFeatureProviders. Its elements
+are part of the features that are sent over TCP, WebSocket and BOSH, but not on a connection that still has to negotiate
+TLS. A provider that throws an exception is logged and skipped.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java b/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java
+index c32a60d..e15d4ac 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java
+@@ -27,6 +27,7 @@ import org.jivesoftware.openfire.auth.UnauthorizedException;
+ import org.jivesoftware.openfire.multiplex.UnknownStanzaException;
+ import org.jivesoftware.openfire.net.MXParser;
+ import org.jivesoftware.openfire.net.SaslStreamFeatures;
++import org.jivesoftware.openfire.net.StreamFeatureProviders;
+ import org.jivesoftware.openfire.net.VirtualConnection;
+ import org.jivesoftware.openfire.session.LocalClientSession;
+ import org.jivesoftware.openfire.spi.ConnectionConfiguration;
+@@ -240,6 +241,9 @@ public class HttpSession extends LocalClientSession {
+         session.addElement("optional");
+         elements.add(session);
+ 
++        // Include features that are contributed by plugins.
++        StreamFeatureProviders.appendFeatures(this, elements);
++
+         return elements;
+     }
+ 
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/net/StreamFeatureProvider.java b/xmppserver/src/main/java/org/jivesoftware/openfire/net/StreamFeatureProvider.java
+new file mode 100644
+index 0000000..1f5a732
+--- /dev/null
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/net/StreamFeatureProvider.java
+@@ -0,0 +1,54 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package org.jivesoftware.openfire.net;
++
++import org.dom4j.Element;
++import org.jivesoftware.openfire.session.LocalClientSession;
++
++import javax.annotation.Nonnull;
++import java.util.List;
++
++/**
++ * Contributes elements to the stream features that are advertised to clients.
++ *
++ * This is an extension point for plugins that implement functionality that a client discovers through a stream feature,
++ * rather than through service discovery: typically, functionality that applies before a client is authenticated. An
++ * implementation is registered with {@link StreamFeatureProviders#register(StreamFeatureProvider)}.
++ *
++ * Elements that belong inside another feature have an extension point of their own: see {@link Bind2InlineHandler} for
++ * the inline features of Bind 2, and {@link org.jivesoftware.openfire.sasl.task.Sasl2TaskProvider} for SASL2.
++ *
++ * Implementations must be thread-safe, and should return quickly: they are invoked on the thread that processes data
++ * from the client, for clients that have not authenticated.
++ */
++public interface StreamFeatureProvider
++{
++    /**
++     * Returns the elements to add to the stream features that are about to be sent to a client.
++     *
++     * This is invoked each time that stream features are sent: for an unauthenticated session (possibly more than once),
++     * and again after the session has authenticated. It is not invoked when TLS is required but has not been negotiated
++     * yet, as no feature other than TLS is advertised then. When invoked for an unauthenticated session, the SASL
++     * mechanisms that are advertised in the same stream features are already recorded on the session (see
++     * {@link SASLAuthentication#getAdvertisedSASLMechanisms(org.jivesoftware.openfire.session.LocalSession)}).
++     *
++     * @param session The session to which the stream features are sent (cannot be null).
++     * @return The elements to add, each with a namespace of its own (never null, possibly empty).
++     */
++    @Nonnull
++    List<Element> getStreamFeatures(@Nonnull LocalClientSession session);
++}
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/net/StreamFeatureProviders.java b/xmppserver/src/main/java/org/jivesoftware/openfire/net/StreamFeatureProviders.java
+new file mode 100644
+index 0000000..537cd62
+--- /dev/null
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/net/StreamFeatureProviders.java
+@@ -0,0 +1,90 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package org.jivesoftware.openfire.net;
++
++import org.dom4j.Element;
++import org.jivesoftware.openfire.session.LocalClientSession;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import javax.annotation.Nonnull;
++import java.util.List;
++import java.util.concurrent.CopyOnWriteArrayList;
++
++/**
++ * The registry of {@link StreamFeatureProvider} instances, which add elements to the stream features that are advertised
++ * to clients.
++ *
++ * A plugin typically registers its provider in its {@code initializePlugin} method, and must unregister it in its
++ * {@code destroyPlugin} method.
++ */
++public final class StreamFeatureProviders
++{
++    private static final Logger Log = LoggerFactory.getLogger(StreamFeatureProviders.class);
++
++    private static final CopyOnWriteArrayList<StreamFeatureProvider> providers = new CopyOnWriteArrayList<>();
++
++    private StreamFeatureProviders() {
++    }
++
++    /**
++     * Registers a provider. Registering a provider that is already registered has no effect.
++     *
++     * @param provider The provider to register (cannot be null).
++     */
++    public static void register(@Nonnull final StreamFeatureProvider provider)
++    {
++        if (providers.addIfAbsent(provider)) {
++            Log.debug("Registered stream feature provider: {}", provider);
++        }
++    }
++
++    /**
++     * Unregisters a provider. This does nothing when the provider is not registered.
++     *
++     * @param provider The provider to unregister (cannot be null).
++     * @return {@code true} if the provider was registered, otherwise {@code false}.
++     */
++    public static boolean unregister(@Nonnull final StreamFeatureProvider provider)
++    {
++        final boolean removed = providers.remove(provider);
++        if (removed) {
++            Log.debug("Unregistered stream feature provider: {}", provider);
++        }
++        return removed;
++    }
++
++    /**
++     * Adds the elements of all registered providers to the stream features that are about to be sent to a client.
++     *
++     * A provider that fails is logged and skipped, so that it cannot prevent clients from connecting.
++     *
++     * @param session  The session to which the stream features are sent (cannot be null).
++     * @param features The collection of stream features to add to (cannot be null).
++     */
++    public static void appendFeatures(@Nonnull final LocalClientSession session, @Nonnull final List<Element> features)
++    {
++        for (final StreamFeatureProvider provider : providers) {
++            try {
++                // Copied, as an element that a provider reuses can have only one parent.
++                features.addAll(provider.getStreamFeatures(session).stream().map(Element::createCopy).toList());
++            } catch (final Exception e) {
++                Log.warn("An exception occurred while obtaining stream features from {} for session '{}'.", provider, session, e);
++            }
++        }
++    }
++}
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java b/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java
+index c250a11..e7fc805 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java
+@@ -28,6 +28,7 @@ import org.jivesoftware.openfire.cluster.ClusterManager;
+ import org.jivesoftware.openfire.csi.CsiManager;
+ import org.jivesoftware.openfire.entitycaps.EntityCapabilitiesManager;
+ import org.jivesoftware.openfire.net.SaslStreamFeatures;
++import org.jivesoftware.openfire.net.StreamFeatureProviders;
+ import org.jivesoftware.openfire.nio.XMLLightweightParser;
+ import org.jivesoftware.openfire.privacy.PrivacyList;
+ import org.jivesoftware.openfire.privacy.PrivacyListManager;
+@@ -927,6 +928,9 @@ public class LocalClientSession extends LocalSession implements ClientSession {
+             result.add(limits);
+         }
+ 
++        // Include features that are contributed by plugins.
++        StreamFeatureProviders.appendFeatures(this, result);
++
+         return result;
+     }
+ 
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/net/StreamFeatureProvidersTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/net/StreamFeatureProvidersTest.java
+new file mode 100644
+index 0000000..618fb1c
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/net/StreamFeatureProvidersTest.java
+@@ -0,0 +1,193 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package org.jivesoftware.openfire.net;
++
++import org.dom4j.DocumentHelper;
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.Connection;
++import org.jivesoftware.openfire.IQRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.entitycaps.EntityCapabilitiesManager;
++import org.jivesoftware.openfire.handler.IQRegisterHandler;
++import org.jivesoftware.openfire.sasl.SaslMechanismCatalog;
++import org.jivesoftware.openfire.session.LocalClientSession;
++import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
++import org.jivesoftware.openfire.spi.ConnectionConfiguration;
++import org.jivesoftware.util.JiveGlobals;
++import org.junit.jupiter.api.AfterAll;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.MockedStatic;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that elements of a {@link StreamFeatureProvider} are part of the stream features that are advertised to
++ * clients.
++ */
++public class StreamFeatureProvidersTest
++{
++    private static final QName FEATURE = QName.get("feature", "urn:example:unittest:feature");
++
++    private final List<StreamFeatureProvider> registered = new ArrayList<>();
++    private Connection connection;
++    private LocalClientSession session;
++
++    @BeforeAll
++    public static void setupClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @AfterAll
++    public static void tearDownClass()
++    {
++        Fixtures.clearExistingProperties();
++    }
++
++    @BeforeEach
++    public void setup()
++    {
++        Fixtures.clearExistingProperties();
++        JiveGlobals.setProperty("xmpp.domain", Fixtures.XMPP_DOMAIN);
++        final XMPPServer xmppServer = Fixtures.mockXMPPServer();
++        doReturn(mock(IQRouter.class)).when(xmppServer).getIQRouter();
++        doReturn(mock(IQRegisterHandler.class)).when(xmppServer).getIQRegisterHandler();
++        XMPPServer.setInstance(xmppServer);
++        SaslMechanismCatalog.setEnabledMechanisms(List.of("PLAIN"));
++
++        final ConnectionConfiguration configuration = mock(ConnectionConfiguration.class);
++        when(configuration.getTlsPolicy()).thenReturn(Connection.TLSPolicy.required);
++        when(configuration.getCompressionPolicy()).thenReturn(Connection.CompressionPolicy.disabled);
++        connection = mock(Connection.class);
++        when(connection.getConfiguration()).thenReturn(configuration);
++        when(connection.isEncrypted()).thenReturn(true);
++        session = new LocalClientSession(Fixtures.XMPP_DOMAIN, connection, new BasicStreamIDFactory().createStreamID(), Locale.ENGLISH);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        // The registry is static: remove what a test added.
++        registered.forEach(StreamFeatureProviders::unregister);
++    }
++
++    private StreamFeatureProvider register(final StreamFeatureProvider provider)
++    {
++        StreamFeatureProviders.register(provider);
++        registered.add(provider);
++        return provider;
++    }
++
++    private List<Element> features()
++    {
++        try (final MockedStatic<EntityCapabilitiesManager> entityCaps = mockStatic(EntityCapabilitiesManager.class)) {
++            return session.getAvailableStreamFeatures();
++        }
++    }
++
++    private long advertised()
++    {
++        return features().stream().filter(element -> FEATURE.equals(element.getQName())).count();
++    }
++
++    /**
++     * Verifies that an element of a registered provider is advertised, each time that features are sent, until the
++     * provider is unregistered.
++     */
++    @Test
++    public void testFeatureIsAdvertisedWhileRegistered()
++    {
++        // Setup test fixture: a provider that reuses its element.
++        final Element element = DocumentHelper.createElement(FEATURE);
++        final StreamFeatureProvider provider = register(s -> List.of(element));
++
++        // Execute system under test & verify results.
++        assertEquals(1, advertised());
++        assertEquals(1, advertised());
++        assertTrue(StreamFeatureProviders.unregister(provider));
++        assertEquals(0, advertised());
++        assertFalse(StreamFeatureProviders.unregister(provider));
++    }
++
++    /**
++     * Verifies that registering a provider twice does not advertise its element twice.
++     */
++    @Test
++    public void testDuplicateRegistrationIsIgnored()
++    {
++        final StreamFeatureProvider provider = register(s -> List.of(DocumentHelper.createElement(FEATURE)));
++        register(provider);
++
++        assertEquals(1, advertised());
++    }
++
++    /**
++     * Verifies that a provider is given the session that the features are sent to.
++     */
++    @Test
++    public void testProviderReceivesSession()
++    {
++        final List<LocalClientSession> sessions = new ArrayList<>();
++        register(s -> {
++            sessions.add(s);
++            return List.of();
++        });
++
++        features();
++
++        assertEquals(List.of(session), sessions);
++    }
++
++    /**
++     * Verifies that a provider that fails affects neither the other features nor those of other providers.
++     */
++    @Test
++    public void testFailingProviderIsSkipped()
++    {
++        final int expected = features().size() + 1;
++        register(s -> {
++            throw new IllegalStateException("Thrown as part of a unit test.");
++        });
++        register(s -> List.of(DocumentHelper.createElement(FEATURE)));
++
++        assertEquals(1, advertised());
++        assertEquals(expected, features().size());
++    }
++
++    /**
++     * Verifies that nothing is advertised on a connection that is required to negotiate TLS first.
++     */
++    @Test
++    public void testNothingIsAdvertisedBeforeRequiredTls()
++    {
++        register(s -> List.of(DocumentHelper.createElement(FEATURE)));
++        when(connection.isEncrypted()).thenReturn(false);
++
++        assertEquals(0, advertised());
++    }
++}

@@ -73,8 +73,8 @@ else's client**, on any server.
 Rooms and push differ between the servers: [servers.md](servers.md). Every rule
 and option is in the modules' own pages:
 [ejabberd](../ejabberd/modules/mod_apush/README.md),
-[Prosody](../prosody/mod_apush/README.md),
-[Openfire](../openfire/plugin/README.md).
+[Prosody](../prosody/modules/mod_apush/README.md),
+[Openfire](../openfire/modules/anotherim/README.md).
 
 ## Which push service
 

@@ -1,0 +1,235 @@
+Subject: a message for a session whose connection has just closed has one keeper: stream management, or else
+  the store
+Why: it had both, so it came twice: seen with 300 messages handed to a phone that dropped its line
+Upstream: not offered; upstream knows it for a queue that is full (OF-3434), not for the usual one
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Stream management: do not deliver a stanza twice when the connection is closed
+
+A stanza that is sent to a client of which the connection is closed, but of
+which the session was not removed yet, was given to the backup deliverer of
+the connection, which stores a message offline or routes it to another
+session. When stream management is enabled, the stanza was also tracked as
+being unacknowledged, and routed again when the session closed. The recipient
+obtained the message twice. A stanza that is tracked is no longer given to a
+closed connection.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java b/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java
+index c5cefba..5b99759 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/session/LocalClientSession.java
+@@ -1067,7 +1067,9 @@ public class LocalClientSession extends LocalSession implements ClientSession {
+                 // Push stanzas to the client.
+                 for (final Packet stanzaToPush : stanzasToPush) {
+                     final Connection connection = conn; // Read once, as the session can be detached at any time.
+-                    if (connection != null) {
++                    // A connection that is closed hands the stanza to its backup deliverer, which stores it or routes it to another
++                    // session. It should not do that for a stanza that is tracked: that is routed when this session closes.
++                    if (connection != null && !(connection.isClosed() && streamManager.tracks(stanzaToPush))) {
+                         connection.deliver(stanzaToPush);
+                     }
+                     streamManager.sentStanza(stanzaToPush);
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java
+index 153f019..5465320 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java
+@@ -678,6 +678,24 @@ public abstract class StreamManager {
+         sentStanza(packet, false);
+     }
+ 
++    /**
++     * Returns whether a stanza that is sent now is tracked: it is then sent again when the session is resumed, or handled when the
++     * session closes. When the connection is closed, a stanza that is tracked should not be given to the fallback of that
++     * connection too.
++     *
++     * @param packet The stanza that is sent.
++     * @return true if the stanza is tracked.
++     */
++    public synchronized boolean tracks( @Nonnull final Packet packet ) {
++        if ( !isEnabled() ) {
++            return false;
++        }
++        // OF-3434: When there are too many stanzas, the fallback of the closed connection stores a message offline. Tracking it as well
++        // would deliver it twice. The fallback drops other stanzas, so they remain tracked, to be handled when the session closes.
++        final Connection connection = session.getConnection();
++        return !( exceededMaximumUnacknowledgedStanzas && packet instanceof Message && connection != null && connection.isClosed() && connection.getPacketDeliverer() != null );
++    }
++
+     /**
+      * Registers that Openfire sends a stanza to the peer (which is expected to be acknowledged later).
+      *
+@@ -700,10 +718,7 @@ public abstract class StreamManager {
+                     Log.trace( "Not tracking stanza of type '{}' with ID '{}', as Stream Management was disabled while it was sent. Session: {}", packet.getElement().getName(), packet.getID(), session );
+                     return;
+                 }
+-                final Connection connection = session.getConnection();
+-                if ( exceededMaximumUnacknowledgedStanzas && packet instanceof Message && connection != null && connection.isClosed() && connection.getPacketDeliverer() != null ) {
+-                    // OF-3434: The fallback of the closed connection stores this message offline. Tracking it as well would deliver it twice.
+-                    // The fallback drops other stanzas, so they remain tracked, to be handled when the session closes.
++                if ( !tracks( packet ) ) {
+                     return;
+                 }
+ 
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/session/LocalClientSessionClosedConnectionTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/session/LocalClientSessionClosedConnectionTest.java
+new file mode 100644
+index 0000000..75b0c37
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/session/LocalClientSessionClosedConnectionTest.java
+@@ -0,0 +1,157 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.session;
++
++import org.dom4j.DocumentHelper;
++import org.dom4j.QName;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.Connection;
++import org.jivesoftware.openfire.PacketDeliverer;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
++import org.jivesoftware.openfire.streammanagement.StreamManager;
++import org.jivesoftware.util.JiveGlobals;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++import org.xmpp.packet.Packet;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.concurrent.CompletableFuture;
++import java.util.stream.IntStream;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that a stanza that is delivered to a session of which the connection is closed is handled once: either by the backup
++ * deliverer of the connection, or, when it is tracked by stream management, by routing it when the session closes.
++ */
++public class LocalClientSessionClosedConnectionTest
++{
++    private Connection connection;
++    private LocalClientSession session;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(Fixtures.mockXMPPServer());
++        connection = mock(Connection.class);
++        session = new LocalClientSession(Fixtures.XMPP_DOMAIN, connection, BasicStreamIDFactory.createStreamID("test"), Locale.ENGLISH) {
++            @Override
++            public boolean isAuthenticated()
++            {
++                return true;
++            }
++        };
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that a stanza that is tracked is not also given to the closed connection.
++     */
++    @Test
++    public void testTrackedStanzaIsNotGivenToClosedConnection() throws Exception
++    {
++        enableStreamManagement();
++
++        session.pushPackets(List.of(message("1")));
++        verify(connection, times(1)).deliver(any());
++
++        when(connection.isClosed()).thenReturn(true);
++        session.pushPackets(List.of(message("2")));
++        verify(connection, times(1)).deliver(any());
++
++        final PacketRouter router = mock(PacketRouter.class);
++        session.getStreamManager().onClose(router, new JID(Fixtures.XMPP_DOMAIN));
++        verify(router, times(2)).route(any(Packet.class));
++    }
++
++    /**
++     * Asserts that a stanza is either tracked or given to the closed connection when more stanzas are unacknowledged than is allowed.
++     */
++    @Test
++    public void testEachStanzaIsHandledOnceWhenThereAreTooMany() throws Exception
++    {
++        JiveGlobals.setProperty("stream.management.max-unacked", "10");
++        when(connection.getPacketDeliverer()).thenReturn(mock(PacketDeliverer.class));
++        when(connection.getCloseFuture()).thenReturn(new CompletableFuture<>());
++        enableStreamManagement();
++        when(connection.isClosed()).thenReturn(true);
++
++        for (int i = 0; i < 30; i++) {
++            session.pushPackets(List.of(message(String.valueOf(i))));
++        }
++
++        final PacketRouter router = mock(PacketRouter.class);
++        session.getStreamManager().onClose(router, new JID(Fixtures.XMPP_DOMAIN));
++        final List<String> handled = new ArrayList<>();
++        for (final Object mock : new Object[] {router, connection}) {
++            mockingDetails(mock).getInvocations().stream().filter(invocation -> List.of("route", "deliver").contains(invocation.getMethod().getName()))
++                .forEach(invocation -> handled.add(invocation.<Packet>getArgument(0).getID()));
++        }
++        assertEquals(IntStream.range(0, 30).mapToObj(String::valueOf).toList(), handled);
++        verify(connection, atLeastOnce()).deliver(any());
++    }
++
++    /**
++     * Asserts that a stanza that is not tracked is given to the closed connection, which has a backup deliverer.
++     */
++    @Test
++    public void testUntrackedStanzaIsGivenToClosedConnection() throws Exception
++    {
++        when(connection.isClosed()).thenReturn(true);
++        session.pushPackets(List.of(message("1")));
++        verify(connection, times(1)).deliver(any());
++    }
++
++    private void enableStreamManagement()
++    {
++        session.getStreamManager().process(DocumentHelper.createElement(QName.get("enable", StreamManager.NAMESPACE_V3)));
++        assertTrue(session.getStreamManager().isEnabled());
++        clearInvocations(connection);
++    }
++
++    private static Message message(final String id)
++    {
++        final Message result = new Message();
++        result.setID(id);
++        result.setBody("test");
++        return result;
++    }
++}

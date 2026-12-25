@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""XEP-0356 on Openfire (openfire/privilege-plugin/), with a stand-in gateway.
+"""XEP-0356 on Openfire (openfire/modules/privilege/), with a stand-in gateway.
 
     openfire-privilege.py HOST DOMAIN GATEWAY SECRET OTHER SECRET
 

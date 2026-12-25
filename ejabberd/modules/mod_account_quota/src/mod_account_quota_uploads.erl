@@ -229,7 +229,7 @@ release(US, Dirs) ->
     end.
 
 %% mod_http_upload's hook: the account deletes one itself
-%% (ejabberd-http-upload-delete.patch).
+%% (16-http-upload-delete.patch).
 -spec delete_file(binary(), jid(), binary(), binary()) -> ok.
 delete_file(_Host, #jid{luser = U, lserver = S}, Dir, File) ->
     case is_account(U, S) of

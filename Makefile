@@ -131,7 +131,7 @@ need_env    = $(if $(wildcard $(STATE)/compose.env),@DOMAIN=$(DOMAIN) ./gone.sh,
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 
 image:
-	$(ENGINE) build $(BUILD_ARGS) $(foreach a,PATCHES PLUGIN,$(if $($a),--build-arg $a=$($a))) -t $(IMAGE) -f $(server)/Dockerfile .
+	args=$$(./upstream.sh args $(server)) && $(ENGINE) build $(BUILD_ARGS) $$args $(foreach a,PATCHES PLUGIN,$(if $($a),--build-arg $a=$($a))) -t $(IMAGE) -f $(server)/Dockerfile .
 
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
@@ -139,7 +139,7 @@ publish:
 	$(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$(VERSION)
 
 test:
-	$(ENGINE) build $(BUILD_ARGS) --target build -f ejabberd/Dockerfile .
+	args=$$(./upstream.sh args ejabberd) && $(ENGINE) build $(BUILD_ARGS) $$args --target build -f ejabberd/Dockerfile .
 
 # Our modules as files, for a server somebody keeps without us (modules.sh).
 .PHONY: modules

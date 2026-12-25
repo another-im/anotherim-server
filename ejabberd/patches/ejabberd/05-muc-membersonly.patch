@@ -1,0 +1,107 @@
+Subject: a members-only room holds nobody who is not a member
+Why: a remembered role let one back in, and a subscriber stayed
+Upstream: offered https://github.com/processone/ejabberd/pull/4686
+Applies-to: ejabberd 26.12
+
+mod_muc_room: a members-only room holds no non-member (interop #64)
+Upstream PR processone/ejabberd#4686. A moderated room remembered the role
+visitor for a user whose affiliation was set to none and let it back in
+once the room was members-only; and remove_nonmembers left a MUC/Sub
+subscriber of affiliation none subscribed. A default role of none is now
+final, and such a subscriber's subscription ends with the 322.
+
+set_role/5 gets the #kickban_info{} of status 322, and a room's affiliation
+may be an #affiliation{} record (own_affiliation/2 takes it).
+
+diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
+index 3151deb..41119a0 100644
+--- a/src/mod_muc_room.erl
++++ b/src/mod_muc_room.erl
+@@ -4523,20 +4523,56 @@ send_config_change_info(New, #state{config = Old} = StateData) ->
+ 	    ok
+     end.
+ 
++%% XEP-0045 9.7: a room made members-only removes everyone who is no
++%% member, each of their sessions with status 322. A MUC/Sub subscriber
++%% counts as a member of a members-only room (get_affiliation/2), so one
++%% whose own affiliation is none would stay, subscribed and let in again
++%% as a member by any new session; its subscription ends with the change
++%% too, as when its affiliation is taken away in a members-only room.
+ -spec remove_nonmembers(state()) -> state().
+ remove_nonmembers(StateData) ->
+     KickBan = #kickban_info{code = 322},
+     maps:fold(
+       fun(_LJID, #user{jid = JID}, SD) ->
+-	      Affiliation = get_affiliation(JID, SD),
+-	      case Affiliation of
++	      case own_affiliation(JID, SD) of
+ 		  none ->
+-		      catch send_kickban_presence(undefined, JID, <<"">>, 322, SD),
+-		      set_role(JID, none, KickBan, config_change, SD);
++		      SD1 = case is_subscriber(JID, SD) of
++				true -> remove_subscriber(JID, SD);
++				false -> SD
++			    end,
++		      catch send_kickban_presence(undefined, JID, <<"">>, 322, SD1),
++		      set_role(JID, none, KickBan, config_change, SD1);
+ 		  _ -> SD
+ 	      end
+       end, StateData, get_users_and_subscribers(StateData)).
+ 
++%% JID's affiliation as the room keeps it, before a subscription counts.
++-spec own_affiliation(jid(), state()) -> affiliation().
++own_affiliation(JID, StateData) ->
++    case get_service_affiliation(JID, StateData) of
++	owner -> owner;
++	none ->
++	    case do_get_affiliation(JID, StateData) of
++		#affiliation{affiliation = Affiliation} -> Affiliation;
++		{Affiliation, _Reason} -> Affiliation;
++		Affiliation -> Affiliation
++	    end
++    end.
++
++-spec remove_subscriber(jid(), state()) -> state().
++remove_subscriber(JID, StateData) ->
++    BareJID = jid:remove_resource(JID),
++    case process_iq_mucsub(BareJID, #iq{type = set, sub_els = [#muc_unsubscribe{}]}, StateData) of
++	{result, _, #state{} = SD} ->
++	    SD;
++	_ ->
++	    %% A temporary room left empty: it stops at its next event,
++	    %% without them.
++	    {Subs, _} = muc_subscribers_remove_exn(jid:tolower(BareJID),
++						   StateData#state.muc_subscribers),
++	    StateData#state{muc_subscribers = Subs}
++    end.
++
+ -spec set_opts([{atom(), any()}], state()) -> state().
+ set_opts(Opts, StateData) ->
+     case lists:keytake(persistent, 1, Opts) of
+@@ -4765,12 +4801,20 @@ set_vcard_xupdate(State) ->
+     State.
+ 
+ get_occupant_initial_role(Jid, Affiliation, #state{roles = Roles} = StateData) ->
+-    DefaultRole = get_default_role(Affiliation, StateData),
+-    case (StateData#state.config)#config.moderated of
+-        true ->
+-            get_occupant_stored_role(Jid, Roles, DefaultRole);
+-        false ->
+-            DefaultRole
++    case get_default_role(Affiliation, StateData) of
++        none ->
++            %% An outcast, or no member of a members-only room: a role
++            %% remembered from before (a moderated room keeps one per bare
++            %% JID, a visitor's when its affiliation was taken away while the
++            %% room was open) does not let it in.
++            none;
++        DefaultRole ->
++            case (StateData#state.config)#config.moderated of
++                true ->
++                    get_occupant_stored_role(Jid, Roles, DefaultRole);
++                false ->
++                    DefaultRole
++            end
+     end.
+ 
+ get_occupant_stored_role(Jid, Roles, DefaultRole) ->

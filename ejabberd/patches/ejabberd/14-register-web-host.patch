@@ -1,0 +1,33 @@
+Subject: the registration page opens under a host name that is no domain of the server
+Why: it crashed since 26.12
+Upstream: offered https://github.com/processone/ejabberd/pull/4716
+Applies-to: ejabberd 26.12
+
+mod_register_web: the registration page on a host name that is no virtual host
+Upstreamable. Since 26.12 (a59815030) the page looks up mod_register's
+captcha_protected for the name in the HTTP Host header. Asked for by a name
+that is no virtual host (the server's own name, an address, a proxy's) it
+crashed with module_not_loaded and the connection closed without an answer;
+so did a submit whose host field names none. The first host's option counts
+there now, and the account's host is checked at the submit as before.
+ejabberd_captcha_web_tests: register_other_name.
+
+diff --git a/src/mod_register_web.erl b/src/mod_register_web.erl
+index 7f7f8ff..45f21fb 100644
+--- a/src/mod_register_web.erl
++++ b/src/mod_register_web.erl
+@@ -358,7 +358,13 @@ form_new_post(Username, Host, Password, {Id, Answer}, Ip) ->
+ %%%----------------------------------------------------------------------
+ 
+ %% @format-begin
+-captcha_enabled(Host) ->
++%% The page may be asked for by a name that is no virtual host (the HTTP Host
++%% header, or the form's field): then the option of the first host counts.
++captcha_enabled(HTTPHost) ->
++    Host = case gen_mod:is_loaded(HTTPHost, mod_register) of
++               true -> HTTPHost;
++               false -> ejabberd_config:get_myname()
++           end,
+     case mod_register_opt:captcha_protected(Host) of
+         true ->
+             case ejabberd_captcha:is_feature_available() of

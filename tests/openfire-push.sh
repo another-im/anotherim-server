@@ -79,7 +79,7 @@ pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command 
     [ "$got" != 0 ] || sed 's/^/        said: /' <<<"$said" | cut -c1-300; }
 offline() { sql "SELECT count(*) FROM ofOffline WHERE username='$1'"; }
 # the envelopes, opened with the device's key; JAVA_IMAGE as in tests/openfire.sh
-JAVA_IMAGE=${JAVA_IMAGE:-$(sed -n 's/^FROM \(.*maven@[^ ]*\) AS build$/\1/p' "$root/openfire/Dockerfile")}
+JAVA_IMAGE=${JAVA_IMAGE:-$("$root/upstream.sh" image openfire maven)}
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 envelopes() { alog | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p'; }
 opened() { envelopes | tail -"$1" | "$ENGINE" run --rm -i --network none --cpus 1 -v "$here/openfire-open.java:/Open.java:ro,z" "$JAVA_IMAGE" java /Open.java $PRIV 2>&1 || true; }

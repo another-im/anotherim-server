@@ -180,7 +180,7 @@ modules_enabled = {
 	"invites"; "invites_adhoc"; "invites_register"; "block_registrations";
 	-- XEP-0357 push, and another.im's decisions and sealed summaries (ours)
 	"cloud_notify"; "apush";
-	-- community modules (prosody/modules.sha256): XEP-0388 SASL2, XEP-0386
+	-- community modules (prosody/upstream.txt): XEP-0388 SASL2, XEP-0386
 	-- Bind 2, XEP-0198 inline, XEP-0484 FAST, XEP-0494 client access
 	"sasl2"; "sasl2_bind2"; "sasl2_sm"; "sasl2_fast"; "client_management";
 	-- ours: a token's session may not change the password; a storage quota

@@ -1,0 +1,118 @@
+Subject: an option for how long an upload may wait to begin: 10 minutes in our image, 5 hours before
+Why: the quota counts an announced file for as long
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+mod_http_upload: New option slot_timeout
+Upstreamable. An upload slot can be used for five hours after it was asked,
+a constant. An upload starts within seconds of its slot, and what counts the
+slots given and not used yet (a quota) must count them for as long as they
+can be used. The option sets that time; the default stays five hours. As
+before, it bounds the start of the upload, not how long it takes.
+
+diff --git a/src/mod_http_upload.erl b/src/mod_http_upload.erl
+index 8aa268d76..cdc968c9b 100644
+--- a/src/mod_http_upload.erl
++++ b/src/mod_http_upload.erl
+@@ -31,7 +31,6 @@
+ 
+ -define(SERVICE_REQUEST_TIMEOUT, 5000). % 5 seconds.
+ -define(CALL_TIMEOUT, 60000). % 1 minute.
+--define(SLOT_TIMEOUT, timer:hours(5)).
+ -define(DEFAULT_CONTENT_TYPE, <<"application/octet-stream">>).
+ 
+ %% gen_mod/supervisor callbacks.
+@@ -85,7 +84,8 @@
+ 	 thumbnail = false      :: boolean(),
+ 	 custom_headers = []    :: [{binary(), binary()}],
+ 	 slots = #{}            :: slots(),
+-	 external_secret = <<>> :: binary()}).
++	 external_secret = <<>> :: binary(),
++	 slot_timeout = timer:hours(5) :: pos_integer()}).
+ 
+ -record(media_info,
+ 	{path   :: binary(),
+@@ -180,6 +180,8 @@ mod_opt_type(thumbnail) ->
+       end);
+ mod_opt_type(external_secret) ->
+     econf:binary();
++mod_opt_type(slot_timeout) ->
++    econf:timeout(second);
+ mod_opt_type(host) ->
+     econf:host();
+ mod_opt_type(hosts) ->
+@@ -216,6 +218,7 @@ mod_options(Host) ->
+      {get_url, undefined},
+      {service_url, undefined},
+      {external_secret, <<"">>},
++     {slot_timeout, timer:hours(5)},
+      {content_types, []},
+      {custom_headers, []},
+      {rm_on_unregister, true},
+@@ -379,6 +382,13 @@ mod_doc() ->
+                      "https://modules.prosody.im/mod_http_upload_external.html#implementation"
+                      "[Prosody's mod_http_upload_external: Implementation]. "
+                      "There is no default value.")}},
++           {slot_timeout,
++            #{value => "timeout()",
++              desc =>
++                  ?T("How long an upload slot can be used: the upload must "
++                     "start within this time after the slot was requested. "
++                     "It doesn't limit how long the upload itself takes. "
++                     "The default value is '5 hours'.")}},
+            {rm_on_unregister,
+             #{value => "true | false",
+               desc =>
+@@ -722,6 +732,7 @@ init_state(#state{server_host = ServerHost, hosts = Hosts} = State, Opts) ->
+     ServiceURL = mod_http_upload_opt:service_url(Opts),
+     Thumbnail = mod_http_upload_opt:thumbnail(Opts),
+     ExternalSecret = mod_http_upload_opt:external_secret(Opts),
++    SlotTimeout = mod_http_upload_opt:slot_timeout(Opts),
+     CustomHeaders = mod_http_upload_opt:custom_headers(Opts),
+     DocRoot1 = expand_home(str:strip(DocRoot, right, $/)),
+     DocRoot2 = expand_host(DocRoot1, ServerHost),
+@@ -745,6 +756,7 @@ init_state(#state{server_host = ServerHost, hosts = Hosts} = State, Opts) ->
+ 		get_url = expand_host(str:strip(GetURL, right, $/), ServerHost),
+ 		service_url = ServiceURL,
+ 		external_secret = ExternalSecret,
++		slot_timeout = SlotTimeout,
+ 		custom_headers = CustomHeaders}.
+ 
+ %%--------------------------------------------------------------------
+@@ -968,8 +980,9 @@ use_remote_slot(Proc, Slot, Size, [Node | Nodes]) ->
+     end.
+ 
+ -spec add_slot(slot(), pos_integer(), state()) -> state().
+-add_slot(Slot, Size, #state{external_secret = <<>>, slots = Slots} = State) ->
+-    TRef = erlang:start_timer(?SLOT_TIMEOUT, self(), Slot),
++add_slot(Slot, Size, #state{external_secret = <<>>, slots = Slots,
++			    slot_timeout = SlotTimeout} = State) ->
++    TRef = erlang:start_timer(SlotTimeout, self(), Slot),
+     NewSlots = maps:put(Slot, {Size, TRef}, Slots),
+     State#state{slots = NewSlots};
+ add_slot(_Slot, _Size, State) ->
+diff --git a/src/mod_http_upload_opt.erl b/src/mod_http_upload_opt.erl
+index b25555c56..ff3457a75 100644
+--- a/src/mod_http_upload_opt.erl
++++ b/src/mod_http_upload_opt.erl
+@@ -21,6 +21,7 @@
+ -export([rm_on_unregister/1]).
+ -export([secret_length/1]).
+ -export([service_url/1]).
++-export([slot_timeout/1]).
+ -export([thumbnail/1]).
+ -export([vcard/1]).
+ 
+@@ -132,6 +133,12 @@ service_url(Opts) when is_map(Opts) ->
+ service_url(Host) ->
+     gen_mod:get_module_opt(Host, mod_http_upload, service_url).
+ 
++-spec slot_timeout(gen_mod:opts() | global | binary()) -> pos_integer().
++slot_timeout(Opts) when is_map(Opts) ->
++    gen_mod:get_opt(slot_timeout, Opts);
++slot_timeout(Host) ->
++    gen_mod:get_module_opt(Host, mod_http_upload, slot_timeout).
++
+ -spec thumbnail(gen_mod:opts() | global | binary()) -> boolean().
+ thumbnail(Opts) when is_map(Opts) ->
+     gen_mod:get_opt(thumbnail, Opts);

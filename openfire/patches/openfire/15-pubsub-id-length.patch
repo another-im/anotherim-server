@@ -1,0 +1,356 @@
+Subject: refuses an item or node whose name is longer than its column (100 characters; 600 for an item in our
+  image, `openfire/Setup.java`), and writes each item by itself when writing them together fails
+Why: one bookmark for a room with a long address was answered as kept, then lost, and took with it the other
+  bookmarks written in the same seconds
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+PubSub: refuse an identifier that can not be stored, and do not lose other items
+
+Published items are written to the database together, some time after the
+publication was acknowledged. When one could not be stored, all of these
+changes to the node were rolled back, including those that were acknowledged
+before: each change was tried again on its own, but in the same transaction.
+Each change now has a transaction of its own in that case.
+
+An item, or a node, with an identifier that is longer than the database allows
+is now refused with a not-acceptable error, instead of being acknowledged and
+lost. The maximums are set by the properties xmpp.pubsub.item.id.max-length
+and xmpp.pubsub.node.id.max-length (default: 100, the size of the columns).
+
+diff --git a/i18n/src/main/resources/openfire_i18n.properties b/i18n/src/main/resources/openfire_i18n.properties
+index ba36d49..55254d7 100644
+--- a/i18n/src/main/resources/openfire_i18n.properties
++++ b/i18n/src/main/resources/openfire_i18n.properties
+@@ -1473,6 +1473,8 @@ system_property.stream.management.location.enabled=Tell clients and other server
+ system_property.stream.management.location.terminate-others.enabled=When a Stream Management (XEP-0198) resumption attempt occurs on a cluster node that does not hold the detached session, terminate that session if it lives elsewhere in the cluster.
+ system_property.stream.management.max-server.enabled=Announce how long streams are allowed to linger in 'detached' mode before being terminated.
+ system_property.xmpp.muc.room.fmuc.enabled=Enables Federated MUC for Constrained Environments functionality (XEP-0289)
++system_property.xmpp.pubsub.item.id.max-length=Maximum length (in characters) of the identifier of a pubsub item. Should not exceed the size of the corresponding database column.
++system_property.xmpp.pubsub.node.id.max-length=Maximum length (in characters) of the identifier of a pubsub node. Should not exceed the size of the corresponding database columns.
+ system_property.xmpp.pubsub.create.jid=Bare JIDs of users that are allowed to create nodes. An empty list means that anyone can create nodes.
+ system_property.xmpp.pubsub.sysadmin.jid=Bare JIDs of users that are system administrators of the PubSub service. A sysadmin has the same permissions as a node owner.
+ system_property.xmpp.pubsub.create.anyone=Returns the permission policy for creating nodes. A false value means that not anyone can create a node, only the JIDs listed in 'xmpp.pubsub.create.jid' are allowed to create nodes.
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/DefaultPubSubPersistenceProvider.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/DefaultPubSubPersistenceProvider.java
+index 94995cc..f3e5a10 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/DefaultPubSubPersistenceProvider.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/DefaultPubSubPersistenceProvider.java
+@@ -1381,6 +1381,48 @@ public class DefaultPubSubPersistenceProvider implements PubSubPersistenceProvid
+         }
+     }
+ 
++    /**
++     * Applies each change in a transaction of its own, so that a change that can not be applied does not affect others.
++     *
++     * @param con The (transactional) database connection, on which an attempt to apply all changes at once has failed.
++     * @param addList A list of items to be added to the database.
++     * @param delList A list of items to be removed from the database, which includes the ones that are to be added.
++     * @return false if the last change could not be applied, and is to be rolled back.
++     */
++    private boolean processIndividually( Connection con, List<PublishedItem> addList, List<PublishedItem> delList )
++    {
++        boolean success = true;
++        final List<List<PublishedItem>> changes = new ArrayList<>(); // Each has the item to remove, and optionally the item to add.
++        final Set<PublishedItem> toAdd = Collections.newSetFromMap( new IdentityHashMap<>() );
++        toAdd.addAll( addList );
++        delList.stream().filter( item -> !toAdd.contains( item ) ).forEach( item -> changes.add( List.of( item ) ) );
++        addList.forEach( item -> changes.add( List.of( item, item ) ) );
++        try
++        {
++            con.rollback();
++            for ( final List<PublishedItem> change : changes )
++            {
++                try
++                {
++                    removePublishedItems( con, change.subList( 0, 1 ), false ); // delete first (to remove possible duplicates), then add new items
++                    savePublishedItems( con, change.subList( 1, change.size() ), false );
++                    con.commit();
++                }
++                catch ( SQLException e )
++                {
++                    con.rollback();
++                    log.error( "Failed to process a change to published item {}. This change is lost.", change.get( 0 ).getUniqueIdentifier(), e );
++                }
++            }
++        }
++        catch ( SQLException e )
++        {
++            success = false;
++            log.error( "Failed to process a collection of changes to published items individually. Data is lost.", e );
++        }
++        return success;
++    }
++
+     /**
+      * Writes large changesets to the database, using batches and transactions when
+      * available.
+@@ -1447,18 +1489,7 @@ public class DefaultPubSubPersistenceProvider implements PubSubPersistenceProvid
+         catch ( SQLException e1 )
+         {
+             log.warn( "Failed to process a collection of changes to published items from DB. Retrying individually.", e1);
+-            log.debug( "Retry each item individually, rather than rolling back.");
+-            try
+-            {
+-                removePublishedItems( con, delList, false ); // delete first (to remove possible duplicates), then add new items
+-                savePublishedItems( con, addList, false );
+-            }
+-            catch ( SQLException e2 )
+-            {
+-                // Individual retries also failed. Roll back.
+-                log.error( "Failed to process a collection of changes both as a database batch as wel as individual changes. Rolling back transaction and giving up. Data is lost.", e2 );
+-                rollback = true;
+-            }
++            rollback = !processIndividually( con, addList, delList );
+         }
+         finally
+         {
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
+index bf04371..92cf3a9 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
+@@ -30,6 +30,7 @@ import org.jivesoftware.openfire.pubsub.models.AccessModel;
+ import org.jivesoftware.openfire.user.UserManager;
+ import org.jivesoftware.util.ImmediateFuture;
+ import org.jivesoftware.util.StringUtils;
++import org.jivesoftware.util.SystemProperty;
+ import org.jivesoftware.util.TaskEngine;
+ import org.jivesoftware.util.cache.CacheFactory;
+ import org.slf4j.Logger;
+@@ -52,6 +53,28 @@ import java.util.concurrent.Future;
+  */
+ public class PubSubEngine
+ {
++    /**
++     * The maximum length (in characters) of the identifier of a node. A longer identifier is refused. This should not
++     * exceed the size of the corresponding columns in the database.
++     */
++    public static final SystemProperty<Integer> MAX_NODE_ID_LENGTH = SystemProperty.Builder.ofType(Integer.class)
++        .setKey("xmpp.pubsub.node.id.max-length")
++        .setDefaultValue(100)
++        .setMinValue(1)
++        .setDynamic(true)
++        .build();
++
++    /**
++     * The maximum length (in characters) of the identifier of an item. A longer identifier is refused. This should not
++     * exceed the size of the corresponding column in the database.
++     */
++    public static final SystemProperty<Integer> MAX_ITEM_ID_LENGTH = SystemProperty.Builder.ofType(Integer.class)
++        .setKey("xmpp.pubsub.item.id.max-length")
++        .setDefaultValue(100)
++        .setMinValue(1)
++        .setDynamic(true)
++        .build();
++
+     private static final Logger Log = LoggerFactory.getLogger(PubSubEngine.class);
+ 
+     private static final Interner<JID> userMutex = Interners.newWeakInterner();
+@@ -426,6 +449,13 @@ public class PubSubEngine
+                     return;
+                 }
+             }
++            // Check that the item can be stored
++            final String itemID = item.attributeValue("id");
++            if (itemID != null && itemID.length() > MAX_ITEM_ID_LENGTH.getValue()) {
++                Log.debug("Refusing item published by '{}' to node '{}', as its identifier is longer than {} characters.", iq.getFrom(), nodeID, MAX_ITEM_ID_LENGTH.getValue());
++                sendErrorPacket(iq, PacketError.Condition.not_acceptable, null);
++                return;
++            }
+             items.add(item);
+         }
+ 
+@@ -1352,6 +1382,10 @@ public class PubSubEngine
+             }
+             while (service.getNode(newNodeID) != null);
+         }
++        else if (nodeID.length() > MAX_NODE_ID_LENGTH.getValue()) {
++            // The node can not be stored.
++            return new CreateNodeResponse(PacketError.Condition.not_acceptable, null, null);
++        }
+         boolean collectionType = false;
+ 
+         // Check if user requested to configure the node (using a data form)
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemIdLengthTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemIdLengthTest.java
+new file mode 100644
+index 0000000..6619421
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemIdLengthTest.java
+@@ -0,0 +1,178 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.pubsub;
++
++import org.dom4j.Element;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.database.ConnectionProvider;
++import org.jivesoftware.database.DbConnectionManager;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.PacketError;
++
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.Paths;
++import java.sql.Connection;
++import java.sql.DriverManager;
++import java.sql.ResultSet;
++import java.sql.Statement;
++import java.util.ArrayList;
++import java.util.Date;
++import java.util.List;
++import java.util.UUID;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that a published item that can not be stored is refused, and that it does not affect other items.
++ */
++public class PublishedItemIdLengthTest
++{
++    private static final Path SCHEMA = Paths.get("..", "distribution", "src", "database", "openfire_hsqldb.sql");
++
++    private static final JID OWNER = new JID("owner@example.org");
++    private static final String LONG_ID = "x".repeat(101);
++
++    private Connection database;
++    private ConnectionProvider originalConnectionProvider;
++    private LeafNode node;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp() throws Exception
++    {
++        final String url = "jdbc:hsqldb:mem:" + UUID.randomUUID();
++        database = DriverManager.getConnection(url, "sa", "");
++        try (final Statement statement = database.createStatement()) {
++            for (final String sql : Files.readString(SCHEMA).replaceAll("(?m)^//.*$", "").split(";")) {
++                if (!sql.isBlank()) {
++                    statement.execute(sql);
++                }
++            }
++        }
++        final ConnectionProvider connectionProvider = mock(ConnectionProvider.class);
++        when(connectionProvider.getConnection()).thenAnswer(invocation -> DriverManager.getConnection(url, "sa", ""));
++        originalConnectionProvider = DbConnectionManager.getConnectionProvider();
++        DbConnectionManager.setConnectionProvider(connectionProvider);
++
++        //noinspection deprecation
++        XMPPServer.setInstance(Fixtures.mockXMPPServer());
++        node = new LeafNode(new PubSubService.UniqueIdentifier("service"), null, "node", OWNER, new DefaultNodeConfiguration(true));
++    }
++
++    @AfterEach
++    public void tearDown() throws Exception
++    {
++        DbConnectionManager.setConnectionProvider(originalConnectionProvider);
++        try (final Statement statement = database.createStatement()) {
++            statement.execute("SHUTDOWN");
++        }
++        database.close();
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that an item that can not be stored does not prevent others from being stored, or removed.
++     */
++    @Test
++    public void testItemThatCannotBeStoredDoesNotAffectOthers() throws Exception
++    {
++        // Setup test fixture.
++        final DefaultPubSubPersistenceProvider provider = new DefaultPubSubPersistenceProvider();
++        provider.bulkPublishedItems(new ArrayList<>(List.of(item("old"), item("obsolete"))), new ArrayList<>());
++        assertEquals(List.of("obsolete", "old"), stored());
++
++        // Execute system under test.
++        provider.bulkPublishedItems(new ArrayList<>(List.of(item("first"), item(LONG_ID), item("last"), item("old"))), new ArrayList<>(List.of(item("obsolete"))));
++
++        // Verify results.
++        assertEquals(List.of("first", "last", "old"), stored());
++    }
++
++    /**
++     * Asserts that an item with an identifier that is too long is refused, and one that is not is accepted.
++     */
++    @Test
++    public void testItemWithLongIdentifierIsRefused() throws Exception
++    {
++        node.setPersistPublishedItems(true);
++        node.setMaxPayloadSize(5120);
++        final LeafNode target = spy(node);
++        doReturn(true).when(target).isAdmin(any());
++        doNothing().when(target).publishItems(any(), any());
++
++        final IQ refused = publish(target, LONG_ID);
++        assertEquals(PacketError.Condition.not_acceptable, refused.getError().getCondition());
++        verify(target, never()).publishItems(any(), any());
++
++        final IQ accepted = publish(target, "x".repeat(100));
++        assertNull(accepted.getError());
++        verify(target).publishItems(any(), any());
++    }
++
++    private static IQ publish(final LeafNode target, final String id) throws Exception
++    {
++        final PacketRouter router = mock(PacketRouter.class);
++        final PubSubService service = mock(PubSubService.class);
++        when(service.getNode("node")).thenReturn(target);
++        when(service.isServiceAdmin(any())).thenReturn(true);
++        final IQ request = new IQ(IQ.Type.set);
++        request.setFrom(new JID("owner@example.org/res"));
++        request.setTo(OWNER);
++        final Element publish = request.setChildElement("pubsub", "http://jabber.org/protocol/pubsub").addElement("publish");
++        publish.addAttribute("node", "node");
++        publish.addElement("item").addAttribute("id", id).addElement("test", "urn:example:test");
++        new PubSubEngine(router).process(service, request).get(); // Processed asynchronously.
++        final ArgumentCaptor<IQ> response = ArgumentCaptor.forClass(IQ.class);
++        verify(router).route(response.capture());
++        return response.getValue();
++    }
++
++    private PublishedItem item(final String id)
++    {
++        return new PublishedItem(node, OWNER, id, new Date());
++    }
++
++    private List<String> stored() throws Exception
++    {
++        final List<String> result = new ArrayList<>();
++        try (final Statement statement = database.createStatement();
++             final ResultSet resultSet = statement.executeQuery("SELECT id FROM ofPubsubItem ORDER BY id")) {
++            while (resultSet.next()) {
++                result.add(resultSet.getString(1));
++            }
++        }
++        return result;
++    }
++}

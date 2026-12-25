@@ -116,7 +116,7 @@ json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
 # RACE=N: only N fresh bring-ups of the rig instead, each a project of its
 # own on an empty database, the three nodes started at once (their tables
-# made one node at a time, ejabberd-sql-schema-lock.patch): each time every
+# made one node at a time, 12-sql-schema-lock.patch): each time every
 # node runs and lists the three and no log has "already exists"; torn down.
 all_three() { three 1 && three 2 && three 3; }
 if [ "${RACE:-0}" -gt 0 ]; then

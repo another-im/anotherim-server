@@ -1,0 +1,403 @@
+Subject: archives a message once when Openfire delivers it a second time after a session ended unacknowledged,
+  and keeps its stanza id
+Why: the same message shows twice
+Upstream: not offered; issue [391](https://github.com/igniterealtime/openfire-monitoring-plugin/issues/391),
+  open
+Applies-to: Monitoring 2.8.1
+
+Do not archive a message again when it is routed again
+
+When a session with stream management ends, Openfire routes the messages
+again that its peer did not acknowledge. Such a message was stored in the
+archive a second time, with another stanza ID, and clients showed it twice.
+It is now recognized by a hash of its content (which is retained for messages
+that were archived recently), not archived again, and keeps its stanza ID.
+
+diff --git a/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java b/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
+index c26c156..08ca208 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
++++ b/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
+@@ -16,6 +16,7 @@
+ 
+ package org.jivesoftware.openfire.archive;
+ 
++import org.jivesoftware.openfire.XMPPServer;
+ import org.jivesoftware.openfire.cluster.ClusterManager;
+ import org.jivesoftware.openfire.interceptor.InterceptorManager;
+ import org.jivesoftware.openfire.interceptor.PacketInterceptor;
+@@ -23,12 +24,17 @@ import org.jivesoftware.openfire.interceptor.PacketRejectedException;
+ import org.jivesoftware.openfire.privacy.PrivacyList;
+ import org.jivesoftware.openfire.privacy.PrivacyListManager;
+ import org.jivesoftware.openfire.session.Session;
++import org.jivesoftware.openfire.stanzaid.StanzaIDUtil;
++import org.jivesoftware.util.JiveGlobals;
++import org.jivesoftware.util.cache.Cache;
++import org.jivesoftware.util.cache.CacheFactory;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ import org.xmpp.packet.JID;
+ import org.xmpp.packet.Message;
+ import org.xmpp.packet.Packet;
+ 
++import java.time.Duration;
+ import java.util.Date;
+ 
+ /**
+@@ -72,13 +78,24 @@ import java.util.Date;
+  */
+ public class ArchiveInterceptor implements PacketInterceptor {
+ 
++    /**
++     * The name of the cache that is used to recognize messages that are routed again after they were archived.
++     */
++    private static final String CACHE_NAME = "Monitoring Recently Archived Messages";
++
+     private ConversationManager conversationManager;
++    private RecentlyArchivedMessages recentlyArchivedMessages;
+     private static final Logger Log = LoggerFactory.getLogger(ArchiveInterceptor.class);
+ 
+     public ArchiveInterceptor(ConversationManager conversationManager) {
+         this.conversationManager = conversationManager;
+     }
+ 
++    ArchiveInterceptor(ConversationManager conversationManager, RecentlyArchivedMessages recentlyArchivedMessages) {
++        this.conversationManager = conversationManager;
++        this.recentlyArchivedMessages = recentlyArchivedMessages;
++    }
++
+     public void interceptPacket(Packet packet, Session session, boolean incoming, boolean processed)
+             throws PacketRejectedException
+     {
+@@ -127,6 +144,16 @@ public class ArchiveInterceptor implements PacketInterceptor {
+                         return;
+                     }
+ 
++                    // Openfire routes a message again when it was not acknowledged by the session that it was delivered to.
++                    // It is in the archive already: do not store it again, and have it keep its identifier.
++                    final String existingStanzaID = isArchived ? recentlyArchivedMessages.getStanzaIDIfArchived(message) : null;
++                    if (existingStanzaID != null) {
++                        if (!processed && to != null && !existingStanzaID.isEmpty()) {
++                            ArchiveStanzaIDUtil.addStanzaIDToRoutedStanza(message, to, existingStanzaID);
++                        }
++                        return;
++                    }
++
+                     if (!processed) {
+                         // Before the stanza is routed, add a XEP-0359 'Unique and Stable Stanza ID' for the archive of
+                         // the recipient (if that is a local user). This allows the recipient to correlate the message
+@@ -148,6 +175,9 @@ public class ArchiveInterceptor implements PacketInterceptor {
+                     // being routed: it is added to a copy of that stanza, leaving the original unmodified.
+                     final String stanza = isArchived ? ArchiveStanzaIDUtil.getArchivableStanzaXml(message, message.getFrom(), to) : null;
+                     final String body = isArchived ? message.getBody() : null;
++                    if (isArchived) {
++                        recentlyArchivedMessages.add(message, to == null ? null : StanzaIDUtil.findFirstUniqueAndStableStanzaID(message, to.toBareJID()));
++                    }
+ 
+                     // Process this event in the senior cluster member or local JVM when not in a cluster
+                     if (ClusterManager.isSeniorClusterMember()) {
+@@ -181,11 +211,22 @@ public class ArchiveInterceptor implements PacketInterceptor {
+     }
+ 
+     public void start() {
++        final Cache<String, String> cache = CacheFactory.createLocalCache(CACHE_NAME);
++        // Unless configured otherwise, retain enough messages, for long enough, for sessions to end after their connection was lost.
++        final String propertyPrefix = "cache." + CACHE_NAME.replaceAll(" ", "");
++        if (JiveGlobals.getProperty(propertyPrefix + ".size") == null) {
++            cache.setMaxCacheSize(5 * 1024 * 1024);
++        }
++        if (JiveGlobals.getProperty(propertyPrefix + ".maxLifetime") == null) {
++            cache.setMaxLifetime(Duration.ofDays(1).toMillis());
++        }
++        recentlyArchivedMessages = new RecentlyArchivedMessages(cache, XMPPServer.getInstance().getServerInfo().getXMPPDomain());
+         InterceptorManager.getInstance().addInterceptor(this);
+     }
+ 
+     public void stop() {
+         InterceptorManager.getInstance().removeInterceptor(this);
++        CacheFactory.destroyCache(CACHE_NAME);
+         conversationManager = null;
+     }
+ }
+diff --git a/src/java/org/jivesoftware/openfire/archive/ArchiveStanzaIDUtil.java b/src/java/org/jivesoftware/openfire/archive/ArchiveStanzaIDUtil.java
+index 0ee7fb2..5657fdc 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ArchiveStanzaIDUtil.java
++++ b/src/java/org/jivesoftware/openfire/archive/ArchiveStanzaIDUtil.java
+@@ -181,6 +181,21 @@ public class ArchiveStanzaIDUtil
+         return addStanzaIDToRoutedStanza( message, archiveOwner, DEFAULT_LOCAL_USER_TEST );
+     }
+ 
++    /**
++     * Adds a XEP-0359 'stanza-id' element for the provided archive owner to the stanza that is being routed, using an
++     * identifier that was generated earlier. This is to be used for a stanza that is in the archive already.
++     *
++     * @param message The stanza that is being routed (cannot be null).
++     * @param archiveOwner The owner of the archive that the stanza is stored in (cannot be null).
++     * @param id The identifier that is used in the archive (cannot be null).
++     * @return The identifier that was added, or null if no identifier was added.
++     * @see #addStanzaIDToRoutedStanza(Message, JID)
++     */
++    static String addStanzaIDToRoutedStanza( final Message message, final JID archiveOwner, final String id )
++    {
++        return addStanzaIDToRoutedStanza( message, archiveOwner, id, DEFAULT_LOCAL_USER_TEST );
++    }
++
+     /**
+      * Adds a XEP-0359 'stanza-id' element for the provided archive owner to the stanza that is being routed, using the
+      * provided test to determine if an entity is an account that is registered with this server.
+@@ -192,6 +207,11 @@ public class ArchiveStanzaIDUtil
+      * @see #addStanzaIDToRoutedStanza(Message, JID)
+      */
+     static String addStanzaIDToRoutedStanza( final Message message, final JID archiveOwner, final Predicate<JID> localUserTest )
++    {
++        return addStanzaIDToRoutedStanza( message, archiveOwner, UUID.randomUUID().toString(), localUserTest );
++    }
++
++    private static String addStanzaIDToRoutedStanza( final Message message, final JID archiveOwner, final String id, final Predicate<JID> localUserTest )
+     {
+         if ( message == null ) {
+             throw new IllegalArgumentException( "Argument 'message' cannot be null." );
+@@ -212,7 +232,6 @@ public class ArchiveStanzaIDUtil
+                 return null;
+             }
+ 
+-            final String id = UUID.randomUUID().toString();
+             addStanzaID( parentElement, id, archiveOwner.toBareJID() );
+             Log.debug( "Added stanza ID '{}' (by '{}') to a stanza that is being routed.", id, archiveOwner.toBareJID() );
+             return id;
+diff --git a/src/java/org/jivesoftware/openfire/archive/RecentlyArchivedMessages.java b/src/java/org/jivesoftware/openfire/archive/RecentlyArchivedMessages.java
+new file mode 100644
+index 0000000..5fb3330
+--- /dev/null
++++ b/src/java/org/jivesoftware/openfire/archive/RecentlyArchivedMessages.java
+@@ -0,0 +1,132 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.archive;
++
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.util.StringUtils;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++
++import javax.annotation.Nonnull;
++import javax.annotation.Nullable;
++import java.nio.charset.StandardCharsets;
++import java.security.MessageDigest;
++import java.security.NoSuchAlgorithmException;
++import java.util.Iterator;
++import java.util.Map;
++
++/**
++ * Recognizes one-to-one messages that were archived already, when Openfire routes them again.
++ *
++ * When a session with Stream Management (XEP-0198) ends, Openfire routes the messages that its peer did not acknowledge
++ * once more, to have them delivered to another session or be stored offline. Such a message is processed as if it were
++ * received for the first time. It should not be stored in the archive again: XEP-0313 requires that a message is in an
++ * archive only once.
++ *
++ * Openfire adds a delay element (XEP-0203) in its own name to these messages. Only messages that have such an element are
++ * compared with the messages that were archived recently. As any sender can add such an element, a message is recognized
++ * only when all of it is equal to the message that was archived.
++ *
++ * Of each message, only a hash and the stanza ID are retained. Messages are recognized by the cluster node that archived
++ * them.
++ */
++class RecentlyArchivedMessages
++{
++    private static final QName DELAY = QName.get("delay", "urn:xmpp:delay");
++    private static final QName STANZA_ID = QName.get("stanza-id", "urn:xmpp:sid:0");
++
++    private final Map<String, String> stanzaIDs;
++    private final String serverDomain;
++
++    /**
++     * @param stanzaIDs Holds the stanza ID of a message, by the hash of that message. Should be limited in size.
++     * @param serverDomain The XMPP domain of this server.
++     */
++    RecentlyArchivedMessages(@Nonnull final Map<String, String> stanzaIDs, @Nonnull final String serverDomain)
++    {
++        this.stanzaIDs = stanzaIDs;
++        this.serverDomain = serverDomain;
++    }
++
++    /**
++     * Records that a message was archived.
++     *
++     * @param message The message.
++     * @param stanzaID The identifier that was given to the message, if any.
++     */
++    void add(@Nonnull final Message message, @Nullable final String stanzaID)
++    {
++        stanzaIDs.put(hash(message), stanzaID == null ? "" : stanzaID);
++    }
++
++    /**
++     * Returns the stanza ID of a message that is being routed, if that message was archived before.
++     *
++     * @param message The message that is being routed.
++     * @return null if the message was not archived recently, otherwise its stanza ID (empty if it was not given one).
++     */
++    @Nullable
++    String getStanzaIDIfArchived(@Nonnull final Message message)
++    {
++        for (final Element delay : message.getElement().elements(DELAY)) {
++            if (isAddedByServer(delay)) {
++                return stanzaIDs.get(hash(message));
++            }
++        }
++        return null;
++    }
++
++    private boolean isAddedByServer(@Nonnull final Element delay)
++    {
++        return serverDomain.equals(delay.attributeValue("from"));
++    }
++
++    /**
++     * Calculates a hash of a message, disregarding what this server changes when it routes a message.
++     */
++    private String hash(@Nonnull final Message message)
++    {
++        final Message copy = message.createCopy();
++        if (copy.getTo() != null) {
++            copy.setTo(copy.getTo().asBareJID());
++        }
++        for (final Iterator<Element> iterator = copy.getElement().elementIterator(DELAY); iterator.hasNext(); ) {
++            if (isAddedByServer(iterator.next())) {
++                iterator.remove();
++            }
++        }
++        for (final Iterator<Element> iterator = copy.getElement().elementIterator(STANZA_ID); iterator.hasNext(); ) {
++            if (isIssuedByServer(iterator.next())) {
++                iterator.remove();
++            }
++        }
++        try {
++            return StringUtils.encodeHex(MessageDigest.getInstance("SHA-256").digest(copy.toXML().getBytes(StandardCharsets.UTF_8)));
++        } catch (NoSuchAlgorithmException e) {
++            throw new IllegalStateException("Every Java platform is required to support SHA-256.", e);
++        }
++    }
++
++    private boolean isIssuedByServer(@Nonnull final Element stanzaID)
++    {
++        try {
++            return serverDomain.equals(new JID(stanzaID.attributeValue("by")).getDomain());
++        } catch (IllegalArgumentException | NullPointerException e) {
++            return false;
++        }
++    }
++}
+diff --git a/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java b/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
+index 397f66a..6293f86 100644
+--- a/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
++++ b/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
+@@ -29,10 +29,12 @@ import org.mockito.MockedStatic;
+ import org.xmpp.packet.JID;
+ import org.xmpp.packet.Message;
+ 
++import java.util.HashMap;
+ import java.util.List;
+ import java.util.Optional;
+ 
+ import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNotEquals;
+ import static org.junit.Assert.assertNull;
+ import static org.junit.Assert.assertTrue;
+ import static org.mockito.ArgumentMatchers.any;
+@@ -42,6 +44,7 @@ import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.mockStatic;
+ import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.spy;
++import static org.mockito.Mockito.times;
+ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+ 
+@@ -75,7 +78,7 @@ public class ArchiveInterceptorTest
+         when(conversationManager.isConversation(any())).thenReturn(true);
+ 
+         // Evaluating privacy lists requires a database.
+-        interceptor = spy(new ArchiveInterceptor(conversationManager));
++        interceptor = spy(new ArchiveInterceptor(conversationManager, new RecentlyArchivedMessages(new HashMap<>(), "example.org")));
+         doReturn(false).when(interceptor).isBlockedByRecipient(any(), any());
+     }
+ 
+@@ -175,4 +178,64 @@ public class ArchiveInterceptorTest
+ 
+         verify(conversationManager, never()).processMessage(any(), any(), any(), any(), any());
+     }
++
++    /**
++     * A message that Openfire routes again, as it was not acknowledged by a session that ended, is not archived again. It
++     * keeps the identifier that is used in the archive.
++     */
++    @Test
++    public void testMessageThatIsRoutedAgainIsArchivedOnce() throws Exception
++    {
++        final Message message = message("<body>Hello!</body>");
++        route(message);
++        final Message again = message.createCopy();
++        addDelay(again, "example.org");
++
++        route(again);
++
++        verify(conversationManager, times(1)).processMessage(any(), any(), any(), any(), any());
++        assertEquals(1, stanzaIDs(again).size());
++        assertEquals(stanzaIDs(message).get(0).attributeValue("id"), stanzaIDs(again).get(0).attributeValue("id"));
++    }
++
++    /**
++     * Messages that are equal, but that are not routed again by Openfire, are distinct messages.
++     */
++    @Test
++    public void testEqualMessagesAreArchivedEach() throws Exception
++    {
++        final Message first = message("<body>Hello!</body>");
++        route(first);
++        final Message second = message("<body>Hello!</body>");
++        addDelay(second, "other.example");
++
++        route(second);
++
++        verify(conversationManager, times(2)).processMessage(any(), any(), any(), any(), any());
++        assertNotEquals(stanzaIDs(first).get(0).attributeValue("id"), stanzaIDs(second).get(0).attributeValue("id"));
++    }
++
++    /**
++     * A message cannot be kept out of the archive by having it look like a message that was archived before.
++     */
++    @Test
++    public void testOtherMessageWithDelayAndStanzaIDIsArchived() throws Exception
++    {
++        final Message first = message("<body>Hello!</body>");
++        route(first);
++        final String id = stanzaIDs(first).get(0).attributeValue("id");
++        final Message second = message("<body>Goodbye!</body><stanza-id xmlns='urn:xmpp:sid:0' id='" + id + "' by='" + RECIPIENT + "'/>");
++        addDelay(second, "example.org");
++
++        route(second);
++
++        verify(conversationManager, times(2)).processMessage(any(), any(), any(), any(), any());
++        assertEquals(1, stanzaIDs(second).size());
++        assertNotEquals(id, stanzaIDs(second).get(0).attributeValue("id"));
++    }
++
++    private static void addDelay(final Message message, final String from)
++    {
++        message.getElement().addElement("delay", "urn:xmpp:delay").addAttribute("stamp", "2026-12-24T00:00:00Z").addAttribute("from", from);
++    }
+ }

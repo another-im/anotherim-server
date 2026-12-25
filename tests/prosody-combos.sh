@@ -89,7 +89,7 @@ sed -i 's/^disable_sasl_mechanisms = { "PLAIN"; /disable_sasl_mechanisms = { /' 
 printf '\nComponent ("probe."..domain)\n\tcomponent_secret = "probe-secret"\n' >> "$cfg"
 printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    volumes:' \
     "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
-    "      - $root/prosody/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
+    "      - $root/prosody/modules/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
     "  postgres: {cpus: 0.5, mem_limit: 1g, command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]}" '  apushd: {cpus: 0.25, mem_limit: 256m}' \
     '  turn: {cpus: 0.25, mem_limit: 256m}' > "$state/combo.yaml"
 python3 - "$state/apushd/settings.json" <<'PY'

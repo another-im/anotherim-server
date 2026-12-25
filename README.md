@@ -251,7 +251,7 @@ database is for a trial and no more.
 Makefile, *.sh          the commands: env, dns, check, show, up, quota
 compose*.yaml           the containers, one file for each server and part
 components/             what each part is and needs
-ejabberd/               its image, configuration, patches, our modules
+ejabberd/               its image, configuration, what we take (upstream.txt), patches/, our modules/
 prosody/, openfire/     the same for the other two
 tests/                  live tests of all of it
 state/<domain>/         a deployment's settings, secrets and certificate (not in git)
@@ -271,7 +271,7 @@ what we change in it, in [docs/upstream.md](docs/upstream.md). The first to know
 
 MIT ([LICENSE](LICENSE)), with these exceptions:
 
-- `openfire/privilege-plugin/`: GPL-3.0, after tackygram's plugin by og9jcr2gy
+- `openfire/modules/privilege/`: GPL-3.0, after tackygram's plugin by og9jcr2gy
 - the patches to ejabberd: GPL-2.0 or later, as ejabberd
 - the patches to Openfire and Ignite Realtime's plugins: Apache-2.0
 

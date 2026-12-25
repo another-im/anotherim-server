@@ -56,5 +56,5 @@ them in our image alone.
 
 `make image SERVER=openfire PATCHES=0 PLUGIN=0` builds Openfire without our
 patches and plugin, to compare. The patches and what each mends:
-[openfire/patches](../openfire/patches/README.md); of all three servers:
+[openfire/patches](../openfire/patches/openfire/README.md); of all three servers:
 [upstream.md](upstream.md).

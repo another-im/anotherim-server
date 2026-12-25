@@ -1,0 +1,245 @@
+Subject: keeps every file in the configured directory (`plugin.httpfileupload.purgeEnabled=false`)
+Why: the plugin removes the oldest files once all of them take more than the disk has left
+Upstream: not offered; no ticket found; the library's issue 14 asks for it
+Applies-to: HTTP File Upload 1.5.1
+
+Add a property to retain all files
+
+The oldest files are removed when the total size of all files is larger than
+the remaining disc space. On a file system that is used for nothing else,
+this happens when it is half full. When a directory is configured for the
+storage of files, administrators can expect files to be retained in it. The
+new property plugin.httpfileupload.purgeEnabled disables the purge for such a
+directory. The default is unchanged.
+
+diff --git a/README.md b/README.md
+index 970833d..6b00d82 100644
+--- a/README.md
++++ b/README.md
+@@ -51,6 +51,15 @@ other directory for data storage, by providing the path for that directory in ei
+ the directory is expected to exist (this plugin will not attempt to create it if it is missing). Be sure that the 
+ process owner of the Openfire process has enough permissions to read and write in that directory.
+ 
++### Purging of files
++
++- System Property: `plugin.httpfileupload.purgeEnabled`
++
++When the total size of all files is larger than the remaining disc space, the oldest files are removed until that is no
++longer the case. This can happen while there is plenty of space left. To retain all files in the directory that is
++configured for data storage, set this property to `false`. Be sure to monitor the remaining disc space when doing so.
++The temporary directory that is used by default is always purged.
++
+ ### Maximum file size
+ 
+ - XML property: `plugin.httpfileupload.serverspecific.maxFileSize`
+diff --git a/readme.html b/readme.html
+index 3ab268a..2420fc3 100644
+--- a/readme.html
++++ b/readme.html
+@@ -127,6 +127,19 @@
+     that the process owner of the Openfire process has enough permissions to read and write in that directory.
+ </p>
+ 
++<h3>Purging of files</h3>
++
++<table>
++    <tr><th>System Property</th> <td><samp>plugin.httpfileupload.purgeEnabled</samp></td></tr>
++</table>
++
++<p>
++    When the total size of all files is larger than the remaining disc space, the oldest files are removed until that is
++    no longer the case. This can happen while there is plenty of space left. To retain all files in the directory that is
++    configured for data storage, set this property to <samp>false</samp>. Be sure to monitor the remaining disc space
++    when doing so. The temporary directory that is used by default is always purged.
++</p>
++
+ <h3>Maximum file size</h3>
+ 
+ <table>
+diff --git a/src/i18n/httpfileupload_i18n.properties b/src/i18n/httpfileupload_i18n.properties
+index 22bc222..5dfd60b 100644
+--- a/src/i18n/httpfileupload_i18n.properties
++++ b/src/i18n/httpfileupload_i18n.properties
+@@ -9,6 +9,7 @@ system_property.plugin.httpfileupload.clamavConnectionTimeout=Controls the conne
+ system_property.plugin.httpfileupload.fileRepo=Defines the file system path (directory) in which data is stored on the server. If the path is absent, or invalid, a temporary directory will be used.
+ system_property.plugin.httpfileupload.localUsersOnly=Controls if only users that are registered with this server, and components of this server, can upload files.
+ system_property.plugin.httpfileupload.maxFileSize=Defines the maximum size (in bytes) of files that can be uploaded.
++system_property.plugin.httpfileupload.purgeEnabled=Controls if the oldest files are removed when the size of all files is larger than the remaining disc space. Applies to a configured directory, not to the temporary directory that is used by default.
+ 
+ # admin page setting
+ httpfileupload.settings.title = Http File Upload Settings
+diff --git a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
+index 42bd3fc..11a65f3 100644
+--- a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
++++ b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
+@@ -50,7 +50,6 @@ import nl.goodbytes.xmpp.xep0363.Repository;
+ import nl.goodbytes.xmpp.xep0363.RepositoryManager;
+ import nl.goodbytes.xmpp.xep0363.SlotManager;
+ import nl.goodbytes.xmpp.xep0363.clamav.ClamavMalwareScanner;
+-import nl.goodbytes.xmpp.xep0363.repository.DirectoryRepository;
+ import nl.goodbytes.xmpp.xep0363.repository.TempDirectoryRepository;
+ 
+ /**
+@@ -148,6 +147,17 @@ public class HttpFileUploadPlugin implements Plugin, PropertyEventListener
+         .setPlugin("HTTP File Upload")
+         .build();
+ 
++    /**
++     * Controls if the oldest files are removed from the directory that is configured by {@link #FILE_REPO}, when the size
++     * of all files is larger than the remaining disc space. When disabled, files are never removed by this plugin.
++     */
++    public static final SystemProperty<Boolean> PURGE_ENABLED = SystemProperty.Builder.ofType(Boolean.class)
++        .setKey("plugin.httpfileupload.purgeEnabled")
++        .setDefaultValue(true)
++        .setDynamic(true)
++        .setPlugin("HTTP File Upload")
++        .build();
++
+     /**
+      * Controls if only users that are registered with this server, and components of this server (such as gateways), can
+      * upload files. When disabled, any entity that can exchange stanzas with this server can do so, which includes the
+@@ -445,7 +455,7 @@ public class HttpFileUploadPlugin implements Plugin, PropertyEventListener
+             else {
+                 try {
+                     final Path path = Paths.get( fileRepo );
+-                    repository = new DirectoryRepository( path );
++                    repository = new PersistentDirectoryRepository( path, PURGE_ENABLED::getValue );
+ 
+                 } catch ( InvalidPathException e ) {
+                     Log.error( "Invalid value for 'fileRepo' option: " + e.getMessage() );
+diff --git a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/PersistentDirectoryRepository.java b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/PersistentDirectoryRepository.java
+new file mode 100644
+index 0000000..d30f190
+--- /dev/null
++++ b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/PersistentDirectoryRepository.java
+@@ -0,0 +1,50 @@
++/*
++ * Copyright (c) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.igniterealtime.openfire.plugins.httpfileupload;
++
++import nl.goodbytes.xmpp.xep0363.repository.DirectoryRepository;
++
++import javax.annotation.Nonnull;
++import java.io.IOException;
++import java.nio.file.Path;
++import java.util.function.BooleanSupplier;
++
++/**
++ * A repository of files, backed by a regular directory, for which the periodic purge of files can be disabled.
++ */
++class PersistentDirectoryRepository extends DirectoryRepository
++{
++    private final BooleanSupplier isPurgeEnabled;
++
++    /**
++     * @param path The directory.
++     * @param isPurgeEnabled Evaluates if the oldest files are to be removed when they take more space than is left.
++     */
++    PersistentDirectoryRepository( @Nonnull final Path path, @Nonnull final BooleanSupplier isPurgeEnabled )
++    {
++        super( path );
++        this.isPurgeEnabled = isPurgeEnabled;
++    }
++
++    @Override
++    public void purge() throws IOException
++    {
++        if ( isPurgeEnabled.getAsBoolean() )
++        {
++            super.purge();
++        }
++    }
++}
+diff --git a/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/PersistentDirectoryRepositoryTest.java b/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/PersistentDirectoryRepositoryTest.java
+new file mode 100644
+index 0000000..d9805ed
+--- /dev/null
++++ b/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/PersistentDirectoryRepositoryTest.java
+@@ -0,0 +1,74 @@
++/*
++ * Copyright (c) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.igniterealtime.openfire.plugins.httpfileupload;
++
++import org.junit.Before;
++import org.junit.Rule;
++import org.junit.Test;
++import org.junit.rules.TemporaryFolder;
++
++import java.io.File;
++import java.io.IOException;
++import java.io.RandomAccessFile;
++
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++/**
++ * Verifies the implementation of {@link PersistentDirectoryRepository}.
++ */
++public class PersistentDirectoryRepositoryTest
++{
++    @Rule
++    public TemporaryFolder folder = new TemporaryFolder();
++
++    private File file;
++
++    /**
++     * Creates a file with a size that is larger than the remaining disc space (without using that much space).
++     */
++    @Before
++    public void setUp() throws IOException
++    {
++        file = folder.newFile();
++        try ( final RandomAccessFile content = new RandomAccessFile( file, "rw" ) )
++        {
++            content.setLength( folder.getRoot().getUsableSpace() + 1024L * 1024L * 1024L );
++        }
++    }
++
++    /**
++     * When enabled, files are purged when they are larger than the remaining disc space.
++     */
++    @Test
++    public void testPurgeEnabled() throws IOException
++    {
++        new PersistentDirectoryRepository( folder.getRoot().toPath(), () -> true ).initialize();
++
++        assertFalse( file.exists() );
++    }
++
++    /**
++     * When disabled, files are retained, whatever the remaining disc space is.
++     */
++    @Test
++    public void testPurgeDisabled() throws IOException
++    {
++        new PersistentDirectoryRepository( folder.getRoot().toPath(), () -> false ).initialize();
++
++        assertTrue( file.exists() );
++    }
++}

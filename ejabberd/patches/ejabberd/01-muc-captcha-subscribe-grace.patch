@@ -1,0 +1,32 @@
+Subject: a CAPTCHA solved to subscribe to a room (MUC/Sub) counts for the next join
+Why: the same person was asked again
+Upstream: offered https://github.com/processone/ejabberd/pull/4683
+Applies-to: ejabberd 26.12
+
+mod_muc_room: a MUC/Sub subscribe's CAPTCHA solve noted for the grace period
+
+processone/ejabberd#4660 (a subscribe that passed the CAPTCHA is
+answered) and #4659 (captcha_grace_period) went in separately: a join's
+solve is noted for the grace period, a subscribe's is not, so a user who
+subscribed through the CAPTCHA is challenged again at its next join.
+This notes it too (muc_captcha_room_tests' subscribe_then_rejoin). Upstream
+PR processone/ejabberd#4683.
+
+diff --git a/src/mod_muc_room.erl b/src/mod_muc_room.erl
+index 55113f5..3151deb 100644
+--- a/src/mod_muc_room.erl
++++ b/src/mod_muc_room.erl
+@@ -991,9 +991,11 @@ handle_info({captcha_succeed, From}, normal_state,
+ 		   {Nick, #iq{} = IQ} ->
+ 		       %% A MUC/Sub subscribe held for the CAPTCHA: add_new_user/4
+ 		       %% returns the reply beside the new state, as for
+-		       %% process_iq_mucsub/3
++		       %% process_iq_mucsub/3. The solve is noted for the grace
++		       %% period as a join's is.
+ 		       Robots = maps:put(From, passed, StateData#state.robots),
+-		       StateData1 = StateData#state{robots = Robots},
++		       StateData1 = note_captcha_pass(
++				      From, StateData#state{robots = Robots}),
+ 		       case add_new_user(From, Nick, IQ, StateData1) of
+ 			   {result, Res, StateData2} ->
+ 			       ejabberd_router:route(xmpp:make_iq_result(IQ, Res)),

@@ -1,10 +1,11 @@
 # anotherim-server's ejabberd: upstream's release 26.12, built from source at
 # its tag (with the xmpp library its rebar.lock pins) with the patches it
-# lacks (ejabberd/patches/, in the order of its series), as a release of its
+# lacks (ejabberd/patches/ejabberd/, by their numbers), as a release of its
 # own Erlang/OTP 28 runtime on Debian trixie, with the organisation's modules
 # compiled against that release with its own erl, which is the only pairing
 # BEAM files are safe in. The modules are ejabberd/modules/*; where each patch
-# stands upstream: ejabberd/patches/series and docs/upstream.md.
+# stands upstream: its header and docs/upstream.md. What is taken from where:
+# ejabberd/upstream.txt, which the Makefile (--build-arg) and upstream.sh read.
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is
@@ -29,9 +30,9 @@
 # build's toolchain. The build context is the repository root (Makefile).
 # Everything downloaded is pinned by SHA-256 or commit; the base images by
 # digest.
-ARG DEBIAN_IMAGE=docker.io/library/debian@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c
-ARG ERLANG_IMAGE=docker.io/library/erlang@sha256:c4bccaf81286162e05f6fc6fef3d2d8d005c99a7bf16a8f6557435af75f14010
-ARG EJABBERD_VERSION=26.12
+ARG DEBIAN_IMAGE
+ARG ERLANG_IMAGE
+ARG EJABBERD_VERSION
 
 # ---- the Erlang/OTP 28 image: eunit, and the release's build
 FROM ${ERLANG_IMAGE} AS otp
@@ -39,8 +40,6 @@ FROM ${ERLANG_IMAGE} AS otp
 # ---- release: ejabberd, patched, as upstream's release
 FROM otp AS release
 ARG EJABBERD_VERSION
-ARG EJABBERD_SRC_URL=https://github.com/processone/ejabberd/archive/refs/tags/${EJABBERD_VERSION}.tar.gz
-ARG EJABBERD_SRC_SHA256=9944fa2dcecbd6802ccd775d624292bfb0941be397984e7c41c21fdb5ff1eb62
 RUN set -eux; \
     apt-get update -q; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
@@ -48,17 +47,14 @@ RUN set -eux; \
         libexpat1-dev libyaml-dev libssl-dev zlib1g-dev libsqlite3-dev \
         libpam0g-dev; \
     rm -rf /var/lib/apt/lists/*
-COPY ejabberd/patches /build/patches
+COPY upstream.sh ejabberd/upstream.txt /build/upstream/
+COPY ejabberd/patches/ejabberd /build/patches
 # the source at the tag, ejabberd's patches applied, configured, its
 # dependencies fetched (rebar.lock's)
 RUN set -eux; \
-    series=$(grep -v '^#' /build/patches/series); \
-    test "$(echo "$series" | sort)" = "$(cd /build/patches && ls *.patch | sort)"; \
-    mkdir -p /build/src; cd /build/src; \
-    curl -fsSL -o /build/ejabberd.tar.gz "$EJABBERD_SRC_URL"; \
-    echo "$EJABBERD_SRC_SHA256  /build/ejabberd.tar.gz" | sha256sum -c -; \
-    tar xzf /build/ejabberd.tar.gz --strip-components=1; rm /build/ejabberd.tar.gz; \
-    for p in $series; do patch -p1 --no-backup-if-mismatch -F0 < "/build/patches/$p"; done; \
+    /build/upstream/upstream.sh fetch /build/upstream/upstream.txt ejabberd /build/src; \
+    /build/upstream/upstream.sh patch /build/patches /build/src; \
+    cd /build/src; \
     ./autogen.sh; \
     ./configure --with-rebar=rebar3 --enable-user=ejabberd \
         --enable-pgsql --enable-mysql --enable-sqlite --enable-redis \
@@ -132,7 +128,7 @@ COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
 COPY ejabberd/modules/mod_message_bounds /build/mod_message_bounds
-COPY ejabberd/patches/test /build/patches/test
+COPY ejabberd/patches/ejabberd/test /build/patches/test
 COPY --from=release /build/patched /build/patched
 COPY --from=release /build/patched-test /build/patched-test
 COPY --from=release /build/patched.list /build/patched.list

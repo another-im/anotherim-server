@@ -70,7 +70,7 @@ window=20       # the sealed wake's, a minute without this
 echo "apush_sealed_window = $window" | cat - "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
 printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    ports: !reset []' '    volumes:' \
     "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
-    "      - $root/prosody/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
+    "      - $root/prosody/modules/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
     "  postgres: {cpus: 0.5, mem_limit: 1g, command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]}" '  apushd: {cpus: 0.25, mem_limit: 256m}' \
     '  turn: {cpus: 0.25, mem_limit: 256m, ports: !reset []}' '  mux: {cpus: 1, mem_limit: 1g, ports: !reset []}' > "$state/combo.yaml"
 python3 - "$state/apushd/settings.json" <<'PY'
@@ -250,7 +250,7 @@ PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 gap=16      # an apushd that does not know apushSealed lets one wake-up through per 15 seconds and phone
 summaries() {       # summaries TOKEN: what was pushed to it, opened, one JSON a line
     { apushd_log | grep -F 'msg="demo push envelope"' | grep -F "token=$(fp "$1") " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p'; } |
-        "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 || true
+        "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/modules/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 || true
 }
 ids() { summaries "$1" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | xargs; }
 sealed_row() {      # sealed_row WHO ROOM WHAT

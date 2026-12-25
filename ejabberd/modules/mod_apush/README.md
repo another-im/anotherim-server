@@ -67,7 +67,7 @@ without the feature a plain one. The App Server gets `pushModule`,
 secret), the sealed summary, `apushKind` and `apushCollapse` as our own
 apushd does, and beside a message's summary, and a call's without a key,
 `last-message-body` with the text `New message`. PushKit (an iPhone's calls
-to a closed app) needs an apushd of the server's own. `prosody/mod_apush`
+to a closed app) needs an apushd of the server's own. `prosody/modules/mod_apush`
 does the same.
 
 ## What a client registers

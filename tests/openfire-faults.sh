@@ -7,8 +7,8 @@
 # EXPECTED: a text in such an error's first lines, from the test that causes it.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-changed=$(sed -n 's|^+++ b/.*src/\(main/\)\{0,1\}java/\(.*\)\.java.*|\2|p' "$root"/openfire/patches/*.patch "$root"/openfire/*-patches/*.patch | sort -u | tr / . )
-ours=$(cd "$root/openfire" && find plugin/src/main privilege-plugin/src/main -name '*.java' | sed 's|.*/||; s|\.java$||')
+changed=$(sed -n 's|^+++ b/.*src/\(main/\)\{0,1\}java/\(.*\)\.java.*|\2|p' "$root"/openfire/patches/*/*.patch | sort -u | tr / . )
+ours=$(cd "$root/openfire" && find modules/*/src/main -name '*.java' | sed 's|.*/||; s|\.java$||')
 { for e in "$@"; do echo "expected $e"; done; for c in $changed; do echo "class $c"; echo "logger ${c##*.}"; done; for c in $ours; do echo "logger $c"; done; echo; cat; } | awk '
     !body && /^$/ { body = 1; next }
     !body { what = $1; sub(/^[a-z]+ /, ""); if (what == "expected") expected[$0]; else if (what == "class") class[$0]; else logger[$0]; next }

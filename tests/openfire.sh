@@ -43,7 +43,7 @@ MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:latest}
 # a JDK: the one the image is built with
-JAVA_IMAGE=${JAVA_IMAGE:-$(sed -n 's/^FROM \(.*maven@[^ ]*\) AS build$/\1/p' "$root/openfire/Dockerfile")}
+JAVA_IMAGE=${JAVA_IMAGE:-$("$root/upstream.sh" image openfire maven)}
 # a device's key pair, for the pushes
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
@@ -262,7 +262,7 @@ out=$(roomlog)
 show
 check "its archive read by another" matches "^archived room@.*hello room"
 # what one session writes at once has one date to the millisecond: the archive gives it back by its ids, in the order it
-# came (monitoring-patches/03-page-order). Accounts and a room of their own: the other cases read their first page alone
+# came (openfire/patches/monitoring/03-page-order). Accounts and a room of their own: the other cases read their first page alone
 for u in walter wendy; do octl register $u secret-$u >/dev/null; done
 out=$(c burst walter@$DOMAIN secret-walter wendy@$DOMAIN secret-wendy 60 20
       c burst walter@$DOMAIN secret-walter wendy@$DOMAIN secret-wendy 60 20 burst@conference.$DOMAIN)

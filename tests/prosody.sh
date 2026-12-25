@@ -212,7 +212,7 @@ check "ann enables push, apushd's Web Push key reaches her" has enabled "webpush
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "the text" >/dev/null
 wait_for 20 logged apushd 'demo push envelope' || true
 out=$(compose logs --no-log-prefix apushd 2>&1 | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' |
-    "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 || true)
+    "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/modules/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 || true)
 sed 's/^/      /' <<<"$out"
 check "bob's message is pushed to the demo module, sealed; the device's key opens it: bob, as the roster names him" \
     eval 'matches "\"chat\":\"bob@$DOMAIN\"" && matches "\"name\":\"Bob\"" && ! matches "the text"'
@@ -231,7 +231,7 @@ check "a call reaches her PushKit registration, sealed, and nothing else does" \
 both="token=#$(printf tok-both | sha256sum | cut -c1-8)"
 told() {    # what was pushed to that phone, opened: ACCOUNT CHAT TIME(ms), one a line
     compose logs --no-log-prefix apushd 2>&1 | grep 'msg="demo push envelope"' | grep -F "$both " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' |
-        "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 |
+        "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/modules/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 |
         python3 -c 'import json, sys
 for l in sys.stdin:
     s = json.loads(l)

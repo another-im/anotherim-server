@@ -1,0 +1,160 @@
+Subject: keeps the connections there are when a certificate is renewed
+Why: a certificate is renewed while the server runs; without it `openfire/entrypoint.sh` starts Openfire again
+  for a new one
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Certificate reload: leave the established connections as they are
+
+When a certificate store changes, new connections use its new content, and
+the TLS of the connections there are goes on as it was negotiated.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/NettyConnectionAcceptor.java b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/NettyConnectionAcceptor.java
+index 4641f79..dc32087 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/NettyConnectionAcceptor.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/NettyConnectionAcceptor.java
+@@ -16,6 +16,7 @@
+ 
+ package org.jivesoftware.openfire.spi;
+ 
++import com.google.common.annotations.VisibleForTesting;
+ import io.netty.bootstrap.ServerBootstrap;
+ import io.netty.channel.Channel;
+ import io.netty.channel.ChannelHandler;
+@@ -45,8 +46,6 @@ import java.util.concurrent.CountDownLatch;
+ import java.util.concurrent.ThreadFactory;
+ import java.util.concurrent.TimeUnit;
+ 
+-import static org.jivesoftware.openfire.nio.NettyConnection.SSL_HANDLER_NAME;
+-import static org.jivesoftware.openfire.nio.NettyConnectionHandler.CONNECTION;
+ import static org.jivesoftware.openfire.nio.NettySessionInitializer.GRACEFUL_SHUTDOWN_QUIET_PERIOD;
+ import static org.jivesoftware.openfire.nio.NettySessionInitializer.GRACEFUL_SHUTDOWN_TIMEOUT;
+ 
+@@ -174,7 +173,8 @@ public class NettyConnectionAcceptor extends ConnectionAcceptor {
+      * Allows various bulk operations to be made on them such as pipeline modification & broadcast messages.
+      * Closed Channels are automatically removed.
+      */
+-    private final ChannelGroup allChannels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
++    @VisibleForTesting
++    final ChannelGroup allChannels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
+ 
+     private final Logger Log;
+     private Channel mainChannel;
+@@ -317,42 +317,9 @@ public class NettyConnectionAcceptor extends ConnectionAcceptor {
+ 
+     @Override
+     public synchronized void reconfigure(ConnectionConfiguration configuration) {
++        // TLS that has been negotiated on an established connection does not depend on the content of the certificate
++        // stores. New connections do: their TLS handler is created from the current content.
+         this.configuration = configuration;
+-
+-        if (isDirectTLSConfigured(configuration)) {
+-            addNewSslHandlerToAllChannels();
+-        } else {
+-            // The acceptor is in 'startTLS' mode. Remove TLS filter
+-            removeSslHandlerFromAllChannels();
+-        }
+-    }
+-
+-    /**
+-     * Remove TLS filter from all channels of this acceptor
+-     */
+-    private void removeSslHandlerFromAllChannels() {
+-        this.allChannels
+-            .stream()
+-            .map(Channel::pipeline)
+-            .filter(pipeline -> pipeline.toMap().containsKey(SSL_HANDLER_NAME))
+-            .forEach(pipeline -> pipeline.remove(SSL_HANDLER_NAME));
+-    }
+-
+-    /**
+-     * Add or replace TLS filter in all channels of this acceptor
+-     */
+-    private void addNewSslHandlerToAllChannels() {
+-        this.allChannels.forEach(channel ->
+-        {
+-            if (channel.pipeline().toMap().containsKey(SSL_HANDLER_NAME)) {
+-                channel.pipeline().remove(SSL_HANDLER_NAME);
+-            }
+-            try {
+-                channel.attr(CONNECTION).get().startTLS(false, true);
+-            } catch (Exception e) {
+-                Log.error("An exception occurred while reloading the TLS configuration.", e);
+-            }
+-        });
+     }
+ 
+     private boolean isDirectTLSConfigured() {
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/spi/NettyConnectionAcceptorReconfigureTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/spi/NettyConnectionAcceptorReconfigureTest.java
+new file mode 100644
+index 0000000..2f2e401
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/spi/NettyConnectionAcceptorReconfigureTest.java
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.spi;
++
++import io.netty.channel.ChannelDuplexHandler;
++import io.netty.channel.ChannelHandler;
++import io.netty.channel.embedded.EmbeddedChannel;
++import org.jivesoftware.openfire.Connection;
++import org.jivesoftware.openfire.nio.NettyConnection;
++import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.EnumSource;
++
++import static org.junit.jupiter.api.Assertions.assertSame;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++import static org.mockito.Mockito.doReturn;
++import static org.mockito.Mockito.mock;
++
++/**
++ * Verifies that {@link NettyConnectionAcceptor#reconfigure(ConnectionConfiguration)}, which is invoked when the content of
++ * a certificate store changes, does not affect connections that are already established.
++ */
++public class NettyConnectionAcceptorReconfigureTest
++{
++    /**
++     * Asserts that the TLS handler of an established connection is neither removed nor replaced.
++     */
++    @ParameterizedTest
++    @EnumSource(value = Connection.TLSPolicy.class, names = {"required", "directTLS"})
++    public void testReconfigureLeavesTlsOfEstablishedConnectionAlone(final Connection.TLSPolicy tlsPolicy)
++    {
++        // Setup test fixture.
++        final NettyConnectionAcceptor acceptor = new NettyConnectionAcceptor(configuration(tlsPolicy));
++        final ChannelHandler tlsHandler = new ChannelDuplexHandler();
++        final EmbeddedChannel channel = new EmbeddedChannel();
++        channel.pipeline().addFirst(NettyConnection.SSL_HANDLER_NAME, tlsHandler);
++        acceptor.allChannels.add(channel);
++
++        // Execute system under test.
++        acceptor.reconfigure(configuration(tlsPolicy));
++
++        // Verify result.
++        assertSame(tlsHandler, channel.pipeline().get(NettyConnection.SSL_HANDLER_NAME), "The TLS handler of an established connection should be left in place.");
++        assertTrue(channel.isOpen(), "An established connection should not be closed.");
++    }
++
++    private static ConnectionConfiguration configuration(final Connection.TLSPolicy tlsPolicy)
++    {
++        final ConnectionConfiguration result = mock(ConnectionConfiguration.class);
++        doReturn(ConnectionType.SOCKET_C2S).when(result).getType();
++        doReturn(tlsPolicy).when(result).getTlsPolicy();
++        doReturn(1).when(result).getMaxThreadPoolSize();
++        return result;
++    }
++}

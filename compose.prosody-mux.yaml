@@ -1,5 +1,5 @@
 # The group rooms (MUX=1) with SERVER=prosody: compose.mux.yaml's services,
-# reaching Prosody. Everything said there holds; the guests are prosody/mod_guests's.
+# reaching Prosody. Everything said there holds; the guests are prosody/modules/mod_guests's.
 services:
   mux:
     extends: {file: compose.mux.yaml, service: mux}

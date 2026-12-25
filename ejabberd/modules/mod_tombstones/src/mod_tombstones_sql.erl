@@ -29,7 +29,7 @@ init(Host, _Opts) ->
 
 %% Nodes started at once on one PostgreSQL make the table one at a time (IF
 %% NOT EXISTS alone races there: the later CREATE fails on pg_type), under
-%% the lock ejabberd's own schema updates take (ejabberd-sql-schema-lock.patch).
+%% the lock ejabberd's own schema updates take (12-sql-schema-lock.patch).
 sql_lock(DBType) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">> || DBType == pgsql].
 
 %% The unique index is the one store/3's upsert names: ejabberd leaves

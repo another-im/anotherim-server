@@ -365,9 +365,9 @@ mk env DOMAIN=rp.$D IP=192.0.2.8 SERVER=prosody >/dev/null
 check "with it, RESERVED_NAMES is that list (no admin by name there)" line "$t/state/rp.$D/settings.env" 'RESERVED_NAMES=root front.desk'
 check "Openfire's anonymous logins are off at every start: the plugin turns them on once its fence is up" \
     eval 'grep -qx "xmpp.auth.anonymous = false" "$root/openfire/openfire.properties" && grep -qxF "plugin.anotherim.guests.on = \${GUESTS}" "$root/openfire/openfire.properties"'
-check "the Openfire plugin's list is the file itself" cmp -s "$root/reserved-names" "$root/openfire/plugin/src/main/resources/reserved-names"
+check "the Openfire plugin's list is the file itself" cmp -s "$root/reserved-names" "$root/openfire/modules/anotherim/src/main/resources/reserved-names"
 check "the proof of work's web page runs the same script on Openfire as on ejabberd" \
-    cmp -s <(sed -n '/^+pow_script() ->/,/^+    >>\./s/^+      "\(.*\)\\n"$/\1/p' "$root/ejabberd/patches/ejabberd-captcha-pow-web.patch") "$root/openfire/plugin/src/main/resources/captcha/pow.js"
+    cmp -s <(sed -n '/^+pow_script() ->/,/^+    >>\./s/^+      "\(.*\)\\n"$/\1/p' "$root/ejabberd/patches/ejabberd/06-captcha-pow-web.patch") "$root/openfire/modules/anotherim/src/main/resources/captcha/pow.js"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
 check "SERVER=openfire: no line without the file" eval '! grep -q RESERVED "$t/state/ro.$D/settings.env"'
 printf '%s\n' root front.desk > "$t/state/ro.$D/reserved-names"
@@ -615,9 +615,9 @@ for s in ejabberd openfire; do
 done
 check "the script of the proof of work's page is ejabberd's, byte for byte" python3 - "$root" <<'PY'
 import ast, re, sys
-patch = open(sys.argv[1] + "/ejabberd/patches/ejabberd-captcha-pow-web.patch").read()
+patch = open(sys.argv[1] + "/ejabberd/patches/ejabberd/06-captcha-pow-web.patch").read()
 lines = re.search(r"\+pow_script\(\) ->\n\+    <<\n(.*?)\+    >>\.\n", patch, re.S).group(1).splitlines()
-page = open(sys.argv[1] + "/prosody/mod_captcha_pow/page.lib.lua").read()
+page = open(sys.argv[1] + "/prosody/modules/mod_captcha_pow/page.lib.lua").read()
 sys.exit("".join(ast.literal_eval(l[1:].strip()) for l in lines) != page.split("[==[\n")[1].split("]==]")[0])
 PY
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \

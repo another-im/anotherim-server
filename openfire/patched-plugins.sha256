@@ -1,7 +1,0 @@
-# Ignite Realtime's own plugins (Apache-2.0) that are built with patches of ours
-# (<file>-patches/), each from the source of its release:
-#   https://github.com/igniterealtime/openfire-<repository>-plugin/archive/refs/tags/v<version>.tar.gz
-# Columns: SHA-256, name, repository, version.
-69d9bdec090d40baa3723ce2aa6bf553f666529b95354ed4c0150b6ed8d9b86c  monitoring  monitoring  2.8.1
-0bb197fd778a8a2761f7c308f1c5c6966106a3451ccf4f076cae8d4c7cd6c67f  httpfileupload  httpFileUpload  1.5.1
-869e8c60e970e42196f5494a72208c8f63a202134e6d77b14507531e9c199bb5  externalservicediscovery  externalservicediscovery  1.0.4

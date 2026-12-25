@@ -244,7 +244,7 @@ listen:
     ## the deployment's business, not the server's. /captcha: a challenge's
     ## web page (captcha_url auto finds it here), where a client that cannot
     ## solve the proof of work in band (a captcha_protected room's join) has
-    ## the browser solve it (ejabberd-captcha-pow-web.patch).
+    ## the browser solve it (06-captcha-pow-web.patch).
     port: 5443
     ip: "::"
     module: ejabberd_http
@@ -626,7 +626,7 @@ modules:
   ## grant on pubsub lets it write, on the user's behalf, the user's
   ## Telegram groups into their PEP as XEP-0402 bookmarks (tackygram 0.4).
   ## Of pubsub each gateway gets the nodes it needs, by name (`nodes`,
-  ## ejabberd/patches/ejabberd-privilege-nodes.patch), never all of it: that
+  ## ejabberd/patches/ejabberd/17-privilege-nodes.patch), never all of it: that
   ## would be everybody's OMEMO device lists too.
   ## The Delta Chat gateway gets the same but the blocklist (deltagram keeps
   ## its own): the people the user exchanged mail with in their roster with
@@ -762,7 +762,7 @@ modules:
     max_size: 104857600
     slot_timeout: 10 minutes
     ## people delete files they uploaded, as proposed for XEP-0363 (xsf/xeps
-    ## 1584; ejabberd-http-upload-delete.patch, where it is off by default)
+    ## 1584; 16-http-upload-delete.patch, where it is off by default)
     allow_delete: UPLOAD_DELETE
     custom_headers:
       "Access-Control-Allow-Origin": "*"

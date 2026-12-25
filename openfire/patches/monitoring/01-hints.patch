@@ -1,0 +1,440 @@
+Subject: keeps no message its sender marked `<no-store/>` or `<no-permanent-store/>` (XEP-0334)
+Why: such a message is not to outlive its delivery
+Upstream: not offered; issue [359](https://github.com/igniterealtime/openfire-monitoring-plugin/issues/359),
+  open
+Applies-to: Monitoring 2.8.1
+
+Do not archive messages that are not to be stored (XEP-0334)
+
+A sender can ask that a message is not stored, with the 'no-store' or the
+'no-permanent-store' hint of XEP-0334. The content of such a message is no
+longer stored in the personal archives and the room archives. The message
+still counts as activity of its conversation, as statistics of conversations
+do not hold any content.
+
+diff --git a/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java b/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
+index c3890b7..0aa1301 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
++++ b/src/java/org/jivesoftware/openfire/archive/ArchiveInterceptor.java
+@@ -111,6 +111,10 @@ public class ArchiveInterceptor implements PacketInterceptor {
+             // Note: XHTML messages should always include a body so we should be ok. It's
+             // possible that we may need special XHTML filtering in the future, however.
+             if (message.getBody() != null) {
++                // The content of a message is stored only when the archiving rules allow for that. Other messages are
++                // part of a conversation, but only the metadata of that conversation is affected by them.
++                final boolean isArchived = conversationManager.isMessageArchivingEnabled() && ArchivingRules.isArchivable(message);
++
+                 // Only process messages that are between two users, group chat rooms, or gateways.
+                 if (conversationManager.isConversation(message)) {
+                     //take care on blocklist
+@@ -132,7 +136,7 @@ public class ArchiveInterceptor implements PacketInterceptor {
+                         // Note that no identifier is added for the archive of the sender: that would allow the
+                         // recipient to learn the identifier that is used in the archive of the sender. The identifier
+                         // for the archive of the sender is added when the message is archived (below).
+-                        if (to != null && conversationManager.isMessageArchivingEnabled()) {
++                        if (to != null && isArchived) {
+                             ArchiveStanzaIDUtil.addStanzaIDToRoutedStanza(message, to);
+                         }
+                         return;
+@@ -142,23 +146,19 @@ public class ArchiveInterceptor implements PacketInterceptor {
+                     // user) to the representation of the stanza that is stored in the archive. Unlike the identifier
+                     // that is generated for the recipient (above), this identifier is not added to the stanza that is
+                     // being routed: it is added to a copy of that stanza, leaving the original unmodified.
+-                    final String stanza = conversationManager.isMessageArchivingEnabled()
+-                            ? ArchiveStanzaIDUtil.getArchivableStanzaXml(message, message.getFrom(), to)
+-                            : message.toXML();
++                    final String stanza = isArchived ? ArchiveStanzaIDUtil.getArchivableStanzaXml(message, message.getFrom(), to) : null;
++                    final String body = isArchived ? message.getBody() : null;
+ 
+                     // Process this event in the senior cluster member or local JVM when not in a cluster
+                     if (ClusterManager.isSeniorClusterMember()) {
+-                        conversationManager.processMessage(message.getFrom(), message.getTo(), message.getBody(), stanza, new Date());
++                        conversationManager.processMessage(message.getFrom(), message.getTo(), body, stanza, new Date());
+                     }
+                     else {
+                         JID sender = message.getFrom();
+                         JID receiver = message.getTo();
+                         ConversationEventsQueue eventsQueue = conversationManager.getConversationEventsQueue();
+                         eventsQueue.addChatEvent(conversationManager.getConversationKey(sender, receiver),
+-                                ConversationEvent.chatMessageReceived(sender, receiver,
+-                                        conversationManager.isMessageArchivingEnabled() ? message.getBody() : null,
+-                                        conversationManager.isMessageArchivingEnabled() ? stanza : null,
+-                                        new Date()));
++                                ConversationEvent.chatMessageReceived(sender, receiver, body, stanza, new Date()));
+                     }
+                 }
+             }
+@@ -172,7 +172,7 @@ public class ArchiveInterceptor implements PacketInterceptor {
+      * @param to The addressee of the message (can be null).
+      * @return true if the message is to be blocked, otherwise false.
+      */
+-    private boolean isBlockedByRecipient(final Message message, final JID to) {
++    boolean isBlockedByRecipient(final Message message, final JID to) {
+         if (to == null || to.getNode() == null) {
+             return false;
+         }
+diff --git a/src/java/org/jivesoftware/openfire/archive/ArchivingRules.java b/src/java/org/jivesoftware/openfire/archive/ArchivingRules.java
+new file mode 100644
+index 0000000..46d8096
+--- /dev/null
++++ b/src/java/org/jivesoftware/openfire/archive/ArchivingRules.java
+@@ -0,0 +1,56 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.archive;
++
++import org.xmpp.packet.Message;
++
++import javax.annotation.Nonnull;
++
++/**
++ * Decides which messages are stored in the message archives.
++ */
++public class ArchivingRules
++{
++    /**
++     * The namespace of XEP-0334 'Message Processing Hints'.
++     */
++    private static final String HINTS = "urn:xmpp:hints";
++
++    private ArchivingRules() {}
++
++    /**
++     * Returns true when a message is to be stored in a message archive.
++     *
++     * A message of which the sender asks that it is not stored, by means of the 'no-store' or 'no-permanent-store' hint
++     * that is defined in XEP-0334, is not stored. Any other message is stored when it has a body.
++     *
++     * @param message The message to evaluate (cannot be null).
++     * @return true if the message is to be stored in an archive, otherwise false.
++     * @see <a href="https://xmpp.org/extensions/xep-0334.html">XEP-0334: Message Processing Hints</a>
++     */
++    public static boolean isArchivable(@Nonnull final Message message)
++    {
++        if (hasHint(message, "no-store") || hasHint(message, "no-permanent-store")) {
++            return false;
++        }
++        return message.getBody() != null;
++    }
++
++    private static boolean hasHint(@Nonnull final Message message, @Nonnull final String name)
++    {
++        return message.getChildElement(name, HINTS) != null;
++    }
++}
+diff --git a/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java b/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java
+index 6f481a4..55ad76a 100644
+--- a/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java
++++ b/src/java/org/jivesoftware/openfire/archive/GroupConversationInterceptor.java
+@@ -151,11 +151,14 @@ public class GroupConversationInterceptor implements MUCEventListener {
+     @Override
+     public void messageReceived(JID roomJID, JID user, String nickname, Message message) {
+         final Date now = new Date();
++        final boolean isArchivable = ArchivingRules.isArchivable(message);
++        final String body = isArchivable ? message.getBody() : null;
++        final String stanza = isArchivable ? message.toXML() : null;
+ 
+         // Process this event in the senior cluster member or local JVM when not in a cluster
+         if (ClusterManager.isSeniorClusterMember()) {
+             Log.trace("Message received on senior node for room: {}", roomJID);
+-            conversationManager.processRoomMessage(roomJID, user, null, nickname, message.getBody(), message.toXML(), now);
++            conversationManager.processRoomMessage(roomJID, user, null, nickname, body, stanza, now);
+         }
+         else {
+             Log.trace("Message received on junior node for room: {}", roomJID);
+@@ -165,7 +168,7 @@ public class GroupConversationInterceptor implements MUCEventListener {
+ 
+             ConversationEventsQueue eventsQueue = conversationManager.getConversationEventsQueue();
+             eventsQueue.addGroupChatEvent(conversationManager.getRoomConversationKey(roomJID),
+-                    ConversationEvent.roomMessageReceived(roomJID, user, null, nickname, withBody ? message.getBody() : null, message.toXML(), now));
++                    ConversationEvent.roomMessageReceived(roomJID, user, null, nickname, withBody ? body : null, stanza, now));
+         }
+     }
+ 
+@@ -175,22 +178,25 @@ public class GroupConversationInterceptor implements MUCEventListener {
+             final JID roomJID = message.getFrom().asBareJID();
+             final String senderNickname = message.getFrom().getResource();
+             final Date now = new Date();
++            final boolean isArchivable = ArchivingRules.isArchivable(message);
++            final String body = isArchivable ? message.getBody() : null;
++            final String stanza = isArchivable ? message.toXML() : null;
+             // When a private message is stored in a personal archive, it is stored as a regular 'one-on-one' message.
+             // The stanza-id that was added by the MUC service uses the room as its 'by' value, which is of no use to
+             // the owners of the personal archives. Add stanza-ids for those (local) owners. Note that, unlike regular
+             // one-to-one messages, these identifiers are added to the archived representation of the message only: at
+             // the time that the message is routed, its addressee is an occupant of a room, rather than a local user.
+-            final String personalArchiveStanza = ArchiveStanzaIDUtil.getArchivableStanzaXml(message, fromJID, toJID);
++            final String personalArchiveStanza = isArchivable ? ArchiveStanzaIDUtil.getArchivableStanzaXml(message, fromJID, toJID) : null;
+ 
+             if (ClusterManager.isSeniorClusterMember()) {
+                 if (PM_IN_PERSONAL_ARCHIVE.getValue()) {
+                     // Historically, private messages are saved as regular 'one-on-one' messages.
+-                    conversationManager.processMessage(fromJID, toJID, message.getBody(), personalArchiveStanza, now);
++                    conversationManager.processMessage(fromJID, toJID, body, personalArchiveStanza, now);
+                 }
+ 
+                 if (PM_IN_ROOM_ARCHIVE.getValue()) {
+                     // Since issue #133 they also get stored specifically as a PM in MUC context.
+-                    conversationManager.processRoomMessage(roomJID, fromJID, toJID, senderNickname, message.getBody(), message.toXML(), now);
++                    conversationManager.processRoomMessage(roomJID, fromJID, toJID, senderNickname, body, stanza, now);
+                 }
+             }
+             else {
+@@ -200,7 +206,7 @@ public class GroupConversationInterceptor implements MUCEventListener {
+                     eventsQueue.addChatEvent(
+                         conversationManager.getConversationKey(fromJID, toJID),
+                         ConversationEvent.chatMessageReceived(toJID, fromJID,
+-                            conversationManager.isMessageArchivingEnabled() ? message.getBody() : null,
++                            conversationManager.isMessageArchivingEnabled() ? body : null,
+                             conversationManager.isMessageArchivingEnabled() ? personalArchiveStanza : null,
+                             now));
+                 }
+@@ -208,7 +214,7 @@ public class GroupConversationInterceptor implements MUCEventListener {
+                 if (PM_IN_ROOM_ARCHIVE.getValue()) {
+                     eventsQueue.addGroupChatEvent(
+                         conversationManager.getRoomConversationKey(roomJID),
+-                        ConversationEvent.roomMessageReceived(roomJID, fromJID, toJID, senderNickname, conversationManager.isMessageArchivingEnabled() ? message.getBody() : null, message.toXML(), now));
++                        ConversationEvent.roomMessageReceived(roomJID, fromJID, toJID, senderNickname, conversationManager.isMessageArchivingEnabled() ? body : null, stanza, now));
+                 }
+              }
+         }
+diff --git a/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java b/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
+new file mode 100644
+index 0000000..f052617
+--- /dev/null
++++ b/src/test/java/org/jivesoftware/openfire/archive/ArchiveInterceptorTest.java
+@@ -0,0 +1,144 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.archive;
++
++import org.dom4j.DocumentHelper;
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.cluster.ClusterManager;
++import org.jivesoftware.openfire.container.PluginManager;
++import org.junit.After;
++import org.junit.Before;
++import org.junit.Test;
++import org.mockito.ArgumentCaptor;
++import org.mockito.MockedStatic;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++
++import java.util.List;
++import java.util.Optional;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.doReturn;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.mockStatic;
++import static org.mockito.Mockito.spy;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++/**
++ * Verifies the implementation of {@link ArchiveInterceptor}.
++ */
++public class ArchiveInterceptorTest
++{
++    private static final JID SENDER = new JID("romeo@example.org/orchard");
++    private static final JID RECIPIENT = new JID("juliet@example.org");
++
++    private MockedStatic<ClusterManager> clusterManager;
++    private ConversationManager conversationManager;
++    private ArchiveInterceptor interceptor;
++
++    @Before
++    public void setUp()
++    {
++        final PluginManager pluginManager = mock(PluginManager.class);
++        when(pluginManager.getPluginByName(anyString())).thenReturn(Optional.empty());
++        final XMPPServer server = mock(XMPPServer.class);
++        when(server.getPluginManager()).thenReturn(pluginManager);
++        when(server.isLocal(any())).thenAnswer(invocation -> "example.org".equals(invocation.<JID>getArgument(0).getDomain()));
++        XMPPServer.setInstance(server);
++
++        clusterManager = mockStatic(ClusterManager.class);
++        clusterManager.when(ClusterManager::isSeniorClusterMember).thenReturn(true);
++
++        conversationManager = mock(ConversationManager.class);
++        when(conversationManager.isMessageArchivingEnabled()).thenReturn(true);
++        when(conversationManager.isConversation(any())).thenReturn(true);
++
++        // Evaluating privacy lists requires a database.
++        interceptor = spy(new ArchiveInterceptor(conversationManager));
++        doReturn(false).when(interceptor).isBlockedByRecipient(any(), any());
++    }
++
++    @After
++    public void tearDown()
++    {
++        clusterManager.close();
++        XMPPServer.setInstance(null);
++    }
++
++    private static Message message(final String content) throws Exception
++    {
++        return new Message(DocumentHelper.parseText(
++            "<message from='" + SENDER + "' to='" + RECIPIENT + "' type='chat' id='m1'>" + content + "</message>").getRootElement());
++    }
++
++    /**
++     * Has the interceptor process a message in the same way as Openfire does when it routes that message.
++     */
++    private void route(final Message message) throws Exception
++    {
++        interceptor.interceptPacket(message, null, true, false);
++        interceptor.interceptPacket(message, null, true, true);
++    }
++
++    private static List<Element> stanzaIDs(final Message message)
++    {
++        return message.getElement().elements(QName.get("stanza-id", "urn:xmpp:sid:0"));
++    }
++
++    /**
++     * A message with a body is archived. The recipient receives the identifier that is used in the archive.
++     */
++    @Test
++    public void testMessageWithBodyIsArchived() throws Exception
++    {
++        final Message message = message("<body>Hello!</body>");
++
++        route(message);
++
++        final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
++        final ArgumentCaptor<String> stanza = ArgumentCaptor.forClass(String.class);
++        verify(conversationManager).processMessage(any(), any(), body.capture(), stanza.capture(), any());
++        assertEquals("Hello!", body.getValue());
++        assertEquals(1, stanzaIDs(message).size());
++        assertTrue(stanza.getValue().contains(stanzaIDs(message).get(0).attributeValue("id")));
++    }
++
++    /**
++     * The content of a message that is not to be stored is neither archived nor given an identifier of the archive. The
++     * message is part of the conversation all the same.
++     */
++    @Test
++    public void testMessageThatIsNotToBeStoredIsNotArchived() throws Exception
++    {
++        final Message message = message("<body>Hello!</body><no-store xmlns='urn:xmpp:hints'/>");
++
++        route(message);
++
++        final ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
++        final ArgumentCaptor<String> stanza = ArgumentCaptor.forClass(String.class);
++        verify(conversationManager).processMessage(any(), any(), body.capture(), stanza.capture(), any());
++        assertNull(body.getValue());
++        assertNull(stanza.getValue());
++        assertTrue(stanzaIDs(message).isEmpty());
++    }
++}
+diff --git a/src/test/java/org/jivesoftware/openfire/archive/ArchivingRulesTest.java b/src/test/java/org/jivesoftware/openfire/archive/ArchivingRulesTest.java
+new file mode 100644
+index 0000000..48f7120
+--- /dev/null
++++ b/src/test/java/org/jivesoftware/openfire/archive/ArchivingRulesTest.java
+@@ -0,0 +1,71 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.archive;
++
++import org.dom4j.DocumentHelper;
++import org.junit.Test;
++import org.xmpp.packet.Message;
++
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++/**
++ * Verifies the implementation of {@link ArchivingRules}.
++ */
++public class ArchivingRulesTest
++{
++    private static Message message(final String type, final String content) throws Exception
++    {
++        return new Message(DocumentHelper.parseText(
++            "<message from='romeo@example.org/orchard' to='juliet@example.org' type='" + type + "'>" + content + "</message>").getRootElement());
++    }
++
++    private static boolean isArchivable(final String content) throws Exception
++    {
++        return ArchivingRules.isArchivable(message("chat", content));
++    }
++
++    /**
++     * A message with a body is to be archived.
++     */
++    @Test
++    public void testBody() throws Exception
++    {
++        assertTrue(isArchivable("<body>Hello!</body>"));
++        assertTrue(ArchivingRules.isArchivable(message("groupchat", "<body>Hello!</body>")));
++    }
++
++    /**
++     * XEP-0334 defines that a message with one of these hints should not be stored in an archive.
++     */
++    @Test
++    public void testHintsThatPreventStorage() throws Exception
++    {
++        assertFalse(isArchivable("<body>Hello!</body><no-store xmlns='urn:xmpp:hints'/>"));
++        assertFalse(isArchivable("<body>Hello!</body><no-permanent-store xmlns='urn:xmpp:hints'/>"));
++        assertFalse(ArchivingRules.isArchivable(message("groupchat", "<body>Hello!</body><no-store xmlns='urn:xmpp:hints'/>")));
++    }
++
++    /**
++     * Other hints, and elements that have the name of a hint but not its namespace, do not prevent storage.
++     */
++    @Test
++    public void testOtherHints() throws Exception
++    {
++        assertTrue(isArchivable("<body>Hello!</body><no-copy xmlns='urn:xmpp:hints'/>"));
++        assertTrue(isArchivable("<body>Hello!</body><no-store xmlns='urn:example:other'/>"));
++    }
++}

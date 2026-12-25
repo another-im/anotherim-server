@@ -610,7 +610,7 @@ init_siblings(Host, sql) ->
 
 %% Nodes started at once on one PostgreSQL make the table one at a time (IF
 %% NOT EXISTS alone races there: the later CREATE fails on pg_type), under
-%% the lock ejabberd's own schema updates take (ejabberd-sql-schema-lock.patch).
+%% the lock ejabberd's own schema updates take (12-sql-schema-lock.patch).
 sql_lock(DBType) -> [<<"SELECT pg_advisory_xact_lock(hashtext('ejabberd_sql_schema'))">> || DBType == pgsql].
 
 sql_ddl() ->
@@ -743,7 +743,7 @@ disco_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
 %% The account's disco#info, asked by the account itself, names
-%% https://ns.another.im/push/apush/0 (as prosody/mod_apush does): what its
+%% https://ns.another.im/push/apush/0 (as prosody/modules/mod_apush does): what its
 %% server does with an apush enable. A client whose App Server is a public
 %% one, not this server's own, gives its key and lists only to a server
 %% that names it: they stay here (public/1), and the summary goes sealed.
@@ -2119,7 +2119,7 @@ push_sibling(LServer, #apush_sibling{node = Node, service = Service, xdata = X} 
     after erase(?SIBLING)
     end.
 
-%% As our patched mod_push takes an answer (ejabberd-push-final-errors.patch),
+%% As our patched mod_push takes an answer (18-push-final-errors.patch),
 %% and our modules for Prosody and Openfire: a final error drops the
 %% registration (a dead token, no valid secret), not a wait, nor what an App
 %% Server in trouble or a server on the way to it says.

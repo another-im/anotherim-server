@@ -1,0 +1,211 @@
+Subject: a room without an archive does not name one
+Why: clients asked for a history that never came
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+MUC: do not name the message archive as a feature of a room that has none
+
+The features that a plugin adds to a MUC service were named for each of its
+rooms. For the archive (XEP-0313) that is not right for a room that does not
+log its messages: a client would ask for a history that does not exist.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java
+index ba53233..93f82cb 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java
+@@ -3170,8 +3170,11 @@ public class MultiUserChatServiceImpl implements Component, MultiUserChatService
+                 else {
+                     features.add("muc_temporary");
+                 }
+-                if (!extraDiscoFeatures.isEmpty()) {
+-                    features.addAll(extraDiscoFeatures);
++                for (final String extraDiscoFeature : extraDiscoFeatures) {
++                    // A room that does not log its messages has no message archive (XEP-0313) either.
++                    if (room.isLogEnabled() || !extraDiscoFeature.startsWith("urn:xmpp:mam:")) {
++                        features.add(extraDiscoFeature);
++                    }
+                 }
+                 if ( JiveGlobals.getBooleanProperty( "xmpp.muc.self-ping.enabled", true ) ) {
+                     features.add( "http://jabber.org/protocol/muc#self-ping-optimization" );
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceArchiveFeatureTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceArchiveFeatureTest.java
+new file mode 100644
+index 0000000..74e4540
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceArchiveFeatureTest.java
+@@ -0,0 +1,176 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.muc.spi;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.database.ConnectionProvider;
++import org.jivesoftware.database.DbConnectionManager;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.RoutingTable;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.cluster.NodeID;
++import org.jivesoftware.openfire.muc.MUCRoom;
++import org.jivesoftware.openfire.muc.MultiUserChatManager;
++import org.jivesoftware.util.cache.CacheFactory;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Packet;
++import org.xmpp.packet.PacketError;
++import org.xmpp.packet.Presence;
++
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.Paths;
++import java.sql.Connection;
++import java.sql.DriverManager;
++import java.sql.Statement;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.UUID;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that {@link MultiUserChatServiceImpl} names the message archive (XEP-0313) as a feature only of rooms that have one.
++ */
++public class MultiUserChatServiceArchiveFeatureTest
++{
++    private static final Path SCHEMA = Paths.get("..", "distribution", "src", "database", "openfire_hsqldb.sql");
++
++    private static final JID CREATOR = new JID("creator", Fixtures.XMPP_DOMAIN, "res");
++
++    private Connection database;
++    private ConnectionProvider originalConnectionProvider;
++    private PacketRouter packetRouter;
++    private MultiUserChatServiceImpl service;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp() throws Exception
++    {
++        CacheFactory.initialize();
++        final String url = "jdbc:hsqldb:mem:" + UUID.randomUUID();
++        database = DriverManager.getConnection(url, "sa", "");
++        try (final Statement statement = database.createStatement()) {
++            for (final String sql : Files.readString(SCHEMA).replaceAll("(?m)^//.*$", "").split(";")) {
++                if (!sql.isBlank()) {
++                    statement.execute(sql);
++                }
++            }
++        }
++        final ConnectionProvider connectionProvider = mock(ConnectionProvider.class);
++        when(connectionProvider.getConnection()).thenAnswer(invocation -> DriverManager.getConnection(url, "sa", ""));
++        originalConnectionProvider = DbConnectionManager.getConnectionProvider();
++        DbConnectionManager.setConnectionProvider(connectionProvider);
++
++        final XMPPServer xmppServer = Fixtures.mockXMPPServer();
++        doReturn(NodeID.getInstance("unit-test".getBytes())).when(xmppServer).getNodeID();
++        packetRouter = mock(PacketRouter.class);
++        doReturn(packetRouter).when(xmppServer).getPacketRouter();
++        doReturn(mock(RoutingTable.class)).when(xmppServer).getRoutingTable();
++        final MultiUserChatManager manager = mock(MultiUserChatManager.class);
++        doReturn(manager).when(xmppServer).getMultiUserChatManager();
++        //noinspection deprecation
++        XMPPServer.setInstance(xmppServer);
++
++        MultiUserChatManager.MASTER_KEY.setValue("unit-test"); // Used to generate occupant IDs.
++
++        // Every test uses a service of its own, as properties and rooms are cached by the name of the service.
++        service = new MultiUserChatServiceImpl(1L, "conference" + System.nanoTime(), "test", false);
++        doReturn(service).when(manager).getMultiUserChatService(anyString());
++        doReturn(service).when(manager).getMultiUserChatService(any(JID.class));
++        service.enableService(true, false);
++    }
++
++    @AfterEach
++    public void tearDown() throws Exception
++    {
++        DbConnectionManager.setConnectionProvider(originalConnectionProvider);
++        try (final Statement statement = database.createStatement()) {
++            statement.execute("SHUTDOWN");
++        }
++        database.close();
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that a room of which the messages are not logged has the features of plugins, but not the archive.
++     */
++    @Test
++    public void testArchiveIsFeatureOfLoggedRoomsOnly()
++    {
++        service.addExtraFeature("urn:xmpp:mam:2");
++        service.addExtraFeature("urn:example:other");
++        join(CREATOR, "room");
++        final MUCRoom room = service.getChatRoom("room");
++
++        room.setLogEnabled(true);
++        assertTrue(features().containsAll(List.of("urn:xmpp:mam:2", "urn:example:other")));
++
++        room.setLogEnabled(false);
++        assertFalse(features().contains("urn:xmpp:mam:2"));
++        assertTrue(features().contains("urn:example:other"));
++    }
++
++    private List<String> features()
++    {
++        final List<String> result = new ArrayList<>();
++        service.getFeatures("room", null, CREATOR).forEachRemaining(result::add);
++        return result;
++    }
++
++    private void join(final JID user, final String room)
++    {
++        final Presence presence = new Presence();
++        presence.setFrom(user);
++        presence.setTo(new JID(room, service.getServiceDomain(), user.getNode()));
++        presence.addChildElement("x", "http://jabber.org/protocol/muc");
++        service.processPacket(presence);
++    }
++
++    private Presence lastPresenceTo(final JID user)
++    {
++        final ArgumentCaptor<Packet> captor = ArgumentCaptor.forClass(Packet.class);
++        verify(packetRouter, atLeast(0)).route(captor.capture());
++        final ArgumentCaptor<Presence> presences = ArgumentCaptor.forClass(Presence.class);
++        verify(packetRouter, atLeast(0)).route(presences.capture());
++        Presence result = null;
++        for (final List<? extends Packet> packets : List.of(captor.getAllValues(), presences.getAllValues())) {
++            for (final Packet packet : packets) {
++                if (packet instanceof Presence && user.equals(packet.getTo())) {
++                    result = (Presence) packet;
++                }
++            }
++        }
++        assertNotNull(result, "A presence should have been sent to " + user);
++        return result;
++    }
++}

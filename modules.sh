@@ -18,7 +18,7 @@ from_image() {  # from_image PATH...: files of the image into OUT
 }
 case $server in
 ejabberd)
-    v=$(sed -n 's/^ARG EJABBERD_VERSION=//p' "$here/ejabberd/Dockerfile")
+    v=$("$here/upstream.sh" version ejabberd ejabberd)
     list=$(ls "$here"/ejabberd/modules/*/src/*.erl | sed 's|.*/||; s/\.erl$//')
     from_image $(for m in $list; do echo "/opt/ejabberd-$v/lib/ejabberd-$v/ebin/$m.beam"; done)
     made="ejabberd $v on Erlang/OTP 28"
@@ -27,8 +27,8 @@ Every file of a module: mod_apush.beam and mod_apush_muc.beam. Then name it unde
 ejabberd.yml and restart; without the files ejabberd does not start with that name in it"
     options="ejabberd/ejabberd.yml and ejabberd/modules/" ;;
 prosody)
-    list=$(cd "$here/prosody" && ls -d mod_*)
-    for m in $list; do mkdir "$out/$m"; cp "$here/prosody/$m"/*.lua "$out/$m/"; done
+    list=$(cd "$here/prosody/modules" && ls -d mod_*)
+    for m in $list; do mkdir "$out/$m"; cp "$here/prosody/modules/$m"/*.lua "$out/$m/"; done
     made="Prosody 13 on Lua 5.4"
     where="in a folder of plugin_paths, such as /usr/local/lib/prosody/modules/. Then name them, without
 mod_, in modules_enabled of the VirtualHost (mod_muc_captcha: of the rooms' component) and restart.
@@ -37,10 +37,10 @@ mod_captcha_pow: keep its folder beside them"
     options="prosody/prosody.cfg.lua" ;;
 openfire)
     from_image /opt/openfire/plugins/anotherim.jar /opt/openfire/plugins/privilege.jar
-    cp "$here/openfire/privilege-plugin/LICENSE" "$out/LICENSE.privilege"
-    made="Openfire's main branch at $(sed -n 's/^ARG OF_REF=//p' "$here/openfire/Dockerfile"), on PostgreSQL"
+    cp "$here/openfire/modules/privilege/LICENSE" "$out/LICENSE.privilege"
+    made="Openfire's main branch at $("$here/upstream.sh" version openfire openfire), on PostgreSQL"
     where="in Openfire's plugins/. Not beside the plugin pushnotification"
-    options="openfire/plugin/README.md, openfire/privilege-plugin/README.md" ;;
+    options="openfire/modules/anotherim/README.md, openfire/modules/privilege/README.md" ;;
 *) echo "make modules: SERVER is ejabberd, prosody or openfire" >&2; exit 1 ;;
 esac
 cp "$here/LICENSE" "$out/LICENSE"
