@@ -166,7 +166,7 @@ pep_nodes() {
             *) echo "      $line"; return 1 ;;
         esac
     done <<<"$1"
-    [ "$(wc -l <<<"$1")" = 37 ] || { echo "      $(wc -l <<<"$1") answers, not 37"; return 1; }
+    [ "$(wc -l <<<"$1")" = 38 ] || { echo "      $(wc -l <<<"$1") answers, not 38"; return 1; }
 }
 
 # compose_up: a compose deployment (the script's compose, its ctl the

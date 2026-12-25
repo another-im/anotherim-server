@@ -12,8 +12,8 @@ place of "get", "set" or "both" a namespace may now have a table naming nodes:
 
 A node ending with ":*" stands for all the nodes whose name continues after
 that colon. Such a component can get, publish and retract items in those nodes
-of the user's own account, and nothing else. A publish of bookmarks may not open
-them, and a message sent as a user with a pubsub notification in it is refused.
+of the user's own account, and nothing else. A publish of bookmarks must say
+access_model whitelist, and a message sent as a user with a pubsub notification in it is refused.
 For prosody-modules: to be sent upstream; until it is in, applied to the pinned
 file.
 
@@ -105,7 +105,7 @@ file.
          if #privilege_elt.tags==1 and privilege_elt.tags[1].name == "forwarded"
              and privilege_elt.tags[1].attr.xmlns==_FORWARDED_NS then
              local message_elt = privilege_elt.tags[1]:get_child('message', 'jabber:client')
-@@ -509,6 +550,63 @@
+@@ -509,6 +550,64 @@
  
  --> IQ permission <--
  
@@ -120,16 +120,21 @@ file.
 +    return false
 +end
 +
-+local function are_fields_set_to(element, var, expected)
-+    -- check that each form field of that name, wherever it is, has that value alone
++local function count_fields(element, var, expected)
++    -- count the form fields of that name, wherever they are, which have that
++    -- value alone and which do not
++    local good, bad = 0, 0
 +    for _, child in ipairs(element.tags) do
++        local g, b
 +        if child.name == "field" and child.attr.var == var then
-+            if #child.tags ~= 1 or child.tags[1]:get_text() ~= expected then return false; end
-+        elseif not are_fields_set_to(child, var, expected) then
-+            return false
++            local is_good = #child.tags == 1 and child.tags[1]:get_text() == expected
++            g, b = is_good and 1 or 0, is_good and 0 or 1
++        else
++            g, b = count_fields(child, var, expected)
 +        end
++        good, bad = good + g, bad + b
 +    end
-+    return true
++    return good, bad
 +end
 +
 +local function are_nodes_permitted(nodes, wrapped_iq, user_jid, iq_type)
@@ -140,28 +145,24 @@ file.
 +        or payload.name ~= "pubsub" or payload.attr.xmlns ~= _PUBSUB_NS then
 +        return false
 +    end
-+    local permitted, bookmarks, options = false, false, {}
++    local permitted, bookmarks = false, false
 +    for _, child in ipairs(payload.tags) do
 +        if (child.attr.xmlns or _PUBSUB_NS) ~= _PUBSUB_NS then return false; end
-+        if child.name == "publish-options" then
-+            table.insert(options, child)
-+        else
++        if child.name ~= "publish-options" then
 +            local node = child.attr.node
 +            if not (_PUBSUB_ITEMS:contains(child.name) and node and is_node_permitted(nodes, node, iq_type)) then
 +                return false
 +            end
 +            permitted = true
-+            bookmarks = bookmarks or node == _BOOKMARKS_NODE
++            bookmarks = bookmarks or (child.name == "publish" and node == _BOOKMARKS_NODE)
 +        end
 +    end
 +    if bookmarks then
-+        -- a publish may create the node: the user's bookmarks are private then (XEP-0402)
-+        for _, element in ipairs(options) do
-+            if not are_fields_set_to(element, "pubsub#access_model", "whitelist")
-+                or not are_fields_set_to(element, "pubsub#publish_model", "publishers") then
-+                return false
-+            end
-+        end
++        -- a publish may create the node, for the user's contacts to read if the
++        -- options do not say another access model: bookmarks are private (XEP-0402)
++        local private, open = count_fields(payload, "pubsub#access_model", "whitelist")
++        local _, writable = count_fields(payload, "pubsub#publish_model", "publishers")
++        if private == 0 or open > 0 or writable > 0 then return false; end
 +    end
 +    return permitted
 +end
@@ -169,7 +170,7 @@ file.
  module:hook("iq/bare/".._PRIV_ENT_NS..":privileged_iq", function(event)
      local session, stanza = event.origin, event.stanza
      if not stanza.attr.to then
-@@ -609,6 +707,18 @@
+@@ -609,6 +708,18 @@
              )
          )
          return true

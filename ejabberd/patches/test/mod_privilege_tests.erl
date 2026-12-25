@@ -43,7 +43,7 @@ privilege_test_() ->
 	      {"nodes: items of the granted ones pass", fun nodes_good/0},
 	      {"nodes: anything else is dropped", fun nodes_bad/0},
 	      {"nodes: by type", fun nodes_by_type/0},
-	      {"nodes: bookmarks are not made open", fun nodes_options/0},
+	      {"nodes: bookmarks are private from the first", fun nodes_options/0},
 	      {"nodes: one named by the beginning of its name", fun nodes_prefix/0},
 	      {"nodes: the user's own account alone", fun nodes_own/0},
 	      {"nodes: the whole namespace stays the whole namespace", fun nodes_whole/0},
@@ -142,8 +142,6 @@ nodes_good() ->
     [?assertEqual({C, true}, {C, pep(T, C)})
      || {T, C} <- [{get, "<items node='urn:xmpp:bookmarks:1'/>"},
 		   {get, "<items node='urn:xmpp:bookmarks:1'><item id='r'/></items>"},
-		   {set, "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish>"},
-		   {set, "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish><publish-options/>"},
 		   {set, "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='r'/></retract>"}]].
 
 nodes_bad() ->
@@ -156,11 +154,11 @@ nodes_bad() ->
 	      "<create node='urn:xmpp:bookmarks:1'/>",
 	      "<create node='urn:xmpp:bookmarks:1'/><configure/>",
 	      "<items node='urn:xmpp:bookmarks:1'/><publish node='urn:xmpp:avatar:data'/>",
-	      "<publish node='urn:xmpp:avatar:data'/><publish node='urn:xmpp:bookmarks:1'/>",
-	      "<publish node='urn:xmpp:bookmarks:1'/><configure/>",
-	      "<publish node='urn:xmpp:bookmarks:1'/><publish-options node='x' xmlns='urn:x'/>",
+	      "<publish node='urn:xmpp:avatar:data'/><retract node='urn:xmpp:bookmarks:1'/>",
+	      "<retract node='urn:xmpp:bookmarks:1'/><configure/>",
+	      "<retract node='urn:xmpp:bookmarks:1'/><publish-options node='x' xmlns='urn:x'/>",
 	      "<publish xmlns='http://jabber.org/protocol/pubsub#owner' node='urn:xmpp:bookmarks:1'/>",
-	      "<publish node='urn:xmpp:bookmarks:1'/>"
+	      "<retract node='urn:xmpp:bookmarks:1'/>"
 	      "<delete xmlns='http://jabber.org/protocol/pubsub#owner' node='urn:xmpp:bookmarks:1'/>"]],
     Owner = "http://jabber.org/protocol/pubsub#owner",
     [?assertEqual({C, false}, {C, pubsub(?NODES, set, ?USER, Owner, C)})
@@ -180,7 +178,7 @@ nodes_options() ->
     Private = {"access_model", ["whitelist"]},
     ?assert(Publish(Bookmarks, [[{"persist_items", ["true"]}, Private]])),
     [?assertEqual({F, false}, {F, Publish(Bookmarks, F)})
-     || F <- [[[{"access_model", ["open"]}]], [[{"access_model", ["presence"]}]], [[{"access_model", []}]],
+     || F <- [[], [[]], [[{"max_items", ["max"]}]], [[{"access_model", ["open"]}]], [[{"access_model", ["presence"]}]], [[{"access_model", []}]],
 	      [[Private, {"access_model", ["open"]}]], [[{"access_model", ["whitelist", "open"]}]],
 	      [[Private, {"publish_model", ["open"]}]], [[Private], [{"access_model", ["open"]}]]]],
     ?assert(Publish("urn:xmpp:openpgp:0:public-keys:0123", [[{"access_model", ["open"]}]])).

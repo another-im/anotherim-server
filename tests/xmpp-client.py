@@ -4089,6 +4089,7 @@ def pepnodes(host, port, name, secret, jid, password):
     # on an account's first run the bookmarks' node is not there yet: an error, but of the user's own server
     asks = [("bookmarks items before", "get", "<items node='urn:xmpp:bookmarks:1'/>"),
             ("bookmarks made open", "set", bookmark_ + options % "open"),
+            ("bookmarks without options", "set", bookmark_),
             ("bookmarks publish with options", "set", bookmark_ + options % "whitelist"),
             ("bookmarks items", "get", "<items node='urn:xmpp:bookmarks:1'/>"),
             ("bookmarks one item", "get", "<items node='urn:xmpp:bookmarks:1'><item id='room@rooms.test'/></items>"),

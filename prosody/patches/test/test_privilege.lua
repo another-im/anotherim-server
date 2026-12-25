@@ -83,8 +83,6 @@ local function nodes(kind, children, ns) return ask(by_nodes, kind, USER, pubsub
 for _, c in ipairs {
 	{ "get", "<items node='urn:xmpp:bookmarks:1'/>" };
 	{ "get", "<items node='urn:xmpp:bookmarks:1'><item id='r'/></items>" };
-	{ "set", "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish>" };
-	{ "set", "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish><publish-options/>" };
 	{ "set", "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='r'/></retract>" };
 } do
 	eq(c[1] .. " " .. c[2], nodes(c[1], c[2]), "passes");
@@ -98,11 +96,11 @@ for _, c in ipairs {
 	"<subscribe node='urn:xmpp:bookmarks:1' jid='a@b'/>",
 	"<create node='urn:xmpp:bookmarks:1'/>", "<create node='urn:xmpp:bookmarks:1'/><configure/>",
 	"<items node='urn:xmpp:bookmarks:1'/><publish node='urn:xmpp:avatar:data'/>",
-	"<publish node='urn:xmpp:avatar:data'/><publish node='urn:xmpp:bookmarks:1'/>",
-	"<publish node='urn:xmpp:bookmarks:1'/><configure/>",
-	"<publish node='urn:xmpp:bookmarks:1'/><publish-options node='x' xmlns='urn:x'/>",
+	"<publish node='urn:xmpp:avatar:data'/><retract node='urn:xmpp:bookmarks:1'/>",
+	"<retract node='urn:xmpp:bookmarks:1'/><configure/>",
+	"<retract node='urn:xmpp:bookmarks:1'/><publish-options node='x' xmlns='urn:x'/>",
 	"<publish xmlns='http://jabber.org/protocol/pubsub#owner' node='urn:xmpp:bookmarks:1'/>",
-	"<publish node='urn:xmpp:bookmarks:1'/><delete xmlns='http://jabber.org/protocol/pubsub#owner' node='urn:xmpp:bookmarks:1'/>",
+	"<retract node='urn:xmpp:bookmarks:1'/><delete xmlns='http://jabber.org/protocol/pubsub#owner' node='urn:xmpp:bookmarks:1'/>",
 } do
 	eq("refused: " .. c, nodes("set", c), "forbidden");
 end
@@ -142,11 +140,12 @@ local function options(...)
 end
 local bookmark = "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish>";
 eq("bookmarks by the options of XEP-0402", nodes("set", bookmark .. options("persist_items", "true", "access_model", "whitelist")), "passes");
-for name, o in pairs { ["open"] = options("access_model", "open"), ["to contacts"] = options("access_model", "presence"),
+for name, o in pairs { ["by no options"] = "", ["by empty ones"] = "<publish-options/>", ["by options that do not say"] = options("max_items", "max"),
+	["open"] = options("access_model", "open"), ["to contacts"] = options("access_model", "presence"),
 	["twice"] = options("access_model", "whitelist", "access_model", "open"), ["two values"] = options("access_model", "whitelist open"),
 	["to be written by all"] = options("access_model", "whitelist", "publish_model", "open"),
 	["in a second form"] = options("access_model", "whitelist") .. options("access_model", "open") } do
-	eq("refused: bookmarks made open, " .. name, nodes("set", bookmark .. o), "forbidden");
+	eq("refused: bookmarks not made private, " .. name, nodes("set", bookmark .. o), "forbidden");
 end
 eq("an OpenPGP key is open", nodes("set", ("<publish node='%s:0123'><item/></publish>"):format(KEYS) .. options("access_model", "open")), "passes");
 
