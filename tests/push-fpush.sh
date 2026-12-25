@@ -422,5 +422,6 @@ for p in $places; do
 done
 [ -z "${LOGS:-}" ] || { mkdir -p "$LOGS/$SERVER-$way" && cp -r "$RIG"/log-* "$RIG/fleet" "$LOGS/$SERVER-$way/"
     for s in $SERVER $([ "$way" = instead ] && echo fpush || echo "away fpush-away"); do compose logs --no-log-prefix $s >"$LOGS/$SERVER-$way/$s.log" 2>&1 || true; done; }
+log_clean
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

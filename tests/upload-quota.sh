@@ -317,4 +317,5 @@ if [ -n "${MANY:-}" ]; then
 fi
 out=$(compose logs "$SERVER" 2>&1 | grep -iE '(\[error\]|\[critical\]| error[ 	]| ERROR ).*(quota|upload)' | grep -v 'no such file' || true); show
 check "no error of the quota or the uploads in the log" [ -z "$out" ]
+log_clean
 exit $fail

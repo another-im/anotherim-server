@@ -171,5 +171,6 @@ s.close()' "ann@$D" secret-ann "$D" 2>&1 || true)
     [ $fail = 0 ] || { compose ps; compose logs --tail 25 mux; }
 fi
 
+[ "$live" != 1 ] || log_clean
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

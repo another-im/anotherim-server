@@ -261,6 +261,7 @@ else
         eval '[ "$(pushes tok-olga)" -gt $n_o ] && [ "$(pushes tok-pia)" -gt $n_p ]'
 
     # --- make down, make up
+    log_look
     compose down >/dev/null 2>&1
     compose up -d >/dev/null 2>&1 || true
     check "down and up" wait_for 120 up
@@ -292,8 +293,9 @@ else
     wait || true
 fi
 
+LOG_EXPECTED=('apushd is away')
 errors=$(compose logs --no-log-prefix prosody 2>&1 | grep -E '[[:space:]](error|warn)[[:space:]]' | grep -v 'apushd is away' || true)
 [ -z "$errors" ] || { echo "      Prosody's errors and warnings:"; sed 's/^/        /' <<<"$errors" | cut -c1-260 | sort | uniq -c | sort -rn | head -20; }
-check "Prosody's log has no error" eval '! grep -qE "[[:space:]]error[[:space:]]" <<<"$errors"'
+log_clean
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

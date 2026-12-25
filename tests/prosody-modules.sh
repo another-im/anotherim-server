@@ -43,7 +43,9 @@ log() { in_ cat /var/log/prosody/prosody.log; }
 said() { grep -q -- "$1" <<<"$(log)"; }
 running() { sed -n 's/^\(Prosody [0-9.]*\)$/\1/p' <<<"$(in_ prosodyctl about 2>/dev/null)"; }
 up() { in_ bash -c ': < /dev/tcp/127.0.0.1/5223' 2>/dev/null; }
+LOG_EXPECTED=('a fault in the file' 'Unable to load module')     # both this script's own doing
 restart() {     # Prosody as its unit runs it, its log afresh
+    log_look log
     in_ sh -c 'kill "$(cat /run/prosody/prosody.pid 2>/dev/null)" 2>/dev/null; sleep 2; rm -f /var/log/prosody/*
         install -d -o prosody -g prosody /run/prosody; setpriv --reuid prosody --regid prosody --init-groups prosody -F >/dev/null 2>&1 &'
     wait_for 30 up || true
@@ -249,5 +251,6 @@ in_ prosodyctl shell module list $DOMAIN > "$work/end"
 in_ prosodyctl shell user create last@$DOMAIN secret >/dev/null
 out=$(c login last@$DOMAIN secret secret2)
 check "without them it runs as before" eval 'has "token login: bound" && ! grep -q "apush\|guests\|quota\|token_session\|_stored\|flush" "$work/end"'
+log_clean log
 [ "$fail" = 0 ] || log | tail -40
 exit $fail

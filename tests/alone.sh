@@ -112,4 +112,5 @@ for order in "$SERVER $others" "$others $SERVER" "$(printf '%s\n' $others $SERVE
     for i in $(ids $order); do "$ENGINE" start "$i" >/dev/null 2>&1 || echo "      start: $i was refused"; done
     whole "stopped, and started in the order $order"
 done
+log_clean
 exit $fail

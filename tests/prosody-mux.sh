@@ -301,8 +301,8 @@ check "the room and its archive are still there" matches "^archived lounge@.*hel
 
 errors=$(compose logs --no-log-prefix prosody 2>&1 | grep -E '[[:space:]](error|warn)[[:space:]]' || true)
 [ -z "$errors" ] || { echo "      Prosody's errors and warnings:"; sed 's/^/        /' <<<"$errors" | cut -c1-260 | sort | uniq -c | sort -rn | head -20; }
-check "Prosody's log has no error" eval '! grep -qE "[[:space:]]error[[:space:]]" <<<"$errors"'
 muxerr=$(compose logs --no-log-prefix mux 2>&1 | grep -i -E 'error|panic|traceback' | head -10 || true)
 [ -z "$muxerr" ] || { echo "      MUX's lines with an error:"; sed 's/^/        /' <<<"$muxerr" | cut -c1-260; }
+log_clean
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

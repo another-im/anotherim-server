@@ -156,6 +156,7 @@ volumes() { "$ENGINE" volume ls --format '{{.Name}}' | grep "^${COMPOSE_PROJECT_
 apply() {   # apply LABEL SETTING...: make env with them, make up; notes a restart
     local label=$1 before; shift
     before=$(started)
+    [ -z "$before" ] || log_look
     out=$(mk env IP=$IP "${settings[@]}" "${images[@]}" "$@" 2>&1) || { show; check "$label: make env" false; return 1; }
     export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay):$(tests/noports.sh "$state")
     out=$(mk up 2>&1) || { show; check "$label: make up" false; return 1; }
@@ -261,5 +262,6 @@ day "the push service again"
 echo "      the server's container at each make up:"
 printf '        %s\n' "${restarts[@]}"
 [ "$fail" = 0 ] || compose logs --tail 25 2>&1 | tail -80
+log_clean
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

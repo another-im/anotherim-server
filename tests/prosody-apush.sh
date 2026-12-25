@@ -227,4 +227,5 @@ client fsend $PR 5223 $erin@$PR secret-$erin $jane@$PR message >/dev/null
 sleep 5
 check "and dropped: another chat's message is no second publish ($(refused))" [ "$(refused)" = 1 ]
 wait
+log_clean "$ENGINE" logs "$SX_PR_CONTAINER"
 exit $fail

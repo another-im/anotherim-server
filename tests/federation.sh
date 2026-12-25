@@ -143,6 +143,7 @@ home_ready() {
 }
 # start SETTING...: make env with it, and every server anew
 start() {
+    [ ! -f "$state/compose.env" ] || log_look
     menv "$@" >/dev/null
     compose down >/dev/null 2>&1 || true
     compose up -d >/dev/null 2>&1
@@ -246,5 +247,6 @@ check "not in from stranger.fedrig" no in_ stranger.fedrig
 menv FEDERATION=on >/dev/null
 check "FEDERATION=on again takes the line out of compose.env" eval '! grep -q FEDERATION "$state/compose.env"'
 
+log_clean
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

@@ -67,6 +67,30 @@ wait_for() {
     return 1
 }
 
+# log_look [COMMAND...]: the errors in Prosody's log so far are remembered,
+# for log_clean; before its container is made anew. Prosody logs an error
+# in a hook or a timer and goes on, so no check sees it but this. COMMAND
+# prints the log, else `compose logs`. Nothing with another SERVER.
+# LOG_EXPECTED, an array: texts of errors the script itself brings about.
+LOG_EXPECTED=() log_lines=0 log_errors=
+log_look() {
+    [ "${SERVER:-prosody}" = prosody ] || return 0
+    [ $# -gt 0 ] || set -- compose logs prosody
+    local l found; l=$("$@" 2>&1 || true)
+    log_lines=$((log_lines + $(grep -cE $'[ \t]info\t' <<<"$l" || true)))
+    found=$(grep -E $'[ \t]error\t' <<<"$l" || true)
+    [ ${#LOG_EXPECTED[@]} = 0 ] || found=$(grep -vF "$(printf '%s\n' "${LOG_EXPECTED[@]}")" <<<"$found" || true)
+    log_errors=$(printf '%s\n' "$log_errors" "$found" | grep . | sort -u || true)
+}
+
+# log_clean [COMMAND...]: at a script's end, no such error in any of them.
+log_clean() {
+    [ "${SERVER:-prosody}" = prosody ] || return 0
+    log_look "$@"
+    check "no error in Prosody's log ($log_lines lines of it read)" eval '[ -z "$log_errors" ] && [ "$log_lines" -gt 0 ]'
+    head -8 <<<"$log_errors" | grep . | cut -c1-400 | sed 's/^/      /' || true
+}
+
 # xmpp_client [--name CONTAINER] NETWORK ARGS...: tests/xmpp-client.py in
 # PYTHON_IMAGE on NETWORK (container:X or a network's name).
 xmpp_client() {

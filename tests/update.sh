@@ -97,6 +97,7 @@ joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
 image() { "$ENGINE" inspect -f '{{.ImageName}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
 apply() {   # apply IMAGE: make env with it, make up; its output in $upout, the seconds in $took
+    [ -z "$(started)" ] || log_look
     out=$(mk env IP=$IP "${settings[@]}" $([ "$1" != "$OLD_IMAGE" ] || echo ${OLD_PARTS:-}) IMAGE="$1" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || { show; return 1; }
     export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay):$("$root/tests/noports.sh" "$state")
     local t; t=$(date +%s)
@@ -198,5 +199,6 @@ if [ -n "$work" ]; then
     day "forward once more"
 fi
 [ "$fail" = 0 ] || compose logs --tail 25 2>&1 | tail -60
+log_clean
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

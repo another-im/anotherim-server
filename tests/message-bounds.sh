@@ -200,5 +200,6 @@ fi
 for u in ann bob eve; do check "$u's stream is still there" has "$u's stream: result"; done
 [ $SERVER != ejabberd ] || hooks_whole compose exec -T ejabberd
 [ $fail = 0 ] || compose logs --tail 40 $SERVER
+log_clean
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

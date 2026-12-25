@@ -327,6 +327,7 @@ parts=()
 ! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
 ! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" >/dev/null 2>&1 || parts+=(DELTAGRAM=1)
 echo "      with CERTS=acme ${parts[*]:-and no optional part (their images are not here)}"
+log_look
 compose down >/dev/null 2>&1
 menv CERTS=acme USER_INVITES=1 ANONYMOUS_POW=1 ACME_URL=https://localhost:9000/acme/acme/directory ${parts[@]+"${parts[@]}"} | sed 's/^/      /'
 "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
@@ -388,6 +389,7 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     compose kill -s KILL prosody >/dev/null 2>&1
     left=$(kept "$guest")
     wait $held 2>/dev/null || true
+    log_look
     # down first: the containers beside share the network of the one killed
     compose down >/dev/null 2>&1 || true
     out=$(compose up -d 2>&1) || { echo "      compose up -d after the crash ended with an error:"; tail -4 <<<"$out" | cut -c1-300 | sed 's/^/        /'; }
@@ -442,5 +444,6 @@ case " ${parts[*]:-} " in *" DELTAGRAM=1 "*)
     out=$(client pepnodes localhost 5351 delta.$DOMAIN "$(secret DELTA_SECRET)" ann@$DOMAIN secret-ann 2>&1 || true)
     check "of pubsub it reaches ann's bookmarks and OpenPGP public keys alone" pep_nodes "$out" delta ;;
 esac
+log_clean
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail
