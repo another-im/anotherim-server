@@ -180,8 +180,12 @@ check "  the JSON stream has it too" wait_for 10 more json 0 'kind=message.*bob@
 rung "a call is pushed to her phone" 'kind=call' c call bob@$DOMAIN secret-bob ann@$DOMAIN
 compose exec -T ntfy cat /var/lib/ntfy/cache.db > "$rig/cache" 2>/dev/null || true
 compose exec -T ntfy sh -c 'cat /var/lib/ntfy/cache.db-wal 2>/dev/null' 2>/dev/null >> "$rig/cache" || true
-check "ntfy keeps the push ($(stat -c %s "$rig/cache") bytes of store) and neither it nor its log says who, what or which kind" \
-    eval 'grep -qa "$topic" "$rig/cache" && ! grep -qaiE "bob|ann@|secret|\"kind\"|apush" "$rig/cache" && ! compose logs ntfy 2>&1 | grep -qiE "bob|ann@|secret text|\"kind\""'
+check "ntfy keeps the push ($(stat -c %s "$rig/cache") bytes of store)" grep -qa "$topic" "$rig/cache"
+# (not "bob" alone: in some thousand letters of base64 any three letters are there now and then by chance)
+said='bob@|"bob"|ann@|secret|"kind"|apush'
+found=$(grep -oaiE ".{0,20}($said).{0,20}" "$rig/cache" | cat -v; compose logs ntfy 2>&1 | grep -iE 'bob@|"bob"|ann@|secret text|"kind"' || true)
+check "  neither it nor its log says who, what or which kind" [ -z "$found" ]
+[ -z "$found" ] || head -5 <<<"$found" | cut -c1-200 | sed 's/^/      /'
 
 # --- away, and restarts
 "$ENGINE" stop -t 1 "$P-ws" "$P-json" >/dev/null 2>&1
