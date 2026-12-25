@@ -177,6 +177,7 @@ out=$(c recv pia@$DOMAIN secret-pia 3 | head -5)
 note "what the plain member's client gets at its next login: $(tr '\n' ' ' <<<"$out" | cut -c1-240)"
 
 # a desktop signs in and gets the kept lines of the room: old ones, told when they came
+sleep 20        # the push for the mentions' last lines, held back up to 20 s (mod_apush's window)
 last[olga]=$(kinds tok-olga) o0=$(offline olga)
 c hold olga@$DOMAIN secret-olga 25 +20 >/dev/null
 check "a desktop signs in and takes the room's kept lines ($o0, then $(offline olga)): the phone is told of none ($(delta "${last[olga]}" "$(kinds tok-olga)"))" \

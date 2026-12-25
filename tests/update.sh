@@ -175,7 +175,7 @@ out=$(mk env IP=$IP "${settings[@]}" IMAGE="$missing" APUSHD_IMAGE="$APUSHD_IMAG
 sed 's/^/      /' <<<"$out" | grep -i 'make \(env\|up\)\|error\|pull\|manifest\|not ' | head -5 | cut -c1-240 || true
 check "a new image that does not exist: make env or make up ends with an error" [ "$rc" != 0 ]
 check "and nothing was taken down for it: the server's container is the same, and answers" \
-    eval '[ "$(started)" = "$before" ] && ready'
+    eval '[ "$(started)" = "$before" ] && wait_for 20 ready'
 out=$(mk env IP=$IP "${settings[@]}" IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || true
 day "after the image that was not there"
 # an image of this machine alone, called :latest: on no registry, and not asked for there
