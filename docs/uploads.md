@@ -60,10 +60,16 @@ With Openfire the address ends in `/httpfileupload/` here too.
   is refused before it is sent: "Your storage for files on this server is full
   (1 GiB)". Conversations and Gajim have that text to show; Dino 0.5 only marks
   the file as failed.
-- **Nothing removes old files by itself, and people cannot delete theirs.** A
-  full account sends files again when you give it more room or delete its old
-  files: `./quota.sh <domain> files ann 365 --delete`. Whoever got a link to a
-  deleted file can no longer open it.
+- **Nothing removes old files by itself.** A full account sends files again when
+  you give it more room or delete its old files:
+  `./quota.sh <domain> files ann 365 --delete`.
+- **People delete their own files** with a client that can: the server takes a
+  request with the file's URL from whoever uploaded it, on any of their devices,
+  and from nobody else. The room is free at once. It is as proposed for XEP-0363
+  (xsf/xeps 1584, not adopted yet: it may change with that text). No client we
+  know of does it yet. On Openfire it works for files since this quota came.
+- A link to a deleted file is dead for everybody who got it. Copies they
+  downloaded stay.
 - What counts is what is stored, files from before this quota too. A file
   whose upload was asked for and never came counts for ten minutes at most
   (five on Openfire). A slow upload is not cut.

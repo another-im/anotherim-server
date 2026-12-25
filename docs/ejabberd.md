@@ -127,7 +127,8 @@ Give all nodes the same file, or answers between them are dropped.
 They are in `ejabberd/patches/`. Each one's head says what it changes and why;
 the file `series` gives their order and their pull request upstream. The aim is
 none: a patch goes when a release has it. All but
-`captcha-cluster` and `http-upload-slot-timeout` are offered.
+`captcha-cluster`, `http-upload-slot-timeout` and `http-upload-delete` are
+offered.
 
 - CAPTCHA and proof of work: `captcha-pow-web` (solved in a web page),
   `invite-preauth-captcha` (not asked with an invitation),
@@ -138,7 +139,8 @@ none: a patch goes when a release has it. All but
 - sessions: `sm-replaced-wait` (resuming no longer waits a second)
 - a cluster: `http-upload-cluster-slot`, `sql-schema-lock`
 - uploads: `http-upload-slot-timeout` (an upload begins within 10 minutes of its
-  slot, not 5 hours: the quota counts a slot for as long)
+  slot, not 5 hours: the quota counts a slot for as long), `http-upload-delete`
+  (who uploaded a file deletes it, as proposed in xsf/xeps 1584)
 
 **A newer ejabberd release**: in `ejabberd/Dockerfile` set `EJABBERD_VERSION`
 and `EJABBERD_SRC_SHA256`; in `ejabberd/deb.Dockerfile` `EJABBERD_VERSION`, the

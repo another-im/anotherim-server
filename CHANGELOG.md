@@ -22,6 +22,9 @@ takes this line.
 - **`quota.sh`: an account's own limits**, for files and for messages, read and changed while the server runs, the same
   commands and JSON for the three servers; what the gateways' files take; an account's files older than so many days
   counted and deleted (docs/accounts.md, "The quotas"). `MESSAGE_QUOTA` sets the 128 MiB of messages for everybody.
+- **People may delete files they uploaded**, from any of their devices, once their client can: the servers announce and take
+  the request proposed for XEP-0363 (xsf/xeps 1584, not adopted yet; a server and its clients may have to follow a later
+  text). Nobody else can, whoever has the link.
 - **Openfire: files sent before this release count for nobody.** Openfire did not write down whose they were.
 - Prosody's limit of 1 GiB a day is gone. It held a gateway's files too; now nothing does, on any server.
 - ejabberd: an upload begins within 10 minutes of being asked for, not 5 hours; it may take as long as it takes. A new

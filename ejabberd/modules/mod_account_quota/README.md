@@ -204,7 +204,9 @@ A slot for a file that would take the account past `uploads_limit` is
 refused, by `mod_http_upload`'s hook, with XEP-0363's
 `<resource-constraint/>` (type `wait`) and the text "Your storage for files
 on this server is full (1 GiB)"; a limit of 0 refuses all, `<forbidden/>`.
-No file is ever deleted but by `account_quota_files_delete`.
+No file is ever deleted but by `account_quota_files_delete`, or by who
+uploaded it, on an ejabberd with our patch `ejabberd-http-upload-delete`;
+what it took is free at once.
 
 Counted is what is stored, read from the account's directory under
 `docroot` (files from before the module too), and each slot not used yet at

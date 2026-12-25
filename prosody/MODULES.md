@@ -103,6 +103,9 @@ Component "upload.example.org" "http_file_share"
     http_file_share_expires_after = "never"      -- its default is a week
 ```
 
+People may then also delete files they uploaded, with a client that can (as
+proposed for XEP-0363, xsf/xeps 1584).
+
 An account's own limits, while Prosody runs:
 
 ```sh
