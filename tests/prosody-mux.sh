@@ -195,12 +195,13 @@ sealed_row() {      # sealed_row WHO ROOM WHAT
         eval 'matches "\"kind\":\"sealed\"" && matches "\"any\":true" && matches "\"chat\":\"$at\"" && ! matches frank'
     sleep $gap
     says "$(sealed_line $at first "")" "$(sealed_line $at second "")" "$(sealed_line $at third "")"
-    wait_for 10 eval '[ "$(ids tok-'$who')" = "one edit first" ]' || true
-    got=$(ids tok-$who)
-    check "$3: of three lines with no word of it the first wakes at once ($got)" [ "$got" = "one edit first" ]
     sleep $((window * 2 + 5))
     got=$(ids tok-$who)
-    check "$3: and the last one when the window ends, and no more ($got)" [ "$got" = "one edit first third" ]
+    out=$(summaries tok-$who | python3 -c 'import json, sys
+t = {s["id"]: s["t"] for s in map(json.loads, sys.stdin)}
+print(round((t.get("third", 0) - t.get("first", 0)) / 1000))' 2>/dev/null || echo 0)
+    check "$3: of three lines with no word of it the first wakes at once and the last when the window ends, no more ($got, $out s apart)" \
+        eval '[ "$got" = "one edit first third" ] && [ "$out" -ge $((window - 1)) ] && [ "$out" -le $((window + 3)) ]'
     out=$(apushd_log | grep -F 'msg="demo push envelope"' | grep -F "token=$(fp tok-$who) " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' | awk '{print length($0)}' | sort -u | xargs)
     check "$3: all are of one length, signed or not ($out)" [ "$out" = 1448 ]
     out=$(kinds tok-$who)
