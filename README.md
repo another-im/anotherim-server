@@ -230,7 +230,8 @@ state/<domain>/         a deployment's settings, secrets and certificate (not in
 
 ## Documentation
 
-[docs/README.md](docs/README.md) lists every page. The first ones to know:
+[docs/README.md](docs/README.md) lists every page. What of ours is not standard
+XMPP: [docs/out-of-standard.md](docs/out-of-standard.md). The first ones to know:
 [settings](docs/settings.md), [accounts](docs/accounts.md),
 [certificates, DNS and ports](docs/certificates-dns-ports.md),
 [update and backup](docs/update-backup.md), [push](docs/push.md),
