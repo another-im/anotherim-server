@@ -248,9 +248,9 @@ check "on every device's copy too, and a forged one is taken off" \
     has "the receiver: the archive's id" "its other device: the archive's id" "the sender's other device: the archive's id"
 out=$(c private ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
 show
-patched 17-private-carbons "a message marked as private is on one device of the receiver's and on no other" eval \
-    'has "plain to one device: receiver 1 1, sender'"'"'s other 1" "private to one device: receiver 1 0, sender'"'"'s other 0" \
-         "private to the account: receiver 1 0, sender'"'"'s other 0" "no-copy to one device: receiver 1 0, sender'"'"'s other 0" && ! matches marked'
+patched 17-private-carbons "a message marked as private is on one device of the receiver's and on no other" \
+    has "plain to one device: receiver 1 1, sender's other 1" "private to one device: receiver 1 0, sender's other 0, marked" \
+        "private to the account: receiver 1 0, sender's other 0, marked" "no-copy to one device: receiver 1 0, sender's other 0"
 room=room@conference.$DOMAIN
 out=$(c ownroom ann@$DOMAIN secret-ann $room ann "hello room")
 show
@@ -292,7 +292,7 @@ patched 09-offline-race "what is written as somebody signs in comes at once, onc
     eval '[ "$(grep -c "at once, 0 at the next login, 0 lost, 0 twice, 0 out of order$" <<<"$out")" = 2 ]'
 out=$(c lastitem ann@$DOMAIN secret-ann 15)
 show
-patched 19-publish-order "of three writes of one item at once the last one stays" has "wrong in the same session: 0, in a new one: 0"
+patched 19-publish-order "of three writes of one item at once the last one stays" has "15 rounds, wrong in the same session: 0, in a new one: 0"
 # ann's node keeps one item; bob's, of the same name, ten. What is over the
 # limit goes when Openfire stops
 out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
