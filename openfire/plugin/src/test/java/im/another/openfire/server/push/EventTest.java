@@ -222,6 +222,7 @@ class EventTest {
     void aSendersOldDelayIsNoArrivalThisServersMarkIs() {
         String delay = body("hi") + "<delay xmlns='urn:xmpp:delay' from='%s' stamp='2023-11-14T21:13:20Z'/>";
         assertEquals(START, chat(BOB, delay.formatted("gateway.test")).at());
+        assertEquals(START, group("carol", delay.formatted("example.com")).at());
         assertEquals(START - 3_600_000, chat(BOB, delay.formatted("example.com")).at());
         assertEquals(START, chat(BOB, delay.formatted("example.com").replace("2023", "2033")).at());
         assertTrue(group("carol", delay.formatted(ROOM)).history() && group("carol", delay.formatted(ROOM + "/bob")).history());

@@ -5,6 +5,7 @@
 package im.another.openfire.server.push;
 
 import java.util.List;
+import java.util.Set;
 
 /** What a registration makes of a message: mutes, mentions-only rooms, quiet chats. */
 final class Rules {
@@ -61,15 +62,19 @@ final class Rules {
     }
 
     /**
-     * The same, or by a nick the registration's lists have for us where the room says no occupant id that we can compare: a
-     * nick may have been refused us, or be somebody else's by now.
+     * The same; where there is no occupant id to compare, by the nick the room gave a session of ours; where none is known
+     * to be there, by one the registration's lists have. A nick on a list may be somebody else's by now.
      */
     static boolean isOurs(Registration r, Event e, String account, Server server) {
         if (!e.group()) {
             return false;
         }
         String ours = e.occupantId() == null ? null : server.occupantId(e.bare(), r.username);
-        return ours != null ? ours.equals(e.occupantId()) : e.nick() != null && r.nicks(e.bare()).contains(e.nick());
+        if (ours != null) {
+            return ours.equals(e.occupantId());
+        }
+        Set<String> nicks = server.ownNicks(e.bare(), r.username);
+        return e.nick() != null && (nicks == null ? r.nicks(e.bare()) : nicks).contains(e.nick());
     }
 
     static Verdict filter(Registration r, Event e, boolean mention, String account, long nowSeconds) {

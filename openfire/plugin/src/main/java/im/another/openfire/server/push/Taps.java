@@ -54,6 +54,8 @@ final class Taps implements PacketInterceptor {
                     } else {
                         pastInactivity(m, client);
                     }
+                } else if (processed && client != null && packet instanceof Presence p && store.knows(client.getAddress().getNode())) {
+                    server.told(client.getAddress().getNode(), client.getAddress().getResource(), p);
                 }
             } else if (packet instanceof Message m) {
                 if (processed) {

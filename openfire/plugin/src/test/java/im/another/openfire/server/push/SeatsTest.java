@@ -364,6 +364,63 @@ class SeatsTest {
         assertEquals("sealed", ann.only().getString("kind"));
     }
 
+    private static org.xmpp.packet.Presence self(String room, String nick, String type, String more) {
+        return new org.xmpp.packet.Presence(Fakes.parse("<presence from='" + room + "/" + nick + "' to='" + ANN + "/laptop'" + type
+            + "><x xmlns='http://jabber.org/protocol/muc#user'><status code='110'/></x>" + more + "</presence>"));
+    }
+
+    @Test
+    void whoWeAreInARoomElsewhereTheRoomSays() {
+        String away = "talk@rooms.elsewhere.example";
+        ann.enable("phone", "tok", "apushQuiet=" + away + " ann");
+        ann.told.told("ann", "laptop", self(away, "ann2", "", ""), ann.now()); // ann was refused: she is bob's
+        stands(away, "l1", "ann", body("hi"));
+        assertEquals(1, ann.pushed().size());
+        ann.pass(30_000);
+        stands(away, "l2", "ann2", body("mine"));
+        ann.devices.put("phone", Device.HELD);
+        ann.decider.queued("ann", "phone", event(stanza(away + "/ann2", ANN + "/phone", "groupchat", "l3", body("mine")), ann.now()), true);
+        ann.devices.put("phone", Device.NONE);
+        ann.pass(200_000);
+        assertEquals(List.of(), ann.pushed());
+        ann.told.told("ann", "laptop", self(away, "ann2", " type='unavailable'", ""), ann.now());
+        ann.told.told("ann", "laptop", self(away, "ann3", "", "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='o9'/>"), ann.now());
+        stands(away, "l4", "ann2", body("hi") + "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='o1'/>");
+        assertEquals(1, ann.pushed().size());
+        ann.pass(30_000);
+        stands(away, "l5", "whoever", body("mine") + "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='o9'/>");
+        assertEquals(List.of(), ann.pushed());
+        ann.told.told("ann", "laptop", self(away, "ann3", " type='unavailable'", ""), ann.now());
+        assertNull(ann.told.nicks(away, "ann", ann.now()));
+    }
+
+    @Test
+    void aLineRightAfterTheTypingIsNotTooOldAtTheEndOfTheGracePeriod() {
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.now += 100; // between two ticks
+        ann.sends("laptop", ROOM, "<composing xmlns='http://jabber.org/protocol/chatstates'/>");
+        ann.now += 20;
+        stands(ROOM, "l1", "bob", body("hi"));
+        ann.now += 30;
+        ann.decider.tick();
+        ann.pass(121_000);
+        assertEquals(1, ann.pushed().size());
+    }
+
+    @Test
+    void aLineWithNoNameRingsOnceForTwoDesktops() {
+        for (int i = 0; i < 4; i++) {
+            ann.decider.stands("ann", event(stanza(ROOM + "/bob", ANN + "/desk" + i, "groupchat", null, body("ok")), ann.now()));
+            ann.now += 700;
+        }
+        ann.pass(60_000);
+        assertEquals(1, ann.pushed().size());
+        stands(ROOM, "l2", "bob", body("ok"));
+        ann.pass(30_000);
+        ann.decider.stands("ann", event(stanza(ROOM + "/bob", ANN + "/desk1", "groupchat", null, body("ok")), ann.now()));
+        assertEquals(2, ann.pushed().size()); // said again
+    }
+
     @Test
     void aForgedDelayOfThisServersMakesNoLineNewAgain() {
         String forged = body("hi") + "<delay xmlns='urn:xmpp:delay' from='example.com' stamp='2033-11-14T21:13:20Z'/>";

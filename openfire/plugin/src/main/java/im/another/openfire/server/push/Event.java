@@ -145,12 +145,13 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         String text = body == null ? "" : body.getText();
         Element delay = Xml.child(msg, "delay", Xml.DELAY);
         // a session that ended unresumed has its messages routed again, marked by this server
-        long at = delay == null || !domain.equals(Jids.key(delay.attributeValue("from"))) ? now
+        // but a room's message came now: a member may write any delay into it, and one of the future would be news once read
+        long at = group || delay == null || !domain.equals(Jids.key(delay.attributeValue("from"))) ? now
             : Math.min(now, stamp(delay.attributeValue("stamp"), wall) + now - wall);
         Element occupant = Xml.child(msg, "occupant-id", Xml.OCCUPANT_ID);
         Element encrypted = msg.elements().stream().filter(e -> e.getName().equals("encrypted")).findFirst().orElse(null);
         String key = group && archiveId != null ? Bounded.key("s", bare, archiveId)
-            : Bounded.key("i", from.toString(), id != null ? id : "at " + at / 1000,
+            : Bounded.key("i", from.toString(), id != null ? id : group ? "" : "at " + at / 1000,
                 Integer.toHexString(Objects.hash(text, encrypted == null ? "" : encrypted.getStringValue(),
                     propose == null ? "" : propose.attributeValue("id"))));
         Element nick = Xml.child(msg, "nick", Xml.NICK);
@@ -167,6 +168,11 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             group && encrypted == null && !isUnreadable(msg) ? text.substring(0, Math.min(text.length(), TEXT_MAX)) : "",
             propose == null ? null : shortId(Xml.attr(propose, "id")), media,
             isEncrypted(msg), shortId(Xml.attr(Xml.child(msg, "mention", Xml.HINTS), "any")), at);
+    }
+
+    /** Whether its key names it alone: by the room's archive id or its own. */
+    boolean isNamed() {
+        return !group || archiveId != null || id != null;
     }
 
     /** The event without what only its first decision needs. */
