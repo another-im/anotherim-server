@@ -99,7 +99,7 @@ push_round() {
     wait $maker 2>/dev/null || true
     echo "      the room's maker: $(xargs < "$state/maker.log" | cut -c1-200)"
 }
-sealed_line() { echo "<message to='$R' type='groupchat' id='$1'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$2</message>"; }
+sealed_line() { echo "<message to='$R' type='groupchat' id='$1'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>${2:-}</message>"; }
 sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
 says() { c roomraw dave@$DOMAIN secret-dave $R dave "$@"; }
 sealed_round() {  # the sealed wake: a phone on "mentions only", its session held in the room, and an encrypted room
