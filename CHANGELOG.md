@@ -15,10 +15,13 @@ takes this line.
 
 ## Unreleased
 
-- **Dino could not log in.** ejabberd offers SCRAM-SHA-1 beside SCRAM-SHA-256 and -512, and keeps its hash: it is the
+- **Dino could not log in.** ejabberd and Openfire offer SCRAM-SHA-1 beside SCRAM-SHA-256 and -512: it is the
   mechanism every XMPP client must know (RFC 6120), and the only one Dino 0.5 knows beside PLAIN, which stays off.
-  Clients that know a stronger one take it as before. An account made with 20261225.0, or moved from 0.1.x, has no
-  SHA-1 form: such a client logs in to it once its password has been set again (it may be the same one).
+  Clients that know a stronger one take it as before. Openfire has kept its hash all along, so it works there for
+  every account. On ejabberd an account made with 20261225.0, or moved from 0.1.x, has no
+  SHA-1 form: Dino says "Wrong username or password" there though it is right, and logs in once the password has been
+  set again (`ejabberdctl change_password`; it may be the same one). Seen with a real Dino 0.5.1 on ejabberd.
+  Prosody keeps one hash, SHA-256, and is as it was: Dino 0.5 cannot log in there.
 - `make check` asks the uploads' address (`UPLOAD_URL`, by default `https://upload.<domain>/`): WRONG when nothing answers
   there. Without the TLS proxy README's "Uploads" asks for, nobody can send a file or a picture, and nothing said so.
 

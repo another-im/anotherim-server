@@ -14,7 +14,9 @@
 # make env IMAGE=<new> and make up: make up says that the server's
 # container is made anew, the server answers again on the new image, and
 # the seconds it was away are printed; the day passes with what was there
-# before; then make up once more with nothing changed: no line of taking
+# before; her account still logs in with SCRAM-SHA-256, and with SCRAM-SHA-1
+# (Openfire at once, ejabberd once the password is set again, Prosody not
+# looked at); then make up once more with nothing changed: no line of taking
 # down, the server's container not started anew; then a new image that
 # does not exist: make env or make up ends with an error, nothing is taken
 # down for it, the server runs on and the day passes; then the new image
@@ -97,6 +99,7 @@ account ann; account bob
 c roster ann@$DOMAIN secret-ann bob@$DOMAIN Bob >/dev/null
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "the first day" >/dev/null
 c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
+[ $SERVER != openfire ] || sleep 5      # its archive is written a moment after the messages
 day "on the older image"
 
 before=$(started)
@@ -108,6 +111,17 @@ check "the server runs the new image, its container started anew" \
     eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$NEW_IMAGE" ]'
 echo "      from make up to the server answering again: $took s (the time it was away is within that)"
 day "on the new image"
+
+# an account made on the older image: its password's hashes are that image's
+out=$(c mechs ann@$DOMAIN secret-ann SCRAM-SHA-1 SCRAM-SHA-256)
+show
+check "her account of the older image logs in with SCRAM-SHA-256 over SASL and SASL2, as before" has "sasl SCRAM-SHA-256: accepted" "sasl2 SCRAM-SHA-256: accepted"
+case $SERVER in
+    openfire) check "and with SCRAM-SHA-1: Openfire has always kept that hash too" has "sasl SCRAM-SHA-1: accepted" "sasl2 SCRAM-SHA-1: accepted" ;;
+    ejabberd) compose exec -T ejabberd ejabberdctl change_password ann $DOMAIN secret-ann >/dev/null
+        out=$(c mechs ann@$DOMAIN secret-ann SCRAM-SHA-1)
+        check "and with SCRAM-SHA-1 once her password is set again, the same one" has "sasl SCRAM-SHA-1: accepted" "sasl2 SCRAM-SHA-1: accepted" ;;
+esac
 
 before=$(started)
 check "make up once more, nothing changed: the server answers" apply "$NEW_IMAGE"

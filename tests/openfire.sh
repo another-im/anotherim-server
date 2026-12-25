@@ -159,9 +159,9 @@ for p in 5222, 5223, 5262, 5263, 5269, 5270, 5275, 5276, 5443, 5445, 7070, 7443,
 check "from another host: the documented ports, no admin console ($out)" [ "$out" = "5222 5223 5269 5443 5445" ]
 out=$(c offer $DOMAIN 5222)
 show
-check "SCRAM-SHA-256 and -512 alone, with channel binding, over SASL2" \
-    has "sasl2: SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS"
-check "over SASL too" has "sasl: SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS"
+S="SCRAM-SHA-1 SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS"
+check "SCRAM-SHA-1, -256 and -512 alone, with channel binding, over SASL2" has "sasl2: $S"
+check "over SASL too" has "sasl: $S"
 check "FAST's tokens" matches '^fast: .*HT-SHA-256-NONE'
 check "nothing before TLS but STARTTLS" has "before TLS: starttls, no mechanisms"
 
@@ -176,6 +176,13 @@ check "no password is in the database, but hashes" [ "$out" = 0 ]
 out=$(for u in ann bob carol dave; do c register $DOMAIN $u secret-$u; done)
 show
 check "registration in band" has "register ann: result" "register dave: result"
+out=$(c mechs ann@$DOMAIN secret-ann SCRAM-SHA-1 SCRAM-SHA-256 SCRAM-SHA-512 PLAIN)
+show
+for m in SCRAM-SHA-1 SCRAM-SHA-256 SCRAM-SHA-512; do
+    check "a client that knows $m alone logs in, over SASL and SASL2" has "sasl $m: accepted" "sasl2 $m: accepted"
+done
+check "PLAIN is refused, over both" eval 'matches "^sasl PLAIN: refused" && matches "^sasl2 PLAIN: refused"'
+check "XEP-0474's hash, where the server gives one, is the list's" eval '! matches "ANOTHER list"'
 if ours; then
     out=$(c noproof $DOMAIN mallory secret-mallory)
     show
