@@ -56,9 +56,6 @@ Messages for somebody who is away wait up to 1 MiB a person; what goes over
 that is kept in the archive alone, and an app that does not read the archive
 does not show it.
 
-A message for a gateway in the moment it is killed can be lost with no error to
-its sender: Openfire takes some milliseconds to see that the line is gone.
-
 ## Our plugins on an Openfire of your own
 
 Both can be added to a released Openfire 5.1.2 too. What to set, and what is
