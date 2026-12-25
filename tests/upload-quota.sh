@@ -20,7 +20,7 @@
 # trimmed to it with it; no account, no such limit: refused; a removed
 # account's limit gone.
 # MANY=100000: also how long an account of so many files takes to count.
-# DOMAIN and COMPOSE_PROJECT_NAME place the run; RIG_TMP (a directory on a
+# DOMAIN and LANE place the run; RIG_TMP (a directory on a
 # memory disk) is where the databases go; KEEP=1 leaves it running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,7 +28,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 SERVER=${1:-ejabberd}
 export COMPOSE=${COMPOSE:-$ENGINE compose} PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=${DOMAIN:-files-$SERVER.test} IP=127.0.0.1
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-files-$SERVER}
+project anotherim-files-$SERVER
 state=$root/state/$DOMAIN
 cd "$root"
 : "${IMAGE:?}" "${APUSHD_IMAGE:?}"
@@ -45,6 +45,7 @@ cleanup() {
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
     wipe; rm -rf "$work"
 }
+project_free
 work=$(mktemp -d)
 on_exit cleanup
 
