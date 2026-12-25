@@ -122,6 +122,17 @@ class LimitsTest {
     }
 
     @Test
+    void whatIsDeletedMakesRoomAtOnce() throws Exception {
+        stored = 1000;
+        assertFalse(ask("1", 400));
+        stored = 0;
+        accounting.deleted("ann");
+        assertTrue(ask("1", 400));
+        accounting.deleted("ann");
+        assertFalse(ask("2", 601), "what is not answered yet still counts");
+    }
+
+    @Test
     void manyAtOnce() throws Exception {
         java.util.concurrent.atomic.AtomicInteger yes = new java.util.concurrent.atomic.AtomicInteger();
         Thread[] threads = new Thread[16];

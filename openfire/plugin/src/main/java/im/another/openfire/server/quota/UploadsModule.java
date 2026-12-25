@@ -36,14 +36,16 @@ import java.util.TimerTask;
  * is written down with whom it was given to (Uploads), the gateways' too, which have no limit.
  *
  * Both are seen on their way through Openfire's router, on every version of the plugin: the request before the plugin has
- * it, its answer before the client has it.
+ * it, its answer before the client has it. A request to delete a file goes to DeleteHandler in that plugin's place.
  */
 public class UploadsModule implements Module, PacketInterceptor {
     private static final Logger Log = LoggerFactory.getLogger(UploadsModule.class);
     private static final String UPLOAD = "urn:xmpp:http:upload"; // and :0
+    private static final String DISCO = "http://jabber.org/protocol/disco#info";
     static final String DIRECTORY = "plugin.httpfileupload.fileRepo";
 
     private final Accounting accounting = new Accounting(owner -> Uploads.counted(directory(), owner), Uploads::given, System::nanoTime);
+    private DeleteHandler delete;
     private Worker worker;
     private TimerTask timer;
 
@@ -78,12 +80,29 @@ public class UploadsModule implements Module, PacketInterceptor {
             }
         };
         TaskEngine.getInstance().schedule(timer, Duration.ofMinutes(1), Duration.ofHours(1));
+        delete = new DeleteHandler((owner, id) -> {
+            boolean deleted = Uploads.delete(directory(), owner, id);
+            accounting.deleted(owner);
+            return deleted;
+        }, service());
+        XMPPServer.getInstance().getIQRouter().addHandler(delete);
         InterceptorManager.getInstance().addInterceptor(this);
+    }
+
+    private static String domain() {
+        return XMPPServer.getInstance().getServerInfo().getXMPPDomain();
+    }
+
+    private static String service() {
+        return "httpfileupload." + domain();
     }
 
     @Override
     public void stop() {
         InterceptorManager.getInstance().removeInterceptor(this);
+        if (delete != null) {
+            XMPPServer.getInstance().getIQRouter().removeHandler(delete);
+        }
         if (timer != null) {
             TaskEngine.getInstance().cancelScheduledTask(timer);
             worker.stop();
@@ -95,15 +114,23 @@ public class UploadsModule implements Module, PacketInterceptor {
         if (!incoming || processed || !(packet instanceof IQ iq) || iq.getFrom() == null || iq.getTo() == null) {
             return;
         }
-        String domain = XMPPServer.getInstance().getServerInfo().getXMPPDomain();
-        String service = "httpfileupload." + domain;
+        String domain = domain();
+        String service = service();
         if (iq.getType() == IQ.Type.get && service.equals(iq.getTo().getDomain())) {
             Element request = iq.getChildElement();
             if (request != null && request.getName().equals("request") && request.getNamespaceURI().startsWith(UPLOAD)) {
                 asked(iq, request, domain);
             }
+        } else if (iq.getType() == IQ.Type.set && service.equals(iq.getTo().toString())) {
+            Element request = iq.getChildElement();
+            if (request != null && DeleteHandler.NAMESPACE.equals(request.getNamespaceURI())) {
+                iq.setTo(domain); // to DeleteHandler, which answers for the service: the plugin does not know of it
+            }
         } else if (service.equals(iq.getFrom().getDomain()) && (iq.getType() == IQ.Type.result || iq.getType() == IQ.Type.error)) {
             Element slot = iq.getType() == IQ.Type.result ? iq.getChildElement() : null;
+            if (slot != null && DISCO.equals(slot.getNamespaceURI()) && slot.attribute("node") == null) {
+                slot.addElement("feature").addAttribute("var", DeleteHandler.NAMESPACE);
+            }
             boolean given = slot != null && slot.getName().equals("slot") && slot.getNamespaceURI().startsWith(UPLOAD);
             if (given || iq.getType() == IQ.Type.error) {
                 answered(iq, given ? id(slot) : null);
@@ -196,7 +223,11 @@ public class UploadsModule implements Module, PacketInterceptor {
         if (put == null) {
             return null;
         }
-        String[] parts = put.attributeValue("url", put.getTextTrim()).split("/");
+        return id(put.attributeValue("url", put.getTextTrim()));
+    }
+
+    static String id(String url) {
+        String[] parts = url.split("/");
         String id = parts.length < 2 ? "" : parts[parts.length - 2];
         return id.matches("[A-Za-z0-9_-]+") ? id : null;
     }

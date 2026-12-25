@@ -142,12 +142,26 @@ final class Uploads {
                 return;
             }
             if (delete) {
-                Files.deleteIfExists(directory.resolve(slot.id()));
-                Sql.update("DELETE FROM anotherim_upload WHERE id = ?", slot.id());
+                remove(directory, slot.id());
             }
             sum[0] = sum[0].and(file.bytes());
         });
         return sum[0];
+    }
+
+    private static void remove(Path directory, String id) throws SQLException, IOException {
+        Files.deleteIfExists(directory.resolve(id));
+        Sql.update("DELETE FROM anotherim_upload WHERE id = ?", id);
+    }
+
+    /** Deletes the file ID when it is OWNER's; false when there is none, or it is another's. */
+    static boolean delete(Path directory, String owner, String id) throws SQLException, IOException {
+        if (Sql.query("SELECT 1 FROM anotherim_upload WHERE id = ? AND owner = ?", rs -> 1, id, owner).isEmpty()
+                || stored(directory, id) == null) {
+            return false;
+        }
+        remove(directory, id);
+        return true;
     }
 
     record Others(String address, Sum sum) {

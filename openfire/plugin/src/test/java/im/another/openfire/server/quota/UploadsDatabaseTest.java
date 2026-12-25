@@ -6,10 +6,13 @@ package im.another.openfire.server.quota;
 
 import im.another.openfire.server.DatabaseTest;
 import im.another.openfire.server.common.Sql;
+import org.dom4j.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.xmpp.packet.IQ;
+import org.xmpp.packet.PacketError;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -147,6 +150,53 @@ class UploadsDatabaseTest extends DatabaseTest {
         assertEquals(List.of("bob@example.com: 0 archived messages (0 bytes) gone"), QuotaCommand.run("cleanup", D, "bob"));
         assertEquals("limit\t0", QuotaCommand.run("usage", D, "bob").get(5));
         assertEquals("limit\t4000", QuotaCommand.run("usage", D, "ann").get(5));
+    }
+
+    private static IQ ask(DeleteHandler handler, String from, IQ.Type type, String url) {
+        IQ iq = new IQ(type);
+        iq.setFrom(from);
+        iq.setTo(D);
+        Element delete = iq.setChildElement("delete", DeleteHandler.NAMESPACE);
+        if (url != null) {
+            delete.addAttribute("url", url);
+        }
+        IQ answer = handler.handleIQ(iq);
+        assertEquals("httpfileupload.example.com", answer.getFrom().toString());
+        assertEquals(from, answer.getTo().toString());
+        assertEquals(iq.getID(), answer.getID());
+        return answer;
+    }
+
+    private static String outcome(IQ answer) {
+        PacketError e = answer.getError();
+        return answer.getType() == IQ.Type.result && answer.getChildElement() == null ? "result"
+            : e.getCondition().toXMPP() + " " + e.getType().toXMPP();
+    }
+
+    @Test
+    void deletedByItsUploader() throws Exception {
+        file("mine", ANN, 10, 10, 5);
+        file("bobs", "bob@example.com", 10, 10, 5);
+        file("open", ANN, 10, -1, 5);
+        file("gate", "7@telegram.example.com", 10, 10, 5);
+        Files.write(dir.resolve("nobodys"), new byte[9]);
+        DeleteHandler handler = new DeleteHandler((owner, id) -> Uploads.delete(dir, owner, id), "httpfileupload.example.com");
+        String url = "https://upload.example.com:443/httpfileupload/%s/a%%20b.jpg";
+        for (String none : List.of("bobs", "open", "nobodys", "never", "..", "%2e%2e")) {
+            assertEquals("forbidden auth", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted(none))), none);
+        }
+        for (String bad : new String[] {null, "", "a.jpg", "ftp://x/mine/a", "https://x/%zz/a"}) {
+            assertEquals("bad-request modify", outcome(ask(handler, ANN + "/phone", IQ.Type.set, bad)), bad);
+        }
+        assertEquals("service-unavailable cancel", outcome(ask(handler, ANN + "/phone", IQ.Type.get, url.formatted("mine"))));
+        assertEquals("forbidden auth", outcome(ask(handler, "bob@example.com/x", IQ.Type.set, url.formatted("mine"))));
+        assertTrue(Files.exists(dir.resolve("mine")));
+        assertEquals("result", outcome(ask(handler, ANN + "/laptop", IQ.Type.set, url.formatted("mine"))));
+        assertFalse(Files.exists(dir.resolve("mine")));
+        assertEquals(10, Uploads.counted(dir, ANN), "its slot does not count either; the open one does");
+        assertEquals("forbidden auth", outcome(ask(handler, ANN + "/laptop", IQ.Type.set, url.formatted("mine"))));
+        assertEquals("result", outcome(ask(handler, "7@telegram.example.com", IQ.Type.set, url.formatted("gate"))));
+        assertTrue(Files.exists(dir.resolve("bobs")) && Files.exists(dir.resolve("nobodys")));
     }
 
     @Test

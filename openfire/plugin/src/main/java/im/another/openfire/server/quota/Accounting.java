@@ -95,6 +95,14 @@ final class Accounting {
         }
     }
 
+    /** Files of OWNER were deleted: what it has is counted at the next slot. */
+    void deleted(String owner) {
+        Account account = account(owner);
+        synchronized (account) {
+            account.known = null;
+        }
+    }
+
     private Known count(String owner, Account account, long now) throws SQLException, IOException {
         long open = account.asked.values().stream().flatMap(Deque::stream).mapToLong(Asked::size).sum();
         return new Known(count.of(owner) + open, now);
