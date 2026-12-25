@@ -12,7 +12,8 @@
 # in a room and what it stored gone; another host's own anonymous logins
 # (authentication = "anonymous", or a module's own that wants a token) as they
 # were before the package; guests where the accounts' backend knows every
-# name; guests that are in while the module is reloaded, and unloaded; on
+# name; guests that are in while the module is reloaded, unloaded, and
+# reloaded with a fault in its file; on
 # SQLite the quota refusing and trimming; the bytestreams proxy's last block; Prosody upgraded to
 # packages.prosody.im's 13.0.9 under it, all of that again; the package
 # removed: Prosody starts and serves as before. KEEP=1 leaves the container.
@@ -212,6 +213,17 @@ account_quota = 60000' "$OURS" '"guests"'
     check "$1: guests unloaded, they are closed and leave nothing" \
         eval 'grep -q "^closed policy-violation" "$work/idle" && [ "$(usage "$guest")" = 0 ]'
     wait $bound || true
+    # and a reload whose new file does not start: no module, no fence, no guests
+    local file=/usr/lib/prosody/modules/mod_guests/mod_guests.lua
+    in_ prosodyctl shell module load guests $DOMAIN >/dev/null 2>&1
+    c anonidle $DOMAIN 50 > "$work/idle" &
+    idle=$!
+    wait_for 30 grep -q "^idle " "$work/idle" || true
+    in_ sh -c "cp -p $file /tmp/guests.lua; echo 'error(\"a fault in the file\")' > $file"
+    in_ prosodyctl shell module reload guests $DOMAIN >/dev/null 2>&1 || true
+    in_ cp -p /tmp/guests.lua $file
+    wait $idle || true
+    check "$1: a reload of guests that fails closes those that are in" grep -q "^closed policy-violation" "$work/idle"
 }
 "$ENGINE" cp "$root/prosody/mod_apush/test/open.lua" "$NAME:/tmp/open.lua"
 use "$(running)"

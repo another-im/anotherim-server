@@ -61,6 +61,7 @@ call each check the `<what>: <outcome>` lines it prints):
   anonflood HOST PORT DOMAIN COUNT
   mucroom HOST PORT JID PASSWORD ROOM NICK
   muxroom HOST PORT JID PASSWORD SERVICE SLUG
+  muxlevel HOST PORT JID PASSWORD ROOM NICK all|mentions|none
   muxlink HOST PORT JID PASSWORD SERVICE SLUG JID2 PASSWORD2
   xchat PORT ALICE PASSWORD BOB PASSWORD HOSTA HOSTB HOSTC
   xmuc PORT ROOM OWNER PASSWORD HOST U2 PASSWORD HOST2 U3 PASSWORD HOST3
@@ -1137,6 +1138,18 @@ def muxroom(host, port, jid, password, service, slug):
         print("created %s" % (made.get("room") if made is not None else "?"), flush=True)
     else:
         print("create: %s" % outcome(r), flush=True)
+    s.close()
+
+
+def muxlevel(host, port, jid, password, room, nick, level):
+    """Enters the MUX room and asks for its messages at LEVEL (all, mentions,
+    none), then leaves: `level: <what the service says of the room>`."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    join(s, room, nick)
+    r = ask(s, "<update-subscription xmlns='https://ns.another.im/mux/0'><subscribe channel=%s level=%s/></update-subscription>"
+            % (quoteattr(room), quoteattr(level)), "lv", "set", room)
+    got = [e.get("level") for e in r.iter() if e.tag.endswith("}subscription") and e.get("channel") == room]
+    print("level: %s" % (got[0] if got else outcome(r)), flush=True)
     s.close()
 
 
@@ -4134,6 +4147,8 @@ if __name__ == "__main__":
         anonflood(args[0], int(args[1]), *args[2:])
     elif cmd == "mucroom" and len(args) == 6:
         mucroom(args[0], int(args[1]), *args[2:])
+    elif cmd == "muxlevel" and len(args) == 7:
+        muxlevel(args[0], int(args[1]), *args[2:])
     elif cmd == "muxroom" and len(args) == 6:
         muxroom(args[0], int(args[1]), *args[2:])
     elif cmd == "muxlink" and len(args) == 8:

@@ -62,6 +62,7 @@ local NS = {
 	delay = "urn:xmpp:delay";
 	pubsub_event = "http://jabber.org/protocol/pubsub#event";
 	mucsub_messages = "urn:xmpp:mucsub:nodes:messages";
+	mmn = "urn:xmpp:mmn:0";
 	chatstates = "http://jabber.org/protocol/chatstates";
 	xep0334 = "urn:xmpp:hints";
 };
@@ -310,12 +311,16 @@ end
 -- A room's message for a member who has no session in the room, as the
 -- group rooms (MUX) and ejabberd's MUC/Sub send it to the bare JID: a
 -- message from the room with an event of the node of messages, the room's
--- groupchat message inside. Opened only when it comes from a room's bare
--- address (a name before the @, no resource, and a service that is neither
--- one of this server's account hosts nor a pubsub service of its, whose
--- items anyone may write) and holds a message of that very room; the
--- message's `to` is the wrapper's. Second: the wrapper is the sender's own
--- copy (the push hint of kind own), for which nothing is pushed.
+-- groupchat message inside; or, for one that mentions the member (at MUX's
+-- levels `all` and `mentions`), XEP-0452's notification with the message
+-- forwarded in it. Opened only when it comes from a room's bare address (a
+-- name before the @, no resource, and a service that is neither one of this
+-- server's account hosts nor a pubsub service of its, whose items anyone
+-- may write) and holds a message of that very room; the message's `to` is
+-- the wrapper's. What the room said of it stays with the message:
+-- apush_mention, XEP-0452's (filter takes it for a room the user knows).
+-- Second: the wrapper is the sender's own copy (the push hint of kind own),
+-- for which nothing is pushed.
 local function room_event(msg)
 	local t = msg.attr.type;
 	if t == "error" or t == "groupchat" or t == "headline" then return nil end
@@ -325,17 +330,21 @@ local function room_event(msg)
 	if h and (h.type == "local" or (h.modules and h.modules.pubsub)) then return nil end
 	local event = msg:get_child("event", NS.pubsub_event);
 	local items = event and event:get_child("items");
-	local item = items and items.attr.node == NS.mucsub_messages and items:get_child("item");
-	if not item then return nil end
-	for _, el in ipairs(item.tags) do
+	local holder = items and items.attr.node == NS.mucsub_messages and items:get_child("item");
+	local notice = not holder and msg:get_child("mentions", NS.mmn);
+	if notice then holder = notice:get_child("forwarded", NS.forward) end
+	if not holder then return nil end
+	for _, el in ipairs(holder.tags) do
 		if el.name == "message" and el.attr.xmlns == "jabber:client" then
 			if el.attr.type ~= "groupchat" or key(el.attr.from) ~= key(msg.attr.from) then return nil end
+			if notice and not select(3, jid_split(el.attr.from)) then return nil end
 			-- as a stanza of the stream is: its namespace the default one
 			local inner = st.clone(el);
 			inner.attr.xmlns, inner.attr.to = nil, msg.attr.to;
 			for _, c in ipairs(inner.tags) do
 				if c.attr.xmlns == "jabber:client" then c.attr.xmlns = nil end
 			end
+			inner.apush_mention = notice and true or nil;
 			local hint = msg:get_child("no-push", NS.hints);
 			return inner, hint ~= nil and hint.attr.kind == "own";
 		end
@@ -585,6 +594,25 @@ local function not_quiet(msg, room, nicks, account)
 	return nil, hint and "the sender's no-push hint" or "a caption: its album or file was pushed";
 end
 
+-- The room's item in the user's bookmarks (XEP-0402), where mod_pep runs.
+local function bookmark(username, room)
+	local ok, item = pcall(function ()
+		local pep = prosody.hosts[host].modules.pep;
+		if not (pep and pep.get_pep_service) then return nil end
+		local service = pep.get_pep_service(username);
+		local ok, items = service:get_items(NS.bookmarks, true, room);
+		return ok and items and items[room];
+	end);
+	return ok and item or nil;
+end
+
+-- The room said that it mentions us (a XEP-0452 notification), and the user
+-- knows the room: it is on one of the registration's lists with their nick,
+-- or in their bookmarks. Another's is a room's message as any.
+local function is_forwarded_mention(msg, room, nicks, account)
+	return msg.apush_mention == true and (#nicks > 0 or bookmark((jid_split(account)), room) ~= nil);
+end
+
 -- "push", "mention", "quiet", or nil and why not.
 local function filter(reg, msg)
 	local chat = key(msg.attr.from);
@@ -595,7 +623,8 @@ local function filter(reg, msg)
 		local only = nicks_in(reg.mentions, chat);
 		local ours = nicks_in(reg.mentions, chat);
 		for _, n in ipairs(nicks_in(reg.quiet, chat)) do ours[#ours + 1] = n end
-		if mentions(msg, chat, ours, reg.account, reg.nick_mentions) then return "mention" end
+		if is_forwarded_mention(msg, chat, ours, reg.account)
+			or mentions(msg, chat, ours, reg.account, reg.nick_mentions) then return "mention" end
 		if #only > 0 then return nil, "a mentions-only room, and no mention" end
 		local v, why = not_quiet(msg, chat, ours, reg.account);
 		if v and is_quiet_chat(chat, reg) then return "quiet" end
@@ -722,18 +751,12 @@ local function roster_name(username, from, msg)
 	return msg:get_child_text("nick", NS.nick);
 end
 
--- The room's name in the user's bookmarks (XEP-0402), where mod_pep runs.
+-- The room's name in the user's bookmarks.
 local function bookmark_name(username, room)
-	local ok, name = pcall(function ()
-		local pep = prosody.hosts[host].modules.pep;
-		if not (pep and pep.get_pep_service) then return nil end
-		local service = pep.get_pep_service(username);
-		local ok, items = service:get_items(NS.bookmarks, true, room);
-		local item = ok and items and items[room];
-		local conf = item and item:get_child("conference", NS.bookmarks);
-		return conf and conf.attr.name;
-	end);
-	if ok and name and name ~= "" then return name end
+	local item = bookmark(username, room);
+	local conf = item and item:get_child("conference", NS.bookmarks);
+	local name = conf and conf.attr.name;
+	if name and name ~= "" then return name end
 end
 
 local function archive_id(msg, account, chat)
@@ -846,6 +869,79 @@ local function close_window(wkey)
 	end
 end
 
+-- A push whose App Server is a component of this server and is not
+-- connected now (apushd restarting, or not up yet at a start of the whole
+-- deployment): published, it would be bounced and lost. Held instead, as
+-- the ejabberd module does: a registration's latest message of each chat,
+-- decided again when the service is back (so gone when the chat was read or
+-- the app opened) or dropped once older than apush_deferred_max; and a call,
+-- by its id, for a minute, unless it ended. Any other push is lost. At most
+-- AWAY_MAX are held; when the service is back they go AWAY_BATCH every
+-- AWAY_POLL seconds, calls first, then the oldest: a seal for a device new
+-- to seal_cache takes tens of milliseconds.
+local AWAY_POLL, AWAY_BATCH, AWAY_MAX, CALL_HOLD_MS = 0.5, 5, 1000, 60000;
+local HELD_AWAY = "the push service is not connected: held";
+local held_away, held_away_n = {}, 0; -- identifier\0chat or \0call\0id -> { username, identifier, msg, at, call = the call's id }
+
+local function is_away_service(service)
+	local h = prosody.hosts[service];
+	local component = h and h.type == "component" and h.modules and h.modules.component;
+	return component ~= nil and component ~= false and not component.connected;
+end
+
+local function unhold(hkey)
+	if held_away[hkey] then
+		held_away[hkey] = nil;
+		held_away_n = held_away_n - 1;
+	end
+end
+
+local release; -- below
+local is_polling = false; -- look_away's one timer runs
+
+local function look_away()
+	local now, due = now_ms(), {};
+	for hkey, h in pairs(held_away) do
+		if now - h.at > (h.call and CALL_HOLD_MS or deferred_max_ms) then
+			unhold(hkey);
+		elseif not is_away_service(h.service) then
+			due[#due + 1] = hkey;
+		end
+	end
+	table.sort(due, function (a, b)
+		local x, y = held_away[a], held_away[b];
+		if (x.call ~= nil) ~= (y.call ~= nil) then return x.call ~= nil end
+		return x.at < y.at;
+	end);
+	for i = 1, math.min(#due, AWAY_BATCH) do
+		local h = held_away[due[i]];
+		unhold(due[i]);
+		-- an error here would end the timer, and with it all that is held
+		local ok, err = pcall(release, h);
+		if not ok then module:log("error", "apush: a held push to %s failed: %s", h.identifier, tostring(err)) end
+	end
+	is_polling = held_away_n > 0;
+	return is_polling and AWAY_POLL or nil;
+end
+
+-- nil and why, as decide says it.
+local function hold_away(hkey, h)
+	if not held_away[hkey] then
+		if held_away_n >= AWAY_MAX then
+			module:log("warn", "apush: %s is not connected and %d pushes are held: one is lost", h.service, held_away_n);
+			return nil, "the push service is not connected: lost, too many are held";
+		end
+		held_away_n = held_away_n + 1;
+		if not is_polling then
+			is_polling = true;
+			module:log("info", "apush: %s is not connected: pushes are held", h.service);
+			module:add_timer(AWAY_POLL, look_away);
+		end
+	end
+	held_away[hkey] = h;
+	return nil, HELD_AWAY;
+end
+
 local function open_window(wkey, account)
 	if window_s <= 0 then return end
 	windows[wkey] = { account = account };
@@ -889,14 +985,21 @@ function decide(username, push_info, msg, opts)
 	end
 	local verdict, why = filter(reg, msg);
 	if not verdict then return nil, why end
+	local wkey = ck(identifier, chat);
+	unhold(wkey); -- an older one: this stands for it
 	local held = held_ms(username, account, chat, reg.resource);
 	if held > 0 then
 		bump(account, chat, mkey);
 		defer(username, push_info, msg, chat, held, at);
 		return nil, "the chat's grace period: deferred";
 	end
-	local wkey = ck(identifier, chat);
 	local w = windows[wkey];
+	if is_away_service(push_info.jid) then
+		bump(account, chat, mkey);
+		if w then w.held = nil end
+		deferred[wkey] = nil; -- as an older one waiting elsewhere
+		return hold_away(wkey, { username = username, identifier = identifier, service = push_info.jid, msg = msg, at = at });
+	end
 	if w and not opts.trailing and verdict ~= "mention" then
 		bump(account, chat, mkey);
 		w.held = { username = username, push_info = push_info, msg = msg, at = at };
@@ -915,6 +1018,22 @@ end
 
 -- Calls pushed, for their call-end push: account\0call id -> { caller, at, regs = { identifier -> push_info } }
 local calls = cache.new(1000);
+
+-- A push held for its service, which is back: to the registration as it is
+-- stored now, if it is.
+function release(h)
+	local push_info = registrations(h.username)[h.identifier];
+	local reg = push_info and push_info.apush;
+	if not reg then return end
+	if not h.call then
+		decide(h.username, push_info, h.msg, { deferred = true, at = h.at });
+		return;
+	end
+	local c = calls:get(ck(reg.account, h.call));
+	if not c or is_active(session_of(h.username, h.identifier, push_info)) then return end
+	c.regs[h.identifier] = push_info;
+	send_summary(h.username, h.identifier, push_info, call_summary(h.username, reg.account, h.msg));
+end
 
 -- Each message and call is decided once per registration, whichever path
 -- brings it first: the session's queue (below), mod_cloud_notify's offline
@@ -936,13 +1055,18 @@ local function verdict_for(username, push_info, stanza, at)
 	if kind == "call" then
 		if not reg.calls then return nil, "a call, and the registration takes no calls" end
 		local s = call_summary(username, reg.account, msg);
+		local is_away_now = is_away_service(push_info.jid);
 		if s.id then
 			local c = calls:get(ck(reg.account, s.id)) or { caller = s.chat, regs = {} };
 			c.at = os.time();
-			c.regs[identifier] = push_info;
+			-- one held is not ringing yet: its end is only remembered
+			if not is_away_now then c.regs[identifier] = push_info end
 			calls:set(ck(reg.account, s.id), c);
 		end
-		return s;
+		if not is_away_now then return s end
+		if not s.id then return nil, "the push service is not connected: lost, a call without an id" end
+		return hold_away(ck(identifier, "call", s.id), { username = username, identifier = identifier,
+			service = push_info.jid, msg = msg, at = at or now_ms(), call = s.id });
 	end
 	if reg.calls == "only" then return nil, "not a call, and the registration takes only calls" end
 	if kind == "wake" then return { v = 2, kind = "wake", account = reg.account } end

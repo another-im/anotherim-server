@@ -13,6 +13,18 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## Unreleased
+
+- `prosody/mod_apush`: a member of a group room (MUX) who is signed out is rung when a message mentions them. MUX sends such a
+  message as a XEP-0452 notification (`urn:xmpp:mmn:0`), at the member's level `mentions` and at `all`, and Prosody's module
+  did not know it: it rang nobody. Opened and judged as ejabberd's module does. Still silent, with MUX up to 0.3.4: a phone
+  whose session has ended while another device of the person is online outside the room.
+- `prosody/mod_apush`: pushes made while apushd is not connected are held, not lost, as ejabberd's module does: the latest
+  message of each chat for two minutes, a call for one, a thousand at most. Before, a message in the first ten seconds or so
+  after a start of the whole deployment could ring no phone.
+- `prosody/mod_guests`: a reload whose new file does not start ends the guests that are in (they stayed, without the fence), and
+  one guest whose session fails to close no longer keeps the others in.
+
 ## 20261225.1 — 2026-12-25
 
 **Any standard client can log in.** With 20261225.0 a client that knows neither SCRAM-SHA-256 nor -512, as Dino 0.5,

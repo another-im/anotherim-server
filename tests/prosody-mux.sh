@@ -20,7 +20,8 @@
 # hibernating (XEP-0198) inside the MUX room, registered as another.im's
 # and as any app does it, for a message and a mention; and two members who
 # are NOT in the room (subscribed by MUC/Sub, logged out), for a message:
-# what lies in their offline store and what is pushed. MUX stopped and
+# what lies in their offline store and what is pushed. A member at MUX's
+# level mentions, logged out: nothing for a message, one push when named. MUX stopped and
 # started: it connects again, the room and its archive are there. KEEP=1
 # leaves it running.
 set -euo pipefail
@@ -82,7 +83,7 @@ check "Prosody runs" wait_for 120 up
 wait_for 150 logged mux "connected as $svc" || true
 check "MUX is connected as $svc" logged mux "connected as $svc"
 [ "$fail" = 0 ] || { compose logs --tail 30 mux; exit 1; }
-for u in ann bob carol faye dave frank olga pia; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
+for u in ann bob carol faye dave frank olga pia mona; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
 
 # --- rooms
 # as a client does it: it enters an address nobody has and, told that the room is new (201), sends the settings form
@@ -134,23 +135,29 @@ for u in olga pia; do
     out=$(c room $u@$DOMAIN secret-$u $room $u | tail -2)
     note "$u subscribes to the room (MUC/Sub): $(tr '\n' ' ' <<<"$out" | cut -c1-160)"
 done
+out=$(c muxlevel mona@$DOMAIN secret-mona $room mona mentions)
+check "mona asks for mentions alone ($out)" has "level: mentions"
+enable mona offline "${apush_fields[@]}" "apushMentionsOnly=$room mona" >/dev/null
 enable olga offline "${apush_fields[@]}" >/dev/null
 enable pia offline >/dev/null
 out=$(enable carol hibernate "join=$room/carol" "${apush_fields[@]}")
 check "the another.im phone enables push, hibernating inside the MUX room ($(head -1 <<<"$out" | cut -c1-80))" matches "^push: result"
 out=$(enable faye hibernate "join=$room/faye")
 check "the plain phone enables push, hibernating inside the MUX room ($(head -1 <<<"$out" | cut -c1-80))" matches "^push: result"
-for u in carol faye olga pia; do last[$u]=$(kinds tok-$u); done
+for u in carol faye olga pia mona; do last[$u]=$(kinds tok-$u); done
 o0=$(offline olga) p0=$(offline pia)
 c fmuc frank@$DOMAIN secret-frank $room frank groupchat >/dev/null; sleep 8
 step "a message in the MUX room, phones inside it" carol faye
 om=$(kinds tok-olga) pm=$(kinds tok-pia)
 check "a member who is NOT in the room is rung for its message: another.im's registration and a plain one" \
     eval '[ "$om" != "${last[olga]}" ] && [ "$pm" != "${last[pia]}" ]'
+check "a member at mentions, not in the room, is not rung for it" [ "$(kinds tok-mona)" = "${last[mona]}" ]
 step "the same, members not in the room" olga pia
 note "their offline stores: the apush member +$(( $(offline olga) - o0 )), the plain member +$(( $(offline pia) - p0 ))"
-c fmuc frank@$DOMAIN secret-frank $room frank mention:carol mention:faye mention:olga mention:pia >/dev/null; sleep 8
+c fmuc frank@$DOMAIN secret-frank $room frank mention:carol mention:faye mention:olga mention:pia mention:mona >/dev/null; sleep 8
 step "mentions in the MUX room, phones inside it" carol faye
+out=$(delta "${last[mona]}" "$(kinds tok-mona)")
+check "named there, the member at mentions is rung once ($out)" [ "$out" = "message+1" ]
 step "the same, members not in the room" olga pia
 out=$(c recv pia@$DOMAIN secret-pia 3 | head -5)
 note "what the plain member's client gets at its next login: $(tr '\n' ' ' <<<"$out" | cut -c1-240)"

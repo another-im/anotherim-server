@@ -79,7 +79,12 @@ local function pass(s)
 	local due = timers;
 	timers = {};
 	for _, t in ipairs(due) do
-		if t.at <= clock then t.f() else table.insert(timers, t) end
+		if t.at <= clock then
+			local again = t.f();   -- a number: once more, that many seconds on
+			if again then table.insert(timers, { at = clock + again, f = t.f }) end
+		else
+			table.insert(timers, t);
+		end
 	end
 end
 
@@ -496,6 +501,240 @@ do
 	local muted = register_with("muted", "tok-muted", { apushMuted = ROOM });
 	s, why = push(muted, mucsub(MENTION));
 	eq("a muted room's wrapped message is none", s == nil and why, "apush: the chat is muted");
+
+	-- XEP-0452: how MUX sends each message that mentions the member (at
+	-- level `mentions` and `all`): the room says that it is a mention
+	local function mmn(room, inner, a)
+		a = a or {};
+		n = n + 1;
+		return msg(a.from or room, "<mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'>"
+			.. "<delay xmlns='urn:xmpp:delay' stamp='2027-01-15T08:00:00Z'/>"
+			.. "<message xmlns='jabber:client' type='" .. (a.inner_type or "groupchat") .. "' from='" .. (a.inner_from or room .. "/bob")
+			.. "' to='" .. room .. "' id='n" .. n .. "'>" .. (inner or "<body>look here</body>")
+			.. "</message></forwarded></mentions>" .. (a.extra or ""), { type = a.type or "normal" });
+	end
+	local function flags(s, why)
+		return s and s.kind .. " " .. s.chat .. " " .. tostring(s.nick) .. (s.mention and " mention" or "") or why;
+	end
+	local NOTHING = "apush: nothing to wake for";
+	eq("a forwarded mention in a mentions-only room is a push, flagged", flags(push(only, mmn(ROOM))), "message " .. ROOM .. " bob mention");
+	eq("in a room the account does not know: a room's message as any", flags(push(info, mmn("strange@mux.test"))), "message strange@mux.test bob");
+	prosody.hosts[HOST].modules.pep = { get_pep_service = function (user)
+		return { get_items = function (_, node, _, id)
+			local items = { [id] = st.stanza("item", { id = id }):tag("conference", { xmlns = "urn:xmpp:bookmarks:1" }):reset() };
+			return true, user == "ann" and node == "urn:xmpp:bookmarks:1" and id:match("^saved") and items or {};
+		end };
+	end };
+	eq("in a bookmarked room: flagged", flags(push(info, mmn("saved@mux.test"))), "message saved@mux.test bob mention");
+	eq("a MUC/Sub wrapper there says nothing of a mention", flags(push(info, mucsub(nil,
+		{ from = "saved2@mux.test", inner_from = "saved2@mux.test/bob" }))), "message saved2@mux.test bob");
+	prosody.hosts[HOST].modules.pep = nil;
+	eq("in a muted room: none", flags(push(muted, mmn(ROOM))), "apush: the chat is muted");
+	eq("the sender's own copy: none", flags(push(info, mmn("m1@mux.test", nil,
+		{ extra = "<no-push xmlns='https://ns.another.im/hints/0' kind='own'/>" }))), NOTHING);
+	eq("from an occupant's address: not opened", flags(push(info, mmn("m2@mux.test", nil, { from = "m2@mux.test/bob" }))), NOTHING);
+	eq("nor with another room's message", flags(push(info, mmn("m3@mux.test", nil, { inner_from = "m4@mux.test/bob" }))), NOTHING);
+	eq("nor with the room's own, from no occupant", flags(push(info, mmn("m5@mux.test", nil, { inner_from = "m5@mux.test" }))), NOTHING);
+	eq("nor with one that is no groupchat message", flags(push(info, mmn("m6@mux.test", nil, { inner_type = "chat" }))), NOTHING);
+	eq("nor from an account of this server", flags(push(info, mmn("eve@" .. HOST))), NOTHING);
+	eq("an empty one is nothing", flags(push(info, msg("m7@mux.test", "<mentions xmlns='urn:xmpp:mmn:0'/>", { type = "normal" }))), NOTHING);
+end
+
+---------------------------------------------------------------------------
+-- A push made while the App Server, a component of this server, is not
+-- connected (apushd restarting, or the whole deployment starting)
+---------------------------------------------------------------------------
+do
+	local component = { connected = true };
+	prosody.hosts["push.test"] = { type = "component", modules = { component = component } };
+	sessions.phone, sessions.iphone = nil, nil;
+	stores.cloud_notify.ann = {};
+	local info = register(session_at("held"), "held", PUB);
+	sessions.phone = nil;
+	local HELD = "apush: the push service is not connected: held";
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local s, why = push(i, nil);
+			table.insert(pings, s and s.kind .. " " .. s.chat .. " " .. tostring(s.id) .. (s.count and " count " .. s.count or "") or why);
+		end
+	end };
+	local function away() component.connected = false; pings = {} end
+	local function back(s) component.connected = true; pass(s or 1) end
+	local function got() return table.concat(pings, ", ") end
+	local function why_not(i, stanza) local s, why = push(i, stanza); return s and "pushed " .. s.kind or why end
+	local function whole(s) for _ = 1, s do pass(1) end end
+
+	away();
+	eq("a message is held", why_not(info, msg("h1@x.test/r", nil, { id = "a" })), HELD);
+	eq("and the next of its chat", why_not(info, msg("h1@x.test/r", nil, { id = "b" })), HELD);
+	whole(10);
+	eq("nothing goes while the service is away", got(), "");
+	back();
+	eq("when it is back the chat's latest goes, once, with their count", got(), "message h1@x.test b count 2");
+	whole(30);
+	eq("and nothing after it", #pings, 1);
+
+	away();
+	push(info, msg("h2@x.test/r"));
+	whole(3);
+	reads("desktop", "h2@x.test");
+	back();
+	eq("one read elsewhere meanwhile is not sent", got(), "");
+
+	away();
+	push(info, msg("h3@x.test/r"));
+	sessions.held = session_at("held");
+	sessions.held.push_identifier = "push.test<held";
+	back();
+	eq("nor one whose app was opened", got(), "");
+	sessions.held = nil;
+
+	away();
+	push(info, msg("h4@x.test/r"));
+	whole(121);
+	back();
+	eq("nor one older than apush_deferred_max", got(), "");
+
+	away();
+	push(info, msg("h5@x.test/r", nil, { id = "old" }));
+	component.connected = true;
+	eq("a newer message after it is back goes at once", (push(info, msg("h5@x.test/r", nil, { id = "new" })) or {}).id, "new");
+	pass(1);
+	eq("and the held one, older, does not follow", got(), "");
+
+	away();
+	push(info, msg("h6@x.test/r"));
+	stores.cloud_notify.ann = {};
+	back();
+	eq("a registration gone meanwhile gets none", got(), "");
+	stores.cloud_notify.ann = { ["push.test<held"] = info };
+
+	-- a window open when the service goes: its trailing push is the latest
+	component.connected = true;
+	push(info, msg("h7@x.test/r", nil, { id = "1" }));
+	push(info, msg("h7@x.test/r", nil, { id = "2" }));   -- held for the window
+	away();
+	push(info, msg("h7@x.test/r", nil, { id = "3" }));
+	whole(25);
+	back();
+	whole(25);
+	eq("with a window open too it is the latest, once", got(), "message h7@x.test 3 count 3");
+	component.connected = true;
+	push(info, msg("h8@x.test/r", nil, { id = "1" }));
+	push(info, msg("h8@x.test/r", nil, { id = "2" }));
+	away();
+	whole(21);
+	back();
+	eq("a window's trailing push that falls into it is held", got(), "message h8@x.test 2 count 2");
+
+	local function call(id) return msg("caller@x.test/r", PROPOSE:format(id, described "audio")) end
+	local function retract(id) fire("message/bare", { stanza = msg("caller@x.test/r", "<retract xmlns='urn:xmpp:jingle-message:0' id='" .. id .. "'/>") }) end
+	away();
+	eq("a call is held", why_not(info, call("hc1")), HELD);
+	whole(5);
+	back();
+	eq("and rings when the service is back", got(), "call caller@x.test hc1");
+	pings = {};
+	retract("hc1");
+	eq("its end then ends the ringing", got(), "callend caller@x.test hc1");
+	away();
+	push(info, call("hc2"));
+	whole(2);
+	retract("hc2");
+	back();
+	eq("one that ended meanwhile does not ring, nor is its end told", got(), "");
+	away();
+	push(info, call("hc3"));
+	whole(61);
+	back();
+	eq("nor one older than a minute", got(), "");
+	away();
+	eq("a wake-up is not held", why_not(info, nil), "pushed wake");
+
+	-- a chat with a grace period: the user types on the desktop, and does not read
+	local function types(chat)
+		sessions.desktop = sessions.desktop or session_at("desktop");
+		fire("pre-message/bare", { origin = sessions.desktop,
+			stanza = msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { to = chat }) });
+	end
+	away();
+	push(info, msg("g1@x.test/r", nil, { id = "A" }));
+	whole(5);
+	types("g1@x.test");
+	whole(10);
+	push(info, msg("g1@x.test/r", nil, { id = "B" }));
+	whole(5);
+	back();
+	whole(125);
+	eq("a newer message put off by the grace period is not lost behind an older held one", got(), "message g1@x.test B count 2");
+	component.connected = true;
+	whole(125);
+	types("g2@x.test");
+	whole(10);
+	push(info, msg("g2@x.test/r", nil, { id = "A" }));   -- put off
+	away();
+	whole(90);
+	sessions.desktop = nil;   -- gone: no grace period any more
+	push(info, msg("g2@x.test/r", nil, { id = "B" }));
+	whole(25);
+	back();
+	whole(5);
+	eq("nor does an older one put off take a newer held one's place", got(), "message g2@x.test B count 2");
+
+	-- one chat held, many messages: one timer
+	local function waiting() local k = 0; for _, t in ipairs(timers) do if t.at <= clock + 0.5 then k = k + 1 end end return k end
+	whole(130);
+	away();
+	local before = waiting();
+	for _ = 1, 50 do push(info, msg("t1@x.test/r")) end
+	eq("fifty messages of the one held chat start one timer", waiting() - before, 1);
+	for i = 2, 40 do push(info, msg("t" .. i .. "@x.test/r")) end
+	component.connected = true;
+	pass(0.5);
+	eq("so when it is back five go at a time", #pings, 5);
+	whole(30);
+	eq("and all in the end", #pings, 40);
+	away();
+	push(info, msg("t50@x.test/r"));
+	eq("held again later: a timer again", waiting() - before, 1);
+	back();
+	eq("which sends it", #pings, 1);
+
+	-- an error in one push stops none of the others
+	away();
+	push(info, msg("u1@x.test/r"));
+	clock = clock + 1;
+	push(info, msg("u2@x.test/r"));
+	local broken = true;
+	local regs = stores.cloud_notify.ann;
+	stores.cloud_notify.ann = nil;
+	setmetatable(stores.cloud_notify, { __index = function (_, user)
+		if broken then broken = false; error("the store fails") end
+		return user == "ann" and regs or nil;
+	end });
+	component.connected = true;
+	local fine = pcall(whole, 3);
+	eq("one whose push fails holds nobody else up", tostring(fine) .. " " .. got(), "true message u2@x.test " .. tostring((got():match("u2@x.test (%S+)"))) .. " count 1");
+	setmetatable(stores.cloud_notify, nil).ann = regs;
+
+	-- many: bounded, and not all at once
+	away();
+	for i = 1, 1005 do push(info, msg("many" .. i .. "@x.test/r")) end
+	local last = why_not(info, msg("many1006@x.test/r"));
+	eq("past a thousand held a push is lost", last, "apush: the push service is not connected: lost, too many are held");
+	eq("one for a chat already held still takes its place", why_not(info, msg("many1@x.test/r")), HELD);
+	push(info, call("hc4"));
+	pings = {};
+	component.connected = true;
+	pass(1);
+	eq("back, they go a few at a time", #pings, 5);
+	whole(130);
+	eq("until those that are still fresh are sent", #pings >= 500 and #pings <= 1000, true);
+
+	prosody.hosts["push.test"] = { type = "component", modules = {} };
+	eq("a component of Prosody's own kind is never away", why_not(info, msg("h9@x.test/r")), "pushed message");
+	prosody.hosts["push.test"] = nil;
+	eq("nor a service of another server", why_not(info, msg("h10@x.test/r")), "pushed message");
 end
 
 print(string.format("%d of %d", ran - failed, ran));

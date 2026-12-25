@@ -24,6 +24,9 @@ end
 local HOST = "home.test";
 local purged = {};
 package.loaded["prosody.core.storagemanager"] = { purge = function (name) purged[#purged + 1] = name; return true end };
+local tasks = {};   -- util.timer's, which outlive a module
+package.loaded["prosody.util.timer"] = { add_task = function (_, f) tasks[#tasks + 1] = f end };
+local function next_turn() local due = tasks; tasks = {}; for _, f in ipairs(due) do f() end end
 local sasl = require "prosody.util.sasl";
 local st = require "prosody.util.stanza";
 
@@ -289,6 +292,41 @@ purged = {};
 module.unload();
 eq("unloaded: the fence is gone, so they are closed, bound or not", tostring(here.closed) .. " " .. tostring(fresh.closed), "policy-violation policy-violation");
 eq("and what they left is removed", #purged, 3);
+
+-- a reload whose new file does not start: no module, and so no fence
+stores.guests = {}; purged = {}; tasks = {};
+load_guests();
+prosody.hosts[HOST].modules.guests = module;
+here, waits = login(), login(); bind(here);
+module.reloading = true;
+module.save();
+module.unload();
+prosody.hosts[HOST].modules.guests = nil;
+module.reloading = nil;
+next_turn();
+eq("a reload that failed closes the guests", tostring(here.closed) .. " " .. tostring(waits.closed), "policy-violation policy-violation");
+eq("and removes what they left", #purged, 2);
+load_guests();
+prosody.hosts[HOST].modules.guests = module;
+here = login(); bind(here);
+module.reloading = true;
+saved = module.save();
+module.unload();
+load_guests();
+module.restore(saved);
+module.reloading = nil;
+next_turn();
+eq("one that did not keeps them", here.closed, nil);
+
+-- one guest whose close fails
+purged = {};
+local broken_one, others = login(), { login(), login() };
+bind(broken_one);
+function broken_one:close() error("its connection is broken") end
+local ended = pcall(module.unload);
+eq("unloaded: a guest whose close fails holds nobody else up", tostring(ended) .. " " .. tostring(others[1].closed) .. " "
+	.. tostring(others[2].closed) .. " " .. tostring(here.closed), "true policy-violation policy-violation policy-violation");
+eq("and what it left is removed too", #purged, 4);
 
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

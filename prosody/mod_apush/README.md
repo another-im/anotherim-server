@@ -11,6 +11,10 @@ With this module beside mod_cloud_notify, an another.im registration gets:
 - nothing from a muted chat, and from a room on "mentions only" its
   mentions alone (XEP-0372 reference, XEP-0461 reply, XEP-0513 mention by
   JID, occupant id or `#channel`), flagged `mention`;
+- a room's message for a member with no session in the room, as the group
+  rooms (MUX) send it: in a MUC/Sub wrapper, or, when it mentions the
+  member, as a XEP-0452 notification (`urn:xmpp:mmn:0`), which is a mention
+  for a room on the lists or in the bookmarks;
 - the summary sealed to the device's key (X25519, HKDF-SHA256, AES-256-GCM,
   "apush-v2"): the chat, the sender's name from the roster, the XEP-0172 nick
   or the room's bookmark, the room nick, how many messages since the user
@@ -25,6 +29,12 @@ With this module beside mod_cloud_notify, an another.im registration gets:
   withdraws its notification;
 - no push for a chat the user is in on another device (the grace period;
   held, sent at its end if the chat stayed unread);
+- where the push service is a component of the same server (apushd as
+  `push.<domain>`): a push made while it is not connected is held and sent
+  when it is back, the latest message of each chat for `apush_deferred_max`
+  and a call for a minute, unless it was read or ended meanwhile, or the app
+  was opened; a thousand at most, sent some ten a second. Read pushes,
+  call ends and wake-ups are not held;
 - a push within 5 s for a message to a session that stopped acknowledging
   (a phone's app frozen with its socket open), which Prosody 13's
   mod_smacks reports once per 30 s ack request only.
@@ -85,8 +95,8 @@ mod_cloud_notify's own options keep their meaning for other apps.
 
 In memory, per host: counts, read times, windows, calls of the last two
 minutes, which messages were decided already; a restart, and a reload of
-the module, starts them over: a push held by the window or the grace period
-then is lost, and a message still queued may be pushed again. In storage:
+the module, starts them over: a push held by the window, the grace period or for
+its push service then is lost, and a message still queued may be pushed again. In storage:
 the registrations as mod_cloud_notify keeps them, with the apush fields
 beside (the device key, the mute lists, the user's nick in a room on
 mentions only), which never go to the push service, and a random 32-byte secret for the collapse tags
@@ -125,9 +135,6 @@ module's.
   room's occupants (`ann` in `Ann Bee`); it stops at `.` and `-`.
 - Replacing the same install's old token: mod_cloud_notify's
   `push_max_devices` (5) drops the oldest instead.
-- XEP-0452 notifications of a mention (`urn:xmpp:mmn:0`). A room's message
-  in a MUC/Sub wrapper, as the group rooms (MUX) send it to a member with
-  no session in the room, is opened and decided as a room's message.
 - Prosody's own rooms for a phone whose session has ended: a room writes
   to its occupants alone, and the module never sees such a message.
 
