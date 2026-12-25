@@ -25,7 +25,7 @@ Switched on by name:
 - **SIP**: telephone calls to and from ordinary numbers, by FreeSWITCH
 - **Matrix**: chats, rooms and calls with people on Matrix servers
 - **Delta Chat**: chats with Delta Chat users, and a mail server for your domain
-- also Nextcloud, one sign-in for all of it (SSO), ntfy and fpush for push, and
+- also Nextcloud, one sign-in for all of it (SSO), ntfy for push, and
   moving accounts from another server
 
 More: [docs/not-yet.md](docs/not-yet.md). Leave their switches alone until then.

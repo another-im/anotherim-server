@@ -10,59 +10,67 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
 
 ## 202612.2 (in work)
 
-- **A push service that fails once no longer silences phones** (ejabberd). One error from it, even while it was being
-  restarted, dropped the phone's registration, and nothing came until the app was opened again. Now only an answer that says
-  the device is gone or not accepted does. For every client's push service, not only ours.
-- **No more packages.** A release is source code and container images. You run our images: nothing changes.
-  The Debian packages `prosody-modules-anotherim` (published with 20261225.0) and `ejabberd-...` (`make module-deb`) get
-  no newer version; what you have installed works on. `make modules SERVER=... OUT=<folder>` lays our modules out as files
-  for whoever wants to try them on a server of their own; we do not test or support that.
-  - To leave the Prosody package: copy the folders into `/usr/local/lib/prosody/modules/`,
-    `apt remove prosody-modules-anotherim`, restart. The configuration stays as it is.
-  - To leave the ejabberd ones: take out of `ejabberd.yml` what our patches alone know (`slot_timeout` and `allow_delete` of
+Standard XMPP first: Openfire and Prosody do more of what ejabberd does. Every part beside the server and push stays off
+until you turn it on. Back up, then update as the [README](README.md#daily-work) says.
+
+### What you must do or decide
+
+- from before 202612.1 (0.1.x, 20261225.0, 20261225.1): go to 202612.1 first. `make env` and `make up` stop there and say so
+- `PUSH_SERVICE=apushd-public`: gone, and `make env` and `make up` stop where a deployment has it. `make env ...
+  PUSH_SERVICE=apushd`, `make up`, then restart apushd. Phones with accounts on other servers get no push from yours any more;
+  [apushd](https://dev.another.im/another-im/apushd#other-servers) can still do that, run by hand. Its records in the DNS may go
+- `quota-exempt.yml` (ejabberd): not read any more, and `make env` stops where one is. Before the update, for each account in
+  it: `./quota.sh <domain> set <name> messages unlimited`; then delete the file
+- `ROOMS_CONVERTED=1`: its name is `CONVERTED=1`
+- fpush run by hand: stop that container before `PUSH_SERVICE=fpush`, both would be `push.<domain>`
+- another.im's apps before 0.10: update them. Their quiet messages ring now, and their receipts are not sealed
+- our Debian packages: no new versions; what is installed works on.
+  - Prosody's: copy the folders into `/usr/local/lib/prosody/modules/`, `apt remove prosody-modules-anotherim`, restart
+  - ejabberd's: take out of `ejabberd.yml` what our patches alone know (`slot_timeout` and `allow_delete` of
     `mod_http_upload`, `captcha_if_inviter_invited` of `mod_invites`, `nodes` of `mod_privilege`: without it a gateway has
-    all personal data or none); stop ejabberd; `apt-get remove 'ejabberd-mod-*' ejabberd-patch-captcha-pow`, never
-    `ejabberd` itself; copy the modules' files, start. The patches' mending goes with the package.
-- **From before 202612.1 go to 202612.1 first.** `make env` and `make up` stop at a deployment of 0.1.x, 20261225.0 or .1
-  and say so. The move from 0.1.x, `PUBLIC_PUSH` and `MATRIX_GW` are gone.
-- **`PUSH_SERVICE=apushd-public` is gone.** `push.<domain>` serves this server's accounts alone and is always closed to
-  other servers. Where a deployment has it, `make env` and `make up` stop and say so: phones with accounts on other servers
-  get no push from it any more. `make env ... PUSH_SERVICE=apushd` goes on; then `make up`, and restart apushd. The signing
-  keys stay in `apushd/`, unused. The records of `push.<domain>` can go from the DNS, and a certificate need not name it.
-  [apushd](https://dev.another.im/another-im/apushd#other-servers) can still do it, run by hand.
-- **`PUSH_SERVICE=fpush`: Monal's push service in place of ours**, for an app of your own that you publish yourself, with its
-  keys (`FPUSH_KEYS=<directory>`): [docs/push.md](docs/push.md). It was by hand until now. Who runs it by hand stops that
-  container first: both would be `push.<domain>`.
-- **`quota-exempt.yml` is not read any more** (ejabberd). `make env` stops where one is. Before the update, for each account
-  in it: `./quota.sh <domain> set <name> messages unlimited`; then delete the file.
-- `ROOMS_CONVERTED=1` is `CONVERTED=1`.
-- **From an ejabberd of ProcessOne's package to the image**, on the same directory, database and `ejabberd.yml`, and back:
-  [docs/move-from-package.md](docs/move-from-package.md).
-- `state/<domain>/compose.local.yaml`: your own additions to the compose files. `make env` keeps it and puts it last.
-- **Apps before 0.10** (libtacky before 1.4): their quiet messages ring, and their receipts are no longer sealed. The hints'
-  old names are not read any more. Update the app.
-- **The proof of work is the same on all three servers.** Clients that cannot solve it (Gajim, Dino) are sent to a web page of
-  the server's own, `https://<domain>:5443/captcha/...`, which loads nothing from outside. A room's owner can put the room
-  behind it, and strangers solve it before they come in ([docs/rooms.md](docs/rooms.md)). New on Openfire and Prosody, by our
-  plugin and modules, without a patch.
-  - Prosody: registration stays by invitation. `make env ... OPEN_REGISTRATION=1` opens it to everybody behind the proof of
-    work: one account an address in ten minutes. `POW_DIFFICULTY` is taken there now, and `ANONYMOUS_POW=auto` follows it.
-  - `make test-captcha [SERVER=]`: one script for the three.
-- **ejabberd's own module for Megolm keys is gone** (`mod_megolm`, which handed out one-time keys). Megolm chats go on: a
-  device that is online is asked for a key directly, one that is off is reached with its fallback key, as on Prosody and
-  Openfire all along. Nothing to do when you update.
-  With the apps that are out today a device linked anew may not show a channel's older Megolm messages.
-  The keys the devices had laid up for it stay in the database, public halves only, and do no harm. To delete them, once,
-  after the update and with bundled PostgreSQL (a device that is connected just then may put some back until its next sign-in):
+    all personal data or none), stop ejabberd, `apt-get remove 'ejabberd-mod-*' ejabberd-patch-captcha-pow`, never
+    `ejabberd` itself, copy the modules' files, start. What the patches mended goes with the package
+  - or go over to the image: [docs/move-from-package.md](docs/move-from-package.md)
+
+### New
+
+- registration: a client that cannot solve the proof of work (Gajim, Dino) gets a link to a web page that does, on Openfire
+  and Prosody too: `https://<domain>:5443/captcha/...`. It loads nothing from outside
+- Prosody: `OPEN_REGISTRATION=1` lets anybody register behind the proof of work, one account an address in ten minutes. The
+  default stays: by invitation. `POW_DIFFICULTY` is taken there too, and the guests' `ANONYMOUS_POW=auto` follows it
+- rooms: on Openfire and Prosody too an owner can put a room behind the proof of work
+  ([docs/rooms.md](docs/rooms.md#a-room-behind-a-proof-of-work))
+- Openfire: a visitor of a moderated room can ask for the right to speak, once in 30 minutes, and a moderator gives it
+- Openfire: the items of a personal node are listed by service discovery
+- push: `PUSH_SERVICE=fpush`, Monal's push service in place of ours, for an app you publish yourself
+  ([docs/push.md](docs/push.md))
+- ejabberd: from ProcessOne's package to the image and back, on the same data
+  ([docs/move-from-package.md](docs/move-from-package.md))
+- compose: `state/<domain>/compose.local.yaml`, your own additions; `make env` keeps it and puts it last
+- `make modules SERVER=... OUT=<folder>`: our modules as files, for a server of your own. Not tested or supported there
+- `docs/upstream.md`: whose code we take, at which version, and every change we make to it. Each server's folder has the same
+  form: `upstream.txt`, `patches/`, `modules/`
+
+### Mended
+
+- ejabberd: a push service that failed once silenced a phone until its app was opened. Now a registration goes only when the
+  service says that the device is gone or not accepted. For every client's push service, not only ours
+- Openfire: what is sent to a gateway that is not connected is answered with an error at once; it was lost, or the error came
+  after seconds
+
+### Gone
+
+- ejabberd: `mod_megolm`, which handed out one-time keys for encrypted channels. Devices ask each other, or take the fallback
+  key, as on Prosody and Openfire all along. With the apps that are out today a device linked anew may not show a channel's
+  older Megolm messages. The keys left in the database (public halves) do no harm; to delete them, once, after the update:
 
       docker compose --env-file state/<domain>/compose.env exec postgres psql -U ejabberd -d ejabberd \
           -c "DELETE FROM pubsub_node WHERE node = 'https://ns.another.im/megolm/0#otk'"
 
-  Exactly this name, with `#otk`: the node without it holds the devices' own keys.
-- **Openfire:** in a moderated room a visitor can ask for the right to speak and a moderator gives it (once in 30 minutes
-  per person and room). The items of a personal node are listed by service discovery. What is sent to a gateway that is not
-  connected is answered with an error at once.
-- Openfire: our plugins run on the version in our image alone, not on the released 5.1.2 too.
+  Exactly this name, with `#otk`: the node without it holds the devices' own keys
+- Debian packages: a release is source code and container images
+- the move from 0.1.x, `PUBLIC_PUSH`, `MATRIX_GW`
+- Openfire: our plugins on the released 5.1.2; they are made for the version in our image
 
 ## 202612.1 — 2026-12-25
 
