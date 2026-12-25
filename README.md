@@ -264,7 +264,8 @@ state/<domain>/         a deployment's settings, secrets and certificate (not in
 ## Documentation
 
 [docs/README.md](docs/README.md) lists every page; what of ours is not standard XMPP
-is in [docs/out-of-standard.md](docs/out-of-standard.md). The first to know:
+is in [docs/out-of-standard.md](docs/out-of-standard.md); whose code we take and
+what we change in it, in [docs/upstream.md](docs/upstream.md). The first to know:
 [settings](docs/settings.md), [accounts](docs/accounts.md),
 [certificates, DNS and ports](docs/certificates-dns-ports.md),
 [update and backup](docs/update-backup.md), [push](docs/push.md),
@@ -279,4 +280,5 @@ MIT ([LICENSE](LICENSE)), with these exceptions:
 - the patches to Openfire and Ignite Realtime's plugins: Apache-2.0
 
 The images hold other people's software under its own licence; the ejabberd image
-as a whole is under the GPL.
+as a whole is under the GPL. Each piece, its source and its licence:
+[docs/upstream.md](docs/upstream.md).

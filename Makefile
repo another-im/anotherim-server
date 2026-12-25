@@ -490,6 +490,7 @@ test-rooms:
 test-component:
 	tests/component.sh
 	tests/out-of-standard.sh
+	tests/upstream.sh
 
 # What there is to choose; with DOMAIN, what that deployment is (show.sh).
 .PHONY: show

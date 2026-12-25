@@ -72,4 +72,5 @@ address reaches one of a person's devices, not all, unless the property
 
 `make image SERVER=openfire PATCHES=0 PLUGIN=0` builds Openfire without our
 patches and plugin, to compare. The patches and what each mends:
-[openfire/patches](../openfire/patches/README.md).
+[openfire/patches](../openfire/patches/README.md); of all three servers:
+[upstream.md](upstream.md).

@@ -125,33 +125,15 @@ Give all nodes the same file, or answers between them are dropped.
 
 ## The patches
 
-They are in `ejabberd/patches/`. Each one's head says what it changes and why;
-the file `series` gives their order and their pull request upstream. The aim is
-none: a patch goes when a release has it. All but
-`captcha-cluster`, `http-upload-slot-timeout`, `http-upload-delete` and
-`privilege-nodes` are offered.
+What each of the 17 changes, why, and where it stands upstream:
+[upstream.md](upstream.md#what-we-change). How a newer ejabberd is taken is
+[there](upstream.md#when-upstream-moves) too.
 
-- CAPTCHA and proof of work: `captcha-pow-web` (solved in a web page),
-  `invite-preauth-captcha` (not asked with an invitation),
-  `muc-captcha-subscribe-grace`, `muc-captcha-retry`, `muc-captcha-pass-bound`,
-  `register-web-host`, `captcha-cluster` (answered on another node)
-- blocking: `blocking-error`, `blocked-not-archived`
-- rooms: `muc-membersonly` (holds no non-member), `muc-admin-affiliations`
-- sessions: `sm-replaced-wait` (resuming no longer waits a second)
-- a cluster: `http-upload-cluster-slot`, `sql-schema-lock`
-- uploads: `http-upload-slot-timeout` (an upload begins within 10 minutes of its
-  slot, not 5 hours: the quota counts a slot for as long), `http-upload-delete`
-  (who uploaded a file deletes it, as proposed in xsf/xeps 1584)
-- gateways: `privilege-nodes` (`mod_privilege` can name the PEP nodes a
-  component may use, `nodes`, in place of all of them). The image's Telegram
-  gateway gets the bookmarks, the Delta Chat one also the OpenPGP public keys.
-  Neither can change OMEMO device lists, nor send a made-up notice of a change
-  as a user; with a grant of all of pubsub, or none of single nodes, a component
-  can send such notices. In an `ejabberd.yml` of your own
-  nothing changes until you write it so. After such a change the gateway has to
-  connect anew: `reload_config` alone leaves it the rights it had.
-
-**A newer ejabberd release**: in `ejabberd/Dockerfile` set `EJABBERD_VERSION`
-and `EJABBERD_SRC_SHA256`; in `ejabberd/deb.Dockerfile` `EJABBERD_VERSION`, the
-two URLs and their SHA-256; in `ejabberd/module-deb.sh` `ejabberd_version` and
-`release_dir`; and drop the patches it has.
+With `privilege-nodes`, `mod_privilege` can name the PEP nodes a component may
+use (`nodes`) in place of all of them. The image's Telegram gateway gets the
+bookmarks, the Delta Chat one also the OpenPGP public keys. Neither can change
+OMEMO device lists, nor send a made-up notice of a change as a user; with a
+grant of all of pubsub, or none of single nodes, a component can send such
+notices. In an `ejabberd.yml` of your own nothing changes until you write it so.
+After such a change the gateway has to connect anew: `reload_config` alone
+leaves it the rights it had.

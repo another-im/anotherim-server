@@ -19,6 +19,7 @@ every check holds.
 | `make` | tests |
 |---|---|
 | `tests/out-of-standard.sh` (script; also in `test-component`) | every name of ours in the code stands in [out-of-standard.md](out-of-standard.md) |
+| `tests/upstream.sh` (script; also in `test-component`) | every patch and every pinned version stands in [upstream.md](upstream.md) |
 | `test-component`, `test-compat` | the frame of `make env`; state directories of older trees |
 | `test-check` | `make check` |
 | `test-domains`, `test-rooms` | `MORE_DOMAINS`, `ROOMS`; `LIVE=1` runs them for real |
