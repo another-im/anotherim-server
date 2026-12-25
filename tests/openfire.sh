@@ -326,7 +326,7 @@ compose start apushd >/dev/null 2>&1
 out=$(c recv ann@$DOMAIN secret-ann 3)
 check "a component's messages from its own domain arrive" eval 'matches "from its name" && matches "from its user"'
 patched sender-check "and no others (the sender check)" eval '! matches "another sender"'
-out=$(c turn ann@$DOMAIN secret-ann)
+out=$(c turn ann@$DOMAIN secret-ann turn)     # the service turn, a container of its own
 show
 check "TURN over udp and tcp with XEP-0215's credentials, the relay at IP" \
     has "udp given password: relay $IP in range" "tcp given password: relay $IP in range"

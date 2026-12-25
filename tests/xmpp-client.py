@@ -77,7 +77,7 @@ call each check the `<what>: <outcome>` lines it prints):
   offer HOST PORT DOMAIN [PLAINPORT]
   mechs HOST PORT JID PASSWORD MECHANISM...
   openlist HOST PORT JID PASSWORD READER READERPASSWORD
-  turn HOST PORT JID PASSWORD
+  turn HOST PORT JID PASSWORD [TURN_HOST]
   cinvite HOST PORT JID PASSWORD
   mammuc HOST PORT JID PASSWORD ROOM NICK
   fetch URL BASE
@@ -3071,8 +3071,8 @@ def offer(host, port, domain, plain_port=None):
         sock.close()
 
 
-def turn(host, port, jid, password):
-    """XEP-0215's TURN credentials used at HOST: 3478 by UDP and TCP: a
+def turn(host, port, jid, password, turn_host=None):
+    """XEP-0215's TURN credentials used at TURN_HOST (not given: HOST): 3478 by UDP and TCP: a
     binding, an allocation (its relayed address), a permission for a
     loopback peer (which must be refused); and an allocation with a wrong
     password."""
@@ -3110,7 +3110,7 @@ def turn(host, port, jid, password):
             udp = transport == "udp"
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
             sock.settimeout(10)
-            sock.connect((host, 3478))
+            sock.connect((turn_host or host, 3478))
             _, e = request(sock, udp, 1, b"")
             alloc = attr(0x19, b"\x11\0\0\0")
             got, e = request(sock, udp, 3, alloc)
@@ -4109,7 +4109,7 @@ if __name__ == "__main__":
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "fetch" and len(args) == 2:
         fetch(*args)
-    elif cmd == "turn" and len(args) == 4:
+    elif cmd == "turn" and len(args) in (4, 5):
         turn(args[0], int(args[1]), *args[2:])
     elif cmd == "login" and len(args) == 5:
         login_steps(args[0], int(args[1]), *args[2:])

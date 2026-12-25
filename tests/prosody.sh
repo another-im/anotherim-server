@@ -16,8 +16,7 @@
 # XEP-0494's list; the WebSocket and host-meta; an offline message and the
 # archive; a room, its archive and a stranger's component unable to make
 # one; an upload; a bytestream through the proxy; the account's quota; the push of a message through apushd, sealed, opened with
-# the device's key; two accounts on one phone, each told; components with their own secret alone, the port on the
-# loopback alone; STUN and TURN with XEP-0215's credentials, no relay to
+# the device's key; two accounts on one phone, each told; components with their own secret alone; STUN and TURN with XEP-0215's credentials, no relay to
 # the loopback or a private network; a new certificate served with the
 # server and a client's connection left running; everything there after make
 # down and make up. Then CERTS=acme on the same deployment against
@@ -106,9 +105,8 @@ check "apushd connected as push.$DOMAIN" logged apushd msg=connected
 out=$(compose exec -T prosody sh -c 'id -u; cat /proc/[0-9]*/status | sed -n "s/^Uid:\t\([0-9]*\).*/\1/p" | sort -u; grep CapEff /proc/1/status')
 check "nothing in the container is root, no capabilities" has 9000 "$(printf 'CapEff:\t0000000000000000')"
 out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | sort)
-check "the component ports are on the loopback alone, 5445 is not, and no port else but the documented ($(xargs <<<"$out"))" \
-    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "3470 3478 5222 5223 5269 5347 5348 5350 5351 5352 5443 5445 7777" ] &&
-          ! grep -E ":(14E3|14E4|14E6|14E7|14E8|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
+check "the documented ports, and none else (the components' and 5445 unpublished or on the host's loopback) ($(xargs <<<"$out"))" \
+    eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "5222 5223 5269 5347 5348 5350 5351 5352 5443 5445 7777" ]'
 out=$(c offer $DOMAIN 5222)
 sed 's/^/      /' <<<"$out"
 check "SCRAM-SHA-256 with channel binding, and PLAIN for clients that do not know it, over SASL and SASL2" \
@@ -259,7 +257,7 @@ check "and one from a contact both have, for neither late" \
 secret() { sed -n "s/^$1=//p" "$state/prosody.env"; }
 out=$(client component localhost 5347 push.$DOMAIN wrong; client component localhost 5348 mux.$DOMAIN "$(secret PUSH_SECRET)")
 check "a component with a wrong secret, or a part that is off, is refused" eval '! matches "handshake: ok"'
-out=$(c turn ann@$DOMAIN secret-ann)
+out=$(c turn ann@$DOMAIN secret-ann turn)     # the service turn, a container of its own
 sed 's/^/      /' <<<"$out"
 check "TURN over udp and tcp with XEP-0215's credentials, the relay at IP" \
     has "udp given password: relay $IP in range" "tcp given password: relay $IP in range"
