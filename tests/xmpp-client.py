@@ -3730,6 +3730,31 @@ def forgedid(host, port, jid, password, to, to_password):
         c.s.close()
 
 
+def private(host, port, jid, password, to, to_password):
+    """Messages from JID to TO's full and bare address, with <private/>, with <no-copy/> and plain: how many of the sender's
+    and the receiver's two devices each, all with carbons, have it, and whether the mark is still in it."""
+    a, a2 = Session(host, port, jid, password), Session(host, port, jid, password)
+    b, b2 = Session(host, port, to, to_password), Session(host, port, to, to_password)
+    for n, c in enumerate((a, b, a2, b2)):
+        c.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", c.jid)
+        come_online(c, 5 if n < 2 else 0)
+    full = b.ask("<query xmlns='jabber:iq:version'/>").get("to")
+    for name, mark in (("plain", ""), ("private", "<private xmlns='%s'/>" % NS_CARBONS), ("no-copy", "<no-copy xmlns='urn:xmpp:hints'/>")):
+        for where, address in (("one device", full), ("the account", to)):
+            body = "%s %d" % (name, time.time_ns())
+            a.s.write("<message to=%s type='chat' id='pr1'><body>%s</body>%s</message>" % (quoteattr(address), body, mark))
+            time.sleep(1)
+            seen = []
+            for c in (b, b2, a2):
+                c.drain(0.5)
+                seen.append([m for el in c.events for m in el.iter(q(NS_CLIENT, "message")) if m.findtext(q(NS_CLIENT, "body")) == body])
+                c.events.clear()
+            marked = any(m.find(q(NS_CARBONS, "private")) is not None for got in seen for m in got)
+            print("%s to %s: receiver %d %d, sender's other %d%s" % (name, where, *map(len, seen), ", marked" if marked else ""), flush=True)
+    for c in (a, a2, b, b2):
+        c.s.close()
+
+
 def stubcomp(hosts, port, name, secret, seconds):
     """A component NAME on the first of HOSTS (a,b,...) that takes it, its
     identity's name the host it is on; when the stream goes it connects
@@ -4167,6 +4192,9 @@ def foreignroom(host, port, jid, password, other, other_password, room_jid, kind
             m = el.find("%s/%s/%s" % (q(NS_MAM, "result"), q(NS_FORWARD, "forwarded"), q(NS_CLIENT, "message")))
             if m is not None and m.findtext(q(NS_CLIENT, "body")):
                 print("archived %s" % message_line(m), flush=True)
+        info = o.ask("<query xmlns='http://jabber.org/protocol/disco#info'/>", to=room_jid)
+        print("names an archive: %s" % ("yes" if any(f.get("var") == NS_MAM for f in info.iter("{http://jabber.org/protocol/disco#info}feature"))
+                                        else "no"), flush=True)
         fin = r.find(q(NS_MAM, "fin"))
         print("archive: %s, complete: %s" % (outcome(r), fin.get("complete") if fin is not None else "?"), flush=True)
     except RuntimeError as e:
@@ -4378,7 +4406,7 @@ if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "mechs" and len(args) >= 5:
         mechs(args[0], int(args[1]), *args[2:])
-    elif cmd in ("foreignroom", "late", "handover", "forgedid") and len(args) in (6, 7, 8):
+    elif cmd in ("foreignroom", "late", "handover", "forgedid", "private") and len(args) in (6, 7, 8):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "openlist" and len(args) == 6:
         openlist(args[0], int(args[1]), *args[2:])

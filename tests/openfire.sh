@@ -246,6 +246,11 @@ out=$(c forgedid ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
 show
 check "on every device's copy too, and a forged one is taken off" \
     has "the receiver: the archive's id" "its other device: the archive's id" "the sender's other device: the archive's id"
+out=$(c private ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
+show
+patched 17-private-carbons "a message marked as private is on one device of the receiver's and on no other" eval \
+    'has "plain to one device: receiver 1 1, sender'"'"'s other 1" "private to one device: receiver 1 0, sender'"'"'s other 0" \
+         "private to the account: receiver 1 0, sender'"'"'s other 0" "no-copy to one device: receiver 1 0, sender'"'"'s other 0" && ! matches marked'
 room=room@conference.$DOMAIN
 out=$(c ownroom ann@$DOMAIN secret-ann $room ann "hello room")
 show
@@ -278,6 +283,7 @@ out=$(c foreignroom gail@$DOMAIN secret-gail dino@$DOMAIN secret-dino byn@confer
 show
 complete=("one without an archive says so at once" eval 'has "other: joined" "archive: result, complete: true" && ! matches "^archived"')
 if [ -n "$patches" ]; then check "${complete[@]}"; else xfail "the Monitoring plugin has no 05-complete" "${complete[@]}"; fi
+patched 18-archive-feature "and names no archive" has "names an archive: no"
 # messages at the very moment their receiver signs in, with nothing and with much waiting
 out=$(c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 20
       c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 5 60)

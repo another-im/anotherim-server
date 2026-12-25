@@ -13,6 +13,7 @@ missing.
 | `04-routed-again` | archives a message once when Openfire delivers it a second time after a session ended unacknowledged, and keeps its stanza id | the same message shows twice | issue 391, open | the same |
 | `05-complete` | answers a query for a room without an archive as complete | Gajim waited for the rest for ever ("Fetching messages...") | no ticket found | the same |
 | `06-store-hint` | keeps a message to an account here that asks for it by `<store/>`, whoever sent it | what a component under this server's domain sends is dropped before any rule unless it calls itself a gateway; MUX tells of a mention so, and it was missing in the archive. Telegram's, Delta Chat's and Matrix's gateways call themselves gateways and were kept | no ticket found | the same |
+| `07-component-chat` | keeps a chat with text between an account and a component's user, whether or not the component calls itself a gateway | such a message was not in the archive, and so had no stanza id a client could name | no ticket found | the same |
 
 ## The rule
 
