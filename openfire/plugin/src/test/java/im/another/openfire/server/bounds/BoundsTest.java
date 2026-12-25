@@ -7,6 +7,7 @@ package im.another.openfire.server.bounds;
 import im.another.openfire.server.Props;
 import org.dom4j.DocumentHelper;
 import org.dom4j.Element;
+import org.jivesoftware.openfire.IQRouter;
 import org.jivesoftware.openfire.MessageRouter;
 import org.jivesoftware.openfire.SessionManager;
 import org.jivesoftware.openfire.XMPPServer;
@@ -23,7 +24,7 @@ import org.xmpp.packet.IQ;
 import org.xmpp.packet.JID;
 import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
-import org.xmpp.packet.PacketError;
+import org.xmpp.packet.Presence;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +38,7 @@ class BoundsTest {
     private final Props props = new Props();
     private final XMPPServer server = mock(XMPPServer.class);
     private final MessageRouter router = mock(MessageRouter.class);
+    private final IQRouter iqs = mock(IQRouter.class);
     private MockedStatic<XMPPServer> servers;
 
     @BeforeEach
@@ -49,6 +51,7 @@ class BoundsTest {
         when(server.getServerInfo()).thenReturn(info);
         when(server.getSessionManager()).thenReturn(sessions);
         when(server.getMessageRouter()).thenReturn(router);
+        when(server.getIQRouter()).thenReturn(iqs);
         when(server.matchesComponent(any(JID.class))).thenAnswer(
             call -> call.<JID>getArgument(0).getDomain().endsWith(".home.test"));
         servers = mockStatic(XMPPServer.class);
@@ -160,6 +163,29 @@ class BoundsTest {
             + inner(sized(262000)) + "</forwarded></privilege>"));
     }
 
+    @Test
+    void asManyAttributesAsElements() {
+        StringBuilder attributes = new StringBuilder();
+        for (int i = 0; i < 4000; i++) {
+            attributes.append(" a").append(i).append("='1'");
+        }
+        passes(message("<a" + attributes + "/>"));
+        refused("too many attributes", message("<a" + attributes + "/><b" + attributes + "/>"));
+    }
+
+    @Test
+    void theMarginOfAnotherServerAndAComponent() {
+        Bounds more = DEFAULT.withMargin();
+        assertEquals(new Bounds(262144 + 4096, 4096 + 64, 64 + 8), more);
+        assertEquals(new Bounds(0, 0, 0), new Bounds(0, 0, 0).withMargin());
+        assertNull(more.past(many(4160)));
+        assertNotNull(more.past(many(4161)));
+        assertNull(more.past(deep(72)));
+        assertNotNull(more.past(deep(73)));
+        assertNull(more.past(sized(262144 + 4096)));
+        assertNotNull(more.past(sized(262144 + 4097)));
+    }
+
     // --- who is asked, and the answer
 
     private static Message from(String from, Element element) {
@@ -173,44 +199,135 @@ class BoundsTest {
             new Gate().interceptPacket(packet, session, true, false);
             return true;
         } catch (PacketRejectedException e) {
-            assertNull(e.getRejectionError());
             assertNull(e.getRejectionMessage());
+            assertEquals(packet instanceof Message, e.getRejectionError() == null);
             return false;
         }
     }
 
     @Test
     void whoIsAsked() {
-        assertFalse(taken(from("ann@peer.test/phone", many(4097)), null));
-        assertFalse(taken(from("hall@mux.home.test/ann", many(4097)), null));
         assertFalse(taken(from("ann@home.test/gone", many(4097)), null)); // a client whose session has just ended
-        assertTrue(taken(from("ann@home.test", many(4097)), null)); // personal events
-        assertTrue(taken(from("home.test", many(4097)), null));
-        assertTrue(taken(from("room@conference.home.test/ann", many(4097)), null)); // a room of the server's
-        assertTrue(taken(new IQ(xml("<iq type='set' id='1' from='ann@peer.test/p'>" + LARGE + "</iq>")), null));
+        for (String other : new String[] {"ann@peer.test/phone", "hall@mux.home.test/ann"}) {
+            assertTrue(taken(from(other, many(4160)), null));
+            assertFalse(taken(from(other, many(4161)), null));
+        }
+        assertTrue(taken(from("ann@home.test", many(4200)), null)); // personal events
+        assertTrue(taken(from("home.test", many(4200)), null));
+        assertTrue(taken(from("room@conference.home.test/ann", many(4200)), null)); // a room of the server's
     }
 
     @Test
     void onlyWhatComesInAndOnce() throws Exception {
-        Message message = from("ann@peer.test/phone", many(4097));
+        Message message = from("ann@peer.test/phone", many(4200));
         new Gate().interceptPacket(message, null, true, true);
         new Gate().interceptPacket(message, null, false, false);
         verifyNoInteractions(router);
     }
 
+    /** Passed on, past a bound with a hint not to keep it; null when refused. */
+    private static Message passedOn(String from, String to, String children) {
+        Message message = from(from, message(children));
+        message.setTo(to);
+        return taken(message, null) ? message : null;
+    }
+
+    private static int hints(Message message) {
+        return message.getElement().elements(org.dom4j.QName.get("no-store", "urn:xmpp:hints")).size();
+    }
+
     @Test
     void anArchivesResult() {
-        String result = "<result xmlns='urn:xmpp:mam:2' id='1'>" + LARGE + "</result>";
-        assertTrue(taken(from("room@peer.test", message(result)), null));
-        assertTrue(taken(from("hall@mux.home.test", message(result)), null));
-        assertFalse(taken(from("ann@peer.test/phone", message(result)), null));
-        assertFalse(taken(from("room@peer.test", message(result + "<body/>")), null));
-        assertFalse(taken(from("ann@home.test/phone", message(result)), null));
+        String result = "<result xmlns='urn:xmpp:mam:2' id='1'>" + "<a/>".repeat(4200) + "</result>";
+        String room = "room@peer.test", bob = "bob@home.test/phone";
+        assertEquals(1, hints(passedOn(room, bob, result)));
+        assertEquals(1, hints(passedOn("hall@mux.home.test", bob, result + "<no-copy xmlns='urn:xmpp:hints'/>")));
+        assertEquals(1, hints(passedOn(room, bob, result + "<no-store xmlns='urn:xmpp:hints'/>")));
+        assertEquals(0, hints(passedOn(room, bob, "<result xmlns='urn:xmpp:mam:2' id='1'/>")));
+        assertNull(passedOn(room, "bob@home.test", result)); // nobody asked from there
+        assertNull(passedOn(room + "/x", bob, result));
+        assertNull(passedOn(room, bob, result + "<store xmlns='urn:xmpp:hints'/>"));
+        assertNull(passedOn(room, bob, result + "<no-store xmlns='test'/>"));
+        assertNull(passedOn(room, bob, result + "<subject>s</subject>"));
+        assertNull(passedOn(room, bob, result + "<body/>"));
+        assertNull(passedOn(room, bob, result + result));
+        assertNull(passedOn(room, bob, "<result xmlns='urn:xmpp:mam:2'/>" + LARGE));
+        assertNull(passedOn("ann@home.test/phone", bob, result));
+    }
+
+    private static IQ publish(String type, String name, String from, String payload) {
+        return new IQ(xml("<iq type='" + type + "' id='i1' from='" + from + "' to='ann@home.test'>"
+            + "<pubsub xmlns='http://jabber.org/protocol/pubsub'><" + name + " node='n'><item>" + payload + "</item></" + name + "></pubsub></iq>"));
+    }
+
+    @Test
+    void anIqThatPublishes() {
+        String ann = "ann@home.test/phone", eve = "eve@peer.test/x";
+        assertTrue(taken(publish("set", "publish", ann, "<a/>".repeat(4092)), null));
+        assertFalse(taken(publish("set", "publish", ann, "<a/>".repeat(4093)), null));
+        assertTrue(taken(publish("set", "publish", ann, "<a>".repeat(60) + "</a>".repeat(60)), null));
+        assertFalse(taken(publish("set", "publish", ann, "<a>".repeat(61) + "</a>".repeat(61)), null));
+        assertTrue(taken(publish("set", "publish", ann, LARGE), null));
+        assertTrue(taken(publish("set", "publish", eve, "<a/>".repeat(4156)), null));
+        assertFalse(taken(publish("set", "publish", eve, "<a/>".repeat(4157)), null));
+        assertTrue(taken(publish("set", "retract", ann, "<a/>".repeat(4200)), null));
+        assertTrue(taken(publish("get", "publish", ann, "<a/>".repeat(4200)), null));
+        assertFalse(taken(new IQ(xml("<iq type='set' id='1' from='mux.home.test' to='ann@home.test'><privileged_iq xmlns='urn:xmpp:privilege:2'>"
+            + publish("set", "publish", ann, "<a/>".repeat(4200)).toXML() + "</privileged_iq></iq>")), null));
+    }
+
+    /** With a session Openfire answers with the error and what the iq held, which is emptied; without one the gate does. */
+    private static void assertRefusal(Packet error) {
+        assertEquals("<error type=\"modify\"><policy-violation xmlns=\"urn:ietf:params:xml:ns:xmpp-stanzas\"/>"
+            + "<text xmlns=\"urn:ietf:params:xml:ns:xmpp-stanzas\">" + Gate.TEXT + "</text></error>",
+            error.getElement().element("error").asXML());
+    }
+
+    @Test
+    void theAnswerToAnIq() {
+        IQ iq = publish("set", "publish", "ann@home.test/phone", "<a/>".repeat(4200));
+        assertFalse(taken(iq, mock(LocalClientSession.class)));
+        verifyNoInteractions(iqs);
+        assertTrue(iq.getChildElement().elements().isEmpty());
+        assertFalse(taken(publish("set", "publish", "eve@peer.test/x", "<a/>".repeat(4200)), null));
+        ArgumentCaptor<IQ> sent = ArgumentCaptor.forClass(IQ.class);
+        verify(iqs).route(sent.capture());
+        IQ error = sent.getValue();
+        assertEquals(IQ.Type.error, error.getType());
+        assertEquals("i1", error.getID());
+        assertEquals("eve@peer.test/x", error.getTo().toString());
+        assertEquals(1, error.getElement().elements().size());
+        assertRefusal(error);
+    }
+
+    @Test
+    void aPresence() {
+        for (String type : new String[] {" type='subscribe'", ""}) {
+            java.util.function.Function<String, Presence> presence =
+                children -> new Presence(xml("<presence" + type + " from='eve@peer.test' to='bob@home.test'>" + children + "</presence>"));
+            assertTrue(taken(presence.apply("<a/>".repeat(4000)), null));
+            assertFalse(taken(presence.apply("<a/>".repeat(4200)), null));
+            assertFalse(taken(presence.apply("<a>".repeat(80) + "</a>".repeat(80)), null));
+            assertFalse(taken(presence.apply(LARGE), null));
+        }
+        verifyNoInteractions(router, iqs);
+    }
+
+    @Test
+    void fiveLinesAMinuteInTheLog() {
+        Gate gate = new Gate();
+        for (int i = 0; i < 5; i++) {
+            assertEquals(0, gate.line(100));
+        }
+        assertEquals(-1, gate.line(100));
+        assertEquals(-1, gate.line(100));
+        assertEquals(2, gate.line(101));
+        assertEquals(0, gate.line(102));
     }
 
     @Test
     void theAnswer() {
-        assertFalse(taken(from("ann@peer.test/phone", many(4097)), null));
+        assertFalse(taken(from("ann@peer.test/phone", many(4200)), null));
         ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
         verify(router).route(sent.capture());
         Message error = sent.getValue();
@@ -219,9 +336,7 @@ class BoundsTest {
         assertEquals("ann@peer.test/phone", error.getTo().toString());
         assertEquals("bob@home.test", error.getFrom().toString());
         assertEquals(1, error.getElement().elements().size());
-        assertEquals(PacketError.Condition.not_acceptable, error.getError().getCondition());
-        assertEquals(PacketError.Type.modify, error.getError().getType());
-        assertEquals(Gate.TEXT, error.getError().getText());
+        assertRefusal(error);
     }
 
     @Test
@@ -238,7 +353,7 @@ class BoundsTest {
 
     @Test
     void anErrorIsNotAnswered() {
-        Message message = from("ann@peer.test/phone", many(4097));
+        Message message = from("ann@peer.test/phone", many(4200));
         message.setType(Message.Type.error);
         assertFalse(taken(message, null));
         verifyNoInteractions(router);

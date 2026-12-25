@@ -4,54 +4,102 @@
  */
 package im.another.openfire.server.bounds;
 
+import org.dom4j.DocumentHelper;
+import org.dom4j.Element;
+import org.dom4j.QName;
 import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.interceptor.PacketInterceptor;
 import org.jivesoftware.openfire.interceptor.PacketRejectedException;
 import org.jivesoftware.openfire.session.Session;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.xmpp.packet.IQ;
 import org.xmpp.packet.JID;
 import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
 import org.xmpp.packet.PacketError;
 
+import java.util.Set;
+
 /**
- * Refuses a message past the bounds where it comes in, from a client, another server or an external component. Its
- * sender gets not-acceptable with nothing of the message in it; an error is dropped without an answer. What the server
- * makes itself (its rooms' messages, personal events, archive results) is not looked at, and neither is an archive's
- * result (XEP-0313) from another server or a component, when it comes from an address without a resource, as an
- * archive's does, with no body and nothing encrypted beside it.
+ * Refuses a message past the bounds where it comes in, from a client, another server or an external component; those
+ * two have a margin. Its sender gets policy-violation with nothing of the message in it; an error is dropped without an
+ * answer. The same holds for a presence, which is dropped (Openfire tells a client of its own), and, but for the size,
+ * for an iq that publishes to a node, since it becomes a message to others.
+ *
+ * What the server makes itself (its rooms' messages, personal events, archive results) is not looked at. What an
+ * archive elsewhere sends to who asked it (XEP-0313) is not refused: a result, alone or with hints not to keep it, from
+ * an address without a resource to one with. Past a bound it is passed on with no-store (XEP-0334), so that it is kept
+ * nowhere.
  */
 class Gate implements PacketInterceptor {
     private static final Logger Log = LoggerFactory.getLogger(Gate.class);
     static final String TEXT = "The message is too large";
+    private static final String STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas";
+    private static final String HINTS = "urn:xmpp:hints";
+    private static final Set<String> NOT_KEPT = Set.of("no-store", "no-copy", "no-permanent-store");
+    /** The most lines a minute in the log. */
+    private static final int LINES = 5;
+
+    private long minute;
+    private int lines;
 
     enum Source { CLIENT, ELSEWHERE, OURS }
 
     @Override
     public void interceptPacket(Packet packet, Session session, boolean incoming, boolean processed)
             throws PacketRejectedException {
-        if (!incoming || processed || !(packet instanceof Message message)) {
+        if (!incoming || processed) {
             return;
         }
-        Source source = source(message.getFrom());
-        if (source == Source.OURS || source == Source.ELSEWHERE && isArchiveResult(message)) {
+        boolean publish = packet instanceof IQ iq && iq.getType() == IQ.Type.set && publishes(iq.getElement());
+        if (!publish && packet instanceof IQ) {
+            return;
+        }
+        Source source = source(packet.getFrom());
+        if (source == Source.OURS) {
             return;
         }
         String past;
         try {
-            past = Bounds.current().past(message.getElement());
+            Bounds bounds = source == Source.CLIENT ? Bounds.current() : Bounds.current().withMargin();
+            past = publish ? bounds.pastStructure(packet.getElement()) : bounds.past(packet.getElement());
         } catch (RuntimeException | StackOverflowError e) {
             // caught here: Openfire would log the stanza with it, and let it through
             past = "it cannot be read (" + e.getClass().getSimpleName() + ")";
         }
-        if (past != null) {
-            Log.info("Message from {} to {} refused: {}", message.getFrom(), message.getTo(), past);
-            if (message.getType() != Message.Type.error) {
-                answer(message, session);
-            }
-            throw new PacketRejectedException(TEXT); // with no answer of Openfire's own, which repeats the thread
+        if (past == null) {
+            return;
         }
+        if (source == Source.ELSEWHERE && packet instanceof Message message && isArchiveResult(message)) {
+            if (hint(message.getElement(), "no-store") == null) {
+                message.getElement().addElement("no-store", HINTS);
+            }
+            return;
+        }
+        log(packet, past);
+        throw refusal(packet, session);
+    }
+
+    private void log(Packet packet, String past) {
+        int more = line(System.currentTimeMillis() / 60000);
+        if (more > 0) {
+            Log.info("{} more were refused, not in this log", more);
+        }
+        if (more >= 0) {
+            Log.info("A {} from {} to {} is refused: {}", packet.getElement().getName(), packet.getFrom(), packet.getTo(), past);
+        }
+    }
+
+    /** -1 for a line too many in this MINUTE; else how many were left out in the one before. */
+    synchronized int line(long now) {
+        int more = 0;
+        if (now != minute) {
+            more = Math.max(0, lines - LINES);
+            minute = now;
+            lines = 0;
+        }
+        return ++lines <= LINES ? more : -1;
     }
 
     /** Who sent it. Openfire hands a plugin no stream, so it is told by the address, which the server has checked. */
@@ -70,25 +118,79 @@ class Gate implements PacketInterceptor {
         return server.matchesComponent(from) ? Source.OURS : Source.ELSEWHERE;
     }
 
-    private static boolean isArchiveResult(Message message) {
-        return message.getFrom().getResource() == null && !Bounds.isPlain(message.getElement())
-            && Bounds.child(message.getElement(), "result", "urn:xmpp:mam:2") != null;
+    /** An iq that publishes to a node, or holds one that does (XEP-0356). */
+    private static boolean publishes(Element iq) {
+        for (Element child : iq.elements()) {
+            if ("pubsub".equals(child.getName()) && Bounds.named(child, "publish") != null
+                    || "privileged_iq".equals(child.getName()) && child.elements().stream().anyMatch(Gate::publishes)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    static Message error(Message message) {
-        Message error = new Message();
-        error.setID(message.getID());
-        error.setTo(message.getFrom());
-        error.setFrom(message.getTo() == null ? message.getFrom().asBareJID() : message.getTo());
-        error.setError(new PacketError(PacketError.Condition.not_acceptable, PacketError.Type.modify, TEXT, "en"));
+    private static boolean isArchiveResult(Message message) {
+        JID to = message.getTo();
+        if (message.getFrom().getResource() != null || to == null || to.getResource() == null) {
+            return false;
+        }
+        int results = 0;
+        for (Element child : message.getElement().elements()) {
+            if ("result".equals(child.getName()) && "urn:xmpp:mam:2".equals(child.getNamespaceURI())) {
+                results++;
+            } else if (!HINTS.equals(child.getNamespaceURI()) || !NOT_KEPT.contains(child.getName())) {
+                return false;
+            }
+        }
+        return results == 1;
+    }
+
+    private static Element hint(Element message, String name) {
+        return message.element(QName.get(name, HINTS));
+    }
+
+    /**
+     * The exception to throw, the sender told. Openfire answers a message with its thread in it, and neither a message
+     * nor an iq from elsewhere at all: those are answered here. An iq or a presence of a client's it answers itself.
+     */
+    private static PacketRejectedException refusal(Packet packet, Session session) {
+        PacketRejectedException refusal = new PacketRejectedException(TEXT);
+        if (packet instanceof Message message) {
+            if (message.getType() != Message.Type.error) {
+                Message error = addressed(new Message(), message);
+                if (session != null) {
+                    session.process(error);
+                } else {
+                    XMPPServer.getInstance().getMessageRouter().route(error);
+                }
+            }
+            return refusal;
+        }
+        refusal.setRejectionError(error());
+        if (packet instanceof IQ iq) {
+            if (session == null) {
+                XMPPServer.getInstance().getIQRouter().route(addressed(new IQ(IQ.Type.error), iq));
+            } else if (iq.getChildElement() != null) {
+                iq.getChildElement().clearContent(); // Openfire's answer repeats it
+            }
+        }
+        return refusal;
+    }
+
+    private static <T extends Packet> T addressed(T error, Packet refused) {
+        error.setID(refused.getID());
+        error.setTo(refused.getFrom());
+        error.setFrom(refused.getTo() == null ? refused.getFrom().asBareJID() : refused.getTo());
+        error.setError(error());
         return error;
     }
 
-    private static void answer(Message message, Session session) {
-        if (session != null) {
-            session.process(error(message));
-        } else {
-            XMPPServer.getInstance().getMessageRouter().route(error(message));
-        }
+    /** Not not-acceptable, which a room answers who is not in it (XEP-0045). Tinder has no name for this condition. */
+    private static PacketError error() {
+        Element error = DocumentHelper.createElement("error");
+        error.addAttribute("type", "modify");
+        error.addElement("policy-violation", STANZAS);
+        error.addElement("text", STANZAS).addText(TEXT);
+        return new PacketError(error);
     }
 }
