@@ -37,31 +37,41 @@ record Bounds(int size, int elements, int published, int depth) {
 
     /** Which bound STANZA is past, or null. */
     String past(Element stanza) {
-        String past = new Count(isEvent(stanza) ? published : elements).past(stanza, 1);
+        String past = new Count(elements, null).past(stanza, 1);
+        Element event = past == null ? null : event(stanza);
+        if (event != null) {
+            // twice the elements, and beside it no more than any message has
+            past = new Count(elements, event).past(stanza, 1);
+            past = past != null ? past : new Count(published, null).past(stanza, 1);
+        }
         return past != null || size == 0 || fits(stanza) ? past : "too large";
     }
 
     /** The same of an iq that publishes to a node: twice the elements, any size. */
     String pastPublishing(Element iq) {
-        return new Count(published).past(iq, 1);
+        return new Count(published, null).past(iq, 1);
     }
 
-    private static boolean isEvent(Element stanza) {
+    /** The pubsub event a message is about, or null. */
+    private static Element event(Element stanza) {
         if (!"message".equals(stanza.getName()) || isPlain(stanza) || carbon(stanza) != null) {
-            return false;
+            return null;
         }
         Element event = child(stanza, "event", EVENT);
-        return event != null && delivered(event) == null;
+        return event == null || delivered(event) != null ? null : event;
     }
 
     /** One pass over the elements, which ends at the bound. */
     private final class Count {
         private final int most;
+        private final Element left;
         private int counted;
         private int attributes;
 
-        Count(int most) {
+        /** At most MOST elements, LEFT out. */
+        Count(int most, Element left) {
             this.most = most;
+            this.left = left;
         }
 
         String past(Element element, int level) {
@@ -71,12 +81,12 @@ record Bounds(int size, int elements, int published, int depth) {
             if (most > 0 && ++counted > most) {
                 return "too many elements";
             }
-            attributes += element.attributeCount();
+            attributes += element.attributeCount() + element.additionalNamespaces().size();
             if (most > 0 && attributes > most) {
                 return "too many attributes";
             }
             for (Element child : element.elements()) {
-                String past = past(child, level + 1);
+                String past = child == left ? null : past(child, level + 1);
                 if (past != null) {
                     return past;
                 }

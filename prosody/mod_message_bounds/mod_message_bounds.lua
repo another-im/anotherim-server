@@ -12,7 +12,8 @@
 --   * a <presence/>, which is dropped without an answer;
 --   * an iq that publishes to a node (XEP-0060, a component's as the user by
 --     XEP-0356 too), which becomes a message to others: its depth and twice
---     the elements and attributes (a sticker pack), not its size.
+--     the elements and attributes (a sticker pack), not its size. A vCard
+--     (XEP-0054) is one: Prosody publishes it.
 --
 -- It is looked at where it comes in, before the archive, the offline store,
 -- carbons, push, the roster and the rooms, on every host, components too.
@@ -24,20 +25,23 @@
 -- stanza's as XML, with the from the server stamps, whatever wraps the
 -- message; but
 --   * a pubsub event is held to what is published where it is the content: no
---     <body/> and no <encrypted/> beside it;
+--     <body/> and no <encrypted/> beside it; what else is beside it, to no
+--     more elements than any message;
 --   * the size of MUC/Sub's event and of a carbon is that of the message
 --     inside;
 --   * in these the rest, what is beside the content, is held to the size too.
 --
 -- What an archive sends to who asked it (XEP-0313, from another server or a
 -- component) is not refused: a <result/>, alone or with hints not to keep it,
--- from an address without a resource to one with. Past a bound it is passed
--- on with <no-store/> (XEP-0334), so that it is kept nowhere.
+-- from an address without a resource to a session that is there, or to one of
+-- another server. Past a bound it is passed on with <no-store/> and <no-copy/>
+-- (XEP-0334), so that it is kept nowhere and copied to nobody.
 module:set_global();
 
 local st = require "prosody.util.stanza";
 local jid_resource = require "prosody.util.jid".resource;
-local hosts = prosody.hosts;
+local jid_host = require "prosody.util.jid".host;
+local hosts, full_sessions = prosody.hosts, prosody.full_sessions;
 
 local function bound(name, default)
 	local n = module:get_option_integer(name, default, 0);
@@ -110,6 +114,7 @@ end
 local function publishes(iq)
 	for _, child in ipairs(iq.tags) do
 		if child.name == "pubsub" and named(child, "publish") then return true end
+		if child.name == "vCard" and child.attr.xmlns == "vcard-temp" then return true end
 		if child.name == "privileged_iq" then
 			for _, inner in ipairs(child.tags) do if publishes(inner) then return true end end
 		end
@@ -120,7 +125,12 @@ end
 -- What an archive sends to who asked it, and nothing that only looks like it
 local not_kept = { ["no-store"] = true; ["no-copy"] = true; ["no-permanent-store"] = true };
 local function is_archive_result(stanza)
-	if stanza.name ~= "message" or jid_resource(stanza.attr.from) or not jid_resource(stanza.attr.to) then return false end
+	local to = stanza.attr.to;
+	if stanza.name ~= "message" or jid_resource(stanza.attr.from) or not jid_resource(to) then return false end
+	-- A session here, or an address elsewhere, of which its own server knows:
+	-- to a resource that is not there the message would go to the account's
+	-- others or be kept, to a room here to an occupant.
+	if hosts[jid_host(to)] and not full_sessions[to] then return false end
 	local result;
 	for _, child in ipairs(stanza.tags) do
 		if child.name == "result" and child.attr.xmlns == "urn:xmpp:mam:2" and not result then
@@ -151,15 +161,26 @@ local function check(event, max)
 	local origin, stanza = event.origin, event.stanza;
 	local publish = stanza.name == "iq";
 	if publish and not (stanza.attr.type == "set" and publishes(stanza)) then return end
-	local published = publish or stanza.name == "message" and select(2, content(stanza)) ~= nil;
-	local n, why = count(stanza, published and max.published or max.elements, max.depth, 1, 0, 0);
+	local n, why = count(stanza, publish and max.published or max.elements, max.depth, 1, 0, 0);
+	local _, pubsub_event;
+	if not n and stanza.name == "message" then _, pubsub_event = content(stanza) end
+	if pubsub_event then
+		local beside = {};
+		for _, child in ipairs(stanza.tags) do
+			if child ~= pubsub_event then beside[#beside + 1] = child end
+		end
+		n, why = count({ attr = stanza.attr, tags = beside }, max.elements, max.depth, 1, 0, 0);
+		if n then n, why = count(stanza, max.published, max.depth, 1, 0, 0) end
+	end
 	if n then
 		if publish or max.size == math.huge or fits(stanza, max.size) then return end
 		why = "too large";
 	end
 	if max == others and is_archive_result(stanza) then
-		if not stanza:get_child("no-store", "urn:xmpp:hints") then
-			stanza:reset():add_direct_child(st.stanza("no-store", { xmlns = "urn:xmpp:hints" }));
+		for _, hint in ipairs({ "no-store", "no-copy" }) do
+			if not stanza:get_child(hint, "urn:xmpp:hints") then
+				stanza:reset():add_direct_child(st.stanza(hint, { xmlns = "urn:xmpp:hints" }));
+			end
 		end
 		return;
 	end

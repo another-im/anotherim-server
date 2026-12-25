@@ -25,15 +25,17 @@
 %%% message; but
 %%%
 %%%   - a pubsub event is held to what is published where it is the content:
-%%%     no <body/> and no <encrypted/> beside it;
+%%%     no <body/> and no <encrypted/> beside it; what else is beside it, to
+%%%     no more elements than any message;
 %%%   - the size of MUC/Sub's event and of a carbon is that of the message
 %%%     inside;
 %%%   - in these the rest, what is beside the content, is held to max_size too.
 %%%
 %%% What an archive sends to who asked it (XEP-0313, from another server or a
 %%% component) is not refused: a <result/>, alone or with hints not to keep
-%%% it, from an address without a resource to one with. Past a bound it is
-%%% passed on with <no-store/> (XEP-0334), so that it is kept nowhere.
+%%% it, from an address without a resource to a session that is there, or to
+%%% one of another server. Past a bound it is passed on with <no-store/> and
+%%% <no-copy/> (XEP-0334), so that it is kept nowhere and copied to nobody.
 -module(mod_message_bounds).
 -behaviour(gen_mod).
 
@@ -135,7 +137,7 @@ verdict(Host, Source, Pkt) ->
 		    {pass, Pkt};
 		Why ->
 		    case Source /= client andalso is_archive_result(Pkt, El) of
-			true -> {pass, no_store(Pkt)};
+			true -> {pass, not_kept(Pkt)};
 			false -> log(Pkt, Why), refused
 		    end
 	    end
@@ -209,11 +211,10 @@ answers(_From, To) -> To.
 %% not <not-acceptable/>, which a room answers who is not in it (XEP-0045)
 error_els(Lang) -> [xmpp:err_policy_violation(?TEXT, Lang)].
 
-no_store(#message{sub_els = Els} = Msg) ->
-    case [El || #xmlel{} = El <- (xmpp:encode(Msg))#xmlel.children, is_hint(El, [<<"no-store">>])] of
-	[_ | _] -> Msg;
-	[] -> Msg#message{sub_els = Els ++ [#hint{type = 'no-store'}]}
-    end.
+not_kept(#message{sub_els = Els} = Msg) ->
+    There = [El || #xmlel{} = El <- (xmpp:encode(Msg))#xmlel.children],
+    Msg#message{sub_els = Els ++ [#hint{type = Type} || Type <- ['no-store', 'no-copy'],
+							 not lists:any(fun(El) -> is_hint(El, [atom_to_binary(Type)]) end, There)]}.
 
 %%--------------------------------------------------------------------
 %% The bounds
@@ -221,7 +222,7 @@ no_store(#message{sub_els = Els} = Msg) ->
 %% ok, or which bound the stanza is past. One pass over the elements, which
 %% ends at the bound.
 check(Kind, El, [Size, Elements, Depth]) ->
-    try count([El], 1, {0, 0}, elements(Kind, El, Elements), Depth) of
+    try structure(Kind, El, Elements, Depth) of
 	_ ->
 	    case Size == infinity orelse Kind == publish orelse size_of(El) =< Size
 		orelse Kind == message andalso fits(El, Size) of
@@ -231,14 +232,24 @@ check(Kind, El, [Size, Elements, Depth]) ->
     catch throw:Why -> Why
     end.
 
-elements(_Kind, _El, infinity) -> infinity;
-elements(publish, _El, {Most, More}) -> 2 * Most + More;
-elements(message, El, {Most, More}) ->
-    case content(El) of
-	{event, _} -> 2 * Most + More;
-	_ -> Most + More
-    end;
-elements(presence, _El, {Most, More}) -> Most + More.
+structure(_Kind, El, infinity, Depth) ->
+    count(El, infinity, Depth);
+structure(publish, El, {Most, More}, Depth) ->
+    count(El, 2 * Most + More, Depth);
+structure(Kind, El, {Most, More}, Depth) ->
+    try count(El, Most + More, Depth)
+    catch throw:Why when Kind == message ->
+	    case content(El) of
+		{event, Event} ->
+		    count(El#xmlel{children = lists:delete(Event, El#xmlel.children)}, Most + More, Depth),
+		    count(El, 2 * Most + More, Depth);
+		_ ->
+		    throw(Why)
+	    end
+    end.
+
+count(El, Elements, Depth) ->
+    count([El], 1, {0, 0}, Elements, Depth).
 
 count([#xmlel{attrs = Attrs, children = Els} | T], Level, {N, A}, Elements, Depth) ->
     A1 = A + length(Attrs),
@@ -300,13 +311,22 @@ is_plain(#xmlel{children = Els}) ->
 	      end, Els).
 
 %% What an archive sends to who asked it, and nothing that only looks like it.
-is_archive_result(#message{from = #jid{lresource = <<>>}, to = #jid{lresource = R}}, #xmlel{children = Els}) when R /= <<>> ->
+is_archive_result(#message{from = #jid{lresource = <<>>}, to = #jid{lresource = R} = To}, #xmlel{children = Els}) when R /= <<>> ->
     case [El || #xmlel{} = El <- Els, not is_hint(El, [<<"no-store">>, <<"no-copy">>, <<"no-permanent-store">>])] of
-	[#xmlel{name = <<"result">>} = El] -> fxml:get_tag_attr_s(<<"xmlns">>, El) == ?NS_MAM_2;
+	[#xmlel{name = <<"result">>} = El] -> fxml:get_tag_attr_s(<<"xmlns">>, El) == ?NS_MAM_2 andalso may_have_asked(To);
 	_ -> false
     end;
 is_archive_result(_Pkt, _El) ->
     false.
+
+%% A session of an account here, or an address elsewhere, of which its own
+%% server knows. To a resource that is not there the message would go to the
+%% account's others, to a room here to an occupant.
+may_have_asked(#jid{luser = U, lserver = S, lresource = R}) ->
+    case ejabberd_router:is_my_host(S) of
+	true -> ejabberd_sm:get_session_pid(U, S, R) /= none;
+	false -> not ejabberd_router:is_my_route(S)
+    end.
 
 is_hint(#xmlel{name = Name} = El, Names) ->
     lists:member(Name, Names) andalso fxml:get_tag_attr_s(<<"xmlns">>, El) == ?NS_HINTS.

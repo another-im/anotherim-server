@@ -35,7 +35,7 @@ function module:hook(name, f, priority)
 end
 function module:context(host) return setmetatable({ host = host }, { __index = self }) end
 local now = 0;
-local env = setmetatable({ os = { time = function () return now end }, module = module, prosody = { hosts = { [HOST] = {}, [ROOMS] = {} } } }, { __index = _G });
+local env = setmetatable({ os = { time = function () return now end }, module = module, prosody = { hosts = { [HOST] = {}, [ROOMS] = {} }, full_sessions = { ["bob@" .. HOST .. "/phone"] = {} } } }, { __index = _G });
 local function load_module(o) options, hooks = o, {}; assert(loadfile(dir .. "/mod_message_bounds.lua", "t", env))() end
 load_module({});
 
@@ -50,8 +50,9 @@ local function ask(event, from, stanza)
 	local before = #stanza.tags;
 	if hooks[event].f({ origin = from, stanza = stanza }) then return "refused" end
 	if #stanza.tags == before then return "pass" end
-	local hint = table.remove(stanza.tags); table.remove(stanza);   -- as it was, for the next to ask
-	return #stanza.tags == before and hint.name == "no-store" and hint.attr.xmlns == "urn:xmpp:hints" and "no_store" or "changed";
+	local both = stanza:get_child("no-store", "urn:xmpp:hints") and stanza:get_child("no-copy", "urn:xmpp:hints");
+	while #stanza.tags > before do table.remove(stanza.tags); table.remove(stanza) end   -- as it was, for the next to ask
+	return both and "no_store" or "changed";
 end
 local function same(all)
 	for i = 2, #all do if all[i] ~= all[1] then return table.concat(all, " ") end end
@@ -116,6 +117,9 @@ eq("an event of 512 stickers", judge(message():add_child(event(pack(512)))), "pa
 eq("of 8192 elements", judge(message():add_child(event(other(8188)))) .. " " .. judge(message():add_child(event(other(8189)))), "pass refused");
 eq("others: of 8256", others(message():add_child(event(other(8252)))) .. " " .. others(message():add_child(event(other(8253)))), "pass refused");
 eq("of 4200 with a body beside it", judge(message():add_child(event(other(4200))):text_tag("body", "b")), "refused");
+local function beside(m, n) for _ = 1, n do m:tag("a"):up() end return m end
+eq("beside it no more than any message has", judge(beside(message():add_child(event(pack(300))), 4095)) .. " "
+	.. judge(beside(message():add_child(event(other(1))), 4096)), "pass refused");
 eq("MUC/Sub's of 4200", judge(message():add_child(event(inner(many(4200))))), "refused");
 eq("an event nested too deeply", judge(message():add_child(event(deep(61)))), "refused");
 eq("MUC/Sub's event with a message that fits", judge(message():add_child(event(inner(sized(262000))))), "pass");
@@ -153,7 +157,13 @@ end
 local function hint(name, xmlns) return function (m) m:tag(name, { xmlns = xmlns or "urn:xmpp:hints" }):up() end end
 eq("an archive's result", others(result()), "no_store");
 eq("with a hint not to copy it", others(result(hint("no-copy"))), "no_store");
-eq("with one not to keep it", others(result(hint("no-store"))), "pass");
+eq("with one not to keep it", others(result(hint("no-store"))), "no_store");
+eq("with both", others(result(function (m) hint("no-store")(m); hint("no-copy")(m) end)), "pass");
+local function to(jid) return function (m) m.attr.to = jid end end
+eq("to another server", others(result(to("eve@other.test/r"))), "no_store");
+eq("to a resource that is not there", others(result(to("bob@" .. HOST .. "/nobody"))), "refused");
+eq("to somebody who is away", others(result(to("dan@" .. HOST .. "/phone"))), "refused");
+eq("to an occupant of a room here", others(result(to("hall@" .. ROOMS .. "/bob"))), "refused");
 eq("one within the bounds", others(result(nil, many(100))), "pass");
 eq("from a client", judge(result()), "refused");
 eq("to nobody who asked", others(result(function (m) m.attr.to = "bob@" .. HOST end)), "refused");
@@ -176,6 +186,12 @@ eq("a publish of 8192 elements", judge(iq("set", "publish", many(8188))) .. " " 
 eq("others: of 8256", others(iq("set", "publish", many(8252))) .. " " .. others(iq("set", "publish", many(8253))), "pass refused");
 eq("of 64 levels", judge(iq("set", "publish", deep(60))) .. " " .. judge(iq("set", "publish", deep(61))), "pass refused");
 eq("of any size", judge(iq("set", "publish", large())), "pass");
+local function vcard(n)
+	local v = st.iq({ type = "set", id = "i1", from = "ann@peer.test/p" }):add_child(other(n - 1));
+	v.tags[1].name, v.tags[1].attr = "vCard", { xmlns = "vcard-temp" };
+	return v;
+end
+eq("a vCard, which Prosody publishes", judge(vcard(8192)) .. " " .. judge(vcard(8193)), "pass refused");
 eq("a retract", judge(iq("set", "retract", many(8300))), "pass");
 eq("a get", judge(iq("get", "publish", many(8300))), "pass");
 eq("a component's as the user", others(st.iq({ type = "set", id = "i1", from = "gw." .. HOST, to = "bob@" .. HOST })

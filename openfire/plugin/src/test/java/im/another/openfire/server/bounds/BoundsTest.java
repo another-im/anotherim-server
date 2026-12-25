@@ -48,6 +48,8 @@ class BoundsTest {
         SessionManager sessions = mock(SessionManager.class);
         ComponentSession mux = mock(ComponentSession.class);
         when(sessions.getComponentSession("mux.home.test")).thenReturn(mux);
+        LocalClientSession bob = mock(LocalClientSession.class);
+        when(sessions.getSession(new JID("bob@home.test/phone"))).thenReturn(bob);
         when(server.getServerInfo()).thenReturn(info);
         when(server.getSessionManager()).thenReturn(sessions);
         when(server.getMessageRouter()).thenReturn(router);
@@ -161,6 +163,9 @@ class BoundsTest {
         assertNotNull(DEFAULT.withMargin().past(message(event("<a/>".repeat(8253)))));
         refused("too many elements", message(event("<a/>".repeat(4200)) + "<body/>"));
         refused("too many elements", message(event(inner(many(4200)))));
+        // beside it no more than any message has
+        passes(message(event(pack(300)) + "<a/>".repeat(4095)));
+        refused("too many elements", message(event("") + "<a/>".repeat(4096)));
         refused("nested too deeply", message(event("<a>".repeat(61) + "</a>".repeat(61))));
     }
 
@@ -186,6 +191,7 @@ class BoundsTest {
         }
         passes(message("<a" + attributes + "/>"));
         refused("too many attributes", message("<a" + attributes + "/><b" + attributes + "/>"));
+        refused("too many attributes", message("<a" + attributes.toString().replace("a", "xmlns:a") + attributes + "/>"));
     }
 
     @Test
@@ -247,8 +253,11 @@ class BoundsTest {
         return taken(message, null) ? message : null;
     }
 
+    /** 1: both hints, once each; 0: none. */
     private static int hints(Message message) {
-        return message.getElement().elements(org.dom4j.QName.get("no-store", "urn:xmpp:hints")).size();
+        int store = message.getElement().elements(org.dom4j.QName.get("no-store", "urn:xmpp:hints")).size();
+        assertEquals(store, message.getElement().elements(org.dom4j.QName.get("no-copy", "urn:xmpp:hints")).size());
+        return store;
     }
 
     @Test
@@ -259,7 +268,12 @@ class BoundsTest {
         assertEquals(1, hints(passedOn("hall@mux.home.test", bob, result + "<no-copy xmlns='urn:xmpp:hints'/>")));
         assertEquals(1, hints(passedOn(room, bob, result + "<no-store xmlns='urn:xmpp:hints'/>")));
         assertEquals(0, hints(passedOn(room, bob, "<result xmlns='urn:xmpp:mam:2' id='1'/>")));
+        assertEquals(1, hints(passedOn("hall@mux.home.test", "eve@peer.test/r", result))); // to another server
         assertNull(passedOn(room, "bob@home.test", result)); // nobody asked from there
+        assertNull(passedOn(room, "bob@home.test/nobody", result)); // there, but not by that resource
+        assertNull(passedOn(room, "dan@home.test/phone", result)); // away
+        assertNull(passedOn(room, "hall@conference.home.test/bob", result)); // a room here would pass it on
+        assertNull(passedOn(room, "hall@mux.home.test/bob", result));
         assertNull(passedOn(room + "/x", bob, result));
         assertNull(passedOn(room, bob, result + "<store xmlns='urn:xmpp:hints'/>"));
         assertNull(passedOn(room, bob, result + "<no-store xmlns='test'/>"));

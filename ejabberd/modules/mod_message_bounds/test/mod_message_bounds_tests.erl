@@ -75,7 +75,9 @@ way(Hook, Msg) ->
 judged({Msg, State}, Msg, State) -> pass;
 judged({stop, {drop, State}}, _Msg, State) -> refused;
 judged({#message{sub_els = Els} = New, State}, #message{sub_els = Old} = Msg, State) ->
-    ?assertEqual(Msg#message{sub_els = Old ++ [#hint{type = 'no-store'}]}, New#message{sub_els = Els}),
+    ?assertEqual(Msg, New#message{sub_els = Old}),
+    [?assertEqual(1, length([E || E <- (xmpp:encode(New))#xmlel.children, E == el(H, ?NS_HINTS, [])])) || H <- [<<"no-store">>, <<"no-copy">>]],
+    ?assert(length(Els) =< length(Old) + 2),
     no_store.
 
 %% A client's; and by the default numbers with no margin what a client may.
@@ -148,6 +150,9 @@ event() ->
     ?assertEqual(pass, others(msg([event(Many(8188 + 64))]))),
     ?assertEqual(refused, others(msg([event(Many(8189 + 64))]))),
     ?assertEqual(refused, judge(msg([event(Many(4200)), el(<<"body">>, [text(2)])]))),
+    %% what is beside it: no more than any message has
+    ?assertEqual(pass, judge(msg([event([pack(300)]) | Many(4095)]))),
+    ?assertEqual(refused, judge(msg([event([]) | Many(4096)]))),
     ?assertEqual(refused, judge(msg([event([el(<<"message">>, ?NS_CLIENT, Many(4200))])]))),
     ?assertEqual(refused, judge(msg([event([hd((deep(63))#message.sub_els)])]))).
 
@@ -170,19 +175,28 @@ carbon() ->
     ?assertEqual(refused, judge(msg([el(<<"sent">>, ?NS_CARBONS_2, []), large()]))).
 
 %% Not looked at: what an archive sends, a <result/> alone (or with hints not
-%% to keep it) from an address without a resource to one with. Past a bound it
-%% is passed on not to be kept.
+%% to keep it) from an address without a resource to a session that is
+%% there, or to another server. Past a bound it is passed on not to be kept.
 archive() ->
+    SID = {misc:unique_timestamp(), self()},
+    ejabberd_sm:open_session(SID, <<"bob">>, ?HOST, <<"phone">>, []),
     Result = fun(Els) -> el(<<"result">>, ?NS_MAM_2, [el(<<"forwarded">>, ?NS_FORWARD, Els)]) end,
     Over = Result([xmpp:encode(many(4200), ?NS_CLIENT)]),
     Msg = (msg([Over]))#message{from = jid:make(<<"room">>, ?HOST), to = jid:make(<<"bob">>, ?HOST, <<"phone">>)},
     Hint = fun(Name) -> el(Name, ?NS_HINTS, []) end,
     ?assertEqual(no_store, others(Msg)),
     ?assertEqual(no_store, others(Msg#message{sub_els = [Over, Hint(<<"no-copy">>)]})),
-    ?assertEqual(pass, others(Msg#message{sub_els = [Over, Hint(<<"no-store">>)]})),
+    ?assertEqual(no_store, others(Msg#message{sub_els = [Over, Hint(<<"no-store">>)]})),
+    ?assertEqual(pass, others(Msg#message{sub_els = [Over, Hint(<<"no-store">>), Hint(<<"no-copy">>)]})),
+    ?assertEqual(no_store, others(Msg#message{to = jid:make(<<"eve">>, <<"other.example">>, <<"r">>)})),
+    ejabberd_router:register_route(<<"rooms.example.com">>, ?HOST),
+    ?assertEqual(refused, others(Msg#message{to = jid:make(<<"hall">>, <<"rooms.example.com">>, <<"bob">>)})),
+    ejabberd_router:unregister_route(<<"rooms.example.com">>),
     ?assertEqual(pass, others(Msg#message{sub_els = [Result([xmpp:encode(many(100), ?NS_CLIENT)])]})),
     [?assertEqual(refused, others(M))
      || M <- [Msg#message{to = jid:make(<<"bob">>, ?HOST)},			% nobody asked from there
+	      Msg#message{to = jid:make(<<"bob">>, ?HOST, <<"nobody">>)},	% there, but not by that resource
+	      Msg#message{to = jid:make(<<"dan">>, ?HOST, <<"phone">>)},	% away
 	      Msg#message{from = jid:make(<<"room">>, ?HOST, <<"x">>)},
 	      Msg#message{sub_els = [Over, Hint(<<"store">>)]},
 	      Msg#message{sub_els = [Over, el(<<"no-store">>, <<"test">>, [])]},
@@ -190,7 +204,9 @@ archive() ->
 	      Msg#message{subject = xmpp:mk_text(<<"s">>)},
 	      Msg#message{body = xmpp:mk_text(<<"b">>)},
 	      Msg#message{sub_els = [el(<<"result">>, ?NS_MAM_2, []), el(<<"a">>, (many(4200))#message.sub_els)]}]],
-    ?assertEqual(refused, way(user_send_packet, Msg)).
+    ?assertEqual(refused, way(user_send_packet, Msg)),
+    ejabberd_sm:close_session(SID, <<"bob">>, ?HOST, <<"phone">>),
+    ?assertEqual(refused, others(Msg)).
 
 %% A room service elsewhere adds its own to a line of the most a client may send.
 margin() ->

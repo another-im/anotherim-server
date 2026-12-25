@@ -19,6 +19,7 @@ import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
 import org.xmpp.packet.PacketError;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -29,8 +30,8 @@ import java.util.Set;
  *
  * What the server makes itself (its rooms' messages, personal events, archive results) is not looked at. What an
  * archive elsewhere sends to who asked it (XEP-0313) is not refused: a result, alone or with hints not to keep it, from
- * an address without a resource to one with. Past a bound it is passed on with no-store (XEP-0334), so that it is kept
- * nowhere.
+ * an address without a resource to a session that is there, or to one of another server. Past a bound it is passed on
+ * with no-store and no-copy (XEP-0334), so that it is kept nowhere and copied to nobody.
  */
 class Gate implements PacketInterceptor {
     private static final Logger Log = LoggerFactory.getLogger(Gate.class);
@@ -72,8 +73,10 @@ class Gate implements PacketInterceptor {
             return;
         }
         if (source == Source.ELSEWHERE && packet instanceof Message message && isArchiveResult(message)) {
-            if (hint(message.getElement(), "no-store") == null) {
-                message.getElement().addElement("no-store", HINTS);
+            for (String hint : List.of("no-store", "no-copy")) {
+                if (message.getElement().element(QName.get(hint, HINTS)) == null) {
+                    message.getElement().addElement(hint, HINTS);
+                }
             }
             return;
         }
@@ -142,11 +145,19 @@ class Gate implements PacketInterceptor {
                 return false;
             }
         }
-        return results == 1;
+        return results == 1 && mayHaveAsked(to);
     }
 
-    private static Element hint(Element message, String name) {
-        return message.element(QName.get(name, HINTS));
+    /**
+     * A session here, or an address elsewhere, of which its own server knows. To a resource that is not there the
+     * message would go to the account's others, to a room here to an occupant.
+     */
+    private static boolean mayHaveAsked(JID to) {
+        XMPPServer server = XMPPServer.getInstance();
+        if (server.getServerInfo().getXMPPDomain().equals(to.getDomain())) {
+            return server.getSessionManager().getSession(to) != null;
+        }
+        return server.getSessionManager().getComponentSession(to.getDomain()) == null && !server.matchesComponent(to);
     }
 
     /**

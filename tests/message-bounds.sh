@@ -163,7 +163,7 @@ check "one with a body does not" has "event-body: $no"
 check "an event as large as a pack of 512 stickers arrives" has "event-pack: delivered"
 check "one of more than twice the elements of a message does not" has "event-many: $no"
 check "what an archive sends to who asked it arrives, not to be kept" has "result: delivered, not to be kept"
-for w in resource bare store subject beside; do check "what only looks like it does not ($w)" has "result-$w: $no"; done
+for w in resource bare absent away store subject beside; do check "what only looks like it does not ($w)" has "result-$w: $no"; done
 for k in elements depth; do
     check "an iq that publishes just under the limit ($k) is taken, one just over it is not" has "publish $k: under result, over modify policy-violation"
 done

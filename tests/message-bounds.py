@@ -206,7 +206,8 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
             ("event-many", component, full, event.replace(large, "<p xmlns='urn:test'>%s</p>" % ("<a/>" * 8300))),
             ("event-body", component, full, event + "<body>event-body-over</body>"),
             ("result", room_, full, result % "result"), ("result-resource", room_ + "/x", full, result % "result-resource"),
-            ("result-bare", room_, bare, result % "result-bare"), ("result-store", room_, full, result % "result-store" + store),
+            ("result-bare", room_, bare, result % "result-bare"), ("result-absent", room_, bare + "/nobody", result % "result-absent"),
+            ("result-away", room_, "dan@" + domain + "/phone", result % "result-away"), ("result-store", room_, full, result % "result-store" + store),
             ("result-subject", room_, full, result % "result-subject" + "<subject>s</subject>"),
             ("result-beside", component, bare, "<result xmlns='urn:xmpp:mam:2'/>" + many + store)):
         comp.sock.sendall(("<message from='%s' to='%s' type='chat' id='%s'>%s</message>" % (from_, to, name, xml)).encode())
@@ -214,7 +215,8 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
         bob.seen.clear()
         bob.wait(lambda el: el.get("id") == name + "-after")
         got = [el for el in bob.seen if el.get("id") == name]
-        say("%s: %s" % (name, "delivered" + (", not to be kept" if got[0].find("{urn:xmpp:hints}no-store") is not None else "")
+        say("%s: %s" % (name, "delivered" + (", not to be kept" if got[0].find("{urn:xmpp:hints}no-store") is not None
+                                                    and got[0].find("{urn:xmpp:hints}no-copy") is not None else "")
                         if got else "not delivered, " + comp.answer(name)))
 
     # an iq that publishes, which becomes a message to others: the elements and the depth; any other iq is not looked at
