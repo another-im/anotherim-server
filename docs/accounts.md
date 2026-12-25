@@ -74,6 +74,13 @@ ends every token.
 
 Other clients (Conversations, Dino, Gajim) log in with address and password.
 
+- **"Could not change password" in Conversations**: from its second login on it
+  too uses a token, so the server refuses the change. Best: change it in a client
+  that logs in with the password (Gajim, Psi) or in another.im's app, or set it
+  yourself with the command of the table above ("a new password"); Conversations
+  then asks for the new one, and nothing is lost. Removing the account in
+  Conversations and adding it again also works, in the session right after, but
+  its OMEMO key and the history on the phone are lost.
 - **"Wrong username or password" in Dino 0.5 on ejabberd**, though it is right:
   the account is from before 202612.1, and has no
   SCRAM-SHA-1 form of its password. Set the password once more; it may be the
