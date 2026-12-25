@@ -21,7 +21,7 @@ check "every patch has a row ($(wc -l <<<"$files"))" "$(comm -23 <(echo "$files"
 check "every row has its patch" "$(comm -13 <(echo "$files") <(sort -u <<<"$rows"))"
 check "no patch has two rows" "$(uniq -d <<<"$rows")"
 check "every row of a patch says what, why and its state upstream" \
-    "$(grep -E '^\| \[`[^`]*`\]\(\.\./[^)]*\.patch' "$page" | awk -F' [|] ' 'NF != 4 || $2 == "" || $3 == "" || $4 !~ /^(offered, \[#|not offered yet|state unknown|taken in )/ { print substr($0, 1, 100) }')"
+    "$(grep -E '^\| \[`[^`]*`\]\(\.\./[^)]*\.patch' "$page" | awk -F' [|] ' 'NF != 4 || $2 == "" || $3 == "" || $4 !~ /^(offered, \[#|not offered yet|taken in )/ { print substr($0, 1, 100) }')"
 check "the headings count the patches" "$(
     while read -r title dirs; do title=${title//_/ }
         n=$(for d in $dirs; do ls "$d"/*.patch; done | wc -l)
