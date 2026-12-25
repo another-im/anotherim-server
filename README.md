@@ -225,14 +225,14 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 | one person's day | **NN/0** | **NN/0** | **NN/0** |
 | MUX and Telegram at once | **NN/0** | in the first row | in the first row |
 | pushes | **NN/0** | in the first row | in the first row |
-| guests | **NN/0** | in the first row | in the first row |
+| guests | **61/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
 | the limit on a message's size | **74/0** | **72/0** | **66/0** |
-| the web client in a browser | NN/0 | NN/0 | NN/0 |
+| the web client in Chromium | **12/0** | **12/0** | **12/0** |
 | each container killed, every part comes back | **NN/0** | **NN/0** | **NN/0** |
 | update from the release before, and back | **NN/0** | **NN/0** | **NN/0** |
 | parts turned on and off on a running server | **NN/0** | **NN/0** | **NN/0** |
-| the move from 0.1.x, 300,000 messages (1) | **39/0** | - | - |
+| the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |
 | Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
 | MUX 0.4.0-rc2 | **NN/0** | **NN/0** | NN/0 |
@@ -243,7 +243,8 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 | our modules on a server of your own (1) | push alone 60/0 | **96/0** | 16/0 |
 
 Never run: Docker, a cluster on separate machines, calls between different
-networks, pushes of other people's clients to a real phone.
+networks, pushes of other people's clients to a real phone, the web client in
+Firefox, Safari or a phone's browser.
 
 ## Layout
 
