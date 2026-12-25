@@ -120,6 +120,8 @@ takes this line.
 
 ### Openfire
 
+- **`SERVER=openfire` is no longer experimental.** It is still built from Openfire's main branch, with our patches; what it
+  does not have is in [docs/servers.md](docs/servers.md).
 - **No message is late, lost or doubled at a login.** Of 160 messages written at the moment their receiver signed in 25 to
   29 came only at the next login. With 300 messages waiting, 15 of 1,520 were never handed over, all in the archive; and
   two devices that signed in together got every waiting message twice. Now all come at once, once, in order (measured on

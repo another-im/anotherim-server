@@ -136,7 +136,7 @@ All settings: [docs/settings.md](docs/settings.md). `make show DOMAIN=...`: your
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| state | ready | ready | **experimental** <!-- OPENFIRE-STATE -->, built from its main branch |
+| state | ready | ready | ready, built from its main branch |
 | people join | openly after a proof of work, or invited | invited | openly after a proof of work, or invited |
 | federation | on, off, a list | on, off | on |
 | several domains, a cluster | yes | no | no |
@@ -218,9 +218,10 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 <!-- FINAL NUMBERS: every NN before the tag -->
 Checks passed / failed, with Podman. Bold: the whole suite of that part; plain: a
 part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
-[CHANGELOG.md](CHANGELOG.md).
+[CHANGELOG.md](CHANGELOG.md). (2): its own suite, on ejabberd 26.09, Prosody 13.0
+and an earlier build of our Openfire.
 
-| | ejabberd 26.12 | Prosody 13 | Openfire (experimental) <!-- OPENFIRE-STATE --> |
+| | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
 | one person's day | **NN/0** | **90/0** | **133/0** |
 | MUX and Telegram at once | **44/0** | in the first row | in the first row |
@@ -230,14 +231,14 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 | the limit on a message's size | **74/0** | **72/0** | **66/0** |
 | the web client in Chromium | **12/0** | **12/0** | **13/0** |
 | each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
-| update from the release before, and back | **NN/0** | **NN/0** | **NN/0** |
-| parts turned on and off on a running server | **52/0** | **52/0** | **NN/0** |
+| update from the release before, and back | **33/0** | **35/0** | **33/0** |
+| parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |
 | the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |
 | Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
-| MUX 0.4.0-rc2 | **274/0** | **NN/0** | NN/0 |
+| MUX 0.4.0-rc2 | **274/0** | **NN/0** | 74/0 |
 | MUX 0.4.0-rc2 as the only rooms | **34/0** | NN/0 | 29/0 |
-| tackygram 0.7.0-rc2 | **2238/0** | **NN/0** | NN/0 |
+| tackygram 0.7.0-rc2 (2) | **2238/0** | **2342/0** | **2418/0** |
 | MUX 0.3.4, which older deployments keep (1) | **171/0** | **163/0** | 51/0 |
 | tackygram 0.6.6, the same (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
 | our modules on a server of your own (1) | push alone 60/0 | **96/0** | 16/0 |
