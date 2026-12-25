@@ -81,7 +81,7 @@ make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 | a member who joined MUX its own way, as our apps do | always, signed in or not |
 | who joined MUX with an ordinary client | while their session lives or is held, not after signing out |
 | the server's own rooms on ejabberd | our apps always, unless the room's owner forbids subscriptions; others while their session lives or is held |
-| the server's own rooms on Prosody | while the session lives or is held ([servers.md](servers.md)) |
+| the server's own rooms on Prosody | while the session lives or is held, or another device of theirs is in the room ([servers.md](servers.md)) |
 | the server's own rooms on Openfire | the same, and after it for rooms bookmarked to be entered by itself |
 
 On ejabberd and Prosody, a member who joined MUX its own way and asked for
@@ -89,9 +89,9 @@ mentions only is rung when a message names them, also after signing out. On
 ejabberd, up to MUX 0.3.4, one phone stays silent: one whose session has ended
 while another device of the same person is online outside the room.
 
-On Prosody a desktop left on silences no phone: only one that is used does. A
-phone whose app is closed rings for a room, also one of the server's own, while
-a desktop stands in it; typing or reading there holds it for two minutes, and
+On all three servers a desktop left on silences no phone: only one that is used
+does. A phone whose app is closed rings for a room, also one of the server's own,
+while a desktop stands in it; typing or reading there holds it for two minutes, and
 what was read does not ring. The phone's app must know the room: a topic set to
 every message that is in no bookmark stays silent while a desktop stands in it.
 

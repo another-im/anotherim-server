@@ -19,10 +19,15 @@ Switched on by name:
   `PUSH_SERVICE=` (empty): none of ours
 - `MODE=cluster`: several ejabberd hosts for one domain
 
-**Coming, not in this release:** Matrix, Delta Chat with mail
-([what is prepared](docs/not-yet.md)), Nextcloud, telephone calls (SIP), one
-sign-in for all (SSO), ntfy and fpush for push, and moving from one server to
-another.
+**Not available yet, coming in the next release:**
+
+- **SIP**: telephone calls to and from ordinary numbers, by FreeSWITCH
+- **Matrix**: chats, rooms and calls with people on Matrix servers
+- **Delta Chat**: chats with Delta Chat users, and a mail server for your domain
+- also Nextcloud, one sign-in for all of it (SSO), ntfy and fpush for push, and
+  moving accounts from another server
+
+[What is prepared](docs/not-yet.md) says more. Leave their switches alone until then.
 
 ## The shortest way to a running server
 
@@ -115,6 +120,7 @@ cannot be changed after the first `make up`: they decide where data lies.
 | `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place (*fixed*) | `muc` |
 | `MUX`, `TACKYGRAM` | 1 or 0, at any time | 0 |
 | `PUSH_SERVICE` | `apushd`, `apushd-public` or empty, at any time | `apushd` |
+| `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet: the next release | - |
 | `MORE_DOMAINS` | more domains on one ejabberd | none |
 | `SQL_HOST` | a PostgreSQL of your own (*fixed*) | a bundled one |
 | `MODE` | `single` or `cluster` (*fixed*) | `single` |
@@ -129,7 +135,7 @@ All settings: [docs/settings.md](docs/settings.md). `make show DOMAIN=...`: your
 | people join | openly after a proof of work, or invited | invited | openly after a proof of work, or invited |
 | federation | on, off, a list | on, off | on |
 | several domains, a cluster | yes | no | no |
-| its own rooms ring a closed app | yes, in our apps | until the phone's session ends | the bookmarked ones, in our apps |
+| its own rooms ring a closed app | yes, in our apps | until the phone's session ends, or while another device is in the room | the bookmarked ones, in our apps |
 | turning Telegram on or off | disconnects nobody | disconnects everybody for half a minute | the same as Prosody |
 
 `SERVER` is fixed: this release moves no accounts from one server to another.
@@ -205,7 +211,7 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 <!-- FINAL NUMBERS: every NN before the tag; OPENFIRE-STATE: "experimental" goes if the final image is green -->
 passed / failed. Bold: the whole suite of that part; plain: a part of it. NN
 
-| | ejabberd 26.12 | Prosody 13 | Openfire (experimental) |
+| | ejabberd 26.12 | Prosody 13 | Openfire (experimental) <!-- OPENFIRE-STATE --> |
 |---|---|---|---|
 | anotherim-server 20261225.2, one person's day | **NN/0** | **NN/0** | **NN/0** |
 | MUX and Telegram at once | **NN/0** | in the first row | in the first row |

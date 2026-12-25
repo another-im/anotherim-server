@@ -40,7 +40,7 @@ what people have instead.
 | one-time keys for Megolm channels | our module | no: the device's fallback key | no: the fallback key |
 | **Push** | | | |
 | any client (XEP-0357) | yes | yes | our plugin, unit tests only |
-| our apps: who wrote, sealed; mutes; calls ring and stop | our module | our module | our plugin |
+| our apps: who wrote, sealed; mutes; calls ring and stop; a wake for encrypted rooms | our module | our module | our plugin |
 | other servers' accounts (`PUSH_SERVICE=apushd-public`) | yes | yes | not tested |
 | **Parts** | | | |
 | Telegram | yes | yes | yes; with tackygram 0.6 groups come as invitations, each to be accepted |
@@ -76,8 +76,8 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 - There is no web administration and no API, only `prosodyctl`.
 - **Rooms and push.** Prosody's own rooms write to those who sit in them. A
   phone whose session has ended (five minutes after its first notice, or at a
-  restart) is not rung for a room until its app is opened again. Nothing is
-  lost: the archive has it. For rooms that ring, take MUX: `ROOMS=mux`, or
+  restart) is not rung for a room until its app is opened again, unless another
+  device of the person is in the room. Nothing is lost: the archive has it. For rooms that ring, take MUX: `ROOMS=mux`, or
   `MUX=1` beside.
 - **Pushes while apushd is away**, or not up yet after a start, are held on all
   three servers: the latest message of each chat for two minutes, a call for

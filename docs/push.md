@@ -39,9 +39,11 @@ seconds. While the person is active on another device pushes wait up to two
 minutes. A chat read on one device withdraws its notice on the others. A call
 answered or given up stops ringing everywhere.
 
-**Encrypted rooms on "mentions only"** (ejabberd and Prosody). The server cannot read
-whom a message mentions, so it wakes the phone without a sound, and the app
-rings if the person is named. This needs an app that asks for it.
+**Encrypted rooms on "mentions only"**, on all three servers. The server cannot
+read whom a message mentions, so it wakes the phone without a sound, and the app
+rings if the person is named. This needs an app that asks for it, and apushd 0.6.
+A deployment made before 20261225.2 keeps the apushd it names: `make env` says
+how to take the newer one.
 
 - Our newer apps say with each message whether it mentions anybody, never
   whom. Those that do wake the phone at once, the others never.
@@ -50,19 +52,18 @@ rings if the person is named. This needs an app that asks for it.
 - Anyone in the room can say "somebody is mentioned" falsely. No phone rings
   for it. But after ten such wakes a phone gets one in six minutes, so one
   person can make a real mention that much late.
-- It is turned off by `sealed_window: 0` under `mod_apush` in `ejabberd.yml`, or
-  `apush_sealed_window = 0` in `prosody.cfg.lua`.
+- It is turned off by `sealed_window: 0` under `mod_apush` in `ejabberd.yml`,
+  `apush_sealed_window = 0` in `prosody.cfg.lua`, or 0 in Openfire's property
+  `plugin.anotherim.push.sealedWindow`.
 
-**A desktop left on in a room** does not silence the phone (ejabberd). Only one
-that is used does: writing, typing or reading there holds the push for two
+**A desktop left on in a room** does not silence the phone. Only one that is
+used does: writing, typing or reading there holds the push for two
 minutes. A topic set to every message that is in no bookmark stays silent while
 a desktop stands in it.
 
 Other clients (Conversations, Monal) use their own push services through the
 server's stock XEP-0357 push. **Not tried: a real push to a phone with somebody
 else's client**, on any server.
-
-Rooms that ring for mentions while they are encrypted need apushd 0.6.
 
 Rooms and push differ between the servers: [servers.md](servers.md). Every rule
 and option is in the modules' own pages:
