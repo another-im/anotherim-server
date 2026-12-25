@@ -50,15 +50,29 @@ comes within two minutes.
 `apt-get remove`. In the other order the next start fails. Its tables stay in
 the database.
 
-**`ejabberd-mod-matrix-gw`, the Matrix gateway, has no new versions**, and apt
-removes it when it upgrades `ejabberd-mod-megolm`. Before that take
-`mod_matrix_gw` and its listener out of `ejabberd.yml` and its `-pa` out of
-`ejabberdctl.cfg`, then `apt-get remove ejabberd-mod-matrix-gw`.
-
 `ejabberd-patch-captcha-pow` has the patches below. It puts patched files in
 place of the release's, and removing it puts those back. Each package fits
 26.12-1 alone; for a newer ejabberd install all new ones in one `apt-get
 install`.
+
+## A newer set of our packages, on 26.12
+
+> **First, if `dpkg-query -W ejabberd-mod-matrix-gw` finds the Matrix gateway:**
+> it has no new versions, and it does not go with a newer
+> `ejabberd-mod-megolm`. Take `mod_matrix_gw` and its listener out of
+> `ejabberd.yml` and its `-pa` out of `ejabberdctl.cfg`, restart, then
+> `apt-get remove ejabberd-mod-matrix-gw`. Its table and its key stay.
+
+Keep the packages you have: they are the way back.
+
+```sh
+apt-get install -s ./ejabberd-*.deb     # says what it would do: nothing removed, nothing downgraded
+systemctl stop ejabberd
+apt-get install ./ejabberd-*.deb
+systemctl start ejabberd
+```
+
+**Back**: the same with the old packages and `--allow-downgrades`.
 
 ## From 26.09 to 26.12 with packages
 
@@ -71,7 +85,7 @@ install`.
    starts the server before our packages are in.
 3. In `ejabberd.yml` take out `anonymous_username`. The ACLs `anonymous` and
    `guest_names` must match `^[0-9]{16,}$`.
-4. Take the Matrix gateway, if you have it, out of both files (above). In
+4. Take the Matrix gateway, if you have it, out of both files (the box above). In
    `ejabberdctl.cfg`, where `ERLANG_NODE` is not `ejabberd@localhost`, set
    `INET_DIST_INTERFACE` and `ERL_EPMD_ADDRESS` to the address of its host name.
 5. All packages in one run:
