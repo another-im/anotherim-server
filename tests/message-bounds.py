@@ -192,6 +192,10 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
     try_("server", eve, "bob@" + domain, "chat", [bob])
     try_("component", comp, "bob@" + domain, "chat", [bob])
     try_("room", ann, room, "groupchat", [bob, eve])
+    # MUX sends each copy as a component, which meets the bound a second time, with a stanza's id, an occupant's and
+    # what else MUX put in: of the margin of 64 elements a message of another server's has that much less in its rooms
+    if mux:
+        OTHERS["elements"] = (OTHERS["elements"][0] - 16, OTHERS["elements"][1])
     try_("room-server", eve, room, "groupchat", [bob, ann])
 
     # a pubsub event is not held to the size; what an archive sends to who asked, to nothing, but is kept
