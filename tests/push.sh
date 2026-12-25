@@ -337,7 +337,7 @@ check "it is bob's message, the announcement" \
 # gets the message, sealed as before, and not the call.
 own() { sed -n "s/^EJABBERD_MACRO_$1={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p" "$state/secrets.env"; }
 p2log=$(mktemp)
-client appserver 127.0.0.1 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 300 >"$p2log" 2>&1 &
+client appserver 127.0.0.1 5348 "mux.$DOMAIN" "$(own MUX_COMPONENT)" 1800 >"$p2log" 2>&1 &
 p2=$!
 for _ in $(seq 20); do grep -qxF ready "$p2log" && break; sleep 1; done
 check "a stand-in App Server connected as mux.$DOMAIN" grep -qxF ready "$p2log"
