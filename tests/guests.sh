@@ -95,7 +95,7 @@ check "make env without MUX: the accounts' auth method alone" \
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 start
 out=$(client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 0 plain 2>&1 || true)
-check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SHA-256 " <<<"$out"
+check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SHA-1 " <<<"$out"
 
 menv MUX=1
 check "make env MUX=1: the accounts and anonymous logins" \
@@ -143,7 +143,7 @@ out=$(cat "$work/guest.out")
 echo "$out" | sed 's/^/      /'
 guest=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" <<<"$out")
 check "ANONYMOUS is offered beside SCRAM (SASL1)" \
-    grep -qx "sasl1: ANONYMOUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS X-OAUTH2" <<<"$out"
+    grep -qx "sasl1: ANONYMOUS SCRAM-SHA-1 SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS X-OAUTH2" <<<"$out"
 check "the features ask a proof of work of 1 hex digit" has "pow: 1 digits"
 check "a guest gets a random user of 16 or more digits on the domain ($guest)" \
     eval 'grep -qxE "[0-9]{16,}" <<<"$guest" && has "guest: $guest@$DOMAIN"'
