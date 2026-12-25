@@ -1,6 +1,6 @@
 # ejabberd: patches, modules, packages
 
-The image is ejabberd 26.12, built from source, with 14 patches and six
+The image is ejabberd 26.12, built from source, with 17 patches and six
 modules of ours. The same patches and modules come as packages for ProcessOne's
 `.deb` of 26.12, for a server you keep yourself.
 
@@ -127,8 +127,8 @@ Give all nodes the same file, or answers between them are dropped.
 They are in `ejabberd/patches/`. Each one's head says what it changes and why;
 the file `series` gives their order and their pull request upstream. The aim is
 none: a patch goes when a release has it. All but
-`captcha-cluster`, `http-upload-slot-timeout` and `http-upload-delete` are
-offered.
+`captcha-cluster`, `http-upload-slot-timeout`, `http-upload-delete` and
+`privilege-nodes` are offered.
 
 - CAPTCHA and proof of work: `captcha-pow-web` (solved in a web page),
   `invite-preauth-captcha` (not asked with an invitation),
@@ -141,6 +141,12 @@ offered.
 - uploads: `http-upload-slot-timeout` (an upload begins within 10 minutes of its
   slot, not 5 hours: the quota counts a slot for as long), `http-upload-delete`
   (who uploaded a file deletes it, as proposed in xsf/xeps 1584)
+- gateways: `privilege-nodes` (`mod_privilege` can name the PEP nodes a
+  component may use, `nodes`, in place of all of them). The image's Telegram
+  gateway gets the bookmarks, the Delta Chat one also the OpenPGP public keys;
+  neither can touch OMEMO device lists. In an `ejabberd.yml` of your own
+  nothing changes until you write it so. After such a change the gateway has to
+  connect anew: `reload_config` alone leaves it the rights it had.
 
 **A newer ejabberd release**: in `ejabberd/Dockerfile` set `EJABBERD_VERSION`
 and `EJABBERD_SRC_SHA256`; in `ejabberd/deb.Dockerfile` `EJABBERD_VERSION`, the

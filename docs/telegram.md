@@ -29,11 +29,17 @@ in the app, by QR code or phone number; other clients use the commands of
 The server gives the name `telegram.<domain>`, and no other, rights over your
 users' accounts (XEP-0356): it puts Telegram contacts into their contact list,
 adds messages they wrote in Telegram's own apps, keeps the two block lists the
-same, and adds their groups as bookmarks. It may also upload files.
+same, and adds their groups as bookmarks. It may also upload files. Of a user's
+other personal data on the server, the OMEMO device list for one, it can change
+nothing.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | groups | appear by themselves | appear by themselves | as invitations, each to be accepted, until tackygram 0.7 is stable |
+
+On Prosody with tackygram 0.6, somebody whom a user has refused as a contact can
+see that user online again after the gateway's next change to the contact list.
+0.7 mends it.
 
 On a server that does not give these rights, a stock Prosody for one: messages
 from your other Telegram devices do not arrive, contacts appear when you write

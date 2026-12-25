@@ -40,7 +40,9 @@ An administrator can make the first two in a client too. `USER_INVITES=1` at
 - From Prosody's community, at fixed versions: `mod_sasl2` with `_bind2`, `_sm`
   and `_fast`; `mod_client_management` (with a fix of ours);
   `mod_muc_moderation`; `mod_block_registrations`; with a gateway
-  `mod_privilege`.
+  `mod_privilege`, with a patch of ours: it names the personal data a gateway
+  may use, the bookmarks and for Delta Chat the OpenPGP public keys, and OMEMO
+  device lists are not among it.
 - Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`,
   `mod_tombstones_stored`, `mod_proxy65_flush`; with MUX `mod_guests`.
 
