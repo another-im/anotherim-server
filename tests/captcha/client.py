@@ -387,11 +387,10 @@ def guest(domain, owner):
 
 
 class Component:
-    """push.DOMAIN's stream (XEP-0114), read as c.Stream is."""
+    """The component NAME's stream (XEP-0114), read as c.Stream is."""
 
-    def __init__(self, domain, secret):
-        name = "push." + domain
-        self.sock = socket.create_connection(("localhost", 5347), timeout=30)
+    def __init__(self, name, port, secret):
+        self.sock = socket.create_connection(("localhost", port), timeout=30)
         self.parser = ET.XMLPullParser(events=("start", "end"))
         self.depth, self.ready = 0, []
         self.write("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
@@ -431,12 +430,12 @@ class Component:
         return self.ready.pop(0)
 
 
-def component(domain, secret, owner):
+def component(domain, part, port, secret, owner):
     room = "far@conference." + domain
     o = login(owner, domain)
     protect(o, room)
-    p = Component(domain, secret)
-    me = "somebody@push.%s/r" % domain
+    p = Component("%s.%s" % (part, domain), int(port), secret)
+    me = "somebody@%s.%s/r" % (part, domain)
 
     def go(nick):
         p.write("<presence id='j' from='%s' to='%s/%s'><x xmlns='%s'/></presence>" % (me, room, nick, MUC))

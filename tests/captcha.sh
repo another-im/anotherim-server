@@ -158,11 +158,15 @@ if [ $SERVER = ejabberd ]; then
     check "who is in the room subscribes unasked, and who subscribed comes in unasked" \
         has_in "$out" "occupant subscribe challenge: none" "occupant subscribed: result" "subscriber join challenge: none (joined)" "room alive after: yes"
 fi
-compose stop apushd >/dev/null 2>&1   # its name is taken by the test
-part "somebody of a component" component $DOMAIN "$(case $SERVER in
-    openfire | prosody) sed -n 's/^PUSH_SECRET=//p' "$state/$SERVER.env" ;;
-    *) sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env" ;; esac)" ann
-compose start apushd >/dev/null 2>&1
+# a part's name with nobody behind it here; on ejabberd push.<domain> hears this server's accounts alone, and no room
+if [ $SERVER = ejabberd ]; then
+    part "somebody of a component" component $DOMAIN telegram 5350 \
+        "$(sed -n 's/^EJABBERD_MACRO_TELEGRAM_COMPONENT=.*password: \([A-Za-z0-9]*\).*/\1/p' "$state/secrets.env")" ann
+else
+    compose stop apushd >/dev/null 2>&1   # its name is taken by the test
+    part "somebody of a component" component $DOMAIN push 5347 "$(sed -n 's/^PUSH_SECRET=//p' "$state/$SERVER.env")" ann
+    compose start apushd >/dev/null 2>&1
+fi
 part "invitations" invited $DOMAIN rita ivan ines
 
 echo "--- the web page, at the difficulty people meet (6)"
