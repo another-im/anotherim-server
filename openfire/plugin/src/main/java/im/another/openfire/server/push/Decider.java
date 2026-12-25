@@ -50,6 +50,7 @@ final class Decider {
     static final int PACE = 12;
     /** How long after a join a line with a person's delay is one of the room's history. */
     private static final long ENTERING = 60_000;
+    private static final long NAMELESS = 10_000;
     private static final int PUSHED_MAX = 16;
     /** A registration's pushes, and an account's enables: so many at once, then one each so many ms. */
     private static final double BURST = 60;
@@ -112,7 +113,7 @@ final class Decider {
     /** Whether another App Server may have the name push.<domain>, for any client. */
     private boolean plain;
 
-    private final Bounded<Boolean> seen = new Bounded<>(4 * STATES, DAY);
+    private final Bounded<Long> seen = new Bounded<>(4 * STATES, DAY);
     private final Bounded<Count> counts = new Bounded<>(STATES, 7 * DAY);
     private final Bounded<Long> readAt = new Bounded<>(STATES, 25 * HOUR);
     private final Bounded<Map<String, Long>> present = new Bounded<>(STATES, HOUR);
@@ -346,7 +347,7 @@ final class Decider {
 
     /** Whether the message is new for the registration and says something to it. No database is asked. */
     private boolean wants(Registration r, Event e) {
-        if (e.kind() == Event.Kind.CALL || r.callsOnly() || seen.get(Bounded.key(r.id, e.key()), server.now()) != null) {
+        if (e.kind() == Event.Kind.CALL || r.callsOnly() || isSeen(r, e, server.now())) {
             return false;
         }
         String account = account(r.username);
@@ -451,18 +452,26 @@ final class Decider {
             || Rules.isOwn(e, account, server));
     }
 
+    /** Decided already. A room's message with no name of its own is known by its text, and so for a moment only. */
+    private boolean isSeen(Registration r, Event e, long now) {
+        Long at = seen.get(Bounded.key(r.id, e.key()), now);
+        return at != null && (e.isNamed() || now - at < NAMELESS);
+    }
+
     private void consider(Registration r, Event e) {
         long now = server.now();
-        String key = Bounded.key(r.id, e.key());
-        if (seen.get(key, now) != null) {
+        if (isSeen(r, e, now)) {
             return;
         }
-        seen.put(key, true, now);
+        seen.put(Bounded.key(r.id, e.key()), now, now);
         if (!r.apush) {
             another(r, e);
             return;
         }
         String account = account(r.username);
+        if (Rules.isOurs(r, e, account, server)) {
+            return;
+        }
         if (e.kind() == Event.Kind.CALL) {
             call(r, account, e, Mode.NOW);
         } else if (e.kind() == Event.Kind.MESSAGE && !r.callsOnly()) {
@@ -910,7 +919,8 @@ final class Decider {
     }
 
     private boolean isStale(Slot s, long now) {
-        return now - s.held.at() > (s.held.kind() == Event.Kind.CALL ? CALL_HOLD : settings.deferredMaxMs());
+        return now - s.held.at() > (s.held.kind() == Event.Kind.CALL ? CALL_HOLD
+            : settings.deferredMaxMs() + LOOK_EVERY); // one that came right after the typing waits the whole grace period
     }
 
     /** How many windows and held pushes there are. */

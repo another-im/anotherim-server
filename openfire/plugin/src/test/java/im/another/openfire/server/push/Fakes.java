@@ -62,6 +62,7 @@ final class Fakes implements Server, Store {
     /** The rooms of this server's she is shut out of, and who is in them: "ann/phone". */
     final Set<String> shut = new HashSet<>();
     final Map<String, Set<String>> present = new HashMap<>();
+    final Occupants told = new Occupants();
     final List<String> unseated = new ArrayList<>();
     /** What was asked that may ask the database. */
     final List<String> queries = new ArrayList<>();
@@ -140,8 +141,13 @@ final class Fakes implements Server, Store {
     }
 
     @Override
+    public Set<String> ownNicks(String room, String username) {
+        return told.nicks(room, username, now());
+    }
+
+    @Override
     public String occupantId(String room, String username) {
-        return room.equals(ROOM) ? "occupant-" + username : null;
+        return room.equals(ROOM) ? "occupant-" + username : told.occupantId(room, username, now());
     }
 
     @Override

@@ -123,6 +123,9 @@ acknowledged is off while it is not, and the log says so at start.
 - Silent still: a phone that connected and was frozen before it came into its
   rooms. Its connection looks alive until `xmpp.client.idle` ends it, and until
   then the rooms' messages ring nothing.
+- Who the user is in a room elsewhere the plugin learns from what the room tells
+  their session (status 110, and the occupant id beside it); where it has heard nothing, as
+  after a restart, from the nick on the registration's lists.
 - An old message a room sends at a join is known by the room's own delay. One with
   a person's delay is taken for old only in the minute after the account entered
   the room: Openfire's rooms name the author there where everybody may see who it

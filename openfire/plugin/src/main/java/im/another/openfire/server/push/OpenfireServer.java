@@ -55,6 +55,7 @@ final class OpenfireServer implements Server {
     private final byte[] secret = Settings.collapseSecret();
     private final Map<LocalClientSession, Track> tracks = Collections.synchronizedMap(new WeakHashMap<>());
     private final Clock clock = new Clock(System::currentTimeMillis);
+    private final Occupants occupants = new Occupants();
     private final AtomicInteger waiting = new AtomicInteger();
     /** Null when Openfire does not show its queue. */
     private final UnackedQueue unacked;
@@ -345,7 +346,17 @@ final class OpenfireServer implements Server {
     @Override
     public String occupantId(String room, String username) {
         MUCRoom r = room(room);
-        return r == null ? null : r.generateOccupantId(new JID(username, xmppDomain, null, true));
+        return r == null ? occupants.occupantId(room, username, now()) : r.generateOccupantId(new JID(username, xmppDomain, null, true));
+    }
+
+    @Override
+    public Set<String> ownNicks(String room, String username) {
+        return occupants.nicks(room, username, now());
+    }
+
+    /** A presence was sent to a user's session. */
+    void told(String username, String resource, Presence p) {
+        occupants.told(username, resource, p, now());
     }
 
     @Override
