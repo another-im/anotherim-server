@@ -386,8 +386,8 @@ if [ "$way" = instead ]; then
     cp "$RIG/away.pem" "$RIG/q/away.pem"
     foe() {     # foe STREAM-TO TOKEN: away.fedrig publishes at push.<domain>, and somebody there writes to off
         mark
-        out=$(x s2s $DOMAIN 5269 "$1" away.fedrig /q/away.pem "<iq type='set' id='foe' from='away.fedrig' to='push.$DOMAIN'><pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='$(tok $2 home)'><item><notification xmlns='urn:xmpp:push:0'/></item></publish></pubsub></iq>" \
-            "<message type='chat' id='foe2' from='eve@away.fedrig' to='off-home@$DOMAIN'>$words</message>" 2>&1 || true)
+        out=$(x s2s $DOMAIN 5269 "$1" away.fedrig /q/away.pem "<iq type='set' id='$2' from='away.fedrig' to='push.$DOMAIN'><pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='$(tok $2 home)'><item><notification xmlns='urn:xmpp:push:0'/></item></publish></pubsub></iq>" \
+            "<message type='chat' id='m-$2' from='eve@away.fedrig' to='off-home@$DOMAIN'>$words</message>" 2>&1 || true)
         sleep 5; counted "$2" off
         echo "      away.fedrig, its stream to $1: $(xargs <<<"$out" | cut -c1-160); of its own push given to fpush: $(given $2 home)"
     }
