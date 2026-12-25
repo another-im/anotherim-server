@@ -80,4 +80,5 @@ unpatched Openfire main (0493fa90) with its embedded database: roster, message,
 `presence managed_entity` and iq, each with its refusals, and the plugin
 unloaded and loaded again under a connected component. By unit tests alone:
 `presence roster`, roster pushes, a grant changed while the component is
-connected. Not tried: a cluster, a component over TLS, a real gateway.
+connected. The embedded database is for a trial and no more
+([why](../plugin/README.md#tombstones-register-guests-access)). Not tried: a cluster, a component over TLS, a real gateway.
