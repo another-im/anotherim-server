@@ -11,9 +11,10 @@
 # docs/uploads.md, their names and certificate paths changed. Checked: ann and
 # bob open https://web.<domain>/, type address and password into the page and
 # are in: it finds the server by itself; a message each way; a picture sent and
-# shown; no error in the pages' console; a file taken out of a draft is gone
-# from the server (web client 0.11-rc2 on); every address the pages ask for is
-# the deployment's, and there is no internet for any of it (the networks are `internal`); without the block for
+# shown; no error in the pages' console; a file that went up for a draft and is
+# taken out of it stays on the server (web client 0.11-rc2); every address the
+# pages ask for is the deployment's, and there is no internet for any of it
+# (the networks are `internal`); without the block for
 # https://<domain> the page does not get in, as docs/web.md says; killed, the
 # web client comes back by itself; turned off and on, the server's container
 # is the same. KEEP=1 leaves the project, SHOTS=DIR

@@ -8,8 +8,8 @@
  * else, and is in; they add each other; ann writes to bob and he answers; with FILE (a picture) she
  * sends it and it is drawn at his side. Every address a page or a worker of
  * it asks for is noted: none may lie outside DOMAIN. No error in the console
- * but the client's own log lines below that level. A picture taken out of a
- * draft is deleted on the server. A line a check, ok or
+ * but the client's own log lines below that level. A picture that went
+ * up for a draft and is taken out of it stays on the server. A line a check, ok or
  * FAIL; the exit code is 1 after a FAIL.
  */
 import { spawn } from 'node:child_process';
@@ -110,8 +110,10 @@ if (inB) {
     const errors = people.flatMap((p) => p.errors.filter((e) => !/^\[\S+ \S+ (warning|notice|info|debug)\]/.test(e)).map((e) => p.name + ': ' + String(e).slice(0, 300)));
     check("no error in the pages' console", !errors.length, [...new Set(errors)].join(' | '));
 }
-if (inB && file) await step('a file taken out of a draft is gone from the server', async () => {
-    // the page waits ten minutes with it: here two seconds
+if (inB && file) await step('a file that went up for a draft and is taken out of it stays on the server', async () => {
+    // 0.11-rc2 never deletes such a file (one sent from another device could be
+    // lost); its trial did, after ten minutes, here two seconds. A client that
+    // deletes it again turns this check round.
     await a.run(`const real = window.setTimeout; window.setTimeout = (f, ms, ...r) => real(f, ms === 600000 ? 2000 : ms, ...r); await open(${s(bob)}); return 1;`);
     const had = a.puts.size;
     const input = await a.run(`return all('input[type=file]').find((e) => e.multiple);`, 10_000, false);
@@ -122,13 +124,14 @@ if (inB && file) await step('a file taken out of a draft is gone from the server
     await a.shot('5-draft');
     const at = [...a.puts.values()].at(-1).replace(/\?.*/, '');
     // the status off the wire: an answer without the CORS header is none to the page
-    const there = async () => { await a.run(`await fetch(${s(at)}, { cache: 'no-store' }).catch(() => 0); return 1;`); await new Promise((r) => setTimeout(r, 300)); return a.answered('GET ' + at).at(-1); };
+    const there = async () => { const had = a.answered('GET ' + at).length; await a.run(`await fetch(${s(at)}, { cache: 'no-store' }).catch(() => 0); return 1;`); await new Promise((r) => setTimeout(r, 300)); return a.answered('GET ' + at)[had]; };
     const before = await there();
-    await a.run(`(await until(() => all('button').find((x) => /^Remove/.test(x.getAttribute('aria-label') || x.title || '') && x.getClientRects().length), 5000, 'the cross')).click(); return 1;`);
+    const cross = `all('button').find((x) => /^Remove/.test(x.getAttribute('aria-label') || x.title || '') && x.getClientRects().length)`;
+    await a.run(`(await until(() => ${cross}, 5000, 'the cross')).click(); await until(() => !${cross}, 5000, 'the end of the tile'); return 1;`);
     let after = before;
-    for (let i = 0; i < 30 && after === before; i++) { await new Promise((r) => setTimeout(r, 1000)); after = await there(); }
-    console.log(`      the draft's file: ${before}, then ${after}`);
-    if (before !== 200 || ![404, 410].includes(after)) throw new Error(`${before}, then ${after}`);
+    for (let i = 0; i < 15 && after === before; i++) { await new Promise((r) => setTimeout(r, 1000)); after = await there(); }
+    console.log(`      the draft's file: ${before}, then ${after}: ${before !== 200 ? 'it was never there' : after === 200 ? 'it stays' : [404, 410].includes(after) ? 'DELETED' : 'no clear answer'}`);
+    if (before !== 200 || after !== 200) throw new Error(`${before}, then ${after}`);
 });
 const hosts = [...new Set([...a.asked, ...b.asked].filter((u) => /^(https?|wss?):/.test(u)).map((u) => new URL(u).host))].sort();
 console.log('      asked: ' + hosts.join(' '));
