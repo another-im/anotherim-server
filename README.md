@@ -249,7 +249,7 @@ database is for a trial and no more.
 ## Layout
 
 ```
-Makefile, *.sh          the commands: env, dns, check, show, up, quota
+Makefile, *.sh          the commands: env, dns, check, show, up, quota, invite
 compose*.yaml           the containers, one file for each server and part
 components/             what each part is and needs
 ejabberd/               its image, configuration, what we take (upstream.txt), patches/, our modules/
@@ -257,6 +257,17 @@ prosody/, openfire/     the same for the other two
 tests/                  live tests of all of it
 state/<domain>/         a deployment's settings, secrets and certificate (not in git)
 ```
+
+How much of it is ours, in lines of code without comments (cloc). Covered: the
+part of our lines that the unit tests in the image's build run.
+
+| | code | its unit tests | covered |
+|---|---|---|---|
+| modules for ejabberd, Erlang | 5,354 | 5,790 | 99.4 % |
+| modules for Prosody, Lua | 3,487 | 3,172 | not measured |
+| plugins for Openfire, Java | 10,860 | 7,561 | not measured |
+| the commands, compose files and images' build | 4,900 | live tests of all: 17,500 | - |
+| our changes in others' code, with their tests, lines of the patches | 8,800 | in them | - |
 
 ## Documentation
 
