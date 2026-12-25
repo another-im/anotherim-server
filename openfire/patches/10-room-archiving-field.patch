@@ -1,0 +1,247 @@
+MUC: name the archive of a room as such in the configuration form
+
+The configuration form of a room had the field muc#roomconfig_enablelogging to
+control whether the messages of the room are archived. XEP-0045 defines that
+field as public logging. Clients disable that by default, also when they do
+want the room to have a message archive (XEP-0313), for which they set the
+field muc#roomconfig_enablearchiving when it is offered.
+
+The form now has the latter instead. The former is still accepted when a
+client submits it without the latter.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+index b8d54f0..6e2b66b 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+@@ -391,7 +391,11 @@ public class IQOwnerHandler {
+             room.setCanSendPrivateMessage(field.getFirstValue());
+         }
+ 
+-        field = completedForm.getField("muc#roomconfig_enablelogging");
++        // The form offers the field for archiving. The field for logging is not offered, but accepted from clients that send it regardless.
++        field = completedForm.getField("muc#roomconfig_enablearchiving");
++        if (field == null) {
++            field = completedForm.getField("muc#roomconfig_enablelogging");
++        }
+         if (field != null) {
+             final boolean newValue = parseFirstValueAsBoolean(field, true);
+             final boolean oldValue = room.isLogEnabled();
+@@ -589,7 +593,9 @@ public class IQOwnerHandler {
+         allowpm.addOption(LocaleUtils.getLocalizedString("muc.form.conf.participant", preferredLocale), "participants");
+         allowpm.addOption(LocaleUtils.getLocalizedString("muc.form.conf.none", preferredLocale), "none");
+ 
+-        configurationForm.addField("muc#roomconfig_enablelogging",
++        // What is configured is whether the room has a message archive. XEP-0045 defines "muc#roomconfig_enablelogging" as
++        // *public* logging, which clients disable by default, also those that do want the room to have an archive.
++        configurationForm.addField("muc#roomconfig_enablearchiving",
+                 LocaleUtils.getLocalizedString("muc.form.conf.owner_enablelogging", preferredLocale),
+                 Type.boolean_type);
+ 
+@@ -690,7 +696,7 @@ public class IQOwnerHandler {
+             field.clearValues();
+             field.addValue((room.canSendPrivateMessage() ));
+ 
+-            field = configurationForm.getField("muc#roomconfig_enablelogging");
++            field = configurationForm.getField("muc#roomconfig_enablearchiving");
+             field.clearValues();
+             field.addValue((room.isLogEnabled() ? "1" : "0"));
+ 
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerArchivingTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerArchivingTest.java
+new file mode 100644
+index 0000000..d219acc
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerArchivingTest.java
+@@ -0,0 +1,193 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.muc.spi;
++
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.muc.Affiliation;
++import org.jivesoftware.openfire.muc.MUCOccupant;
++import org.jivesoftware.openfire.muc.MUCRoom;
++import org.jivesoftware.openfire.muc.MultiUserChatManager;
++import org.jivesoftware.openfire.muc.MultiUserChatService;
++import org.jivesoftware.util.cache.CacheFactory;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.forms.DataForm;
++import org.xmpp.forms.FormField;
++import org.xmpp.packet.IQ;
++
++import java.util.Map;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies how the archive of a room can be configured through {@link IQOwnerHandler}.
++ */
++public class IQOwnerHandlerArchivingTest
++{
++    private static final String ARCHIVING = "muc#roomconfig_enablearchiving";
++    private static final String LOGGING = "muc#roomconfig_enablelogging";
++
++    private PacketRouter packetRouter;
++    private MUCOccupant owner;
++    private MUCRoom room;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++        CacheFactory.initialize();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        final XMPPServer xmppServer = Fixtures.mockXMPPServer();
++        packetRouter = mock(PacketRouter.class);
++        doReturn(packetRouter).when(xmppServer).getPacketRouter();
++        final MultiUserChatService service = mock(MultiUserChatService.class);
++        when(service.getServiceName()).thenReturn("conference");
++        when(service.getServiceDomain()).thenReturn("conference.example.org");
++        final MultiUserChatManager manager = mock(MultiUserChatManager.class);
++        when(manager.getMultiUserChatService(anyString())).thenReturn(service);
++        doReturn(manager).when(xmppServer).getMultiUserChatManager();
++        //noinspection deprecation
++        XMPPServer.setInstance(xmppServer);
++        MultiUserChatManager.MASTER_KEY.setValue("unit-test"); // Used to generate occupant IDs.
++
++        owner = mock(MUCOccupant.class);
++        when(owner.getAffiliation()).thenReturn(Affiliation.owner);
++        room = spy(new MUCRoom(service, "room"));
++        doNothing().when(room).destroyRoom(any(), any());
++        room.setPersistent(false);
++        room.setLogEnabled(true);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that a client that disables (public) logging by default, but enables archiving, ends up with a room that
++     * has an archive. Such a client sets only the fields that it finds in the form.
++     */
++    @Test
++    public void testClientThatWantsArchiveWithoutPublicLoggingGetsArchive() throws Exception
++    {
++        // Setup test fixture.
++        final DataForm form = requestForm();
++        final Map<String, String> clientDefaults = Map.of(LOGGING, "0", ARCHIVING, "1");
++
++        // Execute system under test.
++        final DataForm answer = new DataForm(DataForm.Type.submit);
++        for (final FormField offered : form.getFields()) {
++            if (offered.getVariable() != null && clientDefaults.containsKey(offered.getVariable())) {
++                answer.addField(offered.getVariable(), null, null).addValue(clientDefaults.get(offered.getVariable()));
++            }
++        }
++        submit(answer);
++
++        // Verify result.
++        assertTrue(room.isLogEnabled(), "The room should have an archive.");
++    }
++
++    /**
++     * Asserts that the archive can be disabled with the field that is in the form.
++     */
++    @Test
++    public void testArchiveCanBeDisabled() throws Exception
++    {
++        submit(ARCHIVING, "0");
++
++        assertFalse(room.isLogEnabled(), "The archive of the room should have been disabled.");
++        assertEquals("0", requestForm().getField(ARCHIVING).getFirstValue(), "The form should have the current state.");
++    }
++
++    /**
++     * Asserts that a client that submits the field for logging, which is not in the form, is still obeyed.
++     */
++    @Test
++    public void testLoggingIsAcceptedWhenArchivingIsAbsent() throws Exception
++    {
++        submit(LOGGING, "0");
++
++        assertFalse(room.isLogEnabled(), "The archive of the room should have been disabled.");
++    }
++
++    /**
++     * Asserts that the field for archiving is used when a client submits both.
++     */
++    @Test
++    public void testArchivingIsUsedWhenBothArePresent() throws Exception
++    {
++        submit(LOGGING, "0", ARCHIVING, "1");
++        assertTrue(room.isLogEnabled(), "The room should have an archive.");
++
++        submit(LOGGING, "1", ARCHIVING, "0");
++        assertFalse(room.isLogEnabled(), "The archive of the room should have been disabled.");
++    }
++
++    private DataForm requestForm() throws Exception
++    {
++        clearInvocations(packetRouter);
++        new IQOwnerHandler(room).handleIQ(createRequest(IQ.Type.get, null), owner);
++        final ArgumentCaptor<IQ> captor = ArgumentCaptor.forClass(IQ.class);
++        verify(packetRouter).route(captor.capture());
++        final Element form = captor.getValue().getChildElement().element(QName.get("x", "jabber:x:data"));
++        assertNotNull(form, "The configuration form should have been returned.");
++        return new DataForm(form);
++    }
++
++    private void submit(final String... variablesAndValues) throws Exception
++    {
++        final DataForm form = new DataForm(DataForm.Type.submit);
++        for (int i = 0; i < variablesAndValues.length; i += 2) {
++            form.addField(variablesAndValues[i], null, null).addValue(variablesAndValues[i + 1]);
++        }
++        submit(form);
++    }
++
++    private void submit(final DataForm form) throws Exception
++    {
++        new IQOwnerHandler(room).handleIQ(createRequest(IQ.Type.set, form), owner);
++    }
++
++    private static IQ createRequest(final IQ.Type type, final DataForm form)
++    {
++        final IQ result = new IQ(type);
++        result.setFrom("owner@example.org/resource");
++        result.setTo("room@conference.example.org");
++        final Element query = result.setChildElement("query", "http://jabber.org/protocol/muc#owner");
++        if (form != null) {
++            query.add(form.getElement());
++        }
++        return result;
++    }
++}
