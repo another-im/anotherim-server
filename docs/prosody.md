@@ -47,7 +47,8 @@ An administrator can make the first two in a client too. `USER_INVITES=1` at
   Prosody: after a reload the old ones can stay in force.
 - Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`,
   `mod_tombstones_stored`, `mod_proxy65_flush`,
-  `mod_message_bounds`; with MUX `mod_guests`.
+  `mod_message_bounds`; with MUX `mod_guests`; without our push service
+  `mod_push_fence`, which closes `push.<domain>` to other servers.
 
 ## Our modules on a Prosody of your own
 

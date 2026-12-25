@@ -24,8 +24,8 @@
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
-#   make test-push-fpush [SERVER=...] [WAY=instead|beside]
-#                                      live: Monal's fpush in apushd's place and beside it (tests/push-fpush.sh)
+#   make test-push-fpush [SERVER=...] [WAY=instead|foreign]
+#                                      live: Monal's fpush in apushd's place, and as another server's push service (tests/push-fpush.sh)
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
 #   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
@@ -50,7 +50,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUBLIC_PUSH=1 PUBLIC_PUSH_DENY=...] [MUX=1]
+#            [PUSH_SERVICE=apushd-public PUBLIC_PUSH_DENY=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
 #            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux [ROOMS_CONVERTED=1]] [MORE_DOMAINS="b.example c.example"]
@@ -201,7 +201,7 @@ test-push: image
 test-push-public: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-public.sh
 
-# Monal's push App Server, fpush, in apushd's place and beside it, on any of
+# Monal's push App Server, fpush, in apushd's place, and on another server, on any of
 # the three servers (SERVER=), against stand-ins for Apple and Google
 # (tests/push-fpush.sh). IMAGE is the server's. fpush is built from source the
 # first time, ~10 min; then ~6 min for each of the two ways.
@@ -559,9 +559,9 @@ pg-schema:
 # mistyped or a registry away then leaves the old containers running (the
 # engine is asked, not compose, which asks for a :latest that is here too). Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
-# and conference.<domain>, push.<domain> with PUBLIC_PUSH=1 and mux.<domain>
+# and conference.<domain>, push.<domain> with PUSH_SERVICE=apushd-public and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
-# database volume, PUBLIC_PUSH=1 or MUX=1 newly given); it is kept there
+# database volume, PUSH_SERVICE=apushd-public or MUX=1 newly given); it is kept there
 # and ejabberd renews it. With SERVER=prosody the service acme asks by
 # itself, and Prosody (Openfire) starts once it has one.
 up:

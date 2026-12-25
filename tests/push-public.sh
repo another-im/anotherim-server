@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # push.<domain> as the public App Server of other servers' accounts
 # (XEP-0357 over federation, apushd's public path), end to end on the
-# compose deployment `make env PUBLIC_PUSH=1` writes, beside two foreign
+# compose deployment `make env PUSH_SERVICE=apushd-public` writes, beside two foreign
 # servers that know nothing of ours (tests/compose.push-public.yaml):
 #
 #   foreign-ej.test   ProcessOne's ejabberd 26.12 image, stock mod_push
@@ -78,7 +78,7 @@ if [ "$mode" = down ]; then
 fi
 
 home_env() {    # home_env [SETTING=...]: make env for the home server, apushd's demo module beside
-    IP=127.0.0.1 make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" PUBLIC_PUSH=1 "$@" 2>/dev/null
+    IP=127.0.0.1 make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" PUSH_SERVICE=apushd-public "$@" 2>/dev/null
     # the demo module logs each push; no per-token bucket, so the domain's is the one seen
     python3 - "$state/apushd/settings.json" "${DOMAIN_RATE:-}" <<'PY'
 import json, sys
@@ -107,7 +107,7 @@ cert() {    # cert NAME SAN...: RIG/NAME.crt and .key, and .pem with both
 
 [ -f "$state/compose.env" ] && compose down -v >/dev/null 2>&1 || true
 home_env PUBLIC_PUSH_DENY=
-check "make env PUBLIC_PUSH=1 writes apushd's public path" \
+check "make env PUSH_SERVICE=apushd-public writes apushd's public path" \
     python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["public"]; assert p["enabled"] and p["secretKeyPath"] == "/etc/apushd/register-1.key", p' \
     "$state/apushd/settings.json"
 check "and its key, once" test -s "$state/apushd/register-1.key"

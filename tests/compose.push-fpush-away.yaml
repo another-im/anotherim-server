@@ -1,0 +1,28 @@
+# tests/push-fpush.sh foreign: another server on the project's network,
+# away.fedrig (Prosody 13 as its image is), whose component push.away.fedrig
+# is an fpush of its own, with Apple's and Google's stand-ins in its container
+# (tests/fpush/). RIG has the certificates, the settings and the logs.
+services:
+  away:
+    image: ${AWAY_IMAGE:-docker.io/prosodyim/prosody:13.0}
+    cpus: 0.2
+    mem_limit: 256m
+    volumes:
+      - ${RIG:?}/away.cfg.lua:/etc/prosody/prosody.cfg.lua:ro,z
+      - ${RIG:?}/away:/rig:ro,z
+    networks:
+      default:
+        aliases: [away.fedrig, push.away.fedrig]
+  fpush-away:
+    image: ${FPUSH_TEST_IMAGE:?}
+    cpus: 0.1
+    mem_limit: 256m
+    environment:
+      COMPONENT: away:5347
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "443"
+    volumes:
+      - ${RIG:?}/keys-away:/etc/fpush:ro,z
+      - ${RIG:?}/stand:/rig:ro,z
+      - ${RIG:?}/log-away:/log:z
+      - ./tests/fpush/hosts:/etc/hosts:ro,z

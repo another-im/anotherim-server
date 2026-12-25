@@ -59,7 +59,7 @@
 #   FEDERATION  on (the default), off, or the domains federation is with
 #               (spaces or commas; their subdomains too; the deployment's
 #               own names always). XMPP's. Kept in compose.env when not on.
-#               What a server cannot do of it is refused. With PUBLIC_PUSH=1
+#               What a server cannot do of it is refused. With PUSH_SERVICE=apushd-public
 #               it is on. A part that federates in its own protocol (the
 #               Matrix gateway, with every homeserver) is refused beside
 #               off or a list unless MATRIX_FEDERATION=on says it is meant.
@@ -85,10 +85,14 @@
 #               prepares; not given or `postgres`: the bundled one. SQL_PORT
 #               5432, SQL_DATABASE and SQL_USER the server's name, SQL_POOL
 #               10, SQL_SSL 0 or 1.
-#   PUBLIC_PUSH 1 opens push.<domain> to the accounts of other servers
-#               (XEP-0357 over federation: docs/push.md), 0 closes it; PUBLIC_PUSH_DENY lists the server
-#               domains refused there (spaces or commas; a domain's
-#               subdomains too).
+#   PUSH_SERVICE  the push service, push.<domain>: apushd (the default);
+#               apushd-public, open to the accounts of other servers too
+#               (XEP-0357 over federation: docs/push.md); or empty (given so): none
+#               here, and the server's stock push for a service elsewhere.
+#               Not given: as it is. PUBLIC_PUSH=1 is apushd-public's older
+#               name, taken and carried over. PUBLIC_PUSH_DENY lists the server
+#               domains apushd-public refuses (spaces or commas; a domain's
+#               subdomains too)
 #
 # What it writes:
 #
@@ -106,9 +110,9 @@
 #   apushd/          the push daemon's, each file 0640, its group 65534 as the
 #                    containers see it (apushd runs as 65534:65534):
 #     settings.json  rewritten: the component, one module per key there is
-#                    and, with PUBLIC_PUSH=1, the public path
+#                    and, with PUSH_SERVICE=apushd-public, the public path
 #     vapid.pem      Web Push, made once
-#     register-N.key with PUBLIC_PUSH=1: the keys apushd signs the secrets of
+#     register-N.key with PUSH_SERVICE=apushd-public: the keys apushd signs the secrets of
 #                    other servers' registrations with (https://ns.another.im/push/register/0),
 #                    register-1.key made once; the highest N signs, the
 #                    others are still accepted (a rotation: add N+1, remove
@@ -154,6 +158,7 @@ fixed_check SERVER      # the first of what is fixed once started (below, with t
 # make passes them empty when not given, so 0 is how a part is turned off
 CERTS=$(pick compose.env CERTS files)
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
+push_setting say
 given= given_off=   # the parts whose switch was given as 1, and as 0
 for c in $(components); do
     eval "[ \"\${$(cget "$c" switch):-}\" != 1 ]" || given="$given $c"
@@ -250,13 +255,13 @@ fi
 # --- each part that is on: does it go with this server, is its image named
 for c in $(components); do
     is_on "$c" || continue
-    sw=$(cget "$c" switch)
+    sw=$(said "$c")
     u=$(unfit "$c")
     if [ -n "$u" ]; then
-        if cget "$c" planned >/dev/null; then die "$sw=1 is $u"; fi
-        case $u in "not available yet:"*) die "$sw=1 is $u. With an image of your own: $(cget "$c" image)=..." ;; esac
+        if cget "$c" planned >/dev/null; then die "$sw is $u"; fi
+        case $u in "not available yet:"*) die "$sw is $u. With an image of your own: $(cget "$c" image)=..." ;; esac
         f=$(fits "$c")
-        die "SERVER=$SERVER has no $sw=1: $u (docs/servers.md).${f:+ SERVER=$f does.}"
+        die "SERVER=$SERVER has no $sw: $u (docs/servers.md).${f:+ SERVER=$f does.}"
     fi
     if img=$(cget "$c" image); then
         # the image: IMAGE_NAME as given, else the deployment's own, else
@@ -267,10 +272,10 @@ for c in $(components); do
         eval "[ -n \"\${$img:-}\" ]" || ! n=$(image_note "$img" "$(part_image "$c" || :)") || [ -z "$n" ] || echo "make env: $(cget "$c" title): $n" >&2
         eval "[ -n \"\${$img:-}\" ]" || ! v=$(saved compose.env "$img") || eval "$img=\$v"
         eval "[ -n \"\${$img:-}\" ]" || ! w=$(cget "$c" awaits) ||
-            die "$sw=1 is not available yet: $w. With an image of your own: $img=..."
+            die "$sw is not available yet: $w. With an image of your own: $img=..."
         eval "[ -n \"\${$img:-}\" ]" || {
             # (as the rooms' service another default, where its description has one)
-            d=$( { [ "$rooms" = "$c" ] && cget "$c" image_rooms; } || cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw=1 needs its image: $img="
+            d=$( { [ "$rooms" = "$c" ] && cget "$c" image_rooms; } || cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw needs its image: $img="
             eval "$img=\$REGISTRY/\$d"
         }
     fi
@@ -315,16 +320,11 @@ for c in $(components); do
     [ $kind = on ] || matrix_federation="$matrix_federation $v=on"
 done
 
-# --- push (apushd), the uploads' port
-public=$(keep compose.env PUBLIC_PUSH '')
-case $public in ''|0|1) ;; *) die "PUBLIC_PUSH is 0 or 1, not '$public'" ;; esac
-if ! is_on apushd; then
-    [ "$public" != 1 ] || die "PUBLIC_PUSH=1 opens our push service to other servers, and APUSHD=0 turns it off: PUBLIC_PUSH=0 beside it, or APUSHD=1"
-    getall "$here/$SERVER/server" knows | grep -q '^APUSHD ' ||
-        die "APUSHD=0 does not go with SERVER=$SERVER yet: its push module cannot be turned off without losing registrations"
-fi
+# --- push (PUSH_SERVICE, frame.sh's push_setting), the uploads' port
+is_on apushd || getall "$here/$SERVER/server" knows | grep -q '^APUSHD ' ||
+    die "PUSH_SERVICE=$([ $push = none ] || echo $push) does not go with SERVER=$SERVER yet: its push module cannot be turned off without losing registrations"
 [ "$public" != 1 ] || [ $kind = on ] ||
-    die "PUBLIC_PUSH=1 with FEDERATION=$federation: other servers' accounts reach push.$DOMAIN over federation, with any server. PUBLIC_PUSH=0, or FEDERATION=on"
+    die "PUSH_SERVICE=apushd-public with FEDERATION=$federation: other servers' accounts reach push.$DOMAIN over federation, with any server. PUSH_SERVICE=apushd, or FEDERATION=on"
 deny=$(keep compose.env PUBLIC_PUSH_DENY '' | tr ',' ' ')
 deny=$(echo $deny)     # one space between names
 for d in $deny; do
@@ -543,6 +543,7 @@ fi
 # ones, never half a file that the next run would read defaults from)
 rm -f "$state/settings.env.tmp"
 ${SERVER}_settings
+# without apushd the server's own push module steps back, and the server keeps other servers out of push.<domain>
 is_on apushd || echo "APUSHD=0" >> "$state/settings.env.tmp"
 mv "$state/settings.env.tmp" "$state/settings.env"
 with() {    # with KEY: the server's compose file of that key, when it has one
@@ -599,7 +600,7 @@ fi
         ! img=$(cget "$c" image) || eval "echo \"$img=\$$img\""
         hook "${c}_compose"
     done
-    [ -z "$public" ] || echo "PUBLIC_PUSH=$public"
+    [ -z "$push_line" ] || echo "$push_line"
     [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
     [ $kind = on ] || echo "FEDERATION=$federation"
     for v in $matrix_federation; do echo "$v"; done
@@ -616,8 +617,26 @@ if [ -n "${nodes_for:-}" ]; then
     } > "$state/compose.nodes.yaml"
 fi
 
+# to_group DIR: a push service's settings and keys. Every file there is a
+# secret but for its name: 0640, the owner kept and the group the service's,
+# 65534 as its container sees it. As root, that group; with rootless podman,
+# the one podman unshare maps it to (a subordinate id of the user); else
+# (docker, not root) through a container of the server's image.
+to_group() {
+    chmod 0755 "$1"
+    _g='chgrp 65534 -- "$@" && chmod 0640 -- "$@"'
+    if [ "$(id -u)" = 0 ]; then
+        sh -c "$_g" sh "$1"/*
+    elif [ "${ENGINE##*/}" = podman ]; then
+        "$ENGINE" unshare sh -c "$_g" sh "$1"/*
+    else
+        "$ENGINE" run --rm --user 0 --entrypoint sh -v "$1:/k:Z" "$IMAGE" \
+            -c 'cd /k && chown "$(stat -c %u settings.json):65534" -- * && chmod 0640 -- *'
+    fi || die "$1: cannot give its files to the push service's group 65534"
+}
+
 # --- apushd: the component, Web Push always, iOS and FCM when their keys are there
-# (APUSHD=0: nothing is written and nothing taken away, its keys are there when it is on again)
+# (with another PUSH_SERVICE nothing is written and nothing taken away, its keys are there when it is on again)
 if is_on apushd; then
 dir=$state/apushd
 if [ -n "${FCM_KEY:-}" ]; then
@@ -660,28 +679,14 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf '\n}\n'
 } > "$dir/settings.json.tmp")
 mv "$dir/settings.json.tmp" "$dir/settings.json"
-# Every file there is a secret but for its name: 0640, the owner kept and
-# the group apushd's, 65534 as its container sees it. As root, that group;
-# with rootless podman, the one podman unshare maps it to (a subordinate
-# id of the user); else (docker, not root) through a container of the
-# server's image.
-chmod 0755 "$dir"
-apushd_group='chgrp 65534 -- "$@" && chmod 0640 -- "$@"'
-if [ "$(id -u)" = 0 ]; then
-    sh -c "$apushd_group" sh "$dir"/*
-elif [ "${ENGINE##*/}" = podman ]; then
-    "$ENGINE" unshare sh -c "$apushd_group" sh "$dir"/*
-else
-    "$ENGINE" run --rm --user 0 --entrypoint sh -v "$dir:/k:Z" "$IMAGE" \
-        -c 'cd /k && chown "$(stat -c %u settings.json):65534" -- * && chmod 0640 -- *'
-fi || die "$dir: cannot give its files to apushd's group 65534"
+to_group "$dir"
 services="Web Push"
 [ -f "$dir/apns.p8" ] && services="$services, iOS ($IOS_BUNDLE)"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
-[ "$public" = 1 ] && services="$services; open to other servers' accounts (key $signer${deny:+, refusing $deny})"
-echo "make env: push: $services" >&2
+[ "$public" = 1 ] && services="$services; other servers' accounts by key $signer${deny:+, refusing $deny}"
+echo "make env: push: $(push_words): $services" >&2
 else
-    echo "make env: push: APUSHD=0, our push service is not run and its keys stay; $SERVER's stock push serves whatever App Server a client names; docs/push.md says how another one takes the name push.$DOMAIN" >&2
+    echo "make env: push: $(push_words) (apushd's keys stay)" >&2
 fi
 
 # --- what each part that is on keeps of its own
@@ -692,7 +697,7 @@ if [ -n "$more" ]; then
     echo "make env: domains: $DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts$([ "$rooms" != muc ] || echo " and rooms (conference.<each>)") on each; uploads at ${upload_url} for $DOMAIN and at ${upload_url}<domain>/ for each other one, on the one name; push (push.$DOMAIN) is the first domain's for all; the administrator is admin@$DOMAIN alone" >&2
     for c in $(components); do
         ! is_on "$c" || [ "$(cget "$c" domains || echo one)" != one ] || [ "$rooms" = "$c" ] ||
-            echo "make env: $(cget "$c" switch)=1 serves $DOMAIN alone$(n=$(cget "$c" domains_note) && echo ": $n")" >&2
+            echo "make env: $(said "$c") serves $DOMAIN alone$(n=$(cget "$c" domains_note) && echo ": $n")" >&2
     done
 fi
 [ "$rooms" = muc ] ||

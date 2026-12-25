@@ -41,7 +41,7 @@ what people have instead.
 | **Push** | | | |
 | any client (XEP-0357) | yes | yes | our plugin, unit tests only |
 | our apps: who wrote, sealed; mutes; calls ring and stop | our module | our module | our plugin |
-| other servers' accounts (`PUBLIC_PUSH=1`) | yes | yes | not tested |
+| other servers' accounts (`PUSH_SERVICE=apushd-public`) | yes | yes | not tested |
 | **Parts** | | | |
 | Telegram | yes | yes | yes; with tackygram 0.6 groups come as invitations, each to be accepted |
 | MUX with voice | yes | yes | yes |

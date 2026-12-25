@@ -306,6 +306,8 @@ Component ("pubsub."..domain) "pubsub"
 -- apushd, the push App Server
 Component ("push."..domain)
 	component_secret = ENV_PUSH_SECRET
+	-- without apushd closed to other servers: another push service may take a push from everybody
+	if ENV_APUSHD == "0" then modules_enabled = { "push_fence" } end
 
 if ENV_MUX == "1" and not rooms_mux then
 	Component ("mux."..domain)

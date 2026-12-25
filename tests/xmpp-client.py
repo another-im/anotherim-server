@@ -92,6 +92,7 @@ call each check the `<what>: <outcome>` lines it prints):
   fleet HOST PORT DOMAIN SECONDS USER,STATE,PUSHJID,NODE[,FIELD=VALUE...]...
   steady HOST PORT JID PASSWORD SECONDS
   s2splain HOST PORT DOMAIN FROM
+  s2s HOST PORT TO FROM PEM STANZA...
   upload1 HOST PORT JID PASSWORD SERVICE BASE
   ownroom HOST PORT JID PASSWORD ROOM NICK BODY
   stanzaid HOST PORT JID PASSWORD TOJID TOPASSWORD BODY
@@ -3591,6 +3592,48 @@ def s2splain(host, port, domain, from_):
     sock.close()
 
 
+def s2s(host, port, to, from_, pem, *stanzas):
+    """Another server, FROM, by its certificate (PEM, with its key): a stream to TO over TLS, SASL EXTERNAL, then
+    each STANZA as written, wherever it is addressed. Prints `s2s: authenticated` and `sent`."""
+    def stream():
+        sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:server' xmlns:db='jabber:server:dialback' "
+                      "xmlns:stream='http://etherx.jabber.org/streams' version='1.0' from='%s' to='%s'>" % (from_, to)).encode())
+
+    def until(*words):
+        data = ""
+        while not any(word in data for word in words):
+            more = sock.recv(65536).decode()
+            if not more:
+                raise EOFError("closed: " + data[-300:])
+            data += more
+        return data
+    sock = socket.create_connection((host, port), timeout=20)
+    stream()
+    until("</stream:features>")
+    sock.sendall(b"<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>")
+    until("<proceed")
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    ctx.load_cert_chain(pem)
+    sock = ctx.wrap_socket(sock, server_hostname=to)
+    stream()
+    if "EXTERNAL" not in until("</stream:features>"):
+        print("s2s: no EXTERNAL offered", flush=True)
+        return
+    sock.sendall(("<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='EXTERNAL'>%s</auth>"
+                  % base64.b64encode(from_.encode()).decode()).encode())
+    until("<success")
+    stream()
+    until("</stream:features>", "<stream:features/>")
+    print("s2s: authenticated", flush=True)
+    for stanza in stanzas:
+        sock.sendall(stanza.encode())
+    time.sleep(3)
+    sock.sendall(b"</stream:stream>")
+    sock.close()
+    print("sent", flush=True)
+
+
 def upload1(host, port, jid, password, service, base):
     """As upload, with one PUT for the slot: a server may take no second one."""
     import urllib.request, urllib.error, urllib.parse
@@ -4715,6 +4758,8 @@ if __name__ == "__main__":
             (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("upload1", 6), ("ownroom", 7), ("stanzaid", 7), ("roomhistory", 6),
                                  ("noproof", 5), ("firstblock", 6), ("moderate", 7), ("anonhold", 5), ("wsguest", 4), ("grants", 5)):
         globals()[cmd](args[0], int(args[1]), *args[2:])
+    elif cmd == "s2s" and len(args) >= 6:
+        s2s(args[0], int(args[1]), *args[2:])
     elif cmd == "fetch" and len(args) == 2:
         fetch(*args)
     elif cmd == "turn" and len(args) in (4, 5):

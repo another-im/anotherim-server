@@ -15,8 +15,8 @@ Switched on by name:
 - `SERVER=prosody` or `SERVER=openfire`: another XMPP server in ejabberd's place
 - `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
-- `PUBLIC_PUSH=1`: pushes for accounts of other servers
-- `APUSHD=0`: without our push service, the server's stock push alone
+- `PUSH_SERVICE=`: our push service (`apushd`), the same for other servers' accounts
+  too (`apushd-public`), or none
 - `MODE=cluster`: several ejabberd hosts for one domain
 
 Gateways to Delta Chat and Matrix have [no release yet](docs/not-yet.md).
@@ -111,7 +111,8 @@ cannot be changed after the first `make up`: they decide where data lies.
 | `CERTS` | `files`: your certificate; `acme`: Let's Encrypt | `files` |
 | `FEDERATION` | `on`, `off`, or the domains to talk to | `on` |
 | `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place (*fixed*) | `muc` |
-| `MUX`, `TACKYGRAM`, `PUBLIC_PUSH` | 1 or 0, at any time | 0 |
+| `MUX`, `TACKYGRAM` | 1 or 0, at any time | 0 |
+| `PUSH_SERVICE` | `apushd`, `apushd-public` or empty, at any time | `apushd` |
 | `MORE_DOMAINS` | more domains on one ejabberd | none |
 | `SQL_HOST` | a PostgreSQL of your own (*fixed*) | a bundled one |
 | `MODE` | `single` or `cluster` (*fixed*) | `single` |

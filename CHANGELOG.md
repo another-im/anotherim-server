@@ -58,9 +58,12 @@ takes this line.
   if the person is named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the
   phone is woken at once, else at most once a minute. `mod_apush`'s new option, 60 seconds, 0 turns it off: `sealed_window`
   on ejabberd, `apush_sealed_window` on Prosody. See [docs/push.md](docs/push.md).
-- **Our push service can be left out:** `APUSHD=0`, at any time. The server's stock push goes on, for whatever push service
-  a client names, and another one can take the name `push.<domain>`. Keys and registrations stay for `APUSHD=1`
-  ([docs/push.md](docs/push.md#without-our-push-service)). On all three servers.
+- **You choose the push service, with one setting:** `PUSH_SERVICE=apushd` (the default, ours), `apushd-public` (ours, for
+  the accounts of other servers too) or empty for none. You can change it at any time and back: keys and registrations
+  stay. A client that names its own push service on another server is pushed with each of them. With none, `push.<domain>` is
+  closed to other servers, and a push service of your own choice, such as Monal's fpush, can take the name. On all three
+  servers. ([docs/push.md](docs/push.md#which-push-service))
+- `PUBLIC_PUSH=1` is `PUSH_SERVICE=apushd-public` now. The old name is taken, on the command line and in a deployment there is.
 - **A limit on the size and structure of a message.** One from a client, another server or a component that is larger than
   256 KiB, has more than 4096 elements or is nested deeper than 64 levels is refused to its sender (`policy-violation`)
   before it is stored or passed on. A presence past it is dropped; what is published to a node is held to twice the

@@ -20,11 +20,12 @@
 # is the macro XMPP_DOMAINS, a list, made here of the one domain.
 : "${EJABBERD_MACRO_XMPP_DOMAINS:=[${EJABBERD_MACRO_XMPP_DOMAIN:-}]}"
 export EJABBERD_MACRO_XMPP_DOMAINS
-# APUSHD=0 (make env APUSHD=0): no push server of ours beside it, mod_apush
+# APUSHD=0 (make env PUSH_SERVICE= ): no push server of ours beside
+# it, push.<domain> is closed to other servers (PUSH_SENDERS), mod_apush
 # is off (ejabberd.yml) and push the stock mod_push's.
 case "${APUSHD:-1}" in
     1) export EJABBERD_MACRO_APUSHD_ON=true ;;
-    0) export EJABBERD_MACRO_APUSHD_ON=false ;;
+    0) export EJABBERD_MACRO_APUSHD_ON=false EJABBERD_MACRO_PUSH_SENDERS=own_domains ;;
     *) echo "ejabberd-entrypoint: APUSHD is 0 or 1, not '$APUSHD'" >&2; exit 1 ;;
 esac
 # The configuration ejabberd runs on. As the image has it, ejabberd.yml,

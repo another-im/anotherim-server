@@ -9,7 +9,7 @@
 #   tests/ejabberd.sh MUX=1                         the group rooms beside the server's own
 #   tests/ejabberd.sh ROOMS=mux                     the group rooms in their place
 #   tests/ejabberd.sh MUX=1 TACKYGRAM=1             every part that has an image, at once
-#   tests/ejabberd.sh FEDERATION=off PUBLIC_PUSH=1  ...
+#   tests/ejabberd.sh FEDERATION=off PUSH_SERVICE=apushd-public  ...
 #
 # IMAGE, APUSHD_IMAGE, MUX_IMAGE and TACKYGRAM_IMAGE are the images to run;
 # TACKYGRAM=1 is given a made-up TG_API_ID and TG_API_HASH here (the gateway

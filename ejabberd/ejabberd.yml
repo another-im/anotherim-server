@@ -111,6 +111,10 @@ define_macro:
   UPLOAD_QUOTA: 1073741824
   MESSAGE_QUOTA: 134217728
   UPLOAD_DELETE: true
+  ## Who may write to push.<domain>: without apushd the rule own_domains
+  ## (the entry point), since another push service there may take a push
+  ## from everybody; apushd sees to it itself.
+  PUSH_SENDERS: all
   ## The Matrix gateway's listener (matrigram, 5352) has no name and no
   ## secret until make env MATRIGRAM=1 writes the map: nothing can attach.
   MATRIX_COMPONENT: {}
@@ -161,7 +165,7 @@ host_config: HOST_CONFIG
 loglevel: info
 
 ## The certificate and key, from state/<domain>/certs: PEM files at its top
-## (`make certs-selfsigned`, or one of your own). With PUBLIC_PUSH=1 one of
+## (`make certs-selfsigned`, or one of your own). With PUSH_SERVICE=apushd-public one of
 ## them names push.<domain> too: other servers reach apushd there over
 ## federation and check the name (docs/push.md).
 ## With CERTS=acme the directory is empty and the certificate is
@@ -295,7 +299,7 @@ listen:
   ## the Delta Chat gateway delta.<domain> on 5351, the Matrix gateway
   ## matrix.<domain> (matrigram) on 5352, with no privilege. Other servers reach
   ## a component over federation (5269), like any of this server's names.
-  - {port: 5347, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: PUSH_COMPONENT}
+  - {port: 5347, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, access: PUSH_SENDERS, hosts: PUSH_COMPONENT}
   - {port: 5348, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MUX_COMPONENT}
   - {port: 5350, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
   - {port: 5351, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: DELTA_COMPONENT}
@@ -389,6 +393,8 @@ s2s_access: S2S_ACCESS
 acl:
   local:
     user_regexp: ""
+  own_domains:
+    server: XMPP_DOMAINS
   ## the servers federation is with, when it is with a list (s2s_access)
   federation:
     server_glob: S2S_SERVERS
@@ -453,6 +459,8 @@ acl:
 access_rules:
   federation:
     allow: federation
+  own_domains:
+    allow: own_domains
   ## this server's accounts, not its anonymous users: invitations, the
   ## bytestreams proxy, TURN credentials (rooms on conference.<domain>,
   ## nodes and uploads are their own rules, the same way)

@@ -8,9 +8,9 @@
 #                  certificate (check.sh)
 #
 # The Makefile runs it with DOMAIN, IP, IP6, NODES, UPLOAD_URL, SERVER,
-# PUBLIC_PUSH and the parts' switches as given. The zone: the host and the
+# PUSH_SERVICE and the parts' switches as given. The zone: the host and the
 # MUC service, the SRV records clients, servers and calls look up; with
-# PUBLIC_PUSH=1 push.<domain>'s; each name of a part that is on (name= in
+# PUSH_SERVICE=apushd-public push.<domain>'s; each name of a part that is on (name= in
 # components/<part>/component: MUX=1 gives mux.<domain>, which other
 # servers look up, and sfu.<domain>); the uploads' host; and what a part's
 # own dns.sh adds (components/deltagram/dns.sh: the domain's mail). With
@@ -37,6 +37,7 @@ for c in $(components); do [ ! -f "$here/components/$c/dns.sh" ] || . "$here/com
 # deployment has it; for a part with zone=given, as given alone, unless ALL
 # is 1 (make check goes by the deployment).
 parts() {
+    push_setting
     for c in $(components); do
         sw=$(cget "$c" switch)
         eval "v=\${$sw:-}"
@@ -47,7 +48,6 @@ parts() {
         esac
         eval "$sw=\$v"
     done
-    public=${PUBLIC_PUSH:-$(saved compose.env PUBLIC_PUSH || :)}
 }
 
 a() {       # a LABEL: its A record, and AAAA with IP6
@@ -80,12 +80,12 @@ zone() {
             _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478
     done
     if [ "$public" = 1 ]; then
-        echo "; push.$DOMAIN: the App Server of other servers' accounts (PUBLIC_PUSH=1), reached on 5269;"
+        echo "; push.$DOMAIN: the App Server of other servers' accounts (PUSH_SERVICE=apushd-public), reached on 5269;"
         echo "; its A record is for the certificate's HTTP-01 with CERTS=acme"
         a push
         printf '%-30s IN SRV   0 5 5269 %s.\n' _xmpp-server._tcp.push "$DOMAIN"
     else
-        echo "; push.$DOMAIN needs no record while only this server's accounts push there (PUBLIC_PUSH=1 adds them)"
+        echo "; push.$DOMAIN needs no record while only this server's accounts push there (PUSH_SERVICE=apushd-public adds them)"
     fi
     for c in $(components); do
         is_on "$c" || continue

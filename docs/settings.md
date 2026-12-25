@@ -84,9 +84,8 @@ alone. Later, change them inside it first (`ALTER USER`).
 |---|---|---|---|
 | `FCM_KEY` | path of the Firebase service account's key; copied once | none | free |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `IOS_BUNDLE` | needed at **every** `make env` once `apushd/apns.p8` is there | none | not kept |
-| `APUSHD` | 0 turns our push service off; the server's stock push stays ([push](push.md#without-our-push-service)) | 1 | free |
-| `PUBLIC_PUSH` | 1 opens `push.<domain>` to other servers' accounts | 0 | free |
-| `PUBLIC_PUSH_DENY` | servers refused there | none | free |
+| `PUSH_SERVICE` | the push service: `apushd`, `apushd-public` (for other servers' accounts too; `PUBLIC_PUSH=1` up to 20261225.1) or empty for none ([push](push.md#which-push-service)) | `apushd` | free |
+| `PUBLIC_PUSH_DENY` | servers `apushd-public` refuses | none | free |
 
 ## The parts
 

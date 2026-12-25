@@ -70,46 +70,59 @@ and option is in the modules' own pages:
 [Prosody](../prosody/mod_apush/README.md),
 [Openfire](../openfire/plugin/README.md).
 
-## Without our push service
+## Which push service
+
+A deployment has one push service or none, `push.<domain>`:
+
+| `PUSH_SERVICE=` | | for whom |
+|---|---|---|
+| `apushd` (the default) | ours | another.im's apps, this server's accounts |
+| `apushd-public` | ours | [other servers' accounts](#pushes-for-other-servers) too |
+| empty | none, or one of your own choice | |
+
+With each of them, a client that names its own push service on another server is
+pushed there, over federation: Monal's and Conversations' users need nothing
+here.
 
 ```sh
-make env DOMAIN=<domain> IP=<address> APUSHD=0
+make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=
 make up  DOMAIN=<domain>
 ```
 
-apushd is not run then, and our push module decides nothing. The server's stock
-push goes on: it tells whatever push service a client names that there is a "New
-message". Nothing more is lost by it: apushd's keys and every phone's
-registration stay, and `APUSHD=1` finds them again. Until then another.im's apps
-get no push at all through your `push.<domain>`, and ring only while they are
-open, unless they register at another push service.
+`none` and `off` mean the same as empty; not given, it stays as it is. You can
+change it at any time, and back: apushd's keys and every phone's registration
+stay. With none:
 
-- `PUBLIC_PUSH=1` cannot stand beside it.
-- A push service of your own choice can take the name `push.<domain>`.
-
-With apushd running, a client that names a push service elsewhere is pushed
-there too, as on any server.
+- **another.im's apps get no push** through your `push.<domain>` and ring only
+  while they are open. With `PUSH_SERVICE=apushd` again they are pushed as before.
+- Our push module steps back and the server's stock push remains: it says that
+  there is a "New message", with no sender and no count. There are no muted chats,
+  no ringing call, nothing withdrawn.
+- A message that comes during the change is delivered, but its notice is not sent
+  later.
+- `push.<domain>` is closed to other servers.
 
 ### fpush, Monal's push service, as `push.<domain>`
 
-Monal's own users need none of this: their client names Monal's push service, and
-it is reached over federation, beside apushd or without it.
+[fpush](https://github.com/monal-im/fpush) (MIT) is for an app of your own that you
+publish yourself, with its own keys: Apple's certificate as a `.p12` file (not the
+`.p8` key apushd takes), Google's `fcm.json`, or both. For now you run it yourself;
+`PUSH_SERVICE=fpush` comes with the next release. Never beside apushd: both would
+be `push.<domain>`. `make env` and `make check` do not see your container.
 
-[fpush](https://github.com/monal-im/fpush) (MIT) takes apushd's place for an app
-you publish yourself. It speaks to Apple with a certificate (a `.p12` file, not
-the `.p8` key apushd takes) and to Google with the same `fcm.json`.
-
-1. `make env ... APUSHD=0` and `make up`, as above.
+1. `PUSH_SERVICE=` as above.
 2. Write fpush's `settings.json`. The secret is the word after `password:` in the
-   line `EJABBERD_MACRO_PUSH_COMPONENT` of `state/<domain>/secrets.env`:
+   line `EJABBERD_MACRO_PUSH_COMPONENT` of `state/<domain>/secrets.env`, whichever
+   server you run, and `<server>` is `ejabberd`, `prosody` or `openfire`:
 
    ```json
    {
      "component": {"componentHostname": "push.<domain>", "componentKey": "<secret>",
-                   "serverHostname": "ejabberd", "serverPort": 5347},
+                   "serverHostname": "<server>", "serverPort": 5347},
      "pushModules": {
        "myApp": {"type": "apple", "is_default_module": true,
-                 "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "<password>", "topic": "<bundle id>"}}
+                 "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "<password>", "topic": "<bundle id>"}},
+       "myAndroidApp": {"type": "google", "fcm": {"fcmSecretPath": "/etc/fpush/fcm.json"}}
      }
    }
    ```
@@ -117,23 +130,26 @@ the `.p8` key apushd takes) and to Google with the same `fcm.json`.
 3. Run fpush in a container on the deployment's network,
    `anotherim-<domain, its dots as dashes>_default`: the component port is
    published nowhere. After a restart of the server it connects again by itself.
+4. Before you go back to `PUSH_SERVICE=apushd`, stop it.
 
-The app enables push at `push.<domain>` with its token as the node and
+Your app enables push at `push.<domain>` with its token as the node and
 `pushModule` as the first field of the publish-options, at most five in all.
 
-- The phone shows "New Message", with no sender and no count. A receipt and a
-  call look the same: fpush cannot tell them from a message.
+- fpush cannot tell a message from a receipt or a call: whatever the server
+  publishes is shown as "New Message".
 - One push in 20 seconds for a phone, one more waits, the rest are dropped.
 - On ejabberd a short failure at Apple or Google costs a phone its registration:
   one push fails, and the phone stays silent until its app enables push again.
+- After a time on apushd, the apps of fpush register again when they connect.
 
 ## Pushes for other servers
 
-`PUBLIC_PUSH=1` lets accounts on any XMPP server use your `push.<domain>`, as
-Conversations' users use `p2.siacs.eu`:
+`PUSH_SERVICE=apushd-public` lets accounts on any XMPP server use your `push.<domain>`, as
+Conversations' users use `p2.siacs.eu`. (Up to 20261225.1 it was
+`PUBLIC_PUSH=1`, which is still taken.)
 
 ```sh
-make env DOMAIN=<domain> IP=<address> PUBLIC_PUSH=1
+make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=apushd-public
 make dns DOMAIN=<domain> IP=<address>       # push. gets an address and an SRV record: enter them
 make up  DOMAIN=<domain>
 docker compose --env-file state/<domain>/compose.env restart apushd
@@ -147,7 +163,7 @@ make check DOMAIN=<domain>
 - Each account gets a secret of its own. A push without it is refused, and
   more than 600 a minute from one server have to wait.
 - `PUBLIC_PUSH_DENY="spam.example other.example"` refuses servers and their
-  subdomains. `PUBLIC_PUSH=0` turns it all off. Restart apushd after either.
+  subdomains. `PUSH_SERVICE=apushd` turns it all off. Restart apushd after either.
 - To change the signing key:
 
   ```sh

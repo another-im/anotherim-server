@@ -12,7 +12,7 @@ It must name:
 | name | when |
 |---|---|
 | `<domain>`, `conference.<domain>` | always |
-| `push.<domain>` | `PUBLIC_PUSH=1` |
+| `push.<domain>` | `PUSH_SERVICE=apushd-public` |
 | `mux.<domain>` | `MUX=1` beside the server's own rooms |
 | every domain of `MORE_DOMAINS` and its `conference.` | with more domains |
 

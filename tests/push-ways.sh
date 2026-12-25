@@ -61,7 +61,7 @@ cleanup() {
 }
 on_exit cleanup
 
-make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" PUBLIC_PUSH=1 2>/dev/null
+make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" PUSH_SERVICE=apushd-public 2>/dev/null
 certs
 conf=()
 [ "$mode" != noapush ] || OFF="mod_apush ${OFF:-}"

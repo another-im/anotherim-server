@@ -244,24 +244,53 @@ echo bridge > "$tmp/netmode"
 rc=0; out=$(pup localhost/im/own:latest) || rc=$?
 check "  every container with a network of its own: nothing is taken down, make up alone" \
     eval '[ $rc = 0 ] && [ "$(moves)" = up ]'
-# APUSHD=0: our push service left out, its files as they were, and back
+# PUSH_SERVICE: apushd, open to other servers or not, or none is push.<domain>; its files stay as they were while there is none
 as=$t/state/as.$D
-mk env DOMAIN=as.$D IP=192.0.2.8 >/dev/null
-check "the push service is on unless it is turned off, and nothing is written of it" \
-    eval '! grep -q "APUSHD=\|no-apushd" "$as/compose.env" "$as/settings.env" && grep -q "parts .*APUSHD=1" <<<"$(mk show DOMAIN=as.$D)"'
+asenv() { mk env DOMAIN=as.$D IP=192.0.2.8 "$@"; }
+asenv >/dev/null
+check "the push service is apushd unless something else is chosen, and nothing is written of it" \
+    eval '! grep -q "^PUSH\|no-apushd" "$as/compose.env" && ! grep -q "APUSHD=" "$as/settings.env" && grep -q "^  PUSH_SERVICE *apushd: .*push.as.$D" <<<"$(mk show DOMAIN=as.$D)"'
 (cd "$as/apushd" && sha256sum *) > "$tmp/apushd.sums"
-check "PUBLIC_PUSH=1 with APUSHD=0 is refused, in a sentence" grep -q 'PUBLIC_PUSH=1 opens our push service.* APUSHD=0 turns it off' <<<"$(mk env DOMAIN=as.$D IP=192.0.2.8 APUSHD=0 PUBLIC_PUSH=1 || true)"
-out=$(mk env DOMAIN=as.$D IP=192.0.2.8 APUSHD=0)
-check "APUSHD=0: the compose file that leaves it out, the server told, its keys and settings untouched" \
-    eval 'grep -q "^COMPOSE_FILE=.*:compose.no-apushd.yaml" "$as/compose.env" && line "$as/settings.env" APUSHD=0 && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums") && grep -q "push: APUSHD=0" <<<"$out"'
-mk env DOMAIN=as.$D IP=192.0.2.8 >/dev/null
-check "  kept by the next make env" line "$as/settings.env" APUSHD=0
-check "  make show says it; make dns has no push" eval 'out=$(mk show DOMAIN=as.$D); grep -q "off:.* APUSHD" <<<"$out" && grep -q "PUBLIC_PUSH .*APUSHD=0" <<<"$out" && ! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push "'
-mk env DOMAIN=as.$D IP=192.0.2.8 APUSHD=1 >/dev/null
-check "APUSHD=1: it is there again with the same keys" \
-    eval '! grep -q "APUSHD=\|no-apushd" "$as/compose.env" "$as/settings.env" && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums")'
-check "a server whose push module cannot be turned off yet refuses it" \
-    eval 'for s in prosody openfire; do grep -q "^knows=APUSHD " "$t/$s/server" || grep -q "APUSHD=0 does not go with SERVER=$s yet" <<<"$(mk env DOMAIN=as-$s.$D IP=192.0.2.8 SERVER=$s APUSHD=0 || true)" || exit 1; done'
+check "and a push service there is not" grep -q "PUSH_SERVICE is apushd, apushd-public or empty (none), not 'monal'" <<<"$(asenv PUSH_SERVICE=monal || true)"
+check "APUSHD= is no setting" grep -q 'APUSHD is no setting: PUSH_SERVICE is' <<<"$(asenv APUSHD=0 || true)"
+out=$(asenv PUSH_SERVICE=)
+check "PUSH_SERVICE=: the compose file that leaves apushd out, the server told, apushd's keys and settings untouched" \
+    eval 'grep -q "^COMPOSE_FILE=.*:compose.no-apushd.yaml" "$as/compose.env" && line "$as/settings.env" APUSHD=0 && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums") && grep -q "push: none here" <<<"$out"'
+asenv >/dev/null
+check "  kept by the next make env, as a line of its own" eval 'line "$as/settings.env" APUSHD=0 && line "$as/compose.env" PUSH_SERVICE='
+check "  make show says it; make dns has no push" eval 'grep -q "^  PUSH_SERVICE *none" <<<"$(mk show DOMAIN=as.$D)" && ! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push "'
+rc=0; out=$(asenv PUSH_SERVICE=fpush) || rc=$?
+check "PUSH_SERVICE=fpush is not there yet: refused, with the way until then, and nothing changed" \
+    eval '[ $rc != 0 ] && grep -q "PUSH_SERVICE=fpush comes with the next release. Until then: PUSH_SERVICE= (empty), and fpush run by hand as push.as.$D" <<<"$out" && line "$as/compose.env" PUSH_SERVICE='
+for none in none off ""; do
+    asenv PUSH_SERVICE=apushd >/dev/null; asenv PUSH_SERVICE=$none >/dev/null
+    check "  PUSH_SERVICE=$none after apushd: none" eval 'line "$as/settings.env" APUSHD=0 && line "$as/compose.env" PUSH_SERVICE='
+done
+out=$(asenv PUSH_SERVICE=apushd)
+check "PUSH_SERVICE=apushd: it is there again with the same keys" \
+    eval 'grep -q "push: our own apushd, for this server.s accounts" <<<"$out" && ! grep -q no-apushd "$as/compose.env" && ! grep -q APUSHD= "$as/settings.env" && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums")'
+out=$(asenv PUSH_SERVICE=apushd-public)
+check "PUSH_SERVICE=apushd-public: apushd with its public path, said in words, push. has its records" \
+    eval 'grep -q "push: our own apushd, also for accounts of other servers" <<<"$out" && grep -q "\"public\": {\"enabled\": true" "$as/apushd/settings.json" && grep -q "^push " <<<"$(mk dns DOMAIN=as.$D IP=192.0.2.8)" && grep -q "PUSH_SERVICE *apushd-public: " <<<"$(mk show DOMAIN=as.$D)"'
+asenv >/dev/null
+check "  kept by the next make env" line "$as/compose.env" PUSH_SERVICE=apushd-public
+asenv PUSH_SERVICE= >/dev/null
+check "  and gone without a service: the zone has no push." eval '! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push "'
+for v in "1 apushd-public" "0 apushd"; do
+    out=$(asenv PUBLIC_PUSH=${v% *})
+    check "PUBLIC_PUSH=${v% *}, the older name: taken as PUSH_SERVICE=${v#* }, said, and carried over" \
+        eval 'grep -q "PUBLIC_PUSH=${v% *} is PUSH_SERVICE=${v#* } now" <<<"$out" && line "$as/compose.env" PUSH_SERVICE=${v#* } && ! grep -q "^PUBLIC_PUSH=" "$as/compose.env"'
+done
+sed -i 's/^PUSH_SERVICE=.*/PUBLIC_PUSH=1/' "$as/compose.env"
+out=$(asenv)
+check "  in a state of an older release too" eval 'grep -q "PUBLIC_PUSH=1 is PUSH_SERVICE=apushd-public now" <<<"$out" && line "$as/compose.env" PUSH_SERVICE=apushd-public && ! grep -q "PUBLIC_PUSH=" <<<"$(asenv)"'
+for v in "PUBLIC_PUSH=1 PUSH_SERVICE=apushd" "PUBLIC_PUSH=0 PUSH_SERVICE=apushd-public" "PUBLIC_PUSH=1 PUSH_SERVICE="; do
+    check "  $v contradicts itself and is refused" grep -q 'is the old name of a part of PUSH_SERVICE, and says something else' <<<"$(asenv $v || true)"
+done
+for s in prosody openfire; do
+    mk env DOMAIN=as-$s.$D IP=192.0.2.8 SERVER=$s PUSH_SERVICE= >/dev/null || true
+    check "PUSH_SERVICE= with SERVER=$s: none, the server told" eval 'line "$t/state/as-$s.$D/settings.env" APUSHD=0 && line "$t/state/as-$s.$D/compose.env" PUSH_SERVICE= && grep -q compose.no-apushd.yaml "$t/state/as-$s.$D/compose.env"'
+done
 # the reserved names: one list for the servers, and a deployment's own
 want=$(grep -v '^#' "$root/reserved-names" | xargs)
 check "ejabberd.yml's RESERVED_NAMES is the file reserved-names, name for name" \
@@ -393,8 +422,8 @@ out=$(fenv MUX=1 FEDERATION=off MORE_DOMAINS="b.$D d.$D" POW_DIFFICULTY=7 UPLOAD
 check "started: what is free changes as ever: a part on, federation, a domain added, limits, a port, an image, the database's user" \
     eval 'grep -q ":compose.mux.yaml" "$fx/compose.env" && line "$fx/compose.env" FEDERATION=off && line "$fx/compose.env" "MORE_DOMAINS=b.$D d.$D" &&
           line "$fx/compose.env" IMAGE=registry.example.org/im/knows:3 && line "$fx/settings.env" EJABBERD_MACRO_POW_DIFFICULTY=7 && ! grep -q "is fixed" <<<"$out" && [ ! -e "$fx/unstarted" ]'
-fenv MUX=0 FEDERATION=on PUBLIC_PUSH=1 >/dev/null
-check "  and back: the part off again, push for other servers on" eval '! grep -q compose.mux.yaml "$fx/compose.env" && line "$fx/compose.env" PUBLIC_PUSH=1'
+fenv MUX=0 FEDERATION=on PUSH_SERVICE=apushd-public >/dev/null
+check "  and back: the part off again, push for other servers on" eval '! grep -q compose.mux.yaml "$fx/compose.env" && line "$fx/compose.env" PUSH_SERVICE=apushd-public'
 fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single MORE_DOMAINS="d.$D b.$D" >/dev/null
 check "a fixed choice given as it is, is no change" eval '! grep -q "is fixed" <<<"$(fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single)"'
 out=$(fenv SQL_HOST=db2.example.org CONVERTED=1)
@@ -402,7 +431,7 @@ check "CONVERTED=1, the one word for all: the operator moved the data, the choic
 out=$(fenv ROOMS=mux ROOMS_CONVERTED=1)
 check "ROOMS_CONVERTED=1 still does it for the rooms" line "$fx/compose.env" ROOMS=mux
 check "  and for nothing else" grep -q 'SQL_HOST is fixed' <<<"$(fenv SQL_HOST=db3.example.org ROOMS_CONVERTED=1)"
-fenv FEDERATION=off PUBLIC_PUSH=0 >/dev/null; fenv FEDERATION= >/dev/null
+fenv FEDERATION=off PUSH_SERVICE=apushd >/dev/null; fenv FEDERATION= >/dev/null
 check "FEDERATION= given empty is not given: a closed server stays closed" line "$fx/compose.env" FEDERATION=off
 fenv FEDERATION=on >/dev/null
 check "  and FEDERATION=on opens it" eval '! grep -q "^FEDERATION=" "$fx/compose.env"'

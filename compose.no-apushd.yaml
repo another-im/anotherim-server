@@ -1,4 +1,4 @@
-# APUSHD=0 at make env: our push service is not run; what it kept
+# PUSH_SERVICE= (empty) at make env: our push service is not run; what it kept
 # (state/<domain>/apushd) stays. docs/push.md says what push is then, and
 # how another App Server takes its place.
 services:

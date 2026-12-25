@@ -36,4 +36,4 @@ fixed=MODE compose.env value single the uploads would be left behind (a volume w
 # (frame.sh: gone_parts); its switch, given to make env, is passed over.
 gone=MATRIX_GW compose.matrix-gw.yaml ejabberd's own Matrix gateway is not part of this release any more (docs/not-yet.md): the deployment goes on without it; its key (secrets.env) and its rows in the database (matrix_gw) stay
 # what stays free, for make show
-free=the parts on and off (their data is their own and stays), images, ports, certificates, limits, FEDERATION, APUSHD, PUBLIC_PUSH, adding a domain, the database's user and password
+free=the parts on and off (their data is their own and stays), images, ports, certificates, limits, FEDERATION, PUSH_SERVICE, adding a domain, the database's user and password

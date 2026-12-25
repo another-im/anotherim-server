@@ -6,7 +6,7 @@
 //     as one the service no longer knows; one with "busy" is refused the
 //     first time as by a service that is down, and taken after that;
 //   - a pipe between fpush and its server's component port, COMPONENT
-//     (HOST:PORT), on 15347: what the server says to fpush is /log/given, what
+//     (HOST:PORT), on 5347: what the server says to fpush is /log/given, what
 //     fpush answers /log/answered, as on the wire, an iq a line.
 package main
 
@@ -130,7 +130,7 @@ func pipe(to, from net.Conn, file string) {
 
 func main() {
 	server := os.Getenv("COMPONENT")
-	l, err := net.Listen("tcp", "127.0.0.1:15347")
+	l, err := net.Listen("tcp", "127.0.0.1:5347")
 	if err != nil {
 		log.Fatal(err)
 	}

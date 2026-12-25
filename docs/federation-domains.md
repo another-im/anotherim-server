@@ -16,7 +16,7 @@ make up  DOMAIN=<domain>
 - `make env` refuses what a server cannot do.
 - The deployment's own names (`conference.`, `push.`, `mux.`) always work among
   its users.
-- `PUBLIC_PUSH=1` needs `FEDERATION=on`. So does the Matrix gateway to come,
+- `PUSH_SERVICE=apushd-public` needs `FEDERATION=on`. So does the Matrix gateway to come,
   unless `MATRIX_FEDERATION=on` says that it may federate all the same.
 - Port 5269 stays published with `off`. ejabberd answers there and refuses;
   Prosody does not listen.

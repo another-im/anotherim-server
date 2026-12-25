@@ -147,6 +147,46 @@ was_on() {
     done
     return 1
 }
+# said NAME: how the operator asks for the part: PART=1, or what said= in its description says
+said() { cget "$1" said || echo "$(cget "$1" switch)=1"; }
+# --- push.<domain>, one setting: PUSH_SERVICE is apushd (the default),
+# apushd-public (open to other servers' accounts too) or nothing (given
+# empty; `none` and `off` are the same). push_setting [say] sets $push to that
+# word (none for nothing), $public to 1 with apushd-public, $push_line to what
+# compose.env keeps of it, no line where nothing was ever chosen, and the
+# inner switch of the part behind it, APUSHD, which nobody gives. PUBLIC_PUSH=1 or 0, given or in a state of 20261225.1 and before, is
+# apushd-public or apushd, and `say` tells so.
+push_setting() {
+    [ -z "${APUSHD:-}" ] || die "APUSHD is no setting: PUSH_SERVICE is apushd, apushd-public or empty (none)"
+    push_line= _old=
+    if push=$(printenv PUSH_SERVICE) || { [ -z "${PUBLIC_PUSH:-}" ] && push=$(saved compose.env PUSH_SERVICE); }; then
+        push_line="PUSH_SERVICE=$push"
+        case ${PUBLIC_PUSH:-}:$push in
+            :*|1:apushd-public) ;;
+            0:*) [ "$push" != apushd-public ] ;;
+            *) false ;;
+        esac || die "PUBLIC_PUSH=$PUBLIC_PUSH is the old name of a part of PUSH_SERVICE, and says something else than PUSH_SERVICE=$push: give PUSH_SERVICE alone"
+    elif _old=${PUBLIC_PUSH:-$(saved compose.env PUBLIC_PUSH || :)} && [ -n "$_old" ]; then
+        case $_old in 1) push=apushd-public ;; 0) push=apushd ;; *) die "PUBLIC_PUSH is 0 or 1 (and its new name PUSH_SERVICE=apushd-public), not '$_old'" ;; esac
+        push_line="PUSH_SERVICE=$push"
+        [ "${1:-}" != say ] || echo "make env: PUBLIC_PUSH=$_old is PUSH_SERVICE=$push now, and is taken as that" >&2
+    else push=apushd; fi
+    public=
+    case $push in
+        apushd) APUSHD=1 ;;
+        apushd-public) APUSHD=1 public=1 ;;
+        fpush) die "PUSH_SERVICE=fpush comes with the next release. Until then: PUSH_SERVICE= (empty), and fpush run by hand as push.$DOMAIN (docs/push.md)" ;;
+        ''|none|off) push=none push_line=PUSH_SERVICE= APUSHD=0 ;;
+        *) die "PUSH_SERVICE is apushd, apushd-public or empty (none), not '$push'" ;;
+    esac
+}
+push_words() {  # what $push is, in words
+    case $push in
+        apushd) echo "our own apushd, for this server's accounts" ;;
+        apushd-public) echo "our own apushd, also for accounts of other servers" ;;
+        none) echo "none here; $SERVER's stock push serves whatever push service a client names elsewhere" ;;
+    esac
+}
 is_on() {   # is_on NAME: its switch is 1 (after switches)
     eval "[ -n \"\${$(cget "$1" switch):-}\" ]"
 }

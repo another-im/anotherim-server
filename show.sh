@@ -33,13 +33,18 @@ if [ -z "$DOMAIN" ]; then
     echo "the parts   each off until its switch is 1 (0 turns it off again)"
     for c in $(components); do
         f=$here/components/$c/component
+        ! get "$f" said >/dev/null || continue
         if r=$(get "$f" planned); then row "$(get "$f" switch)" "$(get "$f" title): not available yet"; continue; fi
         if r=$(withdrawn "$c"); then row "$(get "$f" switch)" "$r"; continue; fi
         ! r=$(get "$f" awaits) || { row "$(get "$f" switch)" "$(get "$f" title): not available yet: $r"; continue; }
         row "$(get "$f" switch)" "$(get "$f" title)$(b=$(get "$f" between) && echo ", between $(echo $b | sed 's/ / and /')"); with $(fits "$c")$(
             n=$(get "$f" needs) && echo "; needs of the server: $(for w in $n; do need_words $w; done | list)")"
     done
-    row PUBLIC_PUSH "push.<domain> open to the accounts of other servers"
+    echo
+    echo "PUSH_SERVICE  the push service, push.<domain>: one or none"
+    row apushd "ours (default)"
+    row "" "apushd-public: open to the accounts of other servers too"
+    row "(empty)" "none here; a client's own service elsewhere still works"
     echo
     echo "MORE_DOMAINS  more domains beside DOMAIN on one server: with $(for s in $(servers); do [ "$(get "$here/$s/server" domains || echo one)" != many ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g')"
     echo "ROOMS       muc (default): the server's own rooms as conference.<domain>; or the part that is the rooms instead:"
@@ -62,7 +67,7 @@ SERVER=$(saved compose.env SERVER || echo ejabberd)
 for c in $(components); do
     if was_on "$c"; then eval "$(cget "$c" switch)=1"; else eval "$(cget "$c" switch)="; fi
 done
-public=$(saved compose.env PUBLIC_PUSH || :)
+unset PUSH_SERVICE PUBLIC_PUSH APUSHD; push_setting
 rooms=$(saved compose.env ROOMS || echo muc)
 more=$(saved compose.env MORE_DOMAINS || :)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
@@ -105,11 +110,12 @@ on= off=
 for c in $(components); do
     cget "$c" planned >/dev/null && continue
     ! withdrawn "$c" >/dev/null || is_on "$c" || continue
+    ! cget "$c" said >/dev/null || continue
     if is_on "$c"; then on="$on $(cget "$c" switch)=1"; else off="$off $(cget "$c" switch)"; fi
 done
 row parts "${on:- none on}${off:+; off:$off}"
-for c in $(components); do ! is_on "$c" || row "" "$(cget "$c" switch): $(cget "$c" title)"; done
-row PUBLIC_PUSH "$([ "$public" = 1 ] && echo "1: push.$DOMAIN open to other servers' accounts$(d=$(saved compose.env PUBLIC_PUSH_DENY) && echo ", refusing $d")" || { is_on apushd && echo "0: this server's accounts alone" || echo "0: our push service is off (APUSHD=0)"; })"
+for c in $(components); do ! is_on "$c" || cget "$c" said >/dev/null || row "" "$(cget "$c" switch): $(cget "$c" title)"; done
+row PUSH_SERVICE "$push: $([ "$push" = none ] || echo "push.$DOMAIN is ")$(push_words)$([ "$public" = 1 ] && d=$(saved compose.env PUBLIC_PUSH_DENY) && [ -n "$d" ] && echo ", refusing $d")"
 if [ -f "$state/postgres.env" ]; then row database "the bundled PostgreSQL"
 else row database "your PostgreSQL at $(saved settings.env SQL_HOST || echo '?')"; fi
 row CERTS "$(saved compose.env CERTS || echo files)"
