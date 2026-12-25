@@ -182,7 +182,7 @@ update` stops at it. Build it anew, then `make up`.
 | image | setting | default, under `dev.another.im/another-im/` |
 |---|---|---|
 | the server | `IMAGE` | `anotherim-server:<release>`, `anotherim-server-prosody:<release>`, `anotherim-server-openfire:<release>` |
-| apushd | `APUSHD_IMAGE` | `apushd:0.5` (0.5.3 now) |
+| apushd | `APUSHD_IMAGE` | `apushd:0.6.0-rc2` |
 | tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.6` (0.6.6 now) |
 | MUX | `MUX_IMAGE` | `mux:0.3` (0.3.4 now); with `ROOMS=mux` `mux:0.4.0-rc1`, a pre-release |
 | deltagram, matrigram | `DELTAGRAM_IMAGE`, `MATRIGRAM_IMAGE` | none yet ([not-yet.md](not-yet.md)) |

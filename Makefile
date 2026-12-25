@@ -109,7 +109,7 @@ IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # apushd's and the parts' defaults name their release lines (tags that
 # follow the line's patches: make update brings those), never :latest, so
 # that a tree with a newer line says so to a deployment on the older one
-APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.5
+APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6.0-rc2
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.6
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
@@ -601,7 +601,7 @@ up:
 
 # The deployment's images fetched anew from their registries, then make up:
 # how a deployment gets a newer image of a tag that moves (a release line's:
-# apushd:0.5, tackygram:0.6, mux:0.3; a date tag of the server's never
+# apushd:0.5 up to 20261225.1, tackygram:0.6, mux:0.3; a date tag of the server's never
 # moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)
