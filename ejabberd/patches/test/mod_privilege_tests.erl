@@ -12,8 +12,8 @@
 %%%  - a privileged IQ in a granted namespace is forwarded, one in another
 %%%    namespace or from a component granted nothing is still dropped;
 %%%  - with permission for single pubsub nodes (ejabberd-privilege-nodes)
-%%%    only items of those nodes of the user's own account pass (and no pubsub
-%%%    notification in a message as a user: tests/login.sh): the cases of
+%%%    only items of those nodes of the user's own account pass, and no pubsub
+%%%    notification in a message as a user: the cases of
 %%%    openfire/privilege-plugin's GrantTest and of prosody/patches/test/test_privilege.lua.
 -module(mod_privilege_tests).
 
@@ -48,6 +48,7 @@ privilege_test_() ->
 	      {"nodes: the user's own account alone", fun nodes_own/0},
 	      {"nodes: the whole namespace stays the whole namespace", fun nodes_whole/0},
 	      {"nodes: the component's own requests are not looked at", fun nodes_plain/0},
+	      {"nodes: no pubsub notification in a message as a user", fun notifications/0},
 	      {"nodes: what the configuration may say", fun nodes_option/0}]
      end}.
 
@@ -57,9 +58,9 @@ setup() ->
     Own = ets:info(mod_privilege) == undefined,
     Own andalso ets:new(mod_privilege, [named_table, public]),
     true = ets:insert(mod_privilege,
-		      {?HOST, #{?COMP => [{iq, [#privilege_namespace{ns = ?NS_ROSTER, type = both},
+		      {?HOST, #{?COMP => [{message, outgoing}, {iq, [#privilege_namespace{ns = ?NS_ROSTER, type = both},
 						#privilege_namespace{ns = ?NS_PUBSUB, type = both}]}],
-				?NODES => [{iq, [#privilege_namespace{ns = ?NS_PUBSUB, type = none}]},
+				?NODES => [{message, outgoing}, {iq, [#privilege_namespace{ns = ?NS_PUBSUB, type = none}]},
 					   {iq_nodes, [{?BOOKMARKS, both}, {?KEYS, set},
 						       {<<?KEYS/binary, ":*">>, set},
 						       {<<"urn:x:read">>, get}]}]}}),
@@ -209,6 +210,54 @@ nodes_whole() ->
     Ns = "http://jabber.org/protocol/pubsub",
     ?assert(pubsub(?COMP, set, ?USER, Ns, "<publish node='urn:xmpp:omemo:2:devices'/>")),
     ?assert(pubsub(?COMP, get, <<"bob@example.com">>, Ns, "<items node='x'/>")).
+
+%% A component's message as it comes off the wire, through the stream's
+%% parser, with a prefix said in the stream's header: refused before it is
+%% looked at as the user's? One that is not refused runs the user's hook.
+notifications() ->
+    Self = self(),
+    Hook = fun(Acc) -> Self ! as_the_user, Acc end,
+    HooksRun = whereis(ejabberd_hooks) /= undefined,
+    HooksRun orelse ({ok, _} = ejabberd_hooks:start_link()),
+    OptionsThere = ets:info(ejabberd_options) /= undefined,
+    OptionsThere orelse (ejabberd_options = ets:new(ejabberd_options, [named_table, public])),
+    OptionsThere orelse ets:insert(ejabberd_options, {{validate_stream, global}, false}),
+    ejabberd_hooks:add(user_send_packet, ?HOST, Hook, 1),
+    Passes = fun(Comp, Payload) ->
+		     S0 = fxml_stream:new(self(), infinity),
+		     S = fxml_stream:parse(
+			   S0, <<"<stream:stream xmlns='jabber:component:accept' xmlns:stream='http://etherx.jabber.org/streams'"
+				 " xmlns:q='http://jabber.org/protocol/pubsub#event'>">>),
+		     S1 = fxml_stream:parse(
+			    S, iolist_to_binary(
+				 ["<message from='", Comp, "' to='", ?HOST, "'><privilege xmlns='urn:xmpp:privilege:2'>"
+				  "<forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' from='", ?USER, "' to='", ?USER, "'>",
+				  Payload, "</message></forwarded></privilege></message>"])),
+		     El = receive {'$gen_event', {xmlstreamelement, E}} -> E after 2000 -> error(no_element) end,
+		     fxml_stream:close(S1),
+		     Msg = xmpp:decode(El, <<"jabber:component:accept">>, [ignore_els]),
+		     ?assertEqual(stop, mod_privilege:process_message(Msg)),
+		     receive as_the_user -> true after 0 -> false end
+	     end,
+    Ev = "http://jabber.org/protocol/pubsub#event",
+    Event = "<event xmlns='" ++ Ev ++ "'><items node='urn:xmpp:omemo:2:devices'/></event>",
+    try
+	[?assertEqual({P, true}, {P, Passes(?NODES, P)})
+	 || P <- ["<body>hi</body>", "<displayed xmlns='urn:xmpp:chat-markers:0' id='1'/>", "<event xmlns='urn:x'/>",
+		  "<sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client'>"
+		  "<body>hi</body></message></forwarded></sent>"]],
+	[?assertEqual({P, false}, {P, Passes(?NODES, P)})
+	 || P <- [Event, "<body>hi</body>" ++ Event,
+		  "<sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client'>"
+		  ++ Event ++ "</message></forwarded></sent>",
+		  "<p:event xmlns:p='" ++ Ev ++ "'/>", "<x xmlns='urn:x' xmlns:p='" ++ Ev ++ "'><p:event/></x>",
+		  "<q:event/>", "<x xmlns='" ++ Ev ++ "'><event/></x>"]],
+	?assertEqual(true, Passes(?COMP, Event))
+    after
+	ejabberd_hooks:delete(user_send_packet, ?HOST, Hook, 1),
+	OptionsThere orelse ets:delete(ejabberd_options),
+	HooksRun orelse gen_server:stop(ejabberd_hooks)
+    end.
 
 nodes_plain() ->
     Items = fun(Node) ->

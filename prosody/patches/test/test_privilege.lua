@@ -169,8 +169,23 @@ for name, m in pairs { ["chat"] = "<body>hi</body>", ["a read mark"] = "<display
 end
 for name, m in pairs { ["a notification"] = event, ["with a body"] = "<body>hi</body>" .. event, ["in a carbon"] = wrap("sent", "urn:xmpp:carbons:2"),
 	["from the archive"] = wrap("result", "urn:xmpp:mam:2"),
+	["by its parent's namespace"] = "<x xmlns='http://jabber.org/protocol/pubsub#event'><event><items node='x'/></event></x>",
+	["by a prefix from further out"] = "<x xmlns='urn:x' xmlns:p='http://jabber.org/protocol/pubsub#event'><p:event/></x>",
 	["by a prefix"] = "<p:event xmlns:p='http://jabber.org/protocol/pubsub#event'><p:items node='x'/></p:event>" } do
 	eq("refused: a message, " .. name, message(by_nodes, m), "forbidden");
+end
+-- the same through the server's own stream parser, the prefix said in the stream's header
+do
+	local stream, got = require "prosody.util.xmppstream", nil;
+	local s = stream.new({ notopen = true }, { stream_ns = "http://etherx.jabber.org/streams"; default_ns = "jabber:component:accept";
+		streamopened = function (session) session.notopen = nil end; streamclosed = function () end; error = function (_, e) error(e) end;
+		handlestanza = function (_, stanza) got = stanza end });
+	s:feed("<stream:stream xmlns='jabber:component:accept' xmlns:stream='http://etherx.jabber.org/streams' xmlns:p='http://jabber.org/protocol/pubsub#event'>"
+		.. ("<message id='m' from='%s' to='home.test'><privilege xmlns='urn:xmpp:privilege:2'><forwarded xmlns='urn:xmpp:forward:0'>"
+		.. "<message xmlns='jabber:client' from='%s' to='bob@home.test'><p:event/></message></forwarded></privilege></message>"):format(by_nodes.host, USER));
+	routed, by_nodes.sent = nil, {};
+	hooks["message/host"]({ origin = by_nodes, stanza = assert(got) });
+	eq("refused: a message, a notification by a prefix of the stream's", routed == nil and by_nodes.sent[1].attr.type, "error");
 end
 eq("the whole namespace: notifications too, as before", message(whole, event), "passes");
 

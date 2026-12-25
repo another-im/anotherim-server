@@ -14,7 +14,7 @@ mod_privilege_tests; upstream's own test is test_component_privilege_nodes, of
 its common tests.
 
 diff --git a/src/mod_privilege.erl b/src/mod_privilege.erl
-index 8b7fe0612..aeee4c1fa 100644
+index 8b7fe0612..f7cfa4ffb 100644
 --- a/src/mod_privilege.erl
 +++ b/src/mod_privilege.erl
 @@ -50,11 +50,14 @@
@@ -91,7 +91,7 @@ index 8b7fe0612..aeee4c1fa 100644
  		outgoing ->
 -		    forward_message(Msg);
 +		    case is_limited_to_nodes(Access)
-+			andalso has_pubsub_event(xmpp:encode(Msg)) of
++			andalso has_pubsub_event(xmpp:encode(Msg), <<"">>) of
 +			true ->
 +			    Txt = ?T("Insufficient privilege"),
 +			    Err = xmpp:err_forbidden(Txt, Lang),
@@ -167,7 +167,7 @@ index 8b7fe0612..aeee4c1fa 100644
  					  {presence, PresencePerm},
  					  {message, MessagePerm}],
  				   get_permissions(ServerHost)),
-@@ -560,6 +615,24 @@ forward_message(#message{to = To} = Msg) ->
+@@ -560,6 +615,34 @@ forward_message(#message{to = To} = Msg) ->
  	    ejabberd_router:route_error(Msg, Err)
      end.
  
@@ -182,17 +182,27 @@ index 8b7fe0612..aeee4c1fa 100644
 +			      Ns == ?NS_PUBSUB andalso is_iq_permitted(Type, set)
 +		      end, Namespaces).
 +
-+-spec has_pubsub_event(xmlel() | cdata()) -> boolean().
-+has_pubsub_event(#xmlel{name = Name, children = Els} = El) ->
-+    (Name == <<"event">> andalso xmpp:get_ns(El) == ?NS_PUBSUB_EVENT)
-+	orelse lists:any(fun has_pubsub_event/1, Els);
-+has_pubsub_event(_) ->
++%% ParentNs is the namespace an element without its own is in. A prefix that
++%% is still there was not resolved by the parser: it counts as the one of
++%% pubsub notifications
++-spec has_pubsub_event(xmlel() | cdata(), binary()) -> boolean().
++has_pubsub_event(#xmlel{name = Name, children = Els} = El, ParentNs) ->
++    Ns = case xmpp:get_ns(El) of
++	     <<"">> -> ParentNs;
++	     OwnNs -> OwnNs
++	 end,
++    case binary:split(Name, <<":">>) of
++	[<<"event">>] when Ns == ?NS_PUBSUB_EVENT -> true;
++	[_Prefix, <<"event">>] -> true;
++	_ -> lists:any(fun(Child) -> has_pubsub_event(Child, Ns) end, Els)
++    end;
++has_pubsub_event(_, _) ->
 +    false.
 +
  %%
  %% IQ
  %%
-@@ -587,6 +660,97 @@ get_iq_encapsulated_details(#iq{sub_els = [IqSub]} = Msg) ->
+@@ -587,6 +670,97 @@ get_iq_encapsulated_details(#iq{sub_els = [IqSub]} = Msg) ->
              {error, codec_error, Err}
      end.
  
@@ -290,7 +300,7 @@ index 8b7fe0612..aeee4c1fa 100644
  -spec forward_iq(binary(), jid(), binary(), iq()) -> iq().
  forward_iq(Host, ToplevelTo, Id, Iq) ->
      FromJID = ToplevelTo,
-@@ -619,7 +783,32 @@ get_iq_namespaces(ServerHost, Host) ->
+@@ -619,7 +793,32 @@ get_iq_namespaces(ServerHost, Host) ->
      NsPerms = mod_privilege_opt:iq(ServerHost),
      [#privilege_namespace{ns = Ns, type = get_iq_permission(ServerHost, Host, Perms)} || {Ns, Perms} <- NsPerms].
  

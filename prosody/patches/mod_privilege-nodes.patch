@@ -75,15 +75,16 @@ file.
              end
          else
              ent_priv["iq"] = nil
-@@ -382,6 +409,15 @@
+@@ -382,6 +409,16 @@
      end
  end
  
-+local function has_pubsub_event(element)
++local function has_pubsub_event(element, parent_ns)
 +    -- check if there is a pubsub notification anywhere in the element
-+    if element.name == "event" and element.attr.xmlns == _PUBSUB_NS.."#event" then return true; end
++    local ns = element.attr.xmlns or parent_ns
++    if element.name == "event" and ns == _PUBSUB_NS.."#event" then return true; end
 +    for _, child in ipairs(element.tags) do
-+        if has_pubsub_event(child) then return true; end
++        if has_pubsub_event(child, ns) then return true; end
 +    end
 +    return false
 +end
@@ -91,7 +92,7 @@ file.
  module:hook("message/host", function(event)
      local session, stanza = event.origin, event.stanza
      local privilege_elt = stanza:get_child('privilege', _PRIV_ENT_NS)
-@@ -389,7 +425,12 @@
+@@ -389,7 +426,12 @@
      local _, to_host = jid.split(stanza.attr.to)
      local session_privileges = get_session_privileges(session, to_host)
  
@@ -105,7 +106,7 @@ file.
          if #privilege_elt.tags==1 and privilege_elt.tags[1].name == "forwarded"
              and privilege_elt.tags[1].attr.xmlns==_FORWARDED_NS then
              local message_elt = privilege_elt.tags[1]:get_child('message', 'jabber:client')
-@@ -509,6 +550,64 @@
+@@ -509,6 +551,64 @@
  
  --> IQ permission <--
  
@@ -170,7 +171,7 @@ file.
  module:hook("iq/bare/".._PRIV_ENT_NS..":privileged_iq", function(event)
      local session, stanza = event.origin, event.stanza
      if not stanza.attr.to then
-@@ -609,6 +708,18 @@
+@@ -609,6 +709,18 @@
              )
          )
          return true
