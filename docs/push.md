@@ -61,6 +61,11 @@ used does: writing, typing or reading there holds the push for two
 minutes. A topic set to every message that is in no bookmark stays silent while
 a desktop stands in it.
 
+**A room of this server's own** rings a sleeping phone for as long as the server
+holds its session: a day, or five minutes from the first notice when the app does
+not connect; on Openfire five minutes always. Whom a room rings after that:
+[rooms.md](rooms.md#who-is-rung).
+
 Other clients (Conversations, Monal) use their own push services through the
 server's stock XEP-0357 push. **Not tried: a real push to a phone with somebody
 else's client**, on any server.
@@ -141,6 +146,7 @@ Your app enables push at `push.<domain>` with its token as the node and
 - fpush cannot tell a message from a receipt or a call: whatever the server
   publishes is shown as "New Message".
 - One push in 20 seconds for a phone, one more waits, the rest are dropped.
-- On ejabberd a short failure at Apple or Google costs a phone its registration:
-  one push fails, and the phone stays silent until its app enables push again.
+- fpush says the same `bad-request` when Apple or Google fails for a moment and
+  when Apple refuses a token as wrong. The server keeps the registration at it, so
+  such a phone is pushed to until its app registers again.
 - After a time on apushd, the apps of fpush register again when they connect.

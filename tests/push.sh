@@ -675,6 +675,28 @@ client raw localhost 5223 "bob@$DOMAIN" secret-bob "<message to='carol@$DOMAIN' 
 wait_for 20 eval '[ "$(($(envelopes | wc -l) - before))" -gt 1 ]' || true
 check "a message to it asleep: one more, that one" grep -q '"id":"sleep-2"' <<<"$(opened "$(envelopes | tail -1)")"
 rm -f "$sleeplog"
+
+# The push service answers one publish with an error of its own trouble, as
+# one that is being restarted: hana's phone keeps its registration, and the
+# next message rings. (It was dropped unsaid: silence until the app is opened.)
+ctl register hana "$DOMAIN" secret-hana >/dev/null
+client push localhost 5223 "hana@$DOMAIN" secret-hana "bob@$DOMAIN" Bob "push.$DOMAIN" tok-hana \
+    pushModule=demo "apushEncryptionPublicKey=$pub" >/dev/null 2>&1
+component=$(sed -n 's/^EJABBERD_MACRO_PUSH_COMPONENT=.*password: *"\{0,1\}\([^"} ]*\).*/\1/p' "$state/secrets.env")
+compose stop -t 2 apushd >/dev/null 2>&1
+refuselog=$(mktemp)
+client refuse localhost 5347 "push.$DOMAIN" "$component" internal-server-error cancel >"$refuselog" 2>&1 &
+wait_for 30 grep -qxF ready "$refuselog" || true
+client send localhost 5223 "bob@$DOMAIN" secret-bob "hana@$DOMAIN" "lost on the way" >/dev/null
+wait_for 20 grep -qxF refused "$refuselog" || true
+check "the push service answers hana's push with an internal-server-error" grep -qxF refused "$refuselog"
+compose start apushd >/dev/null 2>&1
+sleep $((window + 5))
+before=$(envelopes | wc -l)
+client raw localhost 5223 "bob@$DOMAIN" secret-bob "<message to='hana@$DOMAIN' type='chat' id='after-1'><body>and now?</body></message>" >/dev/null
+wait_for $((window + 10)) eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+check "the service is back, the next message rings" grep -q '"id":"after-1"' <<<"$(opened "$(envelopes | tail -1)")"
+rm -f "$refuselog"
 hooks_whole compose exec -T ejabberd
 
 if [ "$fail" != 0 ]; then

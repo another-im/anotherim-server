@@ -10,6 +10,9 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
 
 ## 202612.2 (in work)
 
+- **A push service that fails once no longer silences phones** (ejabberd). One error from it, even while it was being
+  restarted, dropped the phone's registration, and nothing came until the app was opened again. Now only an answer that says
+  the device is gone or not accepted does. For every client's push service, not only ours.
 - **No more packages.** A release is source code and container images. You run our images: nothing changes.
   The Debian packages `prosody-modules-anotherim` (published with 20261225.0) and `ejabberd-...` (`make module-deb`) get
   no newer version; what you have installed works on. `make modules SERVER=... OUT=<folder>` lays our modules out as files

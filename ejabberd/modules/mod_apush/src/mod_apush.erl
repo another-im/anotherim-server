@@ -2119,15 +2119,21 @@ push_sibling(LServer, #apush_sibling{node = Node, service = Service, xdata = X} 
     after erase(?SIBLING)
     end.
 
-%% As mod_push takes an answer: an error but a wait drops the registration.
+%% As our patched mod_push takes an answer (ejabberd-push-final-errors.patch),
+%% and our modules for Prosody and Openfire: a final error drops the
+%% registration (a dead token, no valid secret), not a wait, nor what an App
+%% Server in trouble or a server on the way to it says.
 sibling_answer(#apush_sibling{us = {U, S}, node = Node} = Sib, #iq{type = error} = Answer) ->
     case xmpp:get_error(Answer) of
-	#stanza_error{type = wait} ->
-	    ok;
+	#stanza_error{type = Type, reason = Reason}
+	  when Type /= wait, (Reason == 'item-not-found' orelse Reason == 'policy-violation' orelse
+			      Reason == 'forbidden' orelse Reason == 'not-acceptable') ->
+	    ?WARNING_MSG("~ts refused a push for ~ts@~ts (~ts): ~ts, dropping the registration",
+			 [jid:encode(Answer#iq.from), U, S, Node, Reason]),
+	    update_siblings({U, S}, fun(O) -> O == Sib end, []);
 	_ ->
-	    ?WARNING_MSG("~ts refused a push for ~ts@~ts (~ts), dropping the registration",
-			 [jid:encode(Answer#iq.from), U, S, Node]),
-	    update_siblings({U, S}, fun(O) -> O == Sib end, [])
+	    ?INFO_MSG("~ts did not take a push for ~ts@~ts (~ts), the registration is kept",
+		      [jid:encode(Answer#iq.from), U, S, Node])
     end;
 sibling_answer(_Sib, _Answer) ->
     ok.

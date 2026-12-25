@@ -83,7 +83,7 @@ has the change. In the last column:
 
 States of 2026-12-25.
 
-### ejabberd: 17 patches
+### ejabberd: 18 patches
 
 The order they are applied in is in
 [ejabberd/patches/series](../ejabberd/patches/series). The names there begin
@@ -108,6 +108,7 @@ with `ejabberd-`.
 | [`http-upload-slot-timeout`](../ejabberd/patches/ejabberd-http-upload-slot-timeout.patch) | an option for how long an upload may wait to begin: 10 minutes in our image, 5 hours before | the quota counts an announced file for as long | not offered yet |
 | [`http-upload-delete`](../ejabberd/patches/ejabberd-http-upload-delete.patch) | an option that lets a person delete a file they uploaded | only the administrator could, on the disk. As proposed in [xsf/xeps 1584](https://github.com/xsf/xeps/pull/1584), which is open | not offered yet |
 | [`privilege-nodes`](../ejabberd/patches/ejabberd-privilege-nodes.patch) | `mod_privilege` can name the personal nodes (PEP) a gateway may use | before, it was all of them or none; more in [ejabberd.md](ejabberd.md#the-patches) | not offered yet |
+| [`push-final-errors`](../ejabberd/patches/ejabberd-push-final-errors.patch) | `mod_push` drops a device's push registration only when the push service says that the device is gone or not accepted | any error dropped it: a push service restarted at the wrong moment, and the phone stayed silent until its app was opened | not offered yet |
 
 **Ours, new code** (`ejabberd/modules/`):
 

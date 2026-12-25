@@ -4531,6 +4531,17 @@ one_session_window() ->
 	ejabberd_router:route(xmpp:make_iq_result(Taken)),
 	timer:sleep(200),
 	?assertMatch([_], mod_apush:siblings(<<"ann">>, ?THROTTLE)),
+	%% the App Server in trouble, whatever the error's type, or an error that says nothing: kept
+	[begin
+	     [IQ] = Send(msg(<<Who/binary, "@throttle.example/z">>, Full, chat, <<"6">>, [])),
+	     ejabberd_router:route(Answer(IQ)),
+	     timer:sleep(200),
+	     ?assertMatch([_], mod_apush:siblings(<<"ann">>, ?THROTTLE))
+	 end || {Who, Answer} <- [{<<"y1">>, fun(IQ) -> xmpp:make_error(IQ, (xmpp:err_internal_server_error())#stanza_error{type = cancel}) end},
+				  {<<"y2">>, fun(IQ) -> xmpp:make_error(IQ, xmpp:err_service_unavailable()) end},
+				  {<<"y3">>, fun(IQ) -> xmpp:make_error(IQ, xmpp:err_bad_request()) end},
+				  {<<"y4">>, fun(IQ) -> (xmpp:make_iq_result(IQ))#iq{type = error} end},
+				  {<<"y5">>, fun(IQ) -> xmpp:make_error(IQ, (xmpp:err_policy_violation())#stanza_error{type = wait}) end}]],
 	?assertEqual([], window_end())
     end).
 
