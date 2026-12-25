@@ -189,7 +189,9 @@ client send localhost 5223 "bob@$DOMAIN" secret-bob "ann@$DOMAIN" "one" "two" "t
 sleep 1
 now=$(envelopes | wc -l)
 check "three messages at once: one push at once ($((now - before)))" [ "$((now - before))" = 1 ]
-check "counting two" grep -q '"count":2' <<<"$(opened "$(envelopes | tail -1)")"
+summary=$(opened "$(envelopes | tail -1)")
+echo "      its summary: ${summary:-nothing could be opened}"
+check "counting two" grep -q '"count":2' <<<"$summary"
 for _ in $(seq $((window + 10))); do
     [ "$(envelopes | wc -l)" -gt "$now" ] && break
     sleep 1
