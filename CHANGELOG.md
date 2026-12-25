@@ -58,8 +58,8 @@ takes this line.
 - These parts can no longer reach the server's admin API: it listens on the server's own loopback, which they do not
   share.
 - **The Matrix gateway inside ejabberd (`mod_matrix_gw`, `MATRIX_GW=1`) is removed**, switched off since 20261225.0. Its
-  place is matrigram's ([docs/not-yet.md](docs/not-yet.md)). A deployment that had it goes on without it: `make env`,
-  `make up` and the rest say so in one sentence, also when `MATRIX_GW=1` is still given. Its key in `secrets.env`
+  place is matrigram's ([docs/not-yet.md](docs/not-yet.md)). A deployment that had it goes on without it, and
+  `make env` says so in one sentence, also when `MATRIX_GW=1` is still given. Its key in `secrets.env`
   (`MATRIX_KEY`) and its table `matrix_gw` are left alone; a new deployment gets neither.
 - **Packages:** there is no new `ejabberd-mod-matrix-gw`. An installed one stays until `ejabberd-mod-megolm` is upgraded, and
   apt then removes it. Take it out of `ejabberd.yml` first (docs/ejabberd.md).

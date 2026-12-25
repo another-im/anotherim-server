@@ -7,7 +7,8 @@ available yet", unless you name an image of your own (`DELTAGRAM_IMAGE=`,
 reachable.
 
 The Matrix gateway inside ejabberd (`MATRIX_GW=1`) is gone. A deployment that
-had it goes on without it, and `make env` or `make up` says so once. Keep its
+had it goes on without it, and `make env` says so once. Run that before any
+`docker compose` line of these pages. Keep its
 `secrets.env` and database: they hold its Matrix key (`MATRIX_KEY`) and the only
 list of its users' Matrix rooms (the table `matrix_gw`). Nothing here deletes
 them.
