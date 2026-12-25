@@ -238,7 +238,7 @@ not the ntfy app.
 | registration, invitations and rooms behind the proof of work | **61/0** | **59/0** | **59/0** |
 | pushes | **97/0** | in the first row | in the first row |
 | pushes by fpush, Monal's (`PUSH_SERVICE=fpush`) | **68/0** | **68/0** | **65/0** |
-| pushes by ntfy (`NTFY=1`) (3) | **46/0** | **40/0** | **38/0** |
+| pushes by ntfy (`NTFY=1`) (3) | **39/0** | **40/0** | **39/0** |
 | MUX as the rooms (`ROOMS=mux`) | **37/0**, pushes **43/0** | **35/0**, pushes **28/0** | **34/0** |
 | MUX as the rooms, with Telegram | **42/0** | in the first row | in the first row |
 | guests | **62/0** | in the first row | in the first row |
