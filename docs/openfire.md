@@ -36,6 +36,9 @@ A new room is open to others at once, as on the other two servers. A client
 that wants it private sends its settings right after making it. A room keeps
 its history unless its owner turns archiving off.
 
+A room can be put behind a CAPTCHA, as on ejabberd:
+[rooms.md](rooms.md#rooms-behind-a-captcha).
+
 A room rings a phone whose app is closed while the person has it bookmarked to
 be entered by itself. This is for another.im's apps. Any other client is pushed
 for a room as before: while its session, or another device of the person's, is
@@ -64,7 +67,7 @@ its sender: Openfire takes some milliseconds to see that the line is gone.
 Both can be added to a released Openfire 5.1.2 too. What to set, and what is
 off there, is in their READMEs:
 [openfire/plugin](../openfire/plugin/README.md) (push, registration,
-moderation, quota, guests) and
+rooms behind a CAPTCHA, moderation, quota, guests) and
 [openfire/privilege-plugin](../openfire/privilege-plugin/README.md) (XEP-0356
 for gateways). On 5.1.2 there is no moderation. A chat message to a bare
 address reaches one of a person's devices, not all, unless the property

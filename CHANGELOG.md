@@ -13,6 +13,13 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## 202612.2 (in work)
+
+- **Openfire: the proof of work as on ejabberd.** The registration's form starts with the link to a web page that solves it
+  (`https://<domain>:5443/captcha/...`), so Gajim and Dino can register. A room's owner can put the room behind a CAPTCHA
+  (`captcha_protected`): strangers solve it before they come in. Both are our plugin's, without a patch of Openfire.
+- `make test-captcha [SERVER=openfire]`: one script for the forms, the page and the rooms, the same on both servers.
+
 ## 202612.1 — 2026-12-25
 
 The first release: a chat server for your own domain, in containers, set up with a few `make` commands.

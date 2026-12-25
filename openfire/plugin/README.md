@@ -183,7 +183,7 @@ The other modules:
 | tombstones, moderation | on (tombstones with PostgreSQL) | off (below): `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
 | quota | off until `quota.limit` is set: it deletes history | the same, and not tried there |
 | bounds | on | off, not tried there: `plugin.anotherim.bounds.on` = true turns it on |
-| register, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
+| register, captcha, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
 
 What is off is said in the log too. Run on a released 5.1.2 with its embedded
 database (2026-12-24): a message and a call pushed to a phone that is away,
@@ -202,10 +202,10 @@ PostgreSQL.
 
 The accounts, as the ejabberd modules of these names have them. Properties
 are `plugin.anotherim.*`. The tables (`anotherim_tombstones`,
-`anotherim_invites`, `anotherim_clients`) and two triggers on `ofUser` are
+`anotherim_invites`, `anotherim_clients`, `anotherim_captcha_rooms`) and two triggers on `ofUser` are
 made at the start. On another database than PostgreSQL (Openfire's embedded
 one) the plugin loads, and what needs them is off, with one line each in the
-log: tombstones, register (Openfire's own handler stays) and access. The
+log: tombstones, register (Openfire's own handler stays), captcha and access. The
 guests' module needs none.
 
 Take the embedded database for a trial and no more. A released Openfire keeps
@@ -220,7 +220,8 @@ in 719 were in the archive alone, and none with the limit at 10 MB
   '...'` on `anotherim_tombstones`). A deleted account's sessions end for good. The triggers
   stay when the plugin goes.
 - **register**: in place of Openfire's handler for `jabber:iq:register`: the
-  proof of work (ejabberd's `captcha_pow` form), one account per address in
+  proof of work (ejabberd's `captcha_pow` form, its first line the link to
+  the web page, below), one account per address in
   `register.timeout`, invitations (XEP-0401, XEP-0445, XEP-0379) without the
   proof. No client registers a reserved name (`admin`, `support`,
   `postmaster` and the like: `src/main/resources/reserved-names`), by an
@@ -243,9 +244,10 @@ in 719 were in the archive alone, and none with the limit at 10 MB
 
 | property | default | |
 |---|---|---|
-| `register.pow` | 6 | hex digits; 0 none |
+| `register.pow` | 6 | hex digits; 0 none, for the rooms too |
 | `register.timeout` | 600 | seconds, or `infinity` |
 | `register.reserved` | the list of 119 | names divided by spaces, in place of the whole list |
+| `captcha.url` | | the web page's address without the challenge's id, when it is not `https://<domain>:<port>/captcha` |
 | `invites.users` | true | whether accounts may invite accounts |
 | `invites.max`, `invites.expire` | 10, 432000 | accounts by one account's invitations; seconds |
 | `guests.on` | false | turn anonymous logins on once the fence is up |
@@ -258,6 +260,37 @@ in 719 were in the archive alone, and none with the limit at 10 MB
 On an Openfire without `../patches/04-stream-feature-providers.patch` guests
 are asked no proof of work and clients are not told that invitations are
 taken; the log says so at the start.
+
+## captcha
+
+What ejabberd does with `captcha_pow` outside the registration's own form, with
+its words, its page and its script. `tests/captcha.sh` runs the same steps on
+both.
+
+- **The web page** `/captcha/<id>`, on Openfire's port for web clients
+  (`httpbind.port.secure`; 5443 in our image), for clients that cannot solve a
+  proof of work. The browser finds the answer, to be pasted into the client's
+  form; a room's can be sent from the page. It loads nothing from anywhere. It
+  is there while that port is; without it the forms name no page. Behind a
+  proxy of your own set `captcha.url`.
+- **Rooms**: the owner's form has `captcha_protected`. The join of somebody
+  without an affiliation is held, and a message with the challenge goes to them
+  (XEP-0158). Solved, the join goes on; wrong, or after 120 seconds, it is
+  refused `not-authorized`. A second join takes the first one's place. The pass
+  lasts an hour, counted anew when they leave, and ends with a moderator's kick.
+- It uses the rooms' `MUCEventDelegate`. A service that has one of another
+  plugin's keeps it, and its rooms cannot be behind a CAPTCHA; the log says so.
+- When the plugin is unloaded such rooms let everybody in.
+
+At most 100 challenges of one address (a registration's, a guest's), one
+account or one other server are open, and 5000 of each kind: a new one pushes
+the oldest out, nobody is refused. Passes: 10,000. All in memory: after a
+restart people are asked again.
+
+What differs from ejabberd: only the address that was asked may answer in the
+client; the page of a registration takes no answer; the page is in English
+alone; no `captcha_whitelist` (make them members); a join of more than 4096
+characters is refused.
 
 ## quota
 

@@ -70,6 +70,7 @@
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
 #   make test-web [SERVER=] BROWSER_IMAGE=  live: the web client in a real browser, with no way out to the
 #                                      internet (tests/web.sh)
+#   make test-captcha [SERVER=openfire]  live: the proof of work of registrations and rooms, its web page (tests/captcha.sh)
 #   make test-parts                    live: ejabberd with TACKYGRAM=1 and MUX=1 together, both connected (tests/parts.sh)
 #   make test-domains [LIVE=1]         MORE_DOMAINS: what make env writes and refuses (tests/domains.sh)
 #   make test-rooms [SERVER=prosody] [LIVE=1]  ROOMS=mux: what make env writes and refuses (tests/rooms.sh)
@@ -672,6 +673,10 @@ forget:
 
 # The web client (WEB=1) in a real browser, two people, on networks without a
 # way out: BROWSER_IMAGE, an image with node and chromium (tests/web.sh). ~4 min.
+.PHONY: test-captcha
+test-captcha:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/captcha.sh $(server)
+
 .PHONY: test-web
 test-web:
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) BROWSER_IMAGE=$(BROWSER_IMAGE) tests/web.sh $(server)

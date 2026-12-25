@@ -4,6 +4,9 @@
  */
 package im.another.openfire.server.register;
 
+import im.another.openfire.server.captcha.Challenges;
+import im.another.openfire.server.captcha.Form;
+import im.another.openfire.server.captcha.Page;
 import im.another.openfire.server.common.Addresses;
 import im.another.openfire.server.common.Hashcash;
 import im.another.openfire.server.common.RateLimit;
@@ -30,6 +33,7 @@ import org.xmpp.packet.StreamError;
 import java.lang.ref.WeakReference;
 import java.sql.SQLException;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * In-band registration (XEP-0077) in place of Openfire's own handler, which IQRouter falls back to when this one is
@@ -62,6 +66,8 @@ class RegisterHandler extends IQHandler {
     private final Accounts accounts;
     private final Invites invites;
     private final Contacts contacts;
+    private final Challenges challenges;
+    private final UnaryOperator<String> page;
     private final RateLimit rate = new RateLimit(20_000);
 
     /** A request refused with an error. */
@@ -74,12 +80,15 @@ class RegisterHandler extends IQHandler {
         }
     }
 
-    RegisterHandler(Function<JID, ClientSession> sessions, Accounts accounts, Invites invites, Contacts contacts) {
+    RegisterHandler(Function<JID, ClientSession> sessions, Accounts accounts, Invites invites, Contacts contacts,
+            Challenges challenges, UnaryOperator<String> page) {
         super("Registration with proof of work and invitations");
         this.sessions = sessions;
         this.accounts = accounts;
         this.invites = invites;
         this.contacts = contacts;
+        this.challenges = challenges;
+        this.page = page;
     }
 
     static int difficulty() {
@@ -199,37 +208,28 @@ class RegisterHandler extends IQHandler {
         }
         Hashcash.Challenge challenge = new Hashcash.Challenge(Hashcash.randomHex(16), accounts.domain().getDomain(),
             Hashcash.label(difficulty()), Hashcash.now() + Hashcash.LIFETIME_MS);
+        if (session.getSessionData(CHALLENGE) instanceof Hashcash.Challenge before) {
+            challenges.drop(before.id());
+        }
         session.setSessionData(CHALLENGE, challenge);
+        challenges.registration(Addresses.of(session), challenge);
+        query.add(challengeForm(challenge, packet.getID(), page.apply(challenge.id())));
         query.addElement("instructions").setText("You need a client that supports x:data and CAPTCHA to register");
-        query.add(challengeForm(challenge, packet.getID()));
         return reply;
     }
 
-    /** ejabberd's registration form with captcha_pow: the clients solve the field SHA-256, whose label is the suffix. */
-    static Element challengeForm(Hashcash.Challenge challenge, String stanzaId) {
+    /** ejabberd's registration form with captcha_pow; URL: the challenge's web page, first, since Dino shows one line alone. */
+    static Element challengeForm(Hashcash.Challenge challenge, String stanzaId, String url) {
         DataForm form = new DataForm(DataForm.Type.form);
+        if (url != null) {
+            form.addInstruction(Page.instruction(url));
+        }
         form.addInstruction(INSTRUCTIONS);
-        field(form, "FORM_TYPE", FormField.Type.hidden, null, NAMESPACE);
-        field(form, "username", FormField.Type.text_single, "User", null).setRequired(true);
-        field(form, "password", FormField.Type.text_private, "Password", null).setRequired(true);
-        field(form, "from", FormField.Type.hidden, "Attribute 'to' of stanza that triggered challenge", challenge.prefix());
-        field(form, "challenge", FormField.Type.hidden, "Challenge ID", challenge.id()).setRequired(true);
-        field(form, "sid", FormField.Type.hidden, "Stanza ID", stanzaId == null ? "" : stanzaId);
-        field(form, "SHA-256", FormField.Type.text_single, challenge.label(), null).setRequired(true);
+        Form.field(form, "FORM_TYPE", FormField.Type.hidden, null, NAMESPACE);
+        Form.field(form, "username", FormField.Type.text_single, "User", null).setRequired(true);
+        Form.field(form, "password", FormField.Type.text_private, "Password", null).setRequired(true);
+        Form.challenge(form, challenge, stanzaId);
         return form.getElement();
-    }
-
-    private static FormField field(DataForm form, String var, FormField.Type type, String label, String value) {
-        FormField field = form.addField();
-        field.setVariable(var);
-        field.setType(type);
-        if (label != null) {
-            field.setLabel(label);
-        }
-        if (value != null) {
-            field.addValue(value);
-        }
-        return field;
     }
 
     private IQ register(IQ packet, LocalClientSession session) throws Exception {
@@ -268,7 +268,7 @@ class RegisterHandler extends IQHandler {
     }
 
     /** The stream's challenge, used up by any answer. */
-    private static void checkProof(Element query, LocalClientSession session) throws Refused {
+    private void checkProof(Element query, LocalClientSession session) throws Refused {
         if (query.element(QName.get("x", "jabber:x:data")) == null) {
             throw new Refused(PacketError.Condition.not_allowed, "You need a client that supports x:data and CAPTCHA to register");
         }
@@ -277,7 +277,11 @@ class RegisterHandler extends IQHandler {
         if (id == null || solution == null) {
             throw new Refused(PacketError.Condition.bad_request, "Incorrect CAPTCHA submit");
         }
-        if (!(session.removeSessionData(CHALLENGE) instanceof Hashcash.Challenge challenge)
+        Object given = session.removeSessionData(CHALLENGE);
+        if (given instanceof Hashcash.Challenge used) {
+            challenges.drop(used.id());
+        }
+        if (!(given instanceof Hashcash.Challenge challenge)
                 || !challenge.id().equals(id) || !challenge.solvedBy(solution, Hashcash.now())) {
             throw new Refused(PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
         }

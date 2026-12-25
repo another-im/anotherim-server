@@ -341,6 +341,8 @@ check "with it, RESERVED_NAMES is that list (no admin by name there)" line "$t/s
 check "Openfire's anonymous logins are off at every start: the plugin turns them on once its fence is up" \
     eval 'grep -qx "xmpp.auth.anonymous = false" "$root/openfire/openfire.properties" && grep -qxF "plugin.anotherim.guests.on = \${GUESTS}" "$root/openfire/openfire.properties"'
 check "the Openfire plugin's list is the file itself" cmp -s "$root/reserved-names" "$root/openfire/plugin/src/main/resources/reserved-names"
+check "the proof of work's web page runs the same script on Openfire as on ejabberd" \
+    cmp -s <(sed -n '/^+pow_script() ->/,/^+    >>\./s/^+      "\(.*\)\\n"$/\1/p' "$root/ejabberd/patches/ejabberd-captcha-pow-web.patch") "$root/openfire/plugin/src/main/resources/captcha/pow.js"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
 check "SERVER=openfire: no line without the file" eval '! grep -q RESERVED "$t/state/ro.$D/settings.env"'
 printf '%s\n' root front.desk > "$t/state/ro.$D/reserved-names"
