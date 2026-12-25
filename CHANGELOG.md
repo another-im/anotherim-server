@@ -30,6 +30,10 @@ Openfire:
   named before must be named again.
 - A mention in a MUX room is in the person's archive too.
 - A request to a name nobody has is answered with an error. The gateways waited in vain.
+- A bookmark for a room with an address over 100 characters was lost, and took with it what others had stored in the same
+  moment. Up to 600 characters are kept now, a longer one is refused, and nobody's things go with another's.
+- A room whose name has more than 50 characters before the `@` is refused. Before, it was gone after a restart.
+- A picture somebody has taken away is gone from the vCard too.
 - With tackygram 0.7 Telegram's groups appear by themselves; with 0.6 they come as invitations, as before.
 
 ## 20261225.2 — 2026-12-25
