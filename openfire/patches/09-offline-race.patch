@@ -13,7 +13,9 @@ sender are delivered in order.
 The messages that were read from the store were removed by deleting all
 messages of the user, including any that was stored after they were read. Only
 the messages that were read are deleted now, and a message that another
-session obtained at the same time is not delivered twice.
+session obtained at the same time is not delivered twice. Messages that were
+stored in the same millisecond are returned in the order in which these were
+stored.
 
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java b/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
 index 51699b3..8b9d85e 100644
@@ -47,7 +49,7 @@ index 51699b3..8b9d85e 100644
          else
          {
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStore.java b/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStore.java
-index 8802e68..b8cb3ae 100644
+index 8802e68..546692c 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStore.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStore.java
 @@ -44,6 +44,7 @@ import java.time.Instant;
@@ -58,6 +60,15 @@ index 8802e68..b8cb3ae 100644
  import java.util.regex.Matcher;
  import java.util.regex.Pattern;
  
+@@ -64,7 +65,7 @@ public class OfflineMessageStore extends BasicModule implements UserEventListene
+         "INSERT INTO ofOffline (username, messageID, creationDate, messageSize, stanza) " +
+         "VALUES (?, ?, ?, ?, ?)";
+     private static final String LOAD_OFFLINE =
+-        "SELECT stanza, creationDate, messageID FROM ofOffline WHERE username=? ORDER BY creationDate ASC";
++        "SELECT stanza, creationDate, messageID FROM ofOffline WHERE username=? ORDER BY creationDate ASC, messageID ASC";
+     private static final String LOAD_OFFLINE_MESSAGE =
+         "SELECT stanza FROM ofOffline WHERE username=? AND creationDate=?";
+     private static final String SELECT_COUNT_OFFLINE =
 @@ -218,7 +219,8 @@ public class OfflineMessageStore extends BasicModule implements UserEventListene
      /**
       * Returns a Collection of all messages in the store for a user.
@@ -715,10 +726,10 @@ index 0000000..7e5d4d7
 +}
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageStoreConcurrencyTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageStoreConcurrencyTest.java
 new file mode 100644
-index 0000000..37d96c7
+index 0000000..8e0ca47
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageStoreConcurrencyTest.java
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,230 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -855,6 +866,27 @@ index 0000000..37d96c7
 +        assertEquals(List.of("1", "2"), first);
 +        assertEquals(List.of(), second);
 +        assertEquals(List.of("jane:3"), stored());
++    }
++
++    /**
++     * Asserts that messages that were stored in the same millisecond are returned in the order in which these were stored.
++     */
++    @Test
++    public void testMessagesOfSameMomentAreReturnedInOrder() throws Exception
++    {
++        // Setup test fixture.
++        for (final long messageID : List.of(3L, 1L, 4L, 2L)) {
++            store("john", messageID);
++        }
++        try (final Statement statement = database.createStatement()) {
++            statement.execute("UPDATE ofOffline SET creationDate = '000000000000001'");
++        }
++
++        // Execute system under test.
++        final List<String> result = getMessages("john");
++
++        // Verify results.
++        assertEquals(List.of("1", "2", "3", "4"), result);
 +    }
 +
 +    /**
