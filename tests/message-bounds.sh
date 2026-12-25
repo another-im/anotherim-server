@@ -192,7 +192,7 @@ for a in ann bob bounds; do
 done
 check "nor has the room's history" has "history: some, over: none"
 if [ -n "${MUX_IMAGE:-}" ]; then
-    for w in "elements 4094" "elements 4095" "elements 4096" "depth 64" "size 262000"; do
+    for w in "elements 4094" "elements 4095" "elements 4096" "depth 64" "size 261900"; do
         check "the most a client may send reaches everybody in a MUX room ($w)" has "$w: delivered"
     done
     check "and its archive" has "archive of the MUX room: 10 of 10"

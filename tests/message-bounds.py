@@ -327,7 +327,7 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
         hall = next(r.iter("{https://ns.another.im/mux/0}created")).get("room")
         x.join(ann.s, hall, "ann")
         x.join(bob.s, hall, "bob")
-        for kind, amount in (("elements", 4094), ("elements", 4095), ("elements", 4096), ("depth", 64), ("size", 262000)):
+        for kind, amount in (("elements", 4094), ("elements", 4095), ("elements", 4096), ("depth", 64), ("size", 261900)):    # (the short one behind it may be read with it, and ejabberd counts both)
             id_ = "mux-%s-%d" % (kind, amount)
             ann.s.write(message(hall, "groupchat", id_, kind, amount))
             ann.s.write(small(hall, "groupchat", id_ + "-after"))
