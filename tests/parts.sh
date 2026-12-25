@@ -23,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 COMPOSE=${COMPOSE:-$ENGINE compose}
 IMAGE=${IMAGE:?IMAGE=<the image of the server>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 project anotherim-parts-test
