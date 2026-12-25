@@ -150,6 +150,9 @@ out=$(enable carol hibernate "join=$room/carol" "${apush_fields[@]}")
 check "the another.im phone enables push, hibernating inside the MUX room ($(head -1 <<<"$out" | cut -c1-80))" matches "^push: result"
 out=$(enable faye hibernate "join=$room/faye")
 check "the plain phone enables push, hibernating inside the MUX room ($(head -1 <<<"$out" | cut -c1-80))" matches "^push: result"
+# (the room's notices of who came may have woken pia by now, and apushd wakes a
+# device once in 15 s: the message below is to be a wake of its own)
+sleep 16
 for u in carol faye olga pia mona; do last[$u]=$(kinds tok-$u); done
 o0=$(offline olga) p0=$(offline pia)
 rung() { local u; for u; do [ "$(kinds tok-$u)" != "${last[$u]}" ] || return 1; done; }     # rung USER...: apushd has something new for each
