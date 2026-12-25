@@ -55,6 +55,8 @@ What changed since 20261225.1. How to update: [docs/update-backup.md](docs/updat
 - **ejabberd: a room rings the phone though a desktop stands in it.** Before, a desktop left on in a room, or merely online
   with the rooms of MUX, kept every message there from a phone whose app is closed. Now only a desktop that is used does,
   for two minutes, as with direct messages. Only for our apps, in rooms they have in their bookmarks.
+- **ejabberd: an old line of a room no longer rings a sleeping phone.** It did when a desktop signed in and was busy for more
+  than five seconds while its rooms sent their last lines.
 - ejabberd in a cluster: while nodes are updated one after the other, an old node logs errors that name `seen_here`,
   `disabled_here` or `sent_here`, the last for every message somebody writes into a room. They end with the update.
 - **Prosody: a phone rings for its rooms while a desktop of the same person is on.** A desktop left standing in a room, or
