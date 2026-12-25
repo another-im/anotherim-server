@@ -103,6 +103,7 @@ esac
 command -v ready >/dev/null || ready() { client offer localhost 5223 $DOMAIN 2>/dev/null | grep -q '^sasl'; }
 overlay() {     # nothing published on the host; the databases in RIG_TMP; the Delta Chat gateway's name, for the test to be
     { echo "services:"; echo "  $SERVER: {ports: !reset []$([ $SERVER = ejabberd ] || echo ", environment: {DELTAGRAM: 1}")}"
+      [ $SERVER = ejabberd ] || echo "  turn: {ports: !reset []}"
       if [ -n "$mem" ]; then
           echo "volumes:"
           for v in $stores; do
