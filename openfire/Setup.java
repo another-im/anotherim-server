@@ -105,13 +105,6 @@ public class Setup {
         return v;
     }
 
-    /** A switch of the environment. */
-    static boolean on(String name, String otherwise) {
-        String v = env.getOrDefault(name, otherwise);
-        if (!v.equals("0") && !v.equals("1")) throw new IllegalStateException(name + " is 0 or 1, not '" + v + "'");
-        return v.equals("1");
-    }
-
     /** The names openfire.properties uses beside the environment's own. */
     static void derive() {
         String domain = need("XMPP_DOMAIN");
@@ -121,8 +114,9 @@ public class Setup {
         boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));
         if (mux && !guests) say("the image has no plugin of ours: the rooms take no guests");
         env.put("GUESTS", Boolean.toString(guests));
-        env.put("PLAIN_PUSH", Boolean.toString(!on("APUSHD", "1")));
-        env.put("CLOSED_PUSH", Boolean.toString(on("PUSH_FENCE", "0")));
+        String apushd = env.getOrDefault("APUSHD", "1");
+        if (!apushd.equals("0") && !apushd.equals("1")) throw new IllegalStateException("APUSHD is 0 or 1, not '" + apushd + "'");
+        env.put("PLAIN_PUSH", Boolean.toString(apushd.equals("0")));
         env.put("GUEST_MECH", guests ? ",ANONYMOUS" : "");
         env.put("GUEST_SERVICES", "conference." + domain + (mux && !roomsAreMux() ? ",mux." + domain : ""));
         URI url = URI.create(need("UPLOAD_URL"));

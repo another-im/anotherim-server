@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class StockPushTest {
     private final Fakes ann = new Fakes();
     private final List<IQ> refused = new ArrayList<>();
-    private final StockPush push = new StockPush(ann, ann, (user, task) -> task.run(), refused::add, true);
+    private final StockPush push = new StockPush(ann, ann, (user, task) -> task.run(), refused::add);
 
     StockPushTest() {
         ann.decider.plain(true);
@@ -90,9 +90,6 @@ class StockPushTest {
         }
         push.interceptPacket(iq("elsewhere.example", "example.com"), null, true, false);
         push.interceptPacket(iq("push.example.com", "elsewhere.example"), null, true, false);
-        // open to all on purpose
-        new StockPush(ann, ann, (user, task) -> task.run(), refused::add, false)
-            .interceptPacket(iq("elsewhere.example", "push.example.com"), null, true, false);
         assertEquals(3, refused.size());
     }
 
