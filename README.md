@@ -3,6 +3,8 @@
 A chat server for your own domain. It is a standard XMPP server that you set up
 with a few `make` commands and run with Docker or Podman. Any XMPP client can
 use it: Dino, Gajim, Conversations, or another.im's own apps.
+What works with Dino, Conversations and Psi, tried by hand on all three servers:
+[docs/clients.md](docs/clients.md).
 
 ## What you get
 
