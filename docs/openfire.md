@@ -52,6 +52,10 @@ Two things a client may ask for are missing: in a moderated room the request
 to speak (the owner or a moderator gives the voice), and the list of a personal
 node's items by service discovery (they are read by pubsub).
 
+Messages for somebody who is away wait up to 1 MiB a person; what goes over
+that is kept in the archive alone, and an app that does not read the archive
+does not show it.
+
 A message for a gateway in the moment it is killed can be lost with no error to
 its sender: Openfire takes some milliseconds to see that the line is gone.
 
