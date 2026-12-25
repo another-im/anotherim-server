@@ -122,11 +122,11 @@ check "a make env without SERVER keeps openfire and its settings" \
     eval 'grep -qx SERVER=openfire "$state/compose.env" && grep -qx REGISTRATION_TIMEOUT=infinity "$state/settings.env"'
 # the users' bookmarks are the Telegram gateway's from tackygram 0.7 on, known by the image's tag
 out=$(for i in x.test/tackygram:0.6 x.test/tackygram:0.6.6 localhost/tackygram:0.6.5-review x.test/tackygram:0.7.0-rc2 x.test:5000/tackygram:0.10 \
-        x.test/tackygram@sha256:0000000000000000000000000000000000000000000000000000000000000000 localhost/mine; do
+        x.test/tackygram@sha256:0000000000000000000000000000000000000000000000000000000000000000 localhost/mine x.test/tackygram:latest x.test/tackygram; do
     menv TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE=$i >/dev/null; echo "$i $(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")"; done | sed 's/^[^ ]*tackygram//')
 menv TACKYGRAM=0 TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" >/dev/null
-check "make env: no bookmarks for a Telegram gateway of 0.6, for any other image yes ($(xargs <<<"$out" | tr -d '\n' | cut -c1-200))" \
-    [ "$(awk '{print $NF}' <<<"$out" | xargs)" = "0 0 0 1 1 1 1" ]
+check "make env: bookmarks for a Telegram gateway from 0.7 on, or by a digest or a local name ($(xargs <<<"$out" | tr -d '\n' | cut -c1-200))" \
+    [ "$(awk '{print $NF}' <<<"$out" | xargs)" = "0 0 0 1 1 1 1 0 0" ]
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))

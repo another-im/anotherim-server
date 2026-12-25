@@ -42,10 +42,14 @@ openfire_secret() { # openfire_secret NAME: its value in secrets.env, made once
     sed -n "s/^OPENFIRE_$1=//p" "$state/secrets.env"
 }
 
-# Whether the Telegram gateway is granted the users' room bookmarks: not up to tackygram 0.6, by its image's tag, which takes
-# Openfire's refusal of a publish for a success and loses its groups; an image that does not say its version is taken for newer
+# Whether the Telegram gateway is granted the users' room bookmarks. Not up to tackygram 0.6, which takes Openfire's refusal of
+# a publish for a success and loses its groups; without the grant a newer one only sends invitations. So a tag that says no
+# version (latest) counts as old; a digest alone, or an image of this machine (localhost/, no registry), as new
 openfire_bookmarks() {
-    case ${1%%@*} in *:v0.[0-6]|*:v0.[0-6][.-]*|*:0.[0-6]|*:0.[0-6][.-]*) echo 0 ;; *) echo 1 ;; esac
+    last=${1%%@*}; last=${last##*/}
+    case $last in *:*) tag=${last#*:} ;; *) tag= ;; esac
+    case $tag in 0.[0-6]|0.[0-6][.-]*|v0.[0-6]|v0.[0-6][.-]*) echo 0; return ;; [0-9]*|v[0-9]*) echo 1; return ;; esac
+    case $1 in localhost/*) echo 1 ;; */*@*) [ -n "$tag" ] && echo 0 || echo 1 ;; */*) echo 0 ;; *) echo 1 ;; esac
 }
 
 openfire_settings() {
