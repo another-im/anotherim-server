@@ -100,7 +100,7 @@ final class Lanes {
     }
 
     void start() {
-        clock.scheduleWithFixedDelay(() -> lanes.forEach(Lane::tick), TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
+        clock.scheduleWithFixedDelay(() -> lanes.forEach(lane -> guarded(lane::tick)), TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
     }
 
     /** Runs a task now and then beside the lanes. */
@@ -173,10 +173,10 @@ final class Lanes {
         return System.nanoTime() / 1_000_000;
     }
 
-    private static void guarded(Runnable task) {
+    static void guarded(Runnable task) {
         try {
             task.run();
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (Exception | Error e) { // whatever it is: a clock's task that throws is never run again
             Log.error("A push decision failed", e);
         }
     }
