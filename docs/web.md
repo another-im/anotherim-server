@@ -98,4 +98,4 @@ an authority of your own.
 |---|---|---|
 | `WEB` | 1: the web client | 0 |
 | `WEB_PORT` | its port on the host's loopback, for your proxy | 5446 |
-| `WEB_IMAGE` | another image | `anotherim-js-web:0.10.6` |
+| `WEB_IMAGE` | another image | `anotherim-js-web:0.11-rc2` |

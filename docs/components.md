@@ -175,7 +175,7 @@ data is its own and stays), its image, its ports.
 | `domains`, `domains_why` | `many` when it can have more domains beside the first (`MORE_DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |
-| `note` | a few words `make show` says beside its name | `experimental in this release: ...` (Openfire) |
+| `note` | a few words `make show` says beside its name | `built from Openfire's main branch` (Openfire) |
 | `port` | as a part's | `5222/tcp clients, STARTTLS` |
 
 Its hooks in `<server>/env.sh`: `<server>_check` (refuse the settings it

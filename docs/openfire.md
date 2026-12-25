@@ -1,4 +1,4 @@
-# Openfire (experimental)
+# Openfire
 
 ```sh
 make env   SERVER=openfire DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
@@ -11,7 +11,7 @@ The account `admin` is there from the first start; its password is
 `ADMIN_PASSWORD` in `state/<domain>/openfire.env`. `HEAP=1g` at `make env`
 bounds the Java heap (512m unless given).
 
-**It is experimental.** It is built from Openfire's main branch (5.2.0 to be),
+It is built from Openfire's main branch (5.2.0 to be),
 with patches and our plugin, and has the gaps listed in
 [servers.md](servers.md). Before you start, give the uploads a disk of their
 own; mind that its uploads' path is `/httpfileupload/`: [uploads.md](uploads.md).
@@ -47,10 +47,6 @@ contact again mends it.
 
 Going back to 20261225.1 takes one command first:
 [update-backup.md](update-backup.md#restoring-the-database).
-
-Two things a client may ask for are missing: in a moderated room the request
-to speak (the owner or a moderator gives the voice), and the list of a personal
-node's items by service discovery (they are read by pubsub).
 
 Messages for somebody who is away wait up to 1 MiB a person; what goes over
 that is kept in the archive alone, and an app that does not read the archive

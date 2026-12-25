@@ -556,7 +556,9 @@ pg-schema:
 # still (all did up to 20261225.1) an engine may refuse to remove the
 # server's container ('has dependent containers which must be removed before
 # it'), and compose up alone ended there with an error: such a deployment is
-# taken down first and all of it started again. Before that
+# taken down first and all of it started again, those that share the network
+# before the rest: compose.yaml no longer says that they do, so compose
+# would take them away in any order and meet the same error. Before that
 # taking down, the images that are not on the machine are fetched: a name
 # mistyped or a registry away then leaves the old containers running (the
 # engine is asked, not compose, which asks for a :latest that is here too). Then,
@@ -585,6 +587,8 @@ up:
 	            { echo "make up: the image $$i is not here and cannot be fetched: nothing is stopped. See its name (make show), or build it (make image)" >&2; exit 1; }; \
 	    done; \
 	    echo "make up: $(server)'s container is made anew, and some of this deployment's containers share its network (as all did up to 20261225.1): all of them are stopped first and started again; volumes are not touched"; \
+	    shared=$$(for i in $$($(compose) ps -aq); do $(ENGINE) inspect -f '{{.HostConfig.NetworkMode}} {{.Id}}' $$i; done | sed -n 's/^container:[^ ]* //p'); \
+	    $(ENGINE) stop $$shared >/dev/null && $(ENGINE) rm $$shared >/dev/null; \
 	    $(compose) down --remove-orphans; \
 	fi
 	$(compose) up -d --remove-orphans

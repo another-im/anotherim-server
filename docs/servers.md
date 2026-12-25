@@ -8,7 +8,7 @@ use the same commands, the same state directory and the same parts.
 |---|---|
 | **ejabberd** (default) | you want open registration, several domains, a cluster, or many users |
 | **Prosody** | you want a small server where people come by invitation. PostgreSQL queries hold up its one process, so think of some hundreds of users |
-| **Openfire** | you want to try it. It is **experimental here**: built from its main branch, not from a release |
+| **Openfire** | you already know Openfire. It is built from its main branch, not from a release |
 
 How each is made and run: [ejabberd.md](ejabberd.md),
 [prosody.md](prosody.md), [openfire.md](openfire.md).

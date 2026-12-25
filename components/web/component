@@ -5,7 +5,7 @@ title=the web client
 switch=WEB
 order=5
 image=WEB_IMAGE
-image_default=anotherim-js-web:0.10.6
+image_default=anotherim-js-web:0.11-rc2
 # the same file with every server and on every host of a cluster: it asks nothing of the server
 compose_ejabberd=compose.web.yaml
 compose_ejabberd_cluster=compose.web.yaml
