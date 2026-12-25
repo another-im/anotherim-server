@@ -91,7 +91,8 @@ while another device of the same person is online outside the room.
 On Prosody a desktop left on silences no phone: only one that is used does. A
 phone whose app is closed rings for a room, also one of the server's own, while
 a desktop stands in it; typing or reading there holds it for two minutes, and
-what was read does not ring. The phone's app must know the room.
+what was read does not ring. The phone's app must know the room: a topic set to
+every message that is in no bookmark stays silent while a desktop stands in it.
 
 ## Options of MUX
 

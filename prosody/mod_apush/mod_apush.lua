@@ -1629,27 +1629,24 @@ local function is_from_us(username, account, msg, room)
 	return false;
 end
 
--- An old line, sent at a join: with the room's own delay; or with a
--- person's (an Openfire's room names the author there) in the minute after
--- the session entered. Later that is a line sent late, and new here; and a
--- gateway's delay, a bare domain's, says when it was written.
-local ENTERING_MS = 60000;
+-- An old line, sent at a join. A room sends its history and then its
+-- subject (XEP-0045, 7.2.2): until that has come to the session any delay is
+-- history, whoever it names (an Openfire's room names the author). Later
+-- only the room's own: anybody may put another into a line of his.
 module:hook("pre-presence/full", function (event)
 	local origin, room, t = event.origin, key(event.stanza.attr.to), event.stanza.attr.type;
 	if not room or origin.type ~= "c2s" then return end
 	if t == "unavailable" then
-		if origin.apush_entered then origin.apush_entered[room] = nil end
+		if origin.apush_entering then origin.apush_entering[room] = nil end
 	elseif t == nil and child(event.stanza, "x", NS.muc) then
-		origin.apush_entered = origin.apush_entered or {};
-		origin.apush_entered[room] = now_ms();
+		origin.apush_entering = origin.apush_entering or {};
+		origin.apush_entering[room] = true;
 	end
 end, 100);
-local function is_old_line(msg, room, session)
-	local entered = session and session.apush_entered and session.apush_entered[room];
+local function is_old_line(msg, room, entering)
 	for delay in msg:childtags("delay", NS.delay) do
-		local node, _, resource = jid_split(delay.attr.from);
-		if node and not resource and key(delay.attr.from) == room then return true end
-		if node and key(delay.attr.from) ~= room and entered and now_ms() - entered < ENTERING_MS then return true end
+		local _, _, resource = jid_split(delay.attr.from);
+		if entering and entering[room] or key(delay.attr.from) == room and not resource then return true end
 	end
 	return false;
 end
@@ -1667,9 +1664,12 @@ module:hook("message/full", function (event)
 	local msg = event.stanza;
 	if msg.attr.type ~= "groupchat" then return end
 	local username, _, resource = jid_split(msg.attr.to);
-	if not username or not host_sessions[username] or next(phones_of(username)) == nil then return end
-	local room = key(msg.attr.from);
-	if not room or not select(3, jid_split(msg.attr.from)) or is_old_line(msg, room, sessions_of(username)[resource]) then return end
+	if not username or not host_sessions[username] then return end
+	local session, room = sessions_of(username)[resource], key(msg.attr.from);
+	local entering = session and session.apush_entering;
+	if entering and entering[room] and msg:get_child("subject") and not msg:get_child("body") then entering[room] = nil end
+	if next(phones_of(username)) == nil then return end
+	if not room or not select(3, jid_split(msg.attr.from)) or is_old_line(msg, room, entering) then return end
 	local kind;
 	tell_phones(username, msg, function (push_info)
 		local reg = push_info.apush;

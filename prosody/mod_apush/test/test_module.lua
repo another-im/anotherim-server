@@ -1635,17 +1635,37 @@ do
 	eq("a gateway's delay is no such thing", got(), "all message h2"); whole(21);
 	reaches(line("h3", { more = delay(HALL .. "/bob") }));
 	eq("nor an occupant's", got() ~= "", true); whole(21); got();
-	-- an Openfire's room names the author in its history's delay: old while the desktop is entering
-	local function enters(room) fire("pre-presence/full", { origin = desktop, stanza = st.presence({ to = room .. "/annie" }):tag("x", { xmlns = "http://jabber.org/protocol/muc" }):reset() }) end
+	-- until the room's subject has come any delay is history: an Openfire's room names the author in it
+	local function enters(room, x)
+		local p = st.presence({ to = room .. "/annie" });
+		if x ~= false then p:tag("x", { xmlns = "http://jabber.org/protocol/muc" }):reset() end
+		fire("pre-presence/full", { origin = desktop, stanza = p });
+	end
+	local function subject(from, inner) fire("message/full", { origin = {}, stanza = msg(from, inner or "<subject/>", { type = "groupchat", to = ME .. "/desktop" }) }) end
 	enters(HALL);
 	reaches(line("h4", { more = delay "eve@x.test/home" }));
-	eq("a person's delay just after the desktop entered: an old line", got(), "");
 	reaches(line("h5", { more = delay "gateway.test" }));
-	eq("a gateway's not even then", got(), "all message h5"); whole(21); got();
-	reaches(line "h6");
-	eq("a line without one is a new line then", got(), "all message h6"); whole(61); got();
+	whole(70);
+	reaches(line("h6", { more = delay "eve@x.test/home" }));
+	eq("history before the subject, whoever the delay names, however long", got(), "");
+	subject(HALL .. "/bob", "<subject>s</subject><body>words</body>"); whole(61); got();
 	reaches(line("h7", { more = delay "eve@x.test/home" }));
-	eq("a person's delay later: sent late, and new here", got(), "all message h7"); whole(21); got();
+	eq("a line with words is not the room's subject", got(), "");
+	reaches(line "h8");
+	eq("a line without one is a new line even then", got(), "all message h8"); whole(61); got();
+	subject(HALL);
+	reaches(line("h9", { more = delay "eve@x.test/home" }));
+	eq("after the subject a person's delay is a line sent late, and new", got(), "all message h9"); whole(21); got();
+	enters(HALL, false);
+	reaches(line("h10", { more = delay "eve@x.test/home" }));
+	eq("a new nick or status is no new entering", got(), "all message h10"); whole(21); got();
+	-- the subject passes while no phone is registered
+	enters(HALL);
+	local kept = stores.cloud_notify.ann; stores.cloud_notify.ann = {}; whole(31);
+	subject(HALL .. "/bob", "<subject>s</subject>");
+	stores.cloud_notify.ann = kept; whole(31);
+	reaches(line("h11", { more = delay "eve@x.test/home" }));
+	eq("a subject counts with no phone registered too", got(), "all message h11"); whole(21); got();
 	reaches(line("s1", { inner = "<subject>new</subject>" }));
 	reaches(line("s2", { inner = "<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>" }));
 	reaches(line("s3", { type = "error" }));
