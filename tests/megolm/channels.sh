@@ -52,6 +52,9 @@ lastdiffer() {
 
 for u in dora erin frank; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null 2>&1; done
 compose exec -T device sh -c 'rm -rf /scratch/*' >/dev/null 2>&1
+# again SERVICE: a new container on the same volume, where podman cannot start
+# the old one ("creating overlay mount ... device or resource busy")
+again() { echo "      ($1: podman does not start the stopped container, a new one on its volume)"; compose up -d --force-recreate --no-deps "$1" >/dev/null 2>&1; }
 # muxup: mux connected (its disco answers), within 90 s
 muxup() {
     local i
@@ -160,7 +163,7 @@ mck 7 "ejabberd's database (mnesia and PostgreSQL: archives, PEP) holds none" sh
 
 # ---- 8. restarts
 run m8a dev dora2 down
-compose restart -t 30 mux >/dev/null 2>&1
+compose restart -t 30 mux >/dev/null 2>&1 || again mux
 mck 8 "mux is back after its restart (its disco answers)" muxup
 sleep 10
 run m8 dev dora1 "send:room:mgpt-after-mux-restart"
@@ -173,7 +176,7 @@ mck 8 "and frank's back to dora" has "$tmp/m8d" 'body=mgpt-frank-after-mux-resta
 # is no channel to write to), and the device catches up when it comes back
 compose stop -t 30 mux >/dev/null 2>&1
 sleep 5
-compose start mux >/dev/null 2>&1
+compose start mux >/dev/null 2>&1 || again mux
 muxup
 sleep 75   # the self-ping's minute, the rejoins
 run m8e dev frank1 "megwait:secret:60:$mroom" "send:room:mgpt-while-dora2-away"
