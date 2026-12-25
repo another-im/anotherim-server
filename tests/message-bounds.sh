@@ -6,19 +6,24 @@
 #
 #   tests/message-bounds.sh [ejabberd|prosody|openfire]      `make test-message-bounds [SERVER=prosody]`
 #
-# IMAGE is the deployment's image. The databases are in memory; the servers'
+# IMAGE is the deployment's image. With MUX_IMAGE the group rooms run beside it
+# (MUX=1), and the most a client may send goes into a room of theirs, which
+# adds its own to each copy. The databases are in memory; the servers'
 # limits on a client's bytes a second are raised, for the test alone; nothing
 # is published on the host. KEEP=1 leaves the rig up.
 #
 # Checked (tests/message-bounds.py): of a message with 4096 and 4097 elements,
-# 64 and 65 levels, just under and just over 262144 bytes, the first arrives
-# and the second does not, its sender told not-acceptable with nothing of the
-# message: a client's (and its carbon), another server's, a component's, into
+# 64 and 65 levels, just under and just over 262144 bytes (from another server
+# and a component 64, 8 and 4096 more), the first arrives and the second does
+# not, its sender told policy-violation with nothing of the message: a client's (and its carbon), another server's, a component's, into
 # a room from both; to one who is not there, who signs in and gets the first
 # alone; the archives of both sides and the room's, and the room's history,
 # without the second; every stream still the same at the end. A large pubsub
-# event without a body and an archive's result pass, the two that only look
-# like them do not; an iq of more elements passes.
+# event without a body passes, and what an archive sends to who asked it, with
+# a hint not to keep it; what only looks like them does not, and is in no
+# archive. An iq that publishes is held to the elements and the depth, any
+# other to nothing. A request for a subscription over the limit reaches nobody,
+# there or signing in later, and its sender is not told.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -53,7 +58,7 @@ cert() {    # cert NAME SAN...: RIG/NAME.crt and .key under the rig's CA
 }
 
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-    $([ $SERVER != ejabberd ] || echo POW_DIFFICULTY=1) REGISTRATION_TIMEOUT=infinity >/dev/null
+    $([ $SERVER != ejabberd ] || echo POW_DIFFICULTY=1) ${MUX_IMAGE:+MUX=1 MUX_IMAGE="$MUX_IMAGE"} REGISTRATION_TIMEOUT=infinity >/dev/null
 mkdir -p "$RIG/friend" "$state/certs"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=message bounds rig CA" \
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
@@ -70,6 +75,7 @@ pidfile = "/var/run/prosody/prosody.pid"
 storage = "internal"
 authentication = "internal_hashed"
 c2s_direct_tls_ports = { 5223 }
+c2s_stanza_size_limit = 524288
 s2s_require_encryption = true
 s2s_secure_auth = true
 unbound = { hoststxt = true }
@@ -100,6 +106,7 @@ case $SERVER in
         volumes=("$RIG/truststore:/opt/openfire/resources/security/truststore:ro,z") ;;
 esac
 { echo 'services:'; echo "  $SERVER:"; echo '    volumes:'; printf '      - %s\n' "${volumes[@]}"
+  [ -z "${MUX_IMAGE:-}" ] || echo '  mux: {cpus: 0.5, mem_limit: 1g}'
   echo 'volumes:'
   for v in postgres; do
       mkdir -m 0777 "$mem/$v"
@@ -122,7 +129,7 @@ ready() {
         openfire) local l; l=$(ctl_ status 2>/dev/null) && grep 'is running' <<<"$l" >/dev/null ;;
     esac
 }
-compose up -d $SERVER apushd friend >/dev/null 2>&1 || { compose up -d $SERVER apushd friend 2>&1 | tail -20; exit 1; }
+compose up -d $SERVER apushd friend ${MUX_IMAGE:+mux} >/dev/null 2>&1 || { compose up -d $SERVER apushd friend ${MUX_IMAGE:+mux} 2>&1 | tail -20; exit 1; }
 wait_for $([ $SERVER = openfire ] && echo 300 || echo 120) ready || { echo "the server did not start"; compose logs --tail 40 $SERVER; exit 1; }
 for u in ann bob dan; do
     case $SERVER in
@@ -133,14 +140,18 @@ for u in ann bob dan; do
 done
 peer_up() { compose exec -T friend prosodyctl register eve $PEER secret-eve >/dev/null 2>&1; }
 wait_for 60 peer_up || { echo "the other server did not start"; compose logs --tail 30 friend; exit 1; }
+if [ -n "${MUX_IMAGE:-}" ]; then
+    mux_up() { local l; l=$(compose logs --no-log-prefix mux 2>&1) && grep "connected as mux.$DOMAIN" <<<"$l" >/dev/null; }
+    wait_for 120 mux_up || { echo "MUX did not connect"; compose logs --tail 30 mux; exit 1; }
+fi
 # the component is the push service's name: apushd leaves it to the test
 compose stop apushd >/dev/null 2>&1
 secret=$(sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json" 2>/dev/null || "$ENGINE" unshare sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json")
 out=$(timeout 900 "$ENGINE" run --rm --cpus 0.5 --network "container:$(compose ps -q $SERVER)" -v "$here/xmpp-client.py:/t/xmpp-client.py:ro,z" \
-    -v "$here/message-bounds.py:/t/message-bounds.py:ro,z" "$PYTHON_IMAGE" python3 /t/message-bounds.py localhost 5223 $DOMAIN $PEER $PEER push.$DOMAIN "$secret" 2>&1 | tee "$RIG/client.log" || true)
+    -v "$here/message-bounds.py:/t/message-bounds.py:ro,z" "$PYTHON_IMAGE" python3 /t/message-bounds.py localhost 5223 $DOMAIN $PEER $PEER push.$DOMAIN "$secret" ${MUX_IMAGE:+mux.$DOMAIN} 2>&1 | tee "$RIG/client.log" || true)
 sed 's/^/      /' <<<"$out"
 
-no="not delivered, modify not-acceptable"
+no="not delivered, modify policy-violation"
 for way in client server component room room-server; do
     for kind in elements depth size; do
         check "$way: a message just under the limit ($kind) arrives" has "$way $kind under: delivered"
@@ -149,15 +160,27 @@ for way in client server component room room-server; do
 done
 check "a large pubsub event without a body arrives" has "event: delivered"
 check "one with a body does not" has "event-body: $no"
-check "an archive's result arrives" has "result: delivered"
-check "what only looks like one does not" has "result-resource: $no"
-check "an iq of more elements passes" has "iq: result"
-check "to someone who is not there: refused at once" has "offline over: modify not-acceptable"
+check "what an archive sends to who asked it arrives, not to be kept" has "result: delivered, not to be kept"
+for w in resource bare store subject beside; do check "what only looks like it does not ($w)" has "result-$w: $no"; done
+for k in elements depth; do
+    check "an iq that publishes just under the limit ($k) is taken, one just over it is not" has "publish $k: under result, over modify policy-violation"
+done
+check "any other iq is not looked at" has "another iq: result"
+check "a request for a subscription over the limit does not reach who is there, and nobody is told" \
+    has "asks bob: there-small; the sender is told nothing"
+check "nor who signs in later" has "asks dan: small"
+check "to someone who is not there: refused at once" has "offline over: modify policy-violation"
 check "who signs in and gets the others" has "signs in: offline-after offline-depth-under offline-elements-under"
 for a in ann bob bounds; do
     check "the archive of $a has messages and none that was refused" grep -qE "^archive of $a: [1-9][0-9]*, over: none\$" <<<"$out"
 done
 check "nor has the room's history" has "history: some, over: none"
+if [ -n "${MUX_IMAGE:-}" ]; then
+    for w in "elements 4094" "elements 4095" "elements 4096" "depth 64" "size 262000"; do
+        check "the most a client may send reaches everybody in a MUX room ($w)" has "$w: delivered"
+    done
+    check "and its archive" has "archive of the MUX room: 10 of 10"
+fi
 for u in ann bob eve; do check "$u's stream is still there" has "$u's stream: result"; done
 [ $fail = 0 ] || compose logs --tail 40 $SERVER
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"

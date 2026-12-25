@@ -103,25 +103,35 @@ alone. Later, change them inside it first (`ALTER USER`).
 ## The size of a message
 
 These are not `make env`'s: they are in each server's own configuration. A
-message past one of the three is refused to its sender (`not-acceptable`, "The
-message is too large"), nobody else gets it, and the connection stays. 0 is no
-limit.
+message past one of them is refused to its sender (`policy-violation`, "The
+message is too large"), and nobody else gets it. 0 is no limit.
 
-| | bytes | elements | levels | in |
+| | bytes | elements, and attributes | levels | in |
 |---|---|---|---|---|
 | default | 262144 | 4096 | 64 | |
 | ejabberd | `max_size` | `max_elements` | `max_depth` | `mod_message_bounds` in `ejabberd/ejabberd.yml` |
 | Prosody | `message_max_size` | `message_max_elements` | `message_max_depth` | `prosody/prosody.cfg.lua` |
-| Openfire | `bounds.size` | `bounds.elements` | `bounds.depth` | properties, with `plugin.anotherim.` before the name |
+| Openfire | `bounds.size` | `bounds.elements` | `bounds.depth` | properties, with `plugin.anotherim.` before the name; on the released 5.1.2 off until `bounds.on` is true, and not tried there |
+
+- Another server and a component (MUX, a gateway) may send a little more: 4096
+  bytes, 64 elements, 8 levels.
+- A presence is held to the same and dropped, a stranger's request for a
+  subscription too. What is published to a node (an avatar, bookmarks, a
+  sticker pack) is held to the elements and levels; at nine
+  elements a sticker about 450 fit into a pack.
+- Not held to it: any other request (iq), files, and what is in an archive
+  already.
+- The connection stays, unless its own limit is reached first. On ejabberd and
+  Prosody that is the same 262144 bytes for a client, for all it sends:
+  `max_stanza_size` of the listeners on 5222 and 5223, `c2s_stanza_size_limit`.
+  Openfire's is 1 MiB (`xmpp.parser.buffer.size`).
 
 An encrypted message in a room carries a key for each device of its members, by
 calculation about 160 bytes each and about 290 where it is the first to that
 device, so 256 KiB are reached at about 1600 devices (900 if all are first);
-for more, raise the bytes here together with the client's stream limit, which
-ends the connection at the same number (`max_stanza_size` of the listeners on
-5222 and 5223 in ejabberd, `c2s_stanza_size_limit` in Prosody; Openfire's is
-1 MiB, `xmpp.parser.buffer.size`), and past 512 KiB those for other servers
-too (`max_stanza_size` on 5269, `s2s_stanza_size_limit`).
+for more, raise the bytes and the elements here together with the client's
+stream limit, and past 512 KiB the one for other servers too
+(`max_stanza_size` on 5269, `s2s_stanza_size_limit`).
 
 ## What a server refuses
 

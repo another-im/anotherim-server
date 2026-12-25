@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """tests/message-bounds.sh's client: a message just under and just over each
-of the three bounds (4096 elements, 64 levels, 262144 bytes), from a client,
-another server's account and a component, to an account that is there, into a
-room, and to one that signs in later; then the archive. Plain elements, one
-message at a time.
+of the three bounds (4096 elements, 64 levels, 262144 bytes; 64, 8 and 4096
+more for another server and a component), from a client, another server's
+account and a component, to an account that is there, into a room, and to one
+that signs in later; the same of a presence and of an iq that publishes; then
+the archive. Plain elements, one stanza at a time.
 
-  message-bounds.py HOST PORT DOMAIN PEERHOST PEER COMPONENT SECRET
+  message-bounds.py HOST PORT DOMAIN PEERHOST PEER COMPONENT SECRET [MUX]
+
+MUX is the service of group rooms, when it is there: the most a client may
+send, into a room of its.
 
 ann, bob and dan of DOMAIN and eve of PEER have the password secret-<name>;
 xmpp-client.py lies beside this file. Prints a line for each message:
@@ -26,25 +30,29 @@ def say(line):
     print(line, flush=True)
 
 
-def fill(kind, over, head, stamped):
-    """What a message holds beside its HEAD characters (its tags and body):
-    so many elements, levels or bytes; the message and its body count."""
+def fill(kind, amount, head):
+    """What makes a stanza of HEAD characters, with a body, one of AMOUNT
+    elements, levels or bytes."""
     if kind == "elements":
-        return "<a/>" * (4096 + over - 2)
+        return "<a/>" * (amount - 2)
     if kind == "depth":
-        n = 64 + over - 1
-        return "<a xmlns='urn:test'>" + "<a>" * (n - 1) + "</a>" * n
+        return "<a xmlns='urn:test'>" + "<a>" * (amount - 2) + "</a>" * (amount - 1)
     pad = ("<a xmlns='urn:test'>", "</a>")
-    # STAMPED: the server adds the sender's address, which takes it past the
-    # bound; as sent it is just within a client's stream limit, the same number
-    return pad[0] + "a" * ((262124 if stamped else 262300) * over + 261500 * (not over) - head - sum(map(len, pad))) + pad[1]
+    return pad[0] + "a" * (amount - head - sum(map(len, pad))) + pad[1]
 
 
-def message(to, type_, id_, kind, over, from_=""):
+# just under and just over, a client's and the others'. A client's bytes over
+# are so many that the sender's address, which the server adds, takes them past
+# the bound: as sent they are just within the stream's limit, the same number.
+CLIENTS = {"elements": (4096, 4097), "depth": (64, 65), "size": (261500, 262124)}
+OTHERS = {"elements": (4160, 4161), "depth": (72, 73), "size": (265500, 266400)}
+
+
+def message(to, type_, id_, kind, amount, from_=""):
     tag = "<message to='%s' type='%s' id='%s'%s>" % (to, type_, id_, " from='%s'" % from_ if from_ else "")
     body = "<body>%s</body>" % id_
     end = "</message>"
-    return tag + body + fill(kind, over, len(tag + body + end), not from_) + end
+    return tag + body + fill(kind, amount, len(tag + body + end)) + end
 
 
 class User(x.Session):
@@ -77,8 +85,12 @@ class User(x.Session):
         return any(b.text == id_ for el in self.seen for b in el.iter(CLIENT + "body"))
 
 
-def error(el):
-    """An error in words; what is in it beside the <error/>, if anything."""
+def error(el, iq=False):
+    """An error in words; what is in it beside the <error/>, if anything (an
+    IQ's may repeat the request's element, emptied)."""
+    if iq:
+        for c in [c for c in el if c.tag.endswith("}pubsub") and not len(c)]:
+            el.remove(c)
     if el is None:
         return "no answer"
     err = el.find(CLIENT + "error")
@@ -139,7 +151,7 @@ class Component:
         return error(el)
 
 
-def main(host, port, domain, peerhost, peer, component, secret):
+def main(host, port, domain, peerhost, peer, component, secret, mux=None):
     port = int(port)
     ann, bob, ann2 = User(host, port, "ann@" + domain), User(host, port, "bob@" + domain), User(host, port, "ann@" + domain)
     ann2.ask("<enable xmlns='urn:xmpp:carbons:2'/>", "set", "ann@" + domain)
@@ -154,18 +166,18 @@ def main(host, port, domain, peerhost, peer, component, secret):
     x.join(eve.s, room, "eve")
     small = lambda to, type_, id_: "<message to='%s' type='%s' id='%s'><body>%s</body></message>" % (to, type_, id_, id_)
 
-    def try_(way, sender, to, type_, readers, kinds=("elements", "depth", "size")):
+    def try_(way, sender, to, type_, readers):
         """Under and over, then a small one, after which what is not there will not come."""
-        for kind in kinds:
+        for kind, amounts in (CLIENTS if sender is ann else OTHERS).items():
             for over in (0, 1):
                 id_ = "%s-%s-%s" % (way, kind, "over" if over else "under")
                 if sender is comp:
                     from_ = "x@%s/r" % component
-                    comp.sock.sendall(message(to, type_, id_, kind, over, from_).encode())
+                    comp.sock.sendall(message(to, type_, id_, kind, amounts[over], from_).encode())
                     told = comp.answer(id_) if over else ""
                     comp.sock.sendall(small(to, type_, id_ + "-after").replace(" id=", " from='%s' id=" % from_).encode())
                 else:
-                    sender.s.write(message(to, type_, id_, kind, over))
+                    sender.s.write(message(to, type_, id_, kind, amounts[over]))
                     # the answer first: ejabberd counts what it reads after a stanza as that stanza's
                     told = error(sender.wait(lambda el: el.get("type") == "error" and el.get("id") == id_)) if over else ""
                     sender.s.write(small(to, type_, id_ + "-after"))
@@ -181,26 +193,56 @@ def main(host, port, domain, peerhost, peer, component, secret):
     try_("room", ann, room, "groupchat", [bob, eve])
     try_("room-server", eve, room, "groupchat", [bob, ann])
 
-    # what the size, or nothing, is held against
-    large = "<a xmlns='urn:test'>%s</a>" % ("a" * 300000)
+    # a pubsub event is not held to the size; what an archive sends to who asked, to nothing, but is kept
+    # nowhere; what only looks like either is held to all
+    large, many = "<a xmlns='urn:test'>%s</a>" % ("a" * 300000), "<a/>" * 4200
     event = "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='n'><item id='i'>%s</item></items></event>" % large
-    result = "<result xmlns='urn:xmpp:mam:2' id='1'><forwarded xmlns='urn:xmpp:forward:0'>%s</forwarded></result>" % large
-    for name, from_, xml in (("event", component, event), ("event-body", component, event + "<body>event-body</body>"),
-                             ("result", "room@" + component, result), ("result-resource", "room@%s/x" % component, result)):
-        comp.sock.sendall(("<message from='%s' to='%s' type='headline' id='%s'>%s</message>" % (from_, bob.s.bound, name, xml)).encode())
-        comp.sock.sendall(("<message from='%s' to='%s' type='headline' id='%s-after'><body>after</body></message>" % (component, bob.s.bound, name)).encode())
+    result = ("<result xmlns='urn:xmpp:mam:2' id='1'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client'><body>%s-over</body>"
+              + many + "</message></forwarded></result>")
+    store, room_, full, bare = "<store xmlns='urn:xmpp:hints'/>", "room@" + component, bob.s.bound, "bob@" + domain
+    for name, from_, to, xml in (
+            ("event", component, full, event), ("event-body", component, full, event + "<body>event-body-over</body>"),
+            ("result", room_, full, result % "result"), ("result-resource", room_ + "/x", full, result % "result-resource"),
+            ("result-bare", room_, bare, result % "result-bare"), ("result-store", room_, full, result % "result-store" + store),
+            ("result-subject", room_, full, result % "result-subject" + "<subject>s</subject>"),
+            ("result-beside", component, bare, "<result xmlns='urn:xmpp:mam:2'/>" + many + store)):
+        comp.sock.sendall(("<message from='%s' to='%s' type='chat' id='%s'>%s</message>" % (from_, to, name, xml)).encode())
+        comp.sock.sendall(("<message from='%s' to='%s' type='headline' id='%s-after'><body>after</body></message>" % (component, full, name)).encode())
         bob.seen.clear()
-        bob.wait(lambda el: el.get("id") == name + "-after", 60)
-        say("%s: %s" % (name, "delivered" if any(el.get("id") == name for el in bob.seen) else "not delivered, " + comp.answer(name)))
-    # an iq of more elements than a message may have
-    r = ann.ask("<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:test:bounds'><item id='i'><b xmlns='urn:test'>%s</b></item>"
-                "</publish></pubsub>" % ("<a/>" * 4200), "set", "ann@" + domain)
-    say("iq: %s" % x.outcome(r))
+        bob.wait(lambda el: el.get("id") == name + "-after")
+        got = [el for el in bob.seen if el.get("id") == name]
+        say("%s: %s" % (name, "delivered" + (", not to be kept" if got[0].find("{urn:xmpp:hints}no-store") is not None else "")
+                        if got else "not delivered, " + comp.answer(name)))
+
+    # an iq that publishes, which becomes a message to others: the elements and the depth; any other iq is not looked at
+    def publish(kind, amount):
+        head = "<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:test:bounds'><item id='i'><b xmlns='urn:test'>%s</b></item></publish></pubsub>"
+        inner = "<a/>" * (amount - 5) if kind == "elements" else "<a>" * (amount - 5) + "</a>" * (amount - 5)
+        r = ann.ask(head % inner, "set", "ann@" + domain)
+        return "result" if x.outcome(r) == "result" else error(r, True)
+    for kind in ("elements", "depth"):
+        say("publish %s: under %s, over %s" % (kind, publish(kind, CLIENTS[kind][0]), publish(kind, CLIENTS[kind][1])))
+    r = ann.ask("<query xmlns='jabber:iq:private'><b xmlns='urn:test:private'>%s</b></query>" % many, "set", "ann@" + domain)
+    say("another iq: %s" % x.outcome(r))
+
+    # a presence: a stranger's request for a subscription, which waits for dan
+    for name, xml in (("small", "<status>hello</status>"), ("over", many)):
+        comp.sock.sendall(("<presence from='%s@%s' to='dan@%s' type='subscribe' id='p-%s'>%s</presence>" % (name, component, domain, name, xml)).encode())
+    # and one for bob, who is there
+    comp.sock.sendall(("<presence from='there-over@%s' to='bob@%s' type='subscribe'>%s</presence>" % (component, domain, many)).encode())
+    comp.sock.sendall(("<presence from='there-small@%s' to='bob@%s' type='subscribe'/>" % (component, domain)).encode())
+    asks = lambda el: el.tag == CLIENT + "presence" and el.get("type") == "subscribe"
+    deadline = time.time() + 20
+    while time.time() < deadline and not any(asks(el) and el.get("from", "").startswith("there-small@") for el in bob.seen):
+        bob.wait(lambda el: False, 1)
+    told = comp.wait(lambda el: el.tag.endswith("}presence") and el.get("type") == "error", 1)
+    say("asks bob: %s; the sender is told %s" % (" ".join(sorted({el.get("from").split("@")[0] for el in bob.seen if asks(el)})),
+                                                 "nothing" if told is None else ET.tostring(told).decode()))
 
     # someone who is not there, and signs in
     for kind in ("elements", "depth"):
         for over in (0, 1):
-            ann.s.write(message("dan@" + domain, "chat", "offline-%s-%s" % (kind, "over" if over else "under"), kind, over))
+            ann.s.write(message("dan@" + domain, "chat", "offline-%s-%s" % (kind, "over" if over else "under"), kind, CLIENTS[kind][over]))
     ann.s.write(small("dan@" + domain, "chat", "offline-after"))
     told = [error(ann.wait(lambda el: el.get("type") == "error" and el.get("id") == "offline-%s-over" % kind, 30)) for kind in ("elements", "depth")]
     say("offline over: " + ", ".join(sorted(set(told))))
@@ -211,6 +253,7 @@ def main(host, port, domain, peerhost, peer, component, secret):
     dan.wait(lambda el: False, 0.2)
     waiting = {b.text for el in dan.seen + dan.events for b in el.iter(CLIENT + "body")} | archive(dan, "dan@" + domain)
     say("signs in: " + " ".join(sorted(waiting)))
+    say("asks dan: " + " ".join(sorted({el.get("from").split("@")[0] for el in dan.seen + dan.events if asks(el)})))
 
     # the archives, and the room's history to a newcomer
     for who, of in ((bob, "bob@" + domain), (ann, "ann@" + domain), (ann, room)):
@@ -223,6 +266,24 @@ def main(host, port, domain, peerhost, peer, component, secret):
     dan.wait(lambda el: el.find(CLIENT + "subject") is not None, 20)
     old = {b.text for el in dan.seen for b in el.iter(CLIENT + "body")}
     say("history: %s, over: %s" % ("some" if old else "none", " ".join(sorted(i for i in old if i and i.endswith("-over"))) or "none"))
+    if mux:     # the room adds its own to each copy
+        hall = "bounds%s@%s" % (uuid.uuid4().hex[:6], mux)
+        r = x.ask(ann.s, "<create xmlns='https://ns.another.im/mux/0'><x xmlns='jabber:x:data' type='submit'>"
+                  "<field var='slug'><value>%s</value></field><field var='public'><value>1</value></field>"
+                  "<field var='join-model'><value>open</value></field></x></create>" % hall.split("@")[0], "mux", "set", mux)
+        hall = next(r.iter("{https://ns.another.im/mux/0}created")).get("room")
+        x.join(ann.s, hall, "ann")
+        x.join(bob.s, hall, "bob")
+        for kind, amount in (("elements", 4094), ("elements", 4095), ("elements", 4096), ("depth", 64), ("size", 262000)):
+            id_ = "mux-%s-%d" % (kind, amount)
+            ann.s.write(message(hall, "groupchat", id_, kind, amount))
+            ann.s.write(small(hall, "groupchat", id_ + "-after"))
+            came = []
+            for reader in (bob, ann):
+                after = reader.wait(lambda el: any(b.text == id_ + "-after" for b in el.iter(CLIENT + "body")))
+                came.append("nothing after it" if after is None else "delivered" if reader.got(id_) else "not delivered")
+            say("%s %d: %s" % (kind, amount, ", ".join(sorted(set(came)))))
+        say("archive of the MUX room: %d of 10" % len([i for i in archive(ann, hall) if i and i.startswith("mux-")]))
     # every stream is the one it was
     for name, u in (("ann", ann), ("bob", bob), ("eve", eve)):
         say("%s's stream: %s" % (name, x.outcome(u.ask("<ping xmlns='urn:xmpp:ping'/>"))))
