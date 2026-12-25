@@ -15,7 +15,7 @@ It must name:
 | `mux.<domain>` | `MUX=1` beside the server's own rooms |
 | every domain of `MORE_DOMAINS` and its `conference.` | with more domains |
 
-`upload.<domain>`, `web.<domain>` and `sfu.<domain>` are your TLS proxy's names;
+`upload.<domain>`, `web.<domain>`, `ntfy.<domain>` and `sfu.<domain>` are your TLS proxy's names;
 it has certificates of its own, with `WEB=1` one for `<domain>` too.
 
 **`CERTS=acme`: Let's Encrypt.** Port 80 must reach this host for each name, so
@@ -46,7 +46,7 @@ certbot leaves them. A wildcard certificate will do.
 
 | records | for |
 |---|---|
-| A, AAAA | `<domain>`, `conference`, `upload`; with parts `mux`, `sfu`, `web` |
+| A, AAAA | `<domain>`, `conference`, `upload`; with parts `mux`, `sfu`, `web`, `ntfy` |
 | SRV `_xmpp-client._tcp` 5222, `_xmpps-client._tcp` 5223 | clients |
 | SRV `_xmpp-server._tcp` 5269, also for `conference`, `mux` | other servers |
 | SRV `_stun`, `_turn`, udp and tcp, 3478 | calls |
@@ -64,9 +64,10 @@ Never add `_xmpps-server`: there is no direct TLS port for servers.
 | 3478 udp and tcp, 49160-49199 udp | calls: STUN, TURN and its relay | everybody |
 | 7777 tcp | file transfers between two clients; not on Openfire. On ejabberd 2 MiB/s each, ten at once a user | everybody |
 | 80 tcp | Let's Encrypt, with `CERTS=acme` | everybody |
-| 443 tcp | your TLS proxy: `upload.`, `web.`, `sfu.`, and `<domain>` for the web client | everybody |
+| 443 tcp | your TLS proxy: `upload.`, `web.`, `ntfy.`, `sfu.`, and `<domain>` for the web client | everybody |
 | 5445 tcp (`UPLOAD_PORT`) | uploads, on the host's loopback | your proxy |
 | 5446 tcp (`WEB_PORT`) | the web client, on the host's loopback, with `WEB=1` | your proxy |
+| 5451 tcp (`NTFY_PORT`) | [ntfy](ntfy.md), on the host's loopback, with `NTFY=1` | your proxy |
 | 5444 tcp (`TACKYGRAM_HTTPS_PORT`) | Telegram's files, with `TACKYGRAM=1` | everybody |
 | 50300-50399 udp (`TACKYGRAM_CALL_PORTS`) | Telegram calls, with `TACKYGRAM=1` | everybody |
 | 50000-50200 udp, 7881 tcp | voice in MUX's rooms, with `MUX=1` | everybody |

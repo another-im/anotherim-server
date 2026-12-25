@@ -23,7 +23,7 @@ every check holds.
 | `test-component`, `test-compat` | the frame of `make env`; state directories of older trees |
 | `test-check` | `make check` |
 | `test-domains`, `test-rooms` | `MORE_DOMAINS`, `ROOMS`; `LIVE=1` runs them for real |
-| `test-mux`, `test-deltagram` | what `make env` writes and refuses for these parts |
+| `test-mux`, `test-ntfy`, `test-deltagram` | what `make env` writes and refuses for these parts |
 
 ## A whole deployment
 
@@ -59,6 +59,7 @@ every check holds.
 
 | `make` | tests |
 |---|---|
+| `test-push-ntfy [SERVER=]` | `NTFY=1`: a message and a call to a stand-in for the ntfy app, strangers, limits, a network without the internet |
 | `test-push`, `test-push-dead` | a push end to end; phones gone quiet, apushd away |
 | `test-push-ways`, `test-push-mux` | every kind of registration; MUX's rooms |
 | `test-push-fpush [SERVER=] [WAY=instead\|foreign]` | `PUSH_SERVICE=fpush`, and the ways there and back; a client whose push service is on another server; on each server |

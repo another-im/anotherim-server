@@ -1,0 +1,73 @@
+# The UnifiedPush server, ntfy (NTFY=1 at make env; docs/ntfy.md), with
+# every server alike. It stands beside the deployment and has nothing of
+# it: a network of its own, on which neither the server nor the database
+# is, no secret and no file. The host's TLS proxy reaches it on the
+# loopback; phones, our push service and everybody else's reach it through
+# that proxy, as https://ntfy.<domain>/.
+#
+# ntfy is a message board for anybody by default. Here it is a push
+# service: only topics that begin with "up", which UnifiedPush uses, and
+# nothing but messages of 4 KiB.
+services:
+  ntfy:
+    image: ${NTFY_IMAGE:?}
+    command: ["serve"]
+    environment:
+      NTFY_LISTEN_HTTP: ":8080"
+      # who may do what: nobody anything, but for up*. Everybody writes
+      # there: a push service has no account here. The people with an
+      # account read there; with NTFY_ACCOUNTS=0 everybody who knows the
+      # topic's name (12 random letters and digits)
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_AUTH_ACCESS: ${NTFY_ACCESS:?}
+      NTFY_ENABLE_SIGNUP: "false"
+      NTFY_ENABLE_LOGIN: "false"
+      NTFY_ENABLE_RESERVATIONS: "false"
+      # no web page. No base-url, attachment directory, mail server, Twilio,
+      # Firebase, browser push or upstream is set, and without them ntfy has
+      # no files, no mail, no calls and nobody outside to ask
+      NTFY_WEB_ROOT: disable
+      # a push is one record of 4096 bytes at most (RFC 8291); kept for the
+      # phones that are offline, half a day
+      NTFY_MESSAGE_SIZE_LIMIT: "4k"
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: 12h
+      NTFY_MESSAGE_DELAY_LIMIT: 10s
+      # the limits are by address, the one the proxy names. A push counts for
+      # the phone that listens, not for who sent it: a push service sends
+      # everybody's from one address. (ntfy takes only a listener who may
+      # write there too: an account is given up* read-write.) A push to a
+      # topic no phone has listened to for a day is refused, after four days
+      # as gone for good
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING: "true"
+      NTFY_VISITOR_REQUEST_LIMIT_BURST: "300"
+      NTFY_VISITOR_REQUEST_LIMIT_REPLENISH: 1s
+      NTFY_VISITOR_TOPIC_CREATION_LIMIT_BURST: "300"
+      NTFY_VISITOR_TOPIC_CREATION_LIMIT_REPLENISH: 10s
+      NTFY_VISITOR_SUBSCRIPTION_LIMIT: "60"
+      GOMEMLIMIT: 200MiB
+    ports:
+      - "127.0.0.1:${NTFY_PORT:-5451}:8080"
+    networks: [ntfy]
+    volumes:
+      - ntfy:/var/lib/ntfy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/v1/health | grep -q '\"healthy\":true'"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+    # the image's user is root: without any capability, and with nothing to write but its volume
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    restart: unless-stopped
+
+networks:
+  ntfy:
+
+volumes:
+  ntfy:

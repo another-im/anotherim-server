@@ -187,6 +187,7 @@ tree at `v0.1.1`.
 | MUX | `MUX_IMAGE` | `mux:0.4.0-rc2`, a pre-release |
 | the web client | `WEB_IMAGE` | `anotherim-js-web:0.11-rc2` |
 | deltagram, matrigram | `DELTAGRAM_IMAGE`, `MATRIGRAM_IMAGE` | none yet ([not-yet.md](not-yet.md)) |
+| ntfy | `NTFY_IMAGE` | its author's own, 2.39.0 by digest |
 | PostgreSQL 17 | `POSTGRES_IMAGE` | Docker's own, 17.12 by digest |
 | the TURN server of Prosody and Openfire | `TURN_IMAGE` | ProcessOne's eturnal 1.12.3 by digest |
 

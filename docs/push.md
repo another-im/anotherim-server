@@ -8,7 +8,7 @@ in every deployment, and nothing outside can reach it.
 
 | service | for | what you do |
 |---|---|---|
-| Web Push | the web app, Android with UnifiedPush | nothing |
+| Web Push | the web app, Android with UnifiedPush | nothing; `NTFY=1` runs a UnifiedPush server of your own ([ntfy.md](ntfy.md)) |
 | APNs | iPhones, with calls | put Apple's key at `state/<domain>/apushd/apns.p8`, then `make env ... APNS_KEY_ID= APNS_TEAM_ID= IOS_BUNDLE=`. Give the three at every later `make env` too |
 | FCM | Android with Google | `make env ... FCM_KEY=/path/to/key.json` once |
 

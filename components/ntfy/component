@@ -1,0 +1,17 @@
+# The UnifiedPush server, ntfy (https://ntfy.sh, by Philipp Heckel;
+# Apache-2.0 or GPL-2.0): ntfy.<domain>, which wakes Android phones without
+# Google. Somebody else's image as it is, closed to all but UnifiedPush by
+# its settings (compose.ntfy.yaml). docs/ntfy.md; the keys: docs/components.md.
+title=the UnifiedPush server (ntfy)
+switch=NTFY
+order=50
+image=NTFY_IMAGE
+# v2.39.0
+image_default=docker.io/binwiederhier/ntfy@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
+# it has nothing of the server's, and there is one for the deployment
+once=1
+domains=all
+name=ntfy host the UnifiedPush server: your TLS proxy to 127.0.0.1:NTFY_PORT, 5451 by default (docs/ntfy.md)
+compose_ejabberd=compose.ntfy.yaml
+compose_prosody=compose.ntfy.yaml
+compose_openfire=compose.ntfy.yaml

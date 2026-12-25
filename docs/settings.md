@@ -102,6 +102,9 @@ alone. Later, change them inside it first (`ALTER USER`).
 | `TACKYGRAM_CALL_IP` | the address its calls announce; give it at **every** `make env` | `IP` | not kept |
 | `TACKYGRAM_CALL_STUN` | the STUN server it asks; empty for none | `stun:<domain>:3478` | free |
 | `TACKYGRAM_TEST_DC` | 1: Telegram's test servers, for test accounts | 0 | free |
+| `NTFY` | 1: a UnifiedPush server ([ntfy.md](ntfy.md)) | 0 | free |
+| `NTFY_PORT` | its port on the host's loopback, for your proxy | 5451 | free |
+| `NTFY_ACCOUNTS` | 1: only people with an account of it receive; 0: strangers can use it too | 1 | free |
 | `DELTAGRAM`, `MATRIGRAM` | no released image ([not-yet.md](not-yet.md)) | 0 | free |
 | `IMAGE`, `APUSHD_IMAGE`, `..._IMAGE` | another image ([update-backup.md](update-backup.md)) | the release's | free |
 

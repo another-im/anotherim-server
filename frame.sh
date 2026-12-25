@@ -105,7 +105,10 @@ image_note() {  # image_note NAME DEFAULT: the line, when compose.env's NAME is 
     echo "the deployment runs $_r, this tree would take $2: make env DOMAIN=$DOMAIN IP=... $1=$2 and make up DOMAIN=$DOMAIN update it"
 }
 part_image() {  # part_image NAME: the image this tree would take for the part (as the rooms, its image_rooms=); nothing where it has no default
-    [ -n "${REGISTRY:-}" ] && _d=$( { [ "${rooms:-muc}" = "$1" ] && cget "$1" image_rooms; } || cget "$1" image_default) && echo "$REGISTRY/$_d"
+    _d=$( { [ "${rooms:-muc}" = "$1" ] && cget "$1" image_rooms; } || cget "$1" image_default) || return 1
+    # a whole name, with its registry: somebody else's image; else one of REGISTRY's
+    case $_d in *.*/*) echo "$_d"; return ;; esac
+    [ -n "${REGISTRY:-}" ] && echo "$REGISTRY/$_d"
 }
 
 is_ip() {   # is_ip WORD: an IPv4 address
