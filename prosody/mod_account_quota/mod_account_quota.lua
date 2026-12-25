@@ -369,15 +369,15 @@ local function changed(user, what, bytes, limit_then, word)
 	return show(user);
 end
 
--- a command on an account that exists; what it returns is printed as it is
-local function command(name, desc, args, f)
+-- a command on an account, that exists unless GONE_TOO; what it returns is printed as it is
+local function command(name, desc, args, f, gone_too)
 	table.insert(args, 1, { name = "jid"; type = "string" });
 	module:add_item("shell-command", {
 		section = "quota"; section_desc = "Storage quota of the accounts";
 		name = name; desc = desc; args = args; host_selector = "jid";
 		handler = function (self, jid, ...)
 			local user = jid_node(jid);
-			if not user or not usermanager.user_exists(user, host) then return nil, "There is no account " .. tostring(jid) end
+			if not user or not gone_too and not usermanager.user_exists(user, host) then return nil, "There is no account " .. tostring(jid) end
 			local text, err = f(user, ...);
 			if not text then return nil, err end
 			self.session.print(text);
@@ -419,7 +419,7 @@ command("files", "An account's uploaded files by age; with DAYS those older, del
 		local count, bytes = files.older(address, tonumber(n), word == "yes");
 		if not count then return nil, bytes end
 		return object { "account", address, "older_than_days", tonumber(n), "files", count, "bytes", bytes, "deleted", word == "yes" };
-	end);
+	end, true);   -- (the files of an account that is gone stay)
 module:add_item("shell-command", {
 	section = "quota"; section_desc = "Storage quota of the accounts";
 	name = "list"; desc = "The accounts with limits of their own, and the gateways' files, as JSON";
