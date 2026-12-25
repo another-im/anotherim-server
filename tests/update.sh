@@ -61,13 +61,13 @@ client() { xmpp_client "container:$(compose ps -q "$SERVER")" "$@"; }
 c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }
 matches() { grep -q -- "$1" <<<"$out"; }
 show() { sed 's/^/      /' <<<"$out"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
     wipe
     [ -z "$work" ] || { cd "$root"; rmdir "$work/state" 2>/dev/null || true; rm -r -- "$work"; }
-    [ -z "${tagged:-}" ] || "$ENGINE" untag "$tagged" "$tagged" >/dev/null 2>&1 || true
+    [ -z "${tagged:-}" ] || "$ENGINE" rmi "$tagged" >/dev/null 2>&1 || true
 }
 on_exit cleanup
 case $SERVER in
@@ -93,7 +93,7 @@ started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "${1:-$
 # the parts that run (apushd, and those of SETTINGS) are connected
 parts=1; case " ${SETTINGS:-} " in *" MUX=1 "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
 joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
-image() { "$ENGINE" inspect -f '{{.ImageName}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
+image() { "$ENGINE" inspect -f '{{.Config.Image}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 # (read whole, then looked at: piped into grep -q, which leaves at the first
 # line, the client may end with an error for the lines after it)
 ready() { offered=$(client offer localhost 5223 "$DOMAIN" 2>&1) || true; grep -q '^sasl' <<<"$offered"; }

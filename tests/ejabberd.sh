@@ -64,8 +64,8 @@ logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -- "$2" 
 show() { sed 's/^/      /' <<<"$out"; }
 mem=${RIG_TMP:+$RIG_TMP/$COMPOSE_PROJECT_NAME}
 wipe() {
-    [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"
-    [ -z "$mem" ] || [ ! -d "$mem" ] || rm -rf "$mem" 2>/dev/null || "$ENGINE" unshare rm -rf "$mem"
+    [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"
+    [ -z "$mem" ] || [ ! -d "$mem" ] || rm -rf "$mem" 2>/dev/null || as_root rm -rf "$mem"
 }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi

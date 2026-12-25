@@ -44,7 +44,7 @@ matches() { grep -q -- "$1" <<<"$out"; }
 show() { sed 's/^/      /' <<<"$out"; }
 is() { echo "is:   $*"; }
 sql() { compose exec -T postgres psql -qAt -U openfire -d openfire -c "$1"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME state/$DOMAIN"; return; fi
     [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true

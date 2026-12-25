@@ -39,7 +39,7 @@ client() { xmpp_client "container:$(compose ps -q "$SERVER")" "$@"; }
 matches() { grep -q -- "$1" <<<"$out"; }
 show() { sed 's/^/      /' <<<"$out"; }
 mem=${RIG_TMP:+$RIG_TMP/$COMPOSE_PROJECT_NAME}
-wipe() { for d in "$state" ${mem:+"$mem"}; do [ ! -d "$d" ] || rm -rf "$d" 2>/dev/null || "$ENGINE" unshare rm -rf "$d"; done; }
+wipe() { for d in "$state" ${mem:+"$mem"}; do [ ! -d "$d" ] || rm -rf "$d" 2>/dev/null || as_root rm -rf "$d"; done; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true

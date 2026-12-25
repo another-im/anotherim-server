@@ -65,7 +65,7 @@ c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }
 matches() { grep -q -- "$1" <<<"$out"; }
 logged() { grep -q -- "$2" <<<"$(compose logs --no-log-prefix "$1" 2>&1)"; }
 note() { echo "--    $*"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ ! -f "$state/combo.yaml" ] || compose down -v >/dev/null 2>&1 || true

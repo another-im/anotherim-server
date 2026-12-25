@@ -79,7 +79,7 @@ up() {      # up [SETTING...]: make env with them and make up, as an operator do
     COMPOSE_FILE=$(files) make -C "$root" --no-print-directory -s up DOMAIN=$DOMAIN >"$RIG/up.log" 2>&1 || { echo "make up failed"; tail -8 "$RIG/up.log"; exit 1; }
     wait_for 300 ready || { echo "the server did not start"; compose logs --tail 40 $SERVER; exit 1; }
 }
-wipe() { rm -f "$state.log"; [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { rm -f "$state.log"; [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 down() {
     "$ENGINE" rm -f -t 0 "$CLIENT" >/dev/null 2>&1 || true
     [ ! -f "$RIG/server.yaml" ] || compose down -v -t 5 >/dev/null 2>&1 || true
@@ -186,7 +186,7 @@ case $SERVER in
     openfire)
         "$ENGINE" run --rm --user 0 --entrypoint keytool -v "$RIG:/rig:z" "$IMAGE" -importcert -noprompt -alias rig \
             -file /rig/ca.pem -keystore /rig/truststore -storepass changeit -storetype JKS >/dev/null 2>&1
-        "$ENGINE" unshare chmod 0644 "$RIG/truststore" 2>/dev/null || chmod 0644 "$RIG/truststore"
+        as_root chmod 0644 "$RIG/truststore" 2>/dev/null || chmod 0644 "$RIG/truststore"
         mounts=("$RIG/truststore:/opt/openfire/resources/security/truststore") ;;
 esac
 {

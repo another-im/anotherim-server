@@ -42,7 +42,7 @@ project anotherim-megolm-rig
 project_free
 export COMPOSE_FILE=$here/compose.megolm.yaml
 for i in "$IMAGE" "$MUX_IMAGE"; do
-    "$ENGINE" image exists "$i" 2>/dev/null || { echo "no image $i (the server's: make image; mux's: its make image)"; exit 1; }
+    "$ENGINE" image inspect "$i" >/dev/null 2>&1 || { echo "no image $i (the server's: make image; mux's: its make image)"; exit 1; }
 done
 # the device's tree, checked before the rig comes up: without a built ext it
 # would never start, and every check fail from the first step

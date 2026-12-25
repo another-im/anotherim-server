@@ -27,7 +27,7 @@ rig_cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE down -v"; return; fi
     "$ENGINE" ps -aq --filter "network=$net" | xargs -r "$ENGINE" rm -f >/dev/null 2>&1 || true
     compose down -v >/dev/null 2>&1 || true
-    rm -rf "$work" "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$work" "$state"
+    rm -rf "$work" "$state" 2>/dev/null || as_root rm -rf "$work" "$state"
 }
 # erl_eval N: the Erlang expression on stdin evaluated in node N
 erl_eval() {

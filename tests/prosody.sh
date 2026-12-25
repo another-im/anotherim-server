@@ -54,7 +54,7 @@ c() { local cmd=$1; shift; client "$cmd" localhost 5223 "$@" 2>&1 || true; }  # 
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q prosody)"; }
 matches() { grep -q -- "$1" <<<"$out"; }
 logged() { grep -q -- "$2" <<<"$(compose logs --no-log-prefix "$1" 2>&1)"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
     [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true

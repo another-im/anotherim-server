@@ -37,7 +37,7 @@ cd "$root"
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 menv() { mk env IP=192.0.2.80 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" WEB_IMAGE="$WEB_IMAGE" REGISTRATION_TIMEOUT=infinity "$@" 2>&1; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
     [ ! -f "$state/rig.yaml" ] || compose down -v >/dev/null 2>&1 || true
@@ -132,7 +132,7 @@ compose restart front >/dev/null 2>&1; wait_for 30 there || true
 # (asked in its container: the rig's proxy keeps the address it had, the
 # operator's goes by the port on the loopback)
 pid() { "$ENGINE" inspect -f '{{.State.Pid}}' "$(compose ps -aq web)"; }
-was=$(pid); kill -9 "$was"
+was=$(pid); as_root kill -9 "$was"
 again() { [ "$(pid)" != "$was" ] && compose exec -T web wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1; }
 check "the web client's process killed: it is there again by itself" wait_for 30 again
 

@@ -61,7 +61,7 @@ cleanup() {
     for h in c b a; do [ -f "$work/$h/state/$DOMAIN/compose.env" ] && hc $h down -v >/dev/null 2>&1 || true; done
     "$ENGINE" ps -aq --filter "network=$PRIVATE_NET" | xargs -r "$ENGINE" rm -f >/dev/null 2>&1 || true
     "$ENGINE" network rm "$PRIVATE_NET" >/dev/null 2>&1 || true
-    "$ENGINE" unshare rm -rf "$work" 2>/dev/null || rm -rf "$work"
+    as_root rm -rf "$work" 2>/dev/null || rm -rf "$work"
 }
 on_exit cleanup
 trap 'echo "stopped by a failing command at line $LINENO"' ERR
@@ -110,7 +110,7 @@ pg_up() { "$ENGINE" exec "$pg" pg_isready -q -h 127.0.0.1 -U ejabberd >/dev/null
 wait_for 60 pg_up || { echo "the PostgreSQL did not start"; "$ENGINE" logs --tail 20 "$pg"; exit 1; }
 uploads=$work/uploads
 mkdir -p "$uploads"
-"$ENGINE" unshare chown 9000:9000 "$uploads"
+as_root chown 9000:9000 "$uploads"
 # make pg-schema's engine: its psql on the private network, not the
 # machine's (which reaches no container network here)
 cat >"$work/engine" <<EOF
