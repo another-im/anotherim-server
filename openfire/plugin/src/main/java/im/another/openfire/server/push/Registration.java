@@ -281,6 +281,11 @@ final class Registration {
         return nicks;
     }
 
+    /** Whether the chat is on one of its lists: its app knows it. */
+    boolean names(String chat) {
+        return muted.stream().anyMatch(m -> m.chat.equals(chat)) || isMentionsOnly(chat) || isQuiet(chat);
+    }
+
     boolean isMuted(String chat, long nowSeconds) {
         return muted.stream().anyMatch(m -> m.chat.equals(chat) && (m.until == 0 || m.until > nowSeconds));
     }

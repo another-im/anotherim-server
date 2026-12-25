@@ -39,7 +39,9 @@ registration:
   time to come back. A silent wake, or a message that pushes nothing, does not
   shorten the day;
 - while `push.<domain>` is not connected, the latest message of a chat waits
-  up to two minutes, a call up to one.
+  up to two minutes, a call up to one;
+- a desktop that merely stands in a room keeps nothing from the phone; one that
+  is used there does, for the grace period.
 
 A registration that also says `apushSealed` = 1 is woken for the encrypted
 messages of its mentions-only rooms, as mod_apush does it (its README, "The
@@ -47,7 +49,10 @@ sealed wake"): whom they mention the server cannot read, the app decrypts and
 rings if it is named. One whose sender says that somebody is mentioned wakes
 it at once, others at once and then once per window. A device gets ten such
 wakes and one more in six minutes, at another server's App Server five and one
-in twelve; what is over that waits and is one wake.
+in twelve; what is over that waits and is one wake. While `push.<domain>` is not
+connected such a message waits up to an hour, and what waited goes a few at a
+time once it is back. It takes apushd 0.6: an older one lets one wake in 15
+seconds through and drops the rest.
 
 Any other client's registration gets a push for each message its own session
 did not take. For one with a body that is what Ignite Realtime's
@@ -101,18 +106,36 @@ acknowledged is off while it is not, and the log says so at start.
 - Openfire's own rooms write to those who sit in them alone, and Openfire ends
   the session of a phone that has fallen silent after `xmpp.client.idle` (six
   minutes; four in our image). The plugin remembers which rooms a device with
-  a registration was in (the table `anotherim_seats`; on another database than
-  PostgreSQL until a restart) and goes on pushing for them, by the
-  registration's own rules, while the account has the room among its bookmarks
-  (XEP-0402) with `autojoin`, and the room lets it in. A room left on another
-  device rings no more after a minute. At most 1000 rooms a device. MUX tells
-  its members' accounts itself, and this plugin reads its wrappers and other
-  servers'.
+  one of another.im's registrations was in (the table `anotherim_seats`; on
+  another database than PostgreSQL until a restart) and goes on pushing for them,
+  by the registration's own rules, while the account has the room among its
+  bookmarks (XEP-0402) with `autojoin`, and the room lets it in. So too for a
+  phone whose session sleeps and that has not come into the room again. A ban
+  counts at once, a bookmark taken away by the account's own client too, another
+  change of it within a minute; after either the device has to come in once more.
+  At most 1000 rooms a device; the log says when there are more. MUX tells its
+  members' accounts itself, and this plugin reads its wrappers and other servers'.
+- A room rings a phone that was never in it only while another device of the
+  account stands there, and only if the room is among the bookmarks, with
+  `autojoin` or not, or on one of the registration's lists. A room of Openfire's
+  that is no bookmark falls silent for a phone when its session has ended and no
+  other device stands in it.
+- Silent still: a phone that connected and was frozen before it came into its
+  rooms. Its connection looks alive until `xmpp.client.idle` ends it, and until
+  then the rooms' messages ring nothing.
+- An old message a room sends at a join is known by the room's own delay. One with
+  a person's delay is taken for old only in the minute after the account entered
+  the room: Openfire's rooms name the author there where everybody may see who it
+  is, and a client may date what was written offline.
+- Other clients' registrations hear of a room as they did: through a session
+  that is in it.
 - A client that says it is active again (XEP-0352) does not start the grace
   period by that: a plugin does not see it. A look each second finds the change
   from inactive to active, and that ends a sealed wake's window; an app that
   was started at the front and never said it was inactive is not noticed, its
   window ends by itself.
+- Whether a room's message says anything to a device is decided before any
+  database is asked; that an account blocks nobody is kept a minute.
 - Several signed messages that waited for one session are one sealed wake, the
   first one's; ejabberd takes the newest one's.
 - A read position (XEP-0490) or a marker is compared by the order the

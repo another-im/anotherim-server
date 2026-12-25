@@ -4,6 +4,7 @@
  */
 package im.another.openfire.server.push;
 
+import org.dom4j.Element;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -19,6 +20,7 @@ import static im.another.openfire.server.push.Fakes.group;
 import static im.another.openfire.server.push.Fakes.stanza;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -222,7 +224,37 @@ class EventTest {
         assertEquals(START, chat(BOB, delay.formatted("gateway.test")).at());
         assertEquals(START - 3_600_000, chat(BOB, delay.formatted("example.com")).at());
         assertEquals(START, chat(BOB, delay.formatted("example.com").replace("2023", "2033")).at());
-        assertTrue(group("carol", delay.formatted(ROOM)).history());
+        assertTrue(group("carol", delay.formatted(ROOM)).history() && group("carol", delay.formatted(ROOM + "/bob")).history());
+        Event person = group("carol", delay.formatted("bob@openfire.example/phone"));
+        assertTrue(person.dated() && !person.history());
+        assertFalse(group("carol", delay.formatted("gateway.test")).dated());
+        assertFalse(group("carol", delay.formatted("gateway.test")).history());
+        assertFalse(group("carol", body("hi") + "<delay xmlns='urn:xmpp:delay' stamp='2023-11-14T21:13:20Z'/>").history());
+    }
+
+    @Test
+    void aStampIsReadByTheClockItWasMadeWith() {
+        Element e = stanza(BOB, ANN, "chat", "m", body("x") + "<delay xmlns='urn:xmpp:delay' from='example.com' stamp='"
+            + java.time.Instant.ofEpochMilli(START - 1000) + "'/>");
+        assertEquals(START + 59_000, Event.of(e, ANN, "example.com", d -> false, false, START + 60_000, START).at());
+    }
+
+    @Test
+    void theClockGoesOnWhenTheComputersIsSetBack() {
+        long[] wall = {START};
+        Clock clock = new Clock(() -> wall[0]);
+        wall[0] += 5_000;
+        assertEquals(START + 5_000, clock.now());
+        wall[0] -= 3_600_000;
+        assertEquals(START + 5_000, clock.now());
+        wall[0] += 1_000;
+        assertEquals(START + 6_000, clock.now());
+    }
+
+    @Test
+    void aNickInWhatStandsBesideAnEncryptedEventIsNoMention() {
+        assertEquals("", group("carol", "<event xmlns='https://ns.another.im/megolm/0' type='m.room.encrypted'/>" + body("ann: hi")).text());
+        assertEquals("ann: hi", group("carol", body("ann: hi")).text());
     }
 
     @Test
@@ -232,7 +264,7 @@ class EventTest {
         assertNull(group("carol", body("x") + sid.formatted(ANN)).archiveId());
         assertNull(chat(BOB, body("x") + sid.formatted(ANN)).archiveId());
         assertEquals("A1", Event.of(stanza(BOB, ANN, "chat", "m", body("x") + sid.formatted(ANN)), ANN, "example.com",
-            d -> false, true, START).archiveId());
+            d -> false, true, START, START).archiveId());
     }
 
     @Test
