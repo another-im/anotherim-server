@@ -150,7 +150,7 @@ fi
 # the component is the push service's name: apushd leaves it to the test
 compose stop apushd >/dev/null 2>&1
 secret=$(sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json" 2>/dev/null || "$ENGINE" unshare sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json")
-out=$(timeout 900 "$ENGINE" run --rm --cpus 0.5 $([ $SERVER != ejabberd ] || echo -e UNDECODED=1) --network "container:$(compose ps -q $SERVER)" -v "$here/xmpp-client.py:/t/xmpp-client.py:ro,z" \
+out=$(timeout 900 "$ENGINE" run --rm --cpus 0.5 -e UNDECODED=$([ $SERVER != ejabberd ] || echo 1) --network "container:$(compose ps -q $SERVER)" -v "$here/xmpp-client.py:/t/xmpp-client.py:ro,z" \
     -v "$here/message-bounds.py:/t/message-bounds.py:ro,z" "$PYTHON_IMAGE" python3 /t/message-bounds.py localhost 5223 $DOMAIN $PEER $PEER push.$DOMAIN "$secret" ${MUX_IMAGE:+mux.$DOMAIN} 2>&1 | tee "$RIG/client.log" || true)
 sed 's/^/      /' <<<"$out"
 
