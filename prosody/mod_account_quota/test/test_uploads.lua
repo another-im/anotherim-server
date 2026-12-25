@@ -62,7 +62,11 @@ function keyval:get(user) if own_broken then return nil, "down" end return own[u
 function keyval:set(user, data) if own_broken then return nil, "down" end own[user] = data; return true end
 function keyval:users() return next, own end
 
-local handlers, commands = {}, {};
+local handlers, commands, timers = {}, {}, {};
+local function due()   -- the timers whose time has come
+	local all = timers; timers = {};
+	for _, t in ipairs(all) do if t.at <= os.time() then t.f() else timers[#timers + 1] = t end end
+end
 local function load_module(host, kind, options)
 	local env = setmetatable({}, { __index = _G });
 	local module = { host = host };
@@ -74,6 +78,7 @@ local function load_module(host, kind, options)
 	function module:hook_global(name, f) handlers["global/" .. name] = f end
 	function module:shared() return {} end
 	function module:hourly() end
+	function module:add_timer(delay, f) timers[#timers + 1] = { at = os.time() + delay, f = f } end
 	function module:add_feature(name) handlers.feature = name end
 	function module:log() end
 	function module:may(action, who) return action == "http_file_share:upload" and not who:find "^guest" end
@@ -135,8 +140,9 @@ put(slow, 10, "~");
 shift = shift + 700;
 assert(require "lfs".touch(files .. "/" .. slow .. "~", os.time()));
 eq("one being received counts whole past that", (slot(bob, 301)), FULL);
-shift = shift + 301;
+shift = shift + 901;
 eq("one given up for does not", (slot(bob, 1000)), "slot");
+eq("a piece stays with its entry", slots[slow] ~= nil, true);
 os.remove(files .. "/" .. first);
 eq("a deleted file no longer counts", (slot(ann, 600)), "slot");
 eq("too large for one file: left to http_file_share", (slot(ann, 5001)), "slot");
@@ -169,12 +175,39 @@ for _, url in ipairs { "", "f", "https://up.test/files/" .. id .. "/%zz" } do eq
 eq("still there", require "lfs".attributes(files .. "/" .. id, "size"), 600);
 eq("one's own, however it is written", delete(dan, "https://up.test/files/" .. id .. "/%66"), "result");
 eq("... gone", require "lfs".attributes(files .. "/" .. id, "size"), nil);
-eq("... and its entry", slots[id], nil);
 eq("... there is room at once", (slot(dan, 1000)), "slot");
+eq("the same token again finds no way in", io.open(files .. "/" .. id .. "~", "w"), nil);
+eq("... and is no file nor slot", run("get", dan):match('"used":(%d+)'), "0");
+shift = shift + 590; due();
+eq("... to its end", io.open(files .. "/" .. id .. "~", "w"), nil);
+shift = shift + 80; due();
+eq("then nothing is left of it", tostring(slots[id]) .. tostring(require "lfs".attributes(files .. "/" .. id .. "~", "mode")), "nilnil");
+do   -- a restart in between: no timer, the next look does it
+	local again = send(dan, 10);
+	delete(dan, "https://up.test/files/" .. again .. "/f");
+	timers = {}; shift = shift + 700;
+	eq("nor after a restart", run("get", dan):match('"used":(%d+)') .. tostring(slots[again]) .. tostring(require "lfs".attributes(files .. "/" .. again .. "~", "mode")), "0nilnil");
+end
 eq("... once more", delete(dan, "https://up.test/files/" .. id .. "/f"), "cancel item-not-found");
 eq("a slot with no file yet", delete(dan, "https://up.test/files/slot" .. n .. "/f"), "cancel item-not-found");
 id = send("7@telegram." .. HOST, 5);
 eq("a gateway's own", delete("7@telegram." .. HOST, "https://up.test/files/" .. id .. "/f"), "result");
+
+---------------------------------------------------------------------------
+-- Many slots
+---------------------------------------------------------------------------
+accounts.joe = true;
+local joe = "joe@" .. HOST;
+for _ = 1, 200 do assert(slot(joe, 1) == "slot") end
+eq("no more than 200 open", (slot(joe, 1)), "wait resource-constraint: Too many files are announced and not sent yet, try again in some minutes");
+local last = "slot" .. n;
+shift = shift + 700;
+eq("... until they are dead", (slot(joe, 1)), "slot");
+eq("... whose entries are dropped", slots[last], nil);
+local keep = send(joe, 1);
+os.remove(files .. "/" .. keep); shift = shift + 90000;
+run("get", joe);
+eq("not those of another day: the disk may be away", slots[keep] ~= nil, true);
 
 ---------------------------------------------------------------------------
 -- The commands

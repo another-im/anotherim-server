@@ -101,11 +101,13 @@ Component "upload.example.org" "http_file_share"
     modules_enabled = { "account_quota" }
     http_file_share_daily_quota = 1073741824
     http_file_share_expires_after = "never"      -- its default is a week
+http_max_content_size = 16384            -- global: else an upload under 10 MiB that takes more than ten minutes fails
 ```
 
 With `upload_delete = true` beside it (off unless set) people may delete files
 they uploaded, with a client that can: as proposed for XEP-0363 (xsf/xeps 1584,
-not adopted yet).
+not adopted yet). With `http_file_share_global_quota` a deleted file counts there
+until Prosody's weekly count.
 
 An account's own limits, while Prosody runs:
 

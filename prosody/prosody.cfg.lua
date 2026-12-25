@@ -149,6 +149,11 @@ http_ports = { 5445 }
 -- the host's
 http_interfaces = { "*"; "::" }
 http_paths = { websocket = "/websocket" }
+-- A body larger than this is written to the disk as it comes. Prosody's 10 MiB
+-- keeps a smaller upload in memory and looks at its token once it is whole,
+-- so that one that takes more than ten minutes would be refused at its end
+http_max_content_size = 16384
+http_max_buffer_size = 1048576
 http_external_url = "https://"..domain..":5443/"
 
 modules_enabled = {
