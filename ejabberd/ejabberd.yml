@@ -49,57 +49,8 @@
 ### A macro replaces a whole value and never part of one, and ejabberd
 ### refuses an empty one.
 ###
-### What this server is (docs/servers.md):
-###
-### * One virtual host. ejabberd 26.12 (ProcessOne's release) with the
-###   modules of ours compiled in: mod_apush (a plugin for the stock
-###   mod_push: what a device is woken for, sealed to its key, published to
-###   the apushd daemon on the component port), mod_tombstones (a
-###   deleted account's username never registered again) and mod_account_quota
-###   (one storage quota per account); XEP-0363 uploads are the
-###   release's own mod_http_upload, the files on the server's disk.
-### * Registration: in band (XEP-0077) and only behind the proof of work --
-###   the release's mod_register with captcha_protected and the top-level
-###   captcha_pow (an XEP-0158 SHA-256 hashcash; the clients' register.tcl
-###   solves it) -- plus invitations (mod_invites: XEP-0401 and XEP-0445, a
-###   friend's link that skips the proof). No web form, no CAPTCHA image, no
-###   mail.
-### * Login: any standard client's. SASL2 (XEP-0388) with Bind 2 and FAST
-###   (XEP-0484, mod_auth_fast: HT-SHA-256 tokens per device) are the
-###   release's; SCRAM-SHA-1 (RFC 6120's mandatory one, all that Dino 0.5
-###   knows beside PLAIN), SCRAM-SHA-256 and SCRAM-SHA-512, each with channel
-###   binding, are the password mechanisms offered (disable_sasl_mechanisms
-###   drops PLAIN and DIGEST-MD5), passwords are stored as those three hashes
-###   only, and mod_scram_upgrade (XEP-0480) moves an older hash up. A
-###   client's first credential is the random secret it made at registration;
-###   every session after that is a FAST token. A session that logged in
-###   with a token cannot change the password (mod_register refuses it), so
-###   a device's token is never enough to take the account. RFC 6120 SASL1
-###   cannot be turned off in ejabberd, so a legacy client sees the same
-###   mechanisms and no PLAIN.
-### * Storage: PostgreSQL for everything that lasts, mnesia for what is
-###   in RAM and rebuilt (sessions, routes, the online rooms), one node or
-###   a cluster of them (docs/cluster.md). Not here, by decision: TLS
-###   for upload.<domain> (the operator's proxy, docs/uploads.md).
-### * Gateways: the Telegram gateway (tackygram) runs beside, as the
-###   component telegram.<domain>, and the Delta Chat gateway (deltagram)
-###   as delta.<domain>, with the XEP-0356 privileges mod_privilege grants
-###   those two names alone. Both are optional (TACKYGRAM=1, DELTAGRAM=1 at
-###   make env); while off, their listeners, ACLs and privileges are idle.
-### * No user directory: mod_vcard's search is off (search: false below,
-###   and a commented-out vjud.<domain> for organisations that want one).
-### * The group rooms (MUX=1 at make env) run beside as the component
-###   mux.<domain> (the MUX component): rooms of channels, plain MUC to
-###   every client, open to other servers over federation like
-###   conference.<domain>. No module and no privilege here either. With
-###   them the domain takes anonymous logins for their guests (a random
-###   user of digits for one session, removed with everything it left
-###   at logout, fewer rights than an account: auth_method and the ACL
-###   anonymous).
-### * File transfer relay: mod_proxy65 (XEP-0065 SOCKS5 bytestreams) as
-###   proxy.<domain> on port 7777, for the accounts, so a Jingle file
-###   transfer over the SOCKS5 transport (XEP-0260) still goes when the two
-###   peers cannot reach each other.
+### What this server is and does: docs/servers.md; why a module of ours does
+### what it does: its README or head under ejabberd/modules/.
 
 ## Federation with every server unless make env says otherwise (below,
 ## s2s_access): the macros that have a default.
@@ -200,21 +151,10 @@ update_sql_schema: true
 use_cache: true
 cache_size: 100000
 cache_life_time: 2h
-## AUTH_METHOD is sql, the accounts; with MUX=1 [sql, anonymous]:
-## the domain also takes anonymous logins (SASL ANONYMOUS, RFC 4505), the
-## group rooms' guests from a link (MUX's docs/guests.md), on the domain
-## itself and no other host. A client that offers ANONYMOUS gets a random
-## user on the domain for one session, ejabberd's own random name of
-## digits; the accounts log in as before. The
-## guest is mod_guests below (where it may write, its proof of work, the
-## rate and the cap, the sweep after a crash), the ACL `anonymous` (the
-## rights it is refused) and docs/guests.md: when its session ends everything ejabberd kept for
-## it goes (roster, archive, PEP, private storage, vCard, push
-## registrations), and it can set no password (upstream since #4667,
-## #4668).
-## SASL2 and Bind 2 too: a stream that names no user is offered SASL2 with
-## the mechanisms of SASL, and a guest gets no FAST token or SCRAM upgrade
-## (upstream since #4671). The proof of work is asked there as over SASL1.
+## AUTH_METHOD is sql, the accounts; with MUX=1 [sql, anonymous]: the guests
+## of the rooms log in without an account (SASL ANONYMOUS), each under a random
+## name of digits for one session, and all that ejabberd kept for one goes
+## when it ends (docs/guests.md; mod_guests below).
 auth_method: AUTH_METHOD
 anonymous_protocol: sasl_anon
 auth_password_format: scram
@@ -501,13 +441,13 @@ access_rules:
     - allow: local
     - allow: telegram_gateway
     - allow: delta_gateway
+  never_banned:
+    - allow: private_addresses
   ## Anyone may register: the proof of work and registration_timeout are
   ## the gate, not an allow-list. Not a name an anonymous user could have
   ## (the ACL guest_names): digits alone, 16 or more. Nor the name of a
   ## role (the ACL role_names: admin and the like). mod_register's access (below) names this rule, and an
   ## invitation's registration goes through it too.
-  never_banned:
-    - allow: private_addresses
   register:
     - deny: guest_names
     - deny: role_names
@@ -527,18 +467,11 @@ api_permissions:
       - ejabberd_ctl
     who: all
     what: "*"
-  ## The HTTP API (the 5280 listener) takes an OAuth token alone, of the
-  ## admin, with the scope ejabberd:admin: `ejabberdctl oauth_issue_token
-  ## admin <domain> <seconds> ejabberd:admin`. No password (Basic auth),
-  ## and the address alone is nothing: another program may share ejabberd's
-  ## network, as this deployment's parts did up to 20261225.1 (an SSRF in
-  ## one of them: the tackygram audits of 2026-10-25 and 2026-11-02, the
-  ## review R6-8 of 2026-11-28), and a token is never in a URL an SSRF can
-  ## name. The loopback stays a condition beside the token, for a listener
-  ## that is not on 127.0.0.1 alone. No sidecar calls the API (apushd, the
-  ## gateways, MUX, the directory: XMPP and ejabberdctl only), so none has
-  ## a token; one that needs a command gets its own entry here and a token
-  ## scoped to that command's name.
+  ## The HTTP API (the 5280 listener) takes an OAuth token of the admin with
+  ## the scope ejabberd:admin, from the loopback: `ejabberdctl
+  ## oauth_issue_token admin <domain> <seconds> ejabberd:admin`. The address
+  ## alone is not enough, nor a password: another program may share ejabberd's
+  ## network. No part of ours calls the API.
   "admin access":
     who:
       oauth:
@@ -599,13 +532,7 @@ modules:
   ## devices directly and again as a <sent/> carbon, and the clients fold
   ## the two (libtacky's test_omemo_client.tcl, under OMEMO too).
   mod_carboncopy: {}
-  ## XEP-0494 client access management (ejabberd/modules/mod_client_access):
-  ## a user lists what has access to their own account -- live and
-  ## hibernated sessions, clients holding a FAST token, push registrations
-  ## -- and revokes one: its tokens and push registrations deleted, its
-  ## sessions ended, so only the password lets it back in. A client is
-  ## remembered for 30 days after it was last seen (keep_for); the address
-  ## of one not connected is not kept (store_ip).
+  ## XEP-0494, a person's devices (ejabberd/modules/mod_client_access)
   mod_client_access: {}
   mod_client_state: {}
   mod_configure: {}
@@ -613,36 +540,19 @@ modules:
   ## items, where the clients look for their push service
   mod_disco:
     extra_domains: DISCO_EXTRA
-  ## The guests, anonymous sessions (with MUX=1; ejabberd/modules/mod_guests),
-  ## by how the session logged in, not by name: a guest writes only to its
-  ## own JIDs, the domain and GUEST_SERVICES (the rooms), and is refused
-  ## not-allowed anything else (another user, a gateway, the directory,
-  ## another server: no s2s), any presence subscription, enabling push,
-  ## scheduling a message, a room invite, decline or MucSub of another
-  ## JID (a room relays those to it); of the domain only disco, ping, time, version,
-  ## last, its vCard and a roster invitation (not TURN, XEP-0215, an
-  ## account's invitation, registration, any other iq); no account of a
-  ## guest's name is registered by any path;
-  ## before the session it solves a proof of work (ANONYMOUS_POW, in the
-  ## stream's features, the registration's hashcash), at most 20 logins an
-  ## address (an IPv6 /64) a minute and 1000 guests on the node at once;
-  ## at start, what guests a stop or crash left behind is removed.
+  ## What a guest, an anonymous session, may do (with MUX=1): docs/guests.md.
+  ## The rate is for an address, for IPv6 a /64, a minute.
   mod_guests:
     services: GUEST_SERVICES
     anonymous_pow: ANONYMOUS_POW
     max_logins_per_ip: 20
     login_window: 60
     max_sessions: 1000
-  ## Failed logins are limited: 20 in a row from one address and that
-  ## address is refused for ten minutes (not the release's hour: a phone
-  ## with an old password must not shut a whole office, or a mobile
-  ## operator's shared address, out for long). It slows simple guessing and
-  ## is no more than that: any login that succeeds from the address clears
-  ## its count, an IPv6 address counts by itself, and the loopback and the
-  ## private ranges are never counted (never_banned). What protects an
-  ## account is its password. In a cluster nobody is counted (make env:
-  ## FAIL2BAN_EXEMPT=all): behind a balancer all clients have one address,
-  ## and a stranger's twenty wrong passwords would shut everybody out.
+  ## 20 wrong passwords in a row from one address shut it out for ten
+  ## minutes (docs/certificates-dns-ports.md). Not the release's hour: a
+  ## phone with an old password must not shut an office out for long. In a
+  ## cluster nobody is counted (FAIL2BAN_EXEMPT=all): behind a balancer all
+  ## clients have one address.
   mod_fail2ban:
     access: FAIL2BAN_EXEMPT
     c2s_max_auth_failures: 20
@@ -650,15 +560,9 @@ modules:
   mod_host_meta:
     websocket_url: "wss://@HOST@:5443/websocket"
   mod_http_api: {}
-  ## Invitations (XEP-0401 account creation by invitation, XEP-0445 pre-auth
-  ## in-band registration): an account here, or the admin over the API,
-  ## makes a link; the account it registers is not asked for the proof of
-  ## work. The link is an xmpp: one, taken by a client; the release's web
-  ## page for it is not mounted on any listener.
-  ## An account makes at most ten account invitations, used or pending (the
-  ## admin any number): each is an account with no proof of work (FR13 S9),
-  ## and only one hop: the invitations of an account that registered through
-  ## one ask for the proof of work (ejabberd-invite-preauth-captcha.patch).
+  ## Invitations (XEP-0401, XEP-0445): docs/accounts.md. An account they
+  ## make is asked for no proof of work; ten an account, the admin any
+  ## number. The release's web page for them is on no listener.
   mod_invites:
     access_create_account: accounts
     ## an invited account's own invitations ask for the proof of work
@@ -801,19 +705,8 @@ modules:
     force_node_config:
       storage:bookmarks:
         access_model: whitelist
-  ## One storage quota per account, 128 MiB, over what the server keeps
-  ## for it: PEP, the vCard, private storage, the offline spool and the
-  ## archive (ejabberd/modules/mod_account_quota).
-  ## Hourly, an account past it loses its oldest archived messages until
-  ## it is within it again; nothing else is deleted. A PEP publish that
-  ## would take PEP + vCard + private storage past it is refused with
-  ## <resource-constraint/>. ejabberdctl account_quota_usage USER HOST,
-  ## account_quota_cleanup, account_quota_cleanup_account USER HOST.
-  ## And one, 1 GiB, over the files it sent (mod_http_upload): a slot for a
-  ## file past it is refused with <resource-constraint/>, and no file is
-  ## deleted. An account's own limits, changed while ejabberd runs and kept
-  ## in PostgreSQL, come before both: account_quota_get, _set, _reset,
-  ## _list, or quota.sh on the host.
+  ## The quotas (docs/accounts.md; ejabberd/modules/mod_account_quota):
+  ## quota.sh gives one account other limits, which come before these.
   mod_account_quota:
     limit: MESSAGE_QUOTA
     uploads_limit: UPLOAD_QUOTA
@@ -827,63 +720,27 @@ modules:
     max_size: 262144
     max_elements: 4096
     max_depth: 64
-  ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
-  ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
-  ## apps and seals it; other clients' registrations are mod_push's alone.
-  ## notify_on all, so that a call (no body) reaches mod_apush too, which
-  ## writes the whole summary for our apps. include_body is for the other
-  ## clients: a fixed text, "New message", by which their App Server tells a
-  ## message from a receipt. It is ejabberd's default (26.12), written out so
-  ## that no later default ever sends real bodies, as `true` would; no
-  ## sender. Nobody's words or names leave the server by a push. A room's
-  ## message that mentions the user (nick, XEP-0372 reference, or XEP-0513
-  ## mention by occupant id, JID or #channel; the occupant id recomputed
-  ## from mod_muc's room salt) is pushed from a mentions-only room, flagged
-  ## "mention" in the summary, and never held by push_window. A message
-  ## (call) sent to a session with stream management that the client has
-  ## not acknowledged after unacked_message (unacked_call) seconds is
-  ## pushed, the session left online: a phone's app the system froze or
-  ## cut off keeps a connection that looks open (the summary's message id
-  ## lets the app drop a notice the live session already showed). A push
-  ## to push.<domain> while apushd is not connected is dropped and the
-  ## registration kept.
+  ## XEP-0357: mod_push does the protocol, mod_apush (its README) decides
+  ## for our apps. notify_on all: a call, which has no body, reaches
+  ## mod_apush too. include_body is for the other clients: a fixed text, by
+  ## which their App Server tells a message from a receipt, written out so
+  ## that no later default sends real bodies, as `true` would.
   mod_push:
     notify_on: all
     include_body: "New message"
     include_sender: false
-  ## A session with push enabled whose connection drops (or is closed by
-  ## mod_ping above) is held for resumption up to resume_timeout instead
-  ## of mod_stream_mgmt's five minutes, and its presence stays meanwhile;
-  ## the first push the user hears of brings it back to five minutes
-  ## (for other clients the first message with a body).
-  ## wake_on_timeout: a wake-up push two minutes before it ends. 24 hours,
-  ## not the module's 72: a dead or suspended device shows online for a
-  ## day at most, and an idle iPhone gets one background wake a day (our
-  ## Android and web apps ignore or never get a wake). Nothing needs the
-  ## hold to last: calls and messages to a session that has ended are
-  ## still pushed (mod_push's offline and archive hooks, through
-  ## mod_apush), and the app logs in again with FAST and catches up from
-  ## the archive.
+  ## A session with push whose connection drops is held up to
+  ## resume_timeout, its presence too, until the first push the person hears
+  ## of (then mod_stream_mgmt's five minutes). 24 hours, not the module's
+  ## 72: a dead device shows online for a day at most, and an idle iPhone
+  ## gets one background wake a day. Calls and messages to a session that
+  ## has ended are pushed all the same.
   mod_push_keepalive:
     resume_timeout: 24h
     wake_on_timeout: true
-  ## stale_after: once a day, registrations no session has enabled for
-  ## this many days go (any client's, as delete_old_push_sessions): a
-  ## reinstall or a new token leaves the old one behind, and the clients
-  ## enable on every connect. An enable from the same install and module
-  ## replaces its earlier token at once; a non-apush enable at push.<domain>
-  ## is refused. enabled: false with APUSHD=0 (the entry point): push is
-  ## mod_push's alone then, no registration is lost by it. read_push: a chat read or answered on one device sends
-  ## the others that asked for it (apushRead) and are not connected one
-  ## silent push of kind read, so that the chat's notice goes.
-  ## grace_period is per chat: reading, writing or typing in a chat on one
-  ## device holds that chat's pushes to the others (deferred to its end);
-  ## every other chat is pushed at once. A deferred push whose message is
-  ## older than deferred_max seconds by then is dropped, not sent.
-  ## sealed_window: an encrypted room on "mentions only", whose mentions the
-  ## server cannot read, wakes a phone that asked for it (apushSealed) at
-  ## once and then at most once per this many seconds; at once when the
-  ## sender says that somebody is mentioned. 0 turns it off.
+  ## Each option: ejabberd/modules/mod_apush/README.md. enabled: false with
+  ## APUSHD=0 (the entry point): push is mod_push's alone then, and no
+  ## registration is lost by it.
   mod_apush:
     enabled: APUSHD_ON
     grace_period: 120
@@ -984,36 +841,19 @@ modules:
         transport: tcp
   ## XEP-0202: libtacky >= 1.2.23 aligns message/call stamps to the server clock.
   mod_time: {}
-  ## A deleted account's username is never registered again
-  ## (ejabberd/modules/mod_tombstones): its removal, by whatever path
-  ## (XEP-0077, ejabberdctl unregister, the admin API), leaves a tombstone
-  ## in PostgreSQL, and a registration of the name, by whatever path, is
-  ## refused -- in band with a conflict that says so -- so nobody inherits
-  ## what the name still owns elsewhere (a gateway's link, room
-  ## affiliations, other people's rosters, OMEMO trust). `ejabberdctl
-  ## list_tombstones <domain>` lists them; `ejabberdctl remove_tombstone
-  ## <user> <domain>` frees a name by hand. Only for the accounts: a guest
-  ## (an anonymous user, removed at every logout and by mod_guests' sweep)
-  ## leaves none, or the table would grow by one row per guest login (the
-  ## access rule tombstones). It also answers a ping on a stream that has
-  ## asked for the registration form (Gajim's, while the proof of work is
-  ## solved on the web page), which would end the stream otherwise.
+  ## A deleted name is not given again (docs/accounts.md). For the accounts
+  ## alone (the access rule tombstones), or there would be a row for every
+  ## guest. It also answers a ping on a stream that has asked for the
+  ## registration form (Gajim's, while the proof of work is solved on the web
+  ## page), which would end the stream otherwise.
   mod_tombstones:
     access: tombstones
   mod_vcard:
     search: false
-    ## A name directory for an organisation (XEP-0055, vjud.<domain>; Gajim
-    ## and Psi search it, Conversations and Dino do not): replace the line
-    ## above with the ones below. OFF by default, because it is no opt-in:
-    ## it lists every account whose client wrote a vCard with a name, and
-    ## searches the vCard's other fields too (email, birthday, city,
-    ## organisation; `prefix*` wildcards), with no access rule or rate
-    ## limit of its own, for anyone, other servers' users included (over
-    ## federation). Right for a provisioned registry where everyone is meant
-    ## to be found; wrong for a public server (a name/email -> JID list for
-    ## spammers). With an LDAP registry, db_type: ldap and
-    ## ldap_search_fields make any attribute searchable (a phone number, a
-    ## personal code); the vCards are then read-only, from LDAP.
+    ## A directory of users for an organisation (docs/accounts.md): replace the
+    ## line above with these. It lists everybody whose client wrote a vCard with
+    ## a name, to anyone, other servers' people too, without a limit: wrong for
+    ## a public server.
     # search: true
     # hosts: ["vjud.@HOST@"]
     # name: "User directory"
