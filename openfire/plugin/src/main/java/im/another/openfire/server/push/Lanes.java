@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -26,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * The module's threads: a few lanes, each one thread with a bounded queue
@@ -173,11 +175,16 @@ final class Lanes {
         return System.nanoTime() / 1_000_000;
     }
 
+    /** What was thrown and where, for the log: not its message, nor its cause's, which may quote a stanza. */
+    static String where(Throwable e) {
+        return e.getClass().getName() + Arrays.stream(e.getStackTrace()).limit(8).map(f -> " at " + f).collect(Collectors.joining());
+    }
+
     static void guarded(Runnable task) {
         try {
             task.run();
         } catch (Exception | Error e) { // whatever it is: a clock's task that throws is never run again
-            Log.error("A push decision failed", e);
+            Log.error("A push decision failed: {}", where(e));
         }
     }
 

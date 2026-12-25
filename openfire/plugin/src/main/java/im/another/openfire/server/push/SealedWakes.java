@@ -297,7 +297,7 @@ final class SealedWakes {
                 try {
                     look(w, true, now);
                 } catch (RuntimeException | StackOverflowError e) { // it costs no other phone its wake, now or at the next tick
-                    Log.error("What waits for a phone is given up", e);
+                    Log.error("What waits for a phone is given up: {}", Lanes.where(e));
                     return true;
                 }
             }
