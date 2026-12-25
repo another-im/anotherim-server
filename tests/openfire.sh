@@ -291,6 +291,9 @@ out=$(c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 20
 show
 patched 09-offline-race "what is written as somebody signs in comes at once, once, in order" \
     eval '[ "$(grep -c "at once, 0 at the next login, 0 lost, 0 twice, 0 out of order$" <<<"$out")" = 2 ]'
+out=$(c resets late1@$DOMAIN secret-late1 10 "$(compose exec -T openfire hostname -i | cut -d' ' -f1)")
+show
+patched 22-lost-connection "a phone whose line is reset resumes its session, from another address too" has "10 lines reset: 10 resumed, 10 with the message sent meanwhile"
 out=$(c lastitem ann@$DOMAIN secret-ann 15)
 show
 patched 19-publish-order "of three writes of one item at once the last one stays" has "15 rounds, wrong in the same session: 0, in a new one: 0"
@@ -567,8 +570,8 @@ if [[ " ${parts[*]:-} " = *" MUX=1 "* && " $plugins " = *" anotherim "* ]]; then
     check "and offers no anonymous login, though guests are wanted" \
         eval 'has "wanted: true" && matches "^sasl: .*SCRAM-SHA-256" && matches "^anonymous: refused no ANONYMOUS" && ! matches "^sasl.*: .*ANONYMOUS"'
 fi
-# a hook that throws is logged and the server goes on: no row above sees it. Its database was taken away once
-out=$(compose logs --no-log-prefix openfire 2>&1 | tests/openfire-faults.sh org.postgresql.util.PSQLException java.net.UnknownHostException) || true
+# a hook that throws is logged and the server goes on: no row above sees it. Its database was taken away once, and a grant was written wrong
+out=$(compose logs --no-log-prefix openfire 2>&1 | tests/openfire-faults.sh org.postgresql.util.PSQLException java.net.UnknownHostException "grants nothing: 'no' is not") || true
 show
 check "no exception of our plugins or of a class our patches change in the whole log" [ -z "$out" ]
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150

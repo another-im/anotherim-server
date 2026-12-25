@@ -128,7 +128,7 @@ call each check the `<what>: <outcome>` lines it prints):
   cert PORT DOMAIN HOST...
 """
 
-import base64, hashlib, hmac, os, re, socket, ssl, sys, time, uuid
+import base64, hashlib, hmac, os, re, socket, ssl, struct, sys, time, uuid
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
@@ -3971,6 +3971,37 @@ def private(host, port, jid, password, to, to_password):
         c.s.close()
 
 
+def resets(host, port, jid, password, rounds, other=None):
+    """ROUNDS times a session whose line the client resets (no clean end), resumed two seconds later, every other time at the
+    address OTHER, so that it comes from another one: how many are resumed, and how many get what was sent meanwhile."""
+    resumed = got = 0
+    for n in range(int(rounds)):
+        def device(at, **extra):
+            c = Session.__new__(Session)
+            c.s, ok = sasl2_password(at, port, jid, password, "7c1f1c1e-0c4b-4a55-9e0a-2f8f0f6b7a22", **extra)
+            c.jid, c.domain, c.events, c.n = jid, jid.split("@")[1], [], 0
+            return c, ok
+        c, ok = device(host, bind_extra="<enable xmlns='%s' resume='true'/>" % NS_SM)
+        previd = ok.find(".//" + q(NS_SM, "enabled")).get("id")
+        come_online(c)
+        c.drain(0.5)
+        c.s.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        c.s.sock.close()
+        time.sleep(1)
+        s = Session(host, port, jid, password)
+        chat(s, jid, "reset", [n])
+        time.sleep(1)
+        d, ok = device(other if other and n % 2 else host, inline="<resume xmlns='%s' previd=%s h='0'/>" % (NS_SM, quoteattr(previd)))
+        if ok.find(".//" + q(NS_SM, "resumed")) is not None:
+            resumed += 1
+            d.drain(1)
+            got += n in numbers(d.events, "reset")
+        d.s.close()
+        s.s.close()
+        time.sleep(0.5)
+    print("%s lines reset: %d resumed, %d with the message sent meanwhile" % (rounds, resumed, got), flush=True)
+
+
 def lastitem(host, port, jid, password, rounds):
     """One item of the account's node published three times without waiting, ROUNDS times: how often the third is not what a
     read gives, in the same session and in a new one."""
@@ -4761,7 +4792,7 @@ if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "mechs" and len(args) >= 5:
         mechs(args[0], int(args[1]), *args[2:])
-    elif cmd in ("foreignroom", "late", "handover", "forgedid", "private", "lastitem") and len(args) in (5, 6, 7, 8):
+    elif cmd in ("foreignroom", "late", "handover", "forgedid", "private", "lastitem", "resets") and len(args) in (5, 6, 7, 8):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "openlist" and len(args) == 6:
         openlist(args[0], int(args[1]), *args[2:])
