@@ -548,7 +548,7 @@ for s in ejabberd prosody openfire; do
     n=anotherim-server$([ $s = ejabberd ] || echo -$s)
     mk env DOMAIN=im-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
     check "a new deployment with SERVER=$s names the server's image by this tree's version, not :latest" \
-        eval 'grep -qE "^IMAGE=registry.example.org/im/$n:(dev|[0-9]{8}\.[0-9]+.*)$" "$t/state/im-$s.$D/compose.env" && ! grep -q "^IMAGE=.*:latest" "$t/state/im-$s.$D/compose.env"'
+        eval 'grep -qE "^IMAGE=registry.example.org/im/$n:(dev|[0-9]{6}\.[0-9]+.*)$" "$t/state/im-$s.$D/compose.env" && ! grep -q "^IMAGE=.*:latest" "$t/state/im-$s.$D/compose.env"'
 done
 mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 IMAGE=registry.example.org/im/anotherim-server:20261224.1 >/dev/null
 mk env DOMAIN=im-ejabberd.$D IP=192.0.2.8 >/dev/null

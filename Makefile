@@ -98,7 +98,7 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 # ejabberd, prosody or openfire: SERVER as given, else as make env kept it
 server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
 IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
-# The release: a tag YYYYMMDD.N (20261225.0 is the first of its day), with
+# The release: a tag YYYYMM.N (202612.1 is the first), with
 # nothing behind it. The server's image is named by it, never by :latest:
 # IMAGE's default is <name>:<VERSION>, the tag itself at a release, and
 # elsewhere what git describe says (or `dev` where no such tag is reached),
@@ -106,7 +106,7 @@ IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
 # release tag alone, that one name. :latest is not ours to move here: it is
 # still the 0.1 line's (v0.1.0, v0.1.1: images :0.1.0, :0.1.1, :0.1 and, so
 # far, :latest), whose deployments an image of this line cannot start on.
-VERSION      ?= $(shell git describe --tags --match '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
+VERSION      ?= $(shell git describe --tags --match '[0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
 IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # apushd's and the parts' defaults name their release lines (tags that
 # follow the line's patches: make update brings those), never :latest, so

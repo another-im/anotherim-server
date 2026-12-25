@@ -45,7 +45,7 @@ own domain and address. With Podman write `podman compose` for `docker compose`.
 ```sh
 git clone https://dev.another.im/another-im/anotherim-server.git
 cd anotherim-server
-git checkout 20261225.2        # the newest release's tag
+git checkout 202612.1        # the newest release's tag
 make env DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
 make dns DOMAIN=chat.example.org IP=203.0.113.7
 ```
@@ -198,10 +198,8 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   until you give it room or delete old ones ([docs/accounts.md](docs/accounts.md),
   "The quotas"). A gateway's files have no limit: watch the disk. On Openfire give
   the files one of their own ([docs/uploads.md](docs/uploads.md)).
-- **Updating from 20261225.1 or older:** run `make env` before `make up`. The whole
-  deployment stops and starts once. If you narrowed a part's ports in a compose
-  file of your own, move those lines first, or the ports are open to everybody
-  ([CHANGELOG.md](CHANGELOG.md), "For an operator").
+- **Coming from 20261225.0 or .1?** [Read this first](docs/update-backup.md#coming-from-the-20261225-releases),
+  or ports you had closed may be open to everybody.
 - Turning MUX on or off disconnects everybody for about half a minute.
 - MUX 0.4.0-rc2, tackygram 0.7.0-rc2, apushd 0.6.0-rc2 and the web client
   0.11-rc2 are pre-releases. A deployment keeps the ones it names; `make env`
@@ -232,7 +230,7 @@ and an earlier build of our Openfire.
 | the limit on a message's size | **68/0** | **73/0** | **66/0** |
 | the web client 0.11-rc2 in Chromium | **NN/0** | **NN/0** | **NN/0** |
 | each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
-| update from the release before, and back | **33/0** | **35/0** | **33/0** |
+| update from 20261225.1, and back | **33/0** | **35/0** | **33/0** |
 | parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |
 | the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |

@@ -42,7 +42,7 @@ answered or given up stops ringing everywhere.
 **Encrypted rooms on "mentions only"**, on all three servers. The server cannot
 read whom a message mentions, so it wakes the phone without a sound, and the app
 rings if the person is named. This needs an app that asks for it, and apushd 0.6.
-A deployment made before 20261225.2 keeps the apushd it names: `make env` says
+A deployment made before 202612.1 keeps the apushd it names: `make env` says
 how to take the newer one.
 
 - Our newer apps say with each message whether it mentions anybody, never

@@ -137,8 +137,8 @@ read: without this, bookmarks, keys and pictures of whoever shared something
 with a named contact do not load there. The contact keeps his access:
 
 ```sh
-$C stop openfire
-$C exec -T postgres psql -U openfire -d openfire \
+dc stop openfire
+dc exec -T postgres psql -U openfire -d openfire \
     -c "UPDATE ofPubsubAffiliation SET affiliation='none' WHERE affiliation='member'"
 ```
 
@@ -177,6 +177,25 @@ the commands. Follow them: a newer image may be a security release, as MUX
 An image built on the machine with `make image` is on no registry, and `make
 update` stops at it. Build it anew, then `make up`.
 
+## Coming from the 20261225 releases
+
+1. **Back up**, as above.
+2. **You have a compose file of your own that closes or narrows a part's
+   ports?** Move those lines before you go on. The parts publish their ports
+   themselves now: lines under `ejabberd:`, `prosody:` or `openfire:` do nothing
+   any more, **and those ports are open on every address** until the lines stand
+   under `mux:`, `tackygram:` or `turn:`. A `command:` of your own for
+   `tackygram:` needs `-host <server>` ([telegram.md](telegram.md)).
+3. The three commands of "Updating", with `make env` before `make up`. This
+   first `make up` stops the whole deployment and starts it again, once. If you
+   start with `docker compose ... up -d` by hand, run `make down` between.
+4. **Who has sent more than 1 GiB of files sends no more** until you give room:
+   [accounts.md](accounts.md), "The quotas".
+5. The images of MUX, tackygram and apushd stay the ones you have. `make env`
+   prints the commands for the newer ones.
+
+Everything else that changed: [CHANGELOG.md](../CHANGELOG.md).
+
 ## Images
 
 | image | setting | default, under `dev.another.im/another-im/` |
@@ -196,7 +215,8 @@ dev.another.im`. The parts' images are built in their own repositories.
 
 ## Releases and tags
 
-- A release is a tag `YYYYMMDD.N`. Its image has that tag and no other.
+- A release is a tag `YYYYMM.N`, 202612.1 the first. Its image has that tag
+  and no other. 20261225.0 and 20261225.1 are older.
 - `:latest` is still the image of the 0.1 line. Never use it for a deployment
   of this line.
 - 0.1.0 and 0.1.1 are another line. They keep accounts in mnesia and the

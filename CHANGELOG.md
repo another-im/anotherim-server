@@ -1,8 +1,8 @@
 # Changelog
 
-A release is a tag `YYYYMMDD.N` (the first of a day is `.0`), with nothing behind it; its image is
-`dev.another.im/another-im/anotherim-server:<that tag>` and no other name: `:latest` is not moved. Before this scheme:
-0.1.0 and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1` and, still, `:latest`; README, "Images"), and before those the date
+A release is a tag `YYYYMM.N`: 202612.1 is the first, 202612.2 the next. Its image is
+`dev.another.im/another-im/anotherim-server:<that tag>` and no other name: `:latest` is not moved. Before this scheme: the
+date tags 20261225.0 and 20261225.1, older than 202612.1 though their number is larger; 0.1.0 and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1` and, still, `:latest`; README, "Images"), and before those the date
 tags v2026.10.26 and v2026.11.07.
 
 **A 0.1.x deployment is not moved to this line by an image or by `make update`.** It keeps its accounts in mnesia and
@@ -13,7 +13,22 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
-## 20261225.2 — 2026-12-25
+## 202612.1 — 2026-12-25
+
+The first release: a chat server for your own domain, in containers, set up with a few `make` commands.
+
+- **Servers:** ejabberd 26.12 (the default), Prosody 13, or Openfire, built from its main branch.
+- **Parts,** each turned on by a setting: pushes to phones (apushd, on by default), group rooms (MUX), a Telegram gateway
+  (tackygram), another.im in the browser. PostgreSQL and TURN are included.
+- **For people:** registration behind a proof of work or by invitation, history on all devices, rooms, uploads up to 100 MiB,
+  calls, sealed pushes, limits for each account.
+- Not in it yet: SIP, Matrix, Delta Chat, Nextcloud, sign-in by SSO, moving accounts from another server.
+
+What it has, what it lacks and what was tested: [README.md](README.md).
+
+### For those who ran 20261225.0 or .1
+
+What changed since 20261225.1. How to update: [docs/update-backup.md](docs/update-backup.md), "Coming from the 20261225 releases".
 
 - **The README is short:** what this is, the way to a running server, the choices, the limits, what is tested. Everything
   else is in `docs/`, one file a subject ([docs/README.md](docs/README.md)). Messages of `make env`, `make dns` and
@@ -98,6 +113,7 @@ takes this line.
   place is matrigram's ([docs/not-yet.md](docs/not-yet.md)). A deployment that had it goes on without it, and
   `make env` says so in one sentence, also when `MATRIX_GW=1` is still given. Its key in `secrets.env`
   (`MATRIX_KEY`) and its table `matrix_gw` are left alone; a new deployment gets neither.
+- **Prosody's package has the version `1:202612.1`:** the `1:` tells apt that it is newer than 20261225.0 and .1.
 - **Packages:** there is no new `ejabberd-mod-matrix-gw`. An installed one stays until `ejabberd-mod-megolm` is upgraded, and
   apt then removes it. Take it out of `ejabberd.yml` first (docs/ejabberd.md).
 - `mod_apush` no longer rings for that gateway's Matrix calls. `mod_megolm` hands out one-time keys as before.
@@ -118,7 +134,7 @@ takes this line.
 - ejabberd: an upload begins within 10 minutes of being asked for, not 5 hours; it may take as long as it takes. A new
   option of `mod_http_upload`, `slot_timeout` (`ejabberd/patches/ejabberd-http-upload-slot-timeout.patch`).
 
-### Openfire
+#### Openfire
 
 - **`SERVER=openfire` is no longer experimental.** It is still built from Openfire's main branch, with our patches; what it
   does not have is in [docs/servers.md](docs/servers.md).
