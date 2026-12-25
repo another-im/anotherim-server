@@ -14,7 +14,7 @@ mod_privilege_tests; upstream's own test is test_component_privilege_nodes, of
 its common tests.
 
 diff --git a/src/mod_privilege.erl b/src/mod_privilege.erl
-index 8b7fe0612..f7cfa4ffb 100644
+index 8b7fe0612..8cecf6e5a 100644
 --- a/src/mod_privilege.erl
 +++ b/src/mod_privilege.erl
 @@ -50,11 +50,14 @@
@@ -202,7 +202,7 @@ index 8b7fe0612..f7cfa4ffb 100644
  %%
  %% IQ
  %%
-@@ -587,6 +670,97 @@ get_iq_encapsulated_details(#iq{sub_els = [IqSub]} = Msg) ->
+@@ -587,6 +670,105 @@ get_iq_encapsulated_details(#iq{sub_els = [IqSub]} = Msg) ->
              {error, codec_error, Err}
      end.
  
@@ -243,7 +243,8 @@ index 8b7fe0612..f7cfa4ffb 100644
 +    false.
 +
 +%% A publish may create the node, for the user's contacts to read if the
-+%% options do not say another access model: bookmarks are private (XEP-0402)
++%% options do not say another access model: bookmarks are private (XEP-0402).
++%% The options must say it where mod_pubsub reads it
 +-spec are_options_permitted([xmlel()]) -> boolean().
 +are_options_permitted(Els) ->
 +    IsBookmarks =
@@ -252,33 +253,40 @@ index 8b7fe0612..f7cfa4ffb 100644
 +                     andalso fxml:get_attr_s(<<"node">>, Attrs) == ?NS_PEP_BOOKMARKS
 +                  end,
 +                  Els),
-+    Options = [El || #xmlel{name = <<"publish-options">>} = El <- Els],
-+    AccessModels = get_field_values(<<"pubsub#access_model">>, Options),
 +    not IsBookmarks
-+    orelse AccessModels /= []
-+           andalso lists:all(fun(Values) -> Values == [<<"whitelist">>] end, AccessModels)
-+           andalso lists:all(fun(Values) -> Values == [<<"publishers">>] end,
-+                             get_field_values(<<"pubsub#publish_model">>, Options)).
++    orelse are_options_private([Child
++                                || #xmlel{name = <<"publish-options">>, children = Child} <- Els]).
 +
-+%% The values of each field with that name, wherever it is
++-spec are_options_private([[xmlel() | cdata()]]) -> boolean().
++are_options_private([Children]) ->
++    case [El || #xmlel{} = El <- Children] of
++        [#xmlel{name = <<"x">>,
++                attrs = Attrs,
++                children = Fields}] ->
++            fxml:get_attr_s(<<"xmlns">>, Attrs) == ?NS_XDATA
++            andalso fxml:get_attr_s(<<"type">>, Attrs) == <<"submit">>
++            andalso get_field_values(<<"FORM_TYPE">>, Fields)
++                    == [[<<"http://jabber.org/protocol/pubsub#publish-options">>]]
++            andalso get_field_values(<<"pubsub#access_model">>, Fields) == [[<<"whitelist">>]]
++            andalso lists:member(get_field_values(<<"pubsub#publish_model">>, Fields),
++                                 [[], [[<<"publishers">>]]]);
++        _ ->
++            false
++    end;
++are_options_private(_) ->
++    false.
++
++%% The values of each of the form's own fields with that name
 +-spec get_field_values(binary(), [xmlel() | cdata()]) -> [[binary()]].
-+get_field_values(Var, Els) ->
-+    lists:flatmap(fun (#xmlel{name = <<"field">>,
-+                              attrs = Attrs,
-+                              children = Children}) ->
-+                          case fxml:get_attr_s(<<"var">>, Attrs) of
-+                              Var ->
-+                                  [[fxml:get_cdata(Value)
-+                                    || #xmlel{name = <<"value">>, children = Value} <- Children]];
-+                              _ ->
-+                                  []
-+                          end;
-+                      (#xmlel{children = Children}) ->
-+                          get_field_values(Var, Children);
-+                      (_) ->
-+                          []
-+                  end,
-+                  Els).
++get_field_values(Var, Fields) ->
++    [[fxml:get_cdata(Value) || #xmlel{children = Value} <- Values]
++     || #xmlel{name = <<"field">>,
++               attrs = Attrs,
++               children = Values} =
++            El
++            <- Fields,
++        lists:member(xmpp:get_ns(El), [<<"">>, ?NS_XDATA]),
++        fxml:get_attr_s(<<"var">>, Attrs) == Var].
 +
 +-spec is_node_permitted(binary(), iq_type(), iq_nodes()) -> boolean().
 +is_node_permitted(Node, Type, Nodes) ->
@@ -300,7 +308,7 @@ index 8b7fe0612..f7cfa4ffb 100644
  -spec forward_iq(binary(), jid(), binary(), iq()) -> iq().
  forward_iq(Host, ToplevelTo, Id, Iq) ->
      FromJID = ToplevelTo,
-@@ -619,7 +793,32 @@ get_iq_namespaces(ServerHost, Host) ->
+@@ -619,7 +801,32 @@ get_iq_namespaces(ServerHost, Host) ->
      NsPerms = mod_privilege_opt:iq(ServerHost),
      [#privilege_namespace{ns = Ns, type = get_iq_permission(ServerHost, Host, Perms)} || {Ns, Perms} <- NsPerms].
  

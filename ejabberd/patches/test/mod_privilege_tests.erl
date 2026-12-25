@@ -168,7 +168,8 @@ nodes_bad() ->
 
 nodes_options() ->
     Options = fun(Fields) ->
-		      ["<publish-options><x xmlns='jabber:x:data' type='submit'>",
+		      ["<publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
+		       "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>",
 		       [["<field var='pubsub#", V, "'>", [["<value>", X, "</value>"] || X <- Xs], "</field>"] || {V, Xs} <- Fields],
 		       "</x></publish-options>"]
 	      end,
@@ -182,7 +183,32 @@ nodes_options() ->
      || F <- [[], [[]], [[{"max_items", ["max"]}]], [[{"access_model", ["open"]}]], [[{"access_model", ["presence"]}]], [[{"access_model", []}]],
 	      [[Private, {"access_model", ["open"]}]], [[{"access_model", ["whitelist", "open"]}]],
 	      [[Private, {"publish_model", ["open"]}]], [[Private], [{"access_model", ["open"]}]]]],
-    ?assert(Publish("urn:xmpp:openpgp:0:public-keys:0123", [[{"access_model", ["open"]}]])).
+    ?assert(Publish("urn:xmpp:openpgp:0:public-keys:0123", [[{"access_model", ["open"]}]])),
+    ?assert(Publish(Bookmarks, [[Private, {"publish_model", ["publishers"]}]])),
+    %% the right field where mod_pubsub does not read it
+    Field = "<field xmlns='jabber:x:data' var='pubsub#access_model'><value>whitelist</value></field>",
+    Decoy = "<y xmlns='urn:y'>" ++ Field ++ "</y>",
+    Item = "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish>",
+    Good = lists:flatten(Options([Private])),
+    Other = lists:flatten(Options([{"max_items", ["max"]}])),
+    Change = fun(In, From, To) ->
+		     Out = lists:flatten(string:replace(In, From, To)),
+		     ?assertNotEqual(In, Out),
+		     Out
+	     end,
+    ?assert(pep(set, Item ++ Good)),
+    [?assertEqual({C, false}, {C, pep(set, C)})
+     || C <- [Change(Item, "<item id='r'/>", "<item id='r'>" ++ Field ++ "</item>"),
+	      Change(Item, "<item id='r'/>", "<item id='r'>" ++ Field ++ "</item>") ++ Other,
+	      Item ++ Change(Other, "</x>", Decoy ++ "</x>"),
+	      Item ++ Change(Other, "</publish-options>", Decoy ++ "</publish-options>"),
+	      Item ++ "<publish-options>" ++ Decoy ++ "</publish-options>",
+	      Item ++ Good ++ "<publish-options/>", Item ++ "<publish-options/>" ++ Good,
+	      Item ++ Change(Good, "</publish-options>", "<x xmlns='jabber:x:data' type='submit'/></publish-options>"),
+	      Item ++ Change(Other, "</x>", Change(Field, "jabber:x:data", "urn:y") ++ "</x>"),
+	      Item ++ Change(Good, "submit", "form"), Item ++ Change(Good, "jabber:x:data", "urn:y"),
+	      Item ++ Change(Good, "publish-options</value>", "node_config</value>"),
+	      Item ++ Change(Good, "FORM_TYPE", "x")]].
 
 nodes_by_type() ->
     ?assert(pep(set, "<publish node='urn:xmpp:openpgp:0:public-keys'><item/></publish>")),

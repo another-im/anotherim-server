@@ -4090,6 +4090,9 @@ def pepnodes(host, port, name, secret, jid, password):
     asks = [("bookmarks items before", "get", "<items node='urn:xmpp:bookmarks:1'/>"),
             ("bookmarks made open", "set", bookmark_ + options % "open"),
             ("bookmarks without options", "set", bookmark_),
+            ("bookmarks with empty options behind", "set", bookmark_ + options % "whitelist" + "<publish-options/>"),
+            ("bookmarks private in a foreign element", "set", bookmark_ + "<publish-options><y xmlns='urn:y'><field xmlns='jabber:x:data' "
+             "var='pubsub#access_model'><value>whitelist</value></field></y></publish-options>"),
             ("bookmarks publish with options", "set", bookmark_ + options % "whitelist"),
             ("bookmarks items", "get", "<items node='urn:xmpp:bookmarks:1'/>"),
             ("bookmarks one item", "get", "<items node='urn:xmpp:bookmarks:1'><item id='room@rooms.test'/></items>"),

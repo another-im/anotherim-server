@@ -132,7 +132,7 @@ eq("nodes in another namespace grant nothing", ask(component "elsewhere.home.tes
 
 -- a publish may create the node
 local function options(...)
-	local fields = "";
+	local fields = "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>";
 	for i = 1, select("#", ...), 2 do
 		fields = fields .. ("<field var='pubsub#%s'>%s</field>"):format((select(i, ...)), (select(i + 1, ...)):gsub("%S+", "<value>%0</value>"));
 	end
@@ -147,6 +147,26 @@ for name, o in pairs { ["by no options"] = "", ["by empty ones"] = "<publish-opt
 	["in a second form"] = options("access_model", "whitelist") .. options("access_model", "open") } do
 	eq("refused: bookmarks not made private, " .. name, nodes("set", bookmark .. o), "forbidden");
 end
+-- the right field where the server does not read it
+local good = options("access_model", "whitelist");
+local field = "<field xmlns='jabber:x:data' var='pubsub#access_model'><value>whitelist</value></field>";
+for name, p in pairs {
+	["in the item"] = "<publish node='urn:xmpp:bookmarks:1'><item id='r'>" .. field .. "</item></publish>" .. options("max_items", "max"),
+	["in the item, with no options"] = "<publish node='urn:xmpp:bookmarks:1'><item id='r'>" .. field .. "</item></publish>",
+	["in a foreign element of the form"] = bookmark .. (options("max_items", "max"):gsub("</x>", "<y xmlns='urn:y'>" .. field .. "</y></x>")),
+	["in a foreign element of the options"] = bookmark .. "<publish-options><y xmlns='urn:y'>" .. field .. "</y></publish-options>",
+	["in a foreign element beside the form"] = bookmark .. (options("max_items", "max"):gsub("</publish%-options>", "<y xmlns='urn:y'>" .. field .. "</y></publish-options>")),
+	["before empty options"] = bookmark .. good .. "<publish-options/>", ["after empty options"] = bookmark .. "<publish-options/>" .. good,
+	["in a second form"] = bookmark .. (good:gsub("</publish%-options>", "<x xmlns='jabber:x:data' type='submit'/></publish-options>")),
+	["in a field of another namespace"] = bookmark .. (options("max_items", "max"):gsub("</x>", field:gsub("jabber:x:data", "urn:y") .. "</x>")),
+	["in a form that is no answer"] = bookmark .. good:gsub("submit", "form"), ["in a form of another namespace"] = bookmark .. good:gsub("jabber:x:data", "urn:y"),
+	["in a form for something else"] = bookmark .. good:gsub("publish%-options</value>", "node_config</value>"),
+	["in a form for nothing"] = bookmark .. good:gsub("<field var='FORM_TYPE'.-</field>", ""),
+	["with others who may write"] = bookmark .. options("access_model", "whitelist", "publish_model", "publishers", "publish_model", "open"),
+} do
+	eq("refused: whitelist said " .. name, nodes("set", p), "forbidden");
+end
+eq("written by the owner alone, said so", nodes("set", bookmark .. options("access_model", "whitelist", "publish_model", "publishers")), "passes");
 eq("an OpenPGP key is open", nodes("set", ("<publish node='%s:0123'><item/></publish>"):format(KEYS) .. options("access_model", "open")), "passes");
 
 -- a message as a user
