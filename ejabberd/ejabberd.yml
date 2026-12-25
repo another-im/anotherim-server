@@ -475,8 +475,12 @@ access_rules:
     - deny: anonymous
     - allow: local
     - allow: telegram_gateway
+  ## (mod_privilege names access rules, not ACLs: a name that is no rule
+  ## grants nothing, and nothing says so)
   telegram_gateway:
     allow: telegram_gateway
+  delta_gateway:
+    allow: delta_gateway
   ## the privileges both gateways get (mod_privilege below)
   gateways:
     - allow: telegram_gateway
