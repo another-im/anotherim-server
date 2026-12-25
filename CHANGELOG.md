@@ -35,6 +35,9 @@ takes this line.
   of. Before, any message with a text cut that to five minutes, also one that made no push, and the phone then missed
   the mentions in rooms it had only joined. Only for our apps. It costs memory for phones that sleep in busy encrypted
   rooms ([docs/scale.md](docs/scale.md#sleeping-phones)).
+- **ejabberd: a room rings the phone though a desktop stands in it.** Before, a desktop left on in a room, or merely online
+  with the rooms of MUX, kept every message there from a phone whose app is closed. Now only a desktop that is used does,
+  for two minutes, as with direct messages. Only for our apps, in rooms they have in their bookmarks.
 - ejabberd in a cluster: while nodes are updated one after the other, an old node logs errors that name `seen_here` or
   `disabled_here`. They end with the update.
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their

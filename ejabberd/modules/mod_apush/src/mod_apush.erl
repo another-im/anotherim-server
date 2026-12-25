@@ -416,7 +416,7 @@
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, push_send_notification_off/2, roster_in_subscription/2]).
 -export([sweep/1, disco_features/5, disco_account_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
 -export([on_owner_here/3, activity/2, busy_here/4, request_answered_here/2, subscription_request/1,
-	 call_ended_here/6, recheck_here/2, seen_here/3, disabled_here/4, apush_notification/2, reads/2]).
+	 call_ended_here/6, recheck_here/2, seen_here/3, disabled_here/4, sent_here/3, apush_notification/2, reads/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -438,7 +438,7 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
 -define(NS_APUSH, <<"https://ns.another.im/push/apush/0">>).
 -define(NS_SEALED, <<"https://ns.another.im/push/sealed/0">>).
--define(NS_MEGOLM_EVENT, <<"https://ns.another.im/megolm/0">>).
+-define(NS_MEGOLM, <<"https://ns.another.im/megolm/0">>).
 -define(NS_OMEMO2, <<"urn:xmpp:omemo:2">>).
 %% The notification hints (libtacky's docs/protocol/hints-0.md): <silent/>,
 %% <no-push/> and the server's #sealed-signals disco feature.
@@ -482,6 +482,9 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 
 %% In-memory tables, per node (ets_cache, so ejabberd owns them).
 -define(GRACE, apush_grace).    % {account, chat} -> #{resource => when (ms)}
+-define(TOLD, apush_told).      % {account, push LJID, node, room, line} -> ok: a room's line decided for it
+-define(SENT, apush_sent).      % {account, room, message id} -> ok: a line of the account's own
+-define(KNOWS, apush_knows).    % {account, room} -> whether the room is in the account's bookmarks
 -define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
 -define(ROOMS, apush_rooms).    % room -> {its JID as the room encodes it, salt}
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
@@ -711,6 +714,9 @@ init_tables(Host, Opts) ->
     ets_cache:new(?READ_AT, [{max_size, 100000}, {life_time, timer:hours(25)},
 			     {cache_missed, false}]),
     ets_cache:new(?BRAKE, [{max_size, 100000}, {life_time, ?BRAKE_LIFE}, {cache_missed, false}]),
+    ets_cache:new(?TOLD, [{max_size, 100000}, {life_time, timer:hours(1)}, {cache_missed, false}]),
+    ets_cache:new(?SENT, [{max_size, 100000}, {life_time, timer:minutes(10)}, {cache_missed, false}]),
+    ets_cache:new(?KNOWS, [{max_size, 100000}, {life_time, timer:minutes(1)}, {cache_missed, false}]),
     ets_cache:new(?CALLS, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?CALLS_ENDED, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?ASKED, [{max_size, 100000}, {life_time, ?ASKED_LIFE}, {cache_missed, false}]),
@@ -759,6 +765,8 @@ user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
     end;
 user_send_packet({#message{} = Msg, #{jid := JID} = State}) ->
     call_answered(Msg, JID),
+    [tell_owner(key(JID), sent_here, [key(JID), key(Room), Id])
+     || #message{type = groupchat, id = Id, to = #jid{} = Room} <- [Msg], Id /= <<>>],
     Read = note_activity(Msg, JID),
     Busy = note_busy(Msg, State),
     {Msg, last_chat(Read ++ Busy, State)};
@@ -1506,12 +1514,168 @@ call_answered(Msg, #jid{lserver = LServer, lresource = R} = JID) ->
     end.
 
 %% A stanza reaching one of the account's sessions (a pending one too).
-user_receive_packet({#message{} = Pkt, #{jid := JID}} = Acc) ->
-    erase(?WENT),	% what mod_push makes of it next (keep_session/3)
+user_receive_packet({#message{} = Pkt, #{jid := JID} = State}) ->
     call_retracted(Pkt, JID),
-    Acc;
+    room_line(Pkt, State),
+    erase(?WENT),	% what mod_push makes of it next (keep_session/3)
+    {Pkt, entered(Pkt, State)};
+user_receive_packet({#presence{type = T, from = #jid{lresource = Nick} = From} = Pres, State} = Acc)
+  when Nick /= <<>>, (T == available orelse T == unavailable) ->
+    case xmpp:get_subtag(Pres, #muc_user{}) of
+	#muc_user{status_codes = Codes} ->
+	    %% (303: a new nick, its presence comes next)
+	    case lists:member(110, Codes) andalso not lists:member(303, Codes) of
+		true -> {Pres, own_place(T, key(From), Nick, Pres, State)};
+		false -> Acc
+	    end;
+	false ->
+	    Acc
+    end;
 user_receive_packet(Acc) ->
     Acc.
+
+%% Who we are in a room this session entered, by the room's own word (the
+%% self-presence, status 110): our nick and occupant id there.
+own_place(available, Room, Nick, Pres, State) ->
+    Id = case xmpp:get_subtag(Pres, #occupant_id{}) of
+	     #occupant_id{id = I} -> I;
+	     false -> <<>>
+	 end,
+    Rooms = maps:get(apush_rooms, State, #{}),
+    Entering = case Rooms of
+		   #{Room := {_, _, E}} -> E;	% (a new nick, a new role)
+		   _ -> true
+	       end,
+    State#{apush_rooms => Rooms#{Room => {Nick, Id, Entering}}};
+own_place(unavailable, Room, _Nick, _Pres, State) ->
+    State#{apush_rooms => maps:remove(Room, maps:get(apush_rooms, State, #{}))}.
+
+%% A room sends its history and then its subject as one enters (XEP-0045): with
+%% the subject the session has entered.
+entered(#message{type = groupchat, from = #jid{} = From, subject = [_ | _], body = []}, #{apush_rooms := Rooms} = State) ->
+    Room = key(From),
+    case Rooms of
+	#{Room := {Nick, Id, true}} -> State#{apush_rooms => Rooms#{Room => {Nick, Id, false}}};
+	_ -> State
+    end;
+entered(_Msg, State) ->
+    State.
+
+%% A room's line reached this session of the account: to it as an occupant,
+%% or in a wrapper at the account's address (a room gives a member none
+%% while any device of his is an occupant, and mod_push pushes a wrapper
+%% only when nobody is online). It is decided for the account's phones with
+%% no session too, as a direct message is: a desktop that merely stands in the
+%% room, left on, made them silent. One that is used holds it, by the grace
+%% period. Once per registration, whichever way and session comes first
+%% (told/3). Not the history the room sends as one enters (a <delay/> of the
+%% room's own; until the room has sent its subject any, since some name the
+%% author in it; afterwards anybody may put one into his line), nor our own line.
+%% Asked of the database only when mod_push's cache has nothing of the
+%% account, and then not by this session, whose stanzas would wait.
+room_line(#message{type = T} = Pkt, State) when T == groupchat; T == normal; T == headline ->
+    #{jid := #jid{luser = LUser, lserver = LServer} = JID} = State,
+    case catch ets_cache:lookup(push_cache, {LUser, LServer}) of
+	{ok, []} -> ok;
+	{ok, Found} -> room_line(Pkt, JID, State, Found);
+	_ -> is_room_line(Pkt, JID, State) andalso
+		 spawn(fun() ->
+			       Mod = gen_mod:db_mod(LServer, mod_push),
+			       %% (into the cache, as mod_push itself would)
+			       case ets_cache:lookup(push_cache, {LUser, LServer}, fun() -> Mod:lookup_sessions(LUser, LServer) end) of
+				   {ok, Found} -> room_line(Pkt, JID, State, Found);
+				   _ -> ok
+			       end
+		       end)
+    end;
+room_line(_Pkt, _State) ->
+    ok.
+
+room_line(Pkt, #jid{luser = LUser, lserver = LServer} = JID, State, Found) ->
+    case [C || {_, _, _, X} = C <- Found, is_apush(X)] of
+	[] ->
+	    ok;
+	Ours ->
+	    Online = [ID || {_, Info} <- ejabberd_sm:get_user_info(LUser, LServer), {push_id, ID} <- Info],
+	    case [C || {ID, _, _, _} = C <- Ours, not lists:member(ID, Online)] of
+		[_ | _] = Free ->
+		    [mod_push:notify(LUser, LServer, [C], Pkt, recv)
+		     || is_room_line(Pkt, JID, State), {_, _, _, X} = C <- Free, knows_room(X, JID, Pkt)];
+		[] ->
+		    ok
+	    end
+    end.
+
+%% Whether it is a room's line, somebody else's and new.
+is_room_line(Pkt, JID, State) ->
+    case event(Pkt, key(JID)) of
+	{Kind, #message{type = groupchat, from = From, meta = Meta} = Msg} when Kind == message; Kind == change ->
+	    Place = maps:get(key(From), maps:get(apush_rooms, State, #{}), none),
+	    Delays = [By || #delay{from = By} <- xmpp:get_subtags(Msg, #delay{})],
+	    IsOld = case Place of
+			{_, _, true} when Pkt#message.type == groupchat -> Delays /= [];
+			_ -> lists:member(jid:remove_resource(From), Delays)
+		    end,
+	    not IsOld andalso not is_ours(Msg, From#jid.lresource, Meta, key(JID), Place);
+	_ ->
+	    false
+    end.
+
+is_ours(_Msg, _Nick, #{muc_sender_real_jid := #jid{} = Sender}, Account, _Place) ->
+    key(Sender) == Account;
+is_ours(_Msg, _Nick, _Meta, _Account, none) ->
+    false;
+is_ours(_Msg, Nick, _Meta, _Account, {Nick, _, _}) ->
+    true;
+is_ours(Msg, _Nick, _Meta, _Account, {_, Id, _}) ->
+    Id /= <<>> andalso case xmpp:get_subtag(Msg, #occupant_id{}) of
+			   #occupant_id{id = Id} -> true;
+			   _ -> false
+		       end.
+
+%% A room's line in a session's queue that the account wrote itself.
+is_own_line(Pkt, JID, State) ->
+    case unwrap(Pkt, key(JID)) of
+	#message{type = groupchat, from = #jid{lresource = Nick} = From, meta = Meta} = Msg ->
+	    is_ours(Msg, Nick, Meta, key(JID), maps:get(key(From), maps:get(apush_rooms, State, #{}), none));
+	_ ->
+	    false
+    end.
+
+%% Whether the phone's app knows the room an occupant's line is from: on one
+%% of the registration's lists, or bookmarked. Somebody looks into a large
+%% room with another client, and the phone must not start to ring. A wrapper
+%% comes for a member's sake: known.
+knows_room(Reg, JID, #message{type = groupchat, from = From}) ->
+    Room = key(From),
+    lists:any(fun(Field) -> lists:any(fun(V) -> hd(binary:split(V, <<" ">>)) == Room end, values(Field, Reg)) end,
+	      [<<"apushMuted">>, <<"apushMentionsOnly">>, <<"apushQuiet">>])
+	orelse {ok, true} == ets_cache:lookup(?KNOWS, {key(JID), Room}, fun() -> {ok, is_bookmarked(JID, Room)} end);
+knows_room(_Reg, _JID, _Pkt) ->
+    true.
+
+%% A line the account sent into a room, from any device: its echo is ours.
+sent_here(Account, Room, Id) ->
+    ets_cache:insert(?SENT, {Account, Room, Id}, ok, [node()]).
+
+%% On the account's node: whether the registration was told of this room's
+%% line already (or it is our own), and it is told now. The line by the
+%% room's own stanza-id, else by its sender and id, or what is in it
+%% (another's stanza-id could be the same in every line).
+told(#iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]}, Account, Pkt) ->
+    case Pkt /= none andalso get(?TRAILING) /= true andalso event(Pkt, Account) of
+	{_, #message{type = groupchat, from = From, id = Id} = Msg} ->
+	    Room = key(From),
+	    Line = case [I || #stanza_id{by = #jid{lresource = <<>>} = By, id = I} <- xmpp:get_subtags(Msg, #stanza_id{}), key(By) == Room] of
+		       [I | _] -> I;
+		       [] when Id /= <<>> -> {From#jid.lresource, Id};
+		       [] -> {From#jid.lresource, erlang:phash2({Msg#message.body, top(Msg#message.sub_els)})}
+		   end,
+	    ets_cache:lookup(?SENT, {Account, Room, Id}) /= error
+		orelse not ets_cache:insert_new(?TOLD, {Account, jid:tolower(To), Node, Room, Line}, ok, [node()]);
+	_ ->
+	    false
+    end.
 
 %% A stanza for the account with no session to take it.
 offline_message({_, #message{to = #jid{} = To} = Pkt} = Acc) ->
@@ -1944,7 +2108,7 @@ c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = S
     Queued = [queued(E) || {Num, _, P} = E <- p1_queue:to_list(Queue), Num > Done,
 			   not xmpp:get_meta(P, mod_push_notified, false)],
     Read = on_owner(Account, reads, [Account, [read_key(Q, Account) || Q <- Queued]]),
-    Left = [Q || {Q, false} <- lists:zip(Queued, Read)],
+    Left = [Q || {Q, false} <- lists:zip(Queued, Read), not is_own_line(Q, JID, State)],
     Find = fun(F) ->
 		   case lists:search(F, Left) of
 		       {value, P} -> P;
@@ -2234,7 +2398,11 @@ apush_notification(#iq{from = #jid{lserver = LServer}, to = #jid{lserver = Servi
     Verdict = case {get(?CALLEND), get(?READ), get(?SUBSCRIBE)} of
 		  {#{} = End, _, _} -> callend_verdict(Account, Reg, End);
 		  {_, undefined, {#presence{} = Request, Roster}} -> subscribe_verdict(Account, LServer, Reg, Request, Roster);
-		  {_, undefined, _} -> verdict(Account, LServer, Reg, Pkt);
+		  {_, undefined, _} ->
+		      case told(IQ, Account, Pkt) of
+			  true -> {drop, <<"a room's line it was told already, or our own">>};
+			  false -> verdict(Account, LServer, Reg, Pkt)
+		      end;
 		  {_, ChatT, _} -> read_verdict(Account, Reg, ChatT)
 	      end,
     case sized(Verdict) of
@@ -2360,14 +2528,19 @@ queued({_Num, _, Pkt}) ->
 %% A message's chat and when it came, for reads/2; none for another stanza.
 read_key(Pkt, Account) ->
     case event(Pkt, Account) of
+	{Kind, #message{type = groupchat, id = Id} = Msg} when Kind == message; Kind == change -> {chat(Msg), arrived(Pkt), Id};
 	{Kind, Msg} when Kind == message; Kind == change -> {chat(Msg), arrived(Pkt)};
 	_ -> none
     end.
 
 %% For each of read_key/2's: whether the user read or wrote the chat
-%% after it came.
+%% after it came, or a room's line is one the account sent.
 reads(Account, Keys) ->
-    [Key /= none andalso read_since(Account, element(1, Key), element(2, Key)) || Key <- Keys].
+    [case Key of
+	 none -> false;
+	 {Chat, At} -> read_since(Account, Chat, At);
+	 {Room, At, Id} -> read_since(Account, Room, At) orelse ets_cache:lookup(?SENT, {Account, Room, Id}) /= error
+     end || Key <- Keys].
 
 %% A message held for later keeps when it came (arrived/1).
 stamped(#message{meta = #{apush_at := _}} = Msg) -> Msg;
@@ -2624,7 +2797,7 @@ is_encrypted(#message{sub_els = Els}) ->
 	      end, top(Els)).
 
 is_megolm(El) ->
-    is_el(El, <<"event">>, ?NS_MEGOLM_EVENT) andalso fxml:get_tag_attr_s(<<"type">>, El) == <<"m.room.encrypted">>.
+    is_el(El, <<"event">>, ?NS_MEGOLM) andalso fxml:get_tag_attr_s(<<"type">>, El) == <<"m.room.encrypted">>.
 
 %% Whether a message with the hint may still be for us: a room's (or its
 %% private message), which may mention us or reply to us (the filter,
@@ -3102,7 +3275,7 @@ csi_activity(State, _) ->
 %% its last chat. The phone is connected again (seen/2).
 c2s_copy_session(State, Old) ->
     [seen(JID, connected) || #{jid := JID} <- [Old]],
-    maps:merge(State, maps:with([apush_csi, apush_chat, apush_session], Old)).
+    maps:merge(State, maps:with([apush_csi, apush_chat, apush_session, apush_rooms], Old)).
 
 %% The account's own XEP-0490 read position (a PEP event of its MDS node,
 %% from its bare JID), to a session that said it is not in use (XEP-0352
@@ -3399,6 +3572,11 @@ handle_call({sealed, Key, Resource, {Chat, Pkt}, What, Window}, _From, {_Host, T
 		       andalso (Replaces orelse ets:info(Tab, size) < ?MAX_WINDOWS div 2)
 		       andalso open(Tab, Key, Held, {sealed, Row, Resource}, Ms, Replaces)
 	   end,
+    Keep = fun(Ms) ->
+		   Open(#{Chat => Pkt}, 0, Ms, false) orelse
+		       ?WARNING_MSG("A sealed wake to ~ts to be held is lost: too many are held", [Account]),
+		   hold
+	   end,
     %% the line that came later stays: an older one may be put back
     With = fun(#{Chat := Old} = Held) -> case arrived(Old) > arrived(Pkt) of true -> Held; false -> Held#{Chat => Pkt} end;
 	      (Held) -> Held#{Chat => Pkt}
@@ -3420,13 +3598,12 @@ handle_call({sealed, Key, Resource, {Chat, Pkt}, What, Window}, _From, {_Host, T
 		    ets:insert(Tab, {Key, Ref, With(Held), Kind}),
 		    hold;
 		{[], {hold, Ms}} ->
-		    Open(#{Chat => Pkt}, 0, Ms, false),
-		    hold;
+		    Keep(Ms);
 		{[], _} ->
 		    case brake(Key) of
 			0 when Any -> send;
 			0 -> case Open(#{}, 1, Window, false) of true -> send; false -> hold end;
-			Ms -> Open(#{Chat => Pkt}, 0, Ms, false), hold
+			Ms -> Keep(Ms)
 		    end
 	    end,
     Reply == send andalso brake_take(Key),
@@ -3609,7 +3786,9 @@ trailing(LServer, {Account, _, _, _} = Key, Pkt, Kind) ->
 is_stale(LServer, {_, Chat, _, _}, Pkt) ->
     Max = case Chat of
 	      {call, _} -> ?CALL_HOLD;
-	      _ -> deferred_max_ms(LServer)
+	      %% (a second more: the grace period is as long, by default, and a
+	      %% line that came the moment after the typing goes at its end)
+	      _ -> deferred_max_ms(LServer) + 1000
 	  end,
     erlang:system_time(millisecond) - arrived(Pkt) > Max.
 

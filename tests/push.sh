@@ -51,6 +51,8 @@
 # not, both with the room on mentions-only; bob writes there encrypted, with
 # the sender's sign (https://ns.another.im/hints/0's <mention any=''/>) 1, 0
 # and none.
+# Last a room on every message with ann's laptop standing in it: her phone,
+# with no session, is told of bob's line once, and never of her own.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running;
 # MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 set -euo pipefail
@@ -585,6 +587,33 @@ check "two lines signed while apushd was away: one push when it is back ($n)" [ 
 check "the newer one's" is_sealed "$(opened "$(envelopes | tail -1)")" s-away-2 true "$room"
 check "the server's log does not tell a line that mentions somebody from another" \
     bash -c '! grep -qE "apushSealed|[{]sealed,(true|false)|\"any\"" <<<"$0"' "$(compose logs --tail 400 ejabberd 2>&1)"
+
+# A desktop left on in a room (the app's emulator, 2026-12-25): a room gives a
+# member no copy while any device of his is an occupant, and the phone, its
+# session ended, was silent. The room in her bookmarks, on every message.
+client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo "apushEncryptionPublicKey=$pub" >/dev/null 2>&1
+client raw localhost 5223 "ann@$DOMAIN" secret-ann "<iq type='set' id='bm'><pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:xmpp:bookmarks:1'><item id='$room'><conference xmlns='urn:xmpp:bookmarks:1' name='Talk' autojoin='true'/></item></publish></pubsub></iq>" >/dev/null
+holdlog=$(mktemp)
+client hold localhost 5223 "ann@$DOMAIN" secret-ann 150 "<presence to='$room/Ann'><x xmlns='http://jabber.org/protocol/muc'/></presence>" +3 \
+    "+90" "<message to='$room' type='groupchat' id='ann-own'><body>from the laptop</body></message>" >"$holdlog" 2>&1 &
+wait_for 60 grep -qxF ready "$holdlog" || true
+sleep 4
+before=$(envelopes | wc -l)
+says "<message to='$room' type='groupchat' id='room-line'><body>anybody there?</body></message>"
+wait_for 10 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+sleep 2
+n=$(($(envelopes | wc -l) - before))
+check "ann's laptop stands in the room, bob writes: one push to her phone ($n)" eval '[ "$n" = 1 ] && ! grep -qxF closed "$holdlog"'
+told=$(opened "$(envelopes | tail -1)")
+echo "      its summary: $told"
+check "the line's, the room by its bookmark's name" \
+    bash -c 'grep -q "\"id\":\"room-line\"" <<<"$0" && grep -q "\"name\":\"Talk\"" <<<"$0"' "$told"
+wait_for 160 grep -qxF sent "$holdlog" || true
+sleep $((window + 3))
+n=$(($(envelopes | wc -l) - before))
+check "ann writes there from the laptop: no push of her own line ($n)" eval '[ "$n" = 1 ] && grep -qxF sent "$holdlog"'
+rm -f "$holdlog"
 
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1

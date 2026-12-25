@@ -340,6 +340,33 @@ own copy and no push. Only `mod_muc`'s own rooms are asked for a salt. A
 carbon is opened only when it comes from the account's own bare JID
 (ejabberd lets a forged one from anyone through).
 
+**A desktop in the room.** A room gives a member no wrapper while any device
+of his is an occupant, and one that comes while a desktop is online goes to
+the desktop. So a room's line that reaches any session of the account, as an
+occupant or in a wrapper, is decided for the account's registrations whose
+device has no session too, as if it had come for that device alone. A desktop
+that merely stands in the room silences nothing; one that is used there holds
+the push by the grace period.
+
+- One push per registration and line, whichever way and session comes first:
+  by the room's own stanza-id, else by the sender and the message's id.
+- Never the user's own line: known by the id one of their sessions sent, the
+  real address in this server's rooms, or the nick or occupant id a session
+  entered under. Not known: a device under another nick in another server's
+  room that has no occupant ids.
+- Never a room's history. Until the room has sent its subject any `<delay/>`
+  is history, afterwards only the room's own.
+- From an occupant's line only a room the phone's app knows: in the bookmarks
+  (XEP-0402, looked up once a minute) or on one of the registration's lists.
+  Else looking into a large room with another client would start the phone
+  ringing. So a topic set to every message that is in no bookmark stays
+  silent while a desktop stands in it.
+- What it costs: a line to 1,000 occupants on one node took 6 to 24 ms for all
+  their sessions together where nobody has a phone without a session, and up
+  to 0.2 s where all have and 1,000 pushes were made (measured in the module's
+  test node). An account's registrations come from `mod_push`'s cache; what is
+  not in it is looked up beside the session, whose stream does not wait.
+
 A burst is one push and at most one more: per registration and chat, the
 first message push goes out at once and opens a window of `push_window`
 seconds. The message pushes after it in the window are held; when the

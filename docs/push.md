@@ -53,6 +53,11 @@ rings if the person is named. This needs an app that asks for it.
 - It is turned off by `sealed_window: 0` under `mod_apush` in `ejabberd.yml`, or
   `apush_sealed_window = 0` in `prosody.cfg.lua`.
 
+**A desktop left on in a room** does not silence the phone (ejabberd). Only one
+that is used does: writing, typing or reading there holds the push for two
+minutes. A topic set to every message that is in no bookmark stays silent while
+a desktop stands in it.
+
 Other clients (Conversations, Monal) use their own push services through the
 server's stock XEP-0357 push. **Not tried: a real push to a phone with somebody
 else's client**, on any server.
