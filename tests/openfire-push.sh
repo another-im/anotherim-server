@@ -140,8 +140,7 @@ for who in ann carol; do
     [ "$(sql "SELECT count(*) FROM ofMessageArchive")" = "$a" ] && is "the probe ($state_) is not in the archive" || is "the probe ($state_) IS in the archive"
 done
 probe nobody; show
-matches '^got \(iq \(result\|error\)\|message error\)' && is "the probe to an address nobody has: $(grep '^got \(iq \(result\|error\)\|message error\)' <<<"$out" | xargs)" ||
-    is "the probe to an address nobody has: silence, for the ping and the message"
+check "the probe to an address nobody has: the ping is answered with an error" matches '^got iq error'
 o=$(offline ann) n=$(pushes)
 out=$(comp "<message type='chat' id='p3' from='probe@telegram.$DOMAIN' to='ann@$DOMAIN'><body>control</body></message>"); sleep "${WAIT:-8}"
 check "the control, the same message with a body, waits in the offline store" [ "$(offline ann)" -gt "$o" ]

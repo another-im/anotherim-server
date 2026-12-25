@@ -18,5 +18,9 @@ each one changes.
 | `09-offline-race` | delivers a message that comes at the very moment its receiver signs in, and deletes only the stored messages it has read | such a message came at the next login only | no ticket found; main has the old order | the same |
 | `10-room-archiving-field` | names the archive in a room's form `muc#roomconfig_enablearchiving`, as Prosody does | Gajim turns "public logging" off and archiving on; it found only the first in the form, and its rooms kept no history | no ticket found | the same |
 | `11-send-last-item` | knows XEP-0060's `pubsub#send_last_published_item` | a client that keeps its bookmarks by XEP-0402's own options could keep one, the second was refused | no ticket found | the same |
+| `12-no-such-user` | answers a component's or another server's request to a name nobody has with an error (RFC 6121 8.5.1) | there was silence and an exception in the log: a gateway waited, and could not tell nobody from slow. An account's answers are as they were | no ticket found | the same |
+
+A request to an account's bare address, a ping for one, is answered with a result, to a stranger from another server too, and
+one to a name nobody has with an error, so he can learn whether a name is taken. Before `12` he could as well, by an answer or none.
 
 `90-sm-unacked-accessor.patch.proposed` is not applied (`../plugin/README.md`, push).
