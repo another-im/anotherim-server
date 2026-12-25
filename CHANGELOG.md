@@ -13,16 +13,6 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
-## Unreleased
-
-- **Two accounts of one server on one phone, on Prosody:** a message in a room both are in rang for one of them only, and a
-  message from a contact both have could come up to 20 seconds late for the second. Each is told now.
-- **A mention in an encrypted room rings a closed app** (Prosody). With the room on "mentions only" the phone heard nothing,
-  since the server cannot read who is mentioned. Now it wakes the phone without a sound, and the app rings if the person is
-  named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the phone is woken at once,
-  else at most once a minute. `mod_apush`'s new option `apush_sealed_window` (60 seconds; 0 turns it off). See
-  [docs/push.md](docs/push.md).
-
 ## 20261225.2 — 2026-12-25
 
 - **The README is short:** what this is, the way to a running server, the choices, the limits, what is tested. Everything
@@ -37,8 +27,16 @@ takes this line.
   online outside the room.
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
   limits.
-- Said in the documentation now: turning Telegram on or off starts ejabberd anew, since the gateway's ports are published
-  there; and after the first `make up`, `ejabberdctl started` waits until the administrator's account can be made.
+- **Turning Telegram on or off disconnects nobody on ejabberd** any more: the server goes on running.
+- Said in the documentation now: after the first `make up`, `ejabberdctl started` waits until the administrator's account
+  can be made.
+- **Two accounts of one server on one phone, on Prosody:** a message in a room both are in rang for one of them only, and a
+  message from a contact both have could come up to 20 seconds late for the second. Each is told now.
+- **A mention in an encrypted room rings a closed app** (Prosody). With the room on "mentions only" the phone heard nothing,
+  since the server cannot read who is mentioned. Now it wakes the phone without a sound, and the app rings if the person is
+  named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the phone is woken at once,
+  else at most once a minute. `mod_apush`'s new option `apush_sealed_window` (60 seconds; 0 turns it off). See
+  [docs/push.md](docs/push.md).
 - MUX's default line, `mux:0.3`, is at 0.3.4.
 - **After a crash of the server's process everything comes back by itself.** Before, the server did, but pushes, the group
   rooms (MUX), the gateways and, on Prosody and Openfire, the TURN server stayed cut off until `make down` and `make up`.
