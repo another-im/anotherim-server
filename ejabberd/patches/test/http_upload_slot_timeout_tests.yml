@@ -1,0 +1,13 @@
+# The ejabberd http_upload_slot_timeout_tests starts: mod_http_upload on
+# example.com with slots good for a second, its files under @DIR@.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+modules:
+  mod_http_upload:
+    put_url: "http://example.com:5443/upload"
+    docroot: "@DIR@/upload"
+    access: all
+    slot_timeout: 1s
