@@ -21,6 +21,13 @@ DEB_SHA256=$(sed -n 's/^ARG EJABBERD_DEB_SHA256=//p' "$root/ejabberd/deb.Dockerf
 DOMAIN=deb.test
 NAME=anotherim-server-module-deb-test-$$
 
+# the version's time is the commit's moment in UTC, whatever zone it was made
+# in: a merge made on the forge is +0000, a commit here is not, and the later
+# of two has to sort after
+stamp=$(here=$root; eval "$(sed -n '/^stamp=/p' "$root/ejabberd/module-deb.sh")"; echo "$stamp")
+utc=$(date -u -d "@$(git -C "$root" log -1 --format=%ct)" +%Y%m%d.%H%M%S)
+check "the packages' version has the last commit's time in UTC ($stamp, $utc)" [ "$stamp" = "$utc" ]
+
 debs=("$root"/dist/ejabberd-mod-apush_*.deb
       "$root"/dist/ejabberd-mod-client-access_*.deb "$root"/dist/ejabberd-mod-guests_*.deb "$root"/dist/ejabberd-mod-tombstones_*.deb
       "$root"/dist/ejabberd-mod-megolm_*.deb "$root"/dist/ejabberd-mod-account-quota_*.deb

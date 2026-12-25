@@ -6,7 +6,7 @@
 # dpkg-divert (docs/ejabberd.md). The beams are
 # ejabberd/deb.Dockerfile's build stage's (the release's erl, eunit passed);
 # each package depends on exactly that release's package. Its version is
-# <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time of the tree's
+# <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time (UTC) of the tree's
 # last commit, one for the whole set, so that every package of a later set
 # is newer (with its module's own date an unchanged one was newer or older
 # by the hash alone, and apt refused the set for a downgrade) and a newer
@@ -25,7 +25,7 @@ release_dir=/opt/ejabberd-$release/lib/ejabberd-26.12.0/ebin
 commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
 tag=${MODULE_DEB_TAG:-anotherim-modules-build:local}
 
-stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S 2>/dev/null || date +%Y%m%d.%H%M%S)
+stamp=$(TZ=UTC git -C "$here" log -1 --format=%cd --date=format-local:%Y%m%d.%H%M%S 2>/dev/null || date -u +%Y%m%d.%H%M%S)
 
 # version DIR...: the package version for the modules in DIR...: the tree's last commit, .dirty when DIR... are changed
 version() {
