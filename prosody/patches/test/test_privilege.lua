@@ -1,7 +1,7 @@
 -- mod_privilege, the community module as patches/mod_privilege-nodes.patch
 -- leaves it, on Prosody's own util libraries, the server around it a stub:
 -- what a component with permission for single pubsub nodes may send as a
--- user. The cases are openfire/privilege-plugin's GrantTest's and
+-- user, by iq and by message. The cases are openfire/privilege-plugin's GrantTest's and
 -- ejabberd/patches/test/mod_privilege_tests.erl's. No network
 -- (tests/prosody.sh asks a live server).
 --   lua5.4 test_privilege.lua DIR (in the Prosody image; the image's build runs it)
@@ -33,9 +33,9 @@ package.loaded["core.usermanager"] = { user_exists = function (user) return user
 prosody = { hosts = { ["home.test"] = {} }, full_sessions = {} };
 local warned = 0;
 local options = { privileged_entities = {
-	["nodes.home.test"] = { iq = { [PUBSUB] = { nodes = { [BOOKMARKS] = "both", [KEYS] = "set", [KEYS .. ":*"] = "set", ["urn:x:read"] = "get",
+	["nodes.home.test"] = { message = "outgoing"; iq = { [PUBSUB] = { nodes = { [BOOKMARKS] = "both", [KEYS] = "set", [KEYS .. ":*"] = "set", ["urn:x:read"] = "get",
 		["*"] = "both", [":*"] = "both", ["urn:x*"] = "both", ["urn:*:y"] = "both" } } } };
-	["whole.home.test"] = { iq = { [PUBSUB] = "both", ["urn:xmpp:blocking"] = "both" } };
+	["whole.home.test"] = { message = "outgoing"; iq = { [PUBSUB] = "both", ["urn:xmpp:blocking"] = "both" } };
 	["none.home.test"] = { iq = { [PUBSUB] = { nodes = {} } } };
 	["elsewhere.home.test"] = { iq = { ["urn:xmpp:blocking"] = { nodes = { [BOOKMARKS] = "both" } } } };
 } };
@@ -63,6 +63,7 @@ local function component(name)
 	session.told = tostring(session.sent[1]);
 	return session;
 end
+prosody.core_post_stanza = function (_, stanza) routed = stanza end;
 local by_nodes, whole = component "nodes.home.test", component "whole.home.test";
 
 -- does a privileged request pass? as it comes off the wire
@@ -130,6 +131,49 @@ eq("the whole namespace stays the whole namespace", ask(whole, "set", USER, pubs
 eq("  to another address too", ask(whole, "get", "bob@home.test", pubsub("<items node='x'/>")), "passes");
 eq("no node, nothing", ask(component "none.home.test", "get", USER, items), "forbidden");
 eq("nodes in another namespace grant nothing", ask(component "elsewhere.home.test", "get", USER, "<blocklist xmlns='urn:xmpp:blocking'/>"), "forbidden");
+
+-- a publish may create the node
+local function options(...)
+	local fields = "";
+	for i = 1, select("#", ...), 2 do
+		fields = fields .. ("<field var='pubsub#%s'>%s</field>"):format((select(i, ...)), (select(i + 1, ...)):gsub("%S+", "<value>%0</value>"));
+	end
+	return "<publish-options><x xmlns='jabber:x:data' type='submit'>" .. fields .. "</x></publish-options>";
+end
+local bookmark = "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish>";
+eq("bookmarks by the options of XEP-0402", nodes("set", bookmark .. options("persist_items", "true", "access_model", "whitelist")), "passes");
+for name, o in pairs { ["open"] = options("access_model", "open"), ["to contacts"] = options("access_model", "presence"),
+	["twice"] = options("access_model", "whitelist", "access_model", "open"), ["two values"] = options("access_model", "whitelist open"),
+	["to be written by all"] = options("access_model", "whitelist", "publish_model", "open"),
+	["in a second form"] = options("access_model", "whitelist") .. options("access_model", "open") } do
+	eq("refused: bookmarks made open, " .. name, nodes("set", bookmark .. o), "forbidden");
+end
+eq("an OpenPGP key is open", nodes("set", ("<publish node='%s:0123'><item/></publish>"):format(KEYS) .. options("access_model", "open")), "passes");
+
+-- a message as a user
+local function message(session, payload)
+	routed, session.sent = nil, {};
+	hooks["message/host"]({ origin = session, stanza = parse(("<message id='m' from='%s' to='home.test'><privilege xmlns='urn:xmpp:privilege:2'>" ..
+		"<forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' from='%s' to='bob@home.test'>%s</message></forwarded></privilege></message>")
+		:format(session.host, USER, payload)) });
+	if routed then return routed.attr.from == USER and "passes" or "passes as another" end
+	local answer = session.sent[1];
+	return answer and answer.attr.type == "error" and answer:get_child("error"):get_child("forbidden", "urn:ietf:params:xml:ns:xmpp-stanzas") and "forbidden";
+end
+local event = "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:omemo:2:devices'/></event>";
+local function wrap(what, ns) return ("<%s xmlns='%s'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client'>%s</message></forwarded></%s>")
+	:format(what, ns, event, what) end
+for name, m in pairs { ["chat"] = "<body>hi</body>", ["a read mark"] = "<displayed xmlns='urn:xmpp:chat-markers:0' id='1'/>",
+	["an invitation"] = "<x xmlns='jabber:x:conference' jid='r@rooms.test'/>", ["another's event"] = "<event xmlns='urn:x'/>",
+	["a carbon of a chat"] = (wrap("sent", "urn:xmpp:carbons:2"):gsub("<event.*</event>", "<body>hi</body>")) } do
+	eq("a message: " .. name, message(by_nodes, m), "passes");
+end
+for name, m in pairs { ["a notification"] = event, ["with a body"] = "<body>hi</body>" .. event, ["in a carbon"] = wrap("sent", "urn:xmpp:carbons:2"),
+	["from the archive"] = wrap("result", "urn:xmpp:mam:2"),
+	["by a prefix"] = "<p:event xmlns:p='http://jabber.org/protocol/pubsub#event'><p:items node='x'/></p:event>" } do
+	eq("refused: a message, " .. name, message(by_nodes, m), "forbidden");
+end
+eq("the whole namespace: notifications too, as before", message(whole, event), "passes");
 
 eq("the component is told the namespace", by_nodes.told:find("<namespace[^>]*type='both'[^>]*/>") and by_nodes.told:find(PUBSUB, 1, true) and true, true);
 
