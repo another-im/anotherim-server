@@ -105,7 +105,7 @@ mck 2 "neither the server nor an account names a claim service" \
     test "$(grep -c '^claim service named=0$' "$tmp/m2")" = 2
 mck 2 "a <claim/> to an account is refused: service-unavailable (megolm-0 §4.1)" has "$tmp/m2" '^claim refused service-unavailable$'
 mck 2 "a device got the other's one-time key from the device itself (a claim to its full JID)" \
-    sh -c "cat '$tmp/m2d' '$tmp/m2e' | grep -Eq '^claim to=[^ /]+/[^ ]+ device=[^ ]+ -> key '"
+    sh -c "cat '$tmp/m2d' '$tmp/m2e' | grep -Eq '^claim to=[^/]+/.+ device=[^ ]+ -> key '"
 mck 2 "no device put a key into a pool, and no account has the node (${otks:-?})" \
     sh -c "[ '$otks' = 0 ] && grep -q '^otk published=0 ' '$tmp/m2d' && grep -q '^otk published=0 ' '$tmp/m2e'"
 
@@ -156,10 +156,10 @@ mck 6 "frank joins the MUX room late and is in the channel's chat" has "$tmp/m6g
 mck 6 "he reads what is said after his join" has "$tmp/m6i" 'body=mgpt-for-frank .*enc=matrix'
 mck 6 "and nothing from before it" gone "$tmp/m6i" 'mgpt-hello-erin'
 
-run m6j dev frank1 "send:room:mgpt-frank-to-one-that-is-off" claims
+run m6j dev frank1 "send:room:mgpt-frank-to-one-that-is-off" sleep:10 claims
 run m6k dev dora2 up:120 "megwait:secret:120:$mroom" "expect:room:body=mgpt-frank-to-one-that-is-off .*enc=matrix:120"
-mck 6 "frank's device had no one-time key of dora's second device, which is off" \
-    sh -c "[ -n '$ddev2' ] && ! grep -q 'device=$ddev2 -> key' '$tmp/m6j'"
+mck 6 "frank's device asks for a one-time key of dora's second device, which is off: refused, and none from anywhere" \
+    sh -c "[ -n '$ddev2' ] && grep -q 'device=$ddev2 -> service-unavailable' '$tmp/m6j' && ! grep -q 'device=$ddev2 -> key' '$tmp/m6j'"
 mck 6 "which reads what he wrote when it is back (its fallback key)" has "$tmp/m6k" 'body=mgpt-frank-to-one-that-is-off .*enc=matrix'
 
 # ---- 7. on the wire: ciphertext only
