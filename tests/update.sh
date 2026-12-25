@@ -13,6 +13,8 @@
 # deployment down once. It ends with the way back: that tree and OLD_IMAGE
 # again. SETTINGS="MUX=1 ..." are more settings of make env, for parts that
 # run; each is connected before and after.
+# OLD_PARTS="MUX_IMAGE=..." are the parts' images beside OLD_IMAGE, where
+# they are others than the environment's.
 #
 # Checked: on OLD_IMAGE the server answers and the day passes (a message
 # each way with its carbon and the archive; a contact; a room's history);
@@ -95,7 +97,7 @@ joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
 image() { "$ENGINE" inspect -f '{{.ImageName}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
 apply() {   # apply IMAGE: make env with it, make up; its output in $upout, the seconds in $took
-    out=$(mk env IP=$IP "${settings[@]}" IMAGE="$1" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || { show; return 1; }
+    out=$(mk env IP=$IP "${settings[@]}" $([ "$1" != "$OLD_IMAGE" ] || echo ${OLD_PARTS:-}) IMAGE="$1" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) || { show; return 1; }
     export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay):$("$root/tests/noports.sh" "$state")
     local t; t=$(date +%s)
     out=$(mk up 2>&1) || { show; return 1; }
