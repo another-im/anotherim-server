@@ -62,6 +62,7 @@ local NS = {
 	delay = "urn:xmpp:delay";
 	pubsub_event = "http://jabber.org/protocol/pubsub#event";
 	mucsub_messages = "urn:xmpp:mucsub:nodes:messages";
+	mmn = "urn:xmpp:mmn:0";
 	chatstates = "http://jabber.org/protocol/chatstates";
 	xep0334 = "urn:xmpp:hints";
 };
@@ -310,12 +311,16 @@ end
 -- A room's message for a member who has no session in the room, as the
 -- group rooms (MUX) and ejabberd's MUC/Sub send it to the bare JID: a
 -- message from the room with an event of the node of messages, the room's
--- groupchat message inside. Opened only when it comes from a room's bare
--- address (a name before the @, no resource, and a service that is neither
--- one of this server's account hosts nor a pubsub service of its, whose
--- items anyone may write) and holds a message of that very room; the
--- message's `to` is the wrapper's. Second: the wrapper is the sender's own
--- copy (the push hint of kind own), for which nothing is pushed.
+-- groupchat message inside; or, for one that mentions the member (at MUX's
+-- levels `all` and `mentions`), XEP-0452's notification with the message
+-- forwarded in it. Opened only when it comes from a room's bare address (a
+-- name before the @, no resource, and a service that is neither one of this
+-- server's account hosts nor a pubsub service of its, whose items anyone
+-- may write) and holds a message of that very room; the message's `to` is
+-- the wrapper's. What the room said of it stays with the message:
+-- apush_mention, XEP-0452's (filter takes it for a room the user knows).
+-- Second: the wrapper is the sender's own copy (the push hint of kind own),
+-- for which nothing is pushed.
 local function room_event(msg)
 	local t = msg.attr.type;
 	if t == "error" or t == "groupchat" or t == "headline" then return nil end
@@ -325,17 +330,21 @@ local function room_event(msg)
 	if h and (h.type == "local" or (h.modules and h.modules.pubsub)) then return nil end
 	local event = msg:get_child("event", NS.pubsub_event);
 	local items = event and event:get_child("items");
-	local item = items and items.attr.node == NS.mucsub_messages and items:get_child("item");
-	if not item then return nil end
-	for _, el in ipairs(item.tags) do
+	local holder = items and items.attr.node == NS.mucsub_messages and items:get_child("item");
+	local notice = not holder and msg:get_child("mentions", NS.mmn);
+	if notice then holder = notice:get_child("forwarded", NS.forward) end
+	if not holder then return nil end
+	for _, el in ipairs(holder.tags) do
 		if el.name == "message" and el.attr.xmlns == "jabber:client" then
 			if el.attr.type ~= "groupchat" or key(el.attr.from) ~= key(msg.attr.from) then return nil end
+			if notice and not select(3, jid_split(el.attr.from)) then return nil end
 			-- as a stanza of the stream is: its namespace the default one
 			local inner = st.clone(el);
 			inner.attr.xmlns, inner.attr.to = nil, msg.attr.to;
 			for _, c in ipairs(inner.tags) do
 				if c.attr.xmlns == "jabber:client" then c.attr.xmlns = nil end
 			end
+			inner.apush_mention = notice and true or nil;
 			local hint = msg:get_child("no-push", NS.hints);
 			return inner, hint ~= nil and hint.attr.kind == "own";
 		end
@@ -585,6 +594,25 @@ local function not_quiet(msg, room, nicks, account)
 	return nil, hint and "the sender's no-push hint" or "a caption: its album or file was pushed";
 end
 
+-- The room's item in the user's bookmarks (XEP-0402), where mod_pep runs.
+local function bookmark(username, room)
+	local ok, item = pcall(function ()
+		local pep = prosody.hosts[host].modules.pep;
+		if not (pep and pep.get_pep_service) then return nil end
+		local service = pep.get_pep_service(username);
+		local ok, items = service:get_items(NS.bookmarks, true, room);
+		return ok and items and items[room];
+	end);
+	return ok and item or nil;
+end
+
+-- The room said that it mentions us (a XEP-0452 notification), and the user
+-- knows the room: it is on one of the registration's lists with their nick,
+-- or in their bookmarks. Another's is a room's message as any.
+local function is_forwarded_mention(msg, room, nicks, account)
+	return msg.apush_mention == true and (#nicks > 0 or bookmark((jid_split(account)), room) ~= nil);
+end
+
 -- "push", "mention", "quiet", or nil and why not.
 local function filter(reg, msg)
 	local chat = key(msg.attr.from);
@@ -595,7 +623,8 @@ local function filter(reg, msg)
 		local only = nicks_in(reg.mentions, chat);
 		local ours = nicks_in(reg.mentions, chat);
 		for _, n in ipairs(nicks_in(reg.quiet, chat)) do ours[#ours + 1] = n end
-		if mentions(msg, chat, ours, reg.account, reg.nick_mentions) then return "mention" end
+		if is_forwarded_mention(msg, chat, ours, reg.account)
+			or mentions(msg, chat, ours, reg.account, reg.nick_mentions) then return "mention" end
 		if #only > 0 then return nil, "a mentions-only room, and no mention" end
 		local v, why = not_quiet(msg, chat, ours, reg.account);
 		if v and is_quiet_chat(chat, reg) then return "quiet" end
@@ -722,18 +751,12 @@ local function roster_name(username, from, msg)
 	return msg:get_child_text("nick", NS.nick);
 end
 
--- The room's name in the user's bookmarks (XEP-0402), where mod_pep runs.
+-- The room's name in the user's bookmarks.
 local function bookmark_name(username, room)
-	local ok, name = pcall(function ()
-		local pep = prosody.hosts[host].modules.pep;
-		if not (pep and pep.get_pep_service) then return nil end
-		local service = pep.get_pep_service(username);
-		local ok, items = service:get_items(NS.bookmarks, true, room);
-		local item = ok and items and items[room];
-		local conf = item and item:get_child("conference", NS.bookmarks);
-		return conf and conf.attr.name;
-	end);
-	if ok and name and name ~= "" then return name end
+	local item = bookmark(username, room);
+	local conf = item and item:get_child("conference", NS.bookmarks);
+	local name = conf and conf.attr.name;
+	if name and name ~= "" then return name end
 end
 
 local function archive_id(msg, account, chat)

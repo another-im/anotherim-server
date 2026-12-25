@@ -496,6 +496,43 @@ do
 	local muted = register_with("muted", "tok-muted", { apushMuted = ROOM });
 	s, why = push(muted, mucsub(MENTION));
 	eq("a muted room's wrapped message is none", s == nil and why, "apush: the chat is muted");
+
+	-- XEP-0452: how MUX sends each message that mentions the member (at
+	-- level `mentions` and `all`): the room says that it is a mention
+	local function mmn(room, inner, a)
+		a = a or {};
+		n = n + 1;
+		return msg(a.from or room, "<mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'>"
+			.. "<delay xmlns='urn:xmpp:delay' stamp='2027-01-15T08:00:00Z'/>"
+			.. "<message xmlns='jabber:client' type='" .. (a.inner_type or "groupchat") .. "' from='" .. (a.inner_from or room .. "/bob")
+			.. "' to='" .. room .. "' id='n" .. n .. "'>" .. (inner or "<body>look here</body>")
+			.. "</message></forwarded></mentions>" .. (a.extra or ""), { type = a.type or "normal" });
+	end
+	local function flags(s, why)
+		return s and s.kind .. " " .. s.chat .. " " .. tostring(s.nick) .. (s.mention and " mention" or "") or why;
+	end
+	local NOTHING = "apush: nothing to wake for";
+	eq("a forwarded mention in a mentions-only room is a push, flagged", flags(push(only, mmn(ROOM))), "message " .. ROOM .. " bob mention");
+	eq("in a room the account does not know: a room's message as any", flags(push(info, mmn("strange@mux.test"))), "message strange@mux.test bob");
+	prosody.hosts[HOST].modules.pep = { get_pep_service = function (user)
+		return { get_items = function (_, node, _, id)
+			local items = { [id] = st.stanza("item", { id = id }):tag("conference", { xmlns = "urn:xmpp:bookmarks:1" }):reset() };
+			return true, user == "ann" and node == "urn:xmpp:bookmarks:1" and id:match("^saved") and items or {};
+		end };
+	end };
+	eq("in a bookmarked room: flagged", flags(push(info, mmn("saved@mux.test"))), "message saved@mux.test bob mention");
+	eq("a MUC/Sub wrapper there says nothing of a mention", flags(push(info, mucsub(nil,
+		{ from = "saved2@mux.test", inner_from = "saved2@mux.test/bob" }))), "message saved2@mux.test bob");
+	prosody.hosts[HOST].modules.pep = nil;
+	eq("in a muted room: none", flags(push(muted, mmn(ROOM))), "apush: the chat is muted");
+	eq("the sender's own copy: none", flags(push(info, mmn("m1@mux.test", nil,
+		{ extra = "<no-push xmlns='https://ns.another.im/hints/0' kind='own'/>" }))), NOTHING);
+	eq("from an occupant's address: not opened", flags(push(info, mmn("m2@mux.test", nil, { from = "m2@mux.test/bob" }))), NOTHING);
+	eq("nor with another room's message", flags(push(info, mmn("m3@mux.test", nil, { inner_from = "m4@mux.test/bob" }))), NOTHING);
+	eq("nor with the room's own, from no occupant", flags(push(info, mmn("m5@mux.test", nil, { inner_from = "m5@mux.test" }))), NOTHING);
+	eq("nor with one that is no groupchat message", flags(push(info, mmn("m6@mux.test", nil, { inner_type = "chat" }))), NOTHING);
+	eq("nor from an account of this server", flags(push(info, mmn("eve@" .. HOST))), NOTHING);
+	eq("an empty one is nothing", flags(push(info, msg("m7@mux.test", "<mentions xmlns='urn:xmpp:mmn:0'/>", { type = "normal" }))), NOTHING);
 end
 
 print(string.format("%d of %d", ran - failed, ran));

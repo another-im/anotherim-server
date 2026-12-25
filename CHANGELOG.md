@@ -13,6 +13,13 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## Unreleased
+
+- `prosody/mod_apush`: a member of a group room (MUX) who has no session in it is rung when a message mentions them. MUX sends
+  such a message as a XEP-0452 notification (`urn:xmpp:mmn:0`), at the member's level `mentions` and at `all`, and Prosody's
+  module did not know it: somebody signed out who had asked for mentions alone was never rung. Opened and judged as ejabberd's
+  module does.
+
 ## 20261225.1 — 2026-12-25
 
 **Any standard client can log in.** With 20261225.0 a client that knows neither SCRAM-SHA-256 nor -512, as Dino 0.5,
