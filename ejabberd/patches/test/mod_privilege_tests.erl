@@ -12,7 +12,8 @@
 %%%  - a privileged IQ in a granted namespace is forwarded, one in another
 %%%    namespace or from a component granted nothing is still dropped;
 %%%  - with permission for single pubsub nodes (ejabberd-privilege-nodes)
-%%%    only items of those nodes of the user's own account pass: the cases of
+%%%    only items of those nodes of the user's own account pass (and no pubsub
+%%%    notification in a message as a user: tests/login.sh): the cases of
 %%%    openfire/privilege-plugin's GrantTest and of prosody/patches/test/test_privilege.lua.
 -module(mod_privilege_tests).
 
@@ -42,6 +43,7 @@ privilege_test_() ->
 	      {"nodes: items of the granted ones pass", fun nodes_good/0},
 	      {"nodes: anything else is dropped", fun nodes_bad/0},
 	      {"nodes: by type", fun nodes_by_type/0},
+	      {"nodes: bookmarks are not made open", fun nodes_options/0},
 	      {"nodes: one named by the beginning of its name", fun nodes_prefix/0},
 	      {"nodes: the user's own account alone", fun nodes_own/0},
 	      {"nodes: the whole namespace stays the whole namespace", fun nodes_whole/0},
@@ -164,6 +166,24 @@ nodes_bad() ->
     [?assertEqual({C, false}, {C, pubsub(?NODES, set, ?USER, Owner, C)})
      || C <- ["<delete node='urn:xmpp:bookmarks:1'/>", "<purge node='urn:xmpp:bookmarks:1'/>",
 	      "<configure node='urn:xmpp:bookmarks:1'/>", "<affiliations node='urn:xmpp:bookmarks:1'/>"]].
+
+nodes_options() ->
+    Options = fun(Fields) ->
+		      ["<publish-options><x xmlns='jabber:x:data' type='submit'>",
+		       [["<field var='pubsub#", V, "'>", [["<value>", X, "</value>"] || X <- Xs], "</field>"] || {V, Xs} <- Fields],
+		       "</x></publish-options>"]
+	      end,
+    Publish = fun(Node, Fields) ->
+		      pep(set, lists:flatten(["<publish node='", Node, "'><item id='r'/></publish>", [Options(F) || F <- Fields]]))
+	      end,
+    Bookmarks = "urn:xmpp:bookmarks:1",
+    Private = {"access_model", ["whitelist"]},
+    ?assert(Publish(Bookmarks, [[{"persist_items", ["true"]}, Private]])),
+    [?assertEqual({F, false}, {F, Publish(Bookmarks, F)})
+     || F <- [[[{"access_model", ["open"]}]], [[{"access_model", ["presence"]}]], [[{"access_model", []}]],
+	      [[Private, {"access_model", ["open"]}]], [[{"access_model", ["whitelist", "open"]}]],
+	      [[Private, {"publish_model", ["open"]}]], [[Private], [{"access_model", ["open"]}]]]],
+    ?assert(Publish("urn:xmpp:openpgp:0:public-keys:0123", [[{"access_model", ["open"]}]])).
 
 nodes_by_type() ->
     ?assert(pep(set, "<publish node='urn:xmpp:openpgp:0:public-keys'><item/></publish>")),
