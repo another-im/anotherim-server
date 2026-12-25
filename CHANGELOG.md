@@ -8,7 +8,7 @@ tags v2026.10.26 and v2026.11.07.
 **A deployment from before 202612.1 (0.1.x, 20261225.0, 20261225.1) goes to 202612.1 first**, by that tag's own pages; a
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing stays on `IMAGE=...:0.1` and goes on working.
 
-## 202612.2 (in work)
+## 202612.2 — 2026-12-25
 
 Standard XMPP first: Openfire and Prosody do more of what ejabberd does. Every part beside the server and push stays off
 until you turn it on. Back up, then update as the [README](README.md#daily-work) says.

@@ -50,7 +50,7 @@ stop and find out why before you go on.
 
 ```sh
 E=podman                                      # or docker
-IMAGE=dev.another.im/another-im/anotherim-server:202612.1
+IMAGE=dev.another.im/another-im/anotherim-server:202612.2
 H=$(readlink -f /opt/ejabberd); U=$(id -u ejabberd); G=$(id -g ejabberd)
 M=$(ps -ww -o args= -C beam.smp | grep -o -- '-mnesia dir [^ ]*' | tr -d '"' | awk '{ print $3 }')
 B=/srv/chat/backup

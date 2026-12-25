@@ -52,7 +52,7 @@ ports pass by `ufw`, and one small file saves memory and shows IPv6 clients.
 ```sh
 git clone https://dev.another.im/another-im/anotherim-server.git
 cd anotherim-server
-git checkout 202612.1        # the newest release's tag
+git checkout 202612.2        # the newest release's tag
 make env DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
 make dns DOMAIN=chat.example.org IP=203.0.113.7
 ```
