@@ -31,10 +31,12 @@ connect with it; other servers refuse it.
 ## With Docker
 
 Tried: Docker Engine 29.10 with Compose 5.8, from Docker's own packages, on Debian 13
-in a virtual machine. Not tried: rootless Docker, a cluster on it, other versions.
+in a virtual machine. Of Debian's own `docker.io` (26.1, Compose 2.26) one person's
+day on ejabberd alone. Not tried: rootless Docker, a cluster on it, other versions.
+
 Docker runs as root after a usual installation. Your user must be root or in the
-group `docker`. The commands and files are the same as with
-Podman. Three things differ.
+group `docker`. The commands and files are the same as with Podman. Three things
+differ.
 
 **1. Docker opens the published ports past `ufw`.** "Deny" in `ufw` closes none of
 them to IPv4 clients. All of [these ports](certificates-dns-ports.md) are meant to
@@ -73,9 +75,12 @@ before the first `make up`, to `/etc/docker/daemon.json`:
 ```
 
 Then `systemctl restart docker`. If the deployment is there already, run `make
-down` and `make up` after it: only a new network takes this. From then on Docker
-opens the ports past `ufw` for IPv6 too, and a rule as above is needed in
-`ip6tables` as well.
+down` and `make up` after it: only a new network takes this. **Do not use the file
+with Docker 26.1:** its IPv6 line does nothing there, and without those processes
+nothing is left that takes IPv6 clients in.
+
+With the file Docker opens the ports past `ufw` for IPv6 too, and a rule as above is
+needed in `ip6tables` as well.
 
 The logs: `make env` finds out whether Docker writes them without a limit, as it
 does by itself, and then has each container keep 100 MB at most.
