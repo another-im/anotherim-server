@@ -103,9 +103,13 @@ check "the beams are in the release's ebin" \
         -a -f $ebin/mod_megolm.beam -a -f $ebin/mod_account_quota.beam -a -f $ebin/mod_account_quota_sql.beam"
 check "each depends on exactly ejabberd 26.12-1" \
     in_box "for d in /dist/ejabberd-mod-*.deb /dist/ejabberd-patch-*.deb; do dpkg-deb -f \$d Depends | grep -Eqx 'ejabberd \\(= 26\\.12-1\\)' || exit 1; done"
-# The version: the release, then the module's last commit's date and time,
+# The version: the release, then the tree's last commit's date and time,
 # then the hash: two builds of one day sort by time and not by the hash's
-# text, and any of them after a 26.09 one of the same commit.
+# text, and any of them after a 26.09 one of the same commit. One for the
+# whole set: an unchanged module's package is newer in a later set too, and
+# apt finds no downgrade in it.
+check "the packages of a set have one version" \
+    in_box "[ \$(for d in $(printf '/dist/%s ' "${debs[@]##*/}"); do dpkg-deb -f \$d Version | sed 's/\.dirty\$//'; echo; done | grep . | sort -u | wc -l) = 1 ]"
 check "each version is release+date.time.hash, a later time sorting after, any after 26.09's" \
     in_box "for d in $(printf '/dist/%s ' "${debs[@]##*/}"); do v=\$(dpkg-deb -f \$d Version); echo \"\$v\" | grep -Eqx '26\.12\+[0-9]{8}\.[0-9]{6}\.[0-9a-f]{7,}(\.dirty)?' \
             && dpkg --compare-versions \"\$v\" gt 0~20991231.235959.fffffff+ejabberd26.09 || exit 1; done \

@@ -6,8 +6,10 @@
 # dpkg-divert (docs/ejabberd.md). The beams are
 # ejabberd/deb.Dockerfile's build stage's (the release's erl, eunit passed);
 # each package depends on exactly that release's package. Its version is
-# <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time of its
-# module's last commit, so builds of one day sort in order and a newer
+# <release>+YYYYMMDD.HHMMSS.<hash>[.dirty], the date and time of the tree's
+# last commit, one for the whole set, so that every package of a later set
+# is newer (with its module's own date an unchanged one was newer or older
+# by the hash alone, and apt refused the set for a downgrade) and a newer
 # release's package after an older one's of the same commit (and after the
 # 26.09 ones, 0~YYYYMMDD...+ejabberd26.09). The
 # configuration each needs is in its /usr/share/doc/<package>/README.
@@ -23,11 +25,11 @@ release_dir=/opt/ejabberd-$release/lib/ejabberd-26.12.0/ebin
 commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
 tag=${MODULE_DEB_TAG:-anotherim-modules-build:local}
 
-# version DIR...: the package version for the modules in DIR..., from their last commit
+stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S 2>/dev/null || date +%Y%m%d.%H%M%S)
+
+# version DIR...: the package version for the modules in DIR...: the tree's last commit, .dirty when DIR... are changed
 version() {
     dirty=$(git -C "$here" diff --quiet -- "$@" 2>/dev/null || echo .dirty)
-    stamp=$(git -C "$here" log -1 --format=%cd --date=format:%Y%m%d.%H%M%S -- "$@" 2>/dev/null || true)
-    stamp=${stamp:-$(date +%Y%m%d.%H%M%S)}
     echo "${release}+${stamp}.${commit}${dirty}"
 }
 apush_version=$(version ejabberd/modules/mod_apush)
