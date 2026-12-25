@@ -27,6 +27,7 @@ each one changes.
 | `18-archive-feature` | a room without an archive does not name one | clients asked for a history that never came | no ticket found | the same |
 | `19-publish-order` | carries out what one person asks of one node in the order it came; past 1,000 waiting, or a megabyte, a request is refused | of three writes of one item at once any could be the one that stayed, for good: seen in 26 rounds of 30 on the released image. Read marks and bookmarks live on it | no ticket found | the same |
 | `20-loginlimit-exempt-hosts` | neither counts nor refuses sign-ins from the hosts named in `xmpp.auth.loginlimit.exemptHosts` | a part that asks about everybody's password from its one address, such as the mail server of `DELTAGRAM=1`; without it a stranger who guesses there shuts others out | no ticket; not looked for | the first release with a way to exempt an address |
+| `21-closed-connection` | a message for a session whose connection has just closed has one keeper: stream management, or else the store | it had both, so it came twice: seen with 300 messages handed to a phone that dropped its line | upstream knows it for a queue that is full (OF-3434), not for the usual one | the same |
 
 A request to an account's bare address, a ping for one, is answered with a result, to a stranger from another server too, and
 one to a name nobody has with an error, so he can learn whether a name is taken. Before `12` he could as well, by an answer or none.
