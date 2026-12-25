@@ -70,6 +70,7 @@ takes this line.
   elements and to the levels, any other request or answer (iq) to the levels. On all three servers, with Openfire the image's main, not the released 5.1.2. The three numbers are settings
   ([docs/settings.md](docs/settings.md), "The size of a message", which also says what is not held to them). On an
   ejabberd or a Prosody of your own: `ejabberd-mod-message-bounds`, and `message_bounds` in our Prosody package.
+  The limit holds for the gateways too: a longer text from Delta Chat or Telegram does not arrive; files do.
 - **New defaults, each a pre-release and named by its exact tag:** `mux:0.4.0-rc2`, `tackygram:0.7.0-rc2`,
   `apushd:0.6.0-rc2`. MUX 0.4 lets an ordinary client make rooms there, and only with apushd 0.6 does a mention in an
   encrypted room wake a phone. A deployment keeps the images it names; `make env` prints the commands that take these.

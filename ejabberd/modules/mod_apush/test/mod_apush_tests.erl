@@ -965,6 +965,7 @@ ejabberd_test_() ->
 			       {"no grace period on nograce.example", fun no_grace/0},
 			       {"reading a chat starts its count over", fun read_position/0},
 			       {"a pending queue: the call in it, or nothing", fun pending/0},
+			       {"presences and iqs beside messages: every hook of a session takes them", fun any_stanza/0},
 			       {"a stanza not acknowledged: pushed", fun unacked/0},
 			       {"not acknowledged, push never enabled: the account's", fun unacked_free/0},
 			       {"a public App Server: the secret, the tag and the sealed summary; a plain registration there", fun public_service/0},
@@ -1797,6 +1798,72 @@ pending() ->
     ?assertEqual(#{}, mod_apush:c2s_session_pending(#{})),
     _ = Shared,
     pending_muted(Pub, Priv, Run).
+
+%% A session's queue holds presences and iqs beside messages. Found live by
+%% the app's emulator (2026-12-25): one of them there, and c2s_session_pending
+%% crashed; ejabberd_hooks logs a crash and goes on without it, so the phone
+%% was not pushed, nor its session marked away or held. So the hooks are
+%% called here themselves, not through ejabberd_hooks.
+any_stanza() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/anystanza">>,
+    Fields = [key_field(Pub), {<<"apushCalls">>, [<<"also">>]}, {<<"apushSealed">>, [<<"1">>]}, {<<"apushMentionsOnly">>, [<<?ROOM/binary, " Ann">>]}],
+    {ID, _, _, _} = Phone = enable(Full, Fields),
+    Presence = #presence{from = j(?BOB), to = j(Full)},
+    InRoom = #presence{from = j(?ROOM_CAROL), to = j(Full), sub_els = [#muc_user{items = [#muc_item{role = participant}]}]},
+    Gone = #presence{type = unavailable, from = j(?ROOM_CAROL), to = j(Full), sub_els = [#muc_user{}]},
+    Iq = #iq{type = get, id = <<"p">>, from = j(?HOST), to = j(Full), sub_els = [#ping{}]},
+    Result = #iq{type = result, id = <<"r">>, from = j(?ANN), to = j(Full), sub_els = [el(<<"query">>, <<"urn:x">>, [], [])]},
+    Others = [Presence, InRoom, Gone, Iq, Result],
+    Queue = fun(Pkts) -> lists:foldl(fun({N, P}, A) -> p1_queue:in({N, erlang:timestamp(), P}, A) end, p1_queue:new(), lists:enumerate(Pkts)) end,
+    Base = #{jid => j(Full), user => <<"ann">>, server => ?HOST, resource => <<"anystanza">>, lserver => ?HOST, lang => <<"en">>,
+	     push_enabled => true, push_session_id => ID, apush_session => true, mgmt_state => pending,
+	     mgmt_timeout => 300000, push_resume_timeout => 86400000, push_resume_timeout_orig => 300000, push_wake_on_timeout => false},
+    Msg = (msg(?BOB, <<"hi">>))#message{to = j(Full)},
+    Call = (propose(?BOB))#message{to = j(Full)},
+    Line = (groupchat(<<"carol">>, <<"[e]">>, [omemo2(true), any(<<"1">>)]))#message{to = j(Full)},
+    %% asleep with each beside them, in any place
+    Asleep = fun(Pkts) ->
+		     fresh(),
+		     ejabberd_sm:del_user_info(<<"ann">>, ?HOST, <<"anystanza">>, apush_away),
+		     St0 = Base#{mgmt_queue => Queue(Pkts)},
+		     with_apushd(?HOST, fun() ->
+			 St1 = mod_apush:c2s_session_pending(St0),
+			 ?assertMatch(#{apush_away := true}, St1),
+			 St2 = mod_push:c2s_session_pending(St1),
+			 _ = mod_apush:c2s_session_pending_done(St2),
+			 [maps:get(<<"id">>, summary(IQ, Priv)) || IQ <- collect()]
+		     end)
+	     end,
+    ?assertEqual([], Asleep(Others)),
+    ?assertEqual([Msg#message.id], Asleep(Others ++ [Msg])),
+    ?assertEqual([Msg#message.id], Asleep([Msg | Others])),
+    ?assertEqual([<<"call-1">>], Asleep([Presence, Iq, Msg, Call, InRoom])),
+    ?assertEqual([Line#message.id], Asleep([Presence, Line, Iq])),
+    %% each coming to it asleep, awake and held; resumed; not acknowledged;
+    %% its session's end
+    Every = Others ++ [Msg, Line, Call],
+    with_apushd(?HOST, fun() ->
+	[begin
+	     St = Base#{mgmt_state => MgmtState, mgmt_queue => Queue([P]), mgmt_stanzas_out => 1},
+	     {P1, St1} = mod_apush:user_receive_packet({P, St}),
+	     {P2, St2} = mod_push:user_receive_packet({P1, St1}),
+	     St3 = mod_apush:keep_session(St2, P2, ok),
+	     St4 = mod_apush:kept_session(St3, P2, ok),
+	     ?assertMatch(#{push_resume_timeout_orig := 300000}, St4),
+	     St5 = mod_apush:c2s_handle_send(St4, P2, ok),
+	     ?assertMatch({_, #{}}, mod_apush:c2s_filter_send({P2, St5})),
+	     ?assertMatch(#{}, mod_apush:unacked(St5, 1)),
+	     ?assertMatch(#{}, mod_apush:c2s_copy_session(#{jid => j(Full)}, St5)),
+	     ?assertMatch(ok, mod_apush:session_closed(ID, j(Full), []))
+	 end || P <- Every, MgmtState <- [pending, active]],
+	collect()
+    end),
+    %% what the user sends, too
+    [?assertMatch({_, #{}}, mod_apush:user_send_packet({P, #{jid => j(Full), lserver => ?HOST}}))
+     || P <- [#presence{from = j(Full), to = j(?ANN)}, #presence{type = unavailable, from = j(Full), to = j(?ROOM_CAROL)},
+	      #presence{from = j(Full), to = j(?ROOM_CAROL), sub_els = [#muc{}]}, Result, Msg]],
+    _ = Phone.
 
 %% The pick follows the session's own mute lists: a muted chat's message,
 %% or a mentions-only room's without a mention, does not stand for the

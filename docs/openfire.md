@@ -52,6 +52,9 @@ Two things a client may ask for are missing: in a moderated room the request
 to speak (the owner or a moderator gives the voice), and the list of a personal
 node's items by service discovery (they are read by pubsub).
 
+A message for a gateway in the moment it is killed can be lost with no error to
+its sender: Openfire takes some milliseconds to see that the line is gone.
+
 ## Our plugins on an Openfire of your own
 
 Both can be added to a released Openfire 5.1.2 too. What to set, and what is

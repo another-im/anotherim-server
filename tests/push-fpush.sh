@@ -186,6 +186,8 @@ esac
     printf '%s\n' 'services:' "  $SERVER:" '    cpus: 1' '    mem_limit: 2g' '    ports: !reset []' '    networks:' '      default:' \
         "        aliases: [$DOMAIN, conference.$DOMAIN]" '    volumes:'
     printf '      - %s:ro,z\n' "${mounts[@]}"
+    # their TURN server is a container of its own: nothing of the rig is published on the host
+    [ $SERVER = ejabberd ] || printf '%s\n' '  turn:' '    ports: !reset []'
 } > "$RIG/server.yaml"
 chmod -R a+rX "$RIG"; chmod 0644 "$state/certs/server.pem"
 
