@@ -114,6 +114,9 @@ public class Setup {
         boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));
         if (mux && !guests) say("the image has no plugin of ours: the rooms take no guests");
         env.put("GUESTS", Boolean.toString(guests));
+        String apushd = env.getOrDefault("APUSHD", "1");
+        if (!apushd.equals("0") && !apushd.equals("1")) throw new IllegalStateException("APUSHD is 0 or 1, not '" + apushd + "'");
+        env.put("PLAIN_PUSH", Boolean.toString(apushd.equals("0")));
         env.put("GUEST_MECH", guests ? ",ANONYMOUS" : "");
         env.put("GUEST_SERVICES", "conference." + domain + (mux && !roomsAreMux() ? ",mux." + domain : ""));
         URI url = URI.create(need("UPLOAD_URL"));

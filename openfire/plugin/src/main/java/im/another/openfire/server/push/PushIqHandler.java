@@ -25,13 +25,15 @@ final class PushIqHandler extends IQHandler implements UserFeaturesProvider {
     private final IQHandlerInfo info = new IQHandlerInfo("push", Xml.PUSH);
     private final OpenfireServer server;
     private final Lanes lanes;
+    private final boolean plain;
     /** Requests not yet looked at: each may be as large as a stanza. */
     private final AtomicInteger waiting = new AtomicInteger();
 
-    PushIqHandler(OpenfireServer server, Lanes lanes) {
+    PushIqHandler(OpenfireServer server, Lanes lanes, boolean plain) {
         super("Push notifications (XEP-0357)");
         this.server = server;
         this.lanes = lanes;
+        this.plain = plain;
     }
 
     @Override
@@ -42,6 +44,9 @@ final class PushIqHandler extends IQHandler implements UserFeaturesProvider {
     /** What the account's disco#info names: push, and that this server does what the apush fields ask for. */
     @Override
     public Iterator<String> getFeatures() {
+        if (plain) {
+            return List.of(Xml.PUSH).iterator();
+        }
         return (Settings.current().sealedWindowMs() == 0 ? List.of(Xml.PUSH, Xml.APUSH_FEATURE)
             : List.of(Xml.PUSH, Xml.APUSH_FEATURE, Xml.SEALED_WAKE)).iterator();
     }

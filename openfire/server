@@ -12,6 +12,7 @@ federation=on
 rooms=muc mux
 knows=ROOMS /opt/setup/openfire.properties ROOMS
 knows=MATRIGRAM /opt/setup/openfire.properties MATRIGRAM
+knows=APUSHD /opt/setup/openfire.properties APUSHD
 knows=RESERVED_NAMES /opt/setup/openfire.properties RESERVED_NAMES
 domains=one
 domains_why=Openfire serves one domain by design

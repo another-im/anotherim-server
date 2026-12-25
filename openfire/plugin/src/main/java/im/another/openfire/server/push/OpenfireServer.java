@@ -60,6 +60,7 @@ final class OpenfireServer implements Server {
     private final UnackedQueue unacked;
     private volatile Lanes lanes;
     private volatile Seats seats;
+    private volatile boolean plain;
     private volatile boolean stamps;
 
     OpenfireServer(UnackedQueue unacked) {
@@ -68,6 +69,10 @@ final class OpenfireServer implements Server {
 
     void lanes(Lanes lanes) {
         this.lanes = lanes;
+    }
+
+    void plain(boolean plain) {
+        this.plain = plain;
     }
 
     void seats(Seats seats) {
@@ -387,7 +392,8 @@ final class OpenfireServer implements Server {
     @Override
     public void publish(Registration r, Element form, boolean told) {
         IQ iq = publishIq(r, form, xmppDomain);
-        if (waiting.get() < ANSWERS) {
+        // without our push service a refusal costs no registration: another App Server may have the name for a while
+        if (!plain && waiting.get() < ANSWERS) {
             waiting.incrementAndGet();
             server.getIQRouter().addIQResultListener(iq.getID(), new Answer(r));
         }

@@ -109,6 +109,8 @@ final class Decider {
     private final Server server;
     private final Store store;
     private Settings settings = Settings.DEFAULTS;
+    /** Whether another App Server may have the name push.<domain>, for any client. */
+    private boolean plain;
 
     private final Bounded<Boolean> seen = new Bounded<>(4 * STATES, DAY);
     private final Bounded<Count> counts = new Bounded<>(STATES, 7 * DAY);
@@ -137,6 +139,12 @@ final class Decider {
         this.server = server;
         this.store = store;
         sealed = new SealedWakes(this, server);
+    }
+
+    /** For a deployment without our push service (StockPush). */
+    Decider plain(boolean plain) {
+        this.plain = plain;
+        return this;
     }
 
     void settings(Settings now) {
@@ -169,7 +177,7 @@ final class Decider {
             && (jid.getNode() != null || !domain.equals("push." + ours) && !server.isComponent(domain))) {
             return "an address of this server is no App Server";
         }
-        if (domain.equals("push." + ours) && !Registration.isApush(form)) {
+        if (domain.equals("push." + ours) && !Registration.isApush(form) && !plain) {
             return "this push service takes apush registrations only";
         }
         long now = server.wall();

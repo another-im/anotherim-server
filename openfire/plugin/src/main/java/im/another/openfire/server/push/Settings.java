@@ -24,6 +24,11 @@ record Settings(long graceMs, long deferredMaxMs, long windowMs, long sealedWind
             Math.max(1, Math.min(100, JiveGlobals.getIntProperty(PREFIX + "maxRegistrations", 20))));
     }
 
+    /** Whether the deployment runs without our push service: push is then the pushnotification plugin's. Read when the module starts. */
+    static boolean plain() {
+        return JiveGlobals.getBooleanProperty(PREFIX + "plain", false);
+    }
+
     /** Whether Openfire asks for an acknowledgement of each stanza; else a healthy client may be silent for long. */
     static boolean asksEachTime() {
         return JiveGlobals.getLongProperty("stream.management.requestFrequency", 5) == 1;
