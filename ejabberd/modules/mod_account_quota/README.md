@@ -216,7 +216,10 @@ patch `ejabberd-http-upload-slot-timeout` that is five hours; with it,
 done. The directory is read at an account's first slot after a start, once
 an hour, and before a refusal (at most every ten seconds); between that a
 row in Mnesia (RAM, on every node) follows the slots. Slots of an account
-are given one at a time across the cluster. Uploaders that are no accounts
+are given one at a time across the cluster. An
+account has at most 200 slots not used yet. With more domains it may ask
+the upload service of any: it has its own domain's limit, and one sum over
+all of them. Uploaders that are no accounts
 (gateways) have no limit; whose their directories are is written down
 (`upload_owner`), for the list.
 
@@ -241,6 +244,15 @@ JSON as a string. The limits are in the table `account_limit` with
 `default_db: sql` on PostgreSQL or SQLite, else in Mnesia on disk; they go
 with the account. An account the `access` rule leaves free has no limit on
 messages whatever was set, and a limit on files as any other.
+
+When the tables cannot be made at the start (PostgreSQL away, or a user
+that may not create tables), ejabberd starts and logs it: no account has a
+limit of its own and no archive is trimmed until they can; it is tried
+again hourly (`cleanup_interval`) and by `account_quota_set`.
+
+With `jid_in_url: node` in `mod_http_upload` names that differ in signs
+only, and accounts of domains with one `docroot`, share a directory: they
+share its count too, and `account_quota_files_delete` deletes nothing there.
 
 ## Upgrade and removal
 

@@ -58,15 +58,26 @@ command(Name, Function, Desc, Args, Result, Example) ->
 get(User, Host) ->
     account(User, Host, fun(U, S) -> show(U, S) end).
 
+%% Never a default in place of what the database does not say.
 show(U, S) ->
-    {_, Files} = mod_account_quota_uploads:used(U, S),
-    object([{account, address(U, S)},
-	    {uploads, limited(uploads, U, S, mod_account_quota_uploads:limit(U, S), Files)},
-	    {messages, limited(messages, U, S, messages_limit(U, S), messages_used(U, S))}]).
+    maybe
+	{ok, UploadsOwn} ?= is_own(uploads, U, S),
+	{ok, MessagesOwn} ?= is_own(messages, U, S),
+	{ok, Messages} ?= mod_account_quota:total(U, S),
+	{_, Files} = mod_account_quota_uploads:used(U, S),
+	object([{account, address(U, S)},
+		{uploads, {[{limit, mod_account_quota_uploads:limit(U, S)}, {own, UploadsOwn}, {used, Files}]}},
+		{messages, {[{limit, messages_limit(U, S)}, {own, MessagesOwn}, {used, Messages}]}}])
+    else
+	{error, Reason} -> failed(db_failure, "The account cannot be read: ~p", [Reason])
+    end.
 
-limited(What, U, S, Limit, Used) ->
-    Own = case mod_account_quota_limits:own(What, U, S) of {ok, _} -> true; _ -> false end,
-    {[{limit, Limit}, {own, Own}, {used, Used}]}.
+is_own(What, U, S) ->
+    case mod_account_quota_limits:own(What, U, S) of
+	{ok, _} -> {ok, true};
+	none -> {ok, false};
+	Err -> Err
+    end.
 
 %% None for whom the access rule leaves free, whatever is set.
 messages_limit(U, S) ->
@@ -74,9 +85,6 @@ messages_limit(U, S) ->
 	true -> mod_account_quota:limit(U, S);
 	false -> infinity
     end.
-
-messages_used(U, S) ->
-    proplists:get_value(total, mod_account_quota:usage(U, S)).
 
 set(User, Host, What0, Limit0, Confirm) ->
     account(User, Host,
@@ -114,13 +122,15 @@ parse(What, Text) ->
 
 %% A limit on messages under what is there deletes the oldest.
 confirmed(messages, U, S, Limit, Confirm) when Limit /= infinity, Confirm /= <<"yes">> ->
-    Used = messages_used(U, S),
-    case Used > Limit andalso mod_account_quota:applies(U, S) of
-	true ->
+    case mod_account_quota:applies(U, S) andalso mod_account_quota:total(U, S) of
+	{error, Reason} ->
+	    failed(db_failure, "What ~ts keeps cannot be measured, so nobody can say what this limit deletes. "
+		   "Nothing is changed: ~p", [address(U, S), Reason]);
+	{ok, Used} when Used > Limit ->
 	    failed(conflict, "~ts keeps ~ts, and a limit of ~ts DELETES the oldest messages past it within the hour, "
 		  "for good. Nothing is changed; to do it, end the command with yes (quota.sh: --yes)",
 		  [address(U, S), mod_account_quota_limits:human(Used), mod_account_quota_limits:human(Limit)]);
-	false ->
+	_ ->
 	    ok
     end;
 confirmed(_, _, _, _, _) ->
@@ -155,14 +165,22 @@ files_delete(User, Host, Days, Confirm) when is_integer(Days), Days > 0 ->
     account(User, Host,
 	    fun(U, S) ->
 		    Delete = Confirm == <<"yes">>,
-		    {N, B} = case Delete of
-				 true -> mod_account_quota_uploads:delete_older(U, S, Days);
-				 false -> mod_account_quota_uploads:older(U, S, Days)
-			     end,
-		    object([{account, address(U, S)}, {older_than_days, Days}, {files, N}, {bytes, B}, {deleted, Delete}])
+		    case Delete andalso mod_account_quota_uploads:delete_older(U, S, Days) of
+			false ->
+			    {N, B} = mod_account_quota_uploads:older(U, S, Days),
+			    deleted(U, S, Days, N, B, false);
+			{error, shared} ->
+			    failed(conflict, "With jid_in_url: node other accounts may have files in the same directory: "
+				   "none is deleted", []);
+			{N, B} ->
+			    deleted(U, S, Days, N, B, true)
+		    end
 	    end);
 files_delete(_, _, Days, _) ->
     failed(invalid_days, "A number of days, 1 or more, not ~p", [Days]).
+
+deleted(U, S, Days, N, B, Deleted) ->
+    object([{account, address(U, S)}, {older_than_days, Days}, {files, N}, {bytes, B}, {deleted, Deleted}]).
 
 %% An account that exists.
 account(User, Host, F) ->

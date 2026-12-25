@@ -29,7 +29,14 @@
 %%% counted beside its slot. (A file deleted by hand within its slot's time
 %%% counts until that time is over.)
 %%%
-%%% Files of others than this host's accounts (the gateways, for the files
+%%% With more domains on the server an account may ask the upload service of
+%%% any of them, each with a docroot of its own: it has the limit of its own
+%%% domain, and what it has at all of them is one sum.
+%%%
+%%% An account has at most ?OPEN slots not used yet: each reading compares
+%%% them with its files, inside mod_http_upload's one process.
+%%%
+%%% Files of others than the server's accounts (the gateways, for the files
 %%% they bring) have no limit: whose directory it is gets written down, for
 %%% the sum by gateway in the list.
 %%%
@@ -54,15 +61,17 @@
 %% Seconds since the last byte of a file that is still being written
 %% (ejabberd_http gives up on a sender silent for 30, and deletes the file).
 -define(WRITING, 60).
+-define(OPEN, 200).
 
 -record(account_quota_upload, {us :: {binary(), binary()},
 			       used :: non_neg_integer(),   % the disk's then, and the slots
 			       read :: integer(),           % when, in milliseconds
+			       took = 0 :: integer(),       % and how long that was
 			       slots = [] :: [slot()]}).
 
 %% A slot: when it was given (seconds), its size, its file once known.
 -type slot() :: {integer(), non_neg_integer(), binary() | undefined}.
-%% A file: its directory, when that was made, its size, its last byte.
+%% A file: its own directory's path, when that was made, its size, its last byte.
 -type upload() :: {binary(), integer(), non_neg_integer(), integer()}.
 
 init() ->
@@ -74,67 +83,93 @@ init() ->
 %%--------------------------------------------------------------------
 -spec slot_request(allow | deny | stanza_error(), binary(), jid(), binary(), non_neg_integer(), binary()) ->
 			  allow | deny | stanza_error().
-slot_request(allow, Host, #jid{luser = U, lserver = Host} = JID, Dir, Size, Lang) when U /= <<>> ->
-    case limit(U, Host) of
+slot_request(allow, Host, #jid{luser = U, lserver = S} = JID, Dir, Size, Lang) ->
+    case is_account(U, S) andalso limit(U, S, Host) of
+	false ->
+	    mod_account_quota_limits:owner(Host, filename:basename(Dir), jid:encode(jid:remove_resource(JID))),
+	    allow;
 	infinity ->
 	    %% what is stored meanwhile is not followed: read again when a limit comes
-	    forget({U, Host}),
+	    forget({U, S}),
 	    allow;
 	0 ->
 	    xmpp:err_forbidden(<<"This account cannot send files on this server">>, Lang);
 	Limit ->
-	    case locked({U, Host}, fun() -> take({U, Host}, Dir, Size, Limit) end) of
+	    case locked({U, S}, fun() -> take({U, S}, Size, Limit) end) of
 		true ->
 		    allow;
-		false ->
-		    ?INFO_MSG("An upload slot of ~B bytes for ~ts refused: ~B bytes are its limit",
-			      [Size, jid:encode(jid:remove_resource(JID)), Limit]),
-		    xmpp:err_resource_constraint(
-		      <<"Your storage for files on this server is full (",
-			(mod_account_quota_limits:human(Limit))/binary, ")">>, Lang)
+		Why ->
+		    ?INFO_MSG("An upload slot of ~B bytes for ~ts refused (~ts): ~B bytes are its limit",
+			      [Size, jid:encode(jid:remove_resource(JID)), Why, Limit]),
+		    xmpp:err_resource_constraint(refusal(Why, Limit), Lang)
 	    end
     end;
-slot_request(allow, Host, JID, Dir, _Size, _Lang) ->
-    mod_account_quota_limits:owner(Host, filename:basename(Dir), jid:encode(jid:remove_resource(JID))),
-    allow;
 slot_request(Acc, _, _, _, _, _) ->
     Acc.
+
+refusal(full, Limit) ->
+    <<"Your storage for files on this server is full (", (mod_account_quota_limits:human(Limit))/binary, ")">>;
+refusal(many, _) ->
+    <<"Too many files are announced and not sent yet, try again in some minutes">>.
+
+%% An account of any domain of this server, not a gateway or a stranger.
+is_account(U, S) ->
+    U /= <<>> andalso ejabberd_router:is_my_host(S).
 
 %% The account's limit: its own, else the option's (also when the database
 %% cannot say).
 -spec limit(binary(), binary()) -> mod_account_quota_limits:limit().
 limit(U, S) ->
-    case mod_account_quota_limits:own(uploads, U, S) of
+    limit(U, S, S).
+
+%% ... asked at Host's upload service, whose option it is when the quota does
+%% not run on the account's own domain.
+limit(U, S, Host) ->
+    Of = case gen_mod:is_loaded(S, mod_account_quota) of true -> S; false -> Host end,
+    case Of == S andalso mod_account_quota_limits:own(uploads, U, S) of
 	{ok, Limit} -> Limit;
-	_ -> gen_mod:get_module_opt(S, mod_account_quota, uploads_limit)
+	_ -> gen_mod:get_module_opt(Of, mod_account_quota, uploads_limit)
     end.
 
 locked(US, F) ->
     global:trans({{?MODULE, US}, self()}, F, ejabberd_cluster:get_nodes()).
 
-%% Whether a slot of Size is given, and then counted.
-take(US, Dir, Size, Limit) ->
-    Now = erlang:system_time(millisecond),
+%% Whether a slot of Size is given, and then counted; else why not.
+take(US, Size, Limit) ->
+    Now = now_ms(),
     Known = case mnesia:dirty_read(account_quota_upload, US) of
 		[#account_quota_upload{read = T} = R] when Now - T < ?FRESH -> R;
-		Old -> read(US, Dir, Old, Now)
+		Old -> read(US, Old)
 	    end,
-    #account_quota_upload{read = Read} = Known,
-    give(Known, Size, Limit, Now) orelse
-	(Now - Read >= pause() andalso give(read(US, Dir, [Known], Now), Size, Limit, Now)).
+    #account_quota_upload{read = Read, took = Took} = Known,
+    case give(Known, Size, Limit) of
+	true -> true;
+	Why ->
+	    %% not again at once, and later the longer it took: ten times that at least
+	    case Now - Read >= pause() * (1 + Took div 1000) of
+		true -> give(read(US, [Known]), Size, Limit);
+		false -> Why
+	    end
+    end.
 
-give(#account_quota_upload{used = Used, slots = Slots} = R, Size, Limit, Now) when Used + Size =< Limit ->
-    mnesia:dirty_write(R#account_quota_upload{used = Used + Size, slots = Slots ++ [{Now div 1000, Size, undefined}]}),
-    true;
-give(R, _, _, _) ->
-    mnesia:dirty_write(R),
-    false.
+give(#account_quota_upload{used = Used, slots = Slots} = R, Size, Limit) ->
+    {New, Res} = if Used + Size > Limit -> {R, full};
+		    length(Slots) >= ?OPEN -> {R, many};
+		    true -> {R#account_quota_upload{used = Used + Size,
+						    slots = Slots ++ [{erlang:system_time(second), Size, undefined}]}, true}
+		 end,
+    mnesia:dirty_write(New),
+    Res.
 
 %% The account as the disk has it, and the slots not used yet.
-read({_, S} = US, Dir, Old, Now) ->
+read({U, S} = US, Old) ->
+    T = now_ms(),
     Slots = lists:append([Sl || #account_quota_upload{slots = Sl} <- Old]),
-    {Used, Left} = outstanding(files(Dir), Slots, slot_life(S), Now div 1000),
-    #account_quota_upload{us = US, used = Used, read = Now, slots = Left}.
+    {Used, Left} = outstanding(account_files(U, S), Slots, slot_life(S), T div 1000),
+    #account_quota_upload{us = US, used = Used, read = T, took = now_ms() - T, slots = Left}.
+
+now_ms() ->
+    erlang:system_time(millisecond).
 
 %% {Bytes, Slots}: the files' bytes with those of the slots that can still
 %% be used, and the slots to remember.
@@ -171,13 +206,13 @@ bytes(Files) ->
 %% Files of the account are about to be deleted, by their directories: their
 %% slots no longer count, others not used yet still do, and the disk is read
 %% at the next slot.
-release({_, S} = US, Dir, Gone) ->
+release({U, S} = US, Gone) ->
     case mnesia:dirty_read(account_quota_upload, US) of
 	[#account_quota_upload{slots = Slots0} = R] ->
 	    Known = [D || {_, _, D} <- Slots0, D /= undefined],
-	    {Slots, _} = pair(Slots0, [F || {D, _, _, _} = F <- files(Dir), not lists:member(D, Known)], slot_life(S),
+	    {Slots, _} = pair(Slots0, [F || {D, _, _, _} = F <- account_files(U, S), not lists:member(D, Known)], slot_life(S),
 			      fun(Slot, {_, _, Size, _}) -> Size == Slot end),
-	    mnesia:dirty_write(R#account_quota_upload{read = 0, slots = [Sl || {_, _, D} = Sl <- Slots, not lists:member(D, Gone)]});
+	    mnesia:dirty_write(R#account_quota_upload{read = 0, took = 0, slots = [Sl || {_, _, D} = Sl <- Slots, not lists:member(D, Gone)]});
 	[] ->
 	    ok
     end.
@@ -185,15 +220,18 @@ release({_, S} = US, Dir, Gone) ->
 %% mod_http_upload's hook: the account deletes one itself
 %% (ejabberd-http-upload-delete.patch).
 -spec delete_file(binary(), jid(), binary(), binary()) -> ok.
-delete_file(Host, #jid{luser = U, lserver = Host}, Dir, File) when U /= <<>> ->
-    locked({U, Host}, fun() -> release({U, Host}, Dir, [File]) end);
-delete_file(_, _, _, _) ->
-    ok.
+delete_file(_Host, #jid{luser = U, lserver = S}, Dir, File) ->
+    case is_account(U, S) of
+	true -> locked({U, S}, fun() -> release({U, S}, [filename:join(Dir, File)]) end);
+	false -> ok
+    end.
 
 %% How long a slot can be used, in seconds: mod_http_upload's option, or
-%% what it had for a constant before there was one.
+%% what it had for a constant before there was one; the longest of the
+%% services the account may ask.
 slot_life(S) ->
-    maps:get(slot_timeout, gen_mod:get_module_opts(S, mod_http_upload), timer:hours(5)) div 1000.
+    lists:max([maps:get(slot_timeout, gen_mod:get_module_opts(H, mod_http_upload), timer:hours(5))
+	       || H <- services(S)] ++ [0]) div 1000.
 
 forget(US) ->
     case mnesia:dirty_read(account_quota_upload, US) of
@@ -201,17 +239,28 @@ forget(US) ->
 	_ -> mnesia:dirty_delete(account_quota_upload, US)
     end.
 
+%% Its files at its own domain's service go with it by mod_http_upload; those
+%% it has at the others' go here, where that is mod_http_upload's rule too.
 remove_user(U, S) ->
-    forget({U, S}).
+    forget({U, S}),
+    [delete(Dir) || H <- services(S), H /= S, mod_http_upload_opt:rm_on_unregister(H),
+		    Dir <- [dir(U, S, H)], filelib:is_dir(Dir)],
+    ok.
 
 %%--------------------------------------------------------------------
 %% The disk
 %%--------------------------------------------------------------------
 
+%% The domains whose upload services keep files of an account of S by its
+%% address: its own, and the others that name the directories by a digest.
+services(S) ->
+    [H || H <- ejabberd_option:hosts(), gen_mod:is_loaded(H, mod_http_upload),
+	  H == S orelse mod_http_upload_opt:jid_in_url(H) == sha1].
+
 %% The files of a directory of mod_http_upload's: <random>/<name> each.
 -spec files(file:filename_all()) -> [upload()].
 files(Dir) ->
-    [{D, Made, Size, Last}
+    [{join([Dir, D]), Made, Size, Last}
      || D <- names(Dir),
 	{ok, #file_info{type = directory, mtime = Made}} <- [info([Dir, D])],
 	F <- names([Dir, D]),
@@ -229,12 +278,12 @@ info(Path) ->
 join([A | _] = Parts) when is_binary(A) -> filename:join(Parts);
 join(Dir) -> Dir.
 
-%% Where mod_http_upload keeps the account's files, by its own rule.
-dir(U, S) ->
-    filename:join(root(S), case mod_http_upload_opt:jid_in_url(S) of
-			       sha1 -> digest(U, S);
-			       node -> re:replace(U, <<"[^\\p{Xan}_.-]">>, <<$_>>, [unicode, global, {return, binary}])
-			   end).
+%% Where Host's mod_http_upload keeps the account's files, by its own rule.
+dir(U, S, Host) ->
+    filename:join(root(Host), case mod_http_upload_opt:jid_in_url(Host) of
+				  sha1 -> digest(U, S);
+				  node -> re:replace(U, <<"[^\\p{Xan}_.-]">>, <<$_>>, [unicode, global, {return, binary}])
+			      end).
 
 digest(U, S) ->
     str:sha(<<U/binary, $@, S/binary>>).
@@ -244,10 +293,7 @@ root(S) ->
       mod_http_upload:expand_home(str:strip(mod_http_upload_opt:docroot(S), right, $/)), S).
 
 account_files(U, S) ->
-    case gen_mod:is_loaded(S, mod_http_upload) of
-	true -> files(dir(U, S));
-	false -> []
-    end.
+    lists:append([files(Dir) || Dir <- lists:usort([dir(U, S, H) || H <- services(S)])]).
 
 %%--------------------------------------------------------------------
 %% For the commands
@@ -277,15 +323,21 @@ past(Files, Days) ->
 older(U, S, Days) ->
     sum(past(account_files(U, S), Days)).
 
-%% Those deleted: {Files, Bytes} gone.
--spec delete_older(binary(), binary(), pos_integer()) -> {non_neg_integer(), non_neg_integer()}.
+%% Those deleted: {Files, Bytes} gone. Not where the directory is named by
+%% the user alone, which other names and other domains' accounts may share.
+-spec delete_older(binary(), binary(), pos_integer()) -> {non_neg_integer(), non_neg_integer()} | {error, shared}.
 delete_older(U, S, Days) ->
-    locked({U, S},
-	   fun() ->
-		   Old = past(account_files(U, S), Days),
-		   Old == [] orelse release({U, S}, dir(U, S), [D || {D, _, _, _} <- Old]),
-		   sum([F || {D, _, _, _} = F <- Old, delete(filename:join(dir(U, S), D))])
-	   end).
+    case gen_mod:is_loaded(S, mod_http_upload) andalso mod_http_upload_opt:jid_in_url(S) == node of
+	true ->
+	    {error, shared};
+	false ->
+	    locked({U, S},
+		   fun() ->
+			   Old = past(account_files(U, S), Days),
+			   Old == [] orelse release({U, S}, [D || {D, _, _, _} <- Old]),
+			   sum([F || {D, _, _, _} = F <- Old, delete(D)])
+		   end)
+    end.
 
 %% A file's own directory, with the one file in it.
 delete(Dir) ->
@@ -296,7 +348,7 @@ delete(Dir) ->
 	    false
     end.
 
-%% The files that are not an account's, summed by who sent them, a domain (a
+%% The files that are no account's of this server, summed by who sent them, a domain (a
 %% gateway's); unknown: sent before this module wrote that down.
 -spec others(binary()) -> {ok, [{binary() | unknown, non_neg_integer(), non_neg_integer()}]} | {error, any()}.
 others(S) ->
@@ -307,7 +359,8 @@ others(S) ->
 	    Root = root(S),
 	    Domains = maps:from_list([{Dir, (jid:decode(Owner))#jid.lserver} || {Dir, Owner} <- Owners]),
 	    Ours = case mod_http_upload_opt:jid_in_url(S) of
-		       sha1 -> sets:from_list([digest(U, S) || {U, _} <- ejabberd_auth:get_users(S)], [{version, 2}]);
+		       sha1 -> sets:from_list([digest(U, H) || H <- ejabberd_option:hosts(), {U, _} <- ejabberd_auth:get_users(H)],
+						     [{version, 2}]);
 		       node -> all
 		   end,
 	    Sums = lists:foldl(

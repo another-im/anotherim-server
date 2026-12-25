@@ -37,9 +37,23 @@ trimmed() ->
     ?assertEqual({ok, 0, 0}, ?M:cleanup_account(<<"bob">>, ?HOST)),
     [ok = ?L:reset(messages, U, ?HOST) || U <- [<<"ann">>, <<"bob">>]].
 
+%% An archive that cannot be measured is not an empty one: a limit that
+%% deletes is not set on it, whatever is said.
+unmeasured() ->
+    {updated, _} = sql(<<"alter table archive rename to archive_away">>),
+    try
+	[?assertMatch({error, db_failure, 1, _}, ?A:set(<<"bob">>, ?HOST, <<"messages">>, <<"1M">>, W)) || W <- [<<"no">>, <<"maybe">>]],
+	?assertMatch({error, db_failure, 1, _}, ?A:reset(<<"bob">>, ?HOST, <<"messages">>, <<"no">>)),
+	?assertMatch({error, db_failure, 1, _}, ?A:get(<<"bob">>, ?HOST)),
+	?assertEqual(none, ?L:own(messages, <<"bob">>, ?HOST))
+    after
+	{updated, _} = sql(<<"alter table archive_away rename to archive">>)
+    end.
+
 %% Own limits that cannot be read: an archive is not trimmed, a file is
 %% taken by the default's; nothing is said to be set.
 store_down() ->
+    unmeasured(),
     ok = ?L:set(messages, <<"bob">>, ?HOST, 9000),
     ets_cache:clear(account_limit_cache),
     [{updated, _} = sql(["alter table ", T, " rename to ", T, "_away"]) || T <- [<<"account_limit">>, <<"upload_owner">>]],
@@ -55,14 +69,23 @@ store_down() ->
 	?assertMatch({error, db_failure, 1, _}, ?A:list(?HOST)),
 	?assertMatch({error, _}, ?U:others(?HOST)),
 	?assertEqual(ok, ?L:owner(?HOST, <<"d">>, <<"o">>)),
+	%% and nothing is shown that is not known
+	?assertMatch({error, db_failure, 1, _}, ?A:get(<<"bob">>, ?HOST)),
 	%% nor a start without them
 	_ = sql(<<"drop index i_account_limit_sh_username_what">>),
 	_ = sql(<<"create view account_limit as select 1">>),
-	?assertMatch({error, _}, ?L:init(?HOST))
+	?assertMatch({error, _}, ?L:init(?HOST)),
+	?assertMatch({error, _}, ?L:ready(?HOST)),
+	?assertMatch({error, _}, ?L:set(uploads, <<"bob">>, ?HOST, 5)),
+	%% ejabberd starts all the same
+	ok = gen_mod:stop_module(?HOST, ?M),
+	ok = gen_mod:start_module(?HOST, ?M),
+	?assert(gen_mod:is_loaded(?HOST, ?M))
     after
 	_ = sql(<<"drop view account_limit">>),
 	[{updated, _} = sql(["alter table ", T, "_away rename to ", T]) || T <- [<<"account_limit">>, <<"upload_owner">>]]
     end,
-    ?assertEqual(ok, ?L:init(?HOST)),
+    ?assertEqual(ok, ?L:ready(?HOST)),
+    ?assertEqual(ok, ?L:ready(?HOST)),
     ?assertEqual({ok, 9000}, ?L:own(messages, <<"bob">>, ?HOST)),
     ok = ?L:reset(messages, <<"bob">>, ?HOST).

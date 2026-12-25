@@ -104,16 +104,20 @@ server_test_() ->
 			       {"a removed account", fun removed/0},
 			       {"the database failing", fun store_down/0},
 			       {"directories by the account's name", fun names/0},
+			       {"no more than 200 slots open", fun open/0},
+			       {"more domains: one limit and one sum at all their services", fun domains/0},
 			       {"no mod_http_upload", fun no_uploads/0}]]
      end}.
 
 %% A slot for Size bytes, asked by From: the path of its URL, or the error.
 slot(U, Size) when is_binary(U) ->
     slot(jid:make(U, ?HOST, <<"r">>), Size);
-slot(#jid{luser = U, lserver = S, lresource = R} = From, Size) ->
+slot(From, Size) ->
+    slot(From, ?HOST, Size).
+slot(#jid{luser = U, lserver = S, lresource = R} = From, Host, Size) ->
     SID = {erlang:timestamp(), self()},
-    S == ?HOST andalso ejabberd_sm:open_session(SID, U, S, R, 0, []),
-    ejabberd_router:route(#iq{type = get, id = <<"s1">>, from = From, to = jid:make(<<"upload.", ?HOST/binary>>),
+    S /= ?GW andalso ejabberd_sm:open_session(SID, U, S, R, 0, []),
+    ejabberd_router:route(#iq{type = get, id = <<"s1">>, from = From, to = jid:make(<<"upload.", Host/binary>>),
 			      sub_els = [#upload_request_0{filename = <<"a.txt">>, size = Size,
 							   'content-type' = <<"text/plain">>, xmlns = ?NS_HTTP_UPLOAD_0}]}),
     Res = receive
@@ -126,12 +130,14 @@ slot(#jid{luser = U, lserver = S, lresource = R} = From, Size) ->
 		  {Reason, Type, xmpp:get_text(Err#stanza_error.text)}
 	  after 3000 -> error(no_answer)
 	  end,
-    S == ?HOST andalso ejabberd_sm:close_session(SID, U, S, R),
+    S /= ?GW andalso ejabberd_sm:close_session(SID, U, S, R),
     Res.
 
-put_file([_ | _] = Path, Size) ->
+put_file(Path, Size) ->
+    put_file(Path, ?HOST, Size).
+put_file([_ | _] = Path, Host, Size) ->
     {Code, _, _} = mod_http_upload:process(
-		     Path, #request{method = 'PUT', host = ?HOST, path = Path, ip = {{127, 0, 0, 1}, 4000}, length = Size,
+		     Path, #request{method = 'PUT', host = Host, path = Path, ip = {{127, 0, 0, 1}, 4000}, length = Size,
 				    data = binary:copy(<<"x">>, Size), headers = [], q = [], raw_path = <<>>}),
     Code.
 
@@ -400,7 +406,62 @@ names() ->
     ok = filelib:ensure_dir(F),
     ok = file:write_file(F, <<"abc">>),
     ?assertEqual({1, 3}, ?U:used(<<"a+b">>, H)),
+    %% which another name may share: none of it is deleted by one's own
+    ok = ejabberd_auth:try_register(<<"a_b">>, H, <<"secret">>),
+    age_file(F, 9),
+    ?assertMatch({error, conflict, 1, _}, ?A:files_delete(<<"a_b">>, H, 1, <<"yes">>)),
+    ?assertMatch(#{<<"files">> := 1, <<"deleted">> := false}, text(?A:files_delete(<<"a_b">>, H, 1, <<"no">>))),
+    ?assert(filelib:is_file(F)),
+    ok = ejabberd_auth:remove_user(<<"a_b">>, H),
     ?assertEqual({ok, []}, ?U:others(H)).
+
+%% Slots of a byte: the 201st is refused, whatever room there is, until some
+%% are used or their time is over.
+open() ->
+    U = <<"zed">>,
+    timer:sleep(3100),
+    Ask = fun() -> ?U:slot_request(allow, ?HOST, jid:make(U, ?HOST), <<>>, 1, <<"en">>) end,
+    ok = ?L:set(uploads, U, ?HOST, 1 bsl 30),
+    ?assertEqual([allow], lists:usort([Ask() || _ <- lists:seq(1, 200)])),
+    #stanza_error{reason = 'resource-constraint', type = wait, text = Text} = Ask(),
+    ?assertMatch(<<"Too many files", _/binary>>, xmpp:get_text(Text)),
+    timer:sleep(3100),
+    ?assertEqual(allow, Ask()),
+    ok = ?L:reset(uploads, U, ?HOST).
+
+%% sue@second.example (500 bytes an account there) at both upload services.
+domains() ->
+    H = <<"second.example">>,
+    Sue = jid:make(<<"sue">>, H, <<"r">>),
+    _ = ejabberd_auth:remove_user(<<"sue">>, H),
+    ok = ejabberd_auth:try_register(<<"sue">>, H, <<"secret">>),
+    201 = put_file(slot(Sue, H, 200), H, 200),
+    201 = put_file(slot(Sue, ?HOST, 200), 200),
+    Full = {'resource-constraint', wait, <<"Your storage for files on this server is full (500 bytes)">>},
+    [?assertEqual(Full, slot(Sue, At, 101)) || At <- [H, ?HOST]],
+    ?assertEqual({2, 400}, ?U:used(<<"sue">>, H)),
+    %% she is no gateway of either
+    [begin {ok, L} = ?U:others(At), ?assertEqual([], [W || {W, _, _} <- L, W == H]) end || At <- [H, ?HOST]],
+    ok = ?L:set(uploads, <<"sue">>, H, 0),
+    ?assertMatch({forbidden, _, _}, slot(Sue, ?HOST, 1)),
+    ok = ?L:set(uploads, <<"sue">>, H, 1000),
+    201 = put_file(slot(Sue, ?HOST, 600), 600),
+    %% by age, and deleted, at both
+    [age_file(F, 9) || At <- ["/", "/second/"],
+		       F <- filelib:wildcard(binary_to_list(root()) ++ At ++ binary_to_list(str:sha(<<"sue@second.example">>)) ++ "/*/*")],
+    ?assertEqual({3, 1000}, ?U:older(<<"sue">>, H, 1)),
+    ?assertMatch(#{<<"files">> := 3, <<"deleted">> := true}, text(?A:files_delete(<<"sue">>, H, 1, <<"yes">>))),
+    ?assertEqual({0, 0}, ?U:used(<<"sue">>, H)),
+    %% and gone with her
+    201 = put_file(slot(Sue, ?HOST, 600), 600),
+    201 = put_file(slot(Sue, H, 400), H, 400),
+    ok = ejabberd_auth:remove_user(<<"sue">>, H),
+    ?assertEqual({0, 0}, ?U:used(<<"sue">>, H)),
+    %% a domain with no quota of its own: the service's
+    Tom = jid:make(<<"tom">>, <<"nouploads.example">>, <<"r">>),
+    ok = gen_mod:stop_module(<<"nouploads.example">>, ?M),
+    ?assertMatch({'resource-constraint', _, _}, slot(Tom, ?HOST, 1001)),
+    ?assertMatch([_ | _], slot(Tom, ?HOST, 1000)).
 
 no_uploads() ->
     ?assertEqual({0, 0}, ?U:used(<<"ann">>, <<"nouploads.example">>)),

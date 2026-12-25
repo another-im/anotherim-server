@@ -20,7 +20,7 @@
 %%% SPDX-License-Identifier: MIT
 -module(mod_account_quota_limits).
 
--export([init/1, own/3, all/1, set/4, reset/3, remove_user/2, owner/3, owners/1]).
+-export([init/1, ready/1, own/3, all/1, set/4, reset/3, remove_user/2, owner/3, owners/1]).
 -export([parse/2, human/1]).
 
 -include("logger.hrl").
@@ -42,6 +42,21 @@
 -spec init(binary()) -> ok | {error, any()}.
 init(Host) ->
     ets_cache:new(?CACHE, [{max_size, 100000}, {life_time, timer:minutes(1)}]),
+    Res = make(Host),
+    persistent_term:put({?MODULE, Host}, Res == ok),
+    Res.
+
+%% Tried again when the start could not make the tables (the database away, a
+%% user that makes none): own limits are not to be had until then, and
+%% ejabberd runs.
+-spec ready(binary()) -> ok | {error, any()}.
+ready(Host) ->
+    case persistent_term:get({?MODULE, Host}, false) of
+	true -> ok;
+	false -> init(Host)
+    end.
+
+make(Host) ->
     case db(Host) of
 	mnesia ->
 	    [ejabberd_mnesia:create(?MODULE, Table, [{disc_copies, [node()]}, {attributes, Fields}])
@@ -60,7 +75,8 @@ init(Host) ->
 	    case ejabberd_sql:sql_transaction(Host, F) of
 		{atomic, ok} -> ok;
 		Err ->
-		    ?ERROR_MSG("mod_account_quota cannot make its tables on ~ts: ~p", [Host, Err]),
+		    ?ERROR_MSG("mod_account_quota cannot make its tables on ~ts, and tries again hourly; until then "
+			       "no account has a limit of its own, and no archive is trimmed: ~p", [Host, Err]),
 		    {error, Err}
 	    end
     end.
@@ -135,7 +151,10 @@ all(S) ->
 
 -spec set(what(), binary(), binary(), limit()) -> ok | {error, any()}.
 set(What, U, S, Limit) ->
-    changed(U, S, set(db(S), What, U, S, Limit)).
+    case ready(S) of
+	ok -> changed(U, S, set(db(S), What, U, S, Limit));
+	Err -> Err
+    end.
 
 set(mnesia, What, U, S, Limit) ->
     {ok, L} = read(mnesia, U, S),

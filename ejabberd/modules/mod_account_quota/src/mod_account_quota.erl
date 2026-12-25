@@ -63,7 +63,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([filter_packet/1, pubsub_publish_item/6, pubsub_delete_item/5,
 	 pubsub_delete_node/4, remove_user/2]).
--export([usage/2, cleanup_account/2, cleanup_host/1, limit/2, applies/2, with_account/3, cmd_error/3]).
+-export([usage/2, total/2, cleanup_account/2, cleanup_host/1, limit/2, applies/2, with_account/3, cmd_error/3]).
 -export([account_quota_usage/2, account_quota_cleanup/0, account_quota_cleanup_account/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 -include_lib("xmpp/include/xmpp.hrl").
@@ -96,14 +96,11 @@ start(Host, Opts) ->
     ejabberd_mnesia:create(?MODULE, account_quota_account,
 			   [{ram_copies, [node()]},
 			    {attributes, record_info(fields, account_quota_account)}]),
-    case mod_account_quota_limits:init(Host) of
-	ok ->
-	    mod_account_quota_uploads:init(),
-	    {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
-	    {ok, hooks()};
-	Err ->
-	    Err
-    end.
+    %% (its error is logged: a quota does not keep ejabberd from starting)
+    _ = mod_account_quota_limits:init(Host),
+    mod_account_quota_uploads:init(),
+    {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
+    {ok, hooks()}.
 
 hooks() ->
     [{commands, commands() ++ mod_account_quota_admin:commands()},
@@ -174,6 +171,7 @@ handle_cast(_Msg, State) ->
     {noreply, State}.
 
 handle_info({timeout, TRef, cleanup}, {Host, TRef} = State) ->
+    _ = mod_account_quota_limits:ready(Host),
     _ = leader() andalso cleanup_host(Host),
     {noreply, schedule(State)};
 handle_info(_Info, State) ->
@@ -211,6 +209,19 @@ usage(U, S) ->
 	     {offline, offline_bytes(U, S)}, {mam, Mam}],
     Parts ++ [{total, lists:sum([B || {_, B} <- Parts])},
 	      {limit, case limit(U, S) of infinity -> 0; Limit -> Limit end}].
+
+%% Their sum, or an error when the archive cannot be measured: what decides
+%% whether something is deleted.
+-spec total(binary(), binary()) -> {ok, non_neg_integer()} | {error, any()}.
+total(U, S) ->
+    case not mod_account_quota_sql:available(S) orelse mod_account_quota_sql:mam_bytes(S, U) of
+	true -> {ok, rest(U, S)};
+	{ok, Mam} -> {ok, Mam + rest(U, S)};
+	Err -> Err
+    end.
+
+rest(U, S) ->
+    pep_stored({U, S}) + vcard_bytes(U, S) + private_bytes(U, S) + offline_bytes(U, S).
 
 %% The account's archive trimmed to the quota: {ok, Rows, Bytes} deleted.
 -spec cleanup_account(binary(), binary()) -> {ok, non_neg_integer(), non_neg_integer()} | {error, any()}.
@@ -251,7 +262,7 @@ pages(S, Own, After, {A, R, B} = Acc) ->
 	    {Last, _} = lists:last(Page),
 	    pages(S, Own, Last,
 		  lists:foldl(fun({U, Mam}, Acc0) ->
-				      account(S, U, Mam, maps:get(messages, maps:get(U, Own, #{}), limit(S)), Acc0)
+				      account(S, U, Mam, maps:is_key(U, Own), Acc0)
 			      end, Acc, Page));
 	{error, Reason} = Err ->
 	    ?WARNING_MSG("The archive of ~ts cannot be measured for the account quota: ~p", [S, Reason]),
@@ -259,8 +270,10 @@ pages(S, Own, After, {A, R, B} = Acc) ->
     end.
 
 %% A room's archive is under its JID (name@service), not an account's.
-account(S, U, Mam, Limit, {A, R, B} = Acc) ->
-    case binary:match(U, <<"@">>) == nomatch andalso applies(U, S) andalso trim(U, S, Mam, Limit) of
+account(S, U, Mam, HasOwn, {A, R, B} = Acc) ->
+    %% its own limit is asked for now: it may have changed since the start of a long run
+    case binary:match(U, <<"@">>) == nomatch andalso applies(U, S)
+	andalso (case HasOwn of true -> cleanup_account(U, S); false -> trim(U, S, Mam, limit(S)) end) of
 	{ok, Rows, Bytes} when Rows > 0 -> {A + 1, R + Rows, B + Bytes};
 	_ -> Acc
     end.
@@ -270,7 +283,7 @@ account(S, U, Mam, Limit, {A, R, B} = Acc) ->
 trim(_, _, _, infinity) ->
     {ok, 0, 0};
 trim(U, S, Mam, Limit) ->
-    Over = Mam + pep_stored({U, S}) + vcard_bytes(U, S) + private_bytes(U, S) + offline_bytes(U, S) - Limit,
+    Over = Mam + rest(U, S) - Limit,
     case Over > 0 andalso Mam > 0 of
 	true ->
 	    Jid = jid:encode(jid:make(U, S)),

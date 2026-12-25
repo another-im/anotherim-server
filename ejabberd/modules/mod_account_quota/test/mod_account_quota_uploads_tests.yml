@@ -6,6 +6,7 @@ hosts:
   - example.com
   - nouploads.example
   - names.example
+  - second.example
 loglevel: warning
 default_db: mnesia
 auth_method: mnesia
@@ -39,4 +40,14 @@ host_config:
         put_url: "http://names.example:5443/upload"
         docroot: "@DIR@/names"
         jid_in_url: node
+        slot_timeout: 2s
       mod_account_quota: {}
+  second.example:
+    modules:
+      mod_http_upload:
+        put_url: "http://second.example:5443/upload"
+        docroot: "@DIR@/upload/second"
+        access: all
+        slot_timeout: 2s
+      mod_account_quota:
+        uploads_limit: 500
