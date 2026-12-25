@@ -154,8 +154,7 @@ final class SealedWakes {
     }
 
     private void wake(Registration r, String account, Event e, boolean any, long now) {
-        long every = every(r);
-        brakes.put(r.id, back(r, now) + every, now);
+        take(r, now);
         woken.put(r.id, now, now);
         // an older line of the room is told with this one
         slots.values().stream().filter(s -> s.r.id.equals(r.id)).forEach(s -> s.held.remove(e.bare()));
@@ -167,6 +166,11 @@ final class SealedWakes {
         if (Summary.sealed(s) != null) {
             decider.publish(r, s, false);
         }
+    }
+
+    /** One of the registration's wakes is used. */
+    void take(Registration r, long now) {
+        brakes.put(r.id, back(r, now) + every(r), now);
     }
 
     // apushd drops without a word what passes the limits of a device's token, so it is held here: its measure for FCM, and
