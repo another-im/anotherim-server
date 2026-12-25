@@ -800,6 +800,16 @@ modules:
   mod_account_quota:
     limit: 134217728
     access: quota
+  ## A limit on the size and structure of a message
+  ## (ejabberd/modules/mod_message_bounds): one from a client, another
+  ## server or a component that is larger, has more elements or is nested
+  ## deeper is refused to its sender with <not-acceptable/>, and the stream
+  ## stays; 0 is no limit. A listener's max_stanza_size (above) is for every
+  ## stanza and ends the stream (docs/settings.md).
+  mod_message_bounds:
+    max_size: 262144
+    max_elements: 4096
+    max_depth: 64
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
   ## apps and seals it; other clients' registrations are mod_push's alone.

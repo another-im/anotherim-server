@@ -38,6 +38,7 @@ tombstones_version=$(version ejabberd/modules/mod_tombstones)
 matrix_gw_version=$(version ejabberd/modules/mod_matrix_gw)
 megolm_version=$(version ejabberd/modules/mod_megolm)
 account_quota_version=$(version ejabberd/modules/mod_account_quota)
+message_bounds_version=$(version ejabberd/modules/mod_message_bounds)
 captcha_pow_version=$(version ejabberd/patches)
 
 # the fork's federation/v1/version names its last commit, as in the image (the Makefile's)
@@ -51,7 +52,7 @@ mkdir -p "$here/$out"
 rm -f "$here/$out"/ejabberd-mod-*.deb "$here/$out"/ejabberd-patch-*.deb
 "$engine" run --rm -v "$here/$out:/out" -e APUSH_VERSION="$apush_version" \
     -e CLIENT_ACCESS_VERSION="$client_access_version" -e GUESTS_VERSION="$guests_version" -e TOMBSTONES_VERSION="$tombstones_version" \
-    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-$release/lib/anotherim-mod_matrix_gw/ebin \
+    -e MEGOLM_VERSION="$megolm_version" -e ACCOUNT_QUOTA_VERSION="$account_quota_version" -e MESSAGE_BOUNDS_VERSION="$message_bounds_version" -e MATRIX_GW_VERSION="$matrix_gw_version" -e MATRIX_GW_DIR=/opt/ejabberd-$release/lib/anotherim-mod_matrix_gw/ebin \
     -e CAPTCHA_POW_VERSION="$captcha_pow_version" \
     -e DEPENDS="ejabberd (= $ejabberd_version)" -e RELEASE="$release" -e RELEASE_DIR="$release_dir" "$tag" sh -eu -c '
 # pack PACKAGE VERSION SUMMARY README-FILE BEAM...: one .deb into /out, the
@@ -558,6 +559,43 @@ pack ejabberd-mod-account-quota "$ACCOUNT_QUOTA_VERSION" "Description: one stora
  storage past it is refused with <resource-constraint/>. ejabberdctl
  account_quota_usage, account_quota_cleanup, account_quota_cleanup_account.
  Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.account-quota mod_account_quota mod_account_quota_sql
+cat > /tmp/README.message-bounds <<EOF
+mod_message_bounds $MESSAGE_BOUNDS_VERSION -- a limit on the size and structure of a message, for ejabberd $RELEASE (ProcessOne .deb)
+
+A message from a client, another server or a component that is larger than
+max_size bytes, has more than max_elements elements or is nested deeper than
+max_depth levels is refused: its sender gets <not-acceptable/> "The message
+is too large", nobody else gets it, and it is not archived. The stream stays.
+A listener'"'"'s own max_stanza_size is for every stanza and ends the stream;
+from a client the smaller of the two is what holds.
+
+A pubsub event without a body is not held to max_size. An archive'"'"'s results
+from another server'"'"'s room pass whatever they are.
+
+In /opt/ejabberd/conf/ejabberd.yml, under modules:
+
+  mod_message_bounds: {}
+
+or with other numbers than these, the defaults; 0 is no limit:
+
+  mod_message_bounds:
+    max_size: 262144
+    max_elements: 4096
+    max_depth: 64
+
+then: systemctl restart ejabberd, on each node (a first install; a change of
+the options alone takes ejabberdctl reload_config).
+
+To remove the module: its lines out of ejabberd.yml first, restart, then
+apt-get remove. ejabberd does not start with a module it cannot find.
+
+This package depends on exactly $DEPENDS: rebuild it
+(anotherim-server: make module-deb) for any other ejabberd release.
+EOF
+pack ejabberd-mod-message-bounds "$MESSAGE_BOUNDS_VERSION" "Description: a limit on the size and structure of a message for ejabberd (mod_message_bounds)
+ Refuses a message that is too large, or has too many or too deeply nested
+ elements, to its sender with <not-acceptable/>; the stream stays.
+ Built for ProcessOne'"'"'s ejabberd $RELEASE package (/opt/ejabberd-$RELEASE)." /tmp/README.message-bounds mod_message_bounds
 { printf "%s\n\n" "mod_matrix_gw $MATRIX_GW_VERSION -- the Matrix gateway fork for ejabberd $RELEASE (ProcessOne .deb)"
   cat /build/mod_matrix_gw/README.md; } > /tmp/README.matrix-gw
 dest=$MATRIX_GW_DIR
