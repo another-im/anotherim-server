@@ -217,6 +217,9 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   says how to take these.
 - Nothing moves rooms between the server and MUX, and a deployment has one of the
   two: choose `ROOMS` before the first `make up`.
+- **Prosody keeps messages received while signed out twice** for apps that read the
+  archive first, as ours do. The copies count in the 128 MiB and are not cleaned up;
+  after very many of them (some hundred thousand) the archive is trimmed for them.
 - Guests' links to rooms do not work in the web client yet.
 - `:latest` is still the image of 0.1.x, which does not start on this line's
   deployments, nor this line's on its.
