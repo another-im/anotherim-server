@@ -21,8 +21,7 @@ Open registration was tried on ejabberd alone. Prosody has it only with
 On all three servers: contacts and messages between Psi and Dino and between Psi and
 Conversations, OMEMO one to one, a picture from Dino to Psi, a room of all three and
 its history, the room after a restart of the server, history on a second device.
-Messages between Dino and Conversations were tried in rooms. After a restart of Prosody Dino needs about half a
-minute to be in its rooms again; what it sends before that is refused.
+Messages between Dino and Conversations were tried in rooms.
 
 On all three an audio call between two Dinos through the server's relay, on networks
 that do not reach each other. One call of four had sound one way only; the next was
@@ -35,6 +34,10 @@ whole.
   while the app is off, the app does not show it. It is in the server's archive, and
   later messages come. Write to a new person while the app is open. ejabberd without
   our settings does the same.
+- **A restart of Prosody can put people out of their rooms**; a stock Prosody does it
+  too. Dino enters again by itself within about three minutes, and what it sends
+  before that is refused. Psi says "You have been removed from the room due to
+  technical problem": enter the room again.
 - **Psi: calls.** Its media plugin is off when it is installed (Options, Plugins).
   While it is off, Psi can answer a call with "busy", and that ends the call for the
   person's other devices too. Theirs.
