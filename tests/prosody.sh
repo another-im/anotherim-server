@@ -363,8 +363,8 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     left=$(kept "$guest")
     wait $held 2>/dev/null || true
     # down first: the containers beside share the network of the one killed
-    compose down >/dev/null 2>&1
-    compose up -d >/dev/null 2>&1
+    compose down >/dev/null 2>&1 || true
+    out=$(compose up -d 2>&1) || { echo "      compose up -d after the crash ended with an error:"; tail -4 <<<"$out" | cut -c1-300 | sed 's/^/        /'; }
     wait_for 90 up || true
     swept() { [ "$(kept "$guest")" = 0 ]; }
     check "after a crash the next start sweeps it ($left rows before), and keeps the accounts" \
