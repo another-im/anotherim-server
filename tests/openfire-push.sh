@@ -125,12 +125,34 @@ sealed_round() {  # the sealed wake: a phone on "mentions only", its session hel
     check "one more at the window's end, the newest line's" eval '[ "$got" = 1 ] && matches s-third'
     wait $maker 2>/dev/null || true
 }
+sits() { grep -q "$1" <<<"$(octl api GET chatrooms/pushroom/participants 2>&1)"; }
+detach() { for p in xmpp.session.detach.timeout xmpp.server.session.detach.timeout; do
+    octl api POST system/properties "{\"key\":\"$p\",\"value\":\"$1\"}" >/dev/null; octl api PUT system/properties/$p "{\"key\":\"$p\",\"value\":\"$1\"}" >/dev/null 2>&1; done; }
+held_round() {  # a sleeping phone's session: 20 seconds in place of five minutes from a push that told something, else a day
+    detach 20000
+    c bookmark carol@$DOMAIN secret-carol $R >/dev/null
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 220 \
+        "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" > "$state/maker.log" 2>&1 & maker=$!
+    sleep 5
+    c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F apushSealed=1 "apushMentionsOnly=$R carol" >/dev/null; sleep 3
+    pushed "an encrypted line that mentions nobody" says "$(sealed_line h-nobody "$(sign 0)")"
+    sleep 80
+    check "a line that woke nobody does not shorten the session of a sleeping phone: it is still in the room" eval '[ "$got" = 0 ] && sits carol'
+    pushed "one that mentions somebody" says "$(sealed_line h-one "$(sign 1)")"
+    check "a line that mentions somebody wakes it" [ "$got" = 1 ]
+    pushed "a message, which is told" c fsend bob@$DOMAIN secret-bob carol@$DOMAIN message
+    sleep 80
+    ! sits carol && is "after a push that told something the session ended, the phone is out of the room" || is "the session was still held 80 s after a push that told something"
+    pushed "one that mentions somebody, the session ended or not" says "$(sealed_line h-two "$(sign 1)")"
+    check "and still wakes it" [ "$got" = 1 ]
+    wait $maker 2>/dev/null || true; detach 300000
+}
 seat_round() {  # seat_round WHEN: dave's phone was in the room, bookmarked, and has no session any more
     pushed "$1: a room's message, dave's phone signed out" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
     check "$1: a phone with no session is pushed for its bookmarked room" [ "$got" = 1 ]
 }
 if ours; then
-    push_round "push"; sealed_round
+    push_round "push"; sealed_round; held_round
     c bookmark dave@$DOMAIN secret-dave $R | sed 's/^/      /'
     out=$(c fenable dave@$DOMAIN secret-dave push.$DOMAIN tok-dave offline join=$R/dave $F); show; sleep 2
     seat_round "signed out"

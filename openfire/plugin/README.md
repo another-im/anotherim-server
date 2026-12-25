@@ -35,7 +35,9 @@ registration:
 - a device with no session, one held for resumption, and one that has not
   acknowledged a message for 5 s (a call 2 s) are pushed;
 - a session with push is held a day for resumption, then its device is woken
-  and has two minutes; after a push it has Openfire's own time to come back;
+  and has two minutes; after a push that told something it has Openfire's own
+  time to come back. A silent wake, or a message that pushes nothing, does not
+  shorten the day;
 - while `push.<domain>` is not connected, the latest message of a chat waits
   up to two minutes, a call up to one.
 
