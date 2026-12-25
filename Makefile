@@ -457,6 +457,12 @@ test-check:
 test-federation:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/federation.sh $(server)
 
+# The limit on the size and structure of a message, beside another server
+# (tests/message-bounds.sh); SERVER=prosody or openfire for the others. IMAGE is the deployment's.
+.PHONY: test-message-bounds
+test-message-bounds:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/message-bounds.sh $(server)
+
 # ejabberd with the Telegram gateway and the group rooms together, up for
 # real: both connect (tests/parts.sh). ~2 min.
 .PHONY: test-parts

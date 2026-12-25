@@ -142,6 +142,7 @@ eq("and not answered", #sent, 0);
 -- What is not looked at
 ---------------------------------------------------------------------------
 eq("a message of this server's own", ask(HOST .. " message/bare", own, many(4097)), "pass");
+eq("the answer to another server, routed with no origin", ask(HOST .. " route/remote", nil, message()), "pass");
 eq("a client's, where it was looked at before", ask(HOST .. " message/bare", client, many(4097)), "pass");
 eq("a component's iq to another server", ask(HOST .. " route/remote", component, st.iq({ type = "set", id = "1", from = "a@b" }):add_child(large())), "pass");
 local n = 0; for name in pairs(hooks) do if name:find("iq", 1, true) or name:find("presence", 1, true) then n = n + 1 end end

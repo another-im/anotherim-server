@@ -111,10 +111,10 @@ end
 
 -- From another server or a connected component; not from a client, whose
 -- message was looked at before, nor from this server's own modules (their
--- origin is a host, which has no connection).
+-- origin is a host, which has no connection, or none: an answer to a server).
 local function check_incoming(event)
 	local origin = event.origin;
-	if origin.conn and origin.type ~= "c2s" and event.stanza.name == "message" then return check(event) end
+	if origin and origin.conn and origin.type ~= "c2s" and event.stanza.name == "message" then return check(event) end
 end
 
 local first = 10000;
