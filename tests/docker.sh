@@ -17,7 +17,7 @@
 # RELEASE is the images' tag (the tree's newest release tag); IMAGE and the
 # parts' variables, given, go before it. An image that is on no registry is
 # taken along from the Podman here when it is named localhost/...
-# DOCKER_RIG is where the disks are (~25 GB when all three servers' images
+# DOCKER_RIG is where the disks are (~10 GB when all three servers' images
 # are in), DOCKER_FROM=debian takes Debian's own docker.io in place of
 # Docker's packages (a machine, a DOCKER_RIG, of its own), VM_CPUS (4),
 # VM_MEMORY (5120, MB), VM_PORT (8222, ssh, on the loopback).

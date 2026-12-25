@@ -24,7 +24,7 @@ tests/docker.sh run tests/switch.sh prosody     # any test, in a virtual machine
 tests/docker.sh operator ejabberd               # README's commands there, every port open, a restart, backup and restore
 ```
 
-It takes Podman, `/dev/kvm`, about 25 GB of disk (`DOCKER_RIG=` says where) and
+It takes Podman, `/dev/kvm`, about 10 GB of disk (`DOCKER_RIG=` says where) and
 no root. The first run makes the machine: Debian 13 with Docker's own packages.
 The head of `tests/docker.sh` says the rest.
 
