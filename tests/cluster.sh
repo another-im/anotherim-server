@@ -461,6 +461,20 @@ check "a signed line there: one push ($(count $before))" [ "$(count $before)" = 
 check "of kind sealed, the line's" has_all "$(summaries $before)" '"kind":"sealed"' '"id":"c-sealed"'
 n=$(silent)
 check "ejabberd2 was not taken for silent ($((n - asked)))" [ "$n" = "$asked" ]
+# a bookmark ejabberd2 remembers, set anew and then taken away through ejabberd1
+key="{<<\"$po@$DOMAIN\">>, <<\"$sroom\">>}"
+knows() { grep -q '^{ok, *true}$' <<<"$(echo "ets:member(apush_bookmarks, $key)." | erl_eval 2)"; }
+remember() { echo "ets_cache:lookup(apush_bookmarks, $key, fun() -> {ok, {name, <<\"Old\">>}} end)." | erl_eval 2 >/dev/null; }
+pep() { x raw ejabberd1 5223 "$po@$DOMAIN" "$(pw $po)" "<iq type='set' id='bm'><pubsub xmlns='http://jabber.org/protocol/pubsub'>$1</pubsub></iq>" >/dev/null; }
+remember
+check "ejabberd2 remembers $po's bookmark of the room" knows
+pep "<publish node='urn:xmpp:bookmarks:1'><item id='$sroom'><conference xmlns='urn:xmpp:bookmarks:1' name='New'/></item></publish>"
+wait_for 10 eval '! knows' || true
+check "renamed through ejabberd1: ejabberd2 forgets it" eval '! knows'
+remember; knows || check "ejabberd2 remembers it again" false
+pep "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='$sroom'/></retract>"
+wait_for 10 eval '! knows' || true
+check "taken away through ejabberd1: ejabberd2 forgets it" eval '! knows'
 
 echo "7. web captchas across nodes"
 # a captcha_protected room's challenge, its page through another node
