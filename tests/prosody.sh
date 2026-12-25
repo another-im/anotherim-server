@@ -109,10 +109,11 @@ check "the component ports are on the loopback alone, 5445 is not, and no port e
           ! grep -E ":(14E3|14E4|14E6|14E7|14E8|0D8E)$" <<<"$out" | grep -qv "^0100007F" && matches "^00000000:1545"'
 out=$(c offer $DOMAIN 5222)
 sed 's/^/      /' <<<"$out"
-check "SCRAM-SHA-256 alone, with channel binding, over SASL and SASL2" \
-    has "sasl: SCRAM-SHA-256 SCRAM-SHA-256-PLUS" "sasl2: SCRAM-SHA-256 SCRAM-SHA-256-PLUS"
+check "SCRAM-SHA-256 with channel binding, and PLAIN for clients that do not know it, over SASL and SASL2" \
+    has "sasl: PLAIN SCRAM-SHA-256 SCRAM-SHA-256-PLUS" "sasl2: PLAIN SCRAM-SHA-256 SCRAM-SHA-256-PLUS"
 check "FAST's tokens" matches '^fast: .*HT-SHA-256-EXPR HT-SHA-256-NONE'
 check "nothing before TLS but STARTTLS" has "before TLS: starttls, no mechanisms"
+check "and a password sent before TLS all the same is refused" matches "^PLAIN before TLS: \(refused\|stream closed\)"
 
 # --- accounts
 invite() { pctl shell invite create_account "$@" 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p'; }
@@ -123,6 +124,14 @@ out=$(c invitereg $DOMAIN ann secret-ann "$token"; c invitereg $DOMAIN mallory s
 sed 's/^/      /' <<<"$out"
 check "with one it is done" has "register ann: result"
 check "and the invitation is spent" eval '! matches "^register mallory: result"'
+out=$(c mechs ann@$DOMAIN secret-ann SCRAM-SHA-256 PLAIN SCRAM-SHA-1; c mechs ann@$DOMAIN wrong PLAIN | sed 's/^/wrong password: /')
+sed 's/^/      /' <<<"$out"
+check "a client that knows PLAIN alone logs in, over SASL and SASL2, and one that knows SCRAM-SHA-256" \
+    has "sasl PLAIN: accepted" "sasl2 PLAIN: accepted" "sasl SCRAM-SHA-256: accepted" "sasl2 SCRAM-SHA-256: accepted"
+check "with a wrong password it does not" eval 'matches "^wrong password: sasl PLAIN: refused not-authorized" && matches "^wrong password: sasl2 PLAIN: refused not-authorized"'
+check "SCRAM-SHA-1, whose hash is not kept, is not offered and refused" matches "^sasl SCRAM-SHA-1: refused .*(not offered)"
+out=$(compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' 2>/dev/null)
+check "no password is stored, but its hash" eval 'matches "ann.*stored_key" && ! matches "secret-ann"'
 for u in bob carol dave; do c invitereg $DOMAIN $u secret-$u "$(invite $DOMAIN)" >/dev/null; done
 c unregister dave@$DOMAIN secret-dave >/dev/null
 out=$(c invitereg $DOMAIN dave secret-dave "$(invite $DOMAIN)")

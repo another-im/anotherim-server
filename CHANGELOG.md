@@ -13,20 +13,27 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
-## Unreleased
+## 20261225.1 — 2026-12-25
 
-- **Dino could not log in.** ejabberd and Openfire offer SCRAM-SHA-1 beside SCRAM-SHA-256 and -512: it is the
-  mechanism every XMPP client must know (RFC 6120), and the only one Dino 0.5 knows beside PLAIN, which stays off.
-  Clients that know a stronger one take it as before. Openfire has kept its hash all along, so it works there for
-  every account. On ejabberd an account made with 20261225.0, or moved from 0.1.x, has no
-  SHA-1 form: Dino says "Wrong username or password" there though it is right, and logs in once the password has been
-  set again (README, "Login"; it may be the same one). Seen with a real Dino 0.5.1 on both.
-  Prosody keeps one hash, SHA-256, and is as it was: Dino 0.5 cannot log in there.
-- Openfire: Dino could not send an encrypted message to somebody who was not a contact yet ("This contact does not support
-  OMEMO encryption"). Dino opens its device list to everybody by the form Openfire gives it, and Openfire refused its own
-  form. A patch of its core (`openfire/patches/07-pubsub-empty-collection`), meant for Openfire itself.
+**Any standard client can log in.** With 20261225.0 a client that knows neither SCRAM-SHA-256 nor -512, as Dino 0.5,
+could not log in to any of the three servers. Update as always: `make env ... IMAGE=<this release's>`, `make up`.
+
+- **Who has to do something: people with an account on ejabberd made with 20261225.0, or moved from 0.1.x, who want to
+  use Dino.** Their password has to be set once more; it may be the same one (README, "Login"). Until then Dino says
+  "Wrong username or password", though it is right. Every other client logs in as before, and on Openfire and Prosody
+  Dino logs in to every account at once.
+- **ejabberd and Openfire** offer SCRAM-SHA-1, the mechanism every XMPP client must know (RFC 6120), beside SCRAM-SHA-256
+  and -512. ejabberd keeps its hash from now on, whenever a password is set; Openfire always has. PLAIN stays off.
+- **Prosody** keeps one hash, SCRAM-SHA-256's, so it offers PLAIN beside it, inside TLS alone, as a stock Prosody does. The
+  password of a client that takes it passes through the server at its login and is not stored; Dino does not tell its
+  user that.
+- Clients that know SCRAM-SHA-256 take it as before, with channel binding where they have it: another.im's apps too.
+- **Openfire: Dino could not send an encrypted message to somebody who was not a contact yet** ("This contact does not
+  support OMEMO encryption"). Dino opens its device list to everybody by the form Openfire gives it, and Openfire refused
+  its own form. A patch of its core (`openfire/patches/07-pubsub-empty-collection`), meant for Openfire itself.
 - `make check` asks the uploads' address (`UPLOAD_URL`, by default `https://upload.<domain>/`): WRONG when nothing answers
   there. Without the TLS proxy README's "Uploads" asks for, nobody can send a file or a picture, and nothing said so.
+- README, "Login": what other clients need, Conversations' way to an account (an invitation) among it.
 
 ## 20261225.0 — 2026-12-25
 

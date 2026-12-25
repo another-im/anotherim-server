@@ -15,8 +15,8 @@
 # container is made anew, the server answers again on the new image, and
 # the seconds it was away are printed; the day passes with what was there
 # before; her account still logs in with SCRAM-SHA-256, and with SCRAM-SHA-1
-# (Openfire at once, ejabberd once the password is set again, Prosody not
-# looked at); then make up once more with nothing changed: no line of taking
+# (Openfire at once, ejabberd once the password is set again) or, on
+# Prosody, PLAIN; then make up once more with nothing changed: no line of taking
 # down, the server's container not started anew; then a new image that
 # does not exist: make env or make up ends with an error, nothing is taken
 # down for it, the server runs on and the day passes; then the new image
@@ -122,6 +122,8 @@ case $SERVER in
     ejabberd) compose exec -T ejabberd ejabberdctl change_password ann $DOMAIN secret-ann >/dev/null
         out=$(c mechs ann@$DOMAIN secret-ann SCRAM-SHA-1)
         check "and with SCRAM-SHA-1 once her password is set again, the same one" has "sasl SCRAM-SHA-1: accepted" "sasl2 SCRAM-SHA-1: accepted" ;;
+    prosody) out=$(c mechs ann@$DOMAIN secret-ann PLAIN)
+        check "and with PLAIN, inside TLS, for a client that knows no more" has "sasl PLAIN: accepted" "sasl2 PLAIN: accepted" ;;
 esac
 
 before=$(started)
