@@ -61,7 +61,7 @@ muxup() {
     done
     return 1
 }
-muxup
+muxup || { echo "FAIL  MUX does not connect to the server: nothing here can work"; compose logs --tail 5 mux 2>&1; exit 1; }
 
 # ---- 1. a Megolm text channel, two local members
 run m1 dev dora1 up:120 caps "muxcreate:$MUXS:megroom" muxinvite

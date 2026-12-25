@@ -5,6 +5,8 @@
 services:
   ejabberd:
     image: ${IMAGE:?}
+    environment:
+      EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0    # MUX has a network of its own, as with compose.yaml
     env_file:
       - ${STATE:?}/settings.env
       - ${STATE:?}/secrets.env
