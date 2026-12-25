@@ -9,7 +9,7 @@ stickers, voice calls. Users of other servers cannot use it.
 1. Make an application at https://my.telegram.org. It gives an API id and hash.
 2. ```sh
    make env DOMAIN=<domain> IP=<address> TACKYGRAM=1 TG_API_ID=<id> TG_API_HASH=<hash>
-   make up  DOMAIN=<domain>                # everybody is disconnected for half a minute
+   make up  DOMAIN=<domain>
    ```
 3. Open TCP 5444 (files) and UDP 50300-50399 (calls).
 4. The certificate must name `<domain>` itself, not only `*.<domain>`.
@@ -98,12 +98,13 @@ The gateway has a fake Telegram inside. With a file `fake.yaml`:
 # fake.yaml
 services:
   tackygram:
-    command: [-data, /var/lib/tackygram, -engine-args, -fake]
+    # -host is the server's name; with Openfire the port is "5347"
+    command: [-data, /var/lib/tackygram, -host, ejabberd, -port, "5350", -engine-args, -fake]
 ```
 
 ```sh
 COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' state/<domain>/compose.env):fake.yaml \
-    docker compose --env-file state/<domain>/compose.env up -d   # the deployment's own files, and yours last
+    make up DOMAIN=<domain>   # the deployment's own files, and yours last
 ```
 
 Link by QR code, or by the phone `+15550000000` with the code `12345`. The

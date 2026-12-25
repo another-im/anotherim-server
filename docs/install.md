@@ -63,17 +63,18 @@ these pages.
   volumes stay. It also removes any other container of this compose project
   that no compose file names, so give containers of your own another project.
 - With `CERTS=acme` it asks for the certificate when one is missing.
-- When the server's own container must be made anew, it says so. On Podman it
-  then stops all containers of the deployment and starts them again: 35
-  seconds in our test. Everybody is disconnected, and their apps reconnect.
-  With Docker, compose replaces that one container (not run by us).
+- When the server's own container must be made anew, compose replaces that one;
+  the parts run on and connect again. Everybody is disconnected for about half
+  a minute, and their apps reconnect. A deployment made by a release up to
+  20261225.1 is stopped and started as a whole, once, and `make up` says so.
 - When nothing changed it touches no container.
 
-Turning MUX or the Telegram gateway on or off opens or closes ports, so the
-server's container is made anew each time.
+Turning MUX on or off makes the server's container anew. Turning the Telegram
+gateway on or off does not on ejabberd.
 
 Compose by hand works too, but does none of this:
-`docker compose --env-file state/<domain>/compose.env up -d`.
+`docker compose --env-file state/<domain>/compose.env up -d`. For the first start
+after an update from 20261225.1 or older run `make down` before it.
 
 An `IMAGE` or `..._IMAGE` exported in your shell wins over the one in
 `compose.env`. Give images to `make env`, not to the shell.

@@ -127,7 +127,12 @@ c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/de
 day "on the older image"
 
 before=$(started) before_push=$(started apushd)
-[ -z "$work" ] || place "$new_tree"
+if [ -n "$work" ]; then
+    place "$new_tree"
+    out=$(mk up 2>&1) && rc=0 || rc=$?
+    check "the new tree and no make env: make up says to run it, and stops nothing" \
+        eval '[ $rc != 0 ] && matches "Run make env .* first" && [ "$(started)" = "$before" ] && [ "$(started apushd)" = "$before_push" ] && ready'
+fi
 check "the new image ($NEW_IMAGE): make env, make up, and the server answers again, no hand needed" apply "$NEW_IMAGE"
 sed 's/^/      /' <<<"$upout" | grep 'make up:' | cut -c1-240 || true
 if [ -n "$work" ]; then

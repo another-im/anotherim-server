@@ -39,13 +39,21 @@ takes this line.
   [docs/push.md](docs/push.md).
 - MUX's default line, `mux:0.3`, is at 0.3.4.
 - **After a crash of the server's process everything comes back by itself.** Before, the server did, but pushes, the group
-  rooms (MUX), the gateways and, on Prosody and Openfire, the TURN server stayed cut off until `make down` and `make up`.
-  Each part now has a network of its own and finds the server by its name.
-- *For an operator:* the first `make up` with this tree takes the whole deployment down once and up again. On Prosody it needs this
-  release's image. The ports on the host are the same; a part's are published by the part itself, so an override file of
-  your own that names them under the server has to name them under the part. A component of your own that you run with
-  `network_mode: service:<server>` goes on working; better, let it connect to `ejabberd`, `prosody` or `openfire` by name.
-- The parts can no longer reach the server's admin API: it listens on the server's own loopback, which they do not share.
+  rooms (MUX), the Telegram gateway and, on Prosody and Openfire, the TURN server stayed cut off until `make down` and
+  `make up`. Each part now has a network of its own and finds the server by its name. (The Delta Chat gateway, whose image
+  is not released, still shares the server's.)
+- **For an operator, at this update:**
+  - `make env` before `make up`, as always; `make up` says so if it was left out. The first `make up` takes the whole
+    deployment down once and up again. On Prosody it needs this release's image.
+  - You start with `docker compose ... up -d` by hand: once `make env`, `make down`, then your own line.
+  - You have an override file: a part's ports are published by the part now, not by the server. Lines that close or
+    narrow them under `ejabberd:`, `prosody:` or `openfire:` do nothing any more, **so those ports are open on every
+    address until you move the lines to `mux:`, `tackygram:` or `turn:`**. A `command:` of your own for `tackygram:` needs
+    `-host <server>` ([docs/telegram.md](docs/telegram.md)).
+  - A component of your own with `network_mode: service:<server>` goes on working; better, let it connect to
+    `ejabberd`, `prosody` or `openfire` by name.
+- These parts can no longer reach the server's admin API: it listens on the server's own loopback, which they do not
+  share.
 
 ## 20261225.1 — 2026-12-25
 

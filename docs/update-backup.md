@@ -151,6 +151,10 @@ make env DOMAIN=<domain> IP=<address> IMAGE=dev.another.im/another-im/anotherim-
 make up DOMAIN=<domain>
 ```
 
+`make env` belongs to it: it writes the deployment's files for the new tree. The
+way back is the same three: the old tag's tree, `make env` with the old image,
+`make up`.
+
 The image is `anotherim-server-prosody` with Prosody and
 `anotherim-server-openfire` with Openfire.
 

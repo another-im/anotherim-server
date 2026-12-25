@@ -19,7 +19,7 @@ and history stay where they were made; no release converts them yet.
 ```sh
 make env DOMAIN=<domain> IP=<address> MUX=1
 make dns DOMAIN=<domain> IP=<address>      # mux. and sfu.: enter them
-make up  DOMAIN=<domain>                   # everybody is disconnected for half a minute
+make up  DOMAIN=<domain>                   # the server restarts: half a minute away
 ```
 
 1. The certificate must name `mux.<domain>`. With `CERTS=acme` `make up` asks
@@ -105,11 +105,11 @@ services:
 
 ```sh
 COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' state/<domain>/compose.env):mux-options.yaml \
-    docker compose --env-file state/<domain>/compose.env up -d
+    make up DOMAIN=<domain>
 ```
 
-`make up` does not know your file and would take the option away again, so
-start the deployment with these lines from then on. MUX's own README and the
+`make up` alone does not know your file and would take the option away again, so
+give it `COMPOSE_FILE` like this from then on. MUX's own README and the
 head of its `component/main.tcl` list the options.
 
 **Run one MUX for a name, never two**: the server would split the messages

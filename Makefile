@@ -548,15 +548,12 @@ pg-schema:
 # part that make env turned off are taken away (--remove-orphans: compose
 # alone would leave them running, and on podman they keep the server's
 # container from being made anew), which the line before says; a volume is
-# never touched; they go first of all and by themselves, since they too may
-# share the server's network. When the server's own container must be made anew (a part
-# turned on or off that changes its ports or settings), the deployment's
-# containers are taken down first and all started again: apushd and the
-# parts run in the server's network, and podman does not remove a container
-# others depend on ('has dependent containers which must be removed before
-# it'), so compose up alone ended there with an error. Only where the engine
-# calls itself podman: with Docker compose up alone makes the server's
-# container anew, which is the shorter way (not run by us). Before that
+# never touched. Each container has a network of its own, so a server made
+# anew is compose's to replace alone. Where one shares the server's network
+# still (all did up to 20261225.1) an engine may refuse to remove the
+# server's container ('has dependent containers which must be removed before
+# it'), and compose up alone ended there with an error: such a deployment is
+# taken down first and all of it started again. Before that
 # taking down, the images that are not on the machine are fetched: a name
 # mistyped or a registry away then leaves the old containers running (the
 # engine is asked, not compose, which asks for a :latest that is here too). Then,
