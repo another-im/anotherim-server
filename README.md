@@ -16,7 +16,8 @@ Switched on by name:
 - `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
 - `WEB=1`: a web client at `https://web.<domain>` ([docs/web.md](docs/web.md))
-- `PUSH_SERVICE=` (empty): no push service of ours
+- `PUSH_SERVICE=fpush`: Monal's push service in place of ours, for an app of your own;
+  empty: none ([docs/push.md](docs/push.md#which-push-service))
 - `MODE=cluster`: several ejabberd hosts for one domain
 
 **Not available yet, coming in the next release:**
@@ -123,7 +124,7 @@ cannot be changed after the first `make up`: they decide where data lies.
 | `FEDERATION` | `on`, `off`, or the domains to talk to | `on` |
 | `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place (*fixed*) | `muc` |
 | `MUX`, `TACKYGRAM`, `WEB` | 1 or 0, at any time | 0 |
-| `PUSH_SERVICE` | `apushd` or empty, at any time | `apushd` |
+| `PUSH_SERVICE` | `apushd`, `fpush` or empty, at any time | `apushd` |
 | `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet: the next release | - |
 | `MORE_DOMAINS` | more domains on one ejabberd | none |
 | `SQL_HOST` | a PostgreSQL of your own (*fixed*) | a bundled one |

@@ -182,6 +182,7 @@ tree at `v0.1.1`.
 |---|---|---|
 | the server | `IMAGE` | `anotherim-server:<release>`, `anotherim-server-prosody:<release>`, `anotherim-server-openfire:<release>` |
 | apushd | `APUSHD_IMAGE` | `apushd:0.6.0-rc2` |
+| fpush (`PUSH_SERVICE=fpush`) | `FPUSH_IMAGE` | `fpush:9c69814`, named by fpush's commit; `make fpush-image` builds it |
 | tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7.0-rc2`, a pre-release |
 | MUX | `MUX_IMAGE` | `mux:0.4.0-rc2`, a pre-release |
 | the web client | `WEB_IMAGE` | `anotherim-js-web:0.11-rc2` |

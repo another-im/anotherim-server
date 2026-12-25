@@ -263,31 +263,45 @@ echo bridge > "$tmp/netmode"
 rc=0; out=$(pup localhost/im/own:latest) || rc=$?
 check "  every container with a network of its own: nothing is taken down, make up alone" \
     eval '[ $rc = 0 ] && [ "$(moves)" = up ]'
-# PUSH_SERVICE: apushd or none is push.<domain>; its files stay as they were while there is none
-as=$t/state/as.$D
+# PUSH_SERVICE: apushd, fpush or none is push.<domain>; each one's files stay as they were while another is chosen
+as=$t/state/as.$D fk=$tmp/fpush-keys
 asenv() { mk env DOMAIN=as.$D IP=192.0.2.8 "$@"; }
 asenv >/dev/null
 check "the push service is apushd unless something else is chosen, and nothing is written of it" \
-    eval '! grep -q "^PUSH\|no-apushd" "$as/compose.env" && ! grep -q "APUSHD=" "$as/settings.env" && grep -q "^  PUSH_SERVICE *apushd: .*push.as.$D" <<<"$(mk show DOMAIN=as.$D)"'
+    eval '! grep -q "^PUSH\|no-apushd\|fpush" "$as/compose.env" && ! grep -q "APUSHD=" "$as/settings.env" && grep -q "^  PUSH_SERVICE *apushd: .*push.as.$D" <<<"$(mk show DOMAIN=as.$D)"'
 (cd "$as/apushd" && sha256sum *) > "$tmp/apushd.sums"
-check "and a push service there is not" grep -q "PUSH_SERVICE is apushd or empty (none), not 'monal'" <<<"$(asenv PUSH_SERVICE=monal || true)"
-check "APUSHD= is no setting" grep -q 'APUSHD is no setting: PUSH_SERVICE is' <<<"$(asenv APUSHD=0 || true)"
+check "and a push service there is not" grep -q "PUSH_SERVICE is apushd, fpush or empty (none), not 'monal'" <<<"$(asenv PUSH_SERVICE=monal || true)"
+check "APUSHD= is no setting" grep -q 'APUSHD and FPUSH are no settings: PUSH_SERVICE is' <<<"$(asenv APUSHD=0 || true)"
 out=$(asenv PUSH_SERVICE=)
 check "PUSH_SERVICE=: the compose file that leaves apushd out, the server told, apushd's keys and settings untouched" \
     eval 'grep -q "^COMPOSE_FILE=.*:compose.no-apushd.yaml" "$as/compose.env" && line "$as/settings.env" APUSHD=0 && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums") && grep -q "push: none here" <<<"$out"'
 asenv >/dev/null
 check "  kept by the next make env, as a line of its own" eval 'line "$as/settings.env" APUSHD=0 && line "$as/compose.env" PUSH_SERVICE='
 check "  make show says it; make dns has no push" eval 'grep -q "^  PUSH_SERVICE *none" <<<"$(mk show DOMAIN=as.$D)" && ! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push "'
-rc=0; out=$(asenv PUSH_SERVICE=fpush) || rc=$?
-check "PUSH_SERVICE=fpush is not there yet: refused, with the way until then, and nothing changed" \
-    eval '[ $rc != 0 ] && grep -q "PUSH_SERVICE=fpush comes with the next release. Until then: PUSH_SERVICE= (empty), and fpush run by hand as push.as.$D" <<<"$out" && line "$as/compose.env" PUSH_SERVICE='
+check "PUSH_SERVICE=fpush without keys is refused, and names what is missing" grep -q 'PUSH_SERVICE=fpush needs your app.s keys: FPUSH_KEYS=' <<<"$(asenv PUSH_SERVICE=fpush || true)"
+mkdir -p "$fk"
+check "  a directory without modules.json too" grep -q 'there is no modules.json in it' <<<"$(asenv PUSH_SERVICE=fpush FPUSH_KEYS="$fk" || true)"
+echo '{"app": {"type": "apple", "is_default_module": true, "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "t0psecret", "topic": "im.example"}}}' > "$fk/modules.json"
+check "  a key file that is not there" grep -q 'modules.json names /etc/fpush/app.p12, and .* is not there' <<<"$(asenv PUSH_SERVICE=fpush FPUSH_KEYS="$fk" || true)"
+check "  nothing of fpush was written by then" eval '[ ! -e "$as/fpush" ] && line "$as/settings.env" APUSHD=0 && ! grep -q compose.fpush "$as/compose.env"'
+echo not-a-key > "$fk/app.p12"
+rc=0; out=$(asenv PUSH_SERVICE=fpush FPUSH_KEYS="$fk") || rc=$?
+own=$(sed -n 's/^EJABBERD_MACRO_PUSH_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p' "$as/secrets.env")
+check "PUSH_SERVICE=fpush: its compose file and image, the server told, and apushd left out and untouched" \
+    eval '[ $rc = 0 ] && grep -q "^COMPOSE_FILE=.*:compose.no-apushd.yaml:compose.fpush.yaml" "$as/compose.env" && line "$as/compose.env" FPUSH_IMAGE=registry.example.org/im/fpush:9c69814 && line "$as/settings.env" APUSHD=0 && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums")'
+check "  its settings are JSON: push.<domain> with the secret there was, the server's name, the operator's block" \
+    python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); c = s["component"]; assert (c["componentHostname"], c["componentKey"], c["serverHostname"], c["serverPort"]) == ("push.as." + sys.argv[2], sys.argv[3], "ejabberd", 5347) and s["pushModules"]["app"]["apns"]["topic"] == "im.example"' "$as/fpush/settings.json" "$D" "$own"
+check "  no secret and no key is printed" eval '! grep -q "t0psecret\|not-a-key\|$own" <<<"$out"'
+check "  make show says it" grep -q "^  PUSH_SERVICE *fpush: .*push.as.$D" <<<"$(mk show DOMAIN=as.$D)"
+rm -r "$fk"
+check "  the next make env needs no keys and changes nothing" eval 'sha256sum "$as"/fpush/* > "$tmp/fpush.sums" && asenv >/dev/null && sha256sum --quiet -c "$tmp/fpush.sums"'
 for none in none off ""; do
-    asenv PUSH_SERVICE=apushd >/dev/null; asenv PUSH_SERVICE=$none >/dev/null
-    check "  PUSH_SERVICE=$none after apushd: none" eval 'line "$as/settings.env" APUSHD=0 && line "$as/compose.env" PUSH_SERVICE='
+    asenv PUSH_SERVICE=fpush >/dev/null; asenv PUSH_SERVICE=$none >/dev/null
+    check "  PUSH_SERVICE=$none on it: none" eval '! grep -q compose.fpush "$as/compose.env" && line "$as/settings.env" APUSHD=0'
 done
 out=$(asenv PUSH_SERVICE=apushd)
-check "PUSH_SERVICE=apushd: it is there again with the same keys" \
-    eval 'grep -q "push: our own apushd, for this server.s accounts" <<<"$out" && ! grep -q no-apushd "$as/compose.env" && ! grep -q APUSHD= "$as/settings.env" && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums")'
+check "PUSH_SERVICE=apushd: it is there again with the same keys, and fpush's are kept" \
+    eval 'grep -q "push: our own apushd, for this server.s accounts" <<<"$out" && ! grep -q "no-apushd\|fpush" "$as/compose.env" && ! grep -q "APUSHD=" "$as/settings.env" && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums") && [ -s "$as/fpush/app.p12" ]'
 check "push.<domain> has no record and no name in the certificate, with it or without" \
     eval '! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push \|_tcp.push " && ! (cd "$t" && DOMAIN=as.$D ./dns.sh certnames) | grep -q push'
 # a deployment of 202612.1 whose apushd served other servers too: said, and stopped until it is told to go on

@@ -1,4 +1,4 @@
-# tests/push-fpush.sh's fpush: fpush.Dockerfile's image built with
+# tests/push-fpush.sh's fpush: components/fpush/Dockerfile's image built with
 # TEST_ROOTS=1 (BASE), and beside it, in the same container, the stand-ins for
 # Apple and Google and the look at the wire (stand.go). Published nowhere.
 ARG BASE

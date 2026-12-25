@@ -1,0 +1,14 @@
+# fpush, Monal's push service, as push.<domain> (PUSH_SERVICE=fpush at make env), in
+# apushd's place, with any server: it connects to <server>:5347 and nothing
+# reaches it. Its settings and keys are state/<domain>/fpush/, which make env
+# writes (components/fpush/env.sh); it reads them when it starts. When the
+# server is away it tries again every ten seconds.
+services:
+  fpush:
+    image: ${FPUSH_IMAGE:?}
+    volumes:
+      - ./state/${DOMAIN:?}/fpush:/etc/fpush:ro,Z
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

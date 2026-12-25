@@ -6,6 +6,8 @@
 #
 #   tests/alone.sh [ejabberd|prosody|openfire]     IMAGE, APUSHD_IMAGE, MUX_IMAGE, TACKYGRAM_IMAGE
 #
+# With FPUSH_IMAGE the push service is fpush in apushd's place.
+#
 # Checked: no service shares another's network; from a part's place in the
 # deployment's network the component port answers, and the admin API of
 # ejabberd and Openfire does not; the server's own process killed (SIGKILL from the host, as
@@ -62,8 +64,16 @@ case $SERVER in
     *) echo "tests/alone.sh: no server is called $SERVER"; exit 2 ;;
 esac
 
+if [ -n "${FPUSH_IMAGE:-}" ]; then  # with a key of nobody's: it connects to the server, and pushes nothing here
+    fk=$(mktemp -d)
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=im.example -keyout "$fk/key" -out "$fk/crt" 2>/dev/null
+    openssl pkcs12 -export -in "$fk/crt" -inkey "$fk/key" -passout pass:x -out "$fk/app.p12"; rm "$fk/key" "$fk/crt"
+    echo '{"app": {"type": "apple", "is_default_module": true, "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "x", "topic": "im.example"}}}' > "$fk/modules.json"
+    settings+=(PUSH_SERVICE=fpush FPUSH_KEYS="$fk" FPUSH_IMAGE="$FPUSH_IMAGE")
+fi
 mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" MUX=1 MUX_IMAGE="$MUX_IMAGE" \
     TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" 2>&1 | sed 's/^/      /'
+[ -z "${fk:-}" ] || rm -r "$fk"
 mk certs-selfsigned >/dev/null
 [ $SERVER != ejabberd ] || printf '%s\n' 'services:' '  ejabberd: {ports: !reset []}' '  tackygram:' \
     '    command: [-data, /var/lib/tackygram, -host, ejabberd, -port, "5350", -engine-args, -fake]' > "$state/rig.yaml"
@@ -88,7 +98,7 @@ whole() {   # whole WHAT: within a minute the parts are connected, ann logs in, 
     check "$1: the TURN server answers" wait_for 30 stun
 }
 
-wait_for 240 connected || { echo "FAIL  the parts did not connect at first"; compose ps -a; for s in $SERVER apushd mux tackygram; do compose logs --tail 8 $s 2>&1 | cut -c1-200; done; exit 1; }
+wait_for 240 connected || { echo "FAIL  the parts did not connect at first"; compose ps -a; for s in $SERVER $([ -n "${FPUSH_IMAGE:-}" ] && echo fpush || echo apushd) mux tackygram; do compose logs --tail 8 $s 2>&1 | cut -c1-200; done; exit 1; }
 wait_for 60 account || true
 check "ann logs in" login
 check "the TURN server answers" wait_for 30 stun

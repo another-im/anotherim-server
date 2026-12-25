@@ -83,7 +83,8 @@ alone. Later, change them inside it first (`ALTER USER`).
 |---|---|---|---|
 | `FCM_KEY` | path of the Firebase service account's key; copied once | none | free |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `IOS_BUNDLE` | needed at **every** `make env` once `apushd/apns.p8` is there | none | not kept |
-| `PUSH_SERVICE` | the push service: `apushd`, for this server's accounts, or empty for none ([push](push.md#which-push-service)) | `apushd` | free |
+| `PUSH_SERVICE` | the push service: `apushd`, `fpush` (Monal's, for an app of your own) or empty for none ([push](push.md#which-push-service)) | `apushd` | free |
+| `FPUSH_KEYS` | with `PUSH_SERVICE=fpush`: a directory with `modules.json` and your app's keys | copied once, then kept | free |
 
 ## The parts
 
@@ -162,7 +163,7 @@ Keep it: it holds every secret.
 | `prosody.env`, `openfire.env`, `turn.env` | the same secrets as those servers read them; `openfire.env` has `ADMIN_PASSWORD` |
 | `certs/` | your certificate |
 | `dns.zone` | what `make dns` printed last |
-| `apushd/` | push: settings and keys |
+| `apushd/`, `fpush/` | push: settings and keys |
 | `mux/`, `tackygram/`, `deltagram/`, `matrigram/` | each part's settings and keys |
 | `unstarted` | there until the first `make up` |
 

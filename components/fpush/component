@@ -1,0 +1,15 @@
+# fpush, Monal's push service (https://github.com/monal-im/fpush, MIT), as
+# push.<domain> in apushd's place (PUSH_SERVICE=fpush): for an app of the operator's
+# own. docs/components.md describes the keys, docs/push.md says whom it is for.
+title=fpush, Monal's push service
+switch=FPUSH
+said=PUSH_SERVICE=fpush
+order=6
+needs=component
+image=FPUSH_IMAGE
+# fpush has no releases: the commit it is built from (components/fpush/Dockerfile)
+image_default=fpush:9c69814
+compose_ejabberd=compose.fpush.yaml
+compose_prosody=compose.fpush.yaml
+compose_openfire=compose.fpush.yaml
+domains=all

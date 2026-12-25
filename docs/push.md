@@ -78,7 +78,8 @@ A deployment has one push service or none, `push.<domain>`:
 | `PUSH_SERVICE=` | | for whom |
 |---|---|---|
 | `apushd` (the default) | ours | another.im's apps, this server's accounts |
-| empty | none, or one of your own choice | |
+| `fpush` | [Monal's](https://github.com/monal-im/fpush) (MIT) | an app of your own that you publish yourself |
+| empty | none | |
 
 `push.<domain>` is for this server's accounts alone, always: it is closed to other
 servers. A public push service, for accounts on any server, is not part of a
@@ -93,9 +94,9 @@ make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=
 make up  DOMAIN=<domain>
 ```
 
-`none` and `off` mean the same as empty; not given, it stays as it is. You can
-change it at any time, and back: apushd's keys and every phone's registration
-stay. With none:
+You can change it at any time, and back: the keys of the other service and every
+phone's registration stay. `none` and `off` mean the same as empty; not given, it
+stays as it is. With `fpush` and with none:
 
 - **another.im's apps get no push** through your `push.<domain>` and ring only
   while they are open. With `PUSH_SERVICE=apushd` again they are pushed as before.
@@ -105,35 +106,34 @@ stay. With none:
 - A message that comes during the change is delivered, but its notice is not sent
   later.
 
-### fpush, Monal's push service, as `push.<domain>`
+### fpush
 
-[fpush](https://github.com/monal-im/fpush) (MIT) is for an app of your own that you
-publish yourself, with its own keys: Apple's certificate as a `.p12` file (not the
-`.p8` key apushd takes), Google's `fcm.json`, or both. For now you run it yourself;
-`PUSH_SERVICE=fpush` comes with the next release. Never beside apushd: both would
-be `push.<domain>`. `make env` and `make check` do not see your container.
+fpush needs your own app's keys: Apple's certificate as a `.p12` file (not the
+`.p8` key apushd takes), Google's `fcm.json`, or both. Put them in a directory with a file
+`modules.json`, which says what each is for:
 
-1. `PUSH_SERVICE=` as above.
-2. Write fpush's `settings.json`. The secret is the word after `password:` in the
-   line `EJABBERD_MACRO_PUSH_COMPONENT` of `state/<domain>/secrets.env`, whichever
-   server you run, and `<server>` is `ejabberd`, `prosody` or `openfire`:
+```json
+{
+  "myApp": {"type": "apple", "is_default_module": true,
+            "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "<password>", "topic": "<bundle id>"}},
+  "myAndroidApp": {"type": "google", "fcm": {"fcmSecretPath": "/etc/fpush/fcm.json"}}
+}
+```
 
-   ```json
-   {
-     "component": {"componentHostname": "push.<domain>", "componentKey": "<secret>",
-                   "serverHostname": "<server>", "serverPort": 5347},
-     "pushModules": {
-       "myApp": {"type": "apple", "is_default_module": true,
-                 "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "<password>", "topic": "<bundle id>"}},
-       "myAndroidApp": {"type": "google", "fcm": {"fcmSecretPath": "/etc/fpush/fcm.json"}}
-     }
-   }
-   ```
+The file names are those in your directory, behind `/etc/fpush/`. Then:
 
-3. Run fpush in a container on the deployment's network,
-   `anotherim-<domain, its dots as dashes>_default`: the component port is
-   published nowhere. After a restart of the server it connects again by itself.
-4. Before you go back to `PUSH_SERVICE=apushd`, stop it.
+```sh
+make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=fpush FPUSH_KEYS=/path/to/directory
+make up  DOMAIN=<domain>
+```
+
+`make env` copies the files to `state/<domain>/fpush/`, where the backup finds
+them. Give `FPUSH_KEYS` again only when a key has changed, and restart fpush
+then:
+
+```sh
+docker compose --env-file state/<domain>/compose.env restart fpush
+```
 
 Your app enables push at `push.<domain>` with its token as the node and
 `pushModule` as the first field of the publish-options, at most five in all.

@@ -82,9 +82,11 @@
 #               5432, SQL_DATABASE and SQL_USER the server's name, SQL_POOL
 #               10, SQL_SSL 0 or 1.
 #   PUSH_SERVICE  the push service of this server's accounts, push.<domain>:
-#               apushd (the default) or empty (given so): none here, and
-#               the server's stock push for a service elsewhere. Not given:
-#               as it is.
+#               apushd (the default); fpush (Monal's, for an app of the
+#               operator's own; FPUSH_KEYS is the directory with its keys,
+#               components/fpush/env.sh); or empty (given so): none here,
+#               and the server's stock push for a service elsewhere. Not
+#               given: as it is.
 #
 # What it writes:
 #
@@ -642,7 +644,7 @@ services="Web Push"
 [ -f "$dir/apns.p8" ] && services="$services, iOS ($IOS_BUNDLE)"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
 echo "make env: push: $(push_words): $services" >&2
-else
+elif ! is_on fpush; then
     echo "make env: push: $(push_words) (apushd's keys stay)" >&2
 fi
 

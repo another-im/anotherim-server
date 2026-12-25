@@ -28,6 +28,9 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
   get no push from it any more. `make env ... PUSH_SERVICE=apushd` goes on; then `make up`, and restart apushd. The signing
   keys stay in `apushd/`, unused. The records of `push.<domain>` can go from the DNS, and a certificate need not name it.
   [apushd](https://dev.another.im/another-im/apushd#other-servers) can still do it, run by hand.
+- **`PUSH_SERVICE=fpush`: Monal's push service in place of ours**, for an app of your own that you publish yourself, with its
+  keys (`FPUSH_KEYS=<directory>`): [docs/push.md](docs/push.md). It was by hand until now. Who runs it by hand stops that
+  container first: both would be `push.<domain>`.
 - **`quota-exempt.yml` is not read any more** (ejabberd). `make env` stops where one is. Before the update, for each account
   in it: `./quota.sh <domain> set <name> messages unlimited`; then delete the file.
 - `ROOMS_CONVERTED=1` is `CONVERTED=1`.

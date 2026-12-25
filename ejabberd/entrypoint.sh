@@ -18,7 +18,7 @@
 # is the macro XMPP_DOMAINS, a list, made here of the one domain.
 : "${EJABBERD_MACRO_XMPP_DOMAINS:=[${EJABBERD_MACRO_XMPP_DOMAIN:-}]}"
 export EJABBERD_MACRO_XMPP_DOMAINS
-# APUSHD=0 (make env PUSH_SERVICE= ): no push server of ours beside
+# APUSHD=0 (make env PUSH_SERVICE=fpush or empty): no push server of ours beside
 # it, mod_apush is off (ejabberd.yml) and push the stock mod_push's.
 case "${APUSHD:-1}" in
     1) export EJABBERD_MACRO_APUSHD_ON=true ;;

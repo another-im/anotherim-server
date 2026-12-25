@@ -43,6 +43,7 @@ if [ -z "$DOMAIN" ]; then
     echo
     echo "PUSH_SERVICE  the push service, push.<domain>: one or none"
     row apushd "ours (default)"
+    row fpush "Monal's, for an app of your own"
     row "(empty)" "none here; a client's own service elsewhere still works"
     echo
     echo "MORE_DOMAINS  more domains beside DOMAIN on one server: with $(for s in $(servers); do [ "$(get "$here/$s/server" domains || echo one)" != many ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g')"
@@ -66,7 +67,7 @@ SERVER=$(saved compose.env SERVER || echo ejabberd)
 for c in $(components); do
     if was_on "$c"; then eval "$(cget "$c" switch)=1"; else eval "$(cget "$c" switch)="; fi
 done
-unset PUSH_SERVICE APUSHD; push_setting
+unset PUSH_SERVICE APUSHD FPUSH; push_setting
 rooms=$(saved compose.env ROOMS || echo muc)
 more=$(saved compose.env MORE_DOMAINS || :)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)

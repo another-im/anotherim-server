@@ -126,6 +126,7 @@ for f in "$root"/components/*/component; do
     sw=$(cval "$p" switch); img=$(cval "$p" image)
     if why=$(cval "$p" planned) && [ -n "$why" ]; then left+=("$p: planned"); continue; fi
     if why=$(cval "$p" withdrawn) && [ -n "$why" ]; then left+=("$p: withdrawn"); continue; fi
+    if why=$(cval "$p" said) && [ -n "$why" ]; then left+=("$p: chosen by $why, which tests/push-fpush.sh changes there and back"); continue; fi
     [ -n "$(cval "$p" "compose_$SERVER")" ] || { left+=("$p: no overlay for $SERVER"); continue; }
     [ -n "$img" ] || { left+=("$p: its description names no image"); continue; }
     eval "i=\${$img:-}"

@@ -22,6 +22,7 @@
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
+#   make fpush-image                   fpush, Monal's push service, built from source for PUSH_SERVICE=fpush
 #   make test-push-fpush [SERVER=...] [WAY=instead|foreign]
 #                                      live: Monal's fpush in apushd's place, and as another server's push service (tests/push-fpush.sh)
 #   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
@@ -40,7 +41,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUSH_SERVICE=] [MUX=1]
+#            [PUSH_SERVICE=] [PUSH_SERVICE=fpush FPUSH_KEYS=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
 #            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux] [MORE_DOMAINS="b.example c.example"]
@@ -160,6 +161,12 @@ test-acme: image
 # A push end to end on the compose deployment: mod_apush, apushd, real clients.
 test-push: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push.sh
+
+# fpush, Monal's push service, built from its source at the commit named in
+# components/fpush/Dockerfile, for PUSH_SERVICE=fpush. ~10 min.
+.PHONY: fpush-image
+fpush-image:
+	$(ENGINE) build $(BUILD_ARGS) -t $(or $(FPUSH_IMAGE),$(REGISTRY)/$(shell sed -n 's/^image_default=//p' components/fpush/component)) components/fpush
 
 # Monal's push App Server, fpush, in apushd's place, and on another server, on any of
 # the three servers (SERVER=), against stand-ins for Apple and Google

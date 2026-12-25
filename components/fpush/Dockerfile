@@ -1,5 +1,5 @@
 # fpush, Monal's push service (https://github.com/monal-im/fpush, MIT), built
-# from its source at one commit, nothing of it changed (tests/push-fpush.sh). It
+# from its source at one commit, nothing of it changed: make fpush-image. It
 # runs as nobody on a read-only file system and writes nothing.
 #
 #   -v <directory>:/etc/fpush:ro   settings.json and the key files it names

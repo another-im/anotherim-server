@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Monal's push App Server, fpush (github.com/monal-im/fpush, the commit in
-# tests/fpush/fpush.Dockerfile), with a deployment make env writes, on any of the
+# tests/fpush/Dockerfile), with a deployment make env writes, on any of the
 # three servers. No push leaves the machine: Apple and Google are stand-ins.
 #
 #   tests/push-fpush.sh ejabberd|prosody|openfire [instead|foreign]     `make test-push-fpush [SERVER=...]`
 #
-#   instead   PUSH_SERVICE= and fpush in apushd's place, run by hand as
-#             docs/push.md says, with the server's stock push alone, our
-#             module stepped back
+#   instead   PUSH_SERVICE=fpush: the frame's own part in apushd's place, with the
+#             server's stock push alone, our module stepped back
 #   foreign   the deployment as it comes, apushd and our module running, and
 #             clients that name an App Server of their own on ANOTHER server
 #             (push.away.fedrig, an fpush there), reached over federation
@@ -16,7 +15,7 @@
 # A deployment has one push service, so never both of them in it.
 # Without the second word both, one after the other. IMAGE is the server's.
 # FPUSH_TEST_IMAGE is built when it is not there (the first time ~10 min):
-# tests/fpush/fpush.Dockerfile's image, but for whom it trusts, and the
+# components/fpush/Dockerfile's image, but for whom it trusts, and the
 # stand-ins (tests/fpush/).
 #
 # The accounts (named -home on `instead`, -away on `foreign`), a registration each: off (signed
@@ -36,7 +35,7 @@
 # ran, of which nothing reaches fpush; another server (its certificate good)
 # that writes to push.<domain>, by a stream to it and over one to the domain:
 # nothing of it reaches fpush; then PUSH_SERVICE=apushd by make
-# env and make up, our app's phone pushed with no new enable, and fpush
+# env and make up, our app's phone pushed with no new enable, and PUSH_SERVICE=fpush
 # again, fpush's own phone too. On `foreign`: the same with PUSH_SERVICE empty.
 # Printed as `is:`, not checked: what is fpush's or a stock
 # server's own.
@@ -54,7 +53,7 @@ fi
 case $way in instead|foreign) ;; *) echo "usage: $0 ejabberd|prosody|openfire [instead|foreign]" >&2; exit 2 ;; esac
 COMPOSE=${COMPOSE:-$ENGINE compose}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-commit=$(sed -n 's/^ARG FPUSH_COMMIT=//p' "$here/fpush/fpush.Dockerfile")
+commit=$(sed -n 's/^ARG FPUSH_COMMIT=//p' "$root/components/fpush/Dockerfile")
 export FPUSH_TEST_IMAGE=${FPUSH_TEST_IMAGE:-localhost/anotherim-fpush-test:${commit:0:7}}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=fp-$SERVER.fedrig IP=127.0.0.1
@@ -65,10 +64,10 @@ CLIENT=$COMPOSE_PROJECT_NAME-client
 cd "$root"
 "$ENGINE" image inspect "$FPUSH_TEST_IMAGE" >/dev/null 2>&1 || {
     echo "      building fpush at $commit"
-    "$ENGINE" build --cpu-quota 200000 --cpu-period 100000 --build-arg TEST_ROOTS=1 -t "$FPUSH_TEST_IMAGE-base" -f "$here/fpush/fpush.Dockerfile" "$here/fpush" >/dev/null
+    "$ENGINE" build --cpu-quota 200000 --cpu-period 100000 --build-arg TEST_ROOTS=1 -t "$FPUSH_TEST_IMAGE-base" "$root/components/fpush" >/dev/null
     "$ENGINE" build --build-arg BASE="$FPUSH_TEST_IMAGE-base" -t "$FPUSH_TEST_IMAGE" "$here/fpush" >/dev/null
 }
-chosen() { case :$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"): in *:compose.no-apushd.yaml:*) [ "$way" = instead ] && echo fpush || echo off ;; *) echo apushd ;; esac; }
+chosen() { case :$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"): in *:compose.fpush.yaml:*) echo fpush ;; *:compose.no-apushd.yaml:*) echo off ;; *) echo apushd ;; esac; }
 files() {   # the deployment's compose files and the rig's: what PUSH_SERVICE chose, and on `foreign` the other server
     echo "$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.push-fpush.yaml:$RIG/server.yaml$(p=$(chosen); [ $p = off ] || echo ":$RIG/$p.yaml")$([ "$way" = instead ] || echo ":tests/compose.push-fpush-away.yaml")"
 }
@@ -101,6 +100,12 @@ menv() {    # menv [SETTING...]: make env, and apushd's demo module, which logs 
 import json, sys
 s = json.load(open(sys.argv[1])); s["pushModules"]["demo"] = {"type": "demo", "ratelimit": {"enabled": False}}; json.dump(s, open(sys.argv[1], "w"), indent=2)
 EOF
+    # fpush asks the DNS for the server's name and not /etc/hosts: the look at the wire is put between them here
+    [ ! -f "$state/fpush/settings.json" ] || [ "$(chosen)" != fpush ] || {
+        grep -q "\"serverHostname\": \"$SERVER\", \"serverPort\": 5347" "$state/fpush/settings.json" || { echo "FAIL  fpush's settings name another server"; exit 1; }
+        # (written into the file as it is: a new one would not have its group)
+        local own; own=$(sed "s/\"serverHostname\": \"$SERVER\"/\"serverHostname\": \"127.0.0.1\"/" "$state/fpush/settings.json"); echo "$own" > "$state/fpush/settings.json"
+    }
 }
 mkdir -p "$root/state"
 menv
@@ -145,8 +150,8 @@ Component "push.away.fedrig"
 EOF
 cat "$RIG/away.fedrig.crt" "$RIG/away.fedrig.key" > "$RIG/away.pem"
 cp "$RIG/ca.pem" "$RIG/services.crt" "$RIG/services.key" "$RIG/stand/"
-# fpush's settings and keys: here push.<domain> with the secret docs/push.md names, and the other server's
-python3 - "$RIG" push.$DOMAIN "$(sed -n 's/^EJABBERD_MACRO_PUSH_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p' "$state/secrets.env")" <<'EOF'
+# the operator's directory for FPUSH_KEYS, and the other server's fpush with the same keys
+python3 - "$RIG" <<'EOF'
 import json, shutil, sys
 rig = sys.argv[1]
 google = {"type": "service_account", "project_id": "test", "private_key_id": "1", "private_key": open(rig + "/google.key").read(),
@@ -159,14 +164,14 @@ for place in ("home", "away"):
     d = rig + "/keys-" + place
     json.dump(google, open(d + "/fcm.json", "w"))
     shutil.copy(rig + "/apns.p12", d)
-# (the server's port through the look at the wire in fpush's own container, tests/fpush/stand.go)
-for place, name, secret in (("home", sys.argv[2], sys.argv[3]), ("away", "push.away.fedrig", "awaysecret")):
-    json.dump({"component": {"componentHostname": name, "componentKey": secret, "serverHostname": "127.0.0.1", "serverPort": 5347},
-               "pushModules": modules}, open(rig + "/keys-" + place + "/settings.json", "w"), indent=2)
+json.dump(modules, open(rig + "/keys-home/modules.json", "w"), indent=2)
+json.dump({"component": {"componentHostname": "push.away.fedrig", "componentKey": "awaysecret", "serverHostname": "127.0.0.1", "serverPort": 5347},
+           "pushModules": modules}, open(rig + "/keys-away/settings.json", "w"), indent=2)
 EOF
 printf '%s\n' 'services:' '  apushd:' '    environment:' '      APUSHD_LOG: debug' '    cpus: 0.1' '    mem_limit: 128m' > "$RIG/apushd.yaml"
-printf '%s\n' 'services:' '  fpush:' "    image: $FPUSH_TEST_IMAGE" '    environment:' "      COMPONENT: $DOMAIN:5347" '    sysctls:' '      net.ipv4.ip_unprivileged_port_start: "443"' \
-    '    cpus: 0.1' '    mem_limit: 256m' '    volumes:' "      - $RIG/keys-home:/etc/fpush:ro,z" "      - $RIG/stand:/rig:ro,z" "      - $RIG/log-home:/log:z" \
+# the frame's fpush as it is, and in its container the stand-ins, through which it reaches the server too
+printf '%s\n' 'services:' '  fpush:' '    environment:' "      COMPONENT: $DOMAIN:5347" '    sysctls:' '      net.ipv4.ip_unprivileged_port_start: "443"' \
+    '    cpus: 0.1' '    mem_limit: 256m' '    volumes:' "      - $RIG/stand:/rig:ro,z" "      - $RIG/log-home:/log:z" \
     "      - $here/fpush/hosts:/etc/hosts:ro,z" > "$RIG/fpush.yaml"
 
 # --- the server: the rig's CA, and the way's changes to its configuration
@@ -219,14 +224,15 @@ linked() { grep -q msg=connected <<<"$(compose logs --no-log-prefix apushd 2>&1)
 to_our() { xmpp_client "$net" send $DOMAIN 5223 ourbob@$DOMAIN secret-ourbob "our@$DOMAIN" "$1" >/dev/null 2>&1 || echo "      (the client failed)"; }
 net_of() { "$ENGINE" inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$(compose ps -q $SERVER)" | awk '{print $1}'; }
 net=$(net_of)
+fpush_on() { up PUSH_SERVICE=fpush FPUSH_KEYS="$RIG/keys-home" FPUSH_IMAGE="$FPUSH_TEST_IMAGE" "$@"; }
 if [ "$way" = instead ]; then     # our app registers while apushd runs; then apushd goes and fpush comes
     for u in our ourbob; do register $u; done
     wait_for 60 linked || true
     out=$(xmpp_client "$net" fenable $DOMAIN 5223 our@$DOMAIN secret-our push.$DOMAIN ourapp offline "${our[@]}" 2>&1 || true)
     check "PUSH_SERVICE=apushd: a phone with our app enables push" grep -q '^push: result' <<<"$out"
     to_our one; check "and is pushed by apushd" wait_for 20 more_ours 0
-    up PUSH_SERVICE=
-    check "PUSH_SERVICE= : make up took apushd away" eval '[ -z "$(compose ps -aq apushd 2>/dev/null)" ]'
+    fpush_on
+    check "PUSH_SERVICE=fpush: make up took apushd away" eval '[ -z "$(compose ps -aq apushd 2>/dev/null)" ]'
 fi
 for p in $places; do
     check "fpush connected as $([ $p = home ] && echo push.$DOMAIN || echo push.away.fedrig)" wait_for 60 more_handshakes $p 0
@@ -397,12 +403,13 @@ if [ "$way" = instead ]; then
     check "nor over a stream to the domain itself" [ "$(given foeb home)" = 0 ]
     check "  on which a message to an account did come, and is pushed" one foeb off home
     up PUSH_SERVICE=apushd
+    check "PUSH_SERVICE=apushd again: make up took fpush away" eval '[ -z "$(compose ps -aq fpush 2>/dev/null)" ]'
     wait_for 60 linked || true
     n0=$(ours); to_our three
     check "our app's phone is pushed, with no new enable" wait_for 20 more_ours "$n0"
     h=$(handshakes home)
-    up PUSH_SERVICE=
-    check "PUSH_SERVICE= and fpush again: it is connected" wait_for 60 more_handshakes home "$h"
+    up PUSH_SERVICE=fpush FPUSH_IMAGE="$FPUSH_TEST_IMAGE"
+    check "PUSH_SERVICE=fpush again, without giving the keys: it is connected" wait_for 60 more_handshakes home "$h"
     step fpush-again "$words" off
     all_one fpush-again "and back on fpush a message" off
 else

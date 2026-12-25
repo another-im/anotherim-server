@@ -53,6 +53,10 @@ The eight are `mod_sasl2`, `mod_sasl2_bind2`, `mod_sasl2_sm`, `mod_sasl2_fast`,
 |---|---|---|---|---|
 | [PostgreSQL](https://hub.docker.com/_/postgres) 17.12, unchanged | `docker.io/library/postgres` | `sha256:97fb53376be3` | PostgreSQL License | [Makefile](../Makefile) `POSTGRES_IMAGE` |
 | [eturnal](https://github.com/processone/eturnal) 1.12.3, the TURN server with Prosody and Openfire, unchanged (ejabberd has its own) | `ghcr.io/processone/eturnal` | `sha256:88258657ba5e` | Apache-2.0 | [Makefile](../Makefile) `TURN_IMAGE` |
+| [fpush](https://github.com/monal-im/fpush), Monal's push service, for `PUSH_SERVICE=fpush` alone: built from its source, unchanged, by `make fpush-image`; the crates it uses are its own `Cargo.lock`'s | `https://github.com/monal-im/fpush` | `9c69814d60d22eb4c7fe6ce97f409b40ae1e61fc` | MIT | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `FPUSH_COMMIT` |
+| [Rust](https://hub.docker.com/_/rust) image, which builds it and is not in it | `docker.io/library/rust` | `sha256:618466f4caae` | MIT or Apache-2.0 | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `rust@` |
+| [Debian](https://hub.docker.com/_/debian) image, trixie, under fpush | `docker.io/library/debian` | `sha256:110eb7328fd5` | each package its own | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `debian@` |
+| [a2](https://crates.io/crates/a2) 0.10.0, only in the build of fpush for our test, which is never published | `https://static.crates.io/crates/a2/a2-0.10.0.crate` | `sha256:f279fc8b1f1a` | MIT | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `a2.crate` |
 
 **Our own images.** Each is built in its own repository, from its own source.
 The versions are tags in the file named.
@@ -279,7 +283,7 @@ cd .. ; diff -ru monitoring monitoring-ours | less
 - ejabberd: compiled from the patched source, then our modules against it. The patches' and modules' unit tests run in the build, and a failed one stops it.
 - Prosody: its package is installed as it is; the community modules, patched, and ours are copied in.
 - Openfire: compiled from the patched source, and so are its three patched plugins and our two. The REST API plugin is copied as released.
-- PostgreSQL, eturnal, apushd, MUX, tackygram and the web client run from their own images.
+- PostgreSQL, eturnal, fpush, apushd, MUX, tackygram and the web client run from their own images.
 - A release is this source code and the images; there are no packages.
 - Who runs a server builds nothing: `make up` fetches the finished images. `make image` is for those who want to build the server's image themselves.
 
