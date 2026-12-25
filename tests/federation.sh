@@ -46,6 +46,8 @@ APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=$SERVER.fedrig IP=127.0.0.1
 state=$root/state/$DOMAIN
+project anotherim-$SERVER-fedrig
+project_free
 export RIG=$state/rig
 cd "$root"
 EJ=ejpeer.fedrig

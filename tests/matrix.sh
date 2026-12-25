@@ -104,7 +104,9 @@ CLIENT_IMAGE=${CLIENT_IMAGE:-localhost/anotherim-matrix-rig-client:1}
 DOMAIN=another.test
 state=$root/state/$DOMAIN
 export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$state/matrix-ca ROOT=$root POSTGRES_IMAGE
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-rig} COMPOSE_FILE=$here/compose.matrix.yaml
+project anotherim-matrix-rig
+project_free
+export COMPOSE_FILE=$here/compose.matrix.yaml
 # the device block's container comes up only when the block runs
 if [ -z "${MATRIX_ONLY:-}" ] || [[ " $MATRIX_ONLY " == *" device "* ]]; then
     export COMPOSE_PROFILES=device

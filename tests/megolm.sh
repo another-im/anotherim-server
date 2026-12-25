@@ -24,7 +24,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export IMAGE=${IMAGE:-localhost/anotherim-server:latest}
 export MUX_IMAGE=${MUX_IMAGE:-localhost/mux:megolm-0}
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-megolm-rig}
+export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-megolm-rig${LANE:+-$LANE}}
 export MATRIX_ONLY=megolm
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 for i in "$IMAGE" "$MUX_IMAGE"; do

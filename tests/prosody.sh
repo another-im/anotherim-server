@@ -40,7 +40,9 @@ DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:latest}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
 DOMAIN=prosody.test IP=192.0.2.60
 state=$root/state/$DOMAIN
-export STEP_VOLUME=${STEP_VOLUME:-anotherim-prosody-test-step} STEP_ROOT=$state/step-root.crt
+project anotherim-prosody-test
+project_free
+export STEP_VOLUME=${STEP_VOLUME:-$COMPOSE_PROJECT_NAME-step} STEP_ROOT=$state/step-root.crt
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }

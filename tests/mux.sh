@@ -44,6 +44,7 @@ DOMAIN=muxrig.test
 IP=192.0.2.52
 IP6=2001:db8::52
 state=$root/state/$DOMAIN
+project anotherim-muxrig-test
 
 cleanup() {
     if [ -f "$state/compose.env" ] && [ "${up:-0}" = 1 ]; then
@@ -259,6 +260,7 @@ check "and state/<domain> is 0700, the key no other host user's" [ "$(stat -c %a
 # Live, with the component's image: the overlay up, the component
 # connected, its certificate synced, the box's voice server started.
 if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
+    project_free
     menv MUX=1 >/dev/null
     up=1
     upout=$(cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d 2>&1) || echo "$upout" | tail -8 | sed 's/^/      up: /'

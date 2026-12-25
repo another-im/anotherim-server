@@ -25,7 +25,8 @@ APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
 DOMAIN=ofpush.test IP=192.0.2.71
 state=$root/state/$DOMAIN
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-of-push-test}
+project of-push-test
+project_free
 cd "$root"
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 octl() { compose exec -T openfire openfirectl "$@"; }

@@ -23,7 +23,7 @@ SERVER=${1:-ejabberd}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=${DOMAIN:-alone-$SERVER.test} IP=127.0.0.1
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-alone-$SERVER}
+project anotherim-alone-$SERVER
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:0.6}
 state=$root/state/$DOMAIN
@@ -39,6 +39,7 @@ cleanup() {
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
     wipe
 }
+project_free
 on_exit cleanup
 wipe
 

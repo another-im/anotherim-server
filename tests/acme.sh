@@ -22,10 +22,12 @@ export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
 STEP_IMAGE=$(sed -n 's/^ *image: \(docker.io\/smallstep\/step-ca@.*\)/\1/p' "$here/compose.test.yaml")
 DOMAIN=acme.test
 state=$root/state/$DOMAIN
+project anotherim-acme-test
+project_free
 cd "$root"
 
 export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:tests/compose.test.yaml
-export STEP_VOLUME=anotherim-acme-test-step STEP_ROOT=$state/step-root.crt
+export STEP_VOLUME=$COMPOSE_PROJECT_NAME-step STEP_ROOT=$state/step-root.crt
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 
 cleanup() {

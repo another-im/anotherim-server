@@ -29,7 +29,8 @@ SERVER=${1:-ejabberd}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=${DOMAIN:-update-$SERVER.test} IP=127.0.0.1
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-update-$SERVER}
+project anotherim-update-$SERVER
+project_free
 state=$root/state/$DOMAIN
 cd "$root"
 : "${OLD_IMAGE:?the older image of the server}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"

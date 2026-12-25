@@ -49,7 +49,8 @@ PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
 DOMAIN=openfire.test IP=192.0.2.70
 state=$root/state/$DOMAIN
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-of-image-test}
+project of-image-test
+project_free
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
