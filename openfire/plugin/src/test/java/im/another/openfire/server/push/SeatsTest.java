@@ -331,6 +331,62 @@ class SeatsTest {
     }
 
     @Test
+    void ourOwnLineRingsNoPhoneWhoseSessionSleeps() {
+        ann.devices.put("laptop", Device.ACTIVE);
+        for (Device d : List.of(Device.HELD, Device.AWAY)) {
+            ann.devices.put("phone", d);
+            for (String occupant : List.of("", "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='occupant-ann'/>")) {
+                String id = "mine" + d + occupant.length();
+                ann.decider.active("ann", "laptop", Activity.of(stanza(null, ROOM, "groupchat", id, body("mine")), ANN));
+                Event e = event(stanza(ROOM + "/desk", ANN + "/phone", "groupchat", id, body("mine") + occupant), ann.now());
+                ann.decider.queued("ann", "phone", e, d == Device.HELD);
+                ann.pass(200_000); // past the grace period too
+                ann.devices.put("phone", Device.NONE); // the session ends, and what it held is routed again
+                ann.decider.stands("ann", e);
+                ann.devices.put("phone", d);
+            }
+        }
+        assertEquals(List.of(), ann.pushed());
+    }
+
+    @Test
+    void aNickThatIsSomebodyElsesIsNotOurs() {
+        for (String[] fields : new String[][] {{"apushQuiet=" + ROOM + " ann"}, {"apushMentionsOnly=" + ROOM + " ann", "apushSealed=1"}}) {
+            ann = new Fakes();
+            ann.enable("phone", "tok", fields);
+            String other = "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='occupant-bob'/>";
+            stands(ROOM, "l1", "ann", body("hi") + NAMES + other); // refused us, or left by us
+            assertEquals(1, ann.pushed().size());
+            stands(ROOM, "l2", "annie", body("hi") + NAMES + other.replace("bob", "ann")); // ours, whatever the nick
+            assertEquals(List.of(), ann.pushed());
+        }
+        stands(ROOM, "l3", "ann", SEALED + ANY.formatted(1) + "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='occupant-bob'/>");
+        assertEquals("sealed", ann.only().getString("kind"));
+    }
+
+    @Test
+    void aForgedDelayOfThisServersMakesNoLineNewAgain() {
+        String forged = body("hi") + "<delay xmlns='urn:xmpp:delay' from='example.com' stamp='2033-11-14T21:13:20Z'/>";
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", ROOM, "<composing xmlns='http://jabber.org/protocol/chatstates'/>");
+        stands(ROOM, "f1", "bob", forged); // waits for the grace period
+        ann.pass(1_000);
+        ann.reads("laptop", ROOM);
+        ann.pass(200_000);
+        assertEquals(List.of(), ann.pushed());
+        ann.devices.put("phone", Device.HELD);
+        Event queued = event(stanza(ROOM + "/bob", ANN + "/phone", "groupchat", "f2", forged), ann.now());
+        ann.pass(1_000);
+        ann.reads("laptop", ROOM);
+        ann.pass(1_000);
+        ann.decider.queued("ann", "phone", queued, true);
+        ann.devices.put("phone", Device.NONE);
+        ann.pass(200_000);
+        stands(ROOM, "f2", "bob", forged); // routed again, read as of now
+        assertEquals(List.of(), ann.pushed());
+    }
+
+    @Test
     void aRoomTheAppDoesNotKnowDoesNotStartToRing() {
         String large = "large@conference.elsewhere.example";
         ann.marks.put(large, Server.Bookmark.NONE);

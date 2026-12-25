@@ -338,11 +338,13 @@ final class Decider {
 
     /** Whether the message is new for the registration and says something to it. No database is asked. */
     private boolean wants(Registration r, Event e) {
-        if (e.kind() == Event.Kind.CALL || r.callsOnly() || seen.get(Bounded.key(r.id, e.key()), server.now()) != null
-            || e.nick() != null && r.nicks(e.bare()).contains(e.nick())) {
+        if (e.kind() == Event.Kind.CALL || r.callsOnly() || seen.get(Bounded.key(r.id, e.key()), server.now()) != null) {
             return false;
         }
         String account = account(r.username);
+        if (Rules.isOurs(r, e, account, server)) {
+            return false;
+        }
         long now = server.wall() / 1000;
         return e.kind() == Event.Kind.MESSAGE && (Rules.filter(r, e, false, account, now).goes
                 || Rules.filter(r, e, Rules.mentions(r, e, account, server), account, now).goes)
