@@ -34,6 +34,9 @@
 ###                         the component listeners' hosts maps,
 ###                         {<name>: {password: <its own secret>}, ...},
 ###                         generated once, kept in secrets.env
+###   UPLOAD_QUOTA, MESSAGE_QUOTA
+###                         an account's quotas in bytes, or unlimited, with
+###                         defaults here (mod_account_quota)
 ###   S2S_ACCESS, S2S_SERVERS
 ###                         federation (FEDERATION at make env), the two
 ###                         with defaults here, so that a deployment without
@@ -102,6 +105,10 @@
 define_macro:
   S2S_ACCESS: all
   S2S_SERVERS: ["federation.invalid"]
+  ## An account's quotas (mod_account_quota below): 1 GiB of files, 128 MiB
+  ## of the rest.
+  UPLOAD_QUOTA: 1073741824
+  MESSAGE_QUOTA: 134217728
   ## The Matrix gateway's listener (matrigram, 5352) has no name and no
   ## secret until make env MATRIGRAM=1 writes the map: nothing can attach.
   MATRIX_COMPONENT: {}
@@ -779,14 +786,20 @@ modules:
         access_model: whitelist
   ## One storage quota per account, 128 MiB, over what the server keeps
   ## for it: PEP, the vCard, private storage, the offline spool and the
-  ## archive (ejabberd/modules/mod_account_quota; uploads are not in it).
+  ## archive (ejabberd/modules/mod_account_quota).
   ## Hourly, an account past it loses its oldest archived messages until
   ## it is within it again; nothing else is deleted. A PEP publish that
   ## would take PEP + vCard + private storage past it is refused with
   ## <resource-constraint/>. ejabberdctl account_quota_usage USER HOST,
   ## account_quota_cleanup, account_quota_cleanup_account USER HOST.
+  ## And one, 1 GiB, over the files it sent (mod_http_upload): a slot for a
+  ## file past it is refused with <resource-constraint/>, and no file is
+  ## deleted. An account's own limits, changed while ejabberd runs and kept
+  ## in PostgreSQL, come before both: account_quota_get, _set, _reset,
+  ## _list, or quota.sh on the host.
   mod_account_quota:
-    limit: 134217728
+    limit: MESSAGE_QUOTA
+    uploads_limit: UPLOAD_QUOTA
     access: quota
   ## XEP-0357 push: the stock mod_push does the protocol, and mod_apush
   ## (ejabberd/modules/mod_apush) decides what is pushed to another.im's
@@ -858,7 +871,9 @@ modules:
   mod_roster:
     versioning: true
   ## XEP-0363 on upload.<domain>: the release's mod_http_upload. A slot is
-  ## a PUT URL for exactly the size asked (open for 5 hours) and the GET
+  ## a PUT URL for exactly the size asked (an upload begins within 10
+  ## minutes, and takes as long as it takes: slot_timeout; the quota counts
+  ## a slot for as long) and the GET
   ## URL, both under UPLOAD_URL; the files are kept in docroot, the volume
   ## uploads in compose.yaml, and an account's are deleted with it. The
   ## path is <sha1 of the uploader's bare JID>/<40 random characters>/<name>.
@@ -875,6 +890,7 @@ modules:
     put_url: UPLOAD_URL
     docroot: /opt/ejabberd/upload
     max_size: 104857600
+    slot_timeout: 10 minutes
     custom_headers:
       "Access-Control-Allow-Origin": "*"
       "Access-Control-Allow-Methods": "GET, HEAD, PUT, OPTIONS"
