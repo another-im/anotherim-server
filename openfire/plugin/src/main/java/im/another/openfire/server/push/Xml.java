@@ -48,12 +48,9 @@ final class Xml {
     static final String PUSH = "urn:xmpp:push:0";
     static final List<String> RETRACT = List.of("urn:xmpp:message-retract:1", "urn:xmpp:message-retract:0");
     static final List<String> MODERATE = List.of("urn:xmpp:message-moderate:1", "urn:xmpp:message-moderate:0");
-    /** The notification hints; their old names are read as long as ejabberd's mod_apush reads them. */
+    /** The notification hints. */
     static final String HINTS = "https://ns.another.im/hints/0";
-    static final List<String> SILENT = List.of(HINTS, "https://ns.another.im/silent/0");
-    static final List<String> NO_PUSH = List.of(HINTS, "https://ns.another.im/push-hint/0");
-    static final List<String> SEALED_SIGNALS =
-        List.of(HINTS + "#sealed-signals", "https://ns.another.im/push/sealed-signals/0");
+    static final String SEALED_SIGNALS = HINTS + "#sealed-signals";
     static final String SEALED_WAKE = "https://ns.another.im/push/sealed/0";
     static final String APUSH_FEATURE = "https://ns.another.im/push/apush/0";
 

@@ -144,7 +144,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         String bare = Jids.key(from);
         Element propose = group ? null : Xml.child(msg, "propose", Xml.JMI);
         String replyTo = Xml.attr(Xml.child(msg, "reply", Xml.REPLY), "to");
-        boolean noPush = Xml.hasAny(msg, "no-push", Xml.NO_PUSH);
+        boolean noPush = Xml.has(msg, "no-push", Xml.HINTS);
         Kind kind;
         if (propose != null) {
             kind = Kind.CALL;
@@ -177,7 +177,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         return new Event(kind, from.toString(), priv ? bare + "/" + from.getResource() : bare, bare,
             group || priv ? from.getResource() : null, group, priv, shortId(id), archiveId, key,
             nick == null ? null : capped(nick.getText(), NAME_MAX),
-            Xml.hasAny(msg, "silent", Xml.SILENT) || Xml.has(msg, "no-notify", Xml.XEP0334), noPush, isCaption(msg),
+            Xml.has(msg, "silent", Xml.HINTS) || Xml.has(msg, "no-notify", Xml.XEP0334), noPush, isCaption(msg),
             forwarded, group && direct && isDelayedBy(msg, bare),
             group && direct && Xml.has(msg, "delay", Xml.DELAY), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
             group ? mentions(msg) : List.of(), replyTo == null || replyTo.length() > 3071 ? null : replyTo, !text.isEmpty(),
@@ -211,8 +211,8 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
 
     /** A room's copy of the sender's own message, for their other devices. */
     private static boolean isOwnCopy(Element wrapper) {
-        return Xml.NO_PUSH.stream().map(ns -> Xml.child(wrapper, "no-push", ns))
-            .anyMatch(e -> e != null && "own".equals(e.attributeValue("kind")));
+        Element hint = Xml.child(wrapper, "no-push", Xml.HINTS);
+        return hint != null && "own".equals(hint.attributeValue("kind"));
     }
 
     /**

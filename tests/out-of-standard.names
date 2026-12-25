@@ -27,3 +27,6 @@ mux/voice/0 mux
 push/check/0 apushd
 push/webpush/0 apushd
 push/fcm/0 apushd
+silent/0 libtacky
+push-hint/0 libtacky
+push/sealed-signals/0 libtacky

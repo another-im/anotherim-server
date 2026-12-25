@@ -732,6 +732,5 @@ reactions).
 
 The notification hints are one namespace, `https://ns.another.im/hints/0`
 (`<silent/>`, `<no-push/>`, `<mention/>`, the disco feature `#sealed-signals`). Their
-old names, `https://ns.another.im/silent/0`, `https://ns.another.im/push-hint/0`
-and `https://ns.another.im/push/sealed-signals/0`, are still read and
-advertised for one release, then removed.
+old names (`silent/0`, `push-hint/0`, `push/sealed-signals/0`) are not read
+since 202612.2.

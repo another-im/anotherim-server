@@ -31,7 +31,7 @@ class EventTest {
     private static final String OMEMO2 = "<encrypted xmlns='urn:xmpp:omemo:2'><header/><payload>x</payload></encrypted>";
     private static final String MUC_USER = "<x xmlns='http://jabber.org/protocol/muc#user'/>";
     private static final String CHANNEL = "<mention xmlns='urn:xmpp:mentions:0' mentions='urn:xmpp:mentions:0#channel'/>";
-    private static final List<String> HINTS = List.of("https://ns.another.im/hints/0", "https://ns.another.im/push-hint/0");
+    private static final List<String> HINTS = List.of("https://ns.another.im/hints/0");
 
     private static String kind(Event e) {
         return e == null || e.kind() == Event.Kind.OTHER ? "skip" : e.kind().name().toLowerCase();
@@ -150,7 +150,7 @@ class EventTest {
             assertEquals("message", kind(group("carol", OMEMO + hint)));
             assertEquals("message", kind(chat(ROOM + "/carol", body("x") + MUC_USER + hint)));
         }
-        assertEquals("message", is(body("x") + "<no-push xmlns='urn:tacky:push-hint:0'/>"));
+        assertEquals("message", is(body("x") + "<no-push xmlns='https://ns.another.im/push-hint/0'/>"));
         assertEquals("message", is(body("x") + "<no-push xmlns='https://ns.another.im/silent/0'/>"));
         assertTrue(chat(BOB, body("x") + "<silent xmlns='https://ns.another.im/hints/0'/>").silent());
         assertTrue(chat(BOB, body("x") + "<no-notify xmlns='urn:xmpp:hints'/>").silent());

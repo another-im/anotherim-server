@@ -445,14 +445,6 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 %% <no-push/> and the server's #sealed-signals disco feature.
 -define(NS_AIM_HINTS, <<"https://ns.another.im/hints/0">>).
 -define(SEALED_SIGNALS, <<"https://ns.another.im/hints/0#sealed-signals">>).
-%% Old names, read and advertised until the release after the next one;
-%% remove them then (these three lines and their places in the lists).
--define(OLD_NS_SILENT, <<"https://ns.another.im/silent/0">>).
--define(OLD_NS_PUSH_HINT, <<"https://ns.another.im/push-hint/0">>).
--define(OLD_SEALED_SIGNALS, <<"https://ns.another.im/push/sealed-signals/0">>).
--define(NS_SILENT, [?NS_AIM_HINTS, ?OLD_NS_SILENT]).
--define(NS_PUSH_HINT, [?NS_AIM_HINTS, ?OLD_NS_PUSH_HINT]).
--define(SEALED_SIGNALS_FEATURES, [?SEALED_SIGNALS, ?OLD_SEALED_SIGNALS]).
 -define(NS_MARKERS, <<"urn:xmpp:chat-markers:0">>).
 -define(NS_MDS, <<"urn:xmpp:mds:displayed:0">>).
 -define(NS_BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
@@ -1080,7 +1072,7 @@ disco_features(Acc, _From, _To, <<>>, _Lang) ->
 		   {result, Fs} -> Fs;
 		   empty -> []
 	       end,
-    {result, ?SEALED_SIGNALS_FEATURES ++ Features};
+    {result, [?SEALED_SIGNALS | Features]};
 disco_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
@@ -2792,7 +2784,7 @@ room_message(#message{from = Room, to = To}, Els) ->
 %% the push hint of kind own on the wrapper (the MUX design's MUC/Sub
 %% delivery).
 is_own_copy(#message{sub_els = Els}) ->
-    lists:any(fun(El) -> is_any_el(El, <<"no-push">>, ?NS_PUSH_HINT)
+    lists:any(fun(El) -> is_el(El, <<"no-push">>, ?NS_AIM_HINTS)
 			     andalso fxml:get_tag_attr_s(<<"kind">>, El) == <<"own">>
 	      end, top(Els)).
 
@@ -2859,7 +2851,7 @@ is_caption(#message{sub_els = Els0}) ->
 %% <no-push/>, libtacky's docs/protocol/hints-0.md, any kind): a
 %% direct child, outside any encryption.
 is_no_push(#message{sub_els = Els}) ->
-    lists:any(fun(El) -> is_any_el(El, <<"no-push">>, ?NS_PUSH_HINT) end, top(Els)).
+    lists:any(fun(El) -> is_el(El, <<"no-push">>, ?NS_AIM_HINTS) end, top(Els)).
 
 %% What the sender of an encrypted group message says in the clear of its
 %% mentions (https://ns.another.im/hints/0's <mention any=''/>): <<"1">>
@@ -4066,7 +4058,7 @@ sized(Verdict) ->
 %% Sent quietly: the marker of https://ns.another.im/hints/0 (or XEP-0334's proposed
 %% <no-notify/>) on the message itself, outside any encryption.
 is_silent(#message{sub_els = Els}) ->
-    lists:any(fun(El) -> is_any_el(El, <<"silent">>, ?NS_SILENT) orelse
+    lists:any(fun(El) -> is_el(El, <<"silent">>, ?NS_AIM_HINTS) orelse
 			     is_el(El, <<"no-notify">>, ?NS_HINTS)
 	      end, Els).
 
@@ -4243,4 +4235,3 @@ xmlns(El) ->
 is_el(#xmlel{name = Name} = El, Name, NS) -> xmlns(El) == NS;
 is_el(_, _, _) -> false.
 
-is_any_el(El, Name, NSs) -> lists:any(fun(NS) -> is_el(El, Name, NS) end, NSs).

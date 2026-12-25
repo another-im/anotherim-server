@@ -28,10 +28,7 @@
 %% The notification hints (https://ns.another.im/hints/0) and their old
 %% names, read for one release (remove these and their cases then).
 -define(HINTS, <<"https://ns.another.im/hints/0">>).
--define(OLD_PUSH_HINT, <<"https://ns.another.im/push-hint/0">>).
--define(OLD_SILENT, <<"https://ns.another.im/silent/0">>).
 -define(SEALED, <<"https://ns.another.im/hints/0#sealed-signals">>).
--define(OLD_SEALED, <<"https://ns.another.im/push/sealed-signals/0">>).
 
 %%--------------------------------------------------------------------
 %% Building stanzas
@@ -276,7 +273,7 @@ room_wrappers_as_xml() ->
     ?assertMatch({skip, _}, mod_apush:event(arrived(<<"bob@example.com/home">>,
 						     [ps_event(<<"urn:xmpp:mucsub:nodes:messages">>,
 							       [xmpp:encode(in_room_msg(<<"bob@example.com">>, <<"x">>, <<"hi">>, []), ?NS_CLIENT)])]), Me)),
-    %% the sender's own copy: no push, under either name; another hint on
+    %% the sender's own copy: no push; another hint on
     %% the wrapper is not that, nor the hint inside the room's message
     [begin
 	 ?assertMatch({skip, _}, mod_apush:event(xml_mucsub(Inner, [own_copy(NS)]), Me)),
@@ -284,7 +281,7 @@ room_wrappers_as_xml() ->
 	 ?assertMatch({skip, _}, mod_apush:event(mmn(in_room_msg(?MUX_ROOM, <<"Ann">>, <<"@Ann">>, []), [own_copy(NS)]), Me)),
 	 ?assertMatch({message, _}, mod_apush:event(xml_mucsub(Inner, [no_push(NS, <<"caption">>)]), Me)),
 	 ?assertMatch({message, _}, mod_apush:event(xml_mucsub(in_room_msg(?MUX_ROOM, <<"carol">>, <<"hi">>, [own_copy(NS)]), []), Me))
-     end || NS <- [?HINTS, ?OLD_PUSH_HINT]],
+     end || NS <- [?HINTS]],
     %% a room on every message: pushed, no mention
     ?assertEqual(push, mod_apush:filter(reg([]), Got, ?NOW)),
     %% a room this server's mod_muc does not run: no salt asked, no id, not own
@@ -329,29 +326,24 @@ forwarded_mentions() ->
     ?assertMatch({skip, _}, mod_apush:event((mmn(Inner, []))#message{type = error}, Me)).
 
 %% Our namespaces are https://ns.another.im/... (libtacky 1.3 on) and only
-%% those: libtacky 1.2.x's urn:tacky:... names, deprecated since 2026-11-21,
-%% are not read: the no-push hint, the silent marker. Nor is libtacky's own
+%% those: libtacky 1.2.x's urn:tacky:... names are not read, nor the hints'
+%% first ones, silent/0 and push-hint/0 (read up to 202612.1). Nor is libtacky's own
 %% poll/0 (urn:fluux:poll:0 since libtacky 1.2.0), dropped on 2026-12-12:
 %% its <vote/> is a message again and its close by correction is quiet as
 %% any correction.
 new_namespaces_only() ->
     Me = ?ANN,
     E = fun(Body, Els) -> element(1, mod_apush:event(msg(?BOB, ?PHONE, chat, Body, Els), Me)) end,
-    %% the hints, under their name and (for one release) the old ones
-    [begin
-	 ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, Hint, [{<<"kind">>, <<"vote">>}], [])])),
-	 ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Hint, [], [])])))
-     end || Hint <- [?HINTS, ?OLD_PUSH_HINT]],
-    [?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Silent, [], [])])))
-     || Silent <- [?HINTS, ?OLD_SILENT]],
-    %% each element under its own name only
-    ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, ?OLD_SILENT, [], [])]))),
-    ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, ?OLD_PUSH_HINT, [], [])]))),
+    ?assertEqual(skip, E(<<"x">>, [el(<<"no-push">>, ?HINTS, [{<<"kind">>, <<"vote">>}], [])])),
+    ?assert(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, ?HINTS, [], [])]))),
+    ?assert(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, ?HINTS, [], [])]))),
     %% the retired names are not it
-    OldHint = <<"urn:tacky:push-hint:0">>,
-    ?assertEqual(message, E(<<"x">>, [el(<<"no-push">>, OldHint, [{<<"kind">>, <<"vote">>}], [])])),
-    ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, OldHint, [], [])]))),
-    ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, <<"urn:tacky:silent:0">>, [], [])]))),
+    [begin
+	 ?assertEqual(message, E(<<"x">>, [el(<<"no-push">>, Old, [{<<"kind">>, <<"vote">>}], [])])),
+	 ?assertNot(mod_apush:is_no_push(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"no-push">>, Old, [], [])]))),
+	 ?assertNot(mod_apush:is_silent(msg(?BOB, ?PHONE, chat, <<"x">>, [el(<<"silent">>, Old, [], [])])))
+     end || Old <- [<<"https://ns.another.im/push-hint/0">>, <<"https://ns.another.im/silent/0">>,
+		    <<"urn:tacky:push-hint:0">>, <<"urn:tacky:silent:0">>]],
     %% poll/0, dropped
     Poll = <<"https://ns.another.im/poll/0">>,
     ?assertEqual(message, E(<<"voted">>, [el(<<"vote">>, Poll, [{<<"poll">>, <<"P">>}], [])])),
@@ -548,7 +540,7 @@ reactions() ->
 %% push, but a reply to the account still is one, and a room's message
 %% goes on to the filter (a mention, a reply to our nick).
 no_push_hint() ->
-    [no_push_hint(NS) || NS <- [?HINTS, ?OLD_PUSH_HINT]].
+    no_push_hint(?HINTS).
 
 no_push_hint(NS) ->
     Me = ?ANN,
@@ -1589,9 +1581,6 @@ silent() ->
     NoNotify = el(<<"no-notify">>, <<"urn:xmpp:hints">>, [], []),
     [Quiet] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [Silent])),
     ?assertMatch(#{<<"kind">> := <<"message">>, <<"silent">> := true}, summary(Quiet, Priv)),
-    %% the old name, read for one release
-    [OldQuiet] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [el(<<"silent">>, ?OLD_SILENT, [], [])])),
-    ?assertMatch(#{<<"silent">> := true}, summary(OldQuiet, Priv)),
     ?assertEqual([<<"FORM_TYPE">>, <<"apushCollapse">>, <<"apushEncrypted">>],
 		 lists:sort(maps:keys(notified(Quiet)))),
     [Hint] = pushes([Phone], msg(?BOB, ?PHONE, chat, <<"night">>, [NoNotify])),
@@ -1688,13 +1677,11 @@ sealed_signals_feature() ->
     Host = j(?HOST),
     {result, Features} = ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty,
 						 [From, Host, <<>>, <<"en">>]),
-    %% the new name and, for one release, the old one
     ?assert(lists:member(?SEALED, Features)),
-    ?assert(lists:member(?OLD_SEALED, Features)),
-    ?assertNot(lists:member(<<"urn:tacky:push:sealed-signals:0">>, Features)),
-    ?assertEqual({result, [?SEALED, ?OLD_SEALED, <<"x">>]},
+    ?assertNot(lists:member(<<"https://ns.another.im/push/sealed-signals/0">>, Features)),
+    ?assertEqual({result, [?SEALED, <<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<>>, <<"en">>)),
-    ?assertEqual({result, [?SEALED, ?OLD_SEALED]},
+    ?assertEqual({result, [?SEALED]},
 		 mod_apush:disco_features(empty, From, Host, <<>>, <<"en">>)),
     ?assertEqual({result, [<<"x">>]},
 		 mod_apush:disco_features({result, [<<"x">>]}, From, Host, <<"node">>, <<"en">>)),

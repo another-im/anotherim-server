@@ -131,7 +131,7 @@ public final class PushModule implements Module {
         MUCEventDispatcher.addListener(seats);
         xmpp.getIQRouter().addHandler(handler);
         xmpp.getIQDiscoInfoHandler().addUserFeaturesProvider(handler);
-        Xml.SEALED_SIGNALS.forEach(xmpp.getIQDiscoInfoHandler()::addServerFeature);
+        xmpp.getIQDiscoInfoHandler().addServerFeature(Xml.SEALED_SIGNALS);
         Advice.lines(server.domain(), ExternalComponentManager.canAccess("push")).forEach(Log::warn);
         Log.info("Push is on: {}, {} accounts registered", Settings.current(), store.known().size());
     }
@@ -176,7 +176,7 @@ public final class PushModule implements Module {
     public void stop() {
         XMPPServer xmpp = XMPPServer.getInstance();
         if (handler != null) {
-            Xml.SEALED_SIGNALS.forEach(xmpp.getIQDiscoInfoHandler()::removeServerFeature);
+            xmpp.getIQDiscoInfoHandler().removeServerFeature(Xml.SEALED_SIGNALS);
             xmpp.getIQDiscoInfoHandler().removeUserFeaturesProvider(handler);
             xmpp.getIQRouter().removeHandler(handler);
         }

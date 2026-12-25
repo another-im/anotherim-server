@@ -23,7 +23,7 @@ call each check the `<what>: <outcome>` lines it prints):
   peplast HOST PORT DOMAIN
   raw HOST PORT JID PASSWORD STANZA...
   kinds HOST PORT JID PASSWORD TO
-  quiet HOST PORT JID PASSWORD TO BODY [old]
+  quiet HOST PORT JID PASSWORD TO BODY
   call HOST PORT JID PASSWORD TO
   subscribe HOST PORT JID PASSWORD TO TYPE NICK STATUS
   block HOST PORT JID PASSWORD WHO
@@ -431,13 +431,10 @@ def kinds(host, port, jid, password, to):
         "<geoloc xmlns='http://jabber.org/protocol/geoloc'><lat>52.5164</lat><lon>13.3777</lon></geoloc>"
         "<live xmlns='https://ns.another.im/live-location/0' until='2030-01-01T00:00:00Z'/>",
         # a vote under OMEMO: its elements are in the payload, the sender's
-        # https://ns.another.im/hints/0 <no-push/> beside the envelope, then
-        # the same under the old name (read for one release; remove then)
-    ] + [
+        # https://ns.another.im/hints/0 <no-push/> beside the envelope
         "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'><key rid='2'>a2V5</key>"
         "<iv>aXZpdml2aXZpdml2</iv></header><payload>cGF5bG9hZA==</payload></encrypted>"
-        "<no-push xmlns='%s' kind='vote'/><store xmlns='urn:xmpp:hints'/>" % ns for ns in (NS_HINTS, OLD_NS_PUSH_HINT)
-    ] + [
+        "<no-push xmlns='%s' kind='vote'/><store xmlns='urn:xmpp:hints'/>" % NS_HINTS,
         # what changes a message already there: a correction, a retraction
         # with its fallback body, a reaction
         "<body>holidays!</body><replace xmlns='urn:xmpp:message-correct:0' id='album-1'/>",
@@ -455,16 +452,13 @@ def kinds(host, port, jid, password, to):
     print("sent", flush=True)
 
 
-# The notification hints (libtacky's docs/protocol/hints-0.md) and the old
-# names, still read by mod_apush for one release (remove them then).
+# The notification hints (libtacky's docs/protocol/hints-0.md).
 NS_HINTS = "https://ns.another.im/hints/0"
-OLD_NS_SILENT = "https://ns.another.im/silent/0"
-OLD_NS_PUSH_HINT = "https://ns.another.im/push-hint/0"
 
 
-def quiet(host, port, jid, password, to, body, old=None):
-    """A message sent quietly (<silent/>; with "old", under its old name)."""
-    send(host, port, jid, password, to, body, extra="<silent xmlns='%s'/>" % (OLD_NS_SILENT if old else NS_HINTS))
+def quiet(host, port, jid, password, to, body):
+    """A message sent quietly (<silent/>)."""
+    send(host, port, jid, password, to, body, extra="<silent xmlns='%s'/>" % NS_HINTS)
 
 
 NS_MUC = "http://jabber.org/protocol/muc"
@@ -4867,7 +4861,7 @@ if __name__ == "__main__":
         raw(args[0], int(args[1]), *args[2:])
     elif cmd == "kinds" and len(args) == 5:
         kinds(args[0], int(args[1]), *args[2:])
-    elif cmd == "quiet" and len(args) in (6, 7):
+    elif cmd == "quiet" and len(args) == 6:
         quiet(args[0], int(args[1]), *args[2:])
     elif cmd == "room" and len(args) == 6:
         room(args[0], int(args[1]), *args[2:])
