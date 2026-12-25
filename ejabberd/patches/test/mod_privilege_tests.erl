@@ -10,7 +10,10 @@
 %%%    pubsub.) and from a component granted nothing (the release dropped
 %%%    both, "Component seems disconnected", #4472);
 %%%  - a privileged IQ in a granted namespace is forwarded, one in another
-%%%    namespace or from a component granted nothing is still dropped.
+%%%    namespace or from a component granted nothing is still dropped;
+%%%  - with permission for single pubsub nodes (ejabberd-privilege-nodes)
+%%%    only items of those nodes of the user's own account pass: the cases of
+%%%    openfire/privilege-plugin's GrantTest and of prosody/patches/test/test_privilege.lua.
 -module(mod_privilege_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -19,6 +22,10 @@
 -define(HOST, <<"example.com">>).
 -define(COMP, <<"gateway.example.com">>).
 -define(BARE, <<"stranger.example.com">>).
+-define(NODES, <<"nodes.example.com">>).
+-define(USER, <<"ann@example.com">>).
+-define(BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
+-define(KEYS, <<"urn:xmpp:openpgp:0:public-keys">>).
 
 privilege_test_() ->
     {setup, fun setup/0, fun cleanup/1,
@@ -31,7 +38,15 @@ privilege_test_() ->
 	      {"a privileged get in a granted namespace is forwarded", fun privileged_granted/0},
 	      {"a privileged get in another namespace is dropped", fun privileged_other_ns/0},
 	      {"a privileged get from a component granted nothing is dropped", fun privileged_stranger/0},
-	      {"an IQ to a full JID is not looked at", fun full_jid/0}]
+	      {"an IQ to a full JID is not looked at", fun full_jid/0},
+	      {"nodes: items of the granted ones pass", fun nodes_good/0},
+	      {"nodes: anything else is dropped", fun nodes_bad/0},
+	      {"nodes: by type", fun nodes_by_type/0},
+	      {"nodes: one named by the beginning of its name", fun nodes_prefix/0},
+	      {"nodes: the user's own account alone", fun nodes_own/0},
+	      {"nodes: the whole namespace stays the whole namespace", fun nodes_whole/0},
+	      {"nodes: the component's own requests are not looked at", fun nodes_plain/0},
+	      {"nodes: what the configuration may say", fun nodes_option/0}]
      end}.
 
 %% The table mod_privilege keeps ({ServerHost, #{Component => Access}});
@@ -40,7 +55,12 @@ setup() ->
     Own = ets:info(mod_privilege) == undefined,
     Own andalso ets:new(mod_privilege, [named_table, public]),
     true = ets:insert(mod_privilege,
-		      {?HOST, #{?COMP => [{iq, [#privilege_namespace{ns = ?NS_ROSTER, type = both}]}]}}),
+		      {?HOST, #{?COMP => [{iq, [#privilege_namespace{ns = ?NS_ROSTER, type = both},
+						#privilege_namespace{ns = ?NS_PUBSUB, type = both}]}],
+				?NODES => [{iq, [#privilege_namespace{ns = ?NS_PUBSUB, type = none}]},
+					   {iq_nodes, [{?BOOKMARKS, both}, {?KEYS, set},
+						       {<<?KEYS/binary, ":*">>, set},
+						       {<<"urn:x:read">>, get}]}]}}),
     Own.
 
 cleanup(true) -> ets:delete(mod_privilege);
@@ -95,3 +115,102 @@ privileged_stranger() ->
 full_jid() ->
     passes(iq(result, ?COMP, <<"ann@example.com/phone">>, [])),
     passes(iq(get, ?COMP, <<"ann@example.com/phone">>, [privileged(get, ?NS_DISCO_INFO)])).
+
+%% A privileged pubsub request of the component Comp for ann, as it comes
+%% off the wire: does it pass?
+pubsub(Comp, Type, To, Ns, Children) ->
+    Payload = "<pubsub xmlns='" ++ Ns ++ "'>" ++ Children ++ "</pubsub>",
+    Priv = fxml_stream:parse_element(
+	     iolist_to_binary(
+	       ["<privileged_iq xmlns='urn:xmpp:privilege:2'><iq xmlns='jabber:client' id='inner' type='",
+		atom_to_list(Type), "' from='", ?USER, "' to='", To, "'>", Payload, "</iq></privileged_iq>"])),
+    ?assertMatch(#xmlel{}, Priv),
+    case hook(iq(Type, Comp, ?USER, [Priv])) of
+	{#iq{id = <<"inner">>, type = Type} = Fwd, state} ->
+	    ?assertEqual(jid:decode(?USER), xmpp:get_from(Fwd)),
+	    true;
+	{drop, state} ->
+	    false
+    end.
+
+pep(Type, Children) ->
+    pubsub(?NODES, Type, ?USER, "http://jabber.org/protocol/pubsub", Children).
+
+nodes_good() ->
+    [?assertEqual({C, true}, {C, pep(T, C)})
+     || {T, C} <- [{get, "<items node='urn:xmpp:bookmarks:1'/>"},
+		   {get, "<items node='urn:xmpp:bookmarks:1'><item id='r'/></items>"},
+		   {set, "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish>"},
+		   {set, "<publish node='urn:xmpp:bookmarks:1'><item id='r'/></publish><publish-options/>"},
+		   {set, "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='r'/></retract>"}]].
+
+nodes_bad() ->
+    [?assertEqual({C, false}, {C, pep(set, C)})
+     || C <- ["", "<publish-options/>", "<items/>", "<publish><item/></publish>",
+	      "<items node='urn:xmpp:omemo:2:devices'/>",
+	      "<publish node='eu.siacs.conversations.axolotl.devicelist'><item/></publish>",
+	      "<publish node='urn:xmpp:omemo:2:devices'><item/></publish>",
+	      "<subscribe node='urn:xmpp:bookmarks:1' jid='a@b'/>",
+	      "<create node='urn:xmpp:bookmarks:1'/>",
+	      "<create node='urn:xmpp:bookmarks:1'/><configure/>",
+	      "<items node='urn:xmpp:bookmarks:1'/><publish node='urn:xmpp:avatar:data'/>",
+	      "<publish node='urn:xmpp:avatar:data'/><publish node='urn:xmpp:bookmarks:1'/>",
+	      "<publish node='urn:xmpp:bookmarks:1'/><configure/>",
+	      "<publish node='urn:xmpp:bookmarks:1'/><publish-options node='x' xmlns='urn:x'/>",
+	      "<publish xmlns='http://jabber.org/protocol/pubsub#owner' node='urn:xmpp:bookmarks:1'/>",
+	      "<publish node='urn:xmpp:bookmarks:1'/>"
+	      "<delete xmlns='http://jabber.org/protocol/pubsub#owner' node='urn:xmpp:bookmarks:1'/>"]],
+    Owner = "http://jabber.org/protocol/pubsub#owner",
+    [?assertEqual({C, false}, {C, pubsub(?NODES, set, ?USER, Owner, C)})
+     || C <- ["<delete node='urn:xmpp:bookmarks:1'/>", "<purge node='urn:xmpp:bookmarks:1'/>",
+	      "<configure node='urn:xmpp:bookmarks:1'/>", "<affiliations node='urn:xmpp:bookmarks:1'/>"]].
+
+nodes_by_type() ->
+    ?assert(pep(set, "<publish node='urn:xmpp:openpgp:0:public-keys'><item/></publish>")),
+    ?assertNot(pep(get, "<items node='urn:xmpp:openpgp:0:public-keys'/>")),
+    ?assert(pep(get, "<items node='urn:x:read'/>")),
+    ?assertNot(pep(set, "<publish node='urn:x:read'><item/></publish>")).
+
+nodes_prefix() ->
+    Publish = fun(Node) -> pep(set, "<publish node='" ++ Node ++ "'><item/></publish>") end,
+    ?assert(Publish("urn:xmpp:openpgp:0:public-keys:0123456789ABCDEF0123456789ABCDEF01234567")),
+    [?assertEqual({N, false}, {N, Publish(N)})
+     || N <- ["urn:xmpp:openpgp:0:public-keys:", "urn:xmpp:openpgp:0:public-keys2",
+	      "urn:xmpp:openpgp:0:public-keysX:0123", "urn:xmpp:openpgp:0:secret-key",
+	      "urn:xmpp:openpgp:0", "xurn:xmpp:openpgp:0:public-keys:0123",
+	      "URN:XMPP:OPENPGP:0:PUBLIC-KEYS:0123", "urn:xmpp:bookmarks:1:x", ""]].
+
+nodes_own() ->
+    Ns = "http://jabber.org/protocol/pubsub",
+    Items = "<items node='urn:xmpp:bookmarks:1'/>",
+    ?assertNot(pubsub(?NODES, get, <<"bob@example.com">>, Ns, Items)),
+    ?assertNot(pubsub(?NODES, get, <<"pubsub.example.com">>, Ns, Items)),
+    ?assertNot(pubsub(?NODES, get, <<"ann@example.com/phone">>, Ns, Items)).
+
+nodes_whole() ->
+    Ns = "http://jabber.org/protocol/pubsub",
+    ?assert(pubsub(?COMP, set, ?USER, Ns, "<publish node='urn:xmpp:omemo:2:devices'/>")),
+    ?assert(pubsub(?COMP, get, <<"bob@example.com">>, Ns, "<items node='x'/>")).
+
+nodes_plain() ->
+    Items = fun(Node) ->
+		    #xmlel{name = <<"pubsub">>, attrs = [{<<"xmlns">>, ?NS_PUBSUB}],
+			   children = [#xmlel{name = <<"items">>, attrs = [{<<"node">>, Node}]}]}
+	    end,
+    passes(iq(get, ?NODES, ?USER, [Items(<<"urn:xmpp:avatar:metadata">>)])),
+    passes(iq(get, ?NODES, <<"pubsub.example.com">>, [Items(<<"urn:xmpp:stickers:0">>)])).
+
+nodes_option() ->
+    Read = fun(Nodes) ->
+		   try (mod_privilege:mod_opt_type(iq))(
+			 [{?NS_PUBSUB, [{<<"nodes">>, [{N, [{<<"both">>, <<"all">>}]} || N <- Nodes]}]}]) of
+		       [{?NS_PUBSUB, [{nodes, Read}]}] -> [N || {N, [{both, _}]} <- Read]
+		   catch _:_ -> refused
+		   end
+	   end,
+    Good = [?BOOKMARKS, ?KEYS, <<?KEYS/binary, ":*">>],
+    ?assertEqual(Good, Read(Good)),
+    [?assertEqual({N, refused}, {N, Read([N])}) || N <- [<<"*">>, <<":*">>, <<"urn:x*">>, <<"urn:*:y">>, <<>>]],
+    %% the form without nodes
+    ?assertMatch([{?NS_PUBSUB, [{both, _}]}],
+		 (mod_privilege:mod_opt_type(iq))([{?NS_PUBSUB, [{<<"both">>, <<"all">>}]}])).

@@ -36,3 +36,5 @@ ejabberd-register-web-host.patch
 ejabberd-http-upload-slot-timeout.patch
 # not offered yet; follows xsf/xeps #1584, open
 ejabberd-http-upload-delete.patch
+# not offered yet: branch feat/privilege-nodes of our clone
+ejabberd-privilege-nodes.patch
