@@ -227,8 +227,9 @@ within() {      # within ROOM ALL ONLY WHAT
     for u in $a $b; do c groupchat $u@$DOMAIN secret-$u $at $u "from my other device" >/dev/null; done
     sleep 100   # a push held for the desktop's own use would come within two minutes
     t=$(pushed $a) v=$(pushed $b)
-    # each account's line is a message like any to the other
-    check "a desktop standing in $what, the account's own lines from another device: none for them [$t] [$v]" [ "$t / $v" = "message+1 / nothing" ]
+    # each account's line is a message like any to the other; a person who writes there has read what was told
+    # before, so the phone's older notice is withdrawn (read)
+    check "a desktop standing in $what, the account's own lines from another device: none for them [$t] [$v]" [ "$t / $v" = "message+1 read+1 / read+1" ]
 }
 within $room vera wade "the MUX room"
 [ $MODE != side ] || within own@conference.$DOMAIN xena yuri "Prosody's own room"
