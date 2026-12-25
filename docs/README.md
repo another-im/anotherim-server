@@ -9,18 +9,18 @@ Start with the [README](../README.md).
 - [servers.md](servers.md): ejabberd, Prosody and Openfire compared
 - [accounts.md](accounts.md): the administrator, invitations, logins, reserved and deleted names, the quotas
 - [certificates-dns-ports.md](certificates-dns-ports.md): certificates, records, ports, `make check`, failed logins
-- [uploads.md](uploads.md): the proxy for files, limits, sticker packs
+- [uploads.md](uploads.md): the proxy for files, limits, deleting, sticker packs
 - [update-backup.md](update-backup.md): backup, restore, updates, images and tags
 - [postgresql.md](postgresql.md): the bundled one, your own, the archive's partitions
 - [federation-domains.md](federation-domains.md): which servers yours talks to; more domains
 
 **Parts and larger set-ups**
 
-- [push.md](push.md): waking phones; keys for Apple and Google; pushes for other servers
+- [push.md](push.md): waking phones; which push service; keys for Apple and Google; pushes for other servers
 - [rooms.md](rooms.md): the server's rooms, and MUX's with voice
 - [guests.md](guests.md): people without an account in a room
 - [telegram.md](telegram.md): the Telegram gateway
-- [not-yet.md](not-yet.md): the Delta Chat and Matrix gateways, without a release
+- [not-yet.md](not-yet.md): the Delta Chat and Matrix gateways, not in this release
 - [cluster.md](cluster.md): several ejabberd hosts for one domain
 - [move-from-0.1.md](move-from-0.1.md): bringing over a 0.1.x deployment
 

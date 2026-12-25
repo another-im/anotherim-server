@@ -15,11 +15,14 @@ Switched on by name:
 - `SERVER=prosody` or `SERVER=openfire`: another XMPP server in ejabberd's place
 - `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
-- `PUSH_SERVICE=`: our push service (`apushd`), the same for other servers' accounts
-  too (`apushd-public`), or none
+- `PUSH_SERVICE=apushd-public`: our push service for other servers' accounts too;
+  `PUSH_SERVICE=` (empty): none of ours
 - `MODE=cluster`: several ejabberd hosts for one domain
 
-Gateways to Delta Chat and Matrix have [no release yet](docs/not-yet.md).
+**Coming, not in this release:** Matrix, Delta Chat with mail
+([what is prepared](docs/not-yet.md)), Nextcloud, telephone calls (SIP), one
+sign-in for all (SSO), ntfy and fpush for push, and moving from one server to
+another.
 
 ## The shortest way to a running server
 
@@ -95,9 +98,8 @@ register in an app: it computes for some seconds, or shows a web page that does.
 For apps that cannot, such as Conversations, make an invitation:
 `ejabberdctl generate_invite chat.example.org`, run as in step 4.
 
-With `SERVER=prosody` or `SERVER=openfire` steps 4 and 5 differ:
-[docs/prosody.md](docs/prosody.md), [docs/openfire.md](docs/openfire.md). More:
-[docs/install.md](docs/install.md).
+Steps 4 and 5 differ with [Prosody](docs/prosody.md) and
+[Openfire](docs/openfire.md). More: [docs/install.md](docs/install.md).
 
 ## What you choose
 
@@ -123,14 +125,14 @@ All settings: [docs/settings.md](docs/settings.md). `make show DOMAIN=...`: your
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| state | ready | ready | **experimental**, built from its main branch |
+| state | ready | ready | **experimental** <!-- OPENFIRE-STATE -->, built from its main branch |
 | people join | openly after a proof of work, or invited | invited | openly after a proof of work, or invited |
 | federation | on, off, a list | on, off | on |
 | several domains, a cluster | yes | no | no |
-| files of one account | 1 GiB, or what you set | the same | the same; files from before it are not counted |
-| its own rooms ring a sleeping phone | yes, in our apps | until its session ends | until its session ends |
+| its own rooms ring a closed app | yes, in our apps | until the phone's session ends | the bookmarked ones, in our apps |
+| turning Telegram on or off | disconnects nobody | disconnects everybody for half a minute | the same as Prosody |
 
-`SERVER` is fixed, and nothing moves accounts from one server to another yet.
+`SERVER` is fixed: this release moves no accounts from one server to another.
 The whole comparison: [docs/servers.md](docs/servers.md).
 
 ## Features
@@ -143,11 +145,13 @@ The whole comparison: [docs/servers.md](docs/servers.md).
 - Stream management: a phone's session is held for 24 hours
 - Rooms with history and moderation; rooms behind a proof of work (ejabberd)
 - Pushes sealed for the device: who wrote, how many; mutes; calls ring and stop
+- A mention in an encrypted room wakes the phone, if the app asks for it
 - Standard push (XEP-0357) for every other client
-- Uploads up to 100 MiB; a proxy for direct transfers between clients
-- STUN and TURN for calls; 128 MiB of storage an account
-- Federation with everybody, with nobody, or with a list
-- WebSocket for web clients; sticker packs from a catalogue on the server
+- Uploads up to 100 MiB, which people can delete again if their app offers it
+- Limits for an account (1 GiB of files, 128 MiB of messages, or its own) and for
+  the size of a message
+- STUN and TURN for calls; a proxy for direct transfers between clients
+- Federation with everybody, with nobody, or with a list; WebSocket for web clients
 - Guests: people without an account enter a MUX room by its link
 
 ## Daily work
@@ -157,6 +161,8 @@ make status DOMAIN=chat.example.org                              # is it up; als
 make env    DOMAIN=chat.example.org IP=203.0.113.7 MUX=1         # turn a part on (MUX=0: off, its data stays) ...
 make up     DOMAIN=chat.example.org                              # ... and apply it
 make update DOMAIN=chat.example.org                              # newer images of the parts
+./quota.sh chat.example.org get ann                              # what ann may keep, and what she uses
+./quota.sh chat.example.org set ann uploads 5G                   # more room for her files
 ```
 
 A newer server is a newer tag. **Back up first**: the database, the uploads, the
@@ -177,14 +183,17 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 - **Rootless Podman hides the clients' addresses.** Limits per address then
   hold back everybody at once, and the one on failed logins does nothing
   ([more](docs/certificates-dns-ports.md)).
-- Nothing removes uploads. An account past its 1 GiB of files sends no more
-  until you give it room or delete its old ones
-  ([docs/accounts.md](docs/accounts.md), "The quotas"). The gateways' files have
-  no limit: watch the disk. On Openfire give the files one of their own
-  ([docs/uploads.md](docs/uploads.md)).
-- Turning a part on or off disconnects everybody for about half a minute.
-- Nothing converts rooms between the server and MUX yet.
-- MUX in place of the server's rooms (`ROOMS=mux`) needs a pre-release of MUX.
+- Nothing removes uploads by itself. An account past its 1 GiB sends no more files
+  until you give it room or delete old ones ([docs/accounts.md](docs/accounts.md),
+  "The quotas"). A gateway's files have no limit: watch the disk. On Openfire give
+  the files one of their own ([docs/uploads.md](docs/uploads.md)).
+- **Updating from 20261225.1 or older:** run `make env` before `make up`. The whole
+  deployment stops and starts once. If you narrowed a part's ports in a compose
+  file of your own, move those lines first, or the ports are open to everybody
+  ([CHANGELOG.md](CHANGELOG.md), "For an operator").
+- Turning MUX on or off disconnects everybody for about half a minute.
+- Nothing converts rooms between the server and MUX. MUX in place of the server's
+  rooms (`ROOMS=mux`) needs a pre-release of MUX.
 - Dino 0.5 cannot log in to an ejabberd account made with 20261225.0, or moved
   from 0.1.x, until its password is set again ([docs/accounts.md](docs/accounts.md)).
 - A 0.1.x deployment does not start on this line's image, and `:latest` is
@@ -193,38 +202,37 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 
 ## Tested
 
-passed / failed. Bold: the whole suite of that part; plain: a part of it. The first rows ran on 20261225.2. Turning parts on and off and the cluster ran on 20261225.0, the ordinary clients on 20261225.1. What changed since is in CHANGELOG.md.
+<!-- FINAL NUMBERS: every NN before the tag; OPENFIRE-STATE: "experimental" goes if the final image is green -->
+passed / failed. Bold: the whole suite of that part; plain: a part of it. NN
 
 | | ejabberd 26.12 | Prosody 13 | Openfire (experimental) |
 |---|---|---|---|
-| anotherim-server 20261225.2, one person's day | **30/0** | **83/0** | **124/0** |
-| MUX and Telegram at once | **41/0** | in the first row | in the first row |
-| pushes | **70/0** | in the first row | in the first row |
-| guests | **61/0** | in the first row | in the first row |
-| update from the release before | **20/0** | **20/0** | **20/0** |
-| parts turned on and off on a running server | **43/0** | **43/0** | **43/0** |
-| the move from 0.1.x, 300,000 messages | **39/0** | - | - |
-| a cluster: three nodes, three hosts, a rolling upgrade | **95/0**, **56/0**, **52/0** | - | - |
-| Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand | work | work | work, two gaps in rooms (1) |
-| MUX 0.3.4 | **171/0** | **163/0** | 51/0 |
-| MUX 0.4.0-rc1 | **268/0** | **258/0** | **242/0** without our parts; 27/0 its guests with them |
-| MUX 0.4.0-rc1 as the only rooms | **33/0** | 14/0 | 13/1 (2) |
-| tackygram 0.6.6 | **2200/0**, 2164/0 without privileges | 0.6.5: 2162/0 without | start and stop |
-| tackygram 0.7.0-rc1 | **2203/0**, 2165/0 without | **2184/0**, 2163/0 without | 2157/0 without |
-| the server alone, nothing of ours | 18/0 | **clean** on files, SQLite, PostgreSQL | 13/2, both the tests' own faults |
-| our modules on a server of your own | push alone 60/0 | **96/0** | 16/0 |
+| anotherim-server 20261225.2, one person's day | **NN/0** | **NN/0** | **NN/0** |
+| MUX and Telegram at once | **NN/0** | in the first row | in the first row |
+| pushes, the wake for encrypted rooms among them | **NN/0** | **NN/0** | **NN/0** |
+| guests | **NN/0** | in the first row | in the first row |
+| limits on files and on messages | **NN/0** | **NN/0** | **NN/0** |
+| the server crashes, every part comes back | **NN/0** | **NN/0** | **NN/0** |
+| update from the release before | **NN/0** | **NN/0** | **NN/0** |
+| parts turned on and off on a running server | **NN/0** | **NN/0** | **NN/0** |
+| the move from 0.1.x, 300,000 messages | **NN/0** | - | - |
+| a cluster: three nodes, three hosts, a rolling upgrade | **NN/0** | - | - |
+| Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand | NN | NN | NN |
+| MUX 0.3.4 | **NN/0** | **NN/0** | NN/0 |
+| MUX 0.4, a pre-release | **NN/0** | **NN/0** | **NN/0** |
+| MUX 0.4 as the only rooms | **NN/0** | NN/0 | NN/0 |
+| tackygram 0.6.6 | **NN/0** | NN/0 | NN/0 |
+| tackygram 0.7, a pre-release | **NN/0** | **NN/0** | **NN/0** |
+| the server alone, nothing of ours | NN/0 | NN/0 | NN/0 |
+| our modules on a server of your own | NN/0 | **NN/0** | NN/0 |
 
-1. A room made in Dino is closed to others until its owner changes a setting; a room made in Gajim keeps no history.
-2. Who joined with an ordinary client is not notified after signing out: the one failure here, meant so by MUX.
-
-In work, not released: matrigram 0.1.0-rc1 (messages, rooms, files and calls with Element Web and Synapse: 212/0 on ejabberd 26.12, 214/0 on Prosody), deltagram 0.2.0-rc1 (665/0 on ejabberd with a stand-in for mail; text, files and call signalling against Delta Chat's core).
-
-Never run: Docker, a cluster on separate machines, calls between different networks, pushes of other people's clients.
+Never run: Docker, a cluster on separate machines, calls between different
+networks, pushes of other people's clients to a real phone.
 
 ## Layout
 
 ```
-Makefile, *.sh          the commands: env, dns, check, show, up
+Makefile, *.sh          the commands: env, dns, check, show, up, quota
 compose*.yaml           the containers, one file for each server and part
 components/             what each part is and needs
 ejabberd/               its image, configuration, patches, our modules
@@ -235,8 +243,8 @@ state/<domain>/         a deployment's settings, secrets and certificate (not in
 
 ## Documentation
 
-[docs/README.md](docs/README.md) lists every page. What of ours is not standard
-XMPP: [docs/out-of-standard.md](docs/out-of-standard.md). The first ones to know:
+[docs/README.md](docs/README.md) lists every page; what of ours is not standard XMPP
+is in [docs/out-of-standard.md](docs/out-of-standard.md). The first to know:
 [settings](docs/settings.md), [accounts](docs/accounts.md),
 [certificates, DNS and ports](docs/certificates-dns-ports.md),
 [update and backup](docs/update-backup.md), [push](docs/push.md),
@@ -250,5 +258,5 @@ MIT ([LICENSE](LICENSE)), with these exceptions:
 - the patches to ejabberd: GPL-2.0 or later, as ejabberd
 - the patches to Openfire and Ignite Realtime's plugins: Apache-2.0
 
-The images hold other people's software under its own licence. The ejabberd
-image as a whole is under the GPL.
+The images hold other people's software under its own licence; the ejabberd image
+as a whole is under the GPL.
