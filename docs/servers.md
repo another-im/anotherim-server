@@ -82,10 +82,6 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 - **Pushes while apushd is away**, or not up yet after a start, are held on all
   three servers: the latest message of each chat for two minutes, a call for
   one. On Openfire this is seen in its unit tests alone.
-- **Two accounts of this server on one phone** get in each other's way: a message
-  in a room both are in rings for one of them only, and a message from a contact
-  both have may ring up to 20 seconds late for the second. On ejabberd they are
-  told apart. The next release mends it.
 
 ## What else differs on Openfire
 
