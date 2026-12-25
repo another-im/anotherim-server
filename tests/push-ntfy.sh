@@ -44,7 +44,7 @@ mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 menv() { mk env IP=192.0.2.80 SERVER=$SERVER IMAGE="$IMAGE" REGISTRATION_TIMEOUT=infinity NTFY_PORT=$NTFY_PORT APUSHD_IMAGE="$apushd" "$@" 2>&1; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 dc() { compose "$@"; }      # (docs/ntfy.md's word)
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 phones() { "$ENGINE" rm -f -t 0 "$P-ws" "$P-json" "$P-watch" >/dev/null 2>&1 || true; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v; $ENGINE rm -f $P-ws $P-json $P-watch"; return; fi
@@ -165,7 +165,7 @@ rung() {
 }
 write() { c send bob@$DOMAIN secret-bob ann@$DOMAIN "$1"; }
 
-read -r token seal topic < <(node new /rig/phone "https://$host"); chmod 644 "$rig/phone" 2>/dev/null || "$ENGINE" unshare chmod 644 "$rig/phone"
+read -r token seal topic < <(node new /rig/phone "https://$host"); chmod 644 "$rig/phone" 2>/dev/null || as_root chmod 644 "$rig/phone"
 listen ws ws ann:phone-secret
 check "her phone hangs on ntfy by WebSocket, with her account" wait_for 20 opened ws
 listen json json ann:phone-secret

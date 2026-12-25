@@ -545,6 +545,20 @@ else
     done
     [ -z "$nodes_for" ] || files=$files:state/$DOMAIN/compose.nodes.yaml
 fi
+# Docker's own log, json-file, grows without a bound; its `local` keeps 100 MB of a container.
+# Another one the host's daemon.json names stays, and with Podman nothing of this is there. After
+# the first file, whose directory is the project's; before those that take a service out again.
+if [ "${ENGINE##*/}" != podman ] && [ "$("${ENGINE:-false}" info -f '{{.LoggingDriver}}' 2>/dev/null)" = json-file ]; then
+    { echo "# make env: a bound for the containers' logs on Docker (rewritten by every make env)"
+      echo "services:"
+      (cd "$here" && awk '/^[^ #]/ {on = /^services:/} on && /^  [A-Za-z0-9_-]+:/ {sub(/:.*/, ""); print}' $(echo "$files" | tr : ' ')) |
+          sort -u | sed 's/$/: {logging: {driver: local}}/'
+    } > "$state/compose.logs.yaml"
+    case $files in
+        *:*) files=${files%%:*}:state/$DOMAIN/compose.logs.yaml:${files#*:} ;;
+        *) files=$files:state/$DOMAIN/compose.logs.yaml ;;
+    esac
+else rm -f "$state/compose.logs.yaml"; fi
 # the operator's own compose file, last, so that it has the last word (docs/settings.md)
 [ ! -s "$state/compose.local.yaml" ] || files=$files:state/$DOMAIN/compose.local.yaml
 {

@@ -34,6 +34,10 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 
 ### New
 
+- Docker: supported, with the same files and commands as Podman. Tried on Docker Engine 29 with Compose 5 on Debian 13, with
+  each of the three servers. A deployment of 202612.1 works on it too. What differs, `ufw`, IPv6 clients, memory:
+  [docs/install.md](docs/install.md#with-docker). A container keeps 100 MB of logs at most there; they grew without a limit
+- `tests/docker.sh`: any test in a virtual machine with Docker, and README's own commands (`tests/docker-operator.sh`)
 - invitations: `./invite.sh <domain>` prints one clean link on all three servers. ejabberd's own command puts a tab behind it,
   with which Conversations refuses the link; Openfire had none. What the person sees:
   [docs/accounts.md](docs/accounts.md#an-invitation)

@@ -91,7 +91,7 @@ if [ $SERVER = openfire ]; then
     # keytool; and our ejabberd as another server, by its own make env
     "$ENGINE" run --rm --user 0 --entrypoint keytool -v "$RIG:/rig:Z" "$IMAGE" -importcert -noprompt -alias rig \
         -file /rig/ca.pem -keystore /rig/truststore -storepass changeit -storetype JKS >/dev/null 2>&1
-    "$ENGINE" unshare chmod 0644 "$RIG/truststore" 2>/dev/null || chmod 0644 "$RIG/truststore"
+    as_root chmod 0644 "$RIG/truststore" 2>/dev/null || chmod 0644 "$RIG/truststore"
     printf '%s\n' 'services:' '  openfire:' '    volumes:' \
         "      - $RIG/truststore:/opt/openfire/resources/security/truststore:ro,z" > "$RIG/ca.yaml"
     make -C "$root" --no-print-directory -s env DOMAIN=$EJ IP=$IP SERVER=ejabberd IMAGE="$EJPEER_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \

@@ -75,6 +75,9 @@ Never add `_xmpps-server`: there is no direct TLS port for servers.
 | 7880 tcp | its signalling, on the host's loopback | your proxy |
 | 4370, 5347, 5348, 5350-5352, 5432 tcp | a cluster, on the private address | the nodes alone |
 
+With Docker, `ufw` does not close these ports: [install.md](install.md), "With
+Docker".
+
 The admin API (5280) and, outside a cluster, the parts' ports (5347 to 5352)
 stay inside the containers.
 
@@ -103,8 +106,9 @@ Registration, guests' logins, failed logins and the Telegram gateway have
 limits per address. They need each client's real address. **Rootless Podman
 hides it**: every client arrives from one internal address, so one
 registration holds back everybody's, and the limit on failed logins does
-nothing. Docker does the same to IPv6 clients of an IPv4-only network. Rootful
-Podman and Docker keep IPv4 addresses.
+nothing. Docker shows each IPv4 client's own address, and hides IPv6 clients
+in the same way until you give its networks IPv6: [install.md](install.md),
+"With Docker". Podman run as root keeps IPv4 addresses.
 
 Check once: log in, and look in `make logs` whether ejabberd names the client's
 address or a private one.

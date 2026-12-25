@@ -59,7 +59,7 @@ line() { grep -qxF "$2" "$1"; }
 project anotherim-domains-test
 [ "$live" != 1 ] || project_free
 compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.domains.yaml:$(tests/noports.sh "$state") $COMPOSE --env-file "$state/compose.env" "$@"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$D"; return; fi
     [ "$live" != 1 ] || [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true

@@ -35,7 +35,7 @@ mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 id() { compose ps -aq "$1"; }
 c() { local cmd=$1; shift; xmpp_client "container:$(id "$SERVER")" "$cmd" localhost 5223 "$@" 2>&1 || true; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
@@ -116,7 +116,7 @@ check "ntfy is not in the server's network" eval '! beside "import socket; socke
 
 others=$(compose ps -a --format '{{.Service}}' | sort -u | grep -vx "$SERVER" | xargs)
 for s in $SERVER $others; do
-    kill -9 "$("$ENGINE" inspect -f '{{.State.Pid}}' "$(id $s)")"
+    as_root kill -9 "$("$ENGINE" inspect -f '{{.State.Pid}}' "$(id $s)")"
     sleep 3
     whole "$s killed"
 done

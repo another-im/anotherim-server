@@ -29,6 +29,15 @@ on_exit() {
     [ "${2:-}" = nohup ] || trap 'exit 129' HUP
 }
 
+# as_root COMMAND...: COMMAND as the one who owns what the containers make:
+# their files on this disk, their processes. With rootless Podman the user's
+# own namespace; with Docker the host's root, by sudo when this is not root.
+as_root() {
+    if [ "${ENGINE##*/}" = podman ]; then "$ENGINE" unshare "$@"
+    elif [ "$(command id -u)" = 0 ]; then "$@"    # (a script may have an id of its own)
+    else sudo -n "$@"; fi
+}
+
 # project NAME: the script's compose project, exported for compose and make:
 # COMPOSE_PROJECT_NAME where it is set, else NAME, with LANE behind it where
 # that is set (LANE=two: NAME-two), so that two runs stand beside each other,
@@ -144,7 +153,7 @@ server_up() {
 # empty_dir DIR: what is in DIR (a store on the memory disk, /dev/shm/...) gone, DIR itself kept.
 empty_dir() {
     case $1 in /dev/shm/?*/?*) ;; *) echo "empty_dir: '$1' is not under /dev/shm"; return 1 ;; esac
-    "$ENGINE" unshare find "$1" -mindepth 1 -delete
+    as_root find "$1" -mindepth 1 -delete
 }
 
 # POSTGRES_IMAGE: the bundled PostgreSQL's (the Makefile's)

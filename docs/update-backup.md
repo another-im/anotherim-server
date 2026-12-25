@@ -128,8 +128,9 @@ up`, and the DNS records.
 
 Run by these very lines, with Podman: backup and restore on ejabberd, Prosody and
 Openfire; on ejabberd also a volume, an empty and a cut dump, and "On a new host"
-after everything was deleted, on the same machine. Not run: a second machine, a
-cluster, Docker.
+after everything was deleted, on the same machine. With Docker: the backup, the
+database and a volume restored, on each of the three. Not run: a second machine,
+a cluster.
 
 ## Updating
 

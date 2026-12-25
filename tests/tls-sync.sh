@@ -28,7 +28,7 @@ cleanup() {
     "$ENGINE" rm -f "$NAME-bg" >/dev/null 2>&1 || true
     "$ENGINE" volume rm -f "$NAME" >/dev/null 2>&1 || true
     # the stand-ins' files belong to subordinate uids under rootless podman
-    "$ENGINE" unshare rm -rf "$tmp" 2>/dev/null || rm -rf "$tmp"
+    as_root rm -rf "$tmp" 2>/dev/null || rm -rf "$tmp"
 }
 on_exit cleanup nohup
 
@@ -64,7 +64,7 @@ for f in short long longest other; do eval "fp_$f='$(fp "$tmp/$f.crt")'"; done
 case_dir() { c=$tmp/case-$1; mkdir -p "$c/certs" "$c/database/acme/live"; echo "$c"; }
 sync() {    # sync CASE: tls-sync.sh once into a fresh volume; its stderr
     "$ENGINE" volume rm -f "$NAME" >/dev/null 2>&1 || true
-    "$ENGINE" unshare chown -R 9000:9000 "$1/database" 2>/dev/null || true
+    as_root chown -R 9000:9000 "$1/database" 2>/dev/null || true
     "$ENGINE" run --rm --user 0 --network none --read-only --tmpfs /tmp --cap-drop ALL \
         --cap-add CHOWN --cap-add DAC_READ_SEARCH -e DOMAIN=$DOMAIN -e TLS_SETTLE="${TLS_SETTLE:-1}" \
         --entrypoint /bin/sh -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" -v "$1/database:/database:ro,z" \
@@ -142,7 +142,7 @@ check "and nothing again while it is the same" \
 
 c=$(case_dir rewrite)
 cat "$tmp/short.crt" "$tmp/short.key" > "$c/certs/server.pem"
-"$ENGINE" unshare chown -R 9000:9000 "$c/database" 2>/dev/null || true
+as_root chown -R 9000:9000 "$c/database" 2>/dev/null || true
 # a writer that rewrites the ACME file in place every half second, the key
 # last, for ten seconds: its half-written form has the certificate and no key
 "$ENGINE" run -d --rm --name "$NAME-bg" --user 0 -v "$c/database:/database:z" -v "$tmp:/w:ro,z" \

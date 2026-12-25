@@ -37,6 +37,8 @@ More: [docs/not-yet.md](docs/not-yet.md). Leave their switches alone until then.
 You need a Linux host with a public IPv4 address, a domain, and `git`, `make`,
 `openssl`, and Docker or Podman with Docker Compose. In the commands put your
 own domain and address. With Podman write `podman compose` for `docker compose`.
+With Docker first read [three things about it](docs/install.md#with-docker): its
+ports pass by `ufw`, and one small file saves memory and shows IPv6 clients.
 
 **1. Open the ports.** TCP 80, 443, 5222, 5223, 5269, 5443, 7777 and 3478; UDP
 3478 and 49160-49199. With rootless Podman also run
@@ -197,7 +199,10 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 
 - **Rootless Podman hides the clients' addresses.** Limits per address then
   hold back everybody at once, and the one on failed logins does nothing
-  ([more](docs/certificates-dns-ports.md)).
+  ([more](docs/certificates-dns-ports.md)). Docker hides those of IPv6 clients
+  alone, until you set it right.
+- **With Docker `ufw` does not close the published ports**, and the many ports for
+  calls cost memory ([what to do](docs/install.md#with-docker)).
 - Nothing removes uploads by itself. An account past its 1 GiB sends no more files
   until you give it room or delete old ones ([docs/accounts.md](docs/accounts.md),
   "The quotas"). A gateway's files have no limit: watch the disk. On Openfire give
@@ -242,9 +247,26 @@ fault of the test; the part they belong to is mended and ran again, 4/0.
 | MUX 0.3.4, which older deployments keep (1) | **171/0** | **163/0** | 51/0 |
 | tackygram 0.6.6, the same (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
 
-Never run: Docker, a cluster on separate machines, calls between different
-networks, pushes of other people's clients to a real phone, the web client in
-Firefox, Safari or a phone's browser.
+The same with Docker: Engine 29.10 and Compose 5.8, on Debian 13 in a virtual machine.
+(4): with the server's images of 202612.1 and this release's tests, the other rows
+with this release's images. Where a row has fewer checks than above, they are those of
+Delta Chat, which has no public image yet, or of tests that have changed since.
+
+| | ejabberd 26.12 | Prosody 13 | Openfire |
+|---|---|---|---|
+| one person's day | **33/0** | **90/0** | **135/0** (5) |
+| MUX, Telegram and the web client at once (4) | **43/0** | in the first row | in the first row |
+| this page's commands with every port open, a restart of the host, backup and restore | **30/0** (4) | **27/0** | **27/0** |
+| each container killed, every part comes back (4) | **35/0** | **38/0** | **38/0** |
+| parts turned on and off on a running server (4) | **52/0** | **53/0** | **52/0** |
+| update from 20261225.1 to 202612.1, and back (4) | **34/0** | **35/0** | **34/0** |
+
+(5): on 202612.1 one run of two was 132/1: for eleven seconds a gateway had no answer
+about one user. It has not come back; the cause is not known.
+
+Never run: rootless Docker; a cluster, fpush or ntfy on Docker; a cluster on separate
+machines, calls between different networks, pushes of other people's clients to a
+real phone, the web client in Firefox, Safari or a phone's browser.
 On Openfire also never run: clients by hand on this release's image, rooms
 made by joining with MUX. This deployment runs it on PostgreSQL; its embedded
 database is for a trial and no more.

@@ -40,7 +40,7 @@ cd "$root"
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 menv() { mk env IP=192.0.2.90 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" POW_DIFFICULTY=2 ${open:-} "$@" 2>&1; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
-wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
+wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
     [ ! -f "$state/rig.yaml" ] || compose down -v >/dev/null 2>&1 || true
@@ -48,7 +48,7 @@ cleanup() {
 }
 on_exit cleanup
 wipe
-"$ENGINE" image exists "$BROWSER_IMAGE" 2>/dev/null \
+"$ENGINE" image inspect "$BROWSER_IMAGE" >/dev/null 2>&1 \
     || "$ENGINE" build -q -t "$BROWSER_IMAGE" -f "$here/captcha/browser.Dockerfile" "$here/captcha" >/dev/null
 
 menv REGISTRATION_TIMEOUT=infinity >/dev/null
@@ -217,7 +217,7 @@ rm -rf "$work"
 
 part "a challenge that runs out" late $DOMAIN ann erin
 # guests come with MUX=1 alone
-"$ENGINE" image exists "$MUX_IMAGE" 2>/dev/null && mux=1 || mux=0
+"$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 && mux=1 || mux=0
 menv REGISTRATION_TIMEOUT=600 POW_DIFFICULTY=2 MUX=$mux MUX_IMAGE="$MUX_IMAGE" >/dev/null
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml:$(tests/noports.sh "$state")
 start

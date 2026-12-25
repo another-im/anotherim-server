@@ -57,8 +57,8 @@ show() { sed 's/^/      /' <<<"$out"; }
 cval() { sed -n "s/^$2=//p" "$root/components/$1/component" | head -1; }   # cval PART KEY
 mem=${RIG_TMP:+$RIG_TMP/$COMPOSE_PROJECT_NAME}
 wipe() {
-    [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"
-    [ -z "$mem" ] || [ ! -d "$mem" ] || rm -rf "$mem" 2>/dev/null || "$ENGINE" unshare rm -rf "$mem"
+    [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"
+    [ -z "$mem" ] || [ ! -d "$mem" ] || rm -rf "$mem" 2>/dev/null || as_root rm -rf "$mem"
 }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME"; return; fi
@@ -128,6 +128,7 @@ for f in "$root"/components/*/component; do
     if why=$(cval "$p" withdrawn) && [ -n "$why" ]; then left+=("$p: withdrawn"); continue; fi
     if why=$(cval "$p" said) && [ -n "$why" ]; then left+=("$p: chosen by $why, which tests/push-fpush.sh changes there and back"); continue; fi
     [ -n "$(cval "$p" "compose_$SERVER")" ] || { left+=("$p: no overlay for $SERVER"); continue; }
+    [ -n "$(cval "$p" secret)" ] || { left+=("$p: it has no address on the server (the web client: tests/web.sh)"); continue; }
     [ -n "$img" ] || { left+=("$p: its description names no image"); continue; }
     eval "i=\${$img:-}"
     [ -n "$i" ] || { left+=("$p: $img is not given"); continue; }

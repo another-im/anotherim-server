@@ -600,6 +600,13 @@ check "make show says the same three" eval 'out=$(mk show DOMAIN=old.$D); [ "$(g
 mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc2 >/dev/null
 check "given the tree's image, the line for it is gone" eval '! grep -q "mux:0.2" <<<"$(mk env DOMAIN=old.$D IP=192.0.2.8)"'
 check "a deployment on the tree's own image is told nothing of it" eval '! grep -q "this tree is" <<<"$(mk env DOMAIN=im-prosody.$D IP=192.0.2.8 SERVER=prosody; mk show DOMAIN=im-prosody.$D)"'
+# Docker writes its containers' logs without a bound unless told otherwise
+printf '#!/bin/sh\n[ "$1" != info ] || { cat "%s"; exit 0; }\nexec "%s" "$@"\n' "$tmp/driver" "$here/compat/engine" > "$tmp/docker-stub"; chmod +x "$tmp/docker-stub"
+logs_of() { echo "$1" > "$tmp/driver"; make -C "$t" --no-print-directory -s env DOMAIN=old.$D IP=192.0.2.8 ENGINE="$tmp/docker-stub" >/dev/null 2>&1; cat "$t/state/old.$D/compose.logs.yaml" 2>/dev/null; }
+check "on a Docker with its own log, json-file, each service's is \`local\`, which has a bound" \
+    eval 'out=$(logs_of json-file); for s in ejabberd apushd postgres mux mux-tls tackygram; do grep -qxF "  $s: {logging: {driver: local}}" <<<"$out" || exit 1; done
+          grep -q "^COMPOSE_FILE=compose.yaml:state/old.$D/compose.logs.yaml:" "$t/state/old.$D/compose.env"'
+check "another one is left, and the file goes" eval '[ -z "$(logs_of journald)" ] && ! grep -q compose.logs "$t/state/old.$D/compose.env"'
 pub() { make -C "$t" --no-print-directory -s publish ENGINE="echo engine-would-run" REGISTRY=registry.example.org/im "$@" 2>&1; }
 check "make publish away from a release tag pushes nothing, and says that :latest is not moved" \
     eval 'out=$(pub VERSION=20261224.1-3-gabc || true); grep -q "not at a release tag" <<<"$out" && ! grep -q engine-would-run <<<"$out"'
