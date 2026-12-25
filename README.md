@@ -223,7 +223,7 @@ and an earlier build of our Openfire.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
-| one person's day | **NN/0** | **90/0** | **133/0** |
+| one person's day | **31/0** | **90/0** | **133/0** |
 | MUX and Telegram at once | **44/0** | in the first row | in the first row |
 | pushes | **NN/0** | in the first row | in the first row |
 | guests | **61/0** | in the first row | in the first row |
