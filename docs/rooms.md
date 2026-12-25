@@ -1,40 +1,41 @@
 # Rooms
 
-`conference.<domain>` has ordinary XMPP rooms (XEP-0045) that every client
-knows. [MUX](https://dev.another.im/another-im/mux) adds group rooms: text,
-voice and feed channels in one room, members, roles and invite links. An
-ordinary client joins a text channel as it joins any room.
+`conference.<domain>` is the rooms' address. What serves it is your choice, one of
+the two and never both, made **before the first `make up`**:
+
+| `ROOMS` | what you have | what you give up |
+|---|---|---|
+| `muc` (the default) | the server's own rooms (XEP-0045), which every client knows | channels, voice and invite links; guests |
+| `mux` | [MUX](https://dev.another.im/another-im/mux): text, voice and feed channels in one room, members, roles, invite links, [guests](guests.md) | see below |
+
+With both an ordinary client joins rooms, talks in them and makes new ones.
+
+**MUX 0.4.0-rc2 is a pre-release.**
 
 In an encrypted private room Psi 2.1 reads what Conversations and Dino write,
 but cannot write there itself: in rooms it encrypts only by OMEMO's newer form,
 which those two do not have. That is Psi's own limit, on any server.
 
-| choice | `conference.<domain>` | `mux.<domain>` |
-|---|---|---|
-| nothing (`ROOMS=muc`) | the server's own rooms | none |
-| `MUX=1` | the server's own rooms | MUX |
-| `ROOMS=mux` | MUX | none |
-
-**`ROOMS` is fixed once the deployment has started.** The rooms, their members
-and history stay where they were made; no release converts them yet.
-
-The MUX of this release is 0.4.0-rc2, **a pre-release**. A deployment that has an
-older one keeps it until you give the newer name: back up the volume `mux`, then
-`make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4.0-rc2` and `make up`.
-
-## Turning MUX on beside the server's rooms
+## MUX as the rooms
 
 ```sh
-make env DOMAIN=<domain> IP=<address> MUX=1
-make dns DOMAIN=<domain> IP=<address>      # mux. and sfu.: enter them
-make up  DOMAIN=<domain>                   # the server restarts: half a minute away
+make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
+make dns DOMAIN=<domain> IP=<address>                # one name more: sfu., for voice
 ```
 
-1. The certificate must name `mux.<domain>`. With `CERTS=acme` `make up` asks
-   for it.
-2. Open UDP 50000-50200 and 3479, TCP 7881 and 5349: voice.
-3. Voice also needs a TLS proxy for `sfu.<domain>`, with a certificate of its
-   own. With nginx:
+What you do not have with it:
+
+- Rooms behind a proof of work (CAPTCHA), and `ejabberdctl`'s room commands.
+- Rooms on more than the first domain when it is a cluster. On one host each domain can
+  have its own ([federation-domains.md](federation-domains.md)).
+- In a room's further channels an ordinary client needs OMEMO turned on, unless
+  the channel was made unencrypted.
+- Moderators see members' real addresses only with MUX's right `view-jids`.
+
+What to set up for voice:
+
+1. Open UDP 50000-50200 and 3479, TCP 7881 and 5349.
+2. A TLS proxy for `sfu.<domain>`, with a certificate of its own. With nginx:
 
    ```nginx
    server {
@@ -51,34 +52,34 @@ make up  DOMAIN=<domain>                   # the server restarts: half a minute 
    }
    ```
 
-4. `make logs` says `connected as mux.<domain>`. Until the certificate is
-   there it says "cannot read /run/tls/cert.pem" and tries again.
+`make logs` says `connected as conference.<domain>`. Until the certificate is
+there it says "cannot read /run/tls/cert.pem" and tries again.
 
-`make env ... MUX=0` and `make up` turn it off. The rooms are kept in the
-volume `mux`, and are there when it is on again. **Back that volume up.** It is
-SQLite and not encrypted.
+The rooms are in the volume `mux`. **Back it up.** It is SQLite and not encrypted.
 
-With MUX on, people without an account can enter a room by its link:
-[guests.md](guests.md).
+**Who may make rooms:** this server's own accounts, in any client, by joining an
+address nobody uses (`ROOMS_BY_JOIN=0` leaves it to our apps). Guests and people of
+other servers cannot. One person makes at most 10 rooms; one they delete counts for
+30 days more. At most 5 may be begun and not yet set up.
 
-## MUX in place of the server's rooms
+An older MUX is kept by a deployment until you give the newer name: back up the
+volume `mux`, then
+`make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4.0-rc2` and `make up`.
 
-```sh
-make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
-```
+## A deployment that runs already
 
-- It needs MUX 0.4. An older one lets no ordinary client make a room.
-- On a new deployment a client makes a room by joining an address nobody uses,
-  as usual (`ROOMS_BY_JOIN=1`).
-- On a deployment that had rooms of its own, `ROOMS=mux CONVERTED=1` leaves
-  them behind and sets `ROOMS_BY_JOIN=0`. Otherwise the first person whose app
-  still has an old room bookmarked would own a new, empty room by its name.
-  When the rooms that matter are moved, set `ROOMS_BY_JOIN=1`.
-- In a room's further channels an ordinary client needs OMEMO turned on, unless
-  the channel was made unencrypted.
-- Moderators see members' real addresses only with MUX's right `view-jids`.
-- Rooms behind a CAPTCHA and `ejabberdctl`'s room commands do not exist there.
-- More domains: [federation-domains.md](federation-domains.md).
+**Nothing moves a room between the server and MUX**: not its members, not its
+history. Going over means that the rooms there are lost to everybody.
+`make env` therefore refuses another `ROOMS` once the deployment has started.
+
+- To take MUX all the same: `ROOMS=mux CONVERTED=1`. Every room people have now is
+  gone from their apps' reach, and so is its history. Tell them before. `ROOMS_BY_JOIN`
+  is 0 then: otherwise the first person whose app still has an old room bookmarked would
+  own a new, empty room by its name. Set it to 1 when that no longer matters.
+- **202612.1 could run both**, with `MUX=1` at `mux.<domain>`. `make env` and
+  `make up` stop there and change nothing until you choose: `make env ... ROOMS=muc` keeps
+  the server's rooms, and MUX stops with all of its rooms (the volume `mux` stays, nothing
+  reads it); or stay on 202612.1.
 
 ## A room behind a proof of work
 
@@ -100,6 +101,7 @@ the room's settings (`captcha_protected`). It is off in a new room.
 - Prosody and Openfire have no list of exceptions as ejabberd has
   (`captcha_whitelist`): make those people members.
 - On Openfire our plugin does this: while it is unloaded such a room is open.
+- Only the server's own rooms have it, not MUX's.
 
 ## Who is rung
 
@@ -150,7 +152,7 @@ between them. MUX can run a waiting second one with a lease; how is written at
 the head of `compose.mux.yaml`, and `make env` does not set it up. In a cluster
 too MUX is one instance ([cluster.md](cluster.md)).
 
-## MUX beside an ejabberd of your own
+## MUX with an ejabberd of your own
 
 ```sh
 podman run -d --name mux --network host --restart unless-stopped \
@@ -158,7 +160,7 @@ podman run -d --name mux --network host --restart unless-stopped \
     -data /var/lib/mux -public-ip <the host's address> -turn off -voice-turn-udp 3479
 ```
 
-1. `/etc/mux/env` (0600) has `MUX_DOMAIN=mux.<domain>`, `MUX_SERVER=<domain>`,
+1. `/etc/mux/env` (0600) has `MUX_DOMAIN=conference.<domain>`, `MUX_SERVER=<domain>`,
    `MUX_PORT=5348` and `COMPONENT_SECRET=<mux's secret>`.
 2. `ejabberd.yml` gets a listener for MUX alone, since a listener's components
    may speak as each other:
@@ -170,12 +172,13 @@ podman run -d --name mux --network host --restart unless-stopped \
        ip: "127.0.0.1"
        module: ejabberd_service
        hosts:
-         mux.chat.example.org:
+         conference.chat.example.org:
            password: "<mux's secret>"
    ```
 
-3. The certificate in `certfiles` names `mux.<domain>`, and the DNS has its A
-   and SRV records (`make dns ... MUX=1` prints them).
+   `mod_muc` must be out of `ejabberd.yml`: it has the same name.
+3. The certificate in `certfiles` names `conference.<domain>`, and the DNS has its A
+   and SRV records (`make dns ... ROOMS=mux` prints them).
 4. The voice ports, the proxy for `sfu.<domain>` to `127.0.0.1:7880`, and
    `-tls-cert` and `-tls-key` for TURN over TLS are yours to set. `-turn off` is
    right only where ejabberd's TURN is on 3478.

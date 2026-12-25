@@ -10,7 +10,7 @@
 # release, unless given), in a directory of its own, and puts this one (what
 # is committed or in the index) in its place, as git checkout does. It ends
 # with the way back: that tree and OLD_IMAGE again. OLD_TREE= (empty): this
-# tree alone, the images change. SETTINGS="MUX=1 ..." are more settings of make env, for parts that
+# tree alone, the images change. SETTINGS="ROOMS=mux ..." are more settings of make env, for parts that
 # run; each is connected before and after.
 # OLD_PARTS="MUX_IMAGE=..." are the parts' images beside OLD_IMAGE, where
 # they are others than the environment's.
@@ -25,6 +25,9 @@
 # does not exist: make env or make up ends with an error, nothing is taken
 # down for it, the server runs on and the day passes; then the new image
 # under a name that is on this machine alone, tagged :latest: it starts.
+# Last, with OLD_TREE 202612.1 and MUX_IMAGE on this machine: that release could
+# run MUX beside the server's rooms. This tree stops there and touches nothing;
+# ROOMS=muc given, the server's rooms go on, MUX is gone and its volume is there.
 # DOMAIN and COMPOSE_PROJECT_NAME place the run; KEEP=1 leaves it running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -91,7 +94,7 @@ esac
 settings+=(${SETTINGS:-})
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "${1:-$SERVER}" 2>/dev/null)" 2>/dev/null || true; }
 # the parts that run (apushd, and those of SETTINGS) are connected
-parts=1; case " ${SETTINGS:-} " in *" MUX=1 "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
+parts=1; case " ${SETTINGS:-} " in *" ROOMS=mux "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
 joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
 image() { "$ENGINE" inspect -f '{{.Config.Image}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 # (read whole, then looked at: piped into grep -q, which leaves at the first
@@ -125,8 +128,8 @@ check "on the older image ($OLD_IMAGE): the server answers" apply "$OLD_IMAGE"
 account ann; account bob
 c roster ann@$DOMAIN secret-ann bob@$DOMAIN Bob >/dev/null
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "the first day" >/dev/null
-# (Openfire keeps a new room locked, as XEP-0045 has it, until its maker has sent its configuration)
-[ $SERVER != openfire ] || c mucroom ann@$DOMAIN secret-ann room@conference.$DOMAIN ann >/dev/null
+# (a new room is locked, as XEP-0045 has it, on Openfire and in MUX until its maker has sent its configuration)
+c mucroom ann@$DOMAIN secret-ann room@conference.$DOMAIN ann >/dev/null
 c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
 day "on the older image"
 
@@ -185,6 +188,27 @@ if [ -n "$work" ]; then
     place "$new_tree"
     check "and forward once more" apply "$NEW_IMAGE"
     day "forward once more"
+fi
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
+if [ "$OLD_TREE" = 202612.1 ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
+    place "$OLD_TREE"
+    alone=("${settings[@]}") settings+=(MUX=1 MUX_IMAGE="$MUX_IMAGE") parts=2
+    check "the older tree with MUX=1 beside the server's rooms: the server answers" apply "$OLD_IMAGE"
+    day "rooms twice, on the older tree"
+    place "$new_tree"
+    before="$(same) $(started mux)"
+    settings=("${alone[@]}")
+    out=$(mk env IP=$IP "${settings[@]}" IMAGE="$NEW_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) && rc=0 || rc=$?
+    check "this tree: make env stops there and says what to choose" eval '[ $rc != 0 ] && matches "has rooms twice.*ROOMS=muc given.*Or stay on 202612.1"'
+    out=$(mk up 2>&1) && rc=0 || rc=$?
+    check "and so does make up" eval '[ $rc != 0 ] && matches "has rooms twice"'
+    check "both containers run on, not started anew" eval '[ "${#before}" -gt 90 ] && [ "$(same) $(started mux)" = "$before" ]'
+    muxbox=$(compose ps -q mux)
+    settings=("${alone[@]}" ROOMS=muc) parts=1
+    check "with ROOMS=muc: make env, make up, and the server answers" apply "$NEW_IMAGE"
+    check "MUX's container is gone, its volume is there" \
+        eval '[ -n "$muxbox" ] && ! "$ENGINE" container inspect "$muxbox" >/dev/null 2>&1 && "$ENGINE" volume ls --format "{{.Name}}" | grep -qx "${COMPOSE_PROJECT_NAME}_mux"'
+    day "the server's rooms alone"
 fi
 [ "$fail" = 0 ] || compose logs --tail 25 2>&1 | tail -60
 log_clean

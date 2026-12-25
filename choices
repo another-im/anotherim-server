@@ -21,7 +21,7 @@
 #     PROCEDURE how it is moved, or that there is no procedure yet
 fixed=DOMAIN - value - the domain is in every address, and the state directory is named by it | there is no procedure for it yet: another domain is another deployment, or one more beside this one (MORE_DOMAINS)
 fixed=SERVER compose.env value ejabberd the accounts, their rosters, the history and the rooms would be left behind: they are in that server's own tables | the import from another server is written, not released yet
-fixed=ROOMS compose.env value muc the rooms that are there, their members and their history would be left behind | the rooms' conversion is written, not released yet
+fixed=ROOMS compose.env value muc the rooms that are there, their members and their history would be lost to everybody | there is none: nothing moves a room between the server and MUX, and with CONVERTED=1 those rooms are given up
 fixed=SQL_HOST settings.env value postgres the accounts, rosters, history and rooms are in the database that is there now, and the server would start on an empty one | there is no procedure for it yet: pg_dump there and restore here is the operator's
 fixed=SQL_PORT settings.env value 5432 the accounts, rosters, history and rooms are in the database that is there now, and the server would start on another | there is no procedure for it yet: pg_dump there and restore here is the operator's
 fixed=SQL_DATABASE settings.env value @SERVER the accounts, rosters, history and rooms are in the database that is there now, and the server would start on another | there is no procedure for it yet: pg_dump there and restore here is the operator's

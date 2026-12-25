@@ -21,6 +21,11 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
   [apushd](https://dev.another.im/another-im/apushd#other-servers) can still do that, run by hand. Its records in the DNS may go
 - `quota-exempt.yml` (ejabberd): not read any more, and `make env` stops where one is. Before the update, for each account in
   it: `./quota.sh <domain> set <name> messages unlimited`; then delete the file
+- **`MUX=1`: gone. MUX takes the place of the server's rooms (`ROOMS=mux`), and is never beside them.** A deployment that runs
+  both (`mux.<domain>`) must choose; `make env` and `make up` stop there, change nothing and say so:
+  - `make env ... ROOMS=muc` and `make up`: the server's rooms go on, MUX stops, and its rooms with it. Nothing can move them.
+    Their volume `mux` stays. Guests go too: they need `ROOMS=mux`. The DNS records of `mux.` and `sfu.` may go
+  - or stay on 202612.1, where both go on
 - `ROOMS_CONVERTED=1`: its name is `CONVERTED=1`
 - fpush run by hand: stop that container before `PUSH_SERVICE=fpush`, both would be `push.<domain>`
 - another.im's apps before 0.10: update them. Their quiet messages ring now, and their receipts are not sealed
@@ -65,7 +70,7 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 - Prosody: a disabled account's login tokens end with it
 - ejabberd: a push service that failed once silenced a phone until its app was opened. Now a registration goes only when the
   service says that the device is gone or not accepted. For every client's push service, not only ours
-- ejabberd with `CERTS=acme MUX=1`: the first `make up` could end with an error and without any certificate, when it asked
+- ejabberd with `CERTS=acme ROOMS=mux`: the first `make up` could end with an error and without any certificate, when it asked
   before MUX had connected. It now gets the domain's certificate at once and MUX's name as soon as MUX is there
 - Openfire: what is sent to a gateway that is not connected is answered with an error at once; it was lost, or the error came
   after seconds

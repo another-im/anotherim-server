@@ -15,7 +15,8 @@ history on all devices, file uploads, a relay for calls (TURN), and
 Switched on by name:
 
 - `SERVER=prosody` or `SERVER=openfire`: another XMPP server in ejabberd's place
-- `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
+- `ROOMS=mux`: MUX in place of the server's rooms, with channels, voice, invite links
+  and guests; one or the other, chosen before the first start ([docs/rooms.md](docs/rooms.md))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
 - `WEB=1`: a web client at `https://web.<domain>` ([docs/web.md](docs/web.md))
 - `NTFY=1`: [ntfy](https://ntfy.sh), a UnifiedPush server of your own for
@@ -130,8 +131,8 @@ cannot be changed after the first `make up`: they decide where data lies.
 | `SERVER` | `ejabberd`, `prosody`, `openfire` (*fixed*) | `ejabberd` |
 | `CERTS` | `files`: your certificate; `acme`: Let's Encrypt | `files` |
 | `FEDERATION` | `on`, `off`, or the domains to talk to | `on` |
-| `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place (*fixed*) | `muc` |
-| `MUX`, `TACKYGRAM`, `WEB`, `NTFY` | 1 or 0, at any time | 0 |
+| `ROOMS` | `muc`: the server's rooms; `mux`: [MUX](https://dev.another.im/another-im/mux), a pre-release, in their place (*fixed*) | `muc` |
+| `TACKYGRAM`, `WEB`, `NTFY` | 1 or 0, at any time | 0 |
 | `PUSH_SERVICE` | `apushd`, `fpush` or empty, at any time | `apushd` |
 | `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet | - |
 | `MORE_DOMAINS` | more domains on one ejabberd | none |
@@ -171,13 +172,13 @@ The whole comparison: [docs/servers.md](docs/servers.md).
   the size of a message
 - STUN and TURN for calls; a proxy for direct transfers between clients
 - Federation with everybody, with nobody, or with a list; WebSocket for web clients
-- Guests: people without an account enter a MUX room by its link
+- Guests: people without an account enter a room by its link (`ROOMS=mux`)
 
 ## Daily work
 
 ```sh
 make status DOMAIN=chat.example.org                              # is it up; also: make logs, make down
-make env    DOMAIN=chat.example.org IP=203.0.113.7 MUX=1         # turn a part on (MUX=0: off, its data stays) ...
+make env    DOMAIN=chat.example.org IP=203.0.113.7 TACKYGRAM=1   # turn a part on (TACKYGRAM=0: off, its data stays) ...
 make up     DOMAIN=chat.example.org                              # ... and apply it
 make update DOMAIN=chat.example.org                              # newer images of the parts
 ./quota.sh chat.example.org get ann                              # what ann may keep, and what she uses
@@ -211,11 +212,11 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   the files one of their own ([docs/uploads.md](docs/uploads.md)).
 - **Coming from 0.1.x, 20261225.0 or .1?** Go to 202612.1 first, by that tag's pages:
   this release takes on nothing older ([docs/update-backup.md](docs/update-backup.md#coming-from-before-2026121)).
-- Turning MUX on or off disconnects everybody for about half a minute.
 - MUX 0.4.0-rc2, tackygram 0.7.0-rc2, apushd 0.6.0-rc2 and the web client
   0.11-rc2 are pre-releases. A deployment keeps the ones it names; `make env`
   says how to take these.
-- Nothing converts rooms between the server and MUX.
+- Nothing moves rooms between the server and MUX, and a deployment has one of the
+  two: choose `ROOMS` before the first `make up`.
 - Guests' links to rooms do not work in the web client yet.
 - `:latest` is still the image of 0.1.x, which does not start on this line's
   deployments, nor this line's on its.
@@ -269,8 +270,7 @@ about one user. It has not come back; the cause is not known.
 Never run: rootless Docker; a cluster, fpush or ntfy on Docker; a cluster on separate
 machines, calls between different networks, pushes of other people's clients to a
 real phone, the web client in Firefox, Safari or a phone's browser.
-On Openfire also never run: clients by hand on this release's image, rooms
-made by joining with MUX. This deployment runs it on PostgreSQL; its embedded
+This deployment runs Openfire on PostgreSQL; its embedded
 database is for a trial and no more.
 
 ## Layout

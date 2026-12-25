@@ -7,8 +7,8 @@
 #                  PostgreSQL's (SQL_HOST, SQL_PORT 5432, SQL_DATABASE and
 #                  SQL_USER ejabberd, SQL_POOL 10, SQL_SSL); AUTH_METHOD,
 #                  which takes anonymous logins too when a part that is on
-#                  has guests (MUX=1: the group rooms'), GUEST_SERVICES,
-#                  which then names that part beside conference.<domain>,
+#                  has guests (ROOMS=mux: the group rooms'), GUEST_SERVICES,
+#                  conference.<domain>,
 #                  and ANONYMOUS_POW (auto, 0 or a number of hex digits;
 #                  default auto); COMPONENT_LISTEN; UPLOAD_QUOTA (1G) and
 #                  MESSAGE_QUOTA (128M) when they are not that, UPLOAD_DELETE when
@@ -31,14 +31,11 @@ ejabberd_check() {
 }
 
 ejabberd_settings() {
-    # with a part that has guests the domain takes anonymous logins too (SASL
-    # ANONYMOUS beside the accounts' SCRAM and FAST)
-    auth=sql services="conference.$DOMAIN"
+    # with a part that has guests (ROOMS=mux) the domain takes anonymous
+    # logins too (SASL ANONYMOUS beside the accounts' SCRAM and FAST)
+    auth=sql
     for c in $(components); do
-        is_on "$c" && cget "$c" guests >/dev/null || continue
-        auth='[sql, anonymous]'
-        # the part's own name, unless it is the rooms' service: conference.<domain> is named already
-        [ "$rooms" = "$c" ] || services="$services, $(cget "$c" guests).$DOMAIN"
+        ! is_on "$c" || ! cget "$c" guests >/dev/null || auth='[sql, anonymous]'
     done
     # with more domains the guests are the first domain's alone: anonymous
     # logins go into its host_config, and the other domains have accounts only
@@ -50,7 +47,7 @@ ejabberd_settings() {
         "EJABBERD_MACRO_XMPP_DOMAIN=$DOMAIN" "EJABBERD_MACRO_TURN_IP=$IP" \
         "EJABBERD_MACRO_POW_DIFFICULTY=$pow" "EJABBERD_MACRO_REGISTRATION_TIMEOUT=$reg" \
         "EJABBERD_MACRO_UPLOAD_URL=$upload_url" "EJABBERD_MACRO_ACME_URL=$acme_url" \
-        "EJABBERD_MACRO_AUTH_METHOD=$auth" "EJABBERD_MACRO_GUEST_SERVICES=[$services]" \
+        "EJABBERD_MACRO_AUTH_METHOD=$auth" "EJABBERD_MACRO_GUEST_SERVICES=[conference.$DOMAIN]" \
         "EJABBERD_MACRO_ANONYMOUS_POW=$anon_pow" \
         "EJABBERD_MACRO_SQL_HOST=$sql_host" "EJABBERD_MACRO_SQL_PORT=$sql_port" \
         "EJABBERD_MACRO_SQL_DATABASE=$sql_db" "EJABBERD_MACRO_SQL_USER=$sql_user" \

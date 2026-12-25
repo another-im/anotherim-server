@@ -6,9 +6,8 @@
 #
 #   tests/ejabberd.sh [SETTING...]     the settings are make env's:
 #   tests/ejabberd.sh                               the default of make env
-#   tests/ejabberd.sh MUX=1                         the group rooms beside the server's own
-#   tests/ejabberd.sh ROOMS=mux                     the group rooms in their place
-#   tests/ejabberd.sh MUX=1 TACKYGRAM=1             every part that has an image, at once
+#   tests/ejabberd.sh ROOMS=mux                     the group rooms (MUX) in place of the server's own
+#   tests/ejabberd.sh ROOMS=mux TACKYGRAM=1         every part that has an image, at once
 #   tests/ejabberd.sh FEDERATION=off PUSH_SERVICE=  ...
 #
 # IMAGE, APUSHD_IMAGE, MUX_IMAGE and TACKYGRAM_IMAGE are the images to run;
@@ -24,7 +23,7 @@
 # way between two people online, its carbon on a second device and the
 # archive read there; a message to someone offline delivered and archived;
 # a stanza-id live and the same in the archive; an upload put and read
-# back; a room made by joining it (or, with ROOMS=mux, by MUX's request),
+# back; a room made by joining it (with ROOMS=mux one by MUX's request too),
 # spoken in, its archive read by another, a message moderated (the
 # server's own rooms); a call offered. Push, to a registration
 # of our app's kind at apushd: a message, a room's message to a member who
@@ -85,14 +84,13 @@ out=$(mk env IP=$IP POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE
     MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" ${settings[@]+"${settings[@]}"} ${more[@]+"${more[@]}"} 2>&1) || { show; echo "make env failed"; exit 1; }
 show
 mk certs-selfsigned >/dev/null
-rooms=muc; ! grep -qx ROOMS=mux "$state/compose.env" || rooms=mux
-mux=; ! grep -q 'compose.mux.yaml' "$state/compose.env" || mux=1
+mux=; ! grep -qx ROOMS=mux "$state/compose.env" || mux=1
 tg=; ! grep -q 'compose.tackygram.yaml' "$state/compose.env" || tg=1
 dg=; ! grep -q 'compose.deltagram.yaml' "$state/compose.env" || dg=1
-muxname=mux.$DOMAIN; [ $rooms = muc ] || muxname=conference.$DOMAIN
+muxname=conference.$DOMAIN
 out=$(mk show)
 check "make show names the deployment's choices (${settings[*]:-the default})" \
-    eval 'matches "ejabberd" && { [ -z "$mux" ] || matches "MUX=1"; } && { [ -z "$tg" ] || matches "TACKYGRAM=1"; }'
+    eval 'matches "ejabberd" && { [ -z "$mux" ] || matches "ROOMS  *mux"; } && { [ -z "$tg" ] || matches "TACKYGRAM=1"; }'
 # the demo module beside the deployment's own: it logs the envelope
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
@@ -167,10 +165,8 @@ check "a password change ends the old password and the old token" \
     eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
 out=$(c services ann@$DOMAIN secret-ann)
 show
-want="conference.$DOMAIN"; [ -z "$mux" ] || [ $rooms = mux ] || want="$want mux.$DOMAIN"
-check "disco names the rooms' service ($want), push and uploads" \
-    eval 'for s in $want push.$DOMAIN upload.$DOMAIN; do grep -q "^items: .*\b$s\b" <<<"$out" || exit 1; done'
-[ $rooms = muc ] || check "and no mux.$DOMAIN beside conference.$DOMAIN (ROOMS=mux)" eval '! matches "^items: .*mux\.$DOMAIN"'
+check "disco names the rooms' service, push and uploads" \
+    eval 'for s in conference.$DOMAIN push.$DOMAIN upload.$DOMAIN; do grep -q "^items: .*\b$s\b" <<<"$out" || exit 1; done'
 [ -z "$tg" ] || check "and the Telegram gateway" matches "^items: .*telegram\.$DOMAIN"
 
 # --- messages
@@ -203,7 +199,7 @@ check "a file put and read back the same" eval 'matches "^put: 201" && matches "
 get=$(sed -n 's/^get \(https.*\)/\1/p' <<<"$out")
 
 # --- rooms
-if [ $rooms = muc ]; then
+if [ -z "$mux" ]; then
     room=room@conference.$DOMAIN
     c groupchat ann@$DOMAIN secret-ann $room ann "hello room" >/dev/null
     out=$(c mammuc bob@$DOMAIN secret-bob $room bob)
@@ -220,9 +216,9 @@ if [ $rooms = muc ]; then
         eval '[ "$(grep -c ": yes$" <<<"$out")" -ge 5 ] && ! matches ": no$"'
 else
     room=room@conference.$DOMAIN
-    out=$(c groupchat ann@$DOMAIN secret-ann newroom@conference.$DOMAIN ann "hello" ; c mammuc bob@$DOMAIN secret-bob newroom@conference.$DOMAIN bob)
+    out=$(c ownroom ann@$DOMAIN secret-ann newroom@conference.$DOMAIN ann "hello new"; c mammuc bob@$DOMAIN secret-bob newroom@conference.$DOMAIN bob)
     show
-    echo "      (ROOMS=mux: a room joined at a new address by a stock client, as above; docs/rooms.md: only our apps make rooms unless MUX's policy allows it)"
+    check "a room made by joining it, spoken in, its archive read by another" eval 'has "made: result" && matches "^archived newroom@.*hello new"'
     out=$(c muxroom ann@$DOMAIN secret-ann conference.$DOMAIN room)
     check "a room made by MUX's request at conference.$DOMAIN ($out)" matches "^created room@conference"
     c groupchat ann@$DOMAIN secret-ann $room ann "hello room" >/dev/null
@@ -242,7 +238,7 @@ check "ann enables push at push.$DOMAIN" has enabled
 n=$(pushes)
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "ring" >/dev/null
 check "a message to her locked phone is pushed" wait_for 30 more_than "$n"
-if [ $rooms = muc ]; then
+if [ -z "$mux" ]; then
     out=$(c room ann@$DOMAIN secret-ann $room ann)
     check "she stays a member of the room while away (MUC/Sub)" has subscribed
     n=$(pushes)
@@ -266,7 +262,7 @@ if [ -n "$mux" ]; then
     show
     check "two speak there with a stock client and a third reads both back" \
         eval 'matches "^archived lounge@.*hello mux" && matches "^archived lounge@.*hello ann"'
-    client guest localhost 5223 $DOMAIN ann@$DOMAIN ${room} lounge@$muxname 8 > "$state/guest.log" 2>&1 &
+    client guest localhost 5223 $DOMAIN ann@$DOMAIN lounge@$muxname - 8 > "$state/guest.log" 2>&1 &
     held=$!
     wait_for 90 grep -q '^ready \|Traceback\|refused' "$state/guest.log" || true
     wait $held 2>/dev/null || true

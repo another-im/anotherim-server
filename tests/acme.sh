@@ -10,10 +10,10 @@
 # 5223 for the domain and conference without a restart; a second make up
 # asks for nothing; apushd is connected; and ejabberd renews by itself:
 # step-ca's certificates here last a week and a minute, so a minute later
-# ejabberd serves a new one, with no command and no restart. Then
-# MUX=1 at make env: make up asks again, for mux.<domain> too, and
-# ejabberd serves that name, once MUX has connected. Last the same from
-# nothing, with MUX=1 in the first make up. MUX_IMAGE is the group rooms' image. Exit status 0
+# ejabberd serves a new one, with no command and no restart. Last
+# ROOMS=mux from nothing: conference.<domain> is MUX's name then, which
+# ejabberd serves once MUX has connected, and make up asks until it has it.
+# MUX_IMAGE is the group rooms' image. Exit status 0
 # when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -103,31 +103,19 @@ done
 echo "      served: ${s2:-nothing valid}"
 check "ejabberd renews by itself and serves the new one" [ -n "$s2" -a "$s2" != "$s" ]
 
-# MUX=1 newly given: mux.<domain> is asked for and served
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 MUX=1 MUX_IMAGE="$MUX_IMAGE" \
+# from nothing with ROOMS=mux: MUX is not connected yet when ejabberd is asked, and has no certificate to start with
+compose down -v >/dev/null 2>&1
+rm -f "$state/compose.env" "$state/settings.env"
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 ROOMS=mux MUX_IMAGE="$MUX_IMAGE" \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
 COMPOSE_FILE=$COMPOSE_FILE:compose.mux.yaml:compose.mux-acme.yaml:$(tests/noports.sh "$state")
-with_mux() {    # with_mux WHEN: make up, and what it asked for is held and served
-    out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || { echo "      make up ended with an error"; tail -5 <<<"$out"; }
-    grep '^make up' <<<"$out" | sed 's/^/      /' || true
-    check "$1: make up asks for mux.$DOMAIN too" \
-        matches "^make up: asking Let's Encrypt for $DOMAIN, conference.$DOMAIN and mux.$DOMAIN" "$out"
-    listed=$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)
-    check "$1: ejabberd holds one for mux.$DOMAIN" matches "^mux.$DOMAIN[[:space:]]" "$listed"
-    check "$1: and serves it for that name" "$ENGINE" run --rm --network "container:$(compose ps -q ejabberd)" \
-        -v "$STEP_ROOT:/root.crt:ro,z" "$PYTHON_IMAGE" python3 -c "
-import socket, ssl
-ctx = ssl.create_default_context(cafile='/root.crt')
-ctx.wrap_socket(socket.create_connection(('127.0.0.1', 5223)), server_hostname='mux.$DOMAIN').close()"
-}
-with_mux "MUX=1 newly given"
-out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
-check "and a make up after it asks for nothing" eval '! matches "^make up: asking" "$out"'
-# from nothing: MUX is not connected yet when ejabberd is asked, and has no certificate to start with
-compose down -v >/dev/null 2>&1
-with_mux "a new deployment with MUX=1"
+out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || { echo "      make up ended with an error"; tail -5 <<<"$out"; }
+grep '^make up' <<<"$out" | sed 's/^/      /' || true
+check "a new deployment with ROOMS=mux: make up asks for conference.$DOMAIN" \
+    matches "^make up: asking Let's Encrypt for $DOMAIN and conference.$DOMAIN" "$out"
+check "ejabberd holds one for it" matches "^conference.$DOMAIN[[:space:]]" "$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)"
 s=$(served || true)
-check "and the domain's own names with it" [ -n "$s" ]
+check "and serves it for both names" [ -n "$s" ]
 if [ "$fail" != 0 ]; then
     compose logs --tail 40 ejabberd step-ca 2>&1 | tail -60
 fi

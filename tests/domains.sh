@@ -8,7 +8,7 @@
 #
 # Dry, checked: without MORE_DOMAINS nothing of it is written; with it the
 # hosts' list and push.<first> for the others' service discovery go into
-# settings.env and the list into compose.env; with MUX=1 anonymous logins
+# settings.env and the list into compose.env; with ROOMS=mux anonymous logins
 # are the first domain's alone (host_config), the method of the others the
 # accounts'; make env says that uploads, push and the administrator are the
 # first domain's and that a part serves the first alone; a zone is written
@@ -68,7 +68,7 @@ cleanup() {
 on_exit cleanup
 wipe
 
-menv MUX=1 >/dev/null
+menv >/dev/null
 check "without MORE_DOMAINS: nothing of it in settings.env or compose.env" \
     eval '! grep -q "DOMAINS\|HOST_CONFIG\|DISCO_EXTRA" "$state/settings.env" "$state/compose.env"'
 zone1=$(mk dns DOMAIN=$D IP=$IP)
@@ -77,18 +77,16 @@ sed 's/^/      /' <<<"$out" | cut -c1-240
 check "the hosts' list is in settings.env, the first domain first" \
     line "$state/settings.env" "EJABBERD_MACRO_XMPP_DOMAINS=[\"$D\", \"$B\", \"three.domains.test\"]"
 check "push.<first> goes into every domain's service discovery" line "$state/settings.env" "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$D\"]"
-check "anonymous logins (MUX's guests) are the first domain's alone; the others have accounts" \
-    eval 'line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql" && line "$state/settings.env" "EJABBERD_MACRO_HOST_CONFIG={\"$D\": {auth_method: [sql, anonymous]}}"'
 check "compose.env keeps the list" line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"
-check "make env says what is the first domain's, and that a part serves it alone" \
-    eval 'grep -q "push (push.$D) is the first domain.s for all; the administrator is admin@$D alone" <<<"$out" && grep -q "MUX=1 serves $D alone" <<<"$out"'
+check "make env says what is the first domain's" \
+    eval 'grep -q "push (push.$D) is the first domain.s for all; the administrator is admin@$D alone" <<<"$out"'
 zone=$(mk dns DOMAIN=$D IP=$IP)
 check "the first domain's zone is as without" [ "$(sed -n "1,/^\$/p" <<<"$zone" | sed '$d')" = "$zone1" ]
 check "a zone for each other domain: its host, rooms and SRV records" \
     eval 'z=$state/dns.$B.zone; grep -q "^\$ORIGIN $B\.$" $z && grep -qE "^conference +IN A" $z && grep -qE "^_xmpp-client._tcp +IN SRV +0 5 5222 $B\.$" $z && [ -f "$state/dns.three.domains.test.zone" ]'
-check "with no upload, push or part's name of its own" eval '! grep -qE "^(upload|push|mux|sfu) " "$state/dns.$B.zone"'
+check "with no upload, push or part's name of its own" eval '! grep -qE "^(upload|push|sfu) " "$state/dns.$B.zone"'
 check "the certificate's names are all of them" \
-    [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D mux.$D $B conference.$B three.domains.test conference.three.domains.test" ]
+    [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D $B conference.$B three.domains.test conference.three.domains.test" ]
 check "make show names the domains" grep -q "domains  *$D, and beside it $B, three.domains.test" <<<"$(mk show DOMAIN=$D)"
 menv >/dev/null
 check "a make env without it keeps it" line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"
@@ -99,13 +97,14 @@ done
 # ROOMS=mux with more domains: one MUX a domain that has rooms
 T=three.domains.test
 key() { sed -n 's/^COMPONENT_SECRET=//p' "$1"; }
+out=$(menv ROOMS=mux ROOMS_DOMAINS="$D $B")
 first=$(key "$state/mux/env")
-out=$(menv ROOMS=mux CONVERTED=1 ROOMS_DOMAINS="$D $B")
 sed 's/^/      /' <<<"$out" | grep 'rooms' | cut -c1-260
-check "ROOMS=mux beside it: a MUX of its own for the second domain, its env and a secret of its own" \
+check "ROOMS=mux with it: anonymous logins (the guests) are the first domain's alone; the others have accounts" \
+    eval 'line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql" && line "$state/settings.env" "EJABBERD_MACRO_HOST_CONFIG={\"$D\": {auth_method: [sql, anonymous]}}"'
+check "and a MUX of its own for the second domain, its env and a secret of its own" \
     eval 'e=$state/mux-$B/env; line $e "MUX_DOMAIN=conference.$B" && line $e "MUX_SERVER=$B" && [ -n "$(key $e)" ] && [ "$(key $e)" != "$first" ]'
-check "the first domain's MUX keeps its secret and is conference.<first>" \
-    eval 'line "$state/mux/env" "MUX_DOMAIN=conference.$D" && [ "$(key "$state/mux/env")" = "$first" ]'
+check "the first domain's MUX is conference.<first>" line "$state/mux/env" "MUX_DOMAIN=conference.$D"
 check "the server's component map names both, each with its own secret" \
     line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={conference.$D: {password: $first}, conference.$B: {password: $(key "$state/mux-$B/env")}}"
 r=$state/compose.rooms.yaml
@@ -134,14 +133,14 @@ check "and one that names a domain that is not the deployment's" grep -q 'elsewh
 menv ROOMS_DOMAINS= >/dev/null
 check "ROOMS_DOMAINS= : every domain has its MUX, and nobody's accounts are added to the first's policy" \
     eval '[ -f "$state/mux-$T/env" ] && ! grep -q policy-local $r && grep -q "^  mux-three-domains-test:" $r && [ "$(key "$state/mux-$B/env")" = "$second" ]'
-menv ROOMS=muc CONVERTED=1 >/dev/null
-check "back to the server's own rooms: no compose.rooms.yaml, the map names mux.<first> alone with its secret" \
-    eval '[ ! -e $r ] && ! grep -q compose.rooms "$state/compose.env" && line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$D: {password: $first}}"'
+menv ROOMS=muc >/dev/null
+check "back to the server's own rooms: no MUX among compose's files and no guests" \
+    eval '! grep -q compose.rooms "$state/compose.env" && ! grep -q compose.mux "$state/compose.env" && ! grep -q "HOST_CONFIG" "$state/settings.env"'
 out=$(menv ROOMS_DOMAINS="$D" || true)
 check "ROOMS_DOMAINS without ROOMS=mux is refused" grep -q 'ROOMS_DOMAINS is for ROOMS=mux with MORE_DOMAINS' <<<"$out"
 menv MORE_DOMAINS= >/dev/null
 check "MORE_DOMAINS= clears it: one domain as before" \
-    eval '! grep -q "DOMAINS\|HOST_CONFIG\|DISCO_EXTRA" "$state/settings.env" "$state/compose.env" && line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=[sql, anonymous]"'
+    eval '! grep -q "DOMAINS\|HOST_CONFIG\|DISCO_EXTRA" "$state/settings.env" "$state/compose.env" && line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql"'
 for s in prosody openfire; do
     out=$(mk env DOMAIN=${s:0:1}.$D IP=$IP SERVER=$s MORE_DOMAINS=$B || true); echo "      $(head -1 <<<"$out")"
     check "SERVER=$s refuses it with its reason, and nothing is written" \

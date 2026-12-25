@@ -71,7 +71,7 @@ if [ -n "${FPUSH_IMAGE:-}" ]; then  # with a key of nobody's: it connects to the
     echo '{"app": {"type": "apple", "is_default_module": true, "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "x", "topic": "im.example"}}}' > "$fk/modules.json"
     settings+=(PUSH_SERVICE=fpush FPUSH_KEYS="$fk" FPUSH_IMAGE="$FPUSH_IMAGE")
 fi
-mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" MUX=1 MUX_IMAGE="$MUX_IMAGE" \
+mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" ROOMS=mux MUX_IMAGE="$MUX_IMAGE" \
     TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" NTFY=1 2>&1 | sed 's/^/      /'
 [ -z "${fk:-}" ] || rm -r "$fk"
 mk certs-selfsigned >/dev/null

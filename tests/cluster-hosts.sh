@@ -139,7 +139,7 @@ PY
 
 echo "1. host A, the first node"
 common=(MODE=cluster SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_IMAGE=$APUSHD_IMAGE
-        POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity ${MUX_IMAGE:+MUX=1 MUX_IMAGE="$MUX_IMAGE" CLUSTER="$ipA $ipB $ipC"})
+        POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE" CLUSTER="$ipA $ipB $ipC"})
 mk a env IP=192.0.2.21 NODE=$ipA SQL_PASSWORD=$sqlpw "${common[@]}" >/dev/null
 mk a certs-selfsigned >/dev/null
 envA=$work/a/state/$DOMAIN/compose.env
@@ -227,13 +227,13 @@ check "and one on host C ($out)" has "info: result $ipA"
 rm -f "$complog"
 else
     # MUX as an operator has it: on host A alone (B and C were made with SEED)
-    muxed() { [ -n "$(hc "$1" ps -q mux 2>/dev/null)" ] && grep -q "connected as mux.$DOMAIN" <<<"$(hc "$1" logs mux 2>&1)"; }
+    muxed() { [ -n "$(hc "$1" ps -q mux 2>/dev/null)" ] && grep -q "connected as conference.$DOMAIN" <<<"$(hc "$1" logs mux 2>&1)"; }
     wait_for 90 muxed a || true
     check "MUX runs on host A and is connected" muxed a
     for h in b c; do check "and none runs on host ${h^^}" [ -z "$(hc $h config --services | grep -x mux)" ]; done
-    out=$(x muxroom $ipB 5223 "ann@$DOMAIN" secret-ann "mux.$DOMAIN" town 2>&1 || true)
-    check "a room made by a user on host B ($out)" has "created town@mux.$DOMAIN"
-    talk() { out=$(x xmuc 5223 "town@mux.$DOMAIN" "ann@$DOMAIN" secret-ann $1 "bob@$DOMAIN" secret-bob $2 "fay@$DOMAIN" secret-fay $3 2>&1 || true); has "three gets two's message: yes" "owner gets two's message: yes" "two gets three's message: yes"; }
+    out=$(x muxroom $ipB 5223 "ann@$DOMAIN" secret-ann "conference.$DOMAIN" town 2>&1 || true)
+    check "a room made by a user on host B ($out)" has "created town@conference.$DOMAIN"
+    talk() { out=$(x xmuc 5223 "town@conference.$DOMAIN" "ann@$DOMAIN" secret-ann $1 "bob@$DOMAIN" secret-bob $2 "fay@$DOMAIN" secret-fay $3 2>&1 || true); has "three gets two's message: yes" "owner gets two's message: yes" "two gets three's message: yes"; }
     check "users on the three hosts in it" talk $ipA $ipB $ipC
     hc a stop -t 60 ejabberd >/dev/null 2>&1; t=$(date +%s)
     wait_for 90 talk $ipB $ipC $ipB || true
@@ -253,8 +253,8 @@ check "each node by name" eval 'zone_has node1 A 192.0.2.21 && zone_has node2 A 
 check "an SRV target per node for clients, direct TLS and servers, equal priority and weight" \
     eval 'for n in 1 2 3; do zone_has _xmpp-client._tcp SRV "0 5 5222 node$n.$DOMAIN." && zone_has _xmpps-client._tcp SRV "0 5 5223 node$n.$DOMAIN." &&
         zone_has _xmpp-server._tcp SRV "0 5 5269 node$n.$DOMAIN." || exit 1; done'
-check "no SRV target of the server's own is the domain itself (a part's is: it has every node's address)" \
-    eval '! grep -v "^_xmpp-server._tcp.mux " <<<"$out" | grep -q "IN SRV .* $DOMAIN\.\$"'
+check "no SRV target is the domain itself" \
+    eval '! grep -q "IN SRV .* $DOMAIN\.\$" <<<"$out"'
 
 echo "5. make leave, and back"
 rc=0; out=$(mk b leave 2>&1) || rc=$?

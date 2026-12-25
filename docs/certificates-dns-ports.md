@@ -12,7 +12,6 @@ It must name:
 | name | when |
 |---|---|
 | `<domain>`, `conference.<domain>` | always |
-| `mux.<domain>` | `MUX=1` beside the server's own rooms |
 | every domain of `MORE_DOMAINS` and its `conference.` | with more domains |
 
 `upload.<domain>`, `web.<domain>`, `ntfy.<domain>` and `sfu.<domain>` are your TLS proxy's names;
@@ -46,9 +45,9 @@ certbot leaves them. A wildcard certificate will do.
 
 | records | for |
 |---|---|
-| A, AAAA | `<domain>`, `conference`, `upload`; with parts `mux`, `sfu`, `web`, `ntfy` |
+| A, AAAA | `<domain>`, `conference`, `upload`; with `ROOMS=mux` `sfu`; with parts `web`, `ntfy` |
 | SRV `_xmpp-client._tcp` 5222, `_xmpps-client._tcp` 5223 | clients |
-| SRV `_xmpp-server._tcp` 5269, also for `conference`, `mux` | other servers |
+| SRV `_xmpp-server._tcp` 5269, also for `conference` | other servers |
 | SRV `_stun`, `_turn`, udp and tcp, 3478 | calls |
 
 `telegram.<domain>`, `proxy.<domain>` and `pubsub.<domain>` need no record.
@@ -70,7 +69,7 @@ Never add `_xmpps-server`: there is no direct TLS port for servers.
 | 5451 tcp (`NTFY_PORT`) | [ntfy](ntfy.md), on the host's loopback, with `NTFY=1` | your proxy |
 | 5444 tcp (`TACKYGRAM_HTTPS_PORT`) | Telegram's files, with `TACKYGRAM=1` | everybody |
 | 50300-50399 udp (`TACKYGRAM_CALL_PORTS`) | Telegram calls, with `TACKYGRAM=1` | everybody |
-| 50000-50200 udp, 7881 tcp | voice in MUX's rooms, with `MUX=1` | everybody |
+| 50000-50200 udp, 7881 tcp | voice, with `ROOMS=mux` | everybody |
 | 3479 udp, 5349 tcp | TURN for that voice | everybody |
 | 7880 tcp | its signalling, on the host's loopback | your proxy |
 | 4370, 5347, 5348, 5350-5352, 5432 tcp | a cluster, on the private address | the nodes alone |

@@ -25,9 +25,9 @@
 #   make fpush-image                   fpush, Monal's push service, built from source for PUSH_SERVICE=fpush
 #   make test-push-fpush [SERVER=...] [WAY=instead|foreign]
 #                                      live: Monal's fpush in apushd's place, and as another server's push service (tests/push-fpush.sh)
-#   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
+#   make test-ejabberd [SETTINGS="ROOMS=mux ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
-#   make test-prosody-mux [ROOMS_AS=side|rooms]  live: MUX inside a Prosody deployment, beside its rooms or as them (tests/prosody-mux.sh)
+#   make test-prosody-mux         live: MUX as the rooms of a Prosody deployment (tests/prosody-mux.sh)
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
@@ -41,7 +41,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUSH_SERVICE=] [PUSH_SERVICE=fpush FPUSH_KEYS=...] [MUX=1]
+#            [PUSH_SERVICE=] [PUSH_SERVICE=fpush FPUSH_KEYS=...]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1] [OPEN_REGISTRATION=1]] [SERVER=openfire [HEAP=512m]]
 #            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux] [MORE_DOMAINS="b.example c.example"]
@@ -67,7 +67,7 @@
 #   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
 #                                      the same files, modes and bytes (tests/compat.sh; no image needed)
-#   make test-mux                     make env MUX=1, make dns and compose config with compose.mux.yaml;
+#   make test-mux                     make env ROOMS=mux, make dns and compose config with compose.mux.yaml;
 #                                      with MUX_IMAGE present, the overlay up for real (tests/mux.sh)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make pg-schema DOMAIN=...          ejabberd/sql/ (ejabberd/sql/init.sh) into the PostgreSQL: the
@@ -106,9 +106,7 @@ APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6.0-rc2
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7.0-rc2
 # (no released image yet: make env takes DELTAGRAM=1 only with an image given, components/deltagram/component)
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:latest
-# (the tests' default. A deployment's is its description's: mux:0.4.0-rc2 beside
-# the server's own rooms, and with ROOMS=mux the 0.4 line, which alone lets
-# an ordinary client make a room; components/mux/component)
+# (the tests' default. A deployment's is its description's, components/mux/component)
 MUX_IMAGE ?= $(REGISTRY)/mux:0.4.0-rc2
 # the bundled PostgreSQL (compose.postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -188,13 +186,12 @@ test-prosody:
 	    DELTAGRAM_IMAGE=$(DELTAGRAM_IMAGE) IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE),$(REGISTRY)/anotherim-server-prosody:$(or $(VERSION),dev)) tests/prosody.sh
 
 # The group rooms inside a Prosody deployment, as a person with a stock
-# client meets them: beside Prosody's own rooms (ROOMS_AS=side, MUX=1) or in
-# their place (ROOMS_AS=rooms, ROOMS=mux) (tests/prosody-mux.sh). And
+# client meets them (tests/prosody-mux.sh). And
 # Prosody by combination: which push modules, which of ours, one run each
 # (tests/prosody-combos.sh).
 .PHONY: test-prosody-mux test-prosody-combos
 test-prosody-mux:
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh $(ROOMS_AS)
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh
 test-prosody-combos:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-combos.sh $(PUSH) $(OURS)
 
@@ -225,7 +222,7 @@ test-fail2ban:
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) WAIT=$(WAIT) tests/fail2ban.sh
 
 # A deployment on ejabberd as make env writes it, with the settings of
-# SETTINGS (make env's own: SETTINGS="MUX=1 TACKYGRAM=1", "ROOMS=mux", ...;
+# SETTINGS (make env's own: SETTINGS="ROOMS=mux TACKYGRAM=1", ...;
 # none: the default), used as a person uses it (tests/ejabberd.sh). DOMAIN
 # and COMPOSE_PROJECT_NAME in the environment place the run.
 .PHONY: test-ejabberd
@@ -263,7 +260,7 @@ test-push-mux: image
 test-push-dead: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-dead.sh
 
-# Guests: anonymous logins on the domain with MUX=1, what a guest may do,
+# Guests: anonymous logins on the domain with ROOMS=mux, what a guest may do,
 # everything of it gone when it leaves; the accounts' logins and
 # registration as before; with MUX_IMAGE a channel of the group rooms. ~1 min.
 test-guests: image
@@ -342,7 +339,7 @@ test-deltagram:
 test-compat:
 	tests/compat.sh
 
-# The group rooms' deployment without its image: make env MUX=1, make dns,
+# The group rooms' deployment without its image: make env ROOMS=mux, make dns,
 # certs-selfsigned and compose config with compose.mux.yaml (tests/mux.sh).
 test-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/mux.sh
@@ -357,8 +354,7 @@ test-ntfy:
 test-push-ntfy:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-ntfy.sh $(SERVER)
 
-# Megolm channels with real clients (tests/megolm.sh): MUX beside the
-# server and libtacky's device in MUX channels in Megolm mode
+# Megolm channels with real clients (tests/megolm.sh): ROOMS=mux and libtacky's device in MUX channels in Megolm mode
 # (a text channel, a voice channel's chat); the server names no claim
 # service, so the one-time keys are asked of the devices themselves, and one
 # that is off is reached with its fallback key. IMAGE (the server's, default
@@ -504,9 +500,8 @@ pg-schema:
 # mistyped or a registry away then leaves the old containers running (the
 # engine is asked, not compose, which asks for a :latest that is here too). Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
-# and conference.<domain> and mux.<domain>
-# with MUX=1, asked for when ejabberd holds none for one of them (a fresh
-# database volume, MUX=1 newly given: ask-cert.sh); it is kept there
+# and conference.<domain>, asked for when ejabberd holds none for one of
+# them (a fresh database volume: ask-cert.sh); it is kept there
 # and ejabberd renews it. With SERVER=prosody the service acme asks by
 # itself, and Prosody (Openfire) starts once it has one.
 up:

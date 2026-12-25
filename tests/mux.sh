@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The group rooms' deployment: make env MUX=1, make dns, make certs-selfsigned
+# The group rooms' deployment: make env ROOMS=mux, make dns, make certs-selfsigned
 # and compose config with compose.mux.yaml, for the test domain muxrig.test,
 # dry (nothing runs but python3 in a container, for reading compose's
 # JSON); then, when the component's image is there (MUX_IMAGE), the overlay
@@ -8,15 +8,14 @@
 #
 #   tests/mux.sh       `make test-mux`
 #
-# Checked: the component's env (mux.<domain>, the server's domain, its own
+# Checked: the component's env (conference.<domain>, the server's domain, its own
 # listener's port and its own secret, the one secrets.env's hosts map for
-# mux.<domain> holds, not the other components'), 0600 in a 0700
+# conference.<domain> holds, not the other components'), 0600 in a 0700
 # directory, rewritten and the secret kept by a second make env;
-# compose.env's file list, image and public address; make env without
-# MUX, or with MUX=0, dropping it all, and MUX=2 refused; make dns's A,
-# AAAA and servers' SRV for mux and the A for sfu with MUX=1 given and when
-# compose.env has it, and none without; the self-signed certificate naming
-# mux.<domain>; compose config valid with the file, the component in
+# compose.env's file list, image and public address; ROOMS=muc
+# dropping it all; make dns's A, AAAA and servers' SRV for conference and the
+# A for sfu, also with ROOMS=mux given to it, and no sfu without; the
+# self-signed certificate naming conference.<domain>; compose config valid with the file, the component in
 # a network of its own with its env, the box's command (the public
 # address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
 # volumes, the voice ports published on it and no other, the mux-tls
@@ -30,7 +29,7 @@
 # (given, or the old default kept from the gateway's env) or the TURN
 # relay's refused, and TACKYGRAM_TEST_DC=1 and other lines added by hand
 # to tackygram/env kept by the next make env (TACKYGRAM_TEST_DC= drops it).
-# Live: the component logs connected as mux.<domain>, mux-tls copied the
+# Live: the component logs connected as conference.<domain>, mux-tls copied the
 # certificate, the box started livekit-server. Exit status 0 when every
 # check holds.
 set -euo pipefail
@@ -67,14 +66,14 @@ mdns() {    # mdns SETTING...: make dns for the test domain, the zone's path
 }
 
 rm -rf "$state"
-out=$(menv MUX=1)
+out=$(menv ROOMS=mux)
 echo "$out" | sed 's/^/      /'
 env=$state/mux/env
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
-check "make env MUX=1 writes the component's env: mux.<domain>" line "$env" "MUX_DOMAIN=mux.$DOMAIN"
+check "make env ROOMS=mux writes the component's env: conference.<domain>" line "$env" "MUX_DOMAIN=conference.$DOMAIN"
 check "the server's domain" line "$env" "MUX_SERVER=$DOMAIN"
-mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={mux\.'"$DOMAIN"': {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
-check "secrets.env holds the group rooms' listener: mux.<domain> and a secret" [ -n "$mux_secret" ]
+mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={conference\.'"$DOMAIN"': {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
+check "secrets.env holds the group rooms' listener: conference.<domain> and a secret" [ -n "$mux_secret" ]
 check "the component's secret is that one, not the others'" \
     eval '[ "$mux_secret" != "$secret" ] && line "$env" "COMPONENT_SECRET=$mux_secret"'
 check "the port is its own listener's" line "$env" "MUX_PORT=5348"
@@ -83,23 +82,22 @@ check "the env is 0600, its directory 0700" \
 check "compose.env names compose.mux.yaml, the image and the public address" \
     eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.mux.yaml &&
           line "$state/compose.env" "MUX_IMAGE=$MUX_IMAGE" && line "$state/compose.env" "MUX_PUBLIC_IP=$IP"'
-check "make env says so" grep -q "^make env: group rooms (MUX): mux.$DOMAIN" <<<"$out"
-menv MUX=1 CERTS=acme >/dev/null
+check "make env says so" grep -q "^make env: group rooms (MUX): conference.$DOMAIN" <<<"$out"
+menv CERTS=acme >/dev/null
 check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$mux_secret"
 check "with CERTS=acme the files come after acme's, the certificate overlay last" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
 # a make env given only the domain and address keeps CERTS and the parts
 menv >/dev/null
-check "and a make env given neither MUX nor CERTS keeps both" \
+check "and a make env given neither ROOMS nor CERTS keeps both" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
 menv CERTS=files >/dev/null
 
 zone=$(mdns)
 sed 's/^/      /' "$zone"
-check "make dns (compose.env has MUX): mux's A and AAAA" \
-    eval 'grep -qE "^mux +IN A +$IP\$" "$zone" && grep -qE "^mux +IN AAAA +$IP6\$" "$zone"'
-check "and its servers' SRV to the domain on 5269" \
-    grep -qE "^_xmpp-server\._tcp\.mux +IN SRV +0 5 5269 $DOMAIN\.\$" "$zone"
+check "make dns: conference's A and AAAA, its servers' SRV to the domain on 5269, and no mux" \
+    eval 'grep -qE "^conference +IN A +$IP\$" "$zone" && grep -qE "^conference +IN AAAA +$IP6\$" "$zone" &&
+          grep -qE "^_xmpp-server\._tcp\.conference +IN SRV +0 5 5269 $DOMAIN\.\$" "$zone" && ! grep -q "^mux " "$zone"'
 check "and sfu's A and AAAA, for the voice signalling's TLS proxy" \
     eval 'grep -qE "^sfu +IN A +$IP\$" "$zone" && grep -qE "^sfu +IN AAAA +$IP6\$" "$zone"'
 
@@ -115,7 +113,7 @@ for n, s in json.load(sys.stdin)["services"].items():
     for p in s.get("ports", []) if sys.argv[1:] in ([], [n]) else []:
         print("%s:%s:%s/%s" % (p.get("host_ip", ""), p.get("published"), p["target"], p.get("protocol", "tcp")))' "$@"
 }
-menv MUX=1 >/dev/null
+menv >/dev/null
 check "compose config is valid with compose.mux.yaml" config >/dev/null
 cfg=$(config || true)
 got=$(ports ejabberd <<<"$cfg" | sort)
@@ -132,7 +130,7 @@ assert m["image"] == sys.argv[1], m["image"]
 assert "network_mode" not in m, m["network_mode"]
 e=m["environment"]
 assert e["MUX_HOST"] == "ejabberd"
-assert e["MUX_DOMAIN"] == "mux." + sys.argv[2]
+assert e["MUX_DOMAIN"] == "conference." + sys.argv[2]
 assert e["MUX_SERVER"] == sys.argv[2]
 assert e["COMPONENT_SECRET"] == sys.argv[3]
 assert e["MUX_PORT"] == "5348"
@@ -168,7 +166,7 @@ if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
         local name=$1; shift
         "$ENGINE" rm -f "$name" >/dev/null 2>&1 || true
         "$ENGINE" run -d --name "$name" -p 127.0.0.1::7880 -e COMPONENT_SECRET=rig-secret-$$ \
-            -e MUX_DOMAIN=mux.$DOMAIN "$MUX_IMAGE" -data /var/lib/mux -port 9 -public-ip "$IP" \
+            -e MUX_DOMAIN=conference.$DOMAIN "$MUX_IMAGE" -data /var/lib/mux -port 9 -public-ip "$IP" \
             -voice builtin -turn off -voice-turn-udp 0 "$@" >/dev/null
         "$ENGINE" port "$name" 7880/tcp | head -1
     }
@@ -189,7 +187,7 @@ if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
 else
     echo "skip  live: the component's bind, no image $MUX_IMAGE"
 fi
-menv MUX=1 CERTS=acme >/dev/null
+menv CERTS=acme >/dev/null
 check "with CERTS=acme mux-tls reads the database volume too" \
     python -c 'import json,sys
 t=json.load(sys.stdin)["services"]["mux-tls"]
@@ -202,8 +200,8 @@ assert tv["/database"]["type"] == "volume" and tv["/database"].get("read_only")'
 # beforehand, so make env hands nothing to the container's user.
 mkdir -p "$state/tackygram" && touch "$state/tackygram/key"
 tg=$state/tackygram/env
-out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused)
-check "make env MUX=1 TACKYGRAM=1: the gateway's calls on 50300-50399 by default" \
+out=$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused)
+check "make env TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by default" \
     eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && line "$state/compose.env" TACKYGRAM_CALL_PORTS=50300-50399'
 check "compose config then publishes no UDP port twice" \
     eval 'u=$(config | ports | grep /udp | cut -d: -f2); [ -n "$u" ] && [ -z "$(sort <<<"$u" | uniq -d)" ] && grep -qx 50300 <<<"$u"'
@@ -211,20 +209,20 @@ tgsecret=$(sed -n "s/^EJABBERD_MACRO_TELEGRAM_COMPONENT={telegram\.$DOMAIN: {pas
 check "the gateway on its own component listener (5350) with its own secret" \
     eval '[ -n "$tgsecret" ] && line "$tg" "COMPONENT_SECRET=$tgsecret" && python -c "import json,sys
 assert json.load(sys.stdin)[\"services\"][\"tackygram\"][\"command\"][-2:] == [\"-port\", \"5350\"]" <<<"$(config)"'
-out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50100-50199 || true)
+out=$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50100-50199 || true)
 check "a range inside the voice's is refused" grep -q "TACKYGRAM_CALL_PORTS=50100-50199 overlaps the group rooms' voice" <<<"$out"
 sed -i 's/^TACKYGRAM_CALL_PORTS=.*/TACKYGRAM_CALL_PORTS=50000-50099/' "$tg"
-out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused || true)
+out=$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused || true)
 check "and so is the old default, kept from the gateway's env" \
     eval 'grep -q "TACKYGRAM_CALL_PORTS=50000-50099 overlaps the group rooms" <<<"$out" && line "$tg" TACKYGRAM_CALL_PORTS=50000-50099'
-check "and one over the TURN relay, without MUX too" \
-    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv MUX=0 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=49100-49160 || true)"
+check "and one over the TURN relay" \
+    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=49100-49160 || true)"
 check "and a range upside down" \
     grep -q "TACKYGRAM_CALL_PORTS is a range" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50399-50300 || true)"
-menv MUX=0 TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
+menv ROOMS=muc CONVERTED=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
 check "without MUX the old default stands" line "$tg" TACKYGRAM_CALL_PORTS=50000-50099
 printf '%s\n' 'TACKYGRAM_TEST_DC=1' 'TACKYGRAM_LOG=debug' '# a note' "TACKYGRAM_EXTRA=a b='c'" >> "$tg"
-out=$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50300-50399)
+out=$(menv ROOMS=mux CONVERTED=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50300-50399)
 check "a later make env keeps TACKYGRAM_TEST_DC=1 added by hand, once" \
     eval '[ "$(grep -c "^TACKYGRAM_TEST_DC=" "$tg")" = 1 ] && line "$tg" TACKYGRAM_TEST_DC=1'
 kept() { line "$tg" TACKYGRAM_LOG=debug && line "$tg" "TACKYGRAM_EXTRA=a b='c'" &&
@@ -233,44 +231,44 @@ check "and the other KEY=value lines as they were, once each" kept
 check "its own lines rewritten (the new range), the env still 0600" \
     eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && [ "$(stat -c %a "$tg")" = 600 ]'
 check "make env says the gateway is on Telegram's test servers" grep -q "telegram.$DOMAIN on Telegram's test servers" <<<"$out"
-menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC= >/dev/null
+menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC= >/dev/null
 check "TACKYGRAM_TEST_DC= at make env drops it, the other lines kept" \
     eval '! grep -q "^TACKYGRAM_TEST_DC=" "$tg" && line "$tg" TACKYGRAM_LOG=debug'
 check "TACKYGRAM_TEST_DC=yes is refused" \
-    grep -q "TACKYGRAM_TEST_DC is 0 or 1" <<<"$(menv MUX=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC=yes || true)"
+    grep -q "TACKYGRAM_TEST_DC is 0 or 1" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC=yes || true)"
 
 menv TACKYGRAM=0 CERTS=files >/dev/null
-check "make env without MUX keeps it, TACKYGRAM=0 drops the gateway" \
+check "make env without ROOMS keeps it, TACKYGRAM=0 drops the gateway" \
     eval 'grep -q "compose.mux.yaml" "$state/compose.env" && ! grep -q "compose.tackygram\|^TACKYGRAM_" "$state/compose.env"'
-menv MUX=0 >/dev/null
-check "make env MUX=0: no file, no image, no address" \
+menv ROOMS=muc CONVERTED=1 >/dev/null
+check "make env ROOMS=muc: no file, no image, no address" \
     eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
-check "MUX=2 is refused" grep -q "MUX is 0 or 1" <<<"$(menv MUX=2 || true)"
-check "and so is DELTAGRAM=yes" grep -q "DELTAGRAM is 0 or 1" <<<"$(menv DELTAGRAM=yes || true)"
+check "DELTAGRAM=yes is refused" grep -q "DELTAGRAM is 0 or 1" <<<"$(menv DELTAGRAM=yes || true)"
 zone=$(mdns)
-check "make dns then lists no mux or sfu record" eval '! grep -qE "^(mux|sfu|_xmpp-server\._tcp\.mux) " "$zone"'
-zone=$(mdns MUX=1)
-check "make dns MUX=1 lists it all the same" grep -qE "^mux +IN A +$IP\$" "$zone"
+check "make dns then lists no sfu" eval '! grep -q "^sfu " "$zone"'
+zone=$(mdns ROOMS=mux)
+check "make dns ROOMS=mux lists it all the same" grep -qE "^sfu +IN A +$IP\$" "$zone"
+check "and MUX=1 is refused there too" grep -q "MUX=1 is ROOMS=mux now" <<<"$(make -C "$root" --no-print-directory -s dns DOMAIN=$DOMAIN IP=$IP MUX=1 2>&1 || true)"
 
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
-check "make certs-selfsigned names mux.<domain>" \
-    eval 'openssl x509 -in "$state/certs/server.pem" -noout -checkhost "mux.$DOMAIN" | grep -q "does match"'
+check "make certs-selfsigned names conference.<domain>" \
+    eval 'openssl x509 -in "$state/certs/server.pem" -noout -checkhost "conference.$DOMAIN" | grep -q "does match"'
 check "and state/<domain> is 0700, the key no other host user's" [ "$(stat -c %a "$state")" = 700 ]
 
 # Live, with the component's image: the overlay up, the component
 # connected, its certificate synced, the box's voice server started.
 if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     project_free
-    menv MUX=1 >/dev/null
+    menv ROOMS=mux CONVERTED=1 >/dev/null
     up=1
     upout=$(cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d 2>&1) || echo "$upout" | tail -8 | sed 's/^/      up: /'
     logs() { (cd "$root" && $COMPOSE --env-file "$state/compose.env" logs --no-log-prefix "$1" 2>/dev/null); }
     for _ in $(seq 90); do
-        logs mux | grep "connected as mux.$DOMAIN" >/dev/null && break
+        logs mux | grep "connected as conference.$DOMAIN" >/dev/null && break
         sleep 1
     done
     logs mux | tail -8 | sed 's/^/      mux: /'
-    check "live: the component connects as mux.$DOMAIN" eval 'logs mux | grep "connected as mux.$DOMAIN" >/dev/null'
+    check "live: the component connects as conference.$DOMAIN" eval 'logs mux | grep "connected as conference.$DOMAIN" >/dev/null'
     check "live: mux-tls copied the server's certificate for it" eval 'logs mux-tls | grep "tls-sync: the gateway.s certificate from" >/dev/null'
     check "live: the box started its voice server (LiveKit)" eval 'logs mux | grep -i "livekit" >/dev/null'
     # The signalling where the host's TLS proxy looks for it: the host's

@@ -6,8 +6,8 @@
 #
 #   tests/message-bounds.sh [ejabberd|prosody|openfire]      `make test-message-bounds [SERVER=prosody]`
 #
-# IMAGE is the deployment's image. With MUX_IMAGE the group rooms run beside it
-# (MUX=1), and the most a client may send goes into a room of theirs, which
+# IMAGE is the deployment's image. With MUX_IMAGE the rooms are MUX's
+# (ROOMS=mux), and the most a client may send goes into a room of theirs, which
 # adds its own to each copy. The databases are in memory; the servers'
 # limits on a client's bytes a second are raised, for the test alone; nothing
 # is published on the host. KEEP=1 leaves the rig up.
@@ -61,7 +61,7 @@ cert() {    # cert NAME SAN...: RIG/NAME.crt and .key under the rig's CA
 }
 
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-    $([ $SERVER != ejabberd ] || echo POW_DIFFICULTY=1) ${MUX_IMAGE:+MUX=1 MUX_IMAGE="$MUX_IMAGE"} REGISTRATION_TIMEOUT=infinity >/dev/null
+    $([ $SERVER != ejabberd ] || echo POW_DIFFICULTY=1) ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE"} REGISTRATION_TIMEOUT=infinity >/dev/null
 mkdir -p "$RIG/friend" "$state/certs"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=message bounds rig CA" \
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
@@ -144,14 +144,14 @@ done
 peer_up() { compose exec -T friend prosodyctl register eve $PEER secret-eve >/dev/null 2>&1; }
 wait_for 60 peer_up || { echo "the other server did not start"; compose logs --tail 30 friend; exit 1; }
 if [ -n "${MUX_IMAGE:-}" ]; then
-    mux_up() { local l; l=$(compose logs --no-log-prefix mux 2>&1) && grep "connected as mux.$DOMAIN" <<<"$l" >/dev/null; }
+    mux_up() { local l; l=$(compose logs --no-log-prefix mux 2>&1) && grep "connected as conference.$DOMAIN" <<<"$l" >/dev/null; }
     wait_for 120 mux_up || { echo "MUX did not connect"; compose logs --tail 30 mux; exit 1; }
 fi
 # the component is the push service's name: apushd leaves it to the test
 compose stop apushd >/dev/null 2>&1
 secret=$(sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json" 2>/dev/null || as_root sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json")
 out=$(timeout 900 "$ENGINE" run --rm --cpus 0.5 -e UNDECODED=$([ $SERVER != ejabberd ] || echo 1) --network "container:$(compose ps -q $SERVER)" -v "$here/xmpp-client.py:/t/xmpp-client.py:ro,z" \
-    -v "$here/message-bounds.py:/t/message-bounds.py:ro,z" "$PYTHON_IMAGE" python3 /t/message-bounds.py localhost 5223 $DOMAIN $PEER $PEER push.$DOMAIN "$secret" ${MUX_IMAGE:+mux.$DOMAIN} 2>&1 | tee "$RIG/client.log" || true)
+    -v "$here/message-bounds.py:/t/message-bounds.py:ro,z" "$PYTHON_IMAGE" python3 /t/message-bounds.py localhost 5223 $DOMAIN $PEER $PEER push.$DOMAIN "$secret" ${MUX_IMAGE:+conference.$DOMAIN} 2>&1 | tee "$RIG/client.log" || true)
 sed 's/^/      /' <<<"$out"
 
 no="not delivered, modify policy-violation"

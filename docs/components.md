@@ -36,21 +36,21 @@ the descriptions say; run it after adding one.
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
 | `image_default` | the image under `REGISTRY` when none is given and the deployment names none. A name with its registry is somebody else's image, taken as it is, by digest | `mux:0.4.0-rc2` |
 | `once` | `1`: it has no `secret` and still runs once in a cluster, on the host with `PARTS_HERE=1` | `1` (ntfy) |
-| `image_rooms`, `image_rooms_note` | that default when the part is the rooms' service (`ROOMS=<name>`), and a few words `make env` says of it | `mux:0.4.0-rc2`, `a pre-release of MUX` |
+| `image_note` | with `rooms_as`: a few words `make env` says of that default | `a pre-release of MUX` |
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
 | `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |
 | `compose_<server>` | its compose file with that server; no such line means it does not go with that server yet | `compose.mux.yaml` |
 | `no_<server>` | why it has no compose file for a server that has all it needs, in a line; without it the refusal says there is none yet | |
 | `compose_<server>_acme` | one more file with `CERTS=acme` | `compose.mux-acme.yaml` |
 | `compose_<server>_cluster` | its file with `MODE=cluster`, in place of `compose_<server>`: the service, named as the part's directory, on a network of its own and connecting to `nodes` (`state/<domain>/compose.nodes.yaml` gives it the address of every node). A part with a `secret` runs once, on the host with `PARTS_HERE=1` | `compose.mux-cluster.yaml` |
-| `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `mux federated the group rooms ...` |
+| `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `sfu host the voice signalling ...` |
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
-| `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. Its own name is then not used: its secret's map, its env, the zone and the certificate's names follow (`rooms_label`, `part_names` in frame.sh) | `conference` |
+| `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. It is never beside the server's own: its switch follows `ROOMS`, and given by hand it is refused (`rooms_alone` in frame.sh) | `conference` |
 | `rooms_many` | it can be the rooms of several domains, an instance each (its hooks make them); without it `ROOMS=<name>` beside `MORE_DOMAINS` is refused | `1` |
 | `said` | how the operator asks for it, when that is not `SWITCH=1`: its switch is then an inner one, set by the setting named (`push_setting` in frame.sh) | `PUSH_SERVICE=fpush` |
 | `default`, `without` | `default=1`: on unless its switch is 0; its service is in the servers' own compose files, and `without` is the one compose file that leaves it out | `1`, `compose.no-apushd.yaml` (apushd) |
 | `secret_on` | the map and secret are made when the part is first on, not for every deployment (a part added later: existing deployments get no new line) | `1` (matrigram) |
-| `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
+| `guests` | 1: its rooms take guests, who log in anonymously (the server then takes anonymous logins) | `1` |
 | `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | |
 | `signs_in` | the service of the part that asks the server about everybody's passwords, from its one address, and bounds the guessing by the visitors' own: Openfire's limit on failed logins leaves it alone (`SIGN_IN_HOSTS`; ejabberd exempts private addresses, Prosody has no limit) | |
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
@@ -157,7 +157,7 @@ there from the first `make env` until the first `make up`), and
 `CONVERTED=1` lets the change through. MUX's line:
 
 ```
-fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behind in their MUX's store, which would not be run any more | the rooms' conversion is written, not released yet
+fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behind in their MUX's store, which would not be run any more | nothing moves a room from one service to the other
 ```
 
 Everything a part does not name stays free: turning it on and off (its

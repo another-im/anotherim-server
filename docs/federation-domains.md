@@ -14,7 +14,7 @@ make up  DOMAIN=<domain>
 | a list, by spaces or commas | those domains and their subdomains, both ways | yes | no | no |
 
 - `make env` refuses what a server cannot do.
-- The deployment's own names (`conference.`, `push.`, `mux.`) always work among
+- The deployment's own names (`conference.`, `push.`) always work among
   its users.
 - The Matrix gateway to come needs `FEDERATION=on`, unless `MATRIX_FEDERATION=on`
   says that it may federate all the same.
@@ -44,7 +44,6 @@ enter every domain's records first: one name that fails, fails the order.
 | | push, `push.<first>` |
 | | guests, `FEDERATION` |
 | | the Telegram gateway: only the first domain's users can use it |
-| | MUX: the others' accounts are to it users of another server |
 
 `admin@` of another domain is an ordinary account that no client can register.
 

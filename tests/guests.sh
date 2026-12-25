@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Guests: anonymous logins on the domain itself (MUX=1), end to end on the
-# image with the environment `make env` writes, a real client and, when its
-# image is there, the group rooms' component beside the server.
+# Guests: anonymous logins on the domain itself (ROOMS=mux), end to end on the
+# image with the environment `make env` writes, a real client and the
+# group rooms' component (MUX_IMAGE), whose rooms they are for.
 #
 #   tests/guests.sh [IMAGE]      `make test-guests`; IMAGE defaults to the Makefile's
 #
-# Checked: make env MUX=1 gives ejabberd the auth methods sql and
+# Checked: make env ROOMS=mux gives ejabberd the auth methods sql and
 # anonymous, make env without it sql alone, and a server run so offers no
 # ANONYMOUS. With it: ANONYMOUS offered beside SCRAM with the proof of work
 # (https://ns.another.im/pow/0, 1 digit: POW_DIFFICULTY=1's); a
@@ -14,9 +14,8 @@
 # domain, ejabberd's own random name, digits alone, 16 or more (the ACL
 # anonymous is ejabberd's anonymous_user rule, by the session); it leaves data behind
 # as a client would (a roster item, PEP, private storage, a vCard, an
-# archived note to itself), joins a room of conference.<domain> and, with
-# the component's image (MUX_IMAGE), a channel of mux.<domain> and its
-# message comes back from each; the fence (mod_guests) refuses it
+# archived note to itself), joins a room of conference.<domain> and its
+# message comes back; the fence (mod_guests) refuses it
 # not-allowed a message and a subscription to ann, a message to
 # victim@example.org (and no s2s connection is started), one to the Matrix
 # gateway, iqs to telegram. and delta.<domain>, a push enable and
@@ -46,7 +45,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:latest}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
 DOMAIN=guests.test
 IP=192.0.2.9
 NAME=anotherim-server-guests-test-$$
@@ -91,39 +90,30 @@ archived() {    # archived USER: rows of USER's own archive
 
 rm -rf "$state"
 menv
-check "make env without MUX: the accounts' auth method alone" \
+check "make env without ROOMS=mux: the accounts' auth method alone" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=sql" "$state/settings.env"
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 start
 out=$(client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 0 plain 2>&1 || true)
 check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SHA-1 " <<<"$out"
 
-menv MUX=1
-check "make env MUX=1: the accounts and anonymous logins" \
+menv ROOMS=mux
+check "make env ROOMS=mux: the accounts and anonymous logins" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=[sql, anonymous]" "$state/settings.env"
 check "and the group rooms' guests' web app for mux -web (MUX_WEB)" \
     grep -qxF "MUX_WEB=https://web.$DOMAIN/" "$state/mux/env"
 start
 ctl register ann "$DOMAIN" secret-ann >/dev/null
 ctl register bob "$DOMAIN" secret-bob >/dev/null
-client mucroom localhost 5223 "ann@$DOMAIN" secret-ann "lobby@conference.$DOMAIN" ann >/dev/null
-channel=-
-if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
-    # -turn off: ejabberd's TURN has 3478 in this network namespace
-    # a tmpfs for its store: the image's own volume is /var/lib/mux, and a
-    # directory it cannot make is a usage error
-    "$ENGINE" run -d --name "$NAME-mux" --network "container:$NAME" --env-file "$state/mux/env" \
-        --tmpfs /var/lib/mux:rw,mode=1777 "$MUX_IMAGE" -data /var/lib/mux -turn off >/dev/null
-    for _ in $(seq 30); do
-        "$ENGINE" logs "$NAME-mux" 2>&1 | grep -q "connected as mux.$DOMAIN" && break
-        sleep 1
-    done
-    out=$(client muxroom localhost 5223 "ann@$DOMAIN" secret-ann "mux.$DOMAIN" hall 2>&1 || true)
-    check "ann creates the group room hall on mux.$DOMAIN" has "created hall@mux.$DOMAIN"
-    channel=hall@mux.$DOMAIN
-else
-    echo "skip  the group rooms' channel: no image $MUX_IMAGE"
-fi
+# -turn off: ejabberd's TURN has 3478 in this network namespace
+# a tmpfs for its store: the image's own volume is /var/lib/mux, and a
+# directory it cannot make is a usage error
+"$ENGINE" run -d --name "$NAME-mux" --network "container:$NAME" --env-file "$state/mux/env" \
+    --tmpfs /var/lib/mux:rw,mode=1777 "$MUX_IMAGE" -data /var/lib/mux -turn off >/dev/null
+joined() { "$ENGINE" logs "$NAME-mux" 2>&1 | grep "connected as conference.$DOMAIN" >/dev/null; }
+wait_for 30 joined || true
+out=$(client muxroom localhost 5223 "ann@$DOMAIN" secret-ann "conference.$DOMAIN" lobby 2>&1 || true)
+check "ann makes the room lobby on conference.$DOMAIN" has "created lobby@conference.$DOMAIN"
 
 out=$(client anon localhost 5223 $DOMAIN nopow 2>&1 || true)
 check "an anonymous login without the proof of work is refused" \
@@ -137,7 +127,7 @@ check "with it, accepted" eval 'has "pow offered: yes" && has "anonymous: accept
 # which leaves at the first match, fails the pipe, and `!` made that an ok.
 logged() { "$ENGINE" logs "$NAME" 2>&1 | grep -F -- "$1" >/dev/null; }
 
-client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" "$channel" 15 >"$work/guest.out" 2>&1 &
+client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 15 >"$work/guest.out" 2>&1 &
 guest_pid=$!
 for _ in $(seq 60); do grep -q '^ready \|Error\|Traceback' "$work/guest.out" && break; sleep 0.5; done
 out=$(cat "$work/guest.out")
@@ -151,9 +141,6 @@ check "a guest gets a random user of 16 or more digits on the domain ($guest)" \
 check "it keeps a roster, PEP, private storage and a vCard as a client would" \
     eval 'has "roster item: result" && has "pep node: result" && has "private storage: result" && has "vcard: result"'
 check "it joins a room of conference.$DOMAIN and its message comes back" has "lobby@conference.$DOMAIN message: echoed"
-if [ "$channel" != - ]; then
-    check "it joins the channel $channel and its message comes back" has "$channel message: echoed"
-fi
 check "the fence refuses its message to ann" has "fence message to ann@$DOMAIN: error not-allowed"
 check "and its subscription to her" has "fence subscription to ann@$DOMAIN: error not-allowed"
 check "a message to another server" has "fence message to victim@example.org: error not-allowed"
@@ -168,7 +155,7 @@ check "it may not make an account's invitation (the fence, by the session)" has 
 check "nor change its password (and so become an account)" has "password change: error not-allowed"
 check "nor ask for an upload slot (the fence first, then the ACL)" has "upload slot: error not-allowed"
 check "nor create a node on pubsub.$DOMAIN (the same)" has "pubsub node: error not-allowed"
-check "nor a room on conference.$DOMAIN" grep -q "^room create: join refused .*Room creation is denied" <<<"$out"
+check "nor a room on conference.$DOMAIN" grep -q "^room create: join refused .*Guests may not create rooms" <<<"$out"
 live=$(rows "$guest")
 check "while it is connected PostgreSQL holds its rows ($live)" \
     eval 'for t in rosterusers private_storage vcard pubsub_node; do grep -qw $t <<<"$live" || exit 1; done'

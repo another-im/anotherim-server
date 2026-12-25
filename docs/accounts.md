@@ -155,7 +155,7 @@ make up DOMAIN=<domain>
 It replaces the default list whole. On ejabberd it must keep `admin`. Prosody
 refuses look-alikes too, such as `аdmin` with a Cyrillic letter.
 
-With MUX on, ejabberd also refuses names of 16 digits or more: those are the
+With `ROOMS=mux` ejabberd also refuses names of 16 digits or more: those are the
 guests' ([guests.md](guests.md)).
 
 ## Deleted accounts

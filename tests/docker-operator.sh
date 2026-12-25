@@ -7,7 +7,7 @@
 #   tests/docker-operator.sh [ejabberd|prosody|openfire] first|after
 #
 # first: make env, dns, certs-selfsigned, up, the administrator, status, with
-# MUX=1 TACKYGRAM=1 WEB=1; how long make up took and what the containers'
+# ROOMS=mux TACKYGRAM=1 WEB=1; how long make up took and what the containers'
 # memory is; from another host (a network namespace with an address of its
 # own) every published TCP port answers and those of the loopback do not; the
 # server sees that host's real IPv4 address; two people's day; then the
@@ -94,7 +94,7 @@ if [ "$half" = first ]; then
     [ ! -f "$state/compose.env" ] || { dc down -v >/dev/null 2>&1; as_root rm -rf "$state"; }
     COMPOSE_PROJECT_NAME=$P; project_free; unset COMPOSE_PROJECT_NAME
     more=(); [ $SERVER = ejabberd ] || more+=(SERVER=$SERVER)
-    make -s env DOMAIN=$D IP=$IP MUX=1 TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x WEB=1 "${more[@]}" 2>&1 | sed 's/^/      /'
+    make -s env DOMAIN=$D IP=$IP ROOMS=mux TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x WEB=1 "${more[@]}" 2>&1 | sed 's/^/      /'
     make -s dns DOMAIN=$D IP=$IP >/dev/null
     make -s certs-selfsigned DOMAIN=$D >/dev/null
     for i in $(dc config --images); do "$ENGINE" image inspect "$i" >/dev/null 2>&1 || "$ENGINE" pull -q "$i" >/dev/null; done
@@ -122,8 +122,7 @@ if [ "$half" = first ]; then
 
     c roster ann@$D secret-ann bob@$D Bob >/dev/null
     c send bob@$D secret-bob ann@$D "the first day" >/dev/null
-    if [ $SERVER = openfire ]; then c ownroom ann@$D secret-ann room@conference.$D ann "hello room" >/dev/null
-    else c groupchat ann@$D secret-ann room@conference.$D ann "hello room" >/dev/null; fi
+    c ownroom ann@$D secret-ann room@conference.$D ann "hello room" >/dev/null     # (MUX and Openfire lock a new room until it is set up)
     out=$(client "${put[@]}" 2>&1 || true)
     check "a file put and read back the same" eval 'matches "^put: 20[01]" && matches "^get.*: 200 same"'
     sed -n 's/^get \(https.*\)/\1/p' <<<"$out" > "state/$D/upload.url"

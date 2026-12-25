@@ -58,7 +58,7 @@ their wrong passwords, since a private address is never shut out. IPv4 clients a
 seen with their own address.
 
 **3. Docker runs two small processes for every published port**, and calls need many
-ports: 95 processes by default, about 700 with `MUX=1 TACKYGRAM=1`. In eight
+ports: 95 processes by default, about 700 with `ROOMS=mux TACKYGRAM=1`. In eight
 measurements over the three servers those 700 took 1.3 to 3.2 GB of memory, on a
 machine of 5 GB; the server and its parts take 0.25 GB (ejabberd) to 0.6 GB
 (Openfire). With the file below there are none of these processes, about 4 GB of
@@ -126,8 +126,8 @@ these pages.
   a minute, and their apps reconnect.
 - When nothing changed it touches no container.
 
-Turning MUX on or off makes the server's container anew. Turning the Telegram
-gateway on or off does not on ejabberd.
+Turning the Telegram gateway on or off makes the server's container anew, but
+not on ejabberd.
 
 Compose by hand works too, but does none of this:
 `docker compose --env-file state/<domain>/compose.env up -d`.

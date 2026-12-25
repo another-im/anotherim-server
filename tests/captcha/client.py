@@ -8,7 +8,6 @@
   client.py late DOMAIN OWNER JOINER           a challenge nobody answers
   client.py invited DOMAIN INVITER ONE TWO     INVITER invites ONE, who registers and invites TWO
   client.py timeout DOMAIN USER1 USER2         two registrations of one address
-  client.py guest DOMAIN OWNER                 a guest, who has solved a proof of work to come in, at a room's door
   client.py component DOMAIN SECRET OWNER      joins by somebody of push.DOMAIN, an address of no session here
 
 Prints `ok TEXT` or `FAIL TEXT` lines (`forms`: the XML). An account's password is secret-NAME. /c.py is
@@ -369,23 +368,6 @@ def timeout(domain, user1, user2):
     say(got == "resource-constraint: Users are not allowed to register accounts so quickly", "the second is not, solved proof or no", got)
 
 
-def guest(domain, owner):
-    room = "guests@conference." + domain
-    o = login(owner, domain)
-    protect(o, room)
-    try:
-        g, _, proof = c.anonymous_login("localhost", 5223, domain)
-    except c.Refused as e:
-        return say(False, "a guest is let in", str(e))
-    say(proof is not None, "a guest has solved a proof of work to come in")
-    state, asked = come(g, room, "guest")
-    say(state == "asked", "and is asked at the room's door like anybody else", state)
-    if state == "asked":
-        got = answer(g, room, asked)
-        state, _ = until(g, challenge_or_presence(room)) or ("nothing", None)
-        say(got == "result" and state == "in", "and comes in with the answer", "%s %s" % (got, state))
-
-
 class Component:
     """The component NAME's stream (XEP-0114), read as c.Stream is."""
 
@@ -463,5 +445,5 @@ def component(domain, part, port, secret, owner):
 
 
 if __name__ == "__main__":
-    {f.__name__: f for f in (forms, register, rooms, kept, late, invited, timeout, guest, component)}[sys.argv[1]](*sys.argv[2:])
+    {f.__name__: f for f in (forms, register, rooms, kept, late, invited, timeout, component)}[sys.argv[1]](*sys.argv[2:])
     sys.exit(1 if bad else 0)

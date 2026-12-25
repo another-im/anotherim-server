@@ -89,7 +89,7 @@ opened() {  # the envelopes apushd's demo module logged, opened with the device'
 }
 guest_checks() {  # what a guest may do in a room, and nowhere else
     local w guest
-    out=$(c mucroom ann@$DOMAIN secret-ann lobby@conference.$DOMAIN ann; c guest $DOMAIN ann@$DOMAIN lobby@conference.$DOMAIN - 0)
+    out=$(c muxroom ann@$DOMAIN secret-ann conference.$DOMAIN lobby; c guest $DOMAIN ann@$DOMAIN lobby@conference.$DOMAIN - 0)
     show
     guest=$(sed -n 's/^guest: //p' <<<"$out")
     check "a guest speaks in a room and keeps nothing in an account" \
@@ -475,7 +475,7 @@ check "no stanza is in the log" eval '! logged openfire "<body>\|<message\|while
 
 # --- the parts whose images are here
 parts=()
-! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(MUX=1)
+! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(ROOMS=mux CONVERTED=1 ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
 ! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
 ! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" >/dev/null 2>&1 || parts+=(DELTAGRAM=1)
 if [ ${#parts[@]} -gt 0 ]; then
@@ -486,11 +486,11 @@ if [ ${#parts[@]} -gt 0 ]; then
     mk up >/dev/null 2>&1 || true
     check "make up with them" wait_for 120 up
 fi
-case " ${parts[*]:-} " in *" MUX=1 "*)
-    wait_for 90 logged mux "connected as mux.$DOMAIN" || true
-    check "the group rooms' component is connected, its certificate copied" logged mux "connected as mux.$DOMAIN"
-    out=$(c muxroom ann@$DOMAIN secret-ann mux.$DOMAIN lounge)
-    check "a user makes a room there ($out)" matches '^created lounge@mux'
+case " ${parts[*]:-} " in *" ROOMS=mux "*)
+    wait_for 90 logged mux "connected as conference.$DOMAIN" || true
+    check "the group rooms' component is connected, its certificate copied" logged mux "connected as conference.$DOMAIN"
+    out=$(c muxroom ann@$DOMAIN secret-ann conference.$DOMAIN lounge)
+    check "a user makes a room there ($out)" matches '^created lounge@conference'
     out=$(c offer $DOMAIN)
     if [[ " $plugins " = *" anotherim "* ]]; then
         check "the rooms' guests may log in ($(head -1 <<<"$out"))" matches '^sasl: ANONYMOUS '
@@ -500,7 +500,7 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
         check "with a proof of work alone, over the WebSocket too" \
             eval '[ "$(grep -c "^anonymous: refused not-authorized" <<<"$out")" = 2 ] && has "anonymous: accepted" "websocket guest, nopow: failure" "websocket guest, pow: success"'
         guest_checks
-        out=$(c register $DOMAIN guest-ada secret-ada; c muxlink ann@$DOMAIN secret-ann mux.$DOMAIN byinvitation guest-ada@$DOMAIN secret-ada)
+        out=$(c register $DOMAIN guest-ada secret-ada; c muxlink ann@$DOMAIN secret-ann conference.$DOMAIN byinvitation guest-ada@$DOMAIN secret-ada)
         show
         # MUX before 0.4 lets no guest in by the link of an ordinary client's join, 0.4 as a guest
         check "by a MUX room's link an account comes in as a member, one named guest-ada too, a guest never" \
@@ -573,7 +573,7 @@ import socket; assert socket.create_connection((\"127.0.0.1\", 2525), 5).recv(10
         check "it has its grant ($out)" [ "$out" = "grant: iq=namespaces message=outgoing presence=roster roster=both" ]
     fi ;;
 esac
-if [[ " ${parts[*]:-} " = *" MUX=1 "* && " $plugins " = *" anotherim "* ]]; then
+if [[ " ${parts[*]:-} " = *" ROOMS=mux "* && " $plugins " = *" anotherim "* ]]; then
     # the last one: the plugin's jar is there, so that guests are wanted, and cannot be loaded
     compose exec -T openfire sh -c 'echo broken > /opt/openfire/plugins/anotherim.jar'
     compose restart openfire >/dev/null 2>&1

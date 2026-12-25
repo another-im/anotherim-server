@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Megolm channels with real clients (make test-megolm): the server image
-# with MUX beside it (tests/compose.megolm.yaml) and libtacky's real device
+# with ROOMS=mux (tests/compose.megolm.yaml) and libtacky's real device
 # (dora, erin, frank) in MUX channels in Megolm mode (libtacky's megolm-0
 # §5.2: a text channel and a voice channel's chat), on a
 # server without a claim service for one-time keys. What is checked, scenario by
@@ -74,7 +74,7 @@ re() { printf '%s' "$1" | sed 's/[]$.*+?^(){}|[\\]/\\&/g'; }
 
 # the deployment, and a CA with the server's certificate, made once per state directory
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" MUX=1 MUX_IMAGE="$MUX_IMAGE" >/dev/null 2>&1
+    REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" ROOMS=mux MUX_IMAGE="$MUX_IMAGE" >/dev/null 2>&1
 if [ ! -f "$ca/ca.crt" ]; then
     mkdir -p "$ca" "$state/certs"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
