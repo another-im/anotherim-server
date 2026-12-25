@@ -495,7 +495,7 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
         property plugin.anotherim.guests.max-sessions 1000
         property plugin.anotherim.guests.max-logins 1000
         c anonhold $DOMAIN 1 45 > "$state/unload" & a=$!
-        sleep 8
+        wait_for 60 grep -q '^held' "$state/unload" || true
         compose exec -T openfire rm /opt/openfire/plugins/anotherim.jar
         wait $a || true
         out=$(cat "$state/unload"; c anon $DOMAIN nopow; c offer $DOMAIN)
