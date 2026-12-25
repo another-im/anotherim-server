@@ -76,7 +76,11 @@ case $SERVER in
             echo "insert into prosodyarchive (host, \"user\", store, key, \"when\", \"with\", type, value) select host, \"user\", store, 'm' || g, \"when\", '$1', type, value
                 from (select * from prosodyarchive where store = 'uploads' limit 1) one, generate_series(1, $2) g" | psql_
             inside perl -e '($f) = glob("/var/lib/prosody/upload*/http*share/*.bin"); $f =~ s|[^/]*$||; for (1..$ARGV[0]) { open F, ">${f}m$_.bin"; print F "0123456789"; close F }' "$2"; }
-        old() { echo "update prosodyarchive set \"when\" = \"when\" - 400*86400 where store = 'uploads'" | psql_; }
+        # the module keeps a sum by the entries' times, which nothing but this changes: it begins anew
+        old() {
+            echo "update prosodyarchive set \"when\" = \"when\" - 400*86400 where store = 'uploads'" | psql_
+            inside prosodyctl shell module reload account_quota "upload.$DOMAIN" >/dev/null
+        }
         archive() { echo "insert into prosodyarchive (host, \"user\", store, key, \"when\", \"with\", type, value)
             select '$DOMAIN', 'bob', 'archive', 'k' || g, g, 'p@x.test', 'xml', repeat('x', 100000) from generate_series(1, 20) g" | psql_; }
         trim() { inside prosodyctl shell quota trim $DOMAIN; } ;;
@@ -258,7 +262,8 @@ check "with UPLOAD_DELETE=0 deleting is not announced, and her own file stays" e
 quota files ann 365
 check "no file of hers is a year old" matches '"older_than_days":365,"files":0,"bytes":0,"deleted":false'
 old
-slots ann 1 >/dev/null
+slots ann 1
+check "files made 400 days older count as before" has "1: $(full "7 MiB")"
 quota files ann
 check "files by age" matches '"files":\[{"older_than_days":0,"files":5,"bytes":7340032},.*{"older_than_days":365,"files":5,"bytes":7340032}\]'
 quota files ann 365
