@@ -57,18 +57,19 @@ class UploadsDatabaseTest extends DatabaseTest {
     void whatCounts() throws Exception {
         file("whole", ANN, 100, 100, 400);
         file("other", "bob@example.com", 7, 7, 5);
-        assertEquals(100, Uploads.counted(dir, ANN));
+        assertEquals(100, Uploads.counted(dir, ANN).bytes());
         file("open", ANN, 40, -1, 200);
-        assertEquals(140, Uploads.counted(dir, ANN), "a slot still good");
+        assertEquals(140, Uploads.counted(dir, ANN).bytes(), "a slot still good");
         file("expired", ANN, 5000, -1, 400);
-        assertEquals(140, Uploads.counted(dir, ANN), "one no longer");
+        assertEquals(140, Uploads.counted(dir, ANN).bytes(), "one no longer");
         file("begun", ANN, 60, 10, 200);
-        assertEquals(200, Uploads.counted(dir, ANN), "one being written, whole");
+        assertEquals(200, Uploads.counted(dir, ANN).bytes(), "one being written, whole");
         Files.setLastModifiedTime(dir.resolve("begun"), FileTime.fromMillis(System.currentTimeMillis() - 400_000));
-        assertEquals(150, Uploads.counted(dir, ANN), "one given up: what is there");
+        assertEquals(150, Uploads.counted(dir, ANN).bytes(), "one given up: what is there");
+        assertEquals(1, Uploads.counted(dir, ANN).open());
         assertEquals(new Uploads.Sum(2, 110), Uploads.used(dir, ANN));
         Files.delete(dir.resolve("whole"));
-        assertEquals(50, Uploads.counted(dir, ANN), "a deleted one no longer");
+        assertEquals(50, Uploads.counted(dir, ANN).bytes(), "a deleted one no longer");
     }
 
     @Test
@@ -81,6 +82,10 @@ class UploadsDatabaseTest extends DatabaseTest {
         Files.delete(dir.resolve("used"));
         Uploads.settle(dir);
         assertEquals(2, count("SELECT count(*) FROM anotherim_upload"), "the owner of a file once seen stays");
+        file("unseen", ANN, 1, -1, 4000);
+        Uploads.settle(dir); // empty: its disk may be away
+        Uploads.settle(dir.resolve("none"));
+        assertEquals(3, count("SELECT count(*) FROM anotherim_upload"));
     }
 
     private static String run(String... args) throws Exception {
@@ -113,6 +118,17 @@ class UploadsDatabaseTest extends DatabaseTest {
         assertThrows(QuotaCommand.Refused.class, () -> run("get", D, "ann"));
         assertThrows(IllegalArgumentException.class, () -> run("set", D, "bob", "files", "5G"));
         assertThrows(IllegalArgumentException.class, () -> run("set", D, "bob", "messages", "5"));
+    }
+
+    @Test
+    void theListInPortions() throws Exception {
+        for (int i = 0; i < 1500; i++) {
+            Files.write(dir.resolve("g" + i), new byte[2]);
+            Files.write(dir.resolve("n" + i), new byte[3]);
+        }
+        Sql.update("INSERT INTO anotherim_upload (id, owner, size, created) SELECT 'g' || g, 'telegram.example.com', 2, 1 FROM generate_series(0, 1499) g");
+        assertEquals(List.of(new Uploads.Others(null, new Uploads.Sum(1500, 4500)), new Uploads.Others("telegram.example.com", new Uploads.Sum(1500, 3000))),
+            Uploads.others(dir, D));
     }
 
     @Test
@@ -199,7 +215,7 @@ class UploadsDatabaseTest extends DatabaseTest {
         assertTrue(Files.exists(dir.resolve("mine")));
         assertEquals("result", outcome(ask(handler, ANN + "/laptop", IQ.Type.set, url.formatted("mine"))));
         assertFalse(Files.exists(dir.resolve("mine")));
-        assertEquals(10, Uploads.counted(dir, ANN), "its slot does not count either; the open one does");
+        assertEquals(10, Uploads.counted(dir, ANN).bytes(), "its slot does not count either; the open one does");
         assertEquals("item-not-found cancel", outcome(ask(handler, ANN + "/laptop", IQ.Type.set, url.formatted("mine"))));
         assertEquals("result", outcome(ask(handler, "7@telegram.example.com", IQ.Type.set, url.formatted("gate"))));
         assertTrue(Files.exists(dir.resolve("bobs")) && Files.exists(dir.resolve("nobodys")));

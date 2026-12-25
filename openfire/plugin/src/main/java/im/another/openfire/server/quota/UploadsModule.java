@@ -10,10 +10,13 @@ import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.common.Worker;
 import org.dom4j.Element;
 import org.jivesoftware.openfire.XMPPServer;
+import org.jivesoftware.openfire.event.UserEventDispatcher;
+import org.jivesoftware.openfire.event.UserEventListener;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
 import org.jivesoftware.openfire.interceptor.PacketInterceptor;
 import org.jivesoftware.openfire.interceptor.PacketRejectedException;
 import org.jivesoftware.openfire.session.Session;
+import org.jivesoftware.openfire.user.User;
 import org.jivesoftware.openfire.user.UserManager;
 import org.jivesoftware.util.JiveGlobals;
 import org.jivesoftware.util.TaskEngine;
@@ -28,6 +31,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.TimerTask;
 
 /**
@@ -38,7 +42,7 @@ import java.util.TimerTask;
  * Both are seen on their way through Openfire's router, on every version of the plugin: the request before the plugin has
  * it, its answer before the client has it. A request to delete a file goes to DeleteHandler in that plugin's place.
  */
-public class UploadsModule implements Module, PacketInterceptor {
+public class UploadsModule implements Module, PacketInterceptor, UserEventListener {
     private static final Logger Log = LoggerFactory.getLogger(UploadsModule.class);
     private static final String UPLOAD = "urn:xmpp:http:upload"; // and :0
     private static final String DISCO = "http://jabber.org/protocol/disco#info";
@@ -69,7 +73,7 @@ public class UploadsModule implements Module, PacketInterceptor {
         }
         Limits.define();
         Uploads.define();
-        worker = new Worker("uploads", 1);
+        worker = new Worker("uploads", 1000);
         timer = new TimerTask() {
             @Override
             public void run() {
@@ -87,6 +91,24 @@ public class UploadsModule implements Module, PacketInterceptor {
         }, service(), UploadsModule::deletes);
         XMPPServer.getInstance().getIQRouter().addHandler(delete);
         InterceptorManager.getInstance().addInterceptor(this);
+        UserEventDispatcher.addListener(this);
+    }
+
+    /** Its limits go with an account; one deleted past Openfire loses them within the hour (forget). */
+    @Override
+    public void userDeleting(User user, Map<String, Object> params) {
+        worker.submit(() -> {
+            Limits.reset(Limits.UPLOADS, user.getUsername());
+            Limits.reset(Limits.MESSAGES, user.getUsername());
+        });
+    }
+
+    @Override
+    public void userCreated(User user, Map<String, Object> params) {
+    }
+
+    @Override
+    public void userModified(User user, Map<String, Object> params) {
     }
 
     private static boolean deletes() {
@@ -103,6 +125,7 @@ public class UploadsModule implements Module, PacketInterceptor {
 
     @Override
     public void stop() {
+        UserEventDispatcher.removeListener(this);
         InterceptorManager.getInstance().removeInterceptor(this);
         if (delete != null) {
             XMPPServer.getInstance().getIQRouter().removeHandler(delete);
@@ -164,17 +187,20 @@ public class UploadsModule implements Module, PacketInterceptor {
         if (largest > 0 && size > largest) {
             return;
         }
+        Accounting.Answer answer;
         try {
-            if (accounting.ask(owner, key(from, iq), size, limit)) {
-                return;
-            }
+            answer = accounting.ask(owner, key(from, iq), size, limit);
         } catch (SQLException | IOException e) {
             Log.warn("A slot was let through: what {} has stored could not be counted", owner, e);
             return;
         }
-        Log.info("An upload slot of {} bytes for {} refused: {} bytes are its limit", size, owner, limit);
-        throw refusal(PacketError.Condition.resource_constraint, PacketError.Type.wait,
-            "Your storage for files on this server is full (" + Limits.human(limit) + ")");
+        if (answer == Accounting.Answer.YES) {
+            return;
+        }
+        Log.info("An upload slot of {} bytes for {} refused ({}): {} bytes are its limit", size, owner, answer, limit);
+        throw refusal(PacketError.Condition.resource_constraint, PacketError.Type.wait, answer == Accounting.Answer.MANY
+            ? "Too many files are announced and not sent yet, try again in some minutes"
+            : "Your storage for files on this server is full (" + Limits.human(limit) + ")");
     }
 
     private void answered(IQ iq, String id) {

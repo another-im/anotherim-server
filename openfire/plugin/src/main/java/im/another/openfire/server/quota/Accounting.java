@@ -17,12 +17,13 @@ import java.util.function.LongSupplier;
  * Whether a slot fits, one at a time for each account.
  *
  * What an account had when it was last counted is remembered with the slots asked for since, never less than the truth; it
- * is counted again when that says a file does not fit (at most every ten seconds) or is an hour old. A slot asked for and
+ * is counted again when that says a file does not fit (at most every ten seconds, and later the longer a count takes) or is
+ * an hour old. An account has at most 200 slots not used yet. A slot asked for and
  * not answered yet is in no table: it is kept here until then, a minute at most.
  */
 final class Accounting {
     interface Count {
-        long of(String owner) throws SQLException, IOException;
+        Uploads.Counted of(String owner) throws SQLException, IOException;
     }
 
     interface Given {
@@ -34,8 +35,11 @@ final class Accounting {
     private static final long PAUSE = 10 * SECOND;
     private static final long UNANSWERED = 60 * SECOND;
     private static final int REMEMBERED = 10_000;
+    /** Slots an account may have open: each count goes through them all. */
+    private static final int OPEN = 200;
 
-    private record Known(long bytes, long at) {
+    /** What there was at a time, and how long the count took. */
+    private record Known(long bytes, int open, long at, long took) {
     }
 
     private record Asked(long size, long at) {
@@ -69,8 +73,10 @@ final class Accounting {
         }
     }
 
+    enum Answer { YES, FULL, MANY }
+
     /** Whether OWNER may have a slot of SIZE; it is then expected to be answered. */
-    boolean ask(String owner, String key, long size, long limit) throws SQLException, IOException {
+    Answer ask(String owner, String key, long size, long limit) throws SQLException, IOException {
         Account account = account(owner);
         synchronized (account) {
             long now = clock.getAsLong();
@@ -80,19 +86,24 @@ final class Accounting {
                 account.known = null; // not followed: counted when a limit comes
             } else {
                 if (account.known == null || now - account.known.at() > FRESH) {
-                    account.known = count(owner, account, now);
+                    account.known = count(owner, account);
                 }
-                if (account.known.bytes() + size > limit && now - account.known.at() >= PAUSE) {
-                    account.known = count(owner, account, now);
+                if (fits(account.known, size, limit) != Answer.YES && now - account.known.at() >= PAUSE + 10 * account.known.took()) {
+                    account.known = count(owner, account);
                 }
-                if (account.known.bytes() + size > limit) {
-                    return false;
+                Answer answer = fits(account.known, size, limit);
+                if (answer != Answer.YES) {
+                    return answer;
                 }
-                account.known = new Known(account.known.bytes() + size, account.known.at());
+                account.known = new Known(account.known.bytes() + size, account.known.open() + 1, account.known.at(), account.known.took());
             }
             account.asked.computeIfAbsent(key, k -> new ArrayDeque<>()).add(new Asked(size, now));
-            return true;
+            return Answer.YES;
         }
+    }
+
+    private static Answer fits(Known known, long size, long limit) {
+        return known.bytes() + size > limit ? Answer.FULL : known.open() >= OPEN ? Answer.MANY : Answer.YES;
     }
 
     /** Files of OWNER were deleted: what it has is counted at the next slot. */
@@ -103,9 +114,12 @@ final class Accounting {
         }
     }
 
-    private Known count(String owner, Account account, long now) throws SQLException, IOException {
-        long open = account.asked.values().stream().flatMap(Deque::stream).mapToLong(Asked::size).sum();
-        return new Known(count.of(owner) + open, now);
+    private Known count(String owner, Account account) throws SQLException, IOException {
+        long begun = clock.getAsLong();
+        Uploads.Counted counted = count.of(owner);
+        long bytes = account.asked.values().stream().flatMap(Deque::stream).mapToLong(Asked::size).sum();
+        int open = account.asked.values().stream().mapToInt(Deque::size).sum();
+        return new Known(counted.bytes() + bytes, counted.open() + open, begun, clock.getAsLong() - begun);
     }
 
     /** The plugin's answer to it: the slot ID, or null for none. */

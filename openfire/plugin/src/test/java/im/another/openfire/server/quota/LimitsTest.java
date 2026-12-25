@@ -71,14 +71,14 @@ class LimitsTest {
     private String given = "";
     private final Accounting accounting = new Accounting(owner -> {
         counts++;
-        return stored;
+        return new Uploads.Counted(stored, 0);
     }, (id, owner, size) -> {
         given += id + " " + owner + " " + size + ";";
         stored += size;
     }, () -> clock * 1_000_000_000L);
 
     private boolean ask(String key, long size) throws Exception {
-        return accounting.ask("ann", key, size, 1000);
+        return accounting.ask("ann", key, size, 1000) == Accounting.Answer.YES;
     }
 
     @Test
@@ -95,7 +95,7 @@ class LimitsTest {
         clock += 10;
         assertTrue(ask("3", 400), "the refused one no longer counts");
         assertEquals(2, counts);
-        assertTrue(accounting.ask("bob", "1", 100, 1000), "another account");
+        assertEquals(Accounting.Answer.YES, accounting.ask("bob", "1", 100, 1000), "another account");
     }
 
     @Test
@@ -106,7 +106,7 @@ class LimitsTest {
         clock += 61;
         assertTrue(ask("2", 1000), "not for ever");
         // two of one id: neither is lost
-        assertTrue(accounting.ask("ann", "2", 5, Limits.NONE));
+        assertEquals(Accounting.Answer.YES, accounting.ask("ann", "2", 5, Limits.NONE));
         accounting.answer("ann", "2", "a");
         accounting.answer("ann", "2", "b");
         accounting.answer("ann", "2", "c");
@@ -116,7 +116,7 @@ class LimitsTest {
     @Test
     void whatCameWithoutALimitCountsUnderOne() throws Exception {
         assertTrue(ask("1", 10));
-        assertTrue(accounting.ask("ann", "2", 5000, Limits.NONE));
+        assertEquals(Accounting.Answer.YES, accounting.ask("ann", "2", 5000, Limits.NONE));
         accounting.answer("ann", "2", "x");
         assertFalse(ask("3", 1));
     }
@@ -130,6 +130,20 @@ class LimitsTest {
         assertTrue(ask("1", 400));
         accounting.deleted("ann");
         assertFalse(ask("2", 601), "what is not answered yet still counts");
+    }
+
+    @Test
+    void noMoreThan200Open() throws Exception {
+        for (int i = 0; i < 200; i++) {
+            assertTrue(ask("k" + i, 1));
+        }
+        assertEquals(Accounting.Answer.MANY, accounting.ask("ann", "x", 1, 1000));
+        assertEquals(Accounting.Answer.FULL, accounting.ask("ann", "x", 900, 1000));
+        for (int i = 0; i < 200; i++) {
+            accounting.answer("ann", "k" + i, "id" + i); // counted by the table from now on, as used
+        }
+        clock += 10;
+        assertTrue(ask("x", 1));
     }
 
     @Test

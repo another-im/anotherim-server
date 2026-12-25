@@ -14,8 +14,10 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -31,6 +33,8 @@ final class Uploads {
     /** Seconds since the last byte of a file that is still being written: the plugin's web server gives up on a sender sooner. */
     static final long WRITING = 300;
     private static final long DAY = 86400;
+    /** Names asked of the database at once: there may be more than fit in memory. */
+    private static final int PORTION = 1000;
 
     /** Files and their bytes. */
     record Sum(long files, long bytes) {
@@ -91,18 +95,24 @@ final class Uploads {
         }
     }
 
-    /** What OWNER's files take, with the slots that can still become one. */
-    static long counted(Path directory, String owner) throws SQLException, IOException {
+    /** The bytes of files and of the slots that can still become one, and how many of those there are. */
+    record Counted(long bytes, int open) {
+    }
+
+    /** What OWNER's files take. */
+    static Counted counted(Path directory, String owner) throws SQLException, IOException {
         long now = now();
         long[] bytes = {0};
+        int[] open = {0};
         each(directory, owner, (slot, file) -> {
-            if (file == null) {
-                bytes[0] += now - slot.created() <= SLOT ? slot.size() : 0;
+            if (file == null ? now - slot.created() <= SLOT : file.bytes() < slot.size() && now - file.modified() <= WRITING) {
+                bytes[0] += slot.size();
+                open[0]++;
             } else {
-                bytes[0] += file.bytes() < slot.size() && now - file.modified() <= WRITING ? slot.size() : file.bytes();
+                bytes[0] += file == null ? 0 : file.bytes();
             }
         });
-        return bytes[0];
+        return new Counted(bytes[0], open[0]);
     }
 
     /** What is stored. */
@@ -180,21 +190,26 @@ final class Uploads {
                 continue;
             }
             Sum sum = new Sum(0, 0);
-            for (String id : Sql.query("SELECT id FROM anotherim_upload WHERE owner = ? OR owner LIKE '%@' || ?", rs -> rs.getString(1),
-                    address, address)) {
-                Stored file = stored(directory, id);
-                sum = file == null ? sum : sum.and(file.bytes());
+            String last = "";
+            for (List<String> ids; !(ids = Sql.query("SELECT id FROM anotherim_upload WHERE (owner = ? OR owner LIKE '%@' || ?) AND id > ?"
+                    + " ORDER BY id LIMIT " + PORTION, rs -> rs.getString(1), address, address, last)).isEmpty(); last = ids.get(ids.size() - 1)) {
+                for (String id : ids) {
+                    Stored file = stored(directory, id);
+                    sum = file == null ? sum : sum.and(file.bytes());
+                }
             }
             if (sum.files() > 0) {
                 list.add(new Others(address, sum));
             }
         }
-        Set<String> known = new HashSet<>(Sql.query("SELECT id FROM anotherim_upload", rs -> rs.getString(1)));
         Sum sum = new Sum(0, 0);
+        List<Path> some = new ArrayList<>();
         try (Stream<Path> files = Files.list(directory)) {
-            for (Path file : (Iterable<Path>) files::iterator) {
-                if (!known.contains(file.getFileName().toString()) && Files.isRegularFile(file)) {
-                    sum = sum.and(Files.size(file));
+            for (Iterator<Path> all = files.iterator(); all.hasNext(); ) {
+                some.add(all.next());
+                if (some.size() == PORTION || !all.hasNext()) {
+                    sum = nobodys(some, sum);
+                    some.clear();
                 }
             }
         }
@@ -204,8 +219,30 @@ final class Uploads {
         return list;
     }
 
-    /** The slots of more than an hour ago: those used are marked so, the others forgotten. */
+    private static Sum nobodys(List<Path> files, Sum sum) throws SQLException, IOException {
+        Set<String> known = new HashSet<>(Sql.query("SELECT id FROM anotherim_upload WHERE id = ANY(string_to_array(?, '/'))",
+            rs -> rs.getString(1), files.stream().map(f -> f.getFileName().toString()).collect(Collectors.joining("/"))));
+        for (Path file : files) {
+            if (!known.contains(file.getFileName().toString()) && Files.isRegularFile(file)) {
+                sum = sum.and(Files.size(file));
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * The slots of more than an hour ago: those used are marked so, the others forgotten. Not while the directory is not
+     * there or is empty: its disk may be away, and the files' owners would be lost.
+     */
     static void settle(Path directory) throws SQLException, IOException {
+        if (!Files.isDirectory(directory)) {
+            return;
+        }
+        try (Stream<Path> files = Files.list(directory)) {
+            if (files.findAny().isEmpty()) {
+                return;
+            }
+        }
         for (String id : Sql.query("SELECT id FROM anotherim_upload WHERE NOT stored AND created < ?", rs -> rs.getString(1), now() - 3600)) {
             Sql.update(stored(directory, id) != null ? "UPDATE anotherim_upload SET stored = true WHERE id = ?"
                 : "DELETE FROM anotherim_upload WHERE id = ?", id);
