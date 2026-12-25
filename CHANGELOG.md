@@ -22,6 +22,8 @@ takes this line.
 - `prosody/mod_apush`: pushes made while apushd is not connected are held, not lost, as ejabberd's module does: the latest
   message of each chat for two minutes, a call for one, a thousand at most. Before, a message in the first ten seconds or so
   after a start of the whole deployment could ring no phone.
+- `prosody/mod_guests`: a reload whose new file does not start ends the guests that are in (they stayed, without the fence), and
+  one guest whose session fails to close no longer keeps the others in.
 
 ## 20261225.1 — 2026-12-25
 

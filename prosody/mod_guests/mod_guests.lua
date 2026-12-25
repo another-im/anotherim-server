@@ -25,6 +25,7 @@ local jid = require "prosody.util.jid";
 local random = require "prosody.util.random";
 local set = require "prosody.util.set";
 local st = require "prosody.util.stanza";
+local timer = require "prosody.util.timer";
 local storagemanager = require "prosody.core.storagemanager";
 local now = require "prosody.util.time".now;
 
@@ -314,6 +315,19 @@ local function sweep()
 end
 module:hook_global("server-started", sweep);
 
+-- Every guest out, also when one's close or its data's removal fails
+local function end_guests()
+	for name, guest in pairs(guests) do
+		guests[name] = nil;
+		for _, f in ipairs { function ()
+			guest.session:close({ condition = "policy-violation", text = "Guests are not welcome any more" });
+		end, function () purge(name) end } do
+			local ok, err = pcall(f);
+			if not ok then module:log("error", "Ending the guest %s: %s", name, tostring(err)) end
+		end
+	end
+end
+
 -- A reload keeps the guests that are in; without the module nothing keeps
 -- them to the rooms, so an unload ends them.
 function module.save()
@@ -336,12 +350,12 @@ end
 function module.unload()
 	unloaded = true;   -- for the streams that hold a handler of ours, and a module that wrapped ours
 	if provider.get_sasl_handler == get_handler_with_guests then provider.get_sasl_handler = get_sasl_handler end
-	if module.reloading then return end
-	for name, guest in pairs(guests) do
-		guests[name] = nil;
-		guest.session:close({ condition = "policy-violation", text = "Guests are not welcome any more" });
-		purge(name);
-	end
+	if not module.reloading then return end_guests() end
+	-- once the reload is over (this module's own timers end with it): was
+	-- the new file at fault, there is no module now, and so no fence
+	timer.add_task(0, function ()
+		if not prosody.hosts[host].modules.guests then end_guests() end
+	end);
 end
 
 if services:empty() then
