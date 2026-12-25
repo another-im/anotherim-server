@@ -33,6 +33,5 @@ Start with the [README](../README.md).
 - [upstream.md](upstream.md): where the servers' code comes from, every change we make to it, taking a newer version
 - [components.md](components.md): adding a part or a server
 - [out-of-standard.md](out-of-standard.md): what of ours is not in the XMPP standards, and what others see of it
-- [cores.md](cores.md): the plan of what goes with what
 - [scale.md](scale.md): converting and measuring a large archive
 - [tests.md](tests.md): how to run which test
