@@ -1,0 +1,226 @@
+Subject: a room's limit of people is among the choices of the owner's form, whatever it is
+Why: a room for 200 had 10 to 50 and none to choose from. A client that shows the first choice for a value
+  it does not find, as Psi does, made it 10 when the owner changed the name alone
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+MUC: offer the current maximum number of occupants in the configuration form
+
+The configuration form of a room offers a fixed list of values for the maximum
+number of occupants: 10 to 50, and none. The limit of a room can be another
+number, such as when the default for new rooms was changed. The form then had a
+value that was not one of its own options. Clients can replace such a value by
+the first option, which changed the limit to 10 when the owner of the room
+changed something else. The current limit is now one of the options.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+index 3d32a19..f5a95ae 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+@@ -39,6 +39,7 @@ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
+ import java.util.*;
+ import java.util.stream.Collectors;
++import java.util.stream.IntStream;
+ 
+ /**
+  * A handler for the IQ packet with namespace http://jabber.org/protocol/muc#owner. This kind of 
+@@ -546,11 +547,10 @@ public class IQOwnerHandler {
+                 "muc#roomconfig_maxusers",
+                 LocaleUtils.getLocalizedString("muc.form.conf.owner_maxusers", preferredLocale),
+                 Type.list_single);
+-        maxUsers.addOption("10", "10");
+-        maxUsers.addOption("20", "20");
+-        maxUsers.addOption("30", "30");
+-        maxUsers.addOption("40", "40");
+-        maxUsers.addOption("50", "50");
++        // The current limit is always one of the options: a client that does not find it can replace it by another one.
++        IntStream.concat(IntStream.of(10, 20, 30, 40, 50), IntStream.of(room.getMaxUsers()).filter(limit -> limit > 0))
++            .sorted().distinct().mapToObj(Integer::toString)
++            .forEach(limit -> maxUsers.addOption(limit, limit));
+         maxUsers.addOption(LocaleUtils.getLocalizedString("muc.form.conf.none", preferredLocale), "0");
+ 
+         final FormField broadcast = configurationForm.addField(
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerMaxUsersTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerMaxUsersTest.java
+new file mode 100644
+index 0000000..e33a89c
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandlerMaxUsersTest.java
+@@ -0,0 +1,177 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.muc.spi;
++
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.muc.Affiliation;
++import org.jivesoftware.openfire.muc.MUCOccupant;
++import org.jivesoftware.openfire.muc.MUCRoom;
++import org.jivesoftware.openfire.muc.MultiUserChatManager;
++import org.jivesoftware.openfire.muc.MultiUserChatService;
++import org.jivesoftware.util.cache.CacheFactory;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.forms.DataForm;
++import org.xmpp.forms.FormField;
++import org.xmpp.packet.IQ;
++
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies how the maximum number of occupants of a room is offered by {@link IQOwnerHandler}.
++ */
++public class IQOwnerHandlerMaxUsersTest
++{
++    private static final String MAX_USERS = "muc#roomconfig_maxusers";
++
++    private PacketRouter packetRouter;
++    private MUCOccupant owner;
++    private MUCRoom room;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++        CacheFactory.initialize();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        final XMPPServer xmppServer = Fixtures.mockXMPPServer();
++        packetRouter = mock(PacketRouter.class);
++        doReturn(packetRouter).when(xmppServer).getPacketRouter();
++        final MultiUserChatService service = mock(MultiUserChatService.class);
++        when(service.getServiceName()).thenReturn("conference");
++        when(service.getServiceDomain()).thenReturn("conference.example.org");
++        final MultiUserChatManager manager = mock(MultiUserChatManager.class);
++        when(manager.getMultiUserChatService(anyString())).thenReturn(service);
++        doReturn(manager).when(xmppServer).getMultiUserChatManager();
++        //noinspection deprecation
++        XMPPServer.setInstance(xmppServer);
++        MultiUserChatManager.MASTER_KEY.setValue("unit-test"); // Used to generate occupant IDs.
++
++        owner = mock(MUCOccupant.class);
++        when(owner.getAffiliation()).thenReturn(Affiliation.owner);
++        room = spy(new MUCRoom(service, "room"));
++        doNothing().when(room).destroyRoom(any(), any());
++        room.setPersistent(false);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that a limit that is not one of the usual ones is offered too, in its place by size.
++     */
++    @Test
++    public void testCurrentLimitIsOffered() throws Exception
++    {
++        room.setMaxUsers(200);
++        assertEquals(List.of("10", "20", "30", "40", "50", "200", "0"), offeredLimits());
++
++        room.setMaxUsers(25);
++        assertEquals(List.of("10", "20", "25", "30", "40", "50", "0"), offeredLimits());
++    }
++
++    /**
++     * Asserts that a limit that is one of the usual ones, or the absence of a limit, is offered once.
++     */
++    @Test
++    public void testUsualLimitIsOfferedOnce() throws Exception
++    {
++        room.setMaxUsers(30);
++        assertEquals(List.of("10", "20", "30", "40", "50", "0"), offeredLimits());
++
++        room.setMaxUsers(0);
++        assertEquals(List.of("10", "20", "30", "40", "50", "0"), offeredLimits());
++    }
++
++    /**
++     * Asserts that the limit remains when only the name of the room is changed, by a client that selects the first
++     * option of a list when the current value is not one of its options.
++     */
++    @Test
++    public void testLimitRemainsWhenNameIsChanged() throws Exception
++    {
++        // Setup test fixture.
++        room.setMaxUsers(200);
++        final FormField limit = requestForm().getField(MAX_USERS);
++        final String current = limit.getFirstValue();
++        final boolean isOffered = limit.getOptions().stream().anyMatch(option -> option.getValue().equals(current));
++
++        // Execute system under test.
++        final DataForm answer = new DataForm(DataForm.Type.submit);
++        answer.addField("muc#roomconfig_roomname", null, null).addValue("A new name");
++        answer.addField(MAX_USERS, null, null).addValue(isOffered ? current : limit.getOptions().get(0).getValue());
++        submit(answer);
++
++        // Verify result.
++        assertEquals("A new name", room.getNaturalLanguageName());
++        assertEquals(200, room.getMaxUsers(), "The limit of the room should not have changed.");
++    }
++
++    private List<String> offeredLimits() throws Exception
++    {
++        return requestForm().getField(MAX_USERS).getOptions().stream().map(FormField.Option::getValue).toList();
++    }
++
++    private DataForm requestForm() throws Exception
++    {
++        clearInvocations(packetRouter);
++        new IQOwnerHandler(room).handleIQ(createRequest(IQ.Type.get, null), owner);
++        final ArgumentCaptor<IQ> captor = ArgumentCaptor.forClass(IQ.class);
++        verify(packetRouter).route(captor.capture());
++        final Element form = captor.getValue().getChildElement().element(QName.get("x", "jabber:x:data"));
++        assertNotNull(form, "The configuration form should have been returned.");
++        return new DataForm(form);
++    }
++
++    private void submit(final DataForm form) throws Exception
++    {
++        new IQOwnerHandler(room).handleIQ(createRequest(IQ.Type.set, form), owner);
++    }
++
++    private static IQ createRequest(final IQ.Type type, final DataForm form)
++    {
++        final IQ result = new IQ(type);
++        result.setFrom("owner@example.org/resource");
++        result.setTo("room@conference.example.org");
++        final Element query = result.setChildElement("query", "http://jabber.org/protocol/muc#owner");
++        if (form != null) {
++            query.add(form.getElement());
++        }
++        return result;
++    }
++}

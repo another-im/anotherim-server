@@ -178,7 +178,7 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 ### Openfire
 
 <!-- made patches openfire/patches/openfire -->
-25 patches, applied in the order of the numbers.
+26 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -207,6 +207,7 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 | [`23-component-not-connected`](../openfire/patches/openfire/23-component-not-connected.patch) | what is sent to a gateway that is not connected is answered at once, also in the moment its line breaks | in that moment it was dropped without a word (up to 28 ms measured); later the error took 1 to 2 seconds, since Openfire looked for another server of that name | not offered yet; no ticket found |
 | [`24-voice-request`](../openfire/patches/openfire/24-voice-request.patch) | a visitor of a moderated room asks for the right to speak and a moderator gives it, by the form of XEP-0045 | the request was refused as a bad one, and no moderator heard of it | not offered yet; no ticket found |
 | [`25-pep-node-items`](../openfire/patches/openfire/25-pep-node-items.patch) | lists the items of a personal node, by service discovery, to who may read them | a node with items was answered as one that is not there | not offered yet; no ticket found |
+| [`26-room-limit-option`](../openfire/patches/openfire/26-room-limit-option.patch) | a room's limit of people is among the choices of the owner's form, whatever it is | a room for 200 had 10 to 50 and none to choose from. A client that shows the first choice for a value it does not find, as Psi does, made it 10 when the owner changed the name alone | not offered yet; no ticket found |
 <!-- end -->
 
 ### Openfire's plugins

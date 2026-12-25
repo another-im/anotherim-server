@@ -290,6 +290,10 @@ show
 complete=("one without an archive says so at once" eval 'has "other: joined" "archive: result, complete: true" && ! matches "^archived"')
 if [ -n "$patches" ]; then check "${complete[@]}"; else xfail "the Monitoring plugin has no 05-complete" "${complete[@]}"; fi
 patched 18-archive-feature "and names no archive" has "names an archive: no"
+out=$(c renameroom gail@$DOMAIN secret-gail byp@conference.$DOMAIN "A new name")
+show
+patched 26-room-limit-option "a new room is for 200, its owner's form offers that, and changing the name as Psi does leaves it" \
+    has "limit: 200, offered: yes" "renamed: result" "name: A new name, limit: 200"
 # messages at the very moment their receiver signs in, with nothing and with much waiting
 out=$(c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 20
       c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 5 60)
